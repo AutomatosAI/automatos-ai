@@ -5,7 +5,8 @@ writes through it) and ``uvicorn.access`` each have a handler of their own and d
 propagate, so the app's console handler never sees their lines, and log-relay never ships
 them. ``setup_logging`` calls ``format_server_lines`` after uvicorn has done that, in each
 worker process. Each of uvicorn's three loggers takes ``LOG_LEVEL`` (``level_server_lines``),
-so ``WARNING`` drops the access lines and the start-up lines too, and the formatter on
+and later the level saved in System Settings (``automatos_logging.apply_log_level``), so
+``WARNING`` drops the access lines and the start-up lines too, and the formatter on
 uvicorn's own handlers changes (``format_server_lines``):
 
 * ``json``: they write the same record as the app's console (``JsonLineFormatter``), so
@@ -43,7 +44,7 @@ class RequestIdSuffix(logging.Formatter):
 
 
 def level_server_lines(level: int) -> None:
-    """Put each of uvicorn's loggers at ``level``, the install's ``LOG_LEVEL``."""
+    """Put each of uvicorn's loggers at ``level``, the install's level (``LOG_LEVEL``, or the one saved)."""
     for name in SERVER_LOGGERS:
         logging.getLogger(name).setLevel(level)
 

@@ -132,7 +132,7 @@ def _run_tier3(monkeypatch, llm_reply):
                                          "description": a.description} for a in agents])
     seen = {}
 
-    def _prompt(content, descriptions, semantic_candidates=None):
+    def _prompt(text, content, descriptions, semantic_candidates=None):
         seen["offered"] = [d["agent_id"] for d in descriptions]
         return "classify"
 

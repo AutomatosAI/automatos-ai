@@ -216,6 +216,7 @@ def held(monkeypatch):
 
     monkeypatch.setattr(on_open, "_now", lambda: NOW)
     monkeypatch.setattr(manager, "read_system_setting", setting)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: setting(*PLATFORM_MODE))
     return rig
 
 

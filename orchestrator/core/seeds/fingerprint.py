@@ -17,7 +17,8 @@ is needed:
 A fingerprint hashes what the boot seeds are made from:
 
 * the seed files: every file under ``core/seeds/`` (this module and the leader's own
-  section list included) and ``modules/documents/templates/``, plus
+  section list included), ``core/settings_register/`` (the settings seed is built from the
+  register's entries) and ``modules/documents/templates/``, plus
   ``core/database/credential_types_seed.json``, ``core/database/load_seed_data.py`` and
   ``scripts/seed_*.py``;
 * the orchestrator modules the seeders import (``INPUT_FILES``). A seeder may also
@@ -57,7 +58,10 @@ SETTING_PREFIX = "seed_fingerprint."
 SETTING_DESCRIPTION = "PRD-262 US-031: the inputs this boot seed stage last ran clean with"
 
 # Every file under these directories...
-INPUT_TREES = ("core/seeds", "modules/documents/templates")
+# (core/services/prompt_contracts holds the stored prompts' defaults that seed_system_prompts writes;
+# core/settings_register holds the entries the settings seed is built from)
+INPUT_TREES = ("core/seeds", "core/services/prompt_contracts", "core/settings_register",
+               "modules/documents/templates")
 # ...these files: the loader, its fixture, and the orchestrator modules the seeders import...
 INPUT_FILES = (
     "core/builtin_skills.py",

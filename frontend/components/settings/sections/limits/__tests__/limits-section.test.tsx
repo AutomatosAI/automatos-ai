@@ -132,6 +132,21 @@ describe('Settings → Limits, a limit nobody set here', () => {
   })
 })
 
+describe('Settings → Limits, the request limits', () => {
+  it('names each by what it limits, in requests a minute, and draws no window rows', async () => {
+    answer([
+      SPEND(), REQUESTS({ value: '90', source: 'here' }), SERVER_KEY(),
+      row(5, 'api_rate_limiting', 'window_seconds', '60'), row(6, 'api_rate_limiting', 'requests_per_window', '100'),
+    ])
+    renderSection()
+    expect((await input('Requests a minute')).value).toBe('90')
+    expect((await input('Requests a minute for one server key')).value).toBe('600')
+    expect(screen.queryByText(/per window/i)).toBeNull()
+    expect(screen.queryByText(/window duration/i)).toBeNull()
+    expect(screen.queryByText(/window_seconds|requests_per_window/)).toBeNull()
+  })
+})
+
 describe('Settings → Limits, the spend bar', () => {
   it('draws the bar from the daily-spend read when a limit is in force', async () => {
     answer([SPEND({ value: '20', source: 'here' }), REQUESTS(), SERVER_KEY()])
@@ -169,6 +184,18 @@ describe('Settings → Limits, saving', () => {
     expect((await input('Requests a minute')).value).toBe('10')
     expect(screen.queryByText('Saved')).toBeNull()
     expect(system.getSettingsByCategory).toHaveBeenCalledTimes(1)
+  })
+
+  it('a save that fails for another reason says it was not saved, never the server’s internal text', async () => {
+    answer()
+    system.bulkUpdateSettings.mockRejectedValue(refusal(500, 'Internal server error'))
+    renderSection()
+    fireEvent.change(await input('Requests a minute'), { target: { value: '120' } })
+    await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
+    const alert = within(saveBar() as HTMLElement).getByRole('alert')
+    expect(alert).toHaveTextContent(/not saved/i)
+    expect(alert).not.toHaveTextContent('Internal server error')
+    expect((await input('Requests a minute')).value).toBe('120')
   })
 
   it('sends only the rows a person changed, each marked as set here, then reads again', async () => {

@@ -10,7 +10,10 @@ builder).
 from pathlib import Path
 
 from consumers.chatbot.auto import build_assessment_prompt
+from core.services.prompt_contracts import get_contract
 
+# The rubric is the stored prompt's default text (PRD-294 §4.2).
+RUBRIC = get_contract("complexity-analyzer").default
 _AUTO_PY = Path(__file__).resolve().parent.parent / "consumers" / "chatbot" / "auto.py"
 
 
@@ -28,7 +31,7 @@ def test_rubric_has_exactly_one_definition_site():
 # ---------------------------------------------------------------------------
 
 def test_prompt_has_reuse_before_create_signals():
-    p = build_assessment_prompt("build me a thing", 0, "\n- Jim (dev)\n")
+    p = build_assessment_prompt(RUBRIC, "build me a thing", 0, "\n- Jim (dev)\n")
     assert "Reuse before creating" in p
     # prefer an existing owner; creating requires nothing fitting + saying you checked
     assert "Prefer an existing roster agent" in p
@@ -37,13 +40,13 @@ def test_prompt_has_reuse_before_create_signals():
 
 
 def test_prompt_honours_named_routing():
-    p = build_assessment_prompt("have Jim do it", 0, "")
+    p = build_assessment_prompt(RUBRIC, "have Jim do it", 0, "")
     assert "Honour named routing" in p
     assert "never silently substitute another" in p
 
 
 def test_prompt_instructs_one_line_lane_narration():
-    p = build_assessment_prompt("x", 0, "")
+    p = build_assessment_prompt(RUBRIC, "x", 0, "")
     assert "which lane and why in one line" in p
     assert "narrates every routing decision" in p
 
@@ -55,7 +58,7 @@ def test_prompt_instructs_one_line_lane_narration():
 def test_three_lane_rubric_still_intact():
     """PRD-256 US-010 (D2) changed the first lane: Auto answers (respond), no specialist
     takes over the chat, so "delegate" is no longer offered to the classifier."""
-    p = build_assessment_prompt("do a thing", 0, "")
+    p = build_assessment_prompt(RUBRIC, "do a thing", 0, "")
     assert "Routing lanes" in p
     assert "respond" in p and "assign" in p and "mission" in p
     assert "**delegate**" not in p

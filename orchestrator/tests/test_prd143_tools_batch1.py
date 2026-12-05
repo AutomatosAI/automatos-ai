@@ -263,10 +263,10 @@ def test_connect_channel_delegates_to_canonical_flow(monkeypatch):
 
     captured = {}
 
-    async def _fake_connect(db, workspace_id, platform, config, default_agent_id=None, mode=None):
+    async def _fake_connect(db, workspace_id, platform, config, default_agent_id=None, mode=None, set_by=None):
         captured.update(
             workspace_id=workspace_id, platform=platform, config=config,
-            default_agent_id=default_agent_id, mode=mode,
+            default_agent_id=default_agent_id, mode=mode, set_by=set_by,
         )
         return {"id": "ch-1", "platform": platform, "status": "active", "mode": "polling"}
 
@@ -280,6 +280,7 @@ def test_connect_channel_delegates_to_canonical_flow(monkeypatch):
     assert captured["workspace_id"] == str(_WS), "must scope connect to the caller workspace"
     assert captured["platform"] == "telegram"
     assert captured["config"] == {"bot_token": "tok"}
+    assert captured["set_by"] is None, "a call made for nobody records no person"
 
 
 def test_connect_channel_invalid_input_fails_closed(monkeypatch):

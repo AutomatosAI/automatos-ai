@@ -8,12 +8,14 @@ so the endpoint never 500s on a degraded model.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from config import config
+from core.services.prompt_registry import live_prompt
 from services.workspace_digest import build_digest_snapshot, render_fallback_digest
 
 logger = logging.getLogger(__name__)
@@ -65,21 +67,19 @@ def _write_cache(redis_client, key: str, value: Dict[str, Any], ttl: int) -> Non
         logger.debug("[digest] cache write skipped", exc_info=True)
 
 
-def _build_messages(snapshot: Dict[str, Any]) -> list:
+def _build_messages(snapshot: Dict[str, Any], text: Optional[str] = None) -> list:
+    """The digest call's messages: the stored prompt "workspace-digest" as it is live now (PRD-294 §4.2), or
+    ``text`` when given (a prompt test's draft, §4.5), then the snapshot. Reads the store on a cache miss: call it
+    off the event loop."""
+    system_text = live_prompt("workspace-digest").text if text is None else text
     payload = json.dumps({
         "counts": snapshot.get("counts", {}),
         "needs_attention": snapshot.get("needs_attention", []),
         "active": snapshot.get("active", []),
         "recent_completions": snapshot.get("recent_completions", []),
     }, separators=(",", ":"))
-    system = (
-        "You are Auto, summarising a workspace for its owner. Write a calm, "
-        "plain-English read. Name any blocked or "
-        "failed items explicitly and say why. No raw logs, no JSON, no bullet "
-        "lists — two or three sentences a non-technical owner can act on."
-    )
     return [
-        {"role": "system", "content": system},
+        {"role": "system", "content": system_text},
         {"role": "user", "content": f"Workspace state:\n{payload}"},
     ]
 
@@ -101,7 +101,8 @@ async def _generate_text(
                 workspace_id=workspace_id,
                 request_type="digest",
             )
-        response = await llm.generate_response(_build_messages(snapshot))
+        messages = await asyncio.to_thread(_build_messages, snapshot)
+        response = await llm.generate_response(messages)
         text = (getattr(response, "content", None) or "").strip()
         if text:
             return text, True

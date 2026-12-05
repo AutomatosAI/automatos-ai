@@ -83,6 +83,7 @@ import { reportUnauthorized } from './api-unauthorized'
 import { cloudInstallGate } from './marketplace/cloud-install-gate'
 // PRD-277 US-302: the enterprise session's cookie and cross-site header, added here and nowhere else.
 import { sessionHeadersForAnyMethod, withSession } from './enterprise/session-transport'
+import type { AuthEdition } from './edition-name'
 
 interface ApiResponse<T = any> {
   data: T
@@ -479,9 +480,8 @@ export interface WatchDetailResponse {
 
 // ===== PRD-233 S6 Local profile: who Auto is talking to =====
 export interface ProfileResponse {
-  edition: 'local' | 'saas'
-  // true only in the local edition — saas profiles are managed by Clerk
-  editable: boolean
+  edition: AuthEdition
+  editable: boolean // true only in the local edition: elsewhere the sign-in provider manages the profile
   id: number | null
   email: string | null
   name: string | null

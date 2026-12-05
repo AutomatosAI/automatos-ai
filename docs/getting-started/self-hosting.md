@@ -574,6 +574,15 @@ The backend writes its logs to the console (`make logs s=backend`). Two settings
 Any other value of either setting does not stop the backend: it uses the default (`INFO`,
 `text`) and writes one warning that names the setting and the values it takes.
 
+The level can also be saved in System Settings (Logging). A saved level wins over `LOG_LEVEL`, and
+every API process applies it within about a minute, with no restart. It moves the root logger, the
+handlers the backend's logging set up and uvicorn's own loggers; a handler other code added keeps its
+own level, and the floors below keep the level the process started with. With `LOG_FORMAT=json`,
+uvicorn's handlers also drop lines under `LOG_LEVEL`, so there a saved level can quieten uvicorn's
+lines but not show more of them than `LOG_LEVEL` does. The format is chosen when a process starts, so System Settings shows it as set by the environment
+(`LOG_FORMAT`) and never changes it. uvicorn's supervising process, which starts the API processes
+with more than one worker, never loads the app and keeps the environment's level.
+
 `LOG_LEVEL` applies to uvicorn's own loggers (`uvicorn`, `uvicorn.error`, `uvicorn.access`) as
 well as the app's, so `WARNING` also drops the access lines and the start-up lines. Two kinds of
 logger never go below a floor: the HTTP libraries and the AWS SDK (`botocore`, `boto3`,

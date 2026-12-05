@@ -43,6 +43,7 @@ from services.ticket_redo import RUN_NOW, SENT_BACK, SENT_BACK_WITHOUT_A_NOTE, r
 from services.brand_hooks import a_cards_answer_is_on_brand  # brand kit at generation (night 9b)
 from services.ticket_verdict import record_approval
 from core.services.ticket_reasons import MOVED_BY_YOU, SPEND_HOLD_KEY, with_review_reason
+from core.services.prompt_registry import collect_prompt_reads, live_prompt
 from services.board_task_view import board_dict, enrich_with_agents
 from services.session_capability_gaps import card_assignment_warning  # F430: what a CLI agent cannot call
 from services.ticket_numbers import ticket_label, ticket_number, title_or_number  # PRD-252 R4
@@ -54,6 +55,7 @@ from services.board_drag_rules import (  # PRD-252 R6
     UNFINISHED_BY_HAND, drag_refusal, question_refusal,
 )
 from api import board_task_patch  # F259: the general PATCH's checks and writes
+from api.board_task_planning import answers_text, plan_questions_messages, plan_refine_messages  # PRD-294 §4.5
 from api.board_card_moves import after_its_action, approve_outside_review, call_off, done_by_hand, its_merge_stands, left_as_it_is  # F294
 from api.board_mission_card import (  # F291: a mission's card waiting for its plan
     approve_from_its_card, is_mission_card, mission_card_refusal, start_its_mission, starts_its_mission,
@@ -2074,42 +2076,15 @@ async def plan_task(
         request_type="planning",
     )
 
-    system = (
-        "You are a task planning assistant. The user wants to create a task for an AI agent.\n"
-        "Generate exactly 3-4 multiple choice questions to clarify the task scope.\n\n"
-        "Return JSON ONLY in this format:\n"
-        "{\n"
-        '  "questions": [\n'
-        "    {\n"
-        '      "id": "q1",\n'
-        '      "question": "What is the scope?",\n'
-        '      "options": ["Option A", "Option B", "Option C"],\n'
-        '      "default": 0\n'
-        "    }\n"
-        "  ],\n"
-        '  "suggested_title": "A clear task title",\n'
-        '  "suggested_priority": "medium"\n'
-        "}"
-    )
+    with collect_prompt_reads():  # the read below is booked on the model call it feeds (PRD-294 §4.4)
+        system = await asyncio.to_thread(live_prompt, "task-plan-questions")  # the stored prompt, live (PRD-294 §4.2)
 
-    # PRD-164 S1 (Q61): ground the questions in what the platform knows —
-    # workspace knowledge, prior mission failures, roster.
-    messages = [{"role": "system", "content": system}]
-    planning_context = await _board_planning_context(db, ctx.workspace_id, raw_prompt)
-    if planning_context:
-        messages.append({
-            "role": "system",
-            "content": (
-                f"{planning_context}\n\n"
-                "Use this platform context: ground your questions in the "
-                "workspace's actual documents and agents, and if similar work "
-                "previously failed, ask questions that steer the task away "
-                "from the failed approach."
-            ),
-        })
-    messages.append({"role": "user", "content": f"Plan this task: {raw_prompt}"})
+        # PRD-164 S1 (Q61): ground the questions in what the platform knows —
+        # workspace knowledge, prior mission failures, roster.
+        planning_context = await _board_planning_context(db, ctx.workspace_id, raw_prompt)
+        messages = plan_questions_messages(system.text, raw_prompt, planning_context)
 
-    response = await llm.generate_response(messages=messages)
+        response = await llm.generate_response(messages=messages)
 
     # Extract text from response
     text = _extract_llm_text(response)
@@ -2154,28 +2129,12 @@ async def refine_task(
         request_type="planning",
     )
 
-    system = (
-        "You are a task planning assistant. Based on the user's task description and their answers "
-        "to clarifying questions, generate a refined, clear task description that an AI agent can execute.\n\n"
-        "Return JSON ONLY:\n"
-        "{\n"
-        '  "title": "Clear task title",\n'
-        '  "description": "Detailed task description with specific instructions based on the answers",\n'
-        '  "priority": "medium",\n'
-        '  "suggested_tags": ["tag1", "tag2"]\n'
-        "}"
-    )
+    with collect_prompt_reads():  # the read below is booked on the model call it feeds (PRD-294 §4.4)
+        system = await asyncio.to_thread(live_prompt, "task-plan-refine")  # the stored prompt, live (PRD-294 §4.2)
 
-    answers_text = "\n".join(
-        [f"Q: {a.get('question', '')} -> A: {a.get('answer', '')}" for a in answers]
-    )
-
-    response = await llm.generate_response(
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": f"Original request: {raw_prompt}\n\nAnswers:\n{answers_text}"},
-        ]
-    )
+        response = await llm.generate_response(
+            messages=plan_refine_messages(system.text, raw_prompt, answers_text(answers))
+        )
 
     text = _extract_llm_text(response)
 

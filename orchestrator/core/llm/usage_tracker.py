@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
 from core.best_effort import off_loop
@@ -344,6 +344,7 @@ class UsageTracker:
         cache_write_tokens: int = 0,
         reported_cost: Optional[float] = None,
         cost_override: Optional[Tuple[float, float]] = None,
+        prompt_versions: Optional[Mapping[str, Optional[int]]] = None,
     ) -> None:
         """Record one call. Runs in its own DB session so a failure here never
         touches the caller's transaction, and never raises. On an event loop it
@@ -354,6 +355,8 @@ class UsageTracker:
         explicit ``(input_cost, output_cost)`` for calls priced elsewhere
         (a subscription session books ``(0, 0)``; a rerank prices its search
         units). ``tier`` given explicitly wins over the route's kind.
+        ``prompt_versions`` (PRD-294 §4.4) names the stored prompts the call was
+        built from, slug to version number (None: the code's default was sent).
         """
         try:
             ws = _as_uuid(resolve_workspace_id(workspace_id))
@@ -421,6 +424,7 @@ class UsageTracker:
                     latency_ms=latency_ms,
                     status=status,
                     error_message=error_message,
+                    prompt_versions=dict(prompt_versions) if prompt_versions else None,
                 )
                 db.add(row)
                 if agent_id and status == STATUS_SUCCESS:

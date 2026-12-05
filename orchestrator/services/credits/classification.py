@@ -34,6 +34,7 @@ OVERHEAD_PURPOSES = frozenset({
     "graph_community_title",  # modules/knowledge/community_reports
     "graph_extraction",       # modules/knowledge — graph build
     "memory_distill",         # consumers/chatbot/smart_memory
+    "prompt_test",            # a stored prompt's Test run, started by an operator for the install (PRD-294 D15)
     "rag",                    # modules/rag — query enhancement, chunk annotation
     "route_read",             # core/llm/call_map — built only to read where a call would go; never calls a model
     "thread_checkpoint",      # modules/memory/thread_checkpoint

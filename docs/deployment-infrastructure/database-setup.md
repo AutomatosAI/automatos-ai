@@ -87,11 +87,11 @@ flowchart TD
 
     subgraph "Phase 3: Prompt Seeding"
         [seed_auto_agents_existing_workspaces.py] --> [seed_system_prompts.py]
-        [seed_system_prompts.py] --> ["PROMPT_MANIFEST"]
-        ["PROMPT_MANIFEST"] --> [Database_Ready]
+        [seed_system_prompts.py] --> ["CONTRACTS (prompt_contracts)"]
+        ["CONTRACTS (prompt_contracts)"] --> [Database_Ready]
     end
 ```
-**Sources:** [orchestrator/core/database/database.py:96-104](), [orchestrator/core/seeds/seed_system_prompts.py:23-102]()
+**Sources:** [orchestrator/core/database/database.py:96-104](), `orchestrator/core/seeds/seed_system_prompts.py`
 
 ### Alembic Migrations
 
@@ -114,12 +114,15 @@ The `orchestrator/core/database/migrations` directory contains SQL migration scr
 
 ### System Prompt Management (PRD-58)
 
-Automatos AI keeps a versioned system prompt registry for LLM instructions.
+Automatos AI stores the prompts it sends to models in the database, one text per prompt for the whole install. To change, make live or roll back a prompt, see the [stored prompts runbook](../runbooks/stored-prompts.md).
 
-*   **`SystemPrompt`**: The top-level entity identified by a unique `slug` (e.g., `routing-classifier`) used by the code [orchestrator/core/models/system_prompts.py:32-41]().
-*   **`SystemPromptVersion`**: Immutable snapshots of prompt content. Only one version per prompt can be `active` at a time [orchestrator/core/models/system_prompts.py:71-93]().
+*   **`SystemPrompt`** (`system_prompts`): one stored prompt, identified by a unique `slug` (for example `routing-classifier`). The code reads a prompt by its slug.
+*   **`SystemPromptVersion`** (`system_prompt_versions`): one text of a prompt, with a status of `draft`, `active` (live) or `archived`. A partial unique index (`uq_system_prompt_versions_one_live`) allows one live version per prompt.
+*   **`SystemPromptChange`** (`system_prompt_changes`): the prompt's own record of each change to its live version: the version made live, the version it replaced, the action (`make_live`, `roll_back`, `reset`), the reason, who made it (`users.id`; empty for the system) and when. It never holds the text.
 
-**Sources:** [orchestrator/core/models/system_prompts.py:32-135]()
+Each prompt has a contract in code (`orchestrator/core/services/prompt_contracts/`): what uses it, the `{name}` placeholders the code fills in, and its default text. A slug with no contract is not a stored prompt.
+
+**Sources:** `orchestrator/core/models/system_prompts.py`, `orchestrator/core/services/prompt_contracts/`
 
 ---
 
@@ -129,28 +132,26 @@ This section bridges conceptual data requirements with specific code implementat
 
 ### Prompt Retrieval and Interpolation
 
-When the system needs a specific behavior (e.g., "be friendly"), it resolves a slug to a formatted string.
+A call site reads a prompt with `live_prompt(slug)` and fills in its names with `fill_prompt(slug, text, **values)`.
+
+*   `live_prompt` returns the text of the prompt's live version and its version number. The text is kept in a per-process cache for 5 seconds (`PROMPT_CACHE_SECONDS`).
+*   A change made through the prompts routes clears the slug at once in the process that made it. Every other process reads the store again within the cache's life.
+*   When the store cannot be read, or holds no live version of the slug, `live_prompt` returns the `default` text of the slug's contract with version `None`, and logs a warning naming the slug.
+*   `fill_prompt` replaces only the `{name}` placeholders the contract declares. Any other brace is sent as written, and the values given must be exactly the declared names.
+*   Each read is noted, slug and version, and the next model call books them on its `llm_usage` row in `prompt_versions` (`{"slug": version}`; `null` means the default text was sent).
 
 ```mermaid
 graph LR
-    subgraph "Natural Language Space"
-        ["'I need the friendly persona'"]
-        ["'Format with agent name Atlas'"]
-    end
-
-    subgraph "Code Entity Space"
-        ["PromptRegistry.get(slug)"]
-        ["SystemPrompt.slug = 'chatbot-friendly'"]
-        ["CachedPrompt (TTL 60s)"]
-        ["_HARDCODED_DEFAULTS"]
-    end
-
-    ["'I need the friendly persona'"] --> ["PromptRegistry.get(slug)"]
-    ["PromptRegistry.get(slug)"] -.-> ["SystemPrompt.slug = 'chatbot-friendly'"]
-    ["SystemPrompt.slug = 'chatbot-friendly'"] -.-> ["CachedPrompt (TTL 60s)"]
-    ["CachedPrompt (TTL 60s)"] -- "Fallback" --> ["_HARDCODED_DEFAULTS"]
+    CallSite["Call site: live_prompt(slug)"] --> Cache{"Fresh in the process cache (5 s)?"}
+    Cache -- "Yes" --> Text["LivePrompt: text and version"]
+    Cache -- "No" --> Store["system_prompt_versions: the live version"]
+    Store -- "Found" --> Text
+    Store -- "Unreadable or no live version" --> Default["PromptContract.default, version None"]
+    Default --> Text
+    Text --> Fill["fill_prompt(slug, text, values)"]
+    Text --> Reads["PromptReads, then llm_usage.prompt_versions"]
 ```
-**Sources:** [orchestrator/core/services/prompt_registry.py:35-76, 93-115](), [orchestrator/core/seeds/seed_system_prompts.py:25-43]()
+**Sources:** `orchestrator/core/services/prompt_registry.py`, `orchestrator/core/services/prompt_contracts/registry.py`, `orchestrator/core/llm/usage_tracker.py`
 
 ### Admin Configuration Mapping
 
@@ -165,17 +166,17 @@ graph TD
 
     subgraph "Code Entity Space"
         ["SystemSetting (key, value)"]
-        ["SystemSettingUpdate (Pydantic)"]
-        ["update_system_setting()"]
+        ["BulkUpdateItem (Pydantic)"]
+        ["bulk_update_settings()"]
         ["_require_admin(ctx)"]
     end
 
-    ["'Update the API rate limit'"] --> ["update_system_setting()"]
-    ["'Change system-wide LLM'"] --> ["update_system_setting()"]
-    ["update_system_setting()"] -.-> ["_require_admin(ctx)"]
+    ["'Update the API rate limit'"] --> ["bulk_update_settings()"]
+    ["'Change system-wide LLM'"] --> ["bulk_update_settings()"]
+    ["bulk_update_settings()"] -.-> ["_require_admin(ctx)"]
     ["_require_admin(ctx)"] --> ["SystemSetting (key, value)"]
 ```
-**Sources:** [orchestrator/api/system_settings.py:41-47, 162-186](), [orchestrator/core/models/system_settings.py:23-27]()
+**Sources:** [orchestrator/api/system_settings.py](), [orchestrator/core/models/system_settings.py]()
 
 ---
 
@@ -183,16 +184,19 @@ graph TD
 
 The database is populated with essential operational data via seeders:
 
-### System Prompt Manifest
-The `PROMPT_MANIFEST` defines the initial set of instructions for core platform functions:
-*   **`routing-classifier`**: Instructions for the Universal Router to select agents [orchestrator/core/seeds/seed_system_prompts.py:85-102]().
-*   **`chatbot-technical`**: Persona guidelines for developer-focused interactions [orchestrator/core/seeds/seed_system_prompts.py:64-81]().
-*   **`task-decomposer`**: Logic for breaking complex goals into agent sub-tasks [orchestrator/core/seeds/seed_system_prompts.py:104-123]().
+### System Prompts
+`seed_system_prompts` builds the stored prompts from their contracts. It runs in the boot leader's "System prompts" stage. Each run:
+*   writes a prompt and its version 1, live, from the contract's `default` when the slug is absent;
+*   keeps each prompt's display name, category, description and placeholder list in step with its contract, and never touches a text a person saved;
+*   gives seven slugs that were seeded before their contracts existed (`chatbot-friendly`, `chatbot-professional`, `chatbot-technical`, `routing-classifier`, `complexity-analyzer`, `task-decomposer`, `quality-assessor`) the contract's default as a new live version, once, with the earlier versions archived;
+*   deletes the prompts of eight retired slugs, with their versions.
 
-### Hardcoded Fallbacks
-The `PromptRegistry` maintains a set of `_HARDCODED_DEFAULTS`. These ensure the system remains functional even if the database is temporarily unreachable during the bootstrap phase [orchestrator/core/services/prompt_registry.py:149-199]().
+A second run changes nothing.
 
-**Sources:** [orchestrator/core/seeds/seed_system_prompts.py:23-123](), [orchestrator/core/services/prompt_registry.py:145-203]()
+### Default Text
+The default text of each prompt lives in its contract, in code. The seed writes it as version 1, "Reset to default" saves it as a new version, and `live_prompt` sends it when the store cannot be read or has no live version of the slug.
+
+**Sources:** `orchestrator/core/seeds/seed_system_prompts.py`, `orchestrator/core/services/prompt_contracts/`, `orchestrator/core/services/prompt_registry.py`
 
 ---
 
@@ -201,11 +205,12 @@ The `PromptRegistry` maintains a set of `_HARDCODED_DEFAULTS`. These ensure the 
 | Function / Class | File Path | Purpose |
 |----------|-----------|---------|
 | `get_db` | `core/database/database.py` | FastAPI dependency for thread-safe session management with automatic rollback [orchestrator/core/database/database.py:105-116](). |
-| `PromptRegistry` | `core/services/prompt_registry.py` | Singleton service managing prompt caching (60s TTL) and DB resolution [orchestrator/core/services/prompt_registry.py:35-53](). |
-| `_assert_admin` | `api/admin_prompts.py` | Security gate ensuring only admin users can modify system-level prompts [orchestrator/api/admin_prompts.py:49-62](). |
+| `live_prompt` / `PromptRegistry` | `core/services/prompt_registry.py` | Reads a stored prompt's live version with a per-process cache of 5 seconds. Falls back to the contract's default text when the store cannot be read. Notes each read for `llm_usage.prompt_versions`. |
+| `prompt_versions` | `core/services/prompt_versions.py` | Save a draft, Make live, Roll back, Reset to default and Delete a draft. Each change of the live version writes a `system_prompt_changes` row and an `audit_logs` row in one transaction, or changes nothing. |
+| `_require_admin` | `api/admin_prompts.py` | Security gate on every prompts route: a system admin signed in as a person. A key (API or SDK) is refused whatever its role. |
 | `AuditService` | `core/services/audit_service.py` | Logs security-relevant database and setting changes to the `audit` logger [orchestrator/core/services/audit_service.py:55-90](). |
 | `list_system_settings` | `api/system_settings.py` | Endpoint for retrieving system-wide configuration with admin-only access [orchestrator/api/system_settings.py:50-67](). |
 
-**Sources:** [orchestrator/core/database/database.py:105-116](), [orchestrator/core/services/prompt_registry.py:35-53](), [orchestrator/api/admin_prompts.py:49-62](), [orchestrator/core/services/audit_service.py:55-122](), [orchestrator/api/system_settings.py:50-67]()
+**Sources:** [orchestrator/core/database/database.py:105-116](), `orchestrator/core/services/prompt_registry.py`, `orchestrator/core/services/prompt_versions.py`, `orchestrator/api/admin_prompts.py`, [orchestrator/core/services/audit_service.py:55-122](), [orchestrator/api/system_settings.py:50-67]()
 
 ---

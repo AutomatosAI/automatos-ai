@@ -188,10 +188,16 @@ def check_now(workspace_id: UUID, locale: str) -> Dict[str, Any]:
     return render(checked, locale)
 
 
-def current(workspace_id: UUID, locale: str) -> Dict[str, Any]:
-    """The workspace's last check while it is held, else a check now (one at a time)."""
+def held_or_checked(workspace_id: UUID) -> Checked:
+    """The workspace's last check while it is held, else a check of every item now, held: one check of a
+    workspace at a time, so readers that find nothing held wait for that one check and then reuse it."""
     checked = held.get(workspace_id)
     if checked is None:
         with held.checking(workspace_id):
             checked = held.get(workspace_id) or _check_and_hold(workspace_id)
-    return render(checked, locale)
+    return checked
+
+
+def current(workspace_id: UUID, locale: str) -> Dict[str, Any]:
+    """The workspace's last check while it is held, else a check now (one at a time)."""
+    return render(held_or_checked(workspace_id), locale)

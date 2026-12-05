@@ -18,7 +18,6 @@ import pytest
 from api import system_settings as settings_api
 from core.llm import auto_model_sync as sync
 from core.llm import new_agent_model
-from core.models.system_settings import SystemSettingUpdate
 
 HAIKU = ("anthropic", "claude-haiku-5-5")
 SONNET = ("anthropic", "claude-sonnet-5-5")
@@ -175,10 +174,11 @@ def restamps(monkeypatch):
     return calls
 
 
-def _put(setting, value, ctx=ADMIN, db=None):
+def _save(setting, value, ctx=ADMIN, db=None):
+    """One row changed through the bulk update, the one route that changes a setting; the session it used."""
     db = db or _SettingsDb(setting)
-    settings_api.update_system_setting(setting_id=setting.id, update_data=SystemSettingUpdate(value=value),
-                                       db=db, ctx=ctx)
+    settings_api.bulk_update_settings(
+        request=None, updates=[settings_api.BulkUpdateItem(id=setting.id, value=value)], db=db, ctx=ctx)
     return db
 
 
@@ -192,19 +192,19 @@ def test_the_two_routes_are_plain_defs_run_in_the_threadpool():
     """AGENTS.md: a route over a synchronous session is never ``async def``."""
     import inspect
 
-    assert not inspect.iscoroutinefunction(settings_api.update_system_setting)
     assert not inspect.iscoroutinefunction(settings_api.bulk_update_settings)
+    assert not inspect.iscoroutinefunction(settings_api.reset_settings_to_defaults)
 
 
 def test_a_member_who_is_not_an_admin_is_refused_before_any_move(restamps):
     with pytest.raises(settings_api.HTTPException) as raised:
-        _put(_setting("orchestrator_llm", "model", "old"), "new", ctx=MEMBER)
+        _save(_setting("orchestrator_llm", "model", "old"), "new", ctx=MEMBER)
     assert raised.value.status_code == 403 and restamps == []
 
 
 @pytest.mark.parametrize("key", ["provider", "model", "llm_provider", "llm_model"])
-def test_a_put_that_changes_the_orchestrator_route_restamps(restamps, key):
-    db = _put(_setting("orchestrator_llm", key, "old"), "new")
+def test_a_save_that_changes_the_orchestrator_route_restamps(restamps, key):
+    db = _save(_setting("orchestrator_llm", key, "old"), "new")
     assert restamps == [db] and db.committed == 2                      # the setting, then the moves
 
 
@@ -213,8 +213,8 @@ def test_a_put_that_changes_the_orchestrator_route_restamps(restamps, key):
     ("orchestrator_llm", "temperature", "0.7", "0.2"),                       # not the route
     ("system_llm", "model", "google/gemini-2.5-flash", "claude-haiku-5-5"),  # another tier
 ])
-def test_a_put_that_leaves_the_orchestrator_route_does_not(restamps, category, key, old, new):
-    _put(_setting(category, key, old), new)
+def test_a_save_that_leaves_the_orchestrator_route_does_not(restamps, category, key, old, new):
+    _save(_setting(category, key, old), new)
     assert restamps == []
 
 
@@ -243,9 +243,24 @@ def test_a_failed_restamp_puts_the_setting_back_so_the_same_save_retries(monkeyp
     setting = _setting("orchestrator_llm", "model", "old")
     db = _SettingsDb(setting)
     with pytest.raises(settings_api.HTTPException) as raised:
-        _put(setting, "new", db=db)
+        _save(setting, "new", db=db)
     assert raised.value.status_code == 500 and raised.value.detail == settings_api.RESTAMP_UNDONE
     assert setting.value == "old" and db.rolled_back == 1 and db.committed == 2   # saved, then undone
+
+
+def test_a_failed_restamp_puts_back_who_set_the_setting_and_when(monkeypatch):
+    """A row nobody had set here is not left reading as set here: ``set_at`` and ``set_by`` go back too."""
+    monkeypatch.setattr(sync, "restamp_inheriting_auto_agents", _boom)
+    never_set = _setting("orchestrator_llm", "model", "old")
+    with pytest.raises(settings_api.HTTPException):
+        _save(never_set, "new")
+    assert (never_set.value, never_set.set_at, never_set.set_by) == ("old", None, None)
+
+    set_before = _setting("orchestrator_llm", "model", "old")
+    set_before.set_at, set_before.set_by = STAMP, 42
+    with pytest.raises(settings_api.HTTPException):
+        _save(set_before, "new")
+    assert (set_before.value, set_before.set_at, set_before.set_by) == ("old", STAMP, 42)
 
 
 class _UndoFailsDb(_SettingsDb):
@@ -259,7 +274,7 @@ def test_when_the_undo_fails_too_the_admin_is_told_how_to_retry(monkeypatch):
     monkeypatch.setattr(sync, "restamp_inheriting_auto_agents", _boom)
     setting = _setting("orchestrator_llm", "model", "old")
     with pytest.raises(settings_api.HTTPException) as raised:
-        _put(setting, "new", db=_UndoFailsDb(setting))
+        _save(setting, "new", db=_UndoFailsDb(setting))
     assert raised.value.detail == settings_api.RESTAMP_FAILED
 
 

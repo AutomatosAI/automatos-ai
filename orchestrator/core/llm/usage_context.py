@@ -98,9 +98,12 @@ def usage_scope(
     ):
         if value is not None:
             merged[key] = value
+    from core.services.prompt_registry import collect_prompt_reads  # imported here: that package reads this module
+
     token = _scope_var.set(merged)
     try:
-        yield merged
+        with collect_prompt_reads():  # a stored prompt read in the block is booked on its model call (PRD-294 §4.4)
+            yield merged
     finally:
         try:
             _scope_var.reset(token)

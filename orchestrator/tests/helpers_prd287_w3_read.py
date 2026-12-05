@@ -26,7 +26,7 @@ from config import config
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.llm import providers as registry
-from core.models.core import Agent, LLMModel, UserApiKey, WorkspaceModel
+from core.models.core import Agent, LLMModel, User, UserApiKey, WorkspaceModel
 from core.models.openrouter_cache import OpenRouterSyncJob
 from core.models.workspaces import Workspace
 from services import provider_access
@@ -47,7 +47,7 @@ def sqlite_sessions() -> sessionmaker:
     """A session factory over a fresh in-memory database with the tables the read and the saves use."""
     engine = sqlite_engine()
     for table in (Workspace.__table__, LLMModel.__table__, WorkspaceModel.__table__, UserApiKey.__table__,
-                  Agent.__table__, OpenRouterSyncJob.__table__):
+                  Agent.__table__, OpenRouterSyncJob.__table__, User.__table__):  # users: who saved a key (US-210)
         table.create(bind=engine, checkfirst=True)
     return sessionmaker(bind=engine, expire_on_commit=False)
 

@@ -56,6 +56,8 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.composio_agent_features", optional=True),  # an agent's action switches, own agents only
     RouterSpec("api.cloud_documents", optional=True),
     RouterSpec("api.admin_prompts"),
+    RouterSpec("api.admin_prompt_cases"),  # PRD-294 US-201: a stored prompt's test cases
+    RouterSpec("api.admin_prompt_runs"),  # PRD-294 US-203: a stored prompt's test runs
     RouterSpec("api.bug_reports", optional=True),
     RouterSpec("api.widget_email", optional=True),
     RouterSpec("api.api_keys"),
@@ -63,6 +65,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.widget_marketplace"),
     RouterSpec("api.workspace_github"),
     RouterSpec("api.workspaces"),
+    RouterSpec("api.workspace_webhook_address"),  # PRD-293 US-409 — Replace the workspace's webhook address
     RouterSpec("api.activity"),
     RouterSpec("api.heartbeat"),
     RouterSpec("api.channels"),
@@ -182,6 +185,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # (/api/modules/{module_id}/pages/{page_id}...), §11.6.
     RouterSpec("api.module_pages"),
     RouterSpec("api.menu"),  # PRD-288 US-105 -- GET /api/menu: the one menu, any member
+    RouterSpec("api.settings_overview"),  # PRD-293 US-213, US-208 -- GET /api/settings/{edition,attention}: any member
     # PRD-287 US-204 -- a workspace's named Azure OpenAI deployments: list, name, change, remove
     # (/api/marketplace/llm/azure/deployments*), owners and admins, the caller's workspace only.
     RouterSpec("api.azure_deployments"),

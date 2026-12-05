@@ -17,6 +17,7 @@ Returns None only when all tiers (including LLM) fail to route.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -43,9 +44,16 @@ from core.models.routing import (
 )
 from core.routing.cache import RoutingCache, _normalize_content
 from core.services.intent_classifier import IntentClassifier
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
 from modules.context import ContextMode, ContextService
 
 _LLM_CONFIDENCE_THRESHOLD = config.ROUTING_LLM_CONFIDENCE_THRESHOLD
+# The answer the parser reads (_parse_llm_routing_response): code, appended after the stored prompt.
+_ROUTING_ANSWER_FORMAT = (
+    "Respond with ONLY a JSON object (no markdown, no explanation):\n"
+    '{"agent_id": <int>, "confidence": <float 0-1>}\n'
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +62,24 @@ def _envelope_hash(envelope: RequestEnvelope) -> str:
     """Compute a short hash for logging/deduplication."""
     raw = (_normalize_content(envelope.content) + "|" + envelope.source.value)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def classification_message(text: str, message: str, available_routes: str, semantic_hint: str) -> str:
+    """Tier 3's user message: ``text`` (the stored prompt "routing-classifier") filled in, then the answer format."""
+    return fill_prompt("routing-classifier", text, message=message, available_routes=available_routes,
+                       semantic_hint=semantic_hint) + _ROUTING_ANSWER_FORMAT
+
+
+async def router_call(db: Session, workspace_id: UUID, classification: str) -> tuple:
+    """Tier 3's model and messages: the manager first, as the prompt is sized by its route (PRD-285 §5.4), then the
+    ROUTER-mode system prompt from ContextService (identity + datetime) and ``classification`` as the user message."""
+    router_agent = SimpleNamespace(id=None, name="Universal Router", agent_type="router", persona=None,
+                                   description="Request routing and agent classification", use_custom_persona=False)
+    llm_manager = create_llm_manager(service_name="orchestrator")
+    context = await ContextService(db).build_context(mode=ContextMode.ROUTER, agent=router_agent,
+                                                     workspace_id=workspace_id, llm_manager=llm_manager)
+    return llm_manager, [{"role": "system", "content": context.system_prompt},
+                         {"role": "user", "content": classification}]
 
 
 class UniversalRouter:
@@ -640,36 +666,13 @@ class UniversalRouter:
                     (desc["description"] or "")[:100],
                 )
 
-            # Build the classification prompt (pass semantic candidates as hints)
+            # The stored prompt, read in a worker thread: a cache miss reads the database (PRD-294 §4.2)
+            routing_prompt = await asyncio.to_thread(live_prompt, "routing-classifier")
             prompt = self._build_classification_prompt(
-                envelope.content,
-                agent_descriptions,
+                routing_prompt.text, envelope.content, agent_descriptions,
                 semantic_candidates=semantic_candidates or None,
             )
-
-            # Build system prompt via ContextService (ROUTER mode: identity + datetime)
-            router_agent = SimpleNamespace(
-                id=None,
-                name="Universal Router",
-                agent_type="router",
-                description="Request routing and agent classification",
-                use_custom_persona=False,
-                persona=None,
-            )
-            # The manager first: the prompt is sized by its route (PRD-285 §5.4)
-            llm_manager = create_llm_manager(service_name="orchestrator")
-            context = await ContextService(self._db).build_context(
-                mode=ContextMode.ROUTER,
-                agent=router_agent,
-                workspace_id=envelope.workspace_id,
-                llm_manager=llm_manager,
-            )
-
-            # Call the LLM — system prompt from ContextService, classification as user message
-            messages = [
-                {"role": "system", "content": context.system_prompt},
-                {"role": "user", "content": prompt},
-            ]
+            llm_manager, messages = await router_call(self._db, envelope.workspace_id, prompt)
             response = await llm_manager.generate_response(messages)
 
             if not response or not response.content:
@@ -843,15 +846,16 @@ class UniversalRouter:
 
     @staticmethod
     def _build_classification_prompt(
+        text: str,
         content: str,
         agent_descriptions: List[Dict],
         semantic_candidates: Optional[List] = None,
     ) -> str:
-        """Build the routing prompt for the LLM.
+        """Build the routing prompt for the LLM from ``text``, the stored prompt ``routing-classifier``.
 
-        The prompt is biased toward specialized agents because AutoBrain
-        already filtered greetings, platform queries, and memory recalls.
-        Everything reaching Tier 3 is a real task that likely needs an agent.
+        ``text`` gets the message, the agent list and the semantic hint filled in; the answer
+        format the parser reads is appended after it. Everything reaching Tier 3 is a real task
+        (AutoBrain already filtered greetings, platform queries and memory recalls).
         """
         agent_lines = []
         for desc in agent_descriptions:
@@ -867,45 +871,14 @@ class UniversalRouter:
         # Semantic hints — give the LLM a head start from Tier 2.5
         semantic_hint = ""
         if semantic_candidates:
-            names = [
-                f"'{c.name}' (ID {c.id})"
-                for c in semantic_candidates[:3]
-            ]
+            names = [f"'{c.name}' (ID {c.id})" for c in semantic_candidates[:3]]
             semantic_hint = (
                 f"\nSemantic analysis suggests: {', '.join(names)}. "
                 "Consider these first, but use your judgment based on the "
                 "full agent list.\n"
             )
 
-        # PRD-58: Try PromptRegistry (admin-editable), fallback to hardcoded
-        try:
-            from core.services.prompt_registry import prompt_registry
-            custom = prompt_registry.get_raw("routing-classifier")
-            if custom:
-                return custom.format_map({
-                    "message": content,
-                    "available_routes": agents_block,
-                })
-        except Exception:
-            pass
-
-        return (
-            "You are a request router for an AI platform. The user's message "
-            "has already been screened — it is NOT a greeting, platform query, "
-            "or trivial message. It needs a specialized agent.\n\n"
-            f"User request: \"{content}\"\n\n"
-            f"Available agents:\n{agents_block}\n"
-            f"{semantic_hint}\n"
-            "Rules:\n"
-            "- Match the request to the agent whose description, tools, tags, "
-            "or apps are most relevant.\n"
-            "- Prefer a specialized agent. Only pick \"Auto\" (ID 0) if "
-            "genuinely NO specialized agent fits.\n"
-            "- High confidence (0.8-1.0) when description/tools clearly match.\n"
-            "- Medium confidence (0.5-0.8) when it's a reasonable but imperfect fit.\n\n"
-            "Respond with ONLY a JSON object (no markdown, no explanation):\n"
-            '{"agent_id": <int>, "confidence": <float 0-1>}\n'
-        )
+        return classification_message(text, content, agents_block, semantic_hint)
 
     @staticmethod
     def _parse_llm_routing_response(

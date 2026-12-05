@@ -7,6 +7,7 @@ personality, and response formatting guidance.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict, Optional
 
@@ -21,6 +22,17 @@ WIDGET_CHAT_NOTE = (
 )
 
 logger = logging.getLogger(__name__)
+
+# The stored prompts Auto's chat prompt is built from (PRD-294 §4.2). ``AutomatosPersonality`` reads
+# each where it uses it, on the event loop; they are read first in a worker thread
+# (``prompt_registry.prompts_read_off_loop``), and the build answers each from that read: no store read
+# on the event loop, even when the cache's life ends between the read and the build.
+_EXECUTION_POLICY_SLUG = "auto-execution-policy"
+_CHAT_SLUGS = (
+    "chatbot-friendly", "chatbot-professional", "chatbot-technical", "auto-base", "auto-tools",
+    "auto-platform-skill", "auto-memory-rules", "auto-what-i-avoid", "auto-owner-rules", "auto-how-i-respond",
+    _EXECUTION_POLICY_SLUG,
+)
 
 
 class IdentitySection(BaseSection):
@@ -41,11 +53,20 @@ class IdentitySection(BaseSection):
     max_tokens: Optional[int] = None
 
     async def render(self, ctx: SectionContext) -> str:  # noqa: C901
-        """Build the identity block for the system prompt."""
+        """Build the identity block for the system prompt.
+
+        The stored prompt it sends (PRD-294 §4.2: "auto-execution-policy" and Auto's chat prompts in
+        chat, "agent-identity" elsewhere) is read live for each build, in a worker thread: on a cache
+        miss the read goes to the database, never on the event loop.
+        """
         try:
+            from core.services.prompt_registry import live_prompt, prompts_read_off_loop
+
             if ctx.kwargs.get("personality"):
-                return self._build_chatbot_identity(ctx)
-            return self._build(ctx)
+                async with prompts_read_off_loop(_CHAT_SLUGS) as read:
+                    return self._build_chatbot_identity(ctx, read[_EXECUTION_POLICY_SLUG].text)
+            agent_identity = await asyncio.to_thread(live_prompt, "agent-identity")
+            return self._build(ctx, agent_identity.text)
         except Exception:
             logger.exception("IdentitySection.render failed — returning minimal identity")
             agent_name = getattr(ctx.agent, "name", "Agent") if ctx.agent else "Agent"
@@ -55,43 +76,36 @@ class IdentitySection(BaseSection):
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _build(self, ctx: SectionContext) -> str:
-        """Basic identity for non-chatbot modes (task_execution, heartbeat, etc.)."""
+    def _build(self, ctx: SectionContext, agent_identity: str) -> str:
+        """Basic identity for non-chatbot modes (task_execution, heartbeat, etc.): ``agent_identity``,
+        the live text of the stored prompt "agent-identity" (PRD-294 §4.2), filled with the agent's
+        name, role, workspace, description and persona (custom prompt or DB persona relationship)."""
         agent = ctx.agent
         agent_name = getattr(agent, "name", "Agent") if agent else "Agent"
         agent_type = getattr(agent, "agent_type", "assistant") if agent else "assistant"
         description = getattr(agent, "description", None) if agent else None
-        workspace_name = ctx.workspace_name or ctx.workspace_id
-
-        parts: list[str] = [
-            f"You are {agent_name}, an AI agent on the Automatos platform.",
-            f"Your role: {agent_type}",
-            f"Workspace: {workspace_name}",
-        ]
-
-        if description:
-            parts.append(f"\n{description}")
-
-        # Persona (custom prompt or DB persona relationship)
         persona_text = self._get_persona_text(agent)
-        if persona_text:
-            parts.append(f"\n## Persona & Communication Style\n{persona_text}")
 
-        # Response formatting guidance
-        parts.append(
-            "\n## Response Formatting\n"
-            "When you receive API/tool results:\n"
-            "- Synthesize data into clear, human-friendly prose — do NOT dump raw JSON\n"
-            "- Use bullet points or short paragraphs for a non-technical reader"
+        return self.agent_identity(
+            agent_identity,
+            agent_name=agent_name, agent_type=agent_type, workspace_name=ctx.workspace_name or ctx.workspace_id,
+            description_block=f"\n\n{description}" if description else "",
+            persona_block=f"\n\n## Persona & Communication Style\n{persona_text}" if persona_text else "",
         )
 
-        content = "\n".join(parts)
+    def agent_identity(self, text: str, **values: Any) -> str:
+        """``text`` (the stored prompt "agent-identity", or a prompt test's draft) filled with ``values``, the
+        contract's five names, then cut to ``max_tokens`` when the section has one."""
+        from core.services.prompt_contracts import fill_prompt
+
+        content = fill_prompt("agent-identity", text, **values)
         if self.max_tokens:
             content = self.truncate(content, self.max_tokens)
         return content
 
-    def _build_chatbot_identity(self, ctx: SectionContext) -> str:
-        """Full chatbot personality prompt via AutomatosPersonality.
+    def _build_chatbot_identity(self, ctx: SectionContext, execution_policy: str) -> str:
+        """Full chatbot personality prompt via AutomatosPersonality, ending with ``execution_policy``
+        (the live text of the stored prompt "auto-execution-policy", PRD-294 §4.2).
 
         Replaces the call to ``get_happy_system_prompt()`` in the old
         chatbot path.  Includes base identity, platform skill, tool
@@ -148,15 +162,8 @@ class IdentitySection(BaseSection):
         if persona_text and not auto:
             parts.append(f"\n## Persona & Communication Style\n{persona_text}")
 
-        # Execution policy — always on for chatbot mode
-        parts.append(
-            "\n## Execution Policy\n"
-            "If the user requests multiple distinct tasks, you may call tools "
-            "multiple times to complete ALL tasks before producing your final answer. "
-            "Prefer data-gathering (read/list/fetch) steps before side-effect "
-            "(send/post/create/update) steps. "
-            "Only send/post after you have the final content to send."
-        )
+        # Execution policy — always on for chatbot mode: the stored prompt's live text (PRD-294 §4.2)
+        parts.append(execution_policy)
         if visitor:
             # Last, so it is the most recent thing the identity says.
             parts.append(WIDGET_CHAT_NOTE)

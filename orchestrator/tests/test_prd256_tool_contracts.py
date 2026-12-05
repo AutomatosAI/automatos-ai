@@ -346,9 +346,10 @@ def test_a_write_held_for_the_owners_click_is_waiting_not_refused():
 
 def test_autos_prompt_carries_the_same_one_rule():
     from consumers.chatbot.personality import AutomatosPersonality
-    from services.brief_facts import AUTO_OWNER_RULES, REFUSED_WRITE_RULE
+    from core.services.prompt_contracts import get_contract
+    from services.brief_facts import REFUSED_WRITE_RULE
 
-    assert REFUSED_WRITE_RULE in AUTO_OWNER_RULES
+    assert REFUSED_WRITE_RULE in get_contract("auto-owner-rules").default
     assert REFUSED_WRITE_RULE in AutomatosPersonality.get_anti_patterns()
     # one rule, one home: no nudge repeats it (P256-FIX-N15-1: the refusal is said in the not-done line)
     nudges = (ORCH / "modules" / "tools" / "execution" / "nudges.py").read_text()

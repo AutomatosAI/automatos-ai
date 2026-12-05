@@ -179,6 +179,16 @@ describe('Settings → Logging, the format', () => {
   })
 })
 
+describe('Settings → Logging, the format with no value', () => {
+  it('reads Text, the default, and names no structured format', async () => {
+    answer(LEVEL(), FORMAT({ value: null, default_value: null, source: 'default', locked: false }))
+    renderSection()
+    await picker()
+    expect(within(screen.getByTestId('log-format-row')).getByTestId('setting-row-value')).toHaveTextContent('Text')
+    expect(screen.queryByText(/structured/i)).toBeNull()
+  })
+})
+
 describe('Settings → Logging, a failed read', () => {
   it('shows the failed card with Retry and no form; Retry reads again', async () => {
     system.getSettingsByCategory.mockRejectedValue(new Error('offline'))

@@ -35,9 +35,26 @@ from modules.memory.write_contract import (  # noqa: F401  (re-export)
     build_memory_metadata,
     violates_exclusions,
 )
-from modules.context.remembered_figures import leaves_counted_figures_out  # F316 (night 9b)
+from modules.context.remembered_figures import DISTILL_RULE  # F316 (night 9b)
 from modules.context.earlier_conversations import recalled_block  # P256-FIX-N13-5 (F412)
+from modules.memory.memory_profiles import Profile, profile_block
 from modules.memory.remembered_receipts import remembers_the_receipts, the_record_beside_the_reply  # PRD-256 US-003
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
+
+# What the distiller is sent after the stored prompt "memory-distill" (PRD-294 §4.2), always in this order: the
+# counted-figures rule, the answer format ``_parse_distilled_facts`` reads, the exchange, the closing line.
+DISTILL_ANSWER_FORMAT = (
+    "Return ONLY a JSON array of objects {\"fact\": str, \"type\": str, \"importance\": number}. "
+    "If nothing durable is worth keeping, return an empty array []."
+)
+DISTILL_CUE = "Typed durable facts (JSON array):"
+
+
+@the_record_beside_the_reply  # PRD-256 US-003: with the turn's receipts, the record of actions beside the reply
+def _distill_exchange(user_message: str, assistant_response: str) -> str:
+    """The exchange the distiller reads, as the person and the model wrote it."""
+    return f"User: {user_message}\nAssistant: {assistant_response}"
 
 
 @dataclass
@@ -616,11 +633,11 @@ class SmartMemoryManager:
               NOTHING on failure (no raw-exchange fallback) — the L2 transcript
               still preserves the verbatim turn.
         """
-        from modules.memory.memory_profiles import distillation_profile, with_profile
+        from modules.memory.memory_profiles import distillation_profile
 
         # Wave 4: the agent's (else the workspace's) memory profile says what counts as a fact here.
         profile = await distillation_profile(workspace_id, agent_id)
-        prompt = with_profile(self._build_distill_prompt(user_message, assistant_response), profile)
+        prompt = await asyncio.to_thread(self._build_distill_prompt, user_message, assistant_response, profile)
         try:
             # Imported here (not at module top) so tests can monkeypatch
             # ``core.llm.create_llm_manager`` and have it take effect per call.
@@ -649,56 +666,20 @@ class SmartMemoryManager:
         return self._parse_distilled_facts(content)
 
     @staticmethod
-    @the_record_beside_the_reply  # PRD-256 US-003: the record of actions, told apart from the reply
-    @leaves_counted_figures_out  # F316 (night 9b): a counted figure is not a durable fact
-    def _build_distill_prompt(user_message: str, assistant_response: str) -> str:
-        """Prompt for typed operational memory (PRD-159 S1).
-
-        No transient-event exclusion: tool outcomes, task/mission learnings and
-        playbook patterns are exactly the operational memories we now WANT. The
-        ``type`` field classifies them instead of a blanket ban filtering them
-        out.
-        """
-        return (
-            "You are curating long-term memory for an AI assistant (\"Auto\"). "
-            "From the single chat exchange below, extract durable facts worth "
-            "remembering for future work — both operational knowledge (what a "
-            "tool call revealed, what a mission/task taught, a reusable playbook "
-            "pattern) and stable knowledge about the user, their business, their "
-            "domain, and their preferences.\n\n"
-            "Classify each fact with a `type` from this taxonomy:\n"
-            "- tool_outcome: a notable result of a tool/integration call "
-            "(a failure + its cause, an auth quirk, a rate limit, a new channel/"
-            "record id, a schema surprise)\n"
-            "- task_learning: what was learned from a mission or task succeeding "
-            "or failing\n"
-            "- playbook_pattern: a reusable pattern/approach surfaced while "
-            "working\n"
-            "- user_fact: a stable fact about the user\n"
-            "- business_fact: a stable fact about their business or domain\n"
-            "- preference: a stated preference (tone, format, tools, cadence)\n"
-            "- procedure: a how-to or standing instruction for getting something "
-            "done\n"
-            "- decision: a decision that was made, with its reason when stated "
-            "(\"we decided X because Y\")\n"
-            "- open_loop: something left unresolved or promised that should be "
-            "picked back up later\n"
-            "- thread_summary: a summary of where a whole conversation thread "
-            "got to (rare in a single exchange — prefer the specific types)\n\n"
-            "Write each `fact` as a standalone, third-person statement that makes "
-            "sense without the surrounding conversation. Preserve specifics "
-            "(names, standards, numbers, ids, spellings). Set `importance` in "
-            "[0,1] (0.8+ = load-bearing, 0.3 = minor). Skip pure pleasantries and "
-            "chit-chat with no durable content. NEVER extract secrets, "
-            "credentials, passwords, API keys or tokens, card or bank numbers, "
-            "or one-time codes — leave such content out entirely.\n\n"
-            "Return ONLY a JSON array of objects "
-            "{\"fact\": str, \"type\": str, \"importance\": number}. "
-            "If nothing durable is worth keeping, return an empty array [].\n\n"
-            f"User: {user_message}\n"
-            f"Assistant: {assistant_response}\n\n"
-            "Typed durable facts (JSON array):"
-        )
+    def _build_distill_prompt(user_message: str, assistant_response: str, profile: Optional[Profile] = None,
+                              text: Optional[str] = None, memory_profile: Optional[str] = None) -> str:
+        """Prompt for typed operational memory (PRD-159 S1): the stored prompt "memory-distill" as it is live now
+        (PRD-294 §4.2), the memory profile filled in at {memory_profile} (Wave 4; nothing for ``general``), then,
+        placed by code: F316's counted-figures rule, the answer format, the exchange (PRD-256 US-003: the record
+        of actions beside the reply when the turn has receipts) and the closing line. The person's and the model's
+        words are never filled. ``text`` and ``memory_profile``, when given, are a prompt test's draft and block
+        (§4.5). Reads the store on a cache miss: call it off the event loop."""
+        text = live_prompt("memory-distill").text if text is None else text
+        if memory_profile is None:
+            memory_profile = f"{profile_block(profile)}\n\n" if profile is not None else ""
+        rules = fill_prompt("memory-distill", text, memory_profile=memory_profile)
+        exchange = _distill_exchange(user_message, assistant_response)
+        return f"{rules}\n\n{DISTILL_RULE}\n\n{DISTILL_ANSWER_FORMAT}\n\n{exchange}\n\n{DISTILL_CUE}"
 
     @staticmethod
     def _parse_distilled_facts(content: str) -> Optional[List[Dict[str, Any]]]:

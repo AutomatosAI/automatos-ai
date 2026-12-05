@@ -39,6 +39,7 @@ closes by outcome (v1 semantics) instead of blocking the watch forever.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -48,6 +49,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from config import Config
+from core.services.prompt_registry import live_prompt
 from modules.coordination.verification import (
     _extract_judge_json,
     _select_verifier_model,
@@ -182,26 +184,9 @@ def _compact(value: Any, limit: int = EXCERPT_CHARS) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Judge prompt
+# Judge prompt: the system prompt is the stored prompt "run-judge" (PRD-294
+# §4.2); the JSON shape the parser reads is the user prompt's, code.
 # ---------------------------------------------------------------------------
-
-_RUN_JUDGE_SYSTEM_PROMPT = """\
-You are a business-quality reviewer for an AI agent platform. You review the
-FINAL OUTPUT of a completed unit of work (a mission or a playbook run)
-against the intent it was launched with, from the perspective of the person
-who asked for it.
-
-Rules:
-- Score each dimension 0.0 to 1.0, absolute (not relative to other runs).
-- business_usefulness: would the requester act on this as delivered?
-- completeness: does it cover everything the intent asked for?
-- evidence_quality: are claims grounded/attributed rather than asserted?
-- clarity: is it immediately understandable without cleanup?
-- actionability: are next steps / conclusions concrete and usable?
-- Shorter is not worse; longer is not better.
-- List concrete caveats the requester should know before trusting the output.
-- Return ONLY a single JSON object (no markdown, no prose outside JSON).
-"""
 
 
 def _inputs_section(inputs: Optional[Dict[str, Any]]) -> str:
@@ -580,8 +565,9 @@ class RunVerdictService:
             or "Deliver the launched work successfully."
         )
         prompt = build_run_judge_prompt(success_criteria=criteria, bundle=bundle)
+        system_prompt = await asyncio.to_thread(live_prompt, "run-judge")  # a store read, off the loop
         messages = [
-            {"role": "system", "content": _RUN_JUDGE_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt.text},
             {"role": "user", "content": prompt},
         ]
 

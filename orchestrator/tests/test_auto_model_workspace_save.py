@@ -250,6 +250,8 @@ def test_a_failed_restamp_after_a_reset_puts_every_setting_back(monkeypatch):
         _reset([model, temperature])
     assert raised.value.status_code == 500 and raised.value.detail == sync.RESTAMP_UNDONE
     assert (model.value, temperature.value) == ("openai/gpt-5.5", "0.2")
+    # both were set here before the reset cleared the marks: the undo puts the marks back too
+    assert [(s.set_at, s.set_by) for s in (model, temperature)] == [(STAMP, None), (STAMP, None)]
 
 
 def test_the_failure_message_hands_the_admin_no_command():
@@ -297,6 +299,7 @@ def test_a_failed_restamp_through_the_tool_puts_the_setting_back(monkeypatch):
     result, _ = _tool(setting, "claude-haiku-5-5")
     assert result == {"success": False, "error": sync.RESTAMP_UNDONE}
     assert setting.value == "openai/gpt-5.5"
+    assert (setting.set_at, setting.set_by) == (None, None)  # never set here, so not left reading as set here
 
 
 # ── GET /api/models/platform-default ────────────────────────────────────────

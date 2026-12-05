@@ -20,12 +20,15 @@
 
 The revision ``prd287_w1_key_state_and_facts_20261202`` adds the first two with ``IF NOT EXISTS``;
 ``prd287_w2_suggested_model_20261202`` adds ``is_suggested`` and its index the same way, and
-``prd287_w4_key_tried_at_20261203`` adds ``check_tried_at``.
+``prd287_w4_key_tried_at_20261203`` adds ``check_tried_at``. ``prd293_w2b_set_by_20261205`` adds the key's
+``set_at`` and ``set_by`` (PRD-293 US-210).
 """
 from __future__ import annotations
 
 from sqlalchemy import Boolean, Column, DateTime, Index, String, false, text
 from sqlalchemy.dialects.postgresql import JSONB
+
+from core.models.secret_set import SecretSetColumns
 
 KEY_WORKS = "works"
 KEY_REFUSED = "refused"
@@ -35,8 +38,9 @@ CHECK_STATUS_LENGTH = 20
 CHECK_MESSAGE_LENGTH = 300
 
 
-class UserApiKeyCheckColumns:
-    """Declarative mixin: whether a workspace's key works, when that was checked, and what was said."""
+class UserApiKeyCheckColumns(SecretSetColumns):
+    """Declarative mixin: whether a workspace's key works, when that was checked, and what was said; and,
+    from :class:`SecretSetColumns` (PRD-293 US-210), when a person set the key and who."""
 
     check_status = Column(String(CHECK_STATUS_LENGTH), nullable=False, default=KEY_NOT_CHECKED,
                           server_default=KEY_NOT_CHECKED)

@@ -197,9 +197,8 @@ class LLMUsage(Base):
     ask_id = Column(String(64), nullable=True)
     charge_class = Column(String(16), nullable=True)
     request_type = Column(String(50))  # chat, agent, recipe, routing, embedding
-
-    # Token usage. ``input_tokens`` is the FULL prompt (fresh + cached + written)
-    # on every provider; the two cache counters are its breakdown (2026-09-09).
+    prompt_versions = Column(JSONB, nullable=True)  # PRD-294: the stored prompts the call sent, slug -> version
+    # Token usage: ``input_tokens`` is the FULL prompt (fresh + cached + written) on every provider; the cache counters break it down.
     input_tokens = Column(Integer, nullable=False)
     output_tokens = Column(Integer, nullable=False)
     total_tokens = Column(Integer, nullable=False)

@@ -140,8 +140,9 @@ def _embeddings(_db: Session, _workspace_id: uuid.UUID) -> ProviderNames:
 
 
 def _reranker(_db: Session, _workspace_id: uuid.UUID) -> ProviderNames:
-    """(d) Cohere, when RAG reranking is on and the reranker has a key (presence: ``is_available``)."""
-    if not (config.RAG_RERANK_ENABLED and rerank_manager.get_rerank_manager().is_available()):
+    """(d) Cohere, when reranking is on (``embeddings.rerank_enabled``) and the reranker has a key
+    (presence: ``is_available``)."""
+    if not (rerank_manager.reranking_on() and rerank_manager.get_rerank_manager().is_available()):
         return {}
     return _registry_names([RERANK_PROVIDER_SLUG])
 

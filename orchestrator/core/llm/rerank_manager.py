@@ -6,6 +6,18 @@ Singleton manager for document reranking using Cohere's Rerank API.
 Uses httpx (already in requirements) — no cohere SDK dependency.
 
 Graceful degradation: if no API key configured, returns documents unchanged.
+
+Where reranking reads its settings (PRD-293 D14):
+
+* **The switch** (``reranking_on``): ``embeddings.rerank_enabled``, read through the settings resolver; on
+  when no row holds a value.
+* **The key** (``rerank_key``): the install's Cohere key in the install key store
+  (``core.llm.install_credentials``, saved by ``PUT /api/keys/platform``); else the
+  ``backend_api_keys.cohere_api_key`` row an upgrade kept (``prd293_w2_rerank_key_20261205`` moves it to
+  the store when it can); else ``COHERE_API_KEY``. Read on every call: the store caches it and a save
+  clears that cache (``install_credentials.forget``), so a saved key applies without a restart.
+* **The model** (``RerankManager.model``): ``embeddings.rerank_model``, else ``RAG_RERANK_MODEL``, read on
+  every call.
 """
 
 import asyncio
@@ -23,6 +35,15 @@ logger = logging.getLogger(__name__)
 
 COHERE_RERANK_URL = config.COHERE_RERANK_URL
 COHERE_DOC_CHAR_LIMIT = 4096
+CLIENT_TIMEOUT_SECONDS = 30.0
+
+RERANK_PROVIDER = "cohere"
+SETTINGS_CATEGORY = "embeddings"
+SWITCH_KEY = "rerank_enabled"
+MODEL_KEY = "rerank_model"
+# The row an upgrade keeps when it cannot move the key to the install key store.
+KEPT_KEY_CATEGORY = "backend_api_keys"
+KEPT_KEY = "cohere_api_key"
 
 
 @dataclass
@@ -32,77 +53,61 @@ class RerankResult:
     relevance_score: float
 
 
+def reranking_on() -> bool:
+    """Whether retrieval reranks: ``embeddings.rerank_enabled`` through the settings resolver, on when no row
+    holds a value."""
+    from core.settings_register.resolver import setting_value
+
+    return bool(setting_value(SETTINGS_CATEGORY, SWITCH_KEY, None, True))
+
+
+def rerank_key() -> Optional[str]:
+    """The key reranking calls Cohere with, or None: the install key store's Cohere key, else the
+    ``backend_api_keys.cohere_api_key`` row, else ``COHERE_API_KEY``. Never logged."""
+    from core.llm import install_credentials
+    from core.llm import manager
+
+    stored = install_credentials.install_key(RERANK_PROVIDER)
+    if stored is not None:
+        return stored[1]
+    kept = manager.get_system_setting(KEPT_KEY_CATEGORY, KEPT_KEY)
+    if kept and str(kept).strip():
+        return str(kept)
+    return config.COHERE_API_KEY or None
+
+
+def rerank_model() -> str:
+    """The rerank model calls go to: ``embeddings.rerank_model``, else ``RAG_RERANK_MODEL``."""
+    from core.settings_register.resolver import setting_value
+
+    return str(setting_value(SETTINGS_CATEGORY, MODEL_KEY, None, config.RAG_RERANK_MODEL))
+
+
+def _identity(document_count: int, top_n: int) -> List[RerankResult]:
+    """The input order, unscored: what a rerank that cannot run answers."""
+    return [RerankResult(index=i, relevance_score=0.0) for i in range(min(top_n, document_count))]
+
+
 class RerankManager:
     """Singleton reranker using Cohere Rerank API."""
 
     def __init__(self):
-        self._api_key: Optional[str] = None
-        # Model default lives in config (PRD-188 S1) — resolved at construction
-        # (the singleton is lazy), never at module import.
-        self._model: str = config.RAG_RERANK_MODEL
-        self._loaded = False
         self._client: Optional[httpx.AsyncClient] = None
         self._client_loop: Optional[asyncio.AbstractEventLoop] = None
 
-    def _load_config(self):
-        """Lazy-load API key and model from system_settings, fallback to env."""
-        if self._loaded:
-            return
-
-        # Try system_settings first
-        try:
-            from core.database.database import SessionLocal
-            from core.models.system_settings import SystemSetting
-
-            db = SessionLocal()
-            try:
-                key_setting = db.query(SystemSetting).filter(
-                    SystemSetting.key == "cohere_api_key"
-                ).first()
-                if key_setting and key_setting.value:
-                    self._api_key = key_setting.value
-
-                # PRD-197 S2: PRD-136 renamed the row to (embeddings,
-                # rerank_model); the old key missed on every read, silently
-                # pinning the model to config regardless of the admin's choice.
-                model_setting = db.query(SystemSetting).filter(
-                    SystemSetting.category == "embeddings",
-                    SystemSetting.key == "rerank_model",
-                ).first()
-                if model_setting and model_setting.value:
-                    self._model = model_setting.value
-            finally:
-                db.close()
-        except Exception:
-            pass
-
-        # Env var fallback for API key
-        if not self._api_key:
-            self._api_key = config.COHERE_API_KEY
-
-        self._loaded = True
-
-        if self._api_key:
-            logger.info(f"RerankManager configured: model={self._model}")
-        else:
-            logger.debug("RerankManager: no Cohere API key found, reranking disabled")
-
     @property
     def model(self) -> str:
-        """The rerank model calls go to: ``embeddings.rerank_model``, else ``RAG_RERANK_MODEL``
-        (PRD-285 US-203 reads it for "where model calls go")."""
-        self._load_config()
-        return self._model
+        """The rerank model calls go to (PRD-285 US-203 reads it for "where model calls go")."""
+        return rerank_model()
 
     def is_available(self) -> bool:
         """Check if reranking is available (API key configured and allowed by install policy)."""
         from core.llm.model_policy_install import check_install_provider
 
-        allowed, _reason = check_install_provider("cohere")
+        allowed, _reason = check_install_provider(RERANK_PROVIDER)
         if not allowed:
             return False
-        self._load_config()
-        return bool(self._api_key)
+        return bool(rerank_key())
 
     def _get_client(self) -> httpx.AsyncClient:
         # httpx binds a client's connection pool to the loop its connections
@@ -118,7 +123,7 @@ class RerankManager:
             or self._client.is_closed
             or self._client_loop is not loop
         ):
-            self._client = httpx.AsyncClient(timeout=30.0)
+            self._client = httpx.AsyncClient(timeout=CLIENT_TIMEOUT_SECONDS)
             self._client_loop = loop
         return self._client
 
@@ -136,74 +141,56 @@ class RerankManager:
         """
         from core.llm.model_policy_install import check_install_provider
 
-        allowed, reason = check_install_provider("cohere")
+        allowed, reason = check_install_provider(RERANK_PROVIDER)
         if not allowed:
             logger.info("RerankManager disabled under active install model policy: %s", reason)
-            return [
-                RerankResult(index=i, relevance_score=0.0)
-                for i in range(min(top_n, len(documents)))
-            ]
-        self._load_config()
+            return _identity(len(documents), top_n)
+        api_key = rerank_key()
+        if not api_key or not documents:
+            return _identity(len(documents), top_n)
 
-        if not self._api_key or not documents:
-            return [
-                RerankResult(index=i, relevance_score=0.0)
-                for i in range(min(top_n, len(documents)))
-            ]
-
-        # Truncate docs to Cohere's per-doc limit
-        truncated_docs = [doc[:COHERE_DOC_CHAR_LIMIT] for doc in documents]
-
+        model = rerank_model()
         started = time.monotonic()
         try:
-            client = self._get_client()
-            response = await client.post(
-                COHERE_RERANK_URL,
-                headers={
-                    "Authorization": f"Bearer {self._api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": self._model,
-                    "query": query,
-                    "documents": truncated_docs,
-                    "top_n": min(top_n, len(truncated_docs)),
-                },
+            data = await self._post(api_key, model, query, documents, top_n)
+            self._record_usage(model, data, len(documents), started)
+            results = sorted(
+                (RerankResult(index=item["index"], relevance_score=item["relevance_score"])
+                 for item in data.get("results", [])),
+                key=lambda r: r.relevance_score, reverse=True,
             )
-            response.raise_for_status()
-            data = response.json()
-            self._record_usage(data, len(documents), started)
-
-            results = [
-                RerankResult(
-                    index=item["index"],
-                    relevance_score=item["relevance_score"],
-                )
-                for item in data.get("results", [])
-            ]
-            results.sort(key=lambda r: r.relevance_score, reverse=True)
-
-            logger.info(
-                f"Reranked {len(documents)} candidates via Cohere {self._model}, "
-                f"returning top {len(results)}"
-            )
-            return results
-
         except httpx.HTTPStatusError as e:
             logger.warning(f"Cohere rerank API error: {e.response.status_code} {e.response.text[:200]}")
-            self._record_usage(None, len(documents), started, error=f"HTTP {e.response.status_code}")
-            return [
-                RerankResult(index=i, relevance_score=0.0)
-                for i in range(min(top_n, len(documents)))
-            ]
-        except Exception as e:
-            logger.warning(f"Reranking failed: {e}")
-            return [
-                RerankResult(index=i, relevance_score=0.0)
-                for i in range(min(top_n, len(documents)))
-            ]
+            self._record_usage(model, None, len(documents), started, error=f"HTTP {e.response.status_code}")
+            return _identity(len(documents), top_n)
+        except Exception:
+            logger.exception("Reranking failed; the documents keep their order")
+            return _identity(len(documents), top_n)
+        logger.info(f"Reranked {len(documents)} candidates via Cohere {model}, returning top {len(results)}")
+        return results
 
-    def _record_usage(self, data: Optional[dict], document_count: int, started: float, error: Optional[str] = None) -> None:
+    async def _post(self, api_key: str, model: str, query: str, documents: List[str], top_n: int) -> dict:
+        """One call to Cohere's rerank API, each document cut to Cohere's limit; its JSON answer."""
+        truncated_docs = [doc[:COHERE_DOC_CHAR_LIMIT] for doc in documents]
+        response = await self._get_client().post(
+            COHERE_RERANK_URL,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "query": query,
+                "documents": truncated_docs,
+                "top_n": min(top_n, len(truncated_docs)),
+            },
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def _record_usage(
+        self, model: str, data: Optional[dict], document_count: int, started: float, error: Optional[str] = None,
+    ) -> None:
         """Book the call in ``llm_usage`` (2026-09-09 analytics). Cohere reports
         ``meta.billed_units.search_units``; one query over ≤100 documents is one
         unit, so a missing meta still books the units the request implies."""
@@ -216,8 +203,8 @@ class RerankManager:
             if units <= 0 and error is None:
                 units = max(1, -(-document_count // 100))
             UsageTracker.track_rerank(
-                provider="cohere",
-                model_id=self._model,
+                provider=RERANK_PROVIDER,
+                model_id=model,
                 search_units=units,
                 usd_per_1k_units=float(config.COHERE_RERANK_USD_PER_1K_SEARCHES),
                 latency_ms=int((time.monotonic() - started) * 1000),
@@ -226,11 +213,6 @@ class RerankManager:
             )
         except Exception as exc:  # noqa: BLE001 — never fail a rerank over its receipt
             logger.debug("rerank usage not recorded: %s", exc)
-
-    def reload_config(self):
-        """Force reload configuration (e.g. after settings change)."""
-        self._loaded = False
-        self._load_config()
 
 
 # Thread-safe singleton

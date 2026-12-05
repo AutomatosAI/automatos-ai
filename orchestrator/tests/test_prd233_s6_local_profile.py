@@ -16,6 +16,10 @@ had for names. Pins:
   invalidated, next session carries the new name); email is read-only (422);
   no markup / no non-http avatar / no blank username (422); username clash
   (409); saas PUT is 403 "managed by your identity provider".
+* PRD-293 US-215 — on the local edition any member (``members:read``, every
+  role) edits their OWN row: the write lands on the caller's row only, the
+  body cannot name another person or a workspace field, and the hosted and
+  enterprise editions stay read-only (403).
 * greeting — ``resolve_known_user_name`` reads ``users.name`` by the INTEGER id
   (blank → None); ``atom_identity_clause`` mirrors the personality wording and
   is empty when unknown; IdentitySection renders "talking to <name>" from the
@@ -56,6 +60,8 @@ if str(_ORCH) not in sys.path:
 
 import api.profile as profile_mod  # noqa: E402
 import core.auth.hybrid as hybrid  # noqa: E402
+import core.auth.workspace_permission as workspace_permission  # noqa: E402
+from config import config as app_config  # noqa: E402
 from core.auth.dependencies import RequestContext, UserContext  # noqa: E402
 from core.database.database import get_db  # noqa: E402
 from core.models.core import User  # noqa: E402
@@ -262,8 +268,8 @@ async def test_missing_row_is_not_cached(local_lane, monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_get_profile_local_reflects_the_operator_row(users_db, monkeypatch):
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "local")
-    monkeypatch.setattr(profile_mod.config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
     client = _client(users_db, _local_ctx())
 
     resp = client.get("/api/profile")
@@ -280,8 +286,8 @@ def test_get_profile_local_reflects_the_operator_row(users_db, monkeypatch):
 
 
 def test_put_then_get_round_trip_and_cache_invalidation(users_db, monkeypatch):
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "local")
-    monkeypatch.setattr(profile_mod.config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
     invalidations = []
     monkeypatch.setattr(profile_mod, "invalidate_local_operator_cache", lambda: invalidations.append(1))
     client = _client(users_db, _local_ctx())
@@ -305,8 +311,8 @@ def test_put_then_get_round_trip_and_cache_invalidation(users_db, monkeypatch):
 async def test_put_name_reaches_the_next_session(local_lane, monkeypatch):
     """End to end inside the process: the hybrid lane cached the seeded name;
     PUT invalidates; the very next anonymous request carries the new name."""
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "local")
-    monkeypatch.setattr(profile_mod.config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
     first = await hybrid.get_request_context_hybrid(_anonymous_request())
     assert first.user.raw_claims["name"] == SEEDED_NAME
 
@@ -318,8 +324,8 @@ async def test_put_name_reaches_the_next_session(local_lane, monkeypatch):
 
 
 def test_put_partial_update_leaves_other_fields_alone(users_db, monkeypatch):
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "local")
-    monkeypatch.setattr(profile_mod.config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
     client = _client(users_db, _local_ctx())
 
     assert client.put("/api/profile", json={"username": "solo"}).status_code == 200
@@ -329,8 +335,8 @@ def test_put_partial_update_leaves_other_fields_alone(users_db, monkeypatch):
 
 
 def test_put_blank_name_clears_it_so_the_greeting_falls_back(users_db, monkeypatch):
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "local")
-    monkeypatch.setattr(profile_mod.config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
     client = _client(users_db, _local_ctx())
 
     resp = client.put("/api/profile", json={"name": "   "})
@@ -352,8 +358,8 @@ def test_put_blank_name_clears_it_so_the_greeting_falls_back(users_db, monkeypat
     ],
 )
 def test_put_rejects_invalid_input(users_db, monkeypatch, payload):
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "local")
-    monkeypatch.setattr(profile_mod.config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
     client = _client(users_db, _local_ctx())
 
     assert client.put("/api/profile", json=payload).status_code == 422
@@ -361,8 +367,8 @@ def test_put_rejects_invalid_input(users_db, monkeypatch, payload):
 
 
 def test_put_username_clash_is_409(users_db, monkeypatch):
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "local")
-    monkeypatch.setattr(profile_mod.config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
     users_db.add(User(id=2, username="taken", email="second@example.test"))
     users_db.commit()
     client = _client(users_db, _local_ctx())
@@ -372,16 +378,26 @@ def test_put_username_clash_is_409(users_db, monkeypatch):
     assert client.get("/api/profile").json()["username"] == "local"
 
 
-def test_put_without_operator_row_is_404_not_500(users_db, monkeypatch):
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "local")
-    monkeypatch.setattr(profile_mod.config, "LOCAL_OPERATOR_EMAIL", "nobody@example.test")
-    client = _client(users_db, _local_ctx())
-    assert client.put("/api/profile", json={"name": "x"}).status_code == 404
+def test_put_without_the_callers_row_is_404_not_500(users_db, monkeypatch):
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    nobody = RequestContext(
+        workspace_id=LOCAL_WS,
+        user=UserContext(id="nobody@example.test", email="nobody@example.test"),
+        auth_type="anonymous",
+    )
+    client = _client(users_db, nobody)
+
+    resp = client.put("/api/profile", json={"name": "x"})
+
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == profile_mod.PROFILE_ROW_MISSING
+    assert users_db.query(User).filter(User.id == OPERATOR_ID).one().name == SEEDED_NAME
 
 
 def test_put_in_saas_is_403_managed_by_identity_provider(users_db, monkeypatch):
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "saas")
-    monkeypatch.setattr(profile_mod.config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "saas")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
     client = _client(users_db, _local_ctx())
 
     resp = client.put("/api/profile", json={"name": "Nope"})
@@ -392,7 +408,7 @@ def test_put_in_saas_is_403_managed_by_identity_provider(users_db, monkeypatch):
 
 
 def test_get_profile_saas_resolves_by_clerk_id_and_is_read_only(users_db, monkeypatch):
-    monkeypatch.setattr(profile_mod.config, "AUTH_EDITION", "saas")
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "saas")
     users_db.add(User(id=7, username="clerk_user", email="member@example.test", clerk_user_id="user_abc", name="Member"))
     users_db.commit()
     ctx = RequestContext(
@@ -414,6 +430,97 @@ def test_put_is_gated_by_the_workspace_permission_dependency():
     assert len(put_routes) == 1
     gate_calls = [d.call for d in put_routes[0].dependant.dependencies]
     assert profile_mod._PROFILE_WRITE_GATE in gate_calls
+    # Every workspace role holds it: a person's own profile is theirs, whatever their role.
+    assert getattr(profile_mod._PROFILE_WRITE_GATE, workspace_permission.PERMISSION_MARKER_ATTR) == "members:read"
+
+
+# ---------------------------------------------------------------------------
+# PRD-293 US-215 — every member edits their own profile, and only their own
+# ---------------------------------------------------------------------------
+
+MEMBER_ID = 2
+MEMBER_EMAIL = "member@example.test"
+
+
+def _member_ctx(user_pk: int = MEMBER_ID) -> RequestContext:
+    """A paired device's context (PRD-266): its person rides ``raw_claims`` by ``users.id``."""
+    return RequestContext(
+        workspace_id=LOCAL_WS,
+        user=UserContext(id=f"device:{user_pk}", raw_claims={"source": "mobile_device", "user_id": user_pk}),
+        auth_type="device",
+    )
+
+
+@pytest.fixture
+def two_people(users_db, monkeypatch):
+    """The operator and a second member, on the local edition."""
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(app_config, "LOCAL_OPERATOR_EMAIL", OPERATOR_EMAIL)
+    users_db.add(User(id=MEMBER_ID, username="member", email=MEMBER_EMAIL, name="Member", is_active=True))
+    users_db.commit()
+    return users_db
+
+
+def _gated_client(db, ctx, role: str, monkeypatch):
+    """The real write gate, with the caller holding ``role`` in the workspace."""
+    monkeypatch.setattr(workspace_permission, "resolve_workspace_role", lambda _db, _ctx: role)
+    app = FastAPI()
+    app.include_router(profile_mod.router)
+    app.dependency_overrides[hybrid.get_request_context_hybrid] = lambda: ctx
+    app.dependency_overrides[get_db] = lambda: db
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("role", ["owner", "admin", "editor", "viewer"])
+def test_every_role_edits_their_own_profile_on_an_install(two_people, monkeypatch, role):
+    client = _gated_client(two_people, _member_ctx(), role, monkeypatch)
+
+    resp = client.put("/api/profile", json={"name": "Renamed Member"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["id"] == MEMBER_ID and resp.json()["name"] == "Renamed Member"
+    assert two_people.query(User).filter(User.id == MEMBER_ID).one().name == "Renamed Member"
+    assert two_people.query(User).filter(User.id == OPERATOR_ID).one().name == SEEDED_NAME
+
+
+def test_a_caller_outside_the_workspace_is_refused(two_people, monkeypatch):
+    client = _gated_client(two_people, _member_ctx(), None, monkeypatch)
+
+    resp = client.put("/api/profile", json={"name": "Nope"})
+
+    assert resp.status_code == 403
+    assert two_people.query(User).filter(User.id == MEMBER_ID).one().name == "Member"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"id": OPERATOR_ID, "name": "Hijack"},          # another person, by id
+        {"user_id": OPERATOR_ID, "name": "Hijack"},
+        {"email": OPERATOR_EMAIL},
+        {"role": "owner"},                              # a role
+        {"workspace_name": "Renamed workspace"},       # a workspace field
+        {"workspace_id": str(LOCAL_WS)},
+    ],
+)
+def test_an_editor_cannot_reach_another_person_a_role_or_a_workspace_field(two_people, monkeypatch, payload):
+    client = _gated_client(two_people, _member_ctx(), "editor", monkeypatch)
+
+    assert client.put("/api/profile", json=payload).status_code == 422
+    names = {row.id: row.name for row in two_people.query(User).all()}
+    assert names == {OPERATOR_ID: SEEDED_NAME, MEMBER_ID: "Member"}
+
+
+@pytest.mark.parametrize("edition", ["saas", "enterprise"])
+def test_where_the_sign_in_provider_owns_the_profile_a_member_still_gets_403(two_people, monkeypatch, edition):
+    monkeypatch.setattr(app_config, "AUTH_EDITION", edition)
+    client = _gated_client(two_people, _member_ctx(), "owner", monkeypatch)
+
+    resp = client.put("/api/profile", json={"name": "Nope"})
+
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == profile_mod.MANAGED_BY_IDENTITY_PROVIDER
+    assert two_people.query(User).filter(User.id == MEMBER_ID).one().name == "Member"
 
 
 def test_router_is_declared_in_the_mount_manifest():

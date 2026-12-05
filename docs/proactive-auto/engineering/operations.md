@@ -28,16 +28,20 @@ at every run start.
 Shadow runs a check-in beside each heartbeat that converts, records runs and suggestions, and delivers nothing.
 Today's heartbeats keep running unchanged.
 
-1. **The platform mode.** As a system admin, create the system setting:
+1. **The platform mode.** The system setting `proactive.mode` is seeded empty, and empty means
+   `PROACTIVE_MODE_DEFAULT` decides (off unless it is set). As a system admin, set the row to `off`, `shadow` or
+   `live`; any other value is refused. Find the row's `id` with `GET /api/system-settings/?category=proactive`,
+   then:
 
    ```http
-   POST /api/system-settings/
-   {"category": "proactive", "key": "mode", "value": "shadow"}
+   POST /api/system-settings/bulk-update
+   [{"id": <the row's id>, "value": "shadow"}]
    ```
 
-   If the row exists, `PUT /api/system-settings/{setting_id}` with `{"value": "shadow"}`. On a local install you can
-   instead set `PROACTIVE_MODE_DEFAULT=shadow` in `envs/api.local` and restart; a stored row wins over it. Workspaces
-   are off until their own switch is on, so this alone changes nothing.
+   On a local install you can instead set `PROACTIVE_MODE_DEFAULT=shadow` in `envs/api.local` and restart; a value
+   set on the row wins over it, and `POST /api/system-settings/reset-to-defaults?category=proactive&key=mode`
+   returns the row to the environment's value. Workspaces are off until their own switch is on, so this alone
+   changes nothing.
 
 2. **The workspace switch.** As an owner or admin of the workspace, in **Settings → Auto → Acting on its own**,
    or:
@@ -97,10 +101,11 @@ From widest to narrowest. Each takes effect at the next run start, without a res
 
 The daily spend limit (`services/daily_spend_guard.py`) also refuses check-ins and Starts once a workspace's spend
 in the spend day reaches it, and only credits beyond the trial pay for check-ins on the hosted edition. There is no
-limit unless an operator sets one: the setting `llm_cost_audit.spend_ceiling_usd` (seeded empty) is read first,
-then `SPEND_CEILING_USD` (0 or unset is no limit); 0 on the setting is no limit too. The spend day starts at
-`SPEND_DAY_START_HOUR` in `SPEND_TIMEZONE`. A system admin reads the limit in force, where it comes from, the
-workspace's spend so far and when the spend day ends at `GET /api/kpi/daily-spend`.
+limit unless an operator sets one. A value set on **Settings → Limits** (`llm_cost_audit.spend_ceiling_usd`, seeded
+empty) wins, and 0 there is no limit; otherwise `SPEND_CEILING_USD` applies (0 or unset is no limit). A saved value
+applies within about 30 seconds, with no restart. The spend day starts at `SPEND_DAY_START_HOUR` in `SPEND_TIMEZONE`.
+A system admin reads the limit in force, where it comes from, the workspace's spend so far and when the spend day ends
+at `GET /api/kpi/daily-spend`.
 
 ## What to watch in the logs
 

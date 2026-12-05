@@ -97,7 +97,7 @@ def test_every_group_and_event_has_a_plain_label():
 
 
 def test_the_outside_destinations_are_the_dispatchers_and_every_destination_is_accepted():
-    assert OUTSIDE_DESTINATIONS == nd._EXTERNAL_DESTINATIONS
+    assert OUTSIDE_DESTINATIONS == nd.EXTERNAL_DESTINATIONS
     assert {d.value for d in DESTINATIONS} <= notifications_api._VALID_DESTINATIONS
     assert "push" not in {d.value for d in DESTINATIONS}
 

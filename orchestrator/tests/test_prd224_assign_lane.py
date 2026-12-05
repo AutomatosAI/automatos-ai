@@ -33,8 +33,11 @@ from consumers.chatbot.auto import (
     build_assign_directive,
     is_deferred_phrasing,
 )
+from core.services.prompt_contracts import get_contract
 
-_HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The rubric is the stored prompt's default text (PRD-294 §4.2).
+RUBRIC = get_contract("complexity-analyzer").default
+_HERE =os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _assessment(**over):
@@ -102,7 +105,7 @@ def test_assign_survives_cache_round_trip():
 def test_prompt_has_three_lane_rubric():
     """PRD-256 US-010 (D2): the inline lane is Auto's own answer (respond); "delegate",
     a specialist answering the owner's chat, is no longer offered."""
-    p = build_assessment_prompt("do a thing", 0, "")
+    p = build_assessment_prompt(RUBRIC, "do a thing", 0, "")
     # The three lanes are named and described.
     assert "respond" in p and "assign" in p and "mission" in p
     assert "**delegate**" not in p and "Most molecule/cell/organ work" not in p
@@ -112,25 +115,25 @@ def test_prompt_has_three_lane_rubric():
 
 
 def test_prompt_has_named_agent_signal():
-    p = build_assessment_prompt("x", 0, "")
+    p = build_assessment_prompt(RUBRIC, "x", 0, "")
     assert "my accountant agent" in p
     assert "role possessive" in p
 
 
 def test_prompt_has_defer_phrasing_signals():
-    p = build_assessment_prompt("x", 0, "")
+    p = build_assessment_prompt(RUBRIC, "x", 0, "")
     for phrase in ("queue it", "later", "when free"):
         assert phrase in p, phrase
 
 
 def test_prompt_json_schema_offers_assign_and_target_agent():
-    p = build_assessment_prompt("x", 0, "")
+    p = build_assessment_prompt(RUBRIC, "x", 0, "")
     assert '"action": "respond|assign|mission"' in p  # PRD-256 D2: no delegate
     assert "target_agent" in p
 
 
 def test_prompt_embeds_platform_context():
-    p = build_assessment_prompt("x", 0, "\n## Available agents (for routing)\n- Jim (dev)\n")
+    p = build_assessment_prompt(RUBRIC, "x", 0, "\n## Available agents (for routing)\n- Jim (dev)\n")
     assert "Jim (dev)" in p
 
 
@@ -402,7 +405,7 @@ def test_match_roster_without_message_keeps_old_behaviour():
 
 
 def test_prompt_forbids_inventing_an_assignee_from_the_topic():
-    prompt = build_assessment_prompt("hi", 0, "")
+    prompt = build_assessment_prompt(RUBRIC, "hi", 0, "")
     assert "MUST appear in the user's own words" in prompt
     assert "close all the blocked tickets for VECTOR" in prompt
     assert "Never invent an assignee from the topic" in prompt

@@ -16,7 +16,9 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.llm.embedding_status import NO_EMBEDDING_PROVIDER
-from core.settings_links import SECTION_AUTO, SECTION_MODELS, SECTION_PHONES_DEVICES, settings_section_href
+from core.settings_links import (
+    SECTION_AUTO, SECTION_CHANNELS, SECTION_MODELS, SECTION_PHONES_DEVICES, settings_section_href,
+)
 
 READY = "ready"
 NOT_CHECKED = "not_checked"
@@ -29,6 +31,7 @@ MODEL_ROUTE = "model_route"
 WEB_SEARCH = "web_search"
 PUSH = "push"
 EMBEDDINGS = "embeddings"  # memory and knowledge search (7 Nov 2026)
+QUESTIONS_CHANNEL = "questions_channel"  # where Auto's questions go (PRD-293 US-212)
 
 # What an item is needed by.
 FOR_BRIEF = "brief"
@@ -53,6 +56,9 @@ PUSH_UNANSWERED = "push_unanswered"
 PUSH_DECLINED = "push_declined"
 EMBEDDINGS_READY = "embeddings_ready"
 EMBEDDINGS_NONE = NO_EMBEDDING_PROVIDER  # the reason code the memory tile and Auto's tools use too
+QUESTIONS_READY = "questions_ready"
+QUESTIONS_IN_APP = "questions_in_app"
+QUESTIONS_NOT_CONNECTED = "questions_not_connected"
 NOT_ANSWERED = "not_answered"
 UNREADABLE = "unreadable"
 
@@ -60,6 +66,7 @@ UNREADABLE = "unreadable"
 CHOOSE_MODEL = "fix_choose_model"
 ADD_KEY = "fix_add_key"
 ANSWER_PUSH = "fix_answer_push"
+CONNECT_CHANNEL = "fix_connect_channel"
 
 
 @dataclass(frozen=True)
@@ -84,6 +91,7 @@ FIXES: Mapping[str, Fix] = MappingProxyType({
     CHOOSE_MODEL: Fix(CHOOSE_MODEL, settings_section_href(SECTION_AUTO)),
     ADD_KEY: Fix(ADD_KEY, settings_section_href(SECTION_MODELS)),
     ANSWER_PUSH: Fix(ANSWER_PUSH, settings_section_href(SECTION_PHONES_DEVICES)),
+    CONNECT_CHANNEL: Fix(CONNECT_CHANNEL, settings_section_href(SECTION_CHANNELS)),
 })
 
 Probe = Callable[[Session, UUID], Finding]
