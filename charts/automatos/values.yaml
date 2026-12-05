@@ -189,7 +189,7 @@ edition:
 
 # Extra non-secret settings for the API and the migration Job: any name config.py
 # reads. The chart already sets the edition, the worker URL and the workspace path, and
-# rendering fails on AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY here (they go in the
+# rendering fails on AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AZURE_OPENAI_API_KEY here (they go in the
 # Secret), on DOCUMENT_UPLOAD_DIR and DOCUMENT_STORAGE_DIR while api.data is on (and,
 # while it is off under api.readOnlyRootFilesystem, on either outside the API's scratch
 # volumes), on HOME under api.readOnlyRootFilesystem (the chart sets it), on
@@ -302,6 +302,10 @@ api:
       memory: 1Gi
     limits:
       memory: 2Gi
+  # Extra labels on the API pod template only (e.g. `azure.workload.identity/use: "true"` for
+  # AKS Workload Identity OIDC token injection, ENT-016). Never applied to worker or frontend
+  # pods. Reserved selector labels (app.kubernetes.io/name, instance, component) are refused.
+  podLabels: {}
   # Where the pods may run, each as the pod spec's field of that name; empty: anywhere, the
   # scheduler's choice. The web app, the worker, the migration Job and the memory store take
   # the same four (PRD-280 US-203, US-601).

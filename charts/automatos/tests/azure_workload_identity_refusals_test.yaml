@@ -1,0 +1,40 @@
+suite: Azure AKS Workload Identity & Blob Storage invalid values stop the API's render (ENT-016)
+templates:
+  - templates/api-deployment.yaml
+set:
+  existingSecret: automatos-secrets
+tests:
+  - it: refuses AZURE_OPENAI_API_KEY in plain-text config
+    set:
+      config:
+        AZURE_OPENAI_API_KEY: "super-secret"
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.AZURE_OPENAI_API_KEY: move it to the Secret named by existingSecret"
+
+  - it: refuses reserved selector labels in api.podLabels
+    set:
+      api:
+        podLabels:
+          app.kubernetes.io/component: overridden
+    asserts:
+      - failedTemplate:
+          errorPattern: "api.podLabels.app.kubernetes.io/component: reserved selector label"
+
+  - it: refuses STORAGE_BACKEND=azure_blob without an https AZURE_STORAGE_ACCOUNT_URL
+    set:
+      config:
+        STORAGE_BACKEND: azure_blob
+        AZURE_STORAGE_ACCOUNT_URL: http://insecure.blob.core.windows.net
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.STORAGE_BACKEND=\"azure_blob\" requires config.AZURE_STORAGE_ACCOUNT_URL"
+
+  - it: refuses non-https AZURE_OPENAI_ENDPOINT when AZURE_USE_WORKLOAD_IDENTITY is enabled
+    set:
+      config:
+        AZURE_USE_WORKLOAD_IDENTITY: "true"
+        AZURE_OPENAI_ENDPOINT: http://foundry.internal
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.AZURE_OPENAI_ENDPOINT must be an https:// URL"

@@ -305,10 +305,26 @@ root, would fail at the first upload.
 {{- include "automatos.validateLogFormat" . -}}
 {{- include "automatos.validateLogLevel" . -}}
 {{- $config := .Values.config | default dict -}}
-{{- range $key := list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" }}
+{{- range $key := list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "AZURE_OPENAI_API_KEY" }}
 {{- if hasKey $config $key }}
 {{- fail (printf "config.%s: move it to the Secret named by existingSecret, under the same key, so it isn't plain text in the pod spec" $key) }}
 {{- end }}
+{{- end }}
+{{- $storageBackend := toString (get $config "STORAGE_BACKEND" | default "") | trim | lower -}}
+{{- if eq $storageBackend "azure_blob" }}
+{{- $azStorageUrl := toString (get $config "AZURE_STORAGE_ACCOUNT_URL" | default "") | trim -}}
+{{- if not (hasPrefix "https://" $azStorageUrl) }}
+{{- fail "config.STORAGE_BACKEND=\"azure_blob\" requires config.AZURE_STORAGE_ACCOUNT_URL to be an https:// Azure Blob Storage account URL" }}
+{{- end }}
+{{- $azPublicUrl := toString (get $config "AZURE_STORAGE_PUBLIC_URL" | default "") | trim -}}
+{{- if and $azPublicUrl (not (hasPrefix "https://" $azPublicUrl)) }}
+{{- fail "config.AZURE_STORAGE_PUBLIC_URL must be an https:// URL when set" }}
+{{- end }}
+{{- end }}
+{{- $azWi := toString (get $config "AZURE_USE_WORKLOAD_IDENTITY" | default "") | trim | lower -}}
+{{- $azEndpoint := toString (get $config "AZURE_OPENAI_ENDPOINT" | default "") | trim -}}
+{{- if and (has $azWi (list "true" "1" "yes")) $azEndpoint (not (hasPrefix "https://" $azEndpoint)) }}
+{{- fail "config.AZURE_OPENAI_ENDPOINT must be an https:// URL when config.AZURE_USE_WORKLOAD_IDENTITY is enabled" }}
 {{- end }}
 {{- if hasKey $config "OIDC_CLIENT_SECRET" }}
 {{- fail "config.OIDC_CLIENT_SECRET: a secret is never a chart value. Put it in the Secret existingSecret names, under the key OIDC_CLIENT_SECRET, and remove it from config" }}
@@ -413,6 +429,26 @@ that checks with no CA, and, in the enterprise edition, any mode but verify-full
 - name: database-ca
   mountPath: {{ include "automatos.databaseCaDir" . }}
   readOnly: true
+{{- end }}
+{{- end }}
+
+{{/*
+Extra pod labels on the API Deployment template only (e.g. azure.workload.identity/use: "true"
+for AKS Workload Identity). Refuses reserved selector labels so selectors stay immutable.
+*/}}
+{{- define "automatos.apiPodLabels" -}}
+{{- $labels := .Values.api.podLabels -}}
+{{- if $labels }}
+{{- if not (kindIs "map" $labels) }}
+{{- fail "api.podLabels must be a map of label keys to string values" }}
+{{- end }}
+{{- $reserved := list "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/component" }}
+{{- range $k := keys $labels | sortAlpha }}
+{{- if has $k $reserved }}
+{{- fail (printf "api.podLabels.%s: reserved selector label; remove it from api.podLabels" $k) }}
+{{- end }}
+{{ $k }}: {{ index $labels $k | toString | quote }}
+{{- end }}
 {{- end }}
 {{- end }}
 

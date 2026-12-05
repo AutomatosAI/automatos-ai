@@ -24,6 +24,9 @@ spec:
     metadata:
       labels:
         {{- include "automatos.selectorLabels" (dict "ctx" $ "component" "api") | nindent 8 }}
+        {{- with include "automatos.apiPodLabels" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "automatos.serviceAccountName" (dict "ctx" $ "component" "api") }}
       # Nothing in the API calls the cluster's own API (PRD-280 US-101).
