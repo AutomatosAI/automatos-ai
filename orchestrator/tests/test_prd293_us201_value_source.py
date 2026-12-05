@@ -34,7 +34,7 @@ from core.settings_register import resolver
 from modules.tools.discovery import handlers_workspace as tools
 
 TWIN = "PRD293_US201_TWIN"
-SECRET_TWIN = "PRD293_US201_SECRET_TWIN"
+SENSITIVE_TWIN = "PRD293_US201_SENSITIVE_TWIN"
 ONLY_TWIN = "PRD293_US201_ONLY_TWIN"
 SECRET = "stored-secret-value-for-tests"
 ENV_SECRET = "environment-secret-value-for-tests"
@@ -55,11 +55,11 @@ def register(monkeypatch, category):
     environment sets. No twin is set and the lock is off until a test says otherwise."""
     entries = {
         (category, "per_minute"): _entry(category, "per_minute", TWIN),
-        (category, "token"): _entry(category, "token", SECRET_TWIN, secret=True),
+        (category, "token"): _entry(category, "token", SENSITIVE_TWIN, secret=True),
         (category, "log_format"): _entry(category, "log_format", ONLY_TWIN, changed_by="environment"),
     }
     monkeypatch.setattr(resolver, "_entry_for", lambda c, k: entries.get((c, k)))
-    for name in (TWIN, SECRET_TWIN, ONLY_TWIN):
+    for name in (TWIN, SENSITIVE_TWIN, ONLY_TWIN):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(config, "SETTINGS_ENVIRONMENT_LOCK", False)
     resolver.forget()
@@ -317,9 +317,9 @@ def _answers(db, ctx, category):
 
 def test_a_secrets_value_is_in_no_answer_whatever_its_source(db_session, admin, rows, monkeypatch):
     c = rows.category
-    monkeypatch.setattr(config, SECRET_TWIN, ENV_SECRET, raising=False)
+    monkeypatch.setattr(config, SENSITIVE_TWIN, ENV_SECRET, raising=False)
     seen = {"default": _answers(db_session, admin, c)}
-    monkeypatch.setenv(SECRET_TWIN, ENV_SECRET)
+    monkeypatch.setenv(SENSITIVE_TWIN, ENV_SECRET)
     seen["environment"] = _answers(db_session, admin, c)
     _bulk(db_session, admin, {"id": rows.secret, "value": "another-secret-value-for-tests"})
     seen["here"] = _answers(db_session, admin, c)

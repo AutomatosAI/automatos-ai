@@ -22,7 +22,7 @@ ADVANCED = tuple(entry for entry in REGISTER if entry.advanced and not entry.sec
 CHANGED = "changed-for-the-test"
 # A row an Alembic revision seeds names no default in the register; the test gives it one of its type.
 REVISION_ROW_DEFAULT = "[]"
-NEIGHBOUR_KEY = "prd293-us413-neighbour"
+NEIGHBOUR_ROW = "prd293-us413-neighbour"
 
 
 @pytest.fixture
@@ -66,7 +66,7 @@ def _set_here(db, category: str, key: str, default: str, user_pk: int) -> int:
 def test_the_reset_of_one_row_returns_it_to_its_default(db_session, admin, entry):
     default = entry.default if entry.default is not None else REVISION_ROW_DEFAULT
     row_id = _set_here(db_session, entry.category, entry.key, default, admin.pk)
-    neighbour = _set_here(db_session, entry.category, NEIGHBOUR_KEY, "a", admin.pk)
+    neighbour = _set_here(db_session, entry.category, NEIGHBOUR_ROW, "a", admin.pk)
     db_session.commit()
 
     answer = settings_api.reset_settings_to_defaults(
