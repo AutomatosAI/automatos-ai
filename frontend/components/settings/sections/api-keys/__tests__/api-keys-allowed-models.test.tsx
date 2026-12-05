@@ -10,7 +10,6 @@
  * `themeErrorMessage` is the real one. The several-at-once form is a stand-in that adds one model (it has
  * its own tests in components/models).
  */
-import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 

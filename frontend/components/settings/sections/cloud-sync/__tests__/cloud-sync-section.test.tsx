@@ -69,6 +69,7 @@ function OperatorCloudSync({ readOnly = false }: { readonly readOnly?: boolean }
 const valueOf = (testId: string) => within(screen.getByTestId(testId)).getByTestId('setting-row-value')
 
 const STATUS_PATH = '/api/marketplace/cloud-sync/status'
+const EDITION_PATH = '/api/settings/edition'
 const SYNC_PATH = '/api/marketplace/cloud-sync'
 const CLOUD_URL = 'https://api.automatos.app'
 const TURN_OFF = 'To turn it off, set AUTOMATOS_CLOUD_URL= (empty) in envs/api.local and restart.'
@@ -90,6 +91,27 @@ function status(overrides: Partial<CloudSyncStatus> = {}): CloudSyncStatus {
     ...overrides,
   }
 }
+
+/** The server's edition answer (`GET /api/settings/edition`), as orchestrator/api/settings_overview.py gives it. */
+function editionAnswer() {
+  return edition.local
+    ? {
+      edition: 'local', sign_in: 'none', billing: false, session_mode: true, cloud_sync: true,
+      profile_editable: true, multi_person: false, developer: false,
+    }
+    : {
+      edition: 'saas', sign_in: 'clerk', billing: true, session_mode: false, cloud_sync: false,
+      profile_editable: false, multi_person: true, developer: true,
+    }
+}
+
+/** Answers each read by its path: the edition, else the status the test gives. */
+function answerByPath(statusAnswer: () => Promise<unknown>) {
+  api.get.mockImplementation((path: string) => (path === EDITION_PATH ? Promise.resolve(editionAnswer()) : statusAnswer()))
+}
+
+/** The status calls only: the edition read is the page's, not the section's. */
+const statusCalls = () => api.get.mock.calls.filter(([path]) => path !== EDITION_PATH)
 
 function renderWithClient(ui: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -115,7 +137,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   edition.local = true
   workspace.role = 'owner'
-  api.get.mockResolvedValue(status())
+  answerByPath(() => Promise.resolve(status()))
 })
 
 describe('Settings → Cloud sync', () => {
@@ -267,7 +289,8 @@ describe('Cloud sync in Settings (PRD-293 §4.1)', () => {
   })
 
   it('waits for the Sync status before saying which sections there are', async () => {
-    api.get.mockReturnValue(new Promise(() => undefined))
+    // The edition answers; only the status is still out.
+    answerByPath(() => new Promise(() => undefined))
     renderWithClient(<SettingsSectionLabels />)
 
     await settle()
@@ -282,7 +305,7 @@ describe('Cloud sync in Settings (PRD-293 §4.1)', () => {
     await settle()
     expect(sectionLabels()).toContain('Profile')
     expect(sectionLabels()).not.toContain('Cloud sync')
-    expect(api.get).not.toHaveBeenCalled()
+    expect(statusCalls()).toEqual([])
   })
 
   it('the hosted edition never has it, and asks nothing', async () => {
@@ -292,11 +315,11 @@ describe('Cloud sync in Settings (PRD-293 §4.1)', () => {
     await settle()
     expect(sectionLabels()).toContain('Billing')
     expect(sectionLabels()).not.toContain('Cloud sync')
-    expect(api.get).not.toHaveBeenCalled()
+    expect(statusCalls()).toEqual([])
   })
 
   it('AUTOMATOS_CLOUD_URL= (empty) leaves it out, with the Marketplace button', async () => {
-    api.get.mockResolvedValue(status({ enabled: false, cloudUrl: null }))
+    answerByPath(() => Promise.resolve(status({ enabled: false, cloudUrl: null })))
     renderWithClient(<SettingsSectionLabels />)
 
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(STATUS_PATH))

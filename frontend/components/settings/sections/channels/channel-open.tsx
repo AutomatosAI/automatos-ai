@@ -8,18 +8,17 @@
  */
 import { useRouter } from 'next/navigation'
 
-import type { ChannelPlatform } from '@/components/settings/channels/channel-types'
+import type { ChannelPlatform, ConnectedChannel } from '@/components/settings/channels/channel-types'
 import { settingsSectionHref } from '@/lib/settings/sections'
 
 import { ChannelActionButtons } from './channel-actions'
-import type { ChannelRow } from './channel-facts'
 import { ChannelStateWord } from './channel-state-word'
 import { ConnectionCard } from './connection-card'
 import { NO_LONGER_AVAILABLE_TEXT, OPEN_LINE } from './copy'
 import { OpenHead } from './open-head'
 
 export interface ChannelOpenProps {
-  readonly channel: ChannelRow
+  readonly channel: ConnectedChannel
   readonly platform: ChannelPlatform | undefined
   readonly name: string
   readonly readOnly: boolean

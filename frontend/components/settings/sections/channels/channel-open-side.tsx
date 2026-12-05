@@ -6,9 +6,10 @@
  * last Test, and what uses it (Auto's questions, notification events, its default agent). Read once; nothing
  * here takes part in a save.
  */
+import type { ConnectedChannel } from '@/components/settings/channels/channel-types'
 import { SideCard } from '@/components/settings/parts/section-frame'
 
-import { defaultAgentName, incomingWords, momentWords, notifiedEvents, type ChannelRow } from './channel-facts'
+import { defaultAgentName, incomingWords, momentWords, notifiedEvents } from './channel-facts'
 import {
   AUTO_QUESTIONS, CONNECTED_AS_LABEL, CONNECTED_AT_LABEL, DEFAULT_AGENT, FACTS_TITLE, INCOMING_LABEL,
   LAST_MESSAGE_LABEL, MESSAGES_LABEL, NONE_YET, NOTHING_USES, NOTIFICATIONS, NOT_NAMED, NOT_TESTED, SENT_HERE,
@@ -16,7 +17,7 @@ import {
 } from './copy'
 import { Fact, FactList, LastTestCard, SIDE_LINE_CLASS } from './side-parts'
 
-function UsedBy({ channel }: { readonly channel: ChannelRow }) {
+function UsedBy({ channel }: { readonly channel: ConnectedChannel }) {
   const agent = defaultAgentName(channel)
   const events = notifiedEvents(channel)
   const questions = (channel.used_by ?? []).some((use) => use.use === 'auto_questions')
@@ -30,7 +31,7 @@ function UsedBy({ channel }: { readonly channel: ChannelRow }) {
   )
 }
 
-export function ChannelOpenSide({ channel }: { readonly channel: ChannelRow }) {
+export function ChannelOpenSide({ channel }: { readonly channel: ConnectedChannel }) {
   const incoming = incomingWords(channel)
   return (
     <>

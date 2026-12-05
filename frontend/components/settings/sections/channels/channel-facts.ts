@@ -7,9 +7,6 @@ import type { ChannelLastTest, ConnectedChannel } from '@/components/settings/ch
 
 import { TRIGGER_WORDS } from './copy'
 
-/** A stored channel as `GET /api/channels` answers it: its trigger mode rides the answer beside the typed facts. */
-export type ChannelRow = ConnectedChannel & { readonly trigger_mode?: string | null }
-
 const DATE_LOCALE = 'en-GB'
 const DATE_FORMAT: Intl.DateTimeFormatOptions = {
   day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',

@@ -16,9 +16,8 @@ import { SectionFrame } from '@/components/settings/parts/section-frame'
 import type { LoadingCards } from '@/components/settings/parts/section-frame'
 import { sectionReadOf } from '@/components/settings/parts/section-read'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
-import type { ChannelPlatform } from '@/components/settings/channels/channel-types'
+import type { ChannelPlatform, ConnectedChannel } from '@/components/settings/channels/channel-types'
 
-import type { ChannelRow } from './channel-facts'
 import { groupsOf, openedOf } from './channel-groups'
 import { ChannelList } from './channel-list'
 import { ChannelOpen } from './channel-open'
@@ -33,7 +32,7 @@ const LOADING_CARDS: LoadingCards = { main: 2, side: 1 }
 
 interface ColumnsProps {
   readonly platforms: readonly ChannelPlatform[]
-  readonly channels: readonly ChannelRow[]
+  readonly channels: readonly ConnectedChannel[]
   readonly openId: string | null
   readonly readOnly: boolean
 }

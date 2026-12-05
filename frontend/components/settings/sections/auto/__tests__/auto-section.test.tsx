@@ -47,7 +47,12 @@ import {
 /** Whether the shell opens Auto read-only for this role (PRD §4.1, D29). */
 function readOnlyFor(role: WorkspaceRole): boolean {
   const person: SettingsPerson = {
-    role, isOperator: false, edition: { isSaaS: true, isLocal: false, isEnterprise: false }, hosted: { cloudSyncOn: false },
+    role,
+    isOperator: false,
+    edition: {
+      billing: true, sessionMode: false, cloudSync: false, developer: true, multiPerson: true, profileEditable: false,
+    },
+    hosted: { cloudSyncOn: false },
   }
   return settingsAccessOf(settingsSection('auto'), person) === 'read'
 }

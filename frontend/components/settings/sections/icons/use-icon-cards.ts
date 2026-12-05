@@ -16,7 +16,7 @@ const CLOSED_AT_FIRST = ICON_GROUPS.filter((group) => !group.startsOpen).map((gr
 export function useIconCards(): CardState {
   const opened = useCardState(OPEN_AT_FIRST, 'open')
   const closed = useCardState(CLOSED_AT_FIRST, 'closed')
-  return useMemo(() => {
+  return useMemo<CardState>(() => {
     const stateOf = (id: string) => (OPEN_AT_FIRST.includes(id) ? opened : closed)
     return {
       isOpen: (id) => stateOf(id).isOpen(id),
