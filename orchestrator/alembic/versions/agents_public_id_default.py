@@ -19,7 +19,12 @@ depends_on = None
 
 
 def upgrade():
-    op.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
+    bind = op.get_bind()
+    exists = bind.execute(
+        text("SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto'")
+    ).scalar()
+    if not exists:
+        op.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
     op.execute(text("UPDATE agents SET public_id = gen_random_uuid() WHERE public_id IS NULL"))
     op.execute(text("ALTER TABLE agents ALTER COLUMN public_id SET DEFAULT gen_random_uuid()"))
     op.execute(text("ALTER TABLE agents ALTER COLUMN public_id SET NOT NULL"))
