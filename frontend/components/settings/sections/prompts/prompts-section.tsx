@@ -22,17 +22,19 @@ import type { DraftArea } from '@/components/shared/page/draft/draft-registry'
 import type { PageKeyRule } from '@/components/shared/page/draft/leave-decision'
 import type { StoredPrompt } from '@/lib/api/system-prompts'
 
-import { FAILED_DETAIL, HOW_LINE, HOW_TITLE, PROMPT_NOT_FOUND, TEXT_AREA } from './copy'
+import { CASES_TITLE, FAILED_DETAIL, HOW_LINE, HOW_TITLE, PROMPT_NOT_FOUND, TEXT_AREA } from './copy'
 import { PromptList } from './prompt-list'
 import { PROMPT_PARAM, RUN_PARAM } from './prompt-model'
 import { PromptOpen } from './prompt-open'
 import { PromptOpenSide } from './prompt-open-side'
 import { NO_FILTERS, usePromptList } from './prompt-queries'
 import { NotFoundLine } from './status-lines'
+import { CASES_AREA_ID } from './test-case-form'
 import { TEXT_AREA_ID } from './use-prompt-text'
 import { useTestRun, type TestRunState } from './use-test-run'
 
-const AREAS: readonly DraftArea[] = [{ id: TEXT_AREA_ID, label: TEXT_AREA }]
+/** The open prompt's draft areas, in the page's order: its text and note, and a test case being written. */
+const AREAS: readonly DraftArea[] = [{ id: TEXT_AREA_ID, label: TEXT_AREA }, { id: CASES_AREA_ID, label: CASES_TITLE }]
 
 /**
  * The prompt the address opens: a move to another prompt or to the list, by any way (the section's row in the

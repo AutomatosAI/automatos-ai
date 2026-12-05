@@ -482,6 +482,15 @@ describe('a test case being written', () => {
     expect(screen.getByTestId(SECTION_LEAVE_DIALOG_TEST_ID)).toBeInTheDocument()
   })
 
+  it('is named "Test cases" by the Save bar and by the leave question', async () => {
+    await editFirstCase(<a href="/settings/profile">Profile</a>)
+    expect(within(screen.getByTestId(SECTION_SAVE_BAR_TEST_ID)).getByText('on Test cases')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('Profile'))
+    const question = within(screen.getByTestId(SECTION_LEAVE_DIALOG_TEST_ID))
+    expect(question.getByText('Prompts has unsaved changes on Test cases. Save them before you leave?')).toBeInTheDocument()
+  })
+
   it('is saved by the section’s Save, and its form closes', async () => {
     api.editTestCase.mockResolvedValue({ ...CASE, name: 'Refund question, reworded' })
     const { cases } = await editFirstCase()
