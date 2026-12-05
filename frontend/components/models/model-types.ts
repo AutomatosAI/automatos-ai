@@ -56,6 +56,8 @@ export interface CatalogModel {
   input_modalities?: string[] | null
   supports_json_mode?: boolean | null
   supports_reasoning?: boolean | null
+  /** Auto's thinking level reaches this route and model: the server's own rule for sending it. */
+  takes_thinking_level?: boolean
   /** This workspace can call the model's provider now. */
   callable: boolean
   /** Who pays a call; empty while the model is not callable. Read as an open string. */

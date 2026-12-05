@@ -20,7 +20,7 @@ CATALOGUE_MODEL_FIELDS = {
     "input_cost_per_1k", "output_cost_per_1k", "is_free", "price_known", "price_tier",
     "supports_functions", "supports_vision", "supports_streaming", "status", "sourcing", "category", "tags",
     "is_default", "is_suggested", "requires_plan", "key_available", "terms_note", "rate_limit_note",
-    "input_modalities", "supports_json_mode", "supports_reasoning",
+    "input_modalities", "supports_json_mode", "supports_reasoning", "takes_thinking_level",
     "callable", "who_pays", "choosable", "not_choosable_reason", "note", "served_by",
 }
 
