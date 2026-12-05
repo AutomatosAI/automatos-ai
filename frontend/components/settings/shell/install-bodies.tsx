@@ -3,8 +3,8 @@
 /**
  * PRD-293 §4.2 — the System Settings container's sub-tabs, each mounted alone (§4.11: the container is gone).
  * Logging, Rate Limiting and Composio are the Platform sections Logging, Limits and Blocked actions. System &
- * Embeddings and the install's provider keys are Models' card "For the whole install"; the install's Voice and
- * Socials sub-tabs are those sections' cards (§4.9). Each reads its own rows (./use-system-settings.ts) and shows
+ * Embeddings and the install's provider keys are Models' card "For the whole install"; the install's Voice
+ * sub-tab is that section's card (§4.9). Socials draws its own install card (sections/socials/). Each reads its own rows (./use-system-settings.ts) and shows
  * the read's failure with Retry, never an empty form. Prompts and Icons read for themselves.
  */
 import type { ReactNode } from 'react'
@@ -16,7 +16,6 @@ import APIRateLimitingSettingsTab from '@/components/settings/APIRateLimitingSet
 import BackendAPIKeysSettingsTab from '@/components/settings/BackendAPIKeysSettingsTab'
 import ComposioDenyListTab from '@/components/settings/ComposioDenyListTab'
 import LLMModelsSettingsTab from '@/components/settings/LLMModelsSettingsTab'
-import SocialsSettingsTab from '@/components/settings/SocialsSettingsTab'
 import SystemLoggingSettingsTab from '@/components/settings/SystemLoggingSettingsTab'
 import VoiceLiveArmingTab from '@/components/settings/VoiceLiveArmingTab'
 
@@ -124,14 +123,6 @@ export function VoiceInstallCard() {
   return (
     <InstallCard>
       <SystemSettingsBody>{(state) => <VoiceLiveArmingTab {...categoryProps(state, 'voice')} />}</SystemSettingsBody>
-    </InstallCard>
-  )
-}
-
-export function SocialsInstallCard() {
-  return (
-    <InstallCard>
-      <SystemSettingsBody>{(state) => <SocialsSettingsTab {...categoryProps(state, 'socials')} />}</SystemSettingsBody>
     </InstallCard>
   )
 }

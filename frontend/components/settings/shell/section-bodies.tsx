@@ -6,9 +6,9 @@
  * - Orchestrator is Auto; Appearance is two sections, Theme (choosing one, for everyone) and Themes (installing,
  *   updating, the default);
  * - Pause suggestions, the person's own, is on Notifications (US-113);
- * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install" on Models,
- *   Voice and Socials (./install-bodies.tsx); Automatos Cloud is Cloud sync; the version line is
- *   About, and Profile shows it too.
+ * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install" on Models
+ *   and Voice (./install-bodies.tsx) and on Socials (drawn by that section); Automatos Cloud is Cloud sync;
+ *   the version line is About, and Profile shows it too.
  */
 import type { ComponentType, ReactNode } from 'react'
 
@@ -25,6 +25,7 @@ import { ModulesSection } from '@/components/settings/sections/modules/modules-s
 import { NotificationsSection } from '@/components/settings/sections/notifications/notifications-section'
 import { PhonesDevicesSection } from '@/components/settings/sections/phones-devices/phones-devices-section'
 import { ProfileSection } from '@/components/settings/sections/profile/profile-section'
+import { SocialsSection } from '@/components/settings/sections/socials/socials-section'
 import { ThemeSection } from '@/components/settings/sections/theme/theme-section'
 import { ThemesSection } from '@/components/settings/sections/themes/themes-section'
 import { SessionModeTab } from '@/components/settings/SessionModeTab'
@@ -33,12 +34,11 @@ import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
 import WebhooksSettingsTab from '@/components/settings/WebhooksSettingsTab'
 import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
 import { WidgetSdkTab } from '@/components/settings/WidgetSdkTab'
-import { WorkspaceSocialsCard } from '@/components/settings/WorkspaceSocialsCard'
 import { WorkspaceVoiceLiveCard } from '@/components/settings/WorkspaceVoiceLiveCard'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
 import {
-  BlockedActionsBody, LimitsBody, LoggingBody, ModelsInstallCard, SocialsInstallCard, VoiceInstallCard,
+  BlockedActionsBody, LimitsBody, LoggingBody, ModelsInstallCard, VoiceInstallCard,
 } from './install-bodies'
 
 export interface SectionBodyProps {
@@ -78,15 +78,6 @@ function VoiceBody({ isOperator }: SectionBodyProps) {
   )
 }
 
-function SocialsBody({ isOperator }: SectionBodyProps) {
-  return (
-    <div className={STACK}>
-      <WorkspaceSocialsCard />
-      {isOperator && <SocialsInstallCard />}
-    </div>
-  )
-}
-
 const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>> = {
   profile: ProfileSection,
   notifications: NotificationsSection,
@@ -100,7 +91,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   channels: ChannelsSettingsTab,
   credentials: CredentialsTab,
   voice: VoiceBody,
-  socials: SocialsBody,
+  socials: SocialsSection,
   'api-keys': ApiKeyManager,
   webhooks: WebhooksSettingsTab,
   widget: WidgetSdkTab,
@@ -119,7 +110,8 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  * shell shows the read-only line above it and does not disable the whole body.
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
-  'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'icons', 'about',
+  'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'socials',
+  'icons', 'about',
 ])
 
 /** A section's one action at the right of its head, where it has one. */

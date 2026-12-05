@@ -27,7 +27,6 @@ vi.mock('@/components/settings/APIRateLimitingSettingsTab', () => ({ default: (p
 vi.mock('@/components/settings/SystemLoggingSettingsTab', () => ({ default: (props: StubProps) => stub('logging', props) }))
 vi.mock('@/components/settings/ComposioDenyListTab', () => ({ default: (props: StubProps) => stub('composio', props) }))
 vi.mock('@/components/settings/VoiceLiveArmingTab', () => ({ default: (props: StubProps) => stub('voice', props) }))
-vi.mock('@/components/settings/SocialsSettingsTab', () => ({ default: (props: StubProps) => stub('socials', props) }))
 vi.mock('@/components/settings/BackendAPIKeysSettingsTab', () => ({ default: () => <div data-testid="tab-provider-keys" /> }))
 vi.mock('@/components/settings/LLMModelsSettingsTab', () => ({
   default: ({ systemSettings, embeddingsSettings }: { systemSettings: { key: string }[]; embeddingsSettings: { key: string }[] }) => (
@@ -52,7 +51,6 @@ import {
   LimitsBody,
   LoggingBody,
   ModelsInstallCard,
-  SocialsInstallCard,
   VoiceInstallCard,
 } from '../install-bodies'
 
@@ -75,7 +73,6 @@ const CATEGORIES = [
   { category: 'system_llm', total_count: 1, settings: [row(6, 'system_llm', 'default_model', 'm')] },
   { category: 'embeddings', total_count: 1, settings: [row(7, 'embeddings', 'embedding_model', 'e')] },
   { category: 'voice', total_count: 1, settings: [row(8, 'voice', 'voice_live', 'off')] },
-  { category: 'socials', total_count: 1, settings: [row(9, 'socials', 'socials_on', 'true')] },
 ]
 
 beforeEach(() => {
@@ -175,7 +172,6 @@ describe('the install cards on workspace sections (§4.9)', () => {
 
   it.each([
     ['Voice', VoiceInstallCard, 'tab-voice', 'voice_live'],
-    ['Socials', SocialsInstallCard, 'tab-socials', 'socials_on'],
   ] as const)("%s's card holds the install's own rows", async (_name, Card, testId, keys) => {
     render(<Card />)
 
