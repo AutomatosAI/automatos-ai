@@ -230,7 +230,7 @@ The credentials API uses `CredentialStore` through a dependency provider and exp
 
 The visible Shopify bridge is an example of credential integration. It accepts decrypted credential data, resolves or creates a Composio entity for the workspace, and mirrors connection results into Composio connection metadata. Its registered `shopify_access_token` bridge supports an Admin API token path and a Partner App OAuth path [orchestrator/core/credentials/integration_bridges/shopify.py:24-32](), [orchestrator/core/credentials/integration_bridges/shopify.py:74-112](), [orchestrator/core/credentials/integration_bridges/shopify.py:119-162]().
 
-The workspace endpoint returns a computed `webhook_url` based on the workspace webhook key and masks sensitive integration tokens in the settings included in its response. Its allowed integration keys include Telegram and Slack tokens/default destinations and trigger modes, plus WhatsApp identifiers and tokens [orchestrator/api/workspaces.py:50-67](), [orchestrator/api/workspaces.py:89-99](), [orchestrator/api/workspaces.py:118-154]().
+The workspace endpoint returns a computed `webhook_url` based on the workspace webhook key, to the workspace's owners and admins only (`null` for every other role), and masks sensitive integration tokens in the settings included in its response. Its allowed integration keys include Telegram and Slack tokens/default destinations and trigger modes, plus WhatsApp identifiers and tokens [orchestrator/api/workspaces.py:50-67](), [orchestrator/api/workspaces.py:89-99](), [orchestrator/api/workspaces.py:118-154]().
 
 ### Diagram: Integration settings code entities
 

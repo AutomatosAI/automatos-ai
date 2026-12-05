@@ -8,7 +8,7 @@ dependency (`get_request_context_hybrid`) provides a request-scoped workspace UU
 
 import logging
 from typing import Any, Dict, List, Optional
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -20,7 +20,7 @@ from core.models import Agent
 from core.models.workspaces import Workspace
 from services.onboarding_state import public_snapshot
 from services.plan_tiers import exposure_for_workspace
-from services.workspace_view import ai_providers_or_none, masked_settings
+from services.workspace_view import ai_providers_or_none, masked_settings, webhook_fields
 from services.harness_mode import harness_settings_view, merge_harness_update, validate_harness_update
 from api.orchestrator_model_check import validate_orchestrator_model
 from services.orchestrator_auto_agent import (
@@ -33,7 +33,9 @@ from services.orchestrator_auto_agent import (
 
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
+from core.auth.workspace_permission import (
+    may_see_webhook_address, require_workspace_permission, workspace_permission_granted,
+)
 from core.llm.defaults import get_default_model_config
 from core.seeds.seed_auto_agent import (
     _PERSONALITY_BASE_VOICES,
@@ -89,14 +91,11 @@ def get_current_workspace(
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
-    # Auto-generate webhook_key if missing (for workspaces created before migration)
+    # A workspace made before the key existed is given one on its first read.
     if not workspace.webhook_key:
         workspace.webhook_key = uuid4().hex
         db.commit()
-
-    # Compute webhook URL
-    backend_url = config.BACKEND_URL or "http://localhost:8000"
-    webhook_url = f"{backend_url}/api/webhooks/ws/{workspace.webhook_key}" if workspace.webhook_key else None
+    webhook = webhook_fields(workspace.webhook_key, may_see_webhook_address(db, ctx))
 
     # Mask sensitive integration tokens for the GET response
     settings = masked_settings(workspace.settings)
@@ -143,8 +142,7 @@ def get_current_workspace(
         # PRD-289 Wave 1: whether this install has rooms switched on (ROOMS_ENABLED). The web app shows
         # its Rooms menu item and page only then; every /api/rooms route answers 404 while it is off.
         "rooms": bool(config.ROOMS_ENABLED),
-        "webhook_url": webhook_url,
-        "webhook_key": workspace.webhook_key,
+        **webhook,
         "settings": settings,
         # PRD-266 US-017c (D23): the AI providers for the app's consent sheet; null
         # on a read failure. Last, so a failed read leaves no later read to break.

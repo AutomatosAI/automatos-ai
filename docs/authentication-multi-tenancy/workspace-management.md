@@ -145,7 +145,7 @@ Supported integrations include Telegram, Slack, and WhatsApp. Sensitive tokens a
 | `slack_trigger_mode` | Ingress trust mode for Slack [orchestrator/api/workspaces.py:50]() |
 
 ### Webhook Configuration
-Each workspace generates a unique `webhook_key` for external event ingestion, surfaced via the `webhook_url` [orchestrator/api/workspaces.py:69-76]().
+Each workspace generates a unique `webhook_key` for external event ingestion, surfaced via the `webhook_url` to the workspace's owners and admins [orchestrator/services/workspace_view.py]().
 
 **Sources:** [orchestrator/api/workspaces.py:30-181]()
 

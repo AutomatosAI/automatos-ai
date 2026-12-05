@@ -7,6 +7,12 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { useWorkspace } from '@/components/workspace-provider'
 
+/** Shown in place of the address when the server leaves it out: it is given to owners and admins only. */
+export const WEBHOOK_ADDRESS_HIDDEN_TEXT = "Only this workspace's owners and admins can see its webhook address."
+
+/** Shown in place of the address when the workspace itself did not load. */
+export const WORKSPACE_NOT_LOADED_TEXT = 'The workspace did not load. Refresh the page.'
+
 export default function WebhooksSettingsTab() {
   const { workspace, isLoading } = useWorkspace()
   const [copiedField, setCopiedField] = useState<string | null>(null)
@@ -74,7 +80,7 @@ export default function WebhooksSettingsTab() {
             </>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Webhook URL is not yet configured. Try refreshing the page.
+              {workspace ? WEBHOOK_ADDRESS_HIDDEN_TEXT : WORKSPACE_NOT_LOADED_TEXT}
             </p>
           )}
         </CardContent>
