@@ -135,6 +135,8 @@ The read of Auto's settings, `GET /api/workspaces/current/orchestrator`, answers
 
 Every section is drawn in the section frame (`frontend/components/settings/parts/section-frame.tsx`), which holds the section's draft, its one Save bar and its leave question. The question is the shared one in `frontend/components/shared/page/draft/`: "Leave with unsaved changes?", naming the section and the cards that hold unsaved changes, with Save, Discard and Stay. Focus starts on Save and Esc means Stay. It asks once, for in-app links, moves made from code and the browser's Back button; the browser asks for itself when the tab is closed or reloaded. Save saves every card and then goes; a Save the server refuses keeps the changes and stays. A move within the same section (a query parameter, a hash, an item opened in place) does not ask.
 
+The inputs stay usable while a save is out. When the save lands, a section clears only what it sent, as it was sent: what the person typed since stays, and stays unsaved (`frontend/components/settings/parts/edits-since-save.ts`).
+
 A page asks one question however many drafts it holds (`frontend/components/shared/page/draft/leave-scope.tsx`). The Advanced card has its own draft and Save bar; with unsaved changes in both the section and its Advanced card, the one question names every area: Save saves each draft and leaves only when all of them saved, Discard puts every one back, Stay keeps them all.
 
 Three moves that stay on one address still ask:
@@ -148,6 +150,7 @@ Three moves that stay on one address still ask:
 - Until the person is known the page shows "Loading settings…"; a failed first read of the workspace, or a failed edition read, shows "Settings did not load", saying which, with Retry.
 - While a section's first read is out, the frame shows the section's loading shape. When it fails, the frame shows "<Section> did not load" and "Nothing was changed.", then the section's own sentence (some sections give the server's sentence meant for the person, such as a refusal), with one Retry button. No form and no Save bar are drawn, so a failed load is never saved over real settings.
 - Where a section's install cards read separately (Models), a failed install read shows its failure and Retry in those cards only; the workspace's cards stay.
+- A read made again after a save can fail too. Blocked actions then says the list could not be read again and refuses a save until it has been, so a stale list is never saved over the guardrail. A prompt's saved draft stays on screen until the versions read has it, and a failed re-read offers Retry.
 - A failed attention read draws no marks.
 
 ## Files
