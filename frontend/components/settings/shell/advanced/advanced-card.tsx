@@ -9,12 +9,15 @@
  *   the open workspace's manage permission (the bulk update's and the reset's gate): an operator who only reads the
  *   workspace sees the rows read-only, with who can change them.
  * - **When:** a section the register gives no Advanced row draws no card. The card reads nothing until it is first
- *   opened; it opens itself when the address's hash names one of its rows (a search result), so the row comes into
- *   view. A failed read shows the failed card with Retry, inside the card only.
- * - **Saving:** its own draft, Save bar and leave question (the section's body has its own): Save sends the edited
- *   rows only (./use-advanced.ts); Reset, and a secret's save or removal, happen at once.
+ *   opened; it opens itself whenever the address's hash names one of its rows (a search result, also one opened
+ *   while the person is already on the section: ../use-address-hash.ts), and the section scrolls the row into view
+ *   once it is drawn (../use-scroll-to-hash.ts). A failed read shows the failed card with Retry, inside the card only.
+ * - **Saving:** its own draft and Save bar (the section's body has its own): Save sends the edited rows only
+ *   (./use-advanced.ts); Reset, and a secret's save or removal, happen at once. Its leave guard hands the draft to
+ *   the page's one leave question (the shell's `LeaveScope`), which covers the body's draft too; drawn alone, the
+ *   card asks on its own.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { sameSettingsSection } from '@/components/settings/parts/section-frame'
@@ -29,6 +32,7 @@ import { settingsSection } from '@/lib/settings/sections'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
 import { advancedSettingsOf } from '../settings-register'
+import { useAddressHash } from '../use-address-hash'
 import { ADVANCED_LINE, ADVANCED_LOADING, ADVANCED_NAME, ADVANCED_TITLE, advancedSummary } from './advanced-copy'
 import { AdvancedRow } from './advanced-row'
 import { advancedRowsOf, changedCount, hashNamesAdvancedRow } from './advanced-rows'
@@ -67,9 +71,20 @@ interface CardProps {
   readonly canChange: boolean
 }
 
+/** Opens the card for each new reading of the address's hash that names one of its rows. */
+function useOpensOnHash(section: SettingsSectionId, open: () => void): void {
+  const address = useAddressHash()
+  const latest = useRef(open)
+  latest.current = open
+  useEffect(() => {
+    if (address && hashNamesAdvancedRow(address.hash, section)) latest.current()
+  }, [address, section])
+}
+
 function AdvancedCardBody({ section, count, canChange }: CardProps) {
-  const [open, setOpen] = useState(() => typeof window !== 'undefined' && hashNamesAdvancedRow(window.location.hash, section))
-  const [asked, setAsked] = useState(open)
+  const [open, setOpen] = useState(false)
+  const [asked, setAsked] = useState(false)
+  useOpensOnHash(section, () => { setOpen(true); setAsked(true) })
   const read = useAdvancedRead(asked)
   const draft = useDraft()
   const rows = read.data ? advancedRowsOf(read.data, section) : null

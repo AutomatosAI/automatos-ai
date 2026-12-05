@@ -3,17 +3,17 @@
  *
  * - only the operator gets it, and only for a section the register gives Advanced rows;
  * - folded shut, it says how many settings it holds and reads nothing until opened; it opens itself when the
- *   address names one of its rows;
+ *   address names one of its rows, and whenever a search result names one while the section is already open;
  * - it draws the open section's rows the register marks advanced, each with its source, Reset on a row set here,
  *   and the lock with its reason;
  * - Save sends the edited rows only, each set here, including the shown value chosen on a row from the
- *   environment; a secret is never prefilled and saves on its own;
+ *   environment, and keeps what was typed while it was out; a secret is never prefilled and saves on its own;
  * - an operator who only reads the workspace sees the rows as text; a failed read is the failed state with Retry
  *   inside the card; a refused read draws no card; leaving with an edit asks first.
  */
 import type { ReactElement } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
@@ -39,6 +39,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 import type { SystemSetting } from '@/lib/api/system-settings'
 
+import { announceHash } from '../../use-address-hash'
 import { ADVANCED_CARD_TEST_ID, ADVANCED_LEAVE_DIALOG_TEST_ID, ADVANCED_SAVE_BAR_TEST_ID, AdvancedCard } from '../advanced-card'
 
 function row(overrides: Partial<SystemSetting>): SystemSetting {
@@ -160,6 +161,33 @@ describe('folded shut until opened', () => {
     await screen.findAllByTestId('advanced-row')
     expect(api.read).toHaveBeenCalledTimes(1)
   })
+
+  it('opens itself when a search result names one of its rows while the section is already open', async () => {
+    api.read.mockResolvedValue(readOf())
+    show(<AdvancedCard section="limits" isOperator />)
+    expect(header()).toHaveAttribute('aria-expanded', 'false')
+
+    act(() => announceHash('/settings/limits#setting-api_rate_limiting.requests_per_minute'))
+    expect(header()).toHaveAttribute('aria-expanded', 'false')
+    expect(api.read).not.toHaveBeenCalled()
+
+    act(() => announceHash('/settings/limits#setting-recipe.default_max_iterations'))
+    expect(header()).toHaveAttribute('aria-expanded', 'true')
+    await screen.findAllByTestId('advanced-row')
+    expect(document.getElementById('setting-recipe.default_max_iterations')).not.toBeNull()
+  })
+
+  it('opens again for the same result after the person folded it', async () => {
+    api.read.mockResolvedValue(readOf())
+    show(<AdvancedCard section="limits" isOperator />)
+    act(() => announceHash('/settings/limits#setting-recipe.default_max_iterations'))
+    await screen.findAllByTestId('advanced-row')
+
+    fireEvent.click(header())
+    expect(header()).toHaveAttribute('aria-expanded', 'false')
+    act(() => announceHash('/settings/limits#setting-recipe.default_max_iterations'))
+    expect(header()).toHaveAttribute('aria-expanded', 'true')
+  })
 })
 
 describe('each row', () => {
@@ -210,6 +238,29 @@ describe('Save', () => {
     await waitFor(() => expect(api.bulk).toHaveBeenCalledWith([{ id: 11, value: '25', set_here: true }]))
     expect(api.bulk).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps what the person typed while the save was out, unsaved: the save clears only what it sent', async () => {
+    await openLimits()
+    let land: (value: unknown) => void = () => {}
+    api.bulk.mockImplementation(() => new Promise((resolve) => { land = resolve }))
+    const valueOf = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value
+
+    fireEvent.change(screen.getByLabelText('Tool turns per Playbook step'), { target: { value: '25' } })
+    fireEvent.change(screen.getByLabelText('Spend for one chat turn'), { target: { value: '3' } })
+    fireEvent.click(within(saveBar()).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.bulk).toHaveBeenCalledTimes(1))
+
+    fireEvent.change(screen.getByLabelText('Tool turns per Playbook step'), { target: { value: '26' } })
+    await act(async () => { land({ message: 'ok', settings: [] }) })
+    await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2))
+
+    expect(valueOf('Tool turns per Playbook step')).toBe('26')
+    expect(valueOf('Spend for one chat turn')).toBe('1')
+    expect(saveBar()).toBeInTheDocument()
+    api.bulk.mockResolvedValue({ message: 'ok', settings: [] })
+    fireEvent.click(within(saveBar()).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.bulk).toHaveBeenLastCalledWith([{ id: 11, value: '26', set_here: true }]))
   })
 
   it('sends the shown value chosen again on a row whose value comes from the environment', async () => {

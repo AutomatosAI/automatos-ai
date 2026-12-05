@@ -7,12 +7,14 @@
  *   answers the install's operator only; a refusal (403) means the card is not this person's to draw.
  * - **The edits** are held until the card's Save (`useDraftPart`), by row id. Save sends the edited rows only
  *   (./advanced-rows.ts `itemsToSave`), lets a refusal throw (the Save bar says why and keeps the edits), and on
- *   success clears them and reads again. Discard clears them.
+ *   success clears what it sent, as it was sent, and reads again: a row typed during the save keeps what was typed
+ *   and stays unsaved (parts/edits-since-save.ts). Discard clears them.
  * - **Saved at once:** a row's Reset (`resetSetting`), and a secret's save or removal: each reads again after.
  */
 import { useCallback, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import type { ApiHttpError } from '@/lib/api-client'
 import {
@@ -74,8 +76,9 @@ export function useAdvancedDraft(rows: readonly SystemSetting[], reread: () => P
     label: ADVANCED_AREA.label,
     dirty: items.length > 0,
     save: async () => {
+      const sent: TypedValues = Object.fromEntries(items.map((item) => [item.id, typed[item.id]]))
       await bulkUpdateSettings(items)
-      setTyped(NOTHING_TYPED)
+      setTyped((now) => editsSinceSave(now, sent))
       await reread()
     },
     discard: () => setTyped(NOTHING_TYPED),
