@@ -1180,6 +1180,24 @@ class Config:
             return default_max, default_window
 
     # =============================================================================
+    # SETTINGS — where a value comes from (PRD-293 §4.6, D24)
+    # =============================================================================
+    # A value set on a Settings screen wins over the environment, and the
+    # environment wins over the default. With this lock on, a setting the
+    # environment sets is read-only on the screens and a write to it is refused:
+    # for installs that deploy their configuration from code. Off by default.
+    SETTINGS_ENVIRONMENT_LOCK: bool = os.getenv("SETTINGS_ENVIRONMENT_LOCK", "false").lower() in ("true", "1", "yes")
+
+    @staticmethod
+    def environment_sets(name: str) -> bool:
+        """True when the environment variable ``name`` holds a value.
+
+        The settings resolver uses it to tell a value the environment set from
+        a default, which a config attribute alone cannot say.
+        """
+        return bool((os.getenv(name) or "").strip())
+
+    # =============================================================================
     # FEATURE FLAGS
     # =============================================================================
     # PRD-155 S3: startup mount honesty. By default a required router that fails
