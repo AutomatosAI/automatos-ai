@@ -193,6 +193,8 @@ export const INPUT_TITLE = 'Input'
 export const THIS_TEST = 'This test'
 export const WHAT_NEXT = 'What next'
 export const WHAT_NEXT_LINE = 'Making the draft live asks for a reason first.'
+export const UNSAVED_TEXT_FIRST =
+  'The text has changes not yet saved, so this version is not the one you are editing. Keep editing to save or discard them first.'
 export const KEEP_EDITING = 'Keep editing'
 export const STAT_CASES = 'cases ran'
 export const STAT_CHANGED = 'answers changed'

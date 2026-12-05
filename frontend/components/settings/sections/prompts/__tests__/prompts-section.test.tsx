@@ -353,6 +353,18 @@ describe('Test', () => {
     expect(screen.getByTestId('prompt-editor')).not.toBeVisible()
   })
 
+  it('from a run’s result, Make live waits while the text has changes not yet saved', async () => {
+    renderSection({ search: 'prompt=auto-identity&run=r1' })
+    const next = within(await screen.findByTestId('test-run-next'))
+    expect(await next.findByRole('button', { name: 'Make live' })).toBeEnabled()
+
+    fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Typed but not saved.' } })
+    expect(next.getByRole('button', { name: 'Make live' })).toBeDisabled()
+    expect(next.getByTestId('test-run-next-line')).toHaveTextContent('The text has changes not yet saved')
+    fireEvent.click(next.getByRole('button', { name: 'Make live' }))
+    expect(screen.queryByTestId('reason-dialog')).toBeNull()
+  })
+
   it('shows a re-test of the live text the system started as a test of the live version, one answer per case', async () => {
     api.getTestRun.mockResolvedValue(liveRetestRun())
     renderSection({ search: 'prompt=auto-identity&run=r2' })
