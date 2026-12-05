@@ -108,6 +108,20 @@ describe('the list', () => {
     expect(screen.getByTestId('credentials-add-action')).toHaveAttribute('href', '/settings/credentials?open=new')
   })
 
+  it('draws the description, the tags and the day of the last test where a credential has them', async () => {
+    serve([row({ tags: ['core', 'billing'] }), row({ id: 2, name: 'Bare', description: null, tags: [], test_status: null, last_tested: null })])
+    renderSection()
+
+    const first = within(await screen.findByTestId('credential-1'))
+    expect(first.getByTestId('credential-description')).toHaveTextContent('Primary database')
+    expect(first.getByTestId('credential-tags')).toHaveTextContent('corebilling')
+    expect(first.getByTestId('credential-last-test')).toHaveTextContent('1 December 2026')
+    const bare = within(screen.getByTestId('credential-2'))
+    expect(bare.queryByTestId('credential-description')).not.toBeInTheDocument()
+    expect(bare.queryByTestId('credential-tags')).not.toBeInTheDocument()
+    expect(bare.queryByTestId('credential-last-test')).not.toBeInTheDocument()
+  })
+
   it('says nothing is stored on an empty workspace and offers "Add a credential"', async () => {
     serve([])
     renderSection()
