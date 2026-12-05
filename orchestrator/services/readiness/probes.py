@@ -17,6 +17,9 @@
   was silently off on a self-hosted install). Each loads its provider once, so a key added
   after one loaded reads "needs setup" until a restart, as memory itself does. A check-in's
   field memory embeds too. Loading them reads settings and the key store.
+* ``questions_channel`` — Auto's questions (``platform_notify_owner``) would reach a connected
+  channel: the platform their send picks has a connected channel in the workspace
+  (``services.readiness.questions_channel``). Reads the workspace's settings and its channels.
 
 Each runs on its own session, opened and closed by the runner. A probe returns what it
 found; an error it cannot place escapes to the runner, which logs it and reads the item as
@@ -42,6 +45,7 @@ from services.proactive.runner import heartbeat_llm
 from services.push import consent
 from services.push.expo import EXPO_SEND_URL
 from services.readiness import items as i
+from services.readiness import questions_channel as questions
 from services.readiness.items import NEEDS_SETUP, READY, Finding, Item
 
 logger = logging.getLogger(__name__)
@@ -136,10 +140,22 @@ def embeddings(db: Session, workspace_id: UUID) -> Finding:
     return Finding(NEEDS_SETUP, i.EMBEDDINGS_NONE, fix=i.ADD_KEY)
 
 
+def questions_channel(db: Session, workspace_id: UUID) -> Finding:
+    """Auto's questions would reach a connected channel (``services.readiness.questions_channel``). The
+    finding names the platform they go to; none chosen, or one not connected, needs setting up."""
+    platform = questions.question_platform(questions.workspace_settings(db, workspace_id))
+    if platform is None:
+        return Finding(NEEDS_SETUP, i.QUESTIONS_IN_APP, fix=i.CONNECT_CHANNEL)
+    if not questions.reaches(db, workspace_id, platform):
+        return Finding(NEEDS_SETUP, i.QUESTIONS_NOT_CONNECTED, fix=i.CONNECT_CHANNEL, where=platform)
+    return Finding(READY, i.QUESTIONS_READY, where=platform)
+
+
 ITEMS = (
     Item(i.CORE, (i.FOR_BRIEF, i.FOR_VOICE, i.FOR_PUSH, i.FOR_CHECK_IN), core),
     Item(i.MODEL_ROUTE, (i.FOR_BRIEF, i.FOR_CHECK_IN), model_route),
     Item(i.WEB_SEARCH, (i.FOR_VOICE,), web_search),
     Item(i.PUSH, (i.FOR_PUSH,), push),
     Item(i.EMBEDDINGS, (i.FOR_CHECK_IN,), embeddings),
+    Item(i.QUESTIONS_CHANNEL, (i.FOR_CHECK_IN,), questions_channel),
 )

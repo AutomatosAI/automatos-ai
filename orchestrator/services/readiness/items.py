@@ -4,7 +4,7 @@ A probe answers with a :class:`Finding`: its state, the strings key of its detai
 its fix (when a person can fix it in the app) and the host it reached, which only the local
 edition shows. A probe that does not answer in time is never asked what it found: the runner
 (``services.readiness.service``) writes ``not_checked`` for it. Every fix is an app path
-(``/settings?tab=…``), never an outside URL.
+in Settings, never an outside URL.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ MODEL_ROUTE = "model_route"
 WEB_SEARCH = "web_search"
 PUSH = "push"
 EMBEDDINGS = "embeddings"  # memory and knowledge search (7 Nov 2026)
+QUESTIONS_CHANNEL = "questions_channel"  # where Auto's questions go (PRD-293 US-212)
 
 # What an item is needed by.
 FOR_BRIEF = "brief"
@@ -52,6 +53,9 @@ PUSH_UNANSWERED = "push_unanswered"
 PUSH_DECLINED = "push_declined"
 EMBEDDINGS_READY = "embeddings_ready"
 EMBEDDINGS_NONE = NO_EMBEDDING_PROVIDER  # the reason code the memory tile and Auto's tools use too
+QUESTIONS_READY = "questions_ready"
+QUESTIONS_IN_APP = "questions_in_app"
+QUESTIONS_NOT_CONNECTED = "questions_not_connected"
 NOT_ANSWERED = "not_answered"
 UNREADABLE = "unreadable"
 
@@ -59,6 +63,10 @@ UNREADABLE = "unreadable"
 CHOOSE_MODEL = "fix_choose_model"
 ADD_KEY = "fix_add_key"
 ANSWER_PUSH = "fix_answer_push"
+CONNECT_CHANNEL = "fix_connect_channel"
+
+# Settings → Channels. Written here until the Settings address helper reaches this code.
+SETTINGS_CHANNELS_PATH = "/settings/channels"
 
 
 @dataclass(frozen=True)
@@ -83,6 +91,7 @@ FIXES: Mapping[str, Fix] = MappingProxyType({
     CHOOSE_MODEL: Fix(CHOOSE_MODEL, "/settings?tab=orchestrator"),
     ADD_KEY: Fix(ADD_KEY, "/settings?tab=models"),
     ANSWER_PUSH: Fix(ANSWER_PUSH, "/settings?tab=phones-devices"),
+    CONNECT_CHANNEL: Fix(CONNECT_CHANNEL, SETTINGS_CHANNELS_PATH),
 })
 
 Probe = Callable[[Session, UUID], Finding]

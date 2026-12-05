@@ -56,14 +56,15 @@ MANIFEST = ORCH / "reports" / "route-manifest.json"
 CONFIG_SURFACE = ORCH / "reports" / "config-surface.json"
 READINESS = "/api/readiness"
 CHECK = "/api/readiness/check"
-ITEM_IDS = ["core", "model_route", "web_search", "push", "embeddings"]
+ITEM_IDS = ["core", "model_route", "web_search", "push", "embeddings", "questions_channel"]
 SHORT_TIMEOUT = 0.05
 HANG_SECONDS = 5.0
 WHERE = "db.internal.example:5432"
 LIMIT = 2
 DETAILS = [i.CORE_READY, i.CORE_DOWN, i.MODEL_READY, i.MODEL_UNSET, i.MODEL_NO_KEY, i.SEARCH_OPENROUTER,
            i.SEARCH_COMPOSIO, i.SEARCH_SEARXNG, i.SEARCH_NONE, i.SEARCH_OFF, i.PUSH_READY, i.PUSH_UNANSWERED,
-           i.PUSH_DECLINED, i.EMBEDDINGS_READY, i.EMBEDDINGS_NONE, i.NOT_ANSWERED, i.UNREADABLE]
+           i.PUSH_DECLINED, i.EMBEDDINGS_READY, i.EMBEDDINGS_NONE, i.QUESTIONS_READY, i.QUESTIONS_IN_APP,
+           i.QUESTIONS_NOT_CONNECTED, i.NOT_ANSWERED, i.UNREADABLE]
 
 
 def _item(item_id: str) -> Item:
@@ -391,7 +392,7 @@ def test_readiness_is_v1_with_every_server_item_and_what_needs_it(saas, sessions
     assert [item["id"] for item in body["items"]] == ITEM_IDS
     assert {item["id"]: item["needed_by"] for item in body["items"]} == {
         "core": ["brief", "voice", "push", "check_in"], "model_route": ["brief", "check_in"],
-        "web_search": ["voice"], "push": ["push"], "embeddings": ["check_in"]}
+        "web_search": ["voice"], "push": ["push"], "embeddings": ["check_in"], "questions_channel": ["check_in"]}
     assert len(sessions) == len(ITEM_IDS)  # each probe on its own session, each closed
 
 
@@ -442,7 +443,8 @@ def probed(monkeypatch, sessions) -> list:
 
     findings = {"core": Finding("ready", "core_ready", where=WHERE), "model_route": Finding("ready", "model_ready"),
                 "web_search": Finding("needs_setup", "search_none", fix="fix_add_key"),
-                "push": Finding("ready", "push_ready"), "embeddings": Finding("ready", "embeddings_ready")}
+                "push": Finding("ready", "push_ready"), "embeddings": Finding("ready", "embeddings_ready"),
+                "questions_channel": Finding("ready", "questions_ready")}
     monkeypatch.setattr(probes, "ITEMS", tuple(Item(item.id, item.needed_by, probe(item.id, findings[item.id]))
                                               for item in probes.ITEMS))
     return asked

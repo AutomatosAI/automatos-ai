@@ -261,7 +261,8 @@ def checks(monkeypatch):
                i.WEB_SEARCH: i.Finding(i.NEEDS_SETUP, i.SEARCH_NONE, fix=i.ADD_KEY),
                i.PUSH: i.Finding(i.NOT_CHECKED, i.NOT_ANSWERED),
                # needed by check-ins only, so never a brief row
-               i.EMBEDDINGS: i.Finding(i.NEEDS_SETUP, i.EMBEDDINGS_NONE, fix=i.ADD_KEY)}
+               i.EMBEDDINGS: i.Finding(i.NEEDS_SETUP, i.EMBEDDINGS_NONE, fix=i.ADD_KEY),
+               i.QUESTIONS_CHANNEL: i.Finding(i.NEEDS_SETUP, i.QUESTIONS_IN_APP, fix=i.CONNECT_CHANNEL)}
 
     def hold(ws, ready=False):
         findings = {item.id: i.Finding(i.READY, i.CORE_READY) if ready else default[item.id] for item in ITEMS}

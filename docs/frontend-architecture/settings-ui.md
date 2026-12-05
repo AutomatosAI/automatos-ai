@@ -165,7 +165,11 @@ The Orchestrator tab is `SystemLLMSettingsTab.tsx`, a shell that composes four s
 
 ### Orchestrator Configuration Data Flow
 
-The orchestrator's configuration (`orchConfig`) is loaded from `workspace.settings.orchestrator` and the "Auto" agent's settings, and saved back there (`useOrchestratorConfig`, `useOrchestratorSave`) [frontend/components/settings/use-orchestrator-settings.ts](). The `_PERSONALITY_BASE_VOICES` are defined in `seed_auto_agent.py` to avoid import cycles and ensure a single source of truth for personality presets [orchestrator/core/seeds/seed_auto_agent.py:117-128]().
+The orchestrator's configuration (`orchConfig`) is loaded from `workspace.settings.orchestrator` and the "Auto" agent's settings, and saved back there (`useOrchestratorConfig`, `useOrchestratorSave`) [frontend/components/settings/use-orchestrator-settings.ts]().
+
+The read, `GET /api/workspaces/current/orchestrator`, answers the values with their defaults filled in and, beside them: `defaults` (each setting's value when nothing is stored, in the values' shape; `defaults.llm` is the install's default model with the model settings' defaults, or null when it could not be read), `stored` (the path of each setting a value is stored for, such as `heartbeat.interval_minutes` or `llm.temperature`; a value equal to its default is still stored), `reset_paths` (the settings Reset can take back) and `weekly_review` (`{ last_at, href }` of the last weekly review, both null before the first; null when it could not be read; `href` opens it in Deliverables). `POST /api/workspaces/current/orchestrator/reset` with `{ path }` removes the stored value, so the default applies again, and answers the read; owners and admins only, as a save; a path not in `reset_paths` is refused with 400. The typed client is `frontend/lib/settings/auto-settings.ts` [orchestrator/services/auto_settings_values.py](), [orchestrator/services/harness_last_review.py]().
+
+The `_PERSONALITY_BASE_VOICES` are defined in `seed_auto_agent.py` to avoid import cycles and ensure a single source of truth for personality presets [orchestrator/core/seeds/seed_auto_agent.py:117-128]().
 
 ```mermaid
 graph TD

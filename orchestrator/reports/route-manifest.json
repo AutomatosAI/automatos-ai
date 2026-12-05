@@ -1,5 +1,5 @@
 {
-  "route_count": 1096,
+  "route_count": 1099,
   "routes": [
     {
       "method": "GET",
@@ -2542,6 +2542,14 @@
       "path": "/api/routing/triggers/setup"
     },
     {
+      "method": "GET",
+      "path": "/api/settings/attention"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/edition"
+    },
+    {
       "method": "POST",
       "path": "/api/shopify/connect"
     },
@@ -4172,6 +4180,10 @@
     {
       "method": "PUT",
       "path": "/api/workspaces/current/orchestrator"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/current/orchestrator/reset"
     },
     {
       "method": "PUT",
