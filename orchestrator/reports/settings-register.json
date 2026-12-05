@@ -7,6 +7,7 @@
       "changed_by": "operator",
       "default": "5",
       "env": null,
+      "help": "How many tool turns Auto's heartbeat gets each time it runs.",
       "key": "max_tool_iterations",
       "label": "Tool turns per heartbeat",
       "readers": [
@@ -21,6 +22,7 @@
       "changed_by": "operator",
       "default": "60",
       "env": "APP_RATE_LIMIT_PER_MINUTE",
+      "help": "Requests a minute one address may make on each route; it applies once set here, or while the policy plane is on.",
       "key": "requests_per_minute",
       "label": "Requests a minute",
       "readers": [
@@ -35,6 +37,7 @@
       "changed_by": "operator",
       "default": "600",
       "env": "SERVER_KEY_REQUESTS_PER_MINUTE",
+      "help": "Requests a minute any one server key may make; a key's own limit can only be lower.",
       "key": "server_key_requests_per_minute",
       "label": "Requests a minute for one server key",
       "readers": [
@@ -45,25 +48,12 @@
       "section": "limits"
     },
     {
-      "advanced": false,
-      "category": "backend_api_keys",
-      "changed_by": "operator",
-      "default": null,
-      "env": "COHERE_API_KEY",
-      "key": "cohere_api_key",
-      "label": "Reranking key (Cohere)",
-      "readers": [
-        "orchestrator/core/llm/rerank_manager.py"
-      ],
-      "secret": true,
-      "section": "models"
-    },
-    {
       "advanced": true,
       "category": "chatbot",
       "changed_by": "operator",
       "default": "1",
       "env": null,
+      "help": "How many times Auto retries a tool call that named an action the platform does not know.",
       "key": "action_retry_budget",
       "label": "Retries after an unknown action",
       "readers": [
@@ -78,6 +68,7 @@
       "changed_by": "operator",
       "default": "true",
       "env": null,
+      "help": "When the workspace has documents, Auto searches them before answering a question and puts the passages it finds in its prompt.",
       "key": "knowledge_prefetch",
       "label": "Search the documents before answering",
       "readers": [
@@ -92,6 +83,7 @@
       "changed_by": "operator",
       "default": "40",
       "env": null,
+      "help": "How many tool turns Auto may take for one message before it must answer with what it has.",
       "key": "max_tool_iterations",
       "label": "Tool turns per message",
       "readers": [
@@ -106,6 +98,7 @@
       "changed_by": "operator",
       "default": "1",
       "env": null,
+      "help": "How many times Auto retries a tool call that was refused for invalid parameters.",
       "key": "param_retry_budget",
       "label": "Retries after invalid parameters",
       "readers": [
@@ -120,6 +113,7 @@
       "changed_by": "operator",
       "default": "true",
       "env": null,
+      "help": "Before each model call, a chat turn that has only read the database gives its connection back.",
       "key": "release_db_between_model_calls",
       "label": "Free the database while the model thinks",
       "readers": [
@@ -134,6 +128,7 @@
       "changed_by": "operator",
       "default": null,
       "env": null,
+      "help": "Actions no agent may run in any workspace.",
       "key": "denied_actions",
       "label": "Blocked actions",
       "readers": [
@@ -144,10 +139,71 @@
     },
     {
       "advanced": true,
+      "category": "content_creation",
+      "changed_by": "operator",
+      "default": "",
+      "env": null,
+      "help": "The image model blog cover images are made with; empty uses BLOG_COVER_MODEL, else the default image model.",
+      "key": "blog_cover_model",
+      "label": "Model for blog cover images",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
+      "category": "content_creation",
+      "changed_by": "operator",
+      "default": "",
+      "env": null,
+      "help": "The provider blog cover images are made on; empty uses BLOG_COVER_PROVIDER, else openrouter.",
+      "key": "blog_cover_provider",
+      "label": "Provider for blog cover images",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
+      "category": "coordination",
+      "changed_by": "operator",
+      "default": "",
+      "env": null,
+      "help": "The model that checks a Mission task's result when the mapping names none for it; empty uses COORDINATOR_VERIFIER_FALLBACK_MODEL, else the System model vendor's.",
+      "key": "verifier_fallback_model",
+      "label": "Model that checks a task no mapping covers",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
+      "category": "coordination",
+      "changed_by": "operator",
+      "default": "",
+      "env": null,
+      "help": "The model that checks a Mission task's result, by the model family that did it (family=model, comma-separated); empty uses COORDINATOR_VERIFIER_MODEL_MAPPING, else the System model vendor's.",
+      "key": "verifier_model_mapping",
+      "label": "Which model checks a Mission task",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
       "category": "decision_engine",
       "changed_by": "operator",
       "default": "off",
       "env": null,
+      "help": "The decision engine beside Auto's complexity classifier: off, shadow (it only logs) or live (a confident decision replaces the classifier's model call).",
       "key": "classifier_mode",
       "label": "Decision engine: Classifier",
       "readers": [
@@ -162,6 +218,7 @@
       "changed_by": "operator",
       "default": "off",
       "env": null,
+      "help": "Shadow only: the decision engine scores the risk of each held command or question and logs it; it never grants or denies.",
       "key": "hold_risk_mode",
       "label": "Decision engine: Hold risk",
       "readers": [
@@ -176,6 +233,7 @@
       "changed_by": "operator",
       "default": "0.7",
       "env": null,
+      "help": "In live mode, the confidence a decision needs to replace the classifier's model call.",
       "key": "min_confidence",
       "label": "Decision engine: Confidence needed",
       "readers": [
@@ -190,6 +248,7 @@
       "changed_by": "operator",
       "default": "",
       "env": null,
+      "help": "The decision engine's model id; empty uses the route's pinned default.",
       "key": "model",
       "label": "Decision engine: Model",
       "readers": [
@@ -204,6 +263,7 @@
       "changed_by": "operator",
       "default": "openrouter",
       "env": null,
+      "help": "Which route answers the decision engine: openrouter, typesafe, llm (the System model), bedrock or own_server.",
       "key": "provider",
       "label": "Decision engine: Route",
       "readers": [
@@ -218,6 +278,7 @@
       "changed_by": "operator",
       "default": "off",
       "env": null,
+      "help": "Shadow only: the decision engine says whether a new report needs the owner today and logs it; notifications never change.",
       "key": "report_triage_mode",
       "label": "Decision engine: Report triage",
       "readers": [
@@ -232,6 +293,7 @@
       "changed_by": "operator",
       "default": "30",
       "env": null,
+      "help": "How many candidate tools the decision engine judges each turn.",
       "key": "rerank_candidates",
       "label": "Decision engine: Rerank candidates",
       "readers": [
@@ -246,6 +308,7 @@
       "changed_by": "operator",
       "default": "5",
       "env": null,
+      "help": "The fewest tools the decision engine's cut keeps, so an unsure turn still has tools.",
       "key": "rerank_min_keep",
       "label": "Decision engine: Rerank minimum kept",
       "readers": [
@@ -260,6 +323,7 @@
       "changed_by": "operator",
       "default": "0.5",
       "env": null,
+      "help": "The decision engine keeps a tool when its probability that the tool helps is at least this.",
       "key": "rerank_min_probability",
       "label": "Decision engine: Rerank keep threshold",
       "readers": [
@@ -274,6 +338,7 @@
       "changed_by": "operator",
       "default": "off",
       "env": null,
+      "help": "Shadow only: the decision engine judges each finished Claude Code session's result and logs it beside what the board did.",
       "key": "session_end_mode",
       "label": "Decision engine: Session end",
       "readers": [
@@ -288,6 +353,7 @@
       "changed_by": "operator",
       "default": "off",
       "env": null,
+      "help": "Shadow only: the decision engine also picks an agent for each Mission task and logs whether it agrees; the assignment never changes.",
       "key": "ticket_assign_mode",
       "label": "Decision engine: Ticket assignment",
       "readers": [
@@ -302,6 +368,7 @@
       "changed_by": "operator",
       "default": "2.5",
       "env": null,
+      "help": "How long, in seconds, one decision may take before the platform goes on without it.",
       "key": "timeout_seconds",
       "label": "Decision engine: Time limit (seconds)",
       "readers": [
@@ -316,6 +383,7 @@
       "changed_by": "operator",
       "default": "off",
       "env": null,
+      "help": "The decision engine's cut of the tools offered to Auto each turn: off, shadow (it only logs) or live (its cut replaces the embedding shortlist).",
       "key": "tool_rerank_mode",
       "label": "Decision engine: Tool rerank",
       "readers": [
@@ -330,6 +398,7 @@
       "changed_by": "operator",
       "default": "./model_cache",
       "env": null,
+      "help": "The folder where an embedding model run inside the server keeps its downloaded files.",
       "key": "cache_dir",
       "label": "Embeddings: Model cache folder",
       "readers": [
@@ -344,6 +413,7 @@
       "changed_by": "operator",
       "default": "512",
       "env": null,
+      "help": "How many characters each piece of a document holds when it is stored for search.",
       "key": "chunk_size",
       "label": "Embeddings: Chunk size",
       "readers": [
@@ -359,6 +429,7 @@
       "changed_by": "operator",
       "default": "2048",
       "env": null,
+      "help": "The size of each vector; it must match the vector store's index.",
       "key": "dimensions",
       "label": "Embeddings: Vector size",
       "readers": [
@@ -376,6 +447,7 @@
       "changed_by": "operator",
       "default": "qwen/qwen3-embedding-8b",
       "env": null,
+      "help": "The model that turns documents and questions into vectors.",
       "key": "model",
       "label": "Embeddings: Model",
       "readers": [
@@ -390,6 +462,7 @@
       "changed_by": "operator",
       "default": "openrouter",
       "env": null,
+      "help": "Which provider turns documents and questions into vectors for search; disabled turns document search off.",
       "key": "provider",
       "label": "Embeddings: Provider",
       "readers": [
@@ -405,6 +478,7 @@
       "changed_by": "operator",
       "default": "0.02",
       "env": null,
+      "help": "How much the newest of the documents found is lifted over the oldest when search scores are nearly equal; 0 turns it off.",
       "key": "rag_recency_prior",
       "label": "Lift for the newest document",
       "readers": [
@@ -419,6 +493,7 @@
       "changed_by": "operator",
       "default": "0.05",
       "env": null,
+      "help": "How much the owner's own documents are lifted over agents' reports when search scores are nearly equal; 0 turns it off.",
       "key": "rag_upload_prior",
       "label": "Lift for the owner's own documents",
       "readers": [
@@ -431,11 +506,14 @@
       "advanced": false,
       "category": "embeddings",
       "changed_by": "operator",
-      "default": "false",
+      "default": "true",
       "env": null,
+      "help": "Document search reorders what it finds with Cohere's reranking model, when the install holds a Cohere key.",
       "key": "rerank_enabled",
       "label": "Reranking",
-      "readers": [],
+      "readers": [
+        "orchestrator/core/llm/rerank_manager.py"
+      ],
       "secret": false,
       "section": "models"
     },
@@ -445,6 +523,7 @@
       "changed_by": "operator",
       "default": "rerank-v3.5",
       "env": null,
+      "help": "The Cohere model that reorders document search hits.",
       "key": "rerank_model",
       "label": "Reranking model",
       "readers": [
@@ -459,6 +538,7 @@
       "changed_by": "operator",
       "default": "true",
       "env": null,
+      "help": "Checks the results of a Mission's tasks against each other for contradictions, at the cost of extra model calls.",
       "key": "coordinator_consistency_check_enabled",
       "label": "Check a Mission's tasks against each other",
       "readers": [
@@ -473,6 +553,7 @@
       "changed_by": "operator",
       "default": "6000",
       "env": null,
+      "help": "The longest text, in characters, kept for one memory; a longer one is cut to this length.",
       "key": "memory_store_max_chars",
       "label": "Longest message kept in memory",
       "readers": [
@@ -487,6 +568,7 @@
       "changed_by": "operator",
       "default": "2.00",
       "env": null,
+      "help": "When one Mission's model spend passes this (USD), a warning is written to the server log.",
       "key": "mission_budget_alert_usd",
       "label": "Warn when one Mission spends more than",
       "readers": [
@@ -501,6 +583,7 @@
       "changed_by": "operator",
       "default": "",
       "env": "SPEND_CEILING_USD",
+      "help": "Once a workspace's spend for the day reaches this (USD), new tickets, Missions that start without a person's approval and Proactive Auto wait until the next spend day; 0 is no limit.",
       "key": "spend_ceiling_usd",
       "label": "Daily spend limit",
       "readers": [
@@ -511,10 +594,56 @@
     },
     {
       "advanced": true,
+      "category": "memory",
+      "changed_by": "operator",
+      "default": "",
+      "env": null,
+      "help": "The model that distils each chat turn into long-term memories; empty uses MEMORY_DISTILL_MODEL, else the System model.",
+      "key": "distill_model",
+      "label": "Model that writes memories",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
+      "category": "memory",
+      "changed_by": "operator",
+      "default": "",
+      "env": null,
+      "help": "The provider the memory model runs on; empty uses MEMORY_DISTILL_PROVIDER, else works it out from the model's name.",
+      "key": "distill_provider",
+      "label": "Provider for the memory model",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
+      "category": "memory",
+      "changed_by": "operator",
+      "default": "",
+      "env": null,
+      "help": "A memory scored below this similarity is never put in Auto's context; empty uses MEMORY_RELEVANCE_FLOOR, else 0.3.",
+      "key": "relevance_floor",
+      "label": "Least similarity for a memory to be used",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "auto"
+    },
+    {
+      "advanced": true,
       "category": "model_policy",
       "changed_by": "operator",
       "default": "[]",
       "env": null,
+      "help": "When not empty, the only models that may sit in Auto's seat, as a JSON list of model ids.",
       "key": "orchestrator_allowlist",
       "label": "The only models Auto may use",
       "readers": [
@@ -529,6 +658,7 @@
       "changed_by": "operator",
       "default": "[\"openai/gpt-5.6-sol-pro\"]",
       "env": null,
+      "help": "Models that may never sit in Auto's seat, as a JSON list of model ids.",
       "key": "orchestrator_quarantine",
       "label": "Models Auto may never use",
       "readers": [
@@ -543,6 +673,7 @@
       "changed_by": "operator",
       "default": "1.50",
       "env": null,
+      "help": "The estimated spend (USD) one chat turn's model calls may reach before Auto must answer with what it has; 0 turns this limit off.",
       "key": "turn_cost_ceiling_usd",
       "label": "Spend for one chat turn",
       "readers": [
@@ -557,6 +688,7 @@
       "changed_by": "operator",
       "default": "",
       "env": null,
+      "help": "The stored Anthropic credential, by name, that Auto's tier uses; empty finds one by itself.",
       "key": "credential_name_anthropic",
       "label": "Credential name for Anthropic",
       "readers": [
@@ -571,6 +703,7 @@
       "changed_by": "operator",
       "default": "",
       "env": null,
+      "help": "The stored Azure credential, by name, that Auto's tier uses; empty finds one by itself.",
       "key": "credential_name_azure",
       "label": "Credential name for Azure",
       "readers": [
@@ -585,6 +718,7 @@
       "changed_by": "operator",
       "default": "",
       "env": null,
+      "help": "The stored Google credential, by name, that Auto's tier uses; empty finds one by itself.",
       "key": "credential_name_google",
       "label": "Credential name for Google",
       "readers": [
@@ -599,6 +733,7 @@
       "changed_by": "operator",
       "default": "",
       "env": null,
+      "help": "The stored Hugging Face credential, by name, that Auto's tier uses; empty finds one by itself.",
       "key": "credential_name_huggingface",
       "label": "Credential name for Hugging Face",
       "readers": [
@@ -613,6 +748,7 @@
       "changed_by": "operator",
       "default": "",
       "env": null,
+      "help": "The stored OpenAI credential, by name, that Auto's tier uses; empty finds one by itself.",
       "key": "credential_name_openai",
       "label": "Credential name for OpenAI",
       "readers": [
@@ -627,6 +763,7 @@
       "changed_by": "operator",
       "default": "8000",
       "env": null,
+      "help": "The longest reply a model on this tier may write, in tokens.",
       "key": "max_tokens",
       "label": "Auto's default: Longest reply",
       "readers": [
@@ -642,6 +779,7 @@
       "changed_by": "operator",
       "default": "claude-haiku-5-5",
       "env": null,
+      "help": "The model Auto uses by default; Auto agents still on the default move to a new one when it is saved.",
       "key": "model",
       "label": "Auto's default: Model",
       "readers": [
@@ -660,6 +798,7 @@
       "changed_by": "operator",
       "default": "anthropic",
       "env": null,
+      "help": "The provider of the model Auto uses by default.",
       "key": "provider",
       "label": "Auto's default: Provider",
       "readers": [
@@ -678,6 +817,7 @@
       "changed_by": "operator",
       "default": "0.7",
       "env": null,
+      "help": "How varied this tier's answers are: 0 gives the same answer each time, higher varies more.",
       "key": "temperature",
       "label": "Auto's default: Temperature",
       "readers": [
@@ -692,6 +832,7 @@
       "changed_by": "operator",
       "default": "",
       "env": "PROACTIVE_MODE_DEFAULT",
+      "help": "Proactive Auto for the whole install: off, shadow (check-ins run and deliver nothing) or live; a workspace also needs its own switch on.",
       "key": "mode",
       "label": "Proactive Auto on this install",
       "readers": [
@@ -702,10 +843,71 @@
     },
     {
       "advanced": true,
+      "category": "rag",
+      "changed_by": "operator",
+      "default": "claude-haiku-4-5",
+      "env": null,
+      "help": "The model that writes the notes placing each piece of a document.",
+      "key": "contextual_annotation_model",
+      "label": "Model that writes those notes",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
+      "category": "rag",
+      "changed_by": "operator",
+      "default": "false",
+      "env": null,
+      "help": "When a document is added or reprocessed, a model writes a short note for each piece saying where it sits in the document.",
+      "key": "contextual_annotations_enabled",
+      "label": "Note where each piece of a document sits",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
+      "category": "rag",
+      "changed_by": "operator",
+      "default": "true",
+      "env": null,
+      "help": "Document search matches the words of a question as well as its meaning; off searches by meaning only.",
+      "key": "hybrid_enabled",
+      "label": "Search by words as well as meaning",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
+      "category": "rag",
+      "changed_by": "operator",
+      "default": "false",
+      "env": null,
+      "help": "Before searching the documents, a model rewrites and expands the question, at several extra model calls a search.",
+      "key": "query_enhancement_enabled",
+      "label": "Rewrite the question before searching",
+      "readers": [
+        "orchestrator/config.py"
+      ],
+      "secret": false,
+      "section": "models"
+    },
+    {
+      "advanced": true,
       "category": "recipe",
       "changed_by": "operator",
       "default": "25",
       "env": null,
+      "help": "How many tool turns one Playbook step gets, unless the step or its agent sets its own.",
       "key": "default_max_iterations",
       "label": "Tool turns per Playbook step",
       "readers": [
@@ -720,6 +922,7 @@
       "changed_by": "operator",
       "default": "anthropic/claude-sonnet-4.6",
       "env": null,
+      "help": "The model a Playbook step tries once more after every retry came back empty; empty turns this off.",
       "key": "empty_completion_fallback_model",
       "label": "Model for a last try after empty answers",
       "readers": [
@@ -734,6 +937,7 @@
       "changed_by": "operator",
       "default": "4",
       "env": null,
+      "help": "How many times a Playbook step retries a model call that came back empty.",
       "key": "empty_completion_retry_budget",
       "label": "Retries after an empty answer",
       "readers": [
@@ -748,6 +952,7 @@
       "changed_by": "operator",
       "default": "true",
       "env": null,
+      "help": "Socials for the whole install; each workspace also has its own switch.",
       "key": "enabled",
       "label": "Socials on this install",
       "readers": [
@@ -762,6 +967,7 @@
       "changed_by": "operator",
       "default": null,
       "env": null,
+      "help": "Which actions of each connected media tool Socials may call, as a JSON object by tool.",
       "key": "media_actions",
       "label": "Media actions Socials may call",
       "readers": [
@@ -776,6 +982,7 @@
       "changed_by": "operator",
       "default": null,
       "env": null,
+      "help": "Actions that publish a post: with Socials on, an agent drafts the post for a person to approve instead of calling them.",
       "key": "post_actions",
       "label": "Actions that publish a post",
       "readers": [
@@ -790,6 +997,7 @@
       "changed_by": "operator",
       "default": "8000",
       "env": null,
+      "help": "The longest reply a model on this tier may write, in tokens.",
       "key": "max_tokens",
       "label": "System model: Longest reply",
       "readers": [
@@ -805,6 +1013,7 @@
       "changed_by": "operator",
       "default": "claude-haiku-5-5",
       "env": null,
+      "help": "The System model, which serves the platform's own internal calls, such as planning.",
       "key": "model",
       "label": "System model: Model",
       "readers": [
@@ -821,6 +1030,7 @@
       "changed_by": "operator",
       "default": "anthropic",
       "env": null,
+      "help": "The provider of the System model, which serves the platform's own internal calls.",
       "key": "provider",
       "label": "System model: Provider",
       "readers": [
@@ -837,6 +1047,7 @@
       "changed_by": "operator",
       "default": "0.3",
       "env": null,
+      "help": "How varied this tier's answers are: 0 gives the same answer each time, higher varies more.",
       "key": "temperature",
       "label": "System model: Temperature",
       "readers": [
@@ -851,6 +1062,7 @@
       "changed_by": "environment",
       "default": "text",
       "env": "LOG_FORMAT",
+      "help": "How each log line is written, as text or as one JSON record; LOG_FORMAT sets it when each process starts.",
       "key": "log_format",
       "label": "Log format",
       "readers": [
@@ -865,6 +1077,7 @@
       "changed_by": "operator",
       "default": "INFO",
       "env": "LOG_LEVEL",
+      "help": "The least serious message the server writes to its log; a change applies within about a minute.",
       "key": "log_level",
       "label": "Log level",
       "readers": [
@@ -879,6 +1092,7 @@
       "changed_by": "operator",
       "default": "false",
       "env": null,
+      "help": "Talking to Auto by voice for the whole install; each workspace also has its own switch.",
       "key": "live_enabled",
       "label": "Auto Live on this install",
       "readers": [
@@ -893,6 +1107,7 @@
       "changed_by": "operator",
       "default": "",
       "env": null,
+      "help": "The voice provider's agent that answers Auto Live calls.",
       "key": "retell_agent_id",
       "label": "Voice provider's agent id",
       "readers": [
@@ -907,6 +1122,7 @@
       "changed_by": "operator",
       "default": null,
       "env": null,
+      "help": "The voice provider's API key.",
       "key": "retell_api_key",
       "label": "Voice provider's key",
       "readers": [
@@ -921,6 +1137,7 @@
       "changed_by": "operator",
       "default": null,
       "env": null,
+      "help": "The secret the voice provider signs its calls to this install with.",
       "key": "retell_webhook_secret",
       "label": "Voice provider's webhook secret",
       "readers": [
@@ -935,6 +1152,7 @@
       "changed_by": "manager",
       "default": "balanced",
       "env": null,
+      "help": "",
       "key": "orchestrator.communication_style",
       "label": "How much Auto writes",
       "readers": [
@@ -950,6 +1168,7 @@
       "changed_by": "manager",
       "default": "report_only",
       "env": null,
+      "help": "",
       "key": "orchestrator.harness.mode",
       "label": "Weekly review",
       "readers": [
@@ -964,6 +1183,7 @@
       "changed_by": "manager",
       "default": "20:00",
       "env": null,
+      "help": "",
       "key": "orchestrator.heartbeat.active_hours_end",
       "label": "Heartbeat: active until",
       "readers": [
@@ -978,6 +1198,7 @@
       "changed_by": "manager",
       "default": "08:00",
       "env": null,
+      "help": "",
       "key": "orchestrator.heartbeat.active_hours_start",
       "label": "Heartbeat: active from",
       "readers": [
@@ -992,6 +1213,7 @@
       "changed_by": "manager",
       "default": "- Check agent health status\n- Review pending webhook failures\n- Summarize today's activity",
       "env": null,
+      "help": "",
       "key": "orchestrator.heartbeat.checklist",
       "label": "Heartbeat: what to check",
       "readers": [
@@ -1006,6 +1228,7 @@
       "changed_by": "manager",
       "default": "false",
       "env": null,
+      "help": "",
       "key": "orchestrator.heartbeat.enabled",
       "label": "Heartbeat",
       "readers": [
@@ -1020,6 +1243,7 @@
       "changed_by": "manager",
       "default": "30",
       "env": null,
+      "help": "",
       "key": "orchestrator.heartbeat.interval_minutes",
       "label": "Heartbeat: how often (minutes)",
       "readers": [
@@ -1035,6 +1259,7 @@
       "changed_by": "manager",
       "default": "UTC",
       "env": null,
+      "help": "",
       "key": "orchestrator.heartbeat.timezone",
       "label": "Heartbeat: time zone",
       "readers": [
@@ -1049,6 +1274,7 @@
       "changed_by": "manager",
       "default": "friendly",
       "env": null,
+      "help": "",
       "key": "orchestrator.personality_mode",
       "label": "Personality",
       "readers": [
@@ -1064,6 +1290,7 @@
       "changed_by": "manager",
       "default": "in_app",
       "env": null,
+      "help": "",
       "key": "orchestrator.preferred_channel",
       "label": "Where Auto asks its questions",
       "readers": [
@@ -1078,6 +1305,7 @@
       "changed_by": "manager",
       "default": "notify",
       "env": null,
+      "help": "",
       "key": "orchestrator.proactive_level",
       "label": "What Auto does with what it finds",
       "readers": [
@@ -1093,6 +1321,7 @@
       "changed_by": "manager",
       "default": "off",
       "env": null,
+      "help": "",
       "key": "orchestrator.thinking_level",
       "label": "Thinking",
       "readers": [
@@ -1109,6 +1338,7 @@
       "changed_by": "manager",
       "default": "1440",
       "env": null,
+      "help": "",
       "key": "proactive.caps.max_interval_minutes",
       "label": "Longest time between check-ins (minutes)",
       "readers": [
@@ -1123,6 +1353,7 @@
       "changed_by": "manager",
       "default": "48",
       "env": null,
+      "help": "",
       "key": "proactive.caps.max_model_runs_per_day",
       "label": "Check-ins a day",
       "readers": [
@@ -1137,6 +1368,7 @@
       "changed_by": "manager",
       "default": "10",
       "env": null,
+      "help": "",
       "key": "proactive.caps.max_new_per_person_per_day",
       "label": "New suggestions per person a day",
       "readers": [
@@ -1151,6 +1383,7 @@
       "changed_by": "manager",
       "default": "3",
       "env": null,
+      "help": "",
       "key": "proactive.caps.max_open_per_agent",
       "label": "Open suggestions per agent",
       "readers": [
@@ -1165,6 +1398,7 @@
       "changed_by": "manager",
       "default": "20",
       "env": null,
+      "help": "",
       "key": "proactive.caps.max_open_per_person",
       "label": "Open suggestions per person",
       "readers": [
@@ -1179,6 +1413,7 @@
       "changed_by": "manager",
       "default": "3",
       "env": null,
+      "help": "",
       "key": "proactive.caps.max_suggestions_per_run",
       "label": "Suggestions per check-in",
       "readers": [
@@ -1193,6 +1428,7 @@
       "changed_by": "manager",
       "default": "30",
       "env": null,
+      "help": "",
       "key": "proactive.caps.min_interval_minutes",
       "label": "Shortest time between check-ins (minutes)",
       "readers": [
@@ -1207,6 +1443,7 @@
       "changed_by": "manager",
       "default": "false",
       "env": null,
+      "help": "",
       "key": "proactive.enabled",
       "label": "Acting on its own",
       "readers": [
@@ -1221,6 +1458,7 @@
       "changed_by": "manager",
       "default": "true",
       "env": null,
+      "help": "",
       "key": "socials.enabled",
       "label": "Socials in this workspace",
       "readers": [
@@ -1235,6 +1473,7 @@
       "changed_by": "manager",
       "default": "30",
       "env": null,
+      "help": "",
       "key": "socials.media_monthly_cap_usd",
       "label": "Media spend a month (USD)",
       "readers": [
@@ -1249,6 +1488,7 @@
       "changed_by": "manager",
       "default": "false",
       "env": null,
+      "help": "",
       "key": "socials.series_approval",
       "label": "Series approval",
       "readers": [
@@ -1263,6 +1503,7 @@
       "changed_by": "manager",
       "default": "false",
       "env": null,
+      "help": "",
       "key": "voice_live.enabled",
       "label": "Auto Live in this workspace",
       "readers": [
@@ -1277,6 +1518,7 @@
       "changed_by": "manager",
       "default": "100",
       "env": null,
+      "help": "",
       "key": "voice_live.monthly_cap_minutes",
       "label": "Minutes a month",
       "readers": [
@@ -1291,6 +1533,7 @@
       "changed_by": "manager",
       "default": "",
       "env": null,
+      "help": "",
       "key": "voice_live.retell_voice_id",
       "label": "Voice",
       "readers": [

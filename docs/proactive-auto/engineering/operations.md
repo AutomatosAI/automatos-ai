@@ -30,15 +30,18 @@ Today's heartbeats keep running unchanged.
 
 1. **The platform mode.** The system setting `proactive.mode` is seeded empty, and empty means
    `PROACTIVE_MODE_DEFAULT` decides (off unless it is set). As a system admin, set the row to `off`, `shadow` or
-   `live` (any other value is off):
+   `live`; any other value is refused. Find the row's `id` with `GET /api/system-settings/?category=proactive`,
+   then:
 
    ```http
-   PUT /api/system-settings/{setting_id}
-   {"value": "shadow"}
+   POST /api/system-settings/bulk-update
+   [{"id": <the row's id>, "value": "shadow"}]
    ```
 
-   On a local install you can instead set `PROACTIVE_MODE_DEFAULT=shadow` in `envs/api.local` and restart; a value on
-   the row wins over it. Workspaces are off until their own switch is on, so this alone changes nothing.
+   On a local install you can instead set `PROACTIVE_MODE_DEFAULT=shadow` in `envs/api.local` and restart; a value
+   set on the row wins over it, and `POST /api/system-settings/reset-to-defaults?category=proactive&key=mode`
+   returns the row to the environment's value. Workspaces are off until their own switch is on, so this alone
+   changes nothing.
 
 2. **The workspace switch.** As an owner or admin of the workspace, in **Settings → Auto → Acting on its own**,
    or:

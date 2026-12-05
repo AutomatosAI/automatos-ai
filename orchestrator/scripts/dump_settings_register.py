@@ -1,8 +1,8 @@
 """PRD-293 §4.8 (US-306) — writes the settings register to ``reports/settings-register.json``.
 
 The register (``core/settings_register/``) is the one list of settings. The dump is its committed
-copy, as ``reports/route-manifest.json`` is the routes': the web app's settings search reads it,
-and a frontend test fails when a section names a setting the dump does not hold.
+copy, as ``reports/route-manifest.json`` is the routes': a test fails when the two differ, and
+the web app can read it without asking the server.
 
 Each entry is written with every field except ``seed`` (the seed row's own fields), sorted by
 category then key, and serialised with ``sort_keys=True``: two runs write the same bytes. No

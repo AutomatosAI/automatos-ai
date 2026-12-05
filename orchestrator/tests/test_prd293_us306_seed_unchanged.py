@@ -13,8 +13,12 @@ These rows changed on purpose, and only these:
 * ``top_p``, ``frequency_penalty`` and ``presence_penalty`` of ``orchestrator_llm`` and ``system_llm``
   are no longer seeded (US-117, D18): no request read them, so each model uses its provider's own
   defaults for the three.
+* ``embeddings.rerank_enabled`` is the one reranking switch, on by default (US-111), and
+  ``backend_api_keys.cohere_api_key`` is no longer seeded: the key is kept in the install key store.
 
-One row is new: ``proactive.mode`` (US-413), seeded empty so ``PROACTIVE_MODE_DEFAULT`` still decides.
+``proactive.mode`` is new (US-413), seeded empty so ``PROACTIVE_MODE_DEFAULT`` still decides. So are the
+settings their readers read with no row (US-413, ``READ_WITHOUT_A_ROW``), each seeded with the value its
+reader used with none, so no install changes what it does.
 
 PURE: no database.
 """
@@ -287,17 +291,35 @@ BEFORE = [
 ]
 
 RENAMED = {("api_rate_limiting", "requests_per_window"), ("api_rate_limiting", "window_seconds")}
-# US-117 (D18): nothing read them; a request uses the provider's own defaults for the three.
+# US-117 (D18): nothing read them; a request uses the provider's own defaults for the three. US-111: the
+# reranking key is kept in the install key store, not as a setting.
 REMOVED = {
-    (tier, key)
-    for tier in ("orchestrator_llm", "system_llm")
-    for key in ("top_p", "frequency_penalty", "presence_penalty")
+    *((tier, key)
+      for tier in ("orchestrator_llm", "system_llm")
+      for key in ("top_p", "frequency_penalty", "presence_penalty")),
+    ("backend_api_keys", "cohere_api_key"),
 }
-CORRECTED = {("system_logging", "log_format")}
+CORRECTED = {("system_logging", "log_format"), ("embeddings", "rerank_enabled")}
+# US-413: settings their readers read with no row; each is seeded with the value that reader used with none.
+# Empty is "fall back as before" (the environment variable, then the reader's own default).
+READ_WITHOUT_A_ROW = {
+    ("memory", "relevance_floor"): "",
+    ("memory", "distill_provider"): "",
+    ("memory", "distill_model"): "",
+    ("content_creation", "blog_cover_provider"): "",
+    ("content_creation", "blog_cover_model"): "",
+    ("coordination", "verifier_model_mapping"): "",
+    ("coordination", "verifier_fallback_model"): "",
+    ("rag", "hybrid_enabled"): "true",
+    ("rag", "query_enhancement_enabled"): "false",
+    ("rag", "contextual_annotations_enabled"): "false",
+    ("rag", "contextual_annotation_model"): "claude-haiku-4-5",
+}
 ADDED = {
     ("api_rate_limiting", "requests_per_minute"),
     ("api_rate_limiting", "server_key_requests_per_minute"),
     ("proactive", "mode"),
+    *READ_WITHOUT_A_ROW,
 }
 
 
@@ -331,6 +353,14 @@ def test_the_log_format_row_offers_what_logging_accepts():
     assert row["value_type"] == "string" and row["is_required"] is False
 
 
+def test_the_reranking_switch_is_on_by_default_and_names_the_install_key():
+    row = _by_place(seed_rows())[("embeddings", "rerank_enabled")]
+    assert row["default_value"] == "true" and row["validation_rules"] == _ON_OFF
+    assert row["description"] == (
+        "Re-rank vector search hits with Cohere. Uses the install's Cohere key (Settings → Models).")
+    assert row["value_type"] == "boolean" and row["is_required"] is False
+
+
 def test_the_request_limits_default_to_the_environments_defaults():
     after = _by_place(seed_rows())
     assert after[("api_rate_limiting", "requests_per_minute")]["default_value"] == "60"
@@ -341,6 +371,12 @@ def test_proactive_mode_is_seeded_empty():
     row = _by_place(seed_rows())[("proactive", "mode")]
     assert row["default_value"] == "" and row["validation_rules"] == _OFF_SHADOW_LIVE
     assert "is_sensitive" not in row
+
+
+def test_a_setting_read_without_a_row_is_seeded_with_the_value_its_reader_used():
+    after = _by_place(seed_rows())
+    assert {place: after[place]["default_value"] for place in READ_WITHOUT_A_ROW} == READ_WITHOUT_A_ROW
+    assert all("is_sensitive" not in after[place] for place in READ_WITHOUT_A_ROW)
 
 
 def test_a_seed_row_is_a_copy_the_register_keeps_unchanged():

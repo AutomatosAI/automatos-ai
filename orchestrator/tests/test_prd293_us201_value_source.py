@@ -29,7 +29,7 @@ from sqlalchemy import text
 
 from api import system_settings as settings_api
 from config import config
-from core.models.system_settings import SystemSetting, SystemSettingCreate, SystemSettingUpdate
+from core.models.system_settings import SystemSetting
 from core.settings_register import resolver
 from modules.tools.discovery import handlers_workspace as tools
 
@@ -269,8 +269,6 @@ def test_the_lock_refuses_the_routes_the_tool_and_reset(db_session, admin, rows,
 
     view = _listed(db_session, admin, c)["per_minute"]
     assert (view.source, view.locked, view.value) == ("environment", True, "75") and _limit(c) == 75
-    _refused(lambda: settings_api.update_system_setting(
-        setting_id=rows.limit, update_data=SystemSettingUpdate(value="80"), db=db_session, ctx=admin), 409, locked)
     _refused(lambda: _bulk(db_session, admin, {"id": rows.limit, "value": "80"}), 409, locked)
     _refused(lambda: settings_api.reset_settings_to_defaults(category=c, key="per_minute", db=db_session, ctx=admin),
              409, locked)
@@ -299,11 +297,8 @@ def test_a_setting_only_the_environment_sets_is_never_written_here(db_session, a
 
     view = _listed(db_session, admin, c)["log_format"]
     assert (view.source, view.locked) == ("environment", True)
-    _refused(lambda: settings_api.update_system_setting(
-        setting_id=rows.only_env, update_data=SystemSettingUpdate(value="json"), db=db_session, ctx=admin), 409, words)
-    _refused(lambda: settings_api.create_system_setting(setting_data=SystemSettingCreate(
-        category=c, key="log_format", value="json"), db=db_session, ctx=admin), 409, words)
-    tool = asyncio.run(tools.update_system_setting(db_session, admin.workspace_id, {
+    _refused(lambda: _bulk(db_session, admin, {"id": rows.only_env, "value": "json"}), 409, words)
+    tool =asyncio.run(tools.update_system_setting(db_session, admin.workspace_id, {
         "category": c, "key": "log_format", "value": "json", "_driving_user_id": admin.pk}))
     assert tool == {"success": False, "error": words, "status_code": 409}
 
@@ -341,10 +336,6 @@ MEMBER = {role: SimpleNamespace(auth_type="clerk", user=SimpleNamespace(id=9, sy
 ROUTES = {
     "list": lambda ctx: settings_api.list_system_settings(category="any", db=None, ctx=ctx),
     "by category": lambda ctx: settings_api.get_settings_by_category(db=None, ctx=ctx),
-    "put": lambda ctx: settings_api.update_system_setting(
-        setting_id=1, update_data=SystemSettingUpdate(value="x"), db=None, ctx=ctx),
-    "post": lambda ctx: settings_api.create_system_setting(
-        setting_data=SystemSettingCreate(category="any", key="k", value="x"), db=None, ctx=ctx),
     "bulk update": lambda ctx: _bulk(None, ctx, {"id": 1, "value": "x"}),
     "reset one row": lambda ctx: settings_api.reset_settings_to_defaults(
         category="any", key="k", db=None, ctx=ctx),

@@ -45,10 +45,8 @@ SEEDED_BY_REVISIONS = (
     ("composio", "denied_actions"),
 )
 
-# Seeded settings no file reads today (PRD-293 D14).
-READ_BY_NOTHING = {
-    ("embeddings", "rerank_enabled"),
-}
+# Seeded settings no file reads today (PRD-293 D14): none since US-111 gave reranking its one switch.
+READ_BY_NOTHING: set = set()
 
 # Settings that left the register with nothing reading them: top P and the two penalties of both model
 # tiers (PRD-293 D18, US-117).
@@ -162,6 +160,7 @@ def test_the_dump_holds_every_field_but_the_seed_in_order():
     assert all("seed" not in s for s in settings)
     assert set(settings[0]) == {
         "category", "key", "section", "label", "changed_by", "readers", "secret", "default", "env", "advanced",
+        "help",
     }
 
 

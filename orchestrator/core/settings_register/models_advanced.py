@@ -22,20 +22,21 @@ _OFF_SHADOW = {"options": ["off", "shadow"]}
 
 def _advanced(
     category: str, key: str, label: str, readers: tuple[str, ...], default: str, value_type: str,
-    description: str, *, required: bool = False, rules: Optional[Mapping[str, Any]] = None,
+    description: str, *, help: str, required: bool = False, rules: Optional[Mapping[str, Any]] = None,
 ) -> SettingEntry:
     return SettingEntry(
         category=category, key=key, section=SECTION, label=label, changed_by=OPERATOR, readers=readers,
-        default=default, advanced=True,
+        default=default, advanced=True, help=help,
         seed=seed_fields(value_type, description, required=required, rules=rules),
     )
 
 
 def _engine(
-    key: str, label: str, default: str, value_type: str, description: str, rules: Mapping[str, Any],
+    key: str, label: str, default: str, value_type: str, description: str, rules: Mapping[str, Any], *,
+    help: str,
 ) -> SettingEntry:
     return _advanced(DECISION_ENGINE, key, f"Decision engine: {label}", (_ENGINE,), default, value_type,
-                     description, rules=rules)
+                     description, help=help, rules=rules)
 
 
 _MODEL_POLICY_ENTRIES = (
@@ -47,6 +48,7 @@ _MODEL_POLICY_ENTRIES = (
         "and, fail-closed, at agent activation (falls back to the "
         "orchestrator default). Seeded with the model from the "
         "2026-07-31 incident (PRD-223 D2).",
+        help="Models that may never sit in Auto's seat, as a JSON list of model ids.",
     ),
     _advanced(
         "model_policy", "orchestrator_allowlist", "The only models Auto may use", (_MODEL_POLICY,), "[]", "string",
@@ -54,6 +56,7 @@ _MODEL_POLICY_ENTRIES = (
         "seat. Empty = quarantine-only mode (any non-quarantined model "
         "passes). Non-empty = strict mode: ONLY listed models pass. "
         "Populate this to hard-lock Auto's chair (PRD-223).",
+        help="When not empty, the only models that may sit in Auto's seat, as a JSON list of model ids.",
     ),
 )
 
@@ -66,6 +69,7 @@ _EMPTY_ANSWER_ENTRIES = (
         "tool loop treats empty as 'LLM done' and the step finishes "
         "without ever calling its final tool (e.g. platform_submit_report). "
         "Retries use exponential backoff (0.5s, 1s, 2s, 4s).",
+        help="How many times a Playbook step retries a model call that came back empty.",
         required=True, rules={"min": 0, "max": 8},
     ),
     _advanced(
@@ -77,6 +81,8 @@ _EMPTY_ANSWER_ENTRIES = (
         "provider degradation on a specific model (e.g. Gemini 2.5 Pro "
         "empty-choices windows) so the step still emits its final "
         "tool call. Set to empty string to disable model fallback.",
+        help="The model a Playbook step tries once more after every retry came back empty; empty turns this "
+             "off.",
         rules={},
     ),
 )
@@ -91,6 +97,8 @@ _ENGINE_MODES = (
         "min_confidence replaces the Tier-3 LLM call; below it Tier 3 "
         "runs as before.",
         _OFF_SHADOW_LIVE,
+        help="The decision engine beside Auto's complexity classifier: off, shadow (it only logs) or live (a "
+             "confident decision replaces the classifier's model call).",
     ),
     _engine(
         "tool_rerank_mode", "Tool rerank", "off", "string",
@@ -100,12 +108,15 @@ _ENGINE_MODES = (
         "without changing the surface. live = the reranked cut replaces the "
         "embedding top-K; any miss keeps the embedding cut.",
         _OFF_SHADOW_LIVE,
+        help="The decision engine's cut of the tools offered to Auto each turn: off, shadow (it only logs) or "
+             "live (its cut replaces the embedding shortlist).",
     ),
     _engine(
         "rerank_candidates", "Rerank candidates", "30", "number",
         "How many embedding candidates the rerank judges per turn (one "
         "yes/no question each, one call). Wider finds more, costs tokens.",
         {"min": 5, "max": 120},
+        help="How many candidate tools the decision engine judges each turn.",
     ),
     _engine(
         "rerank_min_probability", "Rerank keep threshold", "0.5", "number",
@@ -113,12 +124,14 @@ _ENGINE_MODES = (
         "it helps is at least this. Below it for every candidate = the "
         "'nothing fits' signal in the shadow log.",
         {"min": 0, "max": 1},
+        help="The decision engine keeps a tool when its probability that the tool helps is at least this.",
     ),
     _engine(
         "rerank_min_keep", "Rerank minimum kept", "5", "number",
         "The minimum number of actions the rerank keeps (topped up by "
         "probability) so an unsure turn never strips the surface.",
         {"min": 0, "max": 40},
+        help="The fewest tools the decision engine's cut keeps, so an unsure turn still has tools.",
     ),
 )
 
@@ -130,6 +143,8 @@ _ENGINE_SHADOWS = (
         "logs whether it agreed and where its pick sat in the platform's "
         "ranking. Never changes the assignment.",
         _OFF_SHADOW,
+        help="Shadow only: the decision engine also picks an agent for each Mission task and logs whether it "
+             "agrees; the assignment never changes.",
     ),
     _engine(
         "session_end_mode", "Session end", "off", "string",
@@ -138,6 +153,8 @@ _ENGINE_SHADOWS = (
         "is complete, whether nothing was done, and whether the owner is "
         "needed; logged beside what the board did with the ticket.",
         _OFF_SHADOW,
+        help="Shadow only: the decision engine judges each finished Claude Code session's result and logs it "
+             "beside what the board did.",
     ),
     _engine(
         "hold_risk_mode", "Hold risk", "off", "string",
@@ -147,6 +164,8 @@ _ENGINE_SHADOWS = (
         "owner could judge it; logged with the grant id so the human's "
         "eventual answer can be joined. Never grants or denies.",
         _OFF_SHADOW,
+        help="Shadow only: the decision engine scores the risk of each held command or question and logs it; "
+             "it never grants or denies.",
     ),
     _engine(
         "report_triage_mode", "Report triage", "off", "string",
@@ -155,6 +174,8 @@ _ENGINE_SHADOWS = (
         "today and how severe it is; logged beside where the platform "
         "sent it. Never changes a notification.",
         _OFF_SHADOW,
+        help="Shadow only: the decision engine says whether a new report needs the owner today and logs it; "
+             "notifications never change.",
     ),
 )
 
@@ -166,6 +187,8 @@ _ENGINE_ROUTE = (
         "typesafe = direct, needs TYPESAFE_API_KEY. llm = the system_llm "
         "tier through a JSON adapter — the no-cloud-key baseline.",
         {"options": ["openrouter", "typesafe", "llm", "bedrock", "own_server"]},
+        help="Which route answers the decision engine: openrouter, typesafe, llm (the System model), bedrock "
+             "or own_server.",
     ),
     _engine(
         "model", "Model", "", "string",
@@ -173,6 +196,7 @@ _ENGINE_ROUTE = (
         "(typesafe/jev-1.13 via OpenRouter, jev-1.13.0 direct). Pin a "
         "version whenever thresholds are tuned against it.",
         {},
+        help="The decision engine's model id; empty uses the route's pinned default.",
     ),
     _engine(
         "timeout_seconds", "Time limit (seconds)", "2.5", "number",
@@ -180,6 +204,7 @@ _ENGINE_ROUTE = (
         "today's path. Measured from Europe: p50 about 0.35 s, p95 "
         "above 1 s.",
         {"min": 0.2, "max": 30},
+        help="How long, in seconds, one decision may take before the platform goes on without it.",
     ),
     _engine(
         "min_confidence", "Confidence needed", "0.7", "number",
@@ -187,6 +212,7 @@ _ENGINE_ROUTE = (
         "the LLM classifier; below it Tier 3 runs. Tune it from the "
         "shadow scorer's agreement-by-confidence table.",
         {"min": 0, "max": 1},
+        help="In live mode, the confidence a decision needs to replace the classifier's model call.",
     ),
 )
 

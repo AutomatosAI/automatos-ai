@@ -4,8 +4,10 @@ An entry names one setting: an install-wide ``system_settings`` row (its categor
 workspace setting (category ``workspace``, key the path in ``workspaces.settings``, such as
 ``orchestrator.heartbeat.enabled``). It says which Settings section draws it, who may change it,
 which files read it, whether it is a secret, its default and the environment variable that can
-also set it. An entry with ``seed`` is a row ``core/seeds/seed_system_settings.py`` seeds; the
-mapping holds that row's other fields (type, description, whether required, validation).
+also set it, and ``help``: one sentence a Settings row shows under its label, saying what the
+setting does. An entry with ``seed`` is a row ``core/seeds/seed_system_settings.py`` seeds; the
+mapping holds that row's other fields (type, description, whether required, validation). A row's
+type and allowed values are read through ``core/settings_register/shape.py``.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ class SettingEntry:
     default: Optional[str] = None
     env: Optional[str] = None
     advanced: bool = False
+    help: str = ""
     seed: Optional[Mapping[str, Any]] = None
 
 

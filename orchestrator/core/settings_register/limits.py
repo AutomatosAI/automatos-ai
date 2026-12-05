@@ -20,6 +20,8 @@ _REQUEST_LIMIT_RULES = {"min": MIN_REQUESTS_PER_MINUTE, "max": 10000}
 _REQUESTS_PER_MINUTE = SettingEntry(
     category=API_RATE_LIMITING, key="requests_per_minute", section=SECTION, label="Requests a minute",
     changed_by=OPERATOR, readers=(_REQUEST_LIMITS,), default="60", env="APP_RATE_LIMIT_PER_MINUTE",
+    help="Requests a minute one address may make on each route; it applies once set here, or while the "
+         "policy plane is on.",
     seed=seed_fields(
         "number",
         "Requests a minute from one address, on each route. It applies once it is set here, or "
@@ -34,6 +36,7 @@ _SERVER_KEY_REQUESTS_PER_MINUTE = SettingEntry(
     label="Requests a minute for one server key", changed_by=OPERATOR,
     readers=(_REQUEST_LIMITS, "orchestrator/services/key_limits.py"),
     default="600", env="SERVER_KEY_REQUESTS_PER_MINUTE",
+    help="Requests a minute any one server key may make; a key's own limit can only be lower.",
     seed=seed_fields(
         "number",
         "Requests a minute any one server key may make. A key's own limit can only be lower. A "
@@ -46,6 +49,8 @@ _SPEND_CEILING = SettingEntry(
     category=LLM_COST_AUDIT, key="spend_ceiling_usd", section=SECTION, label="Daily spend limit",
     changed_by=OPERATOR, readers=("orchestrator/services/daily_spend_guard.py",), default="",
     env="SPEND_CEILING_USD",
+    help="Once a workspace's spend for the day reaches this (USD), new tickets, Missions that start without "
+         "a person's approval and Proactive Auto wait until the next spend day; 0 is no limit.",
     seed=seed_fields(
         "number",
         "Daily spend limit (USD) for each workspace, counted over the spend day "
@@ -62,6 +67,7 @@ _MISSION_BUDGET_ALERT = SettingEntry(
     category=LLM_COST_AUDIT, key="mission_budget_alert_usd", section=SECTION,
     label="Warn when one Mission spends more than", changed_by=OPERATOR,
     readers=("orchestrator/services/coordinator_service.py",), default="2.00", advanced=True,
+    help="When one Mission's model spend passes this (USD), a warning is written to the server log.",
     seed=seed_fields(
         "number",
         "Log a WARNING when a single mission's LLM spend exceeds this (USD).",
@@ -72,6 +78,8 @@ _MISSION_BUDGET_ALERT = SettingEntry(
 _TURN_COST_CEILING = SettingEntry(
     category="model_policy", key="turn_cost_ceiling_usd", section=SECTION, label="Spend for one chat turn",
     changed_by=OPERATOR, readers=(_CONFIG,), default="1.50", advanced=True,
+    help="The estimated spend (USD) one chat turn's model calls may reach before Auto must answer with what "
+         "it has; 0 turns this limit off.",
     seed=seed_fields(
         "number",
         "Estimated USD spend allowed for a single chat turn's LLM "
@@ -87,6 +95,7 @@ _TURN_COST_CEILING = SettingEntry(
 _PLAYBOOK_STEP_TURNS = SettingEntry(
     category="recipe", key="default_max_iterations", section=SECTION, label="Tool turns per Playbook step",
     changed_by=OPERATOR, readers=(_CONFIG,), default="25", advanced=True,
+    help="How many tool turns one Playbook step gets, unless the step or its agent sets its own.",
     seed=seed_fields(
         "number",
         "Default tool-call turns per recipe step. Recipe steps tend to "

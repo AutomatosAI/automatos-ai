@@ -39,6 +39,8 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core.settings_register import SettingEntry, entry_for
+from core.settings_register.running import running_value
+from core.settings_register.shape import shape_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +82,9 @@ class WriteRefusal:
 ValueCheck = Callable[[str], Optional[str]]
 
 # The checks a value must pass before a route or Auto's settings tool saves it, by (category, key). Every
-# save path asks ``write_refusal``, which consults this table: a setting that needs a check (a floor on a
-# limit, say) gets one entry here.
+# save path asks ``write_refusal``, which consults this table first and then the register's type and range
+# for every setting (``shape.shape_refusal``): a setting that needs more than its type and range (a floor
+# on a limit, say) gets one entry here.
 def _request_limit_floor(value: str) -> Optional[str]:
     """Refuses a request limit under the floor a working install needs (imported here: that module reads this one)."""
     from core.auth.request_limits import floor_refusal
@@ -189,9 +192,24 @@ def write_refusal(category: str, key: str, value: Optional[str] = None) -> Optio
         return WriteRefusal(REFUSED_STATUS, ENVIRONMENT_ONLY_MESSAGE)
     if _locked(entry):
         return WriteRefusal(REFUSED_STATUS, LOCKED_MESSAGE)
+    if value is None:
+        return None
     check = VALUE_CHECKS.get((category, key))
-    words = check(value) if check is not None and value is not None else None
+    words = (check(value) if check is not None else None) or shape_refusal(entry, value)
     return WriteRefusal(INVALID_VALUE_STATUS, words) if words else None
+
+
+def process_value(category: str, key: str) -> Optional[str]:
+    """For a setting only the environment sets (D12): the value this process runs with, as text, for a screen
+    to show in place of the stored row; None for any other setting, a secret, or a value that cannot be read."""
+    entry = _entry_for(category, key)
+    if not _environment_only(entry) or getattr(entry, "secret", False):
+        return None
+    try:
+        return running_value(entry)
+    except Exception:
+        logger.exception("The value this process runs %s.%s with could not be read", category, key)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -327,5 +345,6 @@ def forget(category: Optional[str] = None, key: Optional[str] = None) -> None:
 __all__ = [
     "CACHE_SECONDS", "ENVIRONMENT_ONLY_MESSAGE", "LOCKED_MESSAGE", "REFUSED_STATUS", "SOURCE_DEFAULT",
     "SOURCE_ENVIRONMENT", "SOURCE_HERE", "SettingReadFailed", "StoredRow", "VALUE_CHECKS", "WriteRefusal",
-    "environment_value", "forget", "is_locked", "setting_value", "source_of", "source_of_row", "write_refusal",
+    "environment_value", "forget", "is_locked", "process_value", "setting_value", "source_of", "source_of_row",
+    "write_refusal",
 ]

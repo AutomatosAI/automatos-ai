@@ -2895,10 +2895,6 @@
     },
     {
       "method": "POST",
-      "path": "/api/system-settings/"
-    },
-    {
-      "method": "POST",
       "path": "/api/system-settings/bulk-update"
     },
     {
@@ -2912,10 +2908,6 @@
     {
       "method": "POST",
       "path": "/api/system-settings/reset-to-defaults"
-    },
-    {
-      "method": "PUT",
-      "path": "/api/system-settings/{setting_id}"
     },
     {
       "method": "GET",

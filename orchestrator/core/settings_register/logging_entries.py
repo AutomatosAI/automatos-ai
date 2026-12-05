@@ -15,6 +15,7 @@ LOGGING_ENTRIES: tuple[SettingEntry, ...] = (
     SettingEntry(
         category=SYSTEM_LOGGING, key="log_level", section=SECTION, label="Log level", changed_by=OPERATOR,
         readers=("orchestrator/core/monitoring/log_level_sync.py",), default="INFO", env="LOG_LEVEL",
+        help="The least serious message the server writes to its log; a change applies within about a minute.",
         seed=seed_fields(
             "string", "System logging level.", rules={"options": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]},
         ),
@@ -22,6 +23,8 @@ LOGGING_ENTRIES: tuple[SettingEntry, ...] = (
     SettingEntry(
         category=SYSTEM_LOGGING, key="log_format", section=SECTION, label="Log format", changed_by=ENVIRONMENT,
         readers=("orchestrator/core/monitoring/automatos_logging.py",), default="text", env="LOG_FORMAT",
+        help="How each log line is written, as text or as one JSON record; LOG_FORMAT sets it when each "
+             "process starts.",
         seed=seed_fields(
             "string",
             "Log format: text, or json for one JSON record per line. Set by the environment "

@@ -84,7 +84,7 @@ KEPT = {
     ],
     "system_logging": ["log_level", "log_format"],
     "api_rate_limiting": ["requests_per_minute", "server_key_requests_per_minute"],  # US-202 names (US-306)
-    "backend_api_keys": ["cohere_api_key"],
+    "backend_api_keys": [],  # US-111: the reranking key is kept in the install key store
     "llm_cost_audit": ["mission_budget_alert_usd", "spend_ceiling_usd"],  # US-110: the daily spend limit
     "coordinator": [],
 }

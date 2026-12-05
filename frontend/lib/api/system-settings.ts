@@ -40,6 +40,12 @@ export interface SystemSetting {
   set_at?: string | null
   /** That person's name, when it is known. */
   set_by_name?: string | null
+  /** The Settings section that draws the row, from the settings register; null for a row it does not list. */
+  section?: string | null
+  /** The row's label on a screen, from the register. */
+  label?: string | null
+  /** One sentence saying what the setting does, from the register. */
+  help?: string | null
   /** Where the value in force comes from. */
   source?: SettingSource
   /** True when only the environment can change it. */

@@ -7,7 +7,7 @@ app's search and its own checks.
 
 The entries are split by Settings section over the modules beside this one. To add a setting: add
 its entry to the module of its section (with ``seed`` when the seed should create its row), name
-the files that read it, and regenerate the dump.
+the files that read it, write its one sentence of ``help``, and regenerate the dump.
 """
 from __future__ import annotations
 
@@ -19,7 +19,9 @@ from core.settings_register.install_rows import INSTALL_ROW_ENTRIES
 from core.settings_register.limits import LIMIT_ENTRIES
 from core.settings_register.logging_entries import LOGGING_ENTRIES
 from core.settings_register.models_advanced import MODEL_ADVANCED_ENTRIES
+from core.settings_register.models_callers import CALLER_ENTRIES
 from core.settings_register.models_embeddings import EMBEDDING_ENTRIES
+from core.settings_register.models_retrieval import RETRIEVAL_ENTRIES
 from core.settings_register.models_tiers import TIER_ENTRIES
 from core.settings_register.workspace import WORKSPACE_ENTRIES
 
@@ -27,6 +29,8 @@ REGISTER: tuple[SettingEntry, ...] = (
     *TIER_ENTRIES,
     *EMBEDDING_ENTRIES,
     *MODEL_ADVANCED_ENTRIES,
+    *CALLER_ENTRIES,
+    *RETRIEVAL_ENTRIES,
     *AUTO_ENTRIES,
     *LIMIT_ENTRIES,
     *LOGGING_ENTRIES,

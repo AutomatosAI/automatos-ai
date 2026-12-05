@@ -18,6 +18,13 @@ environment shows the environment's value, never a secret's. A write to a locked
 environment sets, is refused (409) unless it sends the value the row shows; so is a reset of one. A reset of
 one row (``key`` with ``category``) returns it to the environment's value or the default, as a section's
 reset does. Every save and reset makes this process's resolver forget what it cached.
+
+What a Settings row needs (PRD-293 US-413). Every row answered also carries the settings register's
+``section``, ``label`` and ``help`` (``core/settings_register``). A setting only the environment sets is
+answered with the value this process runs with, never the stored row (D12). A value that is not of the
+setting's type or not in its range is refused (422) with one sentence (``resolver.write_refusal``). Settings
+are changed only through ``POST /bulk-update`` (one row or many) and ``POST /reset-to-defaults``: the seed and
+the Alembic revisions create every row, so no route creates one.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -34,11 +41,10 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.llm import auto_model_sync
 from core.llm.model_policy_install import DisallowedModelError, enforce_system_setting_write
 from core.models.system_settings import (
-    SystemSetting, SystemSettingResponse, SystemSettingUpdate,
-    SystemSettingCreate, SystemSettingsByCategory,
+    SystemSetting, SystemSettingResponse, SystemSettingsByCategory,
     clear_set, record_set,
 )
-from core.settings_register import resolver
+from core.settings_register import entry_for, resolver
 from core.workspaces.audit import AuditService
 from pydantic import BaseModel, ConfigDict
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
@@ -83,10 +89,8 @@ def _require_admin(ctx: RequestContext) -> None:
 
 
 # Categories only the install itself writes (PRD-277 US-601: what it last started as). This API never
-# lists, reads, changes, deletes or resets one; a row in one is answered as a setting that does not exist.
+# lists, reads, changes or resets one; a row in one is answered as a setting that does not exist.
 RESERVED_CATEGORIES = RESERVED_SETTING_CATEGORIES
-SETTING_NOT_FOUND = "Setting not found"
-RESERVED_CATEGORY_MESSAGE = "Settings in this category are written by the install itself."
 
 # The value a removed secret holds, and the answer when ``remove`` names a row that is not a secret.
 REMOVED_SECRET = ""
@@ -106,32 +110,37 @@ def _settings(db: Session):
     return db.query(SystemSetting).filter(SystemSetting.category.notin_(RESERVED_CATEGORIES))
 
 
-def _setting(db: Session, setting_id: int) -> SystemSetting:
-    """One setting this API may act on, by id; 404 when there is none (or it is the install's own)."""
-    setting = _settings(db).filter(SystemSetting.id == setting_id).first()
-    if not setting:
-        raise HTTPException(status_code=404, detail=SETTING_NOT_FOUND)
-    return setting
-
-
 def _shown_value(setting: SystemSetting) -> Optional[str]:
-    """The value a screen shows for ``setting``: the environment's where the value comes from there (never a
-    secret's), else the stored one."""
+    """The value a screen shows for ``setting``: for a setting only the environment sets, the value this
+    process runs with; the environment's where the value comes from there (never a secret's); else the
+    stored one."""
     if setting.is_sensitive:
         return setting.value
+    running = resolver.process_value(setting.category, setting.key)
+    if running is not None:
+        return running
     if resolver.source_of_row(setting.category, setting.key, setting.set_at) != resolver.SOURCE_ENVIRONMENT:
         return setting.value
     shown = resolver.environment_value(setting.category, setting.key)
     return setting.value if shown is None else shown
 
 
+def _register_words(setting: SystemSetting) -> Dict[str, Optional[str]]:
+    """The register's section, label and help for ``setting``; None each for a row the register lacks."""
+    entry = entry_for(setting.category, setting.key)
+    if entry is None:
+        return {"section": None, "label": None, "help": None}
+    return {"section": entry.section, "label": entry.label, "help": entry.help or None}
+
+
 def _view(setting: SystemSetting, names: Dict[int, str]) -> SystemSettingResponse:
-    """One row as every route answers it: where its value comes from, whether it is locked, the person who
-    last set it; a secret without its value."""
+    """One row as every route answers it: its section, label and help, where its value comes from, whether
+    it is locked, the person who last set it; a secret without its value."""
     update: Dict[str, Any] = {
         "set_by_name": names.get(setting.set_by),
         "source": resolver.source_of_row(setting.category, setting.key, setting.set_at),
         "locked": resolver.is_locked(setting.category, setting.key),
+        **_register_words(setting),
     }
     if not setting.is_sensitive:
         update["value"] = _shown_value(setting)
@@ -246,89 +255,6 @@ def get_settings_by_category(db: Session = Depends(get_db), ctx: RequestContext 
         raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
 
 
-@router.put("/{setting_id}", response_model=SystemSettingResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def update_system_setting(
-    setting_id: int,
-    update_data: SystemSettingUpdate,
-    db: Session = Depends(get_db),
-    ctx: RequestContext = Depends(get_request_context_hybrid)
-):
-    """Update a system setting, recording when and by whom, and answer it as the list does. A secret
-    sent an empty value is left as it is (removing one is the bulk update's ``remove``). A row the
-    environment holds is refused unless the value sent is the one it shows (then nothing changes). A plain
-    ``def`` (AGENTS.md: no sync session on the event loop): FastAPI runs it, and the Auto restamp it may
-    trigger, in its threadpool."""
-    _require_admin(ctx)
-
-    try:
-        setting = _setting(db, setting_id)
-        if _keeps_secret(setting, update_data.value) or _held_and_unchanged(setting, update_data.value):
-            return _views(db, [setting])[0]
-        _refuse_write(setting.category, setting.key, update_data.value)
-        _enforce_setting_policy(setting.category, setting.key, update_data.value)
-        old_value = setting.value
-        setting.value = update_data.value
-        if update_data.description is not None:
-            setting.description = update_data.description
-        record_set(setting, resolve_user_pk(db, ctx))
-
-        db.commit()
-        resolver.forget(setting.category, setting.key)
-        if _moves_auto_default(setting, old_value):
-            _restamp_auto_models(db, [(setting, old_value)])
-        db.refresh(setting)
-
-        logger.info("Updated system setting %s = %s", setting.key, _shown(setting, setting.value))
-        return _views(db, [setting])[0]
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Failed to update system setting %s", setting_id)
-        raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
-
-
-@router.post("/", response_model=SystemSettingResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def create_system_setting(
-    setting_data: SystemSettingCreate,
-    db: Session = Depends(get_db),
-    ctx: RequestContext = Depends(get_request_context_hybrid)
-):
-    """Create a new system setting, recording when and by whom; answered as the list does."""
-    _require_admin(ctx)
-
-    try:
-        if setting_data.category in RESERVED_CATEGORIES:
-            raise HTTPException(status_code=400, detail=RESERVED_CATEGORY_MESSAGE)
-        _refuse_write(setting_data.category, setting_data.key, setting_data.value)
-        _enforce_setting_policy(setting_data.category, setting_data.key, setting_data.value)
-        # Check if setting already exists
-        existing = db.query(SystemSetting).filter(
-            SystemSetting.category == setting_data.category,
-            SystemSetting.key == setting_data.key
-        ).first()
-
-        if existing:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Setting {setting_data.category}.{setting_data.key} already exists"
-            )
-
-        setting = SystemSetting(**setting_data.dict())
-        record_set(setting, resolve_user_pk(db, ctx))
-        db.add(setting)
-        db.commit()
-        resolver.forget(setting.category, setting.key)
-        db.refresh(setting)
-
-        logger.info(f"Created system setting {setting.category}.{setting.key}")
-        return _views(db, [setting])[0]
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Failed to create system setting")
-        raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
-
-
 def _new_value(setting: SystemSetting, item: BulkUpdateItem) -> Optional[str]:
     """The value ``item`` writes to ``setting``, or None when it leaves the row as it is: a secret sent
     empty is kept, and the value the row shows (``_shown_value``: the environment's, where it comes from
@@ -389,7 +315,9 @@ def bulk_update_settings(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid)
 ):
-    """Bulk update settings (a plain ``def``, as update_system_setting).
+    """Bulk update settings: one row or many, the one way a setting is changed here. A plain ``def``
+    (AGENTS.md: no sync session on the event loop): FastAPI runs it, and the Auto restamp it may trigger,
+    in its threadpool.
 
     Only a row whose value changes is written, with when and by whom. A secret sent with an empty
     ``value`` keeps its value; ``{"id": <id>, "remove": true}`` empties a secret, and is refused for any
@@ -483,7 +411,7 @@ def preview_reset(
     """The rows ``POST /reset-to-defaults`` with the same ``category`` (and ``key``) would change, each with
     its value now and its default; nothing is changed. A secret, a row the environment holds, and a row at
     its default and not set here, is never listed. Who may reset may ask (a plain ``def``, as
-    update_system_setting)."""
+    bulk_update_settings)."""
     _require_admin(ctx)
     try:
         if key is not None and not category:
@@ -510,7 +438,7 @@ def reset_settings_to_defaults(
     row changed loses its ``set_at`` and ``set_by`` and gets one audit record. Answers
     ``{message, settings}``, ``settings`` being the rows changed as the list answers them. A reset that
     moves the platform default for Auto restamps the Auto rows on it, as an update does (a plain
-    ``def``, as update_system_setting)."""
+    ``def``, as bulk_update_settings)."""
     _require_admin(ctx)
 
     try:

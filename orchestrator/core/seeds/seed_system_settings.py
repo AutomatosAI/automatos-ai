@@ -13,12 +13,17 @@ CRITICAL: This script NEVER overwrites existing user values, with ONE explicit
 documented exception (PRD-284 US-102): when an active enterprise install model
 lock renders an existing ``orchestrator_llm``, ``system_llm``, ``decision_engine``,
 ``embeddings``, or ``recipe.empty_completion_fallback_model`` row disallowed (or a
-stored ``memory.distill_*`` / ``content_creation.blog_cover_*`` row, which is not seeded, PRD-285),
+stored ``memory.distill_*`` / ``content_creation.blog_cover_*`` row, PRD-285),
 the row is reconciled to the locked default, an admin audit-log entry records
 previous and new values, and inheriting Auto agents are restamped after commit.
 - If setting exists and is allowed: only updates default_value, description,
   validation, and required/sensitive flags. The user's chosen `value` is preserved.
 - If setting doesn't exist: creates with default_value as the initial value.
+
+The four caller settings of PRD-285 (``install_policy_seed.RECONCILED_CALLER_SETTINGS``) are seeded since
+PRD-293 US-413, empty, as their readers treat a missing row. The loop leaves the lock out of them: a new
+row stays empty under any lock (every lock allows empty), and ``reconcile_caller_settings`` reconciles a
+stored value the lock refuses, after the loop, as it did before they were seeded.
 
 Tooltip copy lives on each setting's `description` field — the frontend reads
 it directly. Keep descriptions plain-English, no jargon.
@@ -32,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from core.models.system_settings import SystemSetting
 from core.seeds.install_policy_seed import (
+    RECONCILED_CALLER_SETTINGS,
     active_seed_policy,
     finalize_install_policy_reconciliation,
     locked_default_for,
@@ -95,6 +101,12 @@ def _refresh_existing(
     return metadata_changed
 
 
+def _row_policy(category: str, key: str, policy: Any) -> Any:
+    """The install lock the loop applies to one row: none for a caller setting
+    ``reconcile_caller_settings`` reconciles after the loop (module docstring)."""
+    return None if (category, key) in RECONCILED_CALLER_SETTINGS else policy
+
+
 def _new_row(setting_data: dict, target_default: Optional[str]) -> SystemSetting:
     """A row the install does not hold yet, its value the default."""
     return SystemSetting(
@@ -130,7 +142,8 @@ def seed_system_settings(db: Session):
 
     for setting_data in seed_rows():
         cat, key = setting_data["category"], setting_data["key"]
-        target_default = locked_default_for(cat, key, setting_data.get("default_value"), policy)
+        row_policy = _row_policy(cat, key, policy)
+        target_default = locked_default_for(cat, key, setting_data.get("default_value"), row_policy)
         setting_data = {**setting_data, "default_value": target_default}
         existing = db.query(SystemSetting).filter(
             SystemSetting.category == cat,
@@ -140,13 +153,13 @@ def seed_system_settings(db: Session):
         if existing is None:
             db.add(_new_row(setting_data, target_default))
             created_count += 1
-        elif _refresh_existing(existing, setting_data, target_default, policy, reconciled):
+        elif _refresh_existing(existing, setting_data, target_default, row_policy, reconciled):
             updated_count += 1
         else:
             preserved_count += 1
 
     try:
-        reconciled.extend(reconcile_caller_settings(db, policy))  # PRD-285 US-202: rows the seed does not define
+        reconciled.extend(reconcile_caller_settings(db, policy))  # PRD-285 US-202: the caller settings the loop leaves to it
         if reconciled:
             db.flush()
             finalize_install_policy_reconciliation(db, policy, reconciled)

@@ -50,6 +50,24 @@ _LABELS = {
     "max_tokens": "Longest reply",
 }
 _TIER_NAMES = {ORCHESTRATOR_LLM: "Auto's default", SYSTEM_LLM: "System model"}
+# One sentence for each tier's row (PRD-293 US-413).
+_HELP = {
+    ORCHESTRATOR_LLM: {
+        "provider": "The provider of the model Auto uses by default.",
+        "model": "The model Auto uses by default; Auto agents still on the default move to a new one when it "
+                 "is saved.",
+        "temperature": "How varied this tier's answers are: 0 gives the same answer each time, higher varies "
+                       "more.",
+        "max_tokens": "The longest reply a model on this tier may write, in tokens.",
+    },
+    SYSTEM_LLM: {
+        "provider": "The provider of the System model, which serves the platform's own internal calls.",
+        "model": "The System model, which serves the platform's own internal calls, such as planning.",
+        "temperature": "How varied this tier's answers are: 0 gives the same answer each time, higher varies "
+                       "more.",
+        "max_tokens": "The longest reply a model on this tier may write, in tokens.",
+    },
+}
 
 # The files that read each tier's key. A tier carries no top P or penalty (PRD-293 D18).
 _READERS = {
@@ -88,6 +106,7 @@ def _from_block(block: Mapping[str, Any]) -> SettingEntry:
         changed_by=OPERATOR,
         readers=_READERS[category].get(key, ()),
         default=block["default_value"],
+        help=_HELP[category][key],
         seed=seed_fields(
             block["value_type"],
             block["description"],
@@ -107,6 +126,8 @@ def _credential_name(provider: str) -> SettingEntry:
         readers=(_MANAGER,),
         default="",
         advanced=True,
+        help=f"The stored {_CREDENTIAL_PROVIDERS[provider]} credential, by name, that Auto's tier uses; empty "
+             "finds one by itself.",
         seed=seed_fields(
             "string",
             f"Explicit credential name for {provider.title()} (e.g. `development_{provider}`). "

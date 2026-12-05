@@ -140,6 +140,10 @@ class SystemSettingResponse(BaseModel):
     ``source`` says where the value in force comes from (PRD-293 §4.6, D24): ``here`` (set on a screen or
     through Auto), ``environment`` or ``default``; with ``environment`` the route shows the environment's value
     as ``value``, never a secret's. ``locked`` says no screen and no tool may change it (the route fills both).
+
+    ``section``, ``label`` and ``help`` are the settings register's (PRD-293 §4.8, US-413): the Settings
+    section that draws the row, the words it is shown by, and one sentence on what it does; None for a row
+    the register does not hold (the route fills all three).
     """
     id: int
     category: str
@@ -159,6 +163,9 @@ class SystemSettingResponse(BaseModel):
     set_by_name: Optional[str] = None
     source: Literal["default", "here", "environment"] = "default"
     locked: bool = False
+    section: Optional[str] = None
+    label: Optional[str] = None
+    help: Optional[str] = None
 
     # A row written by raw SQL (no ORM defaults, no server defaults) may carry
     # NULL in these three columns. The contract's defaults apply instead of the
@@ -194,25 +201,6 @@ class SystemSettingResponse(BaseModel):
         return self
 
     model_config = ConfigDict(from_attributes=True)
-
-
-class SystemSettingUpdate(BaseModel):
-    """System setting update model"""
-    value: str
-    description: Optional[str] = None
-
-
-class SystemSettingCreate(BaseModel):
-    """System setting create model"""
-    category: str
-    key: str
-    value: str
-    value_type: str = "string"
-    description: Optional[str] = None
-    is_sensitive: bool = False
-    is_required: bool = False
-    default_value: Optional[str] = None
-    validation_rules: Optional[Dict[str, Any]] = None
 
 
 class SystemSettingsByCategory(BaseModel):
