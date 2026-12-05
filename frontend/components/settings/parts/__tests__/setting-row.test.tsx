@@ -41,6 +41,12 @@ describe('a row', () => {
     expect(screen.getByText('Requests a minute').tagName).toBe('LABEL')
   })
 
+  it('names the group by the label when the control is an element, which has no id to point a label at', () => {
+    render(<SettingRow label="Model" control={<button type="button">Choose</button>} />)
+    expect(screen.getByText('Model').tagName).toBe('SPAN')
+    expect(screen.getByRole('group', { name: 'Model' })).toContainElement(screen.getByRole('button', { name: 'Choose' }))
+  })
+
   it('takes a control as an element as well as a function', () => {
     render(<SettingRow label="Model" control={<button type="button">Choose</button>} />)
     expect(screen.getByRole('button', { name: 'Choose' })).toBeEnabled()

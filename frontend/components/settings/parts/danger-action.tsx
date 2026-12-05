@@ -41,7 +41,7 @@ export function DangerAction({ title, description, actionLabel, confirm, onConfi
       <h2 className="m-0 text-[13.5px] font-semibold leading-snug text-foreground">{title}</h2>
       <p className="m-0 text-[12.5px] leading-normal text-muted-foreground">{description}</p>
       <div className="flex">
-        <Button type="button" variant="outline" className={DESTRUCTIVE_OUTLINE_BUTTON} disabled={disabled} onClick={() => setOpen(true)}>
+        <Button type="button" variant="outline" className={DESTRUCTIVE_OUTLINE_BUTTON} disabled={disabled} onClick={() => { action.reset(); setOpen(true) }}>
           {actionLabel}
         </Button>
       </div>

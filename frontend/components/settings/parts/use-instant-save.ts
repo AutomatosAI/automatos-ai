@@ -25,6 +25,8 @@ export interface InstantSave {
   readonly refused: string | null
   /** Runs the save; true when it was made. */
   run(save: () => Promise<void>): Promise<boolean>
+  /** Forgets the last result, so a control that is opened again does not show an old refusal. */
+  reset(): void
 }
 
 /** The sentence for a refused save. */
@@ -63,5 +65,11 @@ export function useInstantSave(): InstantSave {
     return true
   }, [stopTimer])
 
-  return { phase, refused, run }
+  const reset = useCallback(() => {
+    stopTimer()
+    setPhase('idle')
+    setRefused(null)
+  }, [stopTimer])
+
+  return { phase, refused, run, reset }
 }

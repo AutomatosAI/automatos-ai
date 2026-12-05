@@ -85,6 +85,17 @@ describe('a dangerous action', () => {
     expect(screen.getByTestId('confirm-with-tick')).toBeInTheDocument()
   })
 
+  it('forgets an old refusal when it opens again', async () => {
+    const refused = Object.assign(new Error('Only the operator can reset Limits.'), { status: 403 })
+    renderDanger(vi.fn().mockRejectedValue(refused))
+    const box = openConfirm()
+    fireEvent.click(box.getByRole('checkbox', { name: WORDS.tickLabel }))
+    fireEvent.click(box.getByRole('button', { name: 'Reset' }))
+    expect(await box.findByRole('alert')).toBeInTheDocument()
+    fireEvent.click(box.getByRole('button', { name: 'Cancel' }))
+    expect(openConfirm().queryByRole('alert')).toBeNull()
+  })
+
   it('does nothing on Cancel, and the tick is cleared when it opens again', () => {
     const onConfirm = vi.fn()
     renderDanger(onConfirm)

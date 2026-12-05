@@ -82,7 +82,7 @@ export function SecretField(props: SecretFieldProps) {
 
   const actions = editable && isSet && !replacing && (
     <>
-      <Button type="button" variant="outline" className={OUTLINE_BUTTON} disabled={busy} onClick={() => setReplacing(true)}>{REPLACE}</Button>
+      <Button type="button" variant="outline" className={OUTLINE_BUTTON} disabled={busy} onClick={() => { saving.reset(); setReplacing(true) }}>{REPLACE}</Button>
       {onRemove && (
         <Button type="button" variant="outline" className={DESTRUCTIVE_OUTLINE_BUTTON} disabled={busy} onClick={() => setAsking(true)}>
           {REMOVE}
@@ -104,7 +104,7 @@ export function SecretField(props: SecretFieldProps) {
       {showForm && (
         <NewSecretForm
           label={label} saveLabel={saveLabel} busy={busy} onSave={saveNew}
-          onCancel={isSet ? () => setReplacing(false) : undefined}
+          onCancel={isSet ? () => { saving.reset(); setReplacing(false) } : undefined}
         />
       )}
       <RefusedLine save={saving} />

@@ -73,6 +73,19 @@ describe('replacing', () => {
     expect(container.innerHTML).not.toContain(TYPED)
   })
 
+  it('forgets an old refusal when the field is cancelled and opened again', async () => {
+    const refused = Object.assign(new Error('That key was refused by the provider.'), { status: 400 })
+    renderSecret({ onSave: vi.fn().mockRejectedValue(refused) })
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
+    fireEvent.change(newValueField(), { target: { value: TYPED } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('keeps the field and says why when the save is refused', async () => {
     const refused = Object.assign(new Error('That key was refused by the provider.'), { status: 400 })
     renderSecret({ onSave: vi.fn().mockRejectedValue(refused) })

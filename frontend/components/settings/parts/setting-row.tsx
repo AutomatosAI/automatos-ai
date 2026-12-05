@@ -111,13 +111,19 @@ export function SettingRow(props: SettingRowProps) {
       <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
         <RowText
           label={props.label} help={props.help} keyName={props.keyName} marks={props.marks}
-          lockedReason={lockedReason} ids={ids} labelled={!readOnly}
+          lockedReason={lockedReason} ids={ids} labelled={!readOnly && typeof control === 'function'}
         />
         <div className="flex min-h-[36px] shrink-0 items-center gap-2.5">
           {readOnly ? (
             <ReadOnlyText value={value} />
           ) : (
-            <fieldset disabled={locked} className="m-0 flex min-w-0 items-center gap-2.5 border-0 p-0">{drawn}</fieldset>
+            <fieldset
+              disabled={locked}
+              aria-labelledby={typeof control === 'function' ? undefined : ids.labelId}
+              className="m-0 flex min-w-0 items-center gap-2.5 border-0 p-0"
+            >
+              {drawn}
+            </fieldset>
           )}
         </div>
       </div>
