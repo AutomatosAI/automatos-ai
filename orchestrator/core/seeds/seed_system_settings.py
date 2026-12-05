@@ -44,7 +44,8 @@ from core.seeds.install_policy_seed import (
     reconcile_caller_settings,
     reconciled_value_if_disallowed,
 )
-from core.settings_register import REGISTER, SettingEntry
+from core.settings_register.entry import SettingEntry
+from core.settings_register.register import REGISTER
 
 logger = logging.getLogger(__name__)
 
