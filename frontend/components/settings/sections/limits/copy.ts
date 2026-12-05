@@ -75,6 +75,9 @@ export const LIMITS_PART_LABEL = 'Limits'
 export const NO_LIMIT = 'No limit'
 export const NOT_SET_LINE = 'Not set. No limit applies.'
 export const ENVIRONMENT_TAKEOVER_LINE = 'Saving a value here takes over from the environment.'
+/** Under a row a person emptied: an empty box is never saved. */
+export const CLEARED_USE_RESET = 'An empty box is not saved, so this limit stays. To remove it, use Reset.'
+export const CLEARED_KEPT = 'An empty box is not saved, so the limit in force stays.'
 
 /**
  * Under a per-address limit nobody set here, when the row carries no sentence of the server's: no limit applies

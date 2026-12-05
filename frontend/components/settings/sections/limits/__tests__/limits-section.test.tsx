@@ -242,6 +242,37 @@ describe('Settings → Limits, saving', () => {
     expect(saveBar()).toBeNull()
   })
 
+  it('says, as a limit set here is emptied, that an empty box is not saved and Reset removes it', async () => {
+    answer([SPEND({ value: '25', source: 'here' }), REQUESTS(), SERVER_KEY()])
+    renderSection()
+    const field = await input('Daily spend limit')
+    fireEvent.change(field, { target: { value: '' } })
+
+    const row = within(screen.getByTestId('limit-row-spend'))
+    expect(row.getByTestId('limit-cleared')).toHaveTextContent('An empty box is not saved, so this limit stays. To remove it, use Reset.')
+    expect(row.queryByText(NOT_SET_LINE)).toBeNull()
+    expect(saveBar()).toBeNull()
+    fireEvent.change(field, { target: { value: '30' } })
+    expect(row.queryByTestId('limit-cleared')).toBeNull()
+  })
+
+  it('says, as a limit in force but not set here is emptied, that the limit in force stays', async () => {
+    answer()
+    renderSection()
+    fireEvent.change(await input('Requests a minute for one server key'), { target: { value: ' ' } })
+    expect(within(screen.getByTestId('limit-row-server-key')).getByTestId('limit-cleared'))
+      .toHaveTextContent('An empty box is not saved, so the limit in force stays.')
+  })
+
+  it('says nothing of an empty box on a limit nobody set', async () => {
+    answer()
+    renderSection()
+    const field = await input('Daily spend limit')
+    fireEvent.change(field, { target: { value: '25' } })
+    fireEvent.change(field, { target: { value: '' } })
+    expect(screen.queryByTestId('limit-cleared')).toBeNull()
+  })
+
   it('asks before leaving the section with an unsaved change', async () => {
     answer()
     renderSection()

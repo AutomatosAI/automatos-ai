@@ -57,7 +57,7 @@ export function LimitsCard({ rows, spend, readOnly, onSave, onReset }: LimitsCar
         return (
           <LimitRow
             key={rowName(spec)} spec={spec} row={row} text={edits.textOf(row)} readOnly={readOnly}
-            onChange={(text) => edits.change(row, text)}
+            onChange={(text) => edits.change(row, text)} cleared={edits.isCleared(row)}
             onReset={!readOnly && isResettable(row) ? () => reset.ask(row) : undefined}
           >
             {spec === SPEND_SPEC && <SpendBar read={spend} />}

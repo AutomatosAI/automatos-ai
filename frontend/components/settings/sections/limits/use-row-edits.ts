@@ -6,7 +6,8 @@
  * and a limit whose value always applies (a server key's ceiling) shows the value in force. A change is a typed
  * text that is not empty and either differs from the text read or sits on a row not yet set here: typing the
  * value a default row shows makes it "Set here". Save sends those rows only, each marked `set_here`; a row
- * nobody touched, and a locked row, are never sent.
+ * nobody touched, and a locked row, are never sent. Emptying a row that shows a value is not a change: the row
+ * says so as it is emptied (`isCleared`), and that a limit is removed with Reset.
  */
 import { useCallback, useState } from 'react'
 
@@ -48,6 +49,8 @@ export interface RowEdits {
   /** The text the row's control shows. */
   textOf(row: SystemSetting): string
   change(row: SystemSetting, text: string): void
+  /** The person emptied a row that shows a value: nothing is sent for it, and the row says so. */
+  isCleared(row: SystemSetting): boolean
   /** The rows a person changed, as the bulk update takes them, each marked as set here; never a locked row. */
   readonly updates: readonly BulkUpdateRequest[]
   readonly dirty: boolean
@@ -62,6 +65,10 @@ export function useRowEdits(rows: readonly SystemSetting[], rules: Readonly<Reco
   const updates = rows
     .filter((row) => isChange(row, ruleOf(row), edits[rowName(row)]))
     .map((row) => ({ id: row.id, value: edits[rowName(row)].trim(), set_here: true }))
+  const isCleared = (row: SystemSetting) => {
+    const typed = edits[rowName(row)]
+    return typed !== undefined && typed.trim() === '' && !isLocked(row) && shownText(row, ruleOf(row)) !== ''
+  }
   const clear = useCallback(() => setEdits(NO_EDITS), [])
-  return { textOf, change, updates, dirty: updates.length > 0, clear }
+  return { textOf, change, isCleared, updates, dirty: updates.length > 0, clear }
 }

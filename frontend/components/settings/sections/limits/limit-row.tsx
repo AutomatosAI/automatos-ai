@@ -6,7 +6,8 @@
  * `whenUnset`): "no limit" for the spend limit; the server's sentence for the per-address limit, which applies
  * only while the policy plane is on; nothing for a server key's ceiling, which always applies and shows its value.
  * A row the install's lock holds is the locked row, its input disabled, with the sentence saying why. Read-only,
- * the value is text.
+ * the value is text. A row the person emptied says that an empty box is not saved, and that Reset removes a limit
+ * set here.
  */
 import type { ReactNode } from 'react'
 
@@ -17,7 +18,7 @@ import type { RowIds } from '@/components/settings/parts/setting-row'
 import { Input } from '@/components/ui/input'
 import type { SystemSetting } from '@/lib/api/system-settings'
 import {
-  ENVIRONMENT_TAKEOVER_LINE, NOT_SET_LINE, NO_LIMIT, SPEND_PREFIX, dollars, policyPlaneLine,
+  CLEARED_KEPT, CLEARED_USE_RESET, ENVIRONMENT_TAKEOVER_LINE, NOT_SET_LINE, NO_LIMIT, SPEND_PREFIX, dollars, policyPlaneLine,
 } from './copy'
 import type { LimitSpec } from './copy'
 import { isLocked, rowName, sourceOf } from './install-rows'
@@ -29,6 +30,8 @@ export interface LimitRowProps {
   readonly text: string
   readonly readOnly: boolean
   readonly onChange: (text: string) => void
+  /** The person emptied the row while it shows a value: an empty box is not saved. */
+  readonly cleared?: boolean
   /** Pressed on Reset; absent when the row cannot be reset by this person. */
   readonly onReset?: () => void
   /** Under the row: the spend bar. */
@@ -47,9 +50,29 @@ function unsetLine(spec: LimitSpec, row: SystemSetting, text: string): string | 
   return row.help || policyPlaneLine(row.source === 'environment' ? row.value : row.default_value, row.source === 'environment')
 }
 
-function StatusLines({ spec, row, text }: { readonly spec: LimitSpec; readonly row: SystemSetting; readonly text: string }) {
+interface StatusLinesProps {
+  readonly spec: LimitSpec
+  readonly row: SystemSetting
+  readonly text: string
+  readonly cleared: boolean
+}
+
+function StatusLines({ spec, row, text, cleared }: StatusLinesProps) {
+  return (
+    <>
+      {cleared && (
+        <p role="status" className="m-0 text-[12.5px] text-foreground" data-testid="limit-cleared">
+          {row.source === 'here' ? CLEARED_USE_RESET : CLEARED_KEPT}
+        </p>
+      )}
+      <UnsetLines spec={spec} row={row} text={cleared ? null : text} />
+    </>
+  )
+}
+
+function UnsetLines({ spec, row, text }: { readonly spec: LimitSpec; readonly row: SystemSetting; readonly text: string | null }) {
   const lines = [
-    unsetLine(spec, row, text),
+    text === null ? null : unsetLine(spec, row, text),
     row.source === 'environment' && !isLocked(row) ? ENVIRONMENT_TAKEOVER_LINE : null,
   ].filter((line): line is string => line !== null)
   return (
@@ -59,7 +82,7 @@ function StatusLines({ spec, row, text }: { readonly spec: LimitSpec; readonly r
   )
 }
 
-export function LimitRow({ spec, row, text, readOnly, onChange, onReset, children }: LimitRowProps) {
+export function LimitRow({ spec, row, text, readOnly, onChange, cleared = false, onReset, children }: LimitRowProps) {
   const control = (ids: RowIds) => (
     <span className="inline-flex items-center gap-2">
       {spec.kind === 'money' && <span className="text-[13px] text-muted-foreground">{SPEND_PREFIX}</span>}
@@ -77,7 +100,7 @@ export function LimitRow({ spec, row, text, readOnly, onChange, onReset, childre
       value={readOnlyValue(spec, text)} control={control} lockedReason={isLocked(row) ? LOCKED_BY_ENVIRONMENT : undefined}
       marks={<SourceChip source={sourceOf(row)} label={spec.label} onReset={onReset} />}
     >
-      <StatusLines spec={spec} row={row} text={text} />
+      <StatusLines spec={spec} row={row} text={text} cleared={cleared && !readOnly} />
       {children}
     </SettingRow>
   )
