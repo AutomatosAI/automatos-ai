@@ -355,7 +355,9 @@ describe('Test', () => {
 
   it('from a run’s result, Make live waits while the text has changes not yet saved', async () => {
     renderSection({ search: 'prompt=auto-identity&run=r1' })
-    const next = within(await screen.findByTestId('test-run-next'))
+    // The card is drawn again once the run has been read: take it then, not the one drawn while the read was out.
+    await screen.findByTestId('test-run-facts')
+    const next = within(screen.getByTestId('test-run-next'))
     expect(await next.findByRole('button', { name: 'Make live' })).toBeEnabled()
 
     fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Typed but not saved.' } })
