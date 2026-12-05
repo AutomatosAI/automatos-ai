@@ -67,8 +67,7 @@ import { AgentPageProvider } from '../../../agent-page-context'
 import type { AgentPageContextValue } from '../../../agent-page-context'
 import { asPageAgent } from '../../../agent-page-types'
 import type { PageAgent } from '../../../agent-page-types'
-import { DraftProvider } from '../../../draft/draft-registry'
-import { LeaveGuard } from '../../../draft/leave-guard'
+import { AgentDraftProvider, AgentLeaveGuard } from '../../../agent-draft'
 import { SettingsDraftProvider, useSettingsDraft } from '../../../draft/settings-draft'
 import GeneralTab from '../../general-tab'
 
@@ -104,16 +103,16 @@ function renderTab() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <DraftProvider>
-        <LeaveGuard agentName={AGENT.name}>
+      <AgentDraftProvider>
+        <AgentLeaveGuard agentName={AGENT.name}>
           <AgentPageProvider value={contextValue(world.canEdit)}>
             <SettingsDraftProvider agent={AGENT} modelRead={MODEL}>
               <GeneralTab active />
               <FormProbe />
             </SettingsDraftProvider>
           </AgentPageProvider>
-        </LeaveGuard>
-      </DraftProvider>
+        </AgentLeaveGuard>
+      </AgentDraftProvider>
     </QueryClientProvider>,
   )
 }

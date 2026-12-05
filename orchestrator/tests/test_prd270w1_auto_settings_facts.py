@@ -78,5 +78,5 @@ def test_the_page_shows_the_tab_only_where_the_install_syncs_while_its_gate_says
     assert "{ value: 'automatos-cloud', label: 'Automatos Cloud', icon: Cloud }," in page
     assert ".filter((tab) => tab.value !== 'automatos-cloud' || hasCloudTab)" in page
     assert "const hasCloudTab = useHasAutomatosCloudTab()" in page
-    assert "const asks = useHostedService('cloudSync') === true && canManageThemes(workspace?.role)" in panel
+    assert "const asks = useHostedService('cloudSync') === true && isWorkspaceManager(workspace?.role)" in panel
     assert "return asks && status.data?.enabled === true" in panel

@@ -35,19 +35,18 @@ vi.mock('@/components/shared', () => ({ PremiumIcon: () => <span data-testid="ic
 vi.mock('@/components/agents/use-session-mode', () => ({ useSessionModeOn: () => world.session }))
 
 import { DEFAULT_RUNTIME_FIELDS, runtimeConfiguration } from '@/components/agents/runtime-section'
-import { DraftProvider } from '../../draft/draft-registry'
-import { LeaveGuard } from '../../draft/leave-guard'
+import { AgentDraftProvider, AgentLeaveGuard } from '../../agent-draft'
 import { NewAgentForm } from '../../new-agent-form'
 
 function renderForm(canEdit = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <DraftProvider>
-        <LeaveGuard agentName="">
+      <AgentDraftProvider>
+        <AgentLeaveGuard agentName="">
           <NewAgentForm canEdit={canEdit} />
-        </LeaveGuard>
-      </DraftProvider>
+        </AgentLeaveGuard>
+      </AgentDraftProvider>
     </QueryClientProvider>,
   )
 }

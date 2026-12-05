@@ -1,9 +1,10 @@
 /**
- * PRD-291 §4.9a (US-401, D30) — the shared layout parts. jsdom has no layout, so these read structure, classes,
- * inline styles and document order: the columns wrap by flex-wrap from the tab's own width (no viewport
- * breakpoint class anywhere, no CSS order), document order is reading order, the side's basis follows
- * `sideWidth`, the pair and the tiles carry the auto-fit / auto-fill templates, and no file of the page holds
- * the old 720px cap.
+ * PRD-291 §4.9a (D30), PRD-293 US-401 — the shared layout parts. jsdom has no layout, so these read structure,
+ * classes, inline styles and document order: the columns wrap by flex-wrap from the body's own width (no
+ * viewport breakpoint class anywhere, no CSS order), document order is reading order, the side's basis follows
+ * `sideWidth` or the size given, the gaps and the body's padding take the sizes given, the pair and the tiles
+ * carry the auto-fit / auto-fill templates, and no file of the agent page or of these parts holds the old 720px
+ * cap.
  */
 import { readdirSync, readFileSync, statSync } from 'fs'
 import path from 'path'
@@ -11,10 +12,13 @@ import { useState, type ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { READABLE_CLASS, TAB_BODY_CLASS, TabColumns, TabPair, TileGrid } from '../tab-layout'
-import type { TabColumnsProps } from '../tab-layout'
+import { READABLE_CLASS, TAB_BODY_CLASS, TabBody, TabColumns, TabPair, TileGrid } from '../columns'
+import type { TabColumnsProps } from '../columns'
 
-const PAGE_DIR = path.resolve(__dirname, '..')
+/** The agent page's folder (its tabs) and the shared parts' folder: the sources the cap scan reads. */
+const AGENT_PAGE_DIR = path.resolve(__dirname, '..', '..', '..', 'agents', 'page')
+const SHARED_PAGE_DIR = path.resolve(__dirname, '..')
+const FRONTEND_DIR = path.resolve(__dirname, '..', '..', '..', '..')
 const VIEWPORT_BREAKPOINT = /^(?:sm|md|lg|xl|2xl):/
 const CSS_ORDER = /(?:^|:)order-/
 const OLD_CAP = 'max-w-[720px]'
@@ -129,6 +133,65 @@ describe('TabColumns', () => {
       unmount()
     }
   })
+
+  it('by default draws the agent page sizes as classes, with no inline size', () => {
+    renderColumns()
+    const container = screen.getByTestId('tab-columns')
+    expect(container).toHaveClass('gap-10')
+    expect(container.getAttribute('style')).toBeNull()
+    for (const area of [screen.getByTestId('tab-main'), screen.getByTestId('tab-side')]) {
+      expect(area).toHaveClass('flex', 'flex-col', 'gap-10')
+      expect(area.getAttribute('style')).toBeNull()
+    }
+  })
+})
+
+describe('TabColumns with sizes of its own', () => {
+  const SETTINGS_SIZES = { sideBasis: '296px', gap: '32px', cardGap: '16px' } as const
+
+  it('takes the side width, the gap between the columns and the space between cards as properties', () => {
+    renderColumns(SETTINGS_SIZES)
+    const container = screen.getByTestId('tab-columns')
+    const main = screen.getByTestId('tab-main')
+    const side = screen.getByTestId('tab-side')
+    expect(container.style.gap).toBe('32px')
+    expect(main.style.gap).toBe('16px')
+    expect(side.style.gap).toBe('16px')
+    expect(side.style.flexBasis).toBe('296px')
+    for (const part of [container, main, side]) expect(part).not.toHaveClass('gap-10')
+    expect(side).not.toHaveClass('basis-[22rem]')
+  })
+
+  it('still decides from its own width: the main keeps its 55% share and the side wraps, in document order', () => {
+    renderColumns(SETTINGS_SIZES)
+    expect(screen.getByTestId('tab-columns')).toHaveClass('flex', 'flex-wrap', 'items-start')
+    expect(screen.getByTestId('tab-main')).toHaveClass('grow-[9999]', 'basis-0', 'min-w-[55%]')
+    expect(screen.getByTestId('tab-side')).toHaveClass('grow', 'min-w-0')
+    expect(precedes(screen.getByTestId('tab-main'), screen.getByTestId('tab-side'))).toBe(true)
+  })
+
+  it('spaces the cards with the columns gap when no card gap is given', () => {
+    renderColumns({ gap: '24px' })
+    expect(screen.getByTestId('tab-main').style.gap).toBe('24px')
+    expect(screen.getByTestId('tab-side')).toHaveClass('basis-[22rem]')
+  })
+})
+
+describe('TabBody', () => {
+  it("is the agent page's box by default", () => {
+    render(<TabBody testId="body"><p>Fields</p></TabBody>)
+    const body = screen.getByTestId('body')
+    expect(body).toHaveClass(...TAB_BODY_CLASS.split(' '))
+    expect(body.getAttribute('style')).toBeNull()
+  })
+
+  it('takes its padding as a property, in place of the default padding classes', () => {
+    render(<TabBody testId="body" padding="32px"><p>Fields</p></TabBody>)
+    const body = screen.getByTestId('body')
+    expect(body.style.padding).toBe('32px')
+    expect(body).toHaveClass('w-full', 'max-w-[1600px]', 'flex-1')
+    for (const padding of ['px-4', 'pb-16', 'pt-8', 'md:px-10']) expect(body).not.toHaveClass(padding)
+  })
 })
 
 describe('TabPair', () => {
@@ -187,7 +250,7 @@ describe('the classes', () => {
   })
 })
 
-/** Every .ts and .tsx file under the page's folder, tests left out. */
+/** Every .ts and .tsx file under a folder, tests left out. */
 function pageSources(dir: string): readonly string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name)
@@ -197,10 +260,15 @@ function pageSources(dir: string): readonly string[] {
 }
 
 describe('no tab is held to the old one-column width', () => {
-  it(`no source file of the page contains ${OLD_CAP}`, () => {
-    const capped = pageSources(PAGE_DIR)
+  it('reads the agent page and the shared parts, each with sources', () => {
+    expect(pageSources(AGENT_PAGE_DIR).some((file) => file.endsWith('agent-page.tsx'))).toBe(true)
+    expect(pageSources(SHARED_PAGE_DIR).some((file) => file.endsWith('columns.tsx'))).toBe(true)
+  })
+
+  it(`no source file of the agent page or of the shared parts contains ${OLD_CAP}`, () => {
+    const capped = [...pageSources(AGENT_PAGE_DIR), ...pageSources(SHARED_PAGE_DIR)]
       .filter((file) => readFileSync(file, 'utf8').includes(OLD_CAP))
-      .map((file) => path.relative(PAGE_DIR, file))
+      .map((file) => path.relative(FRONTEND_DIR, file))
     expect(capped).toEqual([])
   })
 })

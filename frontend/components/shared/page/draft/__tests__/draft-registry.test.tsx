@@ -1,6 +1,7 @@
 /**
- * PRD-291 US-105 — one Save for every unsaved part: it runs each dirty part, does not stop at a failure,
- * leaves the failed part dirty and names it; Discard puts every part back; the tab marks follow the parts.
+ * PRD-291 US-105, shared by PRD-293 US-401 — one Save for every unsaved part: it runs each dirty part, does not
+ * stop at a failure, leaves the failed part dirty and names it; Discard puts every part back; the dirty areas
+ * follow the parts, in the page's own order, by the ids and labels the page gives.
  */
 import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -8,10 +9,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
-import type { AgentPageTab } from '@/lib/agents/agent-address'
 import { DraftProvider, useDraft, useDraftPart } from '../draft-registry'
-import { DraftRefusal, dirtyTabsOf, refusalOf, saveParts } from '../draft-model'
-import type { DraftPart } from '../draft-model'
+import { DraftRefusal, dirtyAreasOf, refusalOf, saveParts } from '../draft-model'
+import type { DraftArea, DraftPart } from '../draft-model'
+
+const AREAS: readonly DraftArea[] = [
+  { id: 'general', label: 'General' },
+  { id: 'persona', label: 'Persona' },
+  { id: 'model', label: 'Model' },
+  { id: 'tools', label: 'Tools' },
+]
 
 afterEach(() => {
   cleanup()
@@ -19,11 +26,11 @@ afterEach(() => {
 })
 
 /** A part that holds a value and saves it, or fails, through a stand-in call. */
-function Part({ id, tab, label, fail }: { id: string; tab: AgentPageTab; label: string; fail?: unknown }) {
+function Part({ id, area, label, fail }: { id: string; area: string; label: string; fail?: unknown }) {
   const [value, setValue] = useState('a')
   const [saved, setSaved] = useState('a')
   useDraftPart({
-    id, tab, label, dirty: value !== saved,
+    id, area, label, dirty: value !== saved,
     save: async () => {
       if (fail) throw fail
       setSaved(value)
@@ -43,7 +50,8 @@ function Readout() {
   return (
     <div>
       <span data-testid="dirty">{String(draft.dirty)}</span>
-      <span data-testid="tabs">{draft.dirtyTabs.join(',')}</span>
+      <span data-testid="areas">{draft.dirtyAreas.join(',')}</span>
+      <span data-testid="labels">{draft.dirtyLabels.join(',')}</span>
       <span data-testid="failure">{draft.failure ?? ''}</span>
       <button type="button" onClick={() => { void draft.saveAll() }}>save all</button>
       <button type="button" onClick={draft.discardAll}>discard all</button>
@@ -53,21 +61,22 @@ function Readout() {
 
 function renderTwoParts(fail?: unknown) {
   render(
-    <DraftProvider>
-      <Part id="settings" tab="general" label="General" />
-      <Part id="persona" tab="persona" label="Persona" fail={fail} />
+    <DraftProvider areas={AREAS}>
+      <Part id="settings" area="general" label="General" />
+      <Part id="persona" area="persona" label="Persona" fail={fail} />
       <Readout />
     </DraftProvider>,
   )
 }
 
 describe('DraftProvider', () => {
-  it('has nothing unsaved until a part changes, then marks its tab', () => {
+  it('has nothing unsaved until a part changes, then marks its area by id and label', () => {
     renderTwoParts()
     expect(screen.getByTestId('dirty')).toHaveTextContent('false')
     fireEvent.click(screen.getByText('change persona'))
     expect(screen.getByTestId('dirty')).toHaveTextContent('true')
-    expect(screen.getByTestId('tabs')).toHaveTextContent('persona')
+    expect(screen.getByTestId('areas')).toHaveTextContent('persona')
+    expect(screen.getByTestId('labels')).toHaveTextContent('Persona')
   })
 
   it('saves the part that works, keeps the failed one dirty and names it', async () => {
@@ -75,9 +84,9 @@ describe('DraftProvider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     fireEvent.click(screen.getByText('change settings'))
     fireEvent.click(screen.getByText('change persona'))
-    expect(screen.getByTestId('tabs')).toHaveTextContent('general,persona')
+    expect(screen.getByTestId('areas')).toHaveTextContent('general,persona')
     await act(async () => { fireEvent.click(screen.getByText('save all')) })
-    expect(screen.getByTestId('tabs')).toHaveTextContent(/^persona$/)
+    expect(screen.getByTestId('areas')).toHaveTextContent(/^persona$/)
     expect(screen.getByTestId('failure')).toHaveTextContent('Persona was not saved. Everything else was saved.')
   })
 
@@ -93,7 +102,7 @@ describe('DraftProvider', () => {
 })
 
 function part(id: string, overrides: Partial<DraftPart> = {}): DraftPart {
-  return { id, tab: 'general', label: id, dirty: true, save: vi.fn(async () => {}), discard: vi.fn(), ...overrides }
+  return { id, area: 'general', label: id, dirty: true, save: vi.fn(async () => {}), discard: vi.fn(), ...overrides }
 }
 
 describe('saveParts', () => {
@@ -126,13 +135,18 @@ describe('saveParts', () => {
   })
 })
 
-describe('dirtyTabsOf', () => {
-  it('lists the dirty tabs once, in the tab row order, a part spanning tabs included', () => {
-    expect(dirtyTabsOf([
-      { tab: 'tools', dirty: true },
-      { tab: ['general', 'model'], dirty: true },
-      { tab: 'persona', dirty: false },
-      { tab: 'general', dirty: true },
-    ])).toEqual(['general', 'model', 'tools'])
+describe('dirtyAreasOf', () => {
+  it("lists the dirty areas once, in the page's order, a part spanning areas included", () => {
+    expect(dirtyAreasOf([
+      { area: 'tools', dirty: true },
+      { area: ['general', 'model'], dirty: true },
+      { area: 'persona', dirty: false },
+      { area: 'general', dirty: true },
+    ], AREAS).map((area) => area.id)).toEqual(['general', 'model', 'tools'])
+  })
+
+  it('leaves out an id the page did not list', () => {
+    expect(dirtyAreasOf([{ area: 'elsewhere', dirty: true }, { area: 'model', dirty: true }], AREAS))
+      .toEqual([{ id: 'model', label: 'Model' }])
   })
 })

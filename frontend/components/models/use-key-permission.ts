@@ -12,7 +12,7 @@
  */
 import { useEffect, useState } from 'react'
 
-import { canManageThemes } from '@/components/settings/themes/theme-labels'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { useWorkspace } from '@/components/workspace-provider'
 import type { Workspace } from '@/components/workspace-provider'
 import { loadProviderRegistry, workspaceKeysAllowed } from '@/hooks/use-provider-registry'
@@ -27,7 +27,7 @@ export function keyPermission(
 ): KeyPermission {
   if (workspaceKeys === false) return 'install'
   if (loading || workspaceKeys === null) return 'unknown'
-  return canManageThemes(role) ? 'yes' : 'no'
+  return isWorkspaceManager(role) ? 'yes' : 'no'
 }
 
 /** Whether a workspace may keep a key of its own on this install; null until the registry answers. */

@@ -2,7 +2,7 @@
 
 /** PRD-291 §4.3 — the Custom persona's prompt, with its character count and, when Save would refuse, why. */
 import { Textarea } from '@/components/ui/textarea'
-import { READABLE_CLASS } from '../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 import { PROMPT_WIDTH_CLASS } from './persona-layout'
 import { CUSTOM_HINT, CUSTOM_LABEL, CUSTOM_PLACEHOLDER, characterCount, startsFrom } from './persona-copy'
 

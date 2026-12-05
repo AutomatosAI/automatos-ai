@@ -1,16 +1,20 @@
-/** PRD-291 US-105 — which moves ask Save, Discard or Stay first, and which clicks are moves at all. */
+/**
+ * PRD-291 US-105 — which moves from the agent page ask Save, Discard or Stay first: the shared decision
+ * (`asksBeforeLeaving`) with the agent page's own rule, the same agent on any of its tabs (`sameAgentPage`).
+ */
 import { describe, expect, it } from 'vitest'
 
-import { asksBeforeLeaving, opensInPlace } from '../leave-decision'
+import { asksBeforeLeaving } from '@/components/shared/page/draft/leave-decision'
+import { AGENT_DRAFT_AREAS, sameAgentPage } from '../agent-draft'
 
 const ORIGIN = 'https://app.example.test'
 const from = '/agents/12/model'
 
 function asks(toHref: string, dirty = true, fromPath = from): boolean {
-  return asksBeforeLeaving({ dirty, fromPath, toHref, origin: ORIGIN })
+  return asksBeforeLeaving({ dirty, fromPath, toHref, origin: ORIGIN, samePage: sameAgentPage })
 }
 
-describe('asksBeforeLeaving', () => {
+describe('asksBeforeLeaving with the agent page rule', () => {
   it('never asks with nothing unsaved', () => {
     expect(asks('/chat', false)).toBe(false)
   })
@@ -53,21 +57,16 @@ describe('asksBeforeLeaving', () => {
   })
 })
 
-const plain = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, target: '', download: false }
-
-describe('opensInPlace', () => {
-  it('is a plain left click on a link that opens here', () => {
-    expect(opensInPlace(plain)).toBe(true)
-    expect(opensInPlace({ ...plain, target: '_self' })).toBe(true)
-  })
-
-  it('is not a click that opens a new tab or window, or a download', () => {
-    expect(opensInPlace({ ...plain, metaKey: true })).toBe(false)
-    expect(opensInPlace({ ...plain, ctrlKey: true })).toBe(false)
-    expect(opensInPlace({ ...plain, shiftKey: true })).toBe(false)
-    expect(opensInPlace({ ...plain, altKey: true })).toBe(false)
-    expect(opensInPlace({ ...plain, button: 1 })).toBe(false)
-    expect(opensInPlace({ ...plain, target: '_blank' })).toBe(false)
-    expect(opensInPlace({ ...plain, download: true })).toBe(false)
+describe('the agent page areas', () => {
+  it('are its seven tabs, in the tab row order, with their names', () => {
+    expect(AGENT_DRAFT_AREAS).toEqual([
+      { id: 'general', label: 'General' },
+      { id: 'persona', label: 'Persona' },
+      { id: 'capabilities', label: 'Capabilities' },
+      { id: 'model', label: 'Model' },
+      { id: 'tools', label: 'Tools' },
+      { id: 'heartbeat', label: 'Heartbeat' },
+      { id: 'activity', label: 'Activity' },
+    ])
   })
 })

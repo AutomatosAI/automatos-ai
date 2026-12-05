@@ -11,7 +11,7 @@ import Link from 'next/link'
 import { SKILLS_HREF } from '@/lib/agents/agent-address'
 
 import { useAgentPage } from '../agent-page-context'
-import { READABLE_CLASS, TabColumns } from '../tab-layout'
+import { READABLE_CLASS, TabColumns } from '@/components/shared/page/columns'
 import {
   MARKETPLACE_HREF, MARKETPLACE_LINK, MORE_IN, SAVES_AT_ONCE, SKILLS_LINK, SKILLS_MANAGED_ON,
 } from './capabilities/capabilities-copy'

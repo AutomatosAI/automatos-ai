@@ -12,7 +12,7 @@ import { Share2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useSubmitToMarketplace } from '@/hooks/use-marketplace-api'
 import type { PageAgent } from '../../agent-page-types'
-import { READABLE_CLASS } from '../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 import * as copy from './general-copy'
 import { shareRequest } from './general-model'
 

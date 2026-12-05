@@ -14,8 +14,8 @@ import { AgentConfirmDeleteModal } from '@/components/agents/agent-confirm-delet
 import { Button } from '@/components/ui/button'
 import { ROSTER_HREF } from '@/lib/agents/agent-address'
 import { useAgentPage } from '../../agent-page-context'
-import { useDraft } from '../../draft/draft-registry'
-import { READABLE_CLASS } from '../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
+import { useDraft } from '@/components/shared/page/draft/draft-registry'
 import * as copy from './general-copy'
 
 /** Once deleted: discard every unsaved part, then go to the Roster when the page reads as clean. */

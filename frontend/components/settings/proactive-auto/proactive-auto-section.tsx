@@ -17,7 +17,8 @@
 import { CARD_CLASS, ENTRANCE_CLASS, Eyebrow, QUIET_BUTTON_CLASS } from '@/components/proactive/card-parts'
 import { type Workspace, useWorkspaceOptional } from '@/components/workspace-provider'
 import { useChangeProactiveSettings, useProactiveSettings } from '@/hooks/use-proactive-settings'
-import { CAPS_STORED_WRONG, DEFAULT_CAPS_CHANGE, canManageProactive } from '@/lib/proactive/settings'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
+import { CAPS_STORED_WRONG, DEFAULT_CAPS_CHANGE } from '@/lib/proactive/settings'
 import { refusalOf } from '@/lib/proactive/wire'
 import { cn } from '@/lib/utils'
 import { CapsForm } from './caps-form'
@@ -77,7 +78,7 @@ function ManagedWorkspace() {
 /** The workspace's part: editable for an owner or admin, read-only for anyone else, once the workspace is read. */
 function WorkspacePart({ workspace }: { readonly workspace: Workspace | null }) {
   if (workspace === null) return <Loading />
-  if (canManageProactive(workspace.role)) return <ManagedWorkspace />
+  if (isWorkspaceManager(workspace.role)) return <ManagedWorkspace />
   return <ReadOnlyWorkspaceSwitch settings={workspace.settings} />
 }
 

@@ -1,6 +1,7 @@
 /**
- * PRD-291 US-105 — leaving with unsaved changes asks once (Save, Discard or Stay): for a link anywhere in
- * the app, and for closing the browser tab; a link to another of this agent's tabs does not ask.
+ * PRD-291 US-105 — leaving the agent page with unsaved changes asks once (Save, Discard or Stay): for a link
+ * anywhere in the app, and for closing the browser tab; a link to another of this agent's tabs does not ask.
+ * The agent page's guard is the shared one (PRD-293 US-401) with the agent's rule and words (agent-draft.tsx).
  */
 import { useState } from 'react'
 import type { MouseEvent } from 'react'
@@ -14,14 +15,15 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
-import { DraftProvider, useDraftPart } from '../draft-registry'
-import { LeaveGuard, useLeaveNavigate } from '../leave-guard'
+import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
+import { useLeaveNavigate } from '@/components/shared/page/draft/leave-guard'
+import { AgentDraftProvider, AgentLeaveGuard } from '../agent-draft'
 
 const reached = vi.fn()
 
 function DirtyPart({ startDirty }: { startDirty: boolean }) {
   const [dirty, setDirty] = useState(startDirty)
-  useDraftPart({ id: 'persona', tab: 'persona', label: 'Persona', dirty, save: async () => setDirty(false), discard: () => setDirty(false) })
+  useDraftPart({ id: 'persona', area: 'persona', label: 'Persona', dirty, save: async () => setDirty(false), discard: () => setDirty(false) })
   return (
     <span>
       <span data-testid="part-dirty">{String(dirty)}</span>
@@ -48,12 +50,12 @@ function Links() {
 
 function renderGuard(startDirty = true) {
   render(
-    <DraftProvider>
-      <LeaveGuard agentName="Invoice Desk">
+    <AgentDraftProvider>
+      <AgentLeaveGuard agentName="Invoice Desk">
         <DirtyPart startDirty={startDirty} />
         <Links />
-      </LeaveGuard>
-    </DraftProvider>,
+      </AgentLeaveGuard>
+    </AgentDraftProvider>,
   )
 }
 
@@ -70,6 +72,7 @@ describe('LeaveGuard', () => {
   it('asks before a link to another page, and the click never reaches the link', () => {
     renderGuard()
     fireEvent.click(screen.getByText('Knowledge Base'))
+    expect(screen.getByTestId('agent-leave-dialog')).toBeInTheDocument()
     expect(screen.getByText('Leave with unsaved changes?')).toBeInTheDocument()
     expect(screen.getByText('Invoice Desk has unsaved changes on Persona. Save them before you leave?')).toBeInTheDocument()
     expect(reached).not.toHaveBeenCalled()

@@ -38,7 +38,7 @@ vi.mock('@/components/agents/tools-picker/agent-tools-picker', () => ({
   },
 }))
 
-import { READABLE_CLASS } from '../../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 import ToolsTab from '../../tools-tab'
 
 beforeEach(() => {
