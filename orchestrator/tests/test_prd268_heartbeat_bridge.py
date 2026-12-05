@@ -244,17 +244,21 @@ class _Scheduler:
 
 def test_the_scheduler_runs_the_bridges_jobs_bound_to_the_service():
     from services.heartbeat_service import HeartbeatService
+    from services.heartbeats.orchestrator_schedule import OrchestratorHeartbeatSchedule
 
     service = HeartbeatService()
     service._scheduler = _Scheduler()
     service.schedule_agent_heartbeat(AGENT, WS, {"enabled": True, "interval_minutes": 60})
-    service.schedule_orchestrator_heartbeat(WS, {"enabled": True, "interval_minutes": 30})
+    service.orchestrator_schedule.schedule(WS, {"enabled": True, "interval_minutes": 30})
 
     agent, orchestrator = service._scheduler.jobs[f"agent_hb_{AGENT}"], service._scheduler.jobs[f"orch_hb_{WS}"]
     assert agent.func.__func__ is HeartbeatJobs.agent and agent.func.__self__._service is service
-    assert orchestrator.func.__func__ is HeartbeatJobs.orchestrator and orchestrator.func.__self__._service is service
     assert agent.kwargs["args"] == [AGENT, WS, {"enabled": True, "interval_minutes": 60}]
-    assert orchestrator.kwargs["args"] == [WS, {"enabled": True, "interval_minutes": 30}]
+    # PRD-293 US-106: the orchestrator's job carries only its workspace; each fire reads the saved
+    # block and hands it to the bridge's job (tests/test_prd293_orchestrator_heartbeat_schedule.py).
+    assert orchestrator.func.__func__ is OrchestratorHeartbeatSchedule.fire
+    assert orchestrator.func.__self__ is service.orchestrator_schedule
+    assert orchestrator.kwargs["args"] == [WS]
 
 
 # ── The payload, the GET and the PUT ────────────────────────────────────────
