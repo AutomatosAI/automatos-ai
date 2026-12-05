@@ -3,6 +3,9 @@
  * what only the live answer says and underline what only the draft's says. A longest common subsequence over
  * words (and the spaces between them); when either answer is longer than `MAX_DIFF_WORDS`, each answer is shown
  * whole, marked as its own.
+ *
+ * A shared word counts for more than every space the two answers could share. Counted alike, two answers that
+ * share one word and several spaces would keep the spaces and mark every word, the shared one too.
  */
 
 export type WordKind = 'same' | 'added' | 'removed'
@@ -17,16 +20,24 @@ export const MAX_DIFF_WORDS = 1_500
 
 const WORDS = /\s+|[^\s]+/g
 
+/** More than the spaces two answers of `MAX_DIFF_WORDS` parts can share, so no run of spaces outweighs a word. */
+const WORD_WEIGHT = MAX_DIFF_WORDS + 1
+const SPACE_WEIGHT = 1
+
+function weightOf(part: string): number {
+  return part.trim() === '' ? SPACE_WEIGHT : WORD_WEIGHT
+}
+
 function wordsOf(text: string): string[] {
   return text.match(WORDS) ?? []
 }
 
-/** lengths[i][j]: the longest common run of a[i..] and b[j..]. */
+/** table[i][j]: the weight of the heaviest common run of a[i..] and b[j..]. */
 function lcsTable(a: readonly string[], b: readonly string[]): number[][] {
   const table = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
   for (let i = a.length - 1; i >= 0; i -= 1) {
     for (let j = b.length - 1; j >= 0; j -= 1) {
-      table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
+      table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + weightOf(a[i]) : Math.max(table[i + 1][j], table[i][j + 1])
     }
   }
   return table

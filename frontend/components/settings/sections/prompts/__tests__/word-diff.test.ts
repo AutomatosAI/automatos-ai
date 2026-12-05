@@ -22,6 +22,21 @@ describe('wordDiff', () => {
     expect(text(parts.filter((part) => part.kind === 'same'))).toContain('refund')
   })
 
+  it('keeps a shared word as shared when the answers share more spaces than words', () => {
+    const parts = wordDiff('alpha beta gamma delta', 'gamma one two three')
+    expect(text(parts.filter((part) => part.kind === 'same'))).toContain('gamma')
+    expect(text(parts.filter((part) => part.kind === 'removed'))).toBe('alpha beta delta')
+    expect(text(parts.filter((part) => part.kind === 'added'))).toBe('one two three')
+  })
+
+  it('rebuilds each side space for space, at the start and the end too', () => {
+    const live = '  Refund it  today. '
+    const draft = 'Refund  it today.\n'
+    const parts = wordDiff(live, draft)
+    expect(text(sideOf(parts, 'live'))).toBe(live)
+    expect(text(sideOf(parts, 'draft'))).toBe(draft)
+  })
+
   it('marks nothing when the answers are the same', () => {
     expect(wordDiff('Same answer.', 'Same answer.')).toEqual([{ kind: 'same', text: 'Same answer.' }])
   })
