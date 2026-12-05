@@ -146,7 +146,7 @@ Sources: [frontend/components/settings/SettingsPanel.tsx:1-26](), [frontend/comp
 
 ## 3. System Settings: Loading, Editing, Saving, and Resetting
 
-`SystemSettingsTab` owns category-grouped settings, settings statistics, loading/saving flags, an error value, and the selected nested tab [frontend/components/settings/SystemSettingsTab.tsx:40-50](). Its `loadSettings()` function calls `getSettingsByCategory()` and `getSettingsStats()` concurrently, stores the results, reports load errors, and clears the loading flag in `finally` [frontend/components/settings/SystemSettingsTab.tsx:52-72]().
+`SystemSettingsTab` owns category-grouped settings, loading/saving flags, an error value, and the selected nested tab [frontend/components/settings/SystemSettingsTab.tsx:40-50](). Its `loadSettings()` function calls `getSettingsByCategory()`, stores the result, reports load errors, and clears the loading flag in `finally` [frontend/components/settings/SystemSettingsTab.tsx:52-72]().
 
 `saveCategorySettings(category, updates)` finds the selected category and constructs a bulk update for every setting in that category. For each row it uses the supplied update when present; otherwise it preserves the current value or falls back to the setting’s default value. It calls `bulkUpdateSettings()` and reloads settings after a successful save [frontend/components/settings/SystemSettingsTab.tsx:74-109]().
 
@@ -158,9 +158,7 @@ Sources: [frontend/components/settings/SettingsPanel.tsx:1-26](), [frontend/comp
 flowchart LR
   Component["SystemSettingsTab"] --> Load["loadSettings()"]
   Load --> ByCategory["getSettingsByCategory()"]
-  Load --> StatsRequest["getSettingsStats()"]
   ByCategory --> CategoryState["settingsByCategory"]
-  StatsRequest --> StatsState["stats"]
   User["Settings operator"] --> Save["saveCategorySettings(category, updates)"]
   Save --> BulkBuild["build bulkUpdates for category"]
   BulkBuild --> BulkAPI["bulkUpdateSettings(bulkUpdates)"]

@@ -9,7 +9,6 @@ Replaces .env file with database-backed settings management.
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.orm import Session
-from sqlalchemy import func
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 import logging
@@ -24,7 +23,7 @@ from core.llm import auto_model_sync
 from core.llm.model_policy_install import DisallowedModelError, enforce_system_setting_write
 from core.models.system_settings import (
     SystemSetting, SystemSettingResponse, SystemSettingUpdate, 
-    SystemSettingCreate, SystemSettingsByCategory, SystemSettingsStats,
+    SystemSettingCreate, SystemSettingsByCategory,
     SettingCategory
 )
 from pydantic import BaseModel
@@ -74,12 +73,10 @@ def _enforce_setting_policy(
     category: str,
     key: str,
     value: Optional[str],
-    *,
-    operation: str = "write",
 ) -> None:
     """Single PRD-284 write chokepoint: raise HTTP 422 on install-policy violation."""
     try:
-        enforce_system_setting_write(category, key, value, operation=operation)
+        enforce_system_setting_write(category, key, value)
     except DisallowedModelError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -128,19 +125,6 @@ def list_system_settings(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.get("/categories", response_model=List[str])
-def list_setting_categories(db: Session = Depends(get_db), ctx: RequestContext = Depends(get_request_context_hybrid)):
-    """List all available setting categories"""
-    _require_admin(ctx)
-    try:
-        categories = db.query(SystemSetting.category).filter(
-            SystemSetting.category.notin_(RESERVED_CATEGORIES)).distinct().all()
-        return [cat[0] for cat in categories]
-    except Exception as e:
-        logger.error(f"Failed to list categories: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
 @router.get("/by-category", response_model=List[SystemSettingsByCategory])
 def get_settings_by_category(db: Session = Depends(get_db), ctx: RequestContext = Depends(get_request_context_hybrid)):
     """Get all settings grouped by category"""
@@ -166,54 +150,6 @@ def get_settings_by_category(db: Session = Depends(get_db), ctx: RequestContext 
         return result
     except Exception as e:
         logger.error(f"Failed to get settings by category: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.get("/stats", response_model=SystemSettingsStats)
-def get_settings_stats(db: Session = Depends(get_db), ctx: RequestContext = Depends(get_request_context_hybrid)):
-    """Get system settings statistics"""
-    _require_admin(ctx)
-    try:
-        total_settings = _settings(db).count()
-
-        # Count by category
-        categories = {}
-        category_counts = db.query(
-            SystemSetting.category,
-            func.count(SystemSetting.id)
-        ).filter(SystemSetting.category.notin_(RESERVED_CATEGORIES)).group_by(SystemSetting.category).all()
-
-        for category, count in category_counts:
-            categories[category] = count
-
-        sensitive_settings = _settings(db).filter(SystemSetting.is_sensitive == True).count()
-        required_settings = _settings(db).filter(SystemSetting.is_required == True).count()
-        
-        return SystemSettingsStats(
-            total_settings=total_settings,
-            categories=categories,
-            sensitive_settings=sensitive_settings,
-            required_settings=required_settings
-        )
-    except Exception as e:
-        logger.error(f"Failed to get settings stats: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.get("/{setting_id}", response_model=SystemSettingResponse)
-def get_system_setting(
-    setting_id: int,
-    db: Session = Depends(get_db),
-    ctx: RequestContext = Depends(get_request_context_hybrid)
-):
-    """Get a specific system setting"""
-    _require_admin(ctx)
-    try:
-        return _setting(db, setting_id)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to get system setting {setting_id}: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -287,37 +223,6 @@ def create_system_setting(
         raise
     except Exception as e:
         logger.error(f"Failed to create system setting: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.delete("/{setting_id}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def delete_system_setting(
-    setting_id: int,
-    db: Session = Depends(get_db),
-    ctx: RequestContext = Depends(get_request_context_hybrid)
-):
-    """Delete a system setting"""
-    _require_admin(ctx)
-
-    try:
-        setting = _setting(db, setting_id)
-        _enforce_setting_policy(setting.category, setting.key, setting.value, operation="delete")
-        # Don't allow deletion of required settings
-        if setting.is_required:
-            raise HTTPException(
-                status_code=400, 
-                detail="Cannot delete required setting"
-            )
-        
-        db.delete(setting)
-        db.commit()
-        
-        logger.info(f"Deleted system setting {setting.category}.{setting.key}")
-        return {"message": "Setting deleted successfully"}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to delete system setting {setting_id}: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 

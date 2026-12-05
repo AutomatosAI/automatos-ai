@@ -16,7 +16,6 @@
 import React from 'react'
 import { Button } from '@/components/ui/button'
 import { Save, Loader2 } from 'lucide-react'
-import { SystemSetting } from '@/lib/api/system-settings'
 import { HarnessSettingsSection } from './harness-settings-section'
 import { OrchestratorHeartbeatSection } from './orchestrator-heartbeat-section'
 import { OrchestratorLLMSection } from './orchestrator-llm-section'
@@ -27,24 +26,13 @@ import {
   useOrchestratorConfig,
   useOrchestratorHeartbeatRun,
   useOrchestratorSave,
-  useStandaloneLLMSettings,
 } from './use-orchestrator-settings'
 
 interface SystemLLMSettingsTabProps {
-  settings?: SystemSetting[]
-  onSave?: (updates: Record<string, string>) => void
   saving?: boolean
-  onReset?: () => void
 }
 
-export default function SystemLLMSettingsTab({
-  settings: externalSettings,
-  saving: externalSaving,
-}: SystemLLMSettingsTabProps) {
-  // Legacy LLM form data (from system_settings table — performance settings only),
-  // self-loaded when no props are passed (top-level mode)
-  const { selfLoading, formData, handleInputChange } = useStandaloneLLMSettings(externalSettings)
-
+export default function SystemLLMSettingsTab({ saving: externalSaving }: SystemLLMSettingsTabProps) {
   // Orchestrator config (from workspace.settings.orchestrator + Auto agent)
   const config = useOrchestratorConfig()
   const { orchConfig, orchLoading } = config
@@ -57,25 +45,14 @@ export default function SystemLLMSettingsTab({
   const { orchSaving, handleSaveOrchestrator } = useOrchestratorSave(orchConfig, connectedChannels)
   const saving = externalSaving ?? llmSave.selfSaving
 
-  if (selfLoading) {
-    return (
-      <div className="flex items-center justify-center p-8">
-        <Loader2 className="h-8 w-8 animate-spin" />
-        <span className="ml-2">Loading orchestrator settings...</span>
-      </div>
-    )
-  }
-
   return (
     <div className="space-y-6">
       <OrchestratorLLMSection
         orchConfig={orchConfig}
-        formData={formData}
         saving={saving}
         onLLMChange={config.handleLLMChange}
         onLLMPatch={config.handleLLMPatch}
         onOrchChange={config.handleOrchChange}
-        onInputChange={handleInputChange}
         onSave={llmSave.handleSaveLLM}
         onReset={llmSave.handleReset}
       />

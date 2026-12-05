@@ -523,7 +523,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # revision — the removed prompt scoring's runs table and two columns, dropped IF EXISTS; the guard follows it.
     scoring_removed = (versions / "prd294_w1_scoring_removed_20261205.py").read_text()
     assert 'down_revision = "prd291_w3_agents_unmapped_columns_20261203"' in scoring_removed
-    assert 'EXPECTED_HEAD = "prd294_w1_scoring_removed_20261205"' in guard
+    # 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto PRD-294 Wave 1's
+    # revision — the seeded system_settings rows nothing reads, deleted by category and key; the guard follows it.
+    dead_settings = (versions / "prd293_w1_dead_settings_20261205.py").read_text()
+    assert 'down_revision = "prd294_w1_scoring_removed_20261205"' in dead_settings
+    assert 'EXPECTED_HEAD = "prd293_w1_dead_settings_20261205"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

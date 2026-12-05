@@ -91,10 +91,10 @@ The `SystemSettingsTab` component provides an interface for managing system-wide
 
 ### Functionality
 
-*   **Loading Settings**: Fetches settings categorized by `getSettingsByCategory()` and statistics by `getSettingsStats()` [frontend/components/settings/SystemSettingsTab.tsx:56-60]().
+*   **Loading Settings**: Fetches settings categorized by `getSettingsByCategory()` [frontend/components/settings/SystemSettingsTab.tsx:56-60]().
 *   **Saving Settings**: Allows bulk updates to settings within a specific category using `bulkUpdateSettings()` [frontend/components/settings/SystemSettingsTab.tsx:73-107]().
-*   **Resetting to Defaults**: Provides an option to reset settings for a category or all settings to their default values using `resetSettingsToDefaults()` [frontend/components/settings/SystemSettingsTab.tsx:110-125]().
-*   **Tabbed Navigation**: Contains sub-tabs for different system setting categories like General, System & Embeddings (the install's model defaults), Logging, Rate Limiting, API Keys (the install's own provider keys), Credential Audit, System Prompts, System Icons, and Voice Live Arming [frontend/components/settings/SystemSettingsTab.tsx:28-37, frontend/components/settings/SystemSettingsTab.tsx:193-196]().
+*   **Resetting to Defaults**: Provides an option to reset a category's settings to their default values using `resetSettingsToDefaults()` [frontend/components/settings/SystemSettingsTab.tsx:110-125]().
+*   **Tabbed Navigation**: Contains sub-tabs for different system setting categories like System & Embeddings (the install's model defaults), Logging, Rate Limiting, API Keys (the install's own provider keys), Credential Audit, System Prompts, System Icons, and Voice Live Arming [frontend/components/settings/SystemSettingsTab.tsx:28-37, frontend/components/settings/SystemSettingsTab.tsx:193-196]().
 
 ### Data Flow
 
@@ -102,9 +102,7 @@ The `SystemSettingsTab` component provides an interface for managing system-wide
 graph TD
     A[SystemSettingsTab] --> B{loadSettings}
     B --> C[getSettingsByCategory()]
-    B --> D[getSettingsStats()]
     C --> E[settingsByCategory State]
-    D --> F[stats State]
     A --> G{saveCategorySettings(category, updates)}
     G --> H[bulkUpdateSettings(bulkUpdates)]
     H --> B
@@ -134,7 +132,7 @@ This tab implements the PRD-136 specification, which consolidates 12 LLM configu
 2.  **System (`system_llm`)**: Used for all internal background workers, including codegraph, coordination, complexity routing, memory, document processing, RAG synthesis, NL2SQL, knowledge graph extraction, and chatbot scaffolding [frontend/components/settings/LLMModelsSettingsTab.tsx:39-40]().
 3.  **Embeddings (`embeddings`)**: Dedicated to vectorization for RAG, memory, and semantic search [frontend/components/settings/LLMModelsSettingsTab.tsx:41]().
 
-Each tier shares a canonical schema for configuration parameters like `provider`, `model`, `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, `presence_penalty`, `timeout_seconds`, and `max_retries` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:86-97](). The Embeddings tier has additional specific parameters like `dimensions`, `batch_size`, `cache_dir`, and `max_seq_length` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:99]().
+Each tier shares a canonical schema for configuration parameters like `provider`, `model`, `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, and `presence_penalty` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:86-97](). The Embeddings tier has additional specific parameters like `dimensions`, `batch_size`, `cache_dir`, and `max_seq_length` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:99]().
 
 ### Implementation Details
 

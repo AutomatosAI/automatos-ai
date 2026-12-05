@@ -242,7 +242,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-05 (PRD-294 Wave 1, US-101): prd294_w1_scoring_removed_20261205 chains onto
 # prd291_w3_agents_unmapped_columns_20261203 — the removed prompt scoring's runs table, its per-prompt switch
 # on system_prompts and system_prompt_versions.eval_scores dropped IF EXISTS. No row is kept.
-EXPECTED_HEAD = "prd294_w1_scoring_removed_20261205"
+# 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto
+# prd294_w1_scoring_removed_20261205 — the 50 seeded system_settings rows nothing reads are
+# deleted by category and key (bound parameters; an absent row matches nothing). No column changes.
+EXPECTED_HEAD = "prd293_w1_dead_settings_20261205"
 
 
 def _literal(node: ast.AST):

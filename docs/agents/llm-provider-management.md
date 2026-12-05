@@ -164,7 +164,6 @@ flowchart LR
         EmbeddingsCategory["embeddings settings category"]
         SeedBuilder["_llm_tier_settings"]
         TierRoute["tier_route_settings"]
-        TierCall["tier_call_settings"]
         EmbeddingConfig["EmbeddingConfig"]
         GetSystemDimension["_get_system_dimension"]
         SystemSetting["SystemSetting"]
@@ -176,7 +175,6 @@ flowchart LR
     EmbeddingsService --> EmbeddingsCategory
     EmbeddingsCategory --> SeedBuilder
     SeedBuilder --> TierRoute
-    SeedBuilder --> TierCall
     EmbeddingsCategory --> GetSystemDimension
     GetSystemDimension --> SystemSetting
     EmbeddingConfig --> GetSystemDimension
@@ -258,7 +256,7 @@ Sources: `orchestrator/api/llm_marketplace.py`, `orchestrator/services/model_cat
 
 `SystemSettingsTab` is the main component for managing system-wide configuration settings, replacing `.env` files with database-backed settings. It loads settings by category and statistics, handles saving updates for specific categories via `bulkUpdateSettings`, and supports resetting settings to defaults. [frontend/components/settings/SystemSettingsTab.tsx:1-7](), [frontend/components/settings/SystemSettingsTab.tsx:52-71](), [frontend/components/settings/SystemSettingsTab.tsx:74-109](), [frontend/components/settings/SystemSettingsTab.tsx:111-127]()
 
-The component organizes settings into tabs (the `llm_models` tab is labelled **System & Embeddings**), including `GeneralSettingsTab`, `LLMModelsSettingsTab`, `SystemLoggingSettingsTab`, `APIRateLimitingSettingsTab`, `BackendAPIKeysSettingsTab`, `CredentialAuditTab`, `SystemPromptsTab`, `SystemIconsSettingsTab`, `VoiceLiveArmingTab`, `SocialsSettingsTab`, and `ComposioDenyListTab`. [frontend/components/settings/SystemSettingsTab.tsx:28-38](), [frontend/components/settings/SystemSettingsTab.tsx:193-195]()
+The component organizes settings into tabs (the `llm_models` tab is labelled **System & Embeddings**), including `LLMModelsSettingsTab`, `SystemLoggingSettingsTab`, `APIRateLimitingSettingsTab`, `BackendAPIKeysSettingsTab`, `CredentialAuditTab`, `SystemPromptsTab`, `SystemIconsSettingsTab`, `VoiceLiveArmingTab`, `SocialsSettingsTab`, and `ComposioDenyListTab`. [frontend/components/settings/SystemSettingsTab.tsx:28-38](), [frontend/components/settings/SystemSettingsTab.tsx:193-195]()
 
 `LLMModelsSettingsTab` holds three tier cards: **Platform default for Auto** (`orchestrator_llm`), **System LLM** (`system_llm`) and **Embeddings** (`embeddings`). On the two chat tiers the provider and the model are one closed model field that opens the model popup (`frontend/components/settings/tier-model-field.tsx`), so a model that is not in the catalogue cannot be saved; the Embeddings card keeps its own provider and model controls. [frontend/components/settings/LLMModelsSettingsTab.tsx](), [frontend/components/settings/LLMTierCard.tsx]()
 

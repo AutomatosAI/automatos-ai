@@ -61,7 +61,7 @@ vi.mock('@/components/ui/select', () => ({
   SelectItem: Object.assign(({ children }: any) => <>{children}</>, { __selectItem: true }),
 }))
 
-import LLMTierCard, { EMBEDDING_PROVIDER_OPTIONS, VECTOR_STORE_OPTIONS } from '../LLMTierCard'
+import LLMTierCard, { EMBEDDING_PROVIDER_OPTIONS } from '../LLMTierCard'
 import { ApiKeysSettingsTab } from '../ApiKeysSettingsTab'
 import type { SystemSetting } from '@/lib/api/system-settings'
 import {
@@ -138,18 +138,16 @@ describe('getModelPolicy() API client', () => {
   })
 })
 
-describe('LLMTierCard — Bedrock & S3 Vectors options (US-302)', () => {
-  it('includes bedrock in EMBEDDING_PROVIDER_OPTIONS and s3vectors in VECTOR_STORE_OPTIONS', () => {
+describe('LLMTierCard — Bedrock option (US-302)', () => {
+  it('includes bedrock in EMBEDDING_PROVIDER_OPTIONS', () => {
     expect(EMBEDDING_PROVIDER_OPTIONS).toContain('bedrock')
-    expect(VECTOR_STORE_OPTIONS).toContain('s3vectors')
   })
 
-  it('renders bedrock and s3vectors in the embeddings tier dropdowns when unlocked', async () => {
+  it('renders bedrock in the embeddings tier provider dropdown when unlocked', async () => {
     api.get.mockRejectedValue(new Error('404'))
     const settings = [
       setting('embeddings', 'provider', 'bedrock'),
       setting('embeddings', 'model', 'amazon.titan-embed-text-v2:0'),
-      setting('embeddings', 'vector_store_type', 's3vectors'),
     ]
 
     render(
@@ -169,12 +167,6 @@ describe('LLMTierCard — Bedrock & S3 Vectors options (US-302)', () => {
     const providerOptions = Array.from(providerSelect.options).map((o) => o.value)
     expect(providerOptions).toContain('bedrock')
     expect(providerSelect.disabled).toBe(false)
-
-    // Open Advanced Settings to reveal vector_store_type
-    fireEvent.click(screen.getByRole('button', { name: /advanced settings/i }))
-    const storeSelect = screen.getByTestId('select-embeddings_vector_store_type') as HTMLSelectElement
-    const storeOptions = Array.from(storeSelect.options).map((o) => o.value)
-    expect(storeOptions).toContain('s3vectors')
     expect(screen.queryByTestId('model-policy-locked-notice')).toBeNull()
   })
 })
@@ -349,19 +341,15 @@ describe('OrchestratorLLMSection — locked-mode UX (US-302)', () => {
         top_p: 1.0,
         frequency_penalty: 0.0,
         presence_penalty: 0.0,
-        stop: null,
-        timeout: 180,
       },
     }
     render(
       <OrchestratorLLMSection
         orchConfig={lockedConfig}
-        formData={{}}
         saving={false}
         onLLMChange={vi.fn()}
         onLLMPatch={vi.fn()}
         onOrchChange={vi.fn()}
-        onInputChange={vi.fn()}
         onSave={vi.fn()}
         onReset={vi.fn()}
       />,

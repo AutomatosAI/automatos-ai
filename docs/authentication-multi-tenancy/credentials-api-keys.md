@@ -228,7 +228,7 @@ Sources: [orchestrator/core/llm/manager.py:40-67](), [orchestrator/core/llm/mana
 
 ## Frontend Settings & Credential Management UI
 
-`SystemSettingsTab` loads system settings by category and statistics using `getSettingsByCategory` and `getSettingsStats`. It saves a category through `bulkUpdateSettings`, preserving existing values for settings not explicitly changed in the submitted updates, and can reset settings through `resetSettingsToDefaults`. [frontend/components/settings/SystemSettingsTab.tsx:18-25](), [frontend/components/settings/SystemSettingsTab.tsx:52-72](), [frontend/components/settings/SystemSettingsTab.tsx:74-109](), [frontend/components/settings/SystemSettingsTab.tsx:111-127]()
+`SystemSettingsTab` loads system settings by category using `getSettingsByCategory`. It saves a category through `bulkUpdateSettings`, preserving existing values for settings not explicitly changed in the submitted updates, and can reset settings through `resetSettingsToDefaults`. [frontend/components/settings/SystemSettingsTab.tsx:18-25](), [frontend/components/settings/SystemSettingsTab.tsx:52-72](), [frontend/components/settings/SystemSettingsTab.tsx:74-109](), [frontend/components/settings/SystemSettingsTab.tsx:111-127]()
 
 The component imports `BackendAPIKeysSettingsTab` and `CredentialAuditTab`, indicating these components are part of the system-settings surface. The provided excerpt does not show their rendered tab configuration or their API behavior, so it does not establish the full UI flows for SDK keys, credential auditing, or BYOK management. [frontend/components/settings/SystemSettingsTab.tsx:27-38]()
 

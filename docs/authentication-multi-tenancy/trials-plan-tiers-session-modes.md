@@ -10,7 +10,6 @@ The following files were used as context for generating this wiki page:
 - [docs/PRDS/PRD-234-SESSION-MODE-SUBSCRIPTION-RUNTIME.md](docs/PRDS/PRD-234-SESSION-MODE-SUBSCRIPTION-RUNTIME.md)
 - [docs/getting-started/self-hosting.md](docs/getting-started/self-hosting.md)
 - [frontend/components/landing/landing-page.tsx](frontend/components/landing/landing-page.tsx)
-- [frontend/components/settings/GeneralSettingsTab.tsx](frontend/components/settings/GeneralSettingsTab.tsx)
 - [frontend/components/settings/SessionModeTab.tsx](frontend/components/settings/SessionModeTab.tsx)
 - [frontend/components/settings/WebhooksSettingsTab.tsx](frontend/components/settings/WebhooksSettingsTab.tsx)
 - [frontend/components/workspace-provider.tsx](frontend/components/workspace-provider.tsx)

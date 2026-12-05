@@ -496,24 +496,6 @@
         "text": "Maximum length of the orchestrator's response. The orchestrator mainly routes and summarises, so 2000-4000 is usually enough. Higher values cost more per request.",
         "docLink": "/settings/models"
       },
-      "timeout": {
-        "text": "How long to wait for the LLM to respond before giving up. Increase for complex queries or slow providers. Too low = frequent timeouts; too high = users wait unnecessarily.",
-        "docLink": "/settings/models",
-        "example": "Fast models (GPT-4o) → 30s | Slow models (Claude Opus) → 120s"
-      },
-      "retry_attempts": {
-        "text": "How many times to retry a failed LLM call before returning an error. Handles transient network issues and rate limits. 3 retries is a good default.",
-        "docLink": "/settings/models"
-      },
-      "concurrent_requests": {
-        "text": "Maximum parallel API calls to the LLM provider. Higher = faster multi-agent workflows but risks hitting rate limits. Start low and increase if you see bottlenecks.",
-        "docLink": "/settings/models",
-        "example": "1 = safest | 5 = balanced | 10 = max throughput"
-      },
-      "cache_ttl": {
-        "text": "How long (in seconds) to cache identical LLM responses. Saves money on repeated queries. 0 = no caching. 300 (5 min) is a good default. Set higher for stable content.",
-        "docLink": "/settings/models"
-      },
       "top_p": {
         "text": "Nucleus sampling for the orchestrator. Limits token selection to the top P% most likely tokens. Usually leave at 1.0 unless you need very constrained routing decisions.",
         "docLink": "/settings/models"
@@ -525,11 +507,6 @@
       "presence_penalty": {
         "text": "Encourages the orchestrator to cover new topics. 0 = stay focused on the task. Higher values push for broader responses. Usually 0 for routing tasks.",
         "docLink": "/settings/models"
-      },
-      "stop_sequences": {
-        "text": "Tokens that tell the model to stop generating. Comma-separated. Useful for structured output formats. Most users don't need to change this.",
-        "docLink": "/settings/models",
-        "example": "\\n\\n = stop at double newline | ### = stop at section break"
       }
     },
     "soul": {
@@ -622,17 +599,6 @@
       "model": {
         "text": "Which Cohere reranking model to use. rerank-v3.5 is the latest and highest quality. Multilingual version works across languages.",
         "docLink": "/settings/embeddings"
-      }
-    },
-    "environment": {
-      "environment": {
-        "text": "Controls logging verbosity, error display, and debug features. Development = verbose logging + debug tools. Staging = moderate. Production = minimal logging, no debug.",
-        "docLink": "/settings/general"
-      },
-      "log_level": {
-        "text": "Minimum severity level for log output. DEBUG = everything (verbose). INFO = normal operations. WARNING = potential issues. ERROR = failures only. CRITICAL = system-breaking only.",
-        "docLink": "/settings/general",
-        "example": "Development → DEBUG | Production → WARNING"
       }
     },
     "memory": {

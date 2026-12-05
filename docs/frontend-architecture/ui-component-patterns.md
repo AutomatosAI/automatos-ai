@@ -5,7 +5,6 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/settings/CredentialTypesTab.tsx](frontend/components/settings/CredentialTypesTab.tsx)
 - [frontend/components/settings/CredentialsTab.tsx](frontend/components/settings/CredentialsTab.tsx)
 - [frontend/components/shared/empty-state.tsx](frontend/components/shared/empty-state.tsx)
 - [frontend/components/shared/index.ts](frontend/components/shared/index.ts)

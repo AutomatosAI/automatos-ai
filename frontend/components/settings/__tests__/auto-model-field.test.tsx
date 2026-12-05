@@ -27,7 +27,7 @@ const ROUTE = '/api/workspaces/current/orchestrator'
 function llm(over: Partial<LLMConfig> = {}): LLMConfig {
   return {
     provider: 'openrouter', model_id: 'anthropic/claude-sonnet-5.5', temperature: 0.7, max_tokens: 4000,
-    top_p: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, stop: null, timeout: null, ...over,
+    top_p: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0, ...over,
   }
 }
 
@@ -85,12 +85,10 @@ describe("Auto's settings section", () => {
     render(
       <OrchestratorLLMSection
         orchConfig={config(llm())}
-        formData={{}}
         saving={false}
         onLLMChange={vi.fn()}
         onLLMPatch={vi.fn()}
         onOrchChange={vi.fn()}
-        onInputChange={vi.fn()}
         onSave={vi.fn()}
         onReset={vi.fn()}
       />,

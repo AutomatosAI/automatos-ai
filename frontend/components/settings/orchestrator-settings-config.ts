@@ -15,8 +15,6 @@ export interface LLMConfig {
   top_p: number
   frequency_penalty: number
   presence_penalty: number
-  stop: string[] | null
-  timeout: number | null
   /** Read only: Auto's row follows the install's default model (PRD-287 US-303). A save ignores it. */
   follows_install_default?: boolean
 }
@@ -123,7 +121,7 @@ export function harnessModeOption(mode?: string) {
 /** The LLM block an edit starts from when the config has none yet. */
 export const EMPTY_LLM_CONFIG: LLMConfig = {
   provider: '', model_id: '', temperature: 0.7, max_tokens: 4000, top_p: 1.0, frequency_penalty: 0.0,
-  presence_penalty: 0.0, stop: null, timeout: null,
+  presence_penalty: 0.0,
 }
 
 /** The config the tab shows when the orchestrator endpoint cannot be read. */
@@ -147,8 +145,6 @@ export function fallbackOrchestratorConfig(): OrchestratorConfig {
     llm: {
       ...getDefaultModelConfig(),
       max_tokens: 4000,
-      stop: null,
-      timeout: null,
     },
     harness: {
       schedule: 'weekly',

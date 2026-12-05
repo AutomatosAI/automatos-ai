@@ -1,6 +1,5 @@
 /**
- * The state behind Settings > Orchestrator (PRD-55): the legacy LLM performance
- * settings, the orchestrator config (workspace.settings.orchestrator + the Auto
+ * The state behind Settings > Orchestrator (PRD-55): the orchestrator config (workspace.settings.orchestrator + the Auto
  * agent), its saves, the connected channels and the heartbeat's Run Now. Moved out
  * of SystemLLMSettingsTab.tsx unchanged (PRD-263 PR-1E-a) so each part fits the
  * length rule.
@@ -11,7 +10,6 @@ import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import { fetchPlatformDefaultRoute, getDefaultModelConfig } from '@/lib/llm-defaults'
 import { canonicalProvider } from '@/lib/api/model-policy'
-import { SystemSetting, getSettingsForCategory } from '@/lib/api/system-settings'
 import {
   ConnectedChannel,
   EMPTY_LLM_CONFIG,
@@ -29,49 +27,6 @@ type SetOrchConfig = (config: OrchestratorConfig | null) => void
 /** What a save of the orchestrator settings answers: the settings as stored, Auto's LLM block included. */
 interface SavedOrchestrator {
   orchestrator?: Partial<OrchestratorConfig>
-}
-
-/** The orchestrator_llm system settings (performance only), self-loaded when no props pass them. */
-export function useStandaloneLLMSettings(externalSettings?: SystemSetting[]) {
-  const isStandalone = !externalSettings
-  const [selfSettings, setSelfSettings] = useState<SystemSetting[]>([])
-  const [selfLoading, setSelfLoading] = useState(isStandalone)
-  const settings = externalSettings ?? selfSettings
-  const [formData, setFormData] = useState<Record<string, string>>({})
-
-  // Self-load settings when in standalone mode
-  useEffect(() => {
-    if (!isStandalone) return
-    const loadSelfSettings = async () => {
-      try {
-        setSelfLoading(true)
-        const data = await getSettingsForCategory('orchestrator_llm')
-        setSelfSettings(data)
-      } catch (err) {
-        console.error('Failed to self-load orchestrator_llm settings:', err)
-        toast.error('Failed to load LLM settings')
-      } finally {
-        setSelfLoading(false)
-      }
-    }
-    loadSelfSettings()
-  }, [isStandalone])
-
-  // Initialize LLM form data from system settings
-  useEffect(() => {
-    const initialData: Record<string, string> = {}
-    settings.forEach(setting => {
-      initialData[setting.key] = setting.value !== null && setting.value !== undefined
-        ? setting.value
-        : (setting.default_value || '')
-    })
-    setFormData(initialData)
-  }, [settings])
-
-  const handleInputChange = (key: string, value: string) => {
-    setFormData(prev => ({ ...prev, [key]: value }))
-  }
-  return { selfLoading, formData, handleInputChange }
 }
 
 /** The orchestrator config from the workspace API, and its field editors. */
@@ -154,7 +109,7 @@ export function useLLMSave(orchConfig: OrchestratorConfig | null, setOrchConfig:
   const handleReset = async () => {
     try {
       setSelfSaving(true)
-      const llm = { ...getDefaultModelConfig(await fetchPlatformDefaultRoute()), max_tokens: 4000, stop: null, timeout: null }
+      const llm = { ...getDefaultModelConfig(await fetchPlatformDefaultRoute()), max_tokens: 4000 }
       await apiClient.request(ORCHESTRATOR_ROUTE, { method: 'PUT', body: JSON.stringify({ llm }) })
       // Reload orchestrator config to get fresh values
       setOrchConfig(await apiClient.request<OrchestratorConfig>(ORCHESTRATOR_ROUTE))
