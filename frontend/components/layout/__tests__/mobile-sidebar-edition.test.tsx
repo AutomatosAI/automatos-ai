@@ -7,7 +7,7 @@
  * phone (§9.4): it takes the served order (Studio's), and shows Workspace Admin when the server
  * sends it. What stays its own: the short labels, each core entry's classic icon and colour, an
  * admin's own icons, the 48-pixel rows that close the sheet on a tap, and its Docs and Settings
- * links at the foot (Settings for an admin only).
+ * links at the foot (Settings for every member, lit on every section address: PRD-293 §4.4).
  */
 import React from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -124,15 +124,34 @@ describe('the classic phone menu draws the served menu', () => {
     expect(onNavigate).toHaveBeenCalledTimes(1)
   })
 
-  it("keeps its own Docs link, and Settings for an admin only", async () => {
+  it("keeps its own Docs and Settings links, Settings for every member (PRD-293 §4.4)", async () => {
     const { container } = await renderMobile(menuWithout(CORE_MENU, ['settings', 'docs']))
     expect(container.querySelector('a[href="https://docs.automatos.app"]')).not.toBeNull()
     expect(container.querySelector('a[href="/settings"]')).not.toBeNull()
     cleanup()
     roleRef.current = { systemRole: 'user', isAdmin: false }
     const member = await renderMobile(CORE_MENU)
-    expect(member.container.querySelector('a[href="/settings"]')).toBeNull()
+    expect(member.container.querySelector('a[href="/settings"]')).not.toBeNull()
     expect(member.container.querySelector('a[href="https://docs.automatos.app"]')).not.toBeNull()
+  })
+
+  it.each(['/settings', '/settings/notifications', '/settings/phones-devices', '/settings/about'])(
+    'marks its Settings link active on %s, and closes the sheet on a tap',
+    async (pathname) => {
+      nav.pathname = pathname
+      const onNavigate = vi.fn()
+      const { container } = await renderMobile(CORE_MENU, 'saas', onNavigate)
+      const settings = container.querySelector('a[href="/settings"]') as HTMLElement
+      expect(settings).toHaveClass('bg-primary/10', 'min-h-[48px]')
+      fireEvent.click(settings)
+      expect(onNavigate).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('leaves its Settings link unlit away from Settings', async () => {
+    nav.pathname = '/chat'
+    const { container } = await renderMobile(CORE_MENU)
+    expect(container.querySelector('a[href="/settings"]')).not.toHaveClass('bg-primary/10')
   })
 
   it("draws an admin's own icon for an entry through its served icon_key", async () => {

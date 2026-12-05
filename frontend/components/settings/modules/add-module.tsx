@@ -1,8 +1,9 @@
 'use client'
 
 /**
- * PRD-288 D24 — "Add a module", above the list in Settings › Modules, for a system admin only (the tab decides,
- * as Settings › Models does). It opens the dialog that takes a module package file (add-module-dialog.tsx).
+ * PRD-288 D24 — "Add a module": the Modules section's card "For the whole install", drawn for the install's
+ * operator only (components/settings/shell/install-bodies.tsx). It opens the dialog that takes a module package
+ * file (add-module-dialog.tsx).
  */
 import { useState } from 'react'
 import { Upload } from 'lucide-react'

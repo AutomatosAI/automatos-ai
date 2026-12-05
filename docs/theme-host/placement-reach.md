@@ -58,8 +58,8 @@ None of these has a Studio branch, so each one reaches its slot under both bases
 | `/marketplace` | `PageHeader` | `marketplace-homepage.tsx` |
 | `/marketplace/developer`, `/marketplace/publish`, `/marketplace/widgets` | `PageHeader` | the page files |
 | `/team` | `PageHeader` | `team-management.tsx` |
-| `/settings` | `PageHeader`; `EmptyState` in System settings (admins only) on the Audit logs and System prompts tabs when they are empty | `SettingsPanel.tsx` → `SystemSettingsTab.tsx` → `CredentialAuditTab.tsx`, `SystemPromptsTab.tsx` |
-| `/settings/notifications`, `/settings/profile` | `PageHeader` | the page files (`local-profile-form.tsx` in the local edition) |
+| `/settings/prompts` (the install's operator only) | `EmptyState` when there are no prompts | `components/settings/shell/section-bodies.tsx` → `SystemPromptsTab.tsx` |
+| `/settings/profile` | `PageHeader` | `app/settings/profile/profile-section.tsx` (`local-profile-form.tsx` in the local edition, `enterprise-profile.tsx` in the enterprise edition) |
 | `/activity/execution` | `PageHeader` | the page file |
 | `/deliverables/explorer` | `PageHeader` | the page file |
 | `/admin/plugins`, `/admin/plugins/upload`, `/admin/workspaces` | `PageHeader` | the page files |

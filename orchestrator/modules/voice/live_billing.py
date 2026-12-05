@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 SOURCE_VOICE_LIVE = "voice_live_call"
 CREDITS_REFUSAL_MESSAGE = (
     "Auto Live is paid from your credits, and this workspace has none left. "
-    "Top up on the Billing tab, then call again."
+    "Top up on Settings → Billing, then call again."
 )
 _SECONDS_PER_MINUTE = 60
 _CENTS_PER_DOLLAR = 100.0

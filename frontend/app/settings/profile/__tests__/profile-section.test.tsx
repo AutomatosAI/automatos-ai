@@ -76,7 +76,7 @@ async function loadPage(edition: 'local' | 'saas') {
     isLocal: edition === 'local',
     isSaaS: edition === 'saas',
   }))
-  const mod = await import('../page')
+  const mod = await import('../profile-section')
   return mod.default
 }
 

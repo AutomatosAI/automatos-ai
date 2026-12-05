@@ -8,9 +8,9 @@
  * other member sees the list and one line saying who can change it. The role decides which controls
  * show; the server enforces every rule (and the fresh sign-in check) itself.
  *
- * PRD-288 D24 — a system admin also gets "Add a module" above the list: a package reaches the whole install, not
- * one workspace. The install role comes from Settings (`useSystemRole().isAdmin`, the flag that shows System
- * Settings), so this tab reads no role of its own.
+ * PRD-288 D24, PRD-293 §4.1 — "Add a module" (./add-module.tsx) is not drawn here: a package reaches the whole
+ * install, not one workspace, so it is the Modules section's card "For the whole install", which Settings draws
+ * for the install's operator beside this tab (components/settings/shell/install-bodies.tsx).
  */
 import { Package } from 'lucide-react'
 
@@ -18,15 +18,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useWorkspace } from '@/components/workspace-provider'
 
 import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
-import { AddModule } from './add-module'
 import { ModulesList } from './modules-list'
 
-interface ModulesTabProps {
-  /** The caller is a system admin (`admin` or `super_admin`): only they add a module's package. */
-  readonly isSystemAdmin?: boolean
-}
-
-export function ModulesTab({ isSystemAdmin = false }: ModulesTabProps) {
+export function ModulesTab() {
   const { workspace } = useWorkspace()
   const canManage = isWorkspaceManager(workspace?.role)
 
@@ -43,7 +37,6 @@ export function ModulesTab({ isSystemAdmin = false }: ModulesTabProps) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {isSystemAdmin && <AddModule />}
         <ModulesList canManage={canManage} />
       </CardContent>
     </Card>

@@ -8,7 +8,11 @@ import { isSaaS } from '@/lib/auth-edition'
 import { isEnterprise } from '@/lib/edition-name'
 import { apiClient, type ProfileResponse } from '@/lib/api-client'
 import { initialsFor } from '@/lib/initials'
+import { settingsSectionHref } from '@/lib/settings/sections'
 import { ProfileMenu } from './profile-menu'
+
+/** Settings → Profile, at its own address (PRD-293 §4.3). */
+const PROFILE_HREF = settingsSectionHref('profile')
 
 /**
  * PRD-37: User Profile Button Component
@@ -45,7 +49,7 @@ function LocalOperatorButton() {
 
     return (
         <Link
-            href="/settings/profile"
+            href={PROFILE_HREF}
             aria-label="Your profile"
             title={label}
             className="flex items-center gap-2 rounded-full pr-2 hover:bg-secondary transition-colors"
@@ -126,7 +130,7 @@ export function UserProfileButton({
                 },
             }}
             userProfileMode="navigation"
-            userProfileUrl="/settings/profile"
+            userProfileUrl={PROFILE_HREF}
         />
     )
 }

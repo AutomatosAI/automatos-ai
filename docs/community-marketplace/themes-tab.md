@@ -114,7 +114,7 @@ workspace owner or admin adds themes to this workspace." In a workspace where on
 3. You see "Added to this workspace. Each member chooses it for themselves." (or "This version is already in this
    workspace.").
 
-Then each member clicks **Use this theme**, here or in **Settings › Appearance › Themes**. A Marketplace theme needs no
+Then each member clicks **Use this theme**, here or in **Settings › Theme**. A Marketplace theme needs no
 opt-in, and it can be the workspace default.
 
 - When the workspace already runs the theme, the page shows **In this workspace** with its version. When a newer
@@ -127,7 +127,7 @@ opt-in, and it can be the workspace default.
   [Managing themes](../themes/managing-themes.md#updates).
 
 Below the strip, the tab repeats **Install theme** (for a private upload) and the workspace's installed list, under
-**Installed in this workspace**, with the same actions as **Settings › Appearance › Themes**. Each row shows the cover
+**Installed in this workspace**, with the same actions as **Settings › Themes**. Each row shows the cover
 of its theme's listing, when the theme is listed. A private upload of a theme that has an Official listing says
 "Official x.y.z is listed", and **View** puts that listing in the hero.
 

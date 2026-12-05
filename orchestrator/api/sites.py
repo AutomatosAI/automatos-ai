@@ -341,7 +341,7 @@ async def send_callback_test_route(
             status_code=400,
             detail=(
                 "No destinations configured. Add one under "
-                "Settings → Widgets SDK → Callback before testing."
+                "Settings → Widget → Callback before testing."
             ),
         )
 

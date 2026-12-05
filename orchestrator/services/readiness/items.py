@@ -3,8 +3,8 @@
 A probe answers with a :class:`Finding`: its state, the strings key of its detail, the key of
 its fix (when a person can fix it in the app) and the host it reached, which only the local
 edition shows. A probe that does not answer in time is never asked what it found: the runner
-(``services.readiness.service``) writes ``not_checked`` for it. Every fix is an app path
-(``/settings?tab=…``), never an outside URL.
+(``services.readiness.service``) writes ``not_checked`` for it. Every fix is an app path, a
+Settings section's own address (``/settings/<section>``, PRD-293 §4.3), never an outside URL.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.llm.embedding_status import NO_EMBEDDING_PROVIDER
+from core.settings_links import SECTION_AUTO, SECTION_MODELS, SECTION_PHONES_DEVICES, settings_section_href
 
 READY = "ready"
 NOT_CHECKED = "not_checked"
@@ -80,9 +81,9 @@ class Fix:
 
 
 FIXES: Mapping[str, Fix] = MappingProxyType({
-    CHOOSE_MODEL: Fix(CHOOSE_MODEL, "/settings?tab=orchestrator"),
-    ADD_KEY: Fix(ADD_KEY, "/settings?tab=models"),
-    ANSWER_PUSH: Fix(ANSWER_PUSH, "/settings?tab=phones-devices"),
+    CHOOSE_MODEL: Fix(CHOOSE_MODEL, settings_section_href(SECTION_AUTO)),
+    ADD_KEY: Fix(ADD_KEY, settings_section_href(SECTION_MODELS)),
+    ANSWER_PUSH: Fix(ANSWER_PUSH, settings_section_href(SECTION_PHONES_DEVICES)),
 })
 
 Probe = Callable[[Session, UUID], Finding]

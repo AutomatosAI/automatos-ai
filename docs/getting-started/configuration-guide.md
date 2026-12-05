@@ -9,7 +9,7 @@ The following files were used as context for generating this wiki page:
 - [docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md](docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md)
 - [docs/testing/CUSTOMER-NIGHTS-PLAN.md](docs/testing/CUSTOMER-NIGHTS-PLAN.md)
 - [frontend/components/settings/DynamicCredentialForm.tsx](frontend/components/settings/DynamicCredentialForm.tsx)
-- [frontend/components/settings/SystemSettingsTab.tsx](frontend/components/settings/SystemSettingsTab.tsx)
+- [frontend/components/settings/shell/install-bodies.tsx](frontend/components/settings/shell/install-bodies.tsx)
 - [frontend/lib/api-client.ts](frontend/lib/api-client.ts)
 - [frontend/lib/api/credentials.ts](frontend/lib/api/credentials.ts)
 - [graphify-out/snapshots/bucket-1-pre-drop.sql](graphify-out/snapshots/bucket-1-pre-drop.sql)
@@ -231,7 +231,7 @@ Sources: [orchestrator/config.py:84-135]()
 Database-backed global configurations and feature flags are managed through the `SystemSetting` model, structured around categories defined in `SettingCategory` [orchestrator/core/models/system_settings.py]().
 
 - **Idempotent Seeding**: The seeding script (`seed_system_settings.py`) initializes missing settings with their default values but strictly preserves existing user-configured values [orchestrator/core/seeds/seed_system_settings.py:10-17]().
-- **Admin UI Integration**: The React component `SystemSettingsTab.tsx` provides administrators with an interactive dashboard to review and update system-wide configurations [frontend/components/settings/SystemSettingsTab.tsx:1-50]().
+- **Admin UI Integration**: The install's operator reviews and updates these settings on the Settings page: the Platform sections (Prompts, Limits, Logging, Blocked actions, Icons) and the cards "For the whole install" on Models, Voice and Socials, each reading and saving its own category [frontend/components/settings/shell/install-bodies.tsx]().
 
 ### Diagram: System Settings Domain Model & UI Interaction
 
@@ -260,6 +260,6 @@ erDiagram
     UI_AdminPanel ||--|{ SYSTEM_SETTING : manage
 ```
 
-Sources: [orchestrator/core/models/system_settings.py](), [orchestrator/core/seeds/seed_system_settings.py:10-171](), [frontend/components/settings/SystemSettingsTab.tsx:1-50]()
+Sources: [orchestrator/core/models/system_settings.py](), [orchestrator/core/seeds/seed_system_settings.py:10-171](), [frontend/components/settings/shell/install-bodies.tsx]()
 
 ---

@@ -15,7 +15,8 @@ import { chooseCoreStyle, STUDIO_STYLE } from '../support/hello-theme'
 //    spinner while the POST is held, then the toast with the counts and the new status line; the
 //    listings are read again and the Cloud listing carries From Automatos Cloud, its screenshot
 //    loaded from Automatos Cloud's catalogue files route (K15: themeFileUrl and img-src allow it).
-// 2. Settings › Automatos Cloud: the URL in use, the last Sync and Sync now.
+// 2. Settings › Cloud sync (/settings/cloud-sync): the URL in use, the last Sync and Sync now; the old
+//    address /settings?tab=automatos-cloud lands on the same section.
 //
 // A screenshot of each is attached. Both browsers: the answers are this page's own, so nothing is
 // shared through the lane's database. Studio is pinned with the style cookie and GET /api/themes/active
@@ -36,7 +37,9 @@ import { chooseCoreStyle, STUDIO_STYLE } from '../support/hello-theme'
 
 const APP_URL = process.env.E2E_APP_URL ?? 'http://localhost:3000'
 const MARKETPLACE_PATH = '/marketplace'
-const SETTINGS_CLOUD_PATH = '/settings?tab=automatos-cloud'
+const SETTINGS_CLOUD_PATH = '/settings/cloud-sync'
+const OLD_SETTINGS_CLOUD_PATH = '/settings?tab=automatos-cloud'
+const SECTIONS_NAV = 'Settings sections'
 const OK = 200
 
 const SYNC_PATH = '/api/marketplace/cloud-sync'
@@ -66,7 +69,7 @@ const NOT_SYNCED_YET = 'Not synced yet'
 const SYNCED_TOAST = '1 new, 0 updated from Automatos Cloud'
 const SYNCED_LINE = 'Last synced just now · 1 theme'
 const CLOUD_BADGE = 'From Automatos Cloud'
-const CLOUD_TAB = 'Automatos Cloud'
+const CLOUD_SECTION = 'Cloud sync'
 const SYNC_NOW = 'Sync now'
 const COUNTS_LINE = '1 new, 0 updated, 0 unchanged, 0 refused'
 
@@ -244,13 +247,13 @@ test.describe('Sync with Automatos Cloud (local edition)', () => {
     expect(cloud.filter((url) => !url.startsWith(CLOUD_FILES_PREFIX)), 'nothing else asked of Automatos Cloud').toEqual([])
   })
 
-  test('Settings › Automatos Cloud shows the URL in use and Sync now', { tag: '@host' }, async ({ page }, testInfo) => {
+  test('Settings › Cloud sync shows the URL in use and Sync now', { tag: '@host' }, async ({ page }, testInfo) => {
     const cloud = await stubAutomatosCloud(page)
     await serveSyncedStatus(page)
     await page.goto(SETTINGS_CLOUD_PATH)
 
-    const tab = page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: CLOUD_TAB, exact: true })
-    await expect(tab).toHaveAttribute('aria-current', 'page')
+    const row = page.getByRole('navigation', { name: SECTIONS_NAV }).getByRole('link', { name: CLOUD_SECTION, exact: true })
+    await expect(row).toHaveAttribute('aria-current', 'page')
     const panel = page.getByTestId('automatos-cloud')
     await expect(panel.getByTestId('automatos-cloud-url')).toHaveText(AUTOMATOS_CLOUD_ORIGIN)
     await expect(panel.getByTestId('automatos-cloud-counts')).toHaveText(COUNTS_LINE)
@@ -259,5 +262,16 @@ test.describe('Sync with Automatos Cloud (local edition)', () => {
     await attachShot(testInfo, 'settings-automatos-cloud', await page.screenshot())
 
     expect(cloud, 'nothing asked of Automatos Cloud').toEqual([])
+  })
+
+  test('the old Settings address lands on Cloud sync', { tag: '@host' }, async ({ page }) => {
+    await stubAutomatosCloud(page)
+    await serveSyncedStatus(page)
+    await page.goto(OLD_SETTINGS_CLOUD_PATH)
+
+    await expect(page).toHaveURL((url) => url.pathname === SETTINGS_CLOUD_PATH && !url.searchParams.has('tab'))
+    const row = page.getByRole('navigation', { name: SECTIONS_NAV }).getByRole('link', { name: CLOUD_SECTION, exact: true })
+    await expect(row).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByTestId('automatos-cloud')).toBeVisible()
   })
 })

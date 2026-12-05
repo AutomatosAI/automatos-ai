@@ -51,12 +51,6 @@ function useCloudAccess(): { asks: boolean; status: UseQueryResult<CloudSyncStat
   return { asks, status: useCloudSyncStatus(asks) }
 }
 
-/** Whether Settings shows Automatos Cloud: this install syncs, an owner or admin, and the Sync on. */
-export function useHasAutomatosCloudTab(): boolean {
-  const { asks, status } = useCloudAccess()
-  return asks && status.data?.enabled === true
-}
-
 function Fact({ label, value, testId }: { label: string; value: string; testId: string }) {
   return (
     <div className="flex gap-2 text-sm">

@@ -3,7 +3,7 @@
 ``schema``, then ``sections``: core's groups (``entries.CORE_SECTIONS``) with the entries this
 caller may see (``gates``), a group with none left not sent; then one section for each module the
 caller may see (``services.module_host.visible.visible_modules``), in the order given. Then
-``footer``: Docs, and Settings for a system admin.
+``footer``: Docs and Settings, for every member.
 
 A module's section holds one entry for each of its pages whose ``menu`` is true, built-in or
 described alike, in the manifest's order (§10.4, §11.5): its id ``<module id>/<page id>``, the page's label, no description, the page's href
