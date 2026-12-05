@@ -22,6 +22,7 @@ import { SecretField } from '@/components/settings/parts/secret-field'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
 import { OWN_SERVER_PROVIDER } from '@/components/settings/own-server/own-server-types'
+import type { ApiKeyOut } from '@/components/settings/api-keys-types'
 import { keyIsOptional, providerNotes } from '@/hooks/use-provider-registry'
 import type { ProviderRegistry } from '@/hooks/use-provider-registry'
 import { canonicalProvider } from '@/lib/api/model-policy'
@@ -73,10 +74,36 @@ function OwnKeyRow({ view, access, writes }: Omit<ProviderCardProps, 'registry'>
   )
 }
 
+interface CarriedInputs {
+  /** The saved key these inputs were started from; null when none was saved. */
+  readonly keyId: number | null
+  readonly address: string
+  readonly workspaceId: string
+}
+
+function startedFrom(saved: ApiKeyOut | undefined): CarriedInputs {
+  return { keyId: saved?.id ?? null, address: saved?.base_url ?? '', workspaceId: '' }
+}
+
+/**
+ * The fields a key carries, as typed. When the saved key changes (a new key saved, a key removed), they start again
+ * from it, as they did when the card was drawn; nothing else in the card is drawn again.
+ */
+function useCarriedInputs(saved: ApiKeyOut | undefined) {
+  const [inputs, setInputs] = useState<CarriedInputs>(() => startedFrom(saved))
+  const current = inputs.keyId === (saved?.id ?? null) ? inputs : startedFrom(saved)
+  if (current !== inputs) setInputs(current)
+  return {
+    address: current.address,
+    workspaceId: current.workspaceId,
+    setAddress: (address: string) => setInputs((prev) => ({ ...prev, address })),
+    setWorkspaceId: (workspaceId: string) => setInputs((prev) => ({ ...prev, workspaceId })),
+  }
+}
+
 export function ProviderCard({ view, registry, access, writes }: ProviderCardProps) {
   const slug = view.provider.value
-  const [address, setAddress] = useState(view.keys[0]?.base_url ?? '')
-  const [workspaceId, setWorkspaceId] = useState('')
+  const { address, setAddress, workspaceId, setWorkspaceId } = useCarriedInputs(view.keys[0])
   const optional = keyIsOptional(registry, slug)
   const saved = view.keys[0]
   const editable = !access.readOnly && access.keysLock === null
@@ -105,6 +132,7 @@ export function ProviderCard({ view, registry, access, writes }: ProviderCardPro
         <OwnKeyRow view={view} access={access} writes={writes} />
         {saved && (
           <KeyCheckRow
+            key={saved.id}
             state={keyStateWords(view.group, view.keys)} inactive={!view.keys.some((key) => key.is_active)}
             readOnly={access.readOnly} lockedReason={access.readOnly ? MANAGERS_ONLY : access.keysLock}
             onTest={() => writes.testKey(saved.id)}

@@ -7,6 +7,10 @@
  *
  * A key that passed its check may have moved Auto, or names agents that still cannot run; the follow-up dialog
  * says so (PRD-287 R16).
+ *
+ * A card is keyed by its provider only, so a key write that changes the saved keys (a first key stored inactive,
+ * a replace or a removal that half worked) re-reads the list without remounting the card: what the write said
+ * stays on screen.
  */
 import type { ProviderGroupInfo } from '@/components/models/model-types'
 import type { ApiKeyOut, PlatformKeyStatus } from '@/components/settings/api-keys-types'
@@ -52,10 +56,7 @@ export function ProviderCards(props: ProviderCardsProps) {
   return (
     <div className="flex flex-col gap-4" data-testid="provider-cards">
       {providerViews(registry, props).map((view) => (
-        <ProviderCard
-          key={`${view.provider.value}:${view.keys[0]?.id ?? 'none'}`}
-          view={view} registry={registry} access={access} writes={writes}
-        />
+        <ProviderCard key={view.provider.value} view={view} registry={registry} access={access} writes={writes} />
       ))}
       <KeyFollowUpDialog answer={followUp.shown} onClose={followUp.clear} />
     </div>

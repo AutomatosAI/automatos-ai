@@ -4,7 +4,9 @@
  * key's check with Test; which key the calls go out on; each lock on its own control (a switch that is on stays
  * free to go off, Test locked with the workspace keys, the install's lock on your own server or Bedrock, and the
  * lock's own sentence when the server sends no facts); the fields a key carries (Azure's endpoint kept or edited
- * on Replace, an organization key's workspace, your own server's address saved alone); and Azure's deployments.
+ * on Replace, an organization key's workspace, your own server's address saved alone); Azure's deployments; and
+ * what a key write said (a first key failing its check, a replace or a removal that half worked) staying on screen
+ * once the keys are read again.
  */
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,7 +77,7 @@ import { UNLOCKED_MODEL_POLICY, modelPolicyNoticeText } from '@/lib/api/model-po
 import type { ModelPolicy } from '@/lib/api/model-policy'
 import { KEY_STATE_WORDS, TESTING_KEY, TEST_KEY, USING_WORDS, addressLine, regionLine } from '../copy'
 import { factsLine } from '../provider-facts'
-import { KEPT_REASON, policy, renderModels, routeReads, savedKey, spec } from './models-world'
+import { KEPT_REASON, policy, refusal, renderModels, routeReads, savedKey, spec } from './models-world'
 import type { World } from './models-world'
 
 const BYOK_PATH = '/api/workspaces/current/byok-preferences'
@@ -352,5 +354,52 @@ describe('a provider’s card, Azure’s deployments for this workspace', () => 
     setWorld({}, [azure('own_key')])
     renderModels(false, true)
     expect((await providerCard('azure')).queryByTestId('azure-workspace')).toBeNull()
+  })
+})
+
+describe('a provider’s card keeps what a key write said when the keys are read again', () => {
+  const failedCheck = { validation: { valid: false, message: 'Key rejected by the provider' } }
+
+  it('a first key that fails its check: the reason stays once the stored, inactive key is read back', async () => {
+    setWorld({ keys: [] })
+    renderModels(false)
+    const card = await providerCard('anthropic')
+    routeReads(api.get, { keys: [keyWith(9, 'anthropic', { is_active: false })] })
+    api.post.mockResolvedValue({ ...keyWith(9, 'anthropic', { is_active: false }), ...failedCheck })
+    await saveKey(card, 'typed-fake-value')
+
+    expect(await card.findByTestId('key-inactive')).toBeInTheDocument()
+    expect(within(card.getByTestId('workspace-key')).getByRole('alert'))
+      .toHaveTextContent('The key was saved but did not pass its check, so it is not used: Key rejected by the provider')
+  })
+
+  it('a replace whose old key could not be deleted: the warning stays once both keys are read back', async () => {
+    setWorld({ keys: [savedKey(7, 'anthropic')] })
+    renderModels(false)
+    const card = await providerCard('anthropic')
+    routeReads(api.get, { keys: [keyWith(9, 'anthropic', { set_by_name: 'Second Setter' }), savedKey(7, 'anthropic')] })
+    api.post.mockResolvedValue({ ...keyWith(9, 'anthropic', {}), validation: { valid: true, message: 'ok' } })
+    api.delete.mockRejectedValue(refusal(503, 'Service unavailable'))
+    fireEvent.click(card.getByRole('button', { name: 'Replace' }))
+    await saveKey(card, 'typed-fake-value')
+
+    expect(await card.findByText(/Second Setter/)).toBeInTheDocument()
+    expect(within(card.getByTestId('workspace-key')).getByRole('alert'))
+      .toHaveTextContent('The new key works and is saved, but the old key could not be deleted: Service unavailable')
+  })
+
+  it('a removal that deleted one key of two: the refusal stays once the other key is read back', async () => {
+    setWorld({ keys: [savedKey(7, 'anthropic'), keyWith(8, 'anthropic', { set_by_name: 'Second Setter' })] })
+    renderModels(false)
+    const card = await providerCard('anthropic')
+    routeReads(api.get, { keys: [keyWith(8, 'anthropic', { set_by_name: 'Second Setter' })] })
+    api.delete.mockResolvedValueOnce({}).mockRejectedValueOnce(refusal(404, 'Key not found'))
+    fireEvent.click(card.getByRole('button', { name: 'Remove' }))
+    await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' })) })
+
+    expect(await card.findByText(/Second Setter/)).toBeInTheDocument()
+    expect(api.delete).toHaveBeenCalledWith('/api/keys/7')
+    expect(api.delete).toHaveBeenCalledWith('/api/keys/8')
+    expect(within(card.getByTestId('workspace-key')).getByRole('alert')).toHaveTextContent('Key not found')
   })
 })
