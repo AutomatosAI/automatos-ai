@@ -347,15 +347,32 @@ The `WidgetSdkTab` interacts with the backend's widget API (`api/widgets` router
 Sources:
 * [frontend/components/settings/SettingsPanel.tsx:52]()
 
+## The section frame (PRD-293 Wave 4)
+
+A section rebuilt on the Settings parts lives in `frontend/components/settings/sections/<section-id>/` and is drawn in `SectionFrame` (`frontend/components/settings/parts/section-frame.tsx`). The section gives its id, its draft areas (one per card that takes part in Save), `readOnly`, the state of its first read (`SectionRead`, built by `sectionReadOf` in `parts/section-read.ts`), its main column and its side column. The frame gives the draft, the leave question (asked only when the person leaves the section's address with something unsaved; a query parameter, a hash or an address under the section's never asks), the columns (a 296px side column, a 32px gap, 16px between cards, one column with no side), the one Save bar (only for a person who may edit a section with something to save), the loading shape, and the failed card with Retry, in which case neither the form nor the Save bar is drawn. Each rebuilt section is listed in `REBUILT_SECTIONS` (`components/settings/shell/section-bodies.tsx`), so the shell shows the read-only line above it and leaves the rows to draw their own read-only state.
+
 ## Icons
 
-The `SystemIconsSettingsTab` (accessed via the System Settings tab) allows for the management of system icons. This likely involves uploading, selecting, or configuring icons used throughout the application UI.
+Settings → Icons (`/settings/icons`, Platform, the operator's) is `IconsSection` in `frontend/components/settings/sections/icons/`. It sets two install-wide values through `/api/system/config/{key}`: the icon style (`active_icon_style`) and the icon of each place (`system_icon_mappings`), which the sidebar, the agent, skill and Playbook screens read.
 
 ### Implementation Details
 
-This tab would interact with backend services responsible for storing and serving icon assets, potentially allowing for custom branding or visual adjustments.
+* **Icon style:** one tile per style, the one in use marked "In use". Choosing a tile saves at once, says "Saved", or says why it was not saved and goes back.
+* **The icon list:** four cards (Sidebar and Platform things open at first, Agent categories and Skill domains closed), with Open all and Close all; each place is a row with the icon picker. The four cards are one part of the section's draft: a change marks its card "Unsaved" and names it on the Save bar; Save sends the list as read with only the changed places set (the route stores the value whole, so places this screen does not list are sent back as read); a refused save keeps the change and says why; leaving with a change asks.
+* **Side column:** how many places have an icon, and who sees them.
+* **Reads:** under the section's own query keys (`use-icons-read.ts`), so a failed read shows "Icons did not load" with Retry and is never saved over. A save invalidates the keys `useSystemIcons` and `useIconStyle` read, so the menu and every icon follow. The older place `communication_agent` is shown at `communication` and not sent back.
+* **Read-only:** each row says the icon's name; no picker, no style tiles, no Save.
 
 Sources:
-* [frontend/components/settings/SystemSettingsTab.tsx:35]()
+* [frontend/components/settings/sections/icons/icons-section.tsx]()
+* [frontend/components/settings/sections/icons/icon-mappings.ts]()
+
+## About
+
+Settings → About (`/settings/about`, Platform, the operator's) is `AboutSection` in `frontend/components/settings/sections/about/`. It shows, as text, the edition this web app was built for and the version the API reports (`version` in `GET /api/system/health`, "Not reported" when the answer holds none of a release's or a build's form). It has nothing to save: no Save bar, and leaving never asks. A failed read shows "About did not load" with Retry.
+
+Sources:
+* [frontend/components/settings/sections/about/about-section.tsx]()
+* [frontend/app/settings/profile/install-version.tsx]()
 
 ---

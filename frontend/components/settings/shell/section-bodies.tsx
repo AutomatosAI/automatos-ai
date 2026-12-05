@@ -12,7 +12,6 @@
 import type { ComponentType, ReactNode } from 'react'
 
 import ProfileSection from '@/app/settings/profile/profile-section'
-import { InstallVersion } from '@/app/settings/profile/install-version'
 import { ApiKeyManager } from '@/components/settings/ApiKeyManager'
 import { AutomatosCloudPanel } from '@/components/settings/automatos-cloud-panel'
 import { BillingTab } from '@/components/settings/billing/billing-tab'
@@ -24,8 +23,9 @@ import { NotificationsSettingsTab } from '@/components/settings/NotificationsSet
 import { PhonesDevicesTab } from '@/components/settings/phones-devices/phones-devices-tab'
 import { PauseSuggestionsRow } from '@/components/settings/proactive-auto/pause-row'
 import { ProactiveAutoSection } from '@/components/settings/proactive-auto/proactive-auto-section'
+import { AboutSection } from '@/components/settings/sections/about/about-section'
+import { IconsSection } from '@/components/settings/sections/icons/icons-section'
 import { SessionModeTab } from '@/components/settings/SessionModeTab'
-import { SystemIconsSettingsTab } from '@/components/settings/SystemIconsSettingsTab'
 import SystemLLMSettingsTab from '@/components/settings/SystemLLMSettingsTab'
 import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
 import { AppearanceTab } from '@/components/settings/themes/appearance-tab'
@@ -115,16 +115,6 @@ function ModulesBody({ isOperator }: SectionBodyProps) {
   return <ModulesTab isSystemAdmin={isOperator} />
 }
 
-function AboutBody() {
-  return (
-    <Card>
-      <CardContent className="pt-3">
-        <InstallVersion />
-      </CardContent>
-    </Card>
-  )
-}
-
 const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>> = {
   profile: ProfileSection,
   notifications: NotificationsBody,
@@ -146,17 +136,17 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   limits: LimitsBody,
   logging: LoggingBody,
   'blocked-actions': BlockedActionsBody,
-  icons: SystemIconsSettingsTab,
+  icons: IconsSection,
   'session-mode': SessionModeTab,
   'cloud-sync': AutomatosCloudPanel,
-  about: AboutBody,
+  about: AboutSection,
 }
 
 /**
  * The sections rebuilt on the Settings parts (Wave 4). Each draws its own read-only state, row by row, so the
  * shell shows the read-only line above it and does not disable the whole body.
  */
-export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([])
+export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>(['icons', 'about'])
 
 /** A section's one action at the right of its head, where it has one. */
 const HEAD_ACTIONS: Partial<Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>>> = {}
