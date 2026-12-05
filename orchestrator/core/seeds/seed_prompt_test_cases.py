@@ -22,7 +22,7 @@ from typing import Mapping, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from core.models.system_prompts import SystemPrompt, SystemPromptTestCase, has_a_check
-from core.seeds.prompt_test_cases import STARTER_CASES
+from core.seeds.prompt_test_cases.table import STARTER_CASES
 from core.seeds.prompt_test_cases.case import StarterCase
 from core.services.prompt_contracts.case_input import case_input_refusal
 
