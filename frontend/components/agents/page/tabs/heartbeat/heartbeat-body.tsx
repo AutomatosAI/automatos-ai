@@ -5,8 +5,8 @@
  * side), a viewer's read (the settings in the card, the last result in the side), or the editor (which lays
  * out its own two columns, since Run now reads its draft).
  */
-import { TabColumns } from '../../tab-layout'
-import { LoadFailed } from '../../tab-parts'
+import { TabColumns } from '@/components/shared/page/columns'
+import { LoadFailed } from '@/components/shared/page/page-parts'
 import { HeartbeatEditor } from './heartbeat-editor'
 import { LOAD_FAILED, LOADING } from './heartbeat-copy'
 import { HeartbeatCard } from './heartbeat-layout'

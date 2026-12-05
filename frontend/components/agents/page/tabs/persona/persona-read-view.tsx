@@ -1,8 +1,8 @@
 'use client'
 
 /** PRD-291 US-108 — the persona for a viewer: the choice and its prompt, as text. Nothing can be changed. */
-import { READABLE_CLASS } from '../../tab-layout'
-import { SECTION_HEADING } from '../../tab-parts'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
+import { SECTION_HEADING } from '@/components/shared/page/page-parts'
 import { PROMPT_WIDTH_CLASS } from './persona-layout'
 import { MODE_LABELS, PERSONA_LEAD, PERSONA_TITLE, READ_NONE, READ_PROMPT_LABEL } from './persona-copy'
 import type { AgentPersonaRead } from './persona-model'

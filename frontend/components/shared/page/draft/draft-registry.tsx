@@ -1,26 +1,28 @@
 'use client'
 
 /**
- * PRD-291 §4.5 — the page's one registry of unsaved parts.
+ * PRD-291 §4.5, shared by PRD-293 US-401 — a page's one registry of unsaved parts.
  *
- * `useDraftPart(part)` registers a part for as long as its caller is mounted (a tab stays mounted once
- * opened, so its part does too). `useDraft()` reads the whole page: whether anything is unsaved, which
- * tabs, and the one Save and Discard that act on every part.
+ * `DraftProvider` takes the page's areas (its tabs, its cards), in the page's order, with their labels.
+ * `useDraftPart(part)` registers a part for as long as its caller is mounted (an agent's tab stays mounted once
+ * opened, so its part does too). `useDraft()` reads the whole page: whether anything is unsaved, in which
+ * areas, and the one Save and Discard that act on every part.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 
-import type { AgentPageTab } from '@/lib/agents/agent-address'
-import { dirtyTabsOf, discardParts, saveParts, tabsOf } from './draft-model'
-import type { DraftPart } from './draft-model'
+import { areasOf, dirtyAreasOf, discardParts, saveParts } from './draft-model'
+import type { DraftArea, DraftPart } from './draft-model'
 
-export type { DraftPart } from './draft-model'
+export type { DraftArea, DraftPart } from './draft-model'
 
 export interface DraftState {
   readonly dirty: boolean
-  /** The tabs with unsaved changes, in the tab row's order. */
-  readonly dirtyTabs: readonly AgentPageTab[]
+  /** The ids of the areas with unsaved changes, in the page's order. */
+  readonly dirtyAreas: readonly string[]
+  /** The same areas' labels, for the Save bar and the leave question. */
+  readonly dirtyLabels: readonly string[]
   readonly saving: boolean
   /** The last Save's sentence when a part failed; null after a Save that worked, or a Discard. */
   readonly failure: string | null
@@ -67,7 +69,13 @@ function useDraftActions(list: readonly DraftPart[]) {
   return { saving, failure, saveAll, discardAll }
 }
 
-export function DraftProvider({ children }: { children: ReactNode }) {
+export interface DraftProviderProps {
+  /** The page's areas, in its order, each with the label the Save bar and the leave question name. */
+  readonly areas: readonly DraftArea[]
+  readonly children: ReactNode
+}
+
+export function DraftProvider({ areas, children }: DraftProviderProps) {
   const [parts, setParts] = useState<Parts>({})
   const registry = useMemo<Registry>(() => ({
     upsert: (part) => setParts((prev) => (prev[part.id] === part ? prev : { ...prev, [part.id]: part })),
@@ -76,9 +84,14 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   const list = useMemo(() => Object.values(parts), [parts])
   const { saving, failure, saveAll, discardAll } = useDraftActions(list)
   const state = useMemo<DraftState>(() => {
-    const dirtyTabs = dirtyTabsOf(list)
-    return { dirty: list.some((part) => part.dirty), dirtyTabs, saving, failure, saveAll, discardAll }
-  }, [list, saving, failure, saveAll, discardAll])
+    const dirtyAreas = dirtyAreasOf(list, areas)
+    return {
+      dirty: list.some((part) => part.dirty),
+      dirtyAreas: dirtyAreas.map((area) => area.id),
+      dirtyLabels: dirtyAreas.map((area) => area.label),
+      saving, failure, saveAll, discardAll,
+    }
+  }, [list, areas, saving, failure, saveAll, discardAll])
   return (
     <RegistryContext.Provider value={registry}>
       <DraftContext.Provider value={state}>{children}</DraftContext.Provider>
@@ -86,33 +99,33 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   )
 }
 
-/** The page's unsaved state. Only inside the agent page. */
+/** The page's unsaved state. Only inside a DraftProvider. */
 export function useDraft(): DraftState {
   const state = useContext(DraftContext)
-  if (!state) throw new Error('useDraft must be used inside the agent page (DraftProvider)')
+  if (!state) throw new Error('useDraft must be used inside a DraftProvider')
   return state
 }
 
 /**
  * Registers `part` while the caller is mounted. Pass a fresh object each render: the registry keeps the
- * latest `save` and `discard`, and re-registers when `id`, `label`, `dirty` or the tabs change.
+ * latest `save` and `discard`, and re-registers when `id`, `label`, `dirty` or the areas change.
  */
 export function useDraftPart(part: DraftPart): void {
   const registry = useContext(RegistryContext)
-  if (!registry) throw new Error('useDraftPart must be used inside the agent page (DraftProvider)')
+  if (!registry) throw new Error('useDraftPart must be used inside a DraftProvider')
   const { upsert, remove } = registry
   const latest = useRef(part)
   latest.current = part
-  const tabsKey = tabsOf(part).join(' ')
+  const areasKey = JSON.stringify(areasOf(part))
   useEffect(() => {
     upsert({
       id: part.id,
-      tab: tabsKey ? (tabsKey.split(' ') as AgentPageTab[]) : [],
+      area: JSON.parse(areasKey) as string[],
       label: part.label,
       dirty: part.dirty,
       save: () => latest.current.save(),
       discard: () => latest.current.discard(),
     })
-  }, [upsert, part.id, part.label, part.dirty, tabsKey])
+  }, [upsert, part.id, part.label, part.dirty, areasKey])
   useEffect(() => () => remove(part.id), [remove, part.id])
 }

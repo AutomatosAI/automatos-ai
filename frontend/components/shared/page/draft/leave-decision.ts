@@ -1,11 +1,14 @@
 /**
- * PRD-291 §4.5 — whether leaving asks first, as pure functions.
+ * PRD-291 §4.5, shared by PRD-293 US-401 — whether leaving asks first, as pure functions.
  *
- * With unsaved changes, going anywhere that is not this agent asks once: Save, Discard or Stay. Moving
- * between this agent's tabs does not ask (the tabs stay mounted, so nothing is lost), nor does a link that
- * opens elsewhere (a new tab, a download) or leaves the app (the browser asks itself, `beforeunload`).
+ * With unsaved changes, going anywhere that is not this page asks once: Save, Discard or Stay. What counts as
+ * "this page" is the page's own rule (the agent page: the same agent, any of its tabs; Settings: the same
+ * section), since a move inside it keeps what is unsaved mounted. A link that opens elsewhere (a new tab, a
+ * download) or leaves the app (the browser asks itself, `beforeunload`) never asks.
  */
-import { agentSegmentOf } from '@/lib/agents/agent-address'
+
+/** True when a move from `fromPath` to `toPath` stays on the same page, so nothing unsaved is lost. */
+export type SamePageRule = (fromPath: string, toPath: string) => boolean
 
 export interface LeaveCheck {
   readonly dirty: boolean
@@ -15,6 +18,8 @@ export interface LeaveCheck {
   readonly toHref: string
   /** The app's origin, to resolve `toHref` and to tell an in-app link from another site. */
   readonly origin: string
+  /** The page's own "same page, do not ask" rule. */
+  readonly samePage: SamePageRule
 }
 
 function resolve(href: string, base: string): URL | null {
@@ -25,14 +30,13 @@ function resolve(href: string, base: string): URL | null {
   }
 }
 
-/** True when the move leaves this agent (or the New agent form) while something is unsaved. */
-export function asksBeforeLeaving({ dirty, fromPath, toHref, origin }: LeaveCheck): boolean {
+/** True when the move leaves this page while something is unsaved. */
+export function asksBeforeLeaving({ dirty, fromPath, toHref, origin, samePage }: LeaveCheck): boolean {
   if (!dirty) return false
   const to = resolve(toHref, `${origin}${fromPath}`)
   if (!to || to.origin !== origin) return false
   if (to.pathname === fromPath) return false
-  const from = agentSegmentOf(fromPath)
-  return from === null || agentSegmentOf(to.pathname) !== from
+  return !samePage(fromPath, to.pathname)
 }
 
 /** What a click on a link was, as far as leaving goes. */

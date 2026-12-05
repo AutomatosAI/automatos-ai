@@ -2,7 +2,7 @@
 
 **Status:** Written 4 Dec 2026; decisions completed 5 Dec 2026. Wave 1 is being built. D1 to D7 and D24 to D30 in §7 are the owner's, given on 4 and 5 Dec 2026 as answers to multiple-choice questions. D8 to D23 are the author's and stand unless the owner changes them. Nothing is open.
 
-**Follows:** `PRD-291` (the agent page) and `PRD-292` (Command Center). It reuses what they built: the main and side columns (`components/agents/page/tab-layout.tsx` `TabColumns`), the Save bar and the leave question (`components/agents/page/draft/save-bar.tsx`, `leave-guard.tsx`), the read-only line (`components/command-center/viewer-notice.tsx`, words `READ_ONLY` in `components/agents/page/agent-page-copy.ts`), the catch-all route and old-address redirects (`lib/command-center/sections.ts`). And their rule: **nothing that works is lost, and what nothing reads is removed together with its code, seeds, routes and columns.**
+**Follows:** `PRD-291` (the agent page) and `PRD-292` (Command Center). It reuses what they built: the main and side columns (`TabColumns`), the Save bar, the leave question and the read-only line. US-401 moves them to one shared folder, `components/shared/page/` (`columns.tsx`, `draft/save-bar.tsx`, `draft/leave-guard.tsx`, `read-only-line.tsx`, words in `page-copy.ts`), and both pages use them from there, the catch-all route and old-address redirects (`lib/command-center/sections.ts`). And their rule: **nothing that works is lost, and what nothing reads is removed together with its code, seeds, routes and columns.**
 
 ---
 

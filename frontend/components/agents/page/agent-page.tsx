@@ -10,8 +10,12 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 
+import { TabBody } from '@/components/shared/page/columns'
+import { useDraft } from '@/components/shared/page/draft/draft-registry'
+import { SaveBar } from '@/components/shared/page/draft/save-bar'
 import { parseAgentId } from '@/lib/agents/agent-address'
 import type { AgentPageTab } from '@/lib/agents/agent-address'
+import { AGENT_SAVE_BAR_TEST_ID } from './agent-draft'
 import { NEW_AGENT } from './agent-page-copy'
 import { AgentPageProvider } from './agent-page-context'
 import type { AgentPageContextValue } from './agent-page-context'
@@ -22,11 +26,8 @@ import type { PageAgent } from './agent-page-types'
 import { AgentHead } from './agent-head'
 import { AgentTabRow } from './agent-tab-row'
 import { agentStatusOf, cannotRunReasons } from './cannot-run-model'
-import { useDraft } from './draft/draft-registry'
-import { SaveBar } from './draft/save-bar'
 import { SettingsDraftProvider } from './draft/settings-draft'
 import { NewAgentForm } from './new-agent-form'
-import { TAB_BODY_CLASS } from './tab-layout'
 import { AGENT_TAB_COMPONENTS } from './tabs/tab-registry'
 import { useOpenAgent } from './use-agent-page-data'
 import type { OpenAgentLoad } from './use-agent-page-data'
@@ -42,11 +43,11 @@ export function useOpenedTabs(tab: AgentPageTab): readonly AgentPageTab[] {
 
 function TabBodies({ agentId, tab }: { readonly agentId: number; readonly tab: AgentPageTab }) {
   const opened = useOpenedTabs(tab)
-  const { dirtyTabs } = useDraft()
+  const { dirtyAreas } = useDraft()
   return (
     <>
-      <AgentTabRow agentId={agentId} tab={tab} dirtyTabs={dirtyTabs} />
-      <div className={TAB_BODY_CLASS}>
+      <AgentTabRow agentId={agentId} tab={tab} dirtyTabs={dirtyAreas} />
+      <TabBody>
         {opened.map((id) => {
           const Tab = AGENT_TAB_COMPONENTS[id]
           return (
@@ -55,7 +56,7 @@ function TabBodies({ agentId, tab }: { readonly agentId: number; readonly tab: A
             </div>
           )
         })}
-      </div>
+      </TabBody>
     </>
   )
 }
@@ -81,7 +82,7 @@ function OpenAgent({ agent, modelRead, refetch, tab, frame }: OpenAgentProps) {
         <div className="flex flex-1 flex-col" data-testid="agent-open">
           <AgentHead />
           <TabBodies agentId={agent.id} tab={tab} />
-          <SaveBar canEdit={canEdit} />
+          <SaveBar canEdit={canEdit} testId={AGENT_SAVE_BAR_TEST_ID} />
         </div>
       </SettingsDraftProvider>
     </AgentPageProvider>
@@ -118,9 +119,9 @@ export function NewAgentPage() {
   const frame = useAgentPageFrameData()
   return (
     <AgentPageFrame frame={frame} openAgentId={null} title={NEW_AGENT} agentName="">
-      <div className={TAB_BODY_CLASS}>
+      <TabBody>
         <NewAgentForm canEdit={frame.canEdit} />
-      </div>
+      </TabBody>
     </AgentPageFrame>
   )
 }

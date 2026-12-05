@@ -14,8 +14,8 @@ import { useQuery } from '@tanstack/react-query'
 import { listAgentRooms } from '@/lib/rooms/api'
 import { roomHref } from '@/lib/rooms/links'
 import type { RoomSummary } from '@/lib/rooms/types'
-import { READABLE_CLASS } from '../../tab-layout'
-import { SECTION_HEADING } from '../../tab-parts'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
+import { SECTION_HEADING } from '@/components/shared/page/page-parts'
 import * as copy from './general-copy'
 
 /** The read's own key, under the rooms' `['rooms']` so a rooms-wide refresh reaches it. */
