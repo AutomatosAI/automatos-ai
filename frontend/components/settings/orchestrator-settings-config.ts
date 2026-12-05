@@ -34,8 +34,6 @@ export interface HeartbeatConfig {
   active_hours_end: string
   timezone: string
   checklist: string
-  notification_channel: string
-  channel_id?: string
 }
 
 /** HARNESS settings (PRD-263 US-017): the mode is the only control; the one schedule is weekly. */
@@ -163,7 +161,6 @@ export function fallbackOrchestratorConfig(): OrchestratorConfig {
       active_hours_end: '20:00',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       checklist: '- Check agent health status\n- Review pending webhook failures\n- Summarize today\'s activity',
-      notification_channel: 'in_app',
     },
     llm: autoLLMDefaults(),
     harness: {
@@ -171,24 +168,6 @@ export function fallbackOrchestratorConfig(): OrchestratorConfig {
       mode: DEFAULT_HARNESS_MODE,
     },
   }
-}
-
-/** The heartbeat as saved: a channel key is parsed into platform + channel_id for delivery. */
-export function heartbeatPayload(heartbeat: HeartbeatConfig, channels: ConnectedChannel[]): HeartbeatConfig {
-  const hb = { ...heartbeat }
-  const channelKey = hb.notification_channel
-  if (channelKey?.startsWith('channel:')) {
-    const channelId = channelKey.replace('channel:', '')
-    const found = channels.find(ch => ch.key === channelKey)
-    hb.notification_channel = found?.platform || channelKey
-    hb.channel_id = channelId
-  } else if (channelKey === 'in_app' || channelKey === 'webhook') {
-    // Built-in channels, no channel_id needed
-  } else {
-    // Direct platform name (e.g. "telegram" from workspace integrations)
-    hb.notification_channel = channelKey
-  }
-  return hb
 }
 
 /** The connected channels the notification dropdowns offer, one per platform. */

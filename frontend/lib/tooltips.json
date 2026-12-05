@@ -533,10 +533,6 @@
         "text": "A multi-line checklist of things the orchestrator should check during each heartbeat. One item per line. Be specific about what to monitor and what action to take.",
         "docLink": "/settings/heartbeat",
         "example": "Check all agent heartbeat statuses\\nReview failed tasks from last hour\\nVerify Slack connection is healthy"
-      },
-      "notification_channel": {
-        "text": "Where heartbeat results are sent. In-app = visible in Activity dashboard. Telegram/Slack = push to your connected channel. Useful for monitoring outside the platform.",
-        "docLink": "/settings/heartbeat"
       }
     },
     "embedding": {

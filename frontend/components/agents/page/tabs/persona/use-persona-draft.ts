@@ -9,8 +9,8 @@
 import { useCallback, useState } from 'react'
 
 import { apiClient } from '@/lib/api-client'
-import { DraftRefusal } from '../../draft/draft-model'
-import { useDraftPart } from '../../draft/draft-registry'
+import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
+import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { PERSONA_PART_LABEL } from './persona-copy'
 import { personaPayload, personaRefusal, samePersona, startsFromPersona, withMode, withStartPrompt } from './persona-model'
 import type { PersonaChoice, PersonaMode } from './persona-model'
@@ -41,7 +41,7 @@ export function usePersonaDraft({ agentId, initial, fetchPrompt, refetch }: Pers
 
   useDraftPart({
     id: PERSONA_PART_ID,
-    tab: 'persona',
+    area: 'persona',
     label: PERSONA_PART_LABEL,
     dirty,
     save: async () => {

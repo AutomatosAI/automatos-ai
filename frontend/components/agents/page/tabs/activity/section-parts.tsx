@@ -7,8 +7,8 @@
 import { useEffect, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { READABLE_CLASS } from '../../tab-layout'
-import { SECTION_HEADING } from '../../tab-parts'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
+import { SECTION_HEADING } from '@/components/shared/page/page-parts'
 import { LOADING, RETRY, SHOW_MORE } from './activity-copy'
 
 export function ActivitySection({ id, heading, caption, children }: {

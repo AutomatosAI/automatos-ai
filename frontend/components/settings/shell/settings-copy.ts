@@ -1,0 +1,31 @@
+/**
+ * PRD-293 §4.5 — the words of the Settings shell: the list, its search, the switcher and the phone layout.
+ */
+
+export const SETTINGS_TITLE = 'Settings'
+export const SECTIONS_LABEL = 'Settings sections'
+export const SEARCH_LABEL = 'Search settings'
+export const VIEW_ONLY = 'View only'
+export const SWITCH_SECTION = 'Switch section'
+export const BACK_TO_SETTINGS = 'Settings'
+export const LOADING_SETTINGS = 'Loading settings…'
+export const SEARCH_HINT = 'Enter opens the selected result. Esc clears the search.'
+export const FOR_THE_WHOLE_INSTALL = 'For the whole install'
+export const INSTALL_CARD_LINE = 'Only the operator of this install sees this. What is set here applies to every workspace.'
+
+/** The result headings, by kind of entry. */
+export const SEARCH_HEADINGS = { section: 'Sections', setting: 'Settings' } as const
+
+const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`
+
+/** "1 section, 2 settings"; "No match" when there are none. */
+export function searchCount(sections: number, settings: number): string {
+  if (sections === 0 && settings === 0) return 'No match'
+  const parts = [plural(sections, 'section', 'sections')]
+  if (settings > 0) parts.push(plural(settings, 'setting', 'settings'))
+  return parts.join(', ')
+}
+
+export function nothingFound(query: string): string {
+  return `Nothing in your settings matches “${query}”.`
+}

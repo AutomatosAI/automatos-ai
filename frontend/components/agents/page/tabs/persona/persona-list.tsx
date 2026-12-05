@@ -4,7 +4,7 @@
 import { useState } from 'react'
 
 import { cn } from '@/lib/utils'
-import { TileGrid } from '../../tab-layout'
+import { TileGrid } from '@/components/shared/page/columns'
 import { ALL_CATEGORIES, FILTER_LABEL, LIST_FAILED, LIST_LOADING, noPersonasIn } from './persona-copy'
 import { filterPersonas, personaCategories } from './persona-model'
 import type { PersonaSummary } from './persona-model'

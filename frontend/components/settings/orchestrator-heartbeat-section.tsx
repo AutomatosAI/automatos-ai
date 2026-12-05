@@ -1,11 +1,13 @@
 /**
  * Settings > Orchestrator, section 3: the orchestrator Heartbeat (PRD-55) — the
- * periodic check-in, its schedule, channel and checklist, Run Now and the last
- * result. Moved out of SystemLLMSettingsTab.tsx (PRD-263 PR-1E-a) so each part fits
- * the component length rule; markup unchanged.
+ * periodic check-in, its schedule and checklist, Run Now and the last result.
+ * Moved out of SystemLLMSettingsTab.tsx (PRD-263 PR-1E-a) so each part fits the
+ * component length rule. Its reports go where Notifications sends "Heartbeat
+ * complete" (PRD-293 D19, D31): the section says so and links there.
  */
 
 import React, { useState } from 'react'
+import Link from 'next/link'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,13 +19,19 @@ import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Heart, ChevronDown, Clock, MessageSquare, Loader2, Play } from 'lucide-react'
 import { InlineHelp } from '@/components/ui/help-tooltip'
-import { ConnectedChannel, HeartbeatConfig, OrchestratorConfig } from './orchestrator-settings-config'
+import { NOTIFICATION_SETTINGS_HREF } from '@/components/agents/page/tabs/heartbeat/heartbeat-copy'
+import { HeartbeatConfig, OrchestratorConfig } from './orchestrator-settings-config'
 
 type HeartbeatChange = (key: string, value: string | boolean | number) => void
 
+/** Where the heartbeat's reports go: the Notifications row for its "Heartbeat complete" event. */
+const REPORTS_LABEL = 'Reports'
+const REPORTS_LEAD = 'Heartbeat reports go where'
+const REPORTS_LINK = 'Notifications'
+const REPORTS_TAIL = 'sends “Heartbeat complete”.'
+
 interface OrchestratorHeartbeatSectionProps {
   orchConfig: OrchestratorConfig | null
-  connectedChannels: ConnectedChannel[]
   onHeartbeatChange: HeartbeatChange
   heartbeatRunning: boolean
   lastHeartbeatResult: any
@@ -31,7 +39,7 @@ interface OrchestratorHeartbeatSectionProps {
 }
 
 export function OrchestratorHeartbeatSection(props: OrchestratorHeartbeatSectionProps) {
-  const { orchConfig, connectedChannels, onHeartbeatChange, heartbeatRunning, lastHeartbeatResult, onRunNow } = props
+  const { orchConfig, onHeartbeatChange, heartbeatRunning, lastHeartbeatResult, onRunNow } = props
   const [heartbeatOpen, setHeartbeatOpen] = useState(false)
 
   return (
@@ -80,7 +88,6 @@ export function OrchestratorHeartbeatSection(props: OrchestratorHeartbeatSection
                   <>
                     <HeartbeatScheduleFields
                       heartbeat={orchConfig.heartbeat}
-                      connectedChannels={connectedChannels}
                       onHeartbeatChange={onHeartbeatChange}
                     />
                     <HeartbeatRunPanel
@@ -101,11 +108,10 @@ export function OrchestratorHeartbeatSection(props: OrchestratorHeartbeatSection
 
 interface HeartbeatScheduleFieldsProps {
   heartbeat: HeartbeatConfig
-  connectedChannels: ConnectedChannel[]
   onHeartbeatChange: HeartbeatChange
 }
 
-function HeartbeatScheduleFields({ heartbeat, connectedChannels, onHeartbeatChange }: HeartbeatScheduleFieldsProps) {
+function HeartbeatScheduleFields({ heartbeat, onHeartbeatChange }: HeartbeatScheduleFieldsProps) {
   return (
     <>
       {/* Interval & Hours */}
@@ -155,7 +161,7 @@ function HeartbeatScheduleFields({ heartbeat, connectedChannels, onHeartbeatChan
         </div>
       </div>
 
-      {/* Timezone & Notification */}
+      {/* Timezone & where reports go */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label>Timezone</Label>
@@ -170,25 +176,13 @@ function HeartbeatScheduleFields({ heartbeat, connectedChannels, onHeartbeatChan
         <div className="space-y-2">
           <Label className="flex items-center gap-1">
             <MessageSquare className="h-3 w-3" />
-            Notification Channel
+            {REPORTS_LABEL}
           </Label>
-          <Select
-            value={heartbeat.notification_channel}
-            onValueChange={(v) => onHeartbeatChange('notification_channel', v)}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="in_app">In-App Notification</SelectItem>
-              {connectedChannels.map((ch) => (
-                <SelectItem key={ch.key} value={ch.key}>
-                  {ch.platform.charAt(0).toUpperCase() + ch.platform.slice(1)}
-                </SelectItem>
-              ))}
-              <SelectItem value="webhook">Webhook URL</SelectItem>
-            </SelectContent>
-          </Select>
+          <p className="text-sm text-muted-foreground">
+            {REPORTS_LEAD}{' '}
+            <Link href={NOTIFICATION_SETTINGS_HREF} className="underline">{REPORTS_LINK}</Link>{' '}
+            {REPORTS_TAIL}
+          </p>
         </div>
       </div>
 

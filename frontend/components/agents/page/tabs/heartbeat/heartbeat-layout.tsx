@@ -10,7 +10,7 @@ import type { ReactNode } from 'react'
 import { Activity } from 'lucide-react'
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { READABLE_CLASS } from '../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 import { HEARTBEAT_HINT, HEARTBEAT_TITLE } from './heartbeat-copy'
 
 /** The main column's card: the tab's title and hint, then what it is given. */

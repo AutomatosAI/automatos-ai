@@ -22,6 +22,7 @@ from services.onboarding_state import public_snapshot
 from services.plan_tiers import exposure_for_workspace
 from services.workspace_view import ai_providers_or_none, masked_settings, webhook_fields
 from services.harness_mode import harness_settings_view, merge_harness_update, validate_harness_update
+from services.heartbeats.orchestrator_schedule import apply_saved_heartbeat
 from api.orchestrator_model_check import validate_orchestrator_model
 from services.orchestrator_auto_agent import (
     AUTO_CONFIG_FIELDS,
@@ -592,7 +593,6 @@ _VALID_COMMUNICATION_STYLES = {"concise", "balanced", "detailed"}
 _VALID_PROACTIVE_LEVELS = {"silent", "notify", "act_notify", "autonomous"}
 _VALID_THINKING_LEVELS = {"off", "low", "medium", "high"}  # the dial (core.llm.reasoning_request.THINKING_LEVELS)
 _VALID_HEARTBEAT_INTERVALS = {15, 30, 60, 120, 240, 480, 1440, 10080}
-_VALID_NOTIFICATION_CHANNELS = {"in_app", "webhook", "telegram", "slack"}
 
 _ORCHESTRATOR_DEFAULTS = {
     "personality_mode": "friendly",
@@ -608,7 +608,6 @@ _ORCHESTRATOR_DEFAULTS = {
         "active_hours_end": "20:00",
         "timezone": "UTC",
         "checklist": "- Check agent health status\n- Review pending webhook failures\n- Summarize today's activity",
-        "notification_channel": "in_app",
     },
     # PRD-263 US-016: the one schedule and the mode a workspace with nothing stored reads.
     "harness": harness_settings_view(None),
@@ -766,8 +765,7 @@ def save_orchestrator_settings(
             "active_hours_start": "08:00",
             "active_hours_end": "20:00",
             "timezone": "America/New_York",
-            "checklist": "- Check agent health...",
-            "notification_channel": "in_app"
+            "checklist": "- Check agent health..."
         },
         "harness": {"mode": "report_only"}
     }
@@ -810,6 +808,7 @@ def save_orchestrator_settings(
         logger.exception("Failed to sync orchestrator settings to Auto agent for workspace %s", ctx.workspace_id)
 
     db.commit()
+    apply_saved_heartbeat(str(ctx.workspace_id), settings)  # best effort; the leader's tick applies it within a minute
 
     logger.info("Updated orchestrator settings for workspace %s", workspace.id)
 
@@ -861,11 +860,11 @@ def _validate_orchestrator_payload(payload: Dict[str, Any]) -> None:
 
 
 def _validate_heartbeat(hb: Dict[str, Any]) -> None:
-    """400 on a heartbeat interval or channel outside its vocabulary, or an active hour not HH:MM."""
+    """400 on a heartbeat interval outside its vocabulary, or an active hour not HH:MM. Reports go
+    where Notifications sends "Heartbeat complete" (PRD-293 D19), so a ``notification_channel`` key
+    is never checked: an older client's value is kept as sent and read by nothing."""
     if "interval_minutes" in hb and hb["interval_minutes"] not in _VALID_HEARTBEAT_INTERVALS:
         raise HTTPException(400, f"heartbeat.interval_minutes must be one of {_VALID_HEARTBEAT_INTERVALS}")
-    if "notification_channel" in hb and hb["notification_channel"] not in _VALID_NOTIFICATION_CHANNELS:
-        raise HTTPException(400, f"heartbeat.notification_channel must be one of {_VALID_NOTIFICATION_CHANNELS}")
     # Validate time format (HH:MM)
     for field in ("active_hours_start", "active_hours_end"):
         val = hb.get(field)

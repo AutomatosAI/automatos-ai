@@ -170,10 +170,11 @@ class _Route:
     target: Optional[str]
 
 
-def _route_for(
+def route_for(
     db: Session, workspace_id: str, platform: str, explicit_target: Optional[str],
 ) -> Optional[_Route]:
-    """The route for ``platform`` in the workspace, or None when not connected."""
+    """The route for ``platform`` in the workspace, or None when not connected. Reads only:
+    Settings → Notifications asks it which outside destinations can deliver."""
     loaded = _load_connection(db, workspace_id, platform)
     if loaded is None:
         legacy = _legacy_integration_config(db, workspace_id, platform)
@@ -245,7 +246,7 @@ async def send_to_channel(
     except UnknownPlatform as exc:
         return SendResult(ok=False, latency_ms=0, error=str(exc), retryable=False)
 
-    route = _route_for(db, ws_str, platform, target)
+    route = route_for(db, ws_str, platform, target)
     if route is None:
         return SendResult(
             ok=False,

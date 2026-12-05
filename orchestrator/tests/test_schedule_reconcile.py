@@ -273,7 +273,10 @@ class TestTick:
         )
         monkeypatch.setattr(
             hbmod, "get_heartbeat_service",
-            lambda: SimpleNamespace(reconcile_agent_heartbeats=lambda _db: {"added": 0, "removed": 2, "changed": 0}),
+            lambda: SimpleNamespace(
+                reconcile_agent_heartbeats=lambda _db: {"added": 0, "removed": 2, "changed": 0},
+                reconcile_orchestrator_heartbeats=lambda _db: {"added": 1, "removed": 0, "changed": 1},
+            ),
         )
         import services.playbook_scheduler as pbmod
         monkeypatch.setattr(
@@ -286,6 +289,8 @@ class TestTick:
         assert out == {
             "tasks": {"added": 1, "removed": 0, "skipped": False},
             "heartbeats": {"added": 0, "removed": 2, "changed": 0},
+            # PRD-293 US-106: the orchestrator heartbeat's orch_hb_* jobs, from the saved blocks.
+            "orchestrator_heartbeats": {"added": 1, "removed": 0, "changed": 1},
             "playbooks": {"added": 1, "changed": 0, "removed": 0},
             # PRD-251 D10 (US-306): scheduled social posts' one-shot jobs.
             "socials": {"added": 2, "moved": 0, "removed": 1},

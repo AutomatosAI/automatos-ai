@@ -39,7 +39,7 @@ Today's heartbeats keep running unchanged.
    instead set `PROACTIVE_MODE_DEFAULT=shadow` in `envs/api.local` and restart; a stored row wins over it. Workspaces
    are off until their own switch is on, so this alone changes nothing.
 
-2. **The workspace switch.** As an owner or admin of the workspace, in **Settings → Orchestrator → Proactive Auto**,
+2. **The workspace switch.** As an owner or admin of the workspace, in **Settings → Auto → Acting on its own**,
    or:
 
    ```http
@@ -51,7 +51,7 @@ Today's heartbeats keep running unchanged.
    `{"enabled": true, "caps": {"max_model_runs_per_day": 12}}`.
 
 3. **The heartbeats.** Check-ins ride the heartbeat schedule, so something must fire:
-   - Auto's workspace check-in needs the orchestrator heartbeat on (Settings → Orchestrator → Enable Heartbeat) at
+   - Auto's workspace check-in needs the orchestrator heartbeat on (Settings → Auto → Enable Heartbeat) at
      Proactive Behavior Level **Silent** or **Notify Only**.
    - An agent's heartbeat converts by default unless its config has `auto_act` set; set `"mode": "check_in"` explicitly
      with `PUT /api/heartbeat/agents/{agent_id}/config` to convert one that acts. Claude Code agents don't convert.
@@ -95,8 +95,12 @@ From widest to narrowest. Each takes effect at the next run start, without a res
 | `CALIBRATION_ENABLED=false` (restart) | Calibration routes 404, nothing shows |
 | `PROACTIVE_MAX_SUGGESTION_PUSHES_PER_DAY=0` (restart) | No `suggestion_ready` bell rows |
 
-The spend ceiling (`SPEND_CEILING_USD`, `services/daily_spend_guard.py`) also refuses check-ins and Starts when
-reached, and only credits beyond the trial pay for check-ins on the hosted edition.
+The daily spend limit (`services/daily_spend_guard.py`) also refuses check-ins and Starts once a workspace's spend
+in the spend day reaches it, and only credits beyond the trial pay for check-ins on the hosted edition. There is no
+limit unless an operator sets one: the setting `llm_cost_audit.spend_ceiling_usd` (seeded empty) is read first,
+then `SPEND_CEILING_USD` (0 or unset is no limit); 0 on the setting is no limit too. The spend day starts at
+`SPEND_DAY_START_HOUR` in `SPEND_TIMEZONE`. A system admin reads the limit in force, where it comes from, the
+workspace's spend so far and when the spend day ends at `GET /api/kpi/daily-spend`.
 
 ## What to watch in the logs
 

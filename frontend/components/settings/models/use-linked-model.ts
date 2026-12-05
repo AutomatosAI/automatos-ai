@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-287 §4.5 "Links" — `/settings?tab=models&model=<key>` opens that model's details in "All models".
+ * PRD-287 §4.5 "Links" — `/settings/models?model=<key>` opens that model's details in "All models".
  * The key is `<serving provider>:<model id>` (the old Marketplace's route key, carried by
  * `lib/settings/models-links.ts`) or a bare model id. A model id can itself hold a colon
  * (`llama3:8b`), so a key read as a route that finds nothing is looked up once more as a bare id.

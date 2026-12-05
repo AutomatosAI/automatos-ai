@@ -294,12 +294,19 @@ def seed_system_settings(db: Session):
         },
         {
             "category": SettingCategory.LLM_COST_AUDIT.value,
-            "key": "daily_budget_alert_usd",
-            "default_value": "20.00",
+            "key": "spend_ceiling_usd",
+            "default_value": "",
             "value_type": "number",
-            "description": "Log a CRITICAL alert when daily LLM spend exceeds this (USD).",
+            "description": (
+                "Daily spend limit (USD) for each workspace, counted over the spend day "
+                "(SPEND_DAY_START_HOUR in SPEND_TIMEZONE). Empty: none set here, and "
+                "SPEND_CEILING_USD applies (0 or unset is no limit). 0: no limit. Once a "
+                "workspace's spend reaches it, new board tickets, Missions that would start "
+                "without a person's approval, and Proactive Auto's check-ins and Starts wait "
+                "until the next spend day; running work and chat are not stopped."
+            ),
             "is_required": False,
-            "validation_rules": {"min": 1.00, "max": 500.00, "step": 1.00},
+            "validation_rules": {"min": 0, "step": 1.00},
         },
     ])
 

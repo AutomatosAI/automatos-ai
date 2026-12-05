@@ -43,6 +43,7 @@ import logging
 from typing import Any, Optional, Tuple
 
 from core import editions
+from core.settings_links import SECTION_BILLING, settings_section_href
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +80,9 @@ def assignable_tiers(tiers: Optional[dict] = None) -> dict:
 ENTRY_PLAN = "basic"
 # Beside every plan price until paid plans open (facts sheet §4: beta pricing).
 BETA_PRICE_LABEL = "beta"
-# The in-app page where an owner buys a plan (the Billing tab, PRD-265 US-011).
-BILLING_SETTINGS_PATH = "/settings?tab=billing"
+# The query parameter that preselects a plan on Settings → Billing, where an owner buys one
+# (PRD-265 US-011; the section's address, PRD-293 §4.3).
+PLAN_PARAM = "plan"
 
 
 def _tier_or_entry(plan: Optional[str], tiers: Optional[dict] = None) -> dict:
@@ -139,11 +141,11 @@ def is_self_serve(plan: str, tiers: Optional[dict] = None) -> bool:
 
 
 def purchase_path(plan: str, tiers: Optional[dict] = None) -> Optional[str]:
-    """Where the owner buys ``plan`` in the app (the Billing tab, plan preselected),
+    """Where the owner buys ``plan`` in the app (Settings → Billing, plan preselected),
     or None for a plan that isn't sold self-serve."""
     if not is_self_serve(plan, tiers):
         return None
-    return f"{BILLING_SETTINGS_PATH}&plan={plan}"
+    return settings_section_href(SECTION_BILLING, {PLAN_PARAM: plan})
 
 
 def plan_limits_for_tier(

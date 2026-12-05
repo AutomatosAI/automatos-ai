@@ -88,7 +88,7 @@ Related:
 
 | Place | What it shows |
 |---|---|
-| **Settings → Billing** (`/settings?tab=billing`) | Plan, status, renewal date, balance by bucket, the plan picker, top-up, the card on file, invoices (PDF), cancel/resume, the ledger and usage by model. Members see the plan and balance; owners and admins can buy and manage. |
+| **Settings → Billing** (`/settings/billing`) | Plan, status, renewal date, balance by bucket, the plan picker, top-up, the card on file, invoices (PDF), cancel/resume, the ledger and usage by model. Members see the plan and balance; owners and admins can buy and manage. |
 | **Header** | The credit balance pill: amber when low, "Paused" at zero. |
 | **Chat** | The paused banner, with "Top up" or "Add your own key". |
 | **Notifications** | Running low, run out, payment failed, plan ended, Business offered. |

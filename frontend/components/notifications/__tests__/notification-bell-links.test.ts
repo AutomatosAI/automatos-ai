@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
-import { linkFor } from '@/components/notifications/notification-bell'
+import { NOTIFICATION_SETTINGS_HREF, linkFor } from '@/components/notifications/notification-bell'
 import { sectionFromPath } from '@/lib/command-center/sections'
 import type { NotificationRow } from '@/hooks/use-notifications-api'
 
@@ -100,9 +100,13 @@ describe('PRD-227 US-003 — bell deep-link drift guard', () => {
   })
 
   it('PRD-287 US-406: a key that stopped working or a retired model opens Settings → Models', () => {
-    expect(linkFor(row('model_key', 'openai'))).toBe('/settings?tab=models')
-    expect(linkFor(row('model', 'anthropic'))).toBe('/settings?tab=models')
-    expect(linkFor(row('model_key'))).toBe('/settings?tab=models')
+    expect(linkFor(row('model_key', 'openai'))).toBe('/settings/models')
+    expect(linkFor(row('model', 'anthropic'))).toBe('/settings/models')
+    expect(linkFor(row('model_key'))).toBe('/settings/models')
+  })
+
+  it("PRD-293 §4.3: the footer's notification settings open Settings → Notifications at its own address", () => {
+    expect(NOTIFICATION_SETTINGS_HREF).toBe('/settings/notifications')
   })
 
   it('PRD-291 US-111: an agent notice opens the agent page, or the roster without an id', () => {

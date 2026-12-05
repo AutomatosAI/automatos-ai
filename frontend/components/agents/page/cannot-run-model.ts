@@ -14,7 +14,7 @@ import { goToProviderFor, moveAgentToFix, moveToFix } from '@/components/setting
 import { KEY_REASONS } from '@/components/settings/models/agents/agent-move-types'
 import type { AgentCannotRun, CannotRunRead } from '@/components/settings/models/agents/agent-move-types'
 import { canonicalProvider } from '@/lib/api/model-policy'
-import { SETTINGS_MODELS_PATH, providerBlockAnchor } from '@/lib/settings/models-links'
+import { settingsProviderBlockPath } from '@/lib/settings/models-links'
 import type { Workspace } from '@/components/workspace-provider'
 import { STATUS_ACTIVE, STATUS_ERROR, STATUS_PAUSED } from './agent-page-copy'
 
@@ -79,7 +79,7 @@ function modelFixes(entry: AgentCannotRun, who: FixPermission): CannotRunFix[] {
       kind: 'link',
       label: goToProviderFor(entry.provider_label),
       ariaLabel: goToProviderFor(entry.provider_label),
-      href: `${SETTINGS_MODELS_PATH}#${providerBlockAnchor(canonicalProvider(entry.provider))}`,
+      href: settingsProviderBlockPath(canonicalProvider(entry.provider)),
     }]
     : []
   return [...move, ...link]

@@ -15,9 +15,9 @@ import { useSessionModeOn } from '@/components/agents/use-session-mode'
 import { agentQueryKeys } from '@/hooks/use-agent-api'
 import { agentHref } from '@/lib/agents/agent-address'
 import { apiClient } from '@/lib/api-client'
-import { DraftRefusal, refusalOf } from '../draft/draft-model'
-import { useDraft, useDraftPart } from '../draft/draft-registry'
-import { useLeaveNavigate } from '../draft/leave-guard'
+import { DraftRefusal, refusalOf } from '@/components/shared/page/draft/draft-model'
+import { useDraft, useDraftPart } from '@/components/shared/page/draft/draft-registry'
+import { useLeaveNavigate } from '@/components/shared/page/draft/leave-guard'
 import { PART_LABEL, REQUIRED_MESSAGES, notCreated } from './new-agent-copy'
 import { EMPTY_NEW_AGENT, createAgentPayload, createdAgentIdOf, hasValues, missingFields } from './new-agent-model'
 import type { NewAgentValues, RequiredField } from './new-agent-model'
@@ -110,7 +110,7 @@ export function useNewAgent(): NewAgentState {
   }, [create])
 
   useDraftPart({
-    id: PART_ID, tab: NO_TABS, label: PART_LABEL,
+    id: PART_ID, area: NO_TABS, label: PART_LABEL,
     dirty: created === null && hasValues(values),
     save: () => attempt(false),
     discard: () => setValues(EMPTY_NEW_AGENT),

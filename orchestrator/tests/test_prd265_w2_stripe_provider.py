@@ -75,7 +75,7 @@ def test_parse_webhook_with_a_bad_signature_raises_signature_error():
 
 def _request(**overrides) -> CheckoutRequest:
     base = dict(workspace_id="ws-1", customer_id="cus_1", kind=KIND_PLAN, price_id="price_pro",
-               return_url="https://app.automatos.ai/settings?tab=billing&checkout=return")
+               return_url="https://app.automatos.ai/settings/billing?checkout=return")
     base.update(overrides)
     return CheckoutRequest(**base)
 
@@ -83,7 +83,7 @@ def _request(**overrides) -> CheckoutRequest:
 def test_checkout_params_is_an_in_page_elements_session_with_a_return_url():
     params = checkout_params(_request())
     assert params["ui_mode"] == UI_MODE == "elements"
-    assert params["return_url"] == "https://app.automatos.ai/settings?tab=billing&checkout=return"
+    assert params["return_url"] == "https://app.automatos.ai/settings/billing?checkout=return"
 
 
 def test_checkout_params_never_carries_hosted_checkout_fields():

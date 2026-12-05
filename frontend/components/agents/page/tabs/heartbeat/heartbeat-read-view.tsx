@@ -1,7 +1,7 @@
 'use client'
 
 /** PRD-291 US-108 — the Heartbeat settings as text, for a viewer. */
-import { ReadOnlyValue } from '../../tab-parts'
+import { ReadOnlyValue } from '@/components/shared/page/page-parts'
 import * as copy from './heartbeat-copy'
 import { INTERVAL_OPTIONS, REPORT_TO_AUTO, REPORT_TO_WEBHOOK, reportChoiceOf } from './heartbeat-model'
 import type { HeartbeatConfig } from './heartbeat-model'

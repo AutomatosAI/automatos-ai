@@ -212,16 +212,16 @@ The channel-management router is mounted at `/api/channels`. The API module is p
 
 ### Driver-mediated configuration and verification
 
-The API imports `ConnectivityMode`, `DriverNotConfigured`, `UnknownPlatform`, `VerifyResult`, `get_driver`, and `list_platforms` from `channels.drivers`. It defines required configuration keys for platforms including Telegram, Slack, Discord, and WhatsApp. [orchestrator/api/channels.py:29-36](), [orchestrator/api/channels.py:162-174]()
+The API imports `ConnectivityMode`, `DriverNotConfigured`, `UnknownPlatform`, `VerifyResult`, `get_driver`, and `list_platforms` from `channels.drivers`. It holds no platform list of its own: connect validates a platform and its required fields against the registered driver, and `GET /api/channels/platforms` lists the drivers, so a platform can be connected exactly when it has a driver. [orchestrator/api/channels.py:29-36](), [orchestrator/api/channels.py:237-258](), [orchestrator/api/channels.py:579-605]()
 
 `_save_verify_outcome()` updates a connection’s status to `active` on successful verification or `error` on failure. It also records verification time when successful, saves the latest error, merges returned and extra metadata, and commits the change; persistence failures are logged and rolled back. [orchestrator/api/channels.py:95-148]()
 
 `_webhook_url_for()` reads the workspace’s `webhook_key` and builds a URL using the configured public API host and the `/api/webhooks/ws/{key}` path. It returns `None` if no key is provisioned. [orchestrator/api/channels.py:48-78]()
 
-The settings UI represents channel connections with platform, status, connectivity mode, webhook URL, verification and activity information, and configuration. Its platform list includes WhatsApp, Telegram, Slack, Discord, Teams, Google Chat, Signal, iMessage, IRC, Matrix, and LINE; the displayed list is not itself proof that every platform has a runtime adapter in `ChannelManager`. [frontend/components/settings/ChannelsSettingsTab.tsx:14-25](), [frontend/components/settings/ChannelsSettingsTab.tsx:27-136](), [orchestrator/channels/manager.py:139-145]()
+The settings UI draws one card per platform `GET /api/channels/platforms` serves (Discord, Slack, Telegram, Webhook URL and WhatsApp today), with the fields and modes each driver declares. A stored channel whose platform has no driver is listed apart as no longer available and can be removed. [frontend/components/settings/ChannelsSettingsTab.tsx](), [frontend/components/settings/channels/use-channels.ts](), [frontend/components/settings/channels/unavailable-channels.tsx]()
 
-The UI exposes webhook and polling choices for Telegram. Its `defaultModeFor()` helper selects polling for local installations when polling is supported and otherwise uses the platform’s first listed mode; `needsPublicUrlLocally()` identifies local platforms that lack the polling path. [frontend/components/settings/ChannelsSettingsTab.tsx:138-174]()
+The UI offers a choice of mode for a platform whose driver declares more than one (Telegram: webhook and polling). Its `defaultModeFor()` helper selects polling for local installations when the platform can poll and otherwise the driver's default mode; `needsPublicUrlLocally()` identifies local platforms that cannot poll. [frontend/components/settings/channels/channel-platforms.ts]()
 
-Sources: [orchestrator/api/channels.py:5-10](), [orchestrator/api/channels.py:29-51](), [orchestrator/api/channels.py:67-78](), [orchestrator/api/channels.py:95-148](), [orchestrator/api/channels.py:162-174](), [frontend/components/settings/ChannelsSettingsTab.tsx:14-25](), [frontend/components/settings/ChannelsSettingsTab.tsx:27-136](), [frontend/components/settings/ChannelsSettingsTab.tsx:138-174](), [orchestrator/channels/manager.py:139-145]()
+Sources: [orchestrator/api/channels.py:5-10](), [orchestrator/api/channels.py:29-51](), [orchestrator/api/channels.py:237-258](), [orchestrator/api/channels.py:579-605](), [frontend/components/settings/ChannelsSettingsTab.tsx](), [frontend/components/settings/channels/channel-platforms.ts]()
 
 ---

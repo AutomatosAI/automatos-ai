@@ -6,17 +6,18 @@
  * Runtime choice where session mode is on. Create agent and any error line come after both columns, last in
  * reading order at every width. The agent opens on General with every tab available.
  *
- * It sits inside the page's `DraftProvider` and `LeaveGuard` (so `useDraftPart` and `useLeaveNavigate`
+ * It sits inside the page's `AgentDraftProvider` and `AgentLeaveGuard` (so `useDraftPart` and `useLeaveNavigate`
  * work), but outside any open agent: `useAgentPage()` and `useSettingsDraft()` are not available here.
  * A viewer is not offered the form (§4.7, US-108).
  */
 import Link from 'next/link'
-import { Loader2, Lock, Plus } from 'lucide-react'
+import { Loader2, Plus } from 'lucide-react'
 
+import { TabColumns } from '@/components/shared/page/columns'
+import { ReadOnlyLine } from '@/components/shared/page/read-only-line'
 import { Button } from '@/components/ui/button'
 import { ROSTER_HREF } from '@/lib/agents/agent-address'
-import { BACK_TO_ROSTER, READ_ONLY } from './agent-page-copy'
-import { TabColumns } from './tab-layout'
+import { BACK_TO_ROSTER } from './agent-page-copy'
 import { CategoryPicker } from './new-agent/category-picker'
 import {
   CANCEL, CREATE_AGENT, CREATING, NEW_AGENT_INTRO, NEW_AGENT_TITLE, OPENS_ON_GENERAL, REQUIRED_MESSAGES,
@@ -45,12 +46,9 @@ function NewAgentHeader() {
 
 function ViewerLine() {
   return (
-    <div role="status" data-testid="new-agent-read-only"
-      className="flex flex-wrap items-center gap-2.5 rounded-lg border border-info/40 bg-info/10 px-3.5 py-2.5 text-sm text-foreground">
-      <Lock className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
-      {READ_ONLY}
+    <ReadOnlyLine testId="new-agent-read-only" className="flex-wrap">
       <Link href={ROSTER_HREF} className="font-medium underline underline-offset-2">{BACK_TO_ROSTER}</Link>
-    </div>
+    </ReadOnlyLine>
   )
 }
 

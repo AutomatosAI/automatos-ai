@@ -4,7 +4,8 @@ On the local edition it sent the owner to "Settings > Billing & Plans" (#88), pu
 card on "ATLAS", a helper the workspace never had (#89), said Automatos was cloud
 based with logins and a Team Management page (#92), and explained a setup step it
 had made up with computer vision (#99). Its prompt now says which edition it runs
-in, what Settings holds and who the helpers are, and that anything else about the
+in, what Settings holds (its sections, held to the web app's section list) and who the
+helpers are, and that anything else about the
 product is something it doesn't know. The ATOM path, which skips the sections,
 says the same.
 """
@@ -19,7 +20,7 @@ import pytest
 from sqlalchemy import text
 
 ORCH = Path(__file__).resolve().parents[1]
-SETTINGS_PANEL = ORCH.parent / "frontend" / "components" / "settings" / "SettingsPanel.tsx"
+SECTION_LIST = ORCH.parent / "frontend" / "lib" / "settings" / "sections.ts"
 
 
 @pytest.fixture
@@ -53,8 +54,12 @@ def test_the_local_edition_says_it_has_no_logins_plans_or_billing(edition):
     facts = edition_facts()
     assert "local edition" in facts and "no sign-in, accounts, teams, plans or billing" in facts   # #92
     assert "nothing runs in a cloud" in facts and "no logins to give anyone" in facts
-    assert "Settings has these tabs: Profile, Session mode, Orchestrator," in facts
-    assert "There is no Billing, Plans or Team Management tab." in facts                        # #88
+    # PRD-293 §4.1: its one person is the operator, so the Platform group follows the owner's; no Developer group.
+    assert ("Settings has these sections: Profile, Notifications, Phones & devices, Theme, Auto, Models, Modules, "
+            "Themes, Channels, Credentials, Voice, Socials, Prompts, Limits, Logging, Blocked actions, Icons, "
+            "Session mode, ") in facts
+    assert "About. There is no Billing, Plans or Team Management section." in facts                # #88
+    assert "API keys" not in facts and "Webhooks" not in facts and "Widget" not in facts
 
 
 def test_the_hosted_edition_says_people_sign_in_and_the_plan_sets_the_helpers(edition):
@@ -63,30 +68,45 @@ def test_the_hosted_edition_says_people_sign_in_and_the_plan_sets_the_helpers(ed
     edition(False)
     facts = edition_facts()
     assert "hosted edition" in facts and "signs in with their own account" in facts
-    assert "Settings has these tabs: Orchestrator, Webhooks," in facts and "Profile" not in facts
-    # PRD-265 W2: hosted Settings has a Billing tab, so Auto sends the owner there, not nowhere.
-    assert "Widget SDK, API keys, Billing." in facts and "There is no Billing" not in facts
-    # The workspace's API keys (widget and server) are hosted only; the model keys are in both, on Models
-    # (PRD-287: the tab was "Model keys").
-    assert "Webhooks, Models, Credentials" in facts and "Model keys" not in facts
-    assert "There is no Plans or Team Management tab: the plan, the credits and payments are on the Billing tab." in facts
+    # PRD-265 W2: hosted Settings has Billing, so Auto sends the owner there, not nowhere. The model keys are
+    # on Models (PRD-287: once "Model keys"); the Platform group is Automatos staff's, never an owner's.
+    assert ("Settings has these sections: Profile, Notifications, Phones & devices, Theme, Auto, Models, Modules, "
+            "Themes, Billing, Channels, Credentials, Voice, Socials, API keys, Webhooks, Widget.") in facts
+    assert "There is no Billing" not in facts and "Model keys" not in facts and "Prompts" not in facts
+    assert ("There is no Plans or Team Management section: the plan, the credits and payments are on the "
+            "Billing section.") in facts
 
 
-def test_the_settings_tabs_are_the_pages_own():
-    from modules.context.sections.product_facts import (
-        CLOUD_SYNC_TAB, HOSTED_SETTINGS_TABS, LOCAL_SETTINGS_TABS, SETTINGS_TABS,
-    )
+def _section_list() -> list:
+    """``(id, group, label, edition)`` of every section the web app's list holds, in its order."""
+    page = SECTION_LIST.read_text(encoding="utf-8")
+    entries = re.findall(r"\{ id: '([a-z-]+)', group: '([a-z]+)', label: '([^']+)'.*?edition: '([a-z-]+)'", page, re.S)
+    assert len(entries) == len(set(entry[0] for entry in entries)) >= 24
+    return entries
 
-    page = SETTINGS_PANEL.read_text(encoding="utf-8")
-    labels = set(re.findall(r"label: '([^']+)'", page))
-    local_only = set(re.findall(r"isLocal \? \[\{ value: '[^']+', label: '([^']+)'", page))
-    assert labels - {"System Settings"} == {*LOCAL_SETTINGS_TABS, *SETTINGS_TABS, *HOSTED_SETTINGS_TABS}
-    # PRD-277 US-704: Automatos Cloud is gated by its own hook (where the install syncs), not by isLocal.
-    assert local_only == set(LOCAL_SETTINGS_TABS) - {CLOUD_SYNC_TAB}
-    assert not [label for label in labels if re.search(r"plan|team", label, re.I)]
-    # Billing is the hosted edition's only (PRD-265 W2): the local edition's tab set leaves it out.
-    local_set = re.search(r"LOCAL_EDITION_SETTINGS_TABS[^=]*= new Set\(\[(.*?)\]\)", page, re.S).group(1)
-    assert "'billing'" not in local_set and "'profile'" in local_set
+
+def _labels(entries: list, group: str, edition: str = "all") -> tuple:
+    return tuple(label for _id, in_group, label, gate in entries if in_group == group and gate == edition)
+
+
+def test_the_settings_sections_are_the_lists_own():
+    """PRD-293 §4.1: each name Auto is given, its group and its edition gate, as the section list has them."""
+    from modules.context.sections import product_facts as facts
+
+    entries = _section_list()
+    assert _labels(entries, "you") == facts.YOU_SECTIONS
+    assert _labels(entries, "workspace") == facts.WORKSPACE_SECTIONS
+    assert _labels(entries, "workspace", "billing") == (facts.BILLING_SECTION,)
+    assert _labels(entries, "connections") == facts.CONNECTIONS_SECTIONS
+    assert _labels(entries, "developer", "developer") == facts.DEVELOPER_SECTIONS
+    assert _labels(entries, "platform", "session-mode") == (facts.SESSION_MODE_SECTION,)
+    assert _labels(entries, "platform", "cloud-sync") == (facts.CLOUD_SYNC_SECTION,)
+    # In list order: the always-there Platform sections, Session mode and Cloud sync where they apply, About.
+    platform = tuple(label for _id, group, label, _gate in entries if group == "platform")
+    assert facts.operator_sections(True, True) == platform
+    every = {label for _id, _group, label, _gate in entries}
+    assert set(facts.owner_sections(True, True)) | set(platform) == every
+    assert not [label for label in every if re.search(r"plan|team", label, re.I)]
 
 
 def test_the_helpers_are_the_agents_page_and_nobody_else(shop):

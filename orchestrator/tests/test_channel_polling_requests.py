@@ -64,6 +64,7 @@ class _Driver:
     """A polling-capable driver that records every platform call."""
 
     calls: list = []
+    required_config = (("bot_token", "Bot Token", ""),)
 
     def default_mode(self):
         return ConnectivityMode.POLLING

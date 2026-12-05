@@ -16,7 +16,7 @@
  */
 import { SESSION_AGENT_MODEL_LINE } from '@/components/agents/agent-model-field'
 import { useCliAvailability, type RuntimeFields } from '@/components/agents/runtime-section'
-import { READABLE_CLASS } from '../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 import { CliFields } from './cli-fields'
 import type { SetRuntimeField } from './model-tab-model'
 import { WorkspaceFolderField } from './workspace-folder-field'

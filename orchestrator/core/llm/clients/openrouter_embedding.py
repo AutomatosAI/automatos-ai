@@ -150,7 +150,7 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
         if client is None:
             raise ValueError(
                 "OpenRouter API key not configured. "
-                "Set OPENROUTER_API_KEY or configure in Settings > General"
+                "Set OPENROUTER_API_KEY or configure it in Settings → Models"
             )
 
         # Truncate based on model context length

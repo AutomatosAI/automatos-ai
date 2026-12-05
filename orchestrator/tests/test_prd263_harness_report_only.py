@@ -263,7 +263,7 @@ async def test_a_disabled_workspace_is_skipped_by_the_tick_trigger_and_sweep(wor
     finally:
         s.close()
     assert (status["status"], status["message"]) == ("disabled", DISABLED_MESSAGE)
-    assert "Report only" in DISABLED_MESSAGE and "Settings > Orchestrator" in DISABLED_MESSAGE
+    assert "Report only" in DISABLED_MESSAGE and "Settings → Auto" in DISABLED_MESSAGE  # PRD-293 §4.2
     # Auto is told nothing ran, not that a run was triggered.
     assert reply == {"success": True, "data": {"status": "disabled", "message": DISABLED_MESSAGE}}
     assert workspace not in await _swept(monkeypatch)

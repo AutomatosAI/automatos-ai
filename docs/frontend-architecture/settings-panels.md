@@ -152,6 +152,10 @@ Sources: [frontend/components/settings/SettingsPanel.tsx:1-26](), [frontend/comp
 
 `resetToDefaults(category?)` calls `resetSettingsToDefaults(category)`, reports success or failure, and reloads the settings afterward. The initial load is triggered by `useEffect` when the component mounts [frontend/components/settings/SystemSettingsTab.tsx:111-131]().
 
+**Secrets (PRD-293 §4.7).** No system-settings route sends the value of a row marked `is_sensitive`, nor its default: every row answered carries `is_set` (whether it holds a value), `set_at` (when a person last saved it, from a screen or through Auto's settings tool) and `set_by_name` (who). Code inside the server reads a secret from the row as before. A secret is saved on its own: `saveSecret(id, value)` sends one bulk-update item, and `removeSecret(id)` sends `{"id": <id>, "remove": true}`, the only request that empties a secret (refused with 422 for any other row). A bulk update that sends a secret empty keeps its value, and a row whose value does not change is not written. The Voice sub-tab shows each Retell secret as Set or Not set, with Replace (an empty field with its own Save key) and Remove (asks once); its Save sends the switch and the agent id only [frontend/components/settings/VoiceSecretRow.tsx](), [orchestrator/api/system_settings.py]().
+
+**Reset (PRD-293 US-108).** `POST /api/system-settings/reset-to-defaults?category=` returns to its default every row of the category that has a default and is not at it already, never a secret. Each row it changes loses `set_at` and `set_by` and gets one record in `audit_logs` (action `system_setting.reset`, the key, its value before and after; read in Command Center → Governance). It answers the rows it changed. `GET /api/system-settings/reset-preview?category=` lists the same rows, each with its value and its default, and changes nothing; who may reset may ask [orchestrator/api/system_settings.py]().
+
 ### Diagram: System settings read and write flow
 
 ```mermaid

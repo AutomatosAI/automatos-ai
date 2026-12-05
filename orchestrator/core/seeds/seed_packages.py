@@ -88,7 +88,7 @@ def _agent_members(slugs: list[str]) -> list[dict]:
 # The Shopify two-step, stated honestly once (D-connect truth, US-002 doctrine).
 _SHOPIFY_TWO_STEP_NOTE = (
     "Connect now for live store data. Then install the Automatos Shopify app — a "
-    "Site appears in Settings → Widget SDK, and turning on sync unlocks your "
+    "Site appears in Settings → Widget, and turning on sync unlocks your "
     "Knowledge Graph + widgets."
 )
 

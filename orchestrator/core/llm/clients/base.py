@@ -361,7 +361,7 @@ class DeterministicEmbeddingProvider(BaseEmbeddingProvider):
         self.client = None
         logger.warning(
             f"Using DeterministicEmbeddingProvider ({dimension}d). "
-            "No semantic meaning - configure real provider in Settings > General > Embedding Provider"
+            "No semantic meaning - configure a real embedding provider in Settings → Models"
         )
     
     def _initialize_client(self):

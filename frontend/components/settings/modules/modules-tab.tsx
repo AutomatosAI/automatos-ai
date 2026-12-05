@@ -17,7 +17,7 @@ import { Package } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useWorkspace } from '@/components/workspace-provider'
 
-import { canManageThemes } from '../themes/theme-labels'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { AddModule } from './add-module'
 import { ModulesList } from './modules-list'
 
@@ -28,7 +28,7 @@ interface ModulesTabProps {
 
 export function ModulesTab({ isSystemAdmin = false }: ModulesTabProps) {
   const { workspace } = useWorkspace()
-  const canManage = canManageThemes(workspace?.role)
+  const canManage = isWorkspaceManager(workspace?.role)
 
   return (
     <Card>

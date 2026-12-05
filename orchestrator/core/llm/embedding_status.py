@@ -25,7 +25,7 @@ NO_EMBEDDING_PROVIDER = "no_embedding_provider"
 # What the owner reads, with the fix.
 OWNER_SENTENCE = (
     "Memory and knowledge search are off: no embedding provider. Add an embeddings key for your "
-    "embedding provider (OpenRouter, unless Settings → System Settings → Embeddings names another) in "
+    "embedding provider (OpenRouter, unless Settings → Models names another for the install) in "
     "Settings → Models, then restart the backend so memory picks it up."
 )
 

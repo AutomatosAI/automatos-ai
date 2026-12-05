@@ -6,7 +6,7 @@
  */
 import { useMemo } from 'react'
 
-import { READABLE_CLASS } from '../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 import { PREDEFINED_TIP } from './persona-copy'
 import { personaRefusal } from './persona-model'
 import type { AgentPersonaRead, PersonaChoice } from './persona-model'

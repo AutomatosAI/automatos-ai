@@ -116,7 +116,7 @@ workspace, the workspace has used its Auto Live minutes for the month, or the wo
 Auto Live needs a Retell account. On a server you run:
 
 - an admin enters the Retell API key, the webhook signing key and the Retell agent id, and turns on **Live voice
-  enabled**, in **Settings › System Settings › Voice**. Turning it off refuses new calls and silences the calls in
+  enabled**, on the install card of **Settings › Voice**. Turning it off refuses new calls and silences the calls in
   progress at once;
 - each workspace has its own switch, in **Settings › Voice › Auto Live**: an owner or admin turns it on or off
   (`PUT /api/workspaces/current/voice-live` underneath). A workspace is off until it is turned on there. The
