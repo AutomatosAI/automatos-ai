@@ -173,6 +173,7 @@ def _spoken_manager(factory: Any, runtime: Any, provider: str, model: str, resol
         api_key=resolved.api_key, top_p=agent.top_p, frequency_penalty=agent.frequency_penalty,
         presence_penalty=agent.presence_penalty, stop=agent.stop, timeout=agent.timeout,
         workload_identity=is_workload_identity(resolved),
+        reasoning_effort=agent.reasoning_effort,
     )
     return LLMManager(config=llm_config, workspace_id=workspace, agent_id=runtime.agent_id,
                       is_byok=resolved.is_byok)

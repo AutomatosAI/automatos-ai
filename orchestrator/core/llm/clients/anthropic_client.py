@@ -14,6 +14,7 @@ block that is empty or only whitespace, so a blank text block is left out.
 import asyncio
 import base64
 import dataclasses
+import functools
 import json
 import logging
 import threading
@@ -29,6 +30,9 @@ from .image_blocks import decoded_image
 from .shared_clients import shared_client
 from core.llm.anthropic_workspace import CACHE_SECONDS, workspace_for_key, workspace_headers
 from core.llm.no_key import no_key_sentence
+from core.llm.reasoning_anthropic import answer_blocks, replayed_answer, thinking_of, thinking_request
+from core.llm.reasoning_request import effort_for
+from core.llm.reasoning_retry import at_level, at_level_async
 
 try:
     import anthropic
@@ -56,6 +60,8 @@ _STREAM_ALL, _STREAM_SPOKEN, _STREAM_QUICK_ASK = "all", "spoken", "quick-ask"
 # The end of a stream's text on the queue between the reader thread and the event loop.
 _END = object()
 _MS = 1000
+# The route a refused thinking setting is logged under (core.llm.reasoning_retry).
+_ROUTE = "anthropic"
 
 
 def _left_out(why: str) -> Dict[str, Any]:
@@ -174,14 +180,26 @@ def _tool_use(call: Dict[str, Any]) -> Dict[str, Any]:
             "input": parsed if isinstance(parsed, dict) else {}}
 
 
-def _assistant_turn(content: Any, tool_calls: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _said(content: Any) -> List[Any]:
+    """What an assistant said before its tool calls, as blocks: a content list in the Messages
+    API's shape, a string that is not blank as one text block."""
+    if isinstance(content, list):
+        return _anthropic_content(content)
+    return [{"type": "text", "text": content}] if isinstance(content, str) and content.strip() else []
+
+
+def _assistant_turn(content: Any, tool_calls: List[Dict[str, Any]], answer: Any = None) -> Optional[Dict[str, Any]]:
     """An assistant message: its text and its tool calls as ``tool_use`` blocks. A content
     of None (or a list with nothing left) and no tool calls sends nothing, never the text
-    "None" (F186)."""
-    if tool_calls:
-        blocks = _anthropic_content(content) if isinstance(content, list) else (
-            [{"type": "text", "text": content}] if isinstance(content, str) and content.strip() else [])
-        return {"role": "assistant", "content": [*blocks, *(_tool_use(call) for call in tool_calls)]}
+    "None" (F186). An answer that thought (``answer``, the message's ``reasoning_blocks``) goes
+    back as the model wrote it, its thinking blocks unchanged and in their place (PRD-293 US-206)."""
+    replay = replayed_answer(answer, tool_calls)
+    if replay is not None:
+        return {"role": "assistant", "content": replay}
+    thinking = thinking_of(answer)
+    if tool_calls or thinking:
+        turn = [*thinking, *_said(content), *(_tool_use(call) for call in tool_calls)]
+        return {"role": "assistant", "content": turn} if turn else None
     if isinstance(content, list):
         blocks = _anthropic_content(content)
         return {"role": "assistant", "content": blocks} if blocks else None
@@ -212,7 +230,8 @@ def _with_message(turns: List[Dict[str, Any]], msg: Dict[str, Any]) -> List[Dict
     elif role == "user":
         turn = _user_turn(content)
     else:
-        turn = _assistant_turn(content, msg.get("tool_calls") or []) if role == "assistant" else None
+        turn = _assistant_turn(content, msg.get("tool_calls") or [], msg.get("reasoning_blocks")) if (
+            role == "assistant") else None
     return turns if turn is None else [*turns, turn]
 
 
@@ -411,13 +430,17 @@ class AnthropicProvider(BaseLLMProvider):
             cache_prefix = self._extract_cache_prefix(messages)
             headless = is_headless_run()
 
-            def _call():
-                kwargs = self._request_kwargs(system_message, user_messages, cache_prefix, tools, headless)
+            def _call(effort: Optional[str]) -> LLMResponse:
+                kwargs = self._request_kwargs(system_message, user_messages, cache_prefix, tools, headless, effort)
                 if headless:
-                    return self.client.beta.messages.create(betas=["context-management-2025-06-27"], **kwargs)
-                return self.client.messages.create(**kwargs)
+                    reply = self.client.beta.messages.create(betas=["context-management-2025-06-27"], **kwargs)
+                else:
+                    reply = self.client.messages.create(**kwargs)
+                return self._llm_response(reply, keep_thinking=effort is not None)
 
-            return self._llm_response(await run_blocking(_call))
+            # effort_for may read the catalogue once: in the call's thread, never on the event loop.
+            return await run_blocking(
+                lambda: at_level(_call, effort_for(self.config), route=_ROUTE, model=self.config.model))
         except Exception as e:
             logger.error(f"Anthropic API error: {e}")
             raise
@@ -471,8 +494,11 @@ class AnthropicProvider(BaseLLMProvider):
             if on_delta is not None:
                 await on_delta("text", text)
 
+        # effort_for may read the catalogue once: off the event loop, and only when a level is set.
+        effort = await run_blocking(effort_for, self.config) if getattr(self.config, "reasoning_effort", None) else None
         try:
-            response = await self._read_live(messages, tools, _heard)
+            response = await at_level_async(lambda asked: self._read_live(messages, tools, _heard, asked),
+                                            effort, route=_ROUTE, model=self.config.model)
         except AnthropicStreamInterrupted as exc:
             if first_text is not None:
                 raise
@@ -483,19 +509,21 @@ class AnthropicProvider(BaseLLMProvider):
         return dataclasses.replace(response, streamed=first_text is not None and on_delta is not None)
 
     async def _read_live(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict]],
-                         heard: Callable[[str], Awaitable[None]]) -> LLMResponse:
+                         heard: Callable[[str], Awaitable[None]], effort: Optional[str] = None) -> LLMResponse:
         """One stream, read in a worker thread; each text delta crosses to the event loop through
         a queue and goes to ``heard`` in the order it came. Returns the reader's reply, or raises
         what it raised. On the way out (also when cancelled, or when ``heard`` raises) the reader
         is told to stop and is NOT waited for: it sees that at its next stream event and closes
-        its response, which can be as late as the SDK's read timeout on a stalled connection."""
+        its response, which can be as late as the SDK's read timeout on a stalled connection.
+        With ``effort`` the request asks the model to think; its thinking never reaches ``heard``."""
         system_message, turns = self._convert_messages_to_anthropic_format(messages)
         cache_prefix = self._extract_cache_prefix(messages)
         loop, handoff, stop = asyncio.get_running_loop(), asyncio.Queue(), threading.Event()
+        to_response = functools.partial(self._llm_response, keep_thinking=effort is not None)
 
         def _open() -> Any:  # runs in the worker thread: this call's budget is read there (F196)
             return self.client.messages.stream(
-                **self._request_kwargs(system_message, turns, cache_prefix, tools, False))
+                **self._request_kwargs(system_message, turns, cache_prefix, tools, False, effort))
 
         def _emit(text: str) -> None:
             try:
@@ -505,7 +533,7 @@ class AnthropicProvider(BaseLLMProvider):
 
         async def _produce() -> Optional[LLMResponse]:
             try:
-                return await run_blocking(read_stream, _open, _emit, stop.is_set, self._llm_response)
+                return await run_blocking(read_stream, _open, _emit, stop.is_set, to_response)
             finally:
                 loop.call_soon_threadsafe(handoff.put_nowait, _END)
 
@@ -519,8 +547,10 @@ class AnthropicProvider(BaseLLMProvider):
             stop.set()
 
     def _request_kwargs(self, system_message: Any, user_messages: List[Dict[str, Any]],
-                        cache_prefix: Optional[str], tools: Optional[List[Dict]], headless: bool) -> Dict[str, Any]:
-        """The Messages API request: model, budget, cached system prompt, messages, tools."""
+                        cache_prefix: Optional[str], tools: Optional[List[Dict]], headless: bool,
+                        effort: Optional[str] = None) -> Dict[str, Any]:
+        """The Messages API request: model, budget, cached system prompt, messages, tools, and
+        the thinking setting for ``effort`` (Auto's thinking level; none when it is None)."""
         from core.llm.prompt_cache import build_cached_system
         from modules.memory.memory_tool import memory_tool_definition
 
@@ -548,12 +578,14 @@ class AnthropicProvider(BaseLLMProvider):
             kwargs["context_management"] = {"edits": [{"type": "clear_tool_uses_20250919"}]}
         if anthropic_tools:
             kwargs["tools"] = anthropic_tools
-        return kwargs
+        return thinking_request(kwargs, effort)
 
     @staticmethod
-    def _llm_response(response: Any) -> LLMResponse:
+    def _llm_response(response: Any, keep_thinking: bool = False) -> LLMResponse:
         """PRD-17: a response's text and tool calls, read by block type (a thinking
-        model's first block is its thinking, not text)."""
+        model's first block is its thinking, not text). With ``keep_thinking`` (the request
+        asked for thinking) a reply that thought keeps its blocks as ``reasoning_blocks``, for the
+        tool loop to send back on the next round."""
         tool_calls = [
             {
                 "id": block.id,
@@ -570,6 +602,7 @@ class AnthropicProvider(BaseLLMProvider):
             provider="anthropic",
             tool_calls=tool_calls or None,
             finish_reason=response.stop_reason,
+            reasoning_blocks=answer_blocks(response.content) if keep_thinking else None,
         )
 
     def generate_response_sync(self, messages: List[Dict[str, str]]) -> LLMResponse:
@@ -587,7 +620,12 @@ class AnthropicProvider(BaseLLMProvider):
             }
             if accepts_sampling_params(self.config.model):
                 kwargs["temperature"] = self.config.temperature
-            return self._llm_response(self.client.messages.create(**kwargs))
+
+            def _call(effort: Optional[str]) -> LLMResponse:
+                reply = self.client.messages.create(**thinking_request(kwargs, effort))
+                return self._llm_response(reply, keep_thinking=effort is not None)
+
+            return at_level(_call, effort_for(self.config), route=_ROUTE, model=self.config.model)
         except Exception as e:
             logger.error(f"Anthropic API error: {e}")
             raise

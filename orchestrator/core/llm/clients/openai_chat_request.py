@@ -16,6 +16,8 @@ OpenRouter goes out without them as it does on the Anthropic route.
 """
 from typing import Any, Dict, List, Optional
 
+from core.llm.reasoning_request import asks_reasoning_model, merged, request_fragment
+
 from .base import request_max_tokens, takes_one_sampling_param
 
 SAMPLING_PARAMS = ("temperature", "top_p", "frequency_penalty", "presence_penalty")
@@ -49,25 +51,31 @@ def chat_kwargs(
     ``max_completion_tokens`` when ``completion_tokens`` is true, else as the
     older ``max_tokens``. Sampling parameters go out only when ``sampling`` is
     true. ``stop`` goes out whenever the config sets it.
+
+    PRD-293 US-204: the thinking level goes out as the route asks for it
+    (``reasoning_request.request_fragment``); OpenAI and Azure then send a
+    reasoning model's request: no sampling, the budget as ``max_completion_tokens``.
     """
+    fragment = request_fragment(config)
+    reasoning_model = asks_reasoning_model(config, fragment)
     if any(isinstance(m, dict) and "reasoning_blocks" in m for m in messages):
         messages = [
             {k: v for k, v in m.items() if k != "reasoning_blocks"}
             if isinstance(m, dict) and "reasoning_blocks" in m else m
             for m in messages
         ]
-    token_key = COMPLETION_TOKENS if completion_tokens else LEGACY_MAX_TOKENS
+    token_key = COMPLETION_TOKENS if completion_tokens or reasoning_model else LEGACY_MAX_TOKENS
     kwargs: Dict[str, Any] = {
         "model": config.model,
         "messages": messages,
         token_key: request_max_tokens(config),
     }
-    if sampling:
+    if sampling and not reasoning_model:
         kwargs.update(_sampling_kwargs(config))
     stop = getattr(config, "stop", None)
     if stop is not None:
         kwargs["stop"] = stop
-    return kwargs
+    return merged(kwargs, fragment)
 
 
 def tool_calls_from(message: Any) -> Optional[List[Dict[str, Any]]]:

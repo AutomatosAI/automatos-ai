@@ -79,12 +79,27 @@ export const PROACTIVE_LEVELS: Record<string, { label: string; description: stri
   autonomous: { label: 'Fully Autonomous', description: 'Acts independently, reports summary' },
 }
 
+/**
+ * The thinking dial (PRD-293 US-205): the levels the save route takes, Off first and the default.
+ * A level reaches Auto's model only when the catalogue marks the model as one that reasons.
+ */
 export const THINKING_LEVELS: Record<string, string> = {
   off: 'Off',
-  minimal: 'Minimal',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
+}
+export const DEFAULT_THINKING_LEVEL = 'off'
+export const THINKING_HELP = 'How long Auto reasons before it answers. A higher level costs more per answer.'
+export const THINKING_UNSUPPORTED = 'This model does not support it.'
+
+/** Whether Auto's model takes a thinking level: `unknown` until the catalogue has answered. */
+export type ThinkingSupport = 'supported' | 'unsupported' | 'unknown'
+
+/** The level the dial shows: the stored one when the dial offers it, else Off. */
+export function shownThinkingLevel(stored: string | null | undefined, support: ThinkingSupport): string {
+  if (support === 'unsupported' || !stored || !(stored in THINKING_LEVELS)) return DEFAULT_THINKING_LEVEL
+  return stored
 }
 
 export const DEFAULT_HARNESS_MODE = 'report_only'
@@ -131,7 +146,7 @@ export function fallbackOrchestratorConfig(): OrchestratorConfig {
     custom_soul: '',
     communication_style: 'balanced',
     proactive_level: 'notify',
-    thinking_level: 'medium',
+    thinking_level: DEFAULT_THINKING_LEVEL,
     preferred_channel: 'in_app',
     heartbeat: {
       enabled: false,

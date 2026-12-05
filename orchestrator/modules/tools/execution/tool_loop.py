@@ -785,9 +785,9 @@ def _build_assistant_tool_message(
     dropped, so the next round never saw what it had already told the owner and
     greeted them again ("Got it, Gerard! …" twice in one reply).
 
-    When the provider returned opaque ``reasoning_blocks`` (e.g. Bedrock Converse
-    ``reasoningContent`` with ``redactedContent`` or ``signature``), attach them so
-    the next round replays them verbatim ahead of tool calls.
+    When the provider returned opaque ``reasoning_blocks`` (Bedrock's ``reasoningContent``;
+    Anthropic's thinking answer, its blocks in order), attach them so the next round
+    sends them back unchanged, as the provider requires on every tool round.
     """
     msg: Message = {
         "role": "assistant",

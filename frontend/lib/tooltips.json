@@ -484,9 +484,9 @@
         "docLink": "/settings/models"
       },
       "thinking_level": {
-        "text": "Controls how much 'thinking time' the model gets before responding. Higher levels produce better reasoning but use more tokens. Off = instant responses, High = deep analysis with chain-of-thought.",
+        "text": "How long Auto reasons before it answers. A higher level helps hard tasks and costs more per answer. Off by default; locked when Auto's model does not reason.",
         "docLink": "/settings/models",
-        "example": "Quick chat → Off or Minimal | Complex tasks → Medium or High"
+        "example": "Quick chat → Off | Complex tasks → Medium or High"
       },
       "temperature": {
         "text": "Controls randomness in the orchestrator's responses. 0 = always picks the most likely answer (best for routing). Higher values add variety. This is separate from individual agent temperatures.",
