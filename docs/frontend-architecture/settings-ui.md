@@ -66,6 +66,8 @@ A person who may only read a section sees the line "You have read-only access." 
 
 A section that draws its own read-only rows is marked in `REBUILT_SECTIONS`, in `shell/section-bodies.tsx`. For those the shell shows the line and leaves the body enabled. A section that is not in the set goes through the disabled `fieldset`.
 
+These sections are rebuilt on the Settings parts, each in its own folder under `frontend/components/settings/sections/`: Profile, Notifications, Phones & devices, Theme, Modules, Themes, Billing, Socials, API keys, Webhooks, Widget, Blocked actions, Icons, Session mode, Cloud sync and About. Auto, Models, Channels, Credentials, Voice, Prompts, Limits and Logging still draw their old tab inside the disabled `fieldset`. API keys is the one section with an action in its head (`ApiKeysHeadAction`).
+
 ## The card "For the whole install"
 
 An operator sees an extra card at the bottom of Models, Voice and Socials. It is badged "For the whole install" and says: "Only the operator of this install sees this. What is set here applies to every workspace."
@@ -74,9 +76,9 @@ An operator sees an extra card at the bottom of Models, Voice and Socials. It is
 |---|---|
 | Models | The system models and embeddings rows, then the install's provider keys. |
 | Voice | The install's voice arming settings. |
-| Socials | The install's socials settings. |
+| Socials | The install's Socials switch, saved at once, and a reset of the category that lists every row it changes. |
 
-The card reads its rows from `/api/system-settings/by-category`. A save sends the category's non-secret rows, and a reset returns the category to its defaults. The card is drawn only when the person is the operator. Other people see the workspace part of the section alone.
+The card reads its rows from `/api/system-settings/by-category`. On Models and Voice a save sends the category's non-secret rows; on Socials the switch sends its one row. A reset returns the category to its defaults. The card is drawn only when the person is the operator. Other people see the workspace part of the section alone.
 
 ## Addresses
 
@@ -112,7 +114,7 @@ A rebuilt section is drawn in the section frame (`frontend/components/settings/p
 ## What a failed load shows
 
 - The shell shows "Loading settings…" until the person is known.
-- Platform sections and the "For the whole install" cards read `/api/system-settings/by-category`. While it loads they show "Loading system settings...". If it fails they show a destructive alert with the error message and a Retry button, never an empty form. A toast also reports the failure.
+- Limits, Logging and the "For the whole install" cards on Models and Voice read `/api/system-settings/by-category`. While it loads they show "Loading system settings...". If it fails they show a destructive alert with the error message and a Retry button, never an empty form. A toast also reports the failure.
 - Channels shows its own failed card with Retry.
 - A rebuilt section shows the frame's loading shape, and on a failed first read the frame's failed card with Retry: no form and no Save bar are drawn, so a failed load is never saved over real settings.
 - Every other section handles its own loading and failure inside its body.
@@ -136,6 +138,7 @@ A rebuilt section is drawn in the section frame (`frontend/components/settings/p
 - `frontend/components/settings/shell/settings-copy.ts`
 - `frontend/components/settings/parts/section-frame.tsx`
 - `frontend/components/settings/parts/section-read.ts`
+- `frontend/components/settings/sections/` (one folder per rebuilt section)
 - `frontend/components/shared/page/manager-rule.ts`
 - `frontend/components/shared/page/read-only-line.tsx`
 - `frontend/components/shared/page/section-head.tsx`
