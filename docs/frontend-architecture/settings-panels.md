@@ -22,7 +22,7 @@ This page lists what each Settings section draws and which API routes it reads a
 | Voice | `VoiceSection` (`sections/voice/`) | `GET /api/voice/live-status`; `PUT /api/workspaces/current/voice-live`. Operator: `GET /api/system-settings/by-category`, `POST /api/system-settings/bulk-update` (the switch, the agent id, a secret saved or removed on its own), `POST /api/system-settings/reset-to-defaults?category=voice`. |
 | Socials | `SocialsSection` (`sections/socials/`) | `GET /api/workspaces/current`; `PUT /api/workspaces/current/socials`. Operator: `GET /api/system-settings/by-category`, `POST /api/system-settings/bulk-update` (one row), `POST /api/system-settings/reset-to-defaults?category=socials`. |
 | API keys | `ApiKeysSection` (`sections/api-keys/`), with `ApiKeysHeadAction` in the head | `GET /api/api-keys`; `POST /api/api-keys` (step-up); `PATCH /api/api-keys/{id}` (allowed models, step-up); `DELETE /api/api-keys/{id}`. |
-| Webhooks | `WebhooksSection` (`sections/webhooks/`) | No call of its own: it reads `webhook_url` from `GET /api/workspaces/current` through the workspace provider (sent to managers only). No writes. |
+| Webhooks | `WebhooksSection` (`sections/webhooks/`) | Reads `webhook_url` from `GET /api/workspaces/current` through the workspace provider (sent to managers only). Replace address (owners and admins): `GET /api/workspaces/current/webhook-address/replace-preview` when the confirm opens, then `POST /api/workspaces/current/webhook-address/replace` (step-up; 429 with Retry-After after 5 an hour), through `frontend/lib/settings/webhook-address.ts`. |
 | Widget | `WidgetSection` (`sections/widget/`) | `GET /api/sites`; `PATCH /api/sites/{id}/settings`; `POST /api/sites/{id}/callback/test`; `GET /api/channels`; `GET /api/shopify/sync/status`; `POST /api/shopify/sync/products/start`; `GET /api/shopify/sync/orders/status`; `POST /api/shopify/sync/orders/start`. A workspace with one site opens it at once; `?sites=all` shows the list. |
 | Prompts | `PromptsSection` (`sections/prompts/`), operators only | Through `frontend/lib/api/system-prompts.ts`: `GET /api/admin/prompts` (the list), `GET /api/admin/prompts/categories`; for an opened prompt `GET /api/admin/prompts/{id}/versions`, `/changes`, `/compare`, `/cases`, `/runs`, `/runs/{runId}`, `/runs/estimate`; `POST /api/admin/prompts/{id}/versions` (Save: a new draft, never live), `POST .../versions/{versionId}/activate`, `POST .../rollback` and `POST .../reset` (each with a reason), `DELETE .../versions/{versionId}` (a draft); `POST .../runs` (a test run); `POST`, `PUT` and `DELETE .../cases[/{caseId}]`. `?prompt=<slug>` opens a prompt and `&run=<id>` one of its test runs. |
 | Limits | `LimitsSection` (`sections/limits/`) | `GET /api/system-settings/by-category` (`llm_cost_audit.spend_ceiling_usd`, `api_rate_limiting.requests_per_minute`, `api_rate_limiting.server_key_requests_per_minute`); `GET /api/kpi/daily-spend` (the spend bar); `POST /api/system-settings/bulk-update` (Save: the changed rows only, each marked `set_here`); `POST /api/system-settings/reset-to-defaults?category&key` (one row; Reset this section resets the rows set here one at a time). |
@@ -80,7 +80,9 @@ What each Limits row means while nobody has set it here follows the server: the 
 
 - Who may change a section is set in `frontend/lib/settings/sections.ts`. A body receives `isOperator` and `readOnly`. A rebuilt section (listed in `REBUILT_SECTIONS`) draws its own read-only rows; any other section is drawn inside a disabled `fieldset` for a person who may only read.
 - A save made at once (a switch, a secret, a revoke) uses the parts' `useInstantSave`: it says the server's sentence for a 4xx or for a coded refusal (`{code, detail}`, at any status), the section's own words when it gave some, and a line of its own otherwise.
-- Webhooks, API keys and Widget are in the Developer group, which only hosted and Enterprise editions have.
+- Webhooks, API keys and Widget are in the Developer group, which the edition read's `developer` fact gives (hosted and Enterprise today).
+- The folded Advanced card under a section is the shell's, not the section's (`shell/advanced/`): `GET /api/system-settings/by-category` when first opened, `POST /api/system-settings/bulk-update` (the edited rows, each marked `set_here`), `POST /api/system-settings/reset-to-defaults?category&key` (one row).
+- The shell reads `GET /api/settings/edition` (which sections the edition has) and `GET /api/settings/attention` (the marks in the list), through `frontend/lib/settings/overview.ts`.
 
 ## Files
 
@@ -91,3 +93,5 @@ What each Limits row means while nobody has set it here follows the server: the 
 - `frontend/components/settings/parts/use-instant-save.ts`
 - `frontend/components/settings/sections/` (one folder per rebuilt section)
 - `frontend/lib/settings/install-version.ts`
+- `frontend/lib/settings/overview.ts`
+- `frontend/components/settings/shell/advanced/`
