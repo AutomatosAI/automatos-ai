@@ -6,6 +6,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
+
 import { NOT_SAVED_FALLBACK } from '../parts-copy'
 import { SwitchRow } from '../switch-row'
 import { SAVED_SHOWN_MS } from '../use-instant-save'
@@ -45,7 +47,8 @@ describe('a switch row', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     renderSwitch(vi.fn().mockResolvedValue(undefined))
     fireEvent.click(theSwitch())
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByRole('status')).toHaveTextContent('Saved')
     act(() => vi.advanceTimersByTime(SAVED_SHOWN_MS))
     expect(screen.queryByRole('status')).toBeNull()
     expect(theSwitch()).toHaveAttribute('aria-checked', 'true')
@@ -65,6 +68,47 @@ describe('a switch row', () => {
     fireEvent.click(theSwitch())
     expect(await screen.findByRole('alert')).toHaveTextContent(NOT_SAVED_FALLBACK)
     expect(screen.queryByText('Bad gateway from upstream')).toBeNull()
+  })
+
+  it("says the section's own words when the failure carries no sentence meant for the person", async () => {
+    render(
+      <SwitchRow
+        label="Auto Live for this workspace" checked={false} refusedWords="Auto Live was not changed."
+        onSave={vi.fn().mockRejectedValue(refusal(502, 'Bad gateway from upstream'))}
+      />,
+    )
+    fireEvent.click(theSwitch())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Auto Live was not changed.')
+    expect(screen.queryByText(NOT_SAVED_FALLBACK)).toBeNull()
+  })
+
+  it('says the sentence a section throws as its own refusal', async () => {
+    renderSwitch(vi.fn().mockRejectedValue(new DraftRefusal('Open the app on this phone first.')))
+    fireEvent.click(theSwitch())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Open the app on this phone first.')
+  })
+
+  it("keeps the server's sentence on a coded refusal, even with a 5xx status", async () => {
+    const coded = Object.assign(new Error('Service Unavailable'), {
+      status: 503, body: { code: 'settings_unavailable', detail: 'Settings cannot be saved right now.' },
+    })
+    render(<SwitchRow label="Auto Live for this workspace" checked={false} refusedWords="Not changed." onSave={vi.fn().mockRejectedValue(coded)} />)
+    fireEvent.click(theSwitch())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Settings cannot be saved right now.')
+  })
+
+  it('does not show a 5xx detail that carries no code', async () => {
+    const uncoded = Object.assign(new Error('Traceback in worker'), { status: 503, body: { detail: 'Traceback in worker' } })
+    renderSwitch(vi.fn().mockRejectedValue(uncoded))
+    fireEvent.click(theSwitch())
+    expect(await screen.findByRole('alert')).toHaveTextContent(NOT_SAVED_FALLBACK)
+  })
+
+  it('does not show a 4xx whose detail is a structure, not a sentence', async () => {
+    const structured = Object.assign(new Error('{"code":"step_up"}'), { status: 403, body: { detail: { code: 'step_up' } } })
+    render(<SwitchRow label="Auto Live for this workspace" checked={false} refusedWords="Not changed." onSave={vi.fn().mockRejectedValue(structured)} />)
+    fireEvent.click(theSwitch())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not changed.')
   })
 
   it('follows the saved state the section reads again', () => {

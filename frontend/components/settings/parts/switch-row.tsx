@@ -31,11 +31,13 @@ export interface SwitchRowProps {
   /** The words for the two states; "On" and "Off" by default. */
   readonly onWord?: string
   readonly offWord?: string
+  /** The section's sentence for a refused save, said when the failure carries none meant for the person. */
+  readonly refusedWords?: string
   readonly testId?: string
 }
 
 export function SwitchRow(props: SwitchRowProps) {
-  const { checked, onSave, readOnly, lockedReason, onWord = ON, offWord = OFF } = props
+  const { checked, onSave, readOnly, lockedReason, onWord = ON, offWord = OFF, refusedWords } = props
   const save = useInstantSave()
   /** The state while a save is on its way, or after it was made and before the caller reads it again. */
   const [moved, setMoved] = useState<boolean | null>(null)
@@ -44,7 +46,7 @@ export function SwitchRow(props: SwitchRowProps) {
 
   const change = async (next: boolean) => {
     setMoved(next)
-    const made = await save.run(() => onSave(next))
+    const made = await save.run(() => onSave(next), refusedWords)
     if (!made) setMoved(null)
   }
 
