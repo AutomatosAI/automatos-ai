@@ -47,8 +47,11 @@ export function useLinkGuard(dirty: boolean, asks: Asks, onAsk: OnAsk): void {
 }
 
 /**
- * The address the page was on before a Back: read after every commit, so a move that changes only the query (an
- * item opened in place) is known too; the path is watched so the page renders again on every move.
+ * The address the page was on before a Back, read after every render of the scope, query included. The path is
+ * watched here, so every move by path renders the scope again. A move that changes only the query renders it again
+ * only through the page: a page that opens a thing by its query (`pageKey`) reads its search params above the scope
+ * (Settings' page and its Prompts section both do), so its scope is drawn again on each such move. Search params are
+ * not read here, so a page that never reads them needs no Suspense boundary for this guard.
  */
 function useCurrentEntry(): MutableRefObject<{ state: unknown; url: string } | null> {
   usePathname()
