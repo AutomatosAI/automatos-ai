@@ -46,10 +46,20 @@ class AzureProvider(BaseLLMProvider):
             raise ImportError("OpenAI package not installed. Run: pip install openai")
 
         from core.azure_identity import azure_workload_identity_enabled, foundry_token_provider
+        from core.llm.providers import install_endpoint
 
         api_key = self.config.api_key or config.AZURE_OPENAI_API_KEY
         endpoint = self.config.base_url or config.AZURE_OPENAI_ENDPOINT
-        use_wi = bool(self.config.workload_identity or (not api_key and azure_workload_identity_enabled()))
+        install = install_endpoint("azure")
+        on_install = (
+            bool(install)
+            and bool(endpoint)
+            and v1_base_url(endpoint) == v1_base_url(install)
+            and not self.config.endpoint_from_key
+        )
+        use_wi = on_install and bool(
+            self.config.workload_identity or (not api_key and azure_workload_identity_enabled())
+        )
         self.base_url: Optional[str] = None
 
         # BOOTSTRAP STRATEGY: Don't require key at initialization
@@ -58,7 +68,7 @@ class AzureProvider(BaseLLMProvider):
                 "Azure OpenAI credentials not configured. "
                 "LLM features will fail until credentials are added. "
                 "Configure Azure credential, set AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT, "
-                "or enable AZURE_FOUNDRY_USE_MANAGED_IDENTITY with AZURE_OPENAI_ENDPOINT."
+                "or enable AZURE_USE_WORKLOAD_IDENTITY with AZURE_OPENAI_ENDPOINT."
             )
             self.client = None
             return

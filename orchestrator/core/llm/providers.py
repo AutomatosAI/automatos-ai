@@ -375,8 +375,7 @@ def runs_on_workload_identity(provider: Optional[str]) -> bool:
     """True when this provider's calls are signed by the pod's own cloud role, with no key.
 
     PRD-278 US-103 (Bedrock + ``AWS_USE_WORKLOAD_IDENTITY``) and ENT-016 (Microsoft Foundry
-    ``azure`` + ``AZURE_USE_WORKLOAD_IDENTITY`` / ``AZURE_FOUNDRY_USE_MANAGED_IDENTITY`` with
-    ``AZURE_OPENAI_ENDPOINT`` set).
+    ``azure`` + ``AZURE_USE_WORKLOAD_IDENTITY`` with ``AZURE_OPENAI_ENDPOINT`` set).
     """
     spec = get_spec(provider)
     if not (spec and spec.workload_identity):

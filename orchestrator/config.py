@@ -352,9 +352,6 @@ class Config:
     AZURE_OPENAI_ENDPOINT: str = os.getenv("AZURE_OPENAI_ENDPOINT")
     # ENT-016: Entra ID / AKS Workload Identity auth for Microsoft Foundry and Azure Blob Storage (zero static keys).
     AZURE_USE_WORKLOAD_IDENTITY: bool = os.getenv("AZURE_USE_WORKLOAD_IDENTITY", "false").lower() in ("true", "1", "yes")
-    AZURE_FOUNDRY_USE_MANAGED_IDENTITY: bool = os.getenv(
-        "AZURE_FOUNDRY_USE_MANAGED_IDENTITY", "false"
-    ).lower() in ("true", "1", "yes")
     AZURE_TENANT_ID: str = (os.getenv("AZURE_TENANT_ID", "") or "").strip()
     AZURE_CLIENT_ID: str = (os.getenv("AZURE_CLIENT_ID", "") or "").strip()
     AZURE_FEDERATED_TOKEN_FILE: str = (os.getenv("AZURE_FEDERATED_TOKEN_FILE", "") or "").strip()

@@ -38,9 +38,14 @@ RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 DEFAULT_UDK_HOURS = 12
 MAX_UDK_SECONDS = 7 * 86400
 UDK_SAFETY_MARGIN_SECONDS = 600.0
+MAX_PRESIGN_SECONDS = MAX_UDK_SECONDS - int(UDK_SAFETY_MARGIN_SECONDS)
 COPY_POLL_INTERVAL_SECONDS = 0.25
 COPY_POLL_TIMEOUT_SECONDS = 30.0
 DEFAULT_CHUNK_SIZE = 65536
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class _BlobBody:
@@ -179,20 +184,37 @@ def _body_to_bytes(body: Any) -> bytes:
     raise TypeError(f"Unsupported Body type for put_object: {type(body).__name__}")
 
 
+def _is_head_response(response: httpx.Response, operation: str) -> bool:
+    req = getattr(response, "_request", None)
+    return operation in ("HeadObject", "HeadBucket") or (req is not None and req.method == "HEAD")
+
+
+def _s3_error_code(status: int, azure_code: str, *, is_head: bool, bucket_op: bool) -> str:
+    if is_head:
+        return str(status)
+    if status == 404:
+        return "NoSuchBucket" if (bucket_op or azure_code == "ContainerNotFound") else "NoSuchKey"
+    if status == 416:
+        return "InvalidRange"
+    if status in (401, 403):
+        return "AccessDenied"
+    if status == 409 and azure_code == "ContainerAlreadyExists":
+        return "BucketAlreadyOwnedByYou"
+    return azure_code or str(status)
+
+
 def _s3_error(response: httpx.Response, operation: str, *, bucket_op: bool = False) -> ClientError:
-    """Map an Azure Blob HTTP error to a standard botocore ``ClientError``."""
+    """Map an Azure Blob HTTP error to a standard botocore ``ClientError``.
+
+    Matches boto3's HEAD convention: ``HeadObject`` / ``HeadBucket`` (and HEAD copy polls)
+    have no error body and report ``str(status)`` (e.g. ``"404"`` / ``"403"``), whereas
+    GET/PUT/DELETE report named S3 codes (``NoSuchKey``, ``NoSuchBucket``, ``AccessDenied``).
+    """
     status = response.status_code
     azure_code = response.headers.get("x-ms-error-code", "")
-    if status == 404:
-        code = "NoSuchBucket" if (bucket_op or azure_code == "ContainerNotFound") else "NoSuchKey"
-    elif status == 416:
-        code = "InvalidRange"
-    elif status in (401, 403):
-        code = "AccessDenied"
-    elif status == 409 and azure_code == "ContainerAlreadyExists":
-        code = "BucketAlreadyOwnedByYou"
-    else:
-        code = azure_code or str(status)
+    code = _s3_error_code(
+        status, azure_code, is_head=_is_head_response(response, operation), bucket_op=bucket_op
+    )
     return ClientError(
         {"Error": {"Code": code, "Message": azure_code or f"HTTP {status}"}, "ResponseMetadata": {"HTTPStatusCode": status}},
         operation,
@@ -369,13 +391,18 @@ class AzureBlobClient:
         return {"ResponseMetadata": {"HTTPStatusCode": 204}}
 
     def delete_objects(self, *, Bucket: str, Delete: Dict[str, Any], **_kwargs: Any) -> Dict[str, Any]:
-        """Delete a batch of keys, matching boto3's ``delete_objects`` response shape."""
+        """Delete a batch of keys, collecting per-key ``Errors`` like boto3's ``delete_objects``."""
         deleted: List[Dict[str, str]] = []
+        errors: List[Dict[str, str]] = []
         for entry in Delete.get("Objects") or []:
             key = str(entry["Key"])
-            self.delete_object(Bucket=Bucket, Key=key)
-            deleted.append({"Key": key})
-        return {"Deleted": deleted, "Errors": []}
+            try:
+                self.delete_object(Bucket=Bucket, Key=key)
+                deleted.append({"Key": key})
+            except ClientError as exc:
+                err = exc.response.get("Error") or {}
+                errors.append({"Key": key, "Code": str(err.get("Code", "Error")), "Message": str(err.get("Message", ""))})
+        return {"Deleted": deleted, "Errors": errors}
 
     def _wait_for_copy(self, path: str, initial: httpx.Response) -> str:
         status = (initial.headers.get("x-ms-copy-status") or "success").lower()
@@ -449,7 +476,7 @@ class AzureBlobClient:
     def upload_file(
         self, Filename: str, Bucket: str, Key: str, ExtraArgs: Optional[Dict[str, Any]] = None, **_kwargs: Any
     ) -> None:
-        """Upload local ``Filename`` to ``Bucket/Key``."""
+        """Upload local ``Filename`` to ``Bucket/Key`` (buffers payload for single BlockBlob PUT)."""
         extra = ExtraArgs or {}
         self.put_object(
             Bucket=Bucket, Key=Key, Body=Path(Filename).read_bytes(),
@@ -459,7 +486,7 @@ class AzureBlobClient:
     def upload_fileobj(
         self, Fileobj: Any, Bucket: str, Key: str, ExtraArgs: Optional[Dict[str, Any]] = None, **_kwargs: Any
     ) -> None:
-        """Upload a readable binary file object to ``Bucket/Key``."""
+        """Upload a readable binary file object to ``Bucket/Key`` (buffers payload for single BlockBlob PUT)."""
         extra = ExtraArgs or {}
         self.put_object(
             Bucket=Bucket, Key=Key, Body=Fileobj,
@@ -475,7 +502,7 @@ class AzureBlobClient:
             cached = self._delegation_key
             if cached is not None and cached.expiry_utc >= required_expiry_utc + margin:
                 return cached
-            now_utc = datetime.now(timezone.utc)
+            now_utc = _utc_now()
             start_dt = now_utc - timedelta(minutes=5)
             default_expiry = now_utc + timedelta(hours=DEFAULT_UDK_HOURS)
             target_expiry = max(default_expiry, required_expiry_utc + margin)
@@ -511,15 +538,17 @@ class AzureBlobClient:
         ExpiresIn: int = 3600,
         **_kwargs: Any,
     ) -> str:
-        """Mint an Azure User Delegation SAS URL (API 2023-11-03, zero storage account keys)."""
+        """Mint a read-only Azure User Delegation SAS URL (API 2023-11-03, zero storage account keys)."""
+        if ClientMethod != "get_object":
+            raise ValueError(f"Unsupported presigned ClientMethod for Azure Blob: {ClientMethod}")
         ttl = int(ExpiresIn)
-        if ttl <= 0 or ttl > MAX_UDK_SECONDS:
-            raise ValueError(f"Azure User Delegation SAS ExpiresIn must be between 1 and {MAX_UDK_SECONDS} seconds")
+        if ttl <= 0 or ttl > MAX_PRESIGN_SECONDS:
+            raise ValueError(f"Azure User Delegation SAS ExpiresIn must be between 1 and {MAX_PRESIGN_SECONDS} seconds")
         params = Params or {}
         bucket = str(params["Bucket"])
         key = str(params["Key"]).lstrip("/")
-        perm = "r" if ClientMethod == "get_object" else "cw"
-        now_utc = datetime.now(timezone.utc)
+        perm = "r"
+        now_utc = _utc_now()
         expiry_dt = now_utc + timedelta(seconds=ttl)
         udk = self._get_user_delegation_key(expiry_dt)
         start_str, expiry_str = _iso_utc(now_utc - timedelta(minutes=2)), _iso_utc(expiry_dt)

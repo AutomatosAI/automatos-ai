@@ -47,8 +47,8 @@ _cache: Dict[str, _CachedToken] = {}
 
 
 def azure_workload_identity_enabled() -> bool:
-    """True when Azure Workload Identity / Managed Identity auth is opted in."""
-    return bool(config.AZURE_USE_WORKLOAD_IDENTITY or config.AZURE_FOUNDRY_USE_MANAGED_IDENTITY)
+    """True when Azure AKS Workload Identity auth is opted in."""
+    return bool(config.AZURE_USE_WORKLOAD_IDENTITY)
 
 
 def _identity_settings() -> tuple[str, str, str, str]:
@@ -85,6 +85,24 @@ def _read_federated_assertion(token_file: str) -> str:
     return assertion
 
 
+def _entra_error_detail(response: httpx.Response) -> str:
+    """Extract non-secret Entra OAuth error code and AADSTS error_codes for diagnostics."""
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    parts = []
+    err = body.get("error")
+    if isinstance(err, str) and err:
+        parts.append(f"error={err}")
+    codes = body.get("error_codes")
+    if isinstance(codes, list) and codes:
+        parts.append("codes=" + ",".join(f"AADSTS{c}" for c in codes[:5]))
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def _exchange_token(scope: str) -> _CachedToken:
     """Exchange the pod's projected JWT for a scoped Entra access token."""
     tenant_id, client_id, token_file, authority = _identity_settings()
@@ -103,9 +121,18 @@ def _exchange_token(scope: str) -> _CachedToken:
         logger.error("Entra Workload Identity token request failed for scope %s [%s]", scope, type(exc).__name__)
         raise AzureIdentityError(f"Entra token request failed ({type(exc).__name__}).") from None
     if response.status_code != 200:
-        logger.error("Entra Workload Identity token endpoint returned HTTP %s for scope %s", response.status_code, scope)
-        raise AzureIdentityError(f"Entra token exchange failed with HTTP {response.status_code}.")
-    data = response.json()
+        detail = _entra_error_detail(response)
+        logger.error(
+            "Entra Workload Identity token endpoint returned HTTP %s for scope %s%s",
+            response.status_code, scope, detail,
+        )
+        raise AzureIdentityError(f"Entra token exchange failed with HTTP {response.status_code}{detail}.")
+    try:
+        data = response.json()
+    except ValueError:
+        raise AzureIdentityError("Entra token endpoint returned a non-JSON response.") from None
+    if not isinstance(data, dict):
+        raise AzureIdentityError("Entra token endpoint returned a non-object JSON response.")
     access_token = str(data.get("access_token") or "")
     if not access_token:
         raise AzureIdentityError("Entra token response did not contain an access_token.")

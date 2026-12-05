@@ -45,9 +45,9 @@ CONFLICTING_CREDENTIALS_MESSAGE = (
     "to use the key."
 )
 CONFLICTING_AZURE_CREDENTIALS_MESSAGE = (
-    "AZURE_USE_WORKLOAD_IDENTITY / AZURE_FOUNDRY_USE_MANAGED_IDENTITY is on and "
-    "AZURE_OPENAI_API_KEY is also set. Use one source of Azure credentials: unset "
-    "AZURE_OPENAI_API_KEY to use Entra Workload Identity, or turn workload identity off."
+    "AZURE_USE_WORKLOAD_IDENTITY is on and AZURE_OPENAI_API_KEY is also set. "
+    "Use one source of Azure credentials: unset AZURE_OPENAI_API_KEY to use "
+    "Entra Workload Identity, or turn AZURE_USE_WORKLOAD_IDENTITY off."
 )
 
 

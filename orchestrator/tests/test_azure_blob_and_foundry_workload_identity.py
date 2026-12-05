@@ -61,11 +61,10 @@ def _clean_state():
     reset_azure_token_cache()
 
 
-def _configure_azure_identity(monkeypatch, tmp_path: Path, *, enabled=True, foundry_flag=False, jwt="eyJ.fake.jwt"):
+def _configure_azure_identity(monkeypatch, tmp_path: Path, *, enabled=True, jwt="eyJ.fake.jwt"):
     token_file = tmp_path / "azure-identity-token"
     token_file.write_text(jwt, encoding="utf-8")
     monkeypatch.setattr(config, "AZURE_USE_WORKLOAD_IDENTITY", enabled)
-    monkeypatch.setattr(config, "AZURE_FOUNDRY_USE_MANAGED_IDENTITY", foundry_flag)
     monkeypatch.setattr(config, "AZURE_TENANT_ID", "00000000-0000-0000-0000-000000000001")
     monkeypatch.setattr(config, "AZURE_CLIENT_ID", "00000000-0000-0000-0000-000000000002")
     monkeypatch.setattr(config, "AZURE_FEDERATED_TOKEN_FILE", str(token_file))
@@ -96,7 +95,6 @@ def test_azure_settings_exist_with_safe_defaults_and_are_in_config_surface():
         "AZURE_STORAGE_ACCOUNT_URL",
         "AZURE_STORAGE_PUBLIC_URL",
         "AZURE_USE_WORKLOAD_IDENTITY",
-        "AZURE_FOUNDRY_USE_MANAGED_IDENTITY",
         "AZURE_TENANT_ID",
         "AZURE_CLIENT_ID",
         "AZURE_FEDERATED_TOKEN_FILE",
@@ -104,8 +102,10 @@ def test_azure_settings_exist_with_safe_defaults_and_are_in_config_surface():
     }
     for name in expected:
         assert hasattr(config, name), f"missing config.{name}"
+    assert not hasattr(config, "AZURE_FOUNDRY_USE_MANAGED_IDENTITY")
     surface = json.loads((ORCHESTRATOR / "reports" / "config-surface.json").read_text())["settings"]
     assert expected <= set(surface)
+    assert "AZURE_FOUNDRY_USE_MANAGED_IDENTITY" not in surface
     assert surface == sorted(surface)
 
 
@@ -147,10 +147,18 @@ def test_entra_token_missing_env_raises_clear_error(monkeypatch):
 
 def test_entra_token_http_failure_raises_without_leaking_jwt(monkeypatch, tmp_path):
     _configure_azure_identity(monkeypatch, tmp_path, jwt="super-secret-sa-jwt")
-    monkeypatch.setattr(az_id.httpx, "post", lambda *a, **kw: httpx.Response(401, text="invalid_client"))
-    with pytest.raises(AzureIdentityError, match="HTTP 401") as excinfo:
+    monkeypatch.setattr(
+        az_id.httpx,
+        "post",
+        lambda *a, **kw: httpx.Response(401, json={"error": "invalid_client", "error_codes": [70021]}),
+    )
+    with pytest.raises(AzureIdentityError, match=r"HTTP 401.*invalid_client.*AADSTS70021") as excinfo:
         get_azure_token(FOUNDRY_SCOPE)
     assert "super-secret-sa-jwt" not in str(excinfo.value)
+
+    monkeypatch.setattr(az_id.httpx, "post", lambda *a, **kw: httpx.Response(200, text="<html>proxy error</html>"))
+    with pytest.raises(AzureIdentityError, match="non-JSON"):
+        get_azure_token(FOUNDRY_SCOPE)
 
 
 # --------------------------------------------------------------------------- #
@@ -303,7 +311,11 @@ def test_azure_blob_crud_list_copy_and_presign(tmp_path):
     client.head_bucket(Bucket="documents")
     with pytest.raises(ClientError) as missing_bucket:
         client.head_bucket(Bucket="missing")
-    assert missing_bucket.value.response["Error"]["Code"] == "NoSuchBucket"
+    assert missing_bucket.value.response["Error"]["Code"] == "404"
+
+    with pytest.raises(ClientError) as missing_head_obj:
+        client.head_object(Bucket="documents", Key="ws/does-not-exist.txt")
+    assert missing_head_obj.value.response["Error"]["Code"] == "404"
 
     client.put_object(Bucket="documents", Key="ws/a.txt", Body=b"hello world", ContentType="text/plain", Metadata={"owner": "u1"})
     head = client.head_object(Bucket="documents", Key="ws/a.txt")
@@ -356,23 +368,55 @@ def _expected_2023_11_03_sas_sig(udk_key_b64: str, qs: dict[str, list[str]], acc
     return base64.b64encode(hmac.new(base64.b64decode(udk_key_b64), sts.encode("utf-8"), hashlib.sha256).digest()).decode("ascii")
 
 
-def test_azure_blob_presign_hmac_2023_11_03_udk_ttl_and_custom_public_host():
+def test_azure_blob_presign_known_answer_2023_11_03_udk_ttl_and_method_guard(monkeypatch):
+    import core.storage.azure_blob as ab
+
+    # Known-Answer-Test (KAT): exact signature produced by official azure-storage-blob==12.19.0
+    # generate_blob_sas(sv=2023-11-03) for account=strev1dt000001, container=documents,
+    # blob=ws/report.pdf, st=2026-12-05T01:00:00Z, se=2026-12-05T02:00:00Z, rscd=attachment,
+    # rsct=application/pdf, skoid=11111111-2222-3333-4444-555555555555,
+    # sktid=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee, skt=2026-12-05T00:00:00Z, ske=2026-12-05T12:00:00Z.
+    expected_official_sdk_sig = "pwt+zwk4jOtUKuBE+MhDUgUJZU4/H7kyvBdT4Q+323M="
+
     server = _FakeAzureBlobServer()
+
+    def fixed_udk_handler(request: httpx.Request) -> httpx.Response:
+        qs = parse_qs(request.url.query.decode("ascii"))
+        if request.method == "POST" and qs.get("comp") == ["userdelegationkey"]:
+            server.udk_calls += 1
+            req_xml = ET.fromstring(request.content)
+            expiry = req_xml.findtext("Expiry") or "2026-12-05T12:00:00Z"
+            start = "2026-12-05T00:00:00Z" if server.udk_calls == 1 else (req_xml.findtext("Start") or "2026-12-05T00:00:00Z")
+            ske = "2026-12-05T12:00:00Z" if server.udk_calls == 1 else expiry
+            xml = (
+                "<UserDelegationKey>"
+                "<SignedOid>11111111-2222-3333-4444-555555555555</SignedOid>"
+                "<SignedTid>aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee</SignedTid>"
+                f"<SignedStart>{start}</SignedStart><SignedExpiry>{ske}</SignedExpiry>"
+                "<SignedService>b</SignedService><SignedVersion>2023-11-03</SignedVersion>"
+                f"<Value>{server.udk_key_b64}</Value>"
+                "</UserDelegationKey>"
+            )
+            return httpx.Response(200, content=xml.encode())
+        return server.handle(request)
+
+    # Freeze clock at 01:02:00Z with ExpiresIn=3480 -> st=01:00:00Z, se=02:00:00Z.
+    monkeypatch.setattr(ab, "_utc_now", lambda: datetime(2026, 12, 5, 1, 2, 0, tzinfo=timezone.utc))
     client = AzureBlobClient(
         account_url=ACCOUNT_URL,
         public_url="https://files.example.com",
         token_provider=lambda: "test-storage-token",
-        http_client=httpx.Client(transport=httpx.MockTransport(server.handle)),
+        http_client=httpx.Client(transport=httpx.MockTransport(fixed_udk_handler)),
     )
 
-    url_1h = client.generate_presigned_url(
+    url_kat = client.generate_presigned_url(
         "get_object",
         Params={"Bucket": "documents", "Key": "ws/report.pdf", "ResponseContentDisposition": "attachment", "ResponseContentType": "application/pdf"},
-        ExpiresIn=3600,
+        ExpiresIn=3480,
     )
-    assert url_1h.startswith("https://files.example.com/documents/ws/report.pdf?")
-    qs = parse_qs(urlsplit(url_1h).query)
-    assert qs["sig"][0] == _expected_2023_11_03_sas_sig(server.udk_key_b64, qs, "strev1dt000001", "documents", "ws/report.pdf")
+    assert url_kat.startswith("https://files.example.com/documents/ws/report.pdf?")
+    qs = parse_qs(urlsplit(url_kat).query)
+    assert qs["sig"][0] == expected_official_sdk_sig
     assert server.udk_calls == 1
 
     # Requesting a 24h SAS exceeds the 12h default UDK and must mint a longer-lived UDK.
@@ -380,14 +424,39 @@ def test_azure_blob_presign_hmac_2023_11_03_udk_ttl_and_custom_public_host():
     assert server.udk_calls == 2
     qs24 = parse_qs(urlsplit(url_24h).query)
     assert qs24["sig"][0] == _expected_2023_11_03_sas_sig(server.udk_key_b64, qs24, "strev1dt000001", "documents", "ws/report.pdf")
-    # Subsequent 1h presign reuses the 24h UDK.
     client.generate_presigned_url("get_object", Params={"Bucket": "documents", "Key": "ws/other.pdf"}, ExpiresIn=3600)
     assert server.udk_calls == 2
 
+    with pytest.raises(ValueError, match="Unsupported presigned ClientMethod"):
+        client.generate_presigned_url("put_object", Params={"Bucket": "documents", "Key": "a"}, ExpiresIn=600)
+    with pytest.raises(ValueError, match="Unsupported presigned ClientMethod"):
+        client.generate_presigned_url("head_object", Params={"Bucket": "documents", "Key": "a"}, ExpiresIn=600)
     with pytest.raises(ValueError, match="ExpiresIn"):
         client.generate_presigned_url("get_object", Params={"Bucket": "documents", "Key": "a"}, ExpiresIn=0)
     with pytest.raises(ValueError, match="ExpiresIn"):
-        client.generate_presigned_url("get_object", Params={"Bucket": "documents", "Key": "a"}, ExpiresIn=8 * 86400)
+        client.generate_presigned_url("get_object", Params={"Bucket": "documents", "Key": "a"}, ExpiresIn=7 * 86400)
+
+
+def test_azure_blob_delete_objects_collects_per_key_errors():
+    server = _FakeAzureBlobServer()
+    client = AzureBlobClient(
+        account_url=ACCOUNT_URL,
+        max_attempts=1,
+        token_provider=lambda: "test-storage-token",
+        http_client=httpx.Client(transport=httpx.MockTransport(server.handle)),
+    )
+    client.put_object(Bucket="documents", Key="ws/k1.txt", Body=b"1")
+    client.put_object(Bucket="documents", Key="ws/k2.txt", Body=b"2")
+    client.put_object(Bucket="documents", Key="ws/k3.txt", Body=b"3")
+    # Second delete returns 403; first and third must still delete cleanly and Errors must report ws/k2.txt.
+    server.fail_next_statuses = [202, 403, 202]
+    res = client.delete_objects(
+        Bucket="documents",
+        Delete={"Objects": [{"Key": "ws/k1.txt"}, {"Key": "ws/k2.txt"}, {"Key": "ws/k3.txt"}]},
+    )
+    assert [d["Key"] for d in res["Deleted"]] == ["ws/k1.txt", "ws/k3.txt"]
+    assert len(res["Errors"]) == 1 and res["Errors"][0]["Key"] == "ws/k2.txt"
+    assert res["Errors"][0]["Code"] == "AccessDenied"
 
 
 def test_azure_blob_paginator_upload_fileobj_range_and_last_modified():
@@ -493,7 +562,7 @@ def test_workload_identity_startup_refuses_static_azure_key_and_probes_container
 
 
 def test_foundry_workload_identity_resolver_and_live_bearer_refresh(monkeypatch, tmp_path):
-    _configure_azure_identity(monkeypatch, tmp_path, enabled=False, foundry_flag=True)
+    _configure_azure_identity(monkeypatch, tmp_path, enabled=True)
     monkeypatch.setattr(config, "AZURE_OPENAI_API_KEY", None)
     monkeypatch.setattr(config, "AZURE_OPENAI_ENDPOINT", FOUNDRY_ENDPOINT)
     monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", False)
@@ -553,3 +622,38 @@ def test_foundry_workload_identity_resolver_and_live_bearer_refresh(monkeypatch,
     assert seen_headers == [
         (f"{FOUNDRY_ENDPOINT}/openai/v1/chat/completions", "Bearer entra-foundry-bearer-1"),
     ]
+
+
+def test_foundry_workload_identity_never_sends_install_token_to_non_install_endpoint(monkeypatch, tmp_path):
+    _configure_azure_identity(monkeypatch, tmp_path, enabled=True)
+    monkeypatch.setattr(config, "AZURE_OPENAI_API_KEY", None)
+    monkeypatch.setattr(config, "AZURE_OPENAI_ENDPOINT", FOUNDRY_ENDPOINT)
+
+    token_calls = []
+    monkeypatch.setattr(az_id, "foundry_token_provider", lambda: (token_calls.append("called") or (lambda: "should-never-run")))
+
+    # Role-marked config pointing at a different host MUST refuse client init, never attach install Entra token.
+    wrong_host = azure_client.AzureProvider(
+        LLMConfig(
+            provider=LLMProvider.AZURE,
+            model="gpt-5-4-mini",
+            api_key="",
+            base_url="https://attacker-or-byok.openai.azure.com",
+            workload_identity=True,
+        )
+    )
+    assert wrong_host.client is None
+
+    # Config marked endpoint_from_key=True even with same URL and empty key MUST NOT attach install Entra token.
+    from_key = azure_client.AzureProvider(
+        LLMConfig(
+            provider=LLMProvider.AZURE,
+            model="gpt-5-4-mini",
+            api_key="",
+            base_url=FOUNDRY_ENDPOINT,
+            endpoint_from_key=True,
+            workload_identity=True,
+        )
+    )
+    assert from_key.client is None
+    assert token_calls == []
