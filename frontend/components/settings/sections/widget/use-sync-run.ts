@@ -3,7 +3,8 @@
 /**
  * PRD-293 US-409 — one Shopify sync (the catalog, or the order patterns): its status, read again every few
  * seconds while it runs (a start whose request the browser gave up on still shows when it ends), and starting
- * it. A run still "running" long after it began is taken as stuck, so it can be started again.
+ * it. A run still "running" long after it began is taken as stuck, so it can be started again; so is a run
+ * "running" with no start time that can be read, since nothing could ever say it ended.
  */
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -25,13 +26,21 @@ export interface SyncRun<T> {
   readonly loading: boolean
   readonly statusFailed: boolean
   retry(): void
-  /** Running, and begun longer ago than a run takes. */
+  /** Running, and begun longer ago than a run takes, or with no start time that can be read. */
   readonly stuck: boolean
   readonly canStart: boolean
   readonly starting: boolean
   /** Why the last start did not happen; null otherwise. */
   readonly refused: string | null
   start(begin: (workspaceId: string) => Promise<T>): Promise<void>
+}
+
+/** Running, and begun longer ago than a run takes, or with no start time that can be read. */
+export function isStuck(status: SyncStatusLike | undefined, stuckAfterSeconds: number, nowMs: number): boolean {
+  if (status?.status !== 'running') return false
+  const startedAt = status.started_at
+  if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return true
+  return nowMs / MS_PER_SECOND - startedAt > stuckAfterSeconds
 }
 
 export function useSyncRun<T extends SyncStatusLike>(
@@ -50,8 +59,7 @@ export function useSyncRun<T extends SyncStatusLike>(
   const [refused, setRefused] = useState<string | null>(null)
   const status = query.data
   const running = status?.status === 'running'
-  const startedAt = status?.started_at
-  const stuck = running && !!startedAt && Date.now() / MS_PER_SECOND - startedAt > stuckAfterSeconds
+  const stuck = isStuck(status, stuckAfterSeconds, Date.now())
   const start = async (begin: (workspaceId: string) => Promise<T>) => {
     if (workspaceId === null) return
     setStarting(true)

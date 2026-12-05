@@ -118,6 +118,14 @@ describe('Settings → Widget, the catalog sync', () => {
     expect(orders.getByRole('button', { name: 'Sync orders' })).toBeEnabled()
   })
 
+  it('can start again when a run says it is running but has no start time, so it is never locked for ever', async () => {
+    api.getShopifySyncStatus.mockResolvedValue({ status: 'running' })
+    renderSection()
+    const catalog = await card('catalog-sync')
+    expect(await catalog.findByText('Previous sync didn’t finish cleanly. You can re-run it now.')).toBeInTheDocument()
+    expect(catalog.getByRole('button', { name: 'Sync now' })).toBeEnabled()
+  })
+
   it('says when the status did not load, and Retry reads it again', async () => {
     api.getShopifySyncStatus.mockRejectedValueOnce(new Error('offline'))
     renderSection()
