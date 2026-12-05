@@ -3,7 +3,9 @@
  * =====================================================
  *
  * Reads GET /api/models/policy via apiClient to discover whether this install
- * locks LLM/embedding configuration to a single provider and approved model IDs.
+ * locks LLM/embedding configuration to a single provider and approved model IDs. Since PRD-293 US-216 the
+ * answer also says, locked or not, whether a workspace may hold model keys of its own and, for each control
+ * the policy can lock, whether it is locked and why, before any save is tried.
  *
  * Fails gracefully to UNLOCKED_MODEL_POLICY when the endpoint is unavailable
  * (404 during rolling upgrades, network error, or test stubs without `.get`) so
@@ -35,6 +37,24 @@ export function canonicalProvider(provider?: string | null): string {
   return PROVIDER_ALIASES[cleaned] ?? cleaned
 }
 
+/** PRD-293 US-216: the controls on Settings → Models the operator's model policy can lock. */
+export const MODEL_POLICY_CONTROLS = [
+  'provider',
+  'model',
+  'embeddings',
+  'install_keys',
+  'workspace_keys',
+  'use_own_key',
+] as const
+
+export type ModelPolicyControl = (typeof MODEL_POLICY_CONTROLS)[number]
+
+/** Whether a control is locked now and, when it is, why: a sentence naming the operator and the rule. */
+export interface ModelPolicyControlLock {
+  locked: boolean
+  reason: string | null
+}
+
 export interface ModelPolicy {
   locked: boolean
   provider: string | null
@@ -46,6 +66,10 @@ export interface ModelPolicy {
   provider_label?: string | null
   /** PRD-285 §5.9: the server's scheme, host and port; null for a caller who may not read it. */
   host?: string | null
+  /** PRD-293 US-216: whether a workspace may hold model keys of its own (false: kept to the install). */
+  workspace_keys_allowed?: boolean
+  /** PRD-293 US-216: each control the policy can lock, locked or not, with the reason. */
+  controls?: Readonly<Record<ModelPolicyControl, ModelPolicyControlLock>>
 }
 
 export interface ModelPolicyFetchResult {
@@ -86,8 +110,32 @@ function ownServerFields(raw: Record<string, unknown>): Pick<ModelPolicy, 'provi
   return { provider_label: label, host: optionalString(raw.host) }
 }
 
+function controlLock(value: unknown): ModelPolicyControlLock | null {
+  if (!value || typeof value !== 'object') return null
+  const fact = value as Record<string, unknown>
+  if (typeof fact.locked !== 'boolean') return null
+  return { locked: fact.locked, reason: fact.locked ? optionalString(fact.reason) : null }
+}
+
+/**
+ * PRD-293 US-216: the lock facts, locked or not. Kept only when the answer carries every control, so an
+ * answer without them (an older server) parses exactly as before, with no extra keys.
+ */
+function lockFacts(raw: Record<string, unknown>): Pick<ModelPolicy, 'workspace_keys_allowed' | 'controls'> {
+  const sent = raw.controls
+  if (typeof raw.workspace_keys_allowed !== 'boolean' || !sent || typeof sent !== 'object') return {}
+  const byControl = sent as Record<string, unknown>
+  const entries = MODEL_POLICY_CONTROLS.map((control) => [control, controlLock(byControl[control])] as const)
+  if (entries.some(([, fact]) => fact === null)) return {}
+  const controls = Object.fromEntries(entries) as Record<ModelPolicyControl, ModelPolicyControlLock>
+  return { workspace_keys_allowed: raw.workspace_keys_allowed, controls }
+}
+
 function parseModelPolicy(raw: Record<string, unknown>): ModelPolicy {
-  if (raw.locked !== true) return UNLOCKED_MODEL_POLICY
+  const facts = lockFacts(raw)
+  if (raw.locked !== true) {
+    return Object.keys(facts).length > 0 ? { ...UNLOCKED_MODEL_POLICY, ...facts } : UNLOCKED_MODEL_POLICY
+  }
   const normalizedProvider = canonicalProvider(optionalString(raw.provider))
   return {
     locked: true,
@@ -97,6 +145,7 @@ function parseModelPolicy(raw: Record<string, unknown>): ModelPolicy {
     system_model: optionalString(raw.system_model),
     embedding_model: optionalString(raw.embedding_model),
     ...ownServerFields(raw),
+    ...facts,
   }
 }
 

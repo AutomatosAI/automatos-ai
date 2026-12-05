@@ -34,6 +34,12 @@ export interface ApiKeyOut extends KeyFollowUpFields {
    * who manages keys (PRD-287 §4.5); absent or null otherwise.
    */
   base_url?: string | null
+  /**
+   * PRD-293 US-210: when a person saved the key, and that person's name. Both null when no person did
+   * (a key saved with the install's API key) or for a key saved before this was recorded.
+   */
+  set_at?: string | null
+  set_by_name?: string | null
 }
 
 export interface AddKeyPayload {

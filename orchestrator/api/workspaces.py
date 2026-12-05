@@ -12,7 +12,6 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from core.database.database import get_db
@@ -22,6 +21,11 @@ from services.onboarding_state import public_snapshot
 from services.plan_tiers import exposure_for_workspace
 from services.workspace_view import ai_providers_or_none, masked_settings, webhook_fields
 from services.harness_mode import harness_settings_view, merge_harness_update, validate_harness_update
+from services.auto_settings_values import (
+    NO_RESET, ROUTE_PATHS, ResetRequest, install_default_llm, read_facts, reset_auto_row, reset_paths, reset_settings,
+)
+from services.harness_last_review import WEEKLY_REVIEW, weekly_review_or_none
+from services.memory_stats_view import memory_stats_breakdown, recent_memories
 from services.heartbeats.orchestrator_schedule import apply_saved_heartbeat
 from api.orchestrator_model_check import validate_orchestrator_model
 from services.orchestrator_auto_agent import (
@@ -705,13 +709,15 @@ def get_orchestrator_settings(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Return orchestrator soul, personality, heartbeat and HARNESS configuration."""
+    """Return orchestrator soul, personality, heartbeat and HARNESS configuration; beside them each setting's
+    default and which are stored (services.auto_settings_values), and the last weekly review (PRD-293 US-212)."""
     workspace = db.query(Workspace).get(ctx.workspace_id)
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
     # Merge with defaults so frontend always gets a complete object
     result = _orchestrator_view(workspace.settings)
+    auto_agent = None
 
     # Pull LLM + persona from the Auto agent (single source of truth)
     try:
@@ -739,9 +745,36 @@ def get_orchestrator_settings(
             result["llm"] = mc
     except Exception:
         logger.exception("Failed to read Auto agent config for workspace %s", ctx.workspace_id)
-        result["llm"] = None
+        result["llm"], auto_agent = None, None
 
-    return result
+    facts = read_facts(workspace.settings, auto_agent, result, _ORCHESTRATOR_DEFAULTS)
+    return {**result, **facts, WEEKLY_REVIEW: weekly_review_or_none(db, ctx.workspace_id)}
+
+
+@router.post("/current/orchestrator/reset", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+def reset_orchestrator_setting(
+    body: ResetRequest,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """Take one of Auto's settings back to its default (PRD-293 US-207): the value stored for it is removed
+    from the workspace's settings and Auto's row, so the default applies again. Owners and admins, as a save.
+    Answers the read."""
+    workspace = db.query(Workspace).get(ctx.workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    if body.path not in reset_paths(_ORCHESTRATOR_DEFAULTS):
+        raise HTTPException(400, NO_RESET)
+    if body.path in ROUTE_PATHS:
+        validate_orchestrator_model(db, ctx.workspace_id, install_default_llm())
+    from sqlalchemy.orm.attributes import flag_modified
+
+    workspace.settings = reset_settings(workspace.settings, body.path)
+    flag_modified(workspace, "settings")
+    reset_auto_row(_get_or_seed_auto_agent(db, ctx.workspace_id), body.path)
+    db.commit()
+    apply_saved_heartbeat(str(ctx.workspace_id), workspace.settings)  # best effort, as a save
+    return get_orchestrator_settings(ctx=ctx, db=db)
 
 
 @router.put("/current/orchestrator", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -893,56 +926,6 @@ def _merge_orchestrator(existing: Dict[str, Any], payload: Dict[str, Any]) -> Di
 
 # ── What Automatos Knows (Memory Stats) ─────────────────────────────
 
-def _get_memory_stats_breakdown(db: Session, MemoryShortTerm, workspace_id, total: int):
-    """Returns (by_type, by_level, agents_with_memories) for the workspace's short-term memories."""
-    by_type = dict(
-        db.query(MemoryShortTerm.content_type, func.count(MemoryShortTerm.id))
-        .filter(MemoryShortTerm.workspace_id == workspace_id)
-        .group_by(MemoryShortTerm.content_type)
-        .all()
-    )
-
-    promoted = (
-        db.query(func.count(MemoryShortTerm.id))
-        .filter(
-            MemoryShortTerm.workspace_id == workspace_id,
-            MemoryShortTerm.promoted_to_l3.is_(True),
-        )
-        .scalar() or 0
-    )
-    by_level = {"short_term": total - promoted, "promoted_to_durable": promoted}
-
-    agents_with_memories = (
-        db.query(func.count(func.distinct(MemoryShortTerm.agent_id)))
-        .filter(
-            MemoryShortTerm.workspace_id == workspace_id,
-            MemoryShortTerm.agent_id.isnot(None),
-        )
-        .scalar() or 0
-    )
-    return by_type, by_level, agents_with_memories
-
-
-def _get_memory_stats_recent(MemoryShortTerm, base) -> list:
-    """The 5 most recent memories (content preview only)."""
-    recent_rows = (
-        base.order_by(desc(MemoryShortTerm.created_at))
-        .limit(5)
-        .all()
-    )
-    recent = []
-    for m in recent_rows:
-        content_preview = str(m.content)[:120] if m.content else ""
-        recent.append({
-            "id": str(m.id),
-            "type": m.content_type,
-            "level": "promoted_to_durable" if m.promoted_to_l3 else "short_term",
-            "preview": content_preview,
-            "created_at": m.created_at.isoformat() if m.created_at else None,
-        })
-    return recent
-
-
 @router.get("/current/memory-stats")
 def get_memory_stats(
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -972,17 +955,14 @@ def get_memory_stats(
 
         total = base.count()
 
-        by_type, by_level, agents_with_memories = _get_memory_stats_breakdown(
-            db, MemoryShortTerm, workspace_id, total
-        )
+        by_type, by_level, agents_with_memories = memory_stats_breakdown(db, MemoryShortTerm, workspace_id, total)
 
         yesterday = datetime.utcnow() - timedelta(hours=24)
         recent_24h = (
             base.filter(MemoryShortTerm.created_at >= yesterday).count()
         )
 
-        # 5 most recent memories (content preview only)
-        recent = _get_memory_stats_recent(MemoryShortTerm, base)
+        recent = recent_memories(MemoryShortTerm, base)  # content preview only
 
         return {
             "total_memories": total,

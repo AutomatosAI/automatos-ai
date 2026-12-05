@@ -9,7 +9,7 @@ import { defaultModeFor, needsPublicUrlLocally } from '@/components/settings/cha
 import type { ChannelMode, ChannelPlatform } from '@/components/settings/channels/channel-types'
 
 function platform(id: string, modes: ChannelMode[]): ChannelPlatform {
-  return { platform: id, display_name: id, modes, default_mode: modes[0], required_config: [], optional_config: [] }
+  return { platform: id, display_name: id, modes, default_mode: modes[0], required_config: [], optional_config: [], connected: false }
 }
 
 const TELEGRAM = platform('telegram', ['webhook', 'polling'])

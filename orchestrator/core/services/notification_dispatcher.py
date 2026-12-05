@@ -160,10 +160,10 @@ _STATUS_ICON: dict[str, str] = {
     "failed": "❌",
 }
 
-_EXTERNAL_DESTINATIONS: frozenset[str] = frozenset({"telegram", "slack", "webhook"})
+EXTERNAL_DESTINATIONS: frozenset[str] = frozenset({"telegram", "slack", "webhook"})
 _IN_APP = "in_app"
 # PRD-293 US-113: the rows that leave Automatos; one whose send did not go out posts in the bell instead.
-_OUTSIDE_DESTINATIONS: frozenset[str] = _EXTERNAL_DESTINATIONS | {"channel"}
+_OUTSIDE_DESTINATIONS: frozenset[str] = EXTERNAL_DESTINATIONS | {"channel"}
 _NOT_DELIVERED = "[Dispatcher] %s was not delivered to %s (ws=%s): posted in the bell instead"
 
 _MESSAGE_TRUNCATE = 200
@@ -464,7 +464,7 @@ class NotificationDispatcher:
         """Deliver one row: ``(what fired or None, the in-app row's id or None)``."""
         if destination == _IN_APP:
             return _IN_APP, self._bell_row(notice, pref.get("user_id", notice.user_id))
-        if destination in _EXTERNAL_DESTINATIONS:
+        if destination in EXTERNAL_DESTINATIONS:
             sent = await send_workspace_notification(
                 self.workspace_id, self._external_body(notice), channel=destination
             )
@@ -732,7 +732,7 @@ class NotificationDispatcher:
             return False
 
         platform = row[0] if not hasattr(row, "_mapping") else row._mapping["platform"]
-        if platform not in _EXTERNAL_DESTINATIONS:
+        if platform not in EXTERNAL_DESTINATIONS:
             logger.warning(
                 "[Dispatcher] channel_connection %s has unsupported platform '%s'",
                 connection_id,

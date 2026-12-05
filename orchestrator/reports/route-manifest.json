@@ -1,5 +1,5 @@
 {
-  "route_count": 1095,
+  "route_count": 1100,
   "routes": [
     {
       "method": "GET",
@@ -2546,6 +2546,14 @@
       "path": "/api/routing/triggers/setup"
     },
     {
+      "method": "GET",
+      "path": "/api/settings/attention"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/edition"
+    },
+    {
       "method": "POST",
       "path": "/api/shopify/connect"
     },
@@ -4170,12 +4178,24 @@
       "path": "/api/workspaces/current/orchestrator"
     },
     {
+      "method": "POST",
+      "path": "/api/workspaces/current/orchestrator/reset"
+    },
+    {
       "method": "PUT",
       "path": "/api/workspaces/current/socials"
     },
     {
       "method": "PUT",
       "path": "/api/workspaces/current/voice-live"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/current/webhook-address/replace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/current/webhook-address/replace-preview"
     },
     {
       "method": "POST",

@@ -22,18 +22,18 @@ const field = (key: string, label: string) => ({ key, label, placeholder: '' })
 
 /** The shape `GET /api/channels/platforms` answers, one entry per channel driver. */
 const SERVED: ChannelPlatform[] = [
-  { platform: 'discord', display_name: 'Discord', modes: ['webhook'], default_mode: 'webhook', required_config: [field('bot_token', 'Bot Token')], optional_config: [] },
+  { platform: 'discord', display_name: 'Discord', modes: ['webhook'], default_mode: 'webhook', required_config: [field('bot_token', 'Bot Token')], optional_config: [], connected: false },
   {
     platform: 'slack', display_name: 'Slack', modes: ['webhook'], default_mode: 'webhook',
     required_config: [field('bot_token', 'Bot Token'), field('signing_secret', 'Signing Secret')],
-    optional_config: [field('default_channel', 'Default Channel')],
+    optional_config: [field('default_channel', 'Default Channel')], connected: false,
   },
-  { platform: 'telegram', display_name: 'Telegram', modes: ['webhook', 'polling'], default_mode: 'webhook', required_config: [field('bot_token', 'Bot Token')], optional_config: [] },
-  { platform: 'webhook', display_name: 'Webhook URL', modes: ['webhook'], default_mode: 'webhook', required_config: [field('webhook_url', 'Webhook URL')], optional_config: [] },
+  { platform: 'telegram', display_name: 'Telegram', modes: ['webhook', 'polling'], default_mode: 'webhook', required_config: [field('bot_token', 'Bot Token')], optional_config: [], connected: false },
+  { platform: 'webhook', display_name: 'Webhook URL', modes: ['webhook'], default_mode: 'webhook', required_config: [field('webhook_url', 'Webhook URL')], optional_config: [], connected: false },
   {
     platform: 'whatsapp', display_name: 'WhatsApp', modes: ['webhook'], default_mode: 'webhook',
     required_config: [field('phone_number_id', 'Phone Number ID'), field('access_token', 'Access Token')],
-    optional_config: [field('verify_token', 'Verify Token')],
+    optional_config: [field('verify_token', 'Verify Token')], connected: false,
   },
 ]
 
@@ -41,8 +41,9 @@ const REMOVED_NAMES = ['MS Teams', 'Google Chat', 'Signal', 'iMessage', 'IRC', '
 
 function stored(id: string, platform: string): ConnectedChannel {
   return {
-    id, platform, status: 'inactive', mode: 'webhook', webhook_url: null, last_verified: null,
-    last_error: null, message_count: 0, last_activity_at: null, created_at: null,
+    id, platform, status: 'inactive', state: 'not_connected', connected_as: null, mode: 'webhook',
+    webhook_url: null, last_verified: null, last_error: null, last_test: null, used_by: [], message_count: 0,
+    last_activity_at: null, created_at: null, set_at: null, set_by_name: null,
   }
 }
 

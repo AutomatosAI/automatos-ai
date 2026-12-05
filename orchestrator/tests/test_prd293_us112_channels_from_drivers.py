@@ -69,7 +69,7 @@ class _DB:
 
 
 def _platforms():
-    return asyncio.run(channels_api.list_supported_platforms())
+    return channels_api.list_supported_platforms(ctx=CTX, db=_DB())
 
 
 def _keys(fields):
@@ -132,7 +132,8 @@ def _stored_row(platform):
     return SimpleNamespace(
         id=CHANNEL, platform=platform, status="inactive", mode="webhook", webhook_url=None,
         last_verified=None, last_error=None, metadata={}, config={}, default_agent_id=None,
-        message_count=0, last_activity_at=None, created_at=None,
+        message_count=0, last_activity_at=None, created_at=None, last_test_at=None, last_test_ok=None,
+        set_at=None, default_agent_name=None, set_by_name=None, first_of_platform=True,
     )
 
 

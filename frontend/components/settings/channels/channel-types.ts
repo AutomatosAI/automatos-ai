@@ -25,20 +25,48 @@ export interface ChannelPlatform {
   default_mode: ChannelMode
   required_config: ChannelConfigField[]
   optional_config: ChannelConfigField[]
+  /** PRD-293 US-209: the workspace has a connected channel on this platform. */
+  connected: boolean
 }
+
+/** PRD-293 US-209: a channel's state in words (connected, not connected, error). */
+export type ChannelState = 'connected' | 'not_connected' | 'error'
+
+/** The outcome and time of a channel's last Test. */
+export interface ChannelLastTest {
+  ok: boolean
+  at: string
+}
+
+/** What uses a channel: Auto's questions, the notification events it delivers, its default agent. */
+export type ChannelUse =
+  | { use: 'auto_questions' }
+  | { use: 'notifications'; events: string[] }
+  | { use: 'agent'; agent_id: number; name: string }
 
 export interface ConnectedChannel {
   id: string
   platform: string
   status: 'active' | 'inactive' | 'error' | string
+  state: ChannelState
+  /** The account it is connected as ("Connected as ..."); null where the platform names none. */
+  connected_as: string | null
   mode: ChannelMode | string
   /** Shown to the workspace's managers only; null for every other role. */
   webhook_url: string | null
   last_verified: string | null
+  /** The last error's text, with nothing secret in it. */
   last_error: string | null
+  last_test: ChannelLastTest | null
+  used_by: ChannelUse[]
   message_count: number
+  /** When its last message came in; null when none is recorded. */
   last_activity_at: string | null
+  /** When it was connected. */
   created_at: string | null
+  /** When a person last set its credentials, and that person's name; both null when no person did. */
+  set_at: string | null
+  set_by_name: string | null
 }
 
 /** A driver's verify outcome, as connect (`test`) and Test answer it. */
