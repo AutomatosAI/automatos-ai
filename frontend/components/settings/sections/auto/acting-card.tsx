@@ -7,7 +7,7 @@
  * read (`GET /api/proactive/settings` answers every member), as text, with who can change them.
  *
  * Limits stored wrong refuse the read (409 `caps_stored_wrong`): an owner or admin is offered to put them back to
- * their defaults; a reader is told why and offered nothing.
+ * their defaults; a reader is told why. Any failed read offers Retry.
  */
 import { Button } from '@/components/ui/button'
 import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
@@ -21,7 +21,7 @@ import { refusalOf } from '@/lib/proactive/wire'
 import { AutoCard } from './auto-card'
 import { CapsRows } from './caps-rows'
 import {
-  CAPS_INTRO, LOADING, MODE_LINES, RESET_CAPS, WHO_CAN_CHANGE, WORKSPACE_SWITCH_HELP, WORKSPACE_SWITCH_LABEL, actingSummary,
+  CAPS_INTRO, LOADING, MODE_LINES, READ_AGAIN, RESET_CAPS, WHO_CAN_CHANGE, WORKSPACE_SWITCH_HELP, WORKSPACE_SWITCH_LABEL, actingSummary,
 } from './copy'
 
 /** What Auto is doing here, or nothing: off with the switch off says nothing more; an unknown mode draws nothing. */
@@ -46,12 +46,21 @@ function ResetStoredCaps() {
   )
 }
 
-function ReadFailure({ error, readOnly }: { readonly error: unknown; readonly readOnly: boolean }) {
+interface ReadFailureProps {
+  readonly error: unknown
+  readonly readOnly: boolean
+  readonly onRetry: () => void
+}
+
+function ReadFailure({ error, readOnly, onRetry }: ReadFailureProps) {
   const storedWrong = refusalOf(error)?.code === CAPS_STORED_WRONG
   return (
     <div className="flex flex-col gap-2 py-4" data-testid="acting-read-failed">
       <p role="alert" className="m-0 text-[12.5px] text-destructive">{refusedLine(error)}</p>
       {storedWrong && !readOnly && <ResetStoredCaps />}
+      <div className="flex">
+        <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onRetry}>{READ_AGAIN}</Button>
+      </div>
     </div>
   )
 }
@@ -82,7 +91,9 @@ export function ActingCard({ opening, readOnly }: { readonly opening: CardOpenin
   return (
     <AutoCard id="acting" opening={opening} summary={summary}>
       {data !== undefined && <ActingRows settings={data} readOnly={readOnly} />}
-      {data === undefined && settings.isError && <ReadFailure error={settings.error} readOnly={readOnly} />}
+      {data === undefined && settings.isError && (
+        <ReadFailure error={settings.error} readOnly={readOnly} onRetry={() => { void settings.refetch() }} />
+      )}
       {data === undefined && !settings.isError && <p role="status" className="m-0 py-4 text-[12.5px] text-muted-foreground">{LOADING}</p>}
     </AutoCard>
   )

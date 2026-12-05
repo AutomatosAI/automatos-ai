@@ -82,6 +82,20 @@ describe('Acting on its own, for an editor or a viewer', () => {
   })
 })
 
+describe('Acting on its own, a failed read', () => {
+  it('says so, offers Retry, and Retry reads it again', async () => {
+    serve(api, { proactive: refusal(503, 'Service unavailable', 'unavailable') })
+    renderAuto(false)
+    const card = await actingCard()
+    const failed = within(await card.findByTestId('acting-read-failed'))
+
+    serve(api)
+    fireEvent.click(failed.getByRole('button', { name: 'Retry' }))
+    expect(await card.findByTestId('proactive-switch')).toBeInTheDocument()
+    expect(card.queryByTestId('acting-read-failed')).toBeNull()
+  })
+})
+
 describe('Acting on its own, for an owner or an admin', () => {
   it('puts limits stored wrong back to their defaults: every limit sent as null', async () => {
     serve(api, { proactive: refusal(409, STORED_WRONG, 'caps_stored_wrong') })

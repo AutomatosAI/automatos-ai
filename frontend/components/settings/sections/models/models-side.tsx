@@ -3,7 +3,7 @@
 /**
  * PRD-293 US-405 — the side column of Settings → Models, from facts the section's reads already carry: the model
  * Auto runs on, with a link to Auto's section; how many models this workspace can use and when the lists were
- * last updated; where model calls go; and for the operator, the reset of the install's model settings.
+ * last updated (a failed read says so, with Retry); where model calls go; and for the operator, the reset of the install's model settings.
  */
 import Link from 'next/link'
 
@@ -12,6 +12,7 @@ import { lastUpdated, readableTime, usableCount } from '@/components/settings/mo
 import type { ConfirmWords } from '@/components/settings/parts/confirm-with-tick'
 import { DangerAction } from '@/components/settings/parts/danger-action'
 import { SideCard } from '@/components/settings/parts/section-frame'
+import { LoadFailed } from '@/components/shared/page/page-parts'
 import { WhereCallsGoCard } from '@/components/settings/WhereCallsGoCard'
 import { settingsSectionHref } from '@/lib/settings/sections'
 import {
@@ -50,7 +51,7 @@ function UsableFacts({ summary }: { readonly summary: ModelsSummary }) {
   const count = answer ? usableCount(answer) : null
   return (
     <SideCard title={USABLE_TITLE} testId="models-usable">
-      {summary.failed && <p className={LINE_CLASS}>{SUMMARY_FAILED}</p>}
+      {summary.failed && <LoadFailed message={SUMMARY_FAILED} onRetry={summary.retry} testId="models-usable-failed" />}
       {count && (
         <>
           <p className={FACT_CLASS}>{usableSummary(count.models, count.providers)}</p>

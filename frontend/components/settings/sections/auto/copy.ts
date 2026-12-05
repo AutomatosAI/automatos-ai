@@ -131,6 +131,7 @@ export const REPORTS_TAIL = 'sends “Heartbeat complete”.'
 export const WORKSPACE_SWITCH_LABEL = 'Proactive Auto for this workspace'
 export const WORKSPACE_SWITCH_HELP = 'Off means Auto only answers when someone writes to it.'
 export const LOADING = 'Loading…'
+export const READ_AGAIN = 'Retry'
 export const RESET_CAPS = 'Put the limits back to their defaults'
 export const CAPS_INTRO = 'Each limit can be made stricter than its default, never looser.'
 

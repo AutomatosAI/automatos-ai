@@ -15,7 +15,7 @@ const settingsApi = vi.hoisted(() => ({
 }))
 const registry = vi.hoisted(() => ({ current: null as unknown }))
 const nav = vi.hoisted(() => ({ search: '' }))
-const summary = vi.hoisted(() => ({ current: null as unknown }))
+const summary = vi.hoisted(() => ({ current: null as unknown, failed: false, retry: vi.fn() }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/lib/api/system-settings', () => settingsApi)
@@ -43,7 +43,7 @@ vi.mock('@/components/models/model-field', () => ({
   ),
 }))
 vi.mock('@/components/settings/models/use-models-summary', () => ({
-  useModelsSummary: () => ({ answer: summary.current, loading: false, failed: false, retry: () => undefined }),
+  useModelsSummary: () => ({ answer: summary.current, loading: false, failed: summary.failed, retry: summary.retry }),
 }))
 vi.mock('@/components/settings/models/all-models-section', () => ({
   AllModelsSection: ({ linkedModel }: { linkedModel: string | null }) => (
@@ -110,6 +110,8 @@ beforeEach(() => {
   registry.current = REGISTRY
   nav.search = ''
   summary.current = null
+  summary.failed = false
+  summary.retry.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
 afterEach(() => {
@@ -179,6 +181,16 @@ describe('Settings → Models, the side column', () => {
     setWorld()
     renderModels(false, true)
     expect(await screen.findByTestId('models-usable')).toHaveTextContent(usableSummary(2, 1))
+  })
+
+  it('says when how many models it can use could not be read, and Retry reads it again', async () => {
+    summary.failed = true
+    setWorld()
+    renderModels(false)
+    const failed = within(await screen.findByTestId('models-usable-failed'))
+    expect(failed.getByRole('alert')).toHaveTextContent('How many models this workspace can use could not be read.')
+    fireEvent.click(failed.getByRole('button', { name: 'Retry' }))
+    expect(summary.retry).toHaveBeenCalledTimes(1)
   })
 })
 
