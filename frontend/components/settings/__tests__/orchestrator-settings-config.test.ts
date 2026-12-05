@@ -35,6 +35,7 @@ describe('fallbackOrchestratorConfig', () => {
     expect(config.heartbeat.enabled).toBe(false)
     expect(config.heartbeat.interval_minutes).toBe(30)
     expect(config.personality_mode).toBe('friendly')
+    expect(config.thinking_level).toBe('off')
     expect(config.llm?.max_tokens).toBe(4000)
   })
 })

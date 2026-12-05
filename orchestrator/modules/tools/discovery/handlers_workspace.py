@@ -382,6 +382,8 @@ OPERATOR_WORKSPACE_SETTINGS_KEYS = (
     "default_notification_channel",
     "voice_live",  # PRD-207 S4: {enabled, monthly_cap_minutes, retell_voice_id}
 )
+# What ``default_notification_channel`` may be: the names the tool's description offers.
+DEFAULT_NOTIFICATION_CHANNELS = frozenset({"in_app", "webhook", "telegram", "slack"})
 
 
 async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -438,13 +440,11 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
             applied = merged
             ignored = []
         else:  # default_notification_channel
-            from api.workspaces import _VALID_NOTIFICATION_CHANNELS
-
             channel = str(value or "").strip().lower()
-            if channel not in _VALID_NOTIFICATION_CHANNELS:
+            if channel not in DEFAULT_NOTIFICATION_CHANNELS:
                 return {
                     "success": False,
-                    "error": f"default_notification_channel must be one of {sorted(_VALID_NOTIFICATION_CHANNELS)}, got {value!r}",
+                    "error": f"default_notification_channel must be one of {sorted(DEFAULT_NOTIFICATION_CHANNELS)}, got {value!r}",
                 }
             settings["default_notification_channel"] = channel
             applied = channel
@@ -538,11 +538,13 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
 
         from core.llm.model_policy_install import check_system_setting_write
         from core.models.system_settings import SystemSetting, record_set
+        from services.daily_spend_guard import spend_limit_refusal
         from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 
         allowed, reason = check_system_setting_write(str(category), str(key), str(value))
-        if not allowed:
-            return {"success": False, "error": reason, "status_code": 422}
+        refusal = reason if not allowed else spend_limit_refusal(str(category), str(key), str(value))
+        if refusal is not None:
+            return {"success": False, "error": refusal, "status_code": 422}
 
         setting = None if category in RESERVED_SETTING_CATEGORIES else (
             db.query(SystemSetting)

@@ -6,9 +6,10 @@
  * - Orchestrator is Auto; Appearance is two sections, Theme (choosing one, for everyone) and Themes (installing,
  *   updating, the default);
  * - Pause suggestions, the person's own, is on Notifications (US-113);
- * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install" on Models
- *   (./install-bodies.tsx) and on Voice and Socials (each drawn by its section); Automatos Cloud is Cloud sync;
- *   the version line is About, and Profile shows it too.
+ * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install": Models'
+ *   is drawn by the page beside the body (./install-bodies.tsx), never inside its read-only part; Voice, Socials
+ *   and Modules each draw their own; the Audit Logs sub-tab is a link from Credentials to Command Center ›
+ *   Governance (D17); Automatos Cloud is Cloud sync; the version line is About, and Profile shows it too.
  */
 import type { ComponentType, ReactNode } from 'react'
 
@@ -40,10 +41,11 @@ import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
 import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
-import { LimitsBody, LoggingBody, ModelsInstallCard } from './install-bodies'
+import { AuditLogLink } from './audit-log-link'
+import { LimitsBody, LoggingBody } from './install-bodies'
 
 export interface SectionBodyProps {
-  /** The install's operator, who also gets the section's card "For the whole install". */
+  /** The install's operator (whose card "For the whole install" the page draws beside the body). */
   readonly isOperator: boolean
   /** The person may read this section and change nothing (D29). A rebuilt section draws its own rows read-only. */
   readonly readOnly: boolean
@@ -61,11 +63,17 @@ function AutoBody() {
   )
 }
 
-function ModelsBody({ isOperator }: SectionBodyProps) {
+/** A reader is not taken into a model's details by a `?model=` link: they can open none from the list either. */
+function ModelsBody({ readOnly }: SectionBodyProps) {
+  return <ModelsTab readOnly={readOnly} />
+}
+
+/** D17: the credential audit sub-tab is gone; the workspace's one audit log is in Command Center › Governance. */
+function CredentialsBody() {
   return (
     <div className={STACK}>
-      <ModelsTab />
-      {isOperator && <ModelsInstallCard />}
+      <CredentialsTab />
+      <AuditLogLink />
     </div>
   )
 }
@@ -81,7 +89,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   themes: ThemesSection,
   billing: BillingSection,
   channels: ChannelsSection,
-  credentials: CredentialsTab,
+  credentials: CredentialsBody,
   voice: VoiceSection,
   socials: SocialsSection,
   'api-keys': ApiKeysSection,

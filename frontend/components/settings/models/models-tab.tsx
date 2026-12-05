@@ -11,7 +11,8 @@
  * 4. the providers, one block each, with keys, who pays, Replace, Azure's deployments and your own model
  *    server's models (`../ApiKeysSettingsTab.tsx`);
  * 5. the limit: "Limit this workspace to chosen models" and its list (Wave 4, US-401; `limit/limit-section.tsx`);
- * 6. all models: the popup's list to read and search; `?model=` opens one (`all-models-section.tsx`).
+ * 6. all models: the popup's list to read and search; `?model=` opens one (`all-models-section.tsx`), except for a
+ *    person Settings shows the section to read-only (PRD-293 D29), who can open no model's details from the list.
  */
 import { useSearchParams } from 'next/navigation'
 
@@ -29,11 +30,17 @@ import { ModelsHeader, providerLabels } from './models-header'
 import { isSyncing, useCatalogSync } from './use-catalog-sync'
 import { useModelsSummary } from './use-models-summary'
 
-export function ModelsTab() {
+interface ModelsTabProps {
+  /** Settings shows this section to the person read-only: a `?model=` link opens nothing. */
+  readonly readOnly?: boolean
+}
+
+export function ModelsTab({ readOnly = false }: ModelsTabProps) {
   const { workspace, isLoading } = useWorkspace()
   const canManage = isWorkspaceManager(workspace?.role)
   const isSystemAdmin = useSystemRoleOptional()?.isAdmin ?? false
-  const linkedModel = useSearchParams()?.get(MODELS_MODEL_PARAM) ?? null
+  const addressedModel = useSearchParams()?.get(MODELS_MODEL_PARAM) ?? null
+  const linkedModel = readOnly ? null : addressedModel
   const summary = useModelsSummary()
   const sync = useCatalogSync()
   const syncable = summary.answer?.syncable ?? []

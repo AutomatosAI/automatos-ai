@@ -44,11 +44,11 @@ const EMBEDDINGS_BASIC = ['provider', 'model', 'dimensions', 'chunk_size'] as co
 const TIER_FIELD_GROUPS: Record<string, { basic: string[]; order: string[] }> = {
   orchestrator_llm: {
     basic: [...LLM_BASIC],
-    order: ['provider', 'model', 'temperature', 'max_tokens', 'top_p', 'frequency_penalty', 'presence_penalty'],
+    order: [...LLM_BASIC],
   },
   system_llm: {
     basic: [...LLM_BASIC],
-    order: ['provider', 'model', 'temperature', 'max_tokens', 'top_p', 'frequency_penalty', 'presence_penalty'],
+    order: [...LLM_BASIC],
   },
   embeddings: {
     basic: [...EMBEDDINGS_BASIC],
@@ -56,13 +56,17 @@ const TIER_FIELD_GROUPS: Record<string, { basic: string[]; order: string[] }> = 
   },
 }
 
-// Rows nothing reads: the card never draws them, whatever the server still returns.
+// Rows nothing reads: the card never draws or saves them, whatever the server still returns. A tier's
+// requests carry no top P or penalty: each model uses its provider's own default (PRD-293 D18).
 const UNDRAWN_KEYS: ReadonlySet<string> = new Set([
   'timeout_seconds',
   'max_retries',
   'chunk_overlap',
   'max_seq_length',
   'vector_store_type',
+  'top_p',
+  'frequency_penalty',
+  'presence_penalty',
 ])
 
 // PRD-284 US-302: embeddings include Bedrock and S3 Vectors for enterprise.
@@ -297,6 +301,7 @@ export default function LLMTierCard({
   useEffect(() => {
     const initial: Record<string, string> = {}
     settings.forEach((s) => {
+      if (UNDRAWN_KEYS.has(s.key)) return
       initial[s.key] = s.value !== null && s.value !== undefined ? s.value : (s.default_value || '')
     })
     setFormData(normalizeLockedFormData(category, initial, policy))

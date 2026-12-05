@@ -4,11 +4,12 @@
  * PRD-293 §4.2 — the System Settings container's sub-tabs, each mounted alone (§4.11: the container is gone).
  * Logging and Rate Limiting are the Platform sections Logging and Limits; Composio is Blocked actions, drawn by
  * its own section (sections/blocked-actions/). System & Embeddings and the install's provider keys are Models'
- * card "For the whole install" (§4.9). Voice and Socials each draw their own install card (sections/voice/,
- * sections/socials/). Each reads its own rows (./use-system-settings.ts) and shows the read's
- * failure with Retry, never an empty form. Prompts and Icons read for themselves.
+ * card "For the whole install" (§4.9), which the page draws beside the section's body (SectionInstallCard).
+ * Voice, Socials and Modules each draw their own install card (sections/voice/, sections/socials/,
+ * sections/modules/). Each reads its own rows (./use-system-settings.ts) and shows the read's failure with
+ * Retry, never an empty form. Prompts and Icons read for themselves.
  */
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import { AlertCircle, Loader2 } from 'lucide-react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -17,6 +18,7 @@ import APIRateLimitingSettingsTab from '@/components/settings/APIRateLimitingSet
 import BackendAPIKeysSettingsTab from '@/components/settings/BackendAPIKeysSettingsTab'
 import LLMModelsSettingsTab from '@/components/settings/LLMModelsSettingsTab'
 import SystemLoggingSettingsTab from '@/components/settings/SystemLoggingSettingsTab'
+import type { SettingsSectionId } from '@/lib/settings/sections'
 
 import { FOR_THE_WHOLE_INSTALL, INSTALL_CARD_LINE } from './settings-copy'
 import { categoryProps, useSystemSettings } from './use-system-settings'
@@ -110,4 +112,18 @@ export function ModelsInstallCard() {
       <BackendAPIKeysSettingsTab />
     </InstallCard>
   )
+}
+
+const INSTALL_CARDS: Partial<Readonly<Record<SettingsSectionId, ComponentType>>> = {
+  models: ModelsInstallCard,
+}
+
+/**
+ * §4.1, §4.9: the open section's card "For the whole install", for the operator only, or nothing. What the operator
+ * may do here follows from being the operator, never from the role in the open workspace, so the shell draws it
+ * outside the read-only part of the section. A rebuilt section that has such a card draws it itself.
+ */
+export function SectionInstallCard({ id, isOperator }: { readonly id: SettingsSectionId; readonly isOperator: boolean }) {
+  const Card = isOperator ? INSTALL_CARDS[id] : undefined
+  return Card ? <Card /> : null
 }

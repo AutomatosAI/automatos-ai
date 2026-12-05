@@ -62,7 +62,7 @@ Each section names two audiences: who may change it and who may open it.
 - **Managers only** (Billing, Credentials and the Developer group): other roles do not see the section in the menu and cannot open it.
 - **Operator only** (Platform group): the operator is a system admin of the install.
 
-A person who may only read a section sees the line "You have read-only access." under the section head. The section's body then sits in a disabled `fieldset`. The browser disables every native control and button inside it, so switches, selects and menus cannot be used, while everything stays visible.
+A person who may only read a section sees the line "You have read-only access." under the section head. The section's body then sits in a disabled `fieldset`. The browser disables every native control and button inside it, so switches, selects and menus cannot be used, while everything stays visible. A select or a menu opens on a pointer press, which a disabled control still receives, and draws its list outside the `fieldset`; the `fieldset` stops a press on a control inside it, so no such list opens. A `?model=` link on Models opens no model's details for a person who reads the section only.
 
 A section that draws its own read-only rows is marked in `REBUILT_SECTIONS`, in `shell/section-bodies.tsx`. For those the shell shows the line and leaves the body enabled. A section that is not in the set goes through the disabled `fieldset`.
 
@@ -70,22 +70,28 @@ These sections are rebuilt on the Settings parts, each in its own folder under `
 
 ## The card "For the whole install"
 
-An operator sees an extra card at the bottom of Models, Voice and Socials. It is badged "For the whole install" and says: "Only the operator of this install sees this. What is set here applies to every workspace."
+An operator sees an extra card at the bottom of Models, Modules, Voice and Socials. It is badged "For the whole install" and says: "Only the operator of this install sees this. What is set here applies to every workspace."
 
 | On | The card holds |
 |---|---|
 | Models | The system models and embeddings rows, then the install's provider keys. |
+| Modules | Add a module: a module package reaches every workspace. |
 | Voice | The install's voice arming settings. |
 | Socials | The install's Socials switch, saved at once, and a reset of the category that lists every row it changes. |
 
-The card reads its rows from `/api/system-settings/by-category`. On Models and Voice a save sends the category's non-secret rows; on Socials the switch sends its one row. A reset returns the category to its defaults. The card is drawn only when the person is the operator. Other people see the workspace part of the section alone.
+Each card reads its rows from `/api/system-settings/by-category`. On Models a save sends the category's non-secret rows and a reset returns the category to its defaults; the page draws that card (`SectionInstallCard`, `shell/install-bodies.tsx`), always outside the read-only `fieldset`. Voice, Socials and Modules draw their own card inside the rebuilt section: on Voice the switch is saved at once, the agent id with the section's Save and each secret on its own; on Socials the switch sends its one row. A card is drawn only when the person is the operator. What the operator may do follows from being the operator, so an operator who is an editor or a viewer in the open workspace reads the workspace part and still changes Models' and Voice's card. Other people see the workspace part of the section alone.
+
+## Credentials and the audit log
+
+Settings has no audit log of its own. The Credentials section ends with a link to the workspace's audit log in Command Center › Governance (`shell/audit-log-link.tsx`).
 
 ## Addresses
 
 - `/settings/<section>` opens that section if the person has it.
 - An unknown section, a section the person does not have, or a deeper path is replaced with `/settings`. It never reaches a 404 page. The route is one catch-all, `app/settings/[...section]/page.tsx`, so these addresses reach the shell and it replaces them.
 - The replace is `router.replace`, so Back does not return to the old address.
-- Nothing is judged until the person is known: the workspace, the system role and, for an operator whose install syncs, the Sync status. Until then the page shows "Loading settings…".
+- Nothing is judged until the person is known: the workspace, the system role and, for an operator who manages the open workspace, whether the install syncs with Automatos Cloud (on the enterprise edition, the answer of `GET /api/hosted-services`) and then the Sync status. Until then the page shows "Loading settings…". A read that fails ends the wait, with Cloud sync off.
+- A hash in the address (`#model-limit`, `#model-provider-<name>`) is scrolled to once the section has mounted: at once if its target is drawn, or as soon as it appears (`shell/use-scroll-to-hash.ts`).
 
 ### Old `?tab=` links
 
@@ -104,6 +110,12 @@ An old `/settings?tab=<name>` link is replaced with its section's address. Every
 | Anything else | `/settings` |
 
 When the person is known and does not have the target section, the link goes to `/settings` instead.
+
+## Auto's thinking level
+
+In Settings → Auto (PRD-293 US-205): Off, Low, Medium or High, Off by default for every workspace. The dial asks the model catalogue about Auto's model; the answer carries `takes_thinking_level`, decided on the server by the rule the call itself follows (`reasoning_request.level_reaches`): OpenRouter, OpenAI, Azure and your own model server for a model the catalogue marks as reasoning, Anthropic and Bedrock for such a Claude model, no other provider. The dial is open only once that answer says yes. While the answer is read it is locked; when the read fails it is locked, says so, and offers Retry; when the model's provider takes no level it is locked with "This model's provider does not take a thinking level."; with no model chosen it is locked with "Choose a model first. The thinking level depends on the model." A locked dial shows Off. Both saves send Off only when the answer says the model takes no level, so a stored level never switches itself on with a later model; while the answer is unknown (being read, its read failed, or no model chosen) they send no level and the stored one stays as it is.
+
+The level applies to Auto only: activation puts it on Auto's model call (off the event loop), and `core/llm/reasoning_request.py` sends it in each provider's request shape. Setting a level enlarges Auto's output budget only where the level is sent: on Anthropic and Bedrock a fixed thinking budget is added on top (it is taken from inside `max_tokens`), elsewhere the reasoning allowance; on Anthropic it never exceeds what the SDK accepts for a call that is not streamed. A provider that refuses the level is asked once more as the request would be with the level off (the saved budget), and the refusal is remembered for a few minutes. Spoken turns (the quick ask, Auto Live) answer with the level Off, always, on the spoken model's own budget; a failover model, or a model a request names, has its budget derived again for that model [frontend/components/settings/orchestrator-settings-config.ts](), [orchestrator/core/llm/reasoning_request.py](), [orchestrator/consumers/chatbot/spoken_model.py]().
 
 ## Leaving with unsaved changes
 
@@ -131,6 +143,8 @@ A rebuilt section is drawn in the section frame (`frontend/components/settings/p
 - `frontend/components/settings/shell/section-view.tsx`
 - `frontend/components/settings/shell/section-bodies.tsx`
 - `frontend/components/settings/shell/install-bodies.tsx`
+- `frontend/components/settings/shell/audit-log-link.tsx`
+- `frontend/components/settings/shell/use-scroll-to-hash.ts`
 - `frontend/components/settings/shell/settings-search.ts`
 - `frontend/components/settings/shell/use-settings-address.ts`
 - `frontend/components/settings/shell/use-settings-person.ts`

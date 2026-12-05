@@ -14,7 +14,7 @@ The following files were used as context for generating this page:
 - [orchestrator/services/themes/defaults.py](../../orchestrator/services/themes/defaults.py)
 - [orchestrator/services/themes/looks.py](../../orchestrator/services/themes/looks.py)
 - [orchestrator/services/themes/contract.py](../../orchestrator/services/themes/contract.py)
-- [frontend/components/settings/SettingsPanel.tsx](../../frontend/components/settings/SettingsPanel.tsx)
+- [frontend/components/settings/shell/section-bodies.tsx](../../frontend/components/settings/shell/section-bodies.tsx)
 - [orchestrator/api/themes_install.py](../../orchestrator/api/themes_install.py)
 - [orchestrator/api/themes_looks.py](../../orchestrator/api/themes_looks.py)
 - [orchestrator/tests/test_prd266_device_theme_routes.py](../../orchestrator/tests/test_prd266_device_theme_routes.py)

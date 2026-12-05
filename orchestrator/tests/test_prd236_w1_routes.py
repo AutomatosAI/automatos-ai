@@ -535,7 +535,13 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # daily spend limit is carried over and the legacy row deleted; the guard follows it.
     spend_limit = (versions / "prd293_w1_spend_limit_20261205.py").read_text()
     assert 'down_revision = "prd293_w1_setting_set_by_20261205"' in spend_limit
-    assert 'EXPECTED_HEAD = "prd293_w1_spend_limit_20261205"' in guard
+    # 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_thinking_off_20261205 chains onto that revision — Auto's thinking level is Off in every workspace that never chose one; the guard follows it.
+    prd293_w2_thinking_off = (versions / "prd293_w2_thinking_off_20261205.py").read_text()
+    assert 'down_revision = "prd293_w1_spend_limit_20261205"' in prd293_w2_thinking_off
+    # 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_sampling_rows_20261205 chains onto that revision — the six seeded top P and penalty rows are deleted by category and key (bound parameters); the guard follows it.
+    prd293_w2_sampling_rows = (versions / "prd293_w2_sampling_rows_20261205.py").read_text()
+    assert 'down_revision = "prd293_w2_thinking_off_20261205"' in prd293_w2_sampling_rows
+    assert 'EXPECTED_HEAD = "prd293_w2_sampling_rows_20261205"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

@@ -67,13 +67,14 @@ class _Scheduler:
 
 
 class _WorkspaceDB:
-    """Answers ``db.query(Workspace.id, Workspace.settings).all()``."""
+    """Answers ``db.query(Workspace.id, <the heartbeat block>).all()`` and keeps the columns asked for."""
 
     def __init__(self, blocks):
-        self._rows = [SimpleNamespace(id=ws_id, settings={"orchestrator": {"heartbeat": hb}} if hb is not None else {})
-                      for ws_id, hb in blocks.items()]
+        self._rows = [SimpleNamespace(id=ws_id, heartbeat=hb) for ws_id, hb in blocks.items()]
+        self.columns = ()
 
-    def query(self, *_columns):
+    def query(self, *columns):
+        self.columns = columns
         return SimpleNamespace(all=lambda: list(self._rows))
 
 
@@ -119,6 +120,24 @@ def test_a_changed_checklist_is_picked_up_and_the_job_carries_only_its_workspace
     job = scheduler.jobs[_job(WS_A)]
     assert job.kwargs["args"] == [WS_A]
     assert job.func == service.orchestrator_schedule.fire
+
+
+def test_the_pass_reads_only_the_heartbeat_block_of_each_workspace():
+    from sqlalchemy import select
+    from sqlalchemy.dialects import postgresql
+
+    from core.models.workspaces import Workspace
+
+    db = _WorkspaceDB({WS_A: ON_30, WS_B: None})
+    scheduler = _Scheduler()
+    _service(scheduler).reconcile_orchestrator_heartbeats(db)
+
+    assert scheduler.added == [_job(WS_A)]
+    assert len(db.columns) == 2 and all(column is not Workspace.settings for column in db.columns)
+    compiled = select(*db.columns).compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert sql.count(" -> ") == 2 and "workspaces.settings -> " in sql, sql
+    assert sorted(compiled.params.values()) == ["heartbeat", "orchestrator"]
 
 
 @pytest.mark.parametrize("scheduler", [None, _Scheduler(running=False)])

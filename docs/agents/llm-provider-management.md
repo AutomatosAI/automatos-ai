@@ -257,8 +257,8 @@ Sources: `orchestrator/api/llm_marketplace.py`, `orchestrator/services/model_cat
 
 The install's database-backed settings (in place of `.env` values) are read and written through `frontend/lib/api/system-settings.ts`: rows by category, `bulkUpdateSettings` for a save and `resetSettingsToDefaults` for one category's reset. There is no single System Settings screen: each category belongs to a Settings section, which the install's operator sees. [frontend/components/settings/shell/use-system-settings.ts](), [frontend/components/settings/shell/install-bodies.tsx]()
 
-- **Models** has the operator's card "For the whole install": the system and embeddings models (`LLMModelsSettingsTab`) and the install's provider keys (`BackendAPIKeysSettingsTab`).
-- **Voice** has the operator's card with the install's voice settings.
+- **Models** has the operator's card "For the whole install", drawn by the page beside the section: the system and embeddings models (`LLMModelsSettingsTab`) and the install's provider keys (`BackendAPIKeysSettingsTab`).
+- **Voice** has the operator's card with the install's voice settings (`frontend/components/settings/sections/voice/`).
 - **Socials** has the operator's card with the install's Socials switch and the category's reset (`frontend/components/settings/sections/socials/`).
 - The Platform sections: **Limits** (`APIRateLimitingSettingsTab`), **Logging** (`SystemLoggingSettingsTab`), **Prompts** (`SystemPromptsTab`), **Blocked actions** (the Composio deny list, `frontend/components/settings/sections/blocked-actions/`) and **Icons** (`frontend/components/settings/sections/icons/`).
 

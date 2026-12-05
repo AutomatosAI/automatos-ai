@@ -3,7 +3,7 @@
 * The revision chains onto ``prd293_w1_setting_set_by_20261205`` and sits under the one head; both head
   pins name it.
 * Every statement uses bound parameters; the downgrade does nothing.
-* The seeded value is recognised as a number, in each of its spellings.
+* The seeded value is recognised as a number, in each of its spellings; ``nan`` and ``inf`` are not chosen.
 * On Postgres, inside a transaction rolled back at the end: a chosen value (50) is copied to
   ``spend_ceiling_usd`` with who set it and when; the seeded 20 is not; an existing ``spend_ceiling_usd`` that holds a number is
   kept, one that is empty takes the chosen value; the old row is deleted in every case; a second run
@@ -72,6 +72,11 @@ def test_the_seeded_value_in_any_spelling_is_not_a_chosen_one(value):
                                            (None, False), ("off", False)])
 def test_a_chosen_value_is_a_number_other_than_the_seeded_one(value, chosen):
     assert _migration()._chosen(value) is chosen
+
+
+@pytest.mark.parametrize("value", ["nan", "NaN", "inf", "-inf", "Infinity", "1e400"])
+def test_a_value_that_is_not_a_finite_number_is_not_chosen(value):
+    assert _migration()._chosen(value) is False
 
 
 def test_the_downgrade_does_nothing():

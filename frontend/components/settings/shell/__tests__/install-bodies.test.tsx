@@ -48,6 +48,7 @@ import {
   LimitsBody,
   LoggingBody,
   ModelsInstallCard,
+  SectionInstallCard,
 } from '../install-bodies'
 
 function row(id: number, category: string, key: string, value: string | null, defaultValue: string | null = null) {
@@ -161,5 +162,34 @@ describe('the install cards on workspace sections (§4.9)', () => {
     const card = screen.getByRole('region', { name: 'For the whole install' })
     expect(await within(card).findByTestId('tab-system-models')).toHaveTextContent('default_model,embedding_model')
     expect(within(card).getByTestId('tab-provider-keys')).toBeInTheDocument()
+  })
+})
+
+describe("the open section's install card (§4.1)", () => {
+  it('the operator gets Models’ card', async () => {
+    render(<SectionInstallCard id="models" isOperator />)
+
+    const card = screen.getByRole('region', { name: 'For the whole install' })
+    expect(await within(card).findByTestId('tab-system-models')).toBeInTheDocument()
+  })
+
+  it.each(['modules', 'voice', 'socials'] as const)(
+    'the page draws none for %s: the rebuilt section draws its own',
+    (id) => {
+      const { container } = render(<SectionInstallCard id={id} isOperator />)
+
+      expect(container).toBeEmptyDOMElement()
+    },
+  )
+
+  it('nobody else gets one, and a section without one draws nothing', () => {
+    const { container, rerender } = render(<SectionInstallCard id="models" isOperator={false} />)
+    expect(container).toBeEmptyDOMElement()
+
+    rerender(<SectionInstallCard id="modules" isOperator={false} />)
+    expect(container).toBeEmptyDOMElement()
+
+    rerender(<SectionInstallCard id="auto" isOperator />)
+    expect(container).toBeEmptyDOMElement()
   })
 })

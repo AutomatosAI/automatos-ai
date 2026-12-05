@@ -338,9 +338,6 @@ describe('OrchestratorLLMSection — locked-mode UX (US-302)', () => {
         model_id: 'amazon.nova-lite-v1:0',
         temperature: 0.7,
         max_tokens: 4000,
-        top_p: 1.0,
-        frequency_penalty: 0.0,
-        presence_penalty: 0.0,
       },
     }
     render(

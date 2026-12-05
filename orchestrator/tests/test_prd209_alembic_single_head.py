@@ -251,7 +251,11 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-05 (PRD-293 Wave 1, US-110): prd293_w1_spend_limit_20261205 chains onto
 # prd293_w1_setting_set_by_20261205 — a daily spend limit somebody chose is carried from
 # llm_cost_audit.daily_budget_alert_usd to spend_ceiling_usd and the legacy row is deleted (bound parameters).
-EXPECTED_HEAD = "prd293_w1_spend_limit_20261205"
+# 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_thinking_off_20261205 chains onto
+# prd293_w1_spend_limit_20261205 — Auto's thinking level is Off in every workspace that never chose one
+# 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_sampling_rows_20261205 chains onto
+# prd293_w2_thinking_off_20261205 — the six seeded top P and penalty rows are deleted by category and key (bound parameters)
+EXPECTED_HEAD = "prd293_w2_sampling_rows_20261205"
 
 
 def _literal(node: ast.AST):

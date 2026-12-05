@@ -414,7 +414,8 @@ class LLMManager:
     @staticmethod
     def _with_stored_credential(config: LLMConfig, service_name: str) -> LLMConfig:
         """A config given without an api_key, with the credential store's key
-        for its provider (unchanged when the store has none)."""
+        for its provider (unchanged when the store has none). Only the key changes: every other
+        field is the given config's (PRD-293: Auto's thinking level and its saved budget too)."""
         logger.debug(f"Config provided without api_key, looking up credential for {config.provider.value}")
         cred_data = get_credential_data(config.provider.value, service_name=service_name)
         if config.provider == LLMProvider.HUGGINGFACE:
@@ -424,15 +425,7 @@ class LLMManager:
         if not api_key:
             return config
         logger.info(f"Credential found for {config.provider.value}")
-        return LLMConfig(
-            provider=config.provider,
-            model=config.model,
-            temperature=config.temperature,
-            max_tokens=config.max_tokens,
-            api_key=api_key,
-            base_url=config.base_url,
-            output_ceiling=config.output_ceiling,
-        )
+        return replace(config, api_key=api_key)
 
     def _load_config_from_settings(
         self,

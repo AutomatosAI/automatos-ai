@@ -25,6 +25,8 @@ const HELLO_THEME_ID = 'automatos-e2e/hello'
 const HELLO_NAME = 'Hello theme'
 const THEMES_PATH = '/settings/themes'
 const THEME_PATH = '/settings/theme'
+const SECTIONS_NAV = 'Settings sections'
+const THEMES_ROW = 'Themes'
 const STATUS_ATTR = 'data-theme-host'
 const STYLE_COOKIE = 'automatos-style'
 const INSTALLED_STYLE_PREFIX = 'theme:install:'
@@ -57,6 +59,8 @@ async function resetHello(request: APIRequestContext): Promise<void> {
 /** Settings → Themes, where a manager installs: the installed list and the Install theme card. */
 async function openThemes(page: Page): Promise<void> {
   await page.goto(THEMES_PATH)
+  const row = page.getByRole('navigation', { name: SECTIONS_NAV }).getByRole('link', { name: THEMES_ROW, exact: true })
+  await expect(row).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('themes-installed')).toBeVisible()
 }
 

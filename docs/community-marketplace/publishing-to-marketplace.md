@@ -10,7 +10,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/app/deliverables/page.tsx](frontend/app/deliverables/page.tsx)
 - [frontend/app/marketplace/developer/page.tsx](frontend/app/marketplace/developer/page.tsx)
 - [frontend/app/marketplace/publish/page.tsx](frontend/app/marketplace/publish/page.tsx)
-- [frontend/app/settings/notifications/page.tsx](frontend/app/settings/notifications/page.tsx)
 - [frontend/components/settings/sections/profile/profile-section.tsx](frontend/components/settings/sections/profile/profile-section.tsx)
 - [frontend/components/agents/skills/skill-editor-modal.tsx](frontend/components/agents/skills/skill-editor-modal.tsx)
 - [frontend/components/agents/skills/workspace-skills-tab.tsx](frontend/components/agents/skills/workspace-skills-tab.tsx)

@@ -13,13 +13,13 @@ This page lists what each Settings section draws and which API routes it reads a
 | Phones & devices | `PhonesDevicesSection` (`sections/phones-devices/`) | `GET /api/v1/mobile/devices`; `DELETE` and `PATCH /api/v1/mobile/devices/{id}`; `POST /api/v1/mobile/pairing-codes`; `GET /.well-known/automatos.json` (local, enterprise); `GET` and `PUT /api/v1/mobile/push-consent` (local, enterprise). |
 | Theme | `ThemeSection` (`sections/theme/`) | `GET /api/themes/installed`, `GET /api/themes/active`, `GET /api/themes/settings`; `PUT /api/themes/choice`; `POST /api/themes/installs/{id}/opt-in`. |
 | Auto | `AutoBody`: `WhatAutoDependsOn`, `ProactiveAutoSection`, `SystemLLMSettingsTab` | Readiness: `GET /api/readiness`. Proactive Auto: `/api/proactive/settings` and `/api/proactive/me`. Auto's model and heartbeat: `/api/workspaces/current/orchestrator`, `/api/heartbeat/orchestrator/history`, `/api/heartbeat/orchestrator/run`, `/api/workspaces/current/integrations`, `/api/channels`. |
-| Models | `ModelsBody`: `ModelsTab`, plus `ModelsInstallCard` for an operator | See "Models" below. |
+| Models | `ModelsBody`: `ModelsTab`; for an operator, `ModelsInstallCard` beside it | See "Models" below. |
 | Modules | `ModulesSection` (`sections/modules/`) | `GET /api/modules`; `POST /api/modules/{id}/on`, `/off`, `/install-request`, `/defaults/{kind}/{key}/replace`; `PUT /api/modules/{id}/package` (operator); `GET /api/modules/{id}/records`; `POST /api/modules/{id}/records-export`; `DELETE /api/modules/{id}/records` (owner). |
 | Themes | `ThemesSection` (`sections/themes/`) | `GET /api/themes/installed`, `GET /api/themes/settings`, `PUT /api/themes/settings`, `POST /api/themes/import`, `PUT /api/themes/default`, `GET /api/themes/installs/{id}/compare/{packageId}`, `POST /api/themes/installs/{id}/update`, `POST /api/themes/installs/{id}/rollback`, `DELETE /api/themes/installs/{id}`. |
 | Billing | `BillingSection` (`sections/billing/`) | `GET /api/v1/billing/plans`, `/summary`, `/ledger?page=&page_size=`, `/payment-method`, `/invoices`, `/invoices/{id}/pdf`; `POST /api/v1/billing/checkout`, `/plan-change/preview`, `/plan-change`, `/plan-change/cancel`, `/subscription/cancel`, `/subscription/resume`, `/payment-method/setup`, `/payment-method`. `/settings/billing#plans` opens at the plans. |
-| Channels | `ChannelsSettingsTab` | `GET /api/channels/platforms`, `/api/channels`. |
-| Credentials | `CredentialsTab` | `/api/credentials/` and `/api/credentials/{id}` (with `/test`), `/api/credentials/types`, `/api/credentials/audit/logs`, `/api/credentials/stats`. |
-| Voice | `VoiceBody`: `WorkspaceVoiceLiveCard`, plus `VoiceInstallCard` for an operator | `PUT /api/workspaces/current/voice-live`. The install card uses `/api/system-settings`. |
+| Channels | `ChannelsSection` (`sections/channels/`), with `ChannelsHeadAction` in the head | `GET /api/channels/platforms`, `GET /api/channels`; `POST /api/channels`, `POST /api/channels/{id}/test`, `DELETE /api/channels/{id}`. |
+| Credentials | `CredentialsBody`: `CredentialsTab`, then a link to the workspace's audit log in Command Center › Governance (`shell/audit-log-link.tsx`) | `/api/credentials/` and `/api/credentials/{id}` (with `/test`), `/api/credentials/types`, `/api/credentials/stats`. |
+| Voice | `VoiceSection` (`sections/voice/`) | `GET /api/voice/live-status`; `PUT /api/workspaces/current/voice-live`. Operator: `GET /api/system-settings/by-category`, `POST /api/system-settings/bulk-update` (the switch, the agent id, a secret saved or removed on its own), `POST /api/system-settings/reset-to-defaults?category=voice`. |
 | Socials | `SocialsSection` (`sections/socials/`) | `GET /api/workspaces/current`; `PUT /api/workspaces/current/socials`. Operator: `GET /api/system-settings/by-category`, `POST /api/system-settings/bulk-update` (one row), `POST /api/system-settings/reset-to-defaults?category=socials`. |
 | API keys | `ApiKeysSection` (`sections/api-keys/`), with `ApiKeysHeadAction` in the head | `GET /api/api-keys`; `POST /api/api-keys` (step-up); `PATCH /api/api-keys/{id}` (allowed models, step-up); `DELETE /api/api-keys/{id}`. |
 | Webhooks | `WebhooksSection` (`sections/webhooks/`) | No call of its own: it reads `webhook_url` from `GET /api/workspaces/current` through the workspace provider (sent to managers only). No writes. |
@@ -46,15 +46,15 @@ Components in `frontend/components/settings/` unless a path is given; `sections/
 - the model limit (`/api/models/limit/models`, `/api/models/limit/models/remove`, `/api/models/limit/switch`);
 - the list of all models.
 
-`/settings/models?model=<key>` opens the section with that model in view. `/settings/models#model-limit` scrolls to the limit.
+`/settings/models?model=<key>` opens the section with that model's details in view, except for a person who reads the section only. `/settings/models#model-limit` scrolls to the limit and `#model-provider-<name>` to that provider's block, once they are drawn.
 
-For an operator, `ModelsInstallCard` adds "For the whole install": the `system_llm` and `embeddings` rows (`LLMModelsSettingsTab`) and the install's provider keys (`BackendAPIKeysSettingsTab`, which uses `/api/keys/platform` and `/api/keys/platform-status`).
+For an operator, `ModelsInstallCard` adds "For the whole install", drawn outside the section's read-only part: the `system_llm` and `embeddings` rows (`LLMModelsSettingsTab`) and the install's provider keys (`BackendAPIKeysSettingsTab`, which uses `/api/keys/platform` and `/api/keys/platform-status`).
 
 ## Install-wide settings
 
 `use-system-settings.ts` reads `GET /api/system-settings/by-category` once per mount. It writes with `POST /api/system-settings/bulk-update` and resets with `POST /api/system-settings/reset-to-defaults`. Secret rows are never sent by a section's Save. The client for these routes is `frontend/lib/api/system-settings.ts`.
 
-Limits, Logging and the Models and Voice install cards each mount alone and read the rows for their own category. Blocked actions and the Socials section's operator card read the same rows through `use-system-settings.ts` and save or reset only their own category. Prompts and Icons read for themselves.
+Limits, Logging and the Models install card each mount alone and read the rows for their own category. Blocked actions and the Socials section's operator card read the same rows through `use-system-settings.ts` and save or reset only their own category. Voice's operator card reads for itself (`sections/voice/use-install-voice.ts`). Prompts and Icons read for themselves.
 
 ## Notes
 

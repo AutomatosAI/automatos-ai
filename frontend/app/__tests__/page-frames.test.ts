@@ -30,6 +30,8 @@ const NO_HEADER: Record<string, string> = {
   '/marketplace/widgets/[id]': 'item detail — the record’s own name is the title',
   '/agents/[agentId]/[[...tab]]': "the agent page (PRD-291): drawn by the agent segment's layout, whose head is the agent's own name; this page draws nothing",
   '/agents/new': 'the agent page (PRD-291): the agent list beside the New agent form, whose head is its own',
+  '/settings': "the Settings page (PRD-293): the section list beside the open section, whose head is the section's own name",
+  '/settings/[...section]': 'the Settings page (PRD-293): draws /settings, opened at one section',
   '/accept-invitation': 'auth flow',
   '/reset-password': 'auth flow',
   '/sso-callback': 'auth flow',
