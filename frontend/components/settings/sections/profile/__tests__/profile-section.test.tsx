@@ -85,7 +85,7 @@ function draw(edition: AuthEdition, { readOnly = false, extra = null, session = 
   return render(
     <QueryClientProvider client={client}>
       <EnterpriseSessionContext.Provider value={session}>
-        <SectionView section={settingsSection('profile')} groupLabel="You" access={readOnly ? 'read' : 'edit'} rebuilt>
+        <SectionView section={settingsSection('profile')} groupLabel="You" access={readOnly ? 'read' : 'edit'}>
           <ProfileSection isOperator={false} readOnly={readOnly} edition={edition} />
         </SectionView>
         {extra}
