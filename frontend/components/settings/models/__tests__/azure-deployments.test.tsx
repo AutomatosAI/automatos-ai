@@ -1,7 +1,10 @@
 /**
- * PRD-287 US-304 (with US-204 and US-307) — the Azure OpenAI block's deployments in Settings → Models: the
- * list, naming one, changing one, a refused removal shown in the server's own sentence, the workspace's
- * list without actions off its own key, and the install's list for a system admin only.
+ * PRD-287 US-304 (with US-204 and US-307) — one scope's Azure deployments (`AzureDeployments`): the list, naming
+ * one, changing one, a refused removal shown in the server's own sentence, a list that may not be changed drawn
+ * without actions with its notice, and the install's list read from the install's route.
+ *
+ * Which scopes Settings → Models draws for whom, and when a workspace's list may be changed, is the section's
+ * call: its tests are in sections/models/__tests__.
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -18,29 +21,31 @@ vi.mock('@/components/workspace-provider', () => ({
 // The base model is typed in these tests; the popup has its own.
 vi.mock('@/components/models/model-popup', () => ({ ModelPopup: () => null }))
 
-import { group } from '@/components/models/__tests__/model-fixtures'
-import type { ProviderGroupInfo } from '@/components/models/model-types'
-import { AzureSections } from '../azure/azure-sections'
-import { FIELD_MODEL, FIELD_NAME, INSTALL_DEPLOYMENTS_DESCRIPTION, NAME_A_DEPLOYMENT, NOT_ON_OWN_KEY, SAVE_DEPLOYMENT } from '../azure/deployment-copy'
+import { AzureDeployments } from '../azure/azure-deployments'
+import type { DeploymentScope } from '../azure/deployment-types'
+import {
+  FIELD_MODEL, FIELD_NAME, INSTALL_DEPLOYMENTS, INSTALL_DEPLOYMENTS_DESCRIPTION, NAME_A_DEPLOYMENT, NOT_ON_OWN_KEY,
+  SAVE_DEPLOYMENT, YOUR_DEPLOYMENTS, YOUR_DEPLOYMENTS_DESCRIPTION,
+} from '../azure/deployment-copy'
 import { DEPLOYMENT, INSTALL_DEPLOYMENT, modelsRouteAnswer } from './models-world'
 
 const WAIT = { timeout: 3000 }
 const WORKSPACE_PATH = '/api/marketplace/llm/azure/deployments'
 const IN_USE = 'Two agents run on prod-gpt. Move them to another model first.'
-const ON_OWN_KEY = group({ provider: 'azure', label: 'Azure OpenAI', who_pays: 'own_key' })
-const ON_INSTALL_KEY = group({ provider: 'azure', label: 'Azure OpenAI', who_pays: 'install_key' })
 
 interface Setup {
-  azure?: ProviderGroupInfo | null
-  canManage?: boolean
-  keysKept?: boolean
-  isSystemAdmin?: boolean
+  scope?: DeploymentScope
+  writable?: boolean
+  notice?: string | null
 }
 
-function renderSections({ azure = ON_OWN_KEY, canManage = true, keysKept = false, isSystemAdmin = false }: Setup = {}) {
+function renderList({ scope = 'workspace', writable = true, notice = null }: Setup = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  render(<AzureSections group={azure} canManage={canManage} keysKept={keysKept} isSystemAdmin={isSystemAdmin} />, { wrapper })
+  const words = scope === 'install'
+    ? { title: INSTALL_DEPLOYMENTS, description: INSTALL_DEPLOYMENTS_DESCRIPTION }
+    : { title: YOUR_DEPLOYMENTS, description: YOUR_DEPLOYMENTS_DESCRIPTION }
+  render(<AzureDeployments scope={scope} {...words} writable={writable} notice={notice} />, { wrapper })
 }
 
 async function workspaceSection(): Promise<HTMLElement> {
@@ -62,7 +67,7 @@ afterEach(cleanup)
 
 describe('your deployments', () => {
   it('lists each deployment with the model it runs', async () => {
-    renderSections()
+    renderList()
     const row = within(await workspaceSection()).getByTestId('deployment-row')
     expect(row).toHaveAttribute('data-deployment', 'prod-gpt')
     expect(row.textContent).toContain('Production GPT')
@@ -71,7 +76,7 @@ describe('your deployments', () => {
 
   it('names a deployment with the model it runs', async () => {
     api.post.mockResolvedValue({ ...DEPLOYMENT, id: 9, model_id: 'eu-gpt', display_name: 'eu-gpt' })
-    renderSections()
+    renderList()
     const section = await workspaceSection()
 
     fireEvent.click(within(section).getByRole('button', { name: NAME_A_DEPLOYMENT }))
@@ -86,7 +91,7 @@ describe('your deployments', () => {
 
   it('changes which model a deployment runs, sending only what changed', async () => {
     api.patch.mockResolvedValue({ ...DEPLOYMENT, model_family: 'gpt-4.1' })
-    renderSections()
+    renderList()
     const section = await workspaceSection()
 
     fireEvent.click(within(section).getByRole('button', { name: 'Change Production GPT' }))
@@ -101,7 +106,7 @@ describe('your deployments', () => {
 
   it('a refused removal is shown in the server’s own sentence and the deployment stays', async () => {
     api.delete.mockRejectedValue(new Error(IN_USE))
-    renderSections()
+    renderList()
     const section = await workspaceSection()
 
     fireEvent.click(within(section).getByRole('button', { name: 'Remove Production GPT' }))
@@ -111,8 +116,8 @@ describe('your deployments', () => {
     expect(within(section).getAllByTestId('deployment-row')).toHaveLength(1)
   })
 
-  it('off the workspace’s own Azure key the list is read only and says what to do', async () => {
-    renderSections({ azure: ON_INSTALL_KEY })
+  it('a list that may not be changed is drawn without actions, with its notice', async () => {
+    renderList({ writable: false, notice: NOT_ON_OWN_KEY })
     const section = await workspaceSection()
 
     expect(within(section).getByTestId('deployments-notice').textContent).toBe(NOT_ON_OWN_KEY)
@@ -122,8 +127,8 @@ describe('your deployments', () => {
 })
 
 describe('this install’s deployments', () => {
-  it('are drawn for a system admin, from the install’s route', async () => {
-    renderSections({ isSystemAdmin: true })
+  it('are read from the install’s route, and can be named', async () => {
+    renderList({ scope: 'install' })
     const section = await waitFor(() => screen.getByTestId('azure-deployments-install'), WAIT)
 
     await waitFor(() => expect(within(section).getByTestId('deployment-row')).toHaveAttribute('data-deployment', INSTALL_DEPLOYMENT.model_id), WAIT)
@@ -132,18 +137,10 @@ describe('this install’s deployments', () => {
   })
 
   it('tell the admin the name is shown to every workspace on the install', async () => {
-    renderSections({ isSystemAdmin: true })
+    renderList({ scope: 'install' })
     const section = await waitFor(() => screen.getByTestId('azure-deployments-install'), WAIT)
 
     expect(section.textContent).toContain('The name is shown to every workspace on this install')
     expect(section.textContent).toContain(INSTALL_DEPLOYMENTS_DESCRIPTION)
-  })
-
-  it('are not drawn, nor read, for anyone else', async () => {
-    renderSections({ isSystemAdmin: false })
-    await workspaceSection()
-
-    expect(screen.queryByTestId('azure-deployments-install')).toBeNull()
-    expect(api.get).not.toHaveBeenCalledWith('/api/models/azure/deployments')
   })
 })

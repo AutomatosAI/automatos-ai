@@ -1,11 +1,11 @@
 /**
- * PRD-287 §4.5 — what the Models tab's header reads from the catalogue (`GET /api/marketplace/llm/catalog`,
+ * PRD-287 §4.5 — what Settings → Models reads from the catalogue (`GET /api/marketplace/llm/catalog`,
  * `CatalogOut` in `orchestrator/api/llm_marketplace.py`): the providers block (`provider_groups`), the
  * per-provider counts, when each list was last refreshed and which providers have a list to refresh.
  */
 import type { CatalogAnswer, ModelValue } from '@/components/models/model-types'
 
-/** The catalogue answer with the fields only the Models tab reads. */
+/** The catalogue answer with the fields only Settings → Models reads. */
 export interface ModelsSummaryAnswer extends CatalogAnswer {
   /** Serving provider → how many models (unfiltered). */
   providers?: Record<string, number>

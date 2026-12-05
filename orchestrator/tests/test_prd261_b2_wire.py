@@ -197,7 +197,7 @@ def test_step_up_is_on_exactly_the_marked_theme_routes_after_the_gate():
 
 
 def test_step_up_is_on_exactly_the_role_change_invite_and_key_creation_after_the_gate():
-    # A-07f: the clients (team-management, invite-modal, ApiKeyManager) answer it with Clerk's prompt.
+    # A-07f: the clients (team-management, invite-modal, Settings → API keys) answer it with Clerk's prompt.
     marked = set()
     for router in ACCOUNT_ROUTERS:
         for route in router.routes:

@@ -8,7 +8,7 @@
 ## The pieces
 
 ```
-                       ┌──────────────── Settings → Billing (frontend/components/settings/billing/) ──────────────┐
+                       ┌──────── Settings → Billing (frontend/components/settings/sections/billing/) ─────────────┐
  browser ──apiClient──▶│ GET  /api/v1/billing/summary | plans | ledger       (api/billing.py)                      │
                        │ POST /api/v1/billing/checkout          → in-page Checkout Session client secret            │
                        │ card · invoices · cancel · plan change (api/billing_manage.py)                             │
@@ -92,7 +92,7 @@ Migrations: `prd265_credit_ledger` (W1), `prd265_billing` (W2, already applied i
    - `ui_mode=elements`, `return_url`, `automatic_tax`, `tax_id_collection`, `customer_update` (address and name `auto`), `billing_address_collection=required`;
    - `client_reference_id` and the metadata name the workspace;
    - subscriptions use `billing_mode=classic`; top-ups get `invoice_creation` + `payment_intent_data`.
-4. The browser mounts `CheckoutElementsProvider` with the client secret (`frontend/components/settings/billing/checkout-panel.tsx`):
+4. The browser mounts `CheckoutElementsProvider` with the client secret (`frontend/components/settings/sections/billing/checkout-panel.tsx`):
    - `BillingAddressElement`, `PaymentElement`, our VAT field (`updateTaxIdInfo`) and the totals;
    - `confirm({redirect: 'if_required'})`.
 
@@ -161,7 +161,7 @@ Everything is set in `orchestrator/config.py` and overridable by environment var
 
 - **Real Postgres:** `test_prd265_credit_ledger_realdb.py`, `test_prd265_asks_realdb.py`, `test_prd265_free_owners_realdb.py` (a free owner with no credits is never charged or paused), and `test_prd265_w2_billing_realdb.py`. The last drives whole Stripe events through to the ledger: renewals, upgrades, top-ups, refunds, disputes, ended plans, retries and the sweep.
 - **Unit and route:** `test_prd265_*.py` and `test_prd265_w2_*.py` (`test_prd265_voice_live_credits.py`: Auto Live charging; `test_prd266_voice_mint.py`: the credit refusal at the mint). They cover the client, signatures, the translator in both API shapes, checkout params, management calls, service rules, every route's auth and edition, the setup script against a fake Stripe, and the proration share.
-- **Frontend:** `frontend/components/settings/billing/__tests__/`, `frontend/hooks/__tests__/use-billing-*.test.tsx`, `frontend/lib/__tests__/{stripe,stripe-csp,stripe-appearance,api-client-blob}.test.ts`. Stripe.js is mocked in `stripe-mocks.tsx`.
+- **Frontend:** `frontend/components/settings/sections/billing/__tests__/`, `frontend/hooks/__tests__/use-billing-*.test.tsx`, `frontend/lib/__tests__/{stripe,stripe-csp,stripe-appearance,api-client-blob}.test.ts`. Stripe.js is mocked in `stripe-mocks.tsx`.
 
 ## Traps (each one cost a CI round)
 

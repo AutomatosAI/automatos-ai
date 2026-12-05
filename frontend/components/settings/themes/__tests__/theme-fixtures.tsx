@@ -1,5 +1,5 @@
 /**
- * PRD-261 A-07d — shared rows and a render helper for the Settings › Appearance › Themes tests.
+ * PRD-261 A-07d — shared rows and a render helper for the theme tests (Settings → Theme and Themes, the Marketplace).
  * The shapes are the wire types of lib/api-client.ts (the answers of orchestrator/api/themes_*.py).
  */
 import { render } from '@testing-library/react'

@@ -173,7 +173,7 @@ def test_status_defaults_to_active():
 
 def test_effective_capabilities_falls_back_when_db_empty():
     """A Shopify Site that landed before the runtime fallback must still
-    surface has_cart=True so CartIdlePanel renders. PRD-008-A.1 fix."""
+    surface has_cart=True so Settings → Widget draws cart-idle. PRD-008-A.1 fix."""
     from core.models.sites import Site
 
     site = Site(

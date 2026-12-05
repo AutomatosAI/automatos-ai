@@ -2,7 +2,7 @@
 
 /**
  * PRD-287 §4.6 (US-402, US-403, R16) — the result of a key that passed, the same wherever a key is saved or
- * tested: the Models tab's Add key, Replace and Test, and the key form inside the model popup.
+ * tested: Settings → Models' Save key, Replace and Test, and the key form inside the model popup.
  *
  * It shows the line about Auto (moved, or why it still needs a model; see `key-follow-up-view.ts`), then the
  * agents whose model still cannot be called, by name with their models, and one button, "Move them too",

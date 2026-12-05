@@ -228,26 +228,6 @@ export function useUpdateSystemConfig() {
   })
 }
 
-// Update system config key
-export function useUpdateSystemConfigKey() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: ({ key, value }: { key: string; value: any }) =>
-      apiClient.updateSystemConfigKey(key, value),
-    onSuccess: (data, variables) => {
-      queryClient.invalidateQueries({ queryKey: systemConfigQueryKeys.config })
-      queryClient.invalidateQueries({ queryKey: systemConfigQueryKeys.configKey(variables.key) })
-      toast.success('System configuration key updated!')
-      return data
-    },
-    onError: (error) => {
-      toast.error(`Failed to update system config key: ${error.message}`)
-      throw error
-    },
-  })
-}
-
 // Update system RAG
 export function useUpdateSystemRAG() {
   const queryClient = useQueryClient()

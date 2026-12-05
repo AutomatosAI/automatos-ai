@@ -6,8 +6,8 @@
 The following files were used as context for generating this wiki page:
 
 - [docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md](docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md)
-- [frontend/components/settings/ChannelsSettingsTab.tsx](frontend/components/settings/ChannelsSettingsTab.tsx)
-- [frontend/components/settings/__tests__/channels-settings-local.test.ts](frontend/components/settings/__tests__/channels-settings-local.test.ts)
+- [frontend/components/settings/sections/channels/channels-section.tsx](frontend/components/settings/sections/channels/channels-section.tsx)
+- [frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts](frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts)
 - [orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py](orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py)
 - [orchestrator/api/channels.py](orchestrator/api/channels.py)
 - [orchestrator/api/heartbeat.py](orchestrator/api/heartbeat.py)

@@ -35,7 +35,7 @@ The following files were used as context for generating this page:
 - [frontend/components/marketplace/cloud/disclosure-dialog.tsx](../../frontend/components/marketplace/cloud/disclosure-dialog.tsx)
 - [frontend/components/marketplace/cloud/update-notices.tsx](../../frontend/components/marketplace/cloud/update-notices.tsx)
 - [frontend/lib/marketplace/cloud-install-gate.ts](../../frontend/lib/marketplace/cloud-install-gate.ts)
-- [frontend/components/settings/automatos-cloud-panel.tsx](../../frontend/components/settings/automatos-cloud-panel.tsx)
+- [frontend/components/settings/sections/cloud-sync/cloud-sync-section.tsx](../../frontend/components/settings/sections/cloud-sync/cloud-sync-section.tsx)
 - [frontend/lib/marketplace/cloud-files.ts](../../frontend/lib/marketplace/cloud-files.ts)
 - [frontend/csp-sources.js](../../frontend/csp-sources.js)
 - [frontend/components/marketplace/public/marketplace-page.tsx](../../frontend/components/marketplace/public/marketplace-page.tsx)
@@ -72,9 +72,10 @@ There are two places to press it:
   a type with none left out), "Not synced yet", or the last error in plain words. While a Sync runs the button
   shows a spinner; after it, a toast says what it brought, themes and items together ("2 new, 1 updated from
   Automatos Cloud", or "Nothing new from Automatos Cloud").
-- **Settings › Cloud sync:** the URL in use (read-only), the last success, the last check, the last error, the
-  last Sync's counts (new, updated, unchanged, refused; themes and items together), the themes held here from
-  Automatos Cloud, **Sync now**, and how to turn it off.
+- **Settings → Cloud sync** (`/settings/cloud-sync`, the install's operator): the URL in use (read-only), the
+  themes and the agents, Playbooks, packages and plugins held here from Automatos Cloud, and how to turn it off;
+  beside them, the last Sync (its success, check, error and counts: new, updated, unchanged, refused, themes and
+  items together) and **Sync now**. A status that could not be read says so, with the server's sentence and Retry.
 
 Nothing schedules a Sync. The button is the only way one runs, and a second press while one is running is answered
 "A Sync with Automatos Cloud is already running. Try again when it has finished."

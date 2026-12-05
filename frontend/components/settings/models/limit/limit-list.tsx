@@ -3,7 +3,7 @@
 /**
  * PRD-287 §4.5 item 5 — the list while the limit is on: each model's name, the provider that serves it
  * and who pays, with Remove for an owner or admin, and "Add models". Who pays is the provider's, from the
- * Models tab's own catalogue read (its providers block): the limit's read names no payer.
+ * section's own catalogue read (its providers block): the limit's read names no payer.
  */
 import { NO_WORKING_KEY, whoPaysLabel } from '@/components/models/model-copy'
 import type { ProviderGroupInfo } from '@/components/models/model-types'

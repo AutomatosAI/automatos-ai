@@ -142,7 +142,7 @@ Redis acts as the job store for the `APScheduler` instance managed by the `Heart
 
 ```mermaid
 sequenceDiagram
-    participant UI as "SystemLLMSettingsTab"
+    participant UI as "Settings → Auto"
     participant API as "api/system_settings.py"
     participant HS as "HeartbeatService"
     participant R as "Redis Job Store"
@@ -159,7 +159,7 @@ sequenceDiagram
 *   **Intervals**: Defined via `MEMORY_DECAY_INTERVAL_SECONDS` and `MEMORY_CONSOLIDATION_INTERVAL_SECONDS` [orchestrator/config.py:128-129]().
 *   **Daily Jobs**: The promotion job (L2 -> L3) defaults to `03:00 UTC` [orchestrator/config.py:130-130]().
 
-Sources: [orchestrator/config.py:127-132](), [frontend/components/settings/SystemLLMSettingsTab.tsx:66-75]()
+Sources: [orchestrator/config.py:127-132](), [frontend/components/settings/sections/auto/auto-section.tsx]()
 
 ---
 

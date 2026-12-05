@@ -1,6 +1,6 @@
 """PRD-008-A — POST /api/sites/{id}/callback/test endpoint.
 
-The "Send test" button in the dashboard's CallbackPanel hits this route
+The callback test in Settings → Widget hits this route
 to fire a synthetic callback through every configured destination so a
 merchant can prove their Telegram/Slack/WhatsApp wiring works without
 needing a real shopper submission.

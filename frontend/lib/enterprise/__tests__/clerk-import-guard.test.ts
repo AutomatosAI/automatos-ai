@@ -25,7 +25,6 @@ const CLERK_FILES = [
   'app/api/themes/files/[...path]/route.ts',
   'app/dev/reset-onboarding/page.tsx',
   'app/reset-password/page.tsx',
-  'app/settings/profile/profile-section.tsx',
   'app/sign-in/[[...rest]]/page.tsx',
   'app/sso-callback/page.tsx',
   'components/auth/sign-in-form.tsx',
@@ -33,6 +32,7 @@ const CLERK_FILES = [
   'components/auth/user-profile-button.tsx',
   'components/clerk-api-client-provider.tsx',
   'components/providers.tsx',
+  'components/settings/sections/profile/account-panel.tsx',
   'lib/auth-hooks.ts',
   'lib/theme-host/api.ts',
   'lib/theme-host/boot-server.ts',
@@ -125,7 +125,8 @@ describe('PRD-277 US-501 — no component outside the Clerk files imports @clerk
   it('never imports Clerk from a file this edition adds, directly or through any file it imports', () => {
     const files = editionFiles()
     expect(files).toEqual(expect.arrayContaining([
-      'lib/enterprise/session-fetch.ts', 'components/team/enterprise-member-actions.tsx', 'app/settings/profile/enterprise-profile.tsx',
+      'lib/enterprise/session-fetch.ts', 'components/team/enterprise-member-actions.tsx',
+      'components/settings/sections/profile/enterprise-account.tsx',
     ]))
     expect(files.flatMap(clerkReachedFrom)).toEqual([])
   })

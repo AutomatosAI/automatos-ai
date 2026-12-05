@@ -90,3 +90,8 @@ fd24cdf0e35909735c7279fe7f5b287949edbfb3:orchestrator/tests/test_prd288_w3_recor
 # the same pull request; the first wording lives only in these two commits.
 d2a3f53f7e9840d6ec5b9c5bc40729e493ef2c36:orchestrator/tests/test_prd293_us413_reset_one_row_realdb.py:generic-api-key:25
 54e6f81508ba15cac07e58955dbece6ebd3dfb38:orchestrator/tests/test_prd293_us201_value_source.py:generic-api-key:37
+
+# PRD-293: a test constant (a fake stored value the Channels screen must never show) in a past commit, not a secret.
+a4c9a903f8b557c9399f082ffc7fdd4c67fa5721:frontend/components/settings/sections/channels/__tests__/channels-section.test.tsx:generic-api-key:60
+# PRD-293: a test constant (a fake stored password the Credentials screen must never show) in a past commit, not a secret.
+812675f4de697b923747be55250aa52ef36ba7fc:frontend/components/settings/sections/credential-store/__tests__/credential-store-section.test.tsx:generic-api-key:44

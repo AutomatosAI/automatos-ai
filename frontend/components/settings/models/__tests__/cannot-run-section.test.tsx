@@ -27,7 +27,6 @@ import { AUTO_NAME, CANNOT_RUN_FAILED, CANNOT_RUN_TITLE, moveToFix } from '../ag
 import type { AgentCannotRun, CannotRunRead, MoveAnswer } from '../agents/agent-move-types'
 import { CannotRunSection } from '../agents/cannot-run-section'
 import type { CannotRunSectionProps } from '../agents/cannot-run-section'
-import { canChangeAgents } from '../agents/agent-permission'
 
 const WAIT = { timeout: 3000 }
 const READ_PATH = '/api/models/agents/cannot-run'
@@ -162,12 +161,6 @@ describe('the fix', () => {
     renderSection({ canMove: true, canManage: false })
     expect(within(await rowOf(WRITER.agent_id)).getByRole('button', { name: /^move writer to/i })).toHaveTextContent(moveToFix('Claude S'))
     expect(within(await rowOf(AUTO.agent_id)).queryByRole('button')).toBeNull()
-  })
-
-  it('an editor may move agents; a viewer may not', () => {
-    expect(canChangeAgents('editor')).toBe(true)
-    expect(canChangeAgents('viewer')).toBe(false)
-    expect(canChangeAgents(undefined)).toBe(false)
   })
 })
 

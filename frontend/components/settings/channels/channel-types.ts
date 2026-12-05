@@ -67,6 +67,8 @@ export interface ConnectedChannel {
   /** When a person last set its credentials, and that person's name; both null when no person did. */
   set_at: string | null
   set_by_name: string | null
+  /** What lets an incoming message through (`orchestrator/channels/facts.py` `channel_view`); null when unset. */
+  trigger_mode?: string | null
 }
 
 /** A driver's verify outcome, as connect (`test`) and Test answer it. */

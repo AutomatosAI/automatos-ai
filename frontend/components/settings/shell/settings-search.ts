@@ -1,15 +1,18 @@
 /**
  * PRD-293 §4.8, US-307 — "Search settings": what the box searches, and how.
  *
- * The box searches a list of entries, each of a kind. Today every entry is a section (by its name), built from the
- * sections the person has, so a search never finds a section that is not theirs. US-307's settings come from the
- * register's dump as entries of kind `setting`, with no change here.
+ * The box searches a list of entries, each of a kind: a section (by its name), and a setting (by its label, from
+ * the register, ./settings-register.ts; US-413). Both are built from the sections the person has, so a search
+ * never finds a section, or a setting, that is not theirs. A setting's address opens its section with the row in
+ * view: the hash names the row (`settingAnchor`), which the section scrolls to (./use-scroll-to-hash.ts).
  *
  * A label matches the whole query anywhere in it, or, failing that, any word of three letters or more of the query
  * ("rate limit" finds Limits). Whole-query matches come first; results keep the list's order within each rank.
  */
 import { settingsSectionHref } from '@/lib/settings/sections'
-import type { SettingsGroupView, SettingsIconName } from '@/lib/settings/sections'
+import type { SettingsGroupView, SettingsIconName, SettingsSection } from '@/lib/settings/sections'
+
+import { SETTINGS_REGISTER, settingAnchor } from './settings-register'
 
 export type SettingsSearchKind = 'section' | 'setting'
 
@@ -53,6 +56,31 @@ export function sectionSearchEntries(groups: readonly SettingsGroupView[]): Sett
       icon: section.icon,
     })),
   )
+}
+
+/**
+ * One entry per setting of the register with a label, in a section the person has: in the list's order of
+ * sections, then the register's. Where it lives is its section and that section's group ("Limits · Platform").
+ */
+export function settingSearchEntries(groups: readonly SettingsGroupView[]): SettingsSearchEntry[] {
+  return groups.flatMap((group) => group.sections.flatMap(({ section }) => settingsOfSection(section, group.label)))
+}
+
+function settingsOfSection(section: SettingsSection, groupLabel: string): SettingsSearchEntry[] {
+  return SETTINGS_REGISTER
+    .filter((setting) => setting.section === section.id && setting.label.trim() !== '')
+    .map((setting) => ({
+      kind: 'setting' as const,
+      label: setting.label,
+      where: `${section.label} · ${groupLabel}`,
+      href: settingsSectionHref(section.id, { hash: settingAnchor(setting.category, setting.key) }),
+      icon: section.icon,
+    }))
+}
+
+/** Everything the box searches for the person: their sections, then their settings. */
+export function settingsSearchEntries(groups: readonly SettingsGroupView[]): SettingsSearchEntry[] {
+  return [...sectionSearchEntries(groups), ...settingSearchEntries(groups)]
 }
 
 interface Ranked {

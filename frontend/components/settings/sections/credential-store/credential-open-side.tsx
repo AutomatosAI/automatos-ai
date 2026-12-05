@@ -1,0 +1,54 @@
+'use client'
+
+/**
+ * PRD-293 US-407, D17 — the side column of an opened credential: its facts and last test, what uses it where
+ * the read says, the audit log link, and Delete as a `DangerAction` at the foot. Nothing here takes part in Save.
+ */
+import { SideCard } from '@/components/settings/parts/section-frame'
+import { setWhenLine } from '@/components/settings/parts/parts-copy'
+import { AuditLogLink } from '@/components/settings/shell/audit-log-link'
+
+import {
+  AUDIT_TITLE, FACTS_TITLE, LAST_TEST_TITLE, NO_TEST_YET, USED_BY_TITLE, USED_BY_UNKNOWN, testedLine,
+} from './copy'
+import { DeleteDanger } from './credential-delete'
+import { dayOfDate } from './credential-list-row'
+import { CredentialStateWord } from './credential-state-word'
+import { stateOf, type CredentialRow } from './credential-model'
+import { CredentialTest } from './credential-test'
+
+function LastTest({ row }: { readonly row: CredentialRow }) {
+  if (!row.last_tested) return <p className="m-0 text-[13px] text-muted-foreground">{NO_TEST_YET}</p>
+  return (
+    <>
+      <p className="m-0 text-[13px] font-medium text-foreground" data-testid="credential-last-test-line">
+        {testedLine(stateOf(row).word, dayOfDate(row.last_tested))}
+      </p>
+      {row.test_message && <p className="m-0 text-[12.5px] text-muted-foreground">{row.test_message}</p>}
+    </>
+  )
+}
+
+export function CredentialOpenSide({ row, readOnly, onDeleted }: { readonly row: CredentialRow; readonly readOnly: boolean; readonly onDeleted: () => void }) {
+  const uses = row.used_by ?? []
+  const set = setWhenLine(row.updated_at, row.created_by_name)
+  return (
+    <>
+      <SideCard title={FACTS_TITLE} testId="credential-facts">
+        <CredentialStateWord row={row} />
+        {set && <p className="m-0 text-[12.5px] text-muted-foreground">{set}</p>}
+      </SideCard>
+      <SideCard title={LAST_TEST_TITLE} testId="credential-last-test">
+        <LastTest row={row} />
+        {!readOnly && <CredentialTest id={row.id} />}
+      </SideCard>
+      <SideCard title={USED_BY_TITLE} testId="credential-used-by">
+        {row.used_by === undefined
+          ? <p className="m-0 text-[13px] text-muted-foreground">{USED_BY_UNKNOWN}</p>
+          : <ul className="m-0 list-disc pl-4 text-[13px] text-foreground">{uses.map((use) => <li key={use.name}>{use.name}</li>)}</ul>}
+      </SideCard>
+      <SideCard title={AUDIT_TITLE} testId="credential-audit"><AuditLogLink /></SideCard>
+      {!readOnly && <DeleteDanger row={row} onDeleted={onDeleted} />}
+    </>
+  )
+}

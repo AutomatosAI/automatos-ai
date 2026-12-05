@@ -24,14 +24,24 @@ export interface DangerActionProps {
   readonly onConfirm: () => Promise<void>
   /** Nothing to do yet (nothing to reset): the button waits. */
   readonly disabled?: boolean
+  /** Called each time the confirm box opens: a section that reads what will change reads it then. */
+  readonly onOpen?: () => void
+  /** What the confirm box lists is still being read: its button waits. */
+  readonly waiting?: boolean
   readonly testId?: string
 }
 
-export function DangerAction({ title, description, actionLabel, confirm, onConfirm, disabled, testId }: DangerActionProps) {
+export function DangerAction(props: DangerActionProps) {
+  const { title, description, actionLabel, confirm, onConfirm, disabled, onOpen, waiting, testId } = props
   const [open, setOpen] = useState(false)
   const action = useInstantSave()
   const confirmed = async () => {
     if (await action.run(onConfirm)) setOpen(false)
+  }
+  const opened = () => {
+    action.reset()
+    setOpen(true)
+    onOpen?.()
   }
   return (
     <section
@@ -41,14 +51,14 @@ export function DangerAction({ title, description, actionLabel, confirm, onConfi
       <h2 className="m-0 text-[13.5px] font-semibold leading-snug text-foreground">{title}</h2>
       <p className="m-0 text-[12.5px] leading-normal text-muted-foreground">{description}</p>
       <div className="flex">
-        <Button type="button" variant="outline" className={DESTRUCTIVE_OUTLINE_BUTTON} disabled={disabled} onClick={() => { action.reset(); setOpen(true) }}>
+        <Button type="button" variant="outline" className={DESTRUCTIVE_OUTLINE_BUTTON} disabled={disabled} onClick={opened}>
           {actionLabel}
         </Button>
       </div>
       <ConfirmWithTick
         open={open}
         words={confirm}
-        busy={action.phase === 'saving'}
+        busy={action.phase === 'saving' || waiting === true}
         refused={action.refused}
         onConfirm={() => { void confirmed() }}
         onCancel={() => setOpen(false)}

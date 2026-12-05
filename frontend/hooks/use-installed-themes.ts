@@ -134,8 +134,11 @@ export function useThemeUpdateComparison(install: InstalledTheme, enabled: boole
 
 // ============= WRITES =============
 
-/** One theme write: the server's sentence on a refusal, a refetch when the list was stale, a refresh on success. */
-function useThemeWrite<Vars, Result>(run: (vars: Vars) => Promise<Result>, done: string | null) {
+/**
+ * One theme write: the server's sentence on a refusal, a refetch when the list was stale, a refresh on success.
+ * A write whose caller says the result beside its own control (`saysItself`) shows no toast for it.
+ */
+function useThemeWrite<Vars, Result>(run: (vars: Vars) => Promise<Result>, done: string | null, saysItself = false) {
   const invalidate = useInvalidateThemes()
   return useMutation<Result, unknown, Vars>({
     mutationFn: run,
@@ -144,7 +147,7 @@ function useThemeWrite<Vars, Result>(run: (vars: Vars) => Promise<Result>, done:
       await invalidate()
     },
     onError: async (error) => {
-      toast.error(themeErrorMessage(error))
+      if (!saysItself) toast.error(themeErrorMessage(error))
       if (isStaleThemeRefusal(error)) await invalidate()
     },
   })
@@ -200,10 +203,13 @@ export function useUninstallTheme() {
   return useThemeWrite<string, unknown>((installId) => apiClient.uninstallTheme(installId), 'Theme uninstalled.')
 }
 
-/** Change the keys sent, all or none (manage + step-up). */
+/**
+ * Change the keys sent, all or none (manage + step-up). Settings → Themes saves each change at once and says
+ * "Saved", or why not, beside the row it changed, so this write shows no toast.
+ */
 export function usePutThemeSettings() {
   const putSettings = useStepUp(apiClient.putThemeSettings.bind(apiClient))
-  return useThemeWrite<ThemeSettingsChange, ThemeSettings>((changes) => putSettings(changes), 'Theme settings saved.')
+  return useThemeWrite<ThemeSettingsChange, ThemeSettings>((changes) => putSettings(changes), null, true)
 }
 
 /**

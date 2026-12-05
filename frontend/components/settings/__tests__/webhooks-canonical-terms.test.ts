@@ -5,7 +5,7 @@ import path from 'node:path'
 const FRONTEND = path.resolve(__dirname, '../../..')
 const LEGACY_COPY = ['Recipe Webhooks', 'Each recipe with a', 'individual recipes', "'Edit Recipe'"]
 const SURFACES = [
-  ['components/settings/WebhooksSettingsTab.tsx', [
+  ['components/settings/sections/webhooks/copy.ts', [
     'Playbook Webhooks', 'Each playbook with a', 'individual playbooks',
   ]],
   ['components/activity/execution-detail.tsx', ["'Edit Playbook'"]],

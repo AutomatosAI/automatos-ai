@@ -139,16 +139,24 @@ export function settingsSection(id: SettingsSectionId): SettingsSection {
 // The person, and what they have
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The edition, as `lib/auth-edition.ts` says it. */
+/**
+ * What this install's edition offers, as the server says it (`GET /api/settings/edition`, read through
+ * lib/settings/overview.ts): never a test of the build's edition in the browser.
+ */
 export interface SettingsEdition {
-  readonly isSaaS: boolean
-  readonly isLocal: boolean
-  readonly isEnterprise: boolean
+  readonly billing: boolean
+  readonly sessionMode: boolean
+  /** The install calls Automatos Cloud's Sync; whether the Sync is on is `SettingsHostedServices`. */
+  readonly cloudSync: boolean
+  /** The Developer group: API keys, Webhooks, Widget (D20). */
+  readonly developer: boolean
+  readonly multiPerson: boolean
+  readonly profileEditable: boolean
 }
 
-/** What this install takes from Automatos's hosted services (`useHostedService`). */
+/** What the install's Cloud sync status says. */
 export interface SettingsHostedServices {
-  /** `useHostedService('cloudSync')`, and the Sync on. */
+  /** The Cloud sync status says the Sync is on (asked only where the edition calls it). */
   readonly cloudSyncOn: boolean
 }
 
@@ -176,13 +184,13 @@ export interface SettingsGroupView {
 
 type EditionFacts = Pick<SettingsPerson, 'edition' | 'hosted'>
 
-/** D20, §4.1. Today's browser tests, here only: US-213 replaces them with the server's capabilities read. */
+/** D20, §4.1 (US-213): each gate is one fact of the server's edition read, never a role. */
 const EDITION_GATES: Readonly<Record<SettingsEditionGate, (facts: EditionFacts) => boolean>> = {
   all: () => true,
-  billing: ({ edition }) => edition.isSaaS,
-  developer: ({ edition }) => edition.isSaaS || edition.isEnterprise,
-  'session-mode': ({ edition }) => edition.isLocal,
-  'cloud-sync': ({ hosted }) => hosted.cloudSyncOn,
+  billing: ({ edition }) => edition.billing,
+  developer: ({ edition }) => edition.developer,
+  'session-mode': ({ edition }) => edition.sessionMode,
+  'cloud-sync': ({ edition, hosted }) => edition.cloudSync && hosted.cloudSyncOn,
 }
 
 /** Whether this edition (and this install's hosted services) has a section with this gate. The one edition test. */

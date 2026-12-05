@@ -9,7 +9,7 @@
  * started the download: Safari needs it to live that long.
  *
  * PRD-265 W2: `downloadBlob` saves bytes the page fetched the same way (an
- * invoice PDF from the Billing tab, fetched through apiClient).
+ * invoice PDF from the Billing section, fetched through apiClient).
  */
 
 /** How long the Blob URL outlives the click. */

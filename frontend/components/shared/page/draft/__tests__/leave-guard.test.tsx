@@ -5,7 +5,7 @@
  */
 import { useState } from 'react'
 import type { MouseEvent } from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const nav = vi.hoisted(() => ({ push: vi.fn(), pathname: '/settings/auto' }))
@@ -33,10 +33,16 @@ const sameSection: SamePageRule = (fromPath, toPath) => {
 }
 
 const reached = vi.fn()
+/** Whether a card's save is refused, as the server refuses it. */
+const refuse = { save: false }
 
 function Card({ id, label }: { id: string; label: string }) {
   const [dirty, setDirty] = useState(true)
-  useDraftPart({ id, area: id, label, dirty, save: async () => setDirty(false), discard: () => setDirty(false) })
+  const save = async () => {
+    if (refuse.save) throw new Error('The server refused it.')
+    setDirty(false)
+  }
+  useDraftPart({ id, area: id, label, dirty, save, discard: () => setDirty(false) })
   return <span data-testid={`dirty-${id}`}>{String(dirty)}</span>
 }
 
@@ -67,6 +73,7 @@ function renderGuard(guard: Partial<Omit<LeaveGuardProps, 'children'>> = {}) {
 beforeEach(() => {
   nav.push.mockClear()
   reached.mockClear()
+  refuse.save = false
 })
 afterEach(() => {
   cleanup()
@@ -115,6 +122,27 @@ describe('LeaveGuard on a page of its own', () => {
     expect(screen.getByTestId('dirty-model')).toHaveTextContent('false')
     expect(screen.getByTestId('dirty-writing')).toHaveTextContent('false')
     expect(nav.push).toHaveBeenCalledWith('/chat')
+  })
+
+  it('Discard puts every card back, then goes', async () => {
+    renderGuard()
+    fireEvent.click(screen.getByText('Chat'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Discard' })) })
+    expect(screen.getByTestId('dirty-model')).toHaveTextContent('false')
+    expect(screen.getByTestId('dirty-writing')).toHaveTextContent('false')
+    expect(nav.push).toHaveBeenCalledWith('/chat')
+  })
+
+  it('a Save the server refuses keeps the changes and stays on the page', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    refuse.save = true
+    renderGuard()
+    fireEvent.click(screen.getByText('Chat'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+    expect(nav.push).not.toHaveBeenCalled()
+    expect(screen.getByTestId('dirty-model')).toHaveTextContent('true')
+    expect(screen.getByTestId('dirty-writing')).toHaveTextContent('true')
+    await waitFor(() => expect(screen.queryByTestId('leave-dialog')).toBeNull())
   })
 
   it('asks for every move when the rule accepts none', () => {

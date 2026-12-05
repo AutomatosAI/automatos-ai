@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { asksBeforeLeaving, opensInPlace } from '../leave-decision'
-import type { SamePageRule } from '../leave-decision'
+import type { PageKeyRule, SamePageRule } from '../leave-decision'
 
 const ORIGIN = 'https://app.example.test'
 const from = '/settings/auto'
@@ -49,6 +49,37 @@ describe('asksBeforeLeaving with a page rule of its own', () => {
 
   it('leaves another site to the browser’s own prompt', () => {
     expect(asks('https://docs.example.org/settings/auto')).toBe(false)
+  })
+})
+
+describe('asksBeforeLeaving with a page key (an item opened in place by the query)', () => {
+  const openItem: PageKeyRule = (address) => address.searchParams.get('item') ?? ''
+  const fromItem = (toHref: string, fromHref = '/settings/prompts?item=a') => asksBeforeLeaving({
+    dirty: true, fromPath: '/settings/prompts', fromHref, toHref, origin: ORIGIN, samePage: sameSection, pageKey: openItem,
+  })
+
+  it('asks for a move on the same path that closes the item or opens another', () => {
+    expect(fromItem('/settings/prompts')).toBe(true)
+    expect(fromItem('/settings/prompts?item=b')).toBe(true)
+    expect(fromItem(`${ORIGIN}/settings/prompts`)).toBe(true)
+  })
+
+  it('does not ask for a move that keeps the item open (another parameter, a hash)', () => {
+    expect(fromItem('/settings/prompts?item=a&run=7')).toBe(false)
+    expect(fromItem('/settings/prompts?item=a#versions')).toBe(false)
+  })
+
+  it('opening an item from the list asks only when something is unsaved there', () => {
+    expect(fromItem('/settings/prompts?item=a', '/settings/prompts')).toBe(true)
+    expect(asksBeforeLeaving({
+      dirty: false, fromPath: '/settings/prompts', toHref: '/settings/prompts', origin: ORIGIN, samePage: sameSection,
+      fromHref: '/settings/prompts?item=a', pageKey: openItem,
+    })).toBe(false)
+  })
+
+  it('still asks for another path by the page rule, and never asks on the same path without a key', () => {
+    expect(fromItem('/settings/channels')).toBe(true)
+    expect(asks('/settings/auto?item=b')).toBe(false)
   })
 })
 

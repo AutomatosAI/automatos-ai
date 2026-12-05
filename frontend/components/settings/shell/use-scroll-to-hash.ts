@@ -5,17 +5,21 @@
  * `#model-provider-<name>`, lib/settings/models-links.ts) lands on the part it names.
  *
  * The browser looks for the hash's target when the page loads, while Settings still shows its loading state, so
- * it finds nothing. Once the section has mounted, this scrolls to the target once: at once when it is drawn, or
- * as soon as it appears (a section draws most parts after its reads land), for at most `HASH_WAIT_MS`.
+ * it finds nothing. Once the section has mounted, and again for each new reading of the hash (a search result
+ * opened on the section already open, Back and Forward: ./use-address-hash.ts), this scrolls to the target once:
+ * at once when it is drawn, or as soon as it appears (a section draws most parts after its reads land, a folded
+ * card after it opens), for at most `HASH_WAIT_MS`.
  */
 import { useEffect } from 'react'
+
+import { useAddressHash } from './use-address-hash'
 
 /** How long a section's parts may take to appear before the hash is given up on. */
 const HASH_WAIT_MS = 10_000
 
-/** The element id the address's hash names, or null when it names none. */
-function hashTargetId(): string | null {
-  const bare = window.location.hash.replace(/^#/, '')
+/** The element id a hash names, or null when it names none. */
+function hashTargetId(hash: string): string | null {
+  const bare = hash.replace(/^#/, '')
   if (!bare) return null
   try {
     return decodeURIComponent(bare)
@@ -47,10 +51,11 @@ function scrollWhenDrawn(id: string): () => void {
   return stop
 }
 
-/** Call in the open section: on its mount, scroll once to the target the address's hash names. */
+/** Call in the open section: on its mount and on each new reading of the hash, scroll once to what it names. */
 export function useScrollToHash(): void {
+  const address = useAddressHash()
   useEffect(() => {
-    const id = hashTargetId()
+    const id = address ? hashTargetId(address.hash) : null
     return id ? scrollWhenDrawn(id) : undefined
-  }, [])
+  }, [address])
 }

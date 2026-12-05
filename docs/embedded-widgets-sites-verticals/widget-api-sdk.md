@@ -181,13 +181,13 @@ Sources: `orchestrator/api/widgets/chat.py:13-15`, `orchestrator/api/widgets/cha
 
 ---
 
-## 5. Configuration, Sites, i18n & WidgetSdkTab
+## 5. Configuration, Sites, i18n & Settings → Widget
 
 The chat router imports `resolve_ai_disclosure` from `api.widgets.config`, showing that widget chat has a configuration-backed AI disclosure path. Separately, the provided tests for `build_widget_config()` specify that public configuration includes an AI disclosure even when workspace settings are missing or empty, and that private settings such as Shopify access tokens and domains must not be projected to the browser. [orchestrator/api/widgets/chat.py:32-35](), [orchestrator/tests/test_widget_proactive_prd007.py:69-115]()
 
 The supplied configuration tests also establish that `widget_proactive` is a public projection when present in workspace settings. They do not expose the full implementation of `build_widget_config()`, so additional projection rules are not described here. [orchestrator/tests/test_widget_proactive_prd007.py:90-115]()
 
-The `WidgetSdkTab` dashboard panel and widget i18n implementation are named in the page scope, but their source files were not included in the supplied excerpts. Their component structure, localization catalog, and settings interactions therefore cannot be documented at implementation level from the available material. [orchestrator/api/widgets/chat.py:32-35]()
+A workspace's Sites (cart-idle, callback handoff, catalog sync) are set on Settings → Widget (`frontend/components/settings/sections/widget/`), described in the Sites, Callbacks & Destinations page. The widget i18n implementation is named in the page scope, but its source files were not included in the supplied excerpts, so its localization catalog cannot be documented at implementation level from the available material. [orchestrator/api/widgets/chat.py:32-35]()
 
 **Configuration projection: Natural Language Space to Code Entity Space**
 

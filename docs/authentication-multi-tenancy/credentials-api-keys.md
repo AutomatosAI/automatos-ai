@@ -9,9 +9,9 @@ The following files were used as context for generating this wiki page:
 - [docs/ANALYTICS-COST-TRACKING.md](docs/ANALYTICS-COST-TRACKING.md)
 - [docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md](docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md)
 - [docs/testing/CUSTOMER-NIGHTS-PLAN.md](docs/testing/CUSTOMER-NIGHTS-PLAN.md)
-- [frontend/components/settings/ApiKeysSettingsTab.tsx](frontend/components/settings/ApiKeysSettingsTab.tsx)
-- [frontend/components/settings/DynamicCredentialForm.tsx](frontend/components/settings/DynamicCredentialForm.tsx)
-- [frontend/components/settings/SystemSettingsTab.tsx](frontend/components/settings/SystemSettingsTab.tsx)
+- [frontend/components/settings/sections/models/models-section.tsx](frontend/components/settings/sections/models/models-section.tsx)
+- [frontend/components/settings/sections/credential-store/credential-store-section.tsx](frontend/components/settings/sections/credential-store/credential-store-section.tsx)
+- [frontend/components/settings/shell/use-system-settings.ts](frontend/components/settings/shell/use-system-settings.ts)
 - [frontend/lib/api/credentials.ts](frontend/lib/api/credentials.ts)
 - [graphify-out/snapshots/bucket-1-pre-drop.sql](graphify-out/snapshots/bucket-1-pre-drop.sql)
 - [orchestrator/.env.example](orchestrator/.env.example)
@@ -228,12 +228,10 @@ Sources: [orchestrator/core/llm/manager.py:40-67](), [orchestrator/core/llm/mana
 
 ## Frontend Settings & Credential Management UI
 
-`SystemSettingsTab` loads system settings by category using `getSettingsByCategory`. It saves a category through `bulkUpdateSettings`, preserving existing values for settings not explicitly changed in the submitted updates, and can reset settings through `resetSettingsToDefaults`. [frontend/components/settings/SystemSettingsTab.tsx:18-25](), [frontend/components/settings/SystemSettingsTab.tsx:52-72](), [frontend/components/settings/SystemSettingsTab.tsx:74-109](), [frontend/components/settings/SystemSettingsTab.tsx:111-127]()
+There is no single System Settings screen. The install's database-backed settings are read by category through `getSettingsByCategory` (`frontend/lib/api/system-settings.ts`), and each Settings section that owns a category draws its rows for the install's operator: a save sends only the rows the person changed through `bulkUpdateSettings`, one row is reset through `resetSetting`, and a category through `resetSettingsToDefaults`. A secret row is saved and removed on its own and its value is never sent back to the browser. [frontend/lib/api/system-settings.ts](), [frontend/components/settings/shell/use-system-settings.ts]()
 
-The component imports `BackendAPIKeysSettingsTab` and `CredentialAuditTab`, indicating these components are part of the system-settings surface. The provided excerpt does not show their rendered tab configuration or their API behavior, so it does not establish the full UI flows for SDK keys, credential auditing, or BYOK management. [frontend/components/settings/SystemSettingsTab.tsx:27-38]()
+Workspace credentials are on Settings → Credentials (`CredentialStoreSection`): a list with search and an environment filter, add and open in place, Test, and Delete after a confirm. The credential audit log is a link from that section to Command Center › Governance. The install's provider keys are on Settings → Models, in the operator's card "For the whole install". [frontend/components/settings/sections/credential-store/credential-store-section.tsx](), [frontend/components/settings/sections/models/install-keys-card.tsx]()
 
-The system-settings interface describes its settings as database-backed configuration that replaces environment-variable-based management. Sensitive-setting counts are surfaced in the settings overview. [frontend/components/settings/SystemSettingsTab.tsx:161-187]()
-
-Sources: [frontend/components/settings/SystemSettingsTab.tsx:18-38](), [frontend/components/settings/SystemSettingsTab.tsx:52-127](), [frontend/components/settings/SystemSettingsTab.tsx:161-187]()
+Sources: [frontend/lib/api/system-settings.ts](), [frontend/components/settings/shell/use-system-settings.ts](), [frontend/components/settings/sections/credential-store/credential-store-section.tsx]()
 
 ---

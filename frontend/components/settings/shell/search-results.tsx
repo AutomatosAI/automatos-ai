@@ -4,6 +4,10 @@
  * PRD-293 §4.8, US-307 — what "Search settings" found: how many, then each kind under its heading ("Sections",
  * later "Settings"), each result showing where it lives with the matched words marked. The selected result (moved
  * with the arrow keys) is drawn like the open section's row.
+ *
+ * Opening a result tells the open section the hash it names (./use-address-hash.ts), so a setting on the section
+ * already open, even one in its folded Advanced card, is opened and brought into view. A click the leave question
+ * stops never gets this far.
  */
 import Link from 'next/link'
 
@@ -13,6 +17,7 @@ import { GROUP_HEADING_CLASS, ROW_FOCUS_CLASS } from './section-list'
 import { SEARCH_HEADINGS, SEARCH_HINT, nothingFound, searchCount } from './settings-copy'
 import { SETTINGS_ICONS } from './settings-icons'
 import { SEARCH_KINDS } from './settings-search'
+import { announceHash } from './use-address-hash'
 import type { SettingsSearchHit, SettingsSearchResults } from './settings-search'
 
 function MarkedLabel({ hit }: { readonly hit: SettingsSearchHit }) {
@@ -35,10 +40,14 @@ interface ResultRowProps {
 
 function ResultRow({ hit, selected, onOpen }: ResultRowProps) {
   const Icon = SETTINGS_ICONS[hit.entry.icon]
+  const open = () => {
+    announceHash(hit.entry.href)
+    onOpen?.()
+  }
   return (
     <Link
       href={hit.entry.href}
-      onClick={onOpen}
+      onClick={open}
       data-testid="settings-search-result"
       data-selected={selected ? 'true' : undefined}
       className={cn(

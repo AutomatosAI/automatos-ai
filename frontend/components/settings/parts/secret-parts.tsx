@@ -2,7 +2,8 @@
 
 /**
  * PRD-293 §4.7, D32 — the pieces of a secret's row: its state in words, the empty field a new value is typed
- * into (with its own Save key, and Cancel while replacing), and the one question before Remove.
+ * into (with its own Save key, and Cancel while replacing), and the one question before Remove, with the caller's
+ * own warning line where removing it costs more than its own row (an install key: who loses the provider).
  *
  * The field starts empty and is never given a value; it is emptied once the new value is saved.
  */
@@ -78,18 +79,21 @@ export interface RemoveSecretConfirmProps {
   readonly label: string
   readonly open: boolean
   readonly busy: boolean
+  /** A line under the question saying what else removing it takes away; none where left out. */
+  readonly warning?: string
   readonly onConfirm: () => void
   readonly onCancel: () => void
 }
 
 /** The one question before a secret is removed. Esc cancels. */
-export function RemoveSecretConfirm({ label, open, busy, onConfirm, onCancel }: RemoveSecretConfirmProps) {
+export function RemoveSecretConfirm({ label, open, busy, warning, onConfirm, onCancel }: RemoveSecretConfirmProps) {
   return (
     <AlertDialog open={open} onOpenChange={(next) => { if (!next) onCancel() }}>
       <AlertDialogContent data-testid="remove-secret-confirm">
         <AlertDialogHeader>
           <AlertDialogTitle className="font-serif text-[21px] font-medium leading-tight">{removeSecretTitle(label)}</AlertDialogTitle>
           <AlertDialogDescription>{REMOVE_SECRET_BODY}</AlertDialogDescription>
+          {warning && <p data-testid="remove-secret-warning" className="m-0 text-sm font-medium text-foreground">{warning}</p>}
         </AlertDialogHeader>
         <AlertDialogFooter className="gap-2">
           <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onCancel}>{CANCEL}</Button>

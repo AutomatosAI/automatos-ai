@@ -1,5 +1,5 @@
 // Shared ChannelConnection shape — mirrors orchestrator/api/channels.py
-// list response. Source of truth: settings/ChannelsSettingsTab uses the
+// list response. Settings → Channels (components/settings/sections/channels) uses the
 // same shape; we extracted it here so /lib/sites can reference it
 // without importing UI code.
 

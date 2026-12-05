@@ -20,7 +20,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/command-center/sparkline.tsx](frontend/components/command-center/sparkline.tsx)
 - [frontend/components/command-center/stats-strip.tsx](frontend/components/command-center/stats-strip.tsx)
 - [frontend/components/command-center/summary-tab.tsx](frontend/components/command-center/summary-tab.tsx)
-- [frontend/components/settings/SystemIconsSettingsTab.tsx](frontend/components/settings/SystemIconsSettingsTab.tsx)
+- [frontend/components/settings/sections/icons/icons-section.tsx](frontend/components/settings/sections/icons/icons-section.tsx)
 - [frontend/components/shared/icon-selector.tsx](frontend/components/shared/icon-selector.tsx)
 - [frontend/components/shared/premium-icon.tsx](frontend/components/shared/premium-icon.tsx)
 - [frontend/components/ui/dialog.tsx](frontend/components/ui/dialog.tsx)
@@ -159,7 +159,7 @@ Sources: [frontend/app/globals.css:2-6](), [frontend/app/globals.css:7-85](), [f
 
 System icon configuration is exposed through React Query hooks. `useIconStyle()` reads the `active_icon_style` system-config key and accepts only a non-empty string, falling back to `default` on invalid values or request failure. `useSystemIcons()` reads `system_icon_mappings`, can be disabled with its `enabled` argument, migrates the legacy `communication_agent` key when necessary, and returns empty mappings if fetching fails. [frontend/hooks/use-system-config-api.ts:94-138]()
 
-`SystemIconsSettingsTab` imports `PremiumIcon`, `IconSelector`, `useSystemIcons`, `useIconStyle`, and `useUpdateSystemConfigKey`. It defines icon-style options and mapping sections for sidebar navigation, platform entities, agent categories, and skill domains. [frontend/components/settings/SystemIconsSettingsTab.tsx:3-9](), [frontend/components/settings/SystemIconsSettingsTab.tsx:26-92](), [frontend/components/settings/SystemIconsSettingsTab.tsx:94-172]()
+Both values are set in Settings → Icons (`/settings/icons`, the operator's), `IconsSection` in `frontend/components/settings/sections/icons/`. Its `copy.ts` holds the icon styles and the four groups of places (Sidebar, Platform things, Agent categories, Skill domains). The section reads both keys under query keys of its own (`use-icons-read.ts`), because the shared hooks above answer an empty list or the default style when a read fails, which a form must not save over. A style is saved at once; the icon list is saved with the section's Save, which sends the list as read with only the changed places set (`icon-mappings.ts`). After a save it invalidates the shared hooks' query keys, so the sidebar and every `PremiumIcon` follow.
 
 The supplied file contents do not include the contents or line numbers of `frontend/config/iconRegistry.json` or `frontend/components/shared/icon-selector.tsx`; registry schema and selector behavior are therefore not specified here.
 
@@ -173,7 +173,7 @@ flowchart LR
         ShowIcon["UI displays an icon"]
     end
     subgraph "Code Entity Space"
-        SettingsTab["SystemIconsSettingsTab"]
+        SettingsTab["IconsSection (useIconsRead)"]
         ConfigHook["useIconStyle"]
         MappingsHook["useSystemIcons"]
         ConfigKey["active_icon_style"]
@@ -184,10 +184,10 @@ flowchart LR
         DefaultAsset["/assets/icons/<filename>"]
     end
     ChooseStyle --> SettingsTab
-    SettingsTab --> ConfigHook
-    ConfigHook --> ConfigKey
+    SettingsTab --> ConfigKey
     MapEntity --> SettingsTab
-    SettingsTab --> MappingsHook
+    SettingsTab --> MappingKey
+    ConfigHook --> ConfigKey
     MappingsHook --> MappingKey
     ShowIcon --> Premium
     Premium --> Resolve
@@ -195,7 +195,7 @@ flowchart LR
     Resolve --> DefaultAsset
 ```
 
-Sources: [frontend/components/settings/SystemIconsSettingsTab.tsx:3-9](), [frontend/components/settings/SystemIconsSettingsTab.tsx:36-48](), [frontend/components/settings/SystemIconsSettingsTab.tsx:94-172](), [frontend/hooks/use-system-config-api.ts:94-138](), [frontend/components/shared/premium-icon.tsx:16-55]()
+Sources: [frontend/components/settings/sections/icons/use-icons-read.ts](), [frontend/components/settings/sections/icons/icon-mappings.ts](), [frontend/components/settings/sections/icons/copy.ts](), [frontend/hooks/use-system-config-api.ts:94-138](), [frontend/components/shared/premium-icon.tsx:16-55]()
 
 ---
 

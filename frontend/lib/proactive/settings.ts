@@ -1,19 +1,19 @@
 /**
- * PRD-268 §6.9, FR-13 — Proactive Auto's switches and caps, as Settings → Orchestrator reads and edits them.
+ * PRD-268 §6.9, FR-13 — Proactive Auto's switches and caps, as Settings → Auto reads and edits them.
  *
- * - `GET`/`PUT /api/proactive/settings` (owners and admins, `workspace:manage`): `{enabled, caps, platform_caps}`
- *   (services/proactive/settings.py `WorkspaceSettings.to_dict`). `PUT` takes `{enabled?, caps?}` (api/proactive.py
- *   `SettingsRequest`, `CapsChange`): each cap a whole number, or null for its default. A workspace can only tighten
- *   the platform's caps (`platform_caps`): every cap is tightened by lowering it, except `min_interval_minutes`, which
- *   is tightened by raising it (services/proactive/limits.py `RAISED_TO_TIGHTEN`); and the shortest interval may not
- *   pass the longest (modules/proactive/caps.py). The server answers 422 `caps_looser` or `caps_wrong` otherwise.
+ * - `GET /api/proactive/settings` (every member, PRD-293 US-214) and `PUT` (owners and admins, `workspace:manage`):
+ *   `{enabled, caps, platform_caps}` (services/proactive/settings.py `WorkspaceSettings.to_dict`). `PUT` takes
+ *   `{enabled?, caps?}` (api/proactive.py `SettingsRequest`, `CapsChange`): each cap a whole number, or null for its
+ *   default. A workspace can only tighten the platform's caps (`platform_caps`): every cap is tightened by lowering
+ *   it, except `min_interval_minutes`, which is tightened by raising it (services/proactive/limits.py
+ *   `RAISED_TO_TIGHTEN`); and the shortest interval may not pass the longest (modules/proactive/caps.py).
+ *   The server answers 422 `caps_looser` or `caps_wrong` otherwise.
  * - `GET`/`PUT /api/proactive/me` (any member): `{paused, quiet_start, quiet_end, timezone}`, the person's own.
  * - Both `GET`s also answer `effective_mode` (`off`, `shadow` or `live`), read-only: the platform's mode where the
  *   workspace switch is on, else off, failing closed (services/proactive/switches.py `effective_mode`). The `PUT`s
  *   don't, so a write keeps the mode it had unless it flipped the switch, which leaves it unknown until read again.
- * - Anyone else reads the workspace switch from the workspace they already load (GET /api/workspaces/current
- *   answers its `settings`), where `settings.proactive.enabled` is on only when it is exactly true
- *   (services/proactive/switches.py `enabled_in`).
+ * - The workspace's own `settings` (GET /api/workspaces/current) hold the switch too, where
+ *   `settings.proactive.enabled` is on only when it is exactly true (services/proactive/switches.py `enabled_in`).
  *
  * Every answer is checked here before anything draws it; nothing here mutates what it reads.
  */

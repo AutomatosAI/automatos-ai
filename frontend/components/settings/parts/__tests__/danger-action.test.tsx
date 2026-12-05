@@ -96,6 +96,43 @@ describe('a dangerous action', () => {
     expect(openConfirm().queryByRole('alert')).toBeNull()
   })
 
+  it('calls onOpen each time the box opens, and never on Cancel', () => {
+    const onOpen = vi.fn()
+    render(
+      <DangerAction
+        title="Reset this section" description="You are asked first." actionLabel="Reset this section"
+        confirm={WORDS} onConfirm={vi.fn()} onOpen={onOpen}
+      />,
+    )
+    expect(onOpen).not.toHaveBeenCalled()
+    const box = openConfirm()
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    fireEvent.click(box.getByRole('button', { name: 'Cancel' }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    openConfirm()
+    expect(onOpen).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the confirm button waiting, even when ticked, while what it lists is being read', () => {
+    const onConfirm = vi.fn()
+    const view = render(
+      <DangerAction
+        title="Reset this section" description="You are asked first." actionLabel="Reset this section"
+        confirm={WORDS} onConfirm={onConfirm} waiting
+      />,
+    )
+    const box = openConfirm()
+    fireEvent.click(box.getByRole('checkbox', { name: WORDS.tickLabel }))
+    expect(box.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    view.rerender(
+      <DangerAction
+        title="Reset this section" description="You are asked first." actionLabel="Reset this section"
+        confirm={WORDS} onConfirm={onConfirm} waiting={false}
+      />,
+    )
+    expect(within(screen.getByTestId('confirm-with-tick')).getByRole('button', { name: 'Reset' })).toBeEnabled()
+  })
+
   it('does nothing on Cancel, and the tick is cleared when it opens again', () => {
     const onConfirm = vi.fn()
     renderDanger(onConfirm)

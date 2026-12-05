@@ -9,7 +9,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/app/command-center/page.tsx](frontend/app/command-center/page.tsx)
 - [frontend/app/deliverables/explorer/page.tsx](frontend/app/deliverables/explorer/page.tsx)
 - [frontend/app/deliverables/page.tsx](frontend/app/deliverables/page.tsx)
-- [frontend/app/settings/profile/profile-section.tsx](frontend/app/settings/profile/profile-section.tsx)
+- [frontend/components/settings/sections/profile/profile-section.tsx](frontend/components/settings/sections/profile/profile-section.tsx)
 - [frontend/components/analytics/performance-analytics.tsx](frontend/components/analytics/performance-analytics.tsx)
 - [frontend/components/context/context-engineering.tsx](frontend/components/context/context-engineering.tsx)
 - [frontend/components/dashboard/dashboard-complex.tsx](frontend/components/dashboard/dashboard-complex.tsx)

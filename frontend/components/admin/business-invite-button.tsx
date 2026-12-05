@@ -5,7 +5,7 @@
  *
  * Business is by invite. A platform admin offers it to one workspace
  * (`POST /api/admin/workspaces/{id}/business-invite`): for the next 14 days the owner sees
- * Business as buyable on their own Billing tab, and gets a notification. There is no link to
+ * Business as buyable on their own Billing section, and gets a notification. There is no link to
  * copy or send; the toast says until when the offer stands. Hidden for a workspace that is
  * already on Business. Errors are toasted in the API's plain words (lib/billing-errors.ts).
  */

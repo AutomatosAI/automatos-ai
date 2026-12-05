@@ -1,0 +1,91 @@
+'use client'
+
+/**
+ * PRD-293 US-404 — Auto's main column: what Auto depends on (open, as before), then Open all and Close all over
+ * the cards, which start closed (§4.5): Model, Thinking, Personality, Acting on its own, Heartbeat, Weekly review.
+ *
+ * Auto's settings are one part of the section's draft, across the cards that hold an edit: Save sends only the
+ * changed fields in one request (`payloadOf`), a refused save keeps the edits and the bar says why, and Discard
+ * puts every row back. The limits on acting on its own are a second part (their own route).
+ */
+import { useMemo, useState } from 'react'
+
+import { OpenCloseAll } from '@/components/settings/parts/settings-card'
+import { useCardState } from '@/components/settings/parts/use-card-state'
+import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
+import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
+import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
+import type { AutoSettingPath } from '@/lib/settings/auto-settings'
+import { ActingCard } from './acting-card'
+import { AutoFormProvider } from './auto-form-context'
+import type { AutoForm } from './auto-form-context'
+import { NO_EDITS, editedCards, payloadOf, resetGroup, shownValue, withEdit, withModel, withoutPaths } from './auto-values'
+import type { AutoEdits, AutoRead } from './auto-values'
+import { AUTO_CARDS, AUTO_PART_LABEL } from './copy'
+import { HeartbeatCard } from './heartbeat-card'
+import { ModelCard } from './model-card'
+import { PersonalityCard } from './personality-card'
+import { ThinkingCard } from './thinking-card'
+import { useThinkingSupport } from './use-thinking-support'
+import { WeeklyReviewCard } from './weekly-review-card'
+
+const AUTO_PART_ID = 'auto-settings'
+const CARD_IDS = AUTO_CARDS.map((card) => card.id)
+
+export interface AutoMainProps {
+  readonly read: AutoRead
+  readonly readOnly: boolean
+  /** Saves these fields; rejects when refused. */
+  readonly onSave: (body: Readonly<Record<string, unknown>>) => Promise<void>
+  /** Takes one setting back to its default; rejects when refused. */
+  readonly onReset: (path: AutoSettingPath) => Promise<void>
+}
+
+function useAutoDraft({ read, readOnly, onSave, onReset }: AutoMainProps) {
+  const [edits, setEdits] = useState<AutoEdits>(NO_EDITS)
+  const thinking = useThinkingSupport({
+    provider: String(shownValue(read, edits, 'llm.provider') ?? ''),
+    modelId: String(shownValue(read, edits, 'llm.model_id') ?? ''),
+  })
+  const cards = editedCards(edits)
+  useDraftPart({
+    id: AUTO_PART_ID,
+    area: cards,
+    label: AUTO_PART_LABEL,
+    dirty: cards.length > 0,
+    save: async () => {
+      const sent = edits
+      const body = payloadOf(read, sent, thinking.support)
+      if (Object.keys(body).length > 0) await onSave(body)
+      setEdits((now) => editsSinceSave(now, sent))
+    },
+    discard: () => setEdits(NO_EDITS),
+  })
+  const form = useMemo<AutoForm>(() => ({
+    read, edits, readOnly,
+    edit: (path, value) => setEdits((previous) => withEdit(read, previous, path, value)),
+    pickModel: (provider, modelId) => setEdits((previous) => withModel(read, previous, provider, modelId)),
+    reset: async (path) => {
+      await onReset(path)
+      setEdits((previous) => withoutPaths(previous, resetGroup(path)))
+    },
+  }), [read, edits, readOnly, onReset])
+  return { form, thinking }
+}
+
+export function AutoMain(props: AutoMainProps) {
+  const { form, thinking } = useAutoDraft(props)
+  const cards = useCardState(CARD_IDS, 'closed')
+  return (
+    <AutoFormProvider value={form}>
+      <WhatAutoDependsOn />
+      <OpenCloseAll cards={cards} />
+      <ModelCard opening={cards.bind('model')} />
+      <ThinkingCard opening={cards.bind('thinking')} thinking={thinking} />
+      <PersonalityCard opening={cards.bind('personality')} />
+      <ActingCard opening={cards.bind('acting')} readOnly={props.readOnly} />
+      <HeartbeatCard opening={cards.bind('heartbeat')} />
+      <WeeklyReviewCard opening={cards.bind('review')} />
+    </AutoFormProvider>
+  )
+}

@@ -6,20 +6,23 @@
  *
  * While the box holds a query, the results replace the groups. The arrow keys move the selection, Enter opens the
  * selected result and Esc clears the search (and only then lets the switcher's panel close).
+ *
+ * Enter opens a result as a click on it does (./open-result.ts), so it meets every guard a click meets: with an
+ * unsaved change in the open section, the leave question is asked first.
  */
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { useRouter } from 'next/navigation'
 import { Search } from 'lucide-react'
 
 import { Input } from '@/components/ui/input'
 import type { SettingsGroupView, SettingsSectionId } from '@/lib/settings/sections'
 
+import { openResultLikeAClick } from './open-result'
 import { SearchResults } from './search-results'
 import { SectionGroups } from './section-list'
 import type { SectionListVariant } from './section-list'
 import { SEARCH_LABEL, SECTIONS_LABEL, SETTINGS_TITLE } from './settings-copy'
-import { searchSettings, sectionSearchEntries } from './settings-search'
+import { searchSettings, settingsSearchEntries } from './settings-search'
 import type { SettingsSearchResults } from './settings-search'
 
 export interface SettingsNavBodyProps {
@@ -77,20 +80,17 @@ function SearchBox({ value, onChange, onKeyDown }: {
 }
 
 export function SettingsNavBody({ groups, openId, variant, onOpen }: SettingsNavBodyProps) {
-  const router = useRouter()
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(0)
-  const entries = useMemo(() => sectionSearchEntries(groups), [groups])
+  const resultsRef = useRef<HTMLDivElement>(null)
+  const entries = useMemo(() => settingsSearchEntries(groups), [groups])
   const results = useMemo(() => searchSettings(entries, query), [entries, query])
   const keys: SearchKeys = {
     results,
     selected,
     select: setSelected,
     clear: () => setQuery(''),
-    open: (href) => {
-      onOpen?.()
-      router.push(href)
-    },
+    open: (href) => openResultLikeAClick(resultsRef.current, href),
   }
   const change = (next: string) => {
     setQuery(next)
@@ -100,7 +100,9 @@ export function SettingsNavBody({ groups, openId, variant, onOpen }: SettingsNav
     <>
       <SearchBox value={query} onChange={change} onKeyDown={(event) => onSearchKey(event, keys)} />
       {query.trim() ? (
-        <SearchResults query={query} results={results} selected={selected} onOpen={onOpen} />
+        <div ref={resultsRef}>
+          <SearchResults query={query} results={results} selected={selected} onOpen={onOpen} />
+        </div>
       ) : (
         <SectionGroups groups={groups} openId={openId} variant={variant} onOpen={onOpen} />
       )}

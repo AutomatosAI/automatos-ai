@@ -16,7 +16,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/activity/widgets/__tests__/agent-reports-widget.test.tsx](frontend/components/activity/widgets/__tests__/agent-reports-widget.test.tsx)
 - [frontend/components/activity/widgets/agent-reports-widget.tsx](frontend/components/activity/widgets/agent-reports-widget.tsx)
 - [frontend/components/activity/widgets/schedule-widget.tsx](frontend/components/activity/widgets/schedule-widget.tsx)
-- [frontend/components/settings/WebhooksSettingsTab.tsx](frontend/components/settings/WebhooksSettingsTab.tsx)
+- [frontend/components/settings/sections/webhooks/webhooks-section.tsx](frontend/components/settings/sections/webhooks/webhooks-section.tsx)
 - [frontend/components/settings/__tests__/webhooks-canonical-terms.test.ts](frontend/components/settings/__tests__/webhooks-canonical-terms.test.ts)
 - [frontend/components/shared/item-card.tsx](frontend/components/shared/item-card.tsx)
 - [frontend/hooks/use-activity-api.ts](frontend/hooks/use-activity-api.ts)

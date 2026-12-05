@@ -1,8 +1,9 @@
 'use client'
 
 /**
- * Saving a workspace key (`POST /api/keys`), for every form that adds one: Settings' Add API Key
- * dialog and the model popup's "Add a key" (PRD-287 §4.4).
+ * Saving a workspace key (`POST /api/keys`), for the forms that add one in place: the model popup's "Add a key"
+ * (`api-key-form.tsx`, PRD-287 §4.4) and the key card (`components/models/key-card`). Settings → Models saves
+ * its keys through `sections/models/use-key-writes.ts`, on this route too (`ADD_KEY_PATH`).
  *
  * The route validates the key before trusting it (issue #830): a bad key still comes back 201,
  * stored `is_active=false`, with the outcome in `validation`. A failed check toasts the provider's

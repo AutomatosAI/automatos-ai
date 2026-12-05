@@ -296,7 +296,7 @@ def patch_site_settings_route(
 #
 # Fires a synthetic callback through every configured destination and waits
 # for the dispatcher to report per-destination success/failure. Used by the
-# dashboard's CallbackPanel "Send test" button so a merchant can prove their
+# callback test in Settings → Widget so a merchant can prove their
 # Telegram / Slack / WhatsApp wiring works without needing a real shopper
 # submission.
 #

@@ -9,9 +9,9 @@ The following files were used as context for generating this wiki page:
 - [docs/ANALYTICS-COST-TRACKING.md](docs/ANALYTICS-COST-TRACKING.md)
 - [docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md](docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md)
 - [docs/testing/CUSTOMER-NIGHTS-PLAN.md](docs/testing/CUSTOMER-NIGHTS-PLAN.md)
-- [frontend/components/settings/ApiKeysSettingsTab.tsx](frontend/components/settings/ApiKeysSettingsTab.tsx)
-- [frontend/components/settings/DynamicCredentialForm.tsx](frontend/components/settings/DynamicCredentialForm.tsx)
-- [frontend/components/settings/shell/install-bodies.tsx](frontend/components/settings/shell/install-bodies.tsx)
+- [frontend/components/settings/sections/models/models-section.tsx](frontend/components/settings/sections/models/models-section.tsx)
+- [frontend/components/settings/sections/credential-store/credential-store-section.tsx](frontend/components/settings/sections/credential-store/credential-store-section.tsx)
+- [frontend/components/settings/shell/use-system-settings.ts](frontend/components/settings/shell/use-system-settings.ts)
 - [frontend/lib/api/credentials.ts](frontend/lib/api/credentials.ts)
 - [graphify-out/snapshots/bucket-1-pre-drop.sql](graphify-out/snapshots/bucket-1-pre-drop.sql)
 - [orchestrator/.env.example](orchestrator/.env.example)
@@ -260,14 +260,20 @@ Sources: `orchestrator/api/llm_marketplace.py`, `orchestrator/services/model_cat
 
 ## Configuration UI
 
-The install-wide, database-backed settings are edited on the Settings page by the install's operator. Each part reads its own category, saves it through `bulkUpdateSettings` and resets that category alone to its defaults. [frontend/components/settings/shell/use-system-settings.ts]()
+The install's database-backed settings (in place of `.env` values) are read and written through `frontend/lib/api/system-settings.ts`: rows by category, each with where its value comes from (`source`: default, set here, or the environment) and whether only the environment can change it (`locked`); `bulkUpdateSettings` for a save (each row saved here is marked `set_here`), `resetSetting` for one row and `resetSettingsToDefaults` for one category. There is no single System Settings screen: each category belongs to a Settings section, and each section draws its own cards "For the whole install" for the install's operator. [frontend/lib/api/system-settings.ts](), [frontend/components/settings/shell/use-system-settings.ts]()
 
-Where each part is drawn: `LLMModelsSettingsTab` (System & Embeddings) and `BackendAPIKeysSettingsTab` (the install's provider keys) are the Models section's card "For the whole install"; `VoiceLiveArmingTab` and `SocialsSettingsTab` are the Voice and Socials sections' cards; `APIRateLimitingSettingsTab`, `SystemLoggingSettingsTab` and `ComposioDenyListTab` are the Platform sections Limits, Logging and Blocked actions; `SystemPromptsTab` and `SystemIconsSettingsTab` are the Platform sections Prompts and Icons. [frontend/components/settings/shell/install-bodies.tsx](), [frontend/components/settings/shell/section-bodies.tsx]()
+- **Models** draws the operator's cards after the workspace's: the three tiers (the platform default for Auto `orchestrator_llm`, the system model `system_llm`, and `embeddings`), reranking (one switch and the Cohere key), the install's provider keys, the model lists and the install's Azure deployments (`frontend/components/settings/sections/models/install-cards.tsx`).
+- **Voice** has the operator's card with the install's voice settings (`frontend/components/settings/sections/voice/`).
+- **Socials** has the operator's card with the install's Socials switch and the category's reset (`frontend/components/settings/sections/socials/`).
+- The Platform sections: **Limits** (`sections/limits/`), **Logging** (`sections/logging/`), **Prompts** (`sections/prompts/`), **Blocked actions** (the Composio deny list, `sections/blocked-actions/`) and **Icons** (`sections/icons/`), all under `frontend/components/settings/`.
+- A section's live keys that a person rarely changes (for example Socials' post action list) are in the folded **Advanced** card the page draws under that section (`frontend/components/settings/shell/advanced/`).
 
-`LLMModelsSettingsTab` holds three tier cards: **Platform default for Auto** (`orchestrator_llm`), **System LLM** (`system_llm`) and **Embeddings** (`embeddings`). On the two chat tiers the provider and the model are one closed model field that opens the model popup (`frontend/components/settings/tier-model-field.tsx`), so a model that is not in the catalogue cannot be saved; the Embeddings card keeps its own provider and model controls. [frontend/components/settings/LLMModelsSettingsTab.tsx](), [frontend/components/settings/LLMTierCard.tsx]()
+Which section holds what, and the routes each calls, are in [Settings panels](../frontend-architecture/settings-panels.md).
+
+On the two chat tiers the model is one closed model field that opens the model popup, so a model that is not in the catalogue cannot be saved; a pick writes the tier's `provider` and `model` rows together. The Embeddings card keeps its own provider and model rows. A row the environment holds is drawn locked with that reason. [frontend/components/settings/sections/models/tier-card.tsx]()
 
 The seed script ensures that when system settings are updated or created, existing user values are preserved, while `default_value`, `description`, `validation`, and `required`/`sensitive` flags are updated. New settings are created with their `default_value` as the initial value. [orchestrator/core/seeds/seed_system_settings.py:5-16]()
 
-Sources: `frontend/components/settings/shell/install-bodies.tsx`, `frontend/components/settings/shell/use-system-settings.ts`, `orchestrator/core/seeds/seed_system_settings.py`
+Sources: `frontend/lib/api/system-settings.ts`, `frontend/components/settings/sections/models/install-cards.tsx`, `orchestrator/core/seeds/seed_system_settings.py`
 
 ---

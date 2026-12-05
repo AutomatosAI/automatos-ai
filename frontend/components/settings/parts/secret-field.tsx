@@ -5,7 +5,8 @@
  * by whom when the caller has it. The old value is never shown, not even in part: this part takes no value.
  *
  * - **Set:** Replace and Remove. Replace opens an empty field under the row with its own Save key and Cancel;
- *   the saved value stays in use until the new one is saved. Remove asks once, then calls back.
+ *   the saved value stays in use until the new one is saved. Remove asks once, then calls back; the question
+ *   carries the caller's warning line (`removeWarning`) where it gives one.
  * - **Not set:** the empty field and Save key.
  * - **Read-only or locked:** the state and when, with no field and no button.
  *
@@ -34,6 +35,8 @@ export interface SecretFieldProps {
   readonly onSave: (value: string) => Promise<void>
   /** Removes the saved value; rejects when refused. Absent: no Remove. */
   readonly onRemove?: () => Promise<void>
+  /** A line in the Remove question saying what else removing it takes away (who loses access). */
+  readonly removeWarning?: string
   /** The save button's words; "Save key" by default. */
   readonly saveLabel?: string
   readonly readOnly?: boolean
@@ -109,7 +112,12 @@ export function SecretField(props: SecretFieldProps) {
       )}
       <RefusedLine save={saving} />
       <RefusedLine save={removing} />
-      {onRemove && <RemoveSecretConfirm label={label} open={asking} busy={busy} onConfirm={() => { void remove() }} onCancel={() => setAsking(false)} />}
+      {onRemove && (
+        <RemoveSecretConfirm
+          label={label} open={asking} busy={busy} warning={props.removeWarning}
+          onConfirm={() => { void remove() }} onCancel={() => setAsking(false)}
+        />
+      )}
     </SettingRow>
   )
 }

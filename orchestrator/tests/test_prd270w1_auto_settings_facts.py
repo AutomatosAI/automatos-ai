@@ -74,13 +74,17 @@ def test_the_operators_sections_name_session_mode_and_cloud_sync_only_where_they
 def test_the_page_shows_cloud_sync_only_where_the_install_syncs_while_its_gate_says_so():
     """PRD-277 US-704, PRD-293 §4.1: Cloud sync is a section the operator has only where this install syncs
     (the local edition, or an enterprise install that switched it on) and the Sync is on, never by the page's
-    edition test."""
+    edition test. Since US-213 the page reads "this install syncs" from the server's edition answer, whose
+    ``cloud_sync`` is the same capability the hosted-services route gives the section itself."""
     sections = SECTIONS.read_text(encoding="utf-8")
+    answer = (ORCH / "api" / "settings_overview.py").read_text(encoding="utf-8")
+    read = (SECTIONS.parent / "overview.ts").read_text(encoding="utf-8")
     person = (SETTINGS / "shell" / "use-settings-person.ts").read_text(encoding="utf-8")
-    panel = (SETTINGS / "automatos-cloud-panel.tsx").read_text(encoding="utf-8")
-    assert "'cloud-sync': ({ hosted }) => hosted.cloudSyncOn," in sections
-    assert "const matters = isOperator && isWorkspaceManager(role)" in person
-    assert "const asks = matters && service.on === true" in person
+    panel = (SETTINGS / "sections" / "cloud-sync" / "cloud-sync-section.tsx").read_text(encoding="utf-8")
+    assert '"cloud_sync": capabilities.calls_cloud_sync,' in answer
+    assert "cloudSync: value.cloud_sync," in read
+    assert "'cloud-sync': ({ edition, hosted }) => edition.cloudSync && hosted.cloudSyncOn," in sections
+    assert "const asks = isOperator && isWorkspaceManager(role) && edition?.cloudSync === true" in person
     assert "on: asks && status.data?.enabled === true," in person
-    assert "pending: (matters && service.pending) || (asks && status.isInitialLoading)," in person
+    assert "pending: asks && status.isInitialLoading," in person
     assert "const asks = useHostedService('cloudSync') === true && isWorkspaceManager(workspace?.role)" in panel

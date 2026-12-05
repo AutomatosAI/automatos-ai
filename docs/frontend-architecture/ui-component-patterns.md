@@ -5,7 +5,7 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/settings/CredentialsTab.tsx](frontend/components/settings/CredentialsTab.tsx)
+- [frontend/components/settings/sections/credential-store/credential-store-section.tsx](frontend/components/settings/sections/credential-store/credential-store-section.tsx)
 - [frontend/components/shared/empty-state.tsx](frontend/components/shared/empty-state.tsx)
 - [frontend/components/shared/index.ts](frontend/components/shared/index.ts)
 - [frontend/components/shared/page-header.tsx](frontend/components/shared/page-header.tsx)
@@ -80,7 +80,7 @@ graph TB
     Dashboard -.-> JSON
 ```
 
-**Sources:** [frontend/components/shared/stats-bar.tsx:35-40](), [frontend/components/settings/CredentialsTab.tsx:106-147](), [frontend/lib/tooltips.json:1-52]()
+**Sources:** [frontend/components/shared/stats-bar.tsx:35-40](), [frontend/components/settings/sections/credential-store/credential-store-section.tsx](), [frontend/lib/tooltips.json:1-52]()
 
 ### Implementation Pattern: StatsBar
 The `StatsBar` component dynamically renders a row of metric cards. It uses `framer-motion` to provide a staggered entrance animation with a duration of `0.6s` [frontend/components/shared/stats-bar.tsx:43-47](). It integrates with `useSystemIcons` to allow the backend to override standard Lucide icons with branded "Premium" icons via the `globalIconKey` [frontend/components/shared/stats-bar.tsx:35-54]().

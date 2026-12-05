@@ -6,8 +6,8 @@
 The following files were used as context for generating this wiki page:
 
 - [docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md](docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md)
-- [frontend/components/settings/ChannelsSettingsTab.tsx](frontend/components/settings/ChannelsSettingsTab.tsx)
-- [frontend/components/settings/__tests__/channels-settings-local.test.ts](frontend/components/settings/__tests__/channels-settings-local.test.ts)
+- [frontend/components/settings/sections/channels/connect-fields.tsx](frontend/components/settings/sections/channels/connect-fields.tsx)
+- [frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts](frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts)
 - [orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py](orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py)
 - [orchestrator/api/channels.py](orchestrator/api/channels.py)
 - [orchestrator/api/heartbeat.py](orchestrator/api/heartbeat.py)
@@ -34,17 +34,17 @@ Sources: [orchestrator/channels/manager.py:32-41](), [orchestrator/channels/mana
 
 For startup, `ChannelManager.start_all()` selects active database connections whose `mode` is `polling`. It deliberately skips webhook-mode rows: the platform posts to the workspace webhook URL, so no in-process polling adapter is needed for those connections. [orchestrator/channels/manager.py:32-63]()
 
-The channel settings UI exposes Telegram, Slack, Discord, and WhatsApp configuration fields. `ChannelConnection` stores the platform, JSON configuration, status, connectivity mode, webhook URL, verification state, and message activity fields. [frontend/components/settings/ChannelsSettingsTab.tsx:14-25](), [frontend/components/settings/ChannelsSettingsTab.tsx:27-63](), [orchestrator/core/models/channels.py:19-45]()
+Settings → Channels draws each platform's connect form from the fields its driver declares (`GET /api/channels/platforms`). `ChannelConnection` stores the platform, JSON configuration, status, connectivity mode, webhook URL, verification state, and message activity fields. [frontend/components/settings/sections/channels/connect-fields.tsx](), [orchestrator/core/models/channels.py:19-45]()
 
 | Platform | Runtime or transport evidence | Configuration fields shown |
 |---|---|---|
-| Telegram | `ChannelManager._create_adapter` maps to `TelegramAdapter`. The adapter starts `python-telegram-bot` polling. The UI offers webhook and polling modes. [orchestrator/channels/manager.py:139-145](), [orchestrator/channels/telegram_adapter.py:24-55](), [frontend/components/settings/ChannelsSettingsTab.tsx:141-154]() | `bot_token` is required by the API config map and shown in the UI. [orchestrator/api/channels.py:162-174](), [frontend/components/settings/ChannelsSettingsTab.tsx:39-45]() |
-| Slack | `ChannelManager._create_adapter` maps to `SlackAdapter`. The supplied files show configuration fields, but not the adapter’s transport implementation. [orchestrator/channels/manager.py:139-145](), [frontend/components/settings/ChannelsSettingsTab.tsx:47-55]() | `bot_token`, `signing_secret`, and `app_token` in the UI; the API required-config map lists `bot_token` and `signing_secret`. [frontend/components/settings/ChannelsSettingsTab.tsx:47-55](), [orchestrator/api/channels.py:162-174]() |
-| Discord | `ChannelManager._create_adapter` maps to `DiscordAdapter`. The supplied files show the bot-token configuration but not gateway or message-handling details. [orchestrator/channels/manager.py:139-145](), [frontend/components/settings/ChannelsSettingsTab.tsx:57-63]() | `bot_token`. [orchestrator/api/channels.py:162-174](), [frontend/components/settings/ChannelsSettingsTab.tsx:57-63]() |
-| WhatsApp | `ChannelManager._create_adapter` maps to `WhatsAppAdapter`. The supplied files show configuration fields but not the adapter’s transport implementation. [orchestrator/channels/manager.py:139-145](), [frontend/components/settings/ChannelsSettingsTab.tsx:27-37]() | UI fields: `phone_number_id`, `access_token`, and optional `verify_token`; API required-config map lists `phone_number_id` and `access_token`. [frontend/components/settings/ChannelsSettingsTab.tsx:27-37](), [orchestrator/api/channels.py:162-174]() |
+| Telegram | `ChannelManager._create_adapter` maps to `TelegramAdapter`. The adapter starts `python-telegram-bot` polling. The connect form offers webhook and polling modes, from the driver's `modes`. [orchestrator/channels/manager.py:139-145](), [orchestrator/channels/telegram_adapter.py:24-55](), [frontend/components/settings/sections/channels/connect-fields.tsx]() | `bot_token`, from the driver's required fields. [orchestrator/channels/drivers/telegram.py]() |
+| Slack | `ChannelManager._create_adapter` maps to `SlackAdapter`. The supplied files show configuration fields, but not the adapter’s transport implementation. [orchestrator/channels/manager.py:139-145]() | `bot_token` and `signing_secret`, optional `default_channel`, from the driver. [orchestrator/channels/drivers/slack.py]() |
+| Discord | `ChannelManager._create_adapter` maps to `DiscordAdapter`. The supplied files show the bot-token configuration but not gateway or message-handling details. [orchestrator/channels/manager.py:139-145]() | `bot_token`, from the driver. [orchestrator/channels/drivers/discord.py]() |
+| WhatsApp | `ChannelManager._create_adapter` maps to `WhatsAppAdapter`. The supplied files show configuration fields but not the adapter’s transport implementation. [orchestrator/channels/manager.py:139-145]() | `phone_number_id` and `access_token`, optional `verify_token`, from the driver. [orchestrator/channels/drivers/whatsapp.py]() |
 | Workspace webhook | The API helper builds `/api/webhooks/ws/{webhook_key}` using the configured public API host and a workspace key. This is distinct from the four adapter classes in `ChannelManager`’s mapping. [orchestrator/api/channels.py:67-78](), [orchestrator/channels/manager.py:139-145]() | Workspace `webhook_key`; the URL itself is described as authenticating the inbound request. [orchestrator/api/channels.py:67-78]() |
 
-Sources: [orchestrator/channels/manager.py:32-63](), [orchestrator/channels/manager.py:126-163](), [orchestrator/api/channels.py:67-78](), [orchestrator/api/channels.py:162-174](), [orchestrator/core/models/channels.py:19-45](), [frontend/components/settings/ChannelsSettingsTab.tsx:14-25](), [frontend/components/settings/ChannelsSettingsTab.tsx:27-63](), [frontend/components/settings/ChannelsSettingsTab.tsx:138-174]()
+Sources: [orchestrator/channels/manager.py:32-63](), [orchestrator/channels/manager.py:126-163](), [orchestrator/api/channels.py:67-78](), [orchestrator/api/channels.py:162-174](), [orchestrator/core/models/channels.py:19-45](), [frontend/components/settings/sections/channels/connect-fields.tsx]()
 
 ---
 
@@ -58,7 +58,7 @@ Sources: [orchestrator/channels/manager.py:32-63](), [orchestrator/channels/mana
 
 ```mermaid
 flowchart LR
-    Settings["ChannelsSettingsTab"]
+    Settings["ChannelsSection"]
     Platform["platform"]
     Manager["ChannelManager"]
     Factory["_create_adapter"]
@@ -80,7 +80,7 @@ flowchart LR
     Settings -->|"webhook URL configuration"| Webhook
 ```
 
-Sources: [frontend/components/settings/ChannelsSettingsTab.tsx:27-63](), [orchestrator/channels/manager.py:126-163](), [orchestrator/api/channels.py:67-78]()
+Sources: [frontend/components/settings/sections/channels/channels-section.tsx](), [orchestrator/channels/manager.py:126-163](), [orchestrator/api/channels.py:67-78]()
 
 ### Diagram: Connection record to polling lifecycle or webhook transport
 
@@ -120,7 +120,7 @@ Sources: [orchestrator/channels/manager.py:22-26](), [orchestrator/channels/mana
 
 At orchestrator startup, `ChannelManager.start_all()` loads only active connections with `mode == "polling"` and starts an adapter for each. Webhook-mode connections are intentionally skipped; the manager notes that starting a polling adapter for a webhook-mode Telegram bot would conflict on `getUpdates`. [orchestrator/channels/manager.py:32-63]()
 
-The frontend’s mode picker currently defines Telegram as the multi-mode platform: webhook is labeled recommended, while polling is described as long-polling `getUpdates` from the orchestrator and requiring `python-telegram-bot`. [frontend/components/settings/ChannelsSettingsTab.tsx:138-154]()
+Settings → Channels offers a mode choice for a platform whose driver declares more than one mode (Telegram): the driver's default mode is labelled recommended, and polling says the orchestrator fetches incoming messages itself, so no public URL is needed. [frontend/components/settings/sections/channels/connect-fields.tsx]()
 
 ### Sending, verification, and `/start`
 
@@ -134,7 +134,7 @@ The supplied polling-path tests show that the adapter checks whether an inbound 
 
 The tests also exercise reply-to-message and `/answer` forms, including checks that a message from the wrong chat is not accepted as an answer. The tests call `api.webhooks.maybe_answer_polled_telegram_message`; its implementation is not included in the supplied files, so this page does not describe its internal matching logic. [orchestrator/tests/test_prd225_polling_answer_bridge.py:46-103]()
 
-Sources: [orchestrator/channels/telegram_adapter.py:24-59](), [orchestrator/channels/telegram_adapter.py:79-104](), [orchestrator/channels/telegram_adapter.py:106-167](), [orchestrator/channels/manager.py:32-63](), [frontend/components/settings/ChannelsSettingsTab.tsx:138-154](), [orchestrator/tests/test_prd225_polling_answer_bridge.py:46-103](), [orchestrator/tests/test_prd225_polling_answer_bridge.py:134-171]()
+Sources: [orchestrator/channels/telegram_adapter.py:24-59](), [orchestrator/channels/telegram_adapter.py:79-104](), [orchestrator/channels/telegram_adapter.py:106-167](), [orchestrator/channels/manager.py:32-63](), [frontend/components/settings/sections/channels/connect-fields.tsx](), [orchestrator/tests/test_prd225_polling_answer_bridge.py:46-103](), [orchestrator/tests/test_prd225_polling_answer_bridge.py:134-171]()
 
 ---
 
@@ -174,11 +174,11 @@ Sources: [orchestrator/channels/telegram_adapter.py:18-21](), [orchestrator/chan
 
 `ChannelManager._create_adapter()` contains mappings for `SlackAdapter`, `DiscordAdapter`, and `WhatsAppAdapter`, but the supplied file contents do not include those adapter implementations. Consequently, this section documents only the registration and configuration evidence, not SDK behavior, event normalization, response formatting, or transport-specific retry and verification details. [orchestrator/channels/manager.py:139-163]()
 
-- **Slack:** The settings UI exposes `bot_token`, `signing_secret`, and `app_token`, with the app token labeled for Socket Mode. The API’s required-config map lists `bot_token` and `signing_secret`. The supplied sources do not establish how the adapter uses these fields. [frontend/components/settings/ChannelsSettingsTab.tsx:47-55](), [orchestrator/api/channels.py:162-174]()
-- **Discord:** The settings UI and API required-config map show `bot_token`. The supplied sources do not establish the adapter’s gateway, event, or message-send behavior. [frontend/components/settings/ChannelsSettingsTab.tsx:57-63](), [orchestrator/api/channels.py:162-174]()
-- **WhatsApp:** The settings UI exposes `phone_number_id`, `access_token`, and an optional `verify_token`; the API required-config map lists `phone_number_id` and `access_token`. The supplied sources do not establish the adapter’s webhook verification or Cloud API implementation. [frontend/components/settings/ChannelsSettingsTab.tsx:27-37](), [orchestrator/api/channels.py:162-174]()
+- **Slack:** The driver requires `bot_token` and `signing_secret`, with an optional `default_channel`; the settings connect form draws exactly these. The supplied sources do not establish how the adapter uses these fields. [orchestrator/channels/drivers/slack.py](), [frontend/components/settings/sections/channels/connect-fields.tsx]()
+- **Discord:** The driver requires `bot_token`, which the connect form draws. The supplied sources do not establish the adapter’s gateway, event, or message-send behavior. [orchestrator/channels/drivers/discord.py](), [frontend/components/settings/sections/channels/connect-fields.tsx]()
+- **WhatsApp:** The driver requires `phone_number_id` and `access_token`, with an optional `verify_token`; the connect form draws exactly these. The supplied sources do not establish the adapter’s webhook verification or Cloud API implementation. [orchestrator/channels/drivers/whatsapp.py](), [frontend/components/settings/sections/channels/connect-fields.tsx]()
 
-Sources: [orchestrator/channels/manager.py:139-163](), [orchestrator/api/channels.py:162-174](), [frontend/components/settings/ChannelsSettingsTab.tsx:27-63]()
+Sources: [orchestrator/channels/manager.py:139-163](), [orchestrator/channels/drivers/](), [frontend/components/settings/sections/channels/connect-fields.tsx]()
 
 ---
 
@@ -194,12 +194,12 @@ Sources: [orchestrator/api/channels.py:48-51](), [orchestrator/api/channels.py:6
 
 ## Local versus hosted connectivity mode
 
-Which platforms can poll comes from the server: each entry of `GET /api/channels/platforms` carries the modes its driver declares, and today only Telegram's driver declares polling. `defaultModeFor()` selects polling for a local installation when the platform can poll; otherwise it selects the driver's default mode. For Telegram the default is webhook, so the form starts on polling locally and on webhook in hosted mode. [frontend/components/settings/channels/channel-platforms.ts]()
+Which platforms can poll comes from the server: each entry of `GET /api/channels/platforms` carries the modes its driver declares, and today only Telegram's driver declares polling. `defaultModeFor()` selects polling for a local installation when the platform can poll; otherwise it selects the driver's default mode. For Telegram the default is webhook, so the form starts on polling locally and on webhook in hosted mode. [frontend/components/settings/sections/channels/channel-platforms.ts]()
 
-`needsPublicUrlLocally()` returns true for a local platform that cannot poll. The form says inbound messages for such a platform need a public URL; outbound delivery works without one. [frontend/components/settings/channels/channel-platforms.ts](), [frontend/components/settings/channels/channel-connect-form.tsx]()
+`needsPublicUrlLocally()` returns true for a local platform that cannot poll. The form says inbound messages for such a platform need a public URL; outbound delivery works without one. [frontend/components/settings/sections/channels/channel-platforms.ts](), [frontend/components/settings/sections/channels/connect-open.tsx]()
 
-The tests verify the defaults for a platform that can poll and for single-mode platforms, and check that local Slack and WhatsApp require a public URL while Telegram does not. [frontend/components/settings/__tests__/channels-settings-local.test.ts]()
+The tests verify the defaults for a platform that can poll and for single-mode platforms, and check that local Slack and WhatsApp require a public URL while Telegram does not. [frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts]()
 
-Sources: [frontend/components/settings/channels/channel-platforms.ts](), [frontend/components/settings/__tests__/channels-settings-local.test.ts](), [orchestrator/channels/manager.py:32-41]()
+Sources: [frontend/components/settings/sections/channels/channel-platforms.ts](), [frontend/components/settings/sections/channels/__tests__/channel-platforms-local.test.ts](), [orchestrator/channels/manager.py:32-41]()
 
 ---

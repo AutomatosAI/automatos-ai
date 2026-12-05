@@ -27,8 +27,8 @@ The following files were used as context for generating this page:
 - [frontend/lib/voice/live/live-engine.ts](../../frontend/lib/voice/live/live-engine.ts)
 - [frontend/lib/voice/live/refusal.ts](../../frontend/lib/voice/live/refusal.ts)
 - [frontend/lib/theme-sdk/voice.ts](../../frontend/lib/theme-sdk/voice.ts)
-- [frontend/components/settings/VoiceLiveArmingTab.tsx](../../frontend/components/settings/VoiceLiveArmingTab.tsx)
-- [frontend/components/settings/WorkspaceVoiceLiveCard.tsx](../../frontend/components/settings/WorkspaceVoiceLiveCard.tsx)
+- [frontend/components/settings/sections/voice/voice-section.tsx](../../frontend/components/settings/sections/voice/voice-section.tsx)
+- [frontend/components/settings/sections/voice/install-voice-card.tsx](../../frontend/components/settings/sections/voice/install-voice-card.tsx)
 - [orchestrator/modules/voice/live_settings.py](../../orchestrator/modules/voice/live_settings.py)
 - [orchestrator/api/chat_models.py](../../orchestrator/api/chat_models.py)
 - [orchestrator/api/voice_retell.py](../../orchestrator/api/voice_retell.py)
@@ -115,14 +115,18 @@ workspace, the workspace has used its Auto Live minutes for the month, or the wo
 
 Auto Live needs a Retell account. On a server you run:
 
-- an admin enters the Retell API key, the webhook signing key and the Retell agent id, and turns on **Live voice
-  enabled**, on the install card of **Settings › Voice**. Turning it off refuses new calls and silences the calls in
-  progress at once;
-- each workspace has its own switch, in **Settings › Voice › Auto Live**: an owner or admin turns it on or off
-  (`PUT /api/workspaces/current/voice-live` underneath). A workspace is off until it is turned on there. The
-  switch stays visible but disabled, with a plain reason, while the workspace's plan does not include Auto Live
-  or the viewer cannot manage the workspace. The monthly allowance of minutes and the chosen Retell voice are the
-  same route's fields; Settings has no editor for them yet.
+- the operator of the install uses the card "For the whole install" on **Settings › Voice**: **Auto Live for this
+  install** (saved at once; off refuses new calls and silences the calls in progress at once), the voice provider
+  key and the webhook signing key (each shown only as Set or Not set, with when and by whom, and saved or removed
+  on its own), and the agent id (saved with the section's Save). The card's facts come from the section's one
+  read, `GET /api/voice/live-status`; its writes go to `/api/system-settings`;
+- each workspace has its own switch, **Auto Live for this workspace**, on the same section: an owner or admin
+  turns it on or off (`PUT /api/workspaces/current/voice-live` underneath). A workspace is off until it is turned
+  on there. While the install has Auto Live off the switch is locked with "Switched off for this install by the
+  operator."; while the workspace's plan does not include it, it is locked with the plan's sentence; editors and
+  viewers read its state as words. The side column shows the month's minutes against the workspace's allowance,
+  the longest call and the chosen voice. The allowance and the voice are the same route's fields; Settings has no
+  editor for them.
 
 ---
 

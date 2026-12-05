@@ -122,6 +122,18 @@ describe('Remove', () => {
     expect(props.onRemove).toHaveBeenCalledTimes(1)
   })
 
+  it('carries the caller’s warning line in the question, and no line where none is given', () => {
+    renderSecret({ removeWarning: 'Every workspace without its own key loses this provider.' })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(screen.getByTestId('remove-secret-warning')).toHaveTextContent('Every workspace without its own key loses this provider.')
+    cleanup()
+
+    renderSecret()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(screen.getByTestId('remove-secret-confirm')).toBeInTheDocument()
+    expect(screen.queryByTestId('remove-secret-warning')).toBeNull()
+  })
+
   it('does nothing when the question is cancelled', () => {
     const { props } = renderSecret()
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))

@@ -1,0 +1,43 @@
+'use client'
+
+/**
+ * PRD-294 §4.4, §4.8 (US-206) — the opened prompt's versions, newest first, each with its reason from the record.
+ * The record's own read failing leaves the versions drawn without reasons; it says so with Retry.
+ */
+import { SettingsCard } from '@/components/settings/parts/settings-card'
+import type { PromptVersion } from '@/lib/api/system-prompts'
+
+import { RECORD_FAILED, VERSIONS_LINE, VERSIONS_TITLE } from './copy'
+import { changeFor } from './prompt-model'
+import { usePromptChanges } from './prompt-queries'
+import { FailedLine } from './status-lines'
+import { VersionRow } from './version-row'
+
+export interface VersionsCardProps {
+  readonly promptId: string
+  /** The prompt's slug, for the address of each version's latest test run. */
+  readonly slug: string
+  readonly versions: readonly PromptVersion[]
+  readonly readOnly: boolean
+  readonly onRollBack: (version: PromptVersion) => void
+}
+
+export function VersionsCard({ promptId, slug, versions, readOnly, onRollBack }: VersionsCardProps) {
+  const changes = usePromptChanges(promptId)
+  const record = changes.data ?? []
+  return (
+    <SettingsCard alwaysOpen title={VERSIONS_TITLE} description={VERSIONS_LINE} testId="prompt-versions">
+      {changes.isError && !changes.data && (
+        <div className="py-3"><FailedLine text={RECORD_FAILED} onRetry={() => { void changes.refetch() }} testId="prompt-record-failed" /></div>
+      )}
+      <ul className="m-0 flex list-none flex-col divide-y divide-border/60 p-0" aria-label={VERSIONS_TITLE}>
+        {versions.map((version) => (
+          <VersionRow
+            key={version.id} promptId={promptId} slug={slug} version={version} readOnly={readOnly} onRollBack={onRollBack}
+            change={changeFor(record, version.version_number)}
+          />
+        ))}
+      </ul>
+    </SettingsCard>
+  )
+}

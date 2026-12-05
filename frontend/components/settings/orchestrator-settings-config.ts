@@ -1,12 +1,8 @@
 /**
- * Orchestrator settings (PRD-55): the shapes GET/PUT /api/workspaces/current/orchestrator
- * carry, the option lists Settings > Orchestrator offers, and the pure helpers its hooks
- * use. Moved out of SystemLLMSettingsTab.tsx unchanged (PRD-263 PR-1E-a) so each part of
- * the tab fits the component length rule.
+ * Auto's settings (PRD-55, PRD-293 US-404): the shapes GET/PUT /api/workspaces/current/orchestrator carry, the
+ * option lists Settings → Auto offers, the thinking dial's words and rules, the weekly review's modes, and the
+ * channels the approvals list offers. The Auto section (`sections/auto/`) draws them.
  */
-
-import { getDefaultModelConfig } from '@/lib/llm-defaults'
-import type { ModelRoute } from '@/lib/llm-defaults'
 
 /**
  * Auto's LLM block. It has no top P or penalties (PRD-293 D18): Auto's requests use the provider's own
@@ -21,13 +17,7 @@ export interface LLMConfig {
   follows_install_default?: boolean
 }
 
-/** A value an edit writes into the LLM block. */
-export type LLMValue = string | number | boolean | string[] | null
-
-/** Several LLM block keys at once (a model pick writes the pair together). */
-export type LLMPatch = (patch: Record<string, LLMValue>) => void
-
-export interface HeartbeatConfig {
+interface HeartbeatConfig {
   enabled: boolean
   interval_minutes: number
   active_hours_start: string
@@ -37,7 +27,7 @@ export interface HeartbeatConfig {
 }
 
 /** HARNESS settings (PRD-263 US-017): the mode is the only control; the one schedule is weekly. */
-export interface HarnessConfig {
+interface HarnessConfig {
   schedule?: string
   mode: string
 }
@@ -90,7 +80,7 @@ export const THINKING_LEVELS: Record<string, string> = {
   medium: 'Medium',
   high: 'High',
 }
-export const DEFAULT_THINKING_LEVEL = 'off'
+const DEFAULT_THINKING_LEVEL = 'off'
 export const THINKING_HELP = 'How long Auto reasons before it answers. A higher level costs more per answer.'
 export const THINKING_UNSUPPORTED = "This model's provider does not take a thinking level."
 export const THINKING_CHECKING = 'Checking whether this model takes a thinking level.'
@@ -122,7 +112,7 @@ export function savedThinkingLevel(stored: string | null | undefined, support: T
   return support === 'unsupported' ? DEFAULT_THINKING_LEVEL : undefined
 }
 
-export const DEFAULT_HARNESS_MODE = 'report_only'
+const DEFAULT_HARNESS_MODE = 'report_only'
 
 /** The HARNESS modes (PRD-263 US-017, section 8 copy); US-054 added Propose. */
 export const HARNESS_MODE_OPTIONS = [
@@ -153,44 +143,7 @@ export function harnessModeOption(mode?: string) {
   return HARNESS_MODE_OPTIONS.find((option) => option.value === mode) ?? HARNESS_MODE_OPTIONS[0]
 }
 
-/** Auto's output budget when nothing is stored. */
-const AUTO_MAX_TOKENS = 4000
-
-/** The LLM block an edit starts from when the config has none yet. */
-export const EMPTY_LLM_CONFIG: LLMConfig = { provider: '', model_id: '', temperature: 0.7, max_tokens: AUTO_MAX_TOKENS }
-
-/** Auto's LLM block on `route` (else the cached platform default), with the default temperature and budget. */
-export function autoLLMDefaults(route?: ModelRoute): LLMConfig {
-  const { provider, model_id, temperature } = getDefaultModelConfig(route)
-  return { provider, model_id, temperature, max_tokens: AUTO_MAX_TOKENS }
-}
-
-/** The config the tab shows when the orchestrator endpoint cannot be read. */
-export function fallbackOrchestratorConfig(): OrchestratorConfig {
-  return {
-    personality_mode: 'friendly',
-    custom_soul: '',
-    communication_style: 'balanced',
-    proactive_level: 'notify',
-    thinking_level: DEFAULT_THINKING_LEVEL,
-    preferred_channel: 'in_app',
-    heartbeat: {
-      enabled: false,
-      interval_minutes: 30,
-      active_hours_start: '08:00',
-      active_hours_end: '20:00',
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-      checklist: '- Check agent health status\n- Review pending webhook failures\n- Summarize today\'s activity',
-    },
-    llm: autoLLMDefaults(),
-    harness: {
-      schedule: 'weekly',
-      mode: DEFAULT_HARNESS_MODE,
-    },
-  }
-}
-
-/** The connected channels the notification dropdowns offer, one per platform. */
+/** The connected channels the approvals list offers, one per platform. */
 export function connectedChannelsFrom(integrations: any, channels: any): ConnectedChannel[] {
   const found: ConnectedChannel[] = []
   const seen = new Set<string>()

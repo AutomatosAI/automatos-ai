@@ -270,9 +270,9 @@ Sources: [orchestrator/tests/test_prd239_session_prompt.py:60-78](), [orchestrat
 
 ## 6. Frontend Management & Session Deliverables
 
-Session Mode’s operator-facing settings surface is `SessionModeTab`. The provided material identifies the component as part of the Session Mode settings panel, but does not include its implementation or line-numbered contents; therefore, this page does not assert specific UI state, API calls, or interaction behavior for that component.
+Session Mode’s operator-facing settings surface is Settings → Session mode (`/settings/session-mode`, local edition, the install's operator; `frontend/components/settings/sections/session-mode/`). It reads `GET /health` (`cli_runtime_enabled`), and while session mode is on `GET /api/v1/cli-hosts` (every 15 s) and `GET /api/v1/cli-hosts/settings` (every 30 s). It shows the paired computers with the tools each announced, issues a one-time pairing code (`POST /api/v1/cli-hosts/pairing-codes`) shown as the command to run, and saves the default permission mode and the folder a ticket with no folder runs in, each at once (`PUT /api/v1/cli-hosts/settings` with the one field). A read that fails shows "Session mode did not load" with Retry, never an empty list.
 
-Sources: [services/cli-host/README.md:31-35]()
+Sources: [services/cli-host/README.md:31-35](), [frontend/components/settings/sections/session-mode/session-mode-section.tsx]()
 
 ### Session Deliverables
 
