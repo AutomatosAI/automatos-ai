@@ -3,11 +3,13 @@
  * leaves it, also when the move only changes the query (`/settings/prompts?prompt=<slug>` to the list):
  * - the "Prompts" row in the section list, or any link to the list or to another prompt, asks;
  * - the browser's Back to the list asks, and puts the prompt's address back;
+ * - the prompt's own link back to the list is a plain link: the page's one question asks, once, and its Save, Discard,
+ *   Stay and a refused Save each do what they say;
  * - a move that keeps the prompt open (one of its runs) never asks, and nothing asks with nothing unsaved.
  */
 import type { MouseEvent, ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
@@ -38,7 +40,7 @@ vi.mock('next/link', () => ({
 
 import Link from 'next/link'
 
-import { SECTION_LEAVE_DIALOG_TEST_ID } from '@/components/settings/parts/section-frame'
+import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
 import { PromptsSection, openPromptOf } from '../prompts-section'
 import { CASE, CHANGES, IDENTITY, ROUTER, RUN_DONE, versionsWith } from './prompts-fixtures'
 
@@ -77,6 +79,18 @@ function typeText() {
 
 const standIn = (name: string) => within(screen.getByTestId('stand-in-list')).getByText(name)
 const listLink = () => standIn('Prompts')
+const backLink = () => screen.getByTestId('prompt-back-link')
+
+function refusal(message: string, status: number): Error {
+  return Object.assign(new Error(message), { status })
+}
+
+/** Clicks the prompt's link back to the list with the text unsaved; the one question it raises. */
+function backWithUnsavedText() {
+  typeText()
+  fireEvent.click(backLink())
+  return within(screen.getByTestId(SECTION_LEAVE_DIALOG_TEST_ID))
+}
 
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset())
@@ -148,5 +162,69 @@ describe('leaving an open prompt with unsaved text', () => {
     fireEvent.click(listLink())
     expect(screen.queryByTestId(SECTION_LEAVE_DIALOG_TEST_ID)).toBeNull()
     expect(nav.push).toHaveBeenCalledWith('/settings/prompts')
+  })
+})
+
+describe('the prompt’s link back to the list', () => {
+  it('is a plain link to the list, and goes there at once with nothing unsaved', async () => {
+    await openIdentity()
+    expect(backLink()).toHaveAttribute('href', '/settings/prompts')
+    fireEvent.click(backLink())
+    expect(screen.queryByTestId(SECTION_LEAVE_DIALOG_TEST_ID)).toBeNull()
+    expect(nav.push).toHaveBeenCalledWith('/settings/prompts')
+  })
+
+  it('with unsaved text, the page’s one question asks, once, and nothing moves past it', async () => {
+    await openIdentity()
+    const question = backWithUnsavedText()
+
+    expect(question.getByText('Prompts has unsaved changes on Text. Save them before you leave?')).toBeInTheDocument()
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
+    expect(screen.queryByTestId('prompt-back-dialog')).toBeNull()
+    expect(nav.push).not.toHaveBeenCalled()
+  })
+
+  it('Save saves the text as a draft, then goes to the list', async () => {
+    api.saveDraft.mockResolvedValue(versionsWith(null)[0])
+    await openIdentity()
+    const question = backWithUnsavedText()
+    await act(async () => { fireEvent.click(question.getByRole('button', { name: 'Save' })) })
+
+    expect(api.saveDraft).toHaveBeenCalledWith('p1', 'Changed.', null)
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/settings/prompts'))
+    expect(nav.push).toHaveBeenCalledTimes(1)
+  })
+
+  it('Discard sends nothing, puts the text back and goes to the list', async () => {
+    await openIdentity()
+    const question = backWithUnsavedText()
+    await act(async () => { fireEvent.click(question.getByRole('button', { name: 'Discard' })) })
+
+    expect(api.saveDraft).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Text')).not.toHaveValue('Changed.')
+    expect(nav.push).toHaveBeenCalledWith('/settings/prompts')
+  })
+
+  it('Stay keeps the text and the prompt, and goes nowhere', async () => {
+    await openIdentity()
+    const question = backWithUnsavedText()
+    fireEvent.click(question.getByRole('button', { name: 'Stay' }))
+
+    expect(screen.queryByTestId(SECTION_LEAVE_DIALOG_TEST_ID)).toBeNull()
+    expect(screen.getByLabelText('Text')).toHaveValue('Changed.')
+    expect(nav.push).not.toHaveBeenCalled()
+  })
+
+  it('a refused Save keeps the text and the prompt, says why, and goes nowhere', async () => {
+    api.saveDraft.mockRejectedValue(refusal('Name {agent_nme} is not one this prompt takes.', 422))
+    await openIdentity()
+    const question = backWithUnsavedText()
+    await act(async () => { fireEvent.click(question.getByRole('button', { name: 'Save' })) })
+
+    await waitFor(() => expect(screen.queryByTestId(SECTION_LEAVE_DIALOG_TEST_ID)).toBeNull())
+    expect(api.saveDraft).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('Text')).toHaveValue('Changed.')
+    expect(screen.getByTestId(SECTION_SAVE_BAR_TEST_ID)).toHaveTextContent('Name {agent_nme} is not one this prompt takes.')
+    expect(nav.push).not.toHaveBeenCalled()
   })
 })
