@@ -39,6 +39,7 @@ closes by outcome (v1 semantics) instead of blocking the watch forever.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -48,7 +49,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from config import Config
-from core.services.prompt_contracts import get_contract
+from core.services.prompt_registry import live_prompt
 from modules.coordination.verification import (
     _extract_judge_json,
     _select_verifier_model,
@@ -183,10 +184,9 @@ def _compact(value: Any, limit: int = EXCERPT_CHARS) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Judge prompt
+# Judge prompt: the system prompt is the stored prompt "run-judge" (PRD-294
+# §4.2); the JSON shape the parser reads is the user prompt's, code.
 # ---------------------------------------------------------------------------
-
-_RUN_JUDGE_SYSTEM_PROMPT = get_contract("run-judge").default  # the stored prompt's default (PRD-294 §4.2)
 
 
 def _inputs_section(inputs: Optional[Dict[str, Any]]) -> str:
@@ -565,8 +565,9 @@ class RunVerdictService:
             or "Deliver the launched work successfully."
         )
         prompt = build_run_judge_prompt(success_criteria=criteria, bundle=bundle)
+        system_prompt = await asyncio.to_thread(live_prompt, "run-judge")  # a store read, off the loop
         messages = [
-            {"role": "system", "content": _RUN_JUDGE_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt.text},
             {"role": "user", "content": prompt},
         ]
 

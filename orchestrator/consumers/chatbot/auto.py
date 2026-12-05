@@ -37,7 +37,8 @@ from consumers.chatbot import auto_decisions
 from consumers.chatbot.board_questions import about_the_board
 from consumers.chatbot.handoffs import CHANGE_GOES_BACK, agents_named_in, auto_always_answers, hands_off, social_media_role  # PRD-256 US-010/011, F449
 from core.llm.decisions import MODE_LIVE, MODE_OFF, MODE_SHADOW, get_decision_engine
-from core.services.prompt_contracts import fill_prompt, get_contract
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
 
 # PRD-226 US-003: the ASSIGN lane's ticket description and the planner's task
 # descriptions share ONE dispatch-contract fragment (single source, never copied).
@@ -710,9 +711,7 @@ _MEMORY_PATTERN = re.compile(
 )
 
 
-# The classifier's instructions and rubric: the stored prompt's default (PRD-294 §4.2). The answer
-# format the parser reads (_ASSESSMENT_OUTPUT) is code, appended after it.
-_ASSESSMENT_PROMPT = get_contract("complexity-analyzer").default
+# The answer format the parser reads: code, appended after the stored prompt (PRD-294 §4.2).
 _ASSESSMENT_OUTPUT = """Return ONLY valid JSON:
 {
   "complexity": "atom|molecule|cell|organ|organism",
@@ -731,14 +730,13 @@ tool_hints: short domain keywords like "email", "github", "code", "database", "p
 
 
 def build_assessment_prompt(
-    message: str, conversation_length: int, platform_context: str = ""
+    text: str, message: str, conversation_length: int, platform_context: str = ""
 ) -> str:
-    """The Tier-3 classifier prompt (pure — string-presence testable).
-
-    Carries the three-lane routing rubric (PRD-224 US-004, PRD-256 D2): RESPOND is Auto's
-    answer, ASSIGN a named agent's board ticket, MISSION a multi-agent project.
+    """The Tier-3 classifier prompt (pure): ``text``, the stored prompt ``complexity-analyzer``, filled in,
+    then the answer format the parser reads. Its default carries the three-lane routing rubric (PRD-224
+    US-004, PRD-256 D2): RESPOND is Auto's answer, ASSIGN a named agent's ticket, MISSION a multi-agent project.
     """
-    prompt = fill_prompt("complexity-analyzer", _ASSESSMENT_PROMPT, message=message,
+    prompt = fill_prompt("complexity-analyzer", text, message=message,
                          conversation_turn=conversation_length, platform_context=platform_context)
     return prompt + _ASSESSMENT_OUTPUT
 
@@ -1272,10 +1270,11 @@ class AutoBrain:
         # PRD-224 US-004: one roster read drives the routing context AND the ASSIGN name match.
         roster = self._active_agents()
         platform_context = await self._planning_context_block(message, roster)
-        prompt = build_assessment_prompt(message, conversation_length, platform_context)
         try:
             from core.llm import create_llm_manager
 
+            assessor_prompt = await asyncio.to_thread(live_prompt, "complexity-analyzer")  # a miss reads the store
+            prompt = build_assessment_prompt(assessor_prompt.text, message, conversation_length, platform_context)
             llm = create_llm_manager(service_name="complexity_assessor", workspace_id=self._workspace_id, request_type="complexity_assessor")
             response = await llm.generate_response(messages=[{"role": "user", "content": prompt}])
             verdict = read_verdict(response.content if hasattr(response, "content") else str(response))

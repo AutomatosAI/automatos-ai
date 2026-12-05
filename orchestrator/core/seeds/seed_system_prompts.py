@@ -22,7 +22,7 @@ from typing import Dict, Iterable, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from core.models.system_prompts import SystemPrompt, SystemPromptVersion
+from core.models.system_prompts import CHANGE_RESET, SystemPrompt, SystemPromptChange, SystemPromptVersion
 from core.services.prompt_contracts.contract import PromptContract
 from core.services.prompt_contracts.registry import CONTRACTS
 
@@ -105,15 +105,21 @@ def _needs_reset(db: Session, prompt: SystemPrompt) -> bool:
 
 
 def _reset_to_default(db: Session, prompt: SystemPrompt, contract: PromptContract) -> None:
-    """The contract's default as the prompt's new live version; the live one before it is archived."""
-    highest = (db.query(func.max(SystemPromptVersion.version_number))
-               .filter(SystemPromptVersion.prompt_id == prompt.id).scalar())
-    (db.query(SystemPromptVersion)
-     .filter(SystemPromptVersion.prompt_id == prompt.id, SystemPromptVersion.status == LIVE)
-     .update({SystemPromptVersion.status: ARCHIVED}, synchronize_session=False))
-    db.add(SystemPromptVersion(prompt_id=prompt.id, version_number=(highest or 0) + 1,
-                               content=contract.default, change_note=KEPT_RESET_REASON, status=LIVE,
-                               created_by=SYSTEM_AUTHOR))
+    """The contract's default as the prompt's new live version; the live one before it is archived.
+
+    The change goes in the prompt's record too, made by the system, so its history shows why the text moved.
+    """
+    versions = db.query(SystemPromptVersion).filter(SystemPromptVersion.prompt_id == prompt.id)
+    highest = versions.with_entities(func.max(SystemPromptVersion.version_number)).scalar()
+    live_before = (versions.filter(SystemPromptVersion.status == LIVE)
+                   .with_entities(func.max(SystemPromptVersion.version_number)).scalar())
+    versions.filter(SystemPromptVersion.status == LIVE).update(
+        {SystemPromptVersion.status: ARCHIVED}, synchronize_session=False)
+    number = (highest or 0) + 1
+    db.add(SystemPromptVersion(prompt_id=prompt.id, version_number=number, content=contract.default,
+                               change_note=KEPT_RESET_REASON, status=LIVE, created_by=SYSTEM_AUTHOR))
+    db.add(SystemPromptChange(prompt_id=prompt.id, to_version=number, from_version=live_before,
+                              action=CHANGE_RESET, reason=KEPT_RESET_REASON, made_by=None))
 
 
 def _seed_one(db: Session, contract: PromptContract, prompt: Optional[SystemPrompt]) -> PromptSeedResult:

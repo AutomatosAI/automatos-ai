@@ -651,11 +651,13 @@ class ContextGuard:
         if len(text) > max_input_chars:
             text = text[:max_input_chars] + "\n... [truncated]"
 
-        # The stored prompt's default (PRD-294 §4.2); imported here, as this module stays light at import.
-        from core.services.prompt_contracts import get_contract
+        # The stored prompt as it is live now (PRD-294 §4.2), read off the event loop. Imported here: this
+        # module stays light at import.
+        from core.services.prompt_registry import live_prompt
 
+        prompt = await asyncio.to_thread(live_prompt, "conversation-summary")
         summary_prompt = [
-            {"role": "system", "content": get_contract("conversation-summary").default},
+            {"role": "system", "content": prompt.text},
             {
                 "role": "user",
                 "content": f"Summarize this conversation:\n\n{text}",

@@ -15,6 +15,7 @@ Source: PRD-103 (Verification Quality)
         PRD-82A Section 5 (cross-model principle)
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -24,7 +25,7 @@ from uuid import UUID
 
 from config import Config
 from core.llm import create_llm_manager
-from core.services.prompt_contracts import get_contract
+from core.services.prompt_registry import live_prompt
 from core.utils.exception_telemetry import record_error
 from modules.coordination.deterministic_checks import DeterministicChecker, DeterministicResult
 from modules.coordination.what_was_asked import checked_against_its_brief
@@ -142,10 +143,9 @@ def _select_verifier_model(executor_model: Optional[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# LLM judge prompt
+# LLM judge prompt: the system prompt is the stored prompt "quality-assessor"
+# (PRD-294 §4.2); the JSON shape the parser reads is this user prompt's, code.
 # ---------------------------------------------------------------------------
-
-_VERIFIER_SYSTEM_PROMPT = get_contract("quality-assessor").default  # the stored prompt's default (PRD-294 §4.2)
 
 
 def _build_judge_prompt(
@@ -472,8 +472,9 @@ class VerificationService:
             definition_of_done=definition_of_done,
         )
 
+        system_prompt = await asyncio.to_thread(live_prompt, "quality-assessor")  # a store read, off the loop
         messages = [
-            {"role": "system", "content": _VERIFIER_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt.text},
             {"role": "user", "content": prompt},
         ]
 
@@ -664,9 +665,10 @@ class VerificationService:
         verifier_model = _select_verifier_model(None)  # fallback model
         max_retries = Config.COORDINATOR_MAX_VERIFICATION_RETRIES
 
-        prompt = self._build_consistency_prompt(goal, task_outputs)
+        prompt = self._build_consistency_prompt(goal, task_outputs)  # holds the JSON shape the parser reads
+        system_prompt = await asyncio.to_thread(live_prompt, "mission-consistency")  # a store read, off the loop
         messages = [
-            {"role": "system", "content": _CONSISTENCY_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt.text},
             {"role": "user", "content": prompt},
         ]
 
@@ -811,10 +813,3 @@ Return ONLY a JSON object with this exact structure:
   ]
 }}
 """
-
-
-# ---------------------------------------------------------------------------
-# Consistency verification prompt (PRD-82B US-006)
-# ---------------------------------------------------------------------------
-
-_CONSISTENCY_SYSTEM_PROMPT = get_contract("mission-consistency").default  # the stored prompt's default

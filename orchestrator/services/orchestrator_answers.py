@@ -21,6 +21,7 @@ so the unit suite runs with no LLM and no external infra.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass
@@ -28,7 +29,8 @@ from typing import Any, Dict, List, Optional
 
 from config import Config
 from core.models.orchestration_enums import ActorType, EventType
-from core.services.prompt_contracts import fill_prompt, get_contract
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
 from services.orchestration_state import emit_event
 
 logger = logging.getLogger(__name__)
@@ -483,11 +485,6 @@ def _fleet_blocks(db: Any, subject: ClarificationSubject, question: str) -> List
 # Composition — the one LLM call (injectable seam)
 # ---------------------------------------------------------------------------
 
-# The stored prompt's default (PRD-294 §4.2); the token the reply is read for is filled in by code.
-_COMPOSE_SYSTEM = fill_prompt("clarification-answer", get_contract("clarification-answer").default,
-                              no_answer=_NO_ANSWER)
-
-
 def _default_llm_factory(**kwargs: Any) -> Any:
     from core.llm.manager import create_llm_manager
 
@@ -502,15 +499,17 @@ async def _compose_answer(
     llm_factory: Optional[Any] = None,
 ) -> str:
     """Compose a grounded answer from retrieved blocks. Fail-soft → '' (which the
-    caller treats as cannot_answer)."""
+    caller treats as cannot_answer). The system prompt is the stored prompt
+    "clarification-answer"'s live text (PRD-294 §4.2), read in a worker thread."""
     factory = llm_factory or _default_llm_factory
     try:
+        prompt = await asyncio.to_thread(live_prompt, "clarification-answer")
         llm = factory(
             service_name="orchestrator",
             workspace_id=workspace_id,
             request_type="clarification",
         )
-        response = await llm.generate_response(_build_messages(question, blocks))
+        response = await llm.generate_response(_build_messages(prompt.text, question, blocks))
         return (getattr(response, "content", None) or "").strip()
     except Exception:  # noqa: BLE001
         logger.warning("[clarify] composition failed", exc_info=True)
@@ -542,13 +541,15 @@ def _cited_sources(answer: str, blocks: List[Dict[str, Any]]) -> List[Dict[str, 
     return cited if cited else [b["source"] for b in blocks]
 
 
-def _build_messages(question: str, blocks: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+def _build_messages(system_text: str, question: str, blocks: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """The composition call's messages: ``system_text`` (the stored prompt's text) with the token the
+    reply is read for filled in by code, then the question and its numbered context blocks."""
     context = "\n\n".join(
         f"[{i + 1}] ({_ref_label(b['source'])})\n{b['text']}"
         for i, b in enumerate(blocks)
     )
     return [
-        {"role": "system", "content": _COMPOSE_SYSTEM},
+        {"role": "system", "content": fill_prompt("clarification-answer", system_text, no_answer=_NO_ANSWER)},
         {"role": "user", "content": f"Question: {question}\n\nContext:\n{context}"},
     ]
 

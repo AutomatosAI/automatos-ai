@@ -19,7 +19,6 @@ line points at the team's earlier answers (F305's ``scope: "past_work"``).
 """
 from __future__ import annotations
 
-from core.services.prompt_contracts import get_contract
 from core.services.prompt_contracts.auto_chat import AUTO_OWN_FACTS_RULE, REFUSED_WRITE_RULE
 
 BRIEF_HEADING = "## When the brief or the owner says otherwise"
@@ -52,7 +51,16 @@ BRIEF_RULES = (
 # PRD-256 US-006 (F108, F132, F266, night 10b): the commonest false claim was a write that was
 # refused, on its arguments or by a gate, then reported as done. One rule, in Auto's prompt
 # (below) and in the tool loop's nudge after a refused write (modules/tools/execution/nudges).
-# The rules are the stored prompt "auto-owner-rules"; this is its default (PRD-294 §4.2).
-AUTO_OWNER_RULES = get_contract("auto-owner-rules").default
+def auto_owner_rules() -> str:
+    """Auto's rules on the owner's facts: the live text of the stored prompt "auto-owner-rules" (PRD-294 §4.2).
 
-__all__ = ["AUTO_OWNER_RULES", "AUTO_OWN_FACTS_RULE", "BRIEF_HEADING", "BRIEF_RULES", "REFUSED_WRITE_RULE"]
+    Read each time a prompt is built, so a version made live on the Prompts screen is in the next one. On a
+    cache miss the registry reads the database: an ``async`` caller runs this on a worker thread.
+    """
+    from core.services.prompt_registry import live_prompt
+
+    owner_rules = live_prompt("auto-owner-rules")
+    return owner_rules.text
+
+
+__all__ = ["AUTO_OWN_FACTS_RULE", "BRIEF_HEADING", "BRIEF_RULES", "REFUSED_WRITE_RULE", "auto_owner_rules"]

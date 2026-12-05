@@ -28,7 +28,8 @@ from core.llm import create_llm_manager, output_budget
 from core.models.core import Agent
 from core.utils.exception_telemetry import record_error
 from core.models.orchestration_enums import ComplexityTier, TaskType
-from core.services.prompt_contracts import fill_prompt, get_contract
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
 from modules.coordination.agent_matcher import CANONICAL_ROLES, _compute_skill_match
 from modules.coordination.dispatch_contract import DISPATCH_CONTRACT_FRAGMENT
 from modules.coordination.templates import match_template, render_template
@@ -409,7 +410,7 @@ class MissionPlanner:
             planning_context=planning_context, staffing=staffing,
         )
         check = functools.partial(_replan_errors, agents=agents, staffing=staffing)
-        call = _PlanCall("replan", goal, _REPLAN_SYSTEM_PROMPT, build_prompt, check, staffing)
+        call = _PlanCall("replan", goal, await _system_prompt("mission-replanner"), build_prompt, check, staffing)
         try:
             tasks, deps = await _plan_with_llm(llm, call)
         except PlanValidationError as err:
@@ -596,7 +597,7 @@ async def _decomposition_call(goal: str, workspace_id: UUID, agents: Sequence[Ag
         planning_context=planning_context, staffing=staffing, owner_feedback=owner_feedback,
     )
     check = functools.partial(_decomposition_errors, agents=agents, bounds=bounds, staffing=staffing)
-    return _PlanCall("decompose", goal, _SYSTEM_PROMPT, build_prompt, check, staffing)
+    return _PlanCall("decompose", goal, await _system_prompt("task-decomposer"), build_prompt, check, staffing)
 
 
 def _decomposition_errors(tasks: List[PlannedTask], deps: List[PlannedDependency], *, agents: Sequence[Agent],
@@ -665,10 +666,12 @@ async def _plan_with_llm(llm: Any, call: _PlanCall) -> Tuple[List[PlannedTask], 
 # Prompt construction
 # ---------------------------------------------------------------------------
 
-# The planner's system prompts: the stored prompts' defaults (PRD-294 §4.2), filled with the range
-# of Tasks the validator enforces (F142: a plan is as long as its goal needs).
-_SYSTEM_PROMPT = fill_prompt("task-decomposer", get_contract("task-decomposer").default,
-                             min_tasks=MIN_TASKS, max_tasks=MAX_TASKS)
+async def _system_prompt(slug: str) -> str:
+    """The planner's system prompt: the stored prompt ``slug``'s live text (PRD-294 §4.2), read in a worker
+    thread and filled with the range of Tasks the validator enforces (F142: a plan is as long as its goal needs)."""
+    prompt = await asyncio.to_thread(live_prompt, slug)
+    return fill_prompt(slug, prompt.text, min_tasks=MIN_TASKS, max_tasks=MAX_TASKS)
+
 
 _VALID_TASK_TYPES = frozenset(t.value for t in TaskType)
 _VALID_COMPLEXITIES = frozenset({"simple", "moderate", "complex", "synthesis"})
@@ -881,10 +884,6 @@ parallel_group: string name grouping independent parallel tasks (null if sequent
 Tasks in the same parallel_group MUST NOT depend on each other.
 After parallel groups converge, include a synthesis task that merges the outputs.
 """
-
-
-_REPLAN_SYSTEM_PROMPT = fill_prompt("mission-replanner", get_contract("mission-replanner").default,
-                                    min_tasks=MIN_TASKS, max_tasks=MAX_TASKS)
 
 
 def _build_replan_prompt(

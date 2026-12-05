@@ -17,6 +17,7 @@ Returns None only when all tiers (including LLM) fail to route.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -43,12 +44,12 @@ from core.models.routing import (
 )
 from core.routing.cache import RoutingCache, _normalize_content
 from core.services.intent_classifier import IntentClassifier
-from core.services.prompt_contracts import fill_prompt, get_contract
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
 from modules.context import ContextMode, ContextService
 
 _LLM_CONFIDENCE_THRESHOLD = config.ROUTING_LLM_CONFIDENCE_THRESHOLD
-_ROUTING_PROMPT = get_contract("routing-classifier").default
-# The answer the parser reads (_parse_llm_routing_response): code, never part of the stored prompt.
+# The answer the parser reads (_parse_llm_routing_response): code, appended after the stored prompt.
 _ROUTING_ANSWER_FORMAT = (
     "Respond with ONLY a JSON object (no markdown, no explanation):\n"
     '{"agent_id": <int>, "confidence": <float 0-1>}\n'
@@ -647,10 +648,10 @@ class UniversalRouter:
                     (desc["description"] or "")[:100],
                 )
 
-            # Build the classification prompt (pass semantic candidates as hints)
+            # The stored prompt, read in a worker thread: a cache miss reads the database (PRD-294 §4.2)
+            routing_prompt = await asyncio.to_thread(live_prompt, "routing-classifier")
             prompt = self._build_classification_prompt(
-                envelope.content,
-                agent_descriptions,
+                routing_prompt.text, envelope.content, agent_descriptions,
                 semantic_candidates=semantic_candidates or None,
             )
 
@@ -850,15 +851,16 @@ class UniversalRouter:
 
     @staticmethod
     def _build_classification_prompt(
+        text: str,
         content: str,
         agent_descriptions: List[Dict],
         semantic_candidates: Optional[List] = None,
     ) -> str:
-        """Build the routing prompt for the LLM.
+        """Build the routing prompt for the LLM from ``text``, the stored prompt ``routing-classifier``.
 
-        The prompt is biased toward specialized agents because AutoBrain
-        already filtered greetings, platform queries, and memory recalls.
-        Everything reaching Tier 3 is a real task that likely needs an agent.
+        ``text`` gets the message, the agent list and the semantic hint filled in; the answer
+        format the parser reads is appended after it. Everything reaching Tier 3 is a real task
+        (AutoBrain already filtered greetings, platform queries and memory recalls).
         """
         agent_lines = []
         for desc in agent_descriptions:
@@ -874,18 +876,14 @@ class UniversalRouter:
         # Semantic hints — give the LLM a head start from Tier 2.5
         semantic_hint = ""
         if semantic_candidates:
-            names = [
-                f"'{c.name}' (ID {c.id})"
-                for c in semantic_candidates[:3]
-            ]
+            names = [f"'{c.name}' (ID {c.id})" for c in semantic_candidates[:3]]
             semantic_hint = (
                 f"\nSemantic analysis suggests: {', '.join(names)}. "
                 "Consider these first, but use your judgment based on the "
                 "full agent list.\n"
             )
 
-        # The stored prompt's default (PRD-294 §4.2); the answer format the parser reads is appended by code.
-        prompt = fill_prompt("routing-classifier", _ROUTING_PROMPT, message=content,
+        prompt = fill_prompt("routing-classifier", text, message=content,
                              available_routes=agents_block, semantic_hint=semantic_hint)
         return prompt + _ROUTING_ANSWER_FORMAT
 

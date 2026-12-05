@@ -178,10 +178,10 @@ Everything in §2's FutureAGI table goes, in one pull request where it fits and 
 | 26 | `watch-tweak` | a one-run step prompt rewrite | `services/watch_decider.py:135` | none | 1 |
 | 27 | `workspace-digest` | Auto's read of the workspace | `services/digest_service.py:76` | none | 1 |
 | 28 | `conversation-summary` | compacts a long chat | `core/context_guard.py:657` | none | 1 |
-| 29 | `thread-checkpoint` | "where did we leave off" | `modules/memory/thread_checkpoint.py:93` | `prior_block`, `transcript` | 1 |
+| 29 | `thread-checkpoint` | "where did we leave off" | `modules/memory/thread_checkpoint.py:93` | `prior_block`, `answer_format` (the keys the parser reads, filled by code; the transcript is appended by code) | 1 |
 | 30 | `calibration` | what Auto thinks it knows on day one | `services/calibration/prompt.py:40` | `max_lines`, `line_chars`, `offers`, `offer_chars`, `language` | 1 |
 | 31 | `check-in-rules` | rules for Auto's and agents' check-ins | `services/proactive/prompts.py:43` | none | 1 |
-| 32 | `memory-distill` | what Auto writes to memory from a turn | `consumers/chatbot/smart_memory.py:654` | `user_message`, `assistant_response` | 1 |
+| 32 | `memory-distill` | what Auto writes to memory from a turn | `consumers/chatbot/smart_memory.py:654` | `memory_profile` (the counted-figures rule, the answer format and the exchange are appended by code) | 1 |
 | 33 | `socials-compose` | the opening of a social post's draft | `modules/socials/compose.py:236` | none | 1 |
 
 **33 prompts enter the store.** Seven of the 15 seeded slugs are kept and made real (rows 1-3, 14, 15, 17, 22); their names stay, their display name, description and placeholders follow the contract. **Eight are removed** with their seed entries and rows: `agent-selector`, `master-orchestrator`, `memory-injection`, `nl2sql-generator`, and the four `persona-*` slugs. `nl2sql-generator` goes because NL2SQL's rules (SELECT only, the dialect) are tied to its SQL check and it has its own benchmark (`modules/nl2sql/benchmarks/runner.py`). `modules/context/sections/custom.py` and its registry entry are removed (no mode includes it).

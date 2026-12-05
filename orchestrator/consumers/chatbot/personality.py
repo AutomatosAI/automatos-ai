@@ -18,8 +18,9 @@ import time
 from typing import Any, Dict, List, Optional
 
 from consumers.chatbot.owner_is_you import owner_is_you
-from core.services.prompt_contracts import fill_prompt, get_contract
-from services.brief_facts import AUTO_OWNER_RULES
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
+from services.brief_facts import auto_owner_rules
 
 logger = logging.getLogger(__name__)
 
@@ -74,24 +75,17 @@ def load_orchestrator_settings(workspace_id: str) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Personality presets and the sections of Auto's prompt: the stored prompts' defaults
-# (core/services/prompt_contracts, PRD-294 §4.2)
+# Personality presets and the sections of Auto's prompt are stored prompts (PRD-294 §4.2).
+# Each is read with ``live_prompt`` when the prompt is built, so the version made live in
+# Settings → Prompts is the text of the next turn. With no live version, or with the store
+# unreadable, the registry gives the contract's default (core/services/prompt_contracts).
 # ---------------------------------------------------------------------------
 
-_FRIENDLY_PERSONALITY = get_contract("chatbot-friendly").default
-_PROFESSIONAL_PERSONALITY = get_contract("chatbot-professional").default
-_TECHNICAL_PERSONALITY = get_contract("chatbot-technical").default
-_BASE_PROMPT = get_contract("auto-base").default
-_TOOLS_PROMPT = get_contract("auto-tools").default
-_PLATFORM_SKILL = get_contract("auto-platform-skill").default
-_MEMORY_RULES = get_contract("auto-memory-rules").default
-_WHAT_I_AVOID = get_contract("auto-what-i-avoid").default
-_HOW_I_RESPOND = get_contract("auto-how-i-respond").default
-
+# The stored preset each personality mode names; any other mode speaks with the friendly one.
 _PERSONALITY_MAP = {
-    "friendly": _FRIENDLY_PERSONALITY,
-    "professional": _PROFESSIONAL_PERSONALITY,
-    "technical": _TECHNICAL_PERSONALITY,
+    "friendly": "chatbot-friendly",
+    "professional": "chatbot-professional",
+    "technical": "chatbot-technical",
 }
 
 _COMMUNICATION_SUFFIX = {
@@ -99,6 +93,12 @@ _COMMUNICATION_SUFFIX = {
     "balanced": "",  # default — no extra instruction needed
     "detailed": "\n\n**Communication style:** Provide thorough explanations with examples and context.",
 }
+
+
+def _personality_preset(personality_mode: str) -> str:
+    """The live text of the stored preset ``personality_mode`` names: friendly for any other mode."""
+    preset = live_prompt(_PERSONALITY_MAP.get(personality_mode, "chatbot-friendly"))
+    return preset.text
 
 
 class AutomatosPersonality:
@@ -139,11 +139,12 @@ class AutomatosPersonality:
         # F460 (night 18): the person the documents and cards name is the one Auto talks to.
         greeting = f"talking to {user_name}. {owner_is_you(user_name)}" if user_name else "ready to help."
 
-        personality_block = (soul or "").strip() or _PERSONALITY_MAP.get(personality_mode, _FRIENDLY_PERSONALITY)
+        personality_block = (soul or "").strip() or _personality_preset(personality_mode)
 
         comm_suffix = _COMMUNICATION_SUFFIX.get(communication_style, "")
 
-        return fill_prompt("auto-base", _BASE_PROMPT, assistant_name=assistant_name, greeting=greeting,
+        base = live_prompt("auto-base")
+        return fill_prompt("auto-base", base.text, assistant_name=assistant_name, greeting=greeting,
                            personality_block=personality_block, comm_suffix=comm_suffix)
 
     @staticmethod
@@ -192,7 +193,8 @@ I'll use this context naturally in our chat. If anything's outdated or wrong, ju
 I'm in conversation mode — no special tools attached. I can still help with explanations, brainstorming, and general questions!
 """
 
-        return _TOOLS_PROMPT
+        tools = live_prompt("auto-tools")
+        return tools.text
 
     @staticmethod
     def get_platform_skill() -> str:
@@ -202,7 +204,8 @@ I'm in conversation mode — no special tools attached. I can still help with ex
         Organized by what users want to *accomplish*, not what APIs exist.
         ~600 tokens.  Detailed knowledge lives in RAG docs.
         """
-        return _PLATFORM_SKILL
+        skill = live_prompt("auto-platform-skill")
+        return skill.text
 
     @staticmethod
     def get_self_learning_instruction() -> str:
@@ -210,7 +213,8 @@ I'm in conversation mode — no special tools attached. I can still help with ex
         Memory Decision Framework — teaches the LLM *what* to store
         and *when* via platform_store_memory.  ~800 tokens.
         """
-        return _MEMORY_RULES
+        rules = live_prompt("auto-memory-rules")
+        return rules.text
 
     @staticmethod
     def get_anti_patterns() -> str:
@@ -221,11 +225,13 @@ I'm in conversation mode — no special tools attached. I can still help with ex
         F322 and F327 (night 9b): the owner's facts are checked before Auto agrees,
         and what Auto can look up is never asked of the owner (services/brief_facts).
         """
-        return fill_prompt("auto-what-i-avoid", _WHAT_I_AVOID, owner_rules=AUTO_OWNER_RULES)
+        avoid = live_prompt("auto-what-i-avoid")
+        return fill_prompt("auto-what-i-avoid", avoid.text, owner_rules=auto_owner_rules())
 
     @staticmethod
     def get_action_response_style() -> str:
         """
         Get the preferred response style for action requests.
         """
-        return _HOW_I_RESPOND
+        style = live_prompt("auto-how-i-respond")
+        return style.text

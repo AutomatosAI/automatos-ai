@@ -26,6 +26,7 @@ I/O (`run_thread_checkpoint`) so they unit-test with plain dicts.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -36,7 +37,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from core.security.end_user_turn import reads_no_other_conversation
 from core.security.room_turn import in_a_room_turn
-from core.services.prompt_contracts import fill_prompt, get_contract
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
 from modules.memory.write_contract import (
     SOURCE_TYPE_DISTILLED,
     build_memory_metadata,
@@ -44,9 +46,6 @@ from modules.memory.write_contract import (
 )
 
 logger = logging.getLogger(__name__)
-
-# The checkpoint prompt: the stored prompt's default (PRD-294 §4.2).
-_CHECKPOINT_PROMPT = get_contract("thread-checkpoint").default
 
 IDLE_SWEEP = "idle_sweep"  # the memory-jobs scheduler's trigger (services/memory_jobs.py)
 NOT_ON_A_PRODUCTS_TURN = "A product's turn keeps no checkpoint: nothing was saved. Tell them it was not saved."
@@ -94,7 +93,28 @@ def render_transcript(messages: List[Dict[str, Any]]) -> str:
 # Pure: prompt + parse
 # ---------------------------------------------------------------------------
 
+# The answer's keys, which ``parse_checkpoint`` reads: code, filled into the stored prompt at {answer_format}.
+CHECKPOINT_ANSWER_FORMAT = (
+    "From the transcript below, produce ONLY a JSON object with exactly "
+    "these keys:\n"
+    '- "topic": a short (<=8 words) name for what this thread is about\n'
+    '- "last_summary": 2-3 sentences on where the conversation got to\n'
+    '- "next_step": the single most likely next action, or null\n'
+    '- "decisions": array of standalone statements of decisions made, '
+    "each with its reason when stated\n"
+    '- "open_questions": array of standalone statements of things left '
+    "unresolved or promised for later\n\n"
+)
+# After the stored prompt, always: the transcript under its heading, then the line the answer follows.
+TRANSCRIPT_HEADING = "Transcript:"
+CHECKPOINT_CUE = "Checkpoint (JSON object):"
+
+
 def build_checkpoint_prompt(transcript: str, prior_summary: Optional[Dict]) -> str:
+    """The stored prompt "thread-checkpoint" as it is live now (PRD-294 §4.2), filled in one pass, then the
+    transcript as written, braces and all, and the closing line. Reads the store on a cache miss: call it off
+    the event loop."""
+    prompt = live_prompt("thread-checkpoint")
     prior_block = ""
     if prior_summary:
         prior_block = (
@@ -104,7 +124,9 @@ def build_checkpoint_prompt(transcript: str, prior_summary: Optional[Dict]) -> s
             "re-list decisions or questions from it unless they changed. "
             "Resolved open questions are simply omitted.\n\n"
         )
-    return fill_prompt("thread-checkpoint", _CHECKPOINT_PROMPT, prior_block=prior_block, transcript=transcript)
+    rules = fill_prompt("thread-checkpoint", prompt.text, prior_block=prior_block,
+                        answer_format=CHECKPOINT_ANSWER_FORMAT)
+    return f"{rules}\n\n{TRANSCRIPT_HEADING}\n{transcript}\n\n{CHECKPOINT_CUE}"
 
 
 def _string_list(value: Any) -> List[str]:
@@ -350,7 +372,7 @@ async def run_thread_checkpoint(
 
     prior = dict(chat.summary) if isinstance(chat.summary, dict) else None
     raw = await _distill_checkpoint(
-        build_checkpoint_prompt(transcript, prior),
+        await asyncio.to_thread(build_checkpoint_prompt, transcript, prior),
         workspace_id=workspace_id,
         agent_id=None,
     )

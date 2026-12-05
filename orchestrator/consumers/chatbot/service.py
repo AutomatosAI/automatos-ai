@@ -36,7 +36,7 @@ from modules.tools.execution.telemetry import resolve_action_name
 
 from core.models import Chat, Message, Vote
 from core.services.image_store import get_image_store
-from core.services.prompt_contracts import get_contract
+from core.services.prompt_registry import live_prompt
 from config import config
 from core import editions
 from core.database.read_release import release_if_read_only
@@ -106,9 +106,6 @@ from consumers.chatbot.document_conversation import (  # F351 (night 10b)
 from consumers.chatbot.marked_reply_images import reply_images_are_marked  # PRD-264 EUAI-09
 
 logger = logging.getLogger(__name__)
-
-# Plan mode's system prompt: research and plan, no actions, no tools. The stored prompt's default (PRD-294 §4.2).
-PLAN_MODE_PROMPT = get_contract("auto-plan-mode").default
 
 NARRATED_ACTIONS_NOTICE = (
     "No tools ran in this reply, so nothing it describes was "
@@ -888,9 +885,11 @@ class StreamingChatService:
         # Do NOT inject again here — double injection causes the model to echo
         # its intro twice (observed on Shopify widget).
 
-        # Plan mode: inject research-focused system prompt, disable tools
+        # Plan mode: the stored prompt (PRD-294 §4.2), read off the loop, the AI-identity rule last; no tools
         if plan_mode:
-            llm_messages.insert(1, {"role": "system", "content": PLAN_MODE_PROMPT})
+            from modules.context.ai_identity_rule import with_ai_identity_rule
+            plan_prompt = await asyncio.to_thread(live_prompt, "auto-plan-mode")
+            llm_messages.insert(1, {"role": "system", "content": with_ai_identity_rule(plan_prompt.text, None)})
             use_tools = None  # Disable tool execution in plan mode
 
         llm_messages, use_tools = await self._guard_context(llm_messages, agent_runtime, use_tools)
@@ -999,8 +998,8 @@ class StreamingChatService:
             widget_mode=self.widget_mode,
             viewer_subject_id=getattr(self, "_viewer_subject_id", None),
         )
-        _atom_prompt = atom_system_prompt(
-            agent_runtime.metadata,
+        _atom_prompt = await asyncio.to_thread(  # PRD-294: it reads its stored prompts, off the loop
+            atom_system_prompt, agent_runtime.metadata,
             identity=atom_identity_clause(smart_chat.get_user_name()),
             memory_block=memory_block,
             facts=product_facts(self.db, self.workspace_id),

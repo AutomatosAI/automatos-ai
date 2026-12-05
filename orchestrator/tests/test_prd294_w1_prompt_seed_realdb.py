@@ -7,6 +7,7 @@
 * On a database seeded before the contracts, the seven kept slugs each get exactly one new live
   version holding the contract's default, with the PRD's reason, by the system; their earlier
   versions stay. The eight retired slugs are gone with their versions. A second run adds nothing.
+* Each of those resets is in the prompt's change record once: from version 1 to 2, by the system.
 
 Each test runs in ``db_session``'s transaction, rolled back after; it first empties the prompt
 tables inside that transaction.
@@ -16,7 +17,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from core.models.system_prompts import SystemPrompt, SystemPromptVersion
+from core.models.system_prompts import CHANGE_RESET, SystemPrompt, SystemPromptChange, SystemPromptVersion
 from core.seeds import seed_system_prompts as seed
 from core.services.prompt_contracts import CONTRACTS
 
@@ -125,3 +126,17 @@ def test_an_older_database_resets_the_kept_slugs_once_and_drops_the_retired(db):
     assert not again.changed
     for slug in seed.KEPT_SLUGS:
         assert [v.change_note for v in _versions(db, slug)].count(seed.KEPT_RESET_REASON) == 1
+
+
+def test_a_reset_by_the_seed_is_in_the_prompts_change_record_once(db):
+    for slug in sorted(seed.KEPT_SLUGS):
+        _old_row(db, slug)
+
+    seed.seed_system_prompts(db)
+    seed.seed_system_prompts(db)
+
+    for slug in seed.KEPT_SLUGS:
+        prompt = db.query(SystemPrompt).filter(SystemPrompt.slug == slug).one()
+        changes = db.query(SystemPromptChange).filter(SystemPromptChange.prompt_id == prompt.id).all()
+        assert [(c.from_version, c.to_version, c.action, c.reason, c.made_by) for c in changes] == [
+            (1, 2, CHANGE_RESET, seed.KEPT_RESET_REASON, None)]

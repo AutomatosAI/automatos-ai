@@ -120,6 +120,22 @@ def _reset_theme_boot_files():
 
 
 @pytest.fixture(autouse=True)
+def _reset_stored_prompt_cache():
+    """PRD-294: a stored prompt's live text is kept in memory for seconds
+    (core/services/prompt_registry.py), so no test may send another test's saved
+    text. Like the caches above, only a module already imported."""
+    def _reset():
+        registry = getattr(sys.modules.get("core.services.prompt_registry"), "prompt_registry", None)
+        clear = getattr(registry, "clear_cache", None)
+        if callable(clear):
+            clear()
+
+    _reset()
+    yield
+    _reset()
+
+
+@pytest.fixture(autouse=True)
 def _generation_guard_reads_clean(request, monkeypatch):
     """PRD-264 ART5-1: every image, video and voice path asks the generation guard
     (core/generation_guard.py) before it calls a provider, and the guard's read is a

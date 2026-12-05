@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from core.social_cuts import schema_for_length
-from core.services.prompt_contracts import get_contract
+from core.services.prompt_registry import live_prompt
 from core.social_templates import resolve_variables
 from modules.socials import compose_checks, compose_facts
 from modules.socials.copy_limits import limits_for
@@ -192,8 +192,7 @@ class ComposeContext:
 
 
 # ── the prompt ──────────────────────────────────────────────────────────────
-# The draft's instructions: the stored prompt's default (PRD-294 §4.2). The answer shape is code.
-_COMPOSE_INSTRUCTIONS = get_contract("socials-compose").default
+# The opening and the answer shape are code; the instructions after them are the stored prompt.
 _ANSWER_SHAPE = {
     "title": "a short working title",
     "copy": {"base": "the text every channel starts from", "channels": {"<toolkit>": "that channel's text"}},
@@ -235,10 +234,13 @@ def _turn_notes(ctx: ComposeContext) -> List[str]:
 
 
 def _system(ctx: ComposeContext) -> str:
+    """The system prompt: the opening and answer shape (code), then the stored prompt "socials-compose" as it
+    is live now (PRD-294 §4.2), then the notes. Reads the store on a cache miss: build it off the event loop."""
+    instructions = live_prompt("socials-compose")
     parts = [
         "You draft social media posts for this workspace. Answer with ONE JSON object only, shaped:",
         json.dumps(_ANSWER_SHAPE),
-        _COMPOSE_INSTRUCTIONS,
+        instructions.text,
         FACTS_NOTE,
         HANDLE_NOTE,
         WEBSITE_NOTE,
@@ -453,7 +455,7 @@ async def propose(ctx: ComposeContext, llm_factory: Callable[[], Any], timeout: 
     for again when it holds a placeholder (F378), and follow-ups for the template's required
     variables the answer left empty; what is still missing is asked of the owner (``questions``)."""
     llm = llm_factory()
-    messages = build_messages(ctx)
+    messages = await asyncio.to_thread(build_messages, ctx)  # the stored prompt's read stays off the loop
     deadline = _now() + timeout * PROPOSE_BUDGET_CALLS  # F378: every follow-up fits in this
     for attempt in range(ATTEMPTS):
         raw = await _ask(llm, messages, timeout)

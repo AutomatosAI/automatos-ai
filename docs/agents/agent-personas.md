@@ -134,13 +134,15 @@ Sources: [orchestrator/core/seeds/seed_auto_agent.py:5-16](), [orchestrator/core
 
 ### Personality Base Voices
 
-The chatbot personality module defines three predefined voices:
+Three predefined voices are stored prompts (PRD-294), edited and versioned on Settings → Prompts:
 
-- `friendly`: warm and approachable; favors action when asked to do something and direct answers when asked how, where, or whether. [orchestrator/consumers/chatbot/personality.py:76-82]()
-- `professional`: polished and enterprise-appropriate, with structured responses and proactive risk/dependency flags. [orchestrator/consumers/chatbot/personality.py:84-90]()
-- `technical`: precise and developer-focused, leading with implementation specifics and avoiding small talk. [orchestrator/consumers/chatbot/personality.py:92-97]()
+- `friendly` (`chatbot-friendly`): warm and approachable; favors action when asked to do something and direct answers when asked how, where, or whether.
+- `professional` (`chatbot-professional`): polished and enterprise-appropriate, with structured responses and proactive risk/dependency flags.
+- `technical` (`chatbot-technical`): precise and developer-focused, leading with implementation specifics and avoiding small talk.
 
-These are mapped by `_PERSONALITY_MAP`. The Auto seed has its own friendly base text in `_FRIENDLY_FALLBACK`; the supplied seed excerpt shows `compose_persona_with_doctrine` and `_default_persona`, but does not include the subsequent preset definitions, so this page does not assume that the Auto seed exposes the same full preset list. [orchestrator/consumers/chatbot/personality.py:99-103](), [orchestrator/core/seeds/seed_auto_agent.py:42-65](), [orchestrator/core/seeds/seed_auto_agent.py:113-120]()
+`_PERSONALITY_MAP` in the chatbot personality module maps each mode to its slug. The live version is read when the prompt is built; with no live version, or with the store unreadable, the text is the contract's default in `orchestrator/core/services/prompt_contracts/auto_chat.py`. The other sections of Auto's chat prompt (`auto-base`, `auto-tools`, `auto-platform-skill`, `auto-memory-rules`, `auto-what-i-avoid`, `auto-how-i-respond`) are read the same way. [orchestrator/consumers/chatbot/personality.py](), [orchestrator/core/services/prompt_contracts/auto_chat.py]()
+
+The Auto seed has its own friendly base text in `_FRIENDLY_FALLBACK`; the supplied seed excerpt shows `compose_persona_with_doctrine` and `_default_persona`, but does not include the subsequent preset definitions, so this page does not assume that the Auto seed exposes the same full preset list. [orchestrator/consumers/chatbot/personality.py:99-103](), [orchestrator/core/seeds/seed_auto_agent.py:42-65](), [orchestrator/core/seeds/seed_auto_agent.py:113-120]()
 
 Sources: [orchestrator/consumers/chatbot/personality.py:76-103](), [orchestrator/core/seeds/seed_auto_agent.py:42-65](), [orchestrator/core/seeds/seed_auto_agent.py:113-120]()
 

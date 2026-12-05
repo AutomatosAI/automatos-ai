@@ -172,16 +172,21 @@ def test_super_admin_passes_admin_gates(monkeypatch):
 
 def test_admin_prompts_helper_delegates_to_authority():
     """The stray ``system_role in (...)`` checker in api/admin_prompts.py is
-    collapsed onto caller_is_admin — super-admin passes, member refuses."""
+    collapsed onto caller_is_admin — super-admin passes, member refuses.
+    PRD-294 §4.4: a key is refused too; only a person signs in to change prompts."""
     from fastapi import HTTPException
 
-    from api.admin_prompts import _assert_admin
+    from api.admin_prompts import _require_admin
 
-    _assert_admin(SimpleNamespace(auth_type="clerk", user=SimpleNamespace(system_role="super_admin")))
-    _assert_admin(SimpleNamespace(auth_type="api_key", user=None))  # service lane unchanged
-    with pytest.raises(HTTPException):
-        _assert_admin(SimpleNamespace(auth_type="clerk", user=SimpleNamespace(system_role="user")))
-    assert "caller_is_admin" in inspect.getsource(_assert_admin)
+    _require_admin(SimpleNamespace(auth_type="clerk", user=SimpleNamespace(system_role="super_admin")))
+    for refused in (
+        SimpleNamespace(auth_type="api_key", user=None),
+        SimpleNamespace(auth_type="api_key", user=SimpleNamespace(system_role="super_admin")),
+        SimpleNamespace(auth_type="clerk", user=SimpleNamespace(system_role="user")),
+    ):
+        with pytest.raises(HTTPException):
+            _require_admin(refused)
+    assert "caller_is_admin" in inspect.getsource(_require_admin)
 
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ personality, and response formatting guidance.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict, Optional
 
@@ -21,6 +22,24 @@ WIDGET_CHAT_NOTE = (
 )
 
 logger = logging.getLogger(__name__)
+
+# The stored prompts Auto's chat prompt is built from (PRD-294 §4.2). ``AutomatosPersonality`` reads
+# each where it uses it, on the event loop; they are read here first, in the worker thread, so that
+# build finds every one in the registry's cache and makes no database read of its own.
+_CHAT_SLUGS = (
+    "chatbot-friendly", "chatbot-professional", "chatbot-technical", "auto-base", "auto-tools",
+    "auto-platform-skill", "auto-memory-rules", "auto-what-i-avoid", "auto-owner-rules", "auto-how-i-respond",
+)
+_EXECUTION_POLICY_SLUG = "auto-execution-policy"
+
+
+def _read_chat_prompts():
+    """Read Auto's chat prompts into the registry's cache; returns the execution policy's live prompt."""
+    from core.services.prompt_registry import live_prompt
+
+    for slug in _CHAT_SLUGS:
+        live_prompt(slug)
+    return live_prompt(_EXECUTION_POLICY_SLUG)
 
 
 class IdentitySection(BaseSection):
@@ -41,11 +60,20 @@ class IdentitySection(BaseSection):
     max_tokens: Optional[int] = None
 
     async def render(self, ctx: SectionContext) -> str:  # noqa: C901
-        """Build the identity block for the system prompt."""
+        """Build the identity block for the system prompt.
+
+        The stored prompt it sends (PRD-294 §4.2: "auto-execution-policy" in chat, "agent-identity"
+        elsewhere) is read live for each build, in a worker thread: on a cache miss the read goes
+        to the database.
+        """
         try:
+            from core.services.prompt_registry import live_prompt
+
             if ctx.kwargs.get("personality"):
-                return self._build_chatbot_identity(ctx)
-            return self._build(ctx)
+                execution_policy = await asyncio.to_thread(_read_chat_prompts)
+                return self._build_chatbot_identity(ctx, execution_policy.text)
+            agent_identity = await asyncio.to_thread(live_prompt, "agent-identity")
+            return self._build(ctx, agent_identity.text)
         except Exception:
             logger.exception("IdentitySection.render failed — returning minimal identity")
             agent_name = getattr(ctx.agent, "name", "Agent") if ctx.agent else "Agent"
@@ -55,11 +83,11 @@ class IdentitySection(BaseSection):
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _build(self, ctx: SectionContext) -> str:
-        """Basic identity for non-chatbot modes (task_execution, heartbeat, etc.): the stored prompt
-        "agent-identity"'s default (PRD-294 §4.2), filled with the agent's name, role, workspace,
-        description and persona (custom prompt or DB persona relationship)."""
-        from core.services.prompt_contracts import fill_prompt, get_contract
+    def _build(self, ctx: SectionContext, agent_identity: str) -> str:
+        """Basic identity for non-chatbot modes (task_execution, heartbeat, etc.): ``agent_identity``,
+        the live text of the stored prompt "agent-identity" (PRD-294 §4.2), filled with the agent's
+        name, role, workspace, description and persona (custom prompt or DB persona relationship)."""
+        from core.services.prompt_contracts import fill_prompt
 
         agent = ctx.agent
         agent_name = getattr(agent, "name", "Agent") if agent else "Agent"
@@ -68,7 +96,7 @@ class IdentitySection(BaseSection):
         persona_text = self._get_persona_text(agent)
 
         content = fill_prompt(
-            "agent-identity", get_contract("agent-identity").default,
+            "agent-identity", agent_identity,
             agent_name=agent_name, agent_type=agent_type, workspace_name=ctx.workspace_name or ctx.workspace_id,
             description_block=f"\n\n{description}" if description else "",
             persona_block=f"\n\n## Persona & Communication Style\n{persona_text}" if persona_text else "",
@@ -77,8 +105,9 @@ class IdentitySection(BaseSection):
             content = self.truncate(content, self.max_tokens)
         return content
 
-    def _build_chatbot_identity(self, ctx: SectionContext) -> str:
-        """Full chatbot personality prompt via AutomatosPersonality.
+    def _build_chatbot_identity(self, ctx: SectionContext, execution_policy: str) -> str:
+        """Full chatbot personality prompt via AutomatosPersonality, ending with ``execution_policy``
+        (the live text of the stored prompt "auto-execution-policy", PRD-294 §4.2).
 
         Replaces the call to ``get_happy_system_prompt()`` in the old
         chatbot path.  Includes base identity, platform skill, tool
@@ -95,7 +124,6 @@ class IdentitySection(BaseSection):
         personality block, and is not appended again as a persona section.
         """
         from consumers.chatbot.personality import AutomatosPersonality
-        from core.services.prompt_contracts import get_contract
         from services.orchestrator_auto_agent import is_workspace_auto
 
         agent_name = ctx.kwargs.get("agent_name")
@@ -136,8 +164,8 @@ class IdentitySection(BaseSection):
         if persona_text and not auto:
             parts.append(f"\n## Persona & Communication Style\n{persona_text}")
 
-        # Execution policy — always on for chatbot mode: the stored prompt's default (PRD-294 §4.2)
-        parts.append(get_contract("auto-execution-policy").default)
+        # Execution policy — always on for chatbot mode: the stored prompt's live text (PRD-294 §4.2)
+        parts.append(execution_policy)
         if visitor:
             # Last, so it is the most recent thing the identity says.
             parts.append(WIDGET_CHAT_NOTE)

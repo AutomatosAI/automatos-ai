@@ -12,13 +12,11 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from core.services.prompt_contracts import fill_prompt, get_contract
+from core.services.prompt_contracts import fill_prompt
+from core.services.prompt_registry import live_prompt
 from modules.context.remembered_figures import labels_what_is_remembered  # F316 (night 9b)
 
 logger = logging.getLogger(__name__)
-
-# The ATOM path's prompt: the stored prompt's default (PRD-294 §4.2).
-_SHORT_REPLY_PROMPT = get_contract("auto-short-reply").default
 
 
 def _last_user_text(messages: List[Dict[str, Any]]) -> Any:
@@ -91,9 +89,14 @@ def atom_system_prompt(metadata: Any, *, identity: str, memory_block: str, facts
     Sunday; UTC without one. The greeting stays on the UTC hour. PRD-264 EUAI-11a: it ends with
     the platform rule that the agent answers truthfully that it is an AI, after the persona, so
     a persona can't remove it. The workspace's public name is not known on this path, so the rule
-    names no one (FR-15)."""
+    names no one (FR-15).
+
+    PRD-294 §4.2: the text is the live version of the stored prompt "auto-short-reply", and the owner's
+    rules the live "auto-owner-rules", read here so a version made live is in the next prompt; the
+    AI-identity rule is appended by code after them, so no saved version removes it. On a cache miss the
+    registry reads the database: the chat runs this on a worker thread."""
     from modules.context.ai_identity_rule import with_ai_identity_rule
-    from services.brief_facts import AUTO_OWNER_RULES
+    from services.brief_facts import auto_owner_rules
     from services.todays_date import today_line
 
     description = str(metadata.description).strip() if metadata.description else ""
@@ -101,9 +104,10 @@ def atom_system_prompt(metadata: Any, *, identity: str, memory_block: str, facts
     persona_block = f"\n\n{metadata.persona}\n" if metadata.persona else ""
     facts_block = f"\n\n{facts}\n" if facts else ""
     # F322 and F327 (night 9b): the owner's turns, not a widget visitor's, carry Auto's rules on their facts.
-    owner_block = f"\n\n## What I Avoid\n{AUTO_OWNER_RULES}\n" if facts else ""
+    owner_block = f"\n\n## What I Avoid\n{auto_owner_rules()}\n" if facts else ""
+    short_reply = live_prompt("auto-short-reply")
     prompt = fill_prompt(
-        "auto-short-reply", _SHORT_REPLY_PROMPT,
+        "auto-short-reply", short_reply.text,
         name=metadata.name, greeting=time_of_day(), today=today or today_line(None, None), identity=identity,
         description_block=description_block, persona_block=persona_block, facts_block=facts_block,
         owner_block=owner_block, memory_block=memory_block,

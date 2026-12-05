@@ -43,7 +43,7 @@ from services.ticket_redo import RUN_NOW, SENT_BACK, SENT_BACK_WITHOUT_A_NOTE, r
 from services.brand_hooks import a_cards_answer_is_on_brand  # brand kit at generation (night 9b)
 from services.ticket_verdict import record_approval
 from core.services.ticket_reasons import MOVED_BY_YOU, SPEND_HOLD_KEY, with_review_reason
-from core.services.prompt_contracts import get_contract
+from core.services.prompt_registry import collect_prompt_reads, live_prompt
 from services.board_task_view import board_dict, enrich_with_agents
 from services.session_capability_gaps import card_assignment_warning  # F430: what a CLI agent cannot call
 from services.ticket_numbers import ticket_label, ticket_number, title_or_number  # PRD-252 R4
@@ -2075,26 +2075,27 @@ async def plan_task(
         request_type="planning",
     )
 
-    system = get_contract("task-plan-questions").default  # the stored prompt's default (PRD-294 §4.2)
+    with collect_prompt_reads():  # the read below is booked on the model call it feeds (PRD-294 §4.4)
+        system = await asyncio.to_thread(live_prompt, "task-plan-questions")  # the stored prompt, live (PRD-294 §4.2)
 
-    # PRD-164 S1 (Q61): ground the questions in what the platform knows —
-    # workspace knowledge, prior mission failures, roster.
-    messages = [{"role": "system", "content": system}]
-    planning_context = await _board_planning_context(db, ctx.workspace_id, raw_prompt)
-    if planning_context:
-        messages.append({
-            "role": "system",
-            "content": (
-                f"{planning_context}\n\n"
-                "Use this platform context: ground your questions in the "
-                "workspace's actual documents and agents, and if similar work "
-                "previously failed, ask questions that steer the task away "
-                "from the failed approach."
-            ),
-        })
-    messages.append({"role": "user", "content": f"Plan this task: {raw_prompt}"})
+        # PRD-164 S1 (Q61): ground the questions in what the platform knows —
+        # workspace knowledge, prior mission failures, roster.
+        messages = [{"role": "system", "content": system.text}]
+        planning_context = await _board_planning_context(db, ctx.workspace_id, raw_prompt)
+        if planning_context:
+            messages.append({
+                "role": "system",
+                "content": (
+                    f"{planning_context}\n\n"
+                    "Use this platform context: ground your questions in the "
+                    "workspace's actual documents and agents, and if similar work "
+                    "previously failed, ask questions that steer the task away "
+                    "from the failed approach."
+                ),
+            })
+        messages.append({"role": "user", "content": f"Plan this task: {raw_prompt}"})
 
-    response = await llm.generate_response(messages=messages)
+        response = await llm.generate_response(messages=messages)
 
     # Extract text from response
     text = _extract_llm_text(response)
@@ -2139,18 +2140,19 @@ async def refine_task(
         request_type="planning",
     )
 
-    system = get_contract("task-plan-refine").default  # the stored prompt's default (PRD-294 §4.2)
+    with collect_prompt_reads():  # the read below is booked on the model call it feeds (PRD-294 §4.4)
+        system = await asyncio.to_thread(live_prompt, "task-plan-refine")  # the stored prompt, live (PRD-294 §4.2)
 
-    answers_text = "\n".join(
-        [f"Q: {a.get('question', '')} -> A: {a.get('answer', '')}" for a in answers]
-    )
+        answers_text = "\n".join(
+            [f"Q: {a.get('question', '')} -> A: {a.get('answer', '')}" for a in answers]
+        )
 
-    response = await llm.generate_response(
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": f"Original request: {raw_prompt}\n\nAnswers:\n{answers_text}"},
-        ]
-    )
+        response = await llm.generate_response(
+            messages=[
+                {"role": "system", "content": system.text},
+                {"role": "user", "content": f"Original request: {raw_prompt}\n\nAnswers:\n{answers_text}"},
+            ]
+        )
 
     text = _extract_llm_text(response)
 

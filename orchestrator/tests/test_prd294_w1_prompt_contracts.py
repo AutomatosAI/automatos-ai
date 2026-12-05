@@ -13,8 +13,6 @@ PURE: no database.
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from core.services.prompt_contracts import CONTRACTS, fill_prompt, get_contract, placeholder_names
@@ -51,10 +49,10 @@ EXPECTED = {
     "watch-tweak": set(),
     "workspace-digest": set(),
     "conversation-summary": set(),
-    "thread-checkpoint": {"prior_block", "transcript"},
+    "thread-checkpoint": {"prior_block", "answer_format"},
     "calibration": {"max_lines", "line_chars", "offers", "offer_chars", "language"},
     "check-in-rules": set(),
-    "memory-distill": {"user_message", "assistant_response"},
+    "memory-distill": {"memory_profile"},
     "socials-compose": set(),
 }
 
@@ -94,10 +92,10 @@ def test_braces_that_are_not_a_declared_name_pass_through_unchanged():
 
 
 def test_a_filled_in_value_is_never_read_again_for_names():
-    filled = fill_prompt("thread-checkpoint", "{prior_block}|{transcript}",
-                         prior_block="{transcript}", transcript='{"k": "{prior_block}"}')
+    filled = fill_prompt("thread-checkpoint", "{prior_block}|{answer_format}",
+                         prior_block="{answer_format}", answer_format='{"k": "{prior_block}"}')
 
-    assert filled == '{transcript}|{"k": "{prior_block}"}'
+    assert filled == '{answer_format}|{"k": "{prior_block}"}'
 
 
 def test_values_are_filled_in_as_text():
@@ -113,35 +111,26 @@ def test_a_call_must_give_exactly_the_declared_names(values):
 
 
 def test_the_calibration_default_is_stored_with_single_braces():
+    from services.calibration.prompt import _ANSWER_FORMAT
+
     default = get_contract("calibration").default
 
     assert "{{" not in default and "}}" not in default
-    assert '{"lines": [{"text": "...", "sources": ["D1"]}]' in default
+    assert '{"lines": [{"text": "...", "sources": ["D1"]}]' in _ANSWER_FORMAT  # the shape is code, single braces
+    assert "{{" not in _ANSWER_FORMAT and '{"lines"' not in default
 
 
 def test_the_call_site_constants_are_the_contract_defaults():
-    from consumers.chatbot import personality, service
-    from modules.coordination import run_verdict, verification
-    from services import brief_facts, digest_service, watch_decider
-    from services.proactive import prompts
+    from consumers.chatbot import personality
 
     pairs = [
-        (personality._FRIENDLY_PERSONALITY, "chatbot-friendly"),
-        (personality._PROFESSIONAL_PERSONALITY, "chatbot-professional"),
-        (personality._TECHNICAL_PERSONALITY, "chatbot-technical"),
+        (personality._personality_preset("friendly"), "chatbot-friendly"),
+        (personality._personality_preset("professional"), "chatbot-professional"),
+        (personality._personality_preset("technical"), "chatbot-technical"),
         (personality.AutomatosPersonality.get_tool_guidance_prompt(has_tools=True), "auto-tools"),
         (personality.AutomatosPersonality.get_platform_skill(), "auto-platform-skill"),
         (personality.AutomatosPersonality.get_self_learning_instruction(), "auto-memory-rules"),
         (personality.AutomatosPersonality.get_action_response_style(), "auto-how-i-respond"),
-        (brief_facts.AUTO_OWNER_RULES, "auto-owner-rules"),
-        (service.PLAN_MODE_PROMPT, "auto-plan-mode"),
-        (verification._VERIFIER_SYSTEM_PROMPT, "quality-assessor"),
-        (verification._CONSISTENCY_SYSTEM_PROMPT, "mission-consistency"),
-        (run_verdict._RUN_JUDGE_SYSTEM_PROMPT, "run-judge"),
-        (watch_decider._DIAGNOSIS_SYSTEM_PROMPT, "watch-diagnosis"),
-        (watch_decider._TWEAK_SYSTEM_PROMPT, "watch-tweak"),
-        (digest_service._DIGEST_PROMPT, "workspace-digest"),
-        (prompts.CHECK_IN_RULES, "check-in-rules"),
     ]
     for sent, slug in pairs:
         assert sent == get_contract(slug).default, slug
@@ -149,44 +138,25 @@ def test_the_call_site_constants_are_the_contract_defaults():
 
 def test_the_builders_send_their_filled_default():
     from consumers.chatbot.auto import _ASSESSMENT_OUTPUT, build_assessment_prompt
-    from consumers.chatbot.personality import AUTO_OWNER_RULES, AutomatosPersonality
-    from modules.coordination import planner
+    from consumers.chatbot.personality import AutomatosPersonality
 
-    assessment = build_assessment_prompt("Send an email to John", 3, "\n- Jim (dev)\n")
+    assessment = build_assessment_prompt(get_contract("complexity-analyzer").default, "Send an email to John", 3,
+                                         "\n- Jim (dev)\n")
     assert assessment == fill_prompt("complexity-analyzer", get_contract("complexity-analyzer").default,
                                      message="Send an email to John", conversation_turn=3,
                                      platform_context="\n- Jim (dev)\n") + _ASSESSMENT_OUTPUT
     assert AutomatosPersonality.get_anti_patterns() == fill_prompt(
-        "auto-what-i-avoid", get_contract("auto-what-i-avoid").default, owner_rules=AUTO_OWNER_RULES)
-    assert planner._SYSTEM_PROMPT == fill_prompt("task-decomposer", get_contract("task-decomposer").default,
-                                                 min_tasks=planner.MIN_TASKS, max_tasks=planner.MAX_TASKS)
+        "auto-what-i-avoid", get_contract("auto-what-i-avoid").default,
+        owner_rules=get_contract("auto-owner-rules").default)
 
 
 def test_the_router_appends_its_answer_format_after_the_stored_text():
     from core.routing.engine import UniversalRouter
 
     agents = [{"agent_id": 7, "name": "Jim", "description": "dev", "apps": [], "tags": []}]
-    prompt = UniversalRouter._build_classification_prompt('Fix {"a": 1}', agents, None)
+    prompt = UniversalRouter._build_classification_prompt(
+        get_contract("routing-classifier").default, 'Fix {"a": 1}', agents, None)
 
     assert prompt.startswith(get_contract("routing-classifier").default.split("{message}")[0])
     assert 'User request: "Fix {"a": 1}"' in prompt
     assert prompt.endswith('{"agent_id": <int>, "confidence": <float 0-1>}\n')
-
-
-def test_the_agent_identity_is_the_filled_default():
-    import asyncio
-
-    from modules.context.sections.base import SectionContext
-    from modules.context.sections.identity import IdentitySection
-
-    agent = SimpleNamespace(name="Jim", agent_type="writer", description="Writes posts",
-                            use_custom_persona=True, custom_persona_prompt="Be brief.", persona=None)
-    ctx = SectionContext(agent=agent, workspace_id="ws-1", workspace_name="Café")
-    built = asyncio.run(IdentitySection().render(ctx))
-
-    assert built == fill_prompt(
-        "agent-identity", get_contract("agent-identity").default, agent_name="Jim", agent_type="writer",
-        workspace_name="Café", description_block="\n\nWrites posts",
-        persona_block="\n\n## Persona & Communication Style\nBe brief.",
-    )
-    assert built.startswith("You are Jim, an AI agent on the Automatos platform.\nYour role: writer\n")

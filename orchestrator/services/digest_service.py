@@ -8,20 +8,19 @@ so the endpoint never 500s on a degraded model.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from config import config
-from core.services.prompt_contracts import get_contract
+from core.services.prompt_registry import live_prompt
 from services.workspace_digest import build_digest_snapshot, render_fallback_digest
 
 logger = logging.getLogger(__name__)
 
 _DIGEST_NAMESPACE = "digest"
-# Auto's read of the workspace: the stored prompt's default (PRD-294 §4.2).
-_DIGEST_PROMPT = get_contract("workspace-digest").default
 
 
 def _digest_ttl() -> int:
@@ -69,6 +68,9 @@ def _write_cache(redis_client, key: str, value: Dict[str, Any], ttl: int) -> Non
 
 
 def _build_messages(snapshot: Dict[str, Any]) -> list:
+    """The digest call's messages: the stored prompt "workspace-digest" as it is live now
+    (PRD-294 §4.2), then the snapshot. Reads the store on a cache miss: call it off the event loop."""
+    prompt = live_prompt("workspace-digest")
     payload = json.dumps({
         "counts": snapshot.get("counts", {}),
         "needs_attention": snapshot.get("needs_attention", []),
@@ -76,7 +78,7 @@ def _build_messages(snapshot: Dict[str, Any]) -> list:
         "recent_completions": snapshot.get("recent_completions", []),
     }, separators=(",", ":"))
     return [
-        {"role": "system", "content": _DIGEST_PROMPT},
+        {"role": "system", "content": prompt.text},
         {"role": "user", "content": f"Workspace state:\n{payload}"},
     ]
 
@@ -98,7 +100,8 @@ async def _generate_text(
                 workspace_id=workspace_id,
                 request_type="digest",
             )
-        response = await llm.generate_response(_build_messages(snapshot))
+        messages = await asyncio.to_thread(_build_messages, snapshot)
+        response = await llm.generate_response(messages)
         text = (getattr(response, "content", None) or "").strip()
         if text:
             return text, True

@@ -187,6 +187,9 @@ ADMIN_GATED_IN_HANDLER = {
     ("POST", "/api/admin/plugins/{plugin_id}/approve"),
     ("POST", "/api/admin/plugins/{plugin_id}/deactivate"),
     ("POST", "/api/admin/plugins/{plugin_id}/reject"),
+    # PRD-294 §4.4: every prompts route calls `_require_admin(ctx)` (a system admin signed in as a
+    # person, never a key) first in the handler; reset is Reset to default.
+    ("POST", "/api/admin/prompts/{prompt_id}/reset"),
     ("POST", "/api/admin/prompts/{prompt_id}/rollback"),
     ("POST", "/api/admin/prompts/{prompt_id}/versions"),
     ("POST", "/api/admin/prompts/{prompt_id}/versions/{version_id}/activate"),

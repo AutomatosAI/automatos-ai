@@ -17,9 +17,10 @@ Now:
   ``REMEMBERED_RULE``. What the owner told Auto stands until they change it; a figure counted
   or read from a database, the board or a document is not today's figure, is counted again
   before it is given, and is called remembered if it is mentioned.
-- ``leaves_counted_figures_out`` wraps the distiller's prompt: a figure the assistant counted
-  or read is not a durable fact and is left out; what the owner states (prices, terms, dates, a
-  change or a correction) is kept.
+- ``DISTILL_RULE`` is the distiller's rule, placed by its prompt builder
+  (``SmartMemoryManager._build_distill_prompt``) before the answer format: a figure the assistant
+  counted or read is not a durable fact and is left out; what the owner states (prices, terms,
+  dates, a change or a correction) is kept.
 """
 from __future__ import annotations
 
@@ -45,7 +46,6 @@ REMEMBERED_RULE = (
     + EARLIER_NOT_THIS_CHAT
 )
 MEMORY_HEADINGS = ("## What You Know About This User", "## What you remember about this user:")
-DISTILL_ANCHOR = "Return ONLY a JSON array"
 DISTILL_RULE = (
     "A figure the assistant counted or read from a database, the board or a document (a count, a total, a stock "
     "level, takings, an order's status) is not a durable fact: it changes and is counted again when asked, so "
@@ -75,21 +75,5 @@ def labels_what_is_remembered(build: Builder) -> Builder:
     return wrapped
 
 
-Prompt = Callable[[str, str], str]
-
-
-def leaves_counted_figures_out(build_prompt: Prompt) -> Prompt:
-    """Wrap the distiller's prompt builder: ``DISTILL_RULE`` goes in before its output rule."""
-    @functools.wraps(build_prompt)
-    def wrapped(user_message: str, assistant_response: str) -> str:
-        prompt = build_prompt(user_message, assistant_response)
-        if DISTILL_ANCHOR not in prompt:
-            logger.warning("[F316] the distill prompt has no '%s': counted figures are not ruled out",
-                           DISTILL_ANCHOR)
-            return prompt
-        return prompt.replace(DISTILL_ANCHOR, f"{DISTILL_RULE}\n\n{DISTILL_ANCHOR}", 1)
-    return wrapped
-
-
 __all__ = ["DISTILL_RULE", "EARLIER_NOT_THIS_CHAT", "REMEMBERED_RULE", "labels_what_is_remembered",
-           "leaves_counted_figures_out", "with_the_rule"]
+           "with_the_rule"]

@@ -3,7 +3,8 @@
 A call site asks ``live_prompt(slug)`` for the text it sends and gets it with the number of the
 version that served it. The text is the prompt's live version in ``system_prompt_versions``, kept in
 a per-process cache for ``PROMPT_CACHE_SECONDS``; a change made through the prompts routes clears its
-slug at once in the process that made it (``clear_cache``).
+slug at once in the process that made it (``clear_cache``), and every other process reads it again
+within the cache's life.
 
 When the store cannot be read, or holds no live version of the slug, the call site gets its
 contract's ``default`` with version ``None``, and a warning naming the slug is logged. A slug with
@@ -11,13 +12,26 @@ no contract is not a stored prompt and raises ``KeyError``.
 
 The text comes back unfilled: the call site fills it with
 ``core.services.prompt_contracts.fill_prompt``.
+
+**Which version served a call** (§4.4). Every read is noted, slug and version, in the reads of the
+scope it was made in (``PromptReads``, held in a context variable). The model call that follows
+takes them (``take_prompt_versions``, in ``LLMManager``'s usage write) and its ``llm_usage`` row
+carries them as ``prompt_versions``; the next call starts empty. One ``PromptReads`` is shared by
+every context copied from the scope that made it, so a read in a gathered task or a worker thread
+(``asyncio.to_thread``) reaches a model call made back on the caller's task, when the scope was made
+above both (``collect_prompt_reads``). With no scope in force, a read makes one in its own context,
+which reaches a model call made in that same context only.
 """
 from __future__ import annotations
 
 import logging
+import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional, Tuple
+from types import MappingProxyType
+from typing import Callable, Dict, Iterator, Mapping, Optional, Tuple
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -26,9 +40,11 @@ from core.services.prompt_contracts import get_contract
 
 logger = logging.getLogger(__name__)
 
-# How long one process sends a prompt's text before it reads the store again.
-PROMPT_CACHE_SECONDS = 60.0
+# How long one process sends a prompt's text before it reads the store again (PRD-294 D8).
+PROMPT_CACHE_SECONDS = 5.0
 LIVE_STATUS = "active"
+
+NO_READS: Mapping[str, Optional[int]] = MappingProxyType({})
 
 
 @dataclass(frozen=True)
@@ -49,6 +65,69 @@ class _Cached:
     read_at: float
 
 
+class PromptReads:
+    """The stored prompts read in one scope since its last model call: slug to version (None: the default).
+
+    Shared by reference by every context copied from the scope that holds it, so a read in a gathered
+    task or a worker thread is seen by the model call that follows. Each change replaces the mapping
+    under a lock; ``take`` hands the reads over and starts the scope empty again.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._versions: Mapping[str, Optional[int]] = NO_READS
+
+    def note(self, slug: str, version: Optional[int]) -> None:
+        """Record that ``slug`` was read at ``version``."""
+        with self._lock:
+            self._versions = MappingProxyType({**self._versions, slug: version})
+
+    def take(self) -> Mapping[str, Optional[int]]:
+        """The reads so far; the scope holds none after."""
+        with self._lock:
+            taken, self._versions = self._versions, NO_READS
+        return taken
+
+
+_reads_var: ContextVar[Optional[PromptReads]] = ContextVar("prompt_reads", default=None)
+
+
+def _reads_in_scope() -> PromptReads:
+    """The reads of the scope in force; with none, a new one for this context."""
+    reads = _reads_var.get()
+    if reads is None:
+        reads = PromptReads()
+        _reads_var.set(reads)
+    return reads
+
+
+@contextmanager
+def collect_prompt_reads() -> Iterator[None]:
+    """Make the block a scope whose reads every task and thread started inside it share.
+
+    Inside a scope already in force it changes nothing, so a read in the outer scope still reaches a
+    model call made in an inner one.
+    """
+    if _reads_var.get() is not None:
+        yield
+        return
+    token = _reads_var.set(PromptReads())
+    try:
+        yield
+    finally:
+        try:
+            _reads_var.reset(token)
+        except ValueError:
+            # Closed from another task (an async generator's scope): its token is not this context's.
+            _reads_var.set(None)
+
+
+def take_prompt_versions() -> Mapping[str, Optional[int]]:
+    """The stored prompts read in this scope since the last model call, by slug; the scope is emptied."""
+    reads = _reads_var.get()
+    return reads.take() if reads is not None else NO_READS
+
+
 class PromptRegistry:
     """Reads stored prompts' live versions, with a per-process cache of ``cache_seconds``."""
 
@@ -60,6 +139,11 @@ class PromptRegistry:
 
     def live(self, slug: str) -> LivePrompt:
         """The live text of ``slug`` and its version number, from the cache while it is fresh."""
+        prompt = self._fresh_or_read(slug)
+        _reads_in_scope().note(prompt.slug, prompt.version)
+        return prompt
+
+    def _fresh_or_read(self, slug: str) -> LivePrompt:
         default = get_contract(slug).default
         now = self._clock()
         cached = self._cache.get(slug)

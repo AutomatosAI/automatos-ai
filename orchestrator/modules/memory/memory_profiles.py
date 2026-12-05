@@ -24,8 +24,6 @@ logger = logging.getLogger(__name__)
 PROFILE_KEY = "memory_profile"
 GENERAL = "general"
 SLUG_MAX = 64
-# The distillation prompt's first writing rule: the profile goes in just before it.
-WRITING_RULES_ANCHOR = "Write each `fact` as a standalone"
 PROFILE_HEADING = "What counts as a durable fact here"
 
 
@@ -143,14 +141,3 @@ def profile_block(profile: Profile) -> str:
                   *(json.dumps({"fact": e.get("fact"), "type": e.get("type")}, ensure_ascii=False)
                     for e in profile.examples)]
     return "\n".join(lines)
-
-
-def with_profile(prompt: str, profile: Optional[Profile]) -> str:
-    """``prompt`` with the profile before its writing rules; unchanged for ``general`` (None)."""
-    if profile is None:
-        return prompt
-    block = profile_block(profile)
-    if WRITING_RULES_ANCHOR in prompt:
-        return prompt.replace(WRITING_RULES_ANCHOR, f"{block}\n\n{WRITING_RULES_ANCHOR}", 1)
-    logger.warning("[memory] the distillation prompt has no writing rules to place the profile before; appended")
-    return f"{prompt}\n\n{block}"
