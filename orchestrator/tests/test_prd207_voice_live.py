@@ -1096,7 +1096,7 @@ def _arm_env(monkeypatch, *, creds, workspace=None):
 
     written = {}
     monkeypatch.setattr(
-        vr.live_settings, "set_voice_setting", lambda db, k, v: written.__setitem__(k, v)
+        vr.live_settings, "set_voice_setting", lambda db, k, v, saved_by=None: written.__setitem__(k, v)
     )
     monkeypatch.setattr(vr.live_settings, "retell_credentials", lambda: creds)
 

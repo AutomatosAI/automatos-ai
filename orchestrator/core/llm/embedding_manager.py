@@ -50,7 +50,7 @@ NO_KEY_PROVIDERS = frozenset({HUGGINGFACE_LOCAL, BEDROCK, OWN_SERVER})
 SIZE_FROM_ENVIRONMENT = frozenset({BEDROCK, OWN_SERVER})
 # Where the size the provider cuts to came from, as the start-up check names it (PRD-278 US-502).
 DIMENSION_FROM_CONFIG = "VECTOR_STORE_DIMENSIONS"
-DIMENSION_FROM_SETTING = "the embeddings 'dimensions' system setting (Settings → System Settings → Embeddings)"
+DIMENSION_FROM_SETTING = "the embeddings 'dimensions' system setting (Settings → Models)"
 DIMENSION_FROM_OWN_SERVER = "OWN_MODEL_EMBEDDING_DIMENSION"
 
 

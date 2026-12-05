@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional
 
 from config import config as app_config
 from core.llm.model_policy_install import BEDROCK_PROFILE_PREFIXES as _PROFILE_PREFIXES
+from core.llm.reasoning_bedrock import converse_with_thinking
 
 from .base import BaseLLMProvider, LLMResponse, accepts_sampling_params, request_max_tokens, run_blocking
 from .bedrock_converse import answer, converse_messages, converse_tools, history_tools
@@ -208,9 +209,11 @@ class BedrockProvider(BaseLLMProvider):
         return request
 
     def _converse(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict]] = None) -> LLMResponse:
-        """One Converse call. Runs in the caller's thread, or the executor's (run_blocking)."""
+        """One Converse call at Auto's thinking level (PRD-293 US-206, ``converse_with_thinking``:
+        it reads the catalogue, so it stays here). Runs in the caller's thread, or the executor's
+        (run_blocking)."""
         try:
-            response = self.client.converse(**self._request(messages, tools))
+            response = converse_with_thinking(self.client.converse, self._request(messages, tools), self.config)
         except ClientError as error:
             plain = _plain_error(error, self.model_id)
             if plain:

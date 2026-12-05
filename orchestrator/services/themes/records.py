@@ -67,11 +67,11 @@ PLATFORM_OFF = "Private theme uploads are turned off on this platform."
 ADMINS_ONLY = "On this platform only an Automatos admin can upload a private theme."
 WORKSPACE_OFF = (
     "Private theme uploads are off for this workspace. "
-    "A workspace admin can turn them on in Settings, Appearance, Themes."
+    "A workspace admin can turn them on in Settings → Themes."
 )
 DEFAULT_OFF = (
     "Private theme uploads are off by default in a workspace with more than one member. "
-    "A workspace admin can turn them on in Settings, Appearance, Themes."
+    "A workspace admin can turn them on in Settings → Themes."
 )
 
 

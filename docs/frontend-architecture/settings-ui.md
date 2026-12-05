@@ -132,7 +132,7 @@ This tab implements the PRD-136 specification, which consolidates 12 LLM configu
 2.  **System (`system_llm`)**: Used for all internal background workers, including codegraph, coordination, complexity routing, memory, document processing, RAG synthesis, NL2SQL, knowledge graph extraction, and chatbot scaffolding [frontend/components/settings/LLMModelsSettingsTab.tsx:39-40]().
 3.  **Embeddings (`embeddings`)**: Dedicated to vectorization for RAG, memory, and semantic search [frontend/components/settings/LLMModelsSettingsTab.tsx:41]().
 
-Each tier shares a canonical schema for configuration parameters like `provider`, `model`, `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, and `presence_penalty` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:86-97](). The Embeddings tier has additional specific parameters like `dimensions`, `batch_size` and `cache_dir` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:99]().
+The two chat tiers share one schema: `provider`, `model`, `temperature` and `max_tokens` [orchestrator/core/seeds/llm_tier_settings.py](). A tier has no top P or penalty setting: its requests use each provider's own defaults for them (PRD-293 D18). The Embeddings tier has additional specific parameters like `dimensions`, `batch_size`, `cache_dir`, and `max_seq_length` [docs/PRDS/136-LLM-CONTEXT-BUDGET-SETTINGS.md:99]().
 
 ### Implementation Details
 
@@ -154,7 +154,8 @@ The Orchestrator tab is `SystemLLMSettingsTab.tsx`, a shell that composes four s
 
 ### Sections
 
-1.  **LLM Configuration** (`orchestrator-llm-section.tsx`): Auto's model, its thinking level, sampling and the advanced performance settings. Auto's model is the closed model field (`AutoModelField`), which opens the model popup; a pick sets the pair `{ provider, model }` that the tab saves with `PUT /api/workspaces/current/orchestrator`. While Auto follows the install's default the field says so, and "Reset to this install's default" goes back to it [frontend/components/settings/orchestrator-llm-section.tsx:1-7](), [frontend/components/settings/auto-model-field.tsx:1-10]().
+1.  **LLM Configuration** (`orchestrator-llm-section.tsx`): Auto's model, its thinking level, temperature and max tokens. There is no top P or penalty field: Auto's requests use the provider's own defaults for them. Auto's model is the closed model field (`AutoModelField`), which opens the model popup; a pick sets the pair `{ provider, model }` that the tab saves with `PUT /api/workspaces/current/orchestrator`. While Auto follows the install's default the field says so, and "Reset to this install's default" goes back to it [frontend/components/settings/orchestrator-llm-section.tsx:1-9](), [frontend/components/settings/auto-model-field.tsx:1-10]().
+    *   **Thinking level** (PRD-293 US-205): Off, Low, Medium or High, Off by default for every workspace. The dial asks the model catalogue about Auto's model (`supports_reasoning`); when the catalogue does not mark it as a model that reasons, or does not list it, the dial is locked at Off with "This model does not support it." The level is saved as `thinking_level` and applies to Auto only: activation puts it on Auto's model call, and `core/llm/reasoning_request.py` sends it only to a provider and model the catalogue marks, in that provider's request shape [frontend/components/settings/orchestrator-settings-config.ts](), [orchestrator/core/llm/reasoning_request.py]().
 2.  **Soul & Personality** (`orchestrator-soul-section.tsx`): Defines the orchestrator's persona, including `personality_mode`, `custom_soul`, and `communication_style`.
     *   `PERSONALITY_PRESETS`: Predefined personality modes like "Friendly," "Professional," "Technical," and "Custom" [frontend/components/settings/orchestrator-settings-config.ts]().
     *   `COMMUNICATION_STYLES`: Options like "Concise," "Balanced," and "Detailed" [frontend/components/settings/orchestrator-settings-config.ts]().
@@ -256,19 +257,22 @@ Sources:
 
 ## Notifications Tab
 
-The `NotificationsSettingsTab` component allows users to manage their notification preferences. This includes configuring how and where they receive alerts and updates from the Automatos AI platform.
+The `NotificationsSettingsTab` component sets where each event notifies the signed-in person, and holds their own **Pause suggestions** switch.
 
 ### Functionality
 
-*   **Preference Management**: Users can set preferences for different types of notifications (e.g., in-app, email, external channels).
-*   **Channel Selection**: Integration with configured communication channels for notification delivery.
+*   **Events**: drawn from the server's list, in its groups (`GET /api/notification-preferences/events`): every event the dispatcher sends, except the phone-only digest and room-mention switches. "Heartbeat complete" is where heartbeat reports go.
+*   **Destinations**: In-app, Telegram, Slack, Webhook or Silent, with an on/off switch. An event nobody has set says it goes to the bell. A Telegram, Slack or webhook destination with no connected channel says it is not delivering (the dispatcher posts such a notice in the bell instead), and cannot be picked for another event until a channel is connected.
+*   **Who changes which**: an event raised for the whole workspace (tasks, questions, reviews, heartbeats, reports, Playbooks, social posts, billing) says "For the whole workspace." and is set by an owner or admin, for everyone; for anyone else its controls are read-only and say "An owner or admin can change it." Every other event (approvals, Auto's messages and suggestions, Missions, the watcher) is each person's own.
+*   **Pause suggestions**: the person's own (`GET`/`PUT /api/proactive/me`).
 
 ### Implementation Details
 
-The `NotificationsSettingsTab` interacts with the backend's notification API endpoints to fetch and update user-specific notification preferences.
+A change sends `PUT /api/notification-preferences` for that one event, with the event's phone push rows kept. The server writes a workspace event's row as the workspace's and refuses it (403) for anyone who is not an owner or admin. The read and its types live in `frontend/components/settings/notifications/`.
 
 Sources:
-* [frontend/components/settings/SettingsPanel.tsx:51]()
+* [frontend/components/settings/NotificationsSettingsTab.tsx]()
+* [frontend/components/settings/notifications/]()
 
 ## API keys Tab
 

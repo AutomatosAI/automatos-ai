@@ -184,7 +184,7 @@ def get_default_agent_id(db: Session, workspace_id) -> int:
 
     raise HTTPException(
         status_code=500,
-        detail="No agent available for workspace. Configure Auto at Settings > Orchestrator.",
+        detail="No agent available for workspace. Configure Auto at Settings → Auto.",
     )
 
 

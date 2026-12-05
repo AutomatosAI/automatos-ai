@@ -245,7 +245,7 @@ Copy the five off the server: a backup on the same disk is lost with it. A full 
 ## 7. Themes from Automatos Cloud
 
 A local install pulls the official themes with **Sync with Automatos Cloud** (Marketplace header, or Settings ›
-Automatos Cloud): one anonymous read of Automatos Cloud's public catalogue, from the server, so the server needs
+Cloud sync): one anonymous read of Automatos Cloud's public catalogue, from the server, so the server needs
 outbound HTTPS and nothing inbound. What it sends, checks and stores is in
 [Sync with Automatos Cloud](../community-marketplace/sync-with-automatos-cloud.md). What it did on the server above:
 

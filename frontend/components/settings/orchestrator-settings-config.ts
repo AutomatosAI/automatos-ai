@@ -6,15 +6,17 @@
  */
 
 import { getDefaultModelConfig } from '@/lib/llm-defaults'
+import type { ModelRoute } from '@/lib/llm-defaults'
 
+/**
+ * Auto's LLM block. It has no top P or penalties (PRD-293 D18): Auto's requests use the provider's own
+ * defaults for them, and the save route drops them if sent.
+ */
 export interface LLMConfig {
   provider: string
   model_id: string
   temperature: number
   max_tokens: number
-  top_p: number
-  frequency_penalty: number
-  presence_penalty: number
   /** Read only: Auto's row follows the install's default model (PRD-287 US-303). A save ignores it. */
   follows_install_default?: boolean
 }
@@ -77,12 +79,27 @@ export const PROACTIVE_LEVELS: Record<string, { label: string; description: stri
   autonomous: { label: 'Fully Autonomous', description: 'Acts independently, reports summary' },
 }
 
+/**
+ * The thinking dial (PRD-293 US-205): the levels the save route takes, Off first and the default.
+ * A level reaches Auto's model only when the catalogue marks the model as one that reasons.
+ */
 export const THINKING_LEVELS: Record<string, string> = {
   off: 'Off',
-  minimal: 'Minimal',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
+}
+export const DEFAULT_THINKING_LEVEL = 'off'
+export const THINKING_HELP = 'How long Auto reasons before it answers. A higher level costs more per answer.'
+export const THINKING_UNSUPPORTED = 'This model does not support it.'
+
+/** Whether Auto's model takes a thinking level: `unknown` until the catalogue has answered. */
+export type ThinkingSupport = 'supported' | 'unsupported' | 'unknown'
+
+/** The level the dial shows: the stored one when the dial offers it, else Off. */
+export function shownThinkingLevel(stored: string | null | undefined, support: ThinkingSupport): string {
+  if (support === 'unsupported' || !stored || !(stored in THINKING_LEVELS)) return DEFAULT_THINKING_LEVEL
+  return stored
 }
 
 export const DEFAULT_HARNESS_MODE = 'report_only'
@@ -116,10 +133,16 @@ export function harnessModeOption(mode?: string) {
   return HARNESS_MODE_OPTIONS.find((option) => option.value === mode) ?? HARNESS_MODE_OPTIONS[0]
 }
 
+/** Auto's output budget when nothing is stored. */
+const AUTO_MAX_TOKENS = 4000
+
 /** The LLM block an edit starts from when the config has none yet. */
-export const EMPTY_LLM_CONFIG: LLMConfig = {
-  provider: '', model_id: '', temperature: 0.7, max_tokens: 4000, top_p: 1.0, frequency_penalty: 0.0,
-  presence_penalty: 0.0,
+export const EMPTY_LLM_CONFIG: LLMConfig = { provider: '', model_id: '', temperature: 0.7, max_tokens: AUTO_MAX_TOKENS }
+
+/** Auto's LLM block on `route` (else the cached platform default), with the default temperature and budget. */
+export function autoLLMDefaults(route?: ModelRoute): LLMConfig {
+  const { provider, model_id, temperature } = getDefaultModelConfig(route)
+  return { provider, model_id, temperature, max_tokens: AUTO_MAX_TOKENS }
 }
 
 /** The config the tab shows when the orchestrator endpoint cannot be read. */
@@ -129,7 +152,7 @@ export function fallbackOrchestratorConfig(): OrchestratorConfig {
     custom_soul: '',
     communication_style: 'balanced',
     proactive_level: 'notify',
-    thinking_level: 'medium',
+    thinking_level: DEFAULT_THINKING_LEVEL,
     preferred_channel: 'in_app',
     heartbeat: {
       enabled: false,
@@ -139,10 +162,7 @@ export function fallbackOrchestratorConfig(): OrchestratorConfig {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       checklist: '- Check agent health status\n- Review pending webhook failures\n- Summarize today\'s activity',
     },
-    llm: {
-      ...getDefaultModelConfig(),
-      max_tokens: 4000,
-    },
+    llm: autoLLMDefaults(),
     harness: {
       schedule: 'weekly',
       mode: DEFAULT_HARNESS_MODE,

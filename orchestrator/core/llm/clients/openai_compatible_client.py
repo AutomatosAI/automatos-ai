@@ -24,6 +24,7 @@ from .base import BaseLLMProvider, LLMConfig, LLMResponse, accepts_sampling_para
 from .openai_chat_request import chat_kwargs
 from core.llm import providers as registry
 from core.llm.reasoning import coalesce_reasoning, reasoning_from_fields, split_think_tags
+from core.llm.reasoning_request import create_without_refused
 
 try:
     from openai import OpenAI
@@ -488,6 +489,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             kwargs["tools"] = [*(kwargs.get("tools") or []), server_tool]
         return kwargs
 
+    def _create(self, kwargs: Dict[str, Any]) -> Any:
+        """One Chat Completions call; a route that refuses the thinking level is asked once more
+        without it (PRD-293 US-204, ``reasoning_request.create_without_refused``)."""
+        return create_without_refused(self.client.chat.completions.create, kwargs, self.config.model)
+
     def _web_search_server_tool(self, tools: Optional[List[Dict]]) -> Optional[Dict[str, Any]]:
         """PRD-240 S4: the route's provider-executed web search, when allowed.
 
@@ -525,7 +531,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 kwargs = self._request_kwargs(messages, tools)
 
                 try:
-                    return self.client.chat.completions.create(**kwargs)
+                    return self._create(kwargs)
                 except Exception as exc:
                     typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
                     if typed is not None:
@@ -540,7 +546,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                         )
                         kwargs.pop("tools", None)
                         kwargs.pop("tool_choice", None)
-                        return self.client.chat.completions.create(**kwargs)
+                        return self._create(kwargs)
                     raise
 
             response = await start_blocking(_call, executor=self._call_pool())
@@ -718,7 +724,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         The first call's refusals are typed as before; the second call's failure is your own server's
         plain sentence too (PRD-285 US-105), and any other provider's is left as it was."""
         try:
-            return self.client.chat.completions.create(**kwargs)
+            return self._create(kwargs)
         except Exception as exc:
             typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
             if typed is not None:
@@ -727,7 +733,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 raise
         retry = {key: value for key, value in kwargs.items() if key != "stream_options"}
         try:
-            return self.client.chat.completions.create(**retry)
+            return self._create(retry)
         except Exception as exc:
             self._raise_own_server(exc, retry)
             raise
@@ -737,7 +743,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         self._require_client()
         try:
             try:
-                response = self.client.chat.completions.create(**self._base_kwargs(messages))
+                response = self._create(self._base_kwargs(messages))
             except Exception as exc:
                 typed = self._classified(exc)
                 if typed is not None:

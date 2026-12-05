@@ -25,7 +25,7 @@ The downgrade does nothing, as for the other revisions that delete rows nothing 
 (``prd293_w1_dead_settings_20261205``): the seed no longer defines the old rows.
 
 Revision ID: prd293_w2_limit_keys_20261205
-Revises: prd293_w1_spend_limit_20261205
+Revises: prd293_w2_sampling_rows_20261205
 Create Date: 2026-12-05
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "prd293_w2_limit_keys_20261205"
-down_revision = "prd293_w1_spend_limit_20261205"
+down_revision = "prd293_w2_sampling_rows_20261205"
 branch_labels = None
 depends_on = None
 

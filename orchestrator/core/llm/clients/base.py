@@ -94,6 +94,9 @@ class LLMConfig:
     # PRD-278 US-103: sign with the install's own role (the SDK's default chain), set only when the
     # key resolver answered with the install's workload identity (key_resolver.is_workload_identity).
     workload_identity: bool = False
+    # PRD-293 US-204: Auto's thinking level (low, medium, high; None: off), set by agent activation for
+    # Auto only. core.llm.reasoning_request.effort_for decides whether a call sends it.
+    reasoning_effort: Optional[str] = None
 
 
 def request_max_tokens(config: Any) -> int:
@@ -358,7 +361,7 @@ class DeterministicEmbeddingProvider(BaseEmbeddingProvider):
         self.client = None
         logger.warning(
             f"Using DeterministicEmbeddingProvider ({dimension}d). "
-            "No semantic meaning - configure real provider in Settings > General > Embedding Provider"
+            "No semantic meaning - configure a real embedding provider in Settings → Models"
         )
     
     def _initialize_client(self):

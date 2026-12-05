@@ -28,18 +28,19 @@ at every run start.
 Shadow runs a check-in beside each heartbeat that converts, records runs and suggestions, and delivers nothing.
 Today's heartbeats keep running unchanged.
 
-1. **The platform mode.** As a system admin, create the system setting:
+1. **The platform mode.** The system setting `proactive.mode` is seeded empty, and empty means
+   `PROACTIVE_MODE_DEFAULT` decides (off unless it is set). As a system admin, set the row to `off`, `shadow` or
+   `live` (any other value is off):
 
    ```http
-   POST /api/system-settings/
-   {"category": "proactive", "key": "mode", "value": "shadow"}
+   PUT /api/system-settings/{setting_id}
+   {"value": "shadow"}
    ```
 
-   If the row exists, `PUT /api/system-settings/{setting_id}` with `{"value": "shadow"}`. On a local install you can
-   instead set `PROACTIVE_MODE_DEFAULT=shadow` in `envs/api.local` and restart; a stored row wins over it. Workspaces
-   are off until their own switch is on, so this alone changes nothing.
+   On a local install you can instead set `PROACTIVE_MODE_DEFAULT=shadow` in `envs/api.local` and restart; a value on
+   the row wins over it. Workspaces are off until their own switch is on, so this alone changes nothing.
 
-2. **The workspace switch.** As an owner or admin of the workspace, in **Settings → Orchestrator → Proactive Auto**,
+2. **The workspace switch.** As an owner or admin of the workspace, in **Settings → Auto → Acting on its own**,
    or:
 
    ```http
@@ -51,7 +52,7 @@ Today's heartbeats keep running unchanged.
    `{"enabled": true, "caps": {"max_model_runs_per_day": 12}}`.
 
 3. **The heartbeats.** Check-ins ride the heartbeat schedule, so something must fire:
-   - Auto's workspace check-in needs the orchestrator heartbeat on (Settings → Orchestrator → Enable Heartbeat) at
+   - Auto's workspace check-in needs the orchestrator heartbeat on (Settings → Auto → Enable Heartbeat) at
      Proactive Behavior Level **Silent** or **Notify Only**.
    - An agent's heartbeat converts by default unless its config has `auto_act` set; set `"mode": "check_in"` explicitly
      with `PUT /api/heartbeat/agents/{agent_id}/config` to convert one that acts. Claude Code agents don't convert.
@@ -95,10 +96,13 @@ From widest to narrowest. Each takes effect at the next run start, without a res
 | `CALIBRATION_ENABLED=false` (restart) | Calibration routes 404, nothing shows |
 | `PROACTIVE_MAX_SUGGESTION_PUSHES_PER_DAY=0` (restart) | No `suggestion_ready` bell rows |
 
-The daily spend limit (`services/daily_spend_guard.py`) also refuses check-ins and Starts when reached. There is
-none by default. A value set on **Settings → Limits** (`llm_cost_audit.spend_ceiling_usd`) wins; otherwise
-`SPEND_CEILING_USD` applies (0 or unset is no limit). A saved value applies within about 30 seconds, with no
-restart. Only credits beyond the trial pay for check-ins on the hosted edition.
+The daily spend limit (`services/daily_spend_guard.py`) also refuses check-ins and Starts once a workspace's spend
+in the spend day reaches it, and only credits beyond the trial pay for check-ins on the hosted edition. There is no
+limit unless an operator sets one. A value set on **Settings → Limits** (`llm_cost_audit.spend_ceiling_usd`, seeded
+empty) wins, and 0 there is no limit; otherwise `SPEND_CEILING_USD` applies (0 or unset is no limit). A saved value
+applies within about 30 seconds, with no restart. The spend day starts at `SPEND_DAY_START_HOUR` in `SPEND_TIMEZONE`.
+A system admin reads the limit in force, where it comes from, the workspace's spend so far and when the spend day ends
+at `GET /api/kpi/daily-spend`.
 
 ## What to watch in the logs
 

@@ -12,6 +12,7 @@ from config import config
 from .base import BaseLLMProvider, LLMResponse, accepts_sampling_params, run_blocking
 from .openai_chat_request import chat_kwargs, tool_calls_from
 from core.llm.no_key import no_key_sentence
+from core.llm.reasoning_request import create_without_refused
 
 try:
     from openai import OpenAI
@@ -82,8 +83,8 @@ class OpenAIProvider(BaseLLMProvider):
                     formatted_tools = self._sanitize_tools(tools, keep_strict=True)
                     kwargs["tools"] = formatted_tools
 
-                return self.client.chat.completions.create(**kwargs)
-            
+                return create_without_refused(self.client.chat.completions.create, kwargs, self.config.model)
+
             try:
                 response = await run_blocking(_call)
             except Exception as e:
@@ -119,7 +120,8 @@ class OpenAIProvider(BaseLLMProvider):
             raise ValueError(no_key_sentence("openai", self.config.model))
         
         try:
-            response = self.client.chat.completions.create(**self._chat_kwargs(messages))
+            response = create_without_refused(
+                self.client.chat.completions.create, self._chat_kwargs(messages), self.config.model)
             
             return LLMResponse(
                 content=response.choices[0].message.content,

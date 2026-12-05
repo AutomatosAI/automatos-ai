@@ -6,7 +6,7 @@
  */
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn() }))
 const toastError = vi.hoisted(() => vi.fn())
@@ -27,13 +27,10 @@ import { resetModelPolicyCache } from '@/hooks/use-model-policy'
 
 const ROUTE = '/api/workspaces/current/orchestrator'
 const REMOVED_LABELS = [/Retry Attempts/, /Concurrent Requests/, /Cache TTL/, /Stop Sequences/, /Request Timeout/]
-const KEPT_LABELS = [/Thinking Level/, /Temperature/, /Max Tokens/, /Top P/, /Frequency Penalty/, /Presence Penalty/]
+const KEPT_LABELS = [/Thinking Level/, /Temperature/, /Max Tokens/]
 
 function llm(): LLMConfig {
-  return {
-    provider: 'openrouter', model_id: 'anthropic/claude-sonnet-5.5', temperature: 0.7, max_tokens: 4000,
-    top_p: 1.0, frequency_penalty: 0.0, presence_penalty: 0.0,
-  }
+  return { provider: 'openrouter', model_id: 'anthropic/claude-sonnet-5.5', temperature: 0.7, max_tokens: 4000 }
 }
 
 function config(): OrchestratorConfig {
@@ -62,7 +59,6 @@ function drawSection() {
       onReset={vi.fn()}
     />,
   )
-  fireEvent.click(screen.getByRole('button', { name: /Advanced Performance Settings/ }))
 }
 
 describe("Auto's LLM section", () => {
@@ -71,7 +67,7 @@ describe("Auto's LLM section", () => {
     for (const label of REMOVED_LABELS) expect(screen.queryByText(label)).toBeNull()
   })
 
-  it('still draws the model, temperature, max tokens, thinking level, Top P and the two penalties', () => {
+  it('still draws the model, temperature, max tokens and thinking level', () => {
     drawSection()
     expect(screen.getByTestId('model-field')).toBeInTheDocument()
     for (const label of KEPT_LABELS) expect(screen.getByText(label)).toBeInTheDocument()

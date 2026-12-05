@@ -113,7 +113,7 @@ Playbooks, packages and plugins Automatos Cloud's review approved. You add them 
   2 agents · 1 Playbook" (a type you hold none of is left out), "Not synced yet", or the last error in plain words.
   While it runs it shows "Syncing with Automatos Cloud…". Then a message says what it brought, themes and items
   together: "2 new, 1 updated from Automatos Cloud", or "Nothing new from Automatos Cloud".
-- **Settings › Automatos Cloud:** the address it syncs from, the last success, the last check, the last error, the
+- **Settings › Cloud sync:** the address it syncs from, the last success, the last check, the last error, the
   last Sync's counts ("2 new, 1 updated, 5 unchanged, 0 refused"), the themes and the items (agents, Playbooks,
   packages, plugins) held here from Automatos Cloud, **Sync now**, and how to turn it off.
 
@@ -190,7 +190,7 @@ notice in this browser.
 The Sync is on by default. The server's operator turns it off by setting `AUTOMATOS_CLOUD_URL=` (empty) in
 `envs/api.local` and restarting the backend. Then:
 
-- the button and Settings › Automatos Cloud disappear;
+- the button and Settings › Cloud sync disappear;
 - the themes and items a Sync already listed stay listed, installed themes keep running from their stored files, and
   synced agents, Playbooks, packages and plugins can still be added, after their review;
 - adding a Cloud theme whose files aren't stored here is refused: "… comes from Automatos Cloud, and this install

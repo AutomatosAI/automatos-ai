@@ -24,7 +24,7 @@ import { useWorkspace } from '@/components/workspace-provider'
 import { canTurnOnSocials } from '@/components/deliverables/socials/socials-status'
 import { useSetWorkspaceSocials } from '@/hooks/use-socials-api'
 
-export const MASTER_OFF_TEXT = 'Socials is not switched on for this platform. The platform\u2019s super-admin turns it on in Settings \u2192 System Settings.'
+export const MASTER_OFF_TEXT = 'Socials is not switched on for this platform. The platform\u2019s super-admin turns it on in Settings \u2192 Socials.'
 export const ASK_AN_ADMIN_TEXT = 'A workspace owner or admin turns Socials on or off.'
 
 export function WorkspaceSocialsCard() {

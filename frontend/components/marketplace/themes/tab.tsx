@@ -19,7 +19,7 @@
  * private uploads and the installed list have their own switches and stay. Until the settings
  * answer, the storefront waits; if they fail, it shows and the server decides.
  *
- * The role decides which controls show (`canManageThemes`); the server enforces every gate and
+ * The role decides which controls show (`isWorkspaceManager`); the server enforces every gate and
  * step-up itself. Both editions: in the local edition the operator is the workspace owner.
  * Radix mounts a tab's content only while it is selected; Themes is the tab the Marketplace opens
  * on, so its listings are asked for as the Marketplace opens. A `?tab=themes&item=&add=1` link,
@@ -28,7 +28,7 @@
  */
 import { useMemo, useRef, useState } from 'react'
 
-import { canManageThemes } from '@/components/settings/themes/theme-labels'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { useWorkspace } from '@/components/workspace-provider'
 import { usePrefersReducedMotion } from '@/hooks/use-media-preferences'
 import { useThemeSettings } from '@/hooks/use-installed-themes'
@@ -55,7 +55,7 @@ interface MarketplaceThemesTabProps {
 
 export function MarketplaceThemesTab({ searchQuery = '', link = null }: MarketplaceThemesTabProps) {
   const { workspace } = useWorkspace()
-  const canManage = canManageThemes(workspace?.role)
+  const canManage = isWorkspaceManager(workspace?.role)
   const settings = useThemeSettings()
   const marketplaceOff = settings.data?.marketplace === MARKETPLACE_SWITCH_OFF
   const waiting = settings.isInitialLoading

@@ -15,7 +15,7 @@
  */
 import { useSearchParams } from 'next/navigation'
 
-import { canManageThemes } from '@/components/settings/themes/theme-labels'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useSystemRoleOptional } from '@/contexts/role-context'
 import { MODELS_MODEL_PARAM } from '@/lib/settings/models-links'
@@ -31,7 +31,7 @@ import { useModelsSummary } from './use-models-summary'
 
 export function ModelsTab() {
   const { workspace, isLoading } = useWorkspace()
-  const canManage = canManageThemes(workspace?.role)
+  const canManage = isWorkspaceManager(workspace?.role)
   const isSystemAdmin = useSystemRoleOptional()?.isAdmin ?? false
   const linkedModel = useSearchParams()?.get(MODELS_MODEL_PARAM) ?? null
   const summary = useModelsSummary()

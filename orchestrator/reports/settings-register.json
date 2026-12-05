@@ -625,18 +625,6 @@
       "advanced": false,
       "category": "orchestrator_llm",
       "changed_by": "operator",
-      "default": "0.0",
-      "env": null,
-      "key": "frequency_penalty",
-      "label": "Auto's default: Repetition penalty",
-      "readers": [],
-      "secret": false,
-      "section": "models"
-    },
-    {
-      "advanced": false,
-      "category": "orchestrator_llm",
-      "changed_by": "operator",
       "default": "8000",
       "env": null,
       "key": "max_tokens",
@@ -670,18 +658,6 @@
       "advanced": false,
       "category": "orchestrator_llm",
       "changed_by": "operator",
-      "default": "0.0",
-      "env": null,
-      "key": "presence_penalty",
-      "label": "Auto's default: New-topic penalty",
-      "readers": [],
-      "secret": false,
-      "section": "models"
-    },
-    {
-      "advanced": false,
-      "category": "orchestrator_llm",
-      "changed_by": "operator",
       "default": "anthropic",
       "env": null,
       "key": "provider",
@@ -707,18 +683,6 @@
       "readers": [
         "orchestrator/core/llm/manager.py"
       ],
-      "secret": false,
-      "section": "models"
-    },
-    {
-      "advanced": false,
-      "category": "orchestrator_llm",
-      "changed_by": "operator",
-      "default": "1.0",
-      "env": null,
-      "key": "top_p",
-      "label": "Auto's default: Top P",
-      "readers": [],
       "secret": false,
       "section": "models"
     },
@@ -824,18 +788,6 @@
       "advanced": false,
       "category": "system_llm",
       "changed_by": "operator",
-      "default": "0.0",
-      "env": null,
-      "key": "frequency_penalty",
-      "label": "System model: Repetition penalty",
-      "readers": [],
-      "secret": false,
-      "section": "models"
-    },
-    {
-      "advanced": false,
-      "category": "system_llm",
-      "changed_by": "operator",
       "default": "8000",
       "env": null,
       "key": "max_tokens",
@@ -867,18 +819,6 @@
       "advanced": false,
       "category": "system_llm",
       "changed_by": "operator",
-      "default": "0.0",
-      "env": null,
-      "key": "presence_penalty",
-      "label": "System model: New-topic penalty",
-      "readers": [],
-      "secret": false,
-      "section": "models"
-    },
-    {
-      "advanced": false,
-      "category": "system_llm",
-      "changed_by": "operator",
       "default": "anthropic",
       "env": null,
       "key": "provider",
@@ -902,18 +842,6 @@
       "readers": [
         "orchestrator/core/llm/manager.py"
       ],
-      "secret": false,
-      "section": "models"
-    },
-    {
-      "advanced": false,
-      "category": "system_llm",
-      "changed_by": "operator",
-      "default": "1.0",
-      "env": null,
-      "key": "top_p",
-      "label": "System model: Top P",
-      "readers": [],
       "secret": false,
       "section": "models"
     },
@@ -1163,13 +1091,14 @@
       "advanced": false,
       "category": "workspace",
       "changed_by": "manager",
-      "default": "medium",
+      "default": "off",
       "env": null,
       "key": "orchestrator.thinking_level",
       "label": "Thinking",
       "readers": [
         "orchestrator/consumers/chatbot/personality.py",
-        "orchestrator/services/orchestrator_auto_agent.py"
+        "orchestrator/services/orchestrator_auto_agent.py",
+        "orchestrator/modules/agents/factory/agent_factory.py"
       ],
       "secret": false,
       "section": "auto"

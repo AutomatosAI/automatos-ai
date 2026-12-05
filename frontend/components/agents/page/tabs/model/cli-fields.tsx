@@ -16,8 +16,8 @@ import {
   DEFAULT_CLI_PROVIDER, providerOptions, type CliAvailability, type RuntimeFields,
 } from '@/components/agents/runtime-section'
 import { CLI_LABEL, CLI_MODEL_HINT, CLI_MODEL_LABEL, CLI_MODEL_PLACEHOLDER } from './model-copy'
-import { READABLE_CLASS, TabPair } from '../../tab-layout'
-import { ReadOnlyValue } from '../../tab-parts'
+import { READABLE_CLASS, TabPair } from '@/components/shared/page/columns'
+import { ReadOnlyValue } from '@/components/shared/page/page-parts'
 import type { SetRuntimeField } from './model-tab-model'
 
 export interface CliFieldsProps {

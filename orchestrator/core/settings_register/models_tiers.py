@@ -1,7 +1,7 @@
 """PRD-293 §4.8: the two LLM tiers' settings (PRD-136), on Models' card for the whole install.
 
 ``orchestrator_llm`` is the platform default for Auto, ``system_llm`` the System model. Both carry
-the same seven settings, built once by ``core/seeds/llm_tier_settings.py``; their provider and
+the same four settings, built once by ``core/seeds/llm_tier_settings.py``; their provider and
 model start from core/llm/defaults' pair (``on_the_default_route``). Auto's tier also carries one
 credential name per provider, drawn in Models' Advanced card.
 """
@@ -10,11 +10,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from core.seeds.llm_tier_route import on_the_default_route
-from core.seeds.llm_tier_settings import (
-    tier_penalty_settings,
-    tier_route_settings,
-    tier_sampling_settings,
-)
+from core.seeds.llm_tier_settings import tier_route_settings, tier_sampling_settings
 from core.settings_register.entry import OPERATOR, SettingEntry, seed_fields
 
 SECTION = "models"
@@ -35,23 +31,16 @@ def tier_settings(category: str, defaults: dict) -> list[dict]:
     return [
         *tier_route_settings(category, defaults),
         *tier_sampling_settings(category, defaults),
-        *tier_penalty_settings(category, defaults),
     ]
 
 
 _AUTO_DEFAULTS = {
     "temperature": "0.7",
     "max_tokens": "8000",
-    "top_p": "1.0",
-    "frequency_penalty": "0.0",
-    "presence_penalty": "0.0",
 }
 _SYSTEM_DEFAULTS = {
     "temperature": "0.3",  # lower than Auto: internal tasks favour consistency
     "max_tokens": "8000",
-    "top_p": "1.0",
-    "frequency_penalty": "0.0",
-    "presence_penalty": "0.0",
 }
 
 _LABELS = {
@@ -59,13 +48,10 @@ _LABELS = {
     "model": "Model",
     "temperature": "Temperature",
     "max_tokens": "Longest reply",
-    "top_p": "Top P",
-    "frequency_penalty": "Repetition penalty",
-    "presence_penalty": "New-topic penalty",
 }
 _TIER_NAMES = {ORCHESTRATOR_LLM: "Auto's default", SYSTEM_LLM: "System model"}
 
-# The files that read each tier's key. Top P and the two penalties have none (PRD-293 D18).
+# The files that read each tier's key. A tier carries no top P or penalty (PRD-293 D18).
 _READERS = {
     ORCHESTRATOR_LLM: {
         "provider": (_CONFIG, _MANAGER, _FACTORY, "orchestrator/core/llm/auto_model_sync.py",

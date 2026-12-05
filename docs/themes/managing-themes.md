@@ -43,7 +43,7 @@ The following files were used as context for generating this page:
 
 </details>
 
-This page is for workspace owners and admins. Everything here is in **Settings › Appearance › Themes**: the installed
+This page is for workspace owners and admins. Everything here is in **Settings › Themes**: the installed
 list, with each theme's actions, and the workspace's theme settings under it. The Marketplace's **Themes** tab shows the
 same installed list under **Installed in this workspace**.
 

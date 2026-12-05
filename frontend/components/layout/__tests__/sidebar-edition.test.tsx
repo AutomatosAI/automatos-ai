@@ -10,7 +10,8 @@
  * module's entry takes the served icon and the default colour), an admin's own icon through the
  * served icon_key, the Chat History button, collapsing on click, and its own Docs and Settings
  * links at the foot (Settings for everyone). What changes: it says "Command Centre", and an entry
- * is active on its sub-pages through the one resolver.
+ * is active on its sub-pages through the one resolver; Settings is lit on every section address
+ * (PRD-293 §4.4).
  */
 import React from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -151,7 +152,22 @@ describe('the classic rail draws the served menu', () => {
     const { container } = await renderSidebar(menuWithout(CORE_MENU, ['settings', 'docs']))
     expect(container.querySelector('a[href="https://docs.automatos.app"]')).toHaveAttribute('target', '_blank')
     expect(container.querySelector('a[href="/settings"]')).not.toBeNull()
-    expect(screen.getByText('Profile, API keys, preferences')).toBeInTheDocument()
+    expect(screen.getByText('Your profile, the workspace and the install')).toBeInTheDocument()
+  })
+
+  it.each(['/settings', '/settings/profile', '/settings/api-keys', '/settings/cloud-sync'])(
+    'marks its Settings link active on %s (PRD-293 §4.4)',
+    async (pathname) => {
+      nav.pathname = pathname
+      const { container } = await renderSidebar(CORE_MENU)
+      expect(container.querySelector('a[href="/settings"]')).toHaveClass('bg-primary/10')
+    },
+  )
+
+  it('leaves its Settings link unlit off Settings', async () => {
+    nav.pathname = '/settings-elsewhere'
+    const { container } = await renderSidebar(CORE_MENU)
+    expect(container.querySelector('a[href="/settings"]')).not.toHaveClass('bg-primary/10')
   })
 
   it('says so and offers to try again when no menu could be loaded and none is kept', async () => {

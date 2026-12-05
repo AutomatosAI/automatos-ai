@@ -4,12 +4,15 @@
 row the register seeds under the same category and key is equal to it: default, type, description,
 whether required, validation (present or not) and whether sensitive.
 
-Three rows changed on purpose, and only these:
+These rows changed on purpose, and only these:
 
 * ``api_rate_limiting.requests_per_window`` and ``window_seconds`` are replaced by the two limits
   under the names of what they limit (US-202): ``requests_per_minute`` and
   ``server_key_requests_per_minute``.
 * ``system_logging.log_format`` now says what logging accepts: ``text`` (the default) or ``json``.
+* ``top_p``, ``frequency_penalty`` and ``presence_penalty`` of ``orchestrator_llm`` and ``system_llm``
+  are no longer seeded (US-117, D18): no request read them, so each model uses its provider's own
+  defaults for the three.
 
 One row is new: ``proactive.mode`` (US-413), seeded empty so ``PROACTIVE_MODE_DEFAULT`` still decides.
 
@@ -284,6 +287,12 @@ BEFORE = [
 ]
 
 RENAMED = {("api_rate_limiting", "requests_per_window"), ("api_rate_limiting", "window_seconds")}
+# US-117 (D18): nothing read them; a request uses the provider's own defaults for the three.
+REMOVED = {
+    (tier, key)
+    for tier in ("orchestrator_llm", "system_llm")
+    for key in ("top_p", "frequency_penalty", "presence_penalty")
+}
 CORRECTED = {("system_logging", "log_format")}
 ADDED = {
     ("api_rate_limiting", "requests_per_minute"),
@@ -302,14 +311,15 @@ def test_before_holds_the_sixty_two_rows_the_seed_list_wrote():
 
 def test_the_register_seeds_the_same_places_but_the_named_changes():
     seeded = set(_by_place(seed_rows()))
-    assert seeded == (set(_by_place(BEFORE)) - RENAMED) | ADDED
+    assert REMOVED <= set(_by_place(BEFORE))
+    assert seeded == (set(_by_place(BEFORE)) - RENAMED - REMOVED) | ADDED
     assert len(seed_rows()) == len(seeded)
 
 
 def test_every_unchanged_row_is_seeded_field_by_field_as_before():
     after = _by_place(seed_rows())
     for place, row in _by_place(BEFORE).items():
-        if place in RENAMED | CORRECTED:
+        if place in RENAMED | CORRECTED | REMOVED:
             continue
         assert after[place] == row, place
 

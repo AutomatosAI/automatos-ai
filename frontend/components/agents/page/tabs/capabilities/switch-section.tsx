@@ -5,8 +5,8 @@ import { Coins } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { Badge } from '@/components/ui/badge'
-import { LoadFailed, SECTION_HEADING } from '../../tab-parts'
-import { READABLE_CLASS, TileGrid } from '../../tab-layout'
+import { LoadFailed, SECTION_HEADING } from '@/components/shared/page/page-parts'
+import { READABLE_CLASS, TileGrid } from '@/components/shared/page/columns'
 import { LOADING, assignedCount, tokenEstimate } from './capabilities-copy'
 import type { SwitchListRead } from './use-switch-list'
 

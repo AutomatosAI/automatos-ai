@@ -612,15 +612,15 @@ def test_the_hosted_services_route_is_mounted_and_in_the_manifest():
     assert {"method": "GET", "path": "/api/hosted-services"} in manifest["routes"]
 
 
-def test_auto_names_the_automatos_cloud_tab_in_an_organisation_only_while_it_syncs(monkeypatch):
+def test_auto_names_the_cloud_sync_section_in_an_organisation_only_while_it_syncs(monkeypatch):
     from modules.context.sections import product_facts as facts
 
     _switch(monkeypatch, "enterprise", revocations="true", items="false")
-    assert facts.CLOUD_SYNC_TAB not in facts.edition_facts()
+    assert facts.CLOUD_SYNC_SECTION not in facts.edition_facts()
     _switch(monkeypatch, "enterprise", revocations="true", sync="true")
-    tabs = facts.organisation_settings_tabs(cloud_sync_on=True)
-    assert tabs[-1] == facts.CLOUD_SYNC_TAB and tabs[:-1] == facts.organisation_settings_tabs()
-    assert f"Settings has these tabs: {', '.join(tabs)}." in facts.edition_facts()
+    operator = facts.operator_sections(session_mode=False, cloud_sync_on=True)
+    assert operator[-2:] == (facts.CLOUD_SYNC_SECTION, facts.ABOUT_SECTION)
+    assert f"The install's operator also has: {', '.join(operator)}." in facts.edition_facts()
 
 
 # --------------------------------------------------------------------------- local and saas are unchanged

@@ -5,8 +5,10 @@
   workspace setting, every segment of its path; for a key built at read time from a prefix
   (``credential_name_{provider}``), the prefix as the reader builds it.
 * The committed dump (``reports/settings-register.json``) is the register, compared as parsed data.
-* Every entry's section is one of the 24 (``core/settings_register/sections.py``, the backend's one
-  copy of ``SETTINGS_SECTION_IDS``); no two entries share category and key; a secret names no default.
+* Every entry's section is one of the 24 (``core/settings_register/sections.py``, which takes the
+  backend's one copy of ``SETTINGS_SECTION_IDS`` from ``core/settings_links.py``); no two entries share
+  category and key; a secret names no default.
+* Top P and the two penalties of both model tiers have no entry and are not in the dump (US-117).
 * The entries nothing reads are exactly the ones listed here (PRD-293 §8): a new one fails until it
   is named, and a listed one that gains a reader fails until it leaves the list.
 
@@ -43,16 +45,18 @@ SEEDED_BY_REVISIONS = (
     ("composio", "denied_actions"),
 )
 
-# Seeded settings no file reads today (PRD-293 D14, D18).
+# Seeded settings no file reads today (PRD-293 D14).
 READ_BY_NOTHING = {
-    ("orchestrator_llm", "top_p"),
-    ("orchestrator_llm", "frequency_penalty"),
-    ("orchestrator_llm", "presence_penalty"),
-    ("system_llm", "top_p"),
-    ("system_llm", "frequency_penalty"),
-    ("system_llm", "presence_penalty"),
     ("embeddings", "rerank_enabled"),
 }
+
+# Settings that left the register with nothing reading them: top P and the two penalties of both model
+# tiers (PRD-293 D18, US-117).
+LEFT_THE_REGISTER = tuple(
+    (tier, key)
+    for tier in ("orchestrator_llm", "system_llm")
+    for key in ("top_p", "frequency_penalty", "presence_penalty")
+)
 
 
 class _Query:
@@ -138,6 +142,13 @@ def test_each_reader_file_holds_the_settings_name(category, key, reader):
 
 def test_the_entries_nothing_reads_are_exactly_the_known_ones():
     assert {(e.category, e.key) for e in REGISTER if not e.readers} == READ_BY_NOTHING
+
+
+@pytest.mark.parametrize("place", LEFT_THE_REGISTER, ids=".".join)
+def test_top_p_and_the_penalties_have_no_entry_and_are_not_in_the_dump(place):
+    assert entry_for(*place) is None
+    committed = json.loads(DUMP_PATH.read_text(encoding="utf-8"))
+    assert place not in {(s["category"], s["key"]) for s in committed["settings"]}
 
 
 def test_the_committed_dump_is_the_register():

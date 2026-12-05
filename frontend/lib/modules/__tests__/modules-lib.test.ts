@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   ALLOWED_BASIS_LABELS,
+  MODULES_SETTINGS_HREF,
   NOT_READY_HERE,
   ROLE_HAS_NO_ACCESS,
   SWITCH_OFF_NOTHING_DELETED,
@@ -110,5 +111,9 @@ describe('the rules behind the words (labels.ts, parts.ts)', () => {
 
   it('makes the id from the page address', () => {
     expect(moduleIdOf('automatos', 'example')).toBe('automatos.example')
+  })
+
+  it('links to Settings → Modules at its own address (PRD-293 §4.3)', () => {
+    expect(MODULES_SETTINGS_HREF).toBe('/settings/modules')
   })
 })

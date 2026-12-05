@@ -2,8 +2,8 @@
 
 * For a hosted system admin on a plan that shows everything, the document equals a literal:
   every field of every entry is written out here, so a change to the menu is a visible diff.
-* Core decides who sees an entry, with the browser's results until now: a member who is not a
-  system admin sees neither Workspace Admin nor Settings; the local edition has no Team and no
+* Core decides who sees an entry: a member who is not a system admin sees no Workspace Admin, and
+  sees Settings (PRD-293 §4.4); the local edition has no Team and no
   Workspace Admin; enterprise has Team and no Workspace Admin; a plan hides Team or Analytics
   only by saying false, and a plan that says nothing hides nothing. A group left empty is not sent.
 * ``match`` gives the answers ``resolveActiveMenuId`` gives (``frontend/lib/studio-menu.ts``) for
@@ -119,7 +119,7 @@ EVERYTHING = {
     ],
     "footer": [
         _entry("docs", "Docs", "Docs", None, "https://docs.automatos.app", "book-open", None, [], external=True),
-        _entry("settings", "Settings", "Settings", "Profile, API keys, preferences", "/settings",
+        _entry("settings", "Settings", "Settings", "Your profile, the workspace and the install", "/settings",
                "settings", "nav_settings", ["/settings"]),
     ],
 }
@@ -192,10 +192,21 @@ def test_core_serves_studios_eleven_entries_in_studios_order(monkeypatch):
 
 
 @pytest.mark.parametrize("edition", ["saas", "local", "enterprise"])
-def test_a_member_who_is_not_a_system_admin_sees_neither_workspace_admin_nor_settings(monkeypatch, edition):
+def test_a_member_who_is_not_a_system_admin_sees_settings_and_not_workspace_admin(monkeypatch, edition):
+    """PRD-293 §4.4: every member has at least Settings' You group, so the entry is served to all."""
     menu = _menu(monkeypatch, edition, system_role="user")
     assert "admin" not in _ids(menu)
-    assert _footer_ids(menu) == ["docs"]
+    assert _footer_ids(menu) == ["docs", "settings"]
+    assert menu["footer"] == EVERYTHING["footer"]
+
+
+def test_settings_carries_no_sub_entries_and_is_active_under_every_section_address(monkeypatch):
+    """PRD-293 §4.4: the section list is drawn in the page, where each section has its own gate."""
+    menu = _menu(monkeypatch, "saas", system_role="user")
+    (settings,) = [entry for entry in menu["footer"] if entry["id"] == "settings"]
+    assert "children" not in settings
+    for path in ("/settings", "/settings/profile", "/settings/prompts", "/settings/cloud-sync"):
+        assert _active_id(menu, path) == "settings"
 
 
 def test_the_local_edition_has_no_team_and_no_workspace_admin(monkeypatch):

@@ -1,6 +1,6 @@
 """prd293_w2_limit_keys_20261205: the request limits start unset under their new names (PRD-293 US-202).
 
-* The revision chains onto ``prd293_w1_spend_limit_20261205`` and sits under the one head; both head
+* The revision chains onto ``prd293_w2_sampling_rows_20261205`` and sits under the one head; both head
   pins name it.
 * Every statement uses bound parameters; the downgrade does nothing.
 * On Postgres (a database ``create_all`` built), inside a transaction rolled back at the end, run twice:
@@ -25,7 +25,7 @@ from core.auth.request_limits import limit_applies, requests_per_minute, server_
 from core.settings_register import resolver
 from tests.test_prd293_w1_dead_settings_migration import ORCH, VERSIONS, _ancestors, _parents, _revisions
 
-REVISION, PARENT = "prd293_w2_limit_keys_20261205", "prd293_w1_spend_limit_20261205"
+REVISION, PARENT = "prd293_w2_limit_keys_20261205", "prd293_w2_sampling_rows_20261205"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 MIGRATION_LOGGER = "alembic.runtime.migration"
 LIMITS, SPEND = "api_rate_limiting", "llm_cost_audit"

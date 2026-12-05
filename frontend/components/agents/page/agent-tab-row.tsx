@@ -41,7 +41,8 @@ export function dropPointerFocus(event: MouseEvent<HTMLAnchorElement>): void {
 export interface AgentTabRowProps {
   readonly agentId: number
   readonly tab: AgentPageTab
-  readonly dirtyTabs: readonly AgentPageTab[]
+  /** The ids of the tabs with unsaved changes (the page draft's dirty areas). */
+  readonly dirtyTabs: readonly string[]
 }
 
 export function AgentTabRow({ agentId, tab, dirtyTabs }: AgentTabRowProps) {

@@ -24,7 +24,8 @@ logger = logging.getLogger(__name__)
 INTERRUPTED = "The AI provider's stream ended early. Ask again."
 # The log's ``why`` for a stream that ended with no stop reason (its body was cut short).
 NO_STOP_REASON = "no stop reason"
-# The SDK's stream event that carries a text delta (``anthropic.lib.streaming.TextEvent``).
+# The SDK's stream event that carries a text delta (``anthropic.lib.streaming.TextEvent``): the
+# only one handed on. ``ThinkingEvent`` ("thinking") and ``SignatureEvent`` ("signature") are not.
 TEXT_EVENT = "text"
 # The packages whose errors are a provider's or a transport's own words: only theirs are logged
 # as ``detail``. Any other error (the SDK's "unable to parse tool JSON" is a plain ValueError)
@@ -89,7 +90,10 @@ def read_stream(open_stream: Callable[[], Any], emit: Callable[[str], None], sto
     """Read one Messages stream to its end in the calling (worker) thread.
 
     ``open_stream()`` returns the SDK's stream manager; entering it makes the request, and an
-    error there is the SDK's own (as ``create`` raises it). Each text delta goes to ``emit``.
+    error there is the SDK's own (as ``create`` raises it). Each text delta goes to ``emit``; a
+    thinking model's thinking and signature deltas (the SDK's ``thinking`` and ``signature``
+    events) never do: they stay in the accumulated message, whose thinking blocks
+    ``to_response`` may keep for the next tool round (PRD-293 US-206).
     Returns ``to_response(final message)``; None when ``stopped()`` said to stop. Leaving the
     ``with`` closes the response (which ends the generation), never the client: the client may
     be shared between calls (``LLM_CLIENT_REUSE``).

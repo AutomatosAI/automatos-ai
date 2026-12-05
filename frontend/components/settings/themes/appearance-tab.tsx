@@ -16,12 +16,12 @@ import { useThemeSettings } from '@/hooks/use-installed-themes'
 
 import { InstallTheme } from './install-theme'
 import { InstalledList } from './installed-list'
-import { canManageThemes } from './theme-labels'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { ThemeSettingsCard } from './theme-settings'
 
 export function AppearanceTab() {
   const { workspace } = useWorkspace()
-  const canManage = canManageThemes(workspace?.role)
+  const canManage = isWorkspaceManager(workspace?.role)
   const settings = useThemeSettings()
 
   return (

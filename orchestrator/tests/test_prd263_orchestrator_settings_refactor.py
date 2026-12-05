@@ -98,7 +98,6 @@ def test_the_first_invalid_field_wins_in_the_old_order():
 def test_auto_llm_view_fills_the_same_defaults():
     assert auto.auto_llm_view({}) == {
         "provider": DEFAULT_LLM_PROVIDER, "model_id": DEFAULT_LLM_MODEL, "temperature": 0.7, "max_tokens": 4000,
-        "top_p": 1.0, "frequency_penalty": 0.0, "presence_penalty": 0.0,
         "fallback_model_id": None, "follows_install_default": False,
     }
 
