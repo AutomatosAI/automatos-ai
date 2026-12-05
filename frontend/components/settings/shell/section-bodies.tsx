@@ -2,7 +2,7 @@
 
 /**
  * PRD-293 §4.2, Wave 4 — what each Settings section draws: one component per section, from its own folder
- * (sections/<name>/), rebuilt on the Settings parts, except Prompts, which is still today's tab. Each rebuilt
+ * (sections/<name>/), rebuilt on the Settings parts. Each rebuilt
  * section draws its own read-only rows and, for the operator, its own cards "For the whole install", never inside
  * a read-only part. Where §4.2 sends a part of an old tab elsewhere, it is drawn there: Orchestrator is Auto;
  * Pause suggestions, the person's own, is on Notifications (US-113); the System Settings sub-tabs are Platform
@@ -30,6 +30,7 @@ import { ModulesSection } from '@/components/settings/sections/modules/modules-s
 import { NotificationsSection } from '@/components/settings/sections/notifications/notifications-section'
 import { PhonesDevicesSection } from '@/components/settings/sections/phones-devices/phones-devices-section'
 import { ProfileSection } from '@/components/settings/sections/profile/profile-section'
+import { PromptsSection } from '@/components/settings/sections/prompts/prompts-section'
 import { SessionModeSection } from '@/components/settings/sections/session-mode/session-mode-section'
 import { SocialsSection } from '@/components/settings/sections/socials/socials-section'
 import { ThemeSection } from '@/components/settings/sections/theme/theme-section'
@@ -37,7 +38,6 @@ import { ThemesSection } from '@/components/settings/sections/themes/themes-sect
 import { VoiceSection } from '@/components/settings/sections/voice/voice-section'
 import { WebhooksSection } from '@/components/settings/sections/webhooks/webhooks-section'
 import { WidgetSection } from '@/components/settings/sections/widget/widget-section'
-import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
 export interface SectionBodyProps {
@@ -64,7 +64,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   'api-keys': ApiKeysSection,
   webhooks: WebhooksSection,
   widget: WidgetSection,
-  prompts: SystemPromptsTab,
+  prompts: PromptsSection,
   limits: LimitsSection,
   logging: LoggingSection,
   'blocked-actions': BlockedActionsSection,
@@ -80,7 +80,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
   'profile', 'notifications', 'phones-devices', 'theme', 'auto', 'models', 'modules', 'themes', 'billing',
-  'channels', 'credentials', 'voice', 'socials', 'api-keys', 'webhooks', 'widget', 'limits', 'logging',
+  'channels', 'credentials', 'voice', 'socials', 'api-keys', 'webhooks', 'widget', 'prompts', 'limits', 'logging',
   'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
 ])
 

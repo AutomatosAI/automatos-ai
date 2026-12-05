@@ -1,0 +1,107 @@
+'use client'
+
+/**
+ * PRD-294 §4.8 (US-206, US-207) — a prompt opened in place (`/settings/prompts?prompt=<slug>`), the main column:
+ * a link back, its name and what it does, then its text (saved with the section's Save, as a new draft), Compare,
+ * its versions and its test cases. With `&run=<id>` the run's result is shown instead; the text stays mounted,
+ * hidden, so an unsaved edit is kept and leaving still asks. The versions are read once; when that read fails,
+ * nothing is drawn to change, and Retry reads again.
+ */
+import { useState } from 'react'
+
+import { SkeletonCard } from '@/components/shared/page/load-states'
+import type { PromptVersion, StoredPrompt } from '@/lib/api/system-prompts'
+import { cn } from '@/lib/utils'
+
+import { CompareCard } from './compare-card'
+import { VERSIONS_FAILED } from './copy'
+import { PromptActions } from './prompt-actions'
+import { PromptBackLink } from './prompt-back-link'
+import { isRunActive, liveVersion, newestDraft, promptsHref } from './prompt-model'
+import { usePromptRuns, usePromptVersions } from './prompt-queries'
+import { PromptTextCard } from './prompt-text-card'
+import { ReasonDialog } from './reason-dialog'
+import type { ReasonTarget } from './reason-target'
+import { FailedLine } from './status-lines'
+import { TestCasesCard } from './test-cases-card'
+import { TestRunPanel } from './test-run-panel'
+import { TestStartDialog } from './test-start-dialog'
+import { usePromptText } from './use-prompt-text'
+import type { TestRunState } from './use-test-run'
+import { VersionsCard } from './versions-card'
+
+export interface PromptOpenProps {
+  readonly prompt: StoredPrompt
+  /** The run shown in place of the text, from the address; null: none. */
+  readonly runId: string | null
+  readonly run: TestRunState
+  readonly readOnly: boolean
+}
+
+function Head({ prompt }: { readonly prompt: StoredPrompt }) {
+  return (
+    <header className="flex flex-col gap-3.5" data-testid="prompt-open-head">
+      <PromptBackLink />
+      <div className="flex flex-col gap-1.5">
+        <h2 className="m-0 font-serif text-[22px] font-medium leading-tight text-foreground">{prompt.display_name}</h2>
+        {prompt.description && <p className="m-0 max-w-[68ch] text-sm leading-normal text-muted-foreground">{prompt.description}</p>}
+      </div>
+    </header>
+  )
+}
+
+interface ReadyProps {
+  readonly prompt: StoredPrompt
+  readonly versions: readonly PromptVersion[]
+  readonly hidden: boolean
+  readonly readOnly: boolean
+}
+
+function OpenReady({ prompt, versions, hidden, readOnly }: ReadyProps) {
+  const draft = newestDraft(versions)
+  const from = draft ?? liveVersion(versions)
+  const text = usePromptText(prompt.id, from?.content ?? prompt.active_content ?? '')
+  const runs = usePromptRuns(prompt.id)
+  const [comparing, setComparing] = useState(false)
+  const [asking, setAsking] = useState<ReasonTarget | null>(null)
+  const [testing, setTesting] = useState<PromptVersion | null>(null)
+  const active = runs.data?.find((run) => isRunActive(run.state))
+  const actions = (
+    <PromptActions
+      hasDraft={draft !== undefined} dirty={text.dirty} canCompare={versions.length > 1} comparing={comparing}
+      runningHref={active ? promptsHref(prompt.slug, active.id) : null}
+      onTest={() => setTesting(draft ?? null)}
+      onMakeLive={() => setAsking(draft ? { action: 'make_live', version: draft } : null)}
+      onCompare={() => setComparing((open) => !open)}
+    />
+  )
+  return (
+    <div hidden={hidden} className={cn('flex-col gap-4', hidden ? 'hidden' : 'flex')} data-testid="prompt-editor">
+      <PromptTextCard names={prompt.placeholders} from={from} text={text} readOnly={readOnly} actions={actions} />
+      {comparing && <CompareCard promptId={prompt.id} versions={versions} />}
+      <VersionsCard
+        promptId={prompt.id} slug={prompt.slug} versions={versions} readOnly={readOnly}
+        onRollBack={(version) => setAsking({ action: 'roll_back', version })}
+      />
+      <TestCasesCard promptId={prompt.id} placeholders={prompt.placeholders} readOnly={readOnly} />
+      <ReasonDialog promptId={prompt.id} target={asking} liveNumber={prompt.active_version_number} onClose={() => setAsking(null)} />
+      <TestStartDialog promptId={prompt.id} slug={prompt.slug} version={testing} onClose={() => setTesting(null)} />
+    </div>
+  )
+}
+
+export function PromptOpen({ prompt, runId, run, readOnly }: PromptOpenProps) {
+  const versions = usePromptVersions(prompt.id)
+  const showingRun = runId !== null
+  return (
+    <div className="flex flex-col gap-4" data-testid={`prompt-open-${prompt.slug}`}>
+      <Head prompt={prompt} />
+      {showingRun && <TestRunPanel state={run} promptName={prompt.display_name} />}
+      {versions.data && <OpenReady prompt={prompt} versions={versions.data} hidden={showingRun} readOnly={readOnly} />}
+      {!versions.data && versions.isError && !showingRun && (
+        <FailedLine text={VERSIONS_FAILED} onRetry={() => { void versions.refetch() }} testId="prompt-versions-failed" />
+      )}
+      {!versions.data && !versions.isError && !showingRun && <SkeletonCard />}
+    </div>
+  )
+}

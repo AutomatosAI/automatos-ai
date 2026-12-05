@@ -1,6 +1,6 @@
 /**
  * PRD-293 §4.2, Wave 4 — which component each Settings section draws (US-404, US-405, US-407, US-410): Credentials,
- * Auto, Models, Limits and Logging draw their rebuilt sections, each given whether the person is the operator and
+ * Auto, Models, Limits, Logging and Prompts draw their rebuilt sections, each given whether the person is the operator and
  * whether they only read; each is listed as rebuilt, so the shell draws no read-only wrapper round it; Credentials
  * has its head action, the others none. The page test stands in for this file's module, so the mapping is tested
  * here. Every section module is a stand-in: each has its own tests.
@@ -56,6 +56,11 @@ vi.mock('@/components/settings/sections/modules/modules-section', () => ({ Modul
 vi.mock('@/components/settings/sections/notifications/notifications-section', () => ({ NotificationsSection: () => null }))
 vi.mock('@/components/settings/sections/phones-devices/phones-devices-section', () => ({ PhonesDevicesSection: () => null }))
 vi.mock('@/components/settings/sections/profile/profile-section', () => ({ ProfileSection: () => null }))
+vi.mock('@/components/settings/sections/prompts/prompts-section', () => ({
+  PromptsSection: ({ isOperator, readOnly }: StubProps) => (
+    <div data-testid="drawn-prompts" data-operator={String(isOperator)} data-read-only={String(readOnly)} />
+  ),
+}))
 vi.mock('@/components/settings/sections/session-mode/session-mode-section', () => ({ SessionModeSection: () => null }))
 vi.mock('@/components/settings/sections/socials/socials-section', () => ({ SocialsSection: () => null }))
 vi.mock('@/components/settings/sections/theme/theme-section', () => ({ ThemeSection: () => null }))
@@ -63,7 +68,6 @@ vi.mock('@/components/settings/sections/themes/themes-section', () => ({ ThemesS
 vi.mock('@/components/settings/sections/voice/voice-section', () => ({ VoiceSection: () => null }))
 vi.mock('@/components/settings/sections/webhooks/webhooks-section', () => ({ WebhooksSection: () => null }))
 vi.mock('@/components/settings/sections/widget/widget-section', () => ({ WidgetSection: () => null }))
-vi.mock('@/components/settings/SystemPromptsTab', () => ({ SystemPromptsTab: () => null }))
 
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
@@ -75,6 +79,7 @@ const JOINED: readonly (readonly [SettingsSectionId, string])[] = [
   ['models', 'drawn-models'],
   ['limits', 'drawn-limits'],
   ['logging', 'drawn-logging'],
+  ['prompts', 'drawn-prompts'],
 ]
 
 afterEach(cleanup)
@@ -95,11 +100,11 @@ describe('the rebuilt sections joined in round 2', () => {
     expect(REBUILT_SECTIONS.has(id)).toBe(true)
   })
 
-  it('Credentials has its head action; Auto, Models, Limits and Logging have none', () => {
+  it('Credentials has its head action; Auto, Models, Limits, Logging and Prompts have none', () => {
     render(<>{sectionHeadAction({ id: 'credentials', isOperator: false, readOnly: false })}</>)
     expect(screen.getByTestId('drawn-credentials-head-action')).toHaveAttribute('data-read-only', 'false')
 
-    for (const id of ['auto', 'models', 'limits', 'logging'] as const) {
+    for (const id of ['auto', 'models', 'limits', 'logging', 'prompts'] as const) {
       expect(sectionHeadAction({ id, isOperator: true, readOnly: false })).toBeNull()
     }
   })
