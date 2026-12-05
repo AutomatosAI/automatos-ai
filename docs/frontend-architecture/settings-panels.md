@@ -2,7 +2,7 @@
 
 This page lists what each Settings section draws and which API routes it reads and writes. The shell, the groups, the addresses and who sees what are in [Settings UI](settings-ui.md).
 
-`frontend/components/settings/shell/section-bodies.tsx` maps each section to its component. A section rebuilt on the Settings parts lives in its own folder, `frontend/components/settings/sections/<section>/`, and exports one `<Name>Section`. `frontend/components/settings/shell/install-bodies.tsx` holds the two Platform bodies not yet rebuilt, Limits and Logging. Each section draws its own cards "For the whole install". All calls go through `apiClient` or a hook that uses it.
+`frontend/components/settings/shell/section-bodies.tsx` maps each section to its component. A section rebuilt on the Settings parts lives in its own folder, `frontend/components/settings/sections/<section>/`, and exports one `<Name>Section`. Each section draws its own cards "For the whole install" for the operator. All calls go through `apiClient` or a hook that uses it.
 
 ## Sections
 
@@ -25,8 +25,8 @@ This page lists what each Settings section draws and which API routes it reads a
 | Webhooks | `WebhooksSection` (`sections/webhooks/`) | No call of its own: it reads `webhook_url` from `GET /api/workspaces/current` through the workspace provider (sent to managers only). No writes. |
 | Widget | `WidgetSection` (`sections/widget/`) | `GET /api/sites`; `PATCH /api/sites/{id}/settings`; `POST /api/sites/{id}/callback/test`; `GET /api/channels`; `GET /api/shopify/sync/status`; `POST /api/shopify/sync/products/start`; `GET /api/shopify/sync/orders/status`; `POST /api/shopify/sync/orders/start`. A workspace with one site opens it at once; `?sites=all` shows the list. |
 | Prompts | `SystemPromptsTab` | `/api/admin/prompts`, `/api/admin/prompts/categories`, `/api/admin/prompts/{id}/versions`, `.../rollback`, `.../versions/{versionId}/activate`. |
-| Limits | `LimitsBody`: `APIRateLimitingSettingsTab` | `/api/system-settings`, category `api_rate_limiting`. |
-| Logging | `LoggingBody`: `SystemLoggingSettingsTab` | `/api/system-settings`, category `system_logging`. |
+| Limits | `LimitsSection` (`sections/limits/`) | `GET /api/system-settings/by-category` (`llm_cost_audit.spend_ceiling_usd`, `api_rate_limiting.requests_per_minute`, `api_rate_limiting.server_key_requests_per_minute`); `GET /api/kpi/daily-spend` (the spend bar); `POST /api/system-settings/bulk-update` (Save: the changed rows only, each marked `set_here`); `POST /api/system-settings/reset-to-defaults?category&key` (one row; Reset this section resets the rows set here one at a time). |
+| Logging | `LoggingSection` (`sections/logging/`) | `GET /api/system-settings/by-category` (`system_logging.log_level`, `system_logging.log_format`); `POST /api/system-settings/bulk-update` (the level, when changed, marked `set_here`); `POST /api/system-settings/reset-to-defaults?category&key` (the level). The format is read-only: only the environment sets it. |
 | Blocked actions | `BlockedActionsSection` (`sections/blocked-actions/`) | `GET /api/system-settings/by-category`; `POST /api/system-settings/bulk-update` (one row); `POST /api/system-settings/reset-to-defaults?category=composio`. The side column says who last saved the list and when (`set_at`, `set_by_name`). |
 | Icons | `IconsSection` (`sections/icons/`) | `GET` and `PUT /api/system/config/{key}` (`active_icon_style`, `system_icon_mappings`). |
 | Session mode | `SessionModeSection` (`sections/session-mode/`) | `GET /health`; `GET /api/v1/cli-hosts`; `GET` and `PUT /api/v1/cli-hosts/settings`; `POST /api/v1/cli-hosts/pairing-codes`. |
@@ -60,9 +60,13 @@ The side column's "Reset the install’s model settings" resets the three catego
 
 ## Install-wide settings
 
-`use-system-settings.ts` reads `GET /api/system-settings/by-category` once per mount. It writes with `POST /api/system-settings/bulk-update` and resets with `POST /api/system-settings/reset-to-defaults`. Secret rows are never sent by a section's Save. The client for these routes is `frontend/lib/api/system-settings.ts`.
+The client for `/api/system-settings` is `frontend/lib/api/system-settings.ts`. Each section that draws install rows reads them and writes only the rows a person changed, each marked `set_here` so that a value typed on a row not yet set here (even the value it shows) becomes "Set here". A secret row is saved on its own, never by a section's Save.
 
-Limits and Logging each mount alone and read the rows for their own category. Blocked actions and the Socials section's operator card read the same rows through `use-system-settings.ts` and save or reset only their own category. Voice's operator card reads for itself (`sections/voice/use-install-voice.ts`). Prompts and Icons read for themselves.
+- Limits and Logging read their rows through `sections/limits/install-rows.ts` (one query per section). A row's Reset is the one-row reset route; Reset this section resets the rows set here one at a time.
+- Models' operator cards, Voice's and Socials' operator cards and Blocked actions read the rows through `shell/use-system-settings.ts`, which only reads (`GET /api/system-settings/by-category`) and offers the rows by category. Each writes for itself.
+- Prompts and Icons read for themselves.
+
+What each Limits row means while nobody has set it here follows the server: the daily spend limit is no limit; the per-address limit applies only while the policy plane is on (the row says so, in the server's sentence where the row carries one); a server key's ceiling always applies, so the row shows the value in force.
 
 ## Notes
 
@@ -73,7 +77,6 @@ Limits and Logging each mount alone and read the rows for their own category. Bl
 ## Files
 
 - `frontend/components/settings/shell/section-bodies.tsx`
-- `frontend/components/settings/shell/install-bodies.tsx`
 - `frontend/components/settings/shell/use-system-settings.ts`
 - `frontend/lib/api/system-settings.ts`
 - `frontend/lib/settings/sections.ts`

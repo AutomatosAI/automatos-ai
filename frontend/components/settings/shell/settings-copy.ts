@@ -10,8 +10,6 @@ export const SWITCH_SECTION = 'Switch section'
 export const BACK_TO_SETTINGS = 'Settings'
 export const LOADING_SETTINGS = 'Loading settings…'
 export const SEARCH_HINT = 'Enter opens the selected result. Esc clears the search.'
-export const FOR_THE_WHOLE_INSTALL = 'For the whole install'
-export const INSTALL_CARD_LINE = 'Only the operator of this install sees this. What is set here applies to every workspace.'
 /** D17: one audit place, Command Center › Governance; Credentials links to it. */
 export const CREDENTIALS_AUDIT_LINE = 'Changes to credentials are kept in this workspace’s audit log, in Command Center › Governance.'
 export const OPEN_AUDIT_LOG = 'Open the audit log'

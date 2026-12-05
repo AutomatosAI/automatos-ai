@@ -1,15 +1,13 @@
 'use client'
 
 /**
- * PRD-293 §4.2 — what each section draws until Wave 4 rebuilds it: today's tab, as it is. Where §4.2 sends a part
- * of an old tab elsewhere, the part is drawn there:
- * - Orchestrator is Auto; Appearance is two sections, Theme (choosing one, for everyone) and Themes (installing,
- *   updating, the default);
- * - Pause suggestions, the person's own, is on Notifications (US-113);
- * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install": Models'
- *   is drawn by the page beside the body (./install-bodies.tsx), never inside its read-only part; Voice, Socials
- *   and Modules each draw their own; the Audit Logs sub-tab is a link from Credentials to Command Center ›
- *   Governance (D17); Automatos Cloud is Cloud sync; the version line is About, and Profile shows it too.
+ * PRD-293 §4.2, Wave 4 — what each Settings section draws: one component per section, from its own folder
+ * (sections/<name>/), rebuilt on the Settings parts, except Prompts, which is still today's tab. Each rebuilt
+ * section draws its own read-only rows and, for the operator, its own cards "For the whole install", never inside
+ * a read-only part. Where §4.2 sends a part of an old tab elsewhere, it is drawn there: Orchestrator is Auto;
+ * Pause suggestions, the person's own, is on Notifications (US-113); the System Settings sub-tabs are Platform
+ * sections; the audit log is a link from Credentials to Command Center › Governance (D17); Automatos Cloud is
+ * Cloud sync; the version line is About, and Profile shows it too.
  */
 import type { ComponentType, ReactNode } from 'react'
 
@@ -25,6 +23,8 @@ import { CloudSyncSection } from '@/components/settings/sections/cloud-sync/clou
 import { CredentialStoreHeadAction } from '@/components/settings/sections/credential-store/credential-store-head-action'
 import { CredentialStoreSection } from '@/components/settings/sections/credential-store/credential-store-section'
 import { IconsSection } from '@/components/settings/sections/icons/icons-section'
+import { LimitsSection } from '@/components/settings/sections/limits/limits-section'
+import { LoggingSection } from '@/components/settings/sections/logging/logging-section'
 import { ModelsSection } from '@/components/settings/sections/models/models-section'
 import { ModulesSection } from '@/components/settings/sections/modules/modules-section'
 import { NotificationsSection } from '@/components/settings/sections/notifications/notifications-section'
@@ -40,10 +40,8 @@ import { WidgetSection } from '@/components/settings/sections/widget/widget-sect
 import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
-import { LimitsBody, LoggingBody } from './install-bodies'
-
 export interface SectionBodyProps {
-  /** The install's operator (whose card "For the whole install" the page draws beside the body). */
+  /** The install's operator, who also gets the section's cards "For the whole install". */
   readonly isOperator: boolean
   /** The person may read this section and change nothing (D29). A rebuilt section draws its own rows read-only. */
   readonly readOnly: boolean
@@ -67,8 +65,8 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   webhooks: WebhooksSection,
   widget: WidgetSection,
   prompts: SystemPromptsTab,
-  limits: LimitsBody,
-  logging: LoggingBody,
+  limits: LimitsSection,
+  logging: LoggingSection,
   'blocked-actions': BlockedActionsSection,
   icons: IconsSection,
   'session-mode': SessionModeSection,
@@ -81,9 +79,9 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  * shell shows the read-only line above it and does not disable the whole body.
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
-  'profile', 'notifications', 'phones-devices', 'theme', 'auto', 'models', 'modules', 'themes', 'billing', 'channels', 'credentials',
-  'voice', 'socials', 'api-keys', 'webhooks', 'widget', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync',
-  'about',
+  'profile', 'notifications', 'phones-devices', 'theme', 'auto', 'models', 'modules', 'themes', 'billing',
+  'channels', 'credentials', 'voice', 'socials', 'api-keys', 'webhooks', 'widget', 'limits', 'logging',
+  'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
 ])
 
 /** A section's one action at the right of its head, where it has one. */
