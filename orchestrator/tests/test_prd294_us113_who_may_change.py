@@ -31,7 +31,7 @@ ROUTES = {
 }
 
 
-def _calls(api, prompt_id):
+def _calls(api, prompt_id):  # noqa: F811
     """One call to every route, each of which would change something or answer a prompt for an admin."""
     earlier, draft = version_id(api.db, prompt_id, 1), version_id(api.db, prompt_id, 3)
     client, root = api.client, f"{BASE}/{prompt_id}"
@@ -47,7 +47,7 @@ def _calls(api, prompt_id):
 
 
 def _key(auth_type):
-    def _ctx(api):
+    def _ctx(api):  # noqa: F811
         principal = UserContext(id="service", email="service@example.invalid", system_role="super_admin")
         return RequestContext(workspace_id=api.ws, user=principal, auth_type=auth_type, api_key_id="env")
     return _ctx
@@ -56,7 +56,7 @@ def _key(auth_type):
 CALLERS = {
     "api key": _key("api_key"),
     "sdk key": _key("sdk_key"),
-    "member": lambda api: clerk_ctx(api.ws, person(api.db, role="user")),
+    "member": lambda api: clerk_ctx(api.ws, person(api.db, role="user")),  # noqa: F811
 }
 
 
@@ -69,7 +69,7 @@ def test_the_router_serves_exactly_these_routes_each_a_plain_def_checking_first(
 
 
 @pytest.mark.parametrize("caller", list(CALLERS))
-def test_every_route_refuses_a_key_or_a_person_who_is_not_an_admin(api, caller):
+def test_every_route_refuses_a_key_or_a_person_who_is_not_an_admin(api, caller):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(filled(), "archived"), (filled(), "active"), (filled(), "draft")])
     api.ctx = CALLERS[caller](api)
     settle(api.db)
@@ -79,7 +79,7 @@ def test_every_route_refuses_a_key_or_a_person_who_is_not_an_admin(api, caller):
     assert changes(api.db, prompt.id) == []
 
 
-def test_the_local_editions_operator_makes_a_version_live_as_their_users_row(api, monkeypatch):
+def test_the_local_editions_operator_makes_a_version_live_as_their_users_row(api, monkeypatch):  # noqa: F811
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     operator = UserContext(id="operator@local", email="operator@local", system_role="super_admin",
                            raw_claims={"source": LOCAL_OPERATOR_CLAIM_SOURCE, "user_id": api.admin.pk})

@@ -30,7 +30,7 @@ def test_line_diff_marks_each_line_same_removed_or_added_in_order():
     assert line_diff(ONE, ONE) == tuple(("same", line) for line in ONE.splitlines())
 
 
-def test_compare_defaults_to_the_live_version_against_the_newest_draft(api):
+def test_compare_defaults_to_the_live_version_against_the_newest_draft(api):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(ONE, "active"), (THREE, "draft"), (TWO, "draft")])
     settle(api.db)
     resp = api.client.get(f"{BASE}/{prompt.id}/compare")
@@ -41,7 +41,7 @@ def test_compare_defaults_to_the_live_version_against_the_newest_draft(api):
     assert [(line["kind"], line["text"]) for line in body["lines"]] == list(line_diff(ONE, TWO))
 
 
-def test_compare_takes_any_two_versions_of_the_prompt(api):
+def test_compare_takes_any_two_versions_of_the_prompt(api):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(ONE, "archived"), (TWO, "archived"), (THREE, "active")])
     settle(api.db)
     base, other = version_id(api.db, prompt.id, 3), version_id(api.db, prompt.id, 1)
@@ -51,7 +51,7 @@ def test_compare_takes_any_two_versions_of_the_prompt(api):
         ("same", filled()), ("added", "Keep it short."), ("same", "Ask before you act.")]
 
 
-def test_compare_refuses_a_version_of_another_prompt_and_a_default_with_no_draft(api):
+def test_compare_refuses_a_version_of_another_prompt_and_a_default_with_no_draft(api):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(ONE, "active")])
     other = stored_prompt(api.db, slug="auto-plan-mode")
     settle(api.db)
