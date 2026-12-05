@@ -1,7 +1,7 @@
 """PRD-293 US-109 and US-108 (server side): one rule for a secret, and a reset with a record.
 
 * No answer of the system-settings routes carries the value of a row marked ``is_sensitive``: the list, by
-  category, the single ``PUT`` and ``POST``, the bulk update, the reset and its preview. Each row answered
+  category, the bulk update, the reset and its preview. Each row answered
   carries ``is_set``, ``set_at`` and the name of the person who set it.
 * A save from a route, and Auto's settings tool, record when and by whom (``set_at``, ``set_by``); a row a bulk
   update leaves as it was is not marked; the seed writes neither.
@@ -25,7 +25,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import text
 
 from api import system_settings as settings_api
-from core.models.system_settings import SystemSetting, SystemSettingCreate, SystemSettingResponse, SystemSettingUpdate
+from core.models.system_settings import SystemSetting, SystemSettingResponse
 from modules.tools.discovery import handlers_workspace as tools
 
 SECRET = "stored-secret-value-for-tests"
@@ -118,10 +118,6 @@ def _bulk(db, ctx, *items):
 ROUTES = {
     "list": lambda db, ctx, r: settings_api.list_system_settings(category=r.category, db=db, ctx=ctx),
     "by category": lambda db, ctx, r: settings_api.get_settings_by_category(db=db, ctx=ctx),
-    "put": lambda db, ctx, r: settings_api.update_system_setting(
-        setting_id=r.secret, update_data=SystemSettingUpdate(value=NEW_SECRET), db=db, ctx=ctx),
-    "post": lambda db, ctx, r: settings_api.create_system_setting(setting_data=SystemSettingCreate(
-        category=r.category, key="other_key", value=NEW_SECRET, is_sensitive=True), db=db, ctx=ctx),
     "bulk update": lambda db, ctx, r: _bulk(db, ctx, {"id": r.secret, "value": NEW_SECRET}),
     "reset": lambda db, ctx, r: settings_api.reset_settings_to_defaults(category=r.category, db=db, ctx=ctx),
     "reset preview": lambda db, ctx, r: settings_api.preview_reset(category=r.category, db=db, ctx=ctx),
@@ -156,17 +152,16 @@ def test_a_save_records_when_and_by_whom(db_session, admin, rows):
     assert saved.set_at is not None and saved.set_by == admin.pk
     assert (untouched.set_at, untouched.set_by) == (None, None)
 
-    put = settings_api.update_system_setting(
-        setting_id=rows.at_default, update_data=SystemSettingUpdate(value="z"), db=db_session, ctx=admin)
-    assert put.set_by_name == PERSON and _stored(db_session, rows.at_default).set_by == admin.pk
+    (one,) = _bulk(db_session, admin, {"id": rows.at_default, "value": "z"})["settings"]
+    assert one.set_by_name == PERSON and _stored(db_session, rows.at_default).set_by == admin.pk
 
 
 def test_an_empty_secret_keeps_the_stored_value(db_session, admin, rows):
     answer = _bulk(db_session, admin, {"id": rows.secret, "value": ""}, {"id": rows.secret, "value": "  "})
-    put = settings_api.update_system_setting(
-        setting_id=rows.secret, update_data=SystemSettingUpdate(value=""), db=db_session, ctx=admin)
+    (listed,) = [view for view in settings_api.list_system_settings(category=rows.category, db=db_session, ctx=admin)
+                 if view.id == rows.secret]
 
-    assert answer["settings"] == [] and put.is_set is True
+    assert answer["settings"] == [] and listed.is_set is True
     stored = _stored(db_session, rows.secret)
     assert (stored.value, stored.set_at) == (SECRET, None)
 
@@ -242,16 +237,6 @@ def test_a_bulk_update_that_lists_a_row_twice_changes_it_once_from_its_true_valu
     answer = _bulk(db_session, admin, {"id": rows.plain, "value": "c"}, {"id": rows.plain, "value": "d"})
     assert answer["message"] == "Updated 1 settings successfully"
     assert [view.value for view in answer["settings"]] == ["d"] and _stored(db_session, rows.plain).value == "d"
-
-
-def test_a_blank_secret_keeps_its_value_and_the_description_sent_with_it_is_saved(db_session, admin, rows):
-    put = settings_api.update_system_setting(
-        setting_id=rows.secret, update_data=SystemSettingUpdate(value="   ", description="The voice provider's key"),
-        db=db_session, ctx=admin)
-
-    assert put.description == "The voice provider's key" and put.is_set is True
-    stored = _stored(db_session, rows.secret)
-    assert (stored.value, stored.description, stored.set_at) == (SECRET, "The voice provider's key", None)
 
 
 def test_the_seed_writes_neither_mark(db_session, admin):

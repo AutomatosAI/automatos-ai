@@ -54,10 +54,11 @@ def test_unset_a_route_reads_the_first_forwarded_hop_as_before(unset):
 
 def test_every_limit_reads_through_it(railway):
     from api.credentials import get_client_ip
-    from main import _get_real_client_ip
+    from main import limiter
 
     request = Request(_scope([("X-Forwarded-For", FORGED), ("X-Real-IP", "203.0.113.20")]))
-    assert get_client_ip(request) == _get_real_client_ip(request) == "203.0.113.20"
+    assert limiter._key_func is client_ip
+    assert get_client_ip(request) == limiter._key_func(request) == "203.0.113.20"
 
 
 def _through_the_middleware(scope):

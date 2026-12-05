@@ -53,6 +53,17 @@ function rowsToSave(rows: readonly SystemSetting[], updates: Record<string, stri
   }))
 }
 
+// The statuses whose answer is a sentence for the person: a value its check refuses (422), a row the environment
+// holds (409). Any other failure says only that the save failed.
+const REFUSAL_STATUSES: ReadonlySet<number> = new Set([409, 422])
+
+/** The server's sentence when it refused the save (apiClient's error carries the body's `detail`), else null. */
+export function refusalOf(err: unknown): string | null {
+  if (!(err instanceof Error) || !err.message) return null
+  const status = (err as Error & { status?: number }).status
+  return status !== undefined && REFUSAL_STATUSES.has(status) ? err.message : null
+}
+
 function useCategoryWrites(categories: readonly SystemSettingsByCategory[], reload: () => Promise<void>) {
   const [saving, setSaving] = useState(false)
 
@@ -70,7 +81,7 @@ function useCategoryWrites(categories: readonly SystemSettingsByCategory[], relo
       await reload()
     } catch (err) {
       console.error(`Failed to save ${category} settings:`, err)
-      toast.error(`Failed to save ${category} settings`)
+      toast.error(refusalOf(err) ?? `Failed to save ${category} settings`)
     } finally {
       setSaving(false)
     }

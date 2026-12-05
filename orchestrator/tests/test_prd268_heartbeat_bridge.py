@@ -481,6 +481,8 @@ def live(shop, monkeypatch):
         monkeypatch.setattr(module, "_session", lambda: nullcontext(shop.db))
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: rig.mode if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting",
+                        lambda: manager.read_system_setting("proactive", "mode"))
     monkeypatch.setattr(ContextService, "build_context", build_context)
     monkeypatch.setattr(runner, "heartbeat_llm", lambda workspace_id, agent_id: rig.llm)
     monkeypatch.setattr(platform_executor, "list_board_tasks", list_tasks)

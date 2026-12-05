@@ -2,9 +2,11 @@
 
 There is no limit unless an operator sets one (PRD-293 D27): people are
 responsible for their own spend, and the credits alerts, the AI credit notice
-and the Mission budget alert already tell them. The limit is read from
-``llm_cost_audit.spend_ceiling_usd``, seeded empty, and then from the
-``SPEND_CEILING_USD`` environment value, which is 0 (no limit) unless set.
+and the Mission budget alert already tell them. The limit is read through the
+settings resolver on every check, in PRD-293 D24's order: a value set on the
+Limits screen (``llm_cost_audit.spend_ceiling_usd``, seeded empty), then the
+``SPEND_CEILING_USD`` environment value, which is 0 (no limit) unless set. A
+saved value applies within the resolver's cache time, without a restart.
 
 What a limit may and may not do matters here. It does NOT kill work that is
 already running: cancelling a Claude Code session mid-write loses the work and
@@ -40,11 +42,6 @@ NO_CEILING = 0.0
 SOURCE_SETTING = "setting"
 SOURCE_ENVIRONMENT = "environment"
 SPEND_DAY = timedelta(days=1)
-# What a save of a spend limit that is not a finite number of 0 or more is told (422).
-SPEND_LIMIT_NOT_A_NUMBER = (
-    "The daily spend limit must be a number of dollars, 0 or more. Leave it empty to set none here, "
-    "or enter 0 for no limit."
-)
 
 
 @dataclass(frozen=True)
@@ -88,52 +85,22 @@ class SpendToday:
     ends: datetime
 
 
-def _finite_number(raw: Any) -> Optional[float]:
-    """``raw`` as a finite number, or ``None`` when it is not one (``nan`` and ``inf`` included)."""
+def _usd(value: Any) -> Optional[float]:
+    """``value`` as a limit in USD (0 or less is no limit), or ``None`` when it is missing, empty,
+    not a number or not finite."""
     try:
-        number = float(str(raw).strip())
-    except ValueError:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
         return None
-    return number if math.isfinite(number) else None
+    return max(NO_CEILING, number) if math.isfinite(number) else None
 
 
-def spend_limit_refusal(category: str, key: str, value: Optional[str]) -> Optional[str]:
-    """Why ``value`` cannot be saved as the daily spend limit, or ``None`` when it can (or the
-    setting is another one). Empty is allowed: the row then holds no limit."""
-    if (category, key) != (SPEND_CATEGORY, SPEND_LIMIT_KEY) or value is None or not str(value).strip():
-        return None
-    number = _finite_number(value)
-    return None if number is not None and number >= NO_CEILING else SPEND_LIMIT_NOT_A_NUMBER
-
-
-def _stored_limit() -> Optional[float]:
-    """``llm_cost_audit.spend_ceiling_usd`` as a limit, or ``None`` when the row holds none.
-
-    How each value is read:
-
-    * a missing row, or an empty or blank value: the row holds no limit (``None``), and the
-      environment's value decides;
-    * a value that is not a finite number (``nan`` and ``inf`` included): the same, logged as a
-      warning naming the key; a save refuses such a value (``spend_limit_refusal``);
-    * a read that fails: the same as a missing row, logged; a failed read never stops work;
-    * ``0`` (or less): no limit, chosen on the row, so the environment is not consulted;
-    * a number above 0: the limit.
-    """
-    try:
-        from core.llm.manager import get_system_setting
-
-        raw = get_system_setting(SPEND_CATEGORY, SPEND_LIMIT_KEY, "")
-    except Exception:  # noqa: BLE001 — an unreadable limit must not block work
-        logger.debug("[spend-guard] setting %s.%s unreadable", SPEND_CATEGORY, SPEND_LIMIT_KEY, exc_info=True)
-        return None
+def _warn_not_a_number(raw: Any) -> None:
+    """Log a value set here that is not a finite number. An empty one is "none set here": not logged."""
     if raw is None or not str(raw).strip():
-        return None
-    number = _finite_number(raw)
-    if number is None:
-        logger.warning("[spend-guard] setting %s.%s holds %r, not a finite number: no limit is read from it",
-                       SPEND_CATEGORY, SPEND_LIMIT_KEY, str(raw))
-        return None
-    return max(NO_CEILING, number)
+        return
+    logger.warning("[spend-guard] setting %s.%s holds %r, not a finite number: no limit is read from it",
+                   SPEND_CATEGORY, SPEND_LIMIT_KEY, str(raw))
 
 
 def _environment_limit() -> float:
@@ -147,12 +114,27 @@ def _environment_limit() -> float:
 
 
 def spend_limit() -> SpendLimit:
-    """The limit in force and where it comes from: the row when it holds a value, else the
-    environment. With nothing set anywhere there is no limit and nothing is stopped."""
-    stored = _stored_limit()
-    if stored is not None:
-        return SpendLimit(usd=stored, source=SOURCE_SETTING if stored > NO_CEILING else None)
+    """The limit in force and where it comes from (PRD-293 D24).
+
+    * A value set on the screen wins: a number is the limit, and ``0`` is no limit, chosen there,
+      so the environment is not consulted. A value on the row that nobody set here is not applied.
+    * Else, or when the value set here is empty or not a number, ``SPEND_CEILING_USD`` decides.
+    * With nothing set anywhere there is no limit and nothing is stopped.
+
+    The row is asked for as text (the resolver's default here is the empty text), so a value set
+    here that is not a finite number reaches this function: it is logged as a warning naming the
+    key, and a save refuses such a value (the register's check, ``resolver.write_refusal``). The
+    resolver never raises: a failed read falls back to the environment, so it never stops work.
+    """
+    from core.settings_register import resolver
+
     from_environment = _environment_limit()
+    raw = resolver.setting_value(SPEND_CATEGORY, SPEND_LIMIT_KEY, from_environment, "")
+    if resolver.source_of(SPEND_CATEGORY, SPEND_LIMIT_KEY) == resolver.SOURCE_HERE:
+        stored = _usd(raw)
+        if stored is not None:
+            return SpendLimit(usd=stored, source=SOURCE_SETTING if stored > NO_CEILING else None)
+        _warn_not_a_number(raw)
     return SpendLimit(
         usd=from_environment,
         source=SOURCE_ENVIRONMENT if from_environment > NO_CEILING else None,

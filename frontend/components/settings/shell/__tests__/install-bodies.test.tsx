@@ -48,6 +48,8 @@ function stub(name: string, { settings, onSave, onReset }: StubProps) {
   )
 }
 
+import { toast } from 'sonner'
+
 import {
   BlockedActionsBody,
   LimitsBody,
@@ -84,6 +86,7 @@ beforeEach(() => {
   api.getSettingsByCategory.mockReset().mockResolvedValue(CATEGORIES)
   api.bulkUpdateSettings.mockReset().mockResolvedValue({})
   api.resetSettingsToDefaults.mockReset().mockResolvedValue({ message: 'ok' })
+  vi.mocked(toast.error).mockClear()
 })
 
 afterEach(cleanup)
@@ -148,6 +151,23 @@ describe('a Platform section mounted alone', () => {
     fireEvent.click(within(await screen.findByTestId('tab-limits')).getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(api.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 1, value: '90' }]))
+  })
+
+  it("a save the server refuses shows the server's sentence", async () => {
+    const sentence = 'Choose at least 30 requests a minute. A lower limit would refuse the requests the app\'s own pages make.'
+    api.bulkUpdateSettings.mockRejectedValueOnce(Object.assign(new Error(sentence), { status: 422 }))
+    render(<LimitsBody />)
+    fireEvent.click(within(await screen.findByTestId('tab-limits')).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sentence))
+  })
+
+  it('a save that fails for another reason says only that it failed', async () => {
+    api.bulkUpdateSettings.mockRejectedValueOnce(Object.assign(new Error('Internal server error'), { status: 500 }))
+    render(<LimitsBody />)
+    fireEvent.click(within(await screen.findByTestId('tab-limits')).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to save api_rate_limiting settings'))
   })
 
   it('a reset returns only its own category to its defaults', async () => {

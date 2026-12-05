@@ -1,4 +1,9 @@
-"""PRD-293 US-103: the system-settings routes no screen calls are gone; the ones the screens use remain."""
+"""PRD-293 US-103 and US-413: the system-settings routes no screen calls are gone; the ones the screens use remain.
+
+US-413: ``POST /`` (create a row) and ``PUT /{setting_id}`` (change one row) are gone: every row is created by the
+seed or an Alembic revision, and one row is changed with ``POST /bulk-update``. A request to either now finds no
+route: 405 for ``POST /`` (the path is the list's) and 404 for ``PUT /{setting_id}``.
+"""
 from __future__ import annotations
 
 import os
@@ -23,6 +28,8 @@ REMOVED_ROUTES = {
     ("GET", "/api/system-settings/stats"),
     ("GET", "/api/system-settings/{setting_id}"),
     ("DELETE", "/api/system-settings/{setting_id}"),
+    ("POST", "/api/system-settings/"),
+    ("PUT", "/api/system-settings/{setting_id}"),
 }
 
 KEPT_ROUTES = {
@@ -30,6 +37,7 @@ KEPT_ROUTES = {
     ("GET", "/api/system-settings/by-category"),
     ("POST", "/api/system-settings/bulk-update"),
     ("POST", "/api/system-settings/reset-to-defaults"),
+    ("GET", "/api/system-settings/reset-preview"),
 }
 
 REMOVED_CATEGORIES = {"performance", "security", "backups", "monitoring"}
@@ -49,6 +57,32 @@ def test_the_routes_no_screen_calls_are_not_on_the_router():
 
 def test_the_routes_the_screens_use_are_still_on_the_router():
     assert KEPT_ROUTES <= _router_routes()
+
+
+def _client():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(settings_api.router)
+    return TestClient(app)
+
+
+def test_creating_a_row_finds_no_route():
+    answer = _client().post("/api/system-settings/", json={"category": "proactive", "key": "mode", "value": "live"})
+    assert answer.status_code == 405
+
+
+def test_changing_one_row_by_id_finds_no_route():
+    answer = _client().put("/api/system-settings/1", json={"value": "live"})
+    assert answer.status_code in (404, 405)
+
+
+def test_the_two_request_bodies_are_gone_from_the_models():
+    from core.models import system_settings as models
+
+    assert not hasattr(models, "SystemSettingCreate")
+    assert not hasattr(models, "SystemSettingUpdate")
 
 
 def test_the_categories_nothing_reads_are_not_setting_categories():

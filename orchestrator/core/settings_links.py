@@ -9,7 +9,7 @@ section with its other parameters and its anchor.
 """
 from __future__ import annotations
 
-from typing import FrozenSet, Mapping, Optional
+from typing import FrozenSet, Mapping, Optional, Tuple
 from urllib.parse import urlencode
 
 SETTINGS_HREF = "/settings"
@@ -19,14 +19,16 @@ SECTION_AUTO = "auto"
 SECTION_MODELS = "models"
 SECTION_BILLING = "billing"
 
-# Every section of §4.1, by its address segment, in the list's order.
-SETTINGS_SECTIONS: FrozenSet[str] = frozenset({
+# Every section of §4.1, by its address segment, in the list's order: the backend's one copy of the list
+# (the settings register names its sections from it, ``core/settings_register/sections.py``).
+SETTINGS_SECTION_IDS: Tuple[str, ...] = (
     "profile", "notifications", SECTION_PHONES_DEVICES, "theme",
     SECTION_AUTO, SECTION_MODELS, "modules", "themes", SECTION_BILLING,
     "channels", "credentials", "voice", "socials",
     "api-keys", "webhooks", "widget",
     "prompts", "limits", "logging", "blocked-actions", "icons", "session-mode", "cloud-sync", "about",
-})
+)
+SETTINGS_SECTIONS: FrozenSet[str] = frozenset(SETTINGS_SECTION_IDS)
 
 
 def settings_section_href(section: str, params: Optional[Mapping[str, str]] = None,

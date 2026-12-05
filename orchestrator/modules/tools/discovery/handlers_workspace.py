@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -469,16 +469,35 @@ SECRET_NOT_EMPTIED = (
 )
 
 
+def _shown_value(s, source: str) -> Optional[str]:
+    """What the tool says a setting holds: never a secret; the environment's value where the value comes from
+    there (PRD-293 §4.6), else the stored one."""
+    from core.settings_register import resolver
+
+    if s.is_sensitive:
+        return "****"
+    if source == resolver.SOURCE_ENVIRONMENT:
+        shown = resolver.environment_value(s.category, s.key)
+        if shown is not None:
+            return shown
+    return s.value
+
+
 def _masked_setting(s) -> Dict[str, Any]:
+    from core.settings_register import resolver
+
+    source = resolver.source_of_row(s.category, s.key, getattr(s, "set_at", None))
     return {
         "id": s.id,
         "category": s.category,
         "key": s.key,
-        "value": "****" if s.is_sensitive else s.value,
+        "value": _shown_value(s, source),
         "is_set": bool(s.value),
         "is_sensitive": bool(s.is_sensitive),
         "is_required": bool(s.is_required),
         "description": s.description,
+        "source": source,
+        "locked": resolver.is_locked(s.category, s.key),
     }
 
 
@@ -503,16 +522,17 @@ async def list_system_settings(db: Session, workspace_id: UUID, params: Dict[str
         return {"success": False, "error": str(exc)}
 
 
-def _restamp_auto_models(db: Session, setting, old_value: Optional[str]) -> Dict[str, Any]:
+def _restamp_auto_models(db: Session, setting, old_value: Optional[str], old_stamp: Tuple[Any, Any]) -> Dict[str, Any]:
     """A change of the platform default for Auto (orchestrator_llm provider/model)
     moves the Auto rows still on it, as the System Settings API does
     (core/llm/auto_model_sync): ``{"auto_models": counts}``, or nothing for any other
-    setting. A failed move puts the setting back and raises, so the tool reports it."""
+    setting. A failed move puts the setting back (its value, and its ``set_at`` and ``set_by``
+    from ``old_stamp``) and raises, so the tool reports it."""
     from core.llm import auto_model_sync
 
     if not auto_model_sync.changes_platform_default(setting.category, setting.key, old_value, setting.value):
         return {}
-    return {"auto_models": auto_model_sync.restamp_after_settings_change(db, [(setting, old_value)])}
+    return {"auto_models": auto_model_sync.restamp_after_settings_change(db, [(setting, old_value)], [old_stamp])}
 
 
 def _driver_pk(params: Dict[str, Any]) -> Optional[int]:
@@ -526,7 +546,9 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
     action carries requires_confirmation=True for exactly that reason).
 
     As a save from a screen does (PRD-293 §4.6), it records when and for whom (``set_at``,
-    ``set_by``: the driving person). A secret is never emptied here."""
+    ``set_by``: the driving person). A secret is never emptied here. A setting the environment holds (the
+    install's lock, or one only the environment sets) and a value its check refuses are refused, as the
+    routes refuse them."""
     category = params.get("category")
     key = params.get("key")
     value = params.get("value")
@@ -536,15 +558,15 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
     try:
         from datetime import datetime
 
+        from core.llm.auto_model_sync import set_stamp
         from core.llm.model_policy_install import check_system_setting_write
         from core.models.system_settings import SystemSetting, record_set
-        from services.daily_spend_guard import spend_limit_refusal
+        from core.settings_register import resolver
         from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 
         allowed, reason = check_system_setting_write(str(category), str(key), str(value))
-        refusal = reason if not allowed else spend_limit_refusal(str(category), str(key), str(value))
-        if refusal is not None:
-            return {"success": False, "error": refusal, "status_code": 422}
+        if not allowed:
+            return {"success": False, "error": reason, "status_code": 422}
 
         setting = None if category in RESERVED_SETTING_CATEGORIES else (
             db.query(SystemSetting)
@@ -555,12 +577,16 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
             return {"success": False, "error": f"Setting not found: {category}.{key}"}
         if setting.is_sensitive and not str(value).strip():
             return {"success": False, "error": SECRET_NOT_EMPTIED}
+        refusal = resolver.write_refusal(str(category), str(key), str(value))
+        if refusal is not None:
+            return {"success": False, "error": refusal.message, "status_code": refusal.status_code}
 
-        old_value = setting.value
+        old_value, old_stamp = setting.value, set_stamp(setting)
         setting.value = str(value)
         setting.updated_at = datetime.utcnow()
         record_set(setting, _driver_pk(params))
         db.commit()
+        resolver.forget(str(category), str(key))
 
         logger.info(
             "[workspace] system setting %s.%s updated via platform tool (workspace %s)",
@@ -568,9 +594,16 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         )
         # The restamp locks and writes every Auto row: off the event loop, as the
         # module's other blocking work runs (the session is not used meanwhile).
-        restamped = await asyncio.to_thread(_restamp_auto_models, db, setting, old_value)
+        restamped = await asyncio.to_thread(_restamp_auto_models, db, setting, old_value, old_stamp)
         return {"success": True, "setting": _masked_setting(setting), **restamped}
     except Exception as exc:
         db.rollback()
+        _forget_settings()  # a failed restamp puts the setting back
         logger.error("[workspace] update_system_setting failed: %s", exc, exc_info=True)
         return {"success": False, "error": str(exc)}
+
+
+def _forget_settings() -> None:
+    from core.settings_register import resolver
+
+    resolver.forget()

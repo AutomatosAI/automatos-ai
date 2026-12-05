@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 
 from core.seeds.llm_tier_settings import tier_route_settings, tier_sampling_settings
-from core.seeds.seed_system_settings import _llm_tier_settings
+from core.settings_register.models_tiers import tier_settings
 
 TIER_KEYS = ["provider", "model", "temperature", "max_tokens"]
 DEFAULTS = {key: f"default-{key}" for key in TIER_KEYS}
@@ -21,7 +21,7 @@ TIERS = ("orchestrator_llm", "system_llm")
 
 
 def _provider_description(category: str) -> str:
-    return next(block["description"] for block in _llm_tier_settings(category, DEFAULTS)
+    return next(block["description"] for block in tier_settings(category, DEFAULTS)
                 if block["key"] == "provider")
 
 
@@ -43,7 +43,7 @@ def test_the_provider_tooltip_names_openrouters_catalogue_and_direct_keys(catego
 
 @pytest.mark.parametrize("category", TIERS)
 def test_each_tier_keeps_its_four_settings_in_order_from_its_defaults(category):
-    blocks = _llm_tier_settings(category, DEFAULTS)
+    blocks = tier_settings(category, DEFAULTS)
     assert [block["key"] for block in blocks] == TIER_KEYS
     assert all(block["category"] == category for block in blocks)
     assert [block["default_value"] for block in blocks] == [DEFAULTS[key] for key in TIER_KEYS]
@@ -52,4 +52,4 @@ def test_each_tier_keeps_its_four_settings_in_order_from_its_defaults(category):
 def test_the_tier_is_the_two_builders_in_order():
     builders = (tier_route_settings, tier_sampling_settings)
     joined = [block for build in builders for block in build("system_llm", DEFAULTS)]
-    assert joined == _llm_tier_settings("system_llm", DEFAULTS)
+    assert joined == tier_settings("system_llm", DEFAULTS)
