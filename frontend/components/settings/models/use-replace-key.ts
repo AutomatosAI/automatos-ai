@@ -16,13 +16,9 @@
  * The workspace is never left without a key after a new key failed. A delete that fails is reported with
  * what is still saved, never dropped.
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-
 import { apiClient } from '@/lib/api-client'
 import type { AddKeyPayload, ApiKeyOut } from '../api-keys-types'
 import { ADD_KEY_PATH } from '../use-add-api-key'
-import { WHERE_CALLS_GO_KEY } from '../use-where-calls-go'
-import { refreshAgentReads } from './agents/use-move-agents'
 import { NEW_KEY_NOT_CHECKED, failedKeyNotRemoved, oldKeyNotRemoved } from './models-copy'
 
 export interface ReplaceRequest {
@@ -35,7 +31,7 @@ export type ReplaceResult =
   | { replaced: true; saved: ApiKeyOut }
   | { replaced: false; message: string }
 
-export function keyPath(id: number): string {
+function keyPath(id: number): string {
   return `${ADD_KEY_PATH}/${id}`
 }
 
@@ -61,17 +57,4 @@ export async function replaceKey({ payload, oldKeys }: ReplaceRequest): Promise<
   }
   await deleteKeys(oldKeys.filter((key) => key.id !== saved.id).map((key) => key.id), oldKeyNotRemoved)
   return { replaced: true, saved }
-}
-
-export function useReplaceKey() {
-  const queryClient = useQueryClient()
-  return useMutation<ReplaceResult, Error, ReplaceRequest>({
-    mutationFn: replaceKey,
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['api-keys'] })
-      void queryClient.invalidateQueries({ queryKey: ['byok-preferences'] })
-      void queryClient.invalidateQueries({ queryKey: [...WHERE_CALLS_GO_KEY] })
-      refreshAgentReads(queryClient)
-    },
-  })
 }

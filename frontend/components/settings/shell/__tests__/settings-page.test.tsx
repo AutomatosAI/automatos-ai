@@ -8,8 +8,8 @@
  * for the install's hosted services is use-settings-person.test.tsx's.
  *
  * The section bodies are stand-ins (each tab has its own tests): each draws one button, so the read-only wrapper
- * can be seen to disable it, and one part with an id a hash can name. The install cards are stand-ins too
- * (install-bodies.test.tsx): the operator's draws one button.
+ * can be seen to disable it, and one part with an id a hash can name. A section draws its own cards "For the
+ * whole install" (each section's tests); which component each section draws is section-bodies.test.tsx's.
  */
 import type { ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -70,10 +70,6 @@ vi.mock('../section-bodies', () => ({
       <div id={`part-of-${id}`} data-testid={`part-of-${id}`} />
     </div>
   ),
-}))
-vi.mock('../install-bodies', () => ({
-  SectionInstallCard: ({ id, isOperator }: { id: string; isOperator: boolean }) =>
-    isOperator && id === 'models' ? <button type="button">Change the whole install</button> : null,
 }))
 
 import SettingsPage from '@/app/settings/page'
@@ -217,26 +213,6 @@ describe('read-only (D29, US-303)', () => {
     render(<SettingsSectionPage />)
     fireEvent.pointerDown(within(screen.getByTestId('body-auto')).getByRole('button', { name: 'Change it' }))
     expect(world.pressed).toHaveBeenCalledTimes(1)
-  })
-
-  it("an operator who only reads the workspace still changes the install's card, drawn outside the read-only part", () => {
-    world.role = 'viewer'
-    world.isAdmin = true
-    at('/settings/models')
-    render(<SettingsSectionPage />)
-
-    const readOnlyPart = screen.getByTestId('settings-read-only')
-    const installCard = screen.getByRole('button', { name: 'Change the whole install' })
-    expect(within(readOnlyPart).getByRole('button', { name: 'Change it' })).toBeDisabled()
-    expect(readOnlyPart).not.toContainElement(installCard)
-    expect(installCard).toBeEnabled()
-  })
-
-  it('nobody but the operator gets the install card', () => {
-    at('/settings/models')
-    render(<SettingsSectionPage />)
-
-    expect(screen.queryByRole('button', { name: 'Change the whole install' })).toBeNull()
   })
 
   it("a section's one action sits at the right of its head", () => {

@@ -9,7 +9,6 @@ export const LIMIT_DESCRIPTION =
   'On, agents and Auto can use only the models on this workspace’s list, and an agent on any other model stops until it is moved. Off, any model this workspace can run can be chosen.'
 export const LIMIT_ON = 'On'
 export const LIMIT_OFF = 'Off'
-export const LIMIT_STATE_LABEL = 'Limit'
 export const LOADING_LIMIT = 'Loading the limit…'
 export const LIMIT_READ_FAILED = 'Whether this workspace is limited could not be read.'
 

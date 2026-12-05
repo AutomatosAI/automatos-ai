@@ -1,0 +1,118 @@
+'use client'
+
+/**
+ * PRD-293 US-405, §4.7, US-210, US-216 — one provider's card on Settings → Models, as the frame draws it: under
+ * its name how many models, who pays, the key's state and, when it cannot be called, why; then its rows.
+ *
+ * - **API key**, a secret (D32): Set or Not set, when and by whom; Replace and Remove for an owner or admin,
+ *   saved on its own with its own Save key; never shown. A reader sees the state and who can change it.
+ * - The fields the provider's key carries (Azure's endpoint, your own server's address, an organization key's
+ *   workspace), sent with the key.
+ * - **Use my key**, a switch saved at once.
+ * - **Key check**: the key's state and Test.
+ * - Your own server's models; Azure's deployments for this workspace.
+ *
+ * A control the model policy locks (keys kept to the install, the install's lock) is a locked row with the
+ * server's reason. The card carries the anchor `#model-provider-<provider>` that other screens link to.
+ */
+import { useState } from 'react'
+
+import { StateChip } from '@/components/settings/parts/chips'
+import { SecretField } from '@/components/settings/parts/secret-field'
+import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SwitchRow } from '@/components/settings/parts/switch-row'
+import { OWN_SERVER_PROVIDER } from '@/components/settings/own-server/own-server-types'
+import { keyIsOptional, providerNotes } from '@/hooks/use-provider-registry'
+import type { ProviderRegistry } from '@/hooks/use-provider-registry'
+import { canonicalProvider } from '@/lib/api/model-policy'
+import type { ModelPolicy } from '@/lib/api/model-policy'
+import { providerBlockAnchor } from '@/lib/settings/models-links'
+import { CarriedFields, carriedExtras } from './carried-fields'
+import {
+  API_KEY_HELP, API_KEY_LABEL, KEY_OPTIONAL_HELP, MANAGERS_ONLY, OWN_KEY_HELP, OWN_KEY_LABEL, SAVE_A_KEY_FIRST,
+} from './copy'
+import { KeyCheckRow, LockedKeyRemoveRow, ServerModelsRow } from './key-rows'
+import { ownKeyLockOf } from './policy-locks'
+import { ProviderAzure, ProviderLine } from './provider-parts'
+import { keyStateWords, usingWords } from './provider-facts'
+import type { ProviderView } from './provider-facts'
+import type { KeyWrites } from './use-key-writes'
+
+/** Who may do what with the workspace's keys, as the section worked it out. */
+export interface KeyAccess {
+  readonly readOnly: boolean
+  /** Why a workspace key cannot be added, replaced or tested now (US-216); null when it can. */
+  readonly keysLock: string | null
+  readonly policy: ModelPolicy
+}
+
+export interface ProviderCardProps {
+  readonly view: ProviderView
+  readonly registry: ProviderRegistry
+  readonly access: KeyAccess
+  readonly writes: KeyWrites
+}
+
+/** Why the switch cannot be moved now, or undefined. */
+function ownKeyReason({ view, access }: Pick<ProviderCardProps, 'view' | 'access'>): string | undefined {
+  if (access.readOnly) return MANAGERS_ONLY
+  const locked = ownKeyLockOf(access.policy, view.ownKeyOn)
+  if (locked) return locked
+  return view.keys.length === 0 && !view.ownKeyOn ? SAVE_A_KEY_FIRST : undefined
+}
+
+function OwnKeyRow({ view, access, writes }: Omit<ProviderCardProps, 'registry'>) {
+  const lockedProvider = access.policy.locked ? access.policy.provider : null
+  return (
+    <SwitchRow
+      label={OWN_KEY_LABEL} help={OWN_KEY_HELP} checked={view.ownKeyOn} readOnly={access.readOnly}
+      lockedReason={ownKeyReason({ view, access })} testId="own-key-switch"
+      marks={<StateChip tone="resting" testId="key-in-use">{usingWords(view, lockedProvider)}</StateChip>}
+      onSave={(next) => writes.switchOwnKey(view.provider.value, next)}
+    />
+  )
+}
+
+export function ProviderCard({ view, registry, access, writes }: ProviderCardProps) {
+  const slug = view.provider.value
+  const [address, setAddress] = useState(view.keys[0]?.base_url ?? '')
+  const [workspaceId, setWorkspaceId] = useState('')
+  const optional = keyIsOptional(registry, slug)
+  const saved = view.keys[0]
+  const editable = !access.readOnly && access.keysLock === null
+  const keyReason = access.readOnly ? MANAGERS_ONLY : access.keysLock ?? undefined
+  const save = (value: string, keyOptional = false) => writes.saveKey({
+    provider: slug, value, saved: view.keys, keyOptional,
+    extras: carriedExtras(registry, slug, { address, workspaceId }),
+  })
+  const help = [API_KEY_HELP, optional ? KEY_OPTIONAL_HELP : null, ...providerNotes(registry, slug)].filter(Boolean).join(' ')
+  return (
+    <div id={providerBlockAnchor(canonicalProvider(slug))} data-testid="provider-block" data-provider={slug}>
+      <SettingsCard alwaysOpen title={view.provider.label} description={<ProviderLine view={view} registry={registry} />}>
+        <SecretField
+          label={API_KEY_LABEL} help={help} isSet={view.keys.length > 0} setAt={saved?.set_at} setBy={saved?.set_by_name}
+          readOnly={access.readOnly} lockedReason={keyReason} testId="workspace-key"
+          onSave={(value) => save(value)} onRemove={view.keys.length > 0 ? () => writes.removeKeys(view.keys) : undefined}
+        />
+        {!access.readOnly && access.keysLock !== null && view.keys.length > 0 && (
+          <LockedKeyRemoveRow label={API_KEY_LABEL} onRemove={() => writes.removeKeys(view.keys)} />
+        )}
+        <CarriedFields
+          registry={registry} provider={slug} lockedReason={editable ? null : keyReason ?? MANAGERS_ONLY}
+          address={address} onAddress={setAddress} workspaceId={workspaceId} onWorkspaceId={setWorkspaceId}
+          onSaveAddressAlone={optional ? () => save('', true) : undefined}
+        />
+        <OwnKeyRow view={view} access={access} writes={writes} />
+        {saved && (
+          <KeyCheckRow
+            state={keyStateWords(view.group, view.keys)} inactive={!view.keys.some((key) => key.is_active)}
+            readOnly={access.readOnly} lockedReason={access.readOnly ? MANAGERS_ONLY : access.keysLock}
+            onTest={() => writes.testKey(saved.id)}
+          />
+        )}
+        {slug === OWN_SERVER_PROVIDER && saved && !access.policy.locked && <ServerModelsRow readOnly={access.readOnly} />}
+        <ProviderAzure view={view} access={access} />
+      </SettingsCard>
+    </div>
+  )
+}

@@ -1,47 +1,12 @@
 'use client'
 
 /**
- * The fields of the key form (`api-key-form.tsx`): the provider, the key with the provider's notes,
- * the fields only some providers' keys carry, and a display name. Each input's id comes from the
- * form, so two forms on one page never share one.
+ * The fields of the key form (`api-key-form.tsx`): the key with the provider's notes, the fields only
+ * some providers' keys carry, and a display name. Each input's id comes from the form, so two forms on
+ * one page never share one.
  */
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import type { ProviderOption } from './api-keys-types'
-
-interface ProviderSelectProps {
-  id: string
-  providers: ProviderOption[]
-  value: string
-  onChange: (value: string) => void
-}
-
-export function ProviderSelect({ id, providers, value, onChange }: ProviderSelectProps) {
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>Provider</Label>
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger id={id}>
-          <SelectValue placeholder="Select provider" />
-        </SelectTrigger>
-        <SelectContent>
-          {providers.map((p) => (
-            <SelectItem key={p.value} value={p.value}>
-              {p.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  )
-}
 
 interface ApiKeyFieldProps {
   id: string

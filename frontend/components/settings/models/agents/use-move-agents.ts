@@ -2,11 +2,11 @@
 
 /**
  * PRD-287 US-403 and US-405 — moving agents to a model that runs: `POST /api/models/agents/move` with the
- * agents' ids and where to (`default`: "Move them too" after a key; `fix`: one agent's fix on the Models tab).
+ * agents' ids and where to (`default`: "Move them too" after a key; `fix`: one agent's fix on Settings → Models).
  * The server moves each through the ordinary checked save and names any it could not move, with why.
  *
  * After a move, and after any key is saved or tested, every read that shows an agent's model is read again
- * (`refreshAgentReads`): the catalogue (the popup, the closed fields, the Models tab), the agents that cannot
+ * (`refreshAgentReads`): the catalogue (the popup, the closed fields, Settings → Models), the agents that cannot
  * run, the agents' own queries (`['agents', …]`, `['agent-model-config', …]`), and Auto's model (the default
  * model card), which a key can move (US-402).
  */

@@ -2,7 +2,7 @@
 
 This page lists what each Settings section draws and which API routes it reads and writes. The shell, the groups, the addresses and who sees what are in [Settings UI](settings-ui.md).
 
-`frontend/components/settings/shell/section-bodies.tsx` maps each section to its component. A section rebuilt on the Settings parts lives in its own folder, `frontend/components/settings/sections/<section>/`, and exports one `<Name>Section`. `frontend/components/settings/shell/install-bodies.tsx` holds the Platform bodies not yet rebuilt that read install-wide settings, and the operator's cards "For the whole install" on Models and Voice. All calls go through `apiClient` or a hook that uses it.
+`frontend/components/settings/shell/section-bodies.tsx` maps each section to its component. A section rebuilt on the Settings parts lives in its own folder, `frontend/components/settings/sections/<section>/`, and exports one `<Name>Section`. `frontend/components/settings/shell/install-bodies.tsx` holds the two Platform bodies not yet rebuilt, Limits and Logging. Each section draws its own cards "For the whole install". All calls go through `apiClient` or a hook that uses it.
 
 ## Sections
 
@@ -13,7 +13,7 @@ This page lists what each Settings section draws and which API routes it reads a
 | Phones & devices | `PhonesDevicesSection` (`sections/phones-devices/`) | `GET /api/v1/mobile/devices`; `DELETE` and `PATCH /api/v1/mobile/devices/{id}`; `POST /api/v1/mobile/pairing-codes`; `GET /.well-known/automatos.json` (local, enterprise); `GET` and `PUT /api/v1/mobile/push-consent` (local, enterprise). |
 | Theme | `ThemeSection` (`sections/theme/`) | `GET /api/themes/installed`, `GET /api/themes/active`, `GET /api/themes/settings`; `PUT /api/themes/choice`; `POST /api/themes/installs/{id}/opt-in`. |
 | Auto | `AutoSection` (`sections/auto/`) | `GET` and `PUT /api/workspaces/current/orchestrator` (Save sends only the changed fields); `POST /api/workspaces/current/orchestrator/reset` (`{path}`, one field at a time); `GET /api/marketplace/llm/catalog` (whether Auto's model takes a thinking level); `GET /api/workspaces/current/integrations` and `GET /api/channels` (the approvals list, managers); `GET` and `PUT /api/proactive/settings` (acting on its own and its limits); `GET /api/heartbeat/orchestrator/history?limit=1` and `POST /api/heartbeat/orchestrator/run` (owners and admins); `GET /api/readiness` and `POST /api/readiness/check` (What Auto depends on). |
-| Models | `ModelsBody`: `ModelsTab`; for an operator, `ModelsInstallCard` beside it | See "Models" below. |
+| Models | `ModelsSection` (`sections/models/`) | See "Models" below. |
 | Modules | `ModulesSection` (`sections/modules/`) | `GET /api/modules`; `POST /api/modules/{id}/on`, `/off`, `/install-request`, `/defaults/{kind}/{key}/replace`; `PUT /api/modules/{id}/package` (operator); `GET /api/modules/{id}/records`; `POST /api/modules/{id}/records-export`; `DELETE /api/modules/{id}/records` (owner). |
 | Themes | `ThemesSection` (`sections/themes/`) | `GET /api/themes/installed`, `GET /api/themes/settings`, `PUT /api/themes/settings`, `POST /api/themes/import`, `PUT /api/themes/default`, `GET /api/themes/installs/{id}/compare/{packageId}`, `POST /api/themes/installs/{id}/update`, `POST /api/themes/installs/{id}/rollback`, `DELETE /api/themes/installs/{id}`. |
 | Billing | `BillingSection` (`sections/billing/`) | `GET /api/v1/billing/plans`, `/summary`, `/ledger?page=&page_size=`, `/payment-method`, `/invoices`, `/invoices/{id}/pdf`; `POST /api/v1/billing/checkout`, `/plan-change/preview`, `/plan-change`, `/plan-change/cancel`, `/subscription/cancel`, `/subscription/resume`, `/payment-method/setup`, `/payment-method`. `/settings/billing#plans` opens at the plans. |
@@ -37,24 +37,32 @@ Components in `frontend/components/settings/` unless a path is given; `sections/
 
 ## Models
 
-`ModelsTab` stacks these parts:
+`ModelsSection` draws, top to bottom:
 
-- the header and summary, from the model catalogue (`GET /api/marketplace/llm/catalog`) and the catalogue sync (`/api/marketplace/llm/sync`);
-- "Agents that cannot run" (`/api/models/agents/cannot-run`, `/api/models/agents/move`);
-- the default model card (`/api/models/platform-default`, `/api/workspaces/current/orchestrator`);
-- provider keys (`/api/keys`, `/api/keys/platform-status`, `/api/workspaces/current/byok-preferences`), Azure deployments (`/api/models/azure/deployments`) and your own model server (`/api/marketplace/llm/own-server/...`);
-- the model limit (`/api/models/limit/models`, `/api/models/limit/models/remove`, `/api/models/limit/switch`);
-- the list of all models.
+- "Agents that cannot run", only when there are some (`/api/models/agents/cannot-run`, `/api/models/agents/move`);
+- the default model, the model Auto runs on (`GET` and `PUT /api/workspaces/current/orchestrator`, `GET /api/models/platform-default`);
+- one card per provider: the workspace's key, saved on its own (`GET`, `POST` and `DELETE /api/keys`, `POST /api/keys/{id}/test`), "Use my key" (`GET` and `PUT /api/workspaces/current/byok-preferences`), your own model server's models (`/api/marketplace/llm/own-server/...`) and Azure's deployments (`/api/models/azure/deployments`);
+- the limit to chosen models (`/api/models/limit/models`, `/api/models/limit/models/remove`, `/api/models/limit/switch`);
+- every model the popup lists, to read and search (`GET /api/marketplace/llm/catalog`).
 
-`/settings/models?model=<key>` opens the section with that model's details in view, except for a person who reads the section only. `/settings/models#model-limit` scrolls to the limit and `#model-provider-<name>` to that provider's block, once they are drawn.
+The section's first read is the keys, the "use my key" switches and the model policy (`GET /api/models/policy`). The side column has the models summary (`GET /api/marketplace/llm/catalog`) and "Where model calls go". Owners and admins change the workspace's part; editors and viewers read every row with who can change it.
 
-For an operator, `ModelsInstallCard` adds "For the whole install", drawn outside the section's read-only part: the `system_llm` and `embeddings` rows (`LLMModelsSettingsTab`) and the install's provider keys (`BackendAPIKeysSettingsTab`, which uses `/api/keys/platform` and `/api/keys/platform-status`).
+For the operator, the section adds the cards "For the whole install". They are the install's, so an operator who only reads this workspace still uses them:
+
+- the three tiers, `orchestrator_llm`, `system_llm` and `embeddings` (`GET /api/system-settings/by-category`; Save sends the edited rows only, each marked `set_here`, through `POST /api/system-settings/bulk-update`; a row's Reset is `POST /api/system-settings/reset-to-defaults?category&key`);
+- reranking: the switch `embeddings.rerank_enabled`, saved at once, and the Cohere key (`PUT /api/keys/platform` with `provider: "cohere"`);
+- the install's provider keys (`GET /api/keys/platform-status`, `PUT /api/keys/platform`, `DELETE /api/keys/platform/{provider}`);
+- the model lists (`POST /api/marketplace/llm/sync/{provider}`) and the install's Azure deployments.
+
+The side column's "Reset the install’s model settings" resets the three categories (`POST /api/system-settings/reset-to-defaults?category=…`).
+
+`/settings/models?model=<key>` opens the section with that model's details in view, except for a person who reads the section only. `/settings/models#model-limit` scrolls to the limit and `#model-provider-<name>` to that provider's card, once they are drawn.
 
 ## Install-wide settings
 
 `use-system-settings.ts` reads `GET /api/system-settings/by-category` once per mount. It writes with `POST /api/system-settings/bulk-update` and resets with `POST /api/system-settings/reset-to-defaults`. Secret rows are never sent by a section's Save. The client for these routes is `frontend/lib/api/system-settings.ts`.
 
-Limits, Logging and the Models install card each mount alone and read the rows for their own category. Blocked actions and the Socials section's operator card read the same rows through `use-system-settings.ts` and save or reset only their own category. Voice's operator card reads for itself (`sections/voice/use-install-voice.ts`). Prompts and Icons read for themselves.
+Limits and Logging each mount alone and read the rows for their own category. Blocked actions and the Socials section's operator card read the same rows through `use-system-settings.ts` and save or reset only their own category. Voice's operator card reads for itself (`sections/voice/use-install-voice.ts`). Prompts and Icons read for themselves.
 
 ## Notes
 
@@ -71,5 +79,4 @@ Limits, Logging and the Models install card each mount alone and read the rows f
 - `frontend/lib/settings/sections.ts`
 - `frontend/components/settings/parts/use-instant-save.ts`
 - `frontend/components/settings/sections/` (one folder per rebuilt section)
-- `frontend/components/settings/models/models-tab.tsx`
 - `frontend/lib/settings/install-version.ts`

@@ -2,7 +2,7 @@
 
 /**
  * PRD-293 §4.5, §4.10 — one open section: its head (the group as an eyebrow, the name, its one line, at most one
- * action), then its body, then the operator's card "For the whole install" where it has one.
+ * action), then its body. A section draws its own cards "For the whole install" (§4.9) inside its body.
  *
  * A section the person may only read (D29) shows the read-only line first, and its body sits in a disabled
  * fieldset: every native control and every button inside it (switches, selects and menus are buttons) is disabled
@@ -10,8 +10,7 @@
  * select opens on a pointer press, which a disabled control still receives, and draws its list outside the
  * fieldset; the fieldset stops that press, so no such list opens.
  *
- * The install card sits outside the fieldset: what the operator may do follows from being the operator, not from
- * the role in the open workspace (§4.1). On mount, a hash in the address is scrolled to (./use-scroll-to-hash.ts).
+ * On mount, a hash in the address is scrolled to (./use-scroll-to-hash.ts).
  */
 import type { PointerEvent, ReactNode } from 'react'
 
@@ -55,14 +54,12 @@ export interface SectionViewProps {
   readonly rebuilt?: boolean
   /** The section's one action, at the right of its head. */
   readonly action?: ReactNode
-  /** The operator's card "For the whole install", drawn after the body and never read-only. */
-  readonly install?: ReactNode
   readonly children: ReactNode
 }
 
 const HEAD_PADDING = 'px-4 pb-6 pt-4 md:px-8 md:pt-7'
 
-export function SectionView({ section, groupLabel, access, rebuilt = false, action, install, children }: SectionViewProps) {
+export function SectionView({ section, groupLabel, access, rebuilt = false, action, children }: SectionViewProps) {
   useScrollToHash()
   const readOnly = access === 'read'
   return (
@@ -82,7 +79,6 @@ export function SectionView({ section, groupLabel, access, rebuilt = false, acti
             <ReadOnlyGate readOnly={readOnly}>{children}</ReadOnlyGate>
           )}
         </div>
-        {install}
       </div>
     </section>
   )

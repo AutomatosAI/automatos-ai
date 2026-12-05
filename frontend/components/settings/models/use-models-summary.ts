@@ -1,9 +1,10 @@
 'use client'
 
 /**
- * PRD-287 §4.5 — the Models tab's one catalogue read for its header and its provider blocks: one row
- * (`limit=1`), since only the providers block, the counts and the refresh times are read. Its query key
- * starts with MODEL_CATALOG_KEY, so a saved key, a refresh or a deployment refreshes it with the popup.
+ * PRD-287 §4.5 — Settings → Models' one catalogue read for its side column, its provider cards, the limit and
+ * the model lists: one row (`limit=1`), since only the providers block, the counts and the refresh times are
+ * read. Its query key starts with MODEL_CATALOG_KEY, so a saved key, a refresh or a deployment refreshes it
+ * with the popup.
  */
 import { useQuery } from '@tanstack/react-query'
 

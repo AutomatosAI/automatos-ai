@@ -13,7 +13,6 @@
  */
 import type { ComponentType, ReactNode } from 'react'
 
-import { ModelsTab } from '@/components/settings/models/models-tab'
 import { AboutSection } from '@/components/settings/sections/about/about-section'
 import { ApiKeysHeadAction } from '@/components/settings/sections/api-keys/api-keys-head-action'
 import { ApiKeysSection } from '@/components/settings/sections/api-keys/api-keys-section'
@@ -26,6 +25,7 @@ import { CloudSyncSection } from '@/components/settings/sections/cloud-sync/clou
 import { CredentialStoreHeadAction } from '@/components/settings/sections/credential-store/credential-store-head-action'
 import { CredentialStoreSection } from '@/components/settings/sections/credential-store/credential-store-section'
 import { IconsSection } from '@/components/settings/sections/icons/icons-section'
+import { ModelsSection } from '@/components/settings/sections/models/models-section'
 import { ModulesSection } from '@/components/settings/sections/modules/modules-section'
 import { NotificationsSection } from '@/components/settings/sections/notifications/notifications-section'
 import { PhonesDevicesSection } from '@/components/settings/sections/phones-devices/phones-devices-section'
@@ -49,18 +49,13 @@ export interface SectionBodyProps {
   readonly readOnly: boolean
 }
 
-/** A reader is not taken into a model's details by a `?model=` link: they can open none from the list either. */
-function ModelsBody({ readOnly }: SectionBodyProps) {
-  return <ModelsTab readOnly={readOnly} />
-}
-
 const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>> = {
   profile: ProfileSection,
   notifications: NotificationsSection,
   'phones-devices': PhonesDevicesSection,
   theme: ThemeSection,
   auto: AutoSection,
-  models: ModelsBody,
+  models: ModelsSection,
   modules: ModulesSection,
   themes: ThemesSection,
   billing: BillingSection,
@@ -86,7 +81,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  * shell shows the read-only line above it and does not disable the whole body.
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
-  'profile', 'notifications', 'phones-devices', 'theme', 'auto', 'modules', 'themes', 'billing', 'channels', 'credentials',
+  'profile', 'notifications', 'phones-devices', 'theme', 'auto', 'models', 'modules', 'themes', 'billing', 'channels', 'credentials',
   'voice', 'socials', 'api-keys', 'webhooks', 'widget', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync',
   'about',
 ])

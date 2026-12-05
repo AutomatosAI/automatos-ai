@@ -1,7 +1,7 @@
 /**
- * PRD-293 §4.2, §4.9 — the install-wide sub-tabs, each mounted alone: each reads its own rows, shows a failed
- * read with Retry, saves every row of its category, resets its category alone, and the ones that sit on a
- * workspace section are drawn in the card "For the whole install".
+ * PRD-293 §4.2 — the install-wide sub-tabs Limits and Logging, each mounted alone: each reads its own rows, shows
+ * a failed read with Retry, saves every row of its category and resets its category alone. The cards "For the
+ * whole install" are each section's own, tested with it (sections/models/, sections/voice/, sections/socials/).
  *
  * The sub-tabs are stand-ins (each has its own tests): each lists the keys it was given and offers Save and Reset.
  */
@@ -25,14 +25,6 @@ interface StubProps {
 
 vi.mock('@/components/settings/APIRateLimitingSettingsTab', () => ({ default: (props: StubProps) => stub('limits', props) }))
 vi.mock('@/components/settings/SystemLoggingSettingsTab', () => ({ default: (props: StubProps) => stub('logging', props) }))
-vi.mock('@/components/settings/BackendAPIKeysSettingsTab', () => ({ default: () => <div data-testid="tab-provider-keys" /> }))
-vi.mock('@/components/settings/LLMModelsSettingsTab', () => ({
-  default: ({ systemSettings, embeddingsSettings }: { systemSettings: { key: string }[]; embeddingsSettings: { key: string }[] }) => (
-    <div data-testid="tab-system-models">
-      {[...systemSettings, ...embeddingsSettings].map((setting) => setting.key).join(',')}
-    </div>
-  ),
-}))
 
 function stub(name: string, { settings, onSave, onReset }: StubProps) {
   return (
@@ -44,12 +36,7 @@ function stub(name: string, { settings, onSave, onReset }: StubProps) {
   )
 }
 
-import {
-  LimitsBody,
-  LoggingBody,
-  ModelsInstallCard,
-  SectionInstallCard,
-} from '../install-bodies'
+import { LimitsBody, LoggingBody } from '../install-bodies'
 
 function row(id: number, category: string, key: string, value: string | null, defaultValue: string | null = null) {
   return { id, category, key, value, default_value: defaultValue }
@@ -66,8 +53,6 @@ const CATEGORIES = [
     ],
   },
   { category: 'system_logging', total_count: 1, settings: [row(4, 'system_logging', 'log_level', 'info')] },
-  { category: 'system_llm', total_count: 1, settings: [row(6, 'system_llm', 'default_model', 'm')] },
-  { category: 'embeddings', total_count: 1, settings: [row(7, 'embeddings', 'embedding_model', 'e')] },
 ]
 
 beforeEach(() => {
@@ -152,44 +137,5 @@ describe('a Platform section mounted alone', () => {
     await screen.findByTestId('tab-limits')
 
     expect(screen.queryByText(/Reset All Settings/i)).toBeNull()
-  })
-})
-
-describe('the install cards on workspace sections (§4.9)', () => {
-  it("Models' card holds System & Embeddings and the install's provider keys, marked for the whole install", async () => {
-    render(<ModelsInstallCard />)
-
-    const card = screen.getByRole('region', { name: 'For the whole install' })
-    expect(await within(card).findByTestId('tab-system-models')).toHaveTextContent('default_model,embedding_model')
-    expect(within(card).getByTestId('tab-provider-keys')).toBeInTheDocument()
-  })
-})
-
-describe("the open section's install card (§4.1)", () => {
-  it('the operator gets Models’ card', async () => {
-    render(<SectionInstallCard id="models" isOperator />)
-
-    const card = screen.getByRole('region', { name: 'For the whole install' })
-    expect(await within(card).findByTestId('tab-system-models')).toBeInTheDocument()
-  })
-
-  it.each(['modules', 'voice', 'socials'] as const)(
-    'the page draws none for %s: the rebuilt section draws its own',
-    (id) => {
-      const { container } = render(<SectionInstallCard id={id} isOperator />)
-
-      expect(container).toBeEmptyDOMElement()
-    },
-  )
-
-  it('nobody else gets one, and a section without one draws nothing', () => {
-    const { container, rerender } = render(<SectionInstallCard id="models" isOperator={false} />)
-    expect(container).toBeEmptyDOMElement()
-
-    rerender(<SectionInstallCard id="modules" isOperator={false} />)
-    expect(container).toBeEmptyDOMElement()
-
-    rerender(<SectionInstallCard id="auto" isOperator />)
-    expect(container).toBeEmptyDOMElement()
   })
 })

@@ -16,8 +16,6 @@ export const DEPLOYMENTS_FAILED = 'The deployments could not be loaded.'
 export const NAME_A_DEPLOYMENT = 'Name a deployment'
 export const NOT_ON_OWN_KEY =
   'Deployments are named on this workspace’s own Azure OpenAI key. Add your key above and switch Use my key on to name one.'
-export const KEYS_KEPT_DEPLOYMENTS =
-  'This install keeps the model keys to itself, so a workspace names no deployment of its own.'
 
 // The form
 export const FIELD_NAME = 'Deployment name'
