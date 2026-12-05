@@ -145,32 +145,37 @@ Sources:
 
 ## 3. Priority-Based Trimming and Protected Tiers
 
-The framework categorizes context sections using a 1-10 priority hierarchy (defined in `SECTION_REGISTRY` mapping) `[orchestrator/modules/context/sections/__init__.py:33-56]()`. Lower numbers indicate higher structural importance.
+The framework categorizes context sections using a priority number per section (1 is the most important) (defined in `SECTION_REGISTRY` mapping) `[orchestrator/modules/context/sections/__init__.py:33-56]()`. Lower numbers indicate higher structural importance.
 
 ### Section Priority Registry
 
 | Priority | Section Name | Role | Class Implementation |
 | :--- | :--- | :--- | :--- |
 | **1** | `identity` | Agent name, role, persona, response style | `IdentitySection` |
+| **2** | `product_facts` | Facts about the product | `ProductFactsSection` |
+| **2** | `standing_rules` | The owner's standing rules | `StandingRulesSection` |
 | **2** | `task_context` | Current task description and metadata | `TaskContextSection` |
 | **2** | `onboarding` | Mission Zero workspace setup prompts | `OnboardingSection` |
 | **2** | `mission_context` | Mission goal, plan, and task statuses | `MissionContextSection` |
 | **2** | `playbook_context`| Recipe execution step data | `PlaybookContextSection` |
 | **2** | `planning_history`| Past failures for learning loop | `PlanningHistorySection` |
-| **2** | `planning_knowledge`| Knowledge for planning (e.g., RAG) | `PlanningKnowledgeSection` |
+| **2** | `datetime_context`| Current timestamp for temporal grounding | `DatetimeContextSection` |
+| **3** | `planning_knowledge`| Knowledge for planning (e.g., RAG) | `PlanningKnowledgeSection` |
 | **3** | `agent_roster` | Available agents with capabilities for the coordinator | `AgentRosterSection` |
 | **3** | `tools` | Tool choice and loading | `ToolsSection` |
+| **3** | `conversation` | Formatted chat history | `ConversationSection` |
 | **4** | `skills` | Skill instructions and tool usage guides | `SkillsSection` |
+| **4** | `documents_inventory` | The documents available to the agent | `DocumentsInventorySection` |
 | **5** | `platform_actions`| Summaries of available system tools | `PlatformActionsSection` |
 | **5** | `plugins` | Non-materialized plugin capabilities | `PluginsSection` |
 | **5** | `composio` | External app descriptions | `ComposioSection` |
 | **6** | `memory` | User facts, session context, and logs | `MemorySection` |
-| **6** | `field_memory` | Workspace-scoped field memory for recurring agents | `FieldMemorySection` |
-| **8** | `datetime_context`| Current timestamp for temporal grounding | `DatetimeContextSection` |
-| **9** | `conversation` | Formatted chat history | `ConversationSection` |
-| **10** | `custom` | Dynamic overrides or one-off prompts | `CustomSection` |
+| **7** | `field_memory` | Workspace-scoped field memory for recurring agents | `FieldMemorySection` |
+| **45** | `business_graph` | Knowledge Graph context | `GraphSection` |
 
-**Protected Tiers**: Sections with `priority <= 2` are explicitly exempted from dropping by `TokenBudgetManager` `[orchestrator/modules/context/budget.py:124-125]()`. This guarantees that core instructions (identity and task context) remain intact even under severe token pressure.
+There is no section for arbitrary or one-off prompt text: `SECTION_REGISTRY` holds exactly the sections above.
+
+**Protected Tiers**: Sections with `priority <= 2` are explicitly exempted from dropping by `TokenBudgetManager` `[orchestrator/modules/context/budget.py:124-125]()`. This guarantees that core instructions (identity, task context, standing rules, the current date) remain intact even under severe token pressure.
 
 Sources:
 - `[orchestrator/modules/context/sections/__init__.py:33-56]()`
