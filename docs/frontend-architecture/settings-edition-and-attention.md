@@ -54,9 +54,10 @@ What marks a section, from what the code already checks:
 | `auto` | No model | Readiness: no model is chosen for Auto. |
 | `models` | No key | Readiness: Auto's model, memory and knowledge search, or web search has no key. |
 | `phones-devices` | Not set up | Readiness: the install asks before sending phone notifications, and nobody has answered. |
-| `channels` | Not connected | Readiness: the channel chosen for Auto's questions is not connected (none chosen marks nothing: the questions still reach the app). Or a channel set up in this workspace is not connected: its row is not active and no polling adapter runs it. |
+| `channels` | Not connected | Readiness: the channel chosen for Auto's questions is not connected (none chosen is ready and marks nothing: the questions stay in the app). Or a channel set up in this workspace is not connected: its row is not active and no polling adapter runs it. |
 
-- Readiness findings come from the workspace's held readiness check while it is held, else from a check of those items alone, which is not held. A finding that could not be checked marks nothing.
+- Readiness findings come from the readiness read's own path (`held_or_checked` in `orchestrator/services/readiness/service.py`): the workspace's held check while it is held, else one check of every item, run under the workspace's lock and held. Settings loads at the same time wait for that one check; later ones reuse it. An item that timed out or could not be read marks nothing, and the server logs one warning naming it.
+- When the channel manager cannot be read, Channels gets no "Not connected" mark from the channel list and the server logs a warning; a channel whose polling adapter could not be asked about is never marked on a guess.
 - One entry per section, the first found. The `detail` of a readiness mark is in the request's language (`Accept-Language`, as `GET /api/readiness`).
 - Nothing calls outside the install and nothing calls a model.
 - Only sections the caller may see are answered: everyone sees the You group, Workspace and Connections; Billing, Credentials and the Developer group are for owners and admins; the Platform group is for the operator. The edition decides Billing, the Developer group, Session mode and Cloud sync as above.

@@ -12,7 +12,9 @@
 
 Both are for the people who may change the workspace's settings and are shown its address
 (``workspace:manage``: owners and admins; never a key that is not a person), scoped to the caller's
-workspace, plain ``def`` routes. Replace is limited per workspace (``REPLACE_LIMIT`` in
+workspace, plain ``def`` routes. Replace also needs a fresh sign-in (``require_step_up``, as creating and
+revoking a key do): it passes on the local edition, asks a hosted person to confirm it's them, and refuses a
+caller that is not a person. Replace is limited per workspace (``REPLACE_LIMIT`` in
 ``REPLACE_WINDOW_SECONDS``), counted in the shared Redis window by ``RateLimitStore`` (the
 ``api/readiness.py`` pattern; Redis unreachable lets it through and logs an ERROR naming this limiter).
 The logic is ``services.workspace_webhook_address``.
@@ -26,8 +28,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from api.widgets.rate_limit import RateLimitStore
+from config import config
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.step_up import require_step_up
 from core.auth.workspace_permission import may_see_webhook_address, require_workspace_permission
 from core.database.database import get_db
 from services import workspace_webhook_address as webhook_address
@@ -50,6 +54,9 @@ NO_WORKSPACE_MESSAGE = "Workspace not found"
 _rate_store = RateLimitStore()
 
 _MANAGE = Depends(require_workspace_permission(MANAGE_PERMISSION))
+# A fresh sign-in on Replace, as on creating and revoking credentials (api/api_keys.py, api/auth_sessions.py).
+STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
+_STEP_UP = Depends(STEP_UP)
 
 
 def _limit(workspace_id: Any) -> None:
@@ -70,17 +77,23 @@ def preview_webhook_address_replace(
     return webhook_address.preview(db, ctx.workspace_id)
 
 
-@router.post("/replace", dependencies=[_MANAGE])
+@router.post("/replace", dependencies=[_MANAGE, _STEP_UP])
 def replace_webhook_address(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Replace the workspace's webhook address and give each connected channel the new one where it can."""
+    """Replace the workspace's webhook address and give each connected channel the new one where it can.
+
+    Needs a fresh sign-in, as creating or revoking a key does (``STEP_UP``). The rate limit lets a replace
+    through when Redis is unreachable, on purpose: Replace is what a person does when an address has leaked.
+    Everything the answer needs is read before the new key is saved, so a saved replace always answers.
+    """
     _limit(ctx.workspace_id)
+    address_shown = may_see_webhook_address(db, ctx)
     try:
         new_key, outcomes = webhook_address.replace(db, ctx, anyio.from_thread.run)
     except LookupError:
         raise HTTPException(HTTP_NOT_FOUND, NO_WORKSPACE_MESSAGE) from None
     except webhook_address.AddressNotSaved:
         raise HTTPException(HTTP_SERVER_ERROR, NOT_SAVED_MESSAGE) from None
-    return {"channels": outcomes, **webhook_fields(new_key, may_see_webhook_address(db, ctx))}
+    return {"channels": outcomes, **webhook_fields(new_key, address_shown)}

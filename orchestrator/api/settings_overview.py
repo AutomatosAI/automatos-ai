@@ -24,14 +24,19 @@ edition several people share (``multi_person``: hosted and enterprise, D20); Ses
 **What needs attention** (``attention_marks``) reuses what the code already checks, and nothing here
 calls outside the install or calls a model:
 
-* readiness (``services/readiness``): the workspace's held check while it is held, else a check of the
-  items below alone, not held. A finding that says a thing cannot work marks the section its fix opens:
-  no model chosen (Auto, "No model"); Auto's model, memory or web search with no key (Models, "No key");
-  phone notifications not yet answered on an install that asks (Phones & devices, "Not set up"); the
-  channel chosen for Auto's questions not connected (Channels, "Not connected"; none chosen marks
-  nothing, since the questions still reach the app). A finding that could not be checked marks nothing.
+* readiness (``services/readiness``): the workspace's held check while it is held, else one check of
+  every item, run under the workspace's lock and held (``held_or_checked``, the readiness read's own
+  path), so this read never starts more than one check of a workspace at a time and reuses the result.
+  A finding that says a thing cannot work marks the section its fix opens: no model chosen (Auto,
+  "No model"); Auto's model, memory or web search with no key (Models, "No key"); phone notifications
+  not yet answered on an install that asks (Phones & devices, "Not set up"); the channel chosen for
+  Auto's questions not connected (Channels, "Not connected"; none chosen is ready, since the questions
+  stay in the app). An item that timed out or could not be read marks nothing and logs one warning
+  naming it.
 * channels: a channel set up in this workspace that is not connected (its row is not ``active`` and
-  no polling adapter runs it, as the channels list reads it) marks Channels, "Not connected".
+  no polling adapter runs it, as the channels list reads it) marks Channels, "Not connected". When the
+  channel manager cannot be read there is no channel mark and a warning is logged; a channel whose
+  adapter could not be asked about is not marked.
 
 One entry per section, the first found. Plain ``def`` routes (AGENTS.md).
 """
@@ -54,7 +59,6 @@ from core.auth.workspace_permission import require_workspace_permission, workspa
 from core.database.database import get_db
 from modules.proactive.locale import request_locale
 from services.readiness import items as readiness
-from services.readiness import probes as readiness_probes
 from services.readiness import service as readiness_service
 from services.readiness.items import Finding
 from services.readiness.strings import say
@@ -181,49 +185,62 @@ class Mark:
     detail: str
 
 
+def _was_checked(result: Any) -> bool:
+    """False, with one warning naming the item, for an item that timed out or could not be read."""
+    finding = result.finding
+    if finding.state != readiness.NOT_CHECKED and finding.detail != readiness.UNREADABLE:
+        return True
+    logger.warning("settings attention: the readiness item %s could not be checked (%s)",
+                   result.item.id, finding.detail)
+    return False
+
+
 def readiness_findings(workspace_id: UUID) -> Tuple[Finding, ...]:
-    """The findings of ``ATTENTION_ITEMS``: the held check while it is held, else a check of them alone.
-
-    A check of these items alone is never held, so the readiness read still checks every item.
-    """
-    checked = readiness_service.held.get(workspace_id)
-    if checked is None:
-        items = tuple(item for item in readiness_probes.ITEMS if item.id in ATTENTION_ITEMS)
-        checked = readiness_service.check(workspace_id, items)
-    return tuple(result.finding for result in checked.results if result.item.id in ATTENTION_ITEMS)
+    """The findings of ``ATTENTION_ITEMS`` that were checked, from the readiness read's own path
+    (``held_or_checked``): the held check while it is held, else one check of every item, run under the
+    workspace's lock and held, so reads at the same time wait for it and later ones reuse it."""
+    checked = readiness_service.held_or_checked(workspace_id)
+    return tuple(result.finding for result in checked.results
+                 if result.item.id in ATTENTION_ITEMS and _was_checked(result))
 
 
-def _channel_running() -> Callable[[str], bool]:
-    """Whether a channel's polling adapter runs on any worker, as the channels list reads it.
+RunningReader = Callable[[str], Optional[bool]]
 
-    When the channel manager cannot be read, every channel's own row decides, as on the channels list.
-    """
+
+def _channel_running() -> Optional[RunningReader]:
+    """Whether a channel's polling adapter runs on any worker, as the channels list reads it: None when
+    the channel manager cannot be read, and None for a channel whose answer could not be read."""
     try:
         from channels.manager import get_channel_manager
 
         manager = get_channel_manager()
-    except Exception:
-        logger.exception("settings attention: the channel manager could not be read")
-        return lambda _channel_id: False
+    except Exception:  # noqa: BLE001 — logged; the channel mark is skipped, never guessed
+        logger.warning("settings attention: the channel manager could not be read; no channel mark",
+                       exc_info=True)
+        return None
 
-    def running(channel_id: str) -> bool:
+    def running(channel_id: str) -> Optional[bool]:
         try:
             return bool(manager.is_running(channel_id))
-        except Exception:
-            logger.exception("settings attention: whether channel %s runs could not be read", channel_id)
-            return False
+        except Exception:  # noqa: BLE001 — logged; this channel is not marked on a guess
+            logger.warning("settings attention: whether channel %s runs could not be read", channel_id,
+                           exc_info=True)
+            return None
 
     return running
 
 
 def unconnected_platforms(db: Session, workspace_id: UUID) -> Tuple[str, ...]:
-    """The platforms of this workspace's channels that are set up and not connected, each once."""
+    """The platforms of this workspace's channels that are set up and known not to be connected, each once.
+    A channel whose polling adapter may be running, as far as anyone could read, is never counted."""
     rows = db.execute(_CHANNELS_SQL, {"ws_id": str(workspace_id)}).fetchall()
     waiting = [row for row in rows if row.status != CONNECTED_STATUS]
     if not waiting:
         return ()
     running = _channel_running()
-    return tuple(sorted({row.platform for row in waiting if not running(str(row.id))}))
+    if running is None:
+        return ()
+    return tuple(sorted({row.platform for row in waiting if running(str(row.id)) is False}))
 
 
 def _readiness_marks(workspace_id: UUID, locale: str) -> Tuple[Mark, ...]:

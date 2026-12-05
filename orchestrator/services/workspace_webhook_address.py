@@ -218,34 +218,60 @@ def _counts(outcomes: Sequence[Mapping[str, str]]) -> Dict[str, int]:
     return {name: sum(1 for item in outcomes if item["outcome"] == name) for name in OUTCOMES}
 
 
-def record(db: Session, ctx: Any, outcomes: Sequence[Mapping[str, str]]) -> None:
-    """One audit record of the replace and one log line: who, and how many channels of each outcome."""
-    user_pk = resolve_user_pk(db, ctx)
+def record(db: Session, workspace_id: Any, user_pk: Optional[int], outcomes: Sequence[Mapping[str, str]]) -> None:
+    """One audit record of the replace and one log line: who (``user_pk``, resolved before anything was
+    saved), and how many channels of each outcome."""
     counts = _counts(outcomes)
     AuditService(db).log(
-        workspace_id=str(ctx.workspace_id),
+        workspace_id=str(workspace_id),
         user_id=user_pk,
         action=AUDIT_ACTION,
         resource_type=AUDIT_RESOURCE_TYPE,
-        resource_id=str(ctx.workspace_id),
+        resource_id=str(workspace_id),
         details={**counts, "channels": [{"id": item["id"], "platform": item["platform"],
                                          "outcome": item["outcome"]} for item in outcomes]},
         actor_type=AUDIT_ACTOR_PERSON if user_pk is not None else AUDIT_ACTOR_SERVICE,
     )
-    logger.info("workspace %s: webhook address replaced by user %s; channels %s",
-                ctx.workspace_id, user_pk, counts)
+    logger.info("workspace %s: webhook address replaced by user %s; channels %s", workspace_id, user_pk, counts)
+
+
+def _reregister_all(run: Callable[..., Any], channels: Sequence[ReceivingChannel],
+                    readdress: Readdress) -> List[Dict[str, str]]:
+    """``reregister`` through ``run``; should ``run`` itself fail, every channel reads ``failed``."""
+    try:
+        return run(reregister, channels, readdress)
+    # The key is saved: whatever went wrong, each channel is reported and the answer goes out. Logged by
+    # the error's type only, whose text could quote the address.
+    except Exception as exc:  # noqa: BLE001
+        logger.error("workspace %s: the channels could not be given the new webhook address (%s)",
+                     readdress.workspace_id, type(exc).__name__)
+        return [_outcome(channel, FAILED, FAILED_NOTE) for channel in channels]
+
+
+def _record_safely(db: Session, workspace_id: Any, user_pk: Optional[int],
+                   outcomes: Sequence[Mapping[str, str]]) -> None:
+    """``record``; a failed audit write is logged (its type only: no key, no address) and rolled back, and
+    never stops the answer of a replace that is already saved."""
+    try:
+        record(db, workspace_id, user_pk, outcomes)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("workspace %s: the webhook address was replaced; its audit record could not be written (%s)",
+                     workspace_id, type(exc).__name__)
+        db.rollback()
 
 
 def replace(db: Session, ctx: Any, run: Callable[..., Any]) -> Tuple[str, List[Dict[str, str]]]:
-    """Replace the workspace's address: save a new key, give each receiving channel the new address
-    (``run`` runs the async ``reregister``: ``anyio.from_thread.run`` in a route), write the record.
-    Answers the new key and each channel's outcome."""
+    """Replace the workspace's address: resolve who is acting, save a new key, give each receiving channel
+    the new address (``run`` runs the async ``reregister``: ``anyio.from_thread.run`` in a route), write the
+    record. Answers the new key and each channel's outcome. Once the new key is saved nothing stops that
+    answer: a channel step or an audit write that fails is logged and reported, never raised."""
+    user_pk = resolve_user_pk(db, ctx)
     channels = receiving_channels(db, ctx.workspace_id)
     old_key, new_key = save_new_key(db, ctx.workspace_id)
     readdress = Readdress(str(ctx.workspace_id), channel_webhook_address(new_key),
                           tuple(key for key in (old_key, new_key) if key))
-    outcomes = run(reregister, channels, readdress)
-    record(db, ctx, outcomes)
+    outcomes = _reregister_all(run, channels, readdress)
+    _record_safely(db, ctx.workspace_id, user_pk, outcomes)
     return new_key, outcomes
 
 

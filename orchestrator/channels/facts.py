@@ -1,7 +1,8 @@
 """What Settings → Channels shows of each channel (PRD-293 US-209, US-210).
 
 ``GET /api/channels`` answers each fact from where it already lives: one read of the workspace's rows and,
-when there are rows, one read of its notification settings. Nothing here calls a platform.
+when there are rows, one read of its notification settings and one of its settings. Nothing here calls a
+platform.
 
 * ``connected_as``: the account named by the verify metadata the driver stored on the row
   (``ChannelDriver.account_of``). None where the platform names none (the Webhook URL channel) or before a
@@ -11,24 +12,34 @@ when there are rows, one read of its notification settings. Nothing here calls a
 * When it was connected (``created_at``), its last message (``last_activity_at``) and its connection mode
   (``mode``) are the row's own columns.
 * ``last_test``: the outcome and time of the last Test (``last_test_ok``, ``last_test_at``); None until one ran.
-* ``used_by``: Auto's questions, which go to the workspace's first Telegram channel
-  (``modules/tools/discovery/handlers_asks.py``); the notification events delivered through it (the
+* ``used_by``: Auto's questions, which go to the first channel of the platform the workspace's settings
+  send them to, resolved as the readiness item resolves it (``services.readiness.questions_channel``), so
+  the list and "What Auto needs" never disagree; the notification events delivered through it (the
   dispatcher hands a platform's notices to the workspace's first channel of that platform,
   ``channels.sender._load_connection``); and its default agent, when that agent is the workspace's own.
 * ``set_at`` and ``set_by_name``: when a person last set the channel's credentials, and that person's name.
+  :func:`credential_set_values` is the one rule for when a write records them: only a change to a
+  credential (any config value but ``trigger_mode``) does.
+
+Every time is answered in UTC with its offset written out. The naive columns (``created_at``,
+``last_activity_at``) hold UTC: ``record_channel_activity`` writes ``utcnow`` and the server's sessions run
+in UTC.
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+from datetime import timezone
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from sqlalchemy import text
 
 from channels.drivers import UnknownPlatform, get_driver
+from core.models.secret_set import secret_set_values
 from core.monitoring.request_log_guard import REDACTED, without_paths
 from services.ingress_gate import trigger_mode_of
+from services.readiness.questions_channel import question_platform, workspace_settings
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +53,6 @@ STATE_NOT_CONNECTED = "not_connected"
 USE_AUTO_QUESTIONS = "auto_questions"
 USE_NOTIFICATIONS = "notifications"
 USE_AGENT = "agent"
-QUESTIONS_PLATFORM = "telegram"     # where handlers_asks sends Auto's questions
 CHANNEL_DESTINATION = "channel"     # a notification setting that names one channel
 TRIGGER_MODE_KEY = "trigger_mode"   # the one config key that is not a credential (services.ingress_gate)
 SECRET_MIN_CHARS = 6                # a shorter config value is not looked for in an error's text
@@ -95,11 +105,25 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return {}
 
 
+def credentials_of(config: Any) -> Dict[str, Any]:
+    """The channel's credentials: every config value but ``trigger_mode``, which is no credential."""
+    return {key: value for key, value in _mapping(config).items() if key != TRIGGER_MODE_KEY}
+
+
+def credential_set_values(stored: Any, written: Any, user_pk: Optional[int]) -> Dict[str, Any]:
+    """The ``set_at`` and ``set_by`` a channel's config write records (PRD-293 US-210), for every writer
+    (``PUT /api/channels/{id}`` and Auto's channel tool): none at all when the write changes no credential;
+    else now and ``user_pk`` for a person, both cleared when no person is behind it."""
+    if credentials_of(stored) == credentials_of(written):
+        return {}
+    return secret_set_values(user_pk)
+
+
 def _credential_values(config: Any) -> List[str]:
     """The channel's credential values worth looking for in a text, longest first, so a value that holds
     another is replaced whole."""
-    values = {value for key, value in _mapping(config).items()
-              if key != TRIGGER_MODE_KEY and isinstance(value, str) and len(value) >= SECRET_MIN_CHARS}
+    values = {value for value in credentials_of(config).values()
+              if isinstance(value, str) and len(value) >= SECRET_MIN_CHARS}
     return sorted(values, key=len, reverse=True)
 
 
@@ -150,16 +174,18 @@ def status_reader() -> Callable[[Any], str]:
 
 
 def connected_platforms(db: Any, workspace_id: Any, status_of: Callable[[Any], str]) -> FrozenSet[str]:
-    """The platforms on which this workspace has a connected channel."""
+    """The platforms on which this workspace has a connected channel; none when there is no workspace."""
+    if workspace_id is None:
+        return frozenset()
     rows = db.execute(_CHANNEL_STATUSES, {"ws_id": str(workspace_id)}).fetchall()
     return frozenset(row.platform for row in rows if status_of(row) == ACTIVE)
 
 
 def _notifying_platforms() -> FrozenSet[str]:
     """The platforms the notification dispatcher delivers to."""
-    from core.services.notification_dispatcher import _EXTERNAL_DESTINATIONS
+    from core.services.notification_dispatcher import EXTERNAL_DESTINATIONS
 
-    return _EXTERNAL_DESTINATIONS
+    return EXTERNAL_DESTINATIONS
 
 
 def notified_events(db: Any, workspace_id: Any) -> Mapping[str, Tuple[str, ...]]:
@@ -177,12 +203,14 @@ def notified_events(db: Any, workspace_id: Any) -> Mapping[str, Tuple[str, ...]]
     return {platform: tuple(sorted(events)) for platform, events in found.items()}
 
 
-def used_by(row: Any, notified: Mapping[str, Tuple[str, ...]]) -> List[Dict[str, Any]]:
-    """What uses the channel: Auto's questions and notifications go to the first channel of a platform;
-    the default agent is named only when it is the workspace's own (the read joins on the workspace)."""
+def used_by(row: Any, notified: Mapping[str, Tuple[str, ...]],
+            questions_platform: Optional[str]) -> List[Dict[str, Any]]:
+    """What uses the channel: Auto's questions (``questions_platform``, None while they stay in the app)
+    and notifications go to the first channel of a platform; the default agent is named only when it is
+    the workspace's own (the read joins on the workspace)."""
     first = bool(row.first_of_platform)
     uses: List[Dict[str, Any]] = []
-    if first and row.platform == QUESTIONS_PLATFORM:
+    if first and questions_platform is not None and row.platform == questions_platform:
         uses.append({"use": USE_AUTO_QUESTIONS})
     if first and notified.get(row.platform):
         uses.append({"use": USE_NOTIFICATIONS, "events": list(notified[row.platform])})
@@ -192,7 +220,11 @@ def used_by(row: Any, notified: Mapping[str, Tuple[str, ...]]) -> List[Dict[str,
 
 
 def _iso(moment: Any) -> Optional[str]:
-    return moment.isoformat() if moment else None
+    """A time in UTC with its offset written out; a naive column's value is UTC already."""
+    if not moment:
+        return None
+    utc = moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+    return utc.isoformat()
 
 
 def last_test_of(row: Any) -> Optional[Dict[str, Any]]:
@@ -202,8 +234,8 @@ def last_test_of(row: Any) -> Optional[Dict[str, Any]]:
     return {"ok": bool(row.last_test_ok), "at": _iso(row.last_test_at)}
 
 
-def channel_view(row: Any, status: str, address_shown: bool,
-                 notified: Mapping[str, Tuple[str, ...]]) -> Dict[str, Any]:
+def channel_view(row: Any, status: str, address_shown: bool, notified: Mapping[str, Tuple[str, ...]],
+                 questions_platform: Optional[str]) -> Dict[str, Any]:
     """One row of ``LIST_CHANNELS`` as ``GET /api/channels`` answers it. No credential leaves: of the
     config only ``trigger_mode`` (PRD-225 US-006), and the error text cleaned of every secret."""
     return {
@@ -220,7 +252,7 @@ def channel_view(row: Any, status: str, address_shown: bool,
         "metadata": row.metadata or {},
         "trigger_mode": trigger_mode_of(row.config),
         "default_agent_id": row.default_agent_id,
-        "used_by": used_by(row, notified),
+        "used_by": used_by(row, notified, questions_platform),
         "message_count": row.message_count or 0,
         "last_activity_at": _iso(row.last_activity_at),
         "created_at": _iso(row.created_at),
@@ -236,11 +268,12 @@ def list_channel_views(db: Any, workspace_id: Any, address_shown: bool) -> List[
         return []
     status_of = status_reader()
     notified = notified_events(db, workspace_id)
-    return [channel_view(row, status_of(row), address_shown, notified) for row in rows]
+    questions_platform = question_platform(workspace_settings(db, workspace_id))
+    return [channel_view(row, status_of(row), address_shown, notified, questions_platform) for row in rows]
 
 
 __all__ = [
     "STATE_CONNECTED", "STATE_ERROR", "STATE_NOT_CONNECTED", "USE_AGENT", "USE_AUTO_QUESTIONS",
-    "USE_NOTIFICATIONS", "clean_error", "connected_as", "connected_platforms", "list_channel_views",
-    "status_reader",
+    "USE_NOTIFICATIONS", "clean_error", "connected_as", "connected_platforms", "credential_set_values",
+    "credentials_of", "list_channel_views", "status_reader",
 ]

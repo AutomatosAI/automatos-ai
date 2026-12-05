@@ -5,6 +5,10 @@
 * Replace is limited per workspace; past the limit it is 429 with ``Retry-After`` and nothing is replaced.
 * The answer carries each channel's outcome and the new address, as the workspace read gives it.
 * A save that fails answers 500 with no key in it, and the session is rolled back.
+* Who is acting is resolved before anything is saved; once the new key is saved, a failed audit write or a
+  channel step that cannot run is logged without a key and the answer still goes out.
+* Replace needs a fresh sign-in (the preview does not): a hosted owner without one is asked to confirm and
+  nothing is replaced; on the local edition it passes.
 * The drivers: only Telegram registers the address again, through the ``setWebhook`` its connect makes.
 
 No database and no network: the role lookup answers from the context, and the service is replaced where a
@@ -13,6 +17,7 @@ route would reach the database. The real-database half is ``test_prd293_us409_we
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -24,8 +29,10 @@ from sqlalchemy.exc import OperationalError
 
 import api.workspace_webhook_address as routes
 from api.widgets.rate_limit import RateLimitStore
+from channels.drivers import get_driver
 from config import config
 from core.auth import workspace_permission
+from core.auth.step_up import STEP_UP_MARKER_ATTR, install_step_up_handler
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from router_manifest import MANIFEST_ROUTERS, RouterSpec
 from services import workspace_webhook_address as webhook_address
@@ -93,7 +100,9 @@ class _FakeRedis:
 
 @pytest.fixture
 def service(monkeypatch):
-    """Roles from the context, a fake Redis window, and the service's two calls recorded."""
+    """Roles from the context, a fake Redis window, and the service's two calls recorded. The local edition,
+    where a fresh sign-in passes; the hosted tests below set their own."""
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(workspace_permission, "resolve_workspace_role", lambda db, ctx: ctx.user.role)
     redis = _FakeRedis()
     monkeypatch.setattr(routes, "_rate_store", RateLimitStore(redis_factory=lambda: redis))
@@ -118,6 +127,7 @@ def _client(ctx) -> TestClient:
     from core.database.database import get_db
 
     app = FastAPI()
+    install_step_up_handler(app)
     app.include_router(routes.router)
     app.dependency_overrides[get_request_context_hybrid] = lambda: ctx
     app.dependency_overrides[get_db] = lambda: SimpleNamespace()
@@ -166,6 +176,49 @@ def test_anyone_else_is_refused_and_nothing_runs(service, ctx):
     assert refused.status_code == 403
     assert service.key not in refused.text
     assert service.previews == [] and service.replaces == []
+
+
+# ---------------------------------------------------------------------------
+# A fresh sign-in
+# ---------------------------------------------------------------------------
+
+
+def _hosted_owner(fva):
+    claims = {"sub": "clerk_person", "iat": int(time.time()), "fva": fva}
+    return SimpleNamespace(auth_type="clerk", workspace_id=WS, user=SimpleNamespace(
+        clerk_user_id="clerk_person", system_role="user", role="owner", raw_claims=claims))
+
+
+def test_replace_needs_a_fresh_sign_in_and_the_preview_does_not():
+    ages = {}
+    for route in routes.router.routes:
+        if isinstance(route, APIRoute):
+            ages[(next(iter(route.methods)), route.path)] = [
+                getattr(dep.call, STEP_UP_MARKER_ATTR) for dep in route.dependant.dependencies
+                if hasattr(dep.call, STEP_UP_MARKER_ATTR)]
+    assert ages == {("GET", PREVIEW): [], ("POST", REPLACE): [config.STEP_UP_MAX_AGE_MINUTES]}
+
+
+def test_a_hosted_owner_without_a_fresh_sign_in_is_asked_to_confirm_and_nothing_is_replaced(service, monkeypatch):
+    monkeypatch.setattr(config, "AUTH_EDITION", "saas")
+
+    answer = _client(_hosted_owner([-1, -1])).post(REPLACE)
+
+    assert answer.status_code == 403 and answer.json()["code"] == "step_up_required"
+    assert service.key not in answer.text and service.replaces == []
+
+
+def test_a_hosted_owner_who_just_signed_in_replaces(service, monkeypatch):
+    monkeypatch.setattr(config, "AUTH_EDITION", "saas")
+
+    answer = _client(_hosted_owner([0, -1])).post(REPLACE)
+
+    assert answer.status_code == 200, answer.text
+    assert service.replaces == [WS]
+
+
+def test_on_the_local_edition_replace_asks_for_no_sign_in(service):
+    assert _client(_person("owner")).post(REPLACE).status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -238,6 +291,96 @@ def test_the_route_answers_500_when_the_save_fails(service, monkeypatch):
     answer = _client(_person("owner")).post(REPLACE)
 
     assert answer.status_code == 500 and answer.json()["detail"] == routes.NOT_SAVED_MESSAGE
+
+
+# ---------------------------------------------------------------------------
+# Once the new key is saved, the answer goes out
+# ---------------------------------------------------------------------------
+
+
+class _Session:
+    """A session that saves: the workspace by ``get``, every statement accepted, commits and rollbacks counted."""
+
+    def __init__(self):
+        self.workspace = SimpleNamespace(webhook_key=uuid4().hex, settings={})
+        self.commits = self.rollbacks = 0
+
+    def get(self, _model, _id):
+        return self.workspace
+
+    def execute(self, *_args, **_kwargs):
+        return None
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self.rollbacks += 1
+
+
+SLACK_CHANNEL = webhook_address.ReceivingChannel("c1", "slack", "Slack", {}, get_driver("slack")())
+OWNER_CTX = SimpleNamespace(workspace_id=WS, user=SimpleNamespace(id=7))
+
+
+def _lines(monkeypatch):
+    lines = []
+    monkeypatch.setattr(webhook_address, "logger", SimpleNamespace(
+        error=lambda msg, *args: lines.append(msg % args), info=lambda msg, *args: lines.append(msg % args),
+        warning=lambda msg, *args: lines.append(msg % args)))
+    return lines
+
+
+def test_who_is_acting_is_resolved_before_anything_is_saved(monkeypatch):
+    order = []
+    db = _Session()
+    monkeypatch.setattr(webhook_address, "receiving_channels", lambda db, workspace_id: ())
+    monkeypatch.setattr(webhook_address, "resolve_user_pk", lambda db, ctx: order.append("who") or 7)
+    real_save = webhook_address.save_new_key
+    monkeypatch.setattr(webhook_address, "save_new_key", lambda db, ws: order.append("save") or real_save(db, ws))
+    monkeypatch.setattr(webhook_address, "record", lambda db, ws, user_pk, outcomes: order.append(("record", user_pk)))
+
+    webhook_address.replace(db, OWNER_CTX, lambda fn, *args: asyncio.run(fn(*args)))
+
+    assert order == ["who", "save", ("record", 7)]
+
+
+def test_a_failed_audit_write_is_logged_without_a_key_and_the_answer_still_goes_out(monkeypatch):
+    lines = _lines(monkeypatch)
+    db = _Session()
+    old_key = db.workspace.webhook_key
+    monkeypatch.setattr(webhook_address, "receiving_channels", lambda db, workspace_id: (SLACK_CHANNEL,))
+
+    class _FailingAudit:
+        def __init__(self, _db):
+            pass
+
+        def log(self, **kwargs):
+            raise OperationalError("INSERT INTO audit_logs", {"key": db.workspace.webhook_key}, Exception("down"))
+
+    monkeypatch.setattr(webhook_address, "AuditService", _FailingAudit)
+
+    new_key, outcomes = webhook_address.replace(db, OWNER_CTX, lambda fn, *args: asyncio.run(fn(*args)))
+
+    assert new_key == db.workspace.webhook_key and [item["outcome"] for item in outcomes] == ["must_reconnect"]
+    assert db.rollbacks == 1 and lines
+    for line in lines:
+        assert old_key not in line and new_key not in line and "/api/webhooks/ws/" not in line
+
+
+def test_a_channel_step_that_cannot_run_reports_each_channel_failed_and_the_answer_still_goes_out(monkeypatch):
+    lines = _lines(monkeypatch)
+    db = _Session()
+    monkeypatch.setattr(webhook_address, "receiving_channels", lambda db, workspace_id: (SLACK_CHANNEL,))
+    monkeypatch.setattr(webhook_address, "AuditService", lambda _db: SimpleNamespace(log=lambda **kwargs: None))
+
+    def run(_fn, _channels, readdress):
+        raise RuntimeError(f"no event loop for {readdress.address}")
+
+    new_key, outcomes = webhook_address.replace(db, OWNER_CTX, run)
+
+    assert new_key == db.workspace.webhook_key
+    assert [(item["id"], item["outcome"]) for item in outcomes] == [("c1", "failed")]
+    assert all(new_key not in line for line in lines)
 
 
 # ---------------------------------------------------------------------------

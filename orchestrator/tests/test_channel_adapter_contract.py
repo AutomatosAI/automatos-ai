@@ -425,6 +425,31 @@ class TestCrossWorkspaceIsolation:
                 return
         pytest.fail("_update_activity_stats not found in base.py")
 
+    def test_the_activity_write_binds_the_adapters_own_connection_and_nothing_else(self):
+        """Run the write: ``record_channel_activity`` takes only a session and a connection id (nothing
+        from a message can reach it), and the adapter's write binds its own ``connection_id`` alone."""
+        adapter = _make_test_adapter(workspace_id="ws-A", connection_id="conn-own")
+        base_mod = sys.modules["channels.base"]
+        written: list = []
+
+        class _RecordingDB:
+            def execute(self, clause, params=None):
+                written.append((" ".join(str(clause).split()), dict(params or {})))
+
+            def commit(self):
+                pass
+
+            def rollback(self):
+                pass
+
+        assert list(inspect.signature(base_mod.record_channel_activity).parameters) == ["db", "connection_id"]
+        asyncio.run(adapter._update_activity_stats(_RecordingDB()))
+
+        ((sql, params),) = written
+        assert sql.startswith("UPDATE channel_connections") and sql.endswith("WHERE id = :conn_id")
+        assert set(params) == {"conn_id", "now"}
+        assert params["conn_id"] == "conn-own"
+
     def test_envelope_workspace_id_is_adapter_workspace_id(
         self, adapter_source_by_class,
     ):

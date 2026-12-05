@@ -27,11 +27,16 @@ from core.auth.principal import resolve_user_pk
 from core.auth.workspace_permission import may_see_webhook_address, require_workspace_permission
 from core.models.secret_set import secret_set_values
 
-from channels.facts import clean_error, connected_platforms, list_channel_views, status_reader
+from channels.facts import (
+    clean_error,
+    connected_platforms,
+    credential_set_values,
+    list_channel_views,
+    status_reader,
+)
 from channels.polling import apply_polling_change
 from channels.drivers import (
     ConnectivityMode,
-    DriverNotConfigured,
     UnknownPlatform,
     VerifyResult,
     get_driver,
@@ -86,6 +91,21 @@ def _verify_result_dict(result: VerifyResult, config: Dict[str, Any]) -> Dict[st
     return {"status": "error", "detail": clean_error(result.error, config) or UNKNOWN_ERROR}
 
 
+def _merged_metadata(
+    db: Session,
+    channel_id: str,
+    result: VerifyResult,
+    extra_metadata: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """The row's stored metadata with the driver's and ``extra_metadata`` laid over it, as a new dict."""
+    row = db.execute(
+        text("SELECT metadata FROM channel_connections WHERE id = :id"),
+        {"id": channel_id},
+    ).fetchone()
+    stored = row.metadata if row and isinstance(row.metadata, dict) else {}
+    return {**stored, **dict(result.metadata or {}), **(extra_metadata or {})}
+
+
 def _save_verify_outcome(
     db: Session,
     channel_id: str,
@@ -102,19 +122,7 @@ def _save_verify_outcome(
         now = datetime.now(timezone.utc)
         new_status = "active" if result.ok else "error"
         new_error = None if result.ok else (result.error or "verify failed")
-
-        # Merge new metadata into existing
-        meta_row = db.execute(
-            text("SELECT metadata FROM channel_connections WHERE id = :id"),
-            {"id": channel_id},
-        ).fetchone()
-        existing_meta: Dict[str, Any] = {}
-        if meta_row and meta_row.metadata:
-            existing_meta = meta_row.metadata if isinstance(meta_row.metadata, dict) else {}
-        if result.metadata:
-            existing_meta.update(dict(result.metadata))
-        if extra_metadata:
-            existing_meta.update(extra_metadata)
+        merged_meta = _merged_metadata(db, channel_id, result, extra_metadata)
 
         db.execute(
             text(
@@ -135,7 +143,7 @@ def _save_verify_outcome(
                 "ok": result.ok,
                 "now": now,
                 "err": new_error,
-                "meta": _json.dumps(existing_meta),
+                "meta": _json.dumps(merged_meta),
                 "tested": tested,
                 "id": channel_id,
             },
@@ -455,9 +463,10 @@ def update_channel(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Update a channel connection's config. A new ``config`` sets the channel's
-    credentials: when and by whom is recorded, neither when no person is behind
-    the request (PRD-293 US-210)."""
+    """Update a channel connection's config. A config that changes the channel's
+    credentials records when and by whom, neither when no person is behind the
+    request; one that changes no credential records nothing
+    (``channels.facts.credential_set_values``, PRD-293 US-210)."""
     row = db.execute(
         text("SELECT id FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),
         {"id": channel_id, "ws_id": str(ctx.workspace_id)},
@@ -473,9 +482,9 @@ def update_channel(
     if new_config is not None:
         updates.append("config = :config")
         params["config"] = _json.dumps(new_config)
-    if "config" in payload:
-        updates.extend(("set_at = :set_at", "set_by = :set_by"))
-        params.update(secret_set_values(resolve_user_pk(db, ctx)))
+        stamp = credential_set_values(_current_channel_config(db, channel_id), new_config, resolve_user_pk(db, ctx))
+        updates.extend(f"{column} = :{column}" for column in stamp)
+        params.update(stamp)
     if "default_agent_id" in payload:
         from core.security.workspace_scope import agent_in_workspace
 

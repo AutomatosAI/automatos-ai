@@ -5,16 +5,19 @@ Proven here:
 * **where a question goes** (``services.readiness.questions_channel.question_platform``): the channel
   chosen for Auto's questions, else the workspace's default notification channel, else the app; the
   platform is the one ``platform_notify_owner``'s own send picks, for every case below;
-* **the item** (``probes.questions_channel``), on the real database: ready only when that platform has a
-  connected channel in the workspace; no channel chosen, a channel with no connection, a connection in
-  error and another workspace's connection each need setting up, with the fix to Settings → Channels.
+* **the item** (``probes.questions_channel``), on the real database: no outside channel chosen is ready,
+  with its own sentence (the questions stay in the app); a chosen channel is ready when that platform has a
+  connected channel in the workspace; a channel with no connection, a connection in error and another
+  workspace's connection each need setting up, with the fix to Settings → Channels.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
@@ -26,6 +29,7 @@ from services.readiness.items import FIXES, Finding
 from services.readiness.questions_channel import question_platform
 
 CHANNELS = "/settings/channels"
+ORCH = Path(__file__).resolve().parent.parent
 
 
 def _settings(preferred=None, default=None):
@@ -48,6 +52,23 @@ CASES = [
 @pytest.mark.parametrize("settings, platform", CASES)
 def test_a_question_goes_to_the_chosen_channel_else_the_default_else_the_app(settings, platform):
     assert question_platform(settings) == platform
+
+
+@pytest.mark.parametrize("module", ["services/readiness/questions_channel.py", "channels/facts.py"])
+def test_no_private_name_is_imported_from_another_module(module):
+    tree = ast.parse((ORCH / module).read_text(encoding="utf-8"))
+    private = [alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+               for alias in node.names if alias.name.startswith("_")]
+    assert private == []
+
+
+def test_the_check_uses_the_senders_and_the_notification_services_own_names():
+    from channels import sender
+    from core.services import notification_service
+    from services.readiness import questions_channel
+
+    assert questions_channel.route_for is sender.route_for
+    assert questions_channel.IN_PROCESS_CHANNELS is notification_service.IN_PROCESS_CHANNELS
 
 
 @pytest.mark.parametrize("settings, platform", CASES)
@@ -92,20 +113,20 @@ def _connect(db, workspace_id, platform, status):
     db.flush()
 
 
-def test_no_channel_chosen_needs_setting_up(workspace):
-    workspace.settle(_settings(preferred="in_app"))
+@pytest.mark.parametrize("settings", [_settings(), _settings(preferred="in_app")], ids=["nothing-set", "in-app"])
+def test_questions_that_stay_in_the_app_are_ready(workspace, settings):
+    workspace.settle(settings)
 
-    finding = probes.questions_channel(workspace.db, workspace.id)
-
-    assert finding == Finding("needs_setup", "questions_in_app", fix="fix_connect_channel")
-    assert FIXES[finding.fix].href == CHANNELS
+    assert probes.questions_channel(workspace.db, workspace.id) == Finding("ready", "questions_in_app")
 
 
 def test_a_chosen_channel_with_no_connection_needs_setting_up(workspace):
     workspace.settle(_settings(preferred="slack"))
 
-    assert probes.questions_channel(workspace.db, workspace.id) == Finding(
-        "needs_setup", "questions_not_connected", fix="fix_connect_channel", where="slack")
+    finding = probes.questions_channel(workspace.db, workspace.id)
+
+    assert finding == Finding("needs_setup", "questions_not_connected", fix="fix_connect_channel", where="slack")
+    assert FIXES[finding.fix].href == CHANNELS
 
 
 def test_a_chosen_channel_that_is_connected_is_ready(workspace):
@@ -135,11 +156,18 @@ def test_the_item_is_drawn_with_its_label_and_fix(monkeypatch):
 
     monkeypatch.setattr(config, "AUTH_EDITION", "saas")
     [item_def] = [item for item in probes.ITEMS if item.id == i.QUESTIONS_CHANNEL]
-    result = service.Result(item_def, Finding("needs_setup", "questions_in_app", fix="fix_connect_channel"))
+    in_app = service.Result(item_def, Finding("ready", "questions_in_app"))
+    not_connected = service.Result(item_def, Finding("needs_setup", "questions_not_connected",
+                                                     fix="fix_connect_channel", where="slack"))
 
-    [item] = service.render(service.Checked(datetime.now(timezone.utc), (result,)), "en")["items"]
+    items = service.render(service.Checked(datetime.now(timezone.utc), (in_app, not_connected)), "en")["items"]
 
-    assert item == {"id": "questions_channel", "label": "A channel for Auto's questions",
-                    "detail": "No channel is chosen for Auto's questions, so people see them only in this app.",
-                    "state": "needs_setup", "needed_by": ["check_in"],
-                    "fix": {"label": "Connect a channel", "href": CHANNELS}}
+    assert items == [
+        {"id": "questions_channel", "label": "A channel for Auto's questions",
+         "detail": "Auto's questions stay in this app: no outside channel is chosen for them.",
+         "state": "ready", "needed_by": ["check_in"]},
+        {"id": "questions_channel", "label": "A channel for Auto's questions",
+         "detail": "The channel chosen for Auto's questions isn't connected, so people see them only in this app.",
+         "state": "needs_setup", "needed_by": ["check_in"],
+         "fix": {"label": "Connect a channel", "href": CHANNELS}},
+    ]

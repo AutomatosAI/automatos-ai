@@ -157,7 +157,7 @@ _STATUS_ICON: dict[str, str] = {
     "failed": "❌",
 }
 
-_EXTERNAL_DESTINATIONS: frozenset[str] = frozenset({"telegram", "slack", "webhook"})
+EXTERNAL_DESTINATIONS: frozenset[str] = frozenset({"telegram", "slack", "webhook"})
 
 _MESSAGE_TRUNCATE = 200
 
@@ -411,7 +411,7 @@ class NotificationDispatcher:
                 status=notice.status,
             )
             return "in_app", row_id
-        if destination in _EXTERNAL_DESTINATIONS:
+        if destination in EXTERNAL_DESTINATIONS:
             sent = await send_workspace_notification(
                 self.workspace_id, self._external_body(notice), channel=destination
             )
@@ -679,7 +679,7 @@ class NotificationDispatcher:
             return False
 
         platform = row[0] if not hasattr(row, "_mapping") else row._mapping["platform"]
-        if platform not in _EXTERNAL_DESTINATIONS:
+        if platform not in EXTERNAL_DESTINATIONS:
             logger.warning(
                 "[Dispatcher] channel_connection %s has unsupported platform '%s'",
                 connection_id,

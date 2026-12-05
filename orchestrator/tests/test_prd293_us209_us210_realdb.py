@@ -15,7 +15,7 @@ import asyncio
 import importlib.util
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -92,6 +92,9 @@ def world(db_session, seed_workspace):
         "INSERT INTO users (username, email, name, is_active) VALUES (:u, :e, :n, true) RETURNING id"),
         {"u": f"person-{tag}", "e": f"person-{tag}@example.com", "n": PERSON}).scalar_one()
     home, other = uuid.UUID(seed_workspace()), uuid.UUID(seed_workspace())
+    for workspace, chosen in ((home, "telegram"), (other, "slack")):  # where each sends Auto's questions
+        db_session.execute(text("UPDATE workspaces SET settings = CAST(:s AS jsonb) WHERE id = CAST(:id AS uuid)"),
+                           {"s": json.dumps({"orchestrator": {"preferred_channel": chosen}}), "id": str(workspace)})
     return SimpleNamespace(
         home=home, other=other, pk=pk,
         person=SimpleNamespace(auth_type="clerk", workspace_id=home, user=SimpleNamespace(id=pk, email=None)),
@@ -151,7 +154,8 @@ def test_a_connected_channel_answers_each_fact_from_where_it_lives(db_session, w
     view = _view(db_session, world.person, channel)
 
     assert (view["state"], view["connected_as"], view["mode"]) == ("connected", "@harbour_bot", "webhook")
-    assert (view["created_at"], view["last_activity_at"]) == (CONNECTED.isoformat(), LAST_MESSAGE.isoformat())
+    assert (view["created_at"], view["last_activity_at"]) == (
+        CONNECTED.replace(tzinfo=timezone.utc).isoformat(), LAST_MESSAGE.replace(tzinfo=timezone.utc).isoformat())
     assert view["used_by"] == [
         {"use": "auto_questions"},
         {"use": "notifications", "events": ["heartbeat_complete", "task_failed"]},

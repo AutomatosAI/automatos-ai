@@ -262,7 +262,7 @@ def checks(monkeypatch):
                i.PUSH: i.Finding(i.NOT_CHECKED, i.NOT_ANSWERED),
                # needed by check-ins only, so never a brief row
                i.EMBEDDINGS: i.Finding(i.NEEDS_SETUP, i.EMBEDDINGS_NONE, fix=i.ADD_KEY),
-               i.QUESTIONS_CHANNEL: i.Finding(i.NEEDS_SETUP, i.QUESTIONS_IN_APP, fix=i.CONNECT_CHANNEL)}
+               i.QUESTIONS_CHANNEL: i.Finding(i.READY, i.QUESTIONS_IN_APP)}
 
     def hold(ws, ready=False):
         findings = {item.id: i.Finding(i.READY, i.CORE_READY) if ready else default[item.id] for item in ITEMS}

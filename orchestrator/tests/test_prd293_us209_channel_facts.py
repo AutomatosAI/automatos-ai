@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -57,11 +57,17 @@ def _row(**over):
     return SimpleNamespace(**{**base, **over})
 
 
-class _ScriptedDB:
-    """Answers the list's reads by their text: the rows, whether the settings table exists, the settings."""
+# The workspace's settings: Auto's questions go to Telegram.
+QUESTIONS_TO_TELEGRAM = {"orchestrator": {"preferred_channel": "telegram"}}
 
-    def __init__(self, rows=(), prefs=(), present=True):
+
+class _ScriptedDB:
+    """Answers the list's reads by their text: the rows, whether the notification settings table exists,
+    the notification settings, and the workspace's settings."""
+
+    def __init__(self, rows=(), prefs=(), present=True, settings=None):
         self.rows, self.prefs, self.present = list(rows), list(prefs), present
+        self.settings = QUESTIONS_TO_TELEGRAM if settings is None else settings
         self.calls: list = []
         self.commits = 0
 
@@ -72,6 +78,8 @@ class _ScriptedDB:
             return SimpleNamespace(fetchone=lambda: (self.present,))
         if "FROM notification_preferences" in sql:
             return SimpleNamespace(fetchall=lambda: self.prefs)
+        if "SELECT settings FROM workspaces" in sql:
+            return SimpleNamespace(fetchone=lambda: SimpleNamespace(settings=self.settings))
         return SimpleNamespace(fetchall=lambda: self.rows, fetchone=lambda: self.rows[0] if self.rows else None)
 
     def commit(self):
@@ -90,9 +98,9 @@ def listed(monkeypatch):
     monkeypatch.setattr(facts, "status_reader", lambda: (lambda row: row.status))
     monkeypatch.setattr(channels_api, "may_see_webhook_address", lambda db, ctx: True)
 
-    def _list(rows, prefs=(), present=True):
+    def _list(rows, prefs=(), present=True, settings=None):
         return channels_api.list_channels(ctx=SimpleNamespace(workspace_id=WS),
-                                          db=_ScriptedDB(rows, prefs, present))
+                                          db=_ScriptedDB(rows, prefs, present, settings))
 
     return _list
 
@@ -121,8 +129,41 @@ def test_a_connected_channel_answers_each_fact(listed):
         {"use": "agent", "agent_id": 7, "name": "Front desk"},
     ]
     assert (view["set_at"], view["set_by_name"]) == (SET_AT.isoformat(), PERSON)
-    assert (view["last_activity_at"], view["created_at"]) == (LAST_MESSAGE.isoformat(), CONNECTED.isoformat())
+    assert (view["last_activity_at"], view["created_at"]) == ("2026-12-05T14:02:00+00:00", "2026-09-03T10:00:00+00:00")
     assert BOT_TOKEN not in json.dumps(view)
+
+
+def test_every_time_carries_utc_explicitly(listed):
+    an_hour_ahead = timezone(timedelta(hours=1))
+    row = _row(created_at=CONNECTED, last_activity_at=LAST_MESSAGE, last_verified=datetime(2026, 7, 1, 9, 0),
+               last_test_at=datetime(2026, 7, 1, 10, 0, tzinfo=an_hour_ahead), last_test_ok=True,
+               set_at=datetime(2026, 7, 1, 11, 0, tzinfo=an_hour_ahead))
+
+    (view,) = listed([row])
+
+    times = [view["created_at"], view["last_activity_at"], view["last_verified"], view["last_test"]["at"],
+             view["set_at"]]
+    assert all(moment.endswith("+00:00") for moment in times), times
+    assert (view["last_test"]["at"], view["set_at"]) == ("2026-07-01T09:00:00+00:00", "2026-07-01T10:00:00+00:00")
+
+
+@pytest.mark.parametrize("settings, uses_questions", [
+    ({"orchestrator": {"preferred_channel": "telegram"}}, {"telegram"}),
+    ({"orchestrator": {"preferred_channel": "slack"}}, {"slack"}),
+    ({"default_notification_channel": "slack"}, {"slack"}),
+    ({}, set()),
+    ({"orchestrator": {"preferred_channel": "in_app"}}, set()),
+], ids=["telegram", "slack", "default-slack", "nothing-set", "in-app"])
+def test_auto_s_questions_mark_the_channel_the_readiness_item_resolves(listed, settings, uses_questions):
+    from services.readiness.questions_channel import question_platform
+
+    rows = [_row(id="t", platform="telegram"), _row(id="s", platform="slack", config={"bot_token": SLACK_TOKEN})]
+
+    views = listed(rows, settings=settings)
+
+    marked = {view["platform"] for view in views if {"use": "auto_questions"} in view["used_by"]}
+    assert marked == uses_questions
+    assert marked == ({question_platform(settings)} - {None})
 
 
 def test_a_fact_nothing_records_is_null(listed):
@@ -202,6 +243,18 @@ def test_the_platforms_say_which_have_a_connected_channel(monkeypatch):
     assert db.calls[0][1] == {"ws_id": WS}
 
 
+def test_without_a_workspace_every_platform_is_not_connected(monkeypatch):
+    monkeypatch.setattr(channels_api, "status_reader", lambda: (lambda row: row.status))
+
+    class _NoRead:
+        def execute(self, *_args, **_kwargs):
+            raise AssertionError("no channel read without a workspace")
+
+    answer = channels_api.list_supported_platforms(ctx=SimpleNamespace(workspace_id=None), db=_NoRead())
+
+    assert answer and not any(entry["connected"] for entry in answer)
+
+
 # --------------------------------------------------------------------------- Test
 
 
@@ -257,6 +310,41 @@ def test_a_trigger_mode_change_is_no_credential_change():
     sql, params = _put(_person(), {"trigger_mode": "communication_only"})
 
     assert "set_at" not in sql and "set_by" not in params
+
+
+def test_a_config_that_changes_no_credential_records_nothing():
+    db = _ScriptedDB([SimpleNamespace(id=CHANNEL, config={"bot_token": BOT_TOKEN, "trigger_mode": "strict"})])
+
+    channels_api.update_channel(CHANNEL, {"config": {"bot_token": BOT_TOKEN}}, ctx=_person(), db=db)
+
+    ((sql, params),) = db.updates()
+    assert "config = :config" in sql
+    assert "set_at" not in sql and "set_by" not in params
+
+
+def test_autos_config_that_changes_no_credential_records_nothing():
+    db = _ScriptedDB([SimpleNamespace(id=CHANNEL, config={"bot_token": BOT_TOKEN, "trigger_mode": "strict"})])
+    params = {"channel_id": CHANNEL, "config": {"bot_token": BOT_TOKEN}, "_driving_user_id": PERSON_PK}
+
+    assert asyncio.run(handlers_channels.configure_channel(db, WS, params))["success"] is True
+
+    ((sql, written),) = db.updates()
+    assert "set_at" not in sql and "set_by" not in written
+
+
+@pytest.mark.parametrize("stored, written, recorded", [
+    ({"bot_token": BOT_TOKEN}, {"bot_token": BOT_TOKEN, "trigger_mode": "allow_all"}, False),
+    ({"bot_token": BOT_TOKEN, "trigger_mode": "strict"}, {"bot_token": BOT_TOKEN}, False),
+    ({"bot_token": BOT_TOKEN}, {"bot_token": "-".join(("other", "placeholder"))}, True),
+    ({"bot_token": BOT_TOKEN}, {}, True),
+    ("{\"bot_token\": \"" + BOT_TOKEN + "\"}", {"bot_token": BOT_TOKEN}, False),
+], ids=["mode-added", "mode-dropped", "token-replaced", "token-removed", "stored-as-text"])
+def test_one_rule_says_when_a_config_write_records_who_and_when(stored, written, recorded):
+    stamp = facts.credential_set_values(stored, written, PERSON_PK)
+
+    assert bool(stamp) is recorded
+    if recorded:
+        assert stamp["set_by"] == PERSON_PK and stamp["set_at"] is not None
 
 
 @pytest.mark.parametrize("set_by, recorded", [(PERSON_PK, True), (None, False)])

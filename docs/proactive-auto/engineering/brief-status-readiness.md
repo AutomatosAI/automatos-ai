@@ -142,7 +142,7 @@ language) and `retry` (`retry_ticket`, `replan_mission`, `rerun_mission` or null
 | `web_search` | voice | A search engine is configured (OpenRouter, Composio Search or SearXNG), or web search is off |
 | `push` | push | Notifications can reach a phone; on the local edition, the Expo consent |
 | `embeddings` | check-in | Memory and knowledge search have an embedding provider |
-| `questions_channel` | check-in | Auto's questions (`platform_notify_owner`) reach a connected channel: the channel chosen for them, else the workspace's default notification channel, has a connected channel (`services/readiness/questions_channel.py`). None chosen, or one not connected, needs setup, with the fix to Settings → Channels |
+| `questions_channel` | check-in | Auto's questions (`platform_notify_owner`) reach a connected channel: the channel chosen for them, else the workspace's default notification channel, has a connected channel (`services/readiness/questions_channel.py`). None chosen is ready, with its own sentence: the questions stay in the app. A chosen channel that is not connected needs setup, with the fix to Settings → Channels |
 
 The client adds `microphone` and `speech` (the web, from browser support) and the phone adds its own; the server
 never claims them.

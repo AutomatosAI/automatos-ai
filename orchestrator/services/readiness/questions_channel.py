@@ -23,8 +23,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from channels.drivers import UnknownPlatform, get_driver
-from channels.sender import _route_for
-from core.services.notification_service import _IN_PROCESS_CHANNELS
+from channels.sender import route_for
+from core.services.notification_service import IN_PROCESS_CHANNELS
 
 IN_APP = "in_app"
 # Names notify_owner sends as no channel at all; the send then uses its own fallback platform.
@@ -66,7 +66,7 @@ def question_platform(settings: Mapping[str, Any]) -> Optional[str]:
     platform = str(sent or FALLBACK_PLATFORM).strip().lower()
     if platform == DEFAULT_ALIAS:
         platform = _named(default_channel) or FALLBACK_PLATFORM
-    return None if not platform or platform in _IN_PROCESS_CHANNELS else platform
+    return None if not platform or platform in IN_PROCESS_CHANNELS else platform
 
 
 def reaches(db: Session, workspace_id: UUID, platform: str) -> bool:
@@ -75,7 +75,7 @@ def reaches(db: Session, workspace_id: UUID, platform: str) -> bool:
         get_driver(platform)
     except UnknownPlatform:
         return False
-    if _route_for(db, str(workspace_id), platform, None) is None:
+    if route_for(db, str(workspace_id), platform, None) is None:
         return False
     row = db.execute(_SENDING_ROW_STATUS, {"ws": str(workspace_id), "platform": platform}).fetchone()
     return row is None or row.status == CONNECTED  # no row: the sender uses the older integrations settings

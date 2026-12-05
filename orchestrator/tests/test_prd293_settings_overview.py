@@ -9,8 +9,11 @@
 * A viewer or an editor gets no Credentials, Billing or Developer entry; nobody but the operator gets
   a Platform entry; the edition decides Billing, the Developer group and Session mode.
 * Nothing comes from another workspace.
-* The readiness findings come from the held check while it is held, else from a check of the marked
-  items alone, which is not held.
+* The readiness findings come from the held check while it is held, else from one check of every item,
+  run under the workspace's lock and held, so a second read reuses it. An item that timed out or could not
+  be read marks nothing and logs one warning naming it.
+* When the channel manager cannot be read there is no channel mark, and a warning; a channel whose
+  adapter could not be asked about is never marked "Not connected".
 
 Through the router with the fake-db pattern of ``tests/test_prd288_w1_menu_route.py``: the gate's
 membership lookup and the channels read are answered, nothing else.
@@ -18,7 +21,9 @@ membership lookup and the channels read are answered, nothing else.
 from __future__ import annotations
 
 import inspect
+import logging
 import os
+import threading
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -239,8 +244,7 @@ def test_channels_says_not_connected_while_the_channel_for_autos_questions_is_no
 
 
 def test_no_channel_chosen_for_autos_questions_marks_nothing(findings, no_adapter_runs):
-    findings["findings"] = (readiness.Finding(readiness.NEEDS_SETUP, readiness.QUESTIONS_IN_APP,
-                                              fix=readiness.CONNECT_CHANNEL),)
+    findings["findings"] = (readiness.Finding(readiness.READY, readiness.QUESTIONS_IN_APP),)
 
     assert _sections(_get(ATTENTION_URL, _member("viewer"), _db(role="viewer"))) == {}
 
@@ -342,19 +346,105 @@ def test_the_held_check_is_read_while_it_is_held(monkeypatch):
     assert overview.readiness_findings(WS) == (NO_KEY,)
 
 
-def test_without_a_held_check_only_the_marked_items_are_checked_and_nothing_is_held(monkeypatch):
-    checked_items = []
-    puts = []
+class _RecordingLock:
+    """A workspace's check lock that records each time it is taken."""
 
-    def check(workspace_id, items):
-        checked_items.extend(item.id for item in items)
+    def __init__(self, taken):
+        self._lock, self._taken = threading.Lock(), taken
+
+    def __enter__(self):
+        self._taken.append(True)
+        return self._lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self._lock.__exit__(*exc)
+
+
+def test_without_a_held_check_one_check_of_every_item_runs_under_the_lock_and_is_reused(monkeypatch):
+    checks, taken = [], []
+    held = readiness_service.HeldChecks(60)
+    lock = _RecordingLock(taken)
+    monkeypatch.setattr(held, "checking", lambda workspace_id: lock)
+
+    def check(workspace_id, items=None):
+        checks.append(items)
         return _checked((_item(readiness.MODEL_ROUTE), NO_KEY))
 
-    monkeypatch.setattr(readiness_service, "held", SimpleNamespace(get=lambda workspace_id: None,
-                                                                   put=lambda *a: puts.append(a)))
+    monkeypatch.setattr(readiness_service, "held", held)
     monkeypatch.setattr(readiness_service, "check", check)
 
     assert overview.readiness_findings(WS) == (NO_KEY,)
-    assert set(checked_items) == set(overview.ATTENTION_ITEMS)
-    assert readiness.CORE not in checked_items
-    assert puts == []
+    assert overview.readiness_findings(WS) == (NO_KEY,)
+    assert checks == [None], "one check of every item, reused by the second read"
+    assert taken == [True], "the check ran under the workspace's lock"
+    assert held.get(WS) is not None
+
+
+def test_reads_at_the_same_time_start_one_check(monkeypatch):
+    checks = []
+    started, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(readiness_service, "held", readiness_service.HeldChecks(60))
+
+    def check(workspace_id, items=None):
+        checks.append(workspace_id)
+        started.set()
+        release.wait(5)
+        return _checked((_item(readiness.MODEL_ROUTE), NO_KEY))
+
+    monkeypatch.setattr(readiness_service, "check", check)
+    answers = []
+    readers = [threading.Thread(target=lambda: answers.append(overview.readiness_findings(WS))) for _ in range(3)]
+    readers[0].start()
+    assert started.wait(5)
+    for reader in readers[1:]:
+        reader.start()
+    release.set()
+    for reader in readers:
+        reader.join(5)
+
+    assert checks == [WS] and answers == [(NO_KEY,)] * 3
+
+
+@pytest.mark.parametrize("finding", [readiness.Finding(readiness.NOT_CHECKED, readiness.NOT_ANSWERED),
+                                     readiness.Finding(readiness.NEEDS_SETUP, readiness.UNREADABLE)],
+                         ids=["timed-out", "unreadable"])
+def test_an_item_that_could_not_be_checked_marks_nothing_and_logs_its_name(monkeypatch, caplog, finding):
+    held = _checked((_item(readiness.WEB_SEARCH), finding), (_item(readiness.MODEL_ROUTE), NO_KEY))
+    monkeypatch.setattr(readiness_service, "held", SimpleNamespace(get=lambda workspace_id: held))
+
+    with caplog.at_level(logging.WARNING, logger=overview.logger.name):
+        assert overview.readiness_findings(WS) == (NO_KEY,)
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and readiness.WEB_SEARCH in warnings[0]
+
+
+# --------------------------------------------------------------------------- a channel check that could not run
+
+
+def test_an_unreadable_channel_manager_gives_no_channel_mark_and_a_warning(findings, monkeypatch, caplog):
+    import channels.manager as manager_module
+
+    def unreadable():
+        raise RuntimeError("manager unavailable")
+
+    monkeypatch.setattr(manager_module, "get_channel_manager", unreadable)
+    db = _db(role="editor", channels=[(WS, "telegram", "inactive")])
+
+    with caplog.at_level(logging.WARNING, logger=overview.logger.name):
+        seen = _sections(_get(ATTENTION_URL, _member("editor"), db))
+
+    assert "channels" not in seen
+    assert any("channel manager could not be read" in r.getMessage() for r in caplog.records)
+
+
+def test_a_channel_whose_adapter_could_not_be_asked_about_is_not_marked(findings, monkeypatch):
+    import channels.manager as manager_module
+
+    def is_running(_channel_id):
+        raise RuntimeError("redis unavailable")
+
+    monkeypatch.setattr(manager_module, "get_channel_manager", lambda: SimpleNamespace(is_running=is_running))
+    db = _db(role="editor", channels=[(WS, "telegram", "inactive")])
+
+    assert "channels" not in _sections(_get(ATTENTION_URL, _member("editor"), db))

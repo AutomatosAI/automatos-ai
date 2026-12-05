@@ -46,7 +46,7 @@ STRINGS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         i.EMBEDDINGS_NONE: ("Memory and knowledge search are off: no embedding provider. Add an embedding key "
                             "(OpenRouter by default), then restart the server."),
         i.QUESTIONS_READY: "Auto's questions go to a connected channel.",
-        i.QUESTIONS_IN_APP: "No channel is chosen for Auto's questions, so people see them only in this app.",
+        i.QUESTIONS_IN_APP: "Auto's questions stay in this app: no outside channel is chosen for them.",
         i.QUESTIONS_NOT_CONNECTED: ("The channel chosen for Auto's questions isn't connected, so people see them "
                                     "only in this app."),
         i.NOT_ANSWERED: "Didn't answer in time.",
@@ -83,8 +83,8 @@ STRINGS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         i.EMBEDDINGS_NONE: ("A memória e a busca no conhecimento estão desligadas: não há provedor de embeddings. "
                             "Adicione uma chave de embeddings (OpenRouter por padrão) e reinicie o servidor."),
         i.QUESTIONS_READY: "As perguntas do Auto vão para um canal conectado.",
-        i.QUESTIONS_IN_APP: ("Nenhum canal foi escolhido para as perguntas do Auto, então as pessoas só as veem "
-                             "neste app."),
+        i.QUESTIONS_IN_APP: ("As perguntas do Auto ficam neste app: nenhum canal externo foi escolhido para "
+                             "elas."),
         i.QUESTIONS_NOT_CONNECTED: ("O canal escolhido para as perguntas do Auto não está conectado, então as "
                                     "pessoas só as veem neste app."),
         i.NOT_ANSWERED: "Não respondeu a tempo.",

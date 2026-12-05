@@ -27,7 +27,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from channels.base import record_channel_activity
+from channels.inbound_activity import record_inbound_activity
 from core.database.database import get_db
 from core.models.workspaces import Workspace
 from core.routing.cache import get_routing_cache
@@ -803,22 +803,6 @@ def _persist_integration_default(db: Session, workspace, key: str, value: str):
         logger.debug("[webhook] Failed to persist %s: %s", key, e)
 
 
-def _record_inbound_activity(db: Session, workspace: Any, platform: str, body: Dict[str, Any]) -> None:
-    """Count an inbound message on the workspace's channel for its platform, as a polled message is
-    counted (``channels.base.record_channel_activity``, PRD-293 US-209). Only a message with text a
-    person wrote counts, not a status or delivery callback; a platform with no channel row (the legacy
-    integrations bag) has nothing to count on. Best effort: never stops the message."""
-    if not extract_inbound_text(body).strip():
-        return
-    try:
-        channel = _channel_for_platform(db, workspace.id, platform)
-    except Exception:  # noqa: BLE001 — the count is best effort; the message goes on
-        logger.exception("[webhook/ws] channel lookup for activity failed for ws=%s", workspace.id)
-        return
-    if channel is not None:
-        record_channel_activity(db, channel.id)
-
-
 # =============================================================================
 # Webhook Endpoints
 # =============================================================================
@@ -972,8 +956,6 @@ async def general_workspace_webhook(
         _persist_integration_default(db, workspace, "telegram_default_chat_id", str(reply_ctx["chat_id"]))
     elif platform == "slack" and reply_ctx.get("channel"):
         _persist_integration_default(db, workspace, "slack_default_channel", reply_ctx["channel"])
-    if platform:
-        _record_inbound_activity(db, workspace, platform, body)
 
     # 2c. PRD-225 US-005: a reply / `/answer` to a pending question is a
     # RESPONSE, not a directive — correlate it BEFORE any routing (this also
@@ -1015,12 +997,11 @@ async def general_workspace_webhook(
                     logger.debug("[trust-gate] fail-closed ack failed", exc_info=True)
                 return {"status": "held", "routed": False, "reason": "trust_gate_error"}
 
+    # 2e. PRD-293 US-209: the message is accepted; count it on its channel, off the event loop.
+    await record_inbound_activity(workspace.id, platform, body)
+
     # 3. Build RequestEnvelope via WebhookIngestor
-    ingestor = WebhookIngestor()
-    envelope = ingestor.ingest(
-        body=body,
-        workspace_id=workspace.id,
-    )
+    envelope = WebhookIngestor().ingest(body=body, workspace_id=workspace.id)
 
     # 3b. Platform tool interception — if the message matches a platform keyword,
     # route to Auto (CTO agent) which has all platform tools, instead of going

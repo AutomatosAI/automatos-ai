@@ -17,8 +17,9 @@
   was silently off on a self-hosted install). Each loads its provider once, so a key added
   after one loaded reads "needs setup" until a restart, as memory itself does. A check-in's
   field memory embeds too. Loading them reads settings and the key store.
-* ``questions_channel`` — Auto's questions (``platform_notify_owner``) would reach a connected
-  channel: the platform their send picks has a connected channel in the workspace
+* ``questions_channel`` — where Auto's questions (``platform_notify_owner``) go: ready when they
+  stay in the app (no outside channel chosen) or the platform their send picks has a connected
+  channel in the workspace; needs setup when a chosen channel is not connected
   (``services.readiness.questions_channel``). Reads the workspace's settings and its channels.
 
 Each runs on its own session, opened and closed by the runner. A probe returns what it
@@ -141,11 +142,12 @@ def embeddings(db: Session, workspace_id: UUID) -> Finding:
 
 
 def questions_channel(db: Session, workspace_id: UUID) -> Finding:
-    """Auto's questions would reach a connected channel (``services.readiness.questions_channel``). The
-    finding names the platform they go to; none chosen, or one not connected, needs setting up."""
+    """Where Auto's questions go (``services.readiness.questions_channel``). No outside channel chosen is a
+    working state: the questions stay in the app, ready, with its own sentence. A channel chosen and not
+    connected needs setting up; the finding names the platform."""
     platform = questions.question_platform(questions.workspace_settings(db, workspace_id))
     if platform is None:
-        return Finding(NEEDS_SETUP, i.QUESTIONS_IN_APP, fix=i.CONNECT_CHANNEL)
+        return Finding(READY, i.QUESTIONS_IN_APP)
     if not questions.reaches(db, workspace_id, platform):
         return Finding(NEEDS_SETUP, i.QUESTIONS_NOT_CONNECTED, fix=i.CONNECT_CHANNEL, where=platform)
     return Finding(READY, i.QUESTIONS_READY, where=platform)

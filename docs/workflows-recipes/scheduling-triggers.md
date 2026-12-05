@@ -144,11 +144,11 @@ Every workspace exposes a unique endpoint where inbound payloads are accepted an
 
 #### Replacing the workspace's address
 The address is the secret: whoever holds it can post to the workspace. Settings → Webhooks → **Replace address** withdraws an address that has been shared ([orchestrator/api/workspace_webhook_address.py](), [orchestrator/services/workspace_webhook_address.py]()).
-*   **Who**: the workspace's owners and admins (`workspace:manage`), the people shown the address. Editors, viewers and keys that are not a person are refused.
+*   **Who**: the workspace's owners and admins (`workspace:manage`), the people shown the address. Editors, viewers and keys that are not a person are refused. Replace (not the preview) also needs a fresh sign-in, as creating or revoking a key does (`require_step_up`): on the hosted edition the person confirms it's them, on enterprise they sign in again, and the local edition asks nothing.
 *   **Preview first**: `GET /api/workspaces/current/webhook-address/replace-preview` changes nothing. It lists each connected channel whose platform posts to the address, whether Automatos gives that platform the new address itself, and what the person does when it cannot; a bot kept in the workspace's older integration settings; and a reminder that anything else the address was given to (a script, an outside service) must be given the new one.
 *   **Replace**: `POST /api/workspaces/current/webhook-address/replace` issues a new key the way the first one is issued and saves it. The old address stops working at once: the inbound route answers it `404 Unknown webhook`, as it answers an address that never existed. Every channel's stored address in the workspace becomes the new one. The answer carries the new address once, and each channel's outcome with one sentence. A channel that fails does not undo the replace.
-*   **Limit**: five replaces an hour per workspace; past it, `429` with `Retry-After`.
-*   **Record**: one audit record (`workspace:webhook_address_replaced`) with who, when and how many channels had each outcome. No address or key goes in the record, the answer's errors or the server log.
+*   **Limit**: five replaces an hour per workspace; past it, `429` with `Retry-After`. When Redis cannot be reached the limit lets the replace through, on purpose: Replace is what a person does when an address has leaked.
+*   **Record**: one audit record (`workspace:webhook_address_replaced`) with who, when and how many channels had each outcome. No address or key goes in the record, the answer's errors or the server log. Who is acting is resolved before the new key is saved; after it is saved, a channel step or an audit write that fails is logged and the answer still carries the new address and each channel's outcome.
 
 What happens to each kind of channel:
 
