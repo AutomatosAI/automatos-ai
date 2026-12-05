@@ -102,8 +102,8 @@ def runtime_client(api_key: Optional[str], secret_key: Optional[str], region: Op
 
     ``use_role``: the key resolver answered with the install's own role (PRD-278), the only
     case in which, with ``AWS_USE_WORKLOAD_IDENTITY`` on, the default chain is used.
-    ``extra``: a botocore ``Config`` merged over this one's (the embedding provider's time
-    limits and retries, PRD-278 US-501); None keeps the chat client's own.
+    ``extra``: a botocore ``Config`` merged over this one's: the chat client's read time limit,
+    the embedding provider's time limits and retries (PRD-278 US-501).
     ``chat``: a chat client, which reaches the default chain without the role only while
     ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS`` is on (PRD-287 R7). The embedding client leaves it off.
     """
