@@ -78,7 +78,7 @@ What each Limits row means while nobody has set it here follows the server: the 
 
 ## Notes
 
-- Who may change a section is set in `frontend/lib/settings/sections.ts`. A body receives `isOperator` and `readOnly`. A rebuilt section (listed in `REBUILT_SECTIONS`) draws its own read-only rows; any other section is drawn inside a disabled `fieldset` for a person who may only read.
+- Who may change a section is set in `frontend/lib/settings/sections.ts`. A body receives `isOperator` and `readOnly`, and draws its own read-only rows for a person who may only read: the shell disables nothing for it.
 - A save made at once (a switch, a secret, a revoke) uses the parts' `useInstantSave`: it says the server's sentence for a 4xx or for a coded refusal (`{code, detail}`, at any status), the section's own words when it gave some, and a line of its own otherwise.
 - Webhooks, API keys and Widget are in the Developer group, which the edition read's `developer` fact gives (hosted and Enterprise today).
 - The folded Advanced card under a section is the shell's, not the section's (`shell/advanced/`): `GET /api/system-settings/by-category` when first opened, `POST /api/system-settings/bulk-update` (the edited rows, each marked `set_here`), `POST /api/system-settings/reset-to-defaults?category&key` (one row).

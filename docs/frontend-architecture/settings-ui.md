@@ -59,7 +59,7 @@ A section that holds something relied on that cannot work gets a mark beside its
 
 What an edition offers comes from the server, never from a test of the build in the browser: `GET /api/settings/edition` answers `billing`, `session_mode`, `cloud_sync`, `developer`, `multi_person` and `profile_editable` (`lib/settings/overview.ts`). Each gated section follows one of those facts, in one function, `editionAllows`. Today that gives Billing on the hosted edition, the Developer group on the hosted and enterprise editions, and Session mode on the local edition. Cloud sync needs both the edition's `cloud_sync` and the Sync status saying the Sync is on.
 
-The edition read is made once and kept for the page's life. Until it answers, the page shows "Loading settings…". If it fails, the page shows "Settings did not load" with Retry in place of the list and the section, so a list is never drawn from a guess (`shell/settings-edition-gate.tsx`).
+The edition read is made once and kept for the page's life. Until it answers, the page shows "Loading settings…". If it fails, the page shows "Settings did not load" with Retry in place of the list and the section, so a list is never drawn from a guess (`shell/settings-edition-gate.tsx`). The edition route asks for a member of the open workspace, so it waits on the workspace's read: when the workspace's first read fails, the same card says the workspace could not be read, and Retry reads the workspace again.
 
 ## Who can read and who can change
 
@@ -70,7 +70,7 @@ Each section names who may change it and who may open it.
 - **Managers only** (Billing, Credentials and the Developer group): other roles do not see them in the list and cannot open them.
 - **Operator only** (Platform group).
 
-A person who may only read a section sees "You have read-only access." under the section head. Every section is drawn on the Settings parts, each in its own folder under `frontend/components/settings/sections/`, and draws its own rows read-only: each row shows its value as text and who can change it, and the section draws no Save bar. Cards a reader may open stay openable, so a reader can read what is inside them. The shell's disabled `fieldset` (`ReadOnlyGate`) remains for a section not listed in `REBUILT_SECTIONS` (`shell/section-bodies.tsx`); today every section is listed.
+A person who may only read a section sees "You have read-only access." under the section head. Every section is drawn on the Settings parts, each in its own folder under `frontend/components/settings/sections/`, and draws its own rows read-only: each row shows its value as text and who can change it, and the section draws no Save bar. Cards a reader may open stay openable, so a reader can read what is inside them.
 
 Channels, Credentials and API keys each have one action in the section head ("Connect a channel", "Add a credential", "Create API key").
 
@@ -101,9 +101,9 @@ Settings has no audit log of its own. The Credentials section links to the works
 - `/settings/<section>` opens that section if the person has it.
 - An unknown section, a section the person does not have, or a deeper path is replaced with `/settings`. It never reaches a 404 page. The route is one catch-all, `app/settings/[...section]/page.tsx`, so these addresses reach the shell and it replaces them.
 - The replace is `router.replace`, so Back does not return to the old address.
-- Nothing is judged until the person is known: the workspace, the system role, the edition read and, for an operator who manages the open workspace on an edition that calls the Sync, the Sync status. Until then the page shows "Loading settings…". A failed Sync status read ends the wait, with Cloud sync off.
+- Nothing is judged until the person is known: the workspace, the system role, the edition read and, for an operator who manages the open workspace on an edition that calls the Sync, the Sync status. Until then the page shows "Loading settings…". A failed Sync status read ends the wait, with Cloud sync off. Only the workspace's first read is waited on: when a save makes the page read the workspace again, the page stays as it is, so what a person has typed elsewhere on it is kept.
 - A section opens an item in place under its own address: `?open=<id>` on Channels and Credentials (`?open=new` adds a credential), `?prompt=<slug>` and `&run=<id>` on Prompts, `?model=<key>` on Models (not for a person who reads the section only). Widget opens a workspace's only site at once; `?sites=all` shows the list.
-- A hash in the address (`#plans`, `#model-limit`, `#model-provider-<name>`, a setting's row) is scrolled to once the section has mounted: at once if its target is drawn, or as soon as it appears (`shell/use-scroll-to-hash.ts`).
+- A hash in the address (`#plans`, `#model-limit`, `#model-provider-<name>`, a setting's row) is scrolled to once the section has mounted: at once if its target is drawn, or as soon as it appears (`shell/use-scroll-to-hash.ts`). A search result opened on the section a person is already on does the same: the result says which hash it goes to (`shell/use-address-hash.ts`), the Advanced card opens when the hash names one of its rows, and the row is scrolled to.
 
 ### Old `?tab=` links
 
@@ -133,11 +133,19 @@ The read of Auto's settings, `GET /api/workspaces/current/orchestrator`, answers
 
 ## Leaving with unsaved changes
 
-Every section is drawn in the section frame (`frontend/components/settings/parts/section-frame.tsx`), which holds the section's draft, its one Save bar and its leave question. The question is the shared one in `frontend/components/shared/page/draft/`: "Leave with unsaved changes?", naming the section and the cards that hold unsaved changes, with Save, Discard and Stay. Focus starts on Save and Esc means Stay. It asks once, for in-app links, moves made from code and the browser's Back button; the browser asks for itself when the tab is closed or reloaded. Save saves every card and then goes; a Save the server refuses keeps the changes and stays. A move within the same section (a query parameter, a hash, an item opened in place) does not ask. The Advanced card has its own draft and asks for its own rows.
+Every section is drawn in the section frame (`frontend/components/settings/parts/section-frame.tsx`), which holds the section's draft, its one Save bar and its leave question. The question is the shared one in `frontend/components/shared/page/draft/`: "Leave with unsaved changes?", naming the section and the cards that hold unsaved changes, with Save, Discard and Stay. Focus starts on Save and Esc means Stay. It asks once, for in-app links, moves made from code and the browser's Back button; the browser asks for itself when the tab is closed or reloaded. Save saves every card and then goes; a Save the server refuses keeps the changes and stays. A move within the same section (a query parameter, a hash, an item opened in place) does not ask.
+
+A page asks one question however many drafts it holds (`frontend/components/shared/page/draft/leave-scope.tsx`). The Advanced card has its own draft and Save bar; with unsaved changes in both the section and its Advanced card, the one question names every area: Save saves each draft and leaves only when all of them saved, Discard puts every one back, Stay keeps them all.
+
+Three moves that stay on one address still ask:
+
+- On Prompts, an open prompt with unsaved text: the list, another prompt and Back all ask. A test run of the same prompt does not.
+- At `/settings`, where Profile is drawn without its own address: a click on the highlighted Profile row asks like any other link.
+- At `/settings` on a window narrowed to a phone's width: a section with something unsaved stays drawn in place of the list.
 
 ## What a failed load shows
 
-- Until the person is known the page shows "Loading settings…"; a failed edition read shows "Settings did not load" with Retry.
+- Until the person is known the page shows "Loading settings…"; a failed first read of the workspace, or a failed edition read, shows "Settings did not load", saying which, with Retry.
 - While a section's first read is out, the frame shows the section's loading shape. When it fails, the frame shows "<Section> did not load" and "Nothing was changed.", then the section's own sentence (some sections give the server's sentence meant for the person, such as a refusal), with one Retry button. No form and no Save bar are drawn, so a failed load is never saved over real settings.
 - Where a section's install cards read separately (Models), a failed install read shows its failure and Retry in those cards only; the workspace's cards stay.
 - A failed attention read draws no marks.
@@ -163,14 +171,18 @@ Every section is drawn in the section frame (`frontend/components/settings/parts
 - `frontend/components/settings/shell/advanced/advanced-card.tsx`
 - `frontend/components/settings/shell/audit-log-link.tsx`
 - `frontend/components/settings/shell/use-scroll-to-hash.ts`
+- `frontend/components/settings/shell/use-address-hash.ts`
 - `frontend/components/settings/shell/use-settings-address.ts`
 - `frontend/components/settings/shell/use-settings-person.ts`
 - `frontend/components/settings/shell/use-system-settings.ts`
 - `frontend/components/settings/shell/settings-copy.ts`
 - `frontend/components/settings/parts/section-frame.tsx`
 - `frontend/components/settings/parts/section-read.ts`
+- `frontend/components/settings/parts/edits-since-save.ts`
 - `frontend/components/settings/sections/` (one folder per section)
 - `frontend/components/shared/page/manager-rule.ts`
 - `frontend/components/shared/page/read-only-line.tsx`
 - `frontend/components/shared/page/section-head.tsx`
 - `frontend/components/shared/page/draft/leave-guard.tsx`
+- `frontend/components/shared/page/draft/leave-scope.tsx`
+- `frontend/components/shared/page/draft/leave-listeners.ts`
