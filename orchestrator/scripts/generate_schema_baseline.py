@@ -397,7 +397,18 @@ def _ensure_extension(conn, ext_name: str, sql_name: str) -> None:
         {"name": ext_name},
     ).scalar()
     if not exists:
-        conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {sql_name}"))
+        try:
+            conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {sql_name}"))
+        except Exception as exc:
+            orig = getattr(exc, "orig", None)
+            pgcode = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+            if pgcode == "42501" or "InsufficientPrivilege" in type(orig).__name__:
+                raise RuntimeError(
+                    f"PostgreSQL extension '{ext_name}' is not installed in this database "
+                    f"and the current database role lacks privilege to create it; the "
+                    f"database administrator must run `CREATE EXTENSION IF NOT EXISTS {sql_name};` first."
+                ) from exc
+            raise
 
 
 def _begin_build(engine) -> None:
