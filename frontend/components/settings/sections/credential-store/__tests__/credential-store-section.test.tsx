@@ -204,6 +204,20 @@ describe('a credential opened in place', () => {
     expect(api.update).toHaveBeenCalledWith(1, { name: 'Prod DB 2' })
   })
 
+  it('refuses a Save that leaves a required field empty, naming the field, and sends nothing', async () => {
+    serve([row()])
+    renderSection({ open: '1' })
+    fireEvent.change(await screen.findByLabelText(/^Host/), { target: { value: '   ' } })
+
+    const bar = screen.getByTestId(SECTION_SAVE_BAR_TEST_ID)
+    await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Save' })) })
+
+    expect(await within(bar).findByRole('alert')).toHaveTextContent('Fill in the required fields: Host.')
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(api.update).not.toHaveBeenCalled()
+    expect(screen.getByLabelText(/^Host/)).toHaveValue('   ')
+  })
+
   it('asks before leaving the section with an unsaved non-secret change', async () => {
     serve([row()])
     renderSection({ open: '1', extra: <a href="/settings/profile">Profile</a> })

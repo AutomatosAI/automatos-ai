@@ -2,15 +2,19 @@
 
 /**
  * PRD-293 US-407, §4.5 — the opened credential's Details card in the section's draft: what was read (`saved`) and
- * what was changed (`edits`) are kept apart, `dirty` is "something was changed", Save sends only the changed
- * fields and clears the edits when it worked, Discard clears them. A secret never takes part: it is saved alone.
+ * what was changed (`edits`) are kept apart, `dirty` is "something was changed", Save refuses an empty required
+ * field by name, sends only the changed fields and clears the edits when it worked, Discard clears them. A secret
+ * never takes part: it is saved alone.
  */
 import { useState } from 'react'
 
+import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 
+import { missingFields } from './copy'
 import { saveDetails, bridgeNoteOf, type BridgeNote, type DetailEdits } from './credential-commands'
-import { tagsOf, type CredentialRow } from './credential-model'
+import { emptyRequiredFields, tagsOf, type CredentialRow } from './credential-model'
+import { withOverride } from './field-overrides'
 import { useRefreshCredentials, type CredentialDetail } from './use-credentials'
 
 export const DETAILS_AREA_ID = 'details'
@@ -43,6 +47,13 @@ function detailEditsOf(edits: Edits): DetailEdits {
   }
 }
 
+/** Refuses a change to the type's fields that leaves a shown required field empty, naming the fields. */
+function checkRequired(detail: CredentialDetail, data: Readonly<Record<string, unknown>>): void {
+  if (Object.keys(data).length === 0) return
+  const empty = emptyRequiredFields(detail.type.schema_definition, { ...detail.values, ...data })
+  if (empty.length > 0) throw new DraftRefusal(missingFields(empty.map((field) => withOverride(detail.type.name, field).displayName)))
+}
+
 export function useCredentialEdits(row: CredentialRow, detail: CredentialDetail) {
   const [edits, setEdits] = useState<Edits>(NO_EDITS)
   const [note, setNote] = useState<BridgeNote | null>(null)
@@ -53,6 +64,7 @@ export function useCredentialEdits(row: CredentialRow, detail: CredentialDetail)
   useDraftPart({
     id: DETAILS_PART_ID, area: DETAILS_AREA_ID, label: 'Details', dirty,
     save: async () => {
+      checkRequired(detail, edits.data)
       const answer = await saveDetails(row.id, detailEditsOf(edits))
       setNote(bridgeNoteOf(answer))
       setEdits(NO_EDITS)

@@ -52,6 +52,18 @@ export function isShown(field: CredentialFieldDefinition, values: Readonly<Recor
   return Object.entries(conditions).every(([name, allowed]) => Array.isArray(allowed) && allowed.includes(values[name]))
 }
 
+function isEmptyValue(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '')
+}
+
+/** The shown, required, non-secret fields these values leave empty: a save with one of them is refused. */
+export function emptyRequiredFields(
+  fields: readonly CredentialFieldDefinition[],
+  values: Readonly<Record<string, unknown>>,
+): CredentialFieldDefinition[] {
+  return plainFields(fields).filter((field) => field.required === true && isShown(field, values) && isEmptyValue(values[field.name]))
+}
+
 /** The names of secret fields that hold a value, read once and kept as names only. */
 export function setSecretNames(
   fields: readonly CredentialFieldDefinition[],
