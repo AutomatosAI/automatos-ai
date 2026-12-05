@@ -37,7 +37,6 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Mapping, Optional, Union
 from uuid import UUID
 
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from services import harness_changes as hc
@@ -172,20 +171,27 @@ def is_prompt_card(db: Session, workspace_id: Any, grant_id: Any) -> bool:
     return hc.targets_a_prompt(kind)
 
 
+def _clicker(db: Session, who: str) -> Any:
+    """The ``users`` row ``who`` names. A number is a ``users.id`` and matches nothing else. Any other text
+    is a Clerk user ID, read through ``core.auth.clerk_person`` (the one place that turns one into a
+    person), else an email (the sign-in lane names a person by email only when it has no id)."""
+    from core.auth.clerk_person import clerk_person_query
+    from core.models.core import User
+
+    if who.isdigit():
+        return db.query(User).filter(User.id == int(who)).first()
+    return clerk_person_query(db, User, who).first() or db.query(User).filter(User.email == who).first()
+
+
 def approver_of(db: Session, grant: Any) -> Optional[Approver]:
     """The person whose click granted ``grant`` (its ``granted_by``, ``user:<id>``, as the sign-in lane named
-    them), or None when no ``users`` row matches. A number is a ``users.id`` and matches nothing else; any
-    other text is a Clerk id or an email. Only the approve route writes ``granted_by`` on a prompt card, and
-    it lets through a system admin signed in as a person alone (D19)."""
-    from core.models.core import User
+    them), or None when no ``users`` row matches. Only the approve route writes ``granted_by`` on a prompt
+    card, and it lets through a system admin signed in as a person alone (D19)."""
     from services.click_memory import APPROVED, owner_of
 
     who = owner_of(grant, APPROVED)
-    if who is None:
-        return None
-    match = User.id == int(who) if who.isdigit() else or_(User.clerk_user_id == who, User.email == who)
-    row = db.query(User.id, User.name, User.email).filter(match).first()
-    return Approver(row[0], row[1] or row[2]) if row is not None else None
+    user = _clicker(db, who) if who is not None else None
+    return Approver(user.id, user.name or user.email) if user is not None else None
 
 
 def harness_reason(person: str, template: str = HARNESS_REASON) -> str:

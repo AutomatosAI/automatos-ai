@@ -52,6 +52,7 @@ model call, for ``prompt_change`` only, is services.harness_prompt_draft (PRD-29
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple, Union
 from uuid import UUID
@@ -607,13 +608,21 @@ def target_for(change_type: Optional[str], agent_id: Any, slug: Any) -> Any:
     return slug if targets_a_prompt(change_type) else agent_id
 
 
+def _same_stored_value(proposed: Any, current: Any) -> bool:
+    """Whether a proposal is the value already there, compared as the two are stored (JSON). Python
+    reads ``True == 1``, so a plain ``==`` took ``{"version": True}`` over version 1 for "no change" and
+    never reached the kind's own check of the value."""
+    return (proposed == current
+            and json.dumps(proposed, sort_keys=True, default=str) == json.dumps(current, sort_keys=True, default=str))
+
+
 def _apply_drop_reason(kind: ChangeKind, rx: Mapping[str, Any], target: Target) -> Optional[str]:
     """Why an apply-kind suggestion cannot be raised: no prior value, no change, or a
     proposed value its params builder refuses (a placeholder never passes)."""
     current, proposed = rx.get("current_value"), rx.get("proposed_value")
     if not current:
         return DROP_NO_PRIOR
-    if proposed == current:
+    if _same_stored_value(proposed, current):
         return DROP_NO_CHANGE
     try:
         kind.params_builder(target, proposed)
