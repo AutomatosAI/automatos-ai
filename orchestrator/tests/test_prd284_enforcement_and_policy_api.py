@@ -497,6 +497,15 @@ class TestRuntimeGatesAndCallerDisposition:
 # ---------------------------------------------------------------------------
 
 
+def _prd284_shape(body: dict) -> dict:
+    """The answer without the lock facts PRD-293 US-216 adds beside it (``model_policy_locks``, tested in
+    ``test_prd293_us216_lock_reasons.py``); they are always there."""
+    from core.llm.model_policy_locks import LOCK_FACT_KEYS
+
+    assert set(LOCK_FACT_KEYS) <= set(body)
+    return {key: value for key, value in body.items() if key not in LOCK_FACT_KEYS}
+
+
 class TestModelsPolicyEndpoint:
     def _client(self):
         app = FastAPI()
@@ -519,7 +528,7 @@ class TestModelsPolicyEndpoint:
         monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
         resp = self._client().get("/api/models/policy")
         assert resp.status_code == 200
-        assert resp.json() == {
+        assert _prd284_shape(resp.json()) == {
             "locked": False,
             "provider": None,
             "allowed_models": [],
@@ -531,7 +540,7 @@ class TestModelsPolicyEndpoint:
     def test_policy_endpoint_locked(self, lock_enabled):
         resp = self._client().get("/api/models/policy")
         assert resp.status_code == 200
-        assert resp.json() == {
+        assert _prd284_shape(resp.json()) == {
             "locked": True,
             "provider": "bedrock",
             "allowed_models": [
