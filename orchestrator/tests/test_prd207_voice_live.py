@@ -1843,7 +1843,7 @@ def test_live_status_payload_never_leaks_credentials(monkeypatch):
     monkeypatch.setattr(vr.live_settings, "voice_live_enabled", lambda: True)
     monkeypatch.setattr(
         vr.live_settings, "retell_credentials",
-        lambda: RetellCredentials("k_secret", "s_secret", "agent_1"),
+        lambda: RetellCredentials("KEYVALUE", "SIGNVALUE", "agent_1"),
     )
     monkeypatch.setattr(vr.voice_meter, "monthly_meter", lambda db, w: MeterReading(12, 1, 10))
 
@@ -1854,7 +1854,9 @@ def test_live_status_payload_never_leaks_credentials(monkeypatch):
     assert out["platform_enabled"] is True and out["install"]["armed"] is True
     assert out["used_minutes"] == 12 and out["cap_minutes"] == 100
     blob = str(out)
-    assert "k_secret" not in blob and "s_secret" not in blob  # presence only, never values
+    # Presence only, never values. The two values are words no field name holds: the install card names
+    # its rows by setting key (``retell_webhook_secret``), which the old value "k_secret" was part of.
+    assert "KEYVALUE" not in blob and "SIGNVALUE" not in blob
 
 
 def test_spoken_sentence_grows_one_message(voice_workspace, new_session):

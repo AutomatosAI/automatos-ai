@@ -128,8 +128,10 @@ class _KeysDB:
     def __init__(self):
         self.added = []
 
-    def query(self, _model):
-        return SimpleNamespace(get=lambda _id: None)
+    def query(self, *_entities):
+        """``get`` finds no row, and the read of who saved a key (PRD-293 US-210) finds no person."""
+        nobody = SimpleNamespace(all=lambda: [])
+        return SimpleNamespace(get=lambda _id: None, filter=lambda *_criteria: nobody)
 
     def add(self, row):
         row.id, row.created_at = 1, datetime.utcnow()
