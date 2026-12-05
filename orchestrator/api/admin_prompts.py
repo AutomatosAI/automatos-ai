@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.roles import caller_is_admin
+from core.auth.workspace_admin import is_system_admin_person
 from core.database.database import get_db
 from core.models.system_prompts import (
     VERSION_DRAFT,
@@ -55,7 +55,6 @@ from core.models.system_prompts import (
 from core.services import prompt_history, prompt_versions
 from core.services.prompt_check import PROMPT_TEXT_MAX_CHARS, placeholders_of
 from services import admin_audit
-from services.themes.membership import PERSON_AUTH_TYPES, is_local_operator
 
 router = APIRouter(prefix="/api/admin/prompts", tags=["Admin Prompts"])
 
@@ -71,9 +70,7 @@ T = TypeVar("T")
 
 def _require_admin(ctx: RequestContext) -> None:
     """403 unless the caller is a system admin signed in as a person (never a key)."""
-    person = getattr(ctx, "auth_type", None) in PERSON_AUTH_TYPES or is_local_operator(ctx)
-    user = getattr(ctx, "user", None)
-    if not person or user is None or not caller_is_admin(user):
+    if not is_system_admin_person(ctx):
         raise HTTPException(status_code=FORBIDDEN, detail=ADMIN_REQUIRED)
 
 

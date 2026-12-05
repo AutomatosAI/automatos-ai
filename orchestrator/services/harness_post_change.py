@@ -25,6 +25,10 @@ the apply action), week by week over the ISO weeks after the week it applied in 
   applies, :func:`close_rolled_back` moves the change it undoes ``applied → rolled_back``
   (FR-15). A rollback is never judged or rolled back (FR-16), and a change gets no new
   rollback while an earlier one for it waits, is applied, or was declined or withdrawn.
+* **A change to a stored prompt** (PRD-294 US-303) names no agent: its row is judged by its
+  ``target_slug`` through :func:`judge_prompt_change`, never as an agent's change, and its
+  agent-side readings (task success, tool failures) do not apply. Its metric, the prompt's
+  case pass rate, is not read yet: the seam answers that there is nothing to judge.
   An agent has one rollback card open at a time (FR-14: one open card per agent and kind),
   so a run suggests at most one per agent, for its newest change to undo (when two changes
   moved one setting, only the newest one's prior value reads now), and none while one of
@@ -65,8 +69,14 @@ logger = logging.getLogger(__name__)
 # Where a run's post-change result rides in DIAGNOSE's result (for PRESCRIBE and the report).
 KEY = "post_change"
 REPORT_HEADING = "## Changes HARNESS made"
-# Every apply kind is judged after it applies, except a rollback (FR-16).
-JUDGED_KINDS = tuple(name for name in hc.APPLY_KINDS if name != hc.ROLLBACK)
+# Every apply kind that changes an agent is judged on the agent's rates after it applies,
+# except a rollback (FR-16). A change to a stored prompt is judged by its slug, never as an
+# agent (PROMPT_KINDS, judge_prompt_change: PRD-294 US-303).
+JUDGED_KINDS = tuple(name for name in hc.APPLY_KINDS
+                     if name != hc.ROLLBACK and hc.KINDS[name].target_type == hc.TARGET_AGENT)
+PROMPT_KINDS = tuple(name for name in hc.APPLY_KINDS if hc.targets_a_prompt(name))
+NO_PROMPT_METRIC = "its cases' pass rate is not measured after a change yet, so there is nothing to judge"
+PROMPT_LINE = "- The stored prompt {slug}, changed by HARNESS {day}: not judged ({why})."
 # An earlier rollback of a change in one of these states stops a new one: waiting for its
 # click, being applied, applied, or declined or withdrawn by the owner.
 SETTLED_ROLLBACK_STATES = frozenset({LEDGER_PENDING, LEDGER_APPLYING, LEDGER_APPLIED, LEDGER_DENIED,
@@ -175,6 +185,19 @@ class Check:
         """Whether its rollback is suggested this run: a metric beat the control, no earlier
         rollback of it stops a new one, and it does not wait for another change."""
         return self.undo_on is not None and self.settled is None and not self.waits
+
+
+@dataclass(frozen=True)
+class PromptJudged:
+    """One applied change to a stored prompt, as the post-change check judged it: whether a
+    metric was judged, why not when not, and the rollback it suggests (None: none)."""
+
+    rx_id: str
+    slug: str
+    applied_at: datetime
+    judged: bool
+    why: str
+    rollback: Optional[hc.Proposal] = None
 
 
 @dataclass(frozen=True)
@@ -305,6 +328,34 @@ def _judged_row(row: HarnessTaskLedger) -> bool:
     return (row.state == LEDGER_APPLIED and row.kind in JUDGED_KINDS and row.target_agent_id is not None
             and row.applied_at is not None and row.frozen_ref_start is not None
             and row.frozen_ref_end is not None and row.frozen_ref_start < row.frozen_ref_end)
+
+
+def _prompt_row(row: HarnessTaskLedger) -> bool:
+    """An applied change to a stored prompt, with its slug and moment: judged by its slug."""
+    return (row.state == LEDGER_APPLIED and row.kind in PROMPT_KINDS and bool(row.target_slug)
+            and row.applied_at is not None)
+
+
+def judge_prompt_change(db: Session, row: HarnessTaskLedger) -> PromptJudged:
+    """THE SEAM for a prompt change's metric (PRD-294 §4.7 Watch): every applied
+    ``prompt_change`` row goes through here, by its ``target_slug``. Its metric is the prompt's
+    case pass rate, re-run weekly against the version it replaced; that reading is not built
+    yet, so this answers "no metric yet, nothing to judge" and suggests no rollback. It reads
+    nothing today (``db`` is for the reading)."""
+    return PromptJudged(row.rx_id, row.target_slug, row.applied_at, judged=False, why=NO_PROMPT_METRIC)
+
+
+def _prompt_line(judged: PromptJudged) -> str:
+    return PROMPT_LINE.format(slug=judged.slug, day=_utc_day(judged.applied_at).isoformat(), why=judged.why)
+
+
+def _prompt_changes(db: Session, rows: List[HarnessTaskLedger], cur_week: str,
+                    settings: PostChangeSettings) -> PostChange:
+    """Each applied prompt change whose check is not over, through :func:`judge_prompt_change`."""
+    judged = [judge_prompt_change(db, row) for row in rows if _prompt_row(row)
+              and post_weeks(row.applied_at, cur_week, settings.max_weeks) is not None]
+    return PostChange(tuple(_prompt_line(one) for one in judged),
+                      tuple(one.rollback for one in judged if one.rollback is not None))
 
 
 def _undone_rx(row: HarnessTaskLedger) -> Optional[str]:
@@ -444,11 +495,20 @@ def _newest_undo_first(checks: List[Check], busy: FrozenSet[int]) -> List[Check]
 def check_sync(db: Session, workspace_id: Union[UUID, str], cur_week: str,
                settings: PostChangeSettings) -> PostChange:
     """Judge each change HARNESS applied in the workspace whose check is not over, for the
-    judged week ``cur_week``; returns the report's lines and the rollbacks to suggest."""
+    judged week ``cur_week``: the changes to stored prompts by their slug, then the changes
+    to agents; returns the report's lines and the rollbacks to suggest."""
     ws = UUID(str(workspace_id))
     rows = (db.query(HarnessTaskLedger)
             .filter(HarnessTaskLedger.workspace_id == ws, HarnessTaskLedger.kind.in_(hc.APPLY_KINDS))
             .order_by(HarnessTaskLedger.id).all())
+    prompts = _prompt_changes(db, rows, cur_week, settings)
+    agents = _agent_changes(db, ws, rows, cur_week, settings)
+    return PostChange(prompts.lines + agents.lines, prompts.rollbacks + agents.rollbacks)
+
+
+def _agent_changes(db: Session, ws: UUID, rows: List[HarnessTaskLedger], cur_week: str,
+                   settings: PostChangeSettings) -> PostChange:
+    """Each applied change to an agent whose check is not over, on the agent's rates."""
     due = [(row, weeks) for row in rows if _judged_row(row)
            and (weeks := post_weeks(row.applied_at, cur_week, settings.max_weeks)) is not None]
     if not due:
@@ -482,6 +542,6 @@ def close_rolled_back(db: Session, rollback: HarnessTaskLedger) -> bool:
     return harness_grants.move(db, original, LEDGER_ROLLED_BACK, from_state=LEDGER_APPLIED)
 
 
-__all__ = ["KEY", "Check", "Judged", "Metric", "PostChange", "PostChangeSettings", "Readings", "check", "check_sync",
-           "close_rolled_back", "frozen_reference", "judge", "metrics_of", "post_weeks", "report_lines", "rollbacks_of",
-           "settings_from_config"]
+__all__ = ["KEY", "Check", "Judged", "Metric", "PostChange", "PostChangeSettings", "PromptJudged", "Readings", "check",
+           "check_sync", "close_rolled_back", "frozen_reference", "judge", "judge_prompt_change", "metrics_of",
+           "post_weeks", "report_lines", "rollbacks_of", "settings_from_config"]

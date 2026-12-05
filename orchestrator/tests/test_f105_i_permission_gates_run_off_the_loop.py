@@ -7,7 +7,8 @@ awaited nothing, so every gated request read the caller's role on the event loop
 query waiting for a pooled connection stopped every request on that worker. They are plain
 ``def`` now, which FastAPI runs in its threadpool. What each lets through is unchanged
 (their own tests pin it). PRD-292's two question gates (``require_workspace_question_reader``,
-``require_grant_answerer``) read the database the same way and are plain ``def`` too.
+``require_grant_answerer``) read the database the same way and are plain ``def`` too, as is
+PRD-294's revoke gate (``require_grant_revoker``), which reads whether the card is a prompt change's.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import pytest
 
 from core.auth.workspace_admin import (
     require_grant_answerer,
+    require_grant_revoker,
     require_workspace_admin,
     require_workspace_answerer,
     require_workspace_question_reader,
@@ -30,6 +32,7 @@ GATES = {
     "require_workspace_answerer": require_workspace_answerer,
     "require_workspace_question_reader": require_workspace_question_reader,
     "require_grant_answerer": require_grant_answerer,
+    "require_grant_revoker": require_grant_revoker,
     "require_socials_enabled": require_socials_enabled,
 }
 

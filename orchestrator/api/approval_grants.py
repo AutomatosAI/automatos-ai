@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_admin import (require_grant_answerer, require_workspace_admin, require_workspace_answerer,
+from core.auth.workspace_admin import (require_grant_answerer, require_grant_revoker, require_workspace_answerer,
                                        require_workspace_question_reader)
 from core.database.database import get_db
 from core.models.approval_grants import KIND_QUESTION, SUBJECT_BOARD_TASK, ApprovalGrant, GrantStatus, answered_as_a_question
@@ -328,7 +328,7 @@ def deny_approval(
 @router.post("/{grant_id}/revoke", dependencies=[Depends(revoked_by_its_asker)])  # PRD-289: a room card's asker, under the admin gate
 def revoke_approval(
     grant_id: int,
-    ctx: RequestContext = Depends(require_workspace_admin),
+    ctx: RequestContext = Depends(require_grant_revoker),  # require_workspace_admin, and D19 for a prompt card
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Retract a granted authorisation before it expires."""

@@ -31,6 +31,10 @@ joins GATED: raising a card applies nothing and calls no model.
 US-056 judges each applied change against its frozen reference in
 services.harness_post_change, which joins GATED: it suggests a rollback, which becomes its
 own Approvals card, and applies nothing.
+
+PRD-294 US-303/US-305 add services.harness_prompt_change (a stored prompt's change: proposing it,
+who decides it, and making its draft live through the prompt store), which joins GATED: it names no
+executor and calls no model.
 """
 from __future__ import annotations
 
@@ -50,6 +54,7 @@ GATED = (
     "services/harness_grants.py",
     "services/harness_cards.py",
     "services/harness_post_change.py",
+    "services/harness_prompt_change.py",
 )
 EXECUTORS = re.compile(r"\b(PlatformActionExecutor|UnifiedToolExecutor|execute_tool)\b")
 # An import of any of these modules, or of these names, is an LLM client import.

@@ -10,6 +10,12 @@ Every kind now has one entry in ``KINDS`` (FR-13):
   detector, inner platform action(s), params builder, risk, predicted metric, guard
   metrics, prior-value reader and rollback builder. They are ``heartbeat_tune``,
   ``tool_assignment_remove`` and ``rollback``.
+* **The prompt kind** (PRD-294 §4.7, US-303), ``prompt_change``, is an apply kind whose target
+  is a stored prompt, by slug, install-wide (``TARGET_PROMPT``), not an agent. Its proposal
+  names the draft version to make live and the version live when it was made; its "inner
+  action" is the prompt store's Make live (``PROMPT_MAKE_LIVE``), which the apply action runs
+  directly, never through the platform executor. No detector proposes it: a proposal comes
+  through services.harness_prompt_change, for the install's default workspace only.
 * **Report kinds** are lines of the audit report and nothing else: ``reconnect_app``,
   ``model``, ``description``, ``temperature``, ``tags``, ``routing`` and ``power_mode``.
   The kinds that were dead or placeholders stay report lines (§11-Q9), with no
@@ -56,11 +62,15 @@ from services.harness_metrics import (
 HEARTBEAT_TUNE = "heartbeat_tune"
 TOOL_ASSIGNMENT_REMOVE = "tool_assignment_remove"
 ROLLBACK = "rollback"
+PROMPT_CHANGE = "prompt_change"
 
 # The platform actions platform_harness_apply runs as the workspace's Auto (US-052).
 CONFIGURE_HEARTBEAT = "platform_configure_agent_heartbeat"
 UNASSIGN_TOOL = "platform_unassign_tool_from_agent"
 ASSIGN_TOOL = "platform_assign_tool_to_agent"
+# The prompt store's Make live (core.services.prompt_versions.make_live), which
+# platform_harness_apply runs for a prompt_change (PRD-294 US-305).
+PROMPT_MAKE_LIVE = "prompt_make_live"
 
 # What a change predicts will move, by services.harness_diagnose metric name; a tool
 # removal predicts its own agent-app failure rate, which the removal takes to n=0, so
@@ -69,6 +79,9 @@ TASK_SUCCESS = "task_success"
 TOOL_FAILURE_RATE = "tool_failure"
 HEARTBEAT_OBJECTIVE = "heartbeat_objective"
 APP_TOOL_FAILURE = "app_tool_failure"
+# A prompt change predicts its cases' pass rate; the post-change check has no reading of
+# it yet (harness_post_change.judge_prompt_change).
+PROMPT_PASS_RATE = "prompt_case_pass_rate"
 # Judged after every applied change, beside its predicted metric (US-056).
 GUARD_METRICS = (TASK_SUCCESS, TOOL_FAILURE_RATE)
 
@@ -86,16 +99,26 @@ ROLLBACK_OF_KEY = "kind"
 ROLLBACK_VALUE_KEY = "value"
 # The rx id of the change a rollback undoes (US-056): its ledger row moves to rolled_back.
 ROLLBACK_RX_KEY = "rx_id"
+# A prompt change's current value is the live version number when it was proposed; its
+# proposed value the draft's version number (PRD-294 US-303).
+VERSION_KEY = "version"
+SLUG_KEY = "slug"
 # A suggestion of an apply kind its gate keeps a report line carries why under this key.
 REPORT_ONLY_KEY = "report_only"
 # What needs an app, as a removal kept a report line names it (US-057).
 NEEDED_BY = {LINK_PLAYBOOK: 'the Playbook "{source}"', LINK_MISSION: 'the Mission "{source}"'}
 
 TARGET_AGENT = "agent"
+# A stored prompt, by slug, install-wide (PRD-294 US-303): the rx and the ledger name it in
+# ``target_slug``.
+TARGET_PROMPT = "prompt"
+TARGET_TYPES = (TARGET_AGENT, TARGET_PROMPT)
 # A dropped suggestion's entry on the run's row carries its reason under this key.
 DROPPED_KEY = "dropped"
 DROP_UNKNOWN_KIND = "unknown change kind"
 DROP_NO_TARGET = "no target agent"
+DROP_NO_PROMPT = "no target prompt"
+DROP_UNKNOWN_PROMPT = "no stored prompt by that name"
 DROP_AUTO = "targets the workspace's Auto"
 DROP_NO_PRIOR = "no prior value"
 DROP_NO_CHANGE = "proposes no change"
@@ -144,19 +167,23 @@ class InnerCall:
 
 
 Detector = Callable[[Evidence], Tuple[Proposal, ...]]
-# (target agent id, proposed value) -> the call that makes the change.
-ParamsBuilder = Callable[[int, Mapping[str, Any]], InnerCall]
-# (db, workspace id, target agent id, the change's value) -> the setting as it reads now,
-# shaped like the prescription's current_value; None when the agent is not in the workspace.
-PriorValueReader = Callable[[Session, Union[UUID, str], int, Mapping[str, Any]], Optional[Dict[str, Any]]]
-# (target agent id, prior value) -> the call that restores the prior value.
-RollbackBuilder = Callable[[int, Mapping[str, Any]], InnerCall]
+# What a change targets: an agent's id (TARGET_AGENT) or a stored prompt's slug (TARGET_PROMPT).
+Target = Union[int, str]
+# (target, proposed value) -> the call that makes the change.
+ParamsBuilder = Callable[[Target, Mapping[str, Any]], InnerCall]
+# (db, workspace id, target, the change's value) -> the setting as it reads now, shaped like
+# the prescription's current_value; None when the target is not there to read.
+PriorValueReader = Callable[[Session, Union[UUID, str], Target, Mapping[str, Any]], Optional[Dict[str, Any]]]
+# (target, prior value) -> the call that restores the prior value.
+RollbackBuilder = Callable[[Target, Mapping[str, Any]], InnerCall]
 
 
 @dataclass(frozen=True)
 class ChangeKind:
     """One change kind. A report kind has only its detector and risk; an apply kind has
-    all eight fields. ``risk`` (1-5) is printed with each suggestion of the kind."""
+    the eight fields from ``inner_actions`` to ``rollback_builder`` (a prompt change has no
+    guard metric: no agent's rates move with it). ``risk`` (1-5) is printed with each
+    suggestion of the kind; ``target_type`` says what the kind changes (``TARGET_TYPES``)."""
 
     name: str
     detector: Detector
@@ -167,6 +194,7 @@ class ChangeKind:
     guard_metrics: Tuple[str, ...] = ()
     prior_value_reader: Optional[PriorValueReader] = None
     rollback_builder: Optional[RollbackBuilder] = None
+    target_type: str = TARGET_AGENT
 
     @property
     def applies(self) -> bool:
@@ -388,8 +416,8 @@ def _rolled_back(value: Mapping[str, Any]) -> Tuple[ChangeKind, Mapping[str, Any
     """A rollback's proposed value: the apply kind it undoes and the prior value it restores."""
     name = value.get(ROLLBACK_OF_KEY) if isinstance(value, Mapping) else None
     kind = KINDS.get(name) if isinstance(name, str) else None
-    if kind is None or not kind.applies or kind.name == ROLLBACK:
-        raise ValueError(f"a rollback undoes a change of another apply kind, got {name!r}")
+    if kind is None or not kind.applies or kind.name == ROLLBACK or kind.target_type != TARGET_AGENT:
+        raise ValueError(f"a rollback undoes a change of another apply kind to an agent, got {name!r}")
     prior = value.get(ROLLBACK_VALUE_KEY)
     if not isinstance(prior, Mapping):
         raise ValueError(f"a rollback of {name} needs the prior value to restore")
@@ -405,6 +433,27 @@ def rollback_params(agent_id: int, value: Mapping[str, Any]) -> InnerCall:
 def never_rolled_back(_agent_id: int, _value: Mapping[str, Any]) -> InnerCall:
     """A rollback is never rolled back (FR-16)."""
     raise ValueError("a rollback is never rolled back")
+
+
+def _slug(target: Any) -> str:
+    """A prompt change's target: a stored prompt's slug, else ValueError."""
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError(f"a prompt change names a stored prompt by its slug, got {target!r}")
+    return target.strip()
+
+
+def _version(value: Mapping[str, Any]) -> int:
+    """A value's version number: a whole number from 1, else ValueError."""
+    number = value.get(VERSION_KEY) if isinstance(value, Mapping) else None
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        raise ValueError(f"{VERSION_KEY} must be a version number, got {number!r}")
+    return number
+
+
+def prompt_params(slug: Target, value: Mapping[str, Any]) -> InnerCall:
+    """Make version ``value["version"]`` of the stored prompt ``slug`` live: the change (the
+    proposed draft) and, for a later rollback, the version it replaced."""
+    return InnerCall(PROMPT_MAKE_LIVE, {SLUG_KEY: _slug(slug), VERSION_KEY: _version(value)})
 
 
 # ------------------------------------------------------------------ prior-value readers
@@ -455,6 +504,23 @@ def read_rolled_back(db: Session, workspace_id: Union[UUID, str], agent_id: int,
     return kind.prior_value_reader(db, workspace_id, agent_id, prior)
 
 
+def read_prompt_live_version(db: Session, _workspace_id: Union[UUID, str], slug: Target,
+                             _value: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The stored prompt's live version number, ``{"version": n}`` (``None`` for n when no
+    version is live); None when no stored prompt has the slug. A prompt is install-wide, so
+    the workspace does not narrow the read; the kind runs only in the install's default
+    workspace (services.harness_prompt_change)."""
+    from core.models.system_prompts import VERSION_LIVE, SystemPrompt, SystemPromptVersion
+
+    prompt_id = db.query(SystemPrompt.id).filter(SystemPrompt.slug == _slug(slug)).scalar()
+    if prompt_id is None:
+        return None
+    live = (db.query(SystemPromptVersion.version_number)
+            .filter(SystemPromptVersion.prompt_id == prompt_id, SystemPromptVersion.status == VERSION_LIVE)
+            .scalar())
+    return {VERSION_KEY: live}
+
+
 # ------------------------------------------------------------------ the registry
 
 KINDS: Dict[str, ChangeKind] = {kind.name: kind for kind in (
@@ -472,6 +538,12 @@ KINDS: Dict[str, ChangeKind] = {kind.name: kind for kind in (
                params_builder=rollback_params, predicted_metric=TASK_SUCCESS,
                guard_metrics=GUARD_METRICS, prior_value_reader=read_rolled_back,
                rollback_builder=never_rolled_back),
+    # PRD-294 US-303: a stored prompt's draft made live, install-wide. Proposed through
+    # services.harness_prompt_change (no detector), approved by a system admin (D19).
+    ChangeKind(PROMPT_CHANGE, no_detector, risk=3, inner_actions=(PROMPT_MAKE_LIVE,),
+               params_builder=prompt_params, predicted_metric=PROMPT_PASS_RATE,
+               prior_value_reader=read_prompt_live_version, rollback_builder=prompt_params,
+               target_type=TARGET_PROMPT),
     # Changes no agent setting: the owner reconnects the app.
     ChangeKind(RECONNECT_APP, detect_reconnects, risk=1),
     ChangeKind("model", no_detector, risk=3),
@@ -489,7 +561,20 @@ REPORT_KINDS: Tuple[str, ...] = tuple(name for name, kind in KINDS.items() if no
 # ------------------------------------------------------------------ PRESCRIBE
 
 
-def _apply_drop_reason(kind: ChangeKind, rx: Mapping[str, Any]) -> Optional[str]:
+def targets_a_prompt(change_type: Optional[str]) -> bool:
+    """Whether the kind named changes a stored prompt (TARGET_PROMPT) rather than an agent."""
+    kind = KINDS.get(change_type) if isinstance(change_type, str) else None
+    return kind is not None and kind.target_type == TARGET_PROMPT
+
+
+def target_for(change_type: Optional[str], agent_id: Any, slug: Any) -> Any:
+    """What a change of the kind named targets, from a prescription's ``target_id`` and
+    ``target_slug`` or a ledger row's ``target_agent_id`` and ``target_slug``: the slug for
+    a prompt change, the agent's id for every other kind."""
+    return slug if targets_a_prompt(change_type) else agent_id
+
+
+def _apply_drop_reason(kind: ChangeKind, rx: Mapping[str, Any], target: Target) -> Optional[str]:
     """Why an apply-kind suggestion cannot be raised: no prior value, no change, or a
     proposed value its params builder refuses (a placeholder never passes)."""
     current, proposed = rx.get("current_value"), rx.get("proposed_value")
@@ -498,24 +583,45 @@ def _apply_drop_reason(kind: ChangeKind, rx: Mapping[str, Any]) -> Optional[str]
     if proposed == current:
         return DROP_NO_CHANGE
     try:
-        kind.params_builder(rx["target_id"], proposed)
+        kind.params_builder(target, proposed)
     except ValueError as exc:
         return f"invalid proposed value: {exc}"
     return None
 
 
-def drop_reason(rx: Mapping[str, Any], auto_agent_id: Optional[int]) -> Optional[str]:
-    """ORG-7: why a suggestion is invalid, or None when it is valid. The registry never
-    targets the workspace's Auto (FR-13)."""
-    kind = KINDS.get(rx.get("change_type"))
-    if kind is None:
-        return DROP_UNKNOWN_KIND
+def _agent_drop_reason(rx: Mapping[str, Any], auto_agent_id: Optional[int]) -> Optional[str]:
+    """An agent's change: a whole-number agent id, never the workspace's Auto (FR-13)."""
     target = rx.get("target_id")
     if isinstance(target, bool) or not isinstance(target, int):
         return DROP_NO_TARGET
     if auto_agent_id is not None and target == auto_agent_id:
         return DROP_AUTO
-    return _apply_drop_reason(kind, rx) if kind.applies else None
+    return None
+
+
+def _prompt_drop_reason(rx: Mapping[str, Any], _auto_agent_id: Optional[int]) -> Optional[str]:
+    """A prompt change (PRD-294 US-303): ``target_slug`` names a stored prompt the code
+    reads, one with a contract (core.services.prompt_contracts)."""
+    from core.services.prompt_contracts import CONTRACTS
+
+    slug = rx.get("target_slug")
+    if not isinstance(slug, str) or not slug.strip():
+        return DROP_NO_PROMPT
+    return None if slug in CONTRACTS else DROP_UNKNOWN_PROMPT
+
+
+def drop_reason(rx: Mapping[str, Any], auto_agent_id: Optional[int]) -> Optional[str]:
+    """ORG-7: why a suggestion is invalid, or None when it is valid. An agent's change never
+    targets the workspace's Auto (FR-13); a prompt change names a stored prompt by slug."""
+    kind = KINDS.get(rx.get("change_type"))
+    if kind is None:
+        return DROP_UNKNOWN_KIND
+    by_target = _prompt_drop_reason if kind.target_type == TARGET_PROMPT else _agent_drop_reason
+    refused = by_target(rx, auto_agent_id)
+    if refused is not None:
+        return refused
+    target = target_for(kind.name, rx.get("target_id"), rx.get("target_slug"))
+    return _apply_drop_reason(kind, rx, target) if kind.applies else None
 
 
 def _prescription(kind: ChangeKind, proposal: Proposal, rx_id: str) -> Dict[str, Any]:
@@ -523,7 +629,7 @@ def _prescription(kind: ChangeKind, proposal: Proposal, rx_id: str) -> Dict[str,
     suggestion its kind's gate keeps a report line is no apply kind, and says why."""
     return {
         "prescription_id": rx_id,
-        "target_type": TARGET_AGENT,
+        "target_type": kind.target_type,
         "target_id": proposal.target_id,
         "target_name": proposal.target_name,
         "change_type": kind.name,
@@ -574,9 +680,12 @@ __all__ = [
     "Evidence",
     "InnerCall",
     "KINDS",
+    "PROMPT_CHANGE",
     "Prescribed",
     "Proposal",
     "REPORT_KINDS",
+    "TARGET_PROMPT",
+    "VERSION_KEY",
     "app_links",
     "detect_rollbacks",
     "detect_tool_removals",
@@ -584,4 +693,6 @@ __all__ = [
     "drop_reason",
     "prescribe",
     "settings_from_config",
+    "target_for",
+    "targets_a_prompt",
 ]

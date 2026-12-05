@@ -30,7 +30,9 @@ from tests import helpers_harness_changes as hcx
 from tests import helpers_harness_diagnose as hdx
 from tests import helpers_harness_runs as hr
 
-APPLY = {"heartbeat_tune", "tool_assignment_remove", "rollback"}
+AGENT_APPLY = {"heartbeat_tune", "tool_assignment_remove", "rollback"}
+# PRD-294 US-303: an apply kind whose target is a stored prompt, by slug.
+APPLY = AGENT_APPLY | {"prompt_change"}
 REPORT = {"reconnect_app", "model", "description", "temperature", "tags", "routing", "power_mode"}
 EIGHT_FIELDS = {"detector", "inner_actions", "params_builder", "risk", "predicted_metric", "guard_metrics",
                 "prior_value_reader", "rollback_builder"}
@@ -45,10 +47,18 @@ def test_the_registry_holds_the_apply_and_the_report_kinds():
 
 
 def test_every_apply_kind_has_all_eight_fields():
+    """Every agent apply kind has all eight fields, its inner actions real platform actions; the
+    prompt kind has them too but its guard metrics (no agent's rates move with a prompt), and its
+    inner action is the prompt store's Make live, run by the apply action itself."""
     from modules.tools.discovery.platform_executor import PLATFORM_HANDLERS
 
-    assert {f.name for f in dataclasses.fields(hc.ChangeKind)} == EIGHT_FIELDS | {"name"}
-    for name in hc.APPLY_KINDS:
+    assert {f.name for f in dataclasses.fields(hc.ChangeKind)} == EIGHT_FIELDS | {"name", "target_type"}
+    assert {name for name in hc.APPLY_KINDS if hc.KINDS[name].target_type == hc.TARGET_AGENT} == AGENT_APPLY
+    prompt = hc.KINDS["prompt_change"]
+    assert (prompt.target_type, prompt.inner_actions, prompt.guard_metrics) == ("prompt", ("prompt_make_live",), ())
+    assert all(getattr(prompt, field) not in (None, ()) for field in EIGHT_FIELDS - {"guard_metrics"})
+    assert not set(prompt.inner_actions) & set(PLATFORM_HANDLERS)
+    for name in AGENT_APPLY:
         kind = hc.KINDS[name]
         assert all(getattr(kind, field) not in (None, ()) for field in EIGHT_FIELDS), name
         assert all(callable(fn) for fn in (kind.detector, kind.params_builder, kind.prior_value_reader,
@@ -144,7 +154,7 @@ def test_kinds_with_no_evidence_wired_detect_nothing():
     have no detector."""
     evidence = hcx.evidence(hcx.agent_row(SCOUT, "Scout", **RARELY_MET), issues=[hcx.reconnect_issue(SCOUT, "Scout")])
     detected = {name for name, kind in hc.KINDS.items() if kind.detector(evidence)}
-    assert detected == {"heartbeat_tune", "reconnect_app"}
+    assert detected == {"heartbeat_tune", "reconnect_app"}  # a prompt change is proposed, never detected
 
 
 # ── the real database ────────────────────────────────────────────────────────

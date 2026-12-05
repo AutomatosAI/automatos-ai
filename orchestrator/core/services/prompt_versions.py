@@ -13,6 +13,8 @@
 * One live version per prompt is held by the database (``ONE_LIVE_INDEX``); a change that loses a race
   to another is refused, changing nothing.
 * **Delete** removes a draft only: archived versions are history.
+* **A HARNESS proposal** (PRD-294 §4.7) goes live through the same Make live, its change row's action
+  ``harness`` and its audit action ``prompts:harness``, attributed to the system admin who approved it.
 
 After a change commits, this process's registry forgets the slug (``prompt_registry.clear_cache``); every
 other process reads it again within ``PROMPT_CACHE_SECONDS``.
@@ -28,6 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.models.system_prompts import (
+    CHANGE_HARNESS,
     CHANGE_MAKE_LIVE,
     CHANGE_RESET,
     CHANGE_ROLL_BACK,
@@ -51,7 +54,10 @@ AUDIT_ACTIONS = {
     CHANGE_MAKE_LIVE: "prompts:make_live",
     CHANGE_ROLL_BACK: "prompts:roll_back",
     CHANGE_RESET: "prompts:reset",
+    CHANGE_HARNESS: "prompts:harness",
 }
+# Make live records a person's own change, or a HARNESS proposal a system admin approved (PRD-294 §4.7).
+MAKE_LIVE_ACTIONS = (CHANGE_MAKE_LIVE, CHANGE_HARNESS)
 AUDIT_RESOURCE = "system_prompt"
 
 PROMPT_NOT_FOUND = "Prompt not found."
@@ -168,13 +174,16 @@ def _go_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, act
 
 
 def make_live(db: Session, prompt_id: UUID, version_id: UUID, reason: str,
-              who: admin_audit.AdminRequest) -> SystemPromptVersion:
-    """Make a draft live."""
+              who: admin_audit.AdminRequest, *, action: str = CHANGE_MAKE_LIVE) -> SystemPromptVersion:
+    """Make a draft live. ``action`` is what the change row records: ``make_live`` for a person's own
+    change, ``harness`` for a HARNESS proposal a system admin approved (``MAKE_LIVE_ACTIONS``)."""
+    if action not in MAKE_LIVE_ACTIONS:
+        raise ValueError(f"make_live records one of {MAKE_LIVE_ACTIONS}, not {action!r}")
     prompt = find_prompt(db, prompt_id, lock=True)
     target = find_version(db, prompt_id, version_id)
     if target.status != VERSION_DRAFT:
         raise PromptChangeRefused(CONFLICT, ONLY_A_DRAFT_GOES_LIVE)
-    return _go_live(db, prompt, target, CHANGE_MAKE_LIVE, reason, who)
+    return _go_live(db, prompt, target, action, reason, who)
 
 
 def roll_back(db: Session, prompt_id: UUID, version_id: UUID, reason: str,
@@ -213,6 +222,6 @@ def delete_draft(db: Session, prompt_id: UUID, version_id: UUID) -> None:
 
 
 __all__ = [
-    "AUDIT_ACTIONS", "AUDIT_RESOURCE", "PromptChangeRefused", "delete_draft", "find_prompt", "find_version",
+    "AUDIT_ACTIONS", "AUDIT_RESOURCE", "MAKE_LIVE_ACTIONS", "PromptChangeRefused", "delete_draft", "find_prompt", "find_version",
     "live_version", "make_live", "reset_to_default", "roll_back", "save_draft",
 ]

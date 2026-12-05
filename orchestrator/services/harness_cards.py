@@ -13,7 +13,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Sequence, Tuple
 
-from services.harness_changes import APP_KEY, HEARTBEAT_TUNE, INTERVAL_KEY, ROLLBACK, TOOL_ASSIGNMENT_REMOVE
+from services.harness_changes import (
+    APP_KEY, HEARTBEAT_TUNE, INTERVAL_KEY, PROMPT_CHANGE, ROLLBACK, TOOL_ASSIGNMENT_REMOVE, VERSION_KEY,
+)
 
 SECONDS_PER_HOUR = 3600
 SECONDS_PER_MINUTE = 60
@@ -37,6 +39,10 @@ ROLLBACK_APPROVE = "only that setting goes back, now, and only if it still reads
 ROLLBACK_UNDO = "this card undoes an earlier HARNESS change and is not itself undone."
 WATCHED_UNDO = ("HARNESS compares this agent's next weeks with the {weeks} weeks before the change, "
                 "and sends a separate card to undo it if its Tasks or tool errors get worse.")
+PROMPT_CHANGE_WORDS = "the stored prompt {prompt}, live version {before} → version {after}"
+PROMPT_APPROVE = ("version {after} goes live for the whole install, now, and only if version {before} is "
+                  "still live. Only a system admin can approve or deny this card.")
+PROMPT_UNDO = "a system admin can roll the prompt back to version {before} in Settings > Prompts."
 COVERAGE = "HARNESS judged {judged} of {active} agents this week."
 
 EVIDENCE_TITLE = "HARNESS proposes {count} change{plural} for {week}"
@@ -106,7 +112,21 @@ def change_and_approve(rx: Mapping[str, Any]) -> Tuple[str, str]:
         return REMOVE_CHANGE.format(app=app, agent=agent), REMOVE_APPROVE.format(agent=agent, app=app)
     if kind == ROLLBACK:
         return ROLLBACK_CHANGE.format(agent=agent), ROLLBACK_APPROVE
+    if kind == PROMPT_CHANGE:  # PRD-294 US-303: ``target_name`` is the stored prompt's name
+        live, draft = _value(before, VERSION_KEY), _value(after, VERSION_KEY)
+        return (PROMPT_CHANGE_WORDS.format(prompt=agent, before=live, after=draft),
+                PROMPT_APPROVE.format(before=live, after=draft))
     raise ValueError(f"{kind!r} is not a change HARNESS raises a card for")
+
+
+def _undo(rx: Mapping[str, Any], settings: CardSettings) -> str:
+    """How a change that goes wrong is undone: a rollback is not undone; a prompt change is
+    rolled back by a system admin; an agent's change is watched by the post-change check."""
+    if rx["change_type"] == ROLLBACK:
+        return ROLLBACK_UNDO
+    if rx["change_type"] == PROMPT_CHANGE:
+        return PROMPT_UNDO.format(before=_value(rx.get("current_value"), VERSION_KEY))
+    return WATCHED_UNDO.format(weeks=settings.reference_weeks)
 
 
 def counts_behind(rx: Mapping[str, Any], settings: CardSettings) -> str:
@@ -138,12 +158,11 @@ def why(rx: Mapping[str, Any], diagnosis: Mapping[str, Any], settings: CardSetti
 def question(rx: Mapping[str, Any], diagnosis: Mapping[str, Any], settings: CardSettings) -> str:
     """The Approvals card's text, its five parts one to a line (the card keeps line breaks)."""
     change, approve = change_and_approve(rx)
-    undo = ROLLBACK_UNDO if rx["change_type"] == ROLLBACK else WATCHED_UNDO.format(weeks=settings.reference_weeks)
     return "\n".join((
         CHANGE.format(change=change),
         WHY.format(why=why(rx, diagnosis, settings)),
         APPROVE.format(approve=approve),
-        UNDO.format(undo=undo),
+        UNDO.format(undo=_undo(rx, settings)),
         EXPIRES.format(ttl=ttl_words(settings.ttl_seconds)),
     ))
 
