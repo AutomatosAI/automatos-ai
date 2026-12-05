@@ -7,7 +7,8 @@
  * unknown slug shows the list with a line saying so; an unknown run, the prompt with a line saying so.
  *
  * The opened prompt's text is the section's one draft part: Save (or Save as draft) sends the text and the note as
- * a new draft, and leaving with it unsaved asks. Make live, Roll back and Reset each ask for a reason. A run that is
+ * a new draft, and leaving with it unsaved asks, also for a move that only closes the prompt (`openPromptOf`).
+ * Make live, Roll back and Reset each ask for a reason. A run that is
  * queued or running is read again every few seconds until it ends. A failed first read shows the failed card with
  * Retry, never an empty list.
  */
@@ -18,6 +19,7 @@ import type { LoadingCards } from '@/components/settings/parts/section-frame'
 import { sectionReadOf } from '@/components/settings/parts/section-read'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 import type { DraftArea } from '@/components/shared/page/draft/draft-registry'
+import type { PageKeyRule } from '@/components/shared/page/draft/leave-decision'
 import type { StoredPrompt } from '@/lib/api/system-prompts'
 
 import { FAILED_DETAIL, HOW_LINE, HOW_TITLE, PROMPT_NOT_FOUND, TEXT_AREA } from './copy'
@@ -31,6 +33,13 @@ import { TEXT_AREA_ID } from './use-prompt-text'
 import { useTestRun, type TestRunState } from './use-test-run'
 
 const AREAS: readonly DraftArea[] = [{ id: TEXT_AREA_ID, label: TEXT_AREA }]
+
+/**
+ * The prompt the address opens: a move to another prompt or to the list, by any way (the section's row in the
+ * list, Back, a link), leaves the open prompt, so with its text unsaved it asks first. A run of the same prompt
+ * (`&run=`) keeps the text mounted, so it does not.
+ */
+export const openPromptOf: PageKeyRule = (address) => address.searchParams.get(PROMPT_PARAM) ?? ''
 const LOADING_CARDS: LoadingCards = { main: 2, side: 1 }
 
 function HowCard() {
@@ -70,7 +79,7 @@ export function PromptsSection({ readOnly }: SectionBodyProps) {
   const columns = list.data ? columnsOf({ prompt, slug, runId, run, readOnly }) : null
   return (
     <SectionFrame
-      section="prompts" areas={prompt && !readOnly ? AREAS : undefined} readOnly={readOnly}
+      section="prompts" areas={prompt && !readOnly ? AREAS : undefined} readOnly={readOnly} pageKey={openPromptOf}
       read={sectionReadOf([list], FAILED_DETAIL)} loadingCards={LOADING_CARDS}
       main={columns?.main ?? null} side={columns?.side ?? null}
     />

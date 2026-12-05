@@ -157,4 +157,9 @@ describe('the same-section rule', () => {
     expect(same('/settings/icons', '/settings/iconsx')).toBe(false)
     expect(same('/settings/icons', '/settings')).toBe(false)
   })
+
+  it("refuses every move from /settings, the section's own address included: it is another route, drawn afresh", () => {
+    expect(same('/settings', '/settings/icons')).toBe(false)
+    expect(same('/settings', '/settings/icons/sidebar')).toBe(false)
+  })
 })

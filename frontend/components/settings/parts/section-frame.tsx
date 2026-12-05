@@ -6,7 +6,9 @@
  * it, the state of its first read, its main column and its side column. The frame gives:
  * - the draft (`DraftProvider`) its cards register their unsaved parts with (`useDraftPart`);
  * - the leave question, naming the section, when the person leaves it with something unsaved; a move within
- *   the section (a query parameter, a hash, an item opened in place under its address) never asks;
+ *   the section (a query parameter, a hash, an item opened in place under its address) never asks, except to
+ *   leave what the section's query opened (`pageKey`). In Settings the page's one question (`LeaveScope`, drawn
+ *   by the shell) covers this draft and the Advanced card's together;
  * - the columns: the main column and a 296px side column with a 32px gap, side by side when the section's own
  *   width has room, stacked when it has not; one column when there is no side; cards 16px apart;
  * - the one Save bar, only when the person may edit and the section has something to save (fixed at the foot
@@ -19,11 +21,11 @@ import { useMemo, type ReactNode } from 'react'
 import { TabColumns } from '@/components/shared/page/columns'
 import { DraftProvider } from '@/components/shared/page/draft/draft-registry'
 import type { DraftArea } from '@/components/shared/page/draft/draft-registry'
-import type { SamePageRule } from '@/components/shared/page/draft/leave-decision'
+import type { PageKeyRule, SamePageRule } from '@/components/shared/page/draft/leave-decision'
 import { LeaveGuard } from '@/components/shared/page/draft/leave-guard'
 import { SaveBar } from '@/components/shared/page/draft/save-bar'
 import { LoadFailedCard, PageLoading } from '@/components/shared/page/load-states'
-import { settingsSection, settingsSectionHref } from '@/lib/settings/sections'
+import { SETTINGS_HREF, settingsSection, settingsSectionHref } from '@/lib/settings/sections'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 import type { SectionRead } from './section-read'
 
@@ -47,12 +49,13 @@ const DEFAULT_LOADING_CARDS: LoadingCards = { main: 2, side: 0 }
 
 /**
  * Settings' "same page" rule: this section's address, or any address under it (an item opened in place). A
- * query parameter or a hash on the same path never asks either (`asksBeforeLeaving`). `/settings` itself is
- * another page: on a wide screen it opens the first section the person has.
+ * query parameter or a hash on the same path never asks either (`asksBeforeLeaving`), unless the section names
+ * what its query opens (`pageKey`). `/settings` itself is another page, and so is any move from it: on a wide screen
+ * it shows the first section the person has, and the section's own address is another route, drawn afresh.
  */
 export function sameSettingsSection(section: SettingsSectionId): SamePageRule {
   const own = settingsSectionHref(section)
-  return (_fromPath, toPath) => toPath === own || toPath.startsWith(`${own}/`)
+  return (fromPath, toPath) => fromPath !== SETTINGS_HREF && (toPath === own || toPath.startsWith(`${own}/`))
 }
 
 export interface SectionFrameProps {
@@ -70,6 +73,11 @@ export interface SectionFrameProps {
   readonly side?: ReactNode
   /** The loading shape's cards in each column; two in the main and none in the side by default. */
   readonly loadingCards?: LoadingCards
+  /**
+   * What the section's query opens in place, where it opens one (Prompts: `?prompt=<slug>`): leaving it for
+   * another (or for the list) with something unsaved asks, as leaving the section does. A module constant.
+   */
+  readonly pageKey?: PageKeyRule
 }
 
 type BodyProps = Pick<SectionFrameProps, 'read' | 'main' | 'side'> & {
@@ -89,13 +97,13 @@ function FrameBody({ name, read, main, side, loadingCards }: BodyProps) {
 }
 
 export function SectionFrame(props: SectionFrameProps) {
-  const { section, areas = NO_AREAS, readOnly, read, loadingCards = DEFAULT_LOADING_CARDS } = props
+  const { section, areas = NO_AREAS, readOnly, read, loadingCards = DEFAULT_LOADING_CARDS, pageKey } = props
   const name = settingsSection(section).label
   const samePage = useMemo(() => sameSettingsSection(section), [section])
   const canSave = !readOnly && read.state === 'ready' && areas.length > 0
   return (
     <DraftProvider areas={areas}>
-      <LeaveGuard name={name} samePage={samePage} dialogTestId={SECTION_LEAVE_DIALOG_TEST_ID}>
+      <LeaveGuard name={name} samePage={samePage} pageKey={pageKey} dialogTestId={SECTION_LEAVE_DIALOG_TEST_ID}>
         <div className="flex flex-col" data-testid="section-frame" data-section={section}>
           <FrameBody name={name} read={read} main={props.main} side={props.side} loadingCards={loadingCards} />
           {canSave && <SaveBar canEdit testId={SECTION_SAVE_BAR_TEST_ID} className={SAVE_BAR_PLACE} />}
