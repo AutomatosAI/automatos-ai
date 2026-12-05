@@ -1,7 +1,9 @@
 /**
- * PRD-291 — the words of the agent page's shell: the list, the head, the tab row, the states, the Save bar
- * and the leave question. A tab keeps its own words in its own file.
+ * PRD-291 — the words of the agent page's shell: the list, the head, the tab row, the states and the leave
+ * question's agent. The words every page says the same way (Save, the Save bar, Retry, read-only) are the
+ * shared page parts' (`components/shared/page/page-copy.ts`). A tab keeps its own words in its own file.
  */
+import { NOTHING_CHANGED, loadingWords, unsavedQuestion } from '@/components/shared/page/page-copy'
 import type { AgentPageTab } from '@/lib/agents/agent-address'
 
 export const AGENT_TAB_LABELS: Readonly<Record<AgentPageTab, string>> = {
@@ -42,9 +44,6 @@ export const STATUS_PAUSED = 'Paused'
 export const STATUS_ERROR = 'Error'
 
 // The head
-export const SAVE = 'Save'
-export const SAVING = 'Saving…'
-export const READ_ONLY = 'You have read-only access.'
 export const AGENT_SECTIONS = 'Agent sections'
 export const UNSAVED_MARK = 'has unsaved changes'
 export const SESSION_MODEL_PREFIX = 'Session'
@@ -53,56 +52,17 @@ export const SESSION_MODEL_PREFIX = 'Session'
 export const CANNOT_RUN_LABEL = 'This agent cannot run'
 
 // The states
-export const LOADING_AGENT = 'Loading the agent…'
+export const LOADING_AGENT = loadingWords('the agent')
 export const NOT_FOUND_TITLE = 'This agent no longer exists'
 export const NOT_FOUND_BODY = 'It may have been deleted, or the link is not an agent’s address.'
 export const GO_TO_ROSTER = 'Go to the Roster'
 export const FAILED_TITLE = 'The agent didn’t load'
-export const FAILED_BODY = 'The server didn’t answer. Nothing was changed. Try again, or open another agent from the list.'
-export const RETRY = 'Retry'
-/** An empty value, as a viewer reads it. */
-export const NOT_SET = '—'
-
-// The Save bar
-export const UNSAVED_CHANGES = 'Unsaved changes'
-export const DISCARD = 'Discard'
-
-export function unsavedOn(tabs: readonly string[]): string {
-  return tabs.length ? `on ${joinWords(tabs)}` : ''
-}
+export const FAILED_BODY = `The server didn’t answer. ${NOTHING_CHANGED} Try again, or open another agent from the list.`
 
 // The leave question
-export const LEAVE_TITLE = 'Leave with unsaved changes?'
-export const STAY = 'Stay'
+/** The agent named in the question; the New agent form has no name yet. */
+export const THIS_AGENT = 'This agent'
 
 export function leaveQuestion(agentName: string, tabs: readonly string[]): string {
-  const where = tabs.length ? ` on ${joinWords(tabs)}` : ''
-  return `${agentName || 'This agent'} has unsaved changes${where}. Save them before you leave?`
-}
-
-// Saving
-export const SAVED = 'Saved'
-export const EVERYTHING_ELSE_SAVED = 'Everything else was saved.'
-
-/** "A", "A and B", "A, B and C". */
-export function joinWords(words: readonly string[]): string {
-  if (words.length <= 1) return words.join('')
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
-}
-
-export interface PartFailure {
-  readonly label: string
-  /** The server's own sentence when it refused the change (a 4xx); null for any other failure. */
-  readonly reason: string | null
-}
-
-function oneFailure({ label, reason }: PartFailure): string {
-  const why = reason ? `: ${reason.replace(/\.+$/, '')}` : ''
-  return `${label} was not saved${why}.`
-}
-
-/** The sentence a Save that failed reports: each failed part by name, and whether the rest was saved. */
-export function notSavedMessage(failures: readonly PartFailure[], savedCount: number): string {
-  const rest = savedCount > 0 ? [EVERYTHING_ELSE_SAVED] : []
-  return [...failures.map(oneFailure), ...rest].join(' ')
+  return unsavedQuestion(agentName || THIS_AGENT, tabs)
 }

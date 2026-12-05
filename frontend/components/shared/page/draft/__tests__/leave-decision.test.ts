@@ -1,55 +1,54 @@
-/** PRD-291 US-105 — which moves ask Save, Discard or Stay first, and which clicks are moves at all. */
+/**
+ * PRD-291 US-105, shared by PRD-293 US-401 — which moves ask Save, Discard or Stay first, and which clicks are
+ * moves at all. The page gives its own "same page" rule; here a Settings-like one (the same section, under any
+ * sub-path). The agent page's own rule is tested with the agent page (`agents/page/__tests__/agent-leave.test.ts`).
+ */
 import { describe, expect, it } from 'vitest'
 
 import { asksBeforeLeaving, opensInPlace } from '../leave-decision'
+import type { SamePageRule } from '../leave-decision'
 
 const ORIGIN = 'https://app.example.test'
-const from = '/agents/12/model'
+const from = '/settings/auto'
 
-function asks(toHref: string, dirty = true, fromPath = from): boolean {
-  return asksBeforeLeaving({ dirty, fromPath, toHref, origin: ORIGIN })
+/** The section is the first segment under /settings: /settings/auto and /settings/auto/advanced are one. */
+const sameSection: SamePageRule = (fromPath, toPath) => {
+  const section = (path: string) => (path.startsWith('/settings/') ? path.split('/')[2] : null)
+  return section(fromPath) !== null && section(fromPath) === section(toPath)
 }
 
-describe('asksBeforeLeaving', () => {
+function asks(toHref: string, dirty = true, samePage: SamePageRule = sameSection): boolean {
+  return asksBeforeLeaving({ dirty, fromPath: from, toHref, origin: ORIGIN, samePage })
+}
+
+describe('asksBeforeLeaving with a page rule of its own', () => {
   it('never asks with nothing unsaved', () => {
-    expect(asks('/chat', false)).toBe(false)
+    expect(asks('/settings/channels', false)).toBe(false)
   })
 
-  it('asks for another agent in the list', () => {
-    expect(asks('/agents/13')).toBe(true)
+  it('asks for another section and for another page', () => {
+    expect(asks('/settings/channels')).toBe(true)
+    expect(asks('/settings')).toBe(true)
+    expect(asks('/chat')).toBe(true)
   })
 
-  it('asks for a menu entry, the Roster and the New agent form', () => {
-    expect(asks('/documents')).toBe(true)
-    expect(asks('/agents')).toBe(true)
-    expect(asks('/agents/new')).toBe(true)
+  it('does not ask for a move the rule calls the same page, by path or by full URL', () => {
+    expect(asks('/settings/auto/advanced')).toBe(false)
+    expect(asks(`${ORIGIN}/settings/auto/advanced`)).toBe(false)
   })
 
-  it('asks for Org Chart and Skills, which are pages of their own and never an agent (PRD-291 §4.10)', () => {
-    expect(asks('/agents/org-chart')).toBe(true)
-    expect(asks('/agents/skills')).toBe(true)
-    expect(asks(`${ORIGIN}/agents/skills`)).toBe(true)
-    expect(asks('/agents/skills', true, '/agents/new')).toBe(true)
+  it('does not ask for this page itself (a hash, a query), whatever the rule', () => {
+    const never: SamePageRule = () => false
+    expect(asks('#temperature', true, never)).toBe(false)
+    expect(asks('?x=1', true, never)).toBe(false)
   })
 
-  it("does not ask between this agent's tabs, by path or by full URL", () => {
-    expect(asks('/agents/12')).toBe(false)
-    expect(asks('/agents/12/heartbeat')).toBe(false)
-    expect(asks(`${ORIGIN}/agents/12/persona`)).toBe(false)
-  })
-
-  it('does not ask for this page itself (a hash, a query)', () => {
-    expect(asks('#tools')).toBe(false)
-    expect(asks('?x=1')).toBe(false)
+  it('asks for every other path when the rule accepts none', () => {
+    expect(asks('/settings/auto/advanced', true, () => false)).toBe(true)
   })
 
   it('leaves another site to the browser’s own prompt', () => {
-    expect(asks('https://docs.example.org/agents')).toBe(false)
-  })
-
-  it('asks for any other page from the New agent form', () => {
-    expect(asks('/agents/12', true, '/agents/new')).toBe(true)
-    expect(asks('/agents/new', true, '/agents/new')).toBe(false)
+    expect(asks('https://docs.example.org/settings/auto')).toBe(false)
   })
 })
 

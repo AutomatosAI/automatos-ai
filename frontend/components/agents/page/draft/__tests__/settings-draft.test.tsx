@@ -14,7 +14,8 @@ vi.mock('@/hooks/use-model-api', () => ({ useUpdateAgentModelConfig: () => ({ mu
 
 import { asPageAgent } from '../../agent-page-types'
 import type { PageAgent } from '../../agent-page-types'
-import { DraftProvider, useDraft } from '../draft-registry'
+import { useDraft } from '@/components/shared/page/draft/draft-registry'
+import { AgentDraftProvider } from '../../agent-draft'
 import { SettingsDraftProvider, useSettingsDraft } from '../settings-draft'
 
 const MODEL_READ = { model_config: { provider: 'openai', model_id: 'gpt-4o' } }
@@ -42,11 +43,11 @@ function Ticks() {
 
 function page(agent: PageAgent) {
   return (
-    <DraftProvider>
+    <AgentDraftProvider>
       <SettingsDraftProvider agent={agent} modelRead={MODEL_READ}>
         <Ticks />
       </SettingsDraftProvider>
-    </DraftProvider>
+    </AgentDraftProvider>
   )
 }
 

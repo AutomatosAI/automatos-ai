@@ -14,10 +14,9 @@ import type { ReactNode } from 'react'
 import { useWorkspace } from '@/components/workspace-provider'
 import { usePinnedAgents } from '@/hooks/use-pinned-agents'
 import type { Workspace } from '@/components/workspace-provider'
+import { AgentDraftProvider, AgentLeaveGuard } from './agent-draft'
 import { AgentList } from './agent-list'
 import { AgentSwitcher } from './agent-switcher'
-import { DraftProvider } from './draft/draft-registry'
-import { LeaveGuard } from './draft/leave-guard'
 import { useAgentListData } from './use-agent-page-data'
 import type { AgentListData } from './use-agent-page-data'
 
@@ -55,8 +54,8 @@ export interface AgentPageFrameProps {
 export function AgentPageFrame({ frame, openAgentId, title, agentName, children }: AgentPageFrameProps) {
   const body = { data: frame.list, openAgentId, pinnedIds: frame.pinnedIds }
   return (
-    <DraftProvider>
-      <LeaveGuard agentName={agentName}>
+    <AgentDraftProvider>
+      <AgentLeaveGuard agentName={agentName}>
         <div className="flex min-h-0 w-full flex-1" data-testid="agent-page">
           <AgentList {...body} canEdit={frame.canEdit} className="hidden xl:flex" />
           <div className={`relative flex min-w-0 flex-1 flex-col ${CONTENT_SCROLLS_IN_FULL_BLEED}`} data-testid="agent-page-content">
@@ -64,7 +63,7 @@ export function AgentPageFrame({ frame, openAgentId, title, agentName, children 
             {children}
           </div>
         </div>
-      </LeaveGuard>
-    </DraftProvider>
+      </AgentLeaveGuard>
+    </AgentDraftProvider>
   )
 }

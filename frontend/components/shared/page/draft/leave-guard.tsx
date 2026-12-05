@@ -1,25 +1,28 @@
 'use client'
 
 /**
- * PRD-291 §4.5 — leaving with unsaved changes asks once: Save, Discard or Stay.
+ * PRD-291 §4.5, shared by PRD-293 US-401 — leaving a page with unsaved changes asks once: Save, Discard or
+ * Stay.
  *
  * Next's app router has no way to block a route change, so the guard covers each way out on its own, and
  * only while something is unsaved:
- * - `navigate(href)`, for a move made from code (the list's switcher, a button);
- * - one capture-phase click listener on the document, for every in-app link (the agent list, the app's
- *   sidebar, a link in a tab): it runs before React's handlers, so a stopped click never reaches Next's Link;
+ * - `navigate(href)`, for a move made from code (a list's switcher, a button);
+ * - one capture-phase click listener on the document, for every in-app link (a page's list, the app's
+ *   sidebar, a link in the body): it runs before React's handlers, so a stopped click never reaches Next's Link;
  * - one capture-phase `popstate` listener, for the browser's Back and Forward: it runs before Next's own,
- *   puts this agent's entry back and asks; Save or Discard then goes back for real;
+ *   puts this page's entry back and asks; Save or Discard then goes back for real;
  * - `beforeunload`, for closing or reloading the browser tab (the browser asks in its own words).
- * Which move asks is `asksBeforeLeaving` (leave-decision.ts): moving between this agent's tabs never does.
+ * Which move asks is `asksBeforeLeaving` (leave-decision.ts) with the page's own `samePage` rule: a move the
+ * rule calls the same page never does. The page names the thing being edited and may word the question.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject, ReactNode } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 
-import { AGENT_TAB_LABELS } from '../agent-page-copy'
+import { LEAVE_TITLE, THIS_PAGE, unsavedQuestion } from '../page-copy'
 import { useDraft } from './draft-registry'
 import { asksBeforeLeaving, opensInPlace } from './leave-decision'
+import type { SamePageRule } from './leave-decision'
 import { LeaveDialog } from './leave-dialog'
 
 type Pending = { readonly kind: 'push'; readonly href: string } | { readonly kind: 'back' }
@@ -101,21 +104,39 @@ function useUnloadGuard(dirty: boolean): void {
   }, [dirty])
 }
 
+/** How the question is worded, from the thing's name and the labels of the areas with unsaved changes. */
+export interface LeaveWording {
+  title(name: string): string
+  question(name: string, labels: readonly string[]): string
+}
+
+export const DEFAULT_LEAVE_WORDING: LeaveWording = {
+  title: () => LEAVE_TITLE,
+  question: (name, labels) => unsavedQuestion(name || THIS_PAGE, labels),
+}
+
 export interface LeaveGuardProps {
-  /** The open agent's name, for the question; '' on the New agent form. */
-  readonly agentName: string
+  /** The thing being edited (the open agent, the section), named in the question; '' when it has none. */
+  readonly name: string
+  /** The page's "same page, do not ask" rule: a move it accepts never asks. */
+  readonly samePage: SamePageRule
+  /** The question's words; the shared ones ("Leave with unsaved changes?") where left out. */
+  readonly wording?: Partial<LeaveWording>
+  /** The question's test id; `leave-dialog` by default. */
+  readonly dialogTestId?: string
   readonly children: ReactNode
 }
 
-export function LeaveGuard({ agentName, children }: LeaveGuardProps) {
+export function LeaveGuard({ name, samePage, wording, dialogTestId, children }: LeaveGuardProps) {
   const router = useRouter()
   const pathname = usePathname() ?? ''
   const draft = useDraft()
   const [pending, setPending] = useState<Pending | null>(null)
   const leaving = useRef(false)
+  const words = { ...DEFAULT_LEAVE_WORDING, ...wording }
   const asks = useCallback<Asks>((href) => asksBeforeLeaving({
-    dirty: draft.dirty, fromPath: pathname, toHref: href, origin: window.location.origin,
-  }), [draft.dirty, pathname])
+    dirty: draft.dirty, fromPath: pathname, toHref: href, origin: window.location.origin, samePage,
+  }), [draft.dirty, pathname, samePage])
   const navigate = useCallback((href: string) => {
     if (asks(href)) setPending({ kind: 'push', href })
     else router.push(href)
@@ -143,8 +164,9 @@ export function LeaveGuard({ agentName, children }: LeaveGuardProps) {
       {children}
       <LeaveDialog
         open={pending !== null}
-        agentName={agentName}
-        tabs={draft.dirtyTabs.map((tab) => AGENT_TAB_LABELS[tab])}
+        title={words.title(name)}
+        question={words.question(name, draft.dirtyLabels)}
+        testId={dialogTestId}
         saving={draft.saving}
         onSave={() => { void decide('save') }}
         onDiscard={() => { void decide('discard') }}
@@ -154,9 +176,9 @@ export function LeaveGuard({ agentName, children }: LeaveGuardProps) {
   )
 }
 
-/** The guarded navigation: asks first when the move leaves this agent with unsaved changes. */
+/** The guarded navigation: asks first when the move leaves this page with unsaved changes. */
 export function useLeaveNavigate(): (href: string) => void {
   const guard = useContext(LeaveGuardContext)
-  if (!guard) throw new Error('useLeaveNavigate must be used inside the agent page (LeaveGuard)')
+  if (!guard) throw new Error('useLeaveNavigate must be used inside a LeaveGuard')
   return guard.navigate
 }

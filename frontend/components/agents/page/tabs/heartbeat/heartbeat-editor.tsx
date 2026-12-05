@@ -14,8 +14,8 @@
 import { useCallback, useState } from 'react'
 
 import { apiClient } from '@/lib/api-client'
-import { useDraftPart } from '../../draft/draft-registry'
-import { TabColumns } from '../../tab-layout'
+import { TabColumns } from '@/components/shared/page/columns'
+import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import {
   ActiveHoursField, AutoActField, EnableField, IntervalField, PromptField, ReportToField, WebhookField,
 } from './heartbeat-fields'
@@ -42,7 +42,7 @@ export function HeartbeatEditor({ agentId, loaded, last, onResult }: EditorProps
   const dirty = !sameHeartbeat(draft, saved)
   useDraftPart({
     id: HEARTBEAT_PART_ID,
-    tab: 'heartbeat',
+    area: 'heartbeat',
     label: 'Heartbeat',
     dirty,
     save: async () => {

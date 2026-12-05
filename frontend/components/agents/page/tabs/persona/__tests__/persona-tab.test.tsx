@@ -19,12 +19,13 @@ vi.mock('@/lib/api-client', () => ({ apiClient: world.api }))
 vi.mock('../../../agent-page-context', () => ({
   useAgentPage: () => ({ agentId: 12, canEdit: world.canEdit, refetch: world.refetch }),
 }))
-vi.mock('../../../draft/draft-registry', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../draft/draft-registry')>()
+vi.mock('@/components/shared/page/draft/draft-registry', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/shared/page/draft/draft-registry')>()
   return { ...actual, useDraftPart: vi.fn(actual.useDraftPart) }
 })
 
-import { DraftProvider, useDraft, useDraftPart } from '../../../draft/draft-registry'
+import { useDraft, useDraftPart } from '@/components/shared/page/draft/draft-registry'
+import { AgentDraftProvider } from '../../../agent-draft'
 import PersonaTab from '../../persona-tab'
 import { CUSTOM_NEEDS_PROMPT, LOAD_FAILED } from '../persona-copy'
 
@@ -50,7 +51,7 @@ function Readout() {
   return (
     <div>
       <span data-testid="dirty">{String(draft.dirty)}</span>
-      <span data-testid="tabs">{draft.dirtyTabs.join(',')}</span>
+      <span data-testid="tabs">{draft.dirtyAreas.join(',')}</span>
       <span data-testid="failure">{draft.failure ?? ''}</span>
       <button type="button" onClick={() => { void draft.saveAll() }}>save all</button>
       <button type="button" onClick={draft.discardAll}>discard all</button>
@@ -59,7 +60,7 @@ function Readout() {
 }
 
 async function renderTab() {
-  render(<DraftProvider><PersonaTab /><Readout /></DraftProvider>)
+  render(<AgentDraftProvider><PersonaTab /><Readout /></AgentDraftProvider>)
   await act(async () => {})
 }
 

@@ -1,16 +1,18 @@
 'use client'
 
 /**
- * PRD-291 §4.3, US-108 — the small pieces the tabs draw the same way: a section's heading, one value as a viewer
- * reads it (its label, then its value as text with a dashed edge, never a box that looks editable), and a tab's
- * read that failed, with Retry. The hook that made the read logs the failure; this says it plainly.
+ * PRD-291 §4.3, US-108, shared by PRD-293 US-401 — the small pieces a page's sections draw the same way: a
+ * section's heading, one value as a viewer reads it (its label, then its value as text with a dashed edge, never
+ * a box that looks editable), and one part's read that failed, inline, with Retry (a whole section that failed
+ * to load is `LoadFailedCard`, load-states.tsx). The hook that made the read logs the failure; this says it
+ * plainly.
  */
 import type { ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { NOT_SET, RETRY } from './agent-page-copy'
+import { NOT_SET, RETRY } from './page-copy'
 
-/** A section's heading on a tab. */
+/** A section's heading inside a page's body. */
 export const SECTION_HEADING = 'font-serif text-xl font-medium text-foreground'
 
 const READ_ONLY_TEST_ID = 'read-only-value'

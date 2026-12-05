@@ -33,7 +33,7 @@ import {
   countsLine,
   itemsHeldLine,
 } from '@/components/marketplace/cloud/copy'
-import { canManageThemes } from '@/components/settings/themes/theme-labels'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useWorkspace } from '@/components/workspace-provider'
@@ -47,7 +47,7 @@ import { themeErrorMessage } from '@/lib/theme-host/api'
 /** The Sync's status, asked only where this install syncs (PRD-277 US-704), by a workspace owner or admin. */
 function useCloudAccess(): { asks: boolean; status: UseQueryResult<CloudSyncStatus> } {
   const { workspace } = useWorkspace()
-  const asks = useHostedService('cloudSync') === true && canManageThemes(workspace?.role)
+  const asks = useHostedService('cloudSync') === true && isWorkspaceManager(workspace?.role)
   return { asks, status: useCloudSyncStatus(asks) }
 }
 

@@ -4,7 +4,6 @@
  * The opt-in wording is NOT here: the dialog shows the server's own sentence
  * (`services/themes/optin.py` OPT_IN_WORDING, sent as `optIn.wording`), so there is one copy.
  */
-import type { Workspace } from '@/components/workspace-provider'
 import type { InstalledTheme, ThemeSignatureState, ThemeSignatureVerdict } from '@/lib/api-client'
 
 /** PRD §5: the label of a theme nobody at Automatos reviewed. */
@@ -128,13 +127,6 @@ export const PRIVATE_INSTALLS_ANYWAY =
 export function staleCloneWords(route: string | null, path: string | null, stillShipped: boolean): string {
   const page = `${route ?? 'A page'} copies ${path ?? 'a core file'}`
   return stillShipped ? `${page}, which this release has changed since.` : `${page}, which this release no longer ships.`
-}
-
-/** Who may install, update and remove themes: `workspace:manage`, the owner and admin roles. */
-const MANAGE_ROLES: ReadonlySet<Workspace['role']> = new Set<Workspace['role']>(['owner', 'admin'])
-
-export function canManageThemes(role: Workspace['role'] | undefined): boolean {
-  return !!role && MANAGE_ROLES.has(role)
 }
 
 /** True for the label PRD §5 puts on private code: not reviewed. */
