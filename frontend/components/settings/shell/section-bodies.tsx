@@ -13,7 +13,6 @@
  */
 import type { ComponentType, ReactNode } from 'react'
 
-import { CredentialsTab } from '@/components/settings/CredentialsTab'
 import { ModelsTab } from '@/components/settings/models/models-tab'
 import { ProactiveAutoSection } from '@/components/settings/proactive-auto/proactive-auto-section'
 import { AboutSection } from '@/components/settings/sections/about/about-section'
@@ -24,6 +23,8 @@ import { BlockedActionsSection } from '@/components/settings/sections/blocked-ac
 import { ChannelsHeadAction } from '@/components/settings/sections/channels/channels-head-action'
 import { ChannelsSection } from '@/components/settings/sections/channels/channels-section'
 import { CloudSyncSection } from '@/components/settings/sections/cloud-sync/cloud-sync-section'
+import { CredentialStoreHeadAction } from '@/components/settings/sections/credential-store/credential-store-head-action'
+import { CredentialStoreSection } from '@/components/settings/sections/credential-store/credential-store-section'
 import { IconsSection } from '@/components/settings/sections/icons/icons-section'
 import { ModulesSection } from '@/components/settings/sections/modules/modules-section'
 import { NotificationsSection } from '@/components/settings/sections/notifications/notifications-section'
@@ -41,7 +42,6 @@ import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
 import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
-import { AuditLogLink } from './audit-log-link'
 import { LimitsBody, LoggingBody } from './install-bodies'
 
 export interface SectionBodyProps {
@@ -68,16 +68,6 @@ function ModelsBody({ readOnly }: SectionBodyProps) {
   return <ModelsTab readOnly={readOnly} />
 }
 
-/** D17: the credential audit sub-tab is gone; the workspace's one audit log is in Command Center › Governance. */
-function CredentialsBody() {
-  return (
-    <div className={STACK}>
-      <CredentialsTab />
-      <AuditLogLink />
-    </div>
-  )
-}
-
 const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>> = {
   profile: ProfileSection,
   notifications: NotificationsSection,
@@ -89,7 +79,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   themes: ThemesSection,
   billing: BillingSection,
   channels: ChannelsSection,
-  credentials: CredentialsBody,
+  credentials: CredentialStoreSection,
   voice: VoiceSection,
   socials: SocialsSection,
   'api-keys': ApiKeysSection,
@@ -110,13 +100,15 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  * shell shows the read-only line above it and does not disable the whole body.
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
-  'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'channels', 'voice',
-  'socials', 'api-keys', 'webhooks', 'widget', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
+  'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'channels', 'credentials',
+  'voice', 'socials', 'api-keys', 'webhooks', 'widget', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync',
+  'about',
 ])
 
 /** A section's one action at the right of its head, where it has one. */
 const HEAD_ACTIONS: Partial<Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>>> = {
   channels: ChannelsHeadAction,
+  credentials: CredentialStoreHeadAction,
   'api-keys': ApiKeysHeadAction,
 }
 
