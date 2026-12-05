@@ -1,7 +1,7 @@
 /**
  * PRD-293 US-411 — Settings → About on the section frame: the edition and the version the API reports, as text;
  * "Not reported" when the answer holds no version; a failed read shows the failed card with Retry, and Retry
- * reads again; nothing to save, so never a Save bar.
+ * reads again; a failed read is logged and shows no version; nothing to save, so never a Save bar.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -33,6 +33,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
 })
 
 describe('Settings → About', () => {
@@ -65,5 +66,15 @@ describe('Settings → About', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByTestId('about-version')).toHaveTextContent('a1b2c3d')
     expect(api.getSystemHealth).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows no version, and logs, when the API does not answer', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    api.getSystemHealth.mockRejectedValue(new Error('The API is not reachable.'))
+    renderAbout('enterprise')
+
+    expect(await screen.findByText('About did not load')).toBeInTheDocument()
+    expect(warn).toHaveBeenCalledWith('[about] the API did not report its version:', expect.any(Error))
+    expect(screen.queryByTestId('about-version')).toBeNull()
   })
 })

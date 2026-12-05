@@ -6,7 +6,8 @@
  * has nothing to save, so the frame draws no Save bar and never asks before leaving.
  *
  * The example of a read-only section (PRD-293 §4.5): every row is `SettingRow readOnly` with its value as text,
- * and the read goes through the frame, so a failed read is the failed card with Retry, never a blank page.
+ * and the read goes through the frame, so a failed read is the failed card with Retry, never a blank page. A
+ * failed read is logged, as the old version line did, and no version is made up.
  */
 import { useQuery } from '@tanstack/react-query'
 
@@ -25,6 +26,16 @@ import { EDITION_LABEL, FAILED_DETAIL, INSTALL_LINE, INSTALL_TITLE, VERSION_LABE
 
 const LOADING_CARDS: LoadingCards = { main: 1, side: 0 }
 
+/** GET /api/system/health; a failure is logged, then answered as the read's failure. */
+async function readHealth(): Promise<unknown> {
+  try {
+    return await apiClient.getSystemHealth()
+  } catch (error) {
+    console.warn('[about] the API did not report its version:', error)
+    throw error
+  }
+}
+
 function InstallCardRows({ edition, version }: { readonly edition: AuthEdition; readonly version: string | null }) {
   return (
     <SettingsCard alwaysOpen title={INSTALL_TITLE} description={INSTALL_LINE} testId="about-install">
@@ -42,7 +53,7 @@ export interface AboutSectionProps extends SectionBodyProps {
 export function AboutSection({ readOnly, edition = authEdition }: AboutSectionProps) {
   const health = useQuery({
     queryKey: systemConfigQueryKeys.health,
-    queryFn: () => apiClient.getSystemHealth(),
+    queryFn: readHealth,
     refetchOnWindowFocus: false,
   })
   return (
