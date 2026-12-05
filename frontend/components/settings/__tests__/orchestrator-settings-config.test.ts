@@ -1,16 +1,12 @@
 /**
- * PRD-263 PR-1E-a — the pure helpers moved out of SystemLLMSettingsTab.tsx keep what
- * the tab did inline: one connected channel per platform, and the fallback config
- * when the endpoint fails.
- * PR-1E-b (US-017) changed only HARNESS: the fallback is report_only with no Enable
- * switch, and a stored mode the list does not offer shows as Report only. US-054 adds
- * Propose to the list.
+ * The pure helpers Settings → Auto draws from (PRD-263 PR-1E-a, US-017, US-054): one connected channel per
+ * platform for the approvals list, and the weekly review's three modes, where a stored mode the list does not
+ * offer shows as Report only.
  */
 import { describe, it, expect } from 'vitest'
 import {
   HARNESS_MODE_OPTIONS,
   connectedChannelsFrom,
-  fallbackOrchestratorConfig,
   harnessModeOption,
 } from '../orchestrator-settings-config'
 
@@ -24,19 +20,6 @@ describe('connectedChannelsFrom', () => {
       { key: 'channel:6', platform: 'slack' },
     ])
     expect(connectedChannelsFrom({}, [])).toEqual([])
-  })
-})
-
-describe('fallbackOrchestratorConfig', () => {
-  it('falls back to HARNESS report_only and weekly, with no Enable switch', () => {
-    const config = fallbackOrchestratorConfig()
-
-    expect(config.harness).toEqual({ schedule: 'weekly', mode: 'report_only' })
-    expect(config.heartbeat.enabled).toBe(false)
-    expect(config.heartbeat.interval_minutes).toBe(30)
-    expect(config.personality_mode).toBe('friendly')
-    expect(config.thinking_level).toBe('off')
-    expect(config.llm?.max_tokens).toBe(4000)
   })
 })
 

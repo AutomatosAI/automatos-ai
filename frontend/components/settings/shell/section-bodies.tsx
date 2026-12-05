@@ -14,10 +14,10 @@
 import type { ComponentType, ReactNode } from 'react'
 
 import { ModelsTab } from '@/components/settings/models/models-tab'
-import { ProactiveAutoSection } from '@/components/settings/proactive-auto/proactive-auto-section'
 import { AboutSection } from '@/components/settings/sections/about/about-section'
 import { ApiKeysHeadAction } from '@/components/settings/sections/api-keys/api-keys-head-action'
 import { ApiKeysSection } from '@/components/settings/sections/api-keys/api-keys-section'
+import { AutoSection } from '@/components/settings/sections/auto/auto-section'
 import { BillingSection } from '@/components/settings/sections/billing/billing-section'
 import { BlockedActionsSection } from '@/components/settings/sections/blocked-actions/blocked-actions-section'
 import { ChannelsHeadAction } from '@/components/settings/sections/channels/channels-head-action'
@@ -37,9 +37,7 @@ import { ThemesSection } from '@/components/settings/sections/themes/themes-sect
 import { VoiceSection } from '@/components/settings/sections/voice/voice-section'
 import { WebhooksSection } from '@/components/settings/sections/webhooks/webhooks-section'
 import { WidgetSection } from '@/components/settings/sections/widget/widget-section'
-import SystemLLMSettingsTab from '@/components/settings/SystemLLMSettingsTab'
 import { SystemPromptsTab } from '@/components/settings/SystemPromptsTab'
-import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 
 import { LimitsBody, LoggingBody } from './install-bodies'
@@ -49,18 +47,6 @@ export interface SectionBodyProps {
   readonly isOperator: boolean
   /** The person may read this section and change nothing (D29). A rebuilt section draws its own rows read-only. */
   readonly readOnly: boolean
-}
-
-const STACK = 'space-y-6'
-
-function AutoBody() {
-  return (
-    <div className={STACK}>
-      <WhatAutoDependsOn />
-      <ProactiveAutoSection />
-      <SystemLLMSettingsTab />
-    </div>
-  )
 }
 
 /** A reader is not taken into a model's details by a `?model=` link: they can open none from the list either. */
@@ -73,7 +59,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   notifications: NotificationsSection,
   'phones-devices': PhonesDevicesSection,
   theme: ThemeSection,
-  auto: AutoBody,
+  auto: AutoSection,
   models: ModelsBody,
   modules: ModulesSection,
   themes: ThemesSection,
@@ -100,7 +86,7 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
  * shell shows the read-only line above it and does not disable the whole body.
  */
 export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([
-  'profile', 'notifications', 'phones-devices', 'theme', 'modules', 'themes', 'billing', 'channels', 'credentials',
+  'profile', 'notifications', 'phones-devices', 'theme', 'auto', 'modules', 'themes', 'billing', 'channels', 'credentials',
   'voice', 'socials', 'api-keys', 'webhooks', 'widget', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync',
   'about',
 ])
