@@ -327,7 +327,7 @@ GENERIC_STEP_ID = "post"
 
 MISSING_ACTION = (
     "Missing action {slug}: Automatos's list of Composio actions does not hold it yet. "
-    "The list is filled when Automatos starts and by a tool sync (Settings → Tools → Sync, "
+    "The list is filled when Automatos starts and by a tool sync (Tools & Integrations → Sync, "
     "or POST /api/tools/sync), not when an app is connected."
 )
 NEEDS_PUBLIC_LINK = (

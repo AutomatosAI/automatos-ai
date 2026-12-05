@@ -33,9 +33,11 @@ import {
 import { BOARD_HREF, QUESTIONS_HREF, SUGGESTED_HREF, questionIdHref, suggestionHref, ticketHref } from '@/lib/ticket-links'
 import { commandCenterHref } from '@/lib/command-center/sections'
 import { TOOLS_PATH, toolsAppPath } from '@/lib/tools/links'
+import { SETTINGS_MODELS_PATH } from '@/lib/settings/models-links'
+import { settingsSectionHref } from '@/lib/settings/sections'
 
-// PRD-287: where a workspace's keys and models are set (the Models tab of Settings).
-const MODELS_SETTINGS_PATH = '/settings?tab=models'
+// PRD-293 §4.3: the person's own notification settings, Settings → Notifications.
+export const NOTIFICATION_SETTINGS_HREF = settingsSectionHref('notifications')
 
 // ---------------------------------------------------------------------------
 // Route mapping
@@ -108,7 +110,7 @@ export function linkFor(row: NotificationRow): string | null {
     // PRD-287 US-406: a key in use stopped working, or a model agents are on was retired → Settings → Models.
     case 'model_key':
     case 'model':
-      return MODELS_SETTINGS_PATH
+      return SETTINGS_MODELS_PATH
     default:
       return null
   }
@@ -244,7 +246,7 @@ export function NotificationBell() {
 
   const handleOpenSettings = () => {
     setOpen(false)
-    router.push('/settings/notifications')
+    router.push(NOTIFICATION_SETTINGS_HREF)
   }
 
   const badgeLabel = unreadCount > 9 ? '9+' : String(unreadCount)

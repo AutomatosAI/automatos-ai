@@ -112,8 +112,8 @@ function linkedItem(item: string | null | undefined): string | null {
 
 /**
  * Where an old link to a retired tab goes now. An Applications link: `/tools`, or
- * `/tools?app=<slug>` when it named an app (`&item=<slug>`). An LLMs link: `/settings?tab=models`,
- * or `/settings?tab=models&model=<key>` when it named a model (`&item=<key>`). Null for every other
+ * `/tools?app=<slug>` when it named an app (`&item=<slug>`). An LLMs link: `/settings/models`,
+ * or `/settings/models?model=<key>` when it named a model (`&item=<key>`). Null for every other
  * link, which the Marketplace opens as before.
  */
 export function retiredTabTarget(tab: string | null | undefined, item: string | null | undefined): string | null {

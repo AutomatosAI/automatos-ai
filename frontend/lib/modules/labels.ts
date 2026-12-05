@@ -5,9 +5,10 @@
 import type {
   ModuleAllowedBasis, ModuleBrought, ModuleBroughtKind, ModuleNewerDefault, ModuleRow, ModuleState, ModuleStateFlag,
 } from './types'
+import { settingsSectionHref } from '@/lib/settings/sections'
 
-/** Settings › Modules, as the address names it (`/settings?tab=modules`). */
-export const MODULES_SETTINGS_HREF = '/settings?tab=modules'
+/** Settings › Modules, at its own address (`/settings/modules`, PRD-293 §4.3). */
+export const MODULES_SETTINGS_HREF = settingsSectionHref('modules')
 
 /** The badge of each state (§9.3 `state`). */
 export const STATE_LABELS: Readonly<Record<ModuleState, string>> = {

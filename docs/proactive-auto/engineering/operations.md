@@ -39,7 +39,7 @@ Today's heartbeats keep running unchanged.
    instead set `PROACTIVE_MODE_DEFAULT=shadow` in `envs/api.local` and restart; a stored row wins over it. Workspaces
    are off until their own switch is on, so this alone changes nothing.
 
-2. **The workspace switch.** As an owner or admin of the workspace, in **Settings → Orchestrator → Proactive Auto**,
+2. **The workspace switch.** As an owner or admin of the workspace, in **Settings → Auto → Acting on its own**,
    or:
 
    ```http
@@ -51,7 +51,7 @@ Today's heartbeats keep running unchanged.
    `{"enabled": true, "caps": {"max_model_runs_per_day": 12}}`.
 
 3. **The heartbeats.** Check-ins ride the heartbeat schedule, so something must fire:
-   - Auto's workspace check-in needs the orchestrator heartbeat on (Settings → Orchestrator → Enable Heartbeat) at
+   - Auto's workspace check-in needs the orchestrator heartbeat on (Settings → Auto → Enable Heartbeat) at
      Proactive Behavior Level **Silent** or **Notify Only**.
    - An agent's heartbeat converts by default unless its config has `auto_act` set; set `"mode": "check_in"` explicitly
      with `PUT /api/heartbeat/agents/{agent_id}/config` to convert one that acts. Claude Code agents don't convert.

@@ -273,7 +273,7 @@ def _settings_model(service_name: str) -> str:
     if not model:
         raise ValueError(
             f"No model configured for service '{service_name}'. "
-            f"Please set the model in Settings > System LLM."
+            "Please set the model in Settings → Models."
         )
     return model
 

@@ -269,7 +269,7 @@ A failed pull changes no revocation and keeps the revoked keys it had. The error
 | `off` | Off | Off (switching it on is refused, 409) | Off |
 
 Any other value of `THEMES_PRIVATE_UPLOAD` reads as `off`, and the server logs a warning. A workspace owner or admin
-changes the workspace setting in **Settings › Appearance › Themes**, or with `PUT /api/themes/settings`
+changes the workspace setting in **Settings › Themes**, or with `PUT /api/themes/settings`
 (`{"privateUploads": "on" | "off" | null}`; `null` goes back to the default). `GET /api/themes/settings` answers what
 applies: `privateUploads.effective` is `on`, `off` or `admins`, beside the stored setting, its default and the platform
 switch.

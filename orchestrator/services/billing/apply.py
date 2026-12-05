@@ -130,7 +130,7 @@ def _end(db: Any, account: Any) -> Notice:
     account.schedule_id = account.scheduled_plan = account.scheduled_at = None
     return Notice(NOTICE_SUBSCRIPTION_ENDED, "Your subscription has ended",
                   f"Your {ended} plan has ended, so work on Automatos's AI keys is paused. "
-                  "Choose a plan on the Billing tab, or add your own AI key in Settings.")
+                  "Choose a plan on Settings → Billing, or add your own AI key in Settings → Models.")
 
 
 def on_subscription_changed(db: Any, fact: f.SubscriptionChanged, provider: str) -> Outcome:
@@ -164,8 +164,8 @@ def on_payment_failed(db: Any, fact: f.PaymentFailed, provider: str) -> Outcome:
     retry = f" Stripe will try again on {fact.next_attempt:%d %b}." if fact.next_attempt else ""
     return Outcome(PROCESSED, workspace_id=account.workspace_id, note=f"attempt {fact.attempt_count}",
                    notice=Notice(NOTICE_PAYMENT_FAILED, "Your payment didn't go through",
-                                 f"We couldn't take this month's payment.{retry} Update your card on the "
-                                 "Billing tab (Manage payment) to keep your plan."))
+                                 f"We couldn't take this month's payment.{retry} Update your card on "
+                                 "Settings → Billing (Manage payment) to keep your plan."))
 
 
 def _granted_or_review(db: Any, payment_ref: Optional[str], what: str):

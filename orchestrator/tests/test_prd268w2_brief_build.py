@@ -542,7 +542,7 @@ def test_couldnt_check_is_the_briefs_readiness_items_that_are_not_ready(floor, n
     assert row["id"] == "readiness:model_route" and row["display_state"] == "needs_you"
     # The local edition adds how long the probe took after the sentence; SaaS shows the sentence alone.
     assert row["title"] == say("en", "model_route") and row["why"].startswith(say("en", MODEL_UNSET))
-    assert row["opens"] == {"type": "settings", "id": "/settings?tab=orchestrator"}
+    assert row["opens"] == {"type": "settings", "id": "/settings/auto"}
     assert row["action"] == {"verb": "connect", "label": say("en", CHOOSE_MODEL)}
 
 

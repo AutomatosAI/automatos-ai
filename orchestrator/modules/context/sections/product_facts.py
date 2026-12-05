@@ -12,7 +12,7 @@ On the local edition, night 6:
 
 None of these is an action claim, so F187's check can't see them. This section
 gives Auto the facts it kept inventing: the edition it runs in and what that
-edition has, the Settings tabs, and the names of the workspace's helpers. It also
+edition has, the Settings sections, and the names of the workspace's helpers. It also
 sets the rule for everything else: a page, setting, plan or feature Auto hasn't
 seen in its prompt, a tool result or the owner's documents is one it doesn't know.
 
@@ -47,37 +47,32 @@ ORGANISATION_EDITION = (
     "their work accounts, through the organisation's own identity provider. There are no plans, credits "
     "or billing here."
 )
-# The Settings tabs every owner has (frontend/components/settings/SettingsPanel.tsx;
-# System Settings is a platform admin's only). A test holds the two lists to the page.
-# PRD-251B US-B106 added Socials (the workspace's own Socials switch), in both editions.
-# PRD-261 A-07d added Appearance (Themes: install, opt in, choose), in both editions.
-# PRD-266 US-005c added Phones & devices (the device list; pairing on a local install in
-# paired mode), in both editions.
-# Voice holds the workspace's own Auto Live switch (real-time voice calls with Auto), in
-# both editions; the platform's own setup (Retell credentials, the platform-wide on/off)
-# is a platform admin's, under System Settings instead.
-# PRD-265 W2 added Billing (plan, credits, checkout, the ledger), in the hosted edition
-# only: the local edition never bills, so there it still has no such tab (#88).
-# PRD-270 US-270-05b added Automatos Cloud (where Marketplace themes sync from, the last Sync,
-# Sync now), in the local edition only and only while the Sync is on: AUTOMATOS_CLOUD_URL=
-# (empty) hides it, so Auto names it only then. PRD-277 US-704: an organisation's install has it too, while its
-# operator has switched the Sync on (ENTERPRISE_CALLS_CLOUD_SYNC) with the URL set.
-# PRD-288 US-106 (D21) added Modules (every module the install knows; a workspace manager switches one
-# on or off), in both editions, after Appearance.
-# Models holds the person's own model-provider keys (BYOK) and the models they run, in both editions.
-# API keys holds the workspace's own keys, for the widget (public) and a product's backend
-# (server): hosted only, like the Widget SDK it came out of, so it is a hosted tab here.
-SETTINGS_TABS = ("Orchestrator", "Webhooks", "Models", "Credentials", "Channels", "Notifications",
-                 "Phones & devices", "Voice", "Socials", "Appearance", "Modules", "Widget SDK")
-LOCAL_LEADING_TABS = ("Profile", "Session mode")
-CLOUD_SYNC_TAB = "Automatos Cloud"
-LOCAL_SETTINGS_TABS = (*LOCAL_LEADING_TABS, CLOUD_SYNC_TAB)
-HOSTED_SETTINGS_TABS = ("API keys", "Billing")
-# PRD-277 G-10: an organisation's install shows the hosted tabs but Billing and the Widget SDK.
-ORGANISATION_LEFT_OUT_TABS = frozenset({"Billing", "Widget SDK"})
-NO_SUCH_TAB = "There is no Billing, Plans or Team Management tab."
-HOSTED_NO_SUCH_TAB = ("There is no Plans or Team Management tab: the plan, the credits and payments "
-                      "are on the Billing tab.")
+# PRD-293 §4.1: Settings is a list of sections in five groups, each at its own address
+# (frontend/lib/settings/sections.ts, which a test holds these names and gates to). In list order:
+# - You: every member's own, in every edition.
+# - Workspace and Connections: a workspace's owners and admins change them (D29: editors and viewers
+#   read them, without Billing and Credentials). Billing is there only where the install bills
+#   (``editions.current().billing``, the hosted edition): the local edition never bills (#88).
+# - Developer: the workspace's API keys, webhook address and widget, on the hosted edition and an
+#   organisation's install, not the local one (D20).
+# - Platform: the install's operator's. On the local edition its one person is the operator; on the
+#   hosted edition the operator is Automatos staff, so an owner never has it. Session mode is there
+#   where the install runs agents in the operator's own command-line sessions (``session_mode``),
+#   Cloud sync while the install syncs Marketplace themes from Automatos Cloud.
+YOU_SECTIONS = ("Profile", "Notifications", "Phones & devices", "Theme")
+WORKSPACE_SECTIONS = ("Auto", "Models", "Modules", "Themes")
+BILLING_SECTION = "Billing"
+CONNECTIONS_SECTIONS = ("Channels", "Credentials", "Voice", "Socials")
+DEVELOPER_SECTIONS = ("API keys", "Webhooks", "Widget")
+PLATFORM_SECTIONS = ("Prompts", "Limits", "Logging", "Blocked actions", "Icons")
+SESSION_MODE_SECTION = "Session mode"
+CLOUD_SYNC_SECTION = "Cloud sync"
+ABOUT_SECTION = "About"
+SECTIONS_SENTENCE = "Settings has these sections: {}."
+OPERATOR_SENTENCE = "The install's operator also has: {}."
+NO_SUCH_SECTION = "There is no Billing, Plans or Team Management section."
+HOSTED_NO_SUCH_SECTION = ("There is no Plans or Team Management section: the plan, the credits and payments "
+                          "are on the Billing section.")
 UNSURE = (
     "If you aren't sure Automatos has a page, a setting, a plan or a feature, say you don't know and offer "
     "to check. Never describe one you haven't seen in this prompt, a tool result or the owner's documents."
@@ -89,43 +84,48 @@ _HELPERS = (
 )
 
 
-def local_settings_tabs(cloud_sync_on: bool) -> tuple[str, ...]:
-    """The local edition's tabs: its own two, the shared ones, then Automatos Cloud while the Sync is on."""
-    return (*LOCAL_LEADING_TABS, *SETTINGS_TABS, *((CLOUD_SYNC_TAB,) if cloud_sync_on else ()))
+def owner_sections(billing: bool, developer: bool) -> tuple[str, ...]:
+    """A workspace owner's sections, in list order: You, Workspace (with Billing where the install bills),
+    Connections, then Developer where the edition has it (D20)."""
+    return (*YOU_SECTIONS, *WORKSPACE_SECTIONS, *((BILLING_SECTION,) if billing else ()), *CONNECTIONS_SECTIONS,
+            *(DEVELOPER_SECTIONS if developer else ()))
 
 
-def hosted_settings_tabs() -> tuple[str, ...]:
-    """The hosted edition's tabs: the shared ones, then its own."""
-    return (*SETTINGS_TABS, *HOSTED_SETTINGS_TABS)
+def operator_sections(session_mode: bool, cloud_sync_on: bool) -> tuple[str, ...]:
+    """The install operator's Platform group, in list order: Session mode and Cloud sync only where they apply."""
+    return (*PLATFORM_SECTIONS, *((SESSION_MODE_SECTION,) if session_mode else ()),
+            *((CLOUD_SYNC_SECTION,) if cloud_sync_on else ()), ABOUT_SECTION)
 
 
-def organisation_settings_tabs(cloud_sync_on: bool = False) -> tuple[str, ...]:
-    """An organisation's install: the hosted tabs, less Billing and the Widget SDK, then Automatos Cloud while
-    its operator has switched the Sync on (PRD-277 US-704)."""
-    kept = tuple(tab for tab in hosted_settings_tabs() if tab not in ORGANISATION_LEFT_OUT_TABS)
-    return (*kept, *((CLOUD_SYNC_TAB,) if cloud_sync_on else ()))
+def _listed(sections: tuple[str, ...]) -> str:
+    return ", ".join(sections)
 
 
-def _install_facts(install: str, cloud_sync_on: bool) -> tuple[str, tuple[str, ...], str]:
-    """``(description, tabs, no-such-tab sentence)`` for one ``install_description``."""
+def _install_facts(capabilities: Any, cloud_sync_on: bool) -> tuple[str, str]:
+    """``(description, what Settings has and what it has not)`` for this install's ``install_description``."""
     from core import editions
 
+    platform = operator_sections(capabilities.session_mode, cloud_sync_on)
+    install = capabilities.install_description
     if install == editions.INSTALL_OWN_COMPUTER:
-        return LOCAL_EDITION, local_settings_tabs(cloud_sync_on), NO_SUCH_TAB
+        # Its one person is the install's operator, so the Platform group is theirs too.
+        listed = SECTIONS_SENTENCE.format(_listed((*owner_sections(capabilities.billing, False), *platform)))
+        return LOCAL_EDITION, f"{listed} {NO_SUCH_SECTION}"
+    listed = SECTIONS_SENTENCE.format(_listed(owner_sections(capabilities.billing, True)))
     if install == editions.INSTALL_ORGANISATION:
-        return ORGANISATION_EDITION, organisation_settings_tabs(cloud_sync_on), NO_SUCH_TAB
-    return HOSTED_EDITION, hosted_settings_tabs(), HOSTED_NO_SUCH_TAB
+        return ORGANISATION_EDITION, f"{listed} {OPERATOR_SENTENCE.format(_listed(platform))} {NO_SUCH_SECTION}"
+    return HOSTED_EDITION, f"{listed} {HOSTED_NO_SUCH_SECTION}"
 
 
 def edition_facts() -> str:
-    """What this install is, and the Settings tabs it has (``install_description``)."""
+    """What this install is, and the Settings sections it has (``install_description``)."""
     from config import config
     from core import editions
 
     capabilities = editions.current()
     cloud_sync_on = capabilities.calls_cloud_sync and bool(str(config.AUTOMATOS_CLOUD_URL or "").strip())
-    edition, tabs, no_such = _install_facts(capabilities.install_description, cloud_sync_on)
-    return f"{edition} Settings has these tabs: {', '.join(tabs)}. {no_such}"
+    edition, settings = _install_facts(capabilities, cloud_sync_on)
+    return f"{edition} {settings}"
 
 
 def helper_names(db: Any, workspace_id: Any) -> List[str]:
@@ -160,7 +160,7 @@ def product_facts(db: Any, workspace_id: Any) -> str:
 
 
 class ProductFactsSection(BaseSection):
-    """The edition, its Settings tabs and the workspace's helpers, so Auto stops inventing them."""
+    """The edition, its Settings sections and the workspace's helpers, so Auto stops inventing them."""
 
     name: str = "product_facts"
     priority: int = 2

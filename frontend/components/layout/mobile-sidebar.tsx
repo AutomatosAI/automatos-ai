@@ -11,8 +11,9 @@ import {
 import { cn } from '@/lib/utils'
 import { PremiumIcon } from '@/components/shared'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
-import { useSystemRole } from '@/contexts/role-context'
 import { activeMenuIds } from '@/lib/menu/active'
+import { isSettingsPath } from '@/lib/menu/settings-link'
+import { SETTINGS_HREF } from '@/lib/settings/sections'
 import { useMenuState } from '@/lib/menu/store'
 import { classicNavEntries, classicNavLook } from './classic-nav-items'
 import { PhoneMenuUnavailable } from './menu-unavailable'
@@ -25,7 +26,8 @@ import { useOpenChoices, type SetGroupOpen } from './nav-sub-entries/use-open-ch
  * The classic phone menu. PRD-288 §9.4: its entries are the menu core serves (lib/menu), in the
  * served order and by their short labels, each with the classic icon and colour it has always had
  * (classic-nav-items.ts); core already applied the edition, role and plan rules. The Docs and
- * Settings links at the foot are the menu's own (Settings for an admin only).
+ * Settings links at the foot are the menu's own; Settings is shown to every member and lit on
+ * every section address (PRD-293 §4.4).
  *
  * PRD-291 §4.10: an entry with sub-entries draws them indented under it, in 48-pixel rows, with a
  * 44-pixel chevron that opens or closes the group (as the design's phone menu draws it) and leaves
@@ -117,7 +119,6 @@ function MobileNavItem({ view, index, premiumNavIcon, onNavigate, onOpenChange }
 
 export function MobileSidebar({ onNavigate }: MobileSidebarProps) {
   const pathname = usePathname()
-  const { isAdmin } = useSystemRole()
   const { data: iconMappings = {} } = useSystemIcons()
   const { status, menu } = useMenuState()
   const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS
@@ -167,26 +168,24 @@ export function MobileSidebar({ onNavigate }: MobileSidebarProps) {
           <ExternalLink className="w-3 h-3 text-muted-foreground/50 ml-auto" />
         </a>
 
-        {/* Settings — Admin only */}
-        {isAdmin && (
-          <Link
-            href="/settings"
-            onClick={onNavigate}
-            className={cn(
-              'flex items-center gap-3 w-full px-4 py-3 rounded-xl transition-all duration-220 min-h-[48px]',
-              pathname === '/settings'
-                ? 'bg-primary/10 border border-primary/20'
-                : 'hover:bg-secondary/40 active:bg-secondary/60'
-            )}
-          >
-            {iconMappings['nav_settings'] ? (
-              <PremiumIcon name={iconMappings['nav_settings']} size={20} className="shrink-0" />
-            ) : (
-              <Settings className="w-5 h-5 shrink-0 text-muted-foreground" />
-            )}
-            <p className="text-sm font-medium text-muted-foreground">Settings</p>
-          </Link>
-        )}
+        {/* Settings — every member (PRD-293 §4.4) */}
+        <Link
+          href={SETTINGS_HREF}
+          onClick={onNavigate}
+          className={cn(
+            'flex items-center gap-3 w-full px-4 py-3 rounded-xl transition-all duration-220 min-h-[48px]',
+            isSettingsPath(pathname)
+              ? 'bg-primary/10 border border-primary/20'
+              : 'hover:bg-secondary/40 active:bg-secondary/60'
+          )}
+        >
+          {iconMappings['nav_settings'] ? (
+            <PremiumIcon name={iconMappings['nav_settings']} size={20} className="shrink-0" />
+          ) : (
+            <Settings className="w-5 h-5 shrink-0 text-muted-foreground" />
+          )}
+          <p className="text-sm font-medium text-muted-foreground">Settings</p>
+        </Link>
       </div>
     </div>
   )

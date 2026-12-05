@@ -16,9 +16,9 @@ vi.mock('@/hooks/use-memory-explorer-api', () => ({
 import { HealthBanner } from '../health-banner'
 
 const NO_KEY =
-  'Memory needs an embeddings key. Add the key for your embedding provider (OpenRouter, unless ' +
-  'Settings → System Settings → Embeddings names another) in Settings → Models, then restart ' +
-  'the backend so memory picks it up.'
+  'Memory and knowledge search are off: no embedding provider. Add an embeddings key for your ' +
+  'embedding provider (OpenRouter, unless Settings → Models names another for the install) in ' +
+  'Settings → Models, then restart the backend so memory picks it up.'
 
 function health(overrides: Partial<MemoryHealthResponse>): MemoryHealthResponse {
   return {

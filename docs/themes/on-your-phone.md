@@ -115,7 +115,7 @@ version can't be listed in the Marketplace; a private upload still installs. See
 | Case | Why |
 |---|---|
 | The theme isn't installed in the workspace the phone uses | A phone paired to a server belongs to exactly the workspace it was paired in. A phone signed in as you can use any workspace you belong to. |
-| A private theme you haven't opted in to | A phone gets no skin for a private version until you opt in to that version in **Settings › Appearance › Themes**. |
+| A private theme you haven't opted in to | A phone gets no skin for a private version until you opt in to that version in **Settings › Theme**. |
 | The theme has no phone block | A theme without one gives a phone nothing. |
 | The version is withdrawn | A withdrawn version gives a phone nothing. |
 

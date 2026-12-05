@@ -13,7 +13,7 @@ PUBLISH action is refused before any Composio call, with::
 The publish actions are DATA, never a code constant: the ``socials.post_actions``
 system setting, a JSON list of action slugs, seeded by the ``prd251_wave1``
 migration with the actions that publish a post on Instagram, X and LinkedIn, and
-edited by the super-admin in Settings → System Settings. Slugs match
+edited by the super-admin in Settings → Socials. Slugs match
 case-insensitively. Reads (``LINKEDIN_GET_MY_INFO``) and uploads
 (``TWITTER_UPLOAD_MEDIA``, an Instagram media container) are not on it and run as
 before. A workspace with Socials off (either switch, D1) runs every action exactly
@@ -100,7 +100,7 @@ SWITCH_UNREAD_REFUSAL = (
 _LIST_UNREADABLE = (
     "its list of posting actions (system setting socials.post_actions) is not a JSON "
     "list of action slugs, so no Composio action runs here until a super-admin fixes "
-    "it in Settings → System Settings"
+    "it in Settings → Socials"
 )
 _LIST_READ_FAILED = (
     "its list of posting actions (system setting socials.post_actions) could not be "
