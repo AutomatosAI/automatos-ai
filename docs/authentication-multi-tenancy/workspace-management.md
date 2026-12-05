@@ -7,7 +7,7 @@ The following files were used as context for generating this wiki page:
 
 - [docs/notes/andy-fuck-it-mode.md](docs/notes/andy-fuck-it-mode.md)
 - [frontend/app/admin/workspaces/page.tsx](frontend/app/admin/workspaces/page.tsx)
-- [frontend/components/settings/SystemLLMSettingsTab.tsx](frontend/components/settings/SystemLLMSettingsTab.tsx)
+- [frontend/components/settings/sections/auto/auto-section.tsx](frontend/components/settings/sections/auto/auto-section.tsx)
 - [frontend/contexts/role-context.tsx](frontend/contexts/role-context.tsx)
 - [orchestrator/api/admin_workspaces.py](orchestrator/api/admin_workspaces.py)
 - [orchestrator/api/workspaces.py](orchestrator/api/workspaces.py)
@@ -153,12 +153,12 @@ Each workspace generates a unique `webhook_key` for external event ingestion, su
 
 ## Orchestrator Soul and Heartbeat
 
-The `SystemLLMSettingsTab` provides the UI for configuring the workspace-wide orchestrator behavior, which is stored in the "Auto" agent's `configuration` field and the `workspace.settings.orchestrator` object [frontend/components/settings/SystemLLMSettingsTab.tsx:5-11]().
+Settings → Auto (`AutoSection`) provides the UI for configuring the workspace-wide orchestrator behavior, which is stored in the "Auto" agent's `configuration` field and the `workspace.settings.orchestrator` object [frontend/components/settings/sections/auto/auto-section.tsx]().
 
 Title: Orchestrator Configuration Mapping
 ```mermaid
 graph TD
-    UI["SystemLLMSettingsTab.tsx"]
+    UI["sections/auto/auto-section.tsx"]
     AgentRow["Agent Table (slug='auto-WS_ID')"]
     WSSettings["Workspace.settings (orchestrator)"]
 
@@ -178,7 +178,7 @@ graph TD
         WSSettings --> CommunicationStyle["communication_style"]
     end
 ```
-**Sources:** [frontend/components/settings/SystemLLMSettingsTab.tsx:58-81](), [orchestrator/core/seeds/seed_auto_agent.py:7-9]()
+**Sources:** [frontend/components/settings/sections/auto/auto-section.tsx](), [orchestrator/core/seeds/seed_auto_agent.py:7-9]()
 
 ---
 
@@ -261,10 +261,10 @@ New workspaces trigger a specialized onboarding flow, detected by the `onboardin
 | `RequestContext` | [orchestrator/core/auth/dependencies.py]() | Dataclass holding resolved `workspace_id` and `user` |
 | `get_request_context_hybrid` | [orchestrator/core/auth/hybrid.py]() | Dependency for resolving auth + workspace context |
 | `seed_auto_agent` | [orchestrator/core/seeds/seed_auto_agent.py]() | Provisions the central system agent per workspace |
-| `SystemLLMSettingsTab` | [frontend/components/settings/SystemLLMSettingsTab.tsx]() | UI for workspace orchestrator/soul configuration |
+| `AutoSection` | [frontend/components/settings/sections/auto/auto-section.tsx]() | UI for workspace orchestrator/soul configuration |
 | `purge_workspace_sync` | [orchestrator/services/workspace_purge.py]() | Service for hard-deleting workspace data |
 | `list_workspaces` | [orchestrator/api/admin_workspaces.py:95-189]() | Admin endpoint to list and manage workspaces |
 
-**Sources:** [orchestrator/core/auth/hybrid.py](), [orchestrator/api/workspaces.py](), [orchestrator/core/seeds/seed_auto_agent.py](), [frontend/components/settings/SystemLLMSettingsTab.tsx](), [orchestrator/services/workspace_purge.py](), [orchestrator/api/admin_workspaces.py]()
+**Sources:** [orchestrator/core/auth/hybrid.py](), [orchestrator/api/workspaces.py](), [orchestrator/core/seeds/seed_auto_agent.py](), [frontend/components/settings/sections/auto/auto-section.tsx](), [orchestrator/services/workspace_purge.py](), [orchestrator/api/admin_workspaces.py]()
 
 ---

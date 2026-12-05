@@ -17,7 +17,7 @@
 - [orchestrator/modules/tools/discovery/handlers_harness.py](orchestrator/modules/tools/discovery/handlers_harness.py)
 - [orchestrator/core/services/auto_cadence.py](orchestrator/core/services/auto_cadence.py)
 - [orchestrator/scripts/harness_backfill_runs.py](orchestrator/scripts/harness_backfill_runs.py)
-- [frontend/components/settings/harness-settings-section.tsx](frontend/components/settings/harness-settings-section.tsx)
+- [frontend/components/settings/sections/auto/auto-form.tsx](frontend/components/settings/sections/auto/auto-form.tsx)
 - [frontend/components/activity/widgets/self-learning-health-widget.tsx](frontend/components/activity/widgets/self-learning-health-widget.tsx)
 
 </details>

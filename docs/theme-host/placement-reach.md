@@ -58,7 +58,6 @@ None of these has a Studio branch, so each one reaches its slot under both bases
 | `/marketplace` | `PageHeader` | `marketplace-homepage.tsx` |
 | `/marketplace/developer`, `/marketplace/publish`, `/marketplace/widgets` | `PageHeader` | the page files |
 | `/team` | `PageHeader` | `team-management.tsx` |
-| `/settings/prompts` (the install's operator only) | `EmptyState` when there are no prompts | `components/settings/shell/section-bodies.tsx` → `SystemPromptsTab.tsx` |
 | `/activity/execution` | `PageHeader` | the page file |
 | `/deliverables/explorer` | `PageHeader` | the page file |
 | `/admin/plugins`, `/admin/plugins/upload`, `/admin/workspaces` | `PageHeader` | the page files |

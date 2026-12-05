@@ -11,7 +11,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/activity/board/__tests__/task-deliverables-panel.test.tsx](frontend/components/activity/board/__tests__/task-deliverables-panel.test.tsx)
 - [frontend/components/activity/board/blocked-reason.ts](frontend/components/activity/board/blocked-reason.ts)
 - [frontend/components/activity/board/task-deliverables-panel.tsx](frontend/components/activity/board/task-deliverables-panel.tsx)
-- [frontend/components/settings/SystemLLMSettingsTab.tsx](frontend/components/settings/SystemLLMSettingsTab.tsx)
+- [frontend/components/settings/sections/auto/auto-section.tsx](frontend/components/settings/sections/auto/auto-section.tsx)
 - [orchestrator/alembic/versions/prd222_veteran_skip_backfill.py](orchestrator/alembic/versions/prd222_veteran_skip_backfill.py)
 - [orchestrator/api/workspaces.py](orchestrator/api/workspaces.py)
 - [orchestrator/core/seeds/platform-management-skill.md](orchestrator/core/seeds/platform-management-skill.md)
@@ -30,7 +30,7 @@ This page details the mechanisms for first-run seeding and fresh installations w
 
 Sources:
 * [orchestrator/api/workspaces.py:1-166]()
-* [frontend/components/settings/SystemLLMSettingsTab.tsx:1-175]()
+* [frontend/components/settings/sections/auto/auto-section.tsx]()
 * [orchestrator/core/seeds/seed_auto_agent.py:1-128]()
 * [orchestrator/core/seeds/platform-management-skill.md:1-132]()
 * [orchestrator/alembic/versions/prd222_veteran_skip_backfill.py:1-65]()

@@ -4,7 +4,7 @@
  * `GET /api/v1/billing/ledger?page=&page_size=` (orchestrator/api/billing.py): one page of
  * the ledger, newest first (a line per metered call, plus grants, top-ups, refunds and
  * expiries), and the last 30 days' credits by model. Owner/admin only: anyone else gets 403,
- * which the Billing tab reads as "no ledger section". Hosted edition only.
+ * which the Billing section reads as "no ledger section". Hosted edition only.
  *
  * 1 credit = 1 US cent of AI usage at Automatos prices; credits are whole numbers, signed
  * (a debit is negative).
@@ -14,7 +14,7 @@ import { apiClient, type ApiHttpError } from '@/lib/api-client'
 import { isSaaS } from '@/lib/auth-edition'
 
 export const BILLING_LEDGER_PATH = '/api/v1/billing/ledger'
-/** Rows per page in the Billing tab (the API allows up to 200). */
+/** Rows per page in the Billing section (the API allows up to 200). */
 export const LEDGER_PAGE_SIZE = 25
 
 const STALE_TIME_MS = 30_000

@@ -15,7 +15,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/marketplace/marketplace-plugins-tab.tsx](frontend/components/marketplace/marketplace-plugins-tab.tsx)
 - [frontend/components/marketplace/marketplace-skills-tab.tsx](frontend/components/marketplace/marketplace-skills-tab.tsx)
 - [frontend/components/models/model-popup.tsx](frontend/components/models/model-popup.tsx)
-- [frontend/components/settings/ApiKeysSettingsTab.tsx](frontend/components/settings/ApiKeysSettingsTab.tsx)
+- [frontend/components/settings/sections/models/models-section.tsx](frontend/components/settings/sections/models/models-section.tsx)
 - [orchestrator/api/llm_marketplace.py](orchestrator/api/llm_marketplace.py)
 - [orchestrator/api/marketplace.py](orchestrator/api/marketplace.py)
 - [orchestrator/api/marketplace_plugins.py](orchestrator/api/marketplace_plugins.py)
@@ -235,7 +235,7 @@ This module handles the management of "Bring Your Own Key" (BYOK) API keys for L
 -   `GET /api/keys/platform-status`: Which providers the install holds a stored key for, as booleans; no key value is returned [orchestrator/api/user_api_keys.py]().
 -   `PUT /api/keys/platform`, `DELETE /api/keys/platform/{provider}`: set or remove the install's own key for a provider, for a system admin.
 -   `GET /api/keys/providers`: the provider registry as the screens draw it, including whether a workspace may add a key of its own (`workspace_keys`).
--   `PUT /api/workspaces/current/byok-preferences`: Manages workspace-specific preferences for BYOK overrides, allowing users to choose between platform keys and their own keys for a given provider [frontend/components/settings/ApiKeysSettingsTab.tsx:159-169]().
+-   `PUT /api/workspaces/current/byok-preferences`: Manages workspace-specific preferences for BYOK overrides, allowing users to choose between platform keys and their own keys for a given provider [frontend/components/settings/sections/models/models-section.tsx]().
 
 ### Key Validation
 `validate_provider_key` (`orchestrator/core/llm/key_check.py`) makes a live, minimal call to the provider to check the key. The same check runs when a key is saved and when it is tested, so only a key that works is stored active. Where the install keeps keys to itself (`WORKSPACE_KEYS_ALLOWED` off), saving and testing a key are refused with the reason.
@@ -243,7 +243,7 @@ This module handles the management of "Bring Your Own Key" (BYOK) API keys for L
 ### Encryption
 The `get_encryption_service()` is used to encrypt and decrypt API keys, ensuring they are stored securely at rest [orchestrator/api/user_api_keys.py:180-181]().
 
-Sources: [orchestrator/api/user_api_keys.py:165-200](), [orchestrator/api/user_api_keys.py:203-225](), [orchestrator/api/user_api_keys.py:228-245](), [orchestrator/api/user_api_keys.py:248-265](), [orchestrator/api/user_api_keys.py:268-290](), [orchestrator/api/user_api_keys.py:293-315](), [orchestrator/api/user_api_keys.py:120-161](), [orchestrator/api/user_api_keys.py:180-181](), [frontend/components/settings/ApiKeysSettingsTab.tsx:159-169]()
+Sources: [orchestrator/api/user_api_keys.py:165-200](), [orchestrator/api/user_api_keys.py:203-225](), [orchestrator/api/user_api_keys.py:228-245](), [orchestrator/api/user_api_keys.py:248-265](), [orchestrator/api/user_api_keys.py:268-290](), [orchestrator/api/user_api_keys.py:293-315](), [orchestrator/api/user_api_keys.py:120-161](), [orchestrator/api/user_api_keys.py:180-181](), [frontend/components/settings/sections/models/models-section.tsx]()
 
 ---
 

@@ -1,5 +1,5 @@
 /**
- * PRD-265 W2: apiClient.requestBlob, for a binary answer (an invoice PDF from the Billing tab).
+ * PRD-265 W2: apiClient.requestBlob, for a binary answer (an invoice PDF from the Billing section).
  * It is still the one HTTP client: the same base URL and headers as `request`, the bytes as a
  * Blob on a 2xx, and the same ApiHttpError (status and parsed body) on anything else.
  */

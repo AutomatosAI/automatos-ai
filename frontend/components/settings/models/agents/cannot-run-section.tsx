@@ -6,9 +6,9 @@
  * names the agent, its model, why it cannot run, and its fix; below them, quietly, the agents running through
  * a fallback.
  *
- * Who may press a fix is the tab's role check: `agents:update` for an agent (`canChangeAgents`), and
- * `workspace:manage` too for Auto (the tab's `canManage`). Anyone else reads the rows with no buttons. A failed
- * read is one plain line, never an empty section.
+ * Who may press a fix is the Models section's to say: `canMove` for an agent and `canManage` for Auto, both
+ * given to a person who may change the section (D29: owners and admins). Anyone else reads the rows with no
+ * buttons. A failed read is one plain line, never an empty section.
  */
 import { AlertTriangle } from 'lucide-react'
 

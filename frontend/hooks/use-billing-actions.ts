@@ -1,5 +1,5 @@
 /**
- * PRD-265 W2 — buying and cancelling from the Billing tab, without leaving it.
+ * PRD-265 W2 — buying and cancelling from the Billing section, without leaving it.
  *
  * `POST /api/v1/billing/checkout` (`{kind: 'plan', plan}` or `{kind: 'topup'}`, with
  * `accept_terms: true` once the buyer has ticked the terms) answers an in-page Checkout
