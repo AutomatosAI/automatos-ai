@@ -27,13 +27,13 @@ logger = logging.getLogger(__name__)
 # A workspace's Auto row (core/seeds/seed_auto_agent), and the mode a hand-written soul is.
 AUTO_SLUG = "auto-{workspace_id}"
 CUSTOM_MODE = "custom"
+# Auto's thinking level (PRD-293 US-204): off by default (D23); activation sends it (``auto_thinking_level``).
+THINKING_LEVEL = "thinking_level"
 # The fields a save also writes to the Auto agent's configuration, and GET reads back.
-AUTO_CONFIG_FIELDS = ("communication_style", "proactive_level", "thinking_level")
-# The Auto agent's model_config keys a save writes from the payload's llm.
-LLM_KEYS = (
-    "provider", "model_id", "temperature", "max_tokens", "top_p", "frequency_penalty",
-    "presence_penalty", "fallback_model_id",
-)
+AUTO_CONFIG_FIELDS = ("communication_style", "proactive_level", THINKING_LEVEL)
+# The Auto agent's model_config keys a save writes from the payload's llm. A key the payload carries beyond
+# them (top P and the penalties among them: PRD-293 D18) is dropped, and the block GET returns leaves it out.
+LLM_KEYS = ("provider", "model_id", "temperature", "max_tokens", "fallback_model_id")
 # The route keys: a save that names no model leaves both as stored.
 ROUTE_KEYS = ("provider", "model_id")
 
@@ -53,9 +53,6 @@ def auto_llm_view(mc: Dict[str, Any]) -> Dict[str, Any]:
         "model_id": mc.get("model_id", DEFAULT_LLM_MODEL),
         "temperature": mc.get("temperature", 0.7),
         "max_tokens": mc.get("max_tokens", 4000),
-        "top_p": mc.get("top_p", 1.0),
-        "frequency_penalty": mc.get("frequency_penalty", 0.0),
-        "presence_penalty": mc.get("presence_penalty", 0.0),
         "fallback_model_id": mc.get("fallback_model_id"),
         FOLLOWS_INSTALL_DEFAULT: is_inheriting(mc),
     }
@@ -129,6 +126,16 @@ def is_workspace_auto(agent: Any) -> bool:
         and getattr(agent, "is_system_agent", False) is True
         and getattr(agent, "slug", None) == AUTO_SLUG.format(workspace_id=workspace_id)
     )
+
+
+def auto_thinking_level(agent: Any) -> Optional[str]:
+    """The thinking level saved on a workspace's own Auto row (its configuration's ``thinking_level``),
+    which agent activation sends to the model (``core.llm.reasoning_request``, PRD-293 US-204). None for
+    any other agent: no other agent has a thinking level (PRD-293 D26)."""
+    if not is_workspace_auto(agent):
+        return None
+    configuration = getattr(agent, "configuration", None)
+    return configuration.get(THINKING_LEVEL) if isinstance(configuration, dict) else None
 
 
 def mark_soul_custom(agent: Any) -> None:

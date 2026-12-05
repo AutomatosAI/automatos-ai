@@ -55,6 +55,28 @@ afterEach(() => {
   auth.router.push.mockReset()
 })
 
+describe('Profile and Settings (PRD-293 §4.3)', () => {
+  function renderMenu() {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProfileMenu />
+      </QueryClientProvider>,
+    )
+  }
+
+  it('opens Settings → Profile at its own address', () => {
+    renderMenu()
+    fireEvent.click(screen.getByRole('button', { name: /^Profile$/ }))
+    expect(auth.router.push).toHaveBeenCalledWith('/settings/profile')
+  })
+
+  it('opens Settings, which shows the first section the person has', () => {
+    renderMenu()
+    fireEvent.click(screen.getByRole('button', { name: /^Settings$/ }))
+    expect(auth.router.push).toHaveBeenCalledWith('/settings')
+  })
+})
+
 describe('Logout', () => {
   it('forgets every kept menu, the menu store and the cached menus, then signs out', async () => {
     auth.signOut.mockResolvedValue(undefined)

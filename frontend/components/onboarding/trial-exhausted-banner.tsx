@@ -4,10 +4,11 @@ import Link from 'next/link'
 import { AlertTriangle } from 'lucide-react'
 import { isWorkPaused, useBillingSummary } from '@/hooks/use-billing-summary'
 import { CREDITS_EXHAUSTED_CODE } from '@/lib/credits'
+import { settingsSectionHref } from '@/lib/settings/sections'
 import { PowerUpCard } from './power-up-card'
 
-/** Where "Top up" goes: Settings → Billing. */
-export const TOP_UP_HREF = '/settings?tab=billing'
+/** Where "Top up" goes: Settings → Billing (`/settings/billing`). */
+export const TOP_UP_HREF = settingsSectionHref('billing')
 
 const PAUSED_TITLE = 'Your credits are used up'
 const PAUSED_BODY =

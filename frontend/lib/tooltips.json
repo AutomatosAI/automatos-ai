@@ -484,9 +484,9 @@
         "docLink": "/settings/models"
       },
       "thinking_level": {
-        "text": "Controls how much 'thinking time' the model gets before responding. Higher levels produce better reasoning but use more tokens. Off = instant responses, High = deep analysis with chain-of-thought.",
+        "text": "How long Auto reasons before it answers. A higher level helps hard tasks and costs more per answer. Off by default; locked when Auto's model does not reason.",
         "docLink": "/settings/models",
-        "example": "Quick chat → Off or Minimal | Complex tasks → Medium or High"
+        "example": "Quick chat → Off | Complex tasks → Medium or High"
       },
       "temperature": {
         "text": "Controls randomness in the orchestrator's responses. 0 = always picks the most likely answer (best for routing). Higher values add variety. This is separate from individual agent temperatures.",
@@ -495,110 +495,94 @@
       "max_tokens": {
         "text": "Maximum length of the orchestrator's response. The orchestrator mainly routes and summarises, so 2000-4000 is usually enough. Higher values cost more per request.",
         "docLink": "/settings/models"
-      },
-      "top_p": {
-        "text": "Nucleus sampling for the orchestrator. Limits token selection to the top P% most likely tokens. Usually leave at 1.0 unless you need very constrained routing decisions.",
-        "docLink": "/settings/models"
-      },
-      "frequency_penalty": {
-        "text": "Reduces word-for-word repetition in orchestrator responses. 0 = no penalty. Higher values force more varied phrasing. Usually 0 is fine for the orchestrator.",
-        "docLink": "/settings/models"
-      },
-      "presence_penalty": {
-        "text": "Encourages the orchestrator to cover new topics. 0 = stay focused on the task. Higher values push for broader responses. Usually 0 for routing tasks.",
-        "docLink": "/settings/models"
       }
     },
     "soul": {
       "personality_mode": {
         "text": "Pre-built personality templates that shape how the AI communicates. Friendly = casual and warm. Professional = formal and precise. Technical = detailed and code-focused. Custom = write your own.",
-        "docLink": "/settings/personality"
+        "docLink": "/settings"
       },
       "custom_soul": {
         "text": "Free-form instructions that define the AI's personality, tone, and behaviour. This is injected into every orchestrator call as a system prompt. Keep it concise — each token costs money on every request.",
-        "docLink": "/settings/personality"
+        "docLink": "/settings"
       },
       "communication_style": {
         "text": "Controls response length. Concise = short, direct answers. Balanced = moderate detail. Detailed = thorough explanations with examples. Affects all orchestrator responses.",
-        "docLink": "/settings/personality"
+        "docLink": "/settings"
       },
       "proactive_level": {
         "text": "What the AI does when its heartbeat discovers something. Silent = just logs it. Notify = alerts you. Act & Notify = takes action and tells you. Autonomous = acts without asking.",
-        "docLink": "/settings/personality",
+        "docLink": "/settings",
         "example": "New users → Notify | Trusted setup → Act & Notify | Full auto → Autonomous"
       }
     },
     "heartbeat": {
       "enable": {
         "text": "The orchestrator heartbeat is a global check-in that monitors your entire workspace — agent health, pending tasks, channel status. Individual agent heartbeats are separate.",
-        "docLink": "/settings/heartbeat"
+        "docLink": "/settings"
       },
       "interval": {
         "text": "How often the orchestrator runs its health check. Shorter = more responsive but uses more tokens. Daily is fine for most setups; hourly for production workloads.",
-        "docLink": "/settings/heartbeat"
+        "docLink": "/settings"
       },
       "active_hours": {
         "text": "Restrict heartbeats to business hours to save tokens. The orchestrator won't wake up outside these hours. Times are in your local timezone.",
-        "docLink": "/settings/heartbeat"
+        "docLink": "/settings"
       },
       "checklist": {
         "text": "A multi-line checklist of things the orchestrator should check during each heartbeat. One item per line. Be specific about what to monitor and what action to take.",
-        "docLink": "/settings/heartbeat",
+        "docLink": "/settings",
         "example": "Check all agent heartbeat statuses\\nReview failed tasks from last hour\\nVerify Slack connection is healthy"
-      },
-      "notification_channel": {
-        "text": "Where heartbeat results are sent. In-app = visible in Activity dashboard. Telegram/Slack = push to your connected channel. Useful for monitoring outside the platform.",
-        "docLink": "/settings/heartbeat"
       }
     },
     "embedding": {
       "provider": {
         "text": "Service that converts text into vector embeddings for semantic search. OpenRouter recommended — access to 20+ embedding models through one API key with parallel batch processing.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "OpenRouter (best value) | OpenAI (direct) | HuggingFace Local (free, slow)"
       },
       "model": {
         "text": "The specific model used to create embeddings. Higher dimensions = more nuanced understanding but more storage. Changing this requires re-processing ALL documents.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "Qwen3 8B (4096d, $0.01/M) — best value | Gemini (3072d) — top quality"
       },
       "vector_dimensions": {
         "text": "Number of dimensions in each embedding vector. Auto-set based on your model choice. Higher dimensions capture more meaning but use more storage and compute.",
-        "docLink": "/settings/embeddings"
+        "docLink": "/settings/models"
       },
       "vector_store_type": {
         "text": "Where vector embeddings are stored and searched. PgVector uses your existing PostgreSQL database. Other options require separate infrastructure.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "PgVector (recommended, no extra setup) | Pinecone (managed, scalable) | FAISS (in-memory, fast)"
       },
       "max_seq_length": {
         "text": "Maximum number of tokens the embedding model processes per chunk. Longer sequences capture more context per chunk but take longer to process. Must match your model's limit.",
-        "docLink": "/settings/embeddings"
+        "docLink": "/settings/models"
       },
       "chunk_size": {
         "text": "How many tokens each document chunk contains. Smaller chunks = more precise search results but more storage. Larger chunks = more context per result but less precision.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "256 = precise, many chunks | 512 = balanced | 1000+ = broad context"
       },
       "chunk_overlap": {
         "text": "How many tokens overlap between adjacent chunks. Prevents important information from being split across chunk boundaries. 10-20% of chunk size is typical.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "Chunk size 512 → overlap 50-100"
       },
       "max_context_length": {
         "text": "Maximum total tokens injected into the LLM prompt from retrieved documents. Higher = more context for the agent but costs more tokens per request.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "2000 = concise answers | 4000 = detailed context | 8000 = max depth"
       }
     },
     "reranking": {
       "enable": {
         "text": "Reranking uses a cross-encoder model to re-score search results after vector search. Improves retrieval precision by 15-30% at ~$0.002 per query. Requires a Cohere API key.",
-        "docLink": "/settings/embeddings"
+        "docLink": "/settings/models"
       },
       "model": {
         "text": "Which Cohere reranking model to use. rerank-v3.5 is the latest and highest quality. Multilingual version works across languages.",
-        "docLink": "/settings/embeddings"
+        "docLink": "/settings/models"
       }
     },
     "memory": {

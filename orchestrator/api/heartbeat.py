@@ -6,6 +6,7 @@ Manage and monitor heartbeat ticks for orchestrator and agents.
 PRD-72 adds workspace listing, toggle, and execution history endpoints.
 """
 
+import asyncio
 import json
 import logging
 from datetime import datetime
@@ -16,11 +17,13 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, func, text
 from sqlalchemy.orm import Session
 
+from api.widgets.rate_limit import RateLimitStore
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
 from core.auth.super_admin import require_super_admin
 from core.auth.workspace_permission import require_workspace_permission
+from core.security.rate_limiter import DEFAULT_LIMITS
 from core.security.web_access import resolve_outbound_async
 from core.models import Agent
 from modules.proactive.heartbeats import HEARTBEAT_MODES, MODE_KEY, heartbeat_mode, stated_mode
@@ -35,11 +38,15 @@ logger = logging.getLogger(__name__)
 #   exactly like editing the agent itself: ``agents:read`` to see,
 #   ``agents:update`` to change, ``agents:execute`` to fire a tick. The
 #   handlers scope every row to ``ctx.workspace_id``.
+# - The orchestrator heartbeat's Run now and history (PRD-293 D28) are a
+#   workspace setting, gated like saving it (``workspace:manage``: owners and
+#   admins) and scoped to ``ctx.workspace_id``. Run now spends the workspace's
+#   model budget, so it is also held to its own rate limit, ``heartbeat_run_now``.
 # - The observability routes (``/status`` — every scheduler job across all
-#   workspaces — ``/analytics``, and the orchestrator heartbeat) keep the
-#   PRD-143 S6 super-admin lock, declared per route. ``tests/
-#   test_heartbeat_routes_workspace_gate.py`` walks the route table and refuses
-#   any endpoint that carries neither gate, so a new route cannot land open.
+#   workspaces — and ``/analytics``) keep the PRD-143 S6 super-admin lock,
+#   declared per route. ``tests/test_heartbeat_routes_workspace_gate.py`` walks
+#   the route table and refuses any endpoint that carries no gate, so a new
+#   route cannot land open.
 #
 # Before this split the whole router was ``require_super_admin`` and the agent
 # editor's heartbeat tab 403'd for every workspace owner while the scheduler
@@ -52,7 +59,17 @@ router = APIRouter(
 _READ = Depends(require_workspace_permission("agents:read"))
 _UPDATE = Depends(require_workspace_permission("agents:update"))
 _EXECUTE = Depends(require_workspace_permission("agents:execute"))
+_MANAGE = Depends(require_workspace_permission("workspace:manage"))
 _SU = Depends(require_super_admin)
+
+# The rate limit Run now is held to, per workspace (core/security/rate_limiter.py), counted in the shared
+# Redis window by RateLimitStore (the api/readiness.py pattern). Redis unreachable lets the run through
+# and logs an ERROR naming RUN_NOW_LIMITER_LABEL.
+RUN_NOW_LIMIT = "heartbeat_run_now"
+RUN_NOW_LIMITER_LABEL = "run now rate limiter"
+
+# Module-level so a test can hand it a fake Redis (RateLimitStore's redis_factory seam).
+_rate_store = RateLimitStore()
 
 
 # ── Heartbeat Config Schema ───────────────────────────────────────
@@ -228,11 +245,30 @@ def get_agent_last_heartbeat(
 
 # ── Orchestrator Heartbeat ─────────────────────────────────────────
 
-@router.post("/orchestrator/run", dependencies=[_SU])
+async def _limit_run_now(workspace_id: str) -> None:
+    """429 with a plain message once the workspace has used its Run now allowance.
+
+    The count is a synchronous Redis round trip, so it runs in a worker thread, off the event loop.
+    """
+    runs, seconds = DEFAULT_LIMITS[RUN_NOW_LIMIT]
+    allowed, _limit, _remaining, reset_seconds = await asyncio.to_thread(
+        _rate_store.check, f"{RUN_NOW_LIMIT}:{workspace_id}", runs, seconds, label=RUN_NOW_LIMITER_LABEL,
+    )
+    if not allowed:
+        raise HTTPException(
+            429,
+            f"Run now is limited to {runs} runs every {seconds} seconds in a workspace. "
+            f"Try again in {reset_seconds} seconds.",
+            headers={"Retry-After": str(reset_seconds)},
+        )
+
+
+@router.post("/orchestrator/run", dependencies=[_MANAGE])
 async def run_orchestrator_heartbeat(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Trigger an immediate orchestrator heartbeat tick."""
+    """Trigger an immediate orchestrator heartbeat tick in the caller's workspace."""
+    await _limit_run_now(str(ctx.workspace_id))
     try:
         from services.heartbeat_service import get_heartbeat_service
         service = get_heartbeat_service()
@@ -243,13 +279,14 @@ async def run_orchestrator_heartbeat(
         raise HTTPException(500, "Internal server error")
 
 
-@router.get("/orchestrator/history", dependencies=[_SU])
+@router.get("/orchestrator/history", dependencies=[_MANAGE])
 def get_orchestrator_heartbeat_history(
     limit: int = Query(20, ge=1, le=100),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List recent orchestrator heartbeat results."""
+    """The caller's workspace's recent orchestrator heartbeat results, newest first, as
+    ``{results, total}``."""
     rows = db.execute(
         text("""
             SELECT id, source_type, source_id, status, findings, actions_taken, tokens_used, cost, created_at
@@ -261,7 +298,7 @@ def get_orchestrator_heartbeat_history(
         {"ws_id": str(ctx.workspace_id), "lim": limit}
     ).fetchall()
 
-    return [
+    results = [
         {
             "id": r.id,
             "status": r.status,
@@ -273,6 +310,7 @@ def get_orchestrator_heartbeat_history(
         }
         for r in rows
     ]
+    return {"results": results, "total": len(results)}
 
 
 # ── Agent Heartbeat ────────────────────────────────────────────────

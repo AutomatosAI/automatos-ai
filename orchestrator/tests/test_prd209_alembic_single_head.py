@@ -245,7 +245,29 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto
 # prd294_w1_scoring_removed_20261205 — the 50 seeded system_settings rows nothing reads are
 # deleted by category and key (bound parameters; an absent row matches nothing). No column changes.
-EXPECTED_HEAD = "prd293_w1_dead_settings_20261205"
+# 2026-12-05 (PRD-293 Wave 1, US-109): prd293_w1_setting_set_by_20261205 chains onto
+# prd293_w1_dead_settings_20261205 — system_settings gains set_at and set_by, both nullable, added
+# IF NOT EXISTS; set_at is back-filled only where a value differs from its default.
+# 2026-12-05 (PRD-293 Wave 1, US-110): prd293_w1_spend_limit_20261205 chains onto
+# prd293_w1_setting_set_by_20261205 — a daily spend limit somebody chose is carried from
+# llm_cost_audit.daily_budget_alert_usd to spend_ceiling_usd and the legacy row is deleted (bound parameters).
+# 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_thinking_off_20261205 chains onto
+# prd293_w1_spend_limit_20261205 — Auto's thinking level is Off in every workspace that never chose one
+# 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_sampling_rows_20261205 chains onto
+# prd293_w2_thinking_off_20261205 — the six seeded top P and penalty rows are deleted by category and key (bound parameters)
+# 2026-12-05 (PRD-293 Wave 2, US-202): prd293_w2_limit_keys_20261205 chains onto
+# prd293_w2_sampling_rows_20261205 — the two request limits get their new names and their defaults, and a spend limit somebody chose is marked as set here
+# 2026-12-05 (PRD-293 Wave 2, US-111): prd293_w2_rerank_key_20261205 chains onto
+# prd293_w2_limit_keys_20261205 — reranking has one switch and the Cohere key moves to the install's key store
+# 2026-12-05 (PRD-293 Wave 2, US-210): prd293_w2b_set_by_20261205 chains onto
+# prd293_w2_rerank_key_20261205 — a model key and a channel credential record when and by whom they were set
+# 2026-12-05 (PRD-294): prd294_w1_prompt_changes_20261205 chains onto
+# prd293_w2b_set_by_20261205 — one live version per stored prompt, and the table of prompt changes
+# 2026-12-05 (PRD-294): prd294_w2_test_cases_20261205 chains onto
+# prd294_w1_prompt_changes_20261205 — the tables of prompt test cases and test runs
+# 2026-12-05 (PRD-294 Wave 3): prd294_w3_harness_target_slug_20261205 chains onto
+# prd294_w2_test_cases_20261205 — a HARNESS change can name the stored prompt it targets
+EXPECTED_HEAD = "prd294_w3_harness_target_slug_20261205"
 
 
 def _literal(node: ast.AST):

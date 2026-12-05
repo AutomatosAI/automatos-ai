@@ -55,7 +55,7 @@ SUGGESTIONS_HEADING = "## Suggested changes (reported only; nothing was changed)
 # What get_status says for a workspace whose mode is disabled (PRD-263 US-016).
 DISABLED_MESSAGE = (
     "HARNESS is disabled for this workspace. "
-    "Choose Report only in Settings > Orchestrator to turn it back on."
+    "Choose Report only in Settings → Auto to turn it back on."
 )
 
 # The weekly audit report, written straight through ReportService and attributed to

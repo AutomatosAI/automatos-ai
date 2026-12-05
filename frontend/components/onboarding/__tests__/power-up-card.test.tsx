@@ -85,10 +85,12 @@ describe('PowerUpCard (US-013)', () => {
     )
     // PRD-265: the trial is credits now, shown by the header's balance chip, not in this card.
     expect(screen.queryByTestId('power-up-trial')).toBeNull()
+    // PRD-293 §4.3: the link names Settings → Models and opens that section's own address.
     expect(screen.getByTestId('power-up-settings-link')).toHaveAttribute(
       'href',
-      '/settings',
+      '/settings/models',
     )
+    expect(screen.getByTestId('power-up-settings-link')).toHaveTextContent('Prefer Settings → Models?')
   })
 
   it('does not render outside the powerup stage', () => {

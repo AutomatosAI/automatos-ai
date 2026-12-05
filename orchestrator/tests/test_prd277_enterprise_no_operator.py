@@ -17,7 +17,7 @@ These tests set the edition directly, without its start-up checks
 * step-up refuses every context that is not a session (a device, a key, a fresh Clerk one
   included): only a session's person can sign in again (US-406);
 * discovery never offers phones a Clerk sign-in (US-602: it offers OIDC, then pairing);
-* Auto describes an organisation's install, with the hosted tabs less Billing and Widget SDK.
+* Auto describes an organisation's install, with the hosted sections less Billing, and the operator's.
 
 DB-free: the database seams are stubbed.
 """
@@ -379,20 +379,26 @@ def test_auto_describes_an_organisations_install(enterprise):
     from modules.context.sections import product_facts as facts_module
 
     facts = facts_module.edition_facts()
-    tabs = facts_module.organisation_settings_tabs()
+    owner = facts_module.owner_sections(billing=False, developer=True)
+    operator = facts_module.operator_sections(session_mode=False, cloud_sync_on=False)
 
     assert facts.startswith(facts_module.ORGANISATION_EDITION)
     assert "work accounts" in facts and "no plans, credits or billing" in facts
-    assert f"Settings has these tabs: {', '.join(tabs)}." in facts
-    assert "There is no Billing, Plans or Team Management tab." in facts
+    assert f"Settings has these sections: {', '.join(owner)}." in facts
+    assert f"The install's operator also has: {', '.join(operator)}." in facts
+    assert "There is no Billing, Plans or Team Management section." in facts
     assert "local edition" not in facts and "hosted edition" not in facts
 
 
-def test_an_organisations_tabs_are_the_hosted_ones_less_billing_and_the_widget_sdk():
+def test_an_organisations_sections_are_the_hosted_ones_less_billing():
+    """PRD-293 §4.1, D20: an organisation's owner has the Developer group and no Billing; its operator has the
+    Platform group, without Session mode (the local edition's)."""
     from modules.context.sections import product_facts as facts_module
 
-    tabs = facts_module.organisation_settings_tabs()
+    owner = facts_module.owner_sections(billing=False, developer=True)
+    operator = facts_module.operator_sections(session_mode=False, cloud_sync_on=False)
 
-    assert "Billing" not in tabs and "Widget SDK" not in tabs and "Profile" not in tabs
-    assert {"Webhooks", "API keys", "Models"} <= set(tabs)
-    assert [tab for tab in facts_module.hosted_settings_tabs() if tab not in {"Billing", "Widget SDK"}] == list(tabs)
+    assert "Billing" not in owner and "Profile" in owner
+    assert {"Webhooks", "API keys", "Widget", "Models"} <= set(owner)
+    assert [name for name in facts_module.owner_sections(billing=True, developer=True) if name != "Billing"] == list(owner)
+    assert "Session mode" not in operator and operator[-1] == "About"

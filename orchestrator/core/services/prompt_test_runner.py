@@ -21,7 +21,9 @@ worker then runs ``run_test``:
    have landed (at most ``USAGE_SETTLE_SECONDS``), and ``finished_at`` is set.
 
 A case whose call fails (or does not answer within ``CALL_TIMEOUT_SECONDS``, or cannot be built) fails that
-case for that version with one plain sentence, and the run goes on. A run has ``RUN_TIME_LIMIT`` from when it
+case for that version with one plain sentence, and the run goes on. A plan that breaks after the claim ends the
+run ``failed`` (``RUN_BROKE``), so it never stays ``running``. Once the run's row is gone or no longer running
+(``record_progress`` matches no row), the cases stop and no further model call is made. A run has ``RUN_TIME_LIMIT`` from when it
 was started; one a restart stopped is closed by ``prompt_run_reads.close_stopped_runs``. The job is tried
 once (``max_attempts=1``): a run that spends money is never run again on its own. ``run_test`` never raises.
 """
@@ -160,6 +162,18 @@ def _plan(db: Session, run_id: UUID, workspace_id: str) -> Optional[RunPlan]:
                    one_version=draft.id == live.id)
 
 
+def _planned(db: Session, run_id: UUID, workspace_id: str) -> Optional[RunPlan]:
+    """The claimed run's plan; a plan that breaks (a call site's model read, its route) ends the run ``failed``
+    with ``RUN_BROKE`` and answers None, so the run never stays ``running`` and blocks the prompt's next start."""
+    try:
+        return _plan(db, run_id, workspace_id)
+    except Exception:
+        logger.exception("[prompt-test] run %s: its plan could not be made", run_id)
+        db.rollback()
+        _end(db, run_id, RUN_FAILED, RUN_BROKE)
+        return None
+
+
 def claim_run(run_id: UUID, workspace_id: str) -> Optional[RunPlan]:
     """Move a queued run to running and read its plan; None when it is not queued any more or cannot run."""
     db = _open_session()
@@ -170,7 +184,7 @@ def claim_run(run_id: UUID, workspace_id: str) -> Optional[RunPlan]:
             .values(state=RUN_RUNNING), execution_options=_NO_SYNC,
         ).rowcount
         db.commit()
-        return _plan(db, run_id, workspace_id) if claimed else None
+        return _planned(db, run_id, workspace_id) if claimed else None
     finally:
         db.close()
 
@@ -185,14 +199,17 @@ def totals(results: Sequence[Mapping[str, Any]]) -> Dict[str, int]:
             "live_passed": count("live", True), "live_failed": count("live", False)}
 
 
-def record_progress(run_id: UUID, results: Sequence[Mapping[str, Any]]) -> None:
-    """The results so far and their totals, on a run that is still running."""
+def record_progress(run_id: UUID, results: Sequence[Mapping[str, Any]]) -> bool:
+    """The results so far and their totals, on a run that is still running; False when there is no such run
+    any more (it was closed, or its draft deleted and the run with it): the runner then stops."""
     db = _open_session()
     try:
-        db.execute(update(SystemPromptTestRun)
-                   .where(SystemPromptTestRun.id == run_id, SystemPromptTestRun.state == RUN_RUNNING)
-                   .values(results=list(results), **totals(results)), execution_options=_NO_SYNC)
+        statement = (update(SystemPromptTestRun)
+                     .where(SystemPromptTestRun.id == run_id, SystemPromptTestRun.state == RUN_RUNNING)
+                     .values(results=list(results), **totals(results)))
+        recorded = db.execute(statement, execution_options=_NO_SYNC).rowcount
         db.commit()
+        return bool(recorded)
     finally:
         db.close()
 
@@ -264,10 +281,14 @@ async def run_case(plan: RunPlan, case: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 async def _run_cases(plan: RunPlan) -> None:
+    """Each case in turn, its result recorded; stops, making no further model call, once the run is gone or
+    no longer running."""
     results: Tuple[Dict[str, Any], ...] = ()
     for case in plan.cases:
         results = (*results, await run_case(plan, case))
-        await asyncio.to_thread(record_progress, plan.run_id, results)
+        if not await asyncio.to_thread(record_progress, plan.run_id, results):
+            logger.info("[prompt-test] run %s is gone or no longer running: its cases stop", plan.run_id)
+            return
 
 
 async def run_test(run_id: UUID, workspace_id: str) -> None:

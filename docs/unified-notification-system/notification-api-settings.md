@@ -158,7 +158,7 @@ The available code exposes auto-reporting reads and updates through tool handler
 
 Auto-reporting settings are loaded and updated by `workspace_id`: the service queries `Workspace.id` and reads or writes the `settings.auto_reporting` value. The supplied implementation therefore establishes workspace-level settings storage. [orchestrator/core/services/auto_reporting.py:58-70](), [orchestrator/core/services/auto_reporting.py:73-96]()
 
-The supplied files do not establish user-specific notification preference behavior or the workspace/user scoping rules of `/api/notifications` and `/api/notification-preferences`. Do not infer those rules from the workspace-scoped auto-reporting settings or from the separate activity Needs-you endpoint.
+The supplied files do not establish user-specific notification preference behavior or the workspace/user scoping rules of `/api/notifications` and `/api/notification-preferences`. Do not infer those rules from the workspace-scoped auto-reporting settings or from the separate activity Needs-you endpoint. The scoping rule itself (which events a person sets for themselves, and which an owner or admin sets for the whole workspace) is described in [NotificationDispatcher](notificationdispatcher.md).
 
 ### Auto-reporting API/tool flow: natural-language concepts to code entities
 
@@ -192,6 +192,7 @@ The supplied KPI router provides pre-aggregated Command Centre metrics. It is mo
 | Endpoint | Data returned / calculation |
 |---|---|
 | `GET /api/kpi/cost-tracker` | Period spend, daily spend trend, top three agents by cost, and percentage change versus the preceding period. Supported periods are `1d`, `7d`, `30d`, and `90d`; default is `30d`. [orchestrator/api/kpi_api.py:35-40](), [orchestrator/api/kpi_api.py:45-137]() |
+| `GET /api/kpi/daily-spend` | System admins only. The daily spend limit in force (`limit_usd`, null when none is set), where it comes from (`limit_source`: `setting` for `llm_cost_audit.spend_ceiling_usd`, `environment` for `SPEND_CEILING_USD`, or null), the workspace's spend so far in the spend day (`spent_today_usd`), and the day's start and end in UTC (`spend_day_started_at`, `spend_day_ends_at`). [orchestrator/services/daily_spend_guard.py]() |
 | `GET /api/kpi/agent-performance` | Per-agent task totals, completed-task success rate, and average completion time for done tasks. Results are filtered by workspace and selected period. [orchestrator/api/kpi_api.py:147-197]() |
 | `GET /api/kpi/playbook-metrics` | A frontend hook requests this endpoint and expects playbook run counts, success percentages, and average durations. The backend implementation is not present in the supplied excerpt. [frontend/hooks/use-kpi-api.ts:32-42](), [frontend/hooks/use-kpi-api.ts:73-80]() |
 

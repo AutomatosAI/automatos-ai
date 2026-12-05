@@ -7,7 +7,7 @@
   that cannot run with their fix. The doctrine anchors and the contract opener are still there.
 - The persona's default no longer offers help "choosing models" or installing models, and a row still
   holding the default as it shipped (doctrine-free, or with either doctrine block) is lifted to the new one.
-- The Settings tab Auto names is "Models".
+- The Settings section Auto names is "Models".
 
 Pure and LLM-free: the seed is read as text, the persona backfill runs over plain rows.
 """
@@ -104,7 +104,7 @@ def test_a_row_on_the_shipped_default_is_lifted_to_the_new_one(held):
     assert seed._backfill_auto_persona(row) == "current"
 
 
-def test_the_settings_tab_auto_names_is_models():
-    from modules.context.sections.product_facts import SETTINGS_TABS
+def test_the_settings_section_auto_names_is_models():
+    from modules.context.sections.product_facts import WORKSPACE_SECTIONS
 
-    assert "Models" in SETTINGS_TABS and "Model keys" not in SETTINGS_TABS
+    assert "Models" in WORKSPACE_SECTIONS and "Model keys" not in WORKSPACE_SECTIONS

@@ -4,7 +4,8 @@
   (422, one sentence) when the prompt has no live version, the version is the live one or is not a draft,
   the prompt has no cases or more than ``MAX_CASES_PER_RUN``, or the call site's model is not set or not
   allowed; and (409) while another run of the prompt is queued or running: one at a time per prompt, held
-  by the database (``RUN_ONE_ACTIVE_INDEX``). A started run is ``queued`` and its job is queued in the same
+  by the database (``RUN_ONE_ACTIVE_INDEX``). The prompt is locked first, then the run made ready, so the live
+  version it is compared with is the one live when it is written. A draft deleted meanwhile answers 404. A started run is ``queued`` and its job is queued in the same
   transaction (``prompt_test_runner.queue_run``); the request returns at once.
 * **Estimate** (D13) says what a start would do, before it starts: the cases, the model calls (each case
   answered with both versions; each expectation judged for both, at most) and the two models. The cost is
@@ -31,6 +32,7 @@ from core.llm.call_map import Route
 from core.models.system_prompts import (
     RUN_ACTIVE_STATES,
     RUN_DONE,
+    RUN_ONE_ACTIVE_INDEX,
     RUN_QUEUED,
     VERSION_DRAFT,
     PromptRunEstimate,
@@ -47,6 +49,7 @@ from core.services.prompt_versions import (
     CONFLICT,
     NOT_FOUND,
     UNPROCESSABLE,
+    VERSION_NOT_FOUND,
     PromptChangeRefused,
     find_prompt,
     find_version,
@@ -122,12 +125,26 @@ def _active_run(db: Session, prompt_id: UUID) -> Optional[SystemPromptTestRun]:
             .first())
 
 
+def _clash_refusal(db: Session, clash: IntegrityError, version_id: UUID) -> Optional[PromptChangeRefused]:
+    """What a refused insert of a run means, after its rollback: another run holds the one-active-run index
+    (409), or the draft is gone (404); None for any other clash, which the caller raises as it is."""
+    diag = getattr(getattr(clash, "orig", None), "diag", None)
+    if getattr(diag, "constraint_name", None) == RUN_ONE_ACTIVE_INDEX or RUN_ONE_ACTIVE_INDEX in str(clash.orig):
+        return _refused(CONFLICT, ALREADY_RUNNING)
+    if db.get(SystemPromptVersion, version_id) is None:
+        return _refused(NOT_FOUND, VERSION_NOT_FOUND)
+    return None
+
+
 def start_run(db: Session, prompt_id: UUID, version_id: UUID,
               who: admin_audit.AdminRequest) -> SystemPromptTestRun:
-    """A queued run of the draft against the live version, its job queued with it; it runs in the background."""
+    """A queued run of the draft against the live version, its job queued with it; it runs in the background.
+
+    The prompt is locked before the run is made ready, so a Make live or a delete of the draft (which take the
+    same lock) cannot slip between reading the live version and writing the run."""
     close_stopped_runs(db, prompt_id)
+    find_prompt(db, prompt_id, lock=True)  # two starts of one prompt take turns; Make live and delete wait
     ready = ready_run(db, prompt_id, version_id, who.workspace_id)
-    find_prompt(db, prompt_id, lock=True)  # two starts of one prompt take turns
     if _active_run(db, prompt_id) is not None:
         raise _refused(CONFLICT, ALREADY_RUNNING)
     run = SystemPromptTestRun(
@@ -140,7 +157,10 @@ def start_run(db: Session, prompt_id: UUID, version_id: UUID,
         db.flush()
     except IntegrityError as clash:
         db.rollback()
-        raise _refused(CONFLICT, ALREADY_RUNNING) from clash
+        refusal = _clash_refusal(db, clash, version_id)
+        if refusal is None:
+            raise
+        raise refusal from clash
     queue_run(db, run.id, ready.workspace_id)
     db.commit()
     db.refresh(run)

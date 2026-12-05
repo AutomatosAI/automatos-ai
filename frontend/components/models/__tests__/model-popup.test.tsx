@@ -248,7 +248,7 @@ describe('the owner limit in the footer (US-401)', () => {
     await row('claude-sonnet')
     expect(screen.getByTestId('workspace-limited')).toHaveTextContent(WORKSPACE_LIMITED)
     const link = screen.getByRole('link', { name: CHANGE_THE_LIST })
-    expect(link).toHaveAttribute('href', '/settings?tab=models#model-limit')
+    expect(link).toHaveAttribute('href', '/settings/models#model-limit')
   })
 
   it('gives anyone else the line without the link', async () => {

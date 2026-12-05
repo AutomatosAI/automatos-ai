@@ -6,12 +6,16 @@
 * A slug with no contract raises ``KeyError``.
 * Each process keeps a read for ``PROMPT_CACHE_SECONDS``: within it the store is not read again; after
   it, or after ``clear_cache``, it is.
+* A read that went to the store before a change and returns after the change cleared the cache answers its own
+  caller but never writes its old text into the cache: two reads interleaved on two threads.
 
 PURE: the store read is replaced; no database.
 """
 from __future__ import annotations
 
 import logging
+import threading
+from types import SimpleNamespace as NS
 
 import pytest
 from sqlalchemy.exc import OperationalError
@@ -115,3 +119,65 @@ def test_live_prompt_reads_through_the_process_registry(reads, monkeypatch):
     monkeypatch.setattr(registry_module, "prompt_registry", PromptRegistry())
 
     assert registry_module.live_prompt(SLUG).version == 4
+
+
+OLD, NEW = ("Route {message} among {available_routes}{semantic_hint}. Old.", 1), (
+    "Route {message} among {available_routes}{semantic_hint}. New.", 2)
+WAIT_SECONDS = 5
+
+
+@pytest.fixture
+def slow_store(monkeypatch):
+    """The store holds ``state.saved``; the read on the thread named ``early`` answers what was saved when it
+    began, and returns only once ``state.release`` is set (it went to the store before a change committed)."""
+    state = NS(saved=OLD, loads=[], in_store=threading.Event(), release=threading.Event())
+
+    def _load(slug):
+        seen = state.saved
+        state.loads.append((threading.current_thread().name, seen))
+        if threading.current_thread().name == "early":
+            state.in_store.set()
+            assert state.release.wait(WAIT_SECONDS), "the early read was never released"
+        return seen
+
+    monkeypatch.setattr(registry_module, "_load_live_version", _load)
+    return state
+
+
+def _early_read(registry, answers):
+    reader = threading.Thread(target=lambda: answers.append(registry.live(SLUG)), name="early")
+    reader.start()
+    return reader
+
+
+def _change(state, registry):
+    """A change committed and this process cleared the slug, as ``prompt_versions`` does after a commit."""
+    assert state.in_store.wait(WAIT_SECONDS), "the early read never reached the store"
+    state.saved = NEW
+    registry.clear_cache(SLUG)
+
+
+def test_a_read_in_flight_across_a_change_does_not_overwrite_a_fresh_read(slow_store):
+    registry, answers = PromptRegistry(clock=_Clock()), []
+    early = _early_read(registry, answers)
+    _change(slow_store, registry)
+
+    fresh = registry.live(SLUG)  # the second read starts after the clear and caches the new text
+    slow_store.release.set()
+    early.join(WAIT_SECONDS)
+
+    assert [a.version for a in answers] == [1] and fresh.version == 2
+    assert registry.live(SLUG) == LivePrompt(slug=SLUG, text=NEW[0], version=2)
+    assert len(slow_store.loads) == 2, "the new text came from the cache: the early read did not replace it"
+
+
+def test_a_read_in_flight_across_a_change_leaves_the_cache_empty(slow_store):
+    registry, answers = PromptRegistry(clock=_Clock()), []
+    early = _early_read(registry, answers)
+    _change(slow_store, registry)
+    slow_store.release.set()
+    early.join(WAIT_SECONDS)
+
+    assert [a.text for a in answers] == [OLD[0]]
+    assert registry.live(SLUG).version == 2
+    assert [seen for _thread, seen in slow_store.loads] == [OLD, NEW], "the next read went to the store"

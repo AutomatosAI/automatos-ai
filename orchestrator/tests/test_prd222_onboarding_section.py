@@ -303,7 +303,7 @@ def test_doctrine_point_2_shopify_two_step_sync_truth():
     out = _render_stage("proposal")
     low = out.lower()
     assert "two-step" in low
-    assert "settings → widget sdk" in low  # the Site appears here
+    assert "settings → widget → sync" in low  # the Site appears here
     assert "knowledge graph" in low        # sync unlocks it (canonical term)
     assert "sync" in low
 
@@ -348,7 +348,7 @@ def test_doctrine_point_7_exact_stage_vocabulary_listed():
 def test_doctrine_present_in_source_for_grep_gate():
     # The acceptance gate greps the section file directly.
     for needle in (
-        "connect card", "Composio", "Widget SDK", "Knowledge Graph",
+        "connect card", "Composio", "Settings → Widget → sync", "Knowledge Graph",
         "platform_scan_business_site", "marketplace-first", "no CSVs",
         "you're on Basic while we set up", "not_started", "skipped",
     ):

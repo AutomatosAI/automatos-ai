@@ -13,10 +13,10 @@ import { InlineHelp } from '@/components/ui/help-tooltip'
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import type { AgentModelConfig } from '../../draft/settings-draft'
-import { READABLE_CLASS } from '../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 import { ADVANCED_TITLE } from './model-copy'
 import { MODEL_SETTINGS, formatSetting, settingValue, type ModelSetting } from './model-settings-model'
-import { ReadOnlyValue } from '../../tab-parts'
+import { ReadOnlyValue } from '@/components/shared/page/page-parts'
 
 export interface ModelSettingsProps {
   readonly config: AgentModelConfig

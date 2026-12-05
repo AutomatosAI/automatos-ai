@@ -49,7 +49,7 @@ vi.mock('@/components/activity/report-viewer', () => ({
 }))
 
 import ActivityTab from '../../activity-tab'
-import { READABLE_CLASS } from '../../../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 
 const PERFORMANCE = {
   success_rate: 96.4, average_response_time: 3.8, total_tasks: 1284, completed_tasks: 1238, failed_tasks: 46,

@@ -119,7 +119,7 @@ The routes below keep Answerer.
 | `POST /api/proactive/suggestions/{suggestion_id}/start` `{via?}` | Answerer | `{suggestion, opens}`; `opens` is `{type: 'board_task', board_task_id}` or `{type: 'chat', suggestion_id}` | 404 `not_found`; 409 `already_started`, `already_hidden`, `expired`, `not_available`, `spend_ceiling`; 503 `unavailable` |
 | `POST /api/proactive/suggestions/{suggestion_id}/hide` `{reason?, via?}` | Answerer; the addressee, or an owner or admin | `{suggestion}` | 403 `not_yours`; 404 `not_found`; 409 `already_started`, `expired`; 503 `unavailable` |
 | `GET /api/proactive/runs?since=&limit=` | `workspace:manage` | `{runs}` since `since` (7 days default), 200 default, 500 max | 404 `no_workspace`, 503 `unreadable` |
-| `GET /api/proactive/settings` | `workspace:manage` | `{enabled, caps, platform_caps, effective_mode}` | 404 `no_workspace`, 409 `caps_stored_wrong`, 503 `settings_unreadable` |
+| `GET /api/proactive/settings` | `members:read` (editors and viewers read it for Settings → Auto, read-only) | `{enabled, caps, platform_caps, effective_mode}` | 404 `no_workspace`, 409 `caps_stored_wrong`, 503 `settings_unreadable` |
 | `PUT /api/proactive/settings` `{enabled?, caps?}` | `workspace:manage` | `{enabled, caps, platform_caps}`; audited | 422 `caps_looser`, `caps_wrong`; 503 `settings_unavailable` |
 | `GET /api/proactive/me` | `members:read` | `{paused, quiet_start, quiet_end, timezone, effective_mode}` | 403 `no_person`, 503 `settings_unreadable` |
 | `PUT /api/proactive/me` `{paused?, quiet_start?, quiet_end?, timezone?}` | `members:read` | `{paused, quiet_start, quiet_end, timezone}`; audited | 422 on a partial or equal pair of times; 403 `no_person`; 503 `settings_unavailable` |

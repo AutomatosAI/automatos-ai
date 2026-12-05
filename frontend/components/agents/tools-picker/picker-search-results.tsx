@@ -6,8 +6,8 @@
  */
 import type { ReactNode } from 'react'
 
-import { TileGrid } from '@/components/agents/page/tab-layout'
-import type { TileSize } from '@/components/agents/page/tab-layout'
+import { TileGrid } from '@/components/shared/page/columns'
+import type { TileSize } from '@/components/shared/page/columns'
 import { cn } from '@/lib/utils'
 import type { PickerApp } from './agent-tool'
 import { NO_MATCHES, SEARCHING, SEARCH_FAILED, SEARCH_HINT } from './picker-copy'

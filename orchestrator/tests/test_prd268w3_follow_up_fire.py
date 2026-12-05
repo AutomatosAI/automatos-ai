@@ -202,6 +202,7 @@ def team(engine, new_session, monkeypatch):
     monkeypatch.setattr(database, "SessionLocal", new_session)
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: team.mode["value"] if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: team.mode["value"])
     monkeypatch.setattr(ContextService, "build_context", build_context)
     monkeypatch.setattr(follow_up_fire, "heartbeat_llm", lambda workspace_id, agent_id: team.llm)
     monkeypatch.setattr(follow_up_fire, "deliver_run", deliver)

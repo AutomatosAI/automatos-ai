@@ -84,3 +84,9 @@ fd24cdf0e35909735c7279fe7f5b287949edbfb3:orchestrator/tests/test_prd288_w3_recor
 # after `key:`, which generic-api-key reads as a key and its value. It is a fixture id, not a secret. A later
 # commit of the same pull request moved it into a plainly named constant; the first wording lives only here.
 87dc51362544b567af5f7ae8ffdc4ecc7c77b412:frontend/components/settings/modules/__tests__/module-brings.test.tsx:generic-api-key:54
+# 2026-12-05, PRD-293 Wave 2: two test constants. One named a neighbouring settings row and one named an
+# environment variable made up for the test; each had a name that generic-api-key reads as a credential and
+# a value long enough to pass its entropy bar. Neither is a secret. Both were renamed in a later commit of
+# the same pull request; the first wording lives only in these two commits.
+d2a3f53f7e9840d6ec5b9c5bc40729e493ef2c36:orchestrator/tests/test_prd293_us413_reset_one_row_realdb.py:generic-api-key:25
+54e6f81508ba15cac07e58955dbece6ebd3dfb38:orchestrator/tests/test_prd293_us201_value_source.py:generic-api-key:37

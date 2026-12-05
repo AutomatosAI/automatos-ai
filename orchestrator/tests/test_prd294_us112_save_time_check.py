@@ -3,7 +3,8 @@
 * A version that drops a declared name is refused with "This version drops {name}. It cannot be made live.";
   one that adds a name the contract does not know with "This version adds {name}, which the code does not
   fill in."; braces that are not a plain ``{identifier}`` (a JSON example, ``{{``) are never refused.
-* A text longer than ``PROMPT_TEXT_MAX_CHARS`` (four times the longest default the code sends) is refused.
+* A text longer than ``PROMPT_TEXT_MAX_CHARS`` (four times the longest default the code sends) is refused, and
+  so is a blank one (empty once stripped), on save and on Make live, for a prompt that declares no names too.
 * Save refuses with 422 and stores nothing; Make live runs the same check on a draft saved before, and the
   version live before stays live.
 * The routes answer each prompt's declared names, for the screen's chips, and the length limit.
@@ -135,3 +136,34 @@ def test_the_routes_answer_the_declared_names_and_the_limit(api):  # noqa: F811
     assert one["max_chars"] == PROMPT_TEXT_MAX_CHARS
     listed = [item for item in api.client.get(BASE).json() if item["slug"] == SLUG]
     assert [item["placeholders"] for item in listed] == [sorted(get_contract(SLUG).placeholders)]
+
+
+# --------------------------------------------------------------------------- a blank text
+
+NO_NAMES = "auto-tools"  # declares no names, so only the blank check refuses a blank text
+BLANKS = ["", " ", "\n\t  \n"]
+
+
+@pytest.mark.parametrize("blank", BLANKS)
+def test_a_blank_text_is_refused_with_one_sentence_even_where_no_names_are_declared(blank):
+    assert not get_contract(NO_NAMES).placeholders
+    assert refusal_for(NO_NAMES, blank) == prompt_check.BLANK_TEXT
+    assert refusal_for(SLUG, blank) == prompt_check.BLANK_TEXT
+
+
+def test_save_refuses_a_blank_text_and_stores_nothing(api):  # noqa: F811
+    prompt = stored_prompt(api.db, slug=NO_NAMES)
+    settle(api.db)
+    resp = _save(api, prompt.id, " \n ")
+    assert (resp.status_code, resp.json()["detail"]) == (422, prompt_check.BLANK_TEXT)
+    assert versions(api.db, prompt.id) == [(1, "active")]
+
+
+def test_make_live_refuses_a_blank_draft_saved_before_and_the_live_version_stays(api):  # noqa: F811
+    prompt = stored_prompt(api.db, slug=NO_NAMES,
+                           versions=[(get_contract(NO_NAMES).default, "active"), ("  \n", "draft")])
+    settle(api.db)
+    resp = api.client.post(f"{BASE}/{prompt.id}/versions/{version_id(api.db, prompt.id, 2)}/activate",
+                           json={"reason": REASON})
+    assert (resp.status_code, resp.json()["detail"]) == (422, prompt_check.BLANK_TEXT)
+    assert versions(api.db, prompt.id) == [(1, "active"), (2, "draft")]

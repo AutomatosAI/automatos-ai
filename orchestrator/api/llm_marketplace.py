@@ -34,6 +34,7 @@ from core.models.openrouter_cache import OpenRouterModelCache
 from core.llm import own_server_models as own_server
 from core.llm import providers as registry
 from core.llm.list_prices import list_rates
+from core.llm.reasoning_request import level_reaches
 from core.services.model_facts import facts_out
 from services import model_catalog_read as catalog_read
 from services.model_choice import PURPOSE_LIST, PURPOSES, ModelChoice
@@ -90,6 +91,9 @@ class LLMModelOut(BaseModel):
     input_modalities: Optional[List[str]] = None
     supports_json_mode: Optional[bool] = None
     supports_reasoning: Optional[bool] = None
+    # PRD-293 US-205: Auto's thinking level reaches this route and model (reasoning_request.level_reaches,
+    # the rule the call itself follows); the dial is locked at Off where it does not
+    takes_thinking_level: bool = False
     # PRD-287 US-301: can this workspace call it now, and who pays (None while it cannot). On the
     # catalogue only: can it be chosen for the purpose asked, why not, and a note that does not bar it (D6).
     callable: bool = False
@@ -221,6 +225,8 @@ def _model_to_out(
         terms_note=spec.terms_note if spec else None,
         rate_limit_note=spec.rate_limit_note if spec else None,
         **facts_out(m),
+        takes_thinking_level=level_reaches(m.serving_provider, m.model_id,
+                                           getattr(m, "supports_reasoning", None) is True),
         **_access_out(m.serving_provider, available_providers, choice),
     )
 

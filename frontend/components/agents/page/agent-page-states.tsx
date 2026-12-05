@@ -12,13 +12,14 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 
+import { READABLE_CLASS, TAB_BODY_CLASS } from '@/components/shared/page/columns'
+import { RETRY } from '@/components/shared/page/page-copy'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ROSTER_HREF } from '@/lib/agents/agent-address'
 import {
-  FAILED_BODY, FAILED_TITLE, GO_TO_ROSTER, LOADING_AGENT, NOT_FOUND_BODY, NOT_FOUND_TITLE, RETRY,
+  FAILED_BODY, FAILED_TITLE, GO_TO_ROSTER, LOADING_AGENT, NOT_FOUND_BODY, NOT_FOUND_TITLE,
 } from './agent-page-copy'
-import { READABLE_CLASS, TAB_BODY_CLASS } from './tab-layout'
 
 const SKELETON_FIELD_OPACITIES = [1, 0.7, 0.45] as const
 

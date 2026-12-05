@@ -44,6 +44,7 @@ class DiscordDriver(ChannelDriver):
     required_config = (
         ("bot_token", "Bot Token", "From Discord developer portal"),
     )
+    account_keys = ("username",)  # the bot user /users/@me names
 
     async def verify(self, *, workspace_id: str, config: Mapping[str, Any]) -> VerifyResult:
         token = str(config.get("bot_token") or "").strip()

@@ -24,22 +24,15 @@ WIDGET_CHAT_NOTE = (
 logger = logging.getLogger(__name__)
 
 # The stored prompts Auto's chat prompt is built from (PRD-294 §4.2). ``AutomatosPersonality`` reads
-# each where it uses it, on the event loop; they are read here first, in the worker thread, so that
-# build finds every one in the registry's cache and makes no database read of its own.
+# each where it uses it, on the event loop; they are read first in a worker thread
+# (``prompt_registry.prompts_read_off_loop``), and the build answers each from that read: no store read
+# on the event loop, even when the cache's life ends between the read and the build.
+_EXECUTION_POLICY_SLUG = "auto-execution-policy"
 _CHAT_SLUGS = (
     "chatbot-friendly", "chatbot-professional", "chatbot-technical", "auto-base", "auto-tools",
     "auto-platform-skill", "auto-memory-rules", "auto-what-i-avoid", "auto-owner-rules", "auto-how-i-respond",
+    _EXECUTION_POLICY_SLUG,
 )
-_EXECUTION_POLICY_SLUG = "auto-execution-policy"
-
-
-def _read_chat_prompts():
-    """Read Auto's chat prompts into the registry's cache; returns the execution policy's live prompt."""
-    from core.services.prompt_registry import live_prompt
-
-    for slug in _CHAT_SLUGS:
-        live_prompt(slug)
-    return live_prompt(_EXECUTION_POLICY_SLUG)
 
 
 class IdentitySection(BaseSection):
@@ -62,16 +55,16 @@ class IdentitySection(BaseSection):
     async def render(self, ctx: SectionContext) -> str:  # noqa: C901
         """Build the identity block for the system prompt.
 
-        The stored prompt it sends (PRD-294 §4.2: "auto-execution-policy" in chat, "agent-identity"
-        elsewhere) is read live for each build, in a worker thread: on a cache miss the read goes
-        to the database.
+        The stored prompt it sends (PRD-294 §4.2: "auto-execution-policy" and Auto's chat prompts in
+        chat, "agent-identity" elsewhere) is read live for each build, in a worker thread: on a cache
+        miss the read goes to the database, never on the event loop.
         """
         try:
-            from core.services.prompt_registry import live_prompt
+            from core.services.prompt_registry import live_prompt, prompts_read_off_loop
 
             if ctx.kwargs.get("personality"):
-                execution_policy = await asyncio.to_thread(_read_chat_prompts)
-                return self._build_chatbot_identity(ctx, execution_policy.text)
+                async with prompts_read_off_loop(_CHAT_SLUGS) as read:
+                    return self._build_chatbot_identity(ctx, read[_EXECUTION_POLICY_SLUG].text)
             agent_identity = await asyncio.to_thread(live_prompt, "agent-identity")
             return self._build(ctx, agent_identity.text)
         except Exception:

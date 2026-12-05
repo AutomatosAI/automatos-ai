@@ -171,7 +171,7 @@ In a multi-worker deployment, any uvicorn worker may handle a request that chang
 
 `start_schedule_reconcile` returns `False` if no running scheduler is supplied. Otherwise, it registers `_tick` as an interval job with `max_instances=1` and `coalesce=True`, then runs an initial pass immediately. `_tick` resolves the unified scheduler at call time when one was not passed, and catches exceptions so a failed reconciliation pass does not kill the job. [orchestrator/services/schedule_reconcile.py:58-90]()
 
-A reconciliation pass runs `ScheduledTaskService.reconcile_with_scheduler` along with heartbeat, playbook, and social-post reconciliation. The pass opens and closes its own database session unless a session is passed in. [orchestrator/services/schedule_reconcile.py:36-55]()
+A reconciliation pass runs `ScheduledTaskService.reconcile_with_scheduler` along with agent heartbeat, orchestrator heartbeat, playbook, and social-post reconciliation. The pass opens and closes its own database session unless a session is passed in. [orchestrator/services/schedule_reconcile.py:36-55]()
 
 ### Scheduled-task reconciliation behavior
 
@@ -183,6 +183,7 @@ For one-shot tasks, an expired schedule more than the grace interval in the past
 |---|---|---|
 | Scheduled tasks | `agent_scheduled_tasks` | `scheduled_task_<id>` [orchestrator/services/schedule_reconcile.py:10-14]() |
 | Agent heartbeats | `agents.configuration.heartbeat` | `agent_hb_<id>` [orchestrator/services/schedule_reconcile.py:10-15]() |
+| Orchestrator heartbeats | `workspaces.settings.orchestrator.heartbeat` | `orch_hb_<workspace id>`: a saved change, a switch-off included, applies within one pass; each fire reads the saved block [orchestrator/services/heartbeats/orchestrator_schedule.py]() |
 | Cron playbooks | `workflow_recipes.schedule_config` | `playbook_cron_<id>` [orchestrator/services/schedule_reconcile.py:15-17]() |
 | Scheduled social posts | `social_posts` | `social-publish-<id>` [orchestrator/services/schedule_reconcile.py:18-19]() |
 

@@ -1,7 +1,9 @@
 /**
  * PRD-294 US-203 (§4.5) — a prompt's test runs are read and started through apiClient under
  * `/api/admin/prompts/{id}/runs`: the estimate (GET, the draft as `version_id`), a start (POST, the draft in the
- * body), the list (GET) and one run (GET); the answer is handed back as it came.
+ * body), the list (GET) and one run (GET); the answer is handed back as it came, with the name of the person who
+ * started it (`started_by_name`, null for the system). A prompt's versions and its changes come back with the
+ * names of the people who saved and made them (`created_by_name`, `made_by_name`).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -11,9 +13,13 @@ vi.mock('@/lib/api-client', () => ({ apiClient: { request } }))
 import {
   estimateTestRun,
   getTestRun,
+  listChanges,
   listTestRuns,
+  listVersions,
   startTestRun,
+  type PromptChange,
   type PromptTestEstimate,
+  type PromptVersion,
   type PromptTestRun,
   type PromptTestRunSummary,
 } from '../system-prompts'
@@ -27,6 +33,7 @@ const SUMMARY: PromptTestRunSummary = {
   live_version_number: 1,
   route: { service: 'planner', provider: 'openai', model: 'model-a' },
   started_by: 7,
+  started_by_name: 'Ana Silva',
   started_at: '2026-12-05T10:00:00',
   finished_at: null,
   error: null,
@@ -81,5 +88,62 @@ describe('test runs', () => {
     request.mockResolvedValue(RUN)
     await expect(getTestRun('p1', 'r1')).resolves.toEqual(RUN)
     expect(request).toHaveBeenCalledWith('/api/admin/prompts/p1/runs/r1')
+  })
+})
+
+const VERSION: PromptVersion = {
+  id: 'v2',
+  version_number: 2,
+  content: 'You plan Missions.',
+  change_note: 'Shorter',
+  status: 'draft',
+  created_by: '7',
+  created_by_name: 'Ana Silva',
+  created_at: '2026-12-05T10:00:00',
+  latest_run: SUMMARY,
+}
+
+const SEEDED: PromptVersion = {
+  ...VERSION,
+  id: 'v1',
+  version_number: 1,
+  created_by: 'system',
+  created_by_name: null,
+  latest_run: null,
+}
+
+const CHANGE: PromptChange = {
+  id: 'ch1',
+  action: 'make_live',
+  from_version: 1,
+  to_version: 2,
+  reason: 'Shorter Tasks',
+  made_by: 7,
+  made_by_name: 'Ana Silva',
+  made_at: '2026-12-05T10:05:00',
+  without_test: false,
+}
+
+describe('who made it, by name', () => {
+  it('hands back the name of the person who started a run, and null for the system', async () => {
+    const bySystem: PromptTestRunSummary = { ...SUMMARY, id: 'r2', started_by: null, started_by_name: null }
+    request.mockResolvedValue([SUMMARY, bySystem])
+    const runs = await listTestRuns('p1')
+    expect(runs.map((run) => run.started_by_name)).toEqual(['Ana Silva', null])
+  })
+
+  it('hands back the name of the person who saved each version, and null for a seeded one', async () => {
+    request.mockResolvedValue([VERSION, SEEDED])
+    const versions = await listVersions('p1')
+    expect(request).toHaveBeenCalledWith('/api/admin/prompts/p1/versions')
+    expect(versions.map((version) => version.created_by_name)).toEqual(['Ana Silva', null])
+    expect(versions[0].latest_run?.started_by_name).toBe('Ana Silva')
+  })
+
+  it('hands back the name of the person who made a change', async () => {
+    request.mockResolvedValue([CHANGE, { ...CHANGE, id: 'ch2', made_by: null, made_by_name: null }])
+    const changes = await listChanges('p1')
+    expect(request).toHaveBeenCalledWith('/api/admin/prompts/p1/changes')
+    expect(changes.map((change) => change.made_by_name)).toEqual(['Ana Silva', null])
   })
 })

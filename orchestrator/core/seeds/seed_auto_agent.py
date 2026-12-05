@@ -432,7 +432,7 @@ def seed_auto_agent(db: Session, workspace_id: UUID) -> Agent:
             custom_persona_prompt=_default_persona(),
             model_config=_get_default_model_config(),
             configuration={
-                "thinking_level": "medium",
+                "thinking_level": "off",  # PRD-293 D23: off until the workspace chooses a level
                 "proactive_level": "notify",
                 "communication_style": "balanced",
                 "personality_mode": "friendly",

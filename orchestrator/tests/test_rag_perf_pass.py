@@ -22,6 +22,9 @@ class _FakeQuery:
     def __init__(self, rows):
         self._rows = rows
 
+    def filter(self, *_clauses):
+        return self
+
     def all(self):
         return self._rows
 

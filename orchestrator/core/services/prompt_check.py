@@ -8,7 +8,10 @@ The check reads the plain ``{identifier}`` tokens in the text (``placeholder_nam
 * a version that adds a name the contract does not know is refused, naming it: nothing would fill it,
   and the model would read the braces;
 * every other brace (a JSON example, ``{{``, ``{"agent_id": 1}``) is text and never refused;
-* a text longer than ``PROMPT_TEXT_MAX_CHARS`` is refused.
+* a text longer than ``PROMPT_TEXT_MAX_CHARS`` is refused;
+* a text that is empty once its whitespace is stripped is refused (``BLANK_TEXT``): many prompts declare
+  no names, so the name check alone would let a blank version be saved and made live, and the call site
+  would then send an empty prompt (the registry falls back to the default only when no version is live).
 
 Make live runs the same check, so a version saved before a contract changed cannot go live once it no
 longer fits.
@@ -25,6 +28,7 @@ LONGEST_DEFAULT_CHARS = max(len(contract.default) for contract in CONTRACTS.valu
 PROMPT_TEXT_MAX_CHARS = PROMPT_TEXT_HEADROOM * LONGEST_DEFAULT_CHARS
 
 NOT_READ = "This prompt is not read by the code any more, so it cannot be changed."
+BLANK_TEXT = "This version has no text, and a prompt cannot be empty."
 
 
 def _tokens(names: FrozenSet[str]) -> str:
@@ -41,6 +45,8 @@ def refusal_for(slug: str, text: str) -> Optional[str]:
     """Why ``text`` cannot be a version of ``slug``, in the words the screen shows; None when it fits."""
     if slug not in CONTRACTS:
         return NOT_READ
+    if not text.strip():
+        return BLANK_TEXT
     if len(text) > PROMPT_TEXT_MAX_CHARS:
         return f"This version is {len(text):,} characters long; a prompt holds at most {PROMPT_TEXT_MAX_CHARS:,}."
     declared = get_contract(slug).placeholders
@@ -53,4 +59,4 @@ def refusal_for(slug: str, text: str) -> Optional[str]:
     return " ".join(sentences) or None
 
 
-__all__ = ["NOT_READ", "PROMPT_TEXT_MAX_CHARS", "placeholders_of", "refusal_for"]
+__all__ = ["BLANK_TEXT", "NOT_READ", "PROMPT_TEXT_MAX_CHARS", "placeholders_of", "refusal_for"]

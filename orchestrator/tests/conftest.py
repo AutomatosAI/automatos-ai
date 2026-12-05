@@ -136,6 +136,21 @@ def _reset_stored_prompt_cache():
 
 
 @pytest.fixture(autouse=True)
+def _reset_setting_values():
+    """PRD-293: an install-wide setting's stored row is kept in memory for seconds
+    (core/settings_register/resolver.py), so no test may read another test's row.
+    Like the caches above, only a module already imported."""
+    def _reset():
+        forget = getattr(sys.modules.get("core.settings_register.resolver"), "forget", None)
+        if callable(forget):
+            forget()
+
+    _reset()
+    yield
+    _reset()
+
+
+@pytest.fixture(autouse=True)
 def _generation_guard_reads_clean(request, monkeypatch):
     """PRD-264 ART5-1: every image, video and voice path asks the generation guard
     (core/generation_guard.py) before it calls a provider, and the guard's read is a

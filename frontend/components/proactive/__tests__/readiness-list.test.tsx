@@ -47,7 +47,7 @@ const CALENDAR: ReadinessItem = {
   label: 'Calendar',
   detail: 'No calendar connected.',
   state: 'needs_setup',
-  fix: { label: 'Connect calendar', href: '/settings?tab=integrations' },
+  fix: { label: 'Connect calendar', href: '/settings/channels' },
   needed_by: ['brief'],
 }
 const MICROPHONE: ReadinessItem = { id: 'microphone', label: 'Microphone', detail: 'This browser', state: 'ready', needed_by: ['voice'] }
@@ -96,7 +96,7 @@ describe('ReadinessList rows', () => {
 
   it('draws the fix as an in-app link', () => {
     render(<ReadinessList readiness={readiness()} />)
-    expect(screen.getByRole('link', { name: 'Connect calendar' })).toHaveAttribute('href', '/settings?tab=integrations')
+    expect(screen.getByRole('link', { name: 'Connect calendar' })).toHaveAttribute('href', '/settings/channels')
   })
 
   it.each(['https://evil.example/setup', '//evil.example', 'javascript:alert(1)', '/\\evil.example'])('never links a fix at %s', (href) => {

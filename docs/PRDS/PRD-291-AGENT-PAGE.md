@@ -384,7 +384,7 @@ Wave 3 is two pull requests. The first holds what needed no further decision. Th
 
 ### 4.15 As built in Wave 4
 
-*The shared parts* (`components/agents/page/tab-layout.tsx`; the page's README, "Laying out a tab", is the contract)
+*The shared parts* (`components/shared/page/columns.tsx` since PRD-293 US-401; the page's README, "Laying out a tab", is the contract)
 - **`TabColumns`** draws a tab's main and side columns by wrapping, with no question about the window. The side has a fixed starting width: 22rem on every tab but one, and 28rem for a session agent's tools on Model. The main takes the rest and never less than 55% of the tab. When the main could not keep that share, the side moves to a row of its own, under the main.
   - So the two stand side by side from a tab about 870 pixels wide with the narrower side and about 1,085 with the wider one, and stack below that.
   - Given no side, it draws the main alone, at most 48rem wide, in the same place in the page. A tab whose side comes and goes (Heartbeat when it is switched on, Model when the runtime changes) therefore keeps its main column as it is: what was typed, and the keyboard's focus, stay.

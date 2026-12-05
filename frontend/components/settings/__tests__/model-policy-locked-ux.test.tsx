@@ -231,9 +231,6 @@ describe('Auto\'s model under the install lock (PRD-287 US-303)', () => {
         model_id: 'anthropic/claude-opus-4.6',
         temperature: 0.7,
         max_tokens: 4000,
-        top_p: 1.0,
-        frequency_penalty: 0.0,
-        presence_penalty: 0.0,
         follows_install_default: false,
       },
     }

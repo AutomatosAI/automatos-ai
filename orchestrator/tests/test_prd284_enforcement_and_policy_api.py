@@ -32,7 +32,7 @@ from core.llm.model_policy import check_model_for_agent, check_orchestrator_mode
 from core.llm.model_policy_install import DisallowedModelError
 from core.llm.openrouter_analytics import OpenRouterAnalyticsService
 from core.llm.rerank_manager import RerankManager
-from core.models.core import UserApiKey
+from core.models.core import User, UserApiKey
 from core.models.system_settings import SystemSetting
 from core.services.anthropic_catalog_sync import run_anthropic_sync
 from core.services.openrouter_sync_service import OpenRouterSyncService
@@ -85,6 +85,7 @@ def sqlite_db():
 
     SystemSetting.__table__.create(bind=engine, checkfirst=True)
     UserApiKey.__table__.create(bind=engine, checkfirst=True)
+    User.__table__.create(bind=engine, checkfirst=True)  # a saved setting answers who set it (PRD-293 §4.7)
     Session = sessionmaker(bind=engine)
     db = Session()
     try:
@@ -192,24 +193,15 @@ class TestSystemSettingsWriteChokepoint:
             if method in {"POST", "PUT", "PATCH", "DELETE"}
         }
         assert write_routes == {
-            ("PUT", "/api/system-settings/{setting_id}"),
-            ("POST", "/api/system-settings/"),
             ("POST", "/api/system-settings/bulk-update"),
             ("POST", "/api/system-settings/reset-to-defaults"),
         }
 
-        # 1) PUT /{setting_id} -> 422
-        r_put = client.put(f"/api/system-settings/{s_prov.id}", json={"value": "openai"})
-        assert r_put.status_code == 422
+        # 1) POST /bulk-update of one disallowed row -> 422
+        r_one = client.post("/api/system-settings/bulk-update", json=[{"id": s_prov.id, "value": "openai"}])
+        assert r_one.status_code == 422
 
-        # 2) POST / -> 422
-        r_post = client.post(
-            "/api/system-settings/",
-            json={"category": "system_llm", "key": "provider", "value": "anthropic"},
-        )
-        assert r_post.status_code == 422
-
-        # 3) POST /bulk-update -> 422 AND atomic (temperature not mutated)
+        # 2) POST /bulk-update -> 422 AND atomic (temperature not mutated)
         r_bulk = client.post(
             "/api/system-settings/bulk-update",
             json=[
@@ -221,12 +213,12 @@ class TestSystemSettingsWriteChokepoint:
         sqlite_db.refresh(s_temp)
         assert s_temp.value == "0.7"
 
-        # 4) POST /reset-to-defaults -> 422 when a default_value is disallowed
+        # 3) POST /reset-to-defaults -> 422 when a default_value is disallowed
         r_reset = client.post("/api/system-settings/reset-to-defaults?category=orchestrator_llm")
         assert r_reset.status_code == 422
 
         # Allowed write still succeeds (200)
-        r_ok = client.put(f"/api/system-settings/{s_temp.id}", json={"value": "0.5"})
+        r_ok = client.post("/api/system-settings/bulk-update", json=[{"id": s_temp.id, "value": "0.5"}])
         assert r_ok.status_code == 200
 
     @pytest.mark.asyncio
@@ -397,10 +389,9 @@ class TestRuntimeGatesAndCallerDisposition:
     @pytest.mark.asyncio
     async def test_rerank_manager_disabled_under_lock(self, lock_enabled):
         mgr = RerankManager()
-        mgr._api_key = "cohere-key"
-        mgr._loaded = True
-        assert mgr.is_available() is False
-        res = await mgr.rerank("query", ["doc a", "doc b"], top_n=2)
+        with patch("core.llm.rerank_manager.rerank_key", return_value="cohere-key"):
+            assert mgr.is_available() is False
+            res = await mgr.rerank("query", ["doc a", "doc b"], top_n=2)
         assert [(r.index, r.relevance_score) for r in res] == [(0, 0.0), (1, 0.0)]
 
     @pytest.mark.asyncio
@@ -496,6 +487,15 @@ class TestRuntimeGatesAndCallerDisposition:
 # ---------------------------------------------------------------------------
 
 
+def _prd284_shape(body: dict) -> dict:
+    """The answer without the lock facts PRD-293 US-216 adds beside it (``model_policy_locks``, tested in
+    ``test_prd293_us216_lock_reasons.py``); they are always there."""
+    from core.llm.model_policy_locks import LOCK_FACT_KEYS
+
+    assert set(LOCK_FACT_KEYS) <= set(body)
+    return {key: value for key, value in body.items() if key not in LOCK_FACT_KEYS}
+
+
 class TestModelsPolicyEndpoint:
     def _client(self):
         app = FastAPI()
@@ -518,7 +518,7 @@ class TestModelsPolicyEndpoint:
         monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
         resp = self._client().get("/api/models/policy")
         assert resp.status_code == 200
-        assert resp.json() == {
+        assert _prd284_shape(resp.json()) == {
             "locked": False,
             "provider": None,
             "allowed_models": [],
@@ -530,7 +530,7 @@ class TestModelsPolicyEndpoint:
     def test_policy_endpoint_locked(self, lock_enabled):
         resp = self._client().get("/api/models/policy")
         assert resp.status_code == 200
-        assert resp.json() == {
+        assert _prd284_shape(resp.json()) == {
             "locked": True,
             "provider": "bedrock",
             "allowed_models": [

@@ -84,10 +84,16 @@ describe("Studio's sidebar draws the served menu", () => {
     expect(container.querySelector('.sh-footer a[href="/settings"]')).not.toBeNull()
   })
 
-  it('draws nothing it is not served: a member sees neither Workspace Admin nor Settings', async () => {
-    const { container } = await renderStudio(menuWithout(CORE_MENU, ['admin', 'settings']))
+  it('draws nothing it is not served: a member sees no Workspace Admin, and Settings (PRD-293 §4.4)', async () => {
+    const { container } = await renderStudio(menuWithout(CORE_MENU, ['admin']))
     expect(railHrefs(container)).toEqual(withSubEntryHrefs(CORE_HREFS.filter((h) => h !== '/admin/workspaces')))
     expect(screen.queryByText('Workspace Admin')).toBeNull()
+    expect(container.querySelector('.sh-footer a[href="/settings"]')).not.toBeNull()
+    expect(container.querySelector('a[href="https://docs.automatos.app"]')).not.toBeNull()
+  })
+
+  it('draws no footer entry it is not served', async () => {
+    const { container } = await renderStudio(menuWithout(CORE_MENU, ['settings']))
     expect(container.querySelector('a[href="/settings"]')).toBeNull()
     expect(container.querySelector('a[href="https://docs.automatos.app"]')).not.toBeNull()
   })
@@ -125,11 +131,14 @@ describe("Studio's sidebar draws the served menu", () => {
     expect(current[0]).toHaveClass('sh-item', 'active')
   })
 
-  it('marks Settings active on its sub-pages', async () => {
-    nav.pathname = '/settings/profile'
-    const { container } = await renderStudio(CORE_MENU)
-    expect(container.querySelector('a[href="/settings"]')).toHaveAttribute('aria-current', 'page')
-  })
+  it.each(['/settings/profile', '/settings/api-keys', '/settings/cloud-sync'])(
+    'marks Settings active on its section %s',
+    async (pathname) => {
+      nav.pathname = pathname
+      const { container } = await renderStudio(CORE_MENU)
+      expect(container.querySelector('a[href="/settings"]')).toHaveAttribute('aria-current', 'page')
+    },
+  )
 
   it("shows an entry's alert badge", async () => {
     const { container } = await renderStudio(CORE_MENU, { alerts: { assign: 3, cmd: '!' } })

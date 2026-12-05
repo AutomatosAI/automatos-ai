@@ -20,8 +20,10 @@
 * ``GET /runs?since=`` — the workspace's check-in runs since a time (the last 7 days by
   default), newest first: owners and admins.
 * ``GET /settings`` and ``PUT /settings`` ``{enabled?, caps?}`` — the workspace switch and the
-  §6.9 caps, each cap over its default (owners and admins, the workspace manage permission):
-  ``{enabled, caps, platform_caps}``, and on a ``GET`` also ``effective_mode``. A workspace can
+  §6.9 caps, each cap over its default: ``{enabled, caps, platform_caps}``, and on a ``GET`` also
+  ``effective_mode``. Any member reads them (``members:read``: editors and viewers draw Auto's
+  "Acting on its own" read-only, PRD-293 D29); owners and admins change them (the workspace manage
+  permission). The answer holds switches and whole numbers only. A workspace can
   only tighten the platform's caps: a cap looser than ``platform_caps`` is 422 ``caps_looser``,
   and caps that would not fit together 422 ``caps_wrong``; nothing is saved. A cap sent as null
   is back at its default. A change is audited.
@@ -83,9 +85,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/proactive", tags=["proactive"])
 
-# Owners and admins: every person's suggestions, any suggestion's Hide, the runs, the settings.
+# Owners and admins: every person's suggestions, any suggestion's Hide, the runs, a change to the settings.
 MANAGE_PERMISSION = "workspace:manage"
-# Every workspace role holds it: a member's own pause.
+# Every workspace role holds it: a member's own pause, and reading the workspace's settings.
 MEMBER_PERMISSION = "members:read"
 NO_WORKSPACE = "no_workspace"
 NO_PERSON = "no_person"
@@ -302,7 +304,7 @@ def list_runs(
 @router.get("/settings", response_model=None)
 def get_settings(
     accept_language: Optional[str] = Header(None),
-    ctx: RequestContext = Depends(require_workspace_permission(MANAGE_PERMISSION)),
+    ctx: RequestContext = Depends(require_workspace_permission(MEMBER_PERMISSION)),
     db: Session = Depends(get_db),
 ) -> Union[Dict[str, Any], JSONResponse]:
     """The workspace switch and its caps, each over its default, and the workspace's effective mode."""

@@ -47,7 +47,7 @@ def validate_orchestrator_model(db: Session, workspace_id: Any, llm_payload: Any
         raise HTTPException(
             UNPROCESSABLE,
             f"Model rejected for the orchestrator (Auto) role: {reason}. "
-            "See Settings → System → model_policy.",
+            "See Settings → Models.",
         )
     sentence = change_refusal(db, workspace_id, route, current=workspace_default_route(db, workspace_id),
                               requested_provider=requested_provider)

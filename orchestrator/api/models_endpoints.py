@@ -57,14 +57,22 @@ def get_install_model_policy(ctx: RequestContext = Depends(get_request_context_h
     ``own_server``, plus ``provider_label`` and ``host`` (the server's scheme, host and port), the
     host only for a caller who may read the install's settings (``may_see_install_host``: the local
     edition, or a system admin), else null. A Bedrock lock's answer is unchanged.
+
+    PRD-293 US-216: locked or not, the answer also carries ``workspace_keys_allowed`` (whether a
+    workspace may hold model keys of its own here) and ``controls``: for each control the policy can
+    lock, ``{locked, reason}``, the reason a sentence naming "the operator" and the rule
+    (``core/llm/model_policy_locks.py``). They say what the server already refuses; nothing changes
+    what it refuses.
     """
     from core.llm.model_policy_install import current_install_policy, unlocked_policy_dict
+    from core.llm.model_policy_locks import lock_facts
     from core.llm.own_server_lock import policy_extras
 
     policy = current_install_policy()
+    facts = lock_facts(policy)
     if policy is None:
-        return unlocked_policy_dict()
-    return {**policy.to_public_dict(), **policy_extras(policy, lambda: may_see_install_host(ctx))}
+        return {**unlocked_policy_dict(), **facts}
+    return {**policy.to_public_dict(), **policy_extras(policy, lambda: may_see_install_host(ctx)), **facts}
 
 
 WHERE_CALLS_GO_UNREADABLE = "Where model calls go could not be read just now. Try again."

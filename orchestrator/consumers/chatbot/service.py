@@ -885,7 +885,7 @@ class StreamingChatService:
         # Do NOT inject again here — double injection causes the model to echo
         # its intro twice (observed on Shopify widget).
 
-        # Plan mode: the stored prompt (PRD-294 §4.2), read off the loop, the AI-identity rule last; no tools
+        # Plan mode: the stored prompt (PRD-294 §4.2) as written, read off the loop; no tools
         if plan_mode:
             llm_messages = await with_plan_mode(llm_messages)
             use_tools = None  # Disable tool execution in plan mode

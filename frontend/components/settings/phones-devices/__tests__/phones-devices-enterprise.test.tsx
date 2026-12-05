@@ -118,7 +118,7 @@ describe('Settings → Phones & devices in enterprise (PRD-277 US-601)', () => {
   })
 
   it('an install admin sees the switch, and an answer that needs a fresh sign-in sends the browser to sign in again', async () => {
-    window.history.replaceState(null, '', '/settings?tab=phones-devices')
+    window.history.replaceState(null, '', '/settings/phones-devices')
     const calls = stubApi({
       [DEVICES]: ok({ devices: [] }), [DISCOVERY]: discovery(true),
       [READ_CONSENT]: ok({ agreed: false, answered: true, answered_at: '2026-11-20T09:00:00+00:00' }), [SAVE_CONSENT]: STEP_UP,
@@ -131,7 +131,7 @@ describe('Settings → Phones & devices in enterprise (PRD-277 US-601)', () => {
     await waitFor(() => expect(toggle).toBeEnabled())
     fireEvent.click(toggle)
 
-    await waitFor(() => expect(signIn.startUrl).toHaveBeenCalledWith('/settings?tab=phones-devices', START))
+    await waitFor(() => expect(signIn.startUrl).toHaveBeenCalledWith('/settings/phones-devices', START))
     await waitFor(() => expect(window.location.hash).toBe('#signing-in-again'))
     expect(calls.filter((call) => call === SAVE_CONSENT)).toHaveLength(1)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()

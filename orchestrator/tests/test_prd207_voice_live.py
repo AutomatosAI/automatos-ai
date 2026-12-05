@@ -1096,7 +1096,7 @@ def _arm_env(monkeypatch, *, creds, workspace=None):
 
     written = {}
     monkeypatch.setattr(
-        vr.live_settings, "set_voice_setting", lambda db, k, v: written.__setitem__(k, v)
+        vr.live_settings, "set_voice_setting", lambda db, k, v, saved_by=None: written.__setitem__(k, v)
     )
     monkeypatch.setattr(vr.live_settings, "retell_credentials", lambda: creds)
 
@@ -1848,9 +1848,10 @@ def test_live_status_payload_never_leaks_credentials(monkeypatch):
     monkeypatch.setattr(vr.voice_meter, "monthly_meter", lambda db, w: MeterReading(12, 1, 10))
 
     ws = SimpleNamespace(settings={"voice_live": {"enabled": True, "monthly_cap_minutes": 100}})
-    out = vr.voice_live_status(ctx=_mint_ctx(), db=_mint_db(workspace=ws))
-
-    assert out["platform_enabled"] is True and out["armed"] is True
+    operator = SimpleNamespace(workspace_id=uuid.uuid4(), user=SimpleNamespace(id=7, system_role="super_admin"),
+                               auth_type="clerk")  # the install card is the operator's (PRD-293 US-211)
+    out = vr.voice_live_status(ctx=operator, db=_mint_db(workspace=ws))
+    assert out["platform_enabled"] is True and out["install"]["armed"] is True
     assert out["used_minutes"] == 12 and out["cap_minutes"] == 100
     blob = str(out)
     assert "k_secret" not in blob and "s_secret" not in blob  # presence only, never values

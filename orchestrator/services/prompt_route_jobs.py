@@ -6,8 +6,8 @@ Two kinds on the durable queue (``core.jobs``); nothing here runs inside a reque
   (``audit_workspace``): every stored prompt with cases whose route moved gets a re-test, started by the system.
   It is queued
   * right after the Auto model restamp (``auto_model_sync.restamp_after_settings_change``);
-  * after a write that changes a setting in ``ROUTE_SETTINGS`` through the System Settings API (update, bulk
-    update, reset) or the platform tool (``queue_check_after_settings_write``), ``CHECK_DELAY_SECONDS`` later;
+  * after a write that changes a setting in ``ROUTE_SETTINGS`` through the System Settings API (bulk update,
+    reset) or the platform tool (``queue_check_after_settings_write``), ``CHECK_DELAY_SECONDS`` later;
   * once a day at ``DAILY_CHECK_HOUR_UTC`` and once at boot (``PromptRouteScheduler``), which also catches a
     change no writer announces: the environment, the install's model policy, a migration.
   Queueing never raises: a check that cannot be queued is logged, the write that asked for it stands, and the

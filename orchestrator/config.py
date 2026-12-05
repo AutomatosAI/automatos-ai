@@ -407,11 +407,9 @@ class Config:
         """
         from core.llm.defaults import DEFAULT_IMAGE_GEN_MODEL
         try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting(
-                "content_creation", "blog_cover_model",
-                os.getenv("BLOG_COVER_MODEL", DEFAULT_IMAGE_GEN_MODEL),
-            )
+            from core.settings_register.resolver import setting_value
+            return setting_value("content_creation", "blog_cover_model",
+                                 os.getenv("BLOG_COVER_MODEL"), DEFAULT_IMAGE_GEN_MODEL)
         except Exception:
             return os.getenv("BLOG_COVER_MODEL", DEFAULT_IMAGE_GEN_MODEL)
 
@@ -419,8 +417,8 @@ class Config:
     def PLANNER_MODEL(self) -> str:
         """Planner model — resolves to System LLM tier (PRD-136)."""
         try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting("system_llm", "model", os.getenv("PLANNER_MODEL"))
+            from core.settings_register.resolver import setting_value
+            return setting_value("system_llm", "model", os.getenv("PLANNER_MODEL"), None)
         except Exception:
             return os.getenv("PLANNER_MODEL")
 
@@ -438,8 +436,8 @@ class Config:
     def GRAPHIFY_MODEL(self) -> str:
         """Knowledge-graph extraction model — System LLM tier (PRD-136)."""
         try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting("system_llm", "model", os.getenv("GRAPHIFY_MODEL"))
+            from core.settings_register.resolver import setting_value
+            return setting_value("system_llm", "model", os.getenv("GRAPHIFY_MODEL"), None)
         except Exception:
             return os.getenv("GRAPHIFY_MODEL")
 
@@ -452,10 +450,9 @@ class Config:
         Gemini default 404'd on an Anthropic System LLM) → DEFAULT_LLM_MODEL."""
         from core.llm.defaults import DEFAULT_LLM_MODEL
         try:
-            from core.llm.manager import get_system_setting
-            return (get_system_setting("memory", "distill_model")
-                    or os.getenv("MEMORY_DISTILL_MODEL")
-                    or get_system_setting("system_llm", "model", DEFAULT_LLM_MODEL))
+            from core.settings_register.resolver import setting_value
+            return (setting_value("memory", "distill_model", os.getenv("MEMORY_DISTILL_MODEL"), None)
+                    or setting_value("system_llm", "model", None, DEFAULT_LLM_MODEL))
         except Exception:
             return os.getenv("MEMORY_DISTILL_MODEL", DEFAULT_LLM_MODEL)
 
@@ -468,8 +465,8 @@ class Config:
         from MEMORY_DISTILL_MODEL's name (vendor_fit.fitted), so a name alone never selects your own
         model server. Set, it is used as given with MEMORY_DISTILL_MODEL."""
         try:
-            from core.llm.manager import get_system_setting
-            value = get_system_setting("memory", "distill_provider") or os.getenv("MEMORY_DISTILL_PROVIDER", "")
+            from core.settings_register.resolver import setting_value
+            value = setting_value("memory", "distill_provider", os.getenv("MEMORY_DISTILL_PROVIDER"), "")
         except Exception:  # noqa: BLE001 — DB may be unavailable before boot
             value = os.getenv("MEMORY_DISTILL_PROVIDER", "")
         return (value or "").strip().lower()
@@ -481,8 +478,8 @@ class Config:
         Your own model server answers chat, not images: the tool refuses it (caller_routes)."""
         from core.llm.defaults import DEFAULT_IMAGE_GEN_PROVIDER
         try:
-            from core.llm.manager import get_system_setting
-            value = get_system_setting("content_creation", "blog_cover_provider") or os.getenv("BLOG_COVER_PROVIDER", "")
+            from core.settings_register.resolver import setting_value
+            value = setting_value("content_creation", "blog_cover_provider", os.getenv("BLOG_COVER_PROVIDER"), "")
         except Exception:  # noqa: BLE001 — DB may be unavailable before boot
             value = os.getenv("BLOG_COVER_PROVIDER", "")
         return (value or "").strip().lower() or DEFAULT_IMAGE_GEN_PROVIDER
@@ -495,11 +492,8 @@ class Config:
         junk can't leak into context. Resolves system_settings
         (memory.relevance_floor) → env MEMORY_RELEVANCE_FLOOR → 0.3."""
         try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting(
-                "memory", "relevance_floor",
-                os.getenv("MEMORY_RELEVANCE_FLOOR", "0.3"),
-            )
+            from core.settings_register.resolver import setting_value
+            val = setting_value("memory", "relevance_floor", os.getenv("MEMORY_RELEVANCE_FLOOR"), "0.3")
             return float(val)
         except Exception:
             try:
@@ -511,8 +505,8 @@ class Config:
     def COORDINATOR_TASK_MAX_TOKENS(self) -> int:
         """Mission task max_tokens — canonical System LLM max_tokens (PRD-136)."""
         try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("system_llm", "max_tokens", os.getenv("COORDINATOR_TASK_MAX_TOKENS", "8000"))
+            from core.settings_register.resolver import setting_value
+            val = setting_value("system_llm", "max_tokens", os.getenv("COORDINATOR_TASK_MAX_TOKENS"), "8000")
             return int(val)
         except Exception:
             return int(os.getenv("COORDINATOR_TASK_MAX_TOKENS", "8000"))
@@ -1180,6 +1174,24 @@ class Config:
             return default_max, default_window
 
     # =============================================================================
+    # SETTINGS — where a value comes from (PRD-293 §4.6, D24)
+    # =============================================================================
+    # A value set on a Settings screen wins over the environment, and the
+    # environment wins over the default. With this lock on, a setting the
+    # environment sets is read-only on the screens and a write to it is refused:
+    # for installs that deploy their configuration from code. Off by default.
+    SETTINGS_ENVIRONMENT_LOCK: bool = os.getenv("SETTINGS_ENVIRONMENT_LOCK", "false").lower() in ("true", "1", "yes")
+
+    @staticmethod
+    def environment_sets(name: str) -> bool:
+        """True when the environment variable ``name`` holds a value.
+
+        The settings resolver uses it to tell a value the environment set from
+        a default, which a config attribute alone cannot say.
+        """
+        return bool((os.getenv(name) or "").strip())
+
+    # =============================================================================
     # FEATURE FLAGS
     # =============================================================================
     # PRD-155 S3: startup mount honesty. By default a required router that fails
@@ -1377,12 +1389,10 @@ class Config:
     def COORDINATOR_VERIFIER_MODEL_MAPPING(self) -> str:
         """setting → env → the System LLM vendor's default (core/llm/vendor_fit.py)."""
         try:
-            from core.llm.manager import get_system_setting
             from core.llm.vendor_fit import default_verifier_mapping
-            return get_system_setting(
-                "coordination", "verifier_model_mapping",
-                os.getenv("COORDINATOR_VERIFIER_MODEL_MAPPING", default_verifier_mapping()),
-            )
+            from core.settings_register.resolver import setting_value
+            return setting_value("coordination", "verifier_model_mapping",
+                                 os.getenv("COORDINATOR_VERIFIER_MODEL_MAPPING"), default_verifier_mapping())
         except Exception:
             return os.getenv("COORDINATOR_VERIFIER_MODEL_MAPPING", "")
 
@@ -1391,12 +1401,10 @@ class Config:
         """setting → env → the System LLM vendor's default (core/llm/vendor_fit.py)."""
         from core.llm.defaults import VERIFIER_FALLBACK_MODEL
         try:
-            from core.llm.manager import get_system_setting
             from core.llm.vendor_fit import default_verifier_fallback
-            return get_system_setting(
-                "coordination", "verifier_fallback_model",
-                os.getenv("COORDINATOR_VERIFIER_FALLBACK_MODEL", default_verifier_fallback()),
-            )
+            from core.settings_register.resolver import setting_value
+            return setting_value("coordination", "verifier_fallback_model",
+                                 os.getenv("COORDINATOR_VERIFIER_FALLBACK_MODEL"), default_verifier_fallback())
         except Exception:
             return os.getenv("COORDINATOR_VERIFIER_FALLBACK_MODEL", VERIFIER_FALLBACK_MODEL)
     # History-based agent scoring (PRD-82B US-003)
@@ -1459,18 +1467,14 @@ class Config:
     # ceiling lifted, rather than discarded after being paid for.
     GRAPH_EXTRACTION_RETRY_OUTPUT_TOKENS: int = int(os.getenv("GRAPH_EXTRACTION_RETRY_OUTPUT_TOKENS", "6000"))
 
-    # The spend guard's own dials (fix-order §4). The first version borrowed
-    # ``llm_cost_audit.daily_budget_alert_usd`` — a key whose name says "alert" —
-    # and counted from date_trunc('day', NOW()), which is wrong three ways for
-    # this workload: an overnight run spans two UTC days, so last night's spend
-    # counted against tonight's ceiling ($10.89 of night 2's $20 before it had
-    # spent anything); the window reset at 00:00Z = 01:00 local, in the MIDDLE of
-    # every run it governs; and NOW() is the server's clock, not the owner's.
+    # The spend guard's own dials: ``llm_cost_audit.spend_ceiling_usd`` is read
+    # first, then SPEND_CEILING_USD. Neither is set by default, so there is no
+    # daily limit until an operator sets one (PRD-293 D27).
     #
-    # A "spend day" therefore starts at SPEND_DAY_START_HOUR in SPEND_TIMEZONE —
-    # midday by default, so a run from the evening to the small hours sits
-    # wholly inside ONE window and last night sits wholly inside the previous
-    # one. 0 turns the ceiling off, which is the historical behaviour.
+    # A "spend day" starts at SPEND_DAY_START_HOUR in SPEND_TIMEZONE: midday by
+    # default, so a run from the evening to the small hours sits wholly inside
+    # ONE window, and the window does not reset in the middle of the work it
+    # governs. 0 means no limit.
     SPEND_CEILING_USD: float = float(os.getenv("SPEND_CEILING_USD", "0") or 0)
     SPEND_DAY_START_HOUR: int = int(os.getenv("SPEND_DAY_START_HOUR", "12"))
     SPEND_TIMEZONE: str = os.getenv("SPEND_TIMEZONE", "Europe/Lisbon")
@@ -2135,31 +2139,11 @@ class Config:
             return int(os.getenv("RAG_TOP_K", "5"))
     
     @property
-    def RAG_RERANK_ENABLED(self) -> bool:
-        """Rerank on the retrieval hot path (default: ON — PRD-188 S1).
-
-        Cohere stays a graceful-degrade seam: with no COHERE_API_KEY the
-        reranker returns identity order, never an error, so ON is safe even
-        before the key exists.
-        """
-        try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("rag", "rerank_enabled", "true")
-            return str(val).lower() == "true" if val else True
-        except Exception:
-            return os.getenv("RAG_RERANK_ENABLED", "true").lower() == "true"
-
-    @property
     def RAG_RERANK_MODEL(self) -> str:
-        """Cohere rerank model id — the default lives here, not in
-        rerank_manager (PRD-188 S1). rerank-v3.5 is the current verified
-        Cohere id; upgrading is a setting/env flip, never a code change."""
-        try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("rag", "rerank_model", "rerank-v3.5")
-            return str(val) if val else "rerank-v3.5"
-        except Exception:
-            return os.getenv("RAG_RERANK_MODEL", "rerank-v3.5")
+        """The Cohere rerank model when Settings names none (``embeddings.rerank_model``, read by
+        ``core/llm/rerank_manager``): ``RAG_RERANK_MODEL``, else rerank-v3.5, the current verified
+        Cohere id. Whether reranking is on is the setting ``embeddings.rerank_enabled`` alone."""
+        return os.getenv("RAG_RERANK_MODEL", "rerank-v3.5")
 
     # Cohere bills reranking per SEARCH UNIT (one query over up to 100 documents),
     # USD per 1,000 units — the analytics tracker prices each rerank call with it.

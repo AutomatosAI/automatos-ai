@@ -16,6 +16,11 @@ Routes (prefix ``/api/admin/prompts``):
 ``GET    /{prompt_id}/changes``                              the prompt's record of changes, newest first
 ==========================================================  ===============================================
 
+Who made each version, change and run is answered by ``users.id`` and by the person's display name
+(``created_by_name``, ``made_by_name``, ``started_by_name``): ``users.name``, else ``username``, as Team Chat
+names people (``services.rooms.roster.names_of``), read in one query for a whole answer. A name is null when
+the row was made by the system (no id, or ``created_by`` "system") or the person no longer exists.
+
 Who (PRD-294 §4.4, D19): every route needs a system admin (``caller_is_admin``) signed in as a person:
 a Clerk or session sign-in, a paired phone, or the local edition's operator. A key (an API key, an SDK
 key) is refused, whatever its role. A change stores the person's ``users.id`` on the version and on the
@@ -26,7 +31,7 @@ synchronous session (AGENTS.md). The prompts are install-wide: no workspace scop
 
 from __future__ import annotations
 
-from typing import Callable, List, Optional, TypeVar
+from typing import Any, Callable, Iterable, List, Mapping, Optional, TypeVar
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -56,6 +61,7 @@ from core.models.system_prompts import (
 from core.services import prompt_history, prompt_run_reads, prompt_versions
 from core.services.prompt_check import PROMPT_TEXT_MAX_CHARS, placeholders_of
 from services import admin_audit
+from services.rooms.roster import names_of
 
 router = APIRouter(prefix="/api/admin/prompts", tags=["Admin Prompts"])
 
@@ -91,6 +97,29 @@ def _run(work: Callable[[], T]) -> T:
         raise HTTPException(status_code=refusal.status_code, detail=refusal.message) from refusal
 
 
+def _user_id(value: Any) -> Optional[int]:
+    """The ``users.id`` a row names, or None: the system made it (no id, or ``created_by`` "system")."""
+    if isinstance(value, int):
+        return value
+    text = str(value or "").strip()
+    return int(text) if text.isdigit() else None
+
+
+def person_names(db: Session, ids: Iterable[Any]) -> Mapping[int, str]:
+    """Each named person's display name, by ``users.id``, read in one query (none when no row names one)."""
+    wanted = {user_id for user_id in map(_user_id, ids) if user_id is not None}
+    if not wanted:
+        return prompt_run_reads.NO_NAMES
+    user_names, _agents = names_of(db, wanted, ())
+    return user_names
+
+
+def name_of(names: Mapping[int, str], value: Any) -> Optional[str]:
+    """The display name of the person ``value`` names, from ``names``; None for the system or no such person."""
+    user_id = _user_id(value)
+    return names.get(user_id) if user_id is not None else None
+
+
 def _version_number(prompt: SystemPrompt, status: str) -> Optional[int]:
     numbers = [v.version_number for v in prompt.versions if v.status == status]
     return max(numbers) if numbers else None
@@ -117,8 +146,8 @@ def _prompt_to_response(prompt: SystemPrompt) -> PromptResponse:
     )
 
 
-def _version_to_response(v: SystemPromptVersion,
-                         latest_run: Optional[PromptRunSummary] = None) -> PromptVersionResponse:
+def _version_to_response(v: SystemPromptVersion, latest_run: Optional[PromptRunSummary] = None,
+                         names: Mapping[int, str] = prompt_run_reads.NO_NAMES) -> PromptVersionResponse:
     return PromptVersionResponse(
         id=str(v.id),
         version_number=v.version_number,
@@ -126,24 +155,34 @@ def _version_to_response(v: SystemPromptVersion,
         change_note=v.change_note,
         status=v.status,
         created_by=v.created_by,
+        created_by_name=name_of(names, v.created_by),
         created_at=v.created_at.isoformat(),
         latest_run=latest_run,
     )
 
 
+def _versions_named(db: Session, versions: List[SystemPromptVersion]) -> List[PromptVersionResponse]:
+    """Each version with the name of the person who saved it, the names read in one query."""
+    names = person_names(db, [v.created_by for v in versions])
+    return [_version_to_response(v, names=names) for v in versions]
+
+
 def _with_latest_runs(db: Session, prompt_id: UUID, versions: List[SystemPromptVersion]) -> List[PromptVersionResponse]:
-    """Each version with the latest test run on that exact version (PRD-294 §4.5), in one read."""
+    """Each version with the latest test run on that exact version (PRD-294 §4.5), in one read, and the names of
+    the people who saved the versions and started the runs, in one query."""
     latest = prompt_run_reads.latest_runs(db, [v.id for v in versions])
     numbers = prompt_run_reads.version_numbers(db, prompt_id) if latest else {}
-    return [_version_to_response(v, prompt_run_reads.run_summary(latest[v.id], numbers) if v.id in latest else None)
+    names = person_names(db, [*(v.created_by for v in versions), *(run.started_by for run in latest.values())])
+    return [_version_to_response(v, prompt_run_reads.run_summary(latest[v.id], numbers, names)
+                                 if v.id in latest else None, names)
             for v in versions]
 
 
-def _change_to_response(change: SystemPromptChange) -> PromptChangeResponse:
+def _change_to_response(change: SystemPromptChange, names: Mapping[int, str]) -> PromptChangeResponse:
     return PromptChangeResponse(
         id=str(change.id), action=change.action, from_version=change.from_version, to_version=change.to_version,
-        reason=change.reason, made_by=change.made_by, made_at=change.made_at.isoformat(),
-        without_test=bool(change.without_test),
+        reason=change.reason, made_by=change.made_by, made_by_name=name_of(names, change.made_by),
+        made_at=change.made_at.isoformat(), without_test=bool(change.without_test),
     )
 
 
@@ -206,8 +245,9 @@ def list_versions(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """List all versions for a prompt (newest first), each with its latest test run."""
+    """List all versions for a prompt (newest first), each with its latest test run; 404 for no such prompt."""
     _require_admin(ctx)
+    _run(lambda: prompt_versions.find_prompt(db, prompt_id))
     prompt_run_reads.close_stopped_runs(db, prompt_id)
     versions = (
         db.query(SystemPromptVersion)
@@ -230,7 +270,8 @@ def compare_versions(
     _require_admin(ctx)
     first, second = _run(lambda: prompt_history.versions_to_compare(db, prompt_id, base, other))
     lines = [DiffLine(kind=kind, text=text) for kind, text in prompt_history.line_diff(first.content, second.content)]
-    return PromptCompareResponse(base=_version_to_response(first), other=_version_to_response(second), lines=lines)
+    named_first, named_second = _versions_named(db, [first, second])
+    return PromptCompareResponse(base=named_first, other=named_second, lines=lines)
 
 
 @router.get("/{prompt_id}/changes", response_model=List[PromptChangeResponse])
@@ -241,7 +282,9 @@ def list_changes(
 ):
     """What was made live, when, by whom and why: newest first."""
     _require_admin(ctx)
-    return [_change_to_response(c) for c in _run(lambda: prompt_history.changes_of(db, prompt_id))]
+    changes = _run(lambda: prompt_history.changes_of(db, prompt_id))
+    names = person_names(db, [c.made_by for c in changes])
+    return [_change_to_response(c, names) for c in changes]
 
 
 # ===================================================================
@@ -260,7 +303,7 @@ def create_version(
     _require_admin(ctx)
     who = _person(db, ctx, request)
     version = _run(lambda: prompt_versions.save_draft(db, prompt_id, body.content, body.change_note, who.user_id))
-    return _version_to_response(version)
+    return _versions_named(db, [version])[0]
 
 
 @router.post("/{prompt_id}/versions/{version_id}/activate", response_model=PromptVersionResponse)
@@ -293,7 +336,7 @@ def rollback_version(
     _require_admin(ctx)
     who = _person(db, ctx, request)
     version = _run(lambda: prompt_versions.roll_back(db, prompt_id, body.version_id, body.reason, who))
-    return _version_to_response(version)
+    return _versions_named(db, [version])[0]
 
 
 @router.post("/{prompt_id}/reset", response_model=PromptVersionResponse)
@@ -307,7 +350,7 @@ def reset_prompt(
     """Reset to default: the code's text as a new version, made live with a reason."""
     _require_admin(ctx)
     who = _person(db, ctx, request)
-    return _version_to_response(_run(lambda: prompt_versions.reset_to_default(db, prompt_id, body.reason, who)))
+    return _versions_named(db, [_run(lambda: prompt_versions.reset_to_default(db, prompt_id, body.reason, who))])[0]
 
 
 @router.delete("/{prompt_id}/versions/{version_id}", status_code=NO_CONTENT)

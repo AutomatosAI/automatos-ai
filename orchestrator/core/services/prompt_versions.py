@@ -15,7 +15,8 @@
   version numbers and the reason; never the text.
 * One live version per prompt is held by the database (``ONE_LIVE_INDEX``); a change that loses a race
   to another is refused, changing nothing.
-* **Delete** removes a draft only: archived versions are history.
+* **Delete** removes a draft only: archived versions are history. A draft whose test run is queued or
+  running is refused (409) until the run ends.
 * **A HARNESS proposal** (PRD-294 §4.7) goes live through the same Make live, its change row's action
   ``harness`` and its audit action ``prompts:harness``, attributed to the system admin who approved it.
 
@@ -47,7 +48,7 @@ from core.models.system_prompts import (
 from core.services import prompt_registry
 from core.services.prompt_check import NOT_READ, refusal_for
 from core.services.prompt_contracts import CONTRACTS
-from core.services.prompt_run_reads import finished_run
+from core.services.prompt_run_reads import close_stopped_runs, draft_is_being_tested, finished_run
 from services import admin_audit
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,7 @@ VERSION_NOT_FOUND = "Version not found."
 ONLY_A_DRAFT_GOES_LIVE = "Only a draft can be made live. To return to an earlier version, roll back to it."
 ONLY_AN_EARLIER_VERSION = "Roll back returns to an earlier version: this one is live, or still a draft."
 ONLY_A_DRAFT_IS_DELETED = "Only a draft can be deleted. Live and archived versions are the prompt's history."
+DRAFT_BEING_TESTED = "This draft is being tested, so it cannot be deleted until its test run ends."
 CONCURRENT_CHANGE = "Someone changed this prompt at the same moment. Reload and try again."
 CHANGE_NOT_RECORDED = "Nothing was changed: the change could not be recorded. Try again."
 
@@ -233,17 +235,22 @@ def reset_to_default(db: Session, prompt_id: UUID, reason: str,
 
 
 def delete_draft(db: Session, prompt_id: UUID, version_id: UUID) -> None:
-    """Delete a draft. A live or archived version is history and stays."""
+    """Delete a draft. A live or archived version is history and stays; a draft with a run queued or running
+    stays until the run ends (deleting it would take the run's row with it while the runner still calls
+    models). Runs that stopped are closed first; a start takes the same prompt lock, so none begins meanwhile."""
+    close_stopped_runs(db, prompt_id)
     find_prompt(db, prompt_id, lock=True)
     version = find_version(db, prompt_id, version_id)
     if version.status != VERSION_DRAFT:
         raise PromptChangeRefused(CONFLICT, ONLY_A_DRAFT_IS_DELETED)
+    if draft_is_being_tested(db, version_id):
+        raise PromptChangeRefused(CONFLICT, DRAFT_BEING_TESTED)
     db.delete(version)
     db.commit()
 
 
 __all__ = [
-    "AUDIT_ACTIONS", "AUDIT_RESOURCE", "MAKE_LIVE_ACTIONS", "TEST_RUN_ID", "WITHOUT_TEST", "PromptChangeRefused",
-    "delete_draft", "find_prompt", "find_version",
+    "AUDIT_ACTIONS", "AUDIT_RESOURCE", "DRAFT_BEING_TESTED", "MAKE_LIVE_ACTIONS", "TEST_RUN_ID", "WITHOUT_TEST",
+    "PromptChangeRefused", "delete_draft", "find_prompt", "find_version",
     "live_version", "make_live", "reset_to_default", "roll_back", "save_draft",
 ]

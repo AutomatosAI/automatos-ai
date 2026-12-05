@@ -1,5 +1,5 @@
 {
-  "route_count": 1105,
+  "route_count": 1111,
   "routes": [
     {
       "method": "GET",
@@ -1727,6 +1727,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/kpi/daily-spend"
+    },
+    {
+      "method": "GET",
       "path": "/api/kpi/decisions-needed"
     },
     {
@@ -2255,6 +2259,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/notification-preferences/events"
+    },
+    {
+      "method": "GET",
       "path": "/api/notifications"
     },
     {
@@ -2580,6 +2588,14 @@
     {
       "method": "POST",
       "path": "/api/routing/triggers/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/attention"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/edition"
     },
     {
       "method": "POST",
@@ -2931,10 +2947,6 @@
     },
     {
       "method": "POST",
-      "path": "/api/system-settings/"
-    },
-    {
-      "method": "POST",
       "path": "/api/system-settings/bulk-update"
     },
     {
@@ -2942,12 +2954,12 @@
       "path": "/api/system-settings/by-category"
     },
     {
-      "method": "POST",
-      "path": "/api/system-settings/reset-to-defaults"
+      "method": "GET",
+      "path": "/api/system-settings/reset-preview"
     },
     {
-      "method": "PUT",
-      "path": "/api/system-settings/{setting_id}"
+      "method": "POST",
+      "path": "/api/system-settings/reset-to-defaults"
     },
     {
       "method": "GET",
@@ -4210,12 +4222,24 @@
       "path": "/api/workspaces/current/orchestrator"
     },
     {
+      "method": "POST",
+      "path": "/api/workspaces/current/orchestrator/reset"
+    },
+    {
       "method": "PUT",
       "path": "/api/workspaces/current/socials"
     },
     {
       "method": "PUT",
       "path": "/api/workspaces/current/voice-live"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/current/webhook-address/replace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/current/webhook-address/replace-preview"
     },
     {
       "method": "POST",

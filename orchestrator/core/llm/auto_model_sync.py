@@ -39,7 +39,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
@@ -221,6 +221,12 @@ def restamp_inheriting_auto_agents(db: Session, *, target: Optional[Route] = Non
 
 
 Changed = List[Tuple[Any, Optional[str]]]  # (system setting, its value before)
+SetStamp = Tuple[Any, Optional[int]]  # a setting's (set_at, set_by) before a change
+
+
+def set_stamp(setting: Any) -> SetStamp:
+    """``setting``'s ``(set_at, set_by)`` as it is now: take it before a change, so an undo can put it back."""
+    return getattr(setting, "set_at", None), getattr(setting, "set_by", None)
 
 
 class AutoRestampError(RuntimeError):
@@ -233,12 +239,16 @@ def changes_platform_default(category: str, key: str, old_value: Optional[str], 
             and (old_value or "") != (new_value or ""))
 
 
-def _undo_settings(db: Session, changed: Changed) -> str:
-    """Put ``changed`` back as it was, so the same save retries the move (the
-    restamp fires on a changed value only); the message for the admin."""
+def _undo_settings(db: Session, changed: Changed, stamps: Sequence[SetStamp]) -> str:
+    """Put ``changed`` back as it was: each setting's value, and its ``set_at`` and ``set_by`` from
+    ``stamps`` (one for each item of ``changed``, in its order), so a row nobody had set here does not
+    read as set here, and the same save retries the move (the restamp fires on a changed value only);
+    the message for the admin."""
     try:
-        for setting, old_value in changed:
+        for (setting, old_value), (set_at, set_by) in zip(changed, stamps, strict=True):
             setting.value = old_value
+            setting.set_at = set_at
+            setting.set_by = set_by
         db.commit()
         return RESTAMP_UNDONE
     except Exception:
@@ -247,12 +257,14 @@ def _undo_settings(db: Session, changed: Changed) -> str:
         return RESTAMP_FAILED
 
 
-def restamp_after_settings_change(db: Session, changed: Changed) -> Dict[str, Any]:
+def restamp_after_settings_change(db: Session, changed: Changed, stamps: Sequence[SetStamp]) -> Dict[str, Any]:
     """Move the Auto rows still on the platform default to the one just saved, and
     commit. The settings in ``changed`` are committed first: ``default_route`` reads
-    them on its own connection. If the move fails they are put back, so the setting
-    and the rows never part, and ``AutoRestampError`` says what happened. Once the rows have moved, a check of
-    the stored prompts' models is queued (PRD-294 §4.6), never run here; queueing it never raises."""
+    them on its own connection. If the move fails they are put back, with the
+    ``(set_at, set_by)`` each had before (``stamps``, from ``set_stamp``, in the order of
+    ``changed``), so the setting and the rows never part, and ``AutoRestampError`` says what happened.
+    Once the rows have moved, a check of the stored prompts' models is queued (PRD-294 §4.6), never run
+    here; queueing it never raises."""
     from services.prompt_route_jobs import TRIGGER_RESTAMP, queue_check
 
     try:
@@ -261,7 +273,7 @@ def restamp_after_settings_change(db: Session, changed: Changed) -> Dict[str, An
     except Exception as exc:
         db.rollback()
         logger.exception("Auto model restamp failed after an orchestrator_llm change")
-        raise AutoRestampError(_undo_settings(db, changed)) from exc
+        raise AutoRestampError(_undo_settings(db, changed, stamps)) from exc
     logger.info("orchestrator_llm changed: Auto model restamp %s", counts)
     queue_check(TRIGGER_RESTAMP)
     return counts
@@ -271,6 +283,6 @@ __all__ = [
     "AutoRestampError", "KNOWN_SEED_ROUTES", "ORCHESTRATOR_ROUTE_KEYS", "PLATFORM_DEFAULT_SOURCE",
     "RESTAMP_FAILED", "RESTAMP_UNDONE", "RestampPlan", "WORKSPACE_CHOICE_SOURCE", "auto_agent_rows",
     "changes_platform_default", "inheriting_model_config", "is_inheriting", "plan_restamp",
-    "restamp_after_settings_change", "restamp_inheriting_auto_agents", "workspace_choice_model_config",
-    "workspace_saved_model_config",
+    "restamp_after_settings_change", "restamp_inheriting_auto_agents", "set_stamp",
+    "workspace_choice_model_config", "workspace_saved_model_config",
 ]

@@ -15,7 +15,6 @@ import pytest
 
 from api import system_settings as settings_api
 from core.llm import auto_model_sync as sync
-from core.models.system_settings import SystemSettingUpdate
 from core.services import prompt_route_check as check
 from services import prompt_route_jobs as jobs
 
@@ -168,7 +167,25 @@ class _SettingsDb:
 
 def _setting(category, key, value, default=None):
     return NS(id=7, category=category, key=key, value=value, default_value=default, description=None,
-              is_sensitive=False, is_required=False, updated_at=None)
+              is_sensitive=False, is_required=False, updated_at=None, set_at=None, set_by=None)
+
+
+@pytest.fixture
+def writes(monkeypatch):
+    """The parts of a settings save that reach the database or the register's checks, stood in: the tests below
+    prove only what a write queues. The save itself, and what it counts as a change, run as they are."""
+    monkeypatch.setattr(settings_api, "_refuse_write", lambda *args: None)
+    monkeypatch.setattr(settings_api, "resolve_user_pk", lambda db, ctx: None)
+    monkeypatch.setattr(settings_api, "_views", lambda db, settings: [])
+    monkeypatch.setattr(settings_api, "_commit_reset", lambda db, ctx, changed: db.commit())
+
+
+def _save(setting, value):
+    """One row saved through the bulk save, the one way a setting is changed; the fake session and the answer."""
+    db = _SettingsDb(setting)
+    answer = settings_api.bulk_update_settings(
+        request=None, updates=[settings_api.BulkUpdateItem(id=setting.id, value=value)], db=db, ctx=ADMIN)
+    return db, answer
 
 
 def _checks(queued):
@@ -176,10 +193,9 @@ def _checks(queued):
 
 
 @pytest.mark.parametrize("category, key", sorted(jobs.ROUTE_SETTINGS))
-def test_a_put_that_moves_a_prompts_model_queues_one_check_for_later(queue, category, key):
+def test_a_save_that_moves_a_prompts_model_queues_one_check_for_later(queue, writes, category, key):
     before = datetime.now(timezone.utc)
-    settings_api.update_system_setting(setting_id=7, update_data=SystemSettingUpdate(value="new"),
-                                       db=_SettingsDb(_setting(category, key, "old")), ctx=ADMIN)
+    _save(_setting(category, key, "old"), "new")
     assert _checks(queue) == [(jobs.CHECK_KIND, jobs.TRIGGER_SETTINGS)]
     assert queue[0][2]["run_at"] > before
 
@@ -189,37 +205,34 @@ def test_a_put_that_moves_a_prompts_model_queues_one_check_for_later(queue, cate
     ("system_llm", "temperature", "0.7", "0.2"),                       # not a model
     ("memory", "retention_days", "30", "60"),                          # not a model
 ])
-def test_a_put_that_moves_no_prompts_model_queues_nothing(queue, category, key, old, new):
-    settings_api.update_system_setting(setting_id=7, update_data=SystemSettingUpdate(value=new),
-                                       db=_SettingsDb(_setting(category, key, old)), ctx=ADMIN)
+def test_a_save_that_moves_no_prompts_model_queues_nothing(queue, writes, category, key, old, new):
+    _save(_setting(category, key, old), new)
     assert queue == []
 
 
-def test_a_bulk_update_and_a_reset_each_queue_one_check(queue):
-    settings_api.bulk_update_settings(request=None, updates=[settings_api.BulkUpdateItem(id=7, value="gpt-6")],
-                                      db=_SettingsDb(_setting("system_llm", "model", "gpt-5.5")), ctx=ADMIN)
+def test_a_save_and_a_reset_each_queue_one_check(queue, writes):
+    _save(_setting("system_llm", "model", "gpt-5.5"), "gpt-6")
     settings_api.reset_settings_to_defaults(
-        category="coordination", db=_SettingsDb(_setting("coordination", "verifier_fallback_model", "a", "b")),
-        ctx=ADMIN)
+        category="coordination", key=None,
+        db=_SettingsDb(_setting("coordination", "verifier_fallback_model", "a", "b")), ctx=ADMIN)
     assert _checks(queue) == [(jobs.CHECK_KIND, jobs.TRIGGER_SETTINGS)] * 2
 
 
-def test_a_check_that_cannot_be_queued_is_logged_and_the_write_still_succeeds(monkeypatch, queue, caplog):
+def test_a_check_that_cannot_be_queued_is_logged_and_the_write_still_succeeds(monkeypatch, queue, writes, caplog):
     def broken(*args, **kwargs):
         raise RuntimeError("queue unavailable")
 
     monkeypatch.setattr(jobs, "enqueue_now", broken)
     setting = _setting("system_llm", "model", "gpt-5.5")
-    db = _SettingsDb(setting)
-    saved = settings_api.update_system_setting(setting_id=7, update_data=SystemSettingUpdate(value="gpt-6"),
-                                               db=db, ctx=ADMIN)
-    assert saved is setting and setting.value == "gpt-6" and db.committed == 1
+    db, answer = _save(setting, "gpt-6")
+    assert answer["message"] == "Updated 1 settings successfully"
+    assert setting.value == "gpt-6" and db.committed == 1
     assert "could not be queued" in caplog.text
 
 
 def test_the_auto_model_restamp_queues_a_check_after_the_rows_moved(queue, monkeypatch):
     monkeypatch.setattr(sync, "restamp_inheriting_auto_agents", lambda db: {"moved": 1})
-    sync.restamp_after_settings_change(_SettingsDb(None), [])
+    sync.restamp_after_settings_change(_SettingsDb(None), [], [])
     assert _checks(queue) == [(jobs.CHECK_KIND, jobs.TRIGGER_RESTAMP)]
 
 
@@ -229,15 +242,17 @@ def test_a_failed_restamp_queues_nothing(queue, monkeypatch):
 
     monkeypatch.setattr(sync, "restamp_inheriting_auto_agents", boom)
     with pytest.raises(sync.AutoRestampError):
-        sync.restamp_after_settings_change(_SettingsDb(None), [])
+        sync.restamp_after_settings_change(_SettingsDb(None), [], [])
     assert queue == []
 
 
 def test_the_platform_tool_queues_a_check_too(queue, monkeypatch):
     from core.llm import model_policy_install
+    from core.settings_register import resolver
     from modules.tools.discovery import handlers_workspace as tools
 
     monkeypatch.setattr(model_policy_install, "check_system_setting_write", lambda *args: (True, None))
+    monkeypatch.setattr(resolver, "write_refusal", lambda *args: None)  # the register's check is not under test
     setting = _setting("memory", "distill_model", "gpt-5.5")
     out = asyncio.run(tools.update_system_setting(_SettingsDb(setting), uuid.uuid4(), {
         "category": "memory", "key": "distill_model", "value": "gpt-6"}))

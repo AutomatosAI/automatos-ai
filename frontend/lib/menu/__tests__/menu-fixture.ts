@@ -93,7 +93,7 @@ export const WORKSPACE: MenuSection = {
 
 export const FOOTER: readonly MenuEntry[] = [
   entry({ id: 'docs', label: 'Docs', short_label: 'Docs', description: null, href: 'https://docs.automatos.app', icon: 'book-open', icon_key: null, match: [], external: true }),
-  entry({ id: 'settings', label: 'Settings', short_label: 'Settings', description: 'Profile, API keys, preferences', href: '/settings', icon: 'settings', icon_key: 'nav_settings', match: ['/settings'] }),
+  entry({ id: 'settings', label: 'Settings', short_label: 'Settings', description: 'Your profile, the workspace and the install', href: '/settings', icon: 'settings', icon_key: 'nav_settings', match: ['/settings'] }),
 ]
 
 /** Core's whole menu: what an admin on the hosted edition is served. */

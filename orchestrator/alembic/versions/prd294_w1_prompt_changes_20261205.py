@@ -24,7 +24,7 @@ The downgrade drops the column, the index and the table, each ``IF EXISTS``. Arc
 nothing kept which were live.
 
 Revision ID: prd294_w1_prompt_changes_20261205
-Revises: prd293_w1_spend_limit_20261205
+Revises: prd293_w2b_set_by_20261205
 Create Date: 2026-12-05
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "prd294_w1_prompt_changes_20261205"
-down_revision = "prd293_w1_spend_limit_20261205"
+down_revision = "prd293_w2b_set_by_20261205"
 branch_labels = None
 depends_on = None
 

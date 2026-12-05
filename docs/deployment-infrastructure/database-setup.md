@@ -166,17 +166,17 @@ graph TD
 
     subgraph "Code Entity Space"
         ["SystemSetting (key, value)"]
-        ["SystemSettingUpdate (Pydantic)"]
-        ["update_system_setting()"]
+        ["BulkUpdateItem (Pydantic)"]
+        ["bulk_update_settings()"]
         ["_require_admin(ctx)"]
     end
 
-    ["'Update the API rate limit'"] --> ["update_system_setting()"]
-    ["'Change system-wide LLM'"] --> ["update_system_setting()"]
-    ["update_system_setting()"] -.-> ["_require_admin(ctx)"]
+    ["'Update the API rate limit'"] --> ["bulk_update_settings()"]
+    ["'Change system-wide LLM'"] --> ["bulk_update_settings()"]
+    ["bulk_update_settings()"] -.-> ["_require_admin(ctx)"]
     ["_require_admin(ctx)"] --> ["SystemSetting (key, value)"]
 ```
-**Sources:** [orchestrator/api/system_settings.py:41-47, 162-186](), [orchestrator/core/models/system_settings.py:23-27]()
+**Sources:** [orchestrator/api/system_settings.py](), [orchestrator/core/models/system_settings.py]()
 
 ---
 

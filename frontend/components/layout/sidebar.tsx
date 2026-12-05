@@ -16,6 +16,8 @@ import { cn } from '@/lib/utils'
 import { PremiumIcon } from '@/components/shared'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { activeMenuIds } from '@/lib/menu/active'
+import { SETTINGS_LINK_DESCRIPTION, isSettingsPath } from '@/lib/menu/settings-link'
+import { SETTINGS_HREF } from '@/lib/settings/sections'
 import { useMenuState } from '@/lib/menu/store'
 import type { MenuEntry } from '@/lib/menu/types'
 import { classicNavEntries, classicNavLook } from './classic-nav-items'
@@ -226,7 +228,7 @@ interface ClassicRailFooterProps {
   iconMappings: IconMappings
 }
 
-/** Docs + Settings at the bottom: the rail's own links, shown to everyone. */
+/** Docs + Settings at the bottom: the rail's own links, shown to everyone; Settings is lit on every section. */
 function ClassicRailFooter({ collapsed, pathname, iconMappings }: ClassicRailFooterProps) {
   return (
     <div className="absolute bottom-4 left-3 right-3 space-y-0.5">
@@ -258,10 +260,10 @@ function ClassicRailFooter({ collapsed, pathname, iconMappings }: ClassicRailFoo
 
       {/* Settings */}
       <Link
-        href="/settings"
+        href={SETTINGS_HREF}
         className={cn(
           'flex items-center gap-3 w-full px-3 py-2 rounded-xl transition-all duration-220 group relative',
-          pathname === '/settings'
+          isSettingsPath(pathname)
             ? 'bg-primary/10 border border-primary/20'
             : 'hover:bg-secondary/40'
         )}
@@ -275,7 +277,7 @@ function ClassicRailFooter({ collapsed, pathname, iconMappings }: ClassicRailFoo
         {!collapsed && (
           <div className="min-w-0">
             <p className="text-sm font-medium text-muted-foreground group-hover:text-foreground truncate">Settings</p>
-            <p className="text-xs text-muted-foreground truncate">Profile, API keys, preferences</p>
+            <p className="text-xs text-muted-foreground truncate">{SETTINGS_LINK_DESCRIPTION}</p>
           </div>
         )}
 

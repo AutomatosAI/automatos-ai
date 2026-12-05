@@ -27,6 +27,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from channels.inbound_activity import record_inbound_activity
 from core.database.database import get_db
 from core.models.workspaces import Workspace
 from core.routing.cache import get_routing_cache
@@ -996,12 +997,11 @@ async def general_workspace_webhook(
                     logger.debug("[trust-gate] fail-closed ack failed", exc_info=True)
                 return {"status": "held", "routed": False, "reason": "trust_gate_error"}
 
+    # 2e. PRD-293 US-209: the message is accepted; count it on its channel, off the event loop.
+    await record_inbound_activity(workspace.id, platform, body)
+
     # 3. Build RequestEnvelope via WebhookIngestor
-    ingestor = WebhookIngestor()
-    envelope = ingestor.ingest(
-        body=body,
-        workspace_id=workspace.id,
-    )
+    envelope = WebhookIngestor().ingest(body=body, workspace_id=workspace.id)
 
     # 3b. Platform tool interception — if the message matches a platform keyword,
     # route to Auto (CTO agent) which has all platform tools, instead of going

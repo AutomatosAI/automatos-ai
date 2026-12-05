@@ -11,7 +11,7 @@ The following files were used as context for generating this wiki page:
 - [docs/testing/CUSTOMER-NIGHTS-PLAN.md](docs/testing/CUSTOMER-NIGHTS-PLAN.md)
 - [frontend/components/settings/ApiKeysSettingsTab.tsx](frontend/components/settings/ApiKeysSettingsTab.tsx)
 - [frontend/components/settings/DynamicCredentialForm.tsx](frontend/components/settings/DynamicCredentialForm.tsx)
-- [frontend/components/settings/SystemSettingsTab.tsx](frontend/components/settings/SystemSettingsTab.tsx)
+- [frontend/components/settings/shell/install-bodies.tsx](frontend/components/settings/shell/install-bodies.tsx)
 - [frontend/lib/api/credentials.ts](frontend/lib/api/credentials.ts)
 - [graphify-out/snapshots/bucket-1-pre-drop.sql](graphify-out/snapshots/bucket-1-pre-drop.sql)
 - [orchestrator/.env.example](orchestrator/.env.example)
@@ -208,11 +208,17 @@ The supplied excerpt does not include the save endpoint’s complete implementat
 
 ### Key state and who pays
 
+Each saved key records when a person saved it and who (`user_api_keys.set_at`, `set_by`; PRD-293 US-210); `GET /api/keys` and the save's answer give `set_at` and that person's name as `set_by_name`, never the key. A key saved with no person behind the request records neither, and a key saved before this was recorded answers both as `null`.
+
 Each saved key has a state, `works`, `refused` or `not_checked`, with when it was checked (`user_api_keys.check_status`, `checked_at`). Save, **Test**, the daily key check and a call the provider refuses for the key itself write it. A workspace's own key counts only while that provider's "use my key" switch is on. Where the edition bills, a refused key stops that workspace's calls to the provider, with a sentence that names the key and says to replace it or switch it off to run on credits; where it does not bill, the install's key takes over (`orchestrator/core/llm/refused_key.py`).
 
 One function answers, for a workspace and a provider, whether it can be called, who pays and, when it cannot, why: `workspace_provider_access` in `orchestrator/services/provider_access.py`. Who pays is one of `own_key` ("Your key"), `credits` ("Paid with credits", the install's key where the edition bills), `install_key` ("Install's key", where it does not bill), `free` and `own_server` ("Your server"). The model popup, the model saves and Auto all read it, and it agrees with the key the call uses. With `WORKSPACE_KEYS_ALLOWED` off, the install keeps model keys to itself: the key routes refuse a workspace's own key and the resolver skips it.
 
-Sources: `orchestrator/api/user_api_keys.py`
+### Why a control is locked
+
+`GET /api/models/policy` says, before any save, what the operator's model policy locks (PRD-293 US-216, `orchestrator/core/llm/model_policy_locks.py`). Locked or not, the answer carries `workspace_keys_allowed` (false: the install keeps model keys to itself) and `controls`, one `{locked, reason}` per control: `provider`, `model`, `embeddings`, `install_keys`, `workspace_keys` and `use_own_key`. A reason is a sentence that names the operator and the rule, never a person. Under an install lock every control is locked; with keys kept to the install, `workspace_keys` and `use_own_key` are, and their reason is that one, because the server refuses for it first. The facts change nothing the server refuses; `orchestrator/tests/test_prd293_us216_lock_reasons.py` holds each control to the check that refuses its write.
+
+Sources: `orchestrator/api/user_api_keys.py`, `orchestrator/api/models_endpoints.py`, `orchestrator/core/llm/model_policy_locks.py`
 
 ---
 
@@ -254,14 +260,14 @@ Sources: `orchestrator/api/llm_marketplace.py`, `orchestrator/services/model_cat
 
 ## Configuration UI
 
-`SystemSettingsTab` is the main component for managing system-wide configuration settings, replacing `.env` files with database-backed settings. It loads settings by category and statistics, handles saving updates for specific categories via `bulkUpdateSettings`, and supports resetting settings to defaults. [frontend/components/settings/SystemSettingsTab.tsx:1-7](), [frontend/components/settings/SystemSettingsTab.tsx:52-71](), [frontend/components/settings/SystemSettingsTab.tsx:74-109](), [frontend/components/settings/SystemSettingsTab.tsx:111-127]()
+The install-wide, database-backed settings are edited on the Settings page by the install's operator. Each part reads its own category, saves it through `bulkUpdateSettings` and resets that category alone to its defaults. [frontend/components/settings/shell/use-system-settings.ts]()
 
-The component organizes settings into tabs (the `llm_models` tab is labelled **System & Embeddings**), including `LLMModelsSettingsTab`, `SystemLoggingSettingsTab`, `APIRateLimitingSettingsTab`, `BackendAPIKeysSettingsTab`, `CredentialAuditTab`, `SystemPromptsTab`, `SystemIconsSettingsTab`, `VoiceLiveArmingTab`, `SocialsSettingsTab`, and `ComposioDenyListTab`. [frontend/components/settings/SystemSettingsTab.tsx:28-38](), [frontend/components/settings/SystemSettingsTab.tsx:193-195]()
+Where each part is drawn: `LLMModelsSettingsTab` (System & Embeddings) and `BackendAPIKeysSettingsTab` (the install's provider keys) are the Models section's card "For the whole install"; `VoiceLiveArmingTab` and `SocialsSettingsTab` are the Voice and Socials sections' cards; `APIRateLimitingSettingsTab`, `SystemLoggingSettingsTab` and `ComposioDenyListTab` are the Platform sections Limits, Logging and Blocked actions; `SystemPromptsTab` and `SystemIconsSettingsTab` are the Platform sections Prompts and Icons. [frontend/components/settings/shell/install-bodies.tsx](), [frontend/components/settings/shell/section-bodies.tsx]()
 
 `LLMModelsSettingsTab` holds three tier cards: **Platform default for Auto** (`orchestrator_llm`), **System LLM** (`system_llm`) and **Embeddings** (`embeddings`). On the two chat tiers the provider and the model are one closed model field that opens the model popup (`frontend/components/settings/tier-model-field.tsx`), so a model that is not in the catalogue cannot be saved; the Embeddings card keeps its own provider and model controls. [frontend/components/settings/LLMModelsSettingsTab.tsx](), [frontend/components/settings/LLMTierCard.tsx]()
 
 The seed script ensures that when system settings are updated or created, existing user values are preserved, while `default_value`, `description`, `validation`, and `required`/`sensitive` flags are updated. New settings are created with their `default_value` as the initial value. [orchestrator/core/seeds/seed_system_settings.py:5-16]()
 
-Sources: `frontend/components/settings/SystemSettingsTab.tsx`, `orchestrator/core/seeds/seed_system_settings.py`
+Sources: `frontend/components/settings/shell/install-bodies.tsx`, `frontend/components/settings/shell/use-system-settings.ts`, `orchestrator/core/seeds/seed_system_settings.py`
 
 ---

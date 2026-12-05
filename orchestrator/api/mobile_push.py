@@ -69,6 +69,7 @@ from core.auth.step_up import require_step_up
 from core.auth.workspace_admin import require_workspace_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from core.models.system_settings import SavedBy
 from core.models.workspaces import Workspace
 from services.mobile import device_audit, digest, digest_now
 from services.push import consent
@@ -163,7 +164,7 @@ def put_push_consent(
 ) -> Dict[str, Any]:
     """Record whether this install may send notifications through Expo, and when it was asked."""
     try:
-        state = consent.set_push_consent(db, body.agreed)
+        state = consent.set_push_consent(db, body.agreed, SavedBy(resolve_user_pk(db, ctx)))
         _record_push_decision(db, ctx, request, body.agreed)
         db.commit()
     except SQLAlchemyError as failure:

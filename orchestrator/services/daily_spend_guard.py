@@ -1,11 +1,14 @@
-"""The day's spend ceiling, and the stop it is supposed to apply (F034).
+"""The daily spend limit, and the stop it applies (F034, PRD-293 US-110).
 
-``llm_cost_audit.daily_budget_alert_usd`` has been seeded at $20 for a long
-time and NOTHING read it: it did not alert and it did not stop. Night 1
-(2026-09-18) spent $31.56 with the ceiling set to 20, and the persona's own
-report asked for exactly this — "a budget that stops something".
+There is no limit unless an operator sets one (PRD-293 D27): people are
+responsible for their own spend, and the credits alerts, the AI credit notice
+and the Mission budget alert already tell them. The limit is read through the
+settings resolver on every check, in PRD-293 D24's order: a value set on the
+Limits screen (``llm_cost_audit.spend_ceiling_usd``, seeded empty), then the
+``SPEND_CEILING_USD`` environment value, which is 0 (no limit) unless set. A
+saved value applies within the resolver's cache time, without a restart.
 
-What a ceiling may and may not do matters here. It does NOT kill work that is
+What a limit may and may not do matters here. It does NOT kill work that is
 already running: cancelling a Claude Code session mid-write loses the work and
 the money already spent on it. It refuses to START new autonomous work — a
 board ticket picked up for execution, a mission dispatched — which is where the
@@ -18,9 +21,10 @@ counted in the read-out but never the reason for a stop.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text as sa_text
@@ -31,10 +35,13 @@ from services.credit_watch import watches_the_credit
 logger = logging.getLogger(__name__)
 
 SPEND_CATEGORY = "llm_cost_audit"
-SPEND_CEILING_KEY = "daily_budget_alert_usd"
-# 0 or unset means no ceiling — the guard is off, which is the historical
-# behaviour and stays the default for anyone who never set the dial.
+SPEND_LIMIT_KEY = "spend_ceiling_usd"
+# 0 means no limit: the guard is off, which is the default on every install.
 NO_CEILING = 0.0
+# Where the limit in force comes from (``SpendLimit.source``).
+SOURCE_SETTING = "setting"
+SOURCE_ENVIRONMENT = "environment"
+SPEND_DAY = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -58,33 +65,89 @@ class SpendState:
         )
 
 
-def ceiling_usd(db: Session) -> float:
-    """The configured ceiling, or ``NO_CEILING`` when unset/unreadable.
+@dataclass(frozen=True)
+class SpendLimit:
+    """The daily spend limit in force: ``usd`` is ``NO_CEILING`` when there is none, and
+    ``source`` is ``SOURCE_SETTING``, ``SOURCE_ENVIRONMENT`` or ``None`` (no limit)."""
 
-    Its OWN dial first (``spend_ceiling_usd``, or the SPEND_CEILING_USD env),
-    then the legacy ``daily_budget_alert_usd`` so an operator who set the old
-    key still gets a ceiling. The old key's name says "alert", which is exactly
-    why borrowing it was wrong.
-    """
+    usd: float
+    source: Optional[str]
+
+
+@dataclass(frozen=True)
+class SpendToday:
+    """The operator's read: the limit in force, this workspace's spend so far in the current
+    spend day, and when that day began and ends (UTC)."""
+
+    limit: SpendLimit
+    spent_usd: float
+    since: datetime
+    ends: datetime
+
+
+def _usd(value: Any) -> Optional[float]:
+    """``value`` as a limit in USD (0 or less is no limit), or ``None`` when it is missing, empty,
+    not a number or not finite."""
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return max(NO_CEILING, number) if math.isfinite(number) else None
+
+
+def _warn_not_a_number(raw: Any) -> None:
+    """Log a value set here that is not a finite number. An empty one is "none set here": not logged."""
+    if raw is None or not str(raw).strip():
+        return
+    logger.warning("[spend-guard] setting %s.%s holds %r, not a finite number: no limit is read from it",
+                   SPEND_CATEGORY, SPEND_LIMIT_KEY, str(raw))
+
+
+def _environment_limit() -> float:
+    """``SPEND_CEILING_USD``: 0, unset or not a number is no limit."""
     from config import config as app_config
 
-    for category, key in ((SPEND_CATEGORY, "spend_ceiling_usd"), (SPEND_CATEGORY, SPEND_CEILING_KEY)):
-        try:
-            from core.llm.manager import get_system_setting
-
-            raw = get_system_setting(category, key, "")
-            if raw not in (None, ""):
-                return max(0.0, float(raw))
-        except Exception:  # noqa: BLE001 — an unreadable dial must not block work
-            logger.debug("[spend-guard] setting %s.%s unreadable", category, key, exc_info=True)
     try:
-        return max(0.0, float(getattr(app_config, "SPEND_CEILING_USD", 0) or 0))
+        return max(NO_CEILING, float(getattr(app_config, "SPEND_CEILING_USD", 0) or 0))
     except (TypeError, ValueError):
         return NO_CEILING
 
 
-def window_start() -> datetime:
-    """When the current spend window opened.
+def spend_limit() -> SpendLimit:
+    """The limit in force and where it comes from (PRD-293 D24).
+
+    * A value set on the screen wins: a number is the limit, and ``0`` is no limit, chosen there,
+      so the environment is not consulted. A value on the row that nobody set here is not applied.
+    * Else, or when the value set here is empty or not a number, ``SPEND_CEILING_USD`` decides.
+    * With nothing set anywhere there is no limit and nothing is stopped.
+
+    The row is asked for as text (the resolver's default here is the empty text), so a value set
+    here that is not a finite number reaches this function: it is logged as a warning naming the
+    key, and a save refuses such a value (the register's check, ``resolver.write_refusal``). The
+    resolver never raises: a failed read falls back to the environment, so it never stops work.
+    """
+    from core.settings_register import resolver
+
+    from_environment = _environment_limit()
+    raw = resolver.setting_value(SPEND_CATEGORY, SPEND_LIMIT_KEY, from_environment, "")
+    if resolver.source_of(SPEND_CATEGORY, SPEND_LIMIT_KEY) == resolver.SOURCE_HERE:
+        stored = _usd(raw)
+        if stored is not None:
+            return SpendLimit(usd=stored, source=SOURCE_SETTING if stored > NO_CEILING else None)
+        _warn_not_a_number(raw)
+    return SpendLimit(
+        usd=from_environment,
+        source=SOURCE_ENVIRONMENT if from_environment > NO_CEILING else None,
+    )
+
+
+def ceiling_usd(db: Session) -> float:
+    """The limit in force in USD, or ``NO_CEILING`` when there is none (``spend_limit``)."""
+    return spend_limit().usd
+
+
+def _spend_day_local_start() -> datetime:
+    """When the current spend day began, in ``SPEND_TIMEZONE``.
 
     The window is a "spend day" beginning at ``SPEND_DAY_START_HOUR`` in
     ``SPEND_TIMEZONE`` — midday by default. An overnight run from the evening
@@ -106,8 +169,20 @@ def window_start() -> datetime:
     local_now = datetime.now(tz)
     start = local_now.replace(hour=hour, minute=0, second=0, microsecond=0)
     if local_now < start:
-        start -= timedelta(days=1)      # before today's boundary → still yesterday's window
-    return start.astimezone(timezone.utc)
+        start -= SPEND_DAY      # before today's boundary → still yesterday's window
+    return start
+
+
+def spend_day() -> Tuple[datetime, datetime]:
+    """The current spend day as ``(start, end)`` in UTC. The end is the same hour on the next
+    local day, so a change of clock (summer time) moves it with the local day."""
+    start = _spend_day_local_start()
+    return start.astimezone(timezone.utc), (start + SPEND_DAY).astimezone(timezone.utc)
+
+
+def window_start() -> datetime:
+    """When the current spend window opened (UTC)."""
+    return spend_day()[0]
 
 
 def spent_today_usd(db: Session, workspace_id: Any) -> float:
@@ -134,6 +209,13 @@ def spend_state(db: Session, workspace_id: Any) -> SpendState:
         return SpendState(spent_usd=0.0, ceiling_usd=0.0, over=False, since=since)
     spent = spent_today_usd(db, workspace_id)
     return SpendState(spent_usd=spent, ceiling_usd=limit, over=spent >= limit, since=since)
+
+
+def spend_today(db: Session, workspace_id: Any) -> SpendToday:
+    """The operator's read for one workspace: the limit in force, the workspace's spend so far
+    in the current spend day (read whether or not a limit is set) and the day's bounds."""
+    since, ends = spend_day()
+    return SpendToday(limit=spend_limit(), spent_usd=spent_today_usd(db, workspace_id), since=since, ends=ends)
 
 
 @watches_the_credit  # F244: new work also has the AI credit looked at (local edition)

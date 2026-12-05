@@ -11,6 +11,7 @@ tested.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import Dict, Iterable, Mapping, Optional
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from core.models.core import LLMUsage
 from core.models.system_prompts import (
+    RUN_ACTIVE_STATES,
     RUN_DONE,
     RUN_FAILED,
     RUN_QUEUED,
@@ -35,6 +37,7 @@ RUN_STALE_AFTER = RUN_TIME_LIMIT + timedelta(minutes=15)
 NEVER_STARTED = "The run never started: no job worker took it. Start it again."
 STOPPED = "The run stopped before it finished (the server restarted). Start it again."
 _NO_SYNC = {"synchronize_session": False}
+NO_NAMES: Mapping[int, str] = MappingProxyType({})
 
 
 def execution_id(run_id: object) -> str:
@@ -82,6 +85,13 @@ def finished_run(db: Session, version_id: UUID) -> Optional[SystemPromptTestRun]
             .order_by(SystemPromptTestRun.started_at.desc()).first())
 
 
+def draft_is_being_tested(db: Session, version_id: UUID) -> bool:
+    """Whether a run of the draft ``version_id`` is queued or running (deleting the draft would cascade it)."""
+    return db.query(SystemPromptTestRun.id).filter(
+        SystemPromptTestRun.draft_version_id == version_id,
+        SystemPromptTestRun.state.in_(RUN_ACTIVE_STATES)).first() is not None
+
+
 def version_numbers(db: Session, prompt_id: UUID) -> Dict[UUID, int]:
     """Each version of the prompt's number, by its id."""
     rows = (db.query(SystemPromptVersion.id, SystemPromptVersion.version_number)
@@ -93,10 +103,13 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
 
 
-def run_summary(run: SystemPromptTestRun, numbers: Mapping[UUID, int]) -> PromptRunSummary:
-    """The run without its per-case results, with its two versions' numbers."""
+def run_summary(run: SystemPromptTestRun, numbers: Mapping[UUID, int],
+                names: Mapping[int, str] = NO_NAMES) -> PromptRunSummary:
+    """The run without its per-case results, with its two versions' numbers and, from ``names`` (``users.id`` to
+    display name, read once for a whole answer), the name of the person who started it."""
     return PromptRunSummary(
         id=str(run.id), state=run.state,
+        started_by_name=names.get(run.started_by) if run.started_by is not None else None,
         draft_version_id=str(run.draft_version_id), draft_version_number=numbers.get(run.draft_version_id),
         live_version_id=str(run.live_version_id) if run.live_version_id else None,
         live_version_number=numbers.get(run.live_version_id) if run.live_version_id else None,
@@ -109,6 +122,6 @@ def run_summary(run: SystemPromptTestRun, numbers: Mapping[UUID, int]) -> Prompt
 
 
 __all__ = [
-    "EXECUTION_PREFIX", "NEVER_STARTED", "RUN_STALE_AFTER", "RUN_TIME_LIMIT", "STOPPED", "close_stopped_runs",
-    "execution_id", "finished_run", "latest_runs", "run_cost", "run_summary", "version_numbers",
+    "EXECUTION_PREFIX", "NEVER_STARTED", "NO_NAMES", "RUN_STALE_AFTER", "RUN_TIME_LIMIT", "STOPPED", "close_stopped_runs",
+    "draft_is_being_tested", "execution_id", "finished_run", "latest_runs", "run_cost", "run_summary", "version_numbers",
 ]

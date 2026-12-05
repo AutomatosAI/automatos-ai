@@ -15,6 +15,7 @@ import type { EvidenceRef } from './types'
 import { agentHref } from '@/lib/agents/agent-address'
 import { chatHref, DELIVERABLE_PARAM, DELIVERABLES_HREF, missionHref, ticketHref } from '@/lib/ticket-links'
 import { commandCenterHref, sectionHref } from '@/lib/command-center/sections'
+import { settingsSectionHref } from '@/lib/settings/sections'
 
 /** The ref type whose id is a board number (modules/proactive/provenance.py TICKET). */
 export const TICKET_REF = 'ticket'
@@ -57,7 +58,7 @@ const EVIDENCE_KINDS: Readonly<Record<string, EvidenceKind>> = Object.freeze({
   watch: { label: 'Watch', href: always(sectionHref('watchlist')) },
   grant: { label: 'Approval', href: always(sectionHref('governance')) },
   scheduled_task: { label: 'Scheduled task', href: always(sectionHref('calendar')) },
-  credits: { label: 'AI credits', href: always('/settings?tab=billing'), showId: false },
+  credits: { label: 'AI credits', href: always(settingsSectionHref('billing')), showId: false },
   agent: { label: 'Agent', href: (id) => agentHref(id) },
 })
 
