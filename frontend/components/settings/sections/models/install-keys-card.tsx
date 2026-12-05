@@ -7,7 +7,8 @@
  *
  * Every provider is drawn, under the install's lock too: a key the lock stops is a locked row with the server's
  * reason (US-216). When whether the install holds each key could not be read, this card alone says so, with Retry.
- * A key that is set says beside its Remove which workspaces lose the provider when it goes.
+ * A key that is set says beside its Remove, and again in the Remove question, which workspaces lose the provider
+ * when it goes.
  */
 import type { PlatformKeyStatus } from '@/components/settings/api-keys-types'
 import { SecretField } from '@/components/settings/parts/secret-field'
@@ -41,6 +42,7 @@ function KeyRows({ policy, installKeys, keys }: Omit<InstallKeysCardProps, 'fail
             key={spec.slug} label={spec.label} help={isSet ? `${API_KEY_HELP} ${INSTALL_KEY_REMOVE_HELP}` : API_KEY_HELP}
             keyName={spec.slug} isSet={isSet} lockedReason={lock}
             onSave={(value) => keys.save(spec.slug, value)} onRemove={() => keys.remove(spec.slug)}
+            removeWarning={INSTALL_KEY_REMOVE_HELP}
             testId={`install-key-${spec.slug}`}
           />
         )

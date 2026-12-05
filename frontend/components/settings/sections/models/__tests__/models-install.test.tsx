@@ -362,6 +362,18 @@ describe('Settings → Models, removing an install key', () => {
     const anthropic = await part('install-key-anthropic')
     expect(anthropic.queryByText(/every workspace that has no key of its own for it/)).toBeNull()
   })
+
+  it('asks before removing a set key, and the question says which workspaces lose the provider', async () => {
+    setWorld()
+    renderModels(true)
+    const openai = await part('install-key-openai')
+    fireEvent.click(openai.getByRole('button', { name: 'Remove' }))
+    const question = within(screen.getByTestId('remove-secret-confirm'))
+    expect(question.getByTestId('remove-secret-warning')).toHaveTextContent(
+      'Removing it takes this provider away from every workspace that has no key of its own for it.',
+    )
+    expect(api.delete).not.toHaveBeenCalled()
+  })
 })
 
 describe('Settings → Models, the tiers under the install’s model lock', () => {
