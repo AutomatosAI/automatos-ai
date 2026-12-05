@@ -124,8 +124,13 @@ def build_checkpoint_prompt(transcript: str, prior_summary: Optional[Dict]) -> s
             "re-list decisions or questions from it unless they changed. "
             "Resolved open questions are simply omitted.\n\n"
         )
-    rules = fill_prompt("thread-checkpoint", prompt.text, prior_block=prior_block,
-                        answer_format=CHECKPOINT_ANSWER_FORMAT)
+    return checkpoint_prompt(prompt.text, transcript, prior_block=prior_block, answer_format=CHECKPOINT_ANSWER_FORMAT)
+
+
+def checkpoint_prompt(text: str, transcript: str, *, prior_block: str, answer_format: str) -> str:
+    """``text`` (the stored prompt "thread-checkpoint", or a prompt test's draft) filled in one pass, then the
+    transcript as written, braces and all, and the closing line."""
+    rules = fill_prompt("thread-checkpoint", text, prior_block=prior_block, answer_format=answer_format)
     return f"{rules}\n\n{TRANSCRIPT_HEADING}\n{transcript}\n\n{CHECKPOINT_CUE}"
 
 

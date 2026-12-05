@@ -64,6 +64,24 @@ def _envelope_hash(envelope: RequestEnvelope) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+def classification_message(text: str, message: str, available_routes: str, semantic_hint: str) -> str:
+    """Tier 3's user message: ``text`` (the stored prompt "routing-classifier") filled in, then the answer format."""
+    return fill_prompt("routing-classifier", text, message=message, available_routes=available_routes,
+                       semantic_hint=semantic_hint) + _ROUTING_ANSWER_FORMAT
+
+
+async def router_call(db: Session, workspace_id: UUID, classification: str) -> tuple:
+    """Tier 3's model and messages: the manager first, as the prompt is sized by its route (PRD-285 §5.4), then the
+    ROUTER-mode system prompt from ContextService (identity + datetime) and ``classification`` as the user message."""
+    router_agent = SimpleNamespace(id=None, name="Universal Router", agent_type="router", persona=None,
+                                   description="Request routing and agent classification", use_custom_persona=False)
+    llm_manager = create_llm_manager(service_name="orchestrator")
+    context = await ContextService(db).build_context(mode=ContextMode.ROUTER, agent=router_agent,
+                                                     workspace_id=workspace_id, llm_manager=llm_manager)
+    return llm_manager, [{"role": "system", "content": context.system_prompt},
+                         {"role": "user", "content": classification}]
+
+
 class UniversalRouter:
     """Tiered routing engine for the universal orchestrator.
 
@@ -654,30 +672,7 @@ class UniversalRouter:
                 routing_prompt.text, envelope.content, agent_descriptions,
                 semantic_candidates=semantic_candidates or None,
             )
-
-            # Build system prompt via ContextService (ROUTER mode: identity + datetime)
-            router_agent = SimpleNamespace(
-                id=None,
-                name="Universal Router",
-                agent_type="router",
-                description="Request routing and agent classification",
-                use_custom_persona=False,
-                persona=None,
-            )
-            # The manager first: the prompt is sized by its route (PRD-285 §5.4)
-            llm_manager = create_llm_manager(service_name="orchestrator")
-            context = await ContextService(self._db).build_context(
-                mode=ContextMode.ROUTER,
-                agent=router_agent,
-                workspace_id=envelope.workspace_id,
-                llm_manager=llm_manager,
-            )
-
-            # Call the LLM — system prompt from ContextService, classification as user message
-            messages = [
-                {"role": "system", "content": context.system_prompt},
-                {"role": "user", "content": prompt},
-            ]
+            llm_manager, messages = await router_call(self._db, envelope.workspace_id, prompt)
             response = await llm_manager.generate_response(messages)
 
             if not response or not response.content:
@@ -883,9 +878,7 @@ class UniversalRouter:
                 "full agent list.\n"
             )
 
-        prompt = fill_prompt("routing-classifier", text, message=content,
-                             available_routes=agents_block, semantic_hint=semantic_hint)
-        return prompt + _ROUTING_ANSWER_FORMAT
+        return classification_message(text, content, agents_block, semantic_hint)
 
     @staticmethod
     def _parse_llm_routing_response(

@@ -21,6 +21,12 @@ every context copied from the scope that made it, so a read in a gathered task o
 (``asyncio.to_thread``) reaches a model call made back on the caller's task, when the scope was made
 above both (``collect_prompt_reads``). With no scope in force, a read makes one in its own context,
 which reaches a model call made in that same context only.
+
+**A given text for one build** (§4.5). A prompt test builds a call with a draft in place of the live
+text: ``given_prompt_text(slug, text)`` makes ``live_prompt(slug)`` answer ``text`` (version ``None``)
+for the block, in the context that entered it and the tasks and worker threads started from it. It is a
+context variable, set for the block and reset when it ends: the cache never holds the given text, no read
+is noted for it, and a chat turn or another test, each in a context of its own, never sees it.
 """
 from __future__ import annotations
 
@@ -199,6 +205,30 @@ def _load_live_version(slug: str) -> Optional[Tuple[str, int]]:
 prompt_registry = PromptRegistry()
 
 
+NO_GIVEN_TEXTS: Mapping[str, str] = MappingProxyType({})
+_given_texts_var: ContextVar[Mapping[str, str]] = ContextVar("given_prompt_texts", default=NO_GIVEN_TEXTS)
+
+
+@contextmanager
+def given_prompt_text(slug: str, text: str) -> Iterator[None]:
+    """For the block, ``live_prompt(slug)`` answers ``text`` in this context and those copied from it.
+
+    A slug with no contract raises ``KeyError``. The registry's cache and every other context are untouched.
+    """
+    get_contract(slug)
+    token = _given_texts_var.set(MappingProxyType({**_given_texts_var.get(), slug: text}))
+    try:
+        yield
+    finally:
+        _given_texts_var.reset(token)
+
+
 def live_prompt(slug: str) -> LivePrompt:
-    """The text a call site sends for the stored prompt ``slug``, with the version that served it."""
+    """The text a call site sends for the stored prompt ``slug``, with the version that served it.
+
+    Inside ``given_prompt_text(slug, ...)`` it is the given text, version ``None``, and no read is noted.
+    """
+    given = _given_texts_var.get().get(slug)
+    if given is not None:
+        return LivePrompt(slug=slug, text=given, version=None)
     return prompt_registry.live(slug)

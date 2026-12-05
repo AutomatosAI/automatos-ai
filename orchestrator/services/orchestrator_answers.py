@@ -544,12 +544,20 @@ def _cited_sources(answer: str, blocks: List[Dict[str, Any]]) -> List[Dict[str, 
 def _build_messages(system_text: str, question: str, blocks: List[Dict[str, Any]]) -> List[Dict[str, str]]:
     """The composition call's messages: ``system_text`` (the stored prompt's text) with the token the
     reply is read for filled in by code, then the question and its numbered context blocks."""
-    context = "\n\n".join(
-        f"[{i + 1}] ({_ref_label(b['source'])})\n{b['text']}"
-        for i, b in enumerate(blocks)
-    )
+    return clarification_messages(system_text, question, numbered_context(blocks))
+
+
+def numbered_context(blocks: List[Dict[str, Any]]) -> str:
+    """The retrieved blocks as the model reads them: ``[n] (source)`` then the text, 1-based, a blank line apart."""
+    return "\n\n".join(f"[{i + 1}] ({_ref_label(b['source'])})\n{b['text']}" for i, b in enumerate(blocks))
+
+
+def clarification_messages(system_text: str, question: str, context: str,
+                           no_answer: str = _NO_ANSWER) -> List[Dict[str, str]]:
+    """``system_text`` with ``no_answer`` (the token the reply is read for) filled in, then the question and
+    ``context``, its numbered blocks as written."""
     return [
-        {"role": "system", "content": fill_prompt("clarification-answer", system_text, no_answer=_NO_ANSWER)},
+        {"role": "system", "content": fill_prompt("clarification-answer", system_text, no_answer=no_answer)},
         {"role": "user", "content": f"Question: {question}\n\nContext:\n{context}"},
     ]
 

@@ -30,6 +30,7 @@ __all__ = [
     "START_MESSAGE",
     "agent_task",
     "start_message",
+    "workspace_check_in",
     "workspace_task",
 ]
 
@@ -52,10 +53,10 @@ def _data_lines(values: Iterable[Any]) -> str:
     return "\n".join(lines) if lines else NONE_LINE
 
 
-def _known(open_titles: Sequence[str], hidden_titles: Sequence[str]) -> str:
+def _known(open_lines: str, hidden_lines: str) -> str:
     return (
-        "## Open suggestions (never repeat these; data)\n" + _data_lines(open_titles)
-        + "\n\n## Hidden in the last 14 days (never repeat these; data)\n" + _data_lines(hidden_titles)
+        "## Open suggestions (never repeat these; data)\n" + open_lines
+        + "\n\n## Hidden in the last 14 days (never repeat these; data)\n" + hidden_lines
     )
 
 
@@ -71,11 +72,19 @@ def workspace_task(signals: Sequence[Any], since: datetime, until: datetime,
     listed = signals[:MAX_SIGNALS]
     more = len(signals) - len(listed)
     tail = f"\n({more} more, older, not listed)" if more > 0 else ""
+    return workspace_check_in(rules.text, f"{_data_lines(_signal_line(signal) for signal in listed)}{tail}",
+                              since, until, _data_lines(open_titles), _data_lines(hidden_titles))
+
+
+def workspace_check_in(rules: str, signal_lines: str, since: datetime, until: datetime,
+                       open_lines: str, hidden_lines: str) -> str:
+    """Auto's workspace check-in with ``rules`` (the stored prompt "check-in-rules", or a prompt test's draft) last;
+    the signals and the open and hidden titles as written, one JSON value per line or ``(none)``."""
     return (
         f"Auto's workspace check-in for what changed from {_utc(since)} to {_utc(until)}.\n\n"
         "## What changed (one signal per line; data read from the workspace)\n"
-        f"{_data_lines(_signal_line(signal) for signal in listed)}{tail}\n\n"
-        f"{_known(open_titles, hidden_titles)}\n\n{rules.text}"
+        f"{signal_lines}\n\n"
+        f"{_known(open_lines, hidden_lines)}\n\n{rules}"
     )
 
 
@@ -88,7 +97,7 @@ def agent_task(heartbeat_prompt: Any, since: datetime, until: datetime,
     return (
         f"Your scheduled check-in for what changed from {_utc(since)} to {_utc(until)}.\n\n"
         f"## Your heartbeat, as your owner set it\n{prompt}\n\n"
-        f"{_known(open_titles, hidden_titles)}\n\n{rules.text}"
+        f"{_known(_data_lines(open_titles), _data_lines(hidden_titles))}\n\n{rules.text}"
     )
 
 

@@ -48,6 +48,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from core.services.prompt_registry import live_prompt
+from services.watch_decider_prompts import decider_messages, diagnosis_prompt, tweak_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -162,28 +163,11 @@ class WatchDiagnoser:
         """Single diagnosis call. None on any failure (caller falls back to
         the deterministic default action)."""
         evidence = self._collect_evidence(db, watch, terminal_state)
-        prompt = f"""\
-## What was asked
-{getattr(watch, 'success_criteria', None) or getattr(watch, 'title', '')}
-
-## What happened
-Terminal state: {terminal_state}
-{f"Verdict reasoning: {verdict_reasoning}" if verdict_reasoning else ""}
-
-## Evidence
-{evidence}
-
-## Allowed actions
-{allowed_actions}
-
-## Required JSON output
-{{
-  "cause": "one-paragraph root cause",
-  "proposed_action": "one of {allowed_actions}",
-  "step_overrides": {{"<step_id>": {{"prompt_template": "..."}}}} or null,
-  "confidence": 0.0-1.0
-}}
-"""
+        prompt = diagnosis_prompt(
+            success_criteria=getattr(watch, 'success_criteria', None) or getattr(watch, 'title', ''),
+            terminal_state=terminal_state, verdict_reasoning=verdict_reasoning, evidence=evidence,
+            allowed_actions=allowed_actions,
+        )
         raw = await self._call_json(watch, "watch-diagnosis", prompt)
         if raw is None:
             return None
@@ -215,15 +199,7 @@ Terminal state: {terminal_state}
         steps_text = self._collect_recipe_steps(db, watch)
         if not steps_text:
             return None
-        prompt = f"""\
-## Diagnosed problem
-{diagnosis.cause}
-
-## Playbook steps (id + current prompt)
-{steps_text}
-
-Return the JSON tweak now.
-"""
+        prompt = tweak_prompt(diagnosis.cause, steps_text)
         raw = await self._call_json(watch, "watch-tweak", prompt, _TWEAK_ANSWER_FORMAT)
         if raw is None:
             return None
@@ -238,10 +214,7 @@ Return the JSON tweak now.
 
         try:
             system_prompt = await asyncio.to_thread(live_prompt, slug)
-            messages = [
-                {"role": "system", "content": system_prompt.text + answer_format},
-                {"role": "user", "content": prompt},
-            ]
+            messages = decider_messages(system_prompt.text, prompt, answer_format)
             llm = self._llm_factory(watch)
             response = await llm.generate_response(messages)
             return _extract_judge_json(getattr(response, "content", None))

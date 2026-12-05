@@ -87,20 +87,25 @@ class IdentitySection(BaseSection):
         """Basic identity for non-chatbot modes (task_execution, heartbeat, etc.): ``agent_identity``,
         the live text of the stored prompt "agent-identity" (PRD-294 §4.2), filled with the agent's
         name, role, workspace, description and persona (custom prompt or DB persona relationship)."""
-        from core.services.prompt_contracts import fill_prompt
-
         agent = ctx.agent
         agent_name = getattr(agent, "name", "Agent") if agent else "Agent"
         agent_type = getattr(agent, "agent_type", "assistant") if agent else "assistant"
         description = getattr(agent, "description", None) if agent else None
         persona_text = self._get_persona_text(agent)
 
-        content = fill_prompt(
-            "agent-identity", agent_identity,
+        return self.agent_identity(
+            agent_identity,
             agent_name=agent_name, agent_type=agent_type, workspace_name=ctx.workspace_name or ctx.workspace_id,
             description_block=f"\n\n{description}" if description else "",
             persona_block=f"\n\n## Persona & Communication Style\n{persona_text}" if persona_text else "",
         )
+
+    def agent_identity(self, text: str, **values: Any) -> str:
+        """``text`` (the stored prompt "agent-identity", or a prompt test's draft) filled with ``values``, the
+        contract's five names, then cut to ``max_tokens`` when the section has one."""
+        from core.services.prompt_contracts import fill_prompt
+
+        content = fill_prompt("agent-identity", text, **values)
         if self.max_tokens:
             content = self.truncate(content, self.max_tokens)
         return content

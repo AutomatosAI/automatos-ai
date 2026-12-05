@@ -233,14 +233,15 @@ def _turn_notes(ctx: ComposeContext) -> List[str]:
     return [note for wanted, note in notes if wanted]
 
 
-def _system(ctx: ComposeContext) -> str:
+def _system(ctx: ComposeContext, text: Optional[str] = None) -> str:
     """The system prompt: the opening and answer shape (code), then the stored prompt "socials-compose" as it
-    is live now (PRD-294 §4.2), then the notes. Reads the store on a cache miss: build it off the event loop."""
-    instructions = live_prompt("socials-compose")
+    is live now (PRD-294 §4.2), or ``text`` when given (a prompt test's draft, §4.5), then the notes. Reads the
+    store on a cache miss: build it off the event loop."""
+    instructions = live_prompt("socials-compose").text if text is None else text
     parts = [
         "You draft social media posts for this workspace. Answer with ONE JSON object only, shaped:",
         json.dumps(_ANSWER_SHAPE),
-        instructions.text,
+        instructions,
         FACTS_NOTE,
         HANDLE_NOTE,
         WEBSITE_NOTE,

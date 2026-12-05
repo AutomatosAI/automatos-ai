@@ -897,10 +897,10 @@ def _build_replan_prompt(
     validation_errors: Optional[List[str]] = None,
     planning_context: Optional[str] = None,
     staffing: Optional[List[Dict[str, Any]]] = None,
+    completed_summary: Optional[str] = None,
 ) -> str:
-    """Build the user prompt for replanning a failed mission."""
-    completed_summary = ""
-    if completed_outputs:
+    """Build the user prompt for replanning a failed mission (``completed_summary``: a test case's block, as written)."""
+    if completed_summary is None and completed_outputs:
         lines = []
         for co in completed_outputs:
             title = co.get("title", "Unknown")
@@ -908,7 +908,7 @@ def _build_replan_prompt(
             excerpt = output[:300] if output else "(no output)"
             lines.append(f"- **{title}**: {excerpt}")
         completed_summary = "\n".join(lines)
-    else:
+    elif completed_summary is None:
         completed_summary = "(No tasks completed yet)"
 
     parts = [
