@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import Any, Awaitable, Callable, Mapping
 
 from core.services.prompt_contracts.case_input import AUTO_SECTION_SLUGS
+import core.services.prompt_renderers.harness as harness
 import core.services.prompt_renderers.missions as missions
 import core.services.prompt_renderers.reviews as reviews
 import core.services.prompt_renderers.routing as routing
@@ -41,6 +42,7 @@ _WHOLE_PROMPTS: Mapping[str, Renderer] = {
     "calibration": workspace_content.render_calibration,
     "check-in-rules": workspace_content.render_check_in_rules,
     "socials-compose": workspace_content.render_socials_compose,
+    "harness-prompt-draft": harness.render_harness_prompt_draft,
 }
 
 RENDERERS: Mapping[str, Renderer] = MappingProxyType({

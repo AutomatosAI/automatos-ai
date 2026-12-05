@@ -13,6 +13,8 @@ worker then runs ``run_test``:
    shown, never run. Every call (the answers and the judge's) runs inside one usage scope: ``request_type``
    ``prompt_test`` (overhead, D15) and ``execution_id`` ``prompt_test:<run id>``, in the workspace the operator
    started the run from. The run's results and totals are written after each case, so a reader sees progress.
+   A run whose draft is its live version (a system re-test, §4.6) answers and judges each case once and records
+   that one answer for both sides, so the stored result keeps its shape and the model is not asked twice.
 3. **Checks.** ``prompt_test_checks``: text checks, then the expectation, judged on the install's default model.
 4. **End.** ``done``, or ``failed`` with one sentence: the run passed its time limit, or broke. Either way the
    run's cost is the sum of its ``llm_usage`` rows, read once the usage writes handed to the write threads
@@ -91,6 +93,7 @@ class RunPlan:
     answer: CallArgs
     judge: CallArgs
     seconds_left: float
+    one_version: bool = False  # the draft is the live version: each case is answered once
 
 
 def queue_run(db: Session, run_id: UUID, workspace_id: Any) -> None:
@@ -155,7 +158,8 @@ def _plan(db: Session, run_id: UUID, workspace_id: str) -> Optional[RunPlan]:
                execution_options=_NO_SYNC)
     db.commit()
     return RunPlan(run_id=run_id, slug=slug, workspace_id=workspace_id, draft_text=draft.content,
-                   live_text=live.content, cases=cases, answer=answer, judge=judge_args(), seconds_left=seconds_left)
+                   live_text=live.content, cases=cases, answer=answer, judge=judge_args(), seconds_left=seconds_left,
+                   one_version=draft.id == live.id)
 
 
 def _planned(db: Session, run_id: UUID, workspace_id: str) -> Optional[RunPlan]:
@@ -260,9 +264,18 @@ async def _answer(plan: RunPlan, case: Mapping[str, Any], text: str) -> Dict[str
             "error": None, "checks": checks}
 
 
+async def _both_answers(plan: RunPlan, case: Mapping[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """The draft's answer and the live version's; one answer for both when the draft is the live version."""
+    if plan.one_version:
+        answer = await _answer(plan, case, plan.draft_text)
+        return answer, dict(answer)
+    draft, live = await asyncio.gather(_answer(plan, case, plan.draft_text), _answer(plan, case, plan.live_text))
+    return draft, live
+
+
 async def run_case(plan: RunPlan, case: Mapping[str, Any]) -> Dict[str, Any]:
     """The case with the draft and with the live version, at once, and whether the answer changed."""
-    draft, live = await asyncio.gather(_answer(plan, case, plan.draft_text), _answer(plan, case, plan.live_text))
+    draft, live = await _both_answers(plan, case)
     return {"case_id": case["case_id"], "name": case["name"], "input": dict(case["input"]),
             "draft": draft, "live": live, "changed": draft["answer"].strip() != live["answer"].strip()}
 

@@ -48,6 +48,7 @@ from core.settings_register import entry_for, resolver
 from core.workspaces.audit import AuditService
 from pydantic import BaseModel, ConfigDict, Field
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
+from services.prompt_route_jobs import queue_check_after_settings_write
 from services.rooms.roster import names_of
 
 
@@ -370,6 +371,7 @@ def bulk_update_settings(
         response: Dict[str, Any] = {"message": f"Updated {len(changed)} settings successfully"}
         if any(_moves_auto_default(setting, old_value) for setting, old_value in changed):
             response["auto_models"] = _restamp_auto_models(db, changed, stamps)
+        queue_check_after_settings_write(changed)
         response["settings"] = _views(db, [setting for setting, _ in changed])
         return response
     except HTTPException:
@@ -499,6 +501,7 @@ def reset_settings_to_defaults(
         response: Dict[str, Any] = {"message": f"Reset {len(targets)} settings to default values"}
         if any(_moves_auto_default(setting, old_value) for setting, old_value in changed):
             response["auto_models"] = _restamp_auto_models(db, changed, stamps)
+        queue_check_after_settings_write(changed)
         response["settings"] = _views(db, targets)
         return response
     except HTTPException:

@@ -595,6 +595,10 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         # The restamp locks and writes every Auto row: off the event loop, as the
         # module's other blocking work runs (the session is not used meanwhile).
         restamped = await asyncio.to_thread(_restamp_auto_models, db, setting, old_value, old_stamp)
+        # A change of a prompt's model queues a check of the stored prompts (PRD-294 §4.6); never raises.
+        from services.prompt_route_jobs import queue_check_after_settings_write
+
+        await asyncio.to_thread(queue_check_after_settings_write, [(setting, old_value)])
         return {"success": True, "setting": _masked_setting(setting), **restamped}
     except Exception as exc:
         db.rollback()

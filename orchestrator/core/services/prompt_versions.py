@@ -17,6 +17,10 @@
   to another is refused, changing nothing.
 * **Delete** removes a draft only: archived versions are history. A draft whose test run is queued or
   running is refused (409) until the run ends.
+* **A HARNESS proposal** (PRD-294 §4.7) goes live through the same Make live, its change row's action
+  ``harness`` and its audit action ``prompts:harness``, attributed to the system admin who approved it.
+  It names the live version it was proposed over (:class:`Proposed`): under the prompt's lock, a proposal
+  whose live version has moved is refused, and the proposer's own rows are written in the same transaction.
 
 After a change commits, this process's registry forgets the slug (``prompt_registry.clear_cache``); every
 other process reads it again within ``PROMPT_CACHE_SECONDS``.
@@ -24,7 +28,8 @@ other process reads it again within ``PROMPT_CACHE_SECONDS``.
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Optional, Tuple, Union
 from uuid import UUID
 
 from sqlalchemy import func
@@ -32,6 +37,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.models.system_prompts import (
+    CHANGE_HARNESS,
     CHANGE_MAKE_LIVE,
     CHANGE_RESET,
     CHANGE_ROLL_BACK,
@@ -56,7 +62,10 @@ AUDIT_ACTIONS = {
     CHANGE_MAKE_LIVE: "prompts:make_live",
     CHANGE_ROLL_BACK: "prompts:roll_back",
     CHANGE_RESET: "prompts:reset",
+    CHANGE_HARNESS: "prompts:harness",
 }
+# Make live records a person's own change, or a HARNESS proposal a system admin approved (PRD-294 §4.7).
+MAKE_LIVE_ACTIONS = (CHANGE_MAKE_LIVE, CHANGE_HARNESS)
 AUDIT_RESOURCE = "system_prompt"
 # What Make live's audit row says of the draft's test (D18): made live without a finished test run, or after one.
 WITHOUT_TEST, TEST_RUN_ID = "without_test", "test_run_id"
@@ -69,6 +78,7 @@ ONLY_A_DRAFT_IS_DELETED = "Only a draft can be deleted. Live and archived versio
 DRAFT_BEING_TESTED = "This draft is being tested, so it cannot be deleted until its test run ends."
 CONCURRENT_CHANGE = "Someone changed this prompt at the same moment. Reload and try again."
 CHANGE_NOT_RECORDED = "Nothing was changed: the change could not be recorded. Try again."
+LIVE_VERSION_MOVED = "Another version was made live since this change was proposed. Nothing was changed."
 
 
 class PromptChangeRefused(Exception):
@@ -78,6 +88,21 @@ class PromptChangeRefused(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+
+
+@dataclass(frozen=True)
+class Proposed:
+    """What a change proposed earlier and approved later (a HARNESS card, PRD-294 §4.7) adds to Make live
+    and Roll back.
+
+    ``over_version`` is the live version number the change was proposed over. Under the prompt's lock the
+    change is refused (409, ``LIVE_VERSION_MOVED``) when another version is live by then, so an approval never
+    replaces a version its card did not show. ``record`` writes the proposer's own rows in the change's
+    transaction: they commit with the change or not at all. It answers False when it could not write them,
+    and then nothing is changed."""
+
+    over_version: int
+    record: Callable[[Session], bool]
 
 
 def find_prompt(db: Session, prompt_id: UUID, *, lock: bool = False) -> SystemPrompt:
@@ -106,6 +131,16 @@ def live_version(db: Session, prompt_id: UUID) -> Optional[SystemPromptVersion]:
             .first())
 
 
+def _still_over(db: Session, prompt: SystemPrompt, proposed: Optional[Proposed]) -> None:
+    """Refuse a proposed change when the live version is no longer the one it was proposed over. The caller
+    holds the prompt's lock, so no other change lands between this read and the swap."""
+    if proposed is None:
+        return
+    live = live_version(db, prompt.id)
+    if live is None or live.version_number != proposed.over_version:
+        raise PromptChangeRefused(CONFLICT, LIVE_VERSION_MOVED)
+
+
 def _checked(slug: str, text: str) -> None:
     refusal = refusal_for(slug, text)
     if refusal is not None:
@@ -124,12 +159,13 @@ def _add_version(db: Session, prompt: SystemPrompt, content: str, change_note: O
 
 
 def save_draft(db: Session, prompt_id: UUID, content: str, change_note: Optional[str],
-               user_id: int) -> SystemPromptVersion:
-    """A new draft of the prompt, checked first; nothing is stored when the text is refused."""
+               author: Union[int, str]) -> SystemPromptVersion:
+    """A new draft of the prompt, checked first; nothing is stored when the text is refused. ``author`` is the
+    person's ``users.id``, or a system author such as HARNESS's (``harness_prompt_evidence.HARNESS_AUTHOR``)."""
     prompt = find_prompt(db, prompt_id, lock=True)
     _checked(prompt.slug, content)
     try:
-        version = _add_version(db, prompt, content, change_note, str(user_id))
+        version = _add_version(db, prompt, content, change_note, str(author))
         db.commit()
     except IntegrityError as clash:
         db.rollback()
@@ -155,12 +191,16 @@ def _swap_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, a
 
 
 def _go_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, action: str, reason: str,
-             who: admin_audit.AdminRequest, test: Optional[Mapping[str, Any]] = None) -> SystemPromptVersion:
+             who: admin_audit.AdminRequest, test: Optional[Mapping[str, Any]] = None,
+             proposed: Optional[Proposed] = None) -> SystemPromptVersion:
     """Make ``target`` live with its change row and audit row, all committed together, or nothing.
 
     ``test`` (Make live only) is what the record says of the draft's test: ``without_test`` and the finished
     run it was made live after (``test_run_id``), in the audit row's details; ``without_test`` on the change row.
+    ``proposed`` (a HARNESS card) is checked against the live version first, and its own rows are written
+    with the change.
     """
+    _still_over(db, prompt, proposed)
     _checked(prompt.slug, target.content)
     slug, target_id = prompt.slug, target.id
     without_test = bool((test or {}).get(WITHOUT_TEST))
@@ -169,6 +209,9 @@ def _go_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, act
     except IntegrityError as clash:
         db.rollback()
         raise PromptChangeRefused(CONFLICT, CONCURRENT_CHANGE) from clash
+    if proposed is not None and not proposed.record(db):
+        db.rollback()
+        raise PromptChangeRefused(CONFLICT, CHANGE_NOT_RECORDED)
     details = {"slug": slug, "from_version": from_version, "to_version": to_version, "reason": reason, **(test or {})}
     entry = admin_audit.record(db, who, action=AUDIT_ACTIONS[action], resource_type=AUDIT_RESOURCE,
                                resource_id=prompt.id, details=details)
@@ -187,24 +230,32 @@ def _test_record(db: Session, version_id: UUID) -> Mapping[str, Any]:
 
 
 def make_live(db: Session, prompt_id: UUID, version_id: UUID, reason: str,
-              who: admin_audit.AdminRequest) -> SystemPromptVersion:
+              who: admin_audit.AdminRequest, *, action: str = CHANGE_MAKE_LIVE,
+              proposed: Optional[Proposed] = None) -> SystemPromptVersion:
     """Make a draft live. A draft with no finished test run still goes live, with its reason (D18), and the
-    change row and the audit row say it was made live without a test."""
+    change row and the audit row say it was made live without a test.
+
+    ``action`` is what the change row records: ``make_live`` for a person's own change, ``harness`` for a
+    HARNESS proposal a system admin approved (``MAKE_LIVE_ACTIONS``). ``proposed`` is that proposal's part
+    (:class:`Proposed`); a person's own Make live passes none and replaces whatever is live."""
+    if action not in MAKE_LIVE_ACTIONS:
+        raise ValueError(f"make_live records one of {MAKE_LIVE_ACTIONS}, not {action!r}")
     prompt = find_prompt(db, prompt_id, lock=True)
     target = find_version(db, prompt_id, version_id)
     if target.status != VERSION_DRAFT:
         raise PromptChangeRefused(CONFLICT, ONLY_A_DRAFT_GOES_LIVE)
-    return _go_live(db, prompt, target, CHANGE_MAKE_LIVE, reason, who, _test_record(db, version_id))
+    return _go_live(db, prompt, target, action, reason, who, _test_record(db, version_id), proposed)
 
 
 def roll_back(db: Session, prompt_id: UUID, version_id: UUID, reason: str,
-              who: admin_audit.AdminRequest) -> SystemPromptVersion:
-    """Make an archived version live again: any earlier version, not only the previous one."""
+              who: admin_audit.AdminRequest, *, proposed: Optional[Proposed] = None) -> SystemPromptVersion:
+    """Make an archived version live again: any earlier version, not only the previous one. ``proposed`` is
+    a HARNESS rollback card's part (:class:`Proposed`)."""
     prompt = find_prompt(db, prompt_id, lock=True)
     target = find_version(db, prompt_id, version_id)
     if target.status != VERSION_ARCHIVED:
         raise PromptChangeRefused(CONFLICT, ONLY_AN_EARLIER_VERSION)
-    return _go_live(db, prompt, target, CHANGE_ROLL_BACK, reason, who)
+    return _go_live(db, prompt, target, CHANGE_ROLL_BACK, reason, who, proposed=proposed)
 
 
 def reset_to_default(db: Session, prompt_id: UUID, reason: str,
@@ -238,6 +289,7 @@ def delete_draft(db: Session, prompt_id: UUID, version_id: UUID) -> None:
 
 
 __all__ = [
-    "DRAFT_BEING_TESTED", "AUDIT_ACTIONS", "AUDIT_RESOURCE", "TEST_RUN_ID", "WITHOUT_TEST", "PromptChangeRefused", "delete_draft", "find_prompt", "find_version",
+    "AUDIT_ACTIONS", "AUDIT_RESOURCE", "DRAFT_BEING_TESTED", "LIVE_VERSION_MOVED", "MAKE_LIVE_ACTIONS", "TEST_RUN_ID",
+    "WITHOUT_TEST", "PromptChangeRefused", "Proposed", "delete_draft", "find_prompt", "find_version",
     "live_version", "make_live", "reset_to_default", "roll_back", "save_draft",
 ]

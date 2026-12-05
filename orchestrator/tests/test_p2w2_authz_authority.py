@@ -186,7 +186,13 @@ def test_admin_prompts_helper_delegates_to_authority():
     ):
         with pytest.raises(HTTPException):
             _require_admin(refused)
-    assert "caller_is_admin" in inspect.getsource(_require_admin)
+    # PRD-294 D19: the helper asks the one decision, is_system_admin_person, which asks caller_is_admin.
+    # It still holds no role check of its own.
+    from core.auth.workspace_admin import is_system_admin_person
+
+    helper = inspect.getsource(_require_admin)
+    assert "is_system_admin_person" in helper and "system_role" not in helper
+    assert "caller_is_admin" in inspect.getsource(is_system_admin_person)
 
 
 # ---------------------------------------------------------------------------

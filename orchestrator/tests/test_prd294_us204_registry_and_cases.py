@@ -153,6 +153,14 @@ WHOLE: Dict[str, Tuple[Dict[str, str], int, Dict[str, int], Tuple[str, ...]]] = 
     "socials-compose": (
         {"material": _json({"brief": "Launch day", "format": "image", "channels": [], "templates": []})}, SYSTEM,
         {"material": LAST}, ("material",)),
+    # PRD-294 §4.7 (US-304): HARNESS's drafting call; the stored text is the system message, the rest the user's.
+    "harness-prompt-draft": (
+        {"prompt_name": "Agent: who it is", "used_by": "An agent's identity outside chat",
+         "placeholders": "{agent_name}", "live_text": "You are {agent_name}. Answer in one paragraph.",
+         "failing_cases": _json([{"name": "a list asked for", "input": {"task": "List three suppliers."},
+                                  "why": "It answered in one paragraph."}])},
+        SYSTEM, {"prompt_name": LAST, "used_by": LAST, "placeholders": LAST, "live_text": LAST,
+                 "failing_cases": LAST}, ("failing_cases",)),
 }
 
 

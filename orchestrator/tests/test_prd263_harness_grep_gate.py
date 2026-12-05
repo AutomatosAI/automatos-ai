@@ -31,6 +31,16 @@ joins GATED: raising a card applies nothing and calls no model.
 US-056 judges each applied change against its frozen reference in
 services.harness_post_change, which joins GATED: it suggests a rollback, which becomes its
 own Approvals card, and applies nothing.
+
+PRD-294 US-303/US-305 add services.harness_prompt_change (a stored prompt's change: proposing it,
+who decides it, and making its draft live through the prompt store), which joins GATED: it names no
+executor and calls no model.
+
+PRD-294 US-304 to US-306 add the evidence a prompt proposal starts from (services.harness_prompt_evidence),
+its card's text (services.harness_prompt_card) and the weekly re-runs that judge it
+(services.harness_prompt_watch), which join GATED. HARNESS's one model call, a draft of a stored prompt,
+is services.harness_prompt_draft: the only HARNESS module that imports an LLM client, which
+``test_only_the_draft_writer_imports_an_llm_client`` holds.
 """
 from __future__ import annotations
 
@@ -50,7 +60,13 @@ GATED = (
     "services/harness_grants.py",
     "services/harness_cards.py",
     "services/harness_post_change.py",
+    "services/harness_prompt_change.py",
+    "services/harness_prompt_evidence.py",
+    "services/harness_prompt_card.py",
+    "services/harness_prompt_watch.py",
 )
+# HARNESS's one model call (PRD-294 US-304): a draft of a stored prompt.
+DRAFT_WRITER = "services/harness_prompt_draft.py"
 EXECUTORS = re.compile(r"\b(PlatformActionExecutor|UnifiedToolExecutor|execute_tool)\b")
 # An import of any of these modules, or of these names, is an LLM client import.
 LLM_MODULES = ("core.llm", "anthropic", "openai", "litellm")
@@ -107,6 +123,16 @@ def test_the_gated_modules_name_no_executor_and_import_no_llm_client():
     for rel in GATED:
         source = (_ORCH / rel).read_text(encoding="utf-8")
         assert violations(source) == [], rel
+
+
+def test_only_the_draft_writer_imports_an_llm_client():
+    """Every services/harness_*.py but the draft writer names no executor and imports no LLM client; the
+    draft writer imports one and names no executor."""
+    found = {path.relative_to(_ORCH).as_posix(): violations(path.read_text(encoding="utf-8"))
+             for path in sorted((_ORCH / SERVICES).glob("harness_*.py"))}
+
+    assert {rel for rel, said in found.items() if said} == {DRAFT_WRITER}
+    assert found[DRAFT_WRITER] and all(said.startswith("imports ") for said in found[DRAFT_WRITER])
 
 
 def test_the_gate_reports_each_kind_of_violation():

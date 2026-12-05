@@ -67,10 +67,12 @@ def test_the_default_with_what_the_code_places_around_it_is_the_old_text(slug):
     assert whole == OLD_TEXTS[slug]
 
 
-def test_every_contract_but_agent_identity_has_an_old_text():
+def test_every_contract_but_agent_identity_and_the_one_added_since_has_an_old_text():
+    """HARNESS's own prompt (PRD-294 §4.7) was written for the store: no code held a text for it before."""
     from core.services.prompt_contracts import CONTRACTS
+    from core.services.prompt_contracts.harness import HARNESS_DRAFT_SLUG
 
-    assert set(CONTRACTS) - set(OLD_TEXTS) == {"agent-identity"}
+    assert set(CONTRACTS) - set(OLD_TEXTS) == {"agent-identity", HARNESS_DRAFT_SLUG}
     assert not set(OLD_TEXTS) - set(CONTRACTS)
 
 

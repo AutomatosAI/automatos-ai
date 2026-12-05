@@ -28,6 +28,9 @@ from sqlalchemy.exc import IntegrityError
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 MIGRATION = VERSIONS / "prd263_harness_ledger_grants.py"
 F156 = VERSIONS / "f156_harness_task_ledger.py"
+# PRD-294 US-303 adds target_slug after this revision; the model declares it, so a table this
+# revision upgraded matches the model once that revision has run too.
+TARGET_SLUG = VERSIONS / "prd294_w3_harness_target_slug_20261205.py"
 CHECK = "ck_harness_task_ledger_state"
 INDEX = "uq_harness_task_ledger_rx"
 NEW_COLUMNS = (
@@ -129,6 +132,7 @@ def test_a_held_row_becomes_expired_and_the_upgraded_f156_table_matches_the_mode
                             "VALUES (CAST(:ws AS uuid), 1, 'held'), (CAST(:ws AS uuid), 2, 'applied')"), {"ws": ws})
 
     _run(db_session, MIGRATION)
+    _run(db_session, TARGET_SLUG)
 
     states = db_session.execute(text("SELECT board_task_id, state FROM harness_task_ledger "
                                      "WHERE workspace_id = CAST(:ws AS uuid)"), {"ws": ws}).all()

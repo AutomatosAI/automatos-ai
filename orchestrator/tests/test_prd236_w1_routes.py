@@ -556,7 +556,10 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-05 (PRD-294): prd294_w2_test_cases_20261205 chains onto that revision — the tables of prompt test cases and test runs; the guard follows it.
     prd294_w2_test_cases = (versions / "prd294_w2_test_cases_20261205.py").read_text()
     assert 'down_revision = "prd294_w1_prompt_changes_20261205"' in prd294_w2_test_cases
-    assert 'EXPECTED_HEAD = "prd294_w2_test_cases_20261205"' in guard
+    # 2026-12-05 (PRD-294 Wave 3): prd294_w3_harness_target_slug_20261205 chains onto that revision — a HARNESS change can name the stored prompt it targets; the guard follows it.
+    prd294_w3_harness_target_slug = (versions / "prd294_w3_harness_target_slug_20261205.py").read_text()
+    assert 'down_revision = "prd294_w2_test_cases_20261205"' in prd294_w3_harness_target_slug
+    assert 'EXPECTED_HEAD = "prd294_w3_harness_target_slug_20261205"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

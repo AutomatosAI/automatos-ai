@@ -54,7 +54,7 @@ def _old_row(db, slug, content="An old {task_description} text"):
 def test_a_fresh_database_gets_exactly_the_contracts(db):
     result = seed.seed_system_prompts(db)
 
-    assert result.created == len(CONTRACTS) == 33 and result.reset == 0 and result.removed == 0
+    assert result.created == len(CONTRACTS) == 34 and result.reset == 0 and result.removed == 0
     assert {p.slug for p in db.query(SystemPrompt).all()} == set(CONTRACTS)
     for slug, contract in CONTRACTS.items():
         prompt = db.query(SystemPrompt).filter(SystemPrompt.slug == slug).one()
@@ -110,7 +110,7 @@ def test_an_older_database_resets_the_kept_slugs_once_and_drops_the_retired(db):
 
     result = seed.seed_system_prompts(db)
 
-    assert result.reset == 7 and result.removed == 8 and result.created == 33 - 7
+    assert result.reset == 7 and result.removed == 8 and result.created == 34 - 7
     assert {p.slug for p in db.query(SystemPrompt).all()} == set(CONTRACTS)
     old_versions = db.query(SystemPromptVersion).filter(
         SystemPromptVersion.content == "An old {task_description} text").count()

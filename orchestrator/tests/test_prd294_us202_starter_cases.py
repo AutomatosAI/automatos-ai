@@ -43,6 +43,7 @@ JSON_INPUTS = {
     "watch-diagnosis": "evidence",
     "workspace-digest": "snapshot",
     "socials-compose": "material",
+    "harness-prompt-draft": "failing_cases",
 }
 
 ALLOWED_HOST = "example.com"

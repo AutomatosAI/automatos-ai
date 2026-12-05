@@ -74,6 +74,8 @@ WORKSPACE_QUESTION_ANSWERER_ROLES = (*WORKSPACE_ANSWERER_ROLES, WORKSPACE_MEMBER
 WORKSPACE_QUESTION_READER_ROLES = (*WORKSPACE_QUESTION_ANSWERER_ROLES, WorkspaceRole.VIEWER.value)
 QUESTION_ANSWERER_ONLY = "Only owners, admins, editors and members can answer questions."
 QUESTION_READER_ONLY = "Only people in this workspace can read its questions."
+# PRD-294 D19: a HARNESS change to a stored prompt is decided by a system admin alone.
+SYSTEM_ADMIN_ONLY = "Only a system admin, signed in as a person, can decide a change to a stored prompt."
 
 
 def _is_device_member_in(db, ctx: RequestContext, roles: Sequence[str]) -> bool:
@@ -204,6 +206,24 @@ def _answered_as_a_question(db, ctx: RequestContext, grant_id: int) -> bool:
     return row is not None and answered_as_a_question(row)
 
 
+def is_system_admin_person(ctx: RequestContext) -> bool:
+    """Pure decision (PRD-294 D19): a system admin (``caller_is_admin``) signed in as a person: a Clerk
+    or session sign-in, a paired phone, or the local edition's operator. A key never is, whatever its role."""
+    from core.auth.roles import caller_is_admin
+    from services.themes.membership import PERSON_AUTH_TYPES, is_local_operator
+
+    person = getattr(ctx, "auth_type", None) in PERSON_AUTH_TYPES or is_local_operator(ctx)
+    user = getattr(ctx, "user", None)
+    return bool(person and user is not None and caller_is_admin(user))
+
+
+def _a_prompt_card(db, ctx: RequestContext, grant_id: int) -> bool:
+    """Whether the grant is the Approvals card of a HARNESS change to a stored prompt (PRD-294 D19)."""
+    from services.harness_prompt_change import is_prompt_card
+
+    return is_prompt_card(db, ctx.workspace_id, grant_id)
+
+
 def require_grant_answerer(
     grant_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -211,14 +231,33 @@ def require_grant_answerer(
 ) -> RequestContext:
     """403 unless the caller may answer the grant ``grant_id`` names (grant, deny, answer).
 
-    A plain question is answered by the question rule (PRD-292: owner, admin, editor or member).
-    Any other grant, a question whose answer lets work run or changes the workspace
+    A HARNESS change to a stored prompt (PRD-294 D19: install-wide) is decided by a system admin
+    signed in as a person, and by no one else: a workspace owner, admin or editor who is not one gets
+    ``SYSTEM_ADMIN_ONLY``. A plain question is answered by the question rule (PRD-292: owner, admin,
+    editor or member). Any other grant, a question whose answer lets work run or changes the workspace
     (``core.models.approval_grants.answered_as_a_question``), and an id this workspace does not
     hold, by the approvals rule (PRD-266 D16), so the answer never says which ids exist to someone
     who may not decide them.
     """
+    if _a_prompt_card(db, ctx, grant_id):
+        if is_system_admin_person(ctx):
+            return ctx
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SYSTEM_ADMIN_ONLY)
     if _answered_as_a_question(db, ctx, grant_id):
         if may_answer_workspace_questions(db, ctx):
             return ctx
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=QUESTION_ANSWERER_ONLY)
     return require_workspace_answerer(ctx=ctx, db=db)
+
+
+def require_grant_revoker(
+    grant_id: int,
+    ctx: RequestContext = Depends(require_workspace_admin),
+    db=Depends(get_db),
+) -> RequestContext:
+    """403 unless the caller may revoke the grant ``grant_id`` names: a workspace owner or admin
+    (``require_workspace_admin``, PRD-185 S12) and, for a HARNESS change to a stored prompt (PRD-294
+    D19), a system admin signed in as a person too, so no one else withdraws that card."""
+    if _a_prompt_card(db, ctx, grant_id) and not is_system_admin_person(ctx):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SYSTEM_ADMIN_ONLY)
+    return ctx
