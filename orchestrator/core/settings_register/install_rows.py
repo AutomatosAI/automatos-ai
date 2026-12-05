@@ -7,12 +7,18 @@ list's default is the list its revision seeds, so the entry names none.
 
 ``REVISION_ROW_FIELDS`` holds the type each revision gives its row (none gives a validation rule),
 which ``shape.py`` reads for these entries as it reads ``seed`` for the others.
+
+The deny list's key and the post list's key are the constants of the two modules that read them
+(``core/composio/deny_list.py``, ``core/composio/post_gate.py``): each name is written in one place, and
+the tests that hold each list to one reader stay as they are.
 """
 from __future__ import annotations
 
 from types import MappingProxyType
 from typing import Any, Mapping, Tuple
 
+from core.composio.deny_list import KEY_DENIED_ACTIONS
+from core.composio.post_gate import KEY_POST_ACTIONS
 from core.settings_register.entry import OPERATOR, SettingEntry
 
 _VOICE_SETTINGS = "orchestrator/modules/voice/live_settings.py"
@@ -52,7 +58,7 @@ _SOCIALS = (
         help="Which actions of each connected media tool Socials may call, as a JSON object by tool.",
     ),
     SettingEntry(
-        category="socials", key="post_actions", section="socials", label="Actions that publish a post",
+        category="socials", key=KEY_POST_ACTIONS, section="socials", label="Actions that publish a post",
         changed_by=OPERATOR, readers=("orchestrator/core/composio/post_gate.py",), advanced=True,
         help="Actions that publish a post: with Socials on, an agent drafts the post for a person to approve "
              "instead of calling them.",
@@ -60,7 +66,7 @@ _SOCIALS = (
 )
 
 _BLOCKED_ACTIONS = SettingEntry(
-    category="composio", key="denied_actions", section="blocked-actions", label="Blocked actions",
+    category="composio", key=KEY_DENIED_ACTIONS, section="blocked-actions", label="Blocked actions",
     changed_by=OPERATOR, readers=("orchestrator/core/composio/deny_list.py",),
     help="Actions no agent may run in any workspace.",
 )
@@ -79,8 +85,8 @@ REVISION_ROW_FIELDS: Mapping[Tuple[str, str], Mapping[str, Any]] = MappingProxyT
     ("voice", "retell_agent_id"): _typed("string"),
     ("socials", "enabled"): _typed("boolean"),
     ("socials", "media_actions"): _typed("json"),
-    ("socials", "post_actions"): _typed("json"),
-    ("composio", "denied_actions"): _typed("json"),
+    ("socials", KEY_POST_ACTIONS): _typed("json"),
+    ("composio", KEY_DENIED_ACTIONS): _typed("json"),
 })
 
 __all__ = ["INSTALL_ROW_ENTRIES", "REVISION_ROW_FIELDS"]
