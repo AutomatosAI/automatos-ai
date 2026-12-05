@@ -28,18 +28,18 @@ from tests.helpers_prd294_prompts import (  # noqa: F401 - fixtures used by name
 )
 
 
-def _make_live(api, prompt_id, number, reason=REASON):
+def _make_live(api, prompt_id, number, reason=REASON):  # noqa: F811
     return api.client.post(f"{BASE}/{prompt_id}/versions/{version_id(api.db, prompt_id, number)}/activate",
                            json={"reason": reason})
 
 
-def _two_versions(api):
+def _two_versions(api):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(filled(), "active"), (filled(extra=" Be brief."), "draft")])
     settle(api.db)
     return prompt
 
 
-def test_saving_makes_a_draft_even_when_asked_to_activate(api):
+def test_saving_makes_a_draft_even_when_asked_to_activate(api):  # noqa: F811
     prompt = stored_prompt(api.db)
     settle(api.db)
     resp = api.client.post(f"{BASE}/{prompt.id}/versions?activate=true", json={"content": filled(extra=" New.")})
@@ -50,7 +50,7 @@ def test_saving_makes_a_draft_even_when_asked_to_activate(api):
 
 @pytest.mark.parametrize("body", [{}, {"reason": ""}, {"reason": "   "}, {"reason": "x" * 201},
                                   {"reason": "two\nlines"}])
-def test_make_live_and_roll_back_need_a_one_line_reason(api, body):
+def test_make_live_and_roll_back_need_a_one_line_reason(api, body):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(filled(), "archived"), (filled(), "active"), (filled(), "draft")])
     settle(api.db)
     draft, earlier = version_id(api.db, prompt.id, 3), version_id(api.db, prompt.id, 1)
@@ -61,12 +61,12 @@ def test_make_live_and_roll_back_need_a_one_line_reason(api, body):
     assert changes(api.db, prompt.id) == [] and audit_rows(api.db, prompt.id) == []
 
 
-def test_a_reason_of_200_characters_is_taken(api):
+def test_a_reason_of_200_characters_is_taken(api):  # noqa: F811
     prompt = _two_versions(api)
     assert _make_live(api, prompt.id, 2, reason="x" * 200).status_code == 200
 
 
-def test_make_live_writes_the_change_row_and_the_audit_row_with_no_text(api):
+def test_make_live_writes_the_change_row_and_the_audit_row_with_no_text(api):  # noqa: F811
     prompt = _two_versions(api)
     resp = _make_live(api, prompt.id, 2)
     assert resp.status_code == 200, resp.text
@@ -77,12 +77,14 @@ def test_make_live_writes_the_change_row_and_the_audit_row_with_no_text(api):
         1, 2, "make_live", REASON, api.admin.pk)
     [row] = audit_rows(api.db, prompt.id)
     assert (row.action, row.user_id, row.workspace_id) == ("prompts:make_live", api.admin.pk, api.ws)
-    assert row.details == {"slug": SLUG, "from_version": 1, "to_version": 2, "reason": REASON}
+    assert row.details == {"slug": SLUG, "from_version": 1, "to_version": 2, "reason": REASON,
+                           "without_test": True, "test_run_id": None}  # no test run on that draft (D18)
+    assert change.without_test is True
     written = json.dumps({column: str(getattr(row, column)) for column in row.__table__.columns.keys()})
     assert "Be brief." not in written and "You work as" not in written
 
 
-def test_when_the_audit_row_cannot_be_written_nothing_changes(api, monkeypatch):
+def test_when_the_audit_row_cannot_be_written_nothing_changes(api, monkeypatch):  # noqa: F811
     prompt = _two_versions(api)
     monkeypatch.setattr(admin_audit, "audit_workspace", lambda workspace_id: None)  # no workspace to record in
     resp = _make_live(api, prompt.id, 2)
@@ -91,7 +93,7 @@ def test_when_the_audit_row_cannot_be_written_nothing_changes(api, monkeypatch):
     assert changes(api.db, prompt.id) == [] and audit_rows(api.db, prompt.id) == []
 
 
-def test_the_database_refuses_a_second_live_version(db_session):
+def test_the_database_refuses_a_second_live_version(db_session):  # noqa: F811
     prompt = stored_prompt(db_session)
     db_session.add(SystemPromptVersion(prompt_id=prompt.id, version_number=2, content=filled(), status="active"))
     with pytest.raises(IntegrityError):
@@ -99,7 +101,7 @@ def test_the_database_refuses_a_second_live_version(db_session):
     db_session.rollback()
 
 
-def test_roll_back_reaches_a_version_two_back_and_records_it(api):
+def test_roll_back_reaches_a_version_two_back_and_records_it(api):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(filled(extra=" One."), "archived"), (filled(extra=" Two."), "archived"),
                                              (filled(extra=" Three."), "active")])
     settle(api.db)
@@ -114,7 +116,7 @@ def test_roll_back_reaches_a_version_two_back_and_records_it(api):
     assert row.action == "prompts:roll_back" and row.details["to_version"] == 1
 
 
-def test_roll_back_refuses_a_draft_and_the_live_version(api):
+def test_roll_back_refuses_a_draft_and_the_live_version(api):  # noqa: F811
     prompt = _two_versions(api)
     for number in (1, 2):
         resp = api.client.post(f"{BASE}/{prompt.id}/rollback",
@@ -123,7 +125,7 @@ def test_roll_back_refuses_a_draft_and_the_live_version(api):
     assert versions(api.db, prompt.id) == [(1, "active"), (2, "draft")]
 
 
-def test_reset_to_default_saves_the_codes_text_as_a_new_live_version(api):
+def test_reset_to_default_saves_the_codes_text_as_a_new_live_version(api):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(filled(extra=" Mine."), "active")])
     settle(api.db)
     resp = api.client.post(f"{BASE}/{prompt.id}/reset", json={"reason": REASON})
@@ -135,7 +137,7 @@ def test_reset_to_default_saves_the_codes_text_as_a_new_live_version(api):
     assert [row.action for row in audit_rows(api.db, prompt.id)] == ["prompts:reset"]
 
 
-def test_a_draft_can_be_deleted_and_an_archived_or_live_version_cannot(api):
+def test_a_draft_can_be_deleted_and_an_archived_or_live_version_cannot(api):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(filled(), "archived"), (filled(), "active"), (filled(), "draft")])
     settle(api.db)
     for number in (1, 2):
@@ -145,7 +147,7 @@ def test_a_draft_can_be_deleted_and_an_archived_or_live_version_cannot(api):
     assert versions(api.db, prompt.id) == [(1, "archived"), (2, "active")]
 
 
-def test_the_changes_route_answers_the_record_newest_first(api):
+def test_the_changes_route_answers_the_record_newest_first(api):  # noqa: F811
     prompt = _two_versions(api)
     assert _make_live(api, prompt.id, 2).status_code == 200
     rollback = {"version_id": version_id(api.db, prompt.id, 1), "reason": "Back to the first"}

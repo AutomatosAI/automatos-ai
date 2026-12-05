@@ -197,6 +197,8 @@ ADMIN_GATED_IN_HANDLER = {
     ("POST", "/api/admin/prompts/{prompt_id}/cases"),
     ("PUT", "/api/admin/prompts/{prompt_id}/cases/{case_id}"),
     ("DELETE", "/api/admin/prompts/{prompt_id}/cases/{case_id}"),
+    # PRD-294 §4.5 (api/admin_prompt_runs.py): start a prompt's test run, the same `_require_admin(ctx)` first.
+    ("POST", "/api/admin/prompts/{prompt_id}/runs"),
     ("PATCH", "/api/admin/workspaces/{workspace_id}/plan"),
     ("POST", "/api/admin/workspaces/{workspace_id}/pause"),
     ("POST", "/api/admin/workspaces/{workspace_id}/purge"),

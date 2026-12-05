@@ -67,11 +67,11 @@ def test_every_default_fits_its_own_contract():
 # --------------------------------------------------------------------------- the routes
 
 
-def _save(api, prompt_id, content):
+def _save(api, prompt_id, content):  # noqa: F811
     return api.client.post(f"{BASE}/{prompt_id}/versions", json={"content": content, "change_note": "try"})
 
 
-def test_save_refuses_a_dropped_name_and_stores_nothing(api):
+def test_save_refuses_a_dropped_name_and_stores_nothing(api):  # noqa: F811
     prompt = stored_prompt(api.db)
     settle(api.db)
     resp = _save(api, prompt.id, filled().replace("{workspace_name}", "here"))
@@ -80,7 +80,7 @@ def test_save_refuses_a_dropped_name_and_stores_nothing(api):
     assert versions(api.db, prompt.id) == [(1, "active")]
 
 
-def test_save_refuses_an_unknown_name_and_stores_nothing(api):
+def test_save_refuses_an_unknown_name_and_stores_nothing(api):  # noqa: F811
     prompt = stored_prompt(api.db)
     settle(api.db)
     resp = _save(api, prompt.id, filled(extra=" {foo}"))
@@ -88,7 +88,7 @@ def test_save_refuses_an_unknown_name_and_stores_nothing(api):
     assert versions(api.db, prompt.id) == [(1, "active")]
 
 
-def test_save_keeps_json_braces_as_written_and_makes_a_draft(api):
+def test_save_keeps_json_braces_as_written_and_makes_a_draft(api):  # noqa: F811
     prompt = stored_prompt(api.db)
     settle(api.db)
     resp = _save(api, prompt.id, filled(extra=JSON_EXAMPLE))
@@ -97,7 +97,7 @@ def test_save_keeps_json_braces_as_written_and_makes_a_draft(api):
     assert versions(api.db, prompt.id) == [(1, "active"), (2, "draft")]
 
 
-def test_save_refuses_a_text_over_the_limit(api):
+def test_save_refuses_a_text_over_the_limit(api):  # noqa: F811
     prompt = stored_prompt(api.db)
     settle(api.db)
     resp = _save(api, prompt.id, filled() + "x" * PROMPT_TEXT_MAX_CHARS)
@@ -109,7 +109,7 @@ def test_save_refuses_a_text_over_the_limit(api):
     (filled().replace("{agent_name}", "you"), "This version drops {agent_name}. It cannot be made live."),
     (filled(extra=" {task}"), "This version adds {task}, which the code does not fill in."),
 ])
-def test_make_live_runs_the_same_check_on_a_draft_saved_before(api, draft, message):
+def test_make_live_runs_the_same_check_on_a_draft_saved_before(api, draft, message):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(filled(), "active"), (draft, "draft")])
     settle(api.db)
     resp = api.client.post(f"{BASE}/{prompt.id}/versions/{version_id(api.db, prompt.id, 2)}/activate",
@@ -118,7 +118,7 @@ def test_make_live_runs_the_same_check_on_a_draft_saved_before(api, draft, messa
     assert versions(api.db, prompt.id) == [(1, "active"), (2, "draft")]
 
 
-def test_make_live_refuses_a_draft_over_the_limit(api):
+def test_make_live_refuses_a_draft_over_the_limit(api):  # noqa: F811
     prompt = stored_prompt(api.db, versions=[(filled(), "active"), (filled() + "x" * PROMPT_TEXT_MAX_CHARS, "draft")])
     settle(api.db)
     resp = api.client.post(f"{BASE}/{prompt.id}/versions/{version_id(api.db, prompt.id, 2)}/activate",
@@ -127,7 +127,7 @@ def test_make_live_refuses_a_draft_over_the_limit(api):
     assert versions(api.db, prompt.id) == [(1, "active"), (2, "draft")]
 
 
-def test_the_routes_answer_the_declared_names_and_the_limit(api):
+def test_the_routes_answer_the_declared_names_and_the_limit(api):  # noqa: F811
     prompt = stored_prompt(api.db)
     settle(api.db)
     one = api.client.get(f"{BASE}/{prompt.id}").json()

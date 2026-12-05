@@ -55,7 +55,7 @@ def test_the_boot_stage_seeds_the_cases_after_the_prompts():
     assert source.index("seed_system_prompts(db)") < source.index("seed_prompt_test_cases(db)")
 
 
-def test_every_starter_case_is_seeded_once_after_the_prompts(db_session):
+def test_every_starter_case_is_seeded_once_after_the_prompts(db_session):  # noqa: F811
     db_session.execute(text("DELETE FROM system_prompt_versions"))
     db_session.execute(text("DELETE FROM system_prompts"))
     db_session.flush()
@@ -71,7 +71,7 @@ def test_every_starter_case_is_seeded_once_after_the_prompts(db_session):
     assert (again.created, again.skipped) == (0, 0) and len(_rows(db_session)) == len(rows)
 
 
-def test_a_seeded_case_a_person_edited_is_never_rewritten(db_session):
+def test_a_seeded_case_a_person_edited_is_never_rewritten(db_session):  # noqa: F811
     prompt = stored_prompt(db_session)
     starters = {SLUG: (_case("Names the agent"),)}
     seed.seed_prompt_test_cases(db_session, starters)
@@ -83,7 +83,7 @@ def test_a_seeded_case_a_person_edited_is_never_rewritten(db_session):
     assert [(r.must_contain, r.expectation) for r in _rows(db_session, prompt.id)] == [(["Quill"], "It names Quill.")]
 
 
-def test_what_cannot_be_seeded_is_skipped_with_a_warning(db_session, caplog):
+def test_what_cannot_be_seeded_is_skipped_with_a_warning(db_session, caplog):  # noqa: F811
     prompt = stored_prompt(db_session)
     db_session.add(SystemPromptTestCase(prompt_id=prompt.id, name="Taken", input=INPUT, must_contain=["Scout"]))
     db_session.flush()

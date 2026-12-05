@@ -9,18 +9,22 @@ The upgrade, on a database that has the prompt tables:
    Its indexes, each ``IF NOT EXISTS``: on the prompt; a case's name unique among the prompt's cases
    that are not deleted; a starter case's ``seeded_as`` unique within the prompt.
 2. ``system_prompt_test_runs``, ``IF NOT EXISTS``: one Test of a prompt (the draft version, the live
-   version compared with, the model route, who started it and when, the state, the totals, the cost and
-   each case's result). Its indexes on the prompt and on the draft version, ``IF NOT EXISTS``.
+   version compared with, the model route, who started it and when, the state, when it finished and why
+   it failed, the totals, the cost and each case's result). Its indexes, each ``IF NOT EXISTS``: on the
+   prompt; on the draft version; one queued or running run per prompt (a partial unique index).
+3. ``system_prompt_changes.without_test``, ``ADD COLUMN IF NOT EXISTS``, false by default: a Make live of
+   a draft that had no finished test run (D18). A database without the changes table skips this step.
 
 No row is read or written. Safe on a database ``create_all`` built from the models (which declare both
-tables, their indexes and the check: every step then finds its work done) and when run twice. The
-prompt tables have no Alembic revision of their own: ``create_all`` makes them, so a database without
-them skips both steps and logs it. Both tables are new and no other writer holds a lock on them; the
-foreign keys take a short lock on ``system_prompts`` and ``system_prompt_versions``, bounded by
-``LOCK_TIMEOUT`` (``SET LOCAL``, its transaction only; set back to the default as its last statement),
-as ``prd294_w1_prompt_changes_20261205`` does.
+tables, their indexes, the check and the column: every step then finds its work done) and when run
+twice. The prompt tables have no Alembic revision of their own: ``create_all`` makes them, so a database
+without them skips every step and logs it. Both tables are new and no other writer holds a lock on them;
+the foreign keys and the new column take a short lock on ``system_prompts``, ``system_prompt_versions``
+and ``system_prompt_changes``, bounded by ``LOCK_TIMEOUT`` (``SET LOCAL``, its transaction only; set
+back to the default as its last statement), as ``prd294_w1_prompt_changes_20261205`` does. The column
+has a constant default, so adding it rewrites no row.
 
-The downgrade drops both tables, each ``IF EXISTS`` (their indexes and check go with them).
+The downgrade drops the column and both tables, each ``IF EXISTS`` (their indexes and check go with them).
 
 Revision ID: prd294_w2_test_cases_20261205
 Revises: prd294_w1_prompt_changes_20261205
@@ -43,6 +47,7 @@ logger = logging.getLogger("alembic.runtime.migration")
 LOCK_TIMEOUT = "10s"
 PROMPTS = "system_prompts"
 VERSIONS = "system_prompt_versions"
+CHANGES = "system_prompt_changes"
 
 SET_LOCK_TIMEOUT = f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"
 DEFAULT_LOCK_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT"
@@ -80,12 +85,23 @@ CREATE_RUNS = (
     "draft_passed INTEGER NOT NULL, draft_failed INTEGER NOT NULL, "
     "live_passed INTEGER NOT NULL, live_failed INTEGER NOT NULL, "
     "total_cost DOUBLE PRECISION NOT NULL, "
-    "results JSONB NOT NULL DEFAULT '[]'::jsonb)"
+    "results JSONB NOT NULL DEFAULT '[]'::jsonb, "
+    "finished_at TIMESTAMP, error VARCHAR(300))"
+)
+# A runs table made before it had these two columns gains them.
+RUN_COLUMNS = (
+    "ALTER TABLE system_prompt_test_runs ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP",
+    "ALTER TABLE system_prompt_test_runs ADD COLUMN IF NOT EXISTS error VARCHAR(300)",
 )
 RUN_INDEXES = (
     "CREATE INDEX IF NOT EXISTS ix_system_prompt_test_runs_prompt_id ON system_prompt_test_runs (prompt_id)",
     "CREATE INDEX IF NOT EXISTS ix_system_prompt_test_runs_draft_version_id "
     "ON system_prompt_test_runs (draft_version_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_system_prompt_test_runs_one_active "
+    "ON system_prompt_test_runs (prompt_id) WHERE state IN ('queued', 'running')",
+)
+ADD_WITHOUT_TEST = (
+    "ALTER TABLE system_prompt_changes ADD COLUMN IF NOT EXISTS without_test BOOLEAN NOT NULL DEFAULT false"
 )
 
 
@@ -95,8 +111,9 @@ def upgrade() -> None:
     if not {PROMPTS, VERSIONS} <= tables:
         logger.info("[prd294_w2_test_cases] no prompt tables: create_all makes them with the models")
         return
-    for statement in (SET_LOCK_TIMEOUT, CREATE_CASES, *CASE_INDEXES, CREATE_RUNS, *RUN_INDEXES,
-                      DEFAULT_LOCK_TIMEOUT):
+    changes = (ADD_WITHOUT_TEST,) if CHANGES in tables else ()
+    for statement in (SET_LOCK_TIMEOUT, CREATE_CASES, *CASE_INDEXES, CREATE_RUNS, *RUN_COLUMNS, *RUN_INDEXES,
+                      *changes, DEFAULT_LOCK_TIMEOUT):
         bind.execute(sa.text(statement))
 
 
@@ -104,6 +121,7 @@ def downgrade() -> None:
     bind = op.get_bind()
     for statement in (
         SET_LOCK_TIMEOUT,
+        "ALTER TABLE IF EXISTS system_prompt_changes DROP COLUMN IF EXISTS without_test",
         "DROP TABLE IF EXISTS system_prompt_test_runs",
         "DROP TABLE IF EXISTS system_prompt_test_cases",
         DEFAULT_LOCK_TIMEOUT,

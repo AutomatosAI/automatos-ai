@@ -45,7 +45,7 @@ ROUTES = {
 
 
 @pytest.fixture
-def api(db_session, seed_workspace):
+def api(db_session, seed_workspace):  # noqa: F811
     """The case routes, called by a system admin signed in with Clerk; ``api.ctx`` can be swapped."""
     workspace_id = uuid.UUID(seed_workspace())
     admin = person(db_session)

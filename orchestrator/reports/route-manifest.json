@@ -1,5 +1,5 @@
 {
-  "route_count": 1101,
+  "route_count": 1105,
   "routes": [
     {
       "method": "GET",
@@ -168,6 +168,22 @@
     {
       "method": "POST",
       "path": "/api/admin/prompts/{prompt_id}/rollback"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/prompts/{prompt_id}/runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/runs/estimate"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/runs/{run_id}"
     },
     {
       "method": "GET",

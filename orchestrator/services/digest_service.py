@@ -67,10 +67,11 @@ def _write_cache(redis_client, key: str, value: Dict[str, Any], ttl: int) -> Non
         logger.debug("[digest] cache write skipped", exc_info=True)
 
 
-def _build_messages(snapshot: Dict[str, Any]) -> list:
-    """The digest call's messages: the stored prompt "workspace-digest" as it is live now
-    (PRD-294 §4.2), then the snapshot. Reads the store on a cache miss: call it off the event loop."""
-    prompt = live_prompt("workspace-digest")
+def _build_messages(snapshot: Dict[str, Any], text: Optional[str] = None) -> list:
+    """The digest call's messages: the stored prompt "workspace-digest" as it is live now (PRD-294 §4.2), or
+    ``text`` when given (a prompt test's draft, §4.5), then the snapshot. Reads the store on a cache miss: call it
+    off the event loop."""
+    system_text = live_prompt("workspace-digest").text if text is None else text
     payload = json.dumps({
         "counts": snapshot.get("counts", {}),
         "needs_attention": snapshot.get("needs_attention", []),
@@ -78,7 +79,7 @@ def _build_messages(snapshot: Dict[str, Any]) -> list:
         "recent_completions": snapshot.get("recent_completions", []),
     }, separators=(",", ":"))
     return [
-        {"role": "system", "content": prompt.text},
+        {"role": "system", "content": system_text},
         {"role": "user", "content": f"Workspace state:\n{payload}"},
     ]
 

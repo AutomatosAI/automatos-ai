@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from sqlalchemy import (
     Boolean,
@@ -68,6 +68,11 @@ RUN_RUNNING = "running"
 RUN_DONE = "done"
 RUN_FAILED = "failed"
 RUN_STATES = (RUN_QUEUED, RUN_RUNNING, RUN_DONE, RUN_FAILED)
+RUN_ACTIVE_STATES = (RUN_QUEUED, RUN_RUNNING)
+# One run of a prompt at a time: a second queued or running run is refused by the database.
+RUN_ONE_ACTIVE_INDEX = "uq_system_prompt_test_runs_one_active"
+RUN_ACTIVE_SQL = "state IN ('queued', 'running')"
+RUN_ERROR_MAX_CHARS = 300  # why a run failed: one sentence
 
 
 class SystemPrompt(Base):
@@ -139,7 +144,9 @@ class SystemPromptVersion(Base):
 
 class SystemPromptChange(Base):
     """One change to what a prompt sends (PRD-294 §4.4): the version made live, the one it replaced, why,
-    who (``users.id``; NULL is the system) and when. Kept as long as the prompt; never the text."""
+    who (``users.id``; NULL is the system) and when. Kept as long as the prompt; never the text.
+
+    ``without_test`` (D18) is true for a Make live of a draft that had no finished test run."""
 
     __tablename__ = "system_prompt_changes"
 
@@ -156,6 +163,7 @@ class SystemPromptChange(Base):
     reason = Column(String(REASON_MAX_CHARS), nullable=False)
     made_by = Column(Integer, nullable=True)  # users.id; NULL: the system
     made_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    without_test = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
 
 class SystemPromptTestCase(Base):
@@ -204,16 +212,20 @@ class SystemPromptTestRun(Base):
     it is compared with (``live_version_id``; NULL when none was live), through the model route the call
     site uses (``route_service``, ``route_provider``, ``route_model``).
 
-    ``state`` is one of ``RUN_STATES``. The totals count cases. ``total_cost`` is the sum of the run's
+    ``state`` is one of ``RUN_STATES``; ``finished_at`` is when it ended, done or failed, and ``error`` why a
+    failed run failed (one sentence). One run of a prompt is queued or running at a time
+    (``RUN_ONE_ACTIVE_INDEX``). The totals count cases. ``total_cost`` is the sum of the run's
     ``llm_usage.total_cost``. ``results`` holds one entry per case, in run order::
 
         {"case_id": str, "name": str, "input": {...},
-         "draft": {"answer": str, "passed": bool, "checks": [{"check": str, "text": str, "passed": bool,
-                                                               "why": str | None}]},
+         "draft": {"answer": str, "tool_calls": [{"name": str, "arguments": str}], "passed": bool,
+                   "error": str | None,
+                   "checks": [{"check": str, "text": str, "passed": bool, "why": str | None}]},
          "live": {same as draft} | None,
          "changed": bool}
 
-    Deleting a draft deletes its runs; a live version's runs stay with the prompt.
+    ``error`` on an answer is the one sentence of a case whose model call failed (it then fails, with no
+    checks). Deleting a draft deletes its runs; a live version's runs stay with the prompt.
     """
 
     __tablename__ = "system_prompt_test_runs"
@@ -250,6 +262,12 @@ class SystemPromptTestRun(Base):
     live_failed = Column(Integer, nullable=False, default=0)
     total_cost = Column(Float, nullable=False, default=0.0)
     results = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    finished_at = Column(DateTime, nullable=True)
+    error = Column(String(RUN_ERROR_MAX_CHARS), nullable=True)
+
+    __table_args__ = (
+        Index(RUN_ONE_ACTIVE_INDEX, "prompt_id", unique=True, postgresql_where=text(RUN_ACTIVE_SQL)),
+    )
 
 
 # ========================================================================
@@ -300,6 +318,65 @@ class PromptRollback(PromptReason):
     version_id: uuid.UUID
 
 
+class PromptRunRoute(BaseModel):
+    """Where a run's answers were asked: the call site's service name, and the provider and model it reached."""
+
+    service: str
+    provider: Optional[str] = None
+    model: Optional[str] = None
+
+
+class PromptRunSummary(BaseModel):
+    """A test run without its per-case results: its state, totals, cost and when (PRD-294 §4.5)."""
+
+    id: str
+    state: str  # queued | running | done | failed
+    draft_version_id: str
+    draft_version_number: Optional[int] = None
+    live_version_id: Optional[str] = None
+    live_version_number: Optional[int] = None
+    route: PromptRunRoute
+    started_by: Optional[int] = None  # users.id; None: the system
+    started_at: str
+    finished_at: Optional[str] = None
+    error: Optional[str] = None  # why a failed run failed
+    cases_run: int
+    answers_changed: int
+    draft_passed: int
+    draft_failed: int
+    live_passed: int
+    live_failed: int
+    total_cost: float  # USD, the sum of the run's llm_usage rows
+
+
+class PromptRunResponse(PromptRunSummary):
+    """A test run with each case's result (the shape in ``SystemPromptTestRun``'s docstring)."""
+
+    results: List[Dict[str, Any]]
+
+
+class PromptRunStart(BaseModel):
+    """``POST /api/admin/prompts/{id}/runs``: the draft to test against the live version."""
+
+    model_config = ConfigDict(extra="forbid")
+    version_id: uuid.UUID
+
+
+class PromptRunEstimate(BaseModel):
+    """What a run would do before it starts (D13). ``estimated_cost`` is None when no earlier run gives an
+    honest figure; ``basis`` says, in one sentence, where the figure comes from or why there is none."""
+
+    cases: int
+    answer_calls: int  # every case, once with the draft and once with the live version
+    judge_calls: int  # at most: an expectation is judged only when its answer came back
+    model_calls: int
+    route: PromptRunRoute
+    judge_route: PromptRunRoute
+    estimated_cost: Optional[float] = None
+    runs_used: int = 0
+    basis: str
+
+
 class PromptVersionResponse(BaseModel):
     id: str
     version_number: int
@@ -308,6 +385,7 @@ class PromptVersionResponse(BaseModel):
     status: str
     created_by: Optional[str] = None
     created_at: str
+    latest_run: Optional[PromptRunSummary] = None  # the latest test run on this exact version
 
     model_config = {"from_attributes": True}
 
@@ -339,6 +417,7 @@ class PromptChangeResponse(BaseModel):
     reason: str
     made_by: Optional[int] = None  # users.id; None: the system
     made_at: str
+    without_test: bool = False  # made live with no finished test run on that version (D18)
 
 
 class DiffLine(BaseModel):

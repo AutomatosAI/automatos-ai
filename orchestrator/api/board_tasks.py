@@ -55,6 +55,7 @@ from services.board_drag_rules import (  # PRD-252 R6
     UNFINISHED_BY_HAND, drag_refusal, question_refusal,
 )
 from api import board_task_patch  # F259: the general PATCH's checks and writes
+from api.board_task_planning import answers_text, plan_questions_messages, plan_refine_messages  # PRD-294 §4.5
 from api.board_card_moves import after_its_action, approve_outside_review, call_off, done_by_hand, its_merge_stands, left_as_it_is  # F294
 from api.board_mission_card import (  # F291: a mission's card waiting for its plan
     approve_from_its_card, is_mission_card, mission_card_refusal, start_its_mission, starts_its_mission,
@@ -2080,20 +2081,8 @@ async def plan_task(
 
         # PRD-164 S1 (Q61): ground the questions in what the platform knows —
         # workspace knowledge, prior mission failures, roster.
-        messages = [{"role": "system", "content": system.text}]
         planning_context = await _board_planning_context(db, ctx.workspace_id, raw_prompt)
-        if planning_context:
-            messages.append({
-                "role": "system",
-                "content": (
-                    f"{planning_context}\n\n"
-                    "Use this platform context: ground your questions in the "
-                    "workspace's actual documents and agents, and if similar work "
-                    "previously failed, ask questions that steer the task away "
-                    "from the failed approach."
-                ),
-            })
-        messages.append({"role": "user", "content": f"Plan this task: {raw_prompt}"})
+        messages = plan_questions_messages(system.text, raw_prompt, planning_context)
 
         response = await llm.generate_response(messages=messages)
 
@@ -2143,15 +2132,8 @@ async def refine_task(
     with collect_prompt_reads():  # the read below is booked on the model call it feeds (PRD-294 §4.4)
         system = await asyncio.to_thread(live_prompt, "task-plan-refine")  # the stored prompt, live (PRD-294 §4.2)
 
-        answers_text = "\n".join(
-            [f"Q: {a.get('question', '')} -> A: {a.get('answer', '')}" for a in answers]
-        )
-
         response = await llm.generate_response(
-            messages=[
-                {"role": "system", "content": system.text},
-                {"role": "user", "content": f"Original request: {raw_prompt}\n\nAnswers:\n{answers_text}"},
-            ]
+            messages=plan_refine_messages(system.text, raw_prompt, answers_text(answers))
         )
 
     text = _extract_llm_text(response)

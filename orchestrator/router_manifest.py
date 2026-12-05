@@ -57,6 +57,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.cloud_documents", optional=True),
     RouterSpec("api.admin_prompts"),
     RouterSpec("api.admin_prompt_cases"),  # PRD-294 US-201: a stored prompt's test cases
+    RouterSpec("api.admin_prompt_runs"),  # PRD-294 US-203: a stored prompt's test runs
     RouterSpec("api.bug_reports", optional=True),
     RouterSpec("api.widget_email", optional=True),
     RouterSpec("api.api_keys"),

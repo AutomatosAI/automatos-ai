@@ -666,15 +666,18 @@ class SmartMemoryManager:
         return self._parse_distilled_facts(content)
 
     @staticmethod
-    def _build_distill_prompt(user_message: str, assistant_response: str, profile: Optional[Profile] = None) -> str:
+    def _build_distill_prompt(user_message: str, assistant_response: str, profile: Optional[Profile] = None,
+                              text: Optional[str] = None, memory_profile: Optional[str] = None) -> str:
         """Prompt for typed operational memory (PRD-159 S1): the stored prompt "memory-distill" as it is live now
         (PRD-294 §4.2), the memory profile filled in at {memory_profile} (Wave 4; nothing for ``general``), then,
         placed by code: F316's counted-figures rule, the answer format, the exchange (PRD-256 US-003: the record
         of actions beside the reply when the turn has receipts) and the closing line. The person's and the model's
-        words are never filled. Reads the store on a cache miss: call it off the event loop."""
-        prompt = live_prompt("memory-distill")
-        profile_text = f"{profile_block(profile)}\n\n" if profile is not None else ""
-        rules = fill_prompt("memory-distill", prompt.text, memory_profile=profile_text)
+        words are never filled. ``text`` and ``memory_profile``, when given, are a prompt test's draft and block
+        (§4.5). Reads the store on a cache miss: call it off the event loop."""
+        text = live_prompt("memory-distill").text if text is None else text
+        if memory_profile is None:
+            memory_profile = f"{profile_block(profile)}\n\n" if profile is not None else ""
+        rules = fill_prompt("memory-distill", text, memory_profile=memory_profile)
         exchange = _distill_exchange(user_message, assistant_response)
         return f"{rules}\n\n{DISTILL_RULE}\n\n{DISTILL_ANSWER_FORMAT}\n\n{exchange}\n\n{DISTILL_CUE}"
 

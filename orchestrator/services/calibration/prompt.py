@@ -22,7 +22,7 @@ from services.calibration.model import (
 )
 from services.calibration.sources import Read
 
-__all__ = ["LANGUAGE_NAMES", "OFFER_CHARS", "REF_PREFIXES", "calibration_messages", "source_refs"]
+__all__ = ["LANGUAGE_NAMES", "OFFER_CHARS", "REF_PREFIXES", "calibration_call", "calibration_messages", "source_refs"]
 
 # Each kind's ref prefix: D1, C1, K1, S1.
 REF_PREFIXES: Mapping[str, str] = {DELIVERABLE: "D", CONVERSATION: "C", DOCUMENT: "K", SKILL: "S"}
@@ -68,10 +68,18 @@ def calibration_messages(language: str, reads: Sequence[Read]) -> List[Dict[str,
     event loop."""
     name = LANGUAGE_NAMES.get(language, LANGUAGE_NAMES[DEFAULT_LOCALE])
     prompt = live_prompt("calibration")
-    rules = fill_prompt("calibration", prompt.text, max_lines=MAX_LINES, line_chars=MAX_LINE_CHARS, offers=OFFERS,
-                        offer_chars=OFFER_CHARS, language=name)
     refs = source_refs(reads)
+    return calibration_call(prompt.text, "\n\n".join(_section(kind, refs) for kind in SOURCE_TYPES),
+                            max_lines=MAX_LINES, line_chars=MAX_LINE_CHARS, offers=OFFERS, offer_chars=OFFER_CHARS,
+                            language=name)
+
+
+def calibration_call(text: str, sources: str, **names: object) -> List[Dict[str, str]]:
+    """The call's two messages from ``text`` (the stored prompt "calibration", or a prompt test's draft): the rules
+    filled in by name in one pass (``names``: the limits and the language's name), then the answer's shape; then
+    ``sources``, every source under its ref."""
+    rules = fill_prompt("calibration", text, **names)
     return [
         {"role": "system", "content": rules + _ANSWER_FORMAT},
-        {"role": "user", "content": "\n\n".join(_section(kind, refs) for kind in SOURCE_TYPES)},
+        {"role": "user", "content": sources},
     ]

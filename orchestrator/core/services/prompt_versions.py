@@ -4,6 +4,9 @@
   (``prompt_check.refusal_for``): a refused text is never stored.
 * **Make live** takes a draft, **Roll back** any archived version (any earlier one, not only the
   previous), **Reset to default** saves the contract's ``default`` as a new version and makes it live.
+  Make live of a draft with no finished test run (§4.5) is allowed (D18): its change row has
+  ``without_test`` set and its audit row says ``without_test: true``; after one, the audit row names that
+  run (``test_run_id``).
   Each wants a reason, runs the same check on the text, and in one transaction archives the live
   version, makes the chosen one live, writes a ``system_prompt_changes`` row and one ``audit_logs`` row
   (``services/admin_audit.record``, which commits them together). When the audit row cannot be written
@@ -22,7 +25,7 @@ other process reads it again within ``PROMPT_CACHE_SECONDS``.
 from __future__ import annotations
 
 import logging
-from typing import Optional, Tuple
+from typing import Any, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func
@@ -44,6 +47,7 @@ from core.models.system_prompts import (
 from core.services import prompt_registry
 from core.services.prompt_check import NOT_READ, refusal_for
 from core.services.prompt_contracts import CONTRACTS
+from core.services.prompt_run_reads import finished_run
 from services import admin_audit
 
 logger = logging.getLogger(__name__)
@@ -59,6 +63,8 @@ AUDIT_ACTIONS = {
 # Make live records a person's own change, or a HARNESS proposal a system admin approved (PRD-294 §4.7).
 MAKE_LIVE_ACTIONS = (CHANGE_MAKE_LIVE, CHANGE_HARNESS)
 AUDIT_RESOURCE = "system_prompt"
+# What Make live's audit row says of the draft's test (D18): made live without a finished test run, or after one.
+WITHOUT_TEST, TEST_RUN_ID = "without_test", "test_run_id"
 
 PROMPT_NOT_FOUND = "Prompt not found."
 VERSION_NOT_FOUND = "Version not found."
@@ -136,8 +142,8 @@ def save_draft(db: Session, prompt_id: UUID, content: str, change_note: Optional
     return version
 
 
-def _swap_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion,
-               action: str, reason: str, who: admin_audit.AdminRequest) -> Tuple[Optional[int], int]:
+def _swap_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, action: str, reason: str,
+               who: admin_audit.AdminRequest, without_test: bool) -> Tuple[Optional[int], int]:
     """Archive the live version, make ``target`` live and add the change row, unflushed past the index."""
     before = live_version(db, prompt.id)
     from_version = before.version_number if before is not None else None
@@ -147,22 +153,27 @@ def _swap_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion,
     (db.query(SystemPromptVersion).filter(SystemPromptVersion.id == target.id)
      .update({SystemPromptVersion.status: VERSION_LIVE}, synchronize_session=False))
     db.add(SystemPromptChange(prompt_id=prompt.id, to_version=target.version_number, from_version=from_version,
-                              action=action, reason=reason, made_by=who.user_id))
+                              action=action, reason=reason, made_by=who.user_id, without_test=without_test))
     db.flush()
     return from_version, target.version_number
 
 
 def _go_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, action: str, reason: str,
-             who: admin_audit.AdminRequest) -> SystemPromptVersion:
-    """Make ``target`` live with its change row and audit row, all committed together, or nothing."""
+             who: admin_audit.AdminRequest, test: Optional[Mapping[str, Any]] = None) -> SystemPromptVersion:
+    """Make ``target`` live with its change row and audit row, all committed together, or nothing.
+
+    ``test`` (Make live only) is what the record says of the draft's test: ``without_test`` and the finished
+    run it was made live after (``test_run_id``), in the audit row's details; ``without_test`` on the change row.
+    """
     _checked(prompt.slug, target.content)
     slug, target_id = prompt.slug, target.id
+    without_test = bool((test or {}).get(WITHOUT_TEST))
     try:
-        from_version, to_version = _swap_live(db, prompt, target, action, reason, who)
+        from_version, to_version = _swap_live(db, prompt, target, action, reason, who, without_test)
     except IntegrityError as clash:
         db.rollback()
         raise PromptChangeRefused(CONFLICT, CONCURRENT_CHANGE) from clash
-    details = {"slug": slug, "from_version": from_version, "to_version": to_version, "reason": reason}
+    details = {"slug": slug, "from_version": from_version, "to_version": to_version, "reason": reason, **(test or {})}
     entry = admin_audit.record(db, who, action=AUDIT_ACTIONS[action], resource_type=AUDIT_RESOURCE,
                                resource_id=prompt.id, details=details)
     if entry is None:
@@ -173,17 +184,26 @@ def _go_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, act
     return db.query(SystemPromptVersion).filter(SystemPromptVersion.id == target_id).one()
 
 
+def _test_record(db: Session, version_id: UUID) -> Mapping[str, Any]:
+    """What Make live records of the draft's test (D18): its latest finished run, or that it had none."""
+    run = finished_run(db, version_id)
+    return {WITHOUT_TEST: run is None, TEST_RUN_ID: str(run.id) if run is not None else None}
+
+
 def make_live(db: Session, prompt_id: UUID, version_id: UUID, reason: str,
               who: admin_audit.AdminRequest, *, action: str = CHANGE_MAKE_LIVE) -> SystemPromptVersion:
-    """Make a draft live. ``action`` is what the change row records: ``make_live`` for a person's own
-    change, ``harness`` for a HARNESS proposal a system admin approved (``MAKE_LIVE_ACTIONS``)."""
+    """Make a draft live. A draft with no finished test run still goes live, with its reason (D18), and the
+    change row and the audit row say it was made live without a test.
+
+    ``action`` is what the change row records: ``make_live`` for a person's own change, ``harness`` for a
+    HARNESS proposal a system admin approved (``MAKE_LIVE_ACTIONS``)."""
     if action not in MAKE_LIVE_ACTIONS:
         raise ValueError(f"make_live records one of {MAKE_LIVE_ACTIONS}, not {action!r}")
     prompt = find_prompt(db, prompt_id, lock=True)
     target = find_version(db, prompt_id, version_id)
     if target.status != VERSION_DRAFT:
         raise PromptChangeRefused(CONFLICT, ONLY_A_DRAFT_GOES_LIVE)
-    return _go_live(db, prompt, target, action, reason, who)
+    return _go_live(db, prompt, target, action, reason, who, _test_record(db, version_id))
 
 
 def roll_back(db: Session, prompt_id: UUID, version_id: UUID, reason: str,
@@ -222,6 +242,7 @@ def delete_draft(db: Session, prompt_id: UUID, version_id: UUID) -> None:
 
 
 __all__ = [
-    "AUDIT_ACTIONS", "AUDIT_RESOURCE", "MAKE_LIVE_ACTIONS", "PromptChangeRefused", "delete_draft", "find_prompt", "find_version",
+    "AUDIT_ACTIONS", "AUDIT_RESOURCE", "MAKE_LIVE_ACTIONS", "TEST_RUN_ID", "WITHOUT_TEST", "PromptChangeRefused",
+    "delete_draft", "find_prompt", "find_version",
     "live_version", "make_live", "reset_to_default", "roll_back", "save_draft",
 ]

@@ -6,9 +6,9 @@ Routes (prefix ``/api/admin/prompts``):
 ``GET    ""``                                                every prompt (``category``, ``search``)
 ``GET    /categories``                                       categories with counts
 ``GET    /{prompt_id}``                                      one prompt, its live text and its names
-``GET    /{prompt_id}/versions``                             its versions, newest first
+``GET    /{prompt_id}/versions``                             its versions, newest first, each with its latest test run
 ``POST   /{prompt_id}/versions``                             a new draft, checked (§4.3); 201
-``POST   /{prompt_id}/versions/{version_id}/activate``      Make live: a draft, with a reason
+``POST   /{prompt_id}/versions/{version_id}/activate``      Make live: a draft, with a reason (D18: untested too)
 ``POST   /{prompt_id}/rollback``                             Roll back to any archived version, with a reason
 ``POST   /{prompt_id}/reset``                                Reset to default, with a reason
 ``DELETE /{prompt_id}/versions/{version_id}``                delete a draft; 204
@@ -46,13 +46,14 @@ from core.models.system_prompts import (
     PromptReason,
     PromptResponse,
     PromptRollback,
+    PromptRunSummary,
     PromptVersionCreate,
     PromptVersionResponse,
     SystemPrompt,
     SystemPromptChange,
     SystemPromptVersion,
 )
-from core.services import prompt_history, prompt_versions
+from core.services import prompt_history, prompt_run_reads, prompt_versions
 from core.services.prompt_check import PROMPT_TEXT_MAX_CHARS, placeholders_of
 from services import admin_audit
 
@@ -116,7 +117,8 @@ def _prompt_to_response(prompt: SystemPrompt) -> PromptResponse:
     )
 
 
-def _version_to_response(v: SystemPromptVersion) -> PromptVersionResponse:
+def _version_to_response(v: SystemPromptVersion,
+                         latest_run: Optional[PromptRunSummary] = None) -> PromptVersionResponse:
     return PromptVersionResponse(
         id=str(v.id),
         version_number=v.version_number,
@@ -125,13 +127,23 @@ def _version_to_response(v: SystemPromptVersion) -> PromptVersionResponse:
         status=v.status,
         created_by=v.created_by,
         created_at=v.created_at.isoformat(),
+        latest_run=latest_run,
     )
+
+
+def _with_latest_runs(db: Session, prompt_id: UUID, versions: List[SystemPromptVersion]) -> List[PromptVersionResponse]:
+    """Each version with the latest test run on that exact version (PRD-294 §4.5), in one read."""
+    latest = prompt_run_reads.latest_runs(db, [v.id for v in versions])
+    numbers = prompt_run_reads.version_numbers(db, prompt_id) if latest else {}
+    return [_version_to_response(v, prompt_run_reads.run_summary(latest[v.id], numbers) if v.id in latest else None)
+            for v in versions]
 
 
 def _change_to_response(change: SystemPromptChange) -> PromptChangeResponse:
     return PromptChangeResponse(
         id=str(change.id), action=change.action, from_version=change.from_version, to_version=change.to_version,
         reason=change.reason, made_by=change.made_by, made_at=change.made_at.isoformat(),
+        without_test=bool(change.without_test),
     )
 
 
@@ -194,15 +206,16 @@ def list_versions(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """List all versions for a prompt (newest first)."""
+    """List all versions for a prompt (newest first), each with its latest test run."""
     _require_admin(ctx)
+    prompt_run_reads.close_stopped_runs(db, prompt_id)
     versions = (
         db.query(SystemPromptVersion)
         .filter(SystemPromptVersion.prompt_id == prompt_id)
         .order_by(SystemPromptVersion.version_number.desc())
         .all()
     )
-    return [_version_to_response(v) for v in versions]
+    return _with_latest_runs(db, prompt_id, versions)
 
 
 @router.get("/{prompt_id}/compare", response_model=PromptCompareResponse)
@@ -259,10 +272,13 @@ def activate_version(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Make live: a draft, checked again, with a reason, recorded and audited, or nothing changes."""
+    """Make live: a draft, checked again, with a reason, recorded and audited, or nothing changes. The answer
+    carries the latest test run on that version; with no finished one it still goes live, recorded as made
+    live without a test (D18)."""
     _require_admin(ctx)
     who = _person(db, ctx, request)
-    return _version_to_response(_run(lambda: prompt_versions.make_live(db, prompt_id, version_id, body.reason, who)))
+    version = _run(lambda: prompt_versions.make_live(db, prompt_id, version_id, body.reason, who))
+    return _with_latest_runs(db, prompt_id, [version])[0]
 
 
 @router.post("/{prompt_id}/rollback", response_model=PromptVersionResponse)
