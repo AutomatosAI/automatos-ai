@@ -21,8 +21,10 @@ Auto row (``services.orchestrator_auto_agent``). Agent activation puts it on Aut
   - Google, Grok, HuggingFace, DeepSeek and NVIDIA: nothing. Anthropic and Bedrock build their own
     request (their clients) from ``effort_for``.
 
-* A 400 whose answer names the parameter is asked once more without it (``create_without_refused``),
-  logged at warning: a model that will not think never fails Auto's turn for that reason.
+* A refusal of the level is asked once more without it (``create_without_refused``), logged at
+  warning: a model that will not think never fails Auto's turn for that reason. What counts as a
+  refusal is one rule for every route, ``reasoning_retry.refuses_thinking``: a 400 that names the
+  setting.
 * The output budget is enlarged once, when the level reaches the model (``thinking_budget``): by the
   catalogue's own thinking allowance (``output_budget.with_thinking``) for a model it already treats as
   thinking, else by the same ratio, capped by the model's own maximum. A config that already carries a
@@ -42,6 +44,7 @@ from config import config as platform_config
 from core.llm import budget_snapshot, output_budget
 from core.llm import providers as registry
 from core.llm.clients.base import LLMConfig, LLMProvider
+from core.llm.reasoning_retry import refuses_thinking
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +58,6 @@ REASONING_EFFORT = "reasoning_effort"
 EXTRA_BODY = "extra_body"
 OPENROUTER_REASONING = "reasoning"
 EFFORT = "effort"
-# The word a provider's refusal of either parameter names.
-REFUSAL_WORD = "reasoning"
-HTTP_BAD_REQUEST = 400
 SAID_CHARS = 200
 
 # The routes ``request_fragment`` serves, and the two of them whose reasoning models take no sampling.
@@ -242,18 +242,14 @@ def _said(exc: Exception) -> str:
     return " ".join([*parts, str(exc)]).lower()
 
 
-def refuses_reasoning(exc: Exception) -> bool:
-    """A 400 whose answer names the reasoning parameter; False for any other error."""
-    return getattr(exc, "status_code", None) == HTTP_BAD_REQUEST and REFUSAL_WORD in _said(exc)
-
-
 def create_without_refused(create: Callable[..., Any], kwargs: Mapping[str, Any], model: str) -> Any:
-    """``create(**kwargs)``; when the request carried the thinking level and the provider answered a
-    400 naming it, asked once more without it, with a warning. Any other error is raised as it was."""
+    """``create(**kwargs)``; when the request carried the thinking level and the provider refused it
+    (``reasoning_retry.refuses_thinking``, the rule every route reads), asked once more without it,
+    with a warning. Any other error is raised as it was."""
     try:
         return create(**kwargs)
     except Exception as exc:  # noqa: BLE001 — re-raised unless it is the refusal the retry is for
-        if not (sends_reasoning(kwargs) and refuses_reasoning(exc)):
+        if not (sends_reasoning(kwargs) and refuses_thinking(exc)):
             raise
         logger.warning("[thinking] %s refused the thinking level (%s); asked once more without it",
                        model, _said(exc)[:SAID_CHARS])
@@ -262,6 +258,6 @@ def create_without_refused(create: Callable[..., Any], kwargs: Mapping[str, Any]
 
 __all__ = [
     "OFF", "THINKING_LEVELS", "asks_reasoning_model", "catalogue_marks_reasoning", "create_without_refused",
-    "effort_for", "forget", "level_effort", "merged", "refuses_reasoning", "request_fragment",
+    "effort_for", "forget", "level_effort", "merged", "request_fragment",
     "sends_reasoning", "thinking_budget", "with_thinking_level", "without_reasoning",
 ]

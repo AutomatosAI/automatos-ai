@@ -9,10 +9,11 @@ extended-thinking pages, "Using adaptive thinking with the Converse API"). ``tem
 them.
 
 The answer's ``reasoningContent`` blocks are read and replayed by ``bedrock_converse`` (``answer``
-keeps them as ``reasoning_blocks``; ``converse_messages`` sends them back ahead of the turn's text
-and tool calls). A request refused for its thinking setting is asked once more as it was before
-the dial existed, without the replayed reasoning: Bedrock refuses thinking content in a tool round
-with thinking off.
+keeps an answer that reasoned, all its blocks in order, as ``reasoning_blocks``;
+``converse_messages`` sends them back as they came). ``BedrockProvider._converse`` sends each call
+through ``converse_with_thinking``. A request refused for its thinking setting is asked once more as
+it was before the dial existed, without the replayed reasoning: Bedrock refuses thinking content in
+a tool round with thinking off.
 """
 from __future__ import annotations
 

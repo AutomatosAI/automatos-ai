@@ -5,8 +5,11 @@ supported", "budget_tokens must be less than max_tokens", "output_config.effort 
 this, every one of Auto's turns on that model would fail. The second ask is logged at warning
 with what the provider said, and is the request as it was before the thinking level existed.
 
-The errors are read by shape, not by SDK class: the Anthropic SDK's carry ``status_code``;
-botocore's ``ClientError`` carries ``response["ResponseMetadata"]["HTTPStatusCode"]``.
+``refuses_thinking`` is the one rule for every route: these helpers use it for Anthropic and
+Bedrock, and ``reasoning_request.create_without_refused`` for the Chat Completions routes
+(``reasoning_effort``, OpenRouter's ``reasoning``). The errors are read by shape, not by SDK class:
+the Anthropic and OpenAI SDKs' carry ``status_code``; botocore's ``ClientError`` carries
+``response["ResponseMetadata"]["HTTPStatusCode"]``.
 """
 from __future__ import annotations
 

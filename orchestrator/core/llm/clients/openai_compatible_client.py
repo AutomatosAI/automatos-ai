@@ -546,7 +546,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                         )
                         kwargs.pop("tools", None)
                         kwargs.pop("tool_choice", None)
-                        return self.client.chat.completions.create(**kwargs)
+                        return self._create(kwargs)
                     raise
 
             response = await start_blocking(_call, executor=self._call_pool())

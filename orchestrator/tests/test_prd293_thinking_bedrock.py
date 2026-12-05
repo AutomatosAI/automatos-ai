@@ -1,14 +1,15 @@
 """PRD-293 US-206: Auto's thinking level on Bedrock's Converse API.
 
 The request asks for thinking through ``additionalModelRequestFields`` and leaves ``temperature``
-out of ``inferenceConfig``; the answer's ``reasoningContent`` is read back and replayed unchanged
-on the next tool round; a request refused for its setting is asked once more without it, and
-without the replayed reasoning. With the level off the request goes as before the dial.
+out of ``inferenceConfig``; the answer's blocks are read back and replayed unchanged and in their
+order on the next tool round, reasoning between tool calls included; a request refused for its
+setting is asked once more without it, and without the replayed reasoning. With the level off the
+request goes as before the dial.
 
 These tests run botocore's real request pipeline and stop it just before it sends (the way
 ``tests/test_1170_bedrock_converse.py`` does), so each one sees the serialised Converse body.
-A round is what ``BedrockProvider._converse`` sends through ``converse_with_thinking``.
-``effort_for`` is the contract the request side of the dial provides; it is set per test.
+A round is one ``BedrockProvider._converse`` call. ``effort_for`` is the contract the request side
+of the dial provides; it is set per test.
 """
 from __future__ import annotations
 
@@ -19,10 +20,8 @@ import pytest
 from botocore.awsrequest import AWSResponse
 from botocore.exceptions import ClientError
 
-from core.llm.clients.base import LLMConfig, LLMProvider, LLMResponse
+from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.clients.bedrock_client import BedrockProvider
-from core.llm.clients.bedrock_converse import answer
-from core.llm.reasoning_bedrock import converse_with_thinking
 from modules.tools.execution.tool_loop import _build_assistant_tool_message
 
 OPUS = "anthropic.claude-opus-5-5"
@@ -41,6 +40,14 @@ ROUND_ONE = [
     {"reasoningContent": {"reasoningText": {"text": "", "signature": "sig-a"}}},
     {"text": "Checking Paris."},
     {"toolUse": {"toolUseId": "t1", "name": "weather", "input": {"city": "Paris"}}},
+]
+# An answer that reasons again between its two tool calls.
+INTERLEAVED = [
+    {"reasoningContent": {"reasoningText": {"text": "", "signature": "sig-a"}}},
+    {"text": "Checking both."},
+    {"toolUse": {"toolUseId": "t1", "name": "weather", "input": {"city": "Paris"}}},
+    {"reasoningContent": {"reasoningText": {"text": "", "signature": "sig-b"}}},
+    {"toolUse": {"toolUseId": "t2", "name": "weather", "input": {"city": "Lyon"}}},
 ]
 
 
@@ -98,9 +105,17 @@ def _bedrock(model, *answers):
 
 
 def _round(provider, messages, tools=TOOLS):
-    """One round as ``BedrockProvider._converse`` sends it."""
-    reply = converse_with_thinking(provider.client.converse, provider._request(messages, tools), provider.config)
-    return LLMResponse(model=provider.model_id, provider="aws_bedrock", **answer(reply))
+    """One round, as the provider sends it."""
+    return provider._converse(messages, tools)
+
+
+def _tool_turn(provider, messages):
+    """Round one's answer and its tool results added to ``messages``, as the tool loop adds them."""
+    first = _round(provider, messages)
+    results = [{"role": "tool", "tool_call_id": call["id"], "name": "weather", "content": "18C, sunny"}
+               for call in first.tool_calls]
+    return [*messages, _build_assistant_tool_message(first.tool_calls, first.content, first.reasoning_blocks),
+            *results]
 
 
 # --------------------------------------------------------------------------- the request
@@ -147,16 +162,37 @@ def test_otherwise_the_request_goes_as_before(level, model, effort):
 def test_a_two_round_tool_turn_replays_round_ones_reasoning_unchanged(level):
     level("high")
     provider, bodies = _bedrock(OPUS, _reply(ROUND_ONE, stop="tool_use"), _reply([{"text": "18C and sunny."}]))
-    messages = [dict(message) for message in QUESTION]
 
-    first = _round(provider, messages)
-    messages += [_build_assistant_tool_message(first.tool_calls, first.content, first.reasoning_blocks),
-                 {"role": "tool", "tool_call_id": "t1", "name": "weather", "content": "18C, sunny"}]
-    second = _round(provider, messages)
+    second = _round(provider, _tool_turn(provider, QUESTION))
 
     assert second.content == "18C and sunny."
     assert [body["additionalModelRequestFields"]["thinking"] for body in bodies] == [{"type": "adaptive"}] * 2
     assert bodies[1]["messages"][1] == {"role": "assistant", "content": ROUND_ONE}
+
+
+def test_reasoning_between_tool_calls_is_replayed_where_it_came(level):
+    level("high")
+    provider, bodies = _bedrock(OPUS, _reply(INTERLEAVED, stop="tool_use"), _reply([{"text": "Both 18C."}]))
+
+    second = _round(provider, _tool_turn(provider, QUESTION))
+
+    assert second.content == "Both 18C."
+    assert bodies[1]["messages"][1] == {"role": "assistant", "content": INTERLEAVED}
+    assert [block["toolResult"]["toolUseId"] for block in bodies[1]["messages"][2]["content"]] == ["t1", "t2"]
+
+
+def test_an_answer_whose_tool_calls_were_changed_sends_its_reasoning_first(level):
+    level("high")
+    provider, bodies = _bedrock(OPUS, _reply([{"text": "Done."}]))
+    kept = _reply(INTERLEAVED)["output"]["message"]["content"]
+    only_t1 = {"role": "assistant", "content": "Checking both.", "reasoning_blocks": kept,
+               "tool_calls": [{"id": "t1", "type": "function",
+                               "function": {"name": "weather", "arguments": json.dumps({"city": "Paris"})}}]}
+
+    _round(provider, [*QUESTION, only_t1, {"role": "tool", "tool_call_id": "t1", "content": "18C"}])
+
+    assert bodies[0]["messages"][1]["content"] == [INTERLEAVED[0], INTERLEAVED[3], {"text": "Checking both."},
+                                                   INTERLEAVED[2]]
 
 
 # --------------------------------------------------------------------------- asked once more
@@ -184,8 +220,8 @@ def test_a_refused_setting_is_asked_once_more_without_it_or_the_replayed_reasoni
 
 def test_another_validation_error_fails_the_call_as_before(level):
     level("high")
-    provider, bodies = _bedrock(OPUS, (400, "ValidationException", "The provided model identifier is invalid."))
+    provider, bodies = _bedrock(OPUS, (400, "ValidationException", "Malformed input request, please reformat."))
 
-    with pytest.raises(ClientError, match="model identifier is invalid"):
+    with pytest.raises(ClientError, match="Malformed input request"):
         _round(provider, QUESTION)
     assert len(bodies) == 1
