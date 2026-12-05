@@ -20,9 +20,20 @@ export type CredentialRow = Credential & {
 /** `GET /api/credentials/{id}` also answers the stored values; the section reads them once and drops the secrets. */
 export type CredentialWithData = Credential & { readonly credential_data?: Record<string, unknown> }
 
-/** A secret is a field of type password: its value is never read into the screen. */
+/**
+ * A field as the type list answers it. A type stored as a JSON schema is answered as a field list that keeps the
+ * property's own keys, so its `format` is there too.
+ */
+type MarkedField = CredentialFieldDefinition & { readonly format?: unknown }
+
+/**
+ * A field the type list marks as a password in any of its ways is a secret: `type: 'password'`,
+ * `format: 'password'` or `typeOptions.password`. Its value is never read into the screen, its box is masked, and
+ * it is saved on its own.
+ */
 export function isSecretField(field: CredentialFieldDefinition): boolean {
-  return field.type === 'password'
+  const marked = field as MarkedField
+  return marked.type === 'password' || marked.format === 'password' || Boolean(marked.typeOptions?.password)
 }
 
 export function secretFields(fields: readonly CredentialFieldDefinition[]): CredentialFieldDefinition[] {
