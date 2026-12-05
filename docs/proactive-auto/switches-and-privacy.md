@@ -95,8 +95,8 @@ Proactive Auto is the same code in both editions. What differs:
 | "What Auto depends on" details | Also show where each check reached and how long it took | Never show a host or a time |
 | Phone notifications | Only after someone agrees to send them through Expo (**Settings → Phones & devices**) | Available |
 
-In both editions, the daily spend ceiling, if your workspace has one, stops new check-ins and Starts once it is
-reached. Hide always works.
+In both editions, the daily spend limit, if the person who runs the install set one (there is none by default),
+stops new check-ins and Starts once your workspace's spend for the day reaches it. Hide always works.
 
 ## Privacy: what a check-in reads, and that it never writes
 

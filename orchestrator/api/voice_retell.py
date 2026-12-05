@@ -269,7 +269,7 @@ async def arm_voice_live(
             api_key=body.api_key,
             voice_id=body.voice_id,
             workspace_id=ctx.workspace_id,
-            actor=getattr(getattr(ctx, "user", None), "id", "?"),
+            caller=ctx,
         )
     except arming.ArmRefused as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc

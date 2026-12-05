@@ -42,7 +42,7 @@ export default function SystemLLMSettingsTab({ saving: externalSaving }: SystemL
   const heartbeatRun = useOrchestratorHeartbeatRun()
 
   const llmSave = useLLMSave(orchConfig, config.setOrchConfig)
-  const { orchSaving, handleSaveOrchestrator } = useOrchestratorSave(orchConfig, connectedChannels)
+  const { orchSaving, handleSaveOrchestrator } = useOrchestratorSave(orchConfig)
   const saving = externalSaving ?? llmSave.selfSaving
 
   return (
@@ -66,7 +66,6 @@ export default function SystemLLMSettingsTab({ saving: externalSaving }: SystemL
 
       <OrchestratorHeartbeatSection
         orchConfig={orchConfig}
-        connectedChannels={connectedChannels}
         onHeartbeatChange={config.handleHeartbeatChange}
         heartbeatRunning={heartbeatRun.heartbeatRunning}
         lastHeartbeatResult={heartbeatRun.lastHeartbeatResult}

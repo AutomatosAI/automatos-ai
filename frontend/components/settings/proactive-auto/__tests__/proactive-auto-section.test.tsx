@@ -7,7 +7,8 @@
  *   (owners' and admins') is never asked, and there are no caps to edit.
  * - The caps edit within the bounds the route accepts (none looser than `platform_caps`, the shortest gap no longer
  *   than the longest), and Save sends only the caps that changed.
- * - Pause suggestions writes the person's own settings, PUT /api/proactive/me `{paused}`, for every role.
+ * - Pause suggestions is not here: it is in Settings → Notifications (PRD-293 §4.2,
+ *   ../../notifications/__tests__/pause-suggestions-row.test.tsx).
  * - A refused change goes back to what it was, with the server's sentence.
  * - One line says what Auto is doing here, from the reads' `effective_mode`: live, shadow, or off while the switch is
  *   on; nothing when it is off and so is the switch. A flip reads the mode again rather than show the old one.
@@ -40,8 +41,6 @@ import {
   ASK_AN_OWNER_OR_ADMIN,
   CAP_COPY,
   MODE_LINES,
-  PAUSE_LABEL,
-  PAUSE_LINE,
   RESET_CAPS,
   SAVE_CAPS,
   WORKSPACE_OFF,
@@ -151,7 +150,6 @@ function renderSection() {
 }
 
 const workspaceSwitch = () => screen.findByRole('switch', { name: WORKSPACE_SWITCH_LABEL })
-const pauseSwitch = () => screen.findByRole('switch', { name: PAUSE_LABEL })
 const capInput = (name: CapName) => screen.findByLabelText(CAP_COPY[name].label)
 const typeInto = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } })
 
@@ -205,7 +203,6 @@ describe('the workspace switch', () => {
     expect(screen.getByText(ASK_AN_OWNER_OR_ADMIN)).toBeInTheDocument()
 
     fireEvent.click(toggle)
-    expect(await pauseSwitch()).toBeEnabled()
     expect(putMock).not.toHaveBeenCalled()
     expect(requestMock).not.toHaveBeenCalledWith(SETTINGS_PATH)
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
@@ -309,42 +306,6 @@ describe('the caps', () => {
   })
 })
 
-describe('Pause suggestions', () => {
-  it.each(['owner', 'admin', 'editor', 'viewer'])('writes the %s’s own settings, and says what a pause does', async (role) => {
-    current.workspace = workspace(role)
-    putMock.mockResolvedValue({ ...ME, paused: true })
-    const { refreshed } = renderSection()
-
-    const pause = await pauseSwitch()
-    expect(pause).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getByText(PAUSE_LINE)).toBeInTheDocument()
-
-    fireEvent.click(pause)
-    await waitFor(() => expect(putMock).toHaveBeenCalledWith(ME_PATH, { paused: true }))
-    await waitFor(() => expect(pause).toHaveAttribute('aria-checked', 'true'))
-    await waitFor(() => expect(refreshed(suggestionQueryKeys.all)).toBe(true))
-    expect(putMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('a refused pause goes back to what it was, with the server’s sentence', async () => {
-    const sentence = 'The check-in settings could not be saved right now. Try again in a minute.'
-    server.me = { ...ME, paused: true }
-    const put = deferred<unknown>()
-    putMock.mockReturnValue(put.promise)
-    renderSection()
-
-    const pause = await pauseSwitch()
-    expect(pause).toHaveAttribute('aria-checked', 'true')
-    fireEvent.click(pause)
-    await waitFor(() => expect(putMock).toHaveBeenCalledWith(ME_PATH, { paused: false }))
-    await waitFor(() => expect(pause).toHaveAttribute('aria-checked', 'false'))
-
-    put.reject(refusal(503, 'settings_unavailable', sentence))
-    expect(await screen.findByRole('alert')).toHaveTextContent(sentence)
-    expect(pause).toHaveAttribute('aria-checked', 'true')
-  })
-})
-
 describe('the line on what Auto is doing here', () => {
   const CASES: [Mode, boolean, string | null][] = [
     ['live', true, MODE_LINES.live],
@@ -376,7 +337,7 @@ describe('the line on what Auto is doing here', () => {
     server.settings = settings(enabled)
     renderSection()
 
-    await pauseSwitch()
+    await workspaceSwitch()
     if (line !== null) expect(await screen.findByText(line)).toBeInTheDocument()
     expectOnly(line)
     expect(requestMock).not.toHaveBeenCalledWith(SETTINGS_PATH)

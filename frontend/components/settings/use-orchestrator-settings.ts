@@ -7,9 +7,10 @@
 
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { apiClient } from '@/lib/api-client'
+import { apiClient, type ApiHttpError } from '@/lib/api-client'
 import { fetchPlatformDefaultRoute, getDefaultModelConfig } from '@/lib/llm-defaults'
 import { canonicalProvider } from '@/lib/api/model-policy'
+import type { OrchestratorHeartbeatHistoryResponse } from '@/hooks/use-heartbeats-api'
 import {
   ConnectedChannel,
   EMPTY_LLM_CONFIG,
@@ -17,10 +18,13 @@ import {
   OrchestratorConfig,
   connectedChannelsFrom,
   fallbackOrchestratorConfig,
-  heartbeatPayload,
 } from './orchestrator-settings-config'
 
 const ORCHESTRATOR_ROUTE = '/api/workspaces/current/orchestrator'
+const HEARTBEAT_HISTORY_ROUTE = '/api/heartbeat/orchestrator/history?limit=1'
+const HEARTBEAT_RUN_FAILED = 'Failed to run orchestrator heartbeat'
+/** The status the server answers when Run now is past its rate limit: its message says why. */
+const RATE_LIMITED = 429
 
 type SetOrchConfig = (config: OrchestratorConfig | null) => void
 
@@ -124,21 +128,16 @@ export function useLLMSave(orchConfig: OrchestratorConfig | null, setOrchConfig:
 }
 
 /** Save the orchestrator settings: Soul, Heartbeat and HARNESS. */
-export function useOrchestratorSave(orchConfig: OrchestratorConfig | null, connectedChannels: ConnectedChannel[]) {
+export function useOrchestratorSave(orchConfig: OrchestratorConfig | null) {
   const [orchSaving, setOrchSaving] = useState(false)
 
   const handleSaveOrchestrator = async () => {
     if (!orchConfig) return
     try {
       setOrchSaving(true)
-      // Parse channel key to extract platform + channel_id for heartbeat delivery; an llm
-      // block with no model (the config could not be loaded) is left out, not saved over Auto's
+      // An llm block with no model (the config could not be loaded) is left out, not saved over Auto's
       const { llm, ...rest } = orchConfig
-      const payload = {
-        ...rest,
-        ...(llm?.model_id ? { llm } : {}),
-        heartbeat: heartbeatPayload(orchConfig.heartbeat, connectedChannels),
-      }
+      const payload = { ...rest, ...(llm?.model_id ? { llm } : {}) }
       await apiClient.request(ORCHESTRATOR_ROUTE, { method: 'PUT', body: JSON.stringify(payload) })
       toast.success('Orchestrator settings saved')
     } catch (err) {
@@ -166,17 +165,19 @@ export function useConnectedChannels(): ConnectedChannel[] {
   return connectedChannels
 }
 
-/** The orchestrator heartbeat's last result, and Run Now. */
+/** The orchestrator heartbeat's last result (history answers `{results, total}`), and Run Now. */
 export function useOrchestratorHeartbeatRun() {
   const [heartbeatRunning, setHeartbeatRunning] = useState(false)
   const [lastHeartbeatResult, setLastHeartbeatResult] = useState<any>(null)
 
   useEffect(() => {
-    apiClient.request<any>('/api/heartbeat/orchestrator/history?limit=1')
+    apiClient.request<OrchestratorHeartbeatHistoryResponse>(HEARTBEAT_HISTORY_ROUTE)
       .then((data) => {
         if (data?.results?.[0]) setLastHeartbeatResult(data.results[0])
       })
-      .catch(() => {})
+      .catch((err) => {
+        console.error('Failed to load the last orchestrator heartbeat result:', err)
+      })
   }, [])
 
   const runHeartbeatNow = async () => {
@@ -189,7 +190,8 @@ export function useOrchestratorHeartbeatRun() {
       toast.success('Orchestrator heartbeat executed')
     } catch (err) {
       console.error('Failed to run orchestrator heartbeat:', err)
-      toast.error('Failed to run orchestrator heartbeat')
+      const refused = err as ApiHttpError
+      toast.error(refused?.status === RATE_LIMITED && refused.message ? refused.message : HEARTBEAT_RUN_FAILED)
     } finally {
       setHeartbeatRunning(false)
     }

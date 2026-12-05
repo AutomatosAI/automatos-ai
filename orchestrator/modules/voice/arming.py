@@ -24,6 +24,8 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core import editions
+from core.auth.principal import resolve_user_pk
+from core.models.system_settings import SavedBy
 from modules.voice import live_settings, retell_api
 
 logger = logging.getLogger(__name__)
@@ -111,16 +113,16 @@ async def _repoint_agent(api_key: str, agent_id: str) -> None:
 
 
 def _store_credentials(
-    db: Session, creds: live_settings.RetellCredentials, api_key: str, agent_id: str
+    db: Session, creds: live_settings.RetellCredentials, api_key: str, agent_id: str, saved_by: SavedBy
 ) -> None:
-    """File key, signing key and agent id, and flip the master toggle on."""
-    live_settings.set_voice_setting(db, live_settings.KEY_RETELL_API_KEY, api_key)
+    """File key, signing key and agent id, and flip the master toggle on, each as ``saved_by``'s save."""
+    live_settings.set_voice_setting(db, live_settings.KEY_RETELL_API_KEY, api_key, saved_by)
     # Retell signs webhooks with the API key unless a distinct secret is
     # configured — only fill the slot when it is empty, never overwrite one.
     if not creds.webhook_secret:
-        live_settings.set_voice_setting(db, live_settings.KEY_RETELL_WEBHOOK_SECRET, api_key)
-    live_settings.set_voice_setting(db, live_settings.KEY_RETELL_AGENT_ID, agent_id)
-    live_settings.set_voice_setting(db, live_settings.KEY_LIVE_ENABLED, "true")
+        live_settings.set_voice_setting(db, live_settings.KEY_RETELL_WEBHOOK_SECRET, api_key, saved_by)
+    live_settings.set_voice_setting(db, live_settings.KEY_RETELL_AGENT_ID, agent_id, saved_by)
+    live_settings.set_voice_setting(db, live_settings.KEY_LIVE_ENABLED, "true", saved_by)
 
 
 def _sweep_misfiled_key(db: Session, workspace_id: Optional[uuid.UUID]) -> None:
@@ -151,16 +153,19 @@ async def arm(
     api_key: Optional[str],
     voice_id: Optional[str],
     workspace_id: Optional[uuid.UUID],
-    actor: Any,
+    caller: Any,
 ) -> dict:
-    """Arm (or disarm) Auto Live platform-wide; the caller is a platform admin.
+    """Arm (or disarm) Auto Live platform-wide; ``caller`` (the request context) is a platform admin.
 
     ``enabled=False`` flips the master toggle only (creds stay, instant kill
     preserved). Raises ``ArmRefused`` when there is no key or Retell refuses
-    the first-arm agent creation.
+    the first-arm agent creation. Every row written is the caller's save: it
+    records when and the caller's ``users.id`` (PRD-293 §4.6).
     """
+    actor = getattr(getattr(caller, "user", None), "id", "?")
+    saved_by = SavedBy(resolve_user_pk(db, caller))
     if not enabled:
-        live_settings.set_voice_setting(db, live_settings.KEY_LIVE_ENABLED, "false")
+        live_settings.set_voice_setting(db, live_settings.KEY_LIVE_ENABLED, "false", saved_by)
         db.commit()
         logger.warning("voice_live_disarmed by=%s", actor)
         return {"armed": live_settings.retell_credentials().armed, "platform_enabled": False}
@@ -176,7 +181,7 @@ async def arm(
     else:
         agent_id = await _create_agent(key, voice_id)
 
-    _store_credentials(db, creds, key, agent_id)
+    _store_credentials(db, creds, key, agent_id, saved_by)
     _sweep_misfiled_key(db, workspace_id)
     db.commit()
     logger.info("voice_live_armed agent=%s by=%s", agent_id, actor)

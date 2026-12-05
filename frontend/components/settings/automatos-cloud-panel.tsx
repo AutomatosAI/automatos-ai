@@ -9,7 +9,7 @@
  *
  * The tab is the local edition's, and an enterprise install's while its operator has switched the Sync on
  * (PRD-277 US-704, hooks/use-hosted-services.ts; by edition and setting, never by role), for a
- * workspace owner or admin (`canManageThemes`, the routes' `workspace:manage`), while the status says
+ * workspace owner or admin (`isWorkspaceManager`, the routes' `workspace:manage`), while the status says
  * the Sync is on: `AUTOMATOS_CLOUD_URL=` (empty) hides it with the Marketplace's button. On the hosted
  * edition and for a member nothing is asked. Should the status the panel reads say off, it says so
  * plainly and offers no Sync now. The server enforces every gate itself; its text renders as text.

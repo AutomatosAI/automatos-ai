@@ -194,12 +194,12 @@ Sources: [orchestrator/api/channels.py:48-51](), [orchestrator/api/channels.py:6
 
 ## Local versus hosted connectivity mode
 
-The frontend declares Telegram as the only `POLLING_CAPABLE_PLATFORMS` entry in the supplied code. `defaultModeFor()` selects polling for a local installation when the platform has a polling option; otherwise it selects the first configured mode. For Telegram, the UI’s first mode is webhook, so the default is polling locally and webhook in hosted mode. [frontend/components/settings/ChannelsSettingsTab.tsx:141-169]()
+Which platforms can poll comes from the server: each entry of `GET /api/channels/platforms` carries the modes its driver declares, and today only Telegram's driver declares polling. `defaultModeFor()` selects polling for a local installation when the platform can poll; otherwise it selects the driver's default mode. For Telegram the default is webhook, so the form starts on polling locally and on webhook in hosted mode. [frontend/components/settings/channels/channel-platforms.ts]()
 
-`needsPublicUrlLocally()` returns true for a local platform that is not in `POLLING_CAPABLE_PLATFORMS`. The UI comment describes this as a public URL requirement for inbound traffic to webhook-only platforms; outbound messaging is not subject to that stated requirement. [frontend/components/settings/ChannelsSettingsTab.tsx:156-174]()
+`needsPublicUrlLocally()` returns true for a local platform that cannot poll. The form says inbound messages for such a platform need a public URL; outbound delivery works without one. [frontend/components/settings/channels/channel-platforms.ts](), [frontend/components/settings/channels/channel-connect-form.tsx]()
 
-The tests verify the expected defaults for Telegram, confirm that Slack and WhatsApp have no mode-picker default, and check that local Slack and WhatsApp require a public URL while Telegram does not. [frontend/components/settings/__tests__/channels-settings-local.test.ts:9-27]()
+The tests verify the defaults for a platform that can poll and for single-mode platforms, and check that local Slack and WhatsApp require a public URL while Telegram does not. [frontend/components/settings/__tests__/channels-settings-local.test.ts]()
 
-Sources: [frontend/components/settings/ChannelsSettingsTab.tsx:138-174](), [frontend/components/settings/__tests__/channels-settings-local.test.ts:9-27](), [orchestrator/channels/manager.py:32-41]()
+Sources: [frontend/components/settings/channels/channel-platforms.ts](), [frontend/components/settings/__tests__/channels-settings-local.test.ts](), [orchestrator/channels/manager.py:32-41]()
 
 ---

@@ -5,7 +5,7 @@
  * of an old tab elsewhere, the part is drawn there:
  * - Orchestrator is Auto; Appearance is two sections, Theme (choosing one, for everyone) and Themes (installing,
  *   updating, the default: the whole of today's tab, whose controls follow the role);
- * - Pause suggestions, the person's own, is on Notifications too (US-113 takes it off Auto);
+ * - Pause suggestions, the person's own, is on Notifications, drawn by that tab itself (US-113);
  * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install" on Models,
  *   Voice and Socials (./install-bodies.tsx); Automatos Cloud is Cloud sync; the version line is About.
  */
@@ -22,7 +22,6 @@ import { ModelsTab } from '@/components/settings/models/models-tab'
 import { ModulesTab } from '@/components/settings/modules/modules-tab'
 import { NotificationsSettingsTab } from '@/components/settings/NotificationsSettingsTab'
 import { PhonesDevicesTab } from '@/components/settings/phones-devices/phones-devices-tab'
-import { PauseSuggestionsRow } from '@/components/settings/proactive-auto/pause-row'
 import { ProactiveAutoSection } from '@/components/settings/proactive-auto/proactive-auto-section'
 import { SessionModeTab } from '@/components/settings/SessionModeTab'
 import { SystemIconsSettingsTab } from '@/components/settings/SystemIconsSettingsTab'
@@ -50,19 +49,6 @@ export interface SectionBodyProps {
 }
 
 const STACK = 'space-y-6'
-
-function NotificationsBody() {
-  return (
-    <div className={STACK}>
-      <NotificationsSettingsTab />
-      <Card>
-        <CardContent className="pt-6">
-          <PauseSuggestionsRow />
-        </CardContent>
-      </Card>
-    </div>
-  )
-}
 
 function ThemeBody() {
   return (
@@ -127,7 +113,7 @@ function AboutBody() {
 
 const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>> = {
   profile: ProfileSection,
-  notifications: NotificationsBody,
+  notifications: NotificationsSettingsTab,
   'phones-devices': PhonesDevicesTab,
   theme: ThemeBody,
   auto: AutoBody,

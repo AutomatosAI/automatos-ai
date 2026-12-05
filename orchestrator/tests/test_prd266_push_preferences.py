@@ -3,9 +3,10 @@
 ``api/notifications.py``'s preference routes over ``services/push/preferences.py``, on
 Postgres through a ``TestClient``. Proven here:
 
-* GET with no rows shows today's nine rows, plus a ``push`` row, enabled, for each of the
-  five push events and ``daily_digest``, and the ``push_types`` map built from
-  ``PUSH_TYPE_EVENTS`` (with ``digest``: ``daily_digest``).
+* GET with no rows shows no delivery row (PRD-293 US-113: an event with no row is not set, and
+  the dispatcher rings the bell for it), only a ``push`` row, enabled, for each push switch
+  event, and the ``push_types`` map built from ``PUSH_TYPE_EVENTS`` (with ``digest``:
+  ``daily_digest``).
 * PUT a push row off for question_pending: GET shows it off, and the fan-out skips that
   person (``fanout.eligible_devices``; ``deliver`` with a fake sender) while another editor's
   phone still receives the question.
@@ -17,7 +18,10 @@ Postgres through a ``TestClient``. Proven here:
   default): the push row is a switch, never a delivery (K7).
 * ``with_push_defaults`` is pure: a new list, its input untouched, a push row already there
   kept as it is.
-* The web settings tab renders its nine events only, none of them a push switch event.
+
+The web settings tab offers every event, push switch events among them (PRD-293 US-113); that
+it sends an event's push rows back with every change is proven beside it
+(frontend/components/settings/notifications/__tests__/notification-events.test.ts).
 
 CI's test database has no ``notification_preferences`` or ``notifications`` (no model;
 ``init_test_db`` does not build them), so the fixture runs the real ``prd128_notifications``
@@ -29,7 +33,6 @@ import asyncio
 import copy
 import importlib.util
 import os
-import re
 import sys
 import uuid
 from pathlib import Path
@@ -52,7 +55,6 @@ if str(ORCH) not in sys.path:
     sys.path.insert(0, str(ORCH))
 
 from config import config  # noqa: E402
-from core.auth.hybrid import DEFAULT_NOTIFICATION_PREFERENCES  # noqa: E402
 from core.models.mobile_devices import MobileDevice  # noqa: E402
 from core.services.notification_dispatcher import NotificationDispatcher  # noqa: E402
 from services.push import fanout  # noqa: E402
@@ -63,7 +65,6 @@ from services.push.sender import TICKET_OK, PushTicket  # noqa: E402
 
 PREFERENCES = "/api/notification-preferences"
 PREFERENCES_REVISION = ORCH / "alembic" / "versions" / "prd128_notifications.py"
-SETTINGS_TAB = ORCH.parent / "frontend" / "components" / "settings" / "NotificationsSettingsTab.tsx"
 HAND_OVER = "services.push.fanout.hand_over"
 PUSH = "push"
 
@@ -265,8 +266,8 @@ def test_get_with_no_rows_shows_the_six_push_rows_on_and_the_push_types_map(ws, 
         "digest": ["daily_digest"],
     }
     assert {key: tuple(events) for key, events in body["push_types"].items() if key != "digest"} == dict(PUSH_TYPE_EVENTS)
-    today = {(row["event_type"], row["destination"]) for row in body["preferences"] if row["destination"] != PUSH}
-    assert today == set(DEFAULT_NOTIFICATION_PREFERENCES)
+    delivery_rows = [row for row in body["preferences"] if row["destination"] != PUSH]
+    assert delivery_rows == []
 
 
 # --------------------------------------------------------------------------- PUT
@@ -367,12 +368,3 @@ def test_with_push_defaults_is_a_new_list_and_keeps_a_push_row_already_there():
     added = [row["event_type"] for row in out[2:]]
     assert added == [event for event in PUSH_SWITCH_EVENTS if event != "review_pending"]
     assert all(row["destination"] == PUSH and row["enabled"] is True for row in out[2:])
-
-
-def test_the_web_settings_tab_renders_its_nine_events_none_a_push_switch():
-    source = SETTINGS_TAB.read_text(encoding="utf-8")
-    block = source.split("const EVENT_TYPES", 1)[1].split("const DESTINATIONS", 1)[0]
-    events = re.findall(r"id: '([a-z_]+)'", block)
-
-    assert len(events) == len(set(events)) == len(DEFAULT_NOTIFICATION_PREFERENCES)
-    assert not set(events) & set(PUSH_SWITCH_EVENTS)

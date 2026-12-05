@@ -527,7 +527,15 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # revision — the seeded system_settings rows nothing reads, deleted by category and key; the guard follows it.
     dead_settings = (versions / "prd293_w1_dead_settings_20261205.py").read_text()
     assert 'down_revision = "prd294_w1_scoring_removed_20261205"' in dead_settings
-    assert 'EXPECTED_HEAD = "prd293_w1_dead_settings_20261205"' in guard
+    # 2026-12-05 (PRD-293 Wave 1, US-109): prd293_w1_setting_set_by_20261205 chains onto the dead settings
+    # revision — who set an install-wide setting and when, two nullable columns; the guard follows it.
+    setting_set_by = (versions / "prd293_w1_setting_set_by_20261205.py").read_text()
+    assert 'down_revision = "prd293_w1_dead_settings_20261205"' in setting_set_by
+    # 2026-12-05 (PRD-293 Wave 1, US-110): prd293_w1_spend_limit_20261205 chains onto that revision — a chosen
+    # daily spend limit is carried over and the legacy row deleted; the guard follows it.
+    spend_limit = (versions / "prd293_w1_spend_limit_20261205.py").read_text()
+    assert 'down_revision = "prd293_w1_setting_set_by_20261205"' in spend_limit
+    assert 'EXPECTED_HEAD = "prd293_w1_spend_limit_20261205"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
