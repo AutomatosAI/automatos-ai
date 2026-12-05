@@ -23,7 +23,10 @@ import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import type { WorkspaceRole } from '@/components/shared/page/manager-rule'
 import type { SettingsEdition, SettingsPerson } from '@/lib/settings/sections'
 
-const EDITION: SettingsEdition = { isSaaS, isLocal, isEnterprise }
+/** The build's edition, read when a person is built. */
+function buildEdition(): SettingsEdition {
+  return { isSaaS, isLocal, isEnterprise }
+}
 
 interface CloudSyncGate {
   readonly on: boolean
@@ -47,8 +50,8 @@ export function useSettingsPerson(): SettingsPerson | null {
   const role = workspace?.role
   const cloud = useCloudSyncGate(role, system.isAdmin)
   const pending = isLoading || system.isLoading || cloud.pending
-  return useMemo(
-    () => (pending ? null : { role, isOperator: system.isAdmin, edition: EDITION, hosted: { cloudSyncOn: cloud.on } }),
-    [pending, role, system.isAdmin, cloud.on],
-  )
+  return useMemo(() => {
+    if (pending) return null
+    return { role, isOperator: system.isAdmin, edition: buildEdition(), hosted: { cloudSyncOn: cloud.on } }
+  }, [pending, role, system.isAdmin, cloud.on])
 }
