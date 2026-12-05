@@ -305,9 +305,40 @@ root, would fail at the first upload.
 {{- include "automatos.validateLogFormat" . -}}
 {{- include "automatos.validateLogLevel" . -}}
 {{- $config := .Values.config | default dict -}}
-{{- range $key := list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" }}
+{{- range $key := list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "AZURE_OPENAI_API_KEY" }}
 {{- if hasKey $config $key }}
 {{- fail (printf "config.%s: move it to the Secret named by existingSecret, under the same key, so it isn't plain text in the pod spec" $key) }}
+{{- end }}
+{{- end }}
+{{- $storageBackend := toString (get $config "STORAGE_BACKEND" | default "") | trim | lower -}}
+{{- $azWi := has (toString (get $config "AZURE_USE_WORKLOAD_IDENTITY" | default "") | trim | lower) (list "true" "1" "yes") -}}
+{{- if eq $storageBackend "azure_blob" }}
+{{- if not $azWi }}
+{{- fail "config.STORAGE_BACKEND=\"azure_blob\" requires config.AZURE_USE_WORKLOAD_IDENTITY=\"true\": Azure Blob Storage authenticates via AKS Workload Identity only" }}
+{{- end }}
+{{- $azStorageUrl := toString (get $config "AZURE_STORAGE_ACCOUNT_URL" | default "") | trim -}}
+{{- if not (hasPrefix "https://" $azStorageUrl) }}
+{{- fail "config.STORAGE_BACKEND=\"azure_blob\" requires config.AZURE_STORAGE_ACCOUNT_URL to be an https:// Azure Blob Storage account URL" }}
+{{- end }}
+{{- $azPublicUrl := toString (get $config "AZURE_STORAGE_PUBLIC_URL" | default "") | trim -}}
+{{- if and $azPublicUrl (not (hasPrefix "https://" $azPublicUrl)) }}
+{{- fail "config.AZURE_STORAGE_PUBLIC_URL must be an https:// URL when set" }}
+{{- end }}
+{{- end }}
+{{- $azEndpoint := toString (get $config "AZURE_OPENAI_ENDPOINT" | default "") | trim -}}
+{{- if and $azEndpoint (not (hasPrefix "https://" $azEndpoint)) }}
+{{- fail "config.AZURE_OPENAI_ENDPOINT must be an https:// URL" }}
+{{- end }}
+{{- if $azWi }}
+{{- $podLabels := .Values.api.podLabels | default dict -}}
+{{- if or (not (kindIs "map" $podLabels)) (ne (toString (index $podLabels "azure.workload.identity/use" | default "")) "true") }}
+{{- fail "config.AZURE_USE_WORKLOAD_IDENTITY=\"true\" requires api.podLabels[\"azure.workload.identity/use\"]=\"true\" so the AKS Workload Identity webhook projects the OIDC token into the API pod" }}
+{{- end }}
+{{- if .Values.serviceAccount.create }}
+{{- $apiSaAnn := (.Values.serviceAccount.api | default dict).annotations | default dict -}}
+{{- if not (toString (index $apiSaAnn "azure.workload.identity/client-id" | default "") | trim) }}
+{{- fail "config.AZURE_USE_WORKLOAD_IDENTITY=\"true\" with serviceAccount.create=true requires serviceAccount.api.annotations[\"azure.workload.identity/client-id\"]" }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if hasKey $config "OIDC_CLIENT_SECRET" }}
@@ -417,6 +448,26 @@ that checks with no CA, and, in the enterprise edition, any mode but verify-full
 {{- end }}
 
 {{/*
+Extra pod labels on the API Deployment template only (e.g. azure.workload.identity/use: "true"
+for AKS Workload Identity). Refuses reserved selector labels so selectors stay immutable.
+*/}}
+{{- define "automatos.apiPodLabels" -}}
+{{- $labels := .Values.api.podLabels -}}
+{{- if $labels }}
+{{- if not (kindIs "map" $labels) }}
+{{- fail "api.podLabels must be a map of label keys to string values" }}
+{{- end }}
+{{- $reserved := list "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/component" }}
+{{- range $k := keys $labels | sortAlpha }}
+{{- if has $k $reserved }}
+{{- fail (printf "api.podLabels.%s: reserved selector label; remove it from api.podLabels" $k) }}
+{{- end }}
+{{ $k }}: {{ index $labels $k | toString | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
 The API's environment, shared by the API pods and the migration Job. Rendered
 inline rather than through a ConfigMap: the Job is a pre-install hook, so it runs
 before any of the release's ordinary resources exist.
@@ -462,8 +513,8 @@ before any of the release's ordinary resources exist.
 {{- end }}
 {{- end }}
 {{- $required := list "DATABASE_URL" "REDIS_URL" "API_KEY" "CREDENTIAL_ENCRYPTION_KEY" }}
-{{- /* OWN_MODEL_API_KEY and OWN_MODEL_EMBEDDING_API_KEY: your own model server's keys (PRD-285 US-302), locked or not. */}}
-{{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" }}
+{{- /* OWN_MODEL_API_KEY, OWN_MODEL_EMBEDDING_API_KEY (PRD-285 US-302) and AZURE_OPENAI_API_KEY (ENT-016): optional keys of existingSecret. */}}
+{{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AZURE_OPENAI_API_KEY" }}
 {{- if and .Values.worker.enabled .Values.worker.existingSecret }}
 {{- /* The worker's own Secret must hold the token (PRD-280 US-202), so the API's must too. */}}
 {{- $required = append $required "WORKER_INTERNAL_TOKEN" }}
