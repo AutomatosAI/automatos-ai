@@ -13,6 +13,9 @@ Starting returns at once with the run ``queued``; a job worker runs it (``core/s
 Read the run until its ``state`` is ``done`` or ``failed``. A run that cannot start is refused with 422 and one
 sentence; a second start while one of the prompt's runs is queued or running, 409.
 
+Each run answers who started it by ``users.id`` and by display name (``started_by_name``, null for the system),
+the names read in one query for a list (``api.admin_prompts.person_names``).
+
 Who: the rule of ``api/admin_prompts.py`` (PRD-294 §4.4, D19), by the same check: every handler calls
 ``_require_admin(ctx)`` first, a system admin signed in as a person, never a key. Starting a run stores the
 person's ``users.id``. Plain ``def`` handlers over the synchronous session. The prompts are install-wide: no
@@ -26,7 +29,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
-from api.admin_prompts import _person, _require_admin, _run
+from api.admin_prompts import _person, _require_admin, _run, person_names
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
@@ -46,7 +49,7 @@ ACCEPTED = 202
 
 
 def _full(db: Session, run: SystemPromptTestRun) -> PromptRunResponse:
-    summary = run_summary(run, version_numbers(db, run.prompt_id))
+    summary = run_summary(run, version_numbers(db, run.prompt_id), person_names(db, [run.started_by]))
     return PromptRunResponse(**summary.model_dump(), results=list(run.results or []))
 
 
@@ -74,7 +77,7 @@ def start_run(
     _require_admin(ctx)
     who = _person(db, ctx, request)
     run = _run(lambda: prompt_test_runs.start_run(db, prompt_id, body.version_id, who))
-    return run_summary(run, version_numbers(db, prompt_id))
+    return run_summary(run, version_numbers(db, prompt_id), person_names(db, [run.started_by]))
 
 
 @router.get("/{prompt_id}/runs", response_model=List[PromptRunSummary])
@@ -87,7 +90,8 @@ def list_runs(
     _require_admin(ctx)
     runs = _run(lambda: prompt_test_runs.list_runs(db, prompt_id))
     numbers = version_numbers(db, prompt_id)
-    return [run_summary(run, numbers) for run in runs]
+    names = person_names(db, [run.started_by for run in runs])
+    return [run_summary(run, numbers, names) for run in runs]
 
 
 @router.get("/{prompt_id}/runs/{run_id}", response_model=PromptRunResponse)

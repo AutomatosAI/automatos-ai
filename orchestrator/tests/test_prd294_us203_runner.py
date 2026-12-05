@@ -6,11 +6,18 @@
   version), its results hold both answers with their checks, and its cost is the sum of its usage rows.
 * A case whose model call raises fails that case for that version with one sentence; the run goes on.
 * A judge answer that cannot be read is a failed check that says so; a readable one passes or fails with its line.
-* A run claimed once is not run again; a run past its time limit when claimed fails with one sentence.
+* A run claimed once is not run again; a run past its time limit when claimed fails with one sentence, and so
+  does one whose limit passes mid-run, keeping the cases it finished.
+* A plan that breaks after the claim (the call site's model cannot be read) ends the run failed with one
+  sentence, logged, and calls no model: the run never stays running and blocks the prompt's next start.
+* A run whose row is gone (its draft deleted) or no longer running stops after the case in hand: no further
+  model call is made.
+* A case that cannot be built into its call fails for both versions with one sentence; the run goes on.
 * A run left queued or running past ``RUN_STALE_AFTER`` is failed with one sentence when the prompt's runs are
   next read; a younger one is left as it is.
 * The checks: text checks ignore case; a tool call's name and arguments are answer text; totals by version.
-* The job kind is loaded by every worker and tried once.
+* The job kind is loaded by every worker, tried once, and runs at most two at once, per worker and per
+  workspace.
 
 Postgres, in a transaction rolled back after each test (``tests/helpers_prd294_prompts.py``); the runner's
 sessions are the test's own and its reads off the event loop run inline. Not run locally: CI is the first run.
@@ -19,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
@@ -36,6 +44,7 @@ from core.models.system_prompts import (
     RUN_RUNNING,
     SystemPromptTestCase,
     SystemPromptTestRun,
+    SystemPromptVersion,
 )
 from core.services import prompt_run_reads, prompt_test_runner as runner
 from core.services.prompt_contracts.case_input import case_input_keys
@@ -55,6 +64,8 @@ DRAFT_MARK = " Be brief."
 ANSWER_ARGS = CallArgs("planner", "openai", "model-a")
 JUDGE_ARGS = CallArgs("orchestrator", "openai", "judge-model")
 CALL_COST = 0.0125
+LIMIT_SECONDS = 3  # a run's time limit, for the test of one that passes it mid-run
+SLOW_SECONDS = 60  # longer than that limit: the slow case is cut off, never waited for
 
 
 class Kept:
@@ -108,8 +119,16 @@ def world(db_session, seed_workspace, monkeypatch):  # noqa: F811
     state = NS(db=db_session, ws=ws, built=[], rendered=[],
                judge_says=json.dumps({"verdict": "pass", "why": "It names the agent."}))
 
+    async def nothing_else(task):
+        return None
+
+    state.while_rendering = nothing_else
+
     async def render(slug, text, case_input, *, workspace_id):
         state.rendered.append((slug, text, dict(case_input), str(workspace_id)))
+        await state.while_rendering(case_input["task"])
+        if "unbuildable" in case_input["task"]:
+            raise ValueError("the case names a value the call cannot take")
         return NS(messages=({"role": "system", "content": text}, {"role": "user", "content": case_input["task"]}),
                   tools=())
 
@@ -282,3 +301,95 @@ def test_every_worker_loads_the_run_kind_and_tries_it_once():
 
     assert "core.services.prompt_test_runner" in worker.HANDLER_MODULES
     assert kind_of(runner.RUN_KIND).max_attempts == 1
+
+
+
+def test_a_run_whose_time_limit_passes_mid_run_fails_with_one_sentence_and_keeps_what_it_finished(world, monkeypatch):
+    async def slow(task):
+        if task == "Take your time":
+            await asyncio.sleep(SLOW_SECONDS)
+
+    world.while_rendering = slow
+    monkeypatch.setattr(runner, "RUN_TIME_LIMIT", timedelta(seconds=LIMIT_SECONDS))
+    prompt = _prompt_with_cases(world, ("Say hello", {"must_contain": ["Scout"]}),
+                                ("Take your time", {"must_contain": ["Scout"]}))
+    run_id = _run(world, prompt)
+
+    asyncio.run(runner.run_test(run_id, world.ws))
+
+    run = _read(world, run_id)
+    assert (run.state, run.error) == (RUN_FAILED, runner.RUN_TOO_LONG) and run.finished_at is not None
+    assert run.cases_run == 1 and [r["name"] for r in run.results] == ["Case 1"]
+    assert len(world.built) == 2, "the first case's two answers; the slow case made no model call"
+
+
+def test_a_plan_that_breaks_after_the_claim_fails_the_run_and_logs_it(world, monkeypatch, caplog):
+    def broken(slug, db, workspace_id):
+        raise RuntimeError("the workspace's model setting could not be read")
+
+    monkeypatch.setattr(runner, "call_args", broken)
+    prompt = _prompt_with_cases(world, ("Say hello", {"must_contain": ["Scout"]}))
+    run_id = _run(world, prompt)
+
+    with caplog.at_level(logging.ERROR, logger=runner.logger.name):
+        assert runner.claim_run(run_id, world.ws) is None
+
+    run = _read(world, run_id)
+    assert (run.state, run.error) == (RUN_FAILED, runner.RUN_BROKE) and run.finished_at is not None
+    assert world.built == []
+    assert any(r.levelno == logging.ERROR and r.exc_info and str(run_id) in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("gone", ["draft deleted", "run closed"])
+def test_a_run_that_is_gone_or_closed_mid_run_makes_no_further_model_call(world, gone):
+    prompt = _prompt_with_cases(world, ("Say hello", {"must_contain": ["Scout"]}),
+                                ("Greet the team", {"must_contain": ["Scout"]}),
+                                ("Say goodbye", {"must_contain": ["Scout"]}))
+    run_id = _run(world, prompt)
+    draft_id = uuid.UUID(version_id(world.db, prompt.id, 2))
+
+    async def meanwhile(task):
+        if task != "Say hello" or len(world.rendered) > 1:
+            return
+        if gone == "draft deleted":  # the run's row goes with it (ON DELETE CASCADE)
+            world.db.query(SystemPromptVersion).filter(SystemPromptVersion.id == draft_id).delete(
+                synchronize_session=False)
+        else:
+            world.db.query(SystemPromptTestRun).filter(SystemPromptTestRun.id == run_id).update(
+                {SystemPromptTestRun.state: RUN_FAILED}, synchronize_session=False)
+        world.db.flush()
+
+    world.while_rendering = meanwhile
+
+    asyncio.run(runner.run_test(run_id, world.ws))
+
+    assert [case_input["task"] for _slug, _text, case_input, _ws in world.rendered] == ["Say hello", "Say hello"]
+    assert len(world.built) == 2, "only the case in hand was answered"
+    run = _read(world, run_id)
+    assert run is None if gone == "draft deleted" else (run.state, run.results) == (RUN_FAILED, [])
+
+
+def test_a_case_that_cannot_be_built_fails_for_both_versions_and_the_run_goes_on(world, caplog):
+    prompt = _prompt_with_cases(world, ("unbuildable", {"must_contain": ["Scout"]}),
+                                ("Say hello", {"must_contain": ["Scout"]}))
+    run_id = _run(world, prompt)
+
+    with caplog.at_level(logging.ERROR, logger=runner.logger.name):
+        asyncio.run(runner.run_test(run_id, world.ws))
+
+    run = _read(world, run_id)
+    broken, fine = run.results
+    assert run.state == RUN_DONE and run.cases_run == 2
+    assert broken["draft"] == broken["live"] == {"answer": "", "tool_calls": [], "passed": False,
+                                                 "error": runner.NOT_BUILT, "checks": []}
+    assert fine["draft"]["passed"] is True
+    assert len(world.built) == 2, "the case that could not be built made no model call"
+    assert any("could not be built" in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_the_run_kind_runs_at_most_two_at_once_per_worker_and_per_workspace():
+    from core.jobs.registry import kind_of
+
+    kind = kind_of(runner.RUN_KIND)
+    assert runner.RUN_SLOTS == 2
+    assert (kind.concurrency, kind.workspace_concurrency) == (runner.RUN_SLOTS, runner.RUN_SLOTS)

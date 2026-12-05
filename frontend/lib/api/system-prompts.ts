@@ -18,6 +18,8 @@ export interface PromptVersion {
   change_note: string | null
   status: 'draft' | 'active' | 'archived'
   created_by: string | null
+  /** The display name of the person who saved it; null when the system did, or the person no longer exists. */
+  created_by_name?: string | null
   created_at: string
   /** The latest test run on this exact version; null when it was never tested. */
   latest_run: PromptTestRunSummary | null
@@ -54,6 +56,8 @@ export interface PromptChange {
   reason: string
   /** users.id of the person; null is the system. */
   made_by: number | null
+  /** The person's display name; null is the system, or a person who no longer exists. */
+  made_by_name?: string | null
   made_at: string
   /** Made live with no finished test run on that version. */
   without_test: boolean
@@ -202,6 +206,8 @@ export interface PromptTestRunSummary {
   route: PromptTestRoute
   /** users.id of the person who started it; null is the system. */
   started_by: number | null
+  /** The person's display name; null is the system, or a person who no longer exists. */
+  started_by_name?: string | null
   started_at: string
   finished_at: string | null
   /** Why a failed run failed, one sentence. */

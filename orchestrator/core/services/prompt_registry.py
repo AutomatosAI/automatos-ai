@@ -4,7 +4,8 @@ A call site asks ``live_prompt(slug)`` for the text it sends and gets it with th
 version that served it. The text is the prompt's live version in ``system_prompt_versions``, kept in
 a per-process cache for ``PROMPT_CACHE_SECONDS``; a change made through the prompts routes clears its
 slug at once in the process that made it (``clear_cache``), and every other process reads it again
-within the cache's life.
+within the cache's life. A read in flight when the cache is cleared does not write its (older) text into
+the cache (a generation count, ``PromptRegistry``).
 
 When the store cannot be read, or holds no live version of the slug, the call site gets its
 contract's ``default`` with version ``None``, and a warning naming the slug is logged. A slug with
@@ -22,6 +23,11 @@ every context copied from the scope that made it, so a read in a gathered task o
 above both (``collect_prompt_reads``). With no scope in force, a read makes one in its own context,
 which reaches a model call made in that same context only.
 
+**Read off the event loop, then built on it.** An async path whose prompt is built by synchronous code reads
+the slugs it uses in a worker thread first (``prompts_read_off_loop``): for the block, ``live_prompt`` answers
+each from that read, so the build makes no store read on the event loop. A path that already reads in a worker
+thread, or a plain ``def`` route, needs nothing.
+
 **A given text for one build** (§4.5). A prompt test builds a call with a draft in place of the live
 text: ``given_prompt_text(slug, text)`` makes ``live_prompt(slug)`` answer ``text`` (version ``None``)
 for the block, in the context that entered it and the tasks and worker threads started from it. It is a
@@ -30,14 +36,15 @@ is noted for it, and a chat turn or another test, each in a context of its own, 
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Callable, Dict, Iterator, Mapping, Optional, Tuple
+from typing import AsyncIterator, Callable, Iterable, Iterator, Mapping, Optional, Tuple
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -69,6 +76,9 @@ class LivePrompt:
 class _Cached:
     prompt: LivePrompt
     read_at: float
+
+
+NO_CACHE: Mapping[str, _Cached] = MappingProxyType({})
 
 
 class PromptReads:
@@ -135,13 +145,22 @@ def take_prompt_versions() -> Mapping[str, Optional[int]]:
 
 
 class PromptRegistry:
-    """Reads stored prompts' live versions, with a per-process cache of ``cache_seconds``."""
+    """Reads stored prompts' live versions, with a per-process cache of ``cache_seconds``.
+
+    **A read in flight never caches stale text.** ``clear_cache`` moves a generation count; a read notes the
+    generation when it starts and writes its result to the cache only if the count has not moved. A read that
+    went to the store before a change committed, and returns after the change cleared the cache, still answers
+    its own caller, but leaves the cache empty, so the next read goes to the store. The lock guards only the
+    count and the swap of the cache's mapping; the store is never read under it.
+    """
 
     def __init__(self, cache_seconds: float = PROMPT_CACHE_SECONDS,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._cache_seconds = cache_seconds
         self._clock = clock
-        self._cache: Dict[str, _Cached] = {}
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._cache: Mapping[str, _Cached] = NO_CACHE
 
     def live(self, slug: str) -> LivePrompt:
         """The live text of ``slug`` and its version number, from the cache while it is fresh."""
@@ -152,16 +171,23 @@ class PromptRegistry:
     def _fresh_or_read(self, slug: str) -> LivePrompt:
         default = get_contract(slug).default
         now = self._clock()
-        cached = self._cache.get(slug)
+        with self._lock:
+            cached, generation = self._cache.get(slug), self._generation
         if cached is not None and now - cached.read_at < self._cache_seconds:
             return cached.prompt
         prompt = _read_live(slug, default)
-        self._cache = {**self._cache, slug: _Cached(prompt=prompt, read_at=now)}
+        with self._lock:
+            if self._generation == generation:
+                self._cache = MappingProxyType({**self._cache, slug: _Cached(prompt=prompt, read_at=now)})
         return prompt
 
     def clear_cache(self, slug: Optional[str] = None) -> None:
-        """Forget one slug's text, or every slug's, so the next read goes to the store."""
-        self._cache = {key: value for key, value in self._cache.items() if slug and key != slug}
+        """Forget one slug's text, or every slug's, so the next read goes to the store; a read in flight
+        started before this does not write its text to the cache."""
+        with self._lock:
+            self._generation += 1
+            self._cache = MappingProxyType(
+                {key: value for key, value in self._cache.items() if slug and key != slug})
 
 
 def _read_live(slug: str, default: str) -> LivePrompt:
@@ -223,12 +249,44 @@ def given_prompt_text(slug: str, text: str) -> Iterator[None]:
         _given_texts_var.reset(token)
 
 
+NO_PROMPTS_READ: Mapping[str, LivePrompt] = MappingProxyType({})
+_read_prompts_var: ContextVar[Mapping[str, LivePrompt]] = ContextVar("prompts_read_off_loop",
+                                                                     default=NO_PROMPTS_READ)
+
+
+def read_prompts(slugs: Iterable[str]) -> Mapping[str, LivePrompt]:
+    """Each slug's live prompt, read now: a store read on a cache miss, so call it off the event loop."""
+    return MappingProxyType({slug: live_prompt(slug) for slug in slugs})
+
+
+@asynccontextmanager
+async def prompts_read_off_loop(slugs: Iterable[str]) -> AsyncIterator[Mapping[str, LivePrompt]]:
+    """Read ``slugs`` in a worker thread; for the block, ``live_prompt`` answers each from that read.
+
+    The one way an async path that builds a prompt with synchronous code reads its stored prompts (AGENTS.md:
+    no blocking work on the event loop): the build that follows on the event loop makes no store read, even when
+    the cache's life ends, or a change clears it, between the read and the build. Each answer is noted as a read
+    in the caller's scope, as a cache hit is. A slug with no contract raises ``KeyError`` from the read.
+    """
+    read = await asyncio.to_thread(read_prompts, tuple(slugs))
+    token = _read_prompts_var.set(MappingProxyType({**_read_prompts_var.get(), **read}))
+    try:
+        yield read
+    finally:
+        _read_prompts_var.reset(token)
+
+
 def live_prompt(slug: str) -> LivePrompt:
     """The text a call site sends for the stored prompt ``slug``, with the version that served it.
 
-    Inside ``given_prompt_text(slug, ...)`` it is the given text, version ``None``, and no read is noted.
+    Inside ``given_prompt_text(slug, ...)`` it is the given text, version ``None``, and no read is noted. Inside
+    ``prompts_read_off_loop`` naming ``slug`` it is what that block read, with no store read.
     """
     given = _given_texts_var.get().get(slug)
     if given is not None:
         return LivePrompt(slug=slug, text=given, version=None)
+    already = _read_prompts_var.get().get(slug)
+    if already is not None:
+        _reads_in_scope().note(already.slug, already.version)
+        return already
     return prompt_registry.live(slug)

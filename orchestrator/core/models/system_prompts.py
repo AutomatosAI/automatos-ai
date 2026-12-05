@@ -337,6 +337,7 @@ class PromptRunSummary(BaseModel):
     live_version_number: Optional[int] = None
     route: PromptRunRoute
     started_by: Optional[int] = None  # users.id; None: the system
+    started_by_name: Optional[str] = None  # the person's display name; None: the system, or no such person
     started_at: str
     finished_at: Optional[str] = None
     error: Optional[str] = None  # why a failed run failed
@@ -384,6 +385,7 @@ class PromptVersionResponse(BaseModel):
     change_note: Optional[str] = None
     status: str
     created_by: Optional[str] = None
+    created_by_name: Optional[str] = None  # the person's display name; None: "system", or no such person
     created_at: str
     latest_run: Optional[PromptRunSummary] = None  # the latest test run on this exact version
 
@@ -416,6 +418,7 @@ class PromptChangeResponse(BaseModel):
     to_version: int
     reason: str
     made_by: Optional[int] = None  # users.id; None: the system
+    made_by_name: Optional[str] = None  # the person's display name; None: the system, or no such person
     made_at: str
     without_test: bool = False  # made live with no finished test run on that version (D18)
 

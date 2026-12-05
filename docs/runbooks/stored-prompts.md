@@ -11,7 +11,9 @@ what uses it, the names the code fills in, and its default text. A prompt is one
 
 A system admin, signed in as a person: a Clerk or session sign-in, a paired phone, or the local edition's
 operator. A key (an API key or an SDK key) is refused on every prompts route, whatever its role. Every
-change records the person's `users.id`.
+change records the person's `users.id`. Each version, change and test run is answered with that id and the
+person's display name (`created_by_name`, `made_by_name`, `started_by_name`); the name is empty when the
+system made it (a seed, a reset on upgrade) or the person no longer exists.
 
 ## Versions
 
@@ -22,7 +24,9 @@ second one.
 - **Make live** takes a draft. It asks for a reason: one line, at most 200 characters.
 - **Roll back** makes any archived version live again, not only the previous one, with a reason.
 - **Reset to default** saves the code's own text as a new version and makes it live, with a reason.
-- **Delete** removes a draft. Live and archived versions are the prompt's history and stay.
+- **Delete** removes a draft. Live and archived versions are the prompt's history and stay. A draft whose
+  test run is queued or running cannot be deleted until the run ends: "This draft is being tested, so it
+  cannot be deleted until its test run ends."
 - **Compare** shows two versions side by side, lines added and removed; by default the live version
   against the newest draft.
 
@@ -36,6 +40,8 @@ The text is checked when it is saved and again when it is made live:
   fill in."
 - Any other brace is text and is sent as written: a JSON example such as `{"agent_id": 1}` is fine.
 - A text has a maximum length: four times the longest text the code sends today.
+- A text cannot be empty, or only spaces and line breaks: "This version has no text, and a prompt cannot be
+  empty." This holds for a prompt with no names to keep too.
 
 The names a prompt takes are shown as chips under its text.
 
@@ -54,7 +60,8 @@ was live stays live: the screen says "Nothing was changed: the change could not 
 ## How fast a change applies
 
 The process that served the change sends the new text at once. Every other process reads the store again
-within 5 seconds. If the store cannot be read, a call site sends its contract's default text and the
+within 5 seconds. A read of the store that was already under way when the change was made never puts the
+older text back. If the store cannot be read, a call site sends its contract's default text and the
 server logs a warning naming the prompt.
 
 ## Test cases
@@ -115,7 +122,11 @@ not set or not allowed. One run of a prompt is queued or running at a time: a se
 ends. A run is tried once; it is never run again on its own.
 
 **A run that stops.** A run has 30 minutes from when it was started, its wait in the queue included; past that
-it is stopped and fails, saying so. A run still queued or running 45 minutes after it was started (the server
+it is stopped and fails, saying so, and keeps the cases it finished. A run that breaks before its first case
+(for example, the call site's model cannot be read) fails at once with "The run failed. The server log has the
+details.", so a new run can be started. A case that cannot be built into its call fails for both versions with
+one sentence; the run goes on. A run whose row has gone, or that is no longer running, stops after the case
+in hand and makes no further model call. A run still queued or running 45 minutes after it was started (the server
 restarted, or no job worker took it) reads as failed, with the reason, the next time the prompt's runs or
 versions are read or a run of it is started.
 
