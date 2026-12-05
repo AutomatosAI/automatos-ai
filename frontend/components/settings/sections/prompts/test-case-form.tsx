@@ -4,24 +4,34 @@
  * PRD-294 §4.5 (US-201) — add or edit one test case: its name, the values the code fills in (by name), the texts
  * an answer must and must not contain (one per line) and one sentence a judge reads. Saved on its own, not with the
  * section's Save; a refusal (a name in use, an input name the prompt does not take) says the server's sentence.
+ *
+ * While it holds input not yet saved it is a part of the section's draft (area `cases`): the Save bar names it,
+ * the section's Save saves it, Discard closes it, and leaving the page asks first. The card is told, so Edit on
+ * another case and Add wait meanwhile.
  */
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/settings/parts/chips'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
+import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
+import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { addTestCase, editTestCase, type PromptTestCase } from '@/lib/api/system-prompts'
 
-import { bodyOf, fieldsOf, isComplete, type CaseFields } from './case-fields'
+import { bodyOf, fieldsOf, isComplete, sameFields, type CaseFields } from './case-fields'
 import {
-  CANCEL, CASE_EXPECTATION, CASE_INPUT, CASE_MUST_CONTAIN, CASE_MUST_NOT_CONTAIN, CASE_NAME, CASE_NOT_SAVED,
+  CANCEL, CASES_TITLE, CASE_EXPECTATION, CASE_INPUT, CASE_MUST_CONTAIN, CASE_MUST_NOT_CONTAIN, CASE_NAME, CASE_NOT_SAVED,
   NEEDS_A_CHECK, SAVE_CASE,
 } from './copy'
 import { useRefreshPrompt } from './prompt-queries'
 
 const LABEL_CLASS = 'text-[12.5px] font-medium text-muted-foreground'
+
+/** The area of the section's draft an open case form is in. */
+export const CASES_AREA_ID = 'cases'
+const CASE_PART_ID = 'prompt-test-case'
 
 function Field({ label, children }: { readonly label: string; readonly children: (id: string) => ReactNode }) {
   const id = useId()
@@ -39,21 +49,32 @@ export interface TestCaseFormProps {
   readonly testCase: PromptTestCase | null
   readonly inputNames: readonly string[]
   readonly onDone: () => void
+  /** Told whether the form holds input not yet saved. */
+  readonly onChanged?: (changed: boolean) => void
 }
 
-export function TestCaseForm({ promptId, testCase, inputNames, onDone }: TestCaseFormProps) {
-  const [fields, setFields] = useState<CaseFields>(() => fieldsOf(testCase, inputNames))
+export function TestCaseForm({ promptId, testCase, inputNames, onDone, onChanged }: TestCaseFormProps) {
+  const [initial] = useState<CaseFields>(() => fieldsOf(testCase, inputNames))
+  const [fields, setFields] = useState<CaseFields>(initial)
   const save = useInstantSave()
   const refresh = useRefreshPrompt(promptId)
+  const changed = !sameFields(fields, initial)
+  useEffect(() => { onChanged?.(changed) }, [changed, onChanged])
   const set = (patch: Partial<CaseFields>) => setFields((prev) => ({ ...prev, ...patch }))
   const setInput = (name: string, value: string) => setFields((prev) => ({ ...prev, input: { ...prev.input, [name]: value } }))
+  const write = async () => {
+    if (!isComplete(fields)) throw new DraftRefusal(NEEDS_A_CHECK)
+    if (testCase) await editTestCase(promptId, testCase.id, bodyOf(fields))
+    else await addTestCase(promptId, bodyOf(fields))
+    await refresh()
+  }
+  useDraftPart({
+    id: CASE_PART_ID, area: CASES_AREA_ID, label: CASES_TITLE, dirty: changed,
+    save: async () => { await write(); onDone() },
+    discard: onDone,
+  })
   const submit = async () => {
-    const done = await save.run(async () => {
-      if (testCase) await editTestCase(promptId, testCase.id, bodyOf(fields))
-      else await addTestCase(promptId, bodyOf(fields))
-      await refresh()
-    }, CASE_NOT_SAVED)
-    if (done) onDone()
+    if (await save.run(write, CASE_NOT_SAVED)) onDone()
   }
   const complete = isComplete(fields)
   return (

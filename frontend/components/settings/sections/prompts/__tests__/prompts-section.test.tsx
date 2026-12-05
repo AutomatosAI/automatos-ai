@@ -35,7 +35,7 @@ vi.mock('next/link', () => ({
   ),
 }))
 
-import { SECTION_LEAVE_DIALOG_TEST_ID } from '@/components/settings/parts/section-frame'
+import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
 import { PromptsSection } from '../prompts-section'
 import {
   CASE, CHANGES, COMPARISON, DRAFT_TEXT, ESTIMATE, IDENTITY, LIVE_RETEST, OPERATOR_NAME, ROUTER, RUN_DONE, liveRetestRun,
@@ -429,5 +429,55 @@ describe('test cases', () => {
     fireEvent.click(box.getByRole('checkbox'))
     await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Delete' })) })
     await waitFor(() => expect(api.deleteTestCase).toHaveBeenCalledWith('p1', 'case-1'))
+  })
+})
+
+describe('a test case being written', () => {
+  const OTHER = { ...CASE, id: 'case-2', name: 'Hours question', seeded: false }
+
+  async function editFirstCase(extra?: ReactNode) {
+    api.listTestCases.mockResolvedValue([CASE, OTHER])
+    await openIdentity(extra)
+    const cases = within(await screen.findByTestId('prompt-cases'))
+    fireEvent.click(within(await cases.findByTestId('test-case-case-1')).getByRole('button', { name: 'Edit' }))
+    const form = within(cases.getByTestId('test-case-form'))
+    fireEvent.change(form.getByLabelText('Name'), { target: { value: 'Refund question, reworded' } })
+    return { cases, form }
+  }
+
+  it('keeps its input: Edit on another case and Add wait, and say why', async () => {
+    const { cases, form } = await editFirstCase()
+
+    expect(within(cases.getByTestId('test-case-case-2')).getByRole('button', { name: 'Edit' })).toBeDisabled()
+    expect(cases.getByRole('button', { name: 'Add a case' })).toBeDisabled()
+    expect(cases.getByTestId('prompt-cases-held')).toHaveTextContent('Save or cancel the case you are writing')
+    expect(form.getByLabelText('Name')).toHaveValue('Refund question, reworded')
+  })
+
+  it('lets another case open while the form holds nothing new', async () => {
+    api.listTestCases.mockResolvedValue([CASE, OTHER])
+    await openIdentity()
+    const cases = within(await screen.findByTestId('prompt-cases'))
+    fireEvent.click(within(await cases.findByTestId('test-case-case-1')).getByRole('button', { name: 'Edit' }))
+    expect(cases.queryByTestId('prompt-cases-held')).toBeNull()
+    fireEvent.click(within(cases.getByTestId('test-case-case-2')).getByRole('button', { name: 'Edit' }))
+    expect(within(cases.getByTestId('test-case-form')).getByLabelText('Name')).toHaveValue('Hours question')
+  })
+
+  it('asks before leaving the section with it unsaved', async () => {
+    await editFirstCase(<a href="/settings/profile">Profile</a>)
+    fireEvent.click(screen.getByText('Profile'))
+    expect(screen.getByTestId(SECTION_LEAVE_DIALOG_TEST_ID)).toBeInTheDocument()
+  })
+
+  it('is saved by the section’s Save, and its form closes', async () => {
+    api.editTestCase.mockResolvedValue({ ...CASE, name: 'Refund question, reworded' })
+    const { cases } = await editFirstCase()
+    const bar = screen.getByTestId(SECTION_SAVE_BAR_TEST_ID)
+    await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Save' })) })
+
+    await waitFor(() => expect(api.editTestCase).toHaveBeenCalledWith('p1', 'case-1', expect.objectContaining({ name: 'Refund question, reworded' })))
+    await waitFor(() => expect(cases.queryByTestId('test-case-form')).toBeNull())
+    expect(api.saveDraft).not.toHaveBeenCalled()
   })
 })

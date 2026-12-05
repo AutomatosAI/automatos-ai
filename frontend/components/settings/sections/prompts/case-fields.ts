@@ -50,3 +50,10 @@ export function isComplete(fields: CaseFields): boolean {
   const checks = body.must_contain.length + body.must_not_contain.length + (body.expectation ? 1 : 0)
   return body.name !== '' && checks > 0
 }
+
+/** Whether two forms hold the same case, field by field. */
+export function sameFields(a: CaseFields, b: CaseFields): boolean {
+  const names = new Set([...Object.keys(a.input), ...Object.keys(b.input)])
+  return a.name === b.name && a.mustContain === b.mustContain && a.mustNotContain === b.mustNotContain
+    && a.expectation === b.expectation && [...names].every((name) => (a.input[name] ?? '') === (b.input[name] ?? ''))
+}

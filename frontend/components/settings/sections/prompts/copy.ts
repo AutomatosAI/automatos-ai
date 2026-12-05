@@ -277,6 +277,7 @@ export const CASE_MUST_NOT_CONTAIN = 'Must not contain (one per line)'
 export const CASE_EXPECTATION = 'Expectation (one sentence a judge reads)'
 export const STARTER_MARK = 'Starter case'
 export const NEEDS_A_CHECK = 'Give the case a name and at least one check.'
+export const FINISH_CASE_FIRST = 'Save or cancel the case you are writing before you open another.'
 export const CASE_NOT_SAVED = 'The case was not saved. Try again in a moment.'
 export const CASE_NOT_DELETED = 'The case was not deleted. Try again in a moment.'
 

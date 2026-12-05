@@ -23,10 +23,12 @@ export interface TestCaseRowProps {
   readonly promptId: string
   readonly testCase: PromptTestCase
   readonly readOnly: boolean
+  /** Another case's form holds input not yet saved: Edit waits. */
+  readonly editHeld?: boolean
   readonly onEdit: () => void
 }
 
-export function TestCaseRow({ promptId, testCase, readOnly, onEdit }: TestCaseRowProps) {
+export function TestCaseRow({ promptId, testCase, readOnly, editHeld = false, onEdit }: TestCaseRowProps) {
   const [asking, setAsking] = useState(false)
   const save = useInstantSave()
   const refresh = useRefreshPrompt(promptId)
@@ -48,7 +50,7 @@ export function TestCaseRow({ promptId, testCase, readOnly, onEdit }: TestCaseRo
       </div>
       {!readOnly && (
         <div className="flex gap-2">
-          <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onEdit}>{EDIT}</Button>
+          <Button type="button" variant="outline" className={OUTLINE_BUTTON} disabled={editHeld} onClick={onEdit}>{EDIT}</Button>
           <Button type="button" variant="outline" className={DESTRUCTIVE_OUTLINE_BUTTON} onClick={() => { save.reset(); setAsking(true) }}>
             {DELETE}
           </Button>
