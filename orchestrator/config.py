@@ -350,6 +350,14 @@ class Config:
     AZURE_OPENAI_API_KEY: str = os.getenv("AZURE_OPENAI_API_KEY")
     # #873: resource URL; the client calls <endpoint>/openai/v1/ (no api-version, so AZURE_OPENAI_API_VERSION is retired)
     AZURE_OPENAI_ENDPOINT: str = os.getenv("AZURE_OPENAI_ENDPOINT")
+    # ENT-016: Entra ID / AKS Workload Identity auth for Microsoft Foundry and Azure Blob Storage (zero static keys).
+    AZURE_USE_WORKLOAD_IDENTITY: bool = os.getenv("AZURE_USE_WORKLOAD_IDENTITY", "false").lower() in ("true", "1", "yes")
+    AZURE_TENANT_ID: str = (os.getenv("AZURE_TENANT_ID", "") or "").strip()
+    AZURE_CLIENT_ID: str = (os.getenv("AZURE_CLIENT_ID", "") or "").strip()
+    AZURE_FEDERATED_TOKEN_FILE: str = (os.getenv("AZURE_FEDERATED_TOKEN_FILE", "") or "").strip()
+    AZURE_AUTHORITY_HOST: str = (
+        os.getenv("AZURE_AUTHORITY_HOST", "https://login.microsoftonline.com") or "https://login.microsoftonline.com"
+    ).strip()
     XAI_API_KEY: str = os.getenv("XAI_API_KEY")
     # PRD-236: BYO-key providers served through the generic OpenAI-compatible
     # adapter. NVIDIA (build.nvidia.com) is a TRIAL endpoint — the key is the
@@ -1783,6 +1791,11 @@ class Config:
     # Off by default: the default compose file sets them to the file store's user. Embeddings and storage ignore it.
     BEDROCK_USES_ENVIRONMENT_CREDENTIALS: bool = os.getenv(
         "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", "false").lower() in ("true", "1", "yes")
+    # ENT-016 / Part 18: object storage backend selector ("s3" default | "azure_blob").
+    STORAGE_BACKEND: str = (os.getenv("STORAGE_BACKEND", "s3") or "s3").strip().lower()
+    AZURE_STORAGE_ACCOUNT_URL: str = (os.getenv("AZURE_STORAGE_ACCOUNT_URL", "") or "").strip()
+    AZURE_STORAGE_PUBLIC_URL: str = (os.getenv("AZURE_STORAGE_PUBLIC_URL", "") or "").strip()
+
     # PRD-176 F089: S3 endpoint override for a local S3-compatible object store
     # (MinIO). Empty by default so prod/boto talks to real AWS S3; local compose
     # sets it to the MinIO endpoint so the knowledge flywheel persists outputs

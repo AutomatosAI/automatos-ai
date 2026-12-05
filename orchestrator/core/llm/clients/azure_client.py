@@ -45,16 +45,30 @@ class AzureProvider(BaseLLMProvider):
         if OpenAI is None:
             raise ImportError("OpenAI package not installed. Run: pip install openai")
 
+        from core.azure_identity import azure_workload_identity_enabled, foundry_token_provider
+        from core.llm.providers import install_endpoint
+
         api_key = self.config.api_key or config.AZURE_OPENAI_API_KEY
         endpoint = self.config.base_url or config.AZURE_OPENAI_ENDPOINT
+        install = install_endpoint("azure")
+        on_install = (
+            bool(install)
+            and bool(endpoint)
+            and v1_base_url(endpoint) == v1_base_url(install)
+            and not self.config.endpoint_from_key
+        )
+        use_wi = on_install and bool(
+            self.config.workload_identity or (not api_key and azure_workload_identity_enabled())
+        )
         self.base_url: Optional[str] = None
 
         # BOOTSTRAP STRATEGY: Don't require key at initialization
-        if not api_key or not endpoint:
+        if not endpoint or (not api_key and not use_wi):
             logger.warning(
                 "Azure OpenAI credentials not configured. "
                 "LLM features will fail until credentials are added. "
-                "Configure Azure credential or set AZURE_OPENAI_API_KEY and AZURE_OPENAI_ENDPOINT env vars."
+                "Configure Azure credential, set AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT, "
+                "or enable AZURE_USE_WORKLOAD_IDENTITY with AZURE_OPENAI_ENDPOINT."
             )
             self.client = None
             return
@@ -65,8 +79,10 @@ class AzureProvider(BaseLLMProvider):
         from core.llm.byok_endpoint import pinned_kwargs
 
         pinned = pinned_kwargs(self.config.endpoint_from_key, timeout)
-        self.client = OpenAI(api_key=api_key, base_url=self.base_url, timeout=timeout, **pinned)
-        logger.info(f"Initialized Azure OpenAI v1 client at {self.base_url} for deployment: {self.config.model}")
+        auth_credential = foundry_token_provider() if use_wi else api_key
+        self.client = OpenAI(api_key=auth_credential, base_url=self.base_url, timeout=timeout, **pinned)
+        auth_mode = "Entra Workload Identity" if use_wi else "API key"
+        logger.info("Initialized Azure OpenAI v1 client at %s (%s) for deployment: %s", self.base_url, auth_mode, self.config.model)
 
     def _deployment(self) -> DeploymentKey:
         return (self.base_url or "", self.config.model)
