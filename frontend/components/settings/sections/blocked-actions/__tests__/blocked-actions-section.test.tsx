@@ -312,7 +312,8 @@ describe('Settings → Blocked actions, a re-read that fails after a save', () =
 
   it('refuses a Save until the list has been read again, so an earlier addition is not undone', async () => {
     await saveThenFailReread()
-    await type(D16.join('\n'))
+    // The editor shows the list read before the save (D16), so the edit must differ from it for React to hear it.
+    await type([...D16, 'GMAIL_DELETE_DRAFT'].join('\n'))
     await pressSave()
 
     expect(within(saveBar() as HTMLElement).getByRole('alert')).toHaveTextContent('The blocked list was not saved: the list must be read again first')
