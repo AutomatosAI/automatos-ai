@@ -1,5 +1,5 @@
 {
-  "route_count": 1101,
+  "route_count": 1100,
   "routes": [
     {
       "method": "GET",
@@ -2215,6 +2215,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/notification-preferences/events"
+    },
+    {
+      "method": "GET",
       "path": "/api/notifications"
     },
     {
@@ -2899,10 +2903,6 @@
     },
     {
       "method": "POST",
-      "path": "/api/system-settings/"
-    },
-    {
-      "method": "POST",
       "path": "/api/system-settings/bulk-update"
     },
     {
@@ -2916,10 +2916,6 @@
     {
       "method": "POST",
       "path": "/api/system-settings/reset-to-defaults"
-    },
-    {
-      "method": "PUT",
-      "path": "/api/system-settings/{setting_id}"
     },
     {
       "method": "GET",

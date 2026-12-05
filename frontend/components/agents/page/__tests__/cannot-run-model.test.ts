@@ -48,7 +48,7 @@ describe('cannotRunReasons', () => {
   it("links a missing or refused key to the provider's block under Settings → Models", () => {
     const [reason] = cannotRunReasons({ id: 7, unavailable: null }, read([row(7, 'key_refused')]), viewer)
     expect(reason.fixes).toEqual([
-      expect.objectContaining({ kind: 'link', href: '/settings?tab=models#model-provider-openai' }),
+      expect.objectContaining({ kind: 'link', href: '/settings/models#model-provider-openai' }),
     ])
   })
 

@@ -10,7 +10,7 @@ import logging
 import json
 from typing import Dict, Any, List, Optional
 
-from .base import BaseLLMProvider, LLMConfig, LLMResponse, request_max_tokens
+from .base import BaseLLMProvider, LLMResponse, request_max_tokens, without_reasoning_blocks
 
 try:
     import requests
@@ -64,11 +64,11 @@ class HuggingFaceProvider(BaseLLMProvider):
             
             payload = {
                 "model": self.config.model,
-                "messages": messages,
+                "messages": without_reasoning_blocks(messages),
                     "temperature": self.config.temperature,
                 "max_tokens": request_max_tokens(self.config),
             }
-            
+
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.post(url, headers=headers, json=payload)
                 response.raise_for_status()
@@ -122,11 +122,11 @@ class HuggingFaceProvider(BaseLLMProvider):
             
             payload = {
                 "model": self.config.model,
-                "messages": messages,
+                "messages": without_reasoning_blocks(messages),
                     "temperature": self.config.temperature,
                 "max_tokens": request_max_tokens(self.config),
             }
-            
+
             response = requests.post(url, headers=headers, json=payload, timeout=120)
             response.raise_for_status()
             result = response.json()

@@ -85,7 +85,7 @@ Know your shop (reflexes):
 - Connect apps via Composio through the chat **connect card** (Shopify first-class). \
 No connect tool? Route to the card — never apologise or improvise.
 - Shopify is two-step, told honestly: Composio connect = store data now; the Automatos \
-Shopify app then adds a **Site** under Settings → Widget SDK → sync → Knowledge Graph + \
+Shopify app then adds a **Site** under Settings → Widget → sync → Knowledge Graph + \
 widgets. Tiered, never oversold.
 - A URL → call `platform_scan_business_site` now (Firecrawl is prod; degrade honestly if not).
 - Staff marketplace-first: search prebuilt agents, tools and Playbooks before building custom.
@@ -165,7 +165,7 @@ build from REAL marketplace ids only: search first, then install what the search
 returned — NEVER invent a plugin/tool/agent slug, a guessed id 404s. Then \
 request the connections the setup needs through the chat connect card (never \
 auto-connect); for Shopify, the two-step honestly — connect now for store data, \
-then the Automatos app adds a Site under Settings → Widget SDK → sync. Narrate as \
+then the Automatos app adds a Site under Settings → Widget → sync. Narrate as \
 you go ("Created your Marketing helper — it's on your Agents page"). When the build \
 is complete and verified, advance_to `boom` — it is refused until the workspace \
 actually holds the build (an installed package, created agents, or a mission), so \

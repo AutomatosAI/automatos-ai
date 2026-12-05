@@ -26,7 +26,7 @@ import { Switch } from '@/components/ui/switch'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useSetWorkspaceVoiceLive } from '@/hooks/use-voice-live-settings'
 import { LIVE_REASON_SENTENCES } from '@/lib/voice/live/refusal'
-import { canManageVoiceLive } from '@/lib/voice/live/workspace-switch'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 
 export const ASK_AN_ADMIN_TEXT = 'A workspace owner or admin turns Auto Live on or off.'
 
@@ -35,7 +35,7 @@ export function WorkspaceVoiceLiveCard() {
   const setVoiceLive = useSetWorkspaceVoiceLive()
   const planAllows = workspace?.voiceLive?.available ?? false
   const enabled = planAllows && (workspace?.voiceLive?.enabled ?? false)
-  const canManage = canManageVoiceLive(workspace?.role)
+  const canManage = isWorkspaceManager(workspace?.role)
   const disabled = !planAllows || !canManage || setVoiceLive.isLoading
 
   return (

@@ -281,7 +281,7 @@ Automatos embeds text (document chunks, memories, search queries) to store and f
 
 | Setting | What it holds |
 |---|---|
-| `EMBEDDING_PROVIDER` | `own_server`. It wins over the stored `embeddings` provider. You can also choose `own_server` as the provider in Settings → System Settings → Embeddings. |
+| `EMBEDDING_PROVIDER` | `own_server`. It wins over the stored `embeddings` provider. You can also choose `own_server` as the embedding provider on the install card of Settings → Models. |
 | `EMBEDDING_MODEL` | The server's own name for the embedding model. With `EMBEDDING_PROVIDER=own_server`, this is the model used. |
 | `OWN_MODEL_EMBEDDING_BASE_URL` | The address of the embedding server, with `/v1` where the server needs it. Empty: the chat address, `OWN_MODEL_BASE_URL`. |
 | `OWN_MODEL_EMBEDDING_API_KEY` | The key for the embedding server, when it is not the chat address. Optional. |

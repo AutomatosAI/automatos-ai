@@ -31,7 +31,7 @@ from core.models.core import UserApiKey
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd293_w2b_set_by_20261205", "prd293_w1_spend_limit_20261205"
+REVISION, PARENT = "prd293_w2b_set_by_20261205", "prd293_w2_rerank_key_20261205"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
 DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"

@@ -204,6 +204,7 @@ def checking(team, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "SPEND_CEILING_USD", 0)
     monkeypatch.setattr(manager, "read_system_setting", setting)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: setting("proactive", "mode"))
     monkeypatch.setattr(runner, "_session", lambda: nullcontext(team.db))
     monkeypatch.setattr(runner, "_converse", converse)
     monkeypatch.setattr(runner, "read_signals", lambda db, workspace_id, since, until: ())
@@ -734,6 +735,7 @@ def platform_mode(monkeypatch) -> NS:
         return rig.mode if (category, key) == ("proactive", "mode") else None
 
     monkeypatch.setattr(manager, "read_system_setting", setting)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: setting("proactive", "mode"))
     return rig
 
 

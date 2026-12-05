@@ -7,11 +7,11 @@ The following files were used as context for generating this wiki page:
 
 - [frontend/components/__tests__/prd264-voice-ai-label.test.tsx](frontend/components/__tests__/prd264-voice-ai-label.test.tsx)
 - [frontend/components/admin/workspace-plan-select.tsx](frontend/components/admin/workspace-plan-select.tsx)
-- [frontend/components/settings/SettingsPanel.tsx](frontend/components/settings/SettingsPanel.tsx)
+- [frontend/lib/settings/sections.ts](frontend/lib/settings/sections.ts)
+- [frontend/components/settings/shell/use-settings-person.ts](frontend/components/settings/shell/use-settings-person.ts)
 - [frontend/components/settings/SystemLLMSettingsTab.tsx](frontend/components/settings/SystemLLMSettingsTab.tsx)
 - [frontend/components/settings/WorkspaceVoiceLiveCard.tsx](frontend/components/settings/WorkspaceVoiceLiveCard.tsx)
-- [frontend/components/settings/__tests__/settings-panel-edition.test.tsx](frontend/components/settings/__tests__/settings-panel-edition.test.tsx)
-- [frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx](frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx)
+- [frontend/lib/settings/__tests__/sections.test.ts](frontend/lib/settings/__tests__/sections.test.ts)
 - [frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx](frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx)
 - [frontend/components/workspace-provider.tsx](frontend/components/workspace-provider.tsx)
 - [frontend/hooks/use-voice-live-settings.ts](frontend/hooks/use-voice-live-settings.ts)
@@ -49,9 +49,9 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes the visible authorization boundaries between platform roles and workspace roles, how workspace context and plan exposure reach the frontend, and what the supplied code establishes about assignable plan tiers and trial-ledger ownership. It also explains the distinction between local-edition behavior and hosted plan gating. The supplied excerpts do not include the route-sweep contract, the full workspace-admin gate, the plan-tier service implementation, or router bootstrap code, so those implementation details are not inferred here. [orchestrator/core/auth/hybrid.py:55-94](), [orchestrator/api/workspaces.py:70-154](), [orchestrator/services/onboarding_state.py:1-8](), [frontend/components/settings/SettingsPanel.tsx:28-58]()
+This page describes the visible authorization boundaries between platform roles and workspace roles, how workspace context and plan exposure reach the frontend, and what the supplied code establishes about assignable plan tiers and trial-ledger ownership. It also explains the distinction between local-edition behavior and hosted plan gating. The supplied excerpts do not include the route-sweep contract, the full workspace-admin gate, the plan-tier service implementation, or router bootstrap code, so those implementation details are not inferred here. [orchestrator/core/auth/hybrid.py:55-94](), [orchestrator/api/workspaces.py:70-154](), [orchestrator/services/onboarding_state.py:1-8](), [frontend/lib/settings/sections.ts]()
 
-Sources: [orchestrator/core/auth/hybrid.py:55-94](), [orchestrator/api/workspaces.py:70-154](), [orchestrator/services/onboarding_state.py:1-8](), [frontend/components/settings/SettingsPanel.tsx:28-58]()
+Sources: [orchestrator/core/auth/hybrid.py:55-94](), [orchestrator/api/workspaces.py:70-154](), [orchestrator/services/onboarding_state.py:1-8](), [frontend/lib/settings/sections.ts]()
 
 ---
 
@@ -61,13 +61,13 @@ The backend resolves a request-scoped workspace and user context through `get_re
 
 `GET /api/workspaces/current` uses that context to load the active workspace and returns its plan, workspace role, plan limits, and plan-derived exposure. The endpoint resolves the workspace role separately from system role: anonymous callers and users whose `system_role` is `super_admin` are represented as workspace `owner`; other callers use `resolve_workspace_role`, falling back to `viewer`. [orchestrator/api/workspaces.py:70-87](), [orchestrator/api/workspaces.py:101-135]()
 
-The frontend uses `useSystemRole()` to conditionally show the `System Settings` tab, while workspace role and plan data are supplied through `WorkspaceProvider`. These are separate UI concerns: platform system-role visibility does not replace backend workspace authorization. [frontend/components/settings/SettingsPanel.tsx:75-100](), [frontend/components/workspace-provider.tsx:58-82]()
+The frontend uses `useSystemRole()` to give the install's operator the Settings page's Platform group and the cards "For the whole install", while workspace role and plan data are supplied through `WorkspaceProvider`. These are separate UI concerns: platform system-role visibility does not replace backend workspace authorization. [frontend/components/settings/shell/use-settings-person.ts](), [frontend/components/workspace-provider.tsx:58-82]()
 
-Sources: [orchestrator/core/auth/hybrid.py:55-94](), [orchestrator/core/auth/hybrid.py:134-190](), [orchestrator/api/workspaces.py:70-87](), [orchestrator/api/workspaces.py:101-135](), [frontend/components/settings/SettingsPanel.tsx:75-100](), [frontend/components/workspace-provider.tsx:58-82]()
+Sources: [orchestrator/core/auth/hybrid.py:55-94](), [orchestrator/core/auth/hybrid.py:134-190](), [orchestrator/api/workspaces.py:70-87](), [orchestrator/api/workspaces.py:101-135](), [frontend/components/settings/shell/use-settings-person.ts](), [frontend/components/workspace-provider.tsx:58-82]()
 
 ### Natural Language to Code Entity: Platform and Workspace Roles
 
-“Platform administrator” maps to the `system_role` value `super_admin` in the workspace response logic and to the frontend `useSystemRole()` / `isAdmin` check for the `System Settings` tab. “Workspace owner or member” maps to database ownership and active `workspace_members` records in the hybrid auth checks; the returned workspace `role` comes from `resolve_workspace_role`. [orchestrator/api/workspaces.py:101-114](), [orchestrator/core/auth/hybrid.py:134-190](), [frontend/components/settings/SettingsPanel.tsx:75-100]()
+“Platform administrator” maps to the `system_role` value `super_admin` in the workspace response logic and to the frontend `useSystemRole()` / `isAdmin` check that makes a person the install's operator in Settings. “Workspace owner or member” maps to database ownership and active `workspace_members` records in the hybrid auth checks; the returned workspace `role` comes from `resolve_workspace_role`. [orchestrator/api/workspaces.py:101-114](), [orchestrator/core/auth/hybrid.py:134-190](), [frontend/components/settings/shell/use-settings-person.ts]()
 
 **Diagram: Request Identity to UI Role Surfaces**
 
@@ -82,7 +82,7 @@ flowchart LR
     WorkspaceRole["resolve_workspace_role"]
     Response["role + plan + exposure"]
     Frontend["WorkspaceProvider"]
-    Settings["SettingsPanel"]
+    Settings["Settings page (useSettingsPerson)"]
     SystemGate["useSystemRole().isAdmin"]
     WorkspaceData["workspace.role"]
 
@@ -100,7 +100,7 @@ flowchart LR
     Settings --> SystemGate
 ```
 
-Sources: [orchestrator/core/auth/hybrid.py:55-94](), [orchestrator/core/auth/hybrid.py:171-190](), [orchestrator/api/workspaces.py:70-87](), [orchestrator/api/workspaces.py:101-135](), [frontend/components/workspace-provider.tsx:140-156](), [frontend/components/settings/SettingsPanel.tsx:75-100]()
+Sources: [orchestrator/core/auth/hybrid.py:55-94](), [orchestrator/core/auth/hybrid.py:171-190](), [orchestrator/api/workspaces.py:70-87](), [orchestrator/api/workspaces.py:101-135](), [frontend/components/workspace-provider.tsx:140-156](), [frontend/components/settings/shell/use-settings-person.ts]()
 
 ---
 
@@ -110,11 +110,11 @@ Sources: [orchestrator/core/auth/hybrid.py:55-94](), [orchestrator/core/auth/hyb
 
 The backend response logic explicitly avoids returning the system role as though it were a workspace role. For `GET /api/workspaces/current`, anonymous callers and `super_admin` users receive the workspace-facing role `"owner"`; other callers receive the result of `resolve_workspace_role(db, ctx)` or `"viewer"` if no role resolves. [orchestrator/api/workspaces.py:101-114]()
 
-The frontend settings panel uses `isAdmin` from `useSystemRole()` to include the `system-settings` tab. In contrast, workspace data has its own `role` field, typed as `owner`, `admin`, `editor`, `viewer`, or `member`; the workspace provider documents `canEdit` as false for workspace viewers. [frontend/components/settings/SettingsPanel.tsx:75-100](), [frontend/components/workspace-provider.tsx:58-70](), [frontend/components/workspace-provider.tsx:84-96]()
+The Settings page uses `isAdmin` from `useSystemRole()` to give the Platform group of sections. In contrast, workspace data has its own `role` field, typed as `owner`, `admin`, `editor`, `viewer`, or `member`, which decides whether the Workspace and Connections sections can be changed (owners and admins) or only read (editors and viewers); the workspace provider documents `canEdit` as false for workspace viewers. [frontend/components/settings/shell/use-settings-person.ts](), [frontend/components/workspace-provider.tsx:58-70](), [frontend/components/workspace-provider.tsx:84-96]()
 
 The supplied code shows a dev-only onboarding-reset gate beginning at `_require_admin` in `orchestrator/api/workspaces.py`, but the excerpt ends before its implementation. The exact checks performed by that gate are therefore not specified here. [orchestrator/api/workspaces.py:157-163]()
 
-Sources: [orchestrator/api/workspaces.py:101-114](), [orchestrator/api/workspaces.py:157-163](), [frontend/components/settings/SettingsPanel.tsx:75-100](), [frontend/components/workspace-provider.tsx:58-70](), [frontend/components/workspace-provider.tsx:84-96]()
+Sources: [orchestrator/api/workspaces.py:101-114](), [orchestrator/api/workspaces.py:157-163](), [frontend/components/settings/shell/use-settings-person.ts](), [frontend/components/workspace-provider.tsx:58-70](), [frontend/components/workspace-provider.tsx:84-96]()
 
 ### Workspace Access Resolution
 
@@ -274,13 +274,13 @@ Sources: [orchestrator/services/onboarding_state.py:1-8](), [orchestrator/api/wo
 
 ## Local Edition and Bootstrap Boundaries
 
-The supplied code describes local-edition settings as an explicit allowlist, not as an admin-role filter. `SettingsPanel` uses `isLocal` to include local-only tabs and filters the local tab set; comments state that `System Settings` is still gated by `isAdmin`, and the local operator is `super_admin` by design. [frontend/components/settings/SettingsPanel.tsx:28-58](), [frontend/components/settings/SettingsPanel.tsx:59-100]()
+Settings gates a section on the edition with the edition flags, never with a role: Session mode is on the local edition only, Billing on the hosted edition only, and the Developer group on the hosted and enterprise editions. The Platform group still follows `isAdmin`, and the local operator is `super_admin` by design, so every person on a local install has it. [frontend/lib/settings/sections.ts](), [frontend/components/settings/shell/use-settings-person.ts]()
 
 In the backend workspace response, local edition selects `exposure_for_local_edition()` rather than applying the workspace plan’s exposure profile. This is a distinct plan-exposure path; it does not establish that local edition disables authentication or all authorization checks. [orchestrator/api/workspaces.py:125-135]()
 
-The supplied excerpts do not include router-manifest bootstrap handling or degraded-boot configuration. Therefore, no behavior for bootstrap mode, missing-router startup, or an environment-controlled degraded boot is asserted here. [orchestrator/api/workspaces.py:115-135](), [frontend/components/settings/SettingsPanel.tsx:28-58]()
+The supplied excerpts do not include router-manifest bootstrap handling or degraded-boot configuration. Therefore, no behavior for bootstrap mode, missing-router startup, or an environment-controlled degraded boot is asserted here. [orchestrator/api/workspaces.py:115-135](), [frontend/lib/settings/sections.ts]()
 
-Sources: [frontend/components/settings/SettingsPanel.tsx:28-58](), [frontend/components/settings/SettingsPanel.tsx:59-100](), [orchestrator/api/workspaces.py:125-135]()
+Sources: [frontend/lib/settings/sections.ts](), [frontend/components/settings/shell/use-settings-person.ts](), [orchestrator/api/workspaces.py:125-135]()
 
 ---
 

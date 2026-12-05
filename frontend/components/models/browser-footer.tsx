@@ -10,7 +10,7 @@
 import { useId } from 'react'
 import { ListChecks, Lock } from 'lucide-react'
 
-import { canManageThemes } from '@/components/settings/themes/theme-labels'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useWorkspace } from '@/components/workspace-provider'
@@ -37,7 +37,7 @@ function LimitedLine() {
     <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground" data-testid="workspace-limited">
       <ListChecks className="h-3 w-3" aria-hidden="true" />
       {WORKSPACE_LIMITED}
-      {canManageThemes(workspace?.role) && (
+      {isWorkspaceManager(workspace?.role) && (
         <a href={SETTINGS_MODELS_LIMIT_PATH} className="text-primary underline-offset-4 hover:underline" data-testid="limit-link">
           {CHANGE_THE_LIST}
         </a>

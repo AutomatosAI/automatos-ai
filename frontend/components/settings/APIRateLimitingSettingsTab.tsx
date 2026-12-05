@@ -2,7 +2,9 @@
  * API Rate Limiting Settings Tab Component
  * ========================================
  *
- * Manages API rate limiting configuration: requests per window and the window length.
+ * The two request limits, each in requests a minute (PRD-293 US-202): from one address, and for one server key.
+ * Whole numbers, 30 or more; the server refuses less (422) and its sentence is shown. A row the environment holds
+ * (`locked`) is shown read-only with the server's reason.
  */
 
 import React, { useState } from 'react'
@@ -12,6 +14,19 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Save, RotateCcw, Shield } from 'lucide-react'
 import { SystemSetting } from '@/lib/api/system-settings'
+
+/** The lowest value either limit takes (core/auth/request_limits.py MIN_REQUESTS_PER_MINUTE). */
+export const MIN_REQUESTS_PER_MINUTE = 30
+const MAX_REQUESTS_PER_MINUTE = 10000
+/** The server's words for a row the environment holds while the install's lock is on. */
+export const LOCKED_REASON = 'Set by the environment. Locked for this install.'
+
+const LIMIT_FIELDS = [
+  { key: 'requests_per_minute', label: 'Requests a minute', placeholder: '60',
+    help: 'Requests a minute from one address, on each route.' },
+  { key: 'server_key_requests_per_minute', label: 'Requests a minute for one server key', placeholder: '600',
+    help: "Requests a minute any one server key may make. A key's own limit can only be lower." },
+] as const
 
 interface APIRateLimitingSettingsTabProps {
   settings: SystemSetting[]
@@ -38,6 +53,8 @@ export default function APIRateLimitingSettingsTab({
     })
     setFormData(initialData)
   }, [settings])
+
+  const locked = (key: string) => settings.some((setting) => setting.key === key && setting.locked === true)
 
   const handleInputChange = (key: string, value: string) => {
     setFormData(prev => ({ ...prev, [key]: value }))
@@ -71,37 +88,25 @@ export default function APIRateLimitingSettingsTab({
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="requests_per_window">Requests per Window</Label>
-              <Input
-                id="requests_per_window"
-                type="number"
-                min="1"
-                max="10000"
-                value={formData.requests_per_window || ''}
-                onChange={(e) => handleInputChange('requests_per_window', e.target.value)}
-                placeholder="100"
-              />
-              <p className="text-xs text-muted-foreground">
-                Maximum requests allowed per time window
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="window_seconds">Window Duration (seconds)</Label>
-              <Input
-                id="window_seconds"
-                type="number"
-                min="1"
-                max="3600"
-                value={formData.window_seconds || ''}
-                onChange={(e) => handleInputChange('window_seconds', e.target.value)}
-                placeholder="60"
-              />
-              <p className="text-xs text-muted-foreground">
-                Time window for rate limiting
-              </p>
-            </div>
+            {LIMIT_FIELDS.map((field) => (
+              <div key={field.key} className="space-y-2">
+                <Label htmlFor={field.key}>{field.label}</Label>
+                <Input
+                  id={field.key}
+                  type="number"
+                  min={MIN_REQUESTS_PER_MINUTE}
+                  max={MAX_REQUESTS_PER_MINUTE}
+                  step={1}
+                  value={formData[field.key] || ''}
+                  onChange={(e) => handleInputChange(field.key, e.target.value)}
+                  placeholder={field.placeholder}
+                  disabled={locked(field.key)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {locked(field.key) ? LOCKED_REASON : `${field.help} At least ${MIN_REQUESTS_PER_MINUTE}.`}
+                </p>
+              </div>
+            ))}
           </div>
         </CardContent>
       </Card>

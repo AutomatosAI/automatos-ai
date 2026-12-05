@@ -1,11 +1,10 @@
 """PRD-277 US-601 against Postgres: what the install last started as is its own, not a setting anyone edits.
 
 The marker (``services.mobile.edition_change``, category ``MARKER_CATEGORY``) is left out of every list the
-System Settings API answers (the list, its categories, by category, the stats), and every route that acts on one
-setting answers for it as for a setting that does not exist: read, write and delete are 404 ``Setting not
-found``, a bulk update skips it, a reset of its category leaves it, and a new setting in its category is
-400. Auto's settings tools neither list it nor change it. Another category's setting is answered as before, for
-contrast.
+System Settings API answers (the list and by category), and every route that writes settings answers for it as
+for a setting that does not exist: a bulk update skips it and a reset of its category leaves it. No route makes
+a setting. Auto's settings tools neither list it nor change it. Another category's setting is answered as
+before, for contrast.
 
 Each test runs in a transaction rolled back at the end; ``commit`` releases a savepoint.
 """
@@ -17,7 +16,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import text
 
 os.environ.setdefault("POSTGRES_USER", "test")
@@ -27,7 +25,7 @@ os.environ.setdefault("POSTGRES_PORT", "59432")
 os.environ.setdefault("POSTGRES_DB", "test")
 
 from api import system_settings as settings_api  # noqa: E402
-from core.models.system_settings import SystemSetting, SystemSettingCreate, SystemSettingUpdate  # noqa: E402
+from core.models.system_settings import SystemSetting  # noqa: E402
 from modules.tools.discovery import handlers_workspace as tools  # noqa: E402
 from services.mobile import edition_change  # noqa: E402
 
@@ -71,13 +69,6 @@ def _marker_value(db) -> str:
     return edition_change.stored_edition(db)
 
 
-def _not_found(call) -> HTTPException:
-    with pytest.raises(HTTPException) as refused:
-        call()
-    assert (refused.value.status_code, refused.value.detail) == (404, settings_api.SETTING_NOT_FOUND)
-    return refused.value
-
-
 def test_the_lists_leave_the_marker_out(db_session, rows):
     listed = {setting.id for setting in settings_api.list_system_settings(db=db_session, ctx=ADMIN)}
     assert rows.other in listed and rows.marker not in listed
@@ -85,16 +76,6 @@ def test_the_lists_leave_the_marker_out(db_session, rows):
 
     grouped = {group.category for group in settings_api.get_settings_by_category(db=db_session, ctx=ADMIN)}
     assert ELSEWHERE in grouped and edition_change.MARKER_CATEGORY not in grouped
-
-
-def test_the_marker_cannot_be_written(db_session, rows):
-    _not_found(lambda: settings_api.update_system_setting(
-        setting_id=rows.marker, update_data=SystemSettingUpdate(value="local"), db=db_session, ctx=ADMIN))
-
-    assert _marker_value(db_session) == MARKED
-    updated = settings_api.update_system_setting(
-        setting_id=rows.other, update_data=SystemSettingUpdate(value="after"), db=db_session, ctx=ADMIN)
-    assert updated.id == rows.other
 
 
 def test_a_bulk_update_skips_the_marker_as_a_setting_that_does_not_exist(db_session, rows):
@@ -116,17 +97,10 @@ def test_a_reset_leaves_the_marker(db_session, rows):
     assert _marker_value(db_session) == MARKED
 
 
-@pytest.mark.parametrize("key", [edition_change.MARKER_KEY, "anything"])
-def test_no_setting_is_made_in_the_markers_category(db_session, rows, key):
-    with pytest.raises(HTTPException) as refused:
-        settings_api.create_system_setting(
-            setting_data=SystemSettingCreate(category=edition_change.MARKER_CATEGORY, key=key, value="local"),
-            db=db_session, ctx=ADMIN)
-
-    assert (refused.value.status_code, refused.value.detail) == (400, settings_api.RESERVED_CATEGORY_MESSAGE)
-    db_session.expire_all()
-    assert db_session.query(SystemSetting).filter(
-        SystemSetting.category == edition_change.MARKER_CATEGORY).count() == 1
+def test_no_route_makes_a_setting():
+    """Every row is made by the seed or a revision, so the marker's category cannot gain one from the API."""
+    assert not any("POST" in (route.methods or set()) and route.path == "/api/system-settings/"
+                   for route in settings_api.router.routes)
 
 
 def test_autos_settings_tools_neither_list_nor_change_the_marker(db_session, rows):

@@ -5,8 +5,8 @@ model lock. In every category the story touched it holds exactly the kept keys b
 50 removed ones. Both lists are written out here on purpose: a removed setting added back to the seed,
 or a new key in one of these categories, fails this test until the list is changed with it.
 
-``orchestrator_llm`` and ``system_llm`` still hold ``top_p``, ``frequency_penalty`` and
-``presence_penalty``: their removal waits on the owner.
+``orchestrator_llm`` and ``system_llm`` hold no ``top_p``, ``frequency_penalty`` or ``presence_penalty``
+either (US-117, ``test_prd293_us117_sampling_removed.py``).
 
 PURE: no database.
 """
@@ -73,18 +73,18 @@ REMOVED = [
 KEPT = {
     "general": ["coordinator_consistency_check_enabled", "memory_store_max_chars"],
     "orchestrator_llm": [
-        "provider", "model", "temperature", "max_tokens", "top_p", "frequency_penalty", "presence_penalty",
+        "provider", "model", "temperature", "max_tokens",
         "credential_name_openai", "credential_name_anthropic", "credential_name_google",
         "credential_name_azure", "credential_name_huggingface",
     ],
-    "system_llm": ["provider", "model", "temperature", "max_tokens", "top_p", "frequency_penalty", "presence_penalty"],
+    "system_llm": ["provider", "model", "temperature", "max_tokens"],
     "embeddings": [
         "provider", "model", "dimensions", "chunk_size", "cache_dir", "rerank_enabled", "rerank_model",
         "rag_upload_prior", "rag_recency_prior",
     ],
     "system_logging": ["log_level", "log_format"],
-    "api_rate_limiting": ["requests_per_window", "window_seconds"],
-    "backend_api_keys": ["cohere_api_key"],
+    "api_rate_limiting": ["requests_per_minute", "server_key_requests_per_minute"],  # US-202 names (US-306)
+    "backend_api_keys": [],  # US-111: the reranking key is kept in the install key store
     "llm_cost_audit": ["mission_budget_alert_usd", "spend_ceiling_usd"],  # US-110: the daily spend limit
     "coordinator": [],
 }

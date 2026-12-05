@@ -1,4 +1,6 @@
 /** PRD-291 §4.3 — the Heartbeat tab's words, as the configuration popup had them. */
+import { settingsSectionHref } from '@/lib/settings/sections'
+
 export const HEARTBEAT_TITLE = 'Agent Heartbeat'
 export const HEARTBEAT_HINT = 'Configure periodic autonomous check-ins for this agent'
 
@@ -31,7 +33,7 @@ export const REPORT_HELP = {
   webhook: 'Results POSTed as JSON to your URL',
 } as const
 export const NOTIFICATION_SETTINGS_LINK = 'Notification preferences'
-export const NOTIFICATION_SETTINGS_HREF = '/settings/notifications'
+export const NOTIFICATION_SETTINGS_HREF = settingsSectionHref('notifications')
 
 export const RUN_NOW = 'Run Now'
 export const RUNNING = 'Running'

@@ -2,7 +2,9 @@
  * System Logging Settings Tab Component
  * =====================================
  *
- * Manages system logging configuration: the level and the format.
+ * The level and the format (PRD-293 US-203). The format is `text` (the default) or `json`; it is chosen when each
+ * process starts (LOG_FORMAT), so its row is locked and shown read-only with the server's reason, as is any row
+ * the environment holds while the install's lock is on.
  */
 
 import React, { useState } from 'react'
@@ -12,6 +14,21 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Save, RotateCcw, FileText } from 'lucide-react'
 import { SystemSetting } from '@/lib/api/system-settings'
+
+export const LOG_FORMATS = ['text', 'json'] as const
+export const DEFAULT_LOG_FORMAT = 'text'
+const LOG_FORMAT_LABELS: Record<string, string> = { text: 'Text', json: 'JSON' }
+/** The server's words for a refused write: a setting only the environment sets, and one the lock holds. */
+export const ENVIRONMENT_ONLY_REASON = 'Set by the environment.'
+export const LOCKED_REASON = 'Set by the environment. Locked for this install.'
+// Settings only the environment sets (the register's changed_by "environment").
+const ENVIRONMENT_ONLY_KEYS: ReadonlySet<string> = new Set(['log_format'])
+
+/** Why a row is read-only, in the server's words; null when it may be changed here. */
+export function readOnlyReason(setting: SystemSetting | undefined): string | null {
+  if (!setting?.locked) return null
+  return ENVIRONMENT_ONLY_KEYS.has(setting.key) ? ENVIRONMENT_ONLY_REASON : LOCKED_REASON
+}
 
 interface SystemLoggingSettingsTabProps {
   settings: SystemSetting[]
@@ -38,6 +55,11 @@ export default function SystemLoggingSettingsTab({
     })
     setFormData(initialData)
   }, [settings])
+
+  const reasonFor = (key: string) => readOnlyReason(settings.find((setting) => setting.key === key))
+  const levelReason = reasonFor('log_level')
+  const formatReason = reasonFor('log_format')
+  const format = formData.log_format || DEFAULT_LOG_FORMAT
 
   const handleInputChange = (key: string, value: string) => {
     setFormData(prev => ({ ...prev, [key]: value }))
@@ -76,6 +98,7 @@ export default function SystemLoggingSettingsTab({
               <Select
                 value={formData.log_level || 'INFO'}
                 onValueChange={(value) => handleInputChange('log_level', value)}
+                disabled={levelReason !== null}
               >
                 <SelectTrigger id="log_level">
                   <SelectValue placeholder="Select log level" />
@@ -88,23 +111,30 @@ export default function SystemLoggingSettingsTab({
                   <SelectItem value="CRITICAL">CRITICAL</SelectItem>
                 </SelectContent>
               </Select>
+              {levelReason && <p className="text-xs text-muted-foreground">{levelReason}</p>}
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="log_format">Log Format</Label>
-              <Select
-                value={formData.log_format || 'json'}
-                onValueChange={(value) => handleInputChange('log_format', value)}
-              >
-                <SelectTrigger id="log_format">
-                  <SelectValue placeholder="Select log format" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="json">JSON</SelectItem>
-                  <SelectItem value="text">Text</SelectItem>
-                  <SelectItem value="structured">Structured</SelectItem>
-                </SelectContent>
-              </Select>
+              {formatReason ? (
+                <>
+                  <p id="log_format" data-testid="log-format-read-only" className="text-sm">
+                    {LOG_FORMAT_LABELS[format] ?? format}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{formatReason}</p>
+                </>
+              ) : (
+                <Select value={format} onValueChange={(value) => handleInputChange('log_format', value)}>
+                  <SelectTrigger id="log_format">
+                    <SelectValue placeholder="Select log format" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {LOG_FORMATS.map((option) => (
+                      <SelectItem key={option} value={option}>{LOG_FORMAT_LABELS[option]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
           </div>
         </CardContent>

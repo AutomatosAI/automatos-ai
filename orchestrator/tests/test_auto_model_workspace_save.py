@@ -230,8 +230,8 @@ def test_a_reset_that_moves_the_platform_default_restamps(restamps):
     model = _setting("orchestrator_llm", "model", "openai/gpt-5.5", "claude-haiku-5-5")
     reply, db = _reset([model, _setting("orchestrator_llm", "temperature", "0.2", "0.7")], "orchestrator_llm")
     assert model.value == "claude-haiku-5-5" and restamps == [db]
-    # the reset, then the moves, then one audit record for each of the two rows
-    assert reply["auto_models"] == {"moved": 2, "by_route": {}} and db.committed == 4 and len(db.added) == 2
+    # the reset with one audit record for each of the two rows, in one commit; then the moves
+    assert reply["auto_models"] == {"moved": 2, "by_route": {}} and db.committed == 2 and len(db.added) == 2
 
 
 def test_a_reset_that_leaves_the_route_does_not_restamp(restamps):
@@ -250,6 +250,8 @@ def test_a_failed_restamp_after_a_reset_puts_every_setting_back(monkeypatch):
         _reset([model, temperature])
     assert raised.value.status_code == 500 and raised.value.detail == sync.RESTAMP_UNDONE
     assert (model.value, temperature.value) == ("openai/gpt-5.5", "0.2")
+    # both were set here before the reset cleared the marks: the undo puts the marks back too
+    assert [(s.set_at, s.set_by) for s in (model, temperature)] == [(STAMP, None), (STAMP, None)]
 
 
 def test_the_failure_message_hands_the_admin_no_command():
@@ -297,6 +299,7 @@ def test_a_failed_restamp_through_the_tool_puts_the_setting_back(monkeypatch):
     result, _ = _tool(setting, "claude-haiku-5-5")
     assert result == {"success": False, "error": sync.RESTAMP_UNDONE}
     assert setting.value == "openai/gpt-5.5"
+    assert (setting.set_at, setting.set_by) == (None, None)  # never set here, so not left reading as set here
 
 
 # ── GET /api/models/platform-default ────────────────────────────────────────

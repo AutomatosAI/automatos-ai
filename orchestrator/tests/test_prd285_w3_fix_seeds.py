@@ -10,11 +10,11 @@ workspace's row inactive (it has no install either: the row is the model added, 
 the workspace's included, uses the install's row.
 
 **The stored settings of the callers Wave 2 gave a provider setting.** ``memory.distill_*`` and
-``content_creation.blog_cover_*`` are refused when written under a lock, but they are not seeded, so the
-seed's reconcile never visited a value stored before the lock. ``seed_system_settings`` now reconciles
-them too, under any lock, with the audit row: distilling runs on the lock's provider and system model; a
-Bedrock lock's cover runs on Bedrock with the caller's default model; under a lock on your own model
-server (no images) both cover settings become empty. An unlocked install's rows are not touched.
+``content_creation.blog_cover_*`` are refused when written under a lock. ``seed_system_settings`` reconciles
+a value stored before the lock, under any lock, with the audit row: distilling runs on the lock's provider
+and system model; a Bedrock lock's cover runs on Bedrock with the caller's default model; under a lock on
+your own model server (no images) both cover settings become empty. An unlocked install's rows are not
+touched. A missing row is seeded empty (PRD-293 US-413), locked or not: the caller's own default.
 
 In-memory SQLite over the real ORM tables.
 """
@@ -199,13 +199,14 @@ def test_an_unlocked_installs_caller_settings_are_not_touched(db, monkeypatch):
     assert db.query(AuditLog).filter(AuditLog.action == AUDIT_ACTION).count() == 0
 
 
-def test_a_missing_caller_setting_is_not_created(db, monkeypatch):
+def test_a_missing_caller_setting_is_seeded_empty_under_the_lock(db, monkeypatch):
+    """Empty is the caller's own default, as with no row, and every lock allows it: nothing to reconcile."""
     _lock(monkeypatch, OWN)
 
     _seed(db, monkeypatch)
 
-    assert db.query(SystemSetting).filter(SystemSetting.category.in_(["memory", "content_creation"]),
-                                          SystemSetting.key.in_([k for _c, k in STORED])).count() == 0
+    assert _values(db) == {place: "" for place in STORED}
+    assert db.query(AuditLog).filter(AuditLog.action == AUDIT_ACTION).count() == 0
 
 
 def test_distilling_takes_the_default_model_when_the_lock_names_no_system_model():

@@ -28,31 +28,40 @@ the person moves between tabs. Another agent is another segment: the page starts
 
 ```
 agent-page.tsx            AgentPage (the open agent), NewAgentPage; the mounting of the tabs
-agent-page-frame.tsx      the frame both addresses share: DraftProvider, LeaveGuard, the list, the switcher
+agent-page-frame.tsx      the frame both addresses share: AgentDraftProvider, AgentLeaveGuard, the list, the switcher
+agent-draft.tsx           the shared draft and leave guard with the agent's tabs, rule and words
 agent-page-context.tsx    AgentPageProvider, useAgentPage()
 agent-page-types.ts       PageAgent, asPageAgent(), asPageAgents()
-agent-page-copy.ts        the shell's words (AGENT_TAB_LABELS, joinWords, …)
+agent-page-copy.ts        the shell's own words (AGENT_TAB_LABELS, …); the generic ones are shared
 agent-page-states.tsx     loading, not found, failed
-agent-head.tsx            the head (StatusPill and ReadOnlyLine are exported for reuse)
+agent-head.tsx            the head (StatusPill is exported for reuse)
 agent-head-actions.tsx    AgentStatusControl, AgentHeadActions; their parts are in head-actions/
 agent-tab-row.tsx         the tab row and its unsaved marks
 agent-list*.tsx/.ts       the list, its rows, its pure search and order
 agent-switcher.tsx        the list at 768 to 1279 (a switcher) and below 768 (a back arrow)
 cannot-run-band.tsx       the band; cannot-run-model.ts holds the reasons, the fixes and the status word
 use-agent-page-data.ts    the reads (existing hooks only)
-draft/                    the registry, the settings part, the Save bar, the leave guard
-tab-parts.tsx             SECTION_HEADING, ReadOnlyValue (a viewer's value), LoadFailed (a read with Retry)
-tab-layout.tsx            how a tab is laid out: TAB_BODY_CLASS, TabColumns, TabPair, TileGrid, READABLE_CLASS
+draft/                    the settings part (General, Model and Tools)
 category-icon.tsx         a category's icon, for General's Category list and the New agent form's tiles
 tabs/                     one file per tab (`<id>-tab.tsx`, its parts in `<id>/`), and tab-registry.ts
 new-agent-form.tsx        NewAgentForm; its parts are in new-agent/
+```
+
+The generic parts the page is built on live in `components/shared/page/` (PRD-293 US-401), for any page:
+
+```
+columns.tsx               how a tab is laid out: TAB_BODY_CLASS, TabBody, TabColumns, TabPair, TileGrid, READABLE_CLASS
+page-parts.tsx            SECTION_HEADING, ReadOnlyValue (a viewer's value), LoadFailed (a read with Retry)
+page-copy.ts              the shared words (Save, Discard, the leave question, read-only, Retry, joinWords, …)
+read-only-line.tsx        ReadOnlyLine ("You have read-only access.")
+draft/                    the registry, the Save bar, the leave guard and its decision
 ```
 
 ## Laying out a tab
 
 PRD-291 §4.9a (D30). The shell draws every tab in one box, `TAB_BODY_CLASS`: the page's padding, as wide as
 the area beside the agent list, up to 1,600 pixels. Inside it a tab arranges itself with the parts in
-`tab-layout.tsx`. The rules:
+`components/shared/page/columns.tsx`. The rules:
 
 - **Main and side, from the tab's own width.** What the person edits is in the main column; what they read or
   do once (facts, the last result, Share, Delete) is in the side column. The two sit side by side when the tab
@@ -68,13 +77,14 @@ the area beside the agent list, up to 1,600 pixels. Inside it a tab arranges its
 - These parts draw no colour; colour stays with the sections, by the semantic tokens.
 
 ```ts
-import { READABLE_CLASS, TabColumns, TabPair, TileGrid } from '../tab-layout'
+import { READABLE_CLASS, TabColumns, TabPair, TileGrid } from '@/components/shared/page/columns'
 ```
 
 | Export | What it is |
 |---|---|
 | `TAB_BODY_CLASS` | The box every tab is drawn in. The shell's (open agent, New agent form, loading); a tab never uses it. |
-| `TabColumns({ main, side, sideAt?, sideWidth?, testId? })` | The main and side columns. `side={null}` when the tab has nothing for the side: the main alone, up to 48rem, with no side area, and the main stays mounted. Test ids: container `tab-columns` (or `testId`), areas `tab-main` and `tab-side` (absent with `side={null}`). |
+| `TabBody({ children, padding?, className?, testId? })` | That box as a component. `padding` (a CSS length) replaces the agent page's padding. |
+| `TabColumns({ main, side, sideAt?, sideWidth?, sideBasis?, gap?, cardGap?, testId? })` | The main and side columns. `side={null}` when the tab has nothing for the side: the main alone, up to 48rem, with no side area, and the main stays mounted. Test ids: container `tab-columns` (or `testId`), areas `tab-main` and `tab-side` (absent with `side={null}`). |
 | `TabPair({ children, of?, testId? })` | Two or more equal areas side by side, stacked otherwise. `of="section"` (default): each at least 26rem. `of="field"`: two fields of one form, each at least 15rem. Test id `tab-pair`. |
 | `TileGrid({ children, tile?, as?, className?, testId? })` | Tiles that fill the width: as many equal columns as fit at the tile's minimum. Test id `tile-grid`. |
 | `READABLE_CLASS` | `max-w-prose` (65 characters): put it on a paragraph or a hint, not on a text field (a field fills its column). |
@@ -87,6 +97,11 @@ what it is given with the tab's section gap (`gap-10`), the same gap as between 
 stack. `sideAt` is `'end'` by default (main on the left and first; stacked, main on top) or `'start'` (side on
 the left and first; stacked, side on top). `sideWidth` is `'narrow'` by default (a 22rem side, for facts and
 actions) or `'wide'` (28rem, for rows with a description and a switch).
+
+**Sizes of a page's own.** The defaults are the agent page's. Another page passes CSS lengths: `sideBasis`
+(the side's basis, replacing `sideWidth`), `gap` (between the columns, across and stacked) and `cardGap`
+(between the cards inside each column; `gap` when left out). The main still keeps 55% of the container and the
+side still wraps under it below that.
 
 ```tsx
 <TabColumns
@@ -184,7 +199,7 @@ hides Save and the bar and shows "You have read-only access."; each tab draws it
 
 ```tsx
 const { canEdit } = useAgentPage()
-return canEdit ? <Input value={value} onChange={…} /> : <ReadOnlyValue label={label} value={value} />   // ../tab-parts
+return canEdit ? <Input value={value} onChange={…} /> : <ReadOnlyValue label={label} value={value} />   // @/components/shared/page/page-parts
 ```
 
 ## The settings shared by General, Model and Tools: `useSettingsDraft()`
@@ -242,12 +257,12 @@ dirty part, one after another, does not stop at a failure, leaves a failed part 
 "Persona was not saved." (with the server's own sentence when it refused the change, a 4xx).
 
 ```ts
-import { useDraftPart } from '../draft/draft-registry'
-import { DraftRefusal } from '../draft/draft-model'
+import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
+import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 
 interface DraftPart {
   readonly id: string                                   // unique on the page
-  readonly tab: AgentPageTab | readonly AgentPageTab[]  // where its changes are; a list for a part spanning tabs
+  readonly area: string | readonly string[]             // the tab(s) its changes are on; a list for a part spanning tabs
   readonly label: string                                // named in "<label> was not saved."
   readonly dirty: boolean
   save(): Promise<void>       // reject when it failed; on success, make `dirty` false
@@ -259,7 +274,7 @@ interface DraftPart {
 const [saved, setSaved] = useState(loaded)
 const [draft, setDraft] = useState(loaded)
 useDraftPart({
-  id: 'persona', tab: 'persona', label: 'Persona',
+  id: 'persona', area: 'persona', label: 'Persona',
   dirty: !samePersona(draft, saved),
   save: async () => {
     if (draft.mode === 'custom' && !draft.prompt.trim()) throw new DraftRefusal('A custom persona needs a prompt')
@@ -273,8 +288,9 @@ useDraftPart({
 Register the part only once the tab's own read has answered (a part that cannot load must not save
 defaults over the agent's settings). A switch that saves at once (Capabilities) registers no part.
 
-`useDraft()` reads the page as a whole: `{ dirty, dirtyTabs, saving, failure, saveAll(): Promise<boolean>,
-discardAll() }`.
+`useDraft()` reads the page as a whole: `{ dirty, dirtyAreas, dirtyLabels, saving, failure,
+saveAll(): Promise<boolean>, discardAll() }`. On the agent page the areas are its tabs (`AGENT_DRAFT_AREAS`,
+`agent-draft.tsx`): `dirtyAreas` are tab ids, `dirtyLabels` their names.
 
 ## Links
 

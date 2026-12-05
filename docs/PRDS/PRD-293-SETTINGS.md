@@ -2,7 +2,7 @@
 
 **Status:** Written 4 Dec 2026; decisions completed 5 Dec 2026. Wave 1 is being built. D1 to D7 and D24 to D30 in §7 are the owner's, given on 4 and 5 Dec 2026 as answers to multiple-choice questions. D8 to D23 are the author's and stand unless the owner changes them. Nothing is open.
 
-**Follows:** `PRD-291` (the agent page) and `PRD-292` (Command Center). It reuses what they built: the main and side columns (`components/agents/page/tab-layout.tsx` `TabColumns`), the Save bar and the leave question (`components/agents/page/draft/save-bar.tsx`, `leave-guard.tsx`), the read-only line (`components/command-center/viewer-notice.tsx`, words `READ_ONLY` in `components/agents/page/agent-page-copy.ts`), the catch-all route and old-address redirects (`lib/command-center/sections.ts`). And their rule: **nothing that works is lost, and what nothing reads is removed together with its code, seeds, routes and columns.**
+**Follows:** `PRD-291` (the agent page) and `PRD-292` (Command Center). It reuses what they built: the main and side columns (`TabColumns`), the Save bar, the leave question and the read-only line. US-401 moves them to one shared folder, `components/shared/page/` (`columns.tsx`, `draft/save-bar.tsx`, `draft/leave-guard.tsx`, `read-only-line.tsx`, words in `page-copy.ts`), and both pages use them from there, the catch-all route and old-address redirects (`lib/command-center/sections.ts`). And their rule: **nothing that works is lost, and what nothing reads is removed together with its code, seeds, routes and columns.**
 
 ---
 
@@ -212,6 +212,18 @@ Who: **everyone** is any workspace member; a **manager** is a workspace owner or
 - **Read-only.** The line "You have read-only access." (`READ_ONLY`) and, on each locked control, who can change it. One helper replaces `canManageProactive`, `canManageVoiceLive` and `canManageThemes`; the line reuses `ViewerNotice`'s look with the Settings rule (manager, operator, or the device's own person), not Command Center's `canEdit` rule.
 - **Locked by the operator.** A workspace control the install has switched off shows "Switched off for this install by the operator." (Voice and Socials today).
 
+**From the design handoff (D35).** The frames were drawn before D24 to D30; where a frame differs from a decision in §7, the decision holds.
+
+- **Sizes.** The section list is 248 px wide with 34 px rows; the section body has 32 px padding; the side column is 296 px with a 32 px gap, decided from the section's own width (`TabColumns`, which takes its sizes as properties so the agent page keeps its own); cards are 16 px apart; the Save bar is the agent page's. On a phone the list comes first at `/settings`, a section has a back arrow, the Save bar is fixed at the foot and touch targets are 44 px.
+- **Main column and side column.** The main column holds what is edited and saved with the section's Save. The side column holds what is read once or done once (facts, a last result, a test, Run now, reset); nothing in it takes part in Save.
+- **The section list.** Groups under a quiet heading; the open section carries `aria-current="page"`. A section where something relied on cannot work shows an attention mark, a dot and a word ("No key", "Not connected") (US-208). A section the person can only read says "View only".
+- **Cards open and close.** A card's header is a button with `aria-expanded`. Closed, it shows its title and one line built from its current values, a "Changed" mark when it holds a value that is not the default and an "Unsaved" mark when it holds unsaved edits. "Open all" and "Close all" sit above the cards. A section with many cards (Auto) opens with them closed, except "What Auto needs"; short sections keep theirs open. The Advanced card (D30) is this card, last in the main column.
+- **Rows.** A label and one line of help on the left, the control on the right; a key name may sit small under the help, never as the label. A changed row shows a "Changed" chip (a tint behind normal text) and a Reset link.
+- **A switch saves at once** and shows "Saved" beside it for a moment.
+- **A dangerous action** sits in a dashed block at the foot of the side column; its confirm lists what will change and has a box to tick before the button works.
+- **A failed load** is a bordered card that says it failed, says nothing was changed, and offers Retry.
+- **Colour** by token and by meaning only; every state is written in words, the colour supports it.
+
 ### 4.6 Where a value comes from (Wave 2)
 
 - Each install-wide setting that has an environment twin shows one of **Default**, **Set here** (with Reset) or **Set by the environment**. A value set on the screen wins over the environment; the environment wins over the default; Reset returns the row to the environment's value or the default.
@@ -224,7 +236,7 @@ Who: **everyone** is any workspace member; a **manager** is a workspace owner or
 ### 4.7 One rule for a secret (Wave 1 on the server, Wave 4 on the screen)
 
 - The server never sends a secret's value to the browser: it sends whether it is set, and when and by whom where recorded (`set_at`, `set_by`).
-- An empty field on Save means keep. **Replace** and **Remove** are explicit actions, each asking once. A section's Reset never clears a secret.
+- **A secret is saved on its own (D32).** The row shows "Set" or "Not set", and when and by whom. **Replace** opens an empty field under the row with its own **Save key** and Cancel; **Remove** asks once. Neither takes part in the section's Save, and the section's Save never sends a secret. A section's Reset never clears a secret.
 - Applies to: `voice.retell_api_key`, `voice.retell_webhook_secret`, the reranking key (moving to the install key store, D14), every row seeded `is_sensitive`, the install provider keys, a workspace's model keys, channel tokens, credential fields, a module's key and a new API key (shown once, as today).
 
 ### 4.8 The register and search (Wave 3)
@@ -306,6 +318,8 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 
 ### Wave 1 — Remove and repair (no design; built first)
 
+US-105, US-115 and US-116 are built once, in each section as Wave 4 rebuilds it, not on today's tabs (D34). By the same rule, the new screen parts of US-108 (the confirm) and US-110 (the row) are drawn in their sections; a repair's server side, and whatever today's tabs need to keep working with it, is built in this wave.
+
 | Story | Done when |
 |---|---|
 | US-101 Dead rows (A) | 50 of the 56 rows of §4.11 are gone from the seed and from the database (the six Top P and penalty rows go with US-117); the config property is deleted. A test holds each touched category to its kept keys. |
@@ -314,13 +328,13 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 | US-104 Auto's dead fields | §4.11's Auto row is gone; a non-admin opening the tab gets no error. `CredentialTypesTab.tsx` deleted. |
 | US-105 Failed loads | Auto, System Settings, Credentials, Channels and Session mode show a failed state with Retry; no Save is drawn after a failed load. Tests per tab. |
 | US-106 Heartbeat | `reconcile_orchestrator_heartbeats` runs in `run_reconcile_once`; a change, a switch-off included, applies on the leader within one tick; the tick reads the saved config. |
-| US-107 Run now and history | Both for managers, Run now limited to 20 a minute (D28); history returns `{results, total}`; the tab shows the last result. The pinned gate test moves to the new rule. |
+| US-107 Run now and history | Both for managers, Run now limited to 3 runs every 300 seconds per workspace (`heartbeat_run_now`, D28); history returns `{results, total}`; the tab shows the last result. The pinned gate test moves to the new rule. |
 | US-108 Reset with a record | Each sub-tab's Reset asks, lists the rows it changes, needs the tick, writes one audit record per row, and never clears a secret. |
 | US-109 One rule for a secret (A) | `set_at` and `set_by` exist (§4.6); the system-settings routes return `is_set` and never a sensitive value; Voice saves empty as keep and has Replace and Remove. |
-| US-110 Daily spend limit (A) | The guard reads `spend_ceiling_usd` and the environment only; the legacy row and the fallback to it are gone; a legacy value other than the seeded 20.00 is carried over; no install is stopped by a limit nobody set. The row shows on today's Rate Limiting sub-tab: Off or its value, today's spend, and what a limit does when reached (Auto starts no new work on its own until the next spend day; running work and people's own questions are not stopped). The alerts are unchanged. |
+| US-110 Daily spend limit (A) | The guard reads `spend_ceiling_usd` and the environment only; the legacy row and the fallback to it are gone; a legacy value other than the seeded 20.00 is carried over; no install is stopped by a limit nobody set. The server returns today's spend as a number (`GET /api/kpi/daily-spend`); the row itself is drawn once, in the new Limits section (D34, US-410): Off or its value, today's spend, and what a limit does when reached (no new Task, Playbook run or check-in starts until the next spend day, whether Auto or a person starts it; a Mission a person approves still runs; running work and chat are not stopped). The alerts are unchanged. |
 | US-111 Reranking (A) | One place for the switch (D14); the reranking key is read from the install key store, moved there from `backend_api_keys.cohere_api_key`, and re-read after a save. |
 | US-112 Channels | The tab draws from `GET /api/channels/platforms`; `_REQUIRED_CONFIG` and `_SUPPORTED_PLATFORMS` give way to the drivers; a stored row for a removed platform still lists. |
-| US-113 Notifications | One address; the events and the bell fallback of D16; a destination with no connected channel is shown as not delivering. Pause suggestions moves here. |
+| US-113 Notifications | One address; the events and the bell fallback of D16; a destination with no connected channel is shown as not delivering. An event for the whole workspace is set by an owner or admin and saved as the workspace's row (D36); others read it. Pause suggestions moves here. |
 | US-114 One audit place | D17; Settings' audit link opens Command Center → Governance. |
 | US-115 Read-only on today's tabs | Auto, Credentials, Channels, API keys, Widget SDK, Session mode and Automatos Cloud draw no control the server refuses for the person's role; one helper replaces the three owner-and-admin copies. |
 | US-116 True words | `product_facts.py` lists the tabs each edition shows (the test that holds it to the page is updated); the stale prose names of §2.9 are fixed. |
@@ -337,6 +351,21 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 | US-206 Thinking on Anthropic direct and Bedrock | The same level on both routes (D26): the request carries the provider's thinking setting, and the thinking blocks of an answer are replayed on each tool round as the provider requires; a test runs a two-round tool turn with thinking on. |
 | US-205 Thinking, the screen (A: the seeded default becomes Off, D23) | The dial shows Off, Low, Medium, High; locked with "This model does not support it." when the model has none. |
 
+### Wave 2b — What the design draws and the server could not say (D33)
+
+| Story | Done when |
+|---|---|
+| US-207 Auto's stored values | The read of a workspace's Auto settings says which values are stored and what each default is, so a row can show "Changed" and Reset; Reset removes the stored value. |
+| US-208 What needs attention | One read says, for the sections the person has, which hold something relied on that cannot work (no model key, a channel that is not connected), with the word to show. |
+| US-209 A channel's facts | The channels read carries, per channel: the account it is connected as, its state in words (an error's text included), when it was connected, its last message time, its connection mode, the last test's result, and what uses it. `GET /api/channels/platforms` says which platforms are connected. |
+| US-210 Who set a key, and when (A) | A workspace's model keys and channel tokens record when they were set and by whom, as install-wide secrets do (US-109); a credential's creator is returned as a person's name. |
+| US-211 Voice in one read | The Voice read carries the install's switch, so the workspace's row can lock, and set or not set for each of the provider's secrets. |
+| US-212 What Auto needs, complete | The checklist includes whether a channel is chosen for Auto's questions; the Weekly review card has the date of the last review and its address. |
+| US-213 What the edition has | One read tells the web app what `editions.current()` offers (billing, session mode, an editable profile, more than one person), in place of edition tests in the browser. |
+| US-214 Reading as an editor or a viewer | The reads D29's read-only view needs answer for editors and viewers (Auto's limits on acting on its own among them), without any secret; writes are unchanged. |
+| US-215 A person's own profile | On an install, every member can edit their own profile. |
+| US-216 Why a control is locked | The model policy read carries the reason for each locked control, and says when a workspace's keys are kept to the install. |
+
 ### Wave 3 — The shell (from the design handoff)
 
 | Story | Done when |
@@ -350,6 +379,8 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 | US-307 Search | Finds a section and a setting, only among the person's own. |
 
 ### Wave 4 — The sections (from the design handoff)
+
+Build order, from the handoff: the shell (Wave 3); the shared parts (US-401, US-402); Auto and Channels; Voice, Limits and Models; Prompts; then the other sections, and the old shell deleted. Until a section is rebuilt, today's tab is drawn inside the new shell as that section's body.
 
 | Story | Done when |
 |---|---|
@@ -409,10 +440,18 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 | D25 | **Limits.** Limits owns three rows: requests a minute (`APP_RATE_LIMIT_PER_MINUTE`), requests a minute for one server key (`SERVER_KEY_REQUESTS_PER_MINUTE`) and the daily spend limit. The requests-a-minute limit applies on an install once a value is set on the screen, or while the policy plane is on, as today. An install with the plane off and nothing set keeps no limit: nothing changes anywhere on the day this merges. A change applies without a restart. |
 | D26 | **Thinking level.** Auto's dial, on every provider from the start: OpenRouter, OpenAI, the install's own model server, Anthropic direct and Bedrock (whose thinking blocks are replayed on each tool round). Off by default (D23). An agent's own dial is not part of this. |
 | D27 | **No daily spend stop by default.** People are responsible for their own spend, and the product already tells them: the credits alerts on the hosted edition, the AI credit notice on an install, the Mission budget alert. $20 is minutes of work for a business. The seeded $20 stops acting as a ceiling; an operator who wants a daily limit sets one on Limits; a limit somebody chose before is kept. |
-| D28 | **Run now and heartbeat history** are for workspace owners and admins (`workspace:manage`); Run now is limited to 20 a minute (`admin_action`). |
+| D28 | **Run now and heartbeat history** are for workspace owners and admins (`workspace:manage`); Run now is limited to 3 runs every 300 seconds per workspace (`heartbeat_run_now`): its own allowance, because each run spends model budget. |
 | D29 | **Editors and viewers** see the You group, and Workspace and Connections read-only, except Credentials and Billing, which stay with managers, as the Developer group does. They keep sight of what they can read today. |
 | D30 | **The 39 live settings with no screen** each get a row in their section, in an "Advanced" card that is folded shut until opened; search finds them. |
 
+**The owner's, 5 Dec 2026, on the design handoff:**
+
+| # | Decision |
+|---|---|
+| D31 | **Heartbeat reports go to one place.** D19 stands: the design's "Reports to" picker on the heartbeat is not built; the card says where Notifications sends "Heartbeat complete", with a link. |
+| D32 | **A secret is saved on its own,** as the design draws it: Replace opens a field with its own Save key (§4.7). It replaces "the secret travels with the section's Save". |
+| D33 | **The facts the design draws are built.** Where the server could not supply a fact a frame shows, the server gains it: US-207 to US-216. |
+| D34 | **Repairs land once.** The repairs to screens that Wave 4 replaces (US-105, US-115, US-116, and the screen parts of US-108 and US-110) are built in the new sections, not on today's tabs. |
 
 **The author's, standing unless the owner changes them:**
 
@@ -426,7 +465,7 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 | D13 | A heartbeat change applies within about a minute, through the reconcile loop. | At once needs a new signal between processes, for a setting changed a few times a year. |
 | D14 | Reranking is read from one place, `embeddings.rerank_enabled`, seeded `true`, which is what installs do today; the reranking key moves to the install key store with its stored value. RAG's other bare-name reads read by category. | Fixing only the read would switch reranking off on every install. |
 | D15 | The seven channel cards with no driver go; the screen draws the server's list; the Webhook URL channel gets a card. Stored rows are kept. | A card that cannot connect is a dead control. |
-| D16 | Notifications offers the dispatcher's events in groups, from one server list; a failed send to an outside channel also posts in the bell; an event with no row keeps today's behaviour and shows as Off. | 9 of 38 are offered today, and a lost notice says nothing. |
+| D16 | Notifications offers the dispatcher's events in groups, from one server list; a failed send to an outside channel also posts in the bell; an event with no row keeps today's behaviour, which is one notice in the bell, and is shown as that: "Not set: it goes to the bell." | 9 of 38 are offered today, and a lost notice says nothing. Found at build: with no row the dispatcher posts in the bell, so "Off" would have been untrue. |
 | D17 | One audit place, Command Center → Governance: credential changes, tests and refusals are written to `audit_logs`; the old sub-tab and its route go. Old rows are not copied. | The old route cannot answer once a row exists (§2.6). |
 | D18 | Top P and the two penalties leave Auto's screen; temperature and max output stay. | They never reach Auto's turn (§2.5), and several current models refuse them. |
 | D19 | The heartbeat's "Notification Channel" field goes; the row says reports go where Notifications sends "Heartbeat complete", with a link. | Nothing reads the field. |
@@ -434,6 +473,8 @@ Each story is one pull request of about 400 changed lines, with its tests. Every
 | D21 | Prompts moves into its section as PRD-294 leaves it; this PRD adds no interim labels to it. | PRD-294's first wave removes or wires every stored prompt before Wave 4 here. |
 | D22 | Replacing the webhook key re-registers each connected channel's webhook where its driver can; the confirm lists any channel that must be reconnected. | The alternative, refusing while a channel is connected, makes Replace unusable for most workspaces. |
 | D23 | The thinking level's default is Off on every install. | The seeded `medium` would switch thinking on everywhere and raise spend with nobody choosing it. |
+| D35 | The design handoff is the page's layout and interaction (§4.5). Where a frame differs from D24 to D30, the decision holds: the list for an editor or viewer (D29), groups by edition (D20), the dial's Off (D26), the environment's lock (D24), no spend limit by default (D27), the Advanced card (D30). | The frames were drawn before those decisions were made. |
+| D36 | **Events for the whole workspace are set by an owner or admin.** Most events (heartbeat, Task, approval, report, Playbook, billing, credits, socials) are sent for the workspace, not to one person, and delivery reads only the workspace's row for them. So Notifications saves an owner's or admin's choice for such an event as the workspace's row; editors and viewers see it read-only, marked "For the whole workspace". Events sent to one person stay that person's own choice. | Found at build: a person's own row for a workspace event changed nothing that was delivered, so the screen saved a choice that did nothing, and D31 (heartbeat reports go where Notifications sends them) could not be true. |
 
 ---
 

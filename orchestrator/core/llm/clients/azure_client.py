@@ -18,9 +18,10 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from config import config
+from core.llm.reasoning_request import create_without_refused
 from .azure_v1 import QUIRKS, DeploymentKey, quirks_after_refusal, quirks_after_response, refused_params, v1_base_url
 from .base import BaseLLMProvider, LLMResponse, run_blocking
-from .openai_chat_request import chat_kwargs, tool_calls_from
+from .openai_chat_request import chat_kwargs, level_off_kwargs, tool_calls_from
 from .openai_client import usage_from_openai
 
 try:
@@ -87,7 +88,7 @@ class AzureProvider(BaseLLMProvider):
         quirks = QUIRKS.recall(key)
         kwargs = self._request(messages, tools, quirks)
         try:
-            response = self.client.chat.completions.create(**kwargs)
+            response = self._create(kwargs, quirks)
         except Exception as exc:
             refused = refused_params(exc, kwargs.keys())
             if not refused:
@@ -95,11 +96,20 @@ class AzureProvider(BaseLLMProvider):
             quirks = quirks_after_refusal(quirks, refused)
             QUIRKS.remember(key, quirks)
             logger.warning(f"Azure deployment {key[1]} refuses {sorted(refused)}; retrying once without them")
-            response = self.client.chat.completions.create(**self._request(messages, tools, quirks))
+            response = self._create(self._request(messages, tools, quirks), quirks)
         learned = quirks_after_response(quirks, getattr(response, "model", None))
         if learned != quirks:
             QUIRKS.remember(key, learned)
         return response
+
+    def _create(self, kwargs: Dict[str, Any], quirks: Any) -> Any:
+        """One Chat Completions call; a deployment that refuses the thinking level is asked once more as
+        it would have been with the level off, by ``quirks`` (PRD-293 US-204,
+        ``reasoning_request.create_without_refused``)."""
+        return create_without_refused(
+            self.client.chat.completions.create, kwargs, self.config,
+            lambda sent: level_off_kwargs(sent, self.config, sampling=quirks.sampling,
+                                          completion_tokens=quirks.completion_tokens))
 
     def _require_client(self) -> None:
         if self.client is None:

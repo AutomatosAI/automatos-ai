@@ -9,7 +9,7 @@ The following files were used as context for generating this wiki page:
 - [docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md](docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md)
 - [docs/testing/CUSTOMER-NIGHTS-PLAN.md](docs/testing/CUSTOMER-NIGHTS-PLAN.md)
 - [frontend/components/settings/DynamicCredentialForm.tsx](frontend/components/settings/DynamicCredentialForm.tsx)
-- [frontend/components/settings/SystemSettingsTab.tsx](frontend/components/settings/SystemSettingsTab.tsx)
+- [frontend/components/settings/shell/install-bodies.tsx](frontend/components/settings/shell/install-bodies.tsx)
 - [frontend/lib/api/credentials.ts](frontend/lib/api/credentials.ts)
 - [graphify-out/snapshots/bucket-1-pre-drop.sql](graphify-out/snapshots/bucket-1-pre-drop.sql)
 - [orchestrator/.env.example](orchestrator/.env.example)

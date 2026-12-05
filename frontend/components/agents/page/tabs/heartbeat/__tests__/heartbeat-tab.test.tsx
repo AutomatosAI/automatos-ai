@@ -46,10 +46,11 @@ vi.mock('../../../agent-page-context', () => ({
   useAgentPage: () => ({ agentId: 12, canEdit: world.canEdit }),
 }))
 
-import { DraftProvider, useDraft } from '../../../draft/draft-registry'
+import { useDraft } from '@/components/shared/page/draft/draft-registry'
+import { AgentDraftProvider } from '../../../agent-draft'
 import HeartbeatTab from '../../heartbeat-tab'
 
-/** The main column's cap when it has no side (`tab-layout.tsx`). */
+/** The main column's cap when it has no side (`components/shared/page/columns.tsx`). */
 const MAIN_ALONE_CAP = 'max-w-[48rem]'
 
 const STORED = {
@@ -70,7 +71,7 @@ function Readout() {
 }
 
 function renderTab(active = true) {
-  return render(<DraftProvider><HeartbeatTab active={active} /><Readout /></DraftProvider>)
+  return render(<AgentDraftProvider><HeartbeatTab active={active} /><Readout /></AgentDraftProvider>)
 }
 
 const prompt = () => screen.getByLabelText('Heartbeat Prompt') as HTMLTextAreaElement

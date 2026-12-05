@@ -54,7 +54,7 @@ describe('liveRefusalSentence', () => {
     const detail = { code: 'credits_exhausted', message: 'Auto Live is paid from your credits.' }
     const sentence = liveRefusalSentence(Object.assign(new Error(JSON.stringify(detail)), { status: 402, body: { detail } }))
     expect(sentence).toBe(LIVE_REASON_SENTENCES.credits_exhausted)
-    expect(sentence).toContain('Top up on the Billing tab')
+    expect(sentence).toContain('Top up on Settings → Billing')
   })
 
   it("uses a coded detail's message when this build doesn't know the code", () => {

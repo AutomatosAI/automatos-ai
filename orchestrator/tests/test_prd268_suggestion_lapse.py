@@ -127,6 +127,7 @@ def scripted(shop, monkeypatch):
 
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: "shadow" if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: "shadow")
     monkeypatch.setattr(ContextService, "build_context", build_context)
     monkeypatch.setattr(runner, "_session", lambda: nullcontext(shop.db))
     monkeypatch.setattr(runner, "heartbeat_llm", lambda workspace_id, agent_id: llm)

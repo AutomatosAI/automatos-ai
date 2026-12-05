@@ -62,7 +62,7 @@ def test_while_billing_is_closed_nothing_is_bought(monkeypatch):
 
 def test_once_billing_opens_a_self_serve_plan_is_bought_on_the_billing_tab(monkeypatch):
     monkeypatch.setattr(config, "BILLING_OPEN", True)
-    assert how_to_buy("pro")["buy"] == "/settings?tab=billing&plan=pro"
+    assert how_to_buy("pro")["buy"] == "/settings/billing?plan=pro"
     assert how_to_buy("basic")["name"] == "Own keys"
     assert how_to_buy("business")["buy"] is None  # by invite, even when open
 

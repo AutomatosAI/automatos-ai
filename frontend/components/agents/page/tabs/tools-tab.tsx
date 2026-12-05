@@ -13,7 +13,7 @@ import { agentToolsOf } from '@/components/agents/tools-picker/agent-tool'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useAgentPage } from '../agent-page-context'
 import { useSettingsDraft } from '../draft/settings-draft'
-import { READABLE_CLASS } from '../tab-layout'
+import { READABLE_CLASS } from '@/components/shared/page/columns'
 import { TOOLS_HINT, TOOLS_TITLE } from './tools/tools-copy'
 
 export default function ToolsTab() {

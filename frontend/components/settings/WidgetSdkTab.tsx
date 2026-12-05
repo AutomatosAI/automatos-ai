@@ -9,8 +9,12 @@ import { CallbackPanel } from '@/components/sites/CallbackPanel'
 import { CartIdlePanel } from '@/components/sites/CartIdlePanel'
 import { ShopifyTab } from '@/components/sites/ShopifyTab'
 import { SyncPanel } from '@/components/sites/SyncPanel'
+import { settingsSectionHref } from '@/lib/settings/sections'
 import { listSites } from '@/lib/sites/api'
 import type { Site, SiteType } from '@/lib/sites/types'
+
+/** Where the widget's public key is made: Settings → API keys (PRD-293 §4.3). */
+export const WIDGET_KEY_HREF = settingsSectionHref('api-keys')
 
 const TYPE_LABEL: Record<SiteType, string> = {
   shopify: 'Shopify',
@@ -108,7 +112,7 @@ export function WidgetSdkTab() {
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         The widget&apos;s public key is under{' '}
-        <Link href="/settings?tab=api-keys" className="text-primary underline-offset-4 hover:underline">
+        <Link href={WIDGET_KEY_HREF} className="text-primary underline-offset-4 hover:underline">
           Settings → API keys
         </Link>
         .

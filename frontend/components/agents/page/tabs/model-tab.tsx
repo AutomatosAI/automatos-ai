@@ -33,7 +33,7 @@ import { useSessionMode, type SessionModeState } from '@/components/agents/use-s
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useAgentPage } from '../agent-page-context'
 import { useSettingsDraft } from '../draft/settings-draft'
-import { READABLE_CLASS, TabColumns, type TabSideWidth } from '../tab-layout'
+import { READABLE_CLASS, TabColumns, type TabSideWidth } from '@/components/shared/page/columns'
 import { ApiModelShape } from './model/api-model-shape'
 import { MODEL_TAB_HINT, MODEL_TAB_TITLE } from './model/model-copy'
 import { ModelSettings } from './model/model-settings'

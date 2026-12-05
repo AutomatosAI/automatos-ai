@@ -52,6 +52,7 @@ from modules.rag.owner_passages import owners_passages_kept
 from modules.rag.whole_documents import short_documents_whole
 from modules.rag.room_documents import keeps_a_rooms_documents
 from modules.rag.chunk_hydration import expansion_plans, fetch_chunk_texts
+from modules.rag.config import CONTEXT_TOKEN_BUDGET, RAG_SETTINGS_CATEGORY
 
 
 @dataclass
@@ -75,7 +76,8 @@ _RAG_SETTINGS_CACHE: Optional[Dict[str, str]] = None
 
 
 def _load_rag_settings(force: bool = False) -> Dict[str, str]:
-    """Load all RAG-related system_settings in ONE session (memoized).
+    """Load the RAG settings, the ``embeddings`` category's rows (``RAG_SETTINGS_CATEGORY``), in ONE
+    session (memoized), keyed by key.
 
     Only a successful read is cached, so a transient DB error falls back to
     defaults without poisoning the cache.
@@ -89,7 +91,9 @@ def _load_rag_settings(force: bool = False) -> Dict[str, str]:
 
         db = SessionLocal()
         try:
-            rows = db.query(SystemSetting.key, SystemSetting.value).all()
+            rows = (db.query(SystemSetting.key, SystemSetting.value)
+                    .filter(SystemSetting.category == RAG_SETTINGS_CATEGORY)
+                    .all())
             settings = {k: v for k, v in rows if v is not None}
         finally:
             db.close()
@@ -205,7 +209,7 @@ class RAGConfig:
         if self.max_chunk_size is None:
             self.max_chunk_size = _get_rag_setting_int("max_chunk_size", 1500)
         if self.max_tokens is None:
-            self.max_tokens = _get_rag_setting_int("max_tokens", 2000)
+            self.max_tokens = _get_rag_setting_int("max_tokens", CONTEXT_TOKEN_BUDGET)
         if self.diversity is None:
             self.diversity = _get_rag_setting_float("diversity_factor", 0.3)
         if self.min_similarity is None:
@@ -215,21 +219,15 @@ class RAGConfig:
         if self.recency_prior is None:
             self.recency_prior = _get_rag_setting_float("rag_recency_prior", 0.02)
         
-        # PRD-188 S1+S3: rerank and hybrid default ON via the canonical config
-        # accessors (system_settings 'rag' group, then env). An explicit caller
-        # value wins: the eval lever grid and per-request overrides rely on
-        # that. The old read of the flat 'rag_rerank_enabled' key is deleted —
-        # PRD-136 renamed that settings key, so the lookup always missed,
-        # always returned "false", and silently pinned the pipeline's
-        # highest-precision stage off.
-        if (
-            self.enable_reranking is None
-            or self.hybrid_search_enabled is None
-            or self.enable_query_enhancement is None
-        ):
+        # Rerank (PRD-293 D14): ``embeddings.rerank_enabled``, on when unset.
+        # Hybrid and query enhancement: the canonical config accessors. An
+        # explicit caller value wins: the eval lever grid and per-request
+        # overrides rely on that.
+        if self.enable_reranking is None:
+            from core.llm.rerank_manager import reranking_on
+            self.enable_reranking = reranking_on()
+        if self.hybrid_search_enabled is None or self.enable_query_enhancement is None:
             from config import config as app_config
-            if self.enable_reranking is None:
-                self.enable_reranking = bool(app_config.RAG_RERANK_ENABLED)
             if self.hybrid_search_enabled is None:
                 self.hybrid_search_enabled = bool(app_config.RAG_HYBRID_ENABLED)
             if self.enable_query_enhancement is None:

@@ -27,6 +27,7 @@ from core.llm import LLMConfig, LLMManager
 from core.llm.defaults import DEFAULT_MAX_OUTPUT_TOKENS
 from core.llm.key_resolver import ResolvedKey, carries_calls, is_workload_identity, resolve_provider_key  # noqa: F401  # ResolvedKey: re-exported
 from core.llm.no_key import not_set_up_sentence
+from core.llm.reasoning_request import with_thinking_level_async
 from core.llm.providers import (
     model_is_deployment_name, platform_key_allowed, runs_on_workload_identity, stays_put, stored_provider_enum,
     workload_identity_region,
@@ -754,20 +755,17 @@ class AgentFactory:
     ) -> Dict[str, Any]:
         """The agent's LLM config: its own model_config → the forced or
         orchestrator tier from settings, then the orchestrator-seat policy. Sized for
-        ``workspace_id``'s calls (PRD-285 §5.4)."""
+        ``workspace_id``'s calls (PRD-285 §5.4). On the orchestrator seat it carries Auto's
+        thinking level, which only a workspace's own Auto row has (PRD-293 US-204, D26)."""
         llm_config_dict = self._tier_llm_config(
             db_agent, agent_id, use_orchestrator_llm, force_llm_tier, workspace_id=workspace_id)
-        is_orchestrator_seat = (
-            use_orchestrator_llm
-            or force_llm_tier == "orchestrator_llm"
-            or (
-                getattr(db_agent, "name", "") == "Auto"
-                and bool(getattr(db_agent, "is_system_agent", False))
-            )
-        )
-        if is_orchestrator_seat:
-            llm_config_dict = self._seat_policy_config(db_agent, agent_id, llm_config_dict)
-        return llm_config_dict
+        is_auto = getattr(db_agent, "name", "") == "Auto" and bool(getattr(db_agent, "is_system_agent", False))
+        if not (use_orchestrator_llm or force_llm_tier == "orchestrator_llm" or is_auto):
+            return llm_config_dict
+        from services.orchestrator_auto_agent import auto_thinking_level
+
+        seated = self._seat_policy_config(db_agent, agent_id, llm_config_dict)
+        return {**seated, "thinking_level": auto_thinking_level(db_agent)}
 
     def _settings_tier_config(self, tier_config: Dict[str, Any], agent_llm_config: Dict[str, Any]) -> Dict[str, Any]:
         """An agent on the orchestrator tier from settings (its own temperature wins)."""
@@ -929,7 +927,7 @@ class AgentFactory:
         provider_str, model_id_str, resolved = await self._activation_key(
             llm_config_dict, db_agent.name, effective_ws_id,
         )
-        llm_config = LLMConfig(
+        llm_config = await with_thinking_level_async(LLMConfig(  # Auto's level, off the loop (PRD-293 US-204)
             provider=stored_provider_enum(provider_str),
             model=model_id_str,
             base_url=workload_identity_region(provider_str),  # Bedrock's region; None leaves the client's
@@ -943,7 +941,7 @@ class AgentFactory:
             stop=llm_config_dict.get("stop"),
             timeout=llm_config_dict.get("timeout"),
             workload_identity=is_workload_identity(resolved),
-        )
+        ), llm_config_dict.get("thinking_level"))
         llm_manager = LLMManager(
             config=llm_config,
             workspace_id=effective_ws_id,

@@ -1,8 +1,8 @@
 """platform_create_agent's ActionDefinition (left ``register_agents_actions``, 19 Oct 2026).
 
 Omitting ``model_id`` gives the new agent the platform default
-(``core/llm/new_agent_model``: system_settings ``orchestrator_llm``, set in Settings >
-Orchestrator), not ``core/llm/defaults``' last-resort pair, which the copy used to
+(``core/llm/new_agent_model``: system_settings ``orchestrator_llm``, set in Settings →
+Models), not ``core/llm/defaults``' last-resort pair, which the copy used to
 name as "the default model". ``actions_agents.takes_the_runtime`` registers it
 through the same registry as the other agent actions, so it still gains the runtime
 properties.
@@ -12,7 +12,7 @@ from typing import Any, Dict
 
 from .action_registry import ActionDefinition, ActionRegistry
 
-OMIT_MODEL_ID = "Omit it for the platform's default model (Settings > Orchestrator)."
+OMIT_MODEL_ID = "Omit it for the platform's default model (Settings → Models)."
 
 
 def _agent_properties(example_model: str) -> Dict[str, Any]:

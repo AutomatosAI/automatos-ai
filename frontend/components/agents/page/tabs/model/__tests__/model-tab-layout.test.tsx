@@ -15,7 +15,7 @@ import { loadModelTab, renderModelTab, unloadModelTab, type Detail } from './mod
 
 const API_AGENT = { runtime: 'api' }
 const CLI_AGENT = { runtime: 'cli', provider: 'claude', working_directory: '/w' }
-/** The main column's cap when it has no side (`tab-layout.tsx`). */
+/** The main column's cap when it has no side (`components/shared/page/columns.tsx`). */
 const MAIN_ALONE_CAP = 'max-w-[48rem]'
 const GROUPS = {
   enabled: ['data'],

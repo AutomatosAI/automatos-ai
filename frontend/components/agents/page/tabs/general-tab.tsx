@@ -10,7 +10,7 @@
 import { useWorkspace } from '@/components/workspace-provider'
 import { useAgentPage } from '../agent-page-context'
 import { useSettingsDraft } from '../draft/settings-draft'
-import { TabColumns } from '../tab-layout'
+import { TabColumns } from '@/components/shared/page/columns'
 import { AboutFields } from './general/about-fields'
 import { DeleteSection } from './general/delete-section'
 import { FactsSection } from './general/facts-section'

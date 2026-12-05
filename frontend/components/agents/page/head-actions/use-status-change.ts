@@ -12,7 +12,7 @@ import { useCallback, useState } from 'react'
 
 import { useUpdateAgentConfig } from '@/hooks/use-agent-api'
 import { apiClient } from '@/lib/api-client'
-import { refusalOf } from '../draft/draft-model'
+import { refusalOf } from '@/components/shared/page/draft/draft-model'
 import { statusNotChanged } from './head-actions-copy'
 import { STORED_STATUS, inProgressCountOf, tasksInProgressPath } from './status-model'
 import type { StatusChoice } from './status-model'

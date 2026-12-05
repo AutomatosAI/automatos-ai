@@ -42,7 +42,7 @@ VOICE_LIVE_PLAN_REQUIRED = "voice_live_plan_required"
 VOICE_LIVE_PLAN_REQUIRED_MESSAGE = "Auto Live isn't on this workspace's plan"
 
 PLATFORM_DISABLED = "Auto Live is switched off platform-wide"
-NOT_ARMED = "Auto Live is not armed — Retell credentials are missing in Settings → System Settings → Voice"
+NOT_ARMED = "Auto Live is not armed — Retell credentials are missing in Settings → Voice"
 WORKSPACE_NOT_FOUND = "Workspace not found"
 WORKSPACE_DISABLED = "Auto Live is not enabled for this workspace"
 CHAT_NOT_VALID = "chat_id is not a valid chat"

@@ -153,5 +153,5 @@ never claims them.
 - The last check is held per workspace (per worker) for the `readiness_check` window; `GET` answers it while held.
   `POST /api/readiness/check` is limited to 3 per workspace per minute (`core/security/rate_limiter.py`), counted in
   Redis; over it is 429 `checked_recently` with `Retry-After`.
-- `fix.href` is always an app path in Settings. On the local edition `detail` adds the host and latency; the
+- `fix.href` is always an app path (`/settings/<section>`, from `core/settings_links.py`). On the local edition `detail` adds the host and latency; the
   hosted edition never does.

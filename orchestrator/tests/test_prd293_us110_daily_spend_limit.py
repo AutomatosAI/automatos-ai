@@ -1,24 +1,31 @@
 """PRD-293 US-110: no install is stopped by a daily spend limit nobody set.
 
-* The guard reads ``llm_cost_audit.spend_ceiling_usd``, then ``SPEND_CEILING_USD``, and nothing else.
-  With nothing set there is no limit and nothing is stopped; a value on the row stops at that value;
-  the environment's value applies when the row holds none; ``daily_budget_alert_usd`` is never read.
+* The guard reads ``llm_cost_audit.spend_ceiling_usd`` through the settings resolver, in PRD-293 D24's
+  order: a value set here, then ``SPEND_CEILING_USD``, and nothing else. With nothing set there is no
+  limit and nothing is stopped; a value set here stops at that value; the environment's value applies
+  when none is set here; ``daily_budget_alert_usd`` is never read. A value set here that is not a finite
+  number is no limit, logged as a warning naming the key.
+* A save of the limit (the system-settings routes and Auto's settings tool, both through the resolver's
+  ``write_refusal``) refuses ``nan``, ``inf``, a negative number and anything else that is not a number,
+  with a 422 and one sentence.
 * The seed holds ``spend_ceiling_usd`` with no limit and no ``daily_budget_alert_usd``.
 * ``GET /api/kpi/daily-spend`` answers a system admin with the limit in force, where it comes from,
   the workspace's spend so far in the spend day and when that day ends; it refuses everyone else.
 
-PURE: no database (the settings read, the ledger and the database are stand-ins).
+PURE: no database (the resolver, the ledger and the database are stand-ins; the guard's reads of real
+rows are in ``test_prd293_us202_limits``).
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
-import core.llm.manager as llm_manager
 import core.seeds.seed_system_settings as seed_module
 from config import config
+from core.settings_register import resolver
 from core.auth.super_admin import SYSTEM_ADMIN_ONLY
 from services import credit_watch, daily_spend_guard
 from services.daily_spend_guard import SOURCE_ENVIRONMENT, SOURCE_SETTING, SpendLimit
@@ -41,16 +48,22 @@ SPENT = 30.0
 
 @pytest.fixture
 def settings(monkeypatch) -> SimpleNamespace:
-    """The install's stored settings (empty: nothing set) and every key the guard asks for;
-    the environment's limit is unset and today's spend is ``SPENT``."""
+    """The values set here (``stored``, empty: nothing set) and every key the guard asks the resolver
+    for; the environment's limit is unset and today's spend is ``SPENT``. The resolver answers as its
+    contract says: a value set here, else the environment's value the reader passes."""
     stored: dict = {}
     asked: list = []
 
-    def _get(category, key, default=None):
+    def _value(category, key, env_value, default):
         asked.append((category, key))
-        return stored.get((category, key), default)
+        return stored.get((category, key), env_value)
 
-    monkeypatch.setattr(llm_manager, "get_system_setting", _get)
+    def _source(category, key):
+        asked.append((category, key))
+        return resolver.SOURCE_HERE if (category, key) in stored else resolver.SOURCE_DEFAULT
+
+    monkeypatch.setattr(resolver, "setting_value", _value)
+    monkeypatch.setattr(resolver, "source_of", _source)
     monkeypatch.setattr(config, "SPEND_CEILING_USD", 0)
     monkeypatch.setattr(daily_spend_guard, "spent_today_usd", lambda db, workspace_id: SPENT)
     monkeypatch.setattr(credit_watch, "_schedule_check", lambda workspace_id: None)
@@ -102,19 +115,89 @@ def test_zero_on_the_row_is_no_limit_and_the_environment_is_not_consulted(settin
     assert _refused() is False
 
 
-def test_a_row_that_is_not_a_number_leaves_the_limit_to_the_environment(settings):
+@pytest.mark.parametrize("stored", ["nan", "inf", "-inf", "1e400", "twenty"])
+def test_a_value_set_here_that_is_not_a_finite_number_is_no_limit_and_is_logged(settings, caplog, stored):
+    settings.stored[(CATEGORY, LIMIT_KEY)] = stored
+    with caplog.at_level(logging.WARNING, logger=daily_spend_guard.logger.name):
+        assert daily_spend_guard.spend_limit() == SpendLimit(usd=0.0, source=None)
+        assert _refused() is False
+    assert f"{CATEGORY}.{LIMIT_KEY}" in caplog.text
+
+
+def test_an_empty_value_set_here_is_not_logged(settings, caplog):
+    settings.stored[(CATEGORY, LIMIT_KEY)] = "  "
+    with caplog.at_level(logging.WARNING, logger=daily_spend_guard.logger.name):
+        assert daily_spend_guard.spend_limit() == SpendLimit(usd=0.0, source=None)
+    assert f"{CATEGORY}.{LIMIT_KEY}" not in caplog.text
+
+
+def test_a_value_set_here_that_is_not_a_number_leaves_the_environments_limit_and_its_source(settings, monkeypatch):
+    monkeypatch.setattr(config, "SPEND_CEILING_USD", 10.0)
     settings.stored[(CATEGORY, LIMIT_KEY)] = "twenty"
-    assert daily_spend_guard.spend_limit() == SpendLimit(usd=0.0, source=None)
-    assert _refused() is False
+    assert daily_spend_guard.spend_limit() == SpendLimit(usd=10.0, source=SOURCE_ENVIRONMENT)
 
 
-def test_a_failed_read_stops_nothing(settings, monkeypatch):
-    def _fails(*_args, **_kwargs):
+class _OneRow:
+    """A session that answers every query with one row: the settings tool finds its setting, no database."""
+
+    def __init__(self, row):
+        self._row = row
+
+    def query(self, *_models):
+        return self
+
+    def filter(self, *_criteria):
+        return self
+
+    def first(self):
+        return self._row
+
+    def rollback(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize("value", ["nan", "NaN", "inf", "-inf", "Infinity", "1e400", "-1", "twenty"])
+def test_a_save_of_a_spend_limit_that_is_not_a_number_of_0_or_more_is_refused(value, monkeypatch):
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from api import system_settings as settings_api
+    from modules.tools.discovery import handlers_workspace as tools
+
+    monkeypatch.setattr(config, "SETTINGS_ENVIRONMENT_LOCK", False)
+    refusal = resolver.write_refusal(CATEGORY, LIMIT_KEY, value)
+    assert refusal is not None and refusal.status_code == 422 and refusal.message
+    with pytest.raises(HTTPException) as refused:
+        settings_api._refuse_write(CATEGORY, LIMIT_KEY, value)
+    assert (refused.value.status_code, refused.value.detail) == (422, refusal.message)
+    row = SimpleNamespace(category=CATEGORY, key=LIMIT_KEY, value="", is_sensitive=False)
+    by_tool = asyncio.run(tools.update_system_setting(_OneRow(row), "ws-1", {
+        "category": CATEGORY, "key": LIMIT_KEY, "value": value}))
+    assert by_tool == {"success": False, "error": refusal.message, "status_code": 422}
+    assert row.value == ""
+
+
+@pytest.mark.parametrize("value", ["", "  ", "0", "25", " 12.50 "])
+def test_a_spend_limit_that_is_empty_or_a_number_of_0_or_more_may_be_saved(value, monkeypatch):
+    monkeypatch.setattr(config, "SETTINGS_ENVIRONMENT_LOCK", False)
+    assert resolver.write_refusal(CATEGORY, LIMIT_KEY, value) is None
+
+
+def test_a_failed_read_stops_nothing(monkeypatch):
+    def _fails():
         raise RuntimeError("the database is away")
 
-    monkeypatch.setattr(llm_manager, "get_system_setting", _fails)
-    assert daily_spend_guard.spend_limit() == SpendLimit(usd=0.0, source=None)
-    assert _refused() is False
+    monkeypatch.setattr(resolver, "_session_scope", _fails)
+    monkeypatch.setattr(config, "SPEND_CEILING_USD", 0)
+    monkeypatch.setattr(daily_spend_guard, "spent_today_usd", lambda db, workspace_id: SPENT)
+    monkeypatch.setattr(credit_watch, "_schedule_check", lambda workspace_id: None)
+    resolver.forget()
+    try:
+        assert daily_spend_guard.spend_limit() == SpendLimit(usd=0.0, source=None)
+        assert _refused() is False
+    finally:
+        resolver.forget()
 
 
 def test_the_old_alert_row_is_never_read(settings):

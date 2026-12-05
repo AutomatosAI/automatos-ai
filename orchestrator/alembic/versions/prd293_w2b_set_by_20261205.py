@@ -28,13 +28,13 @@ A database ``create_all`` built already holds every column: ``ADD COLUMN IF NOT 
 second run changes nothing. The downgrade drops only the six columns this revision adds, with ``IF EXISTS``.
 
 Revision ID: prd293_w2b_set_by_20261205
-Revises: prd293_w1_spend_limit_20261205
+Revises: prd293_w2_rerank_key_20261205
 Create Date: 2026-12-05
 """
 from alembic import op
 
 revision = "prd293_w2b_set_by_20261205"
-down_revision = "prd293_w1_spend_limit_20261205"
+down_revision = "prd293_w2_rerank_key_20261205"
 branch_labels = None
 depends_on = None
 

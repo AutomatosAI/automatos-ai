@@ -37,11 +37,24 @@ def job_id(workspace_id: Any) -> str:
     return f"{JOB_PREFIX}{workspace_id}"
 
 
+def _as_block(block: Any) -> Dict[str, Any]:
+    """A copy of a stored heartbeat block, or an empty block when it is missing or not an object."""
+    return dict(block) if isinstance(block, dict) else {}
+
+
 def saved_block(settings: Any) -> Dict[str, Any]:
     """The heartbeat block a workspace's settings hold, or an empty block."""
     orchestrator = settings.get("orchestrator") if isinstance(settings, dict) else None
-    block = orchestrator.get("heartbeat") if isinstance(orchestrator, dict) else None
-    return dict(block) if isinstance(block, dict) else {}
+    return _as_block(orchestrator.get("heartbeat") if isinstance(orchestrator, dict) else None)
+
+
+def _saved_blocks(db: Any) -> Dict[str, Dict[str, Any]]:
+    """Every workspace's heartbeat block by workspace id, reading only ``settings -> 'orchestrator'
+    -> 'heartbeat'`` from the database, never the rest of a workspace's settings."""
+    from core.models.workspaces import Workspace
+
+    heartbeat = Workspace.settings["orchestrator"]["heartbeat"].label("heartbeat")
+    return {str(row.id): _as_block(row.heartbeat) for row in db.query(Workspace.id, heartbeat).all()}
 
 
 def read_saved_block(workspace_id: str) -> Optional[Dict[str, Any]]:
@@ -125,11 +138,9 @@ class OrchestratorHeartbeatSchedule:
     def reconcile(self, db: Any) -> Dict[str, int]:
         """Make this process's ``orch_hb_*`` jobs match every workspace's saved block. A job
         whose workspace is gone is removed. Changes nothing where no scheduler runs."""
-        from core.models.workspaces import Workspace
-
         if not self._runs_here():
             return {outcome: 0 for outcome in OUTCOMES}
-        saved = {str(row.id): saved_block(row.settings) for row in db.query(Workspace.id, Workspace.settings).all()}
+        saved = _saved_blocks(db)
         desired = {**{ws_id: {} for ws_id in self._scheduled_workspaces()}, **saved}
         outcomes = [self.sync(ws_id, block) for ws_id, block in desired.items()]
         counts = {outcome: outcomes.count(outcome) for outcome in OUTCOMES}

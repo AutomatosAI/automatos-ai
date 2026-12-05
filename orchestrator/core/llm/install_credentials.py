@@ -314,7 +314,7 @@ def warn_of_keys_kept_elsewhere() -> None:
         logger.warning(
             "The install has no stored %s key of its own: %d credential(s) of its name are in another "
             "workspace, and the install reads only its own workspace's. A system admin saves the key again "
-            "in System Settings.", registry.get_spec(slug).label, count)
+            "in Settings → Models.", registry.get_spec(slug).label, count)
 
 
 __all__ = [

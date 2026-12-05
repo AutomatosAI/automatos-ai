@@ -3,6 +3,7 @@
  * card Auto draws in chat. Where the server sends a sentence (the provider's own words on a refused key, the
  * save's follow-up), the card shows the server's sentence; this file holds the rest.
  */
+import { SETTINGS_MODELS_PATH } from '@/lib/settings/models-links'
 
 // Onboarding's framing, where the person picks the provider
 export const KEEP_AUTO_RUNNING = 'Keep Auto running on your business'
@@ -11,8 +12,9 @@ export const RECOMMENDED_OPENROUTER = 'Recommended: OpenRouter — one key, ever
 export const HOW_TO_GET_OPENROUTER_KEY = 'How to get an OpenRouter key'
 export const OPENROUTER_KEYS_URL = 'https://openrouter.ai/keys'
 export const OTHER_PROVIDERS = 'I already use another provider (OpenAI, Anthropic, Google, NVIDIA…)'
-export const PREFER_SETTINGS = 'Prefer Settings → Credentials?'
-export const SETTINGS_HREF = '/settings'
+// PRD-293 §4.3: a model key is added on Settings → Models, at that section's own address.
+export const PREFER_SETTINGS = 'Prefer Settings → Models?'
+export const SETTINGS_HREF = SETTINGS_MODELS_PATH
 export const MAYBE_LATER = 'Maybe later'
 export const CATALOG_UNLOCKED = 'Your full model catalog is unlocked.'
 export const RECOMMENDED_PROVIDER = 'openrouter'

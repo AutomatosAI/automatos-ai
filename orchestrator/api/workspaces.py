@@ -595,7 +595,7 @@ def save_socials_settings(
 _VALID_PERSONALITY_MODES = {"friendly", "professional", "technical", "custom"}
 _VALID_COMMUNICATION_STYLES = {"concise", "balanced", "detailed"}
 _VALID_PROACTIVE_LEVELS = {"silent", "notify", "act_notify", "autonomous"}
-_VALID_THINKING_LEVELS = {"off", "minimal", "low", "medium", "high"}
+_VALID_THINKING_LEVELS = {"off", "low", "medium", "high"}  # the dial (core.llm.reasoning_request.THINKING_LEVELS)
 _VALID_HEARTBEAT_INTERVALS = {15, 30, 60, 120, 240, 480, 1440, 10080}
 
 _ORCHESTRATOR_DEFAULTS = {
@@ -603,7 +603,7 @@ _ORCHESTRATOR_DEFAULTS = {
     "custom_soul": "",  # the Auto row's soul (_resolve_persona_view), never a stored setting
     "communication_style": "balanced",
     "proactive_level": "notify",
-    "thinking_level": "medium",
+    "thinking_level": "off",  # PRD-293 D23: thinking raises spend, so nobody gets it without choosing it
     "preferred_channel": "in_app",
     "heartbeat": {
         "enabled": False,
@@ -791,7 +791,7 @@ def save_orchestrator_settings(
         "custom_soul": "You are a warm assistant...",
         "communication_style": "balanced",
         "proactive_level": "notify",
-        "thinking_level": "medium",
+        "thinking_level": "off",
         "heartbeat": {
             "enabled": true,
             "interval_minutes": 30,
