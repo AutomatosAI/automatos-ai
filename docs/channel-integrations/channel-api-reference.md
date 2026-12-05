@@ -90,6 +90,7 @@ Sources: [frontend/components/settings/ChannelsSettingsTab.tsx:176-181](), [orch
 - **Dependencies:** `get_request_context_hybrid` supplies `RequestContext`; `get_db` supplies the SQLAlchemy session [orchestrator/api/channels.py:177-181]().
 - **Purpose:** Lists channel connections for the current workspace. The handler documentation states that status is reconciled against `ChannelManager` at read time [orchestrator/api/channels.py:182-188]().
 - **Runtime check:** `ChannelManager.is_running()` checks whether an adapter is loaded and running; its documentation identifies it as a source used by `GET /api/channels` status reconciliation [orchestrator/channels/manager.py:176-187]().
+- **Webhook address:** each connection's `webhook_url` is given to the workspace's owners and admins (`workspace:manage`); it is `null` for every other role [orchestrator/core/auth/workspace_permission.py]().
 
 Sources: [orchestrator/api/channels.py:177-188](), [orchestrator/channels/manager.py:176-187]()
 

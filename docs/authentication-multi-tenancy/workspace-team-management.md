@@ -100,7 +100,7 @@ The response includes workspace identity, plan and limits, the resolved workspac
 | `exposure` | Local-edition exposure or exposure derived from the workspace plan. [orchestrator/api/workspaces.py:115-135]() |
 | `onboarding` | Server-side snapshot produced by `public_snapshot(workspace)`. [orchestrator/api/workspaces.py:136-141]() |
 | `socials`, `voice_live` | Workspace-related feature state. [orchestrator/api/workspaces.py:142-147]() |
-| `webhook_url`, `webhook_key` | URL and key associated with the workspace webhook. [orchestrator/api/workspaces.py:89-96]()[orchestrator/api/workspaces.py:148-150]() |
+| `webhook_url`, `webhook_key` | URL and key associated with the workspace webhook. Given to the workspace's owners and admins (`workspace:manage`); `null` for every other role. [orchestrator/services/workspace_view.py]()[orchestrator/core/auth/workspace_permission.py]() |
 | `settings` | Workspace settings passed through `masked_settings()`. [orchestrator/api/workspaces.py:98-100]()[orchestrator/api/workspaces.py:150]() |
 | `ai_providers` | Provider information read for the workspace; the route comments specify that a failed read may yield `null`. [orchestrator/api/workspaces.py:151-154]() |
 

@@ -26,6 +26,7 @@ import logging
 from config import config as app_config
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from api.system_health_checks import component_health, host_metrics, overall_status
 from api.system_metrics_report import analytics_sections, history, host_snapshot
@@ -49,7 +50,10 @@ def _validate_system_config_value(config_key: str, config_value: Any) -> None:
         )
 
 # System Configuration endpoints
-@router.post("/config", response_model=SystemConfigResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+# One row for each key serves the whole install, so a write is a system admin's, as the other
+# install-wide settings are (api/system_settings.py), on top of the workspace permission.
+INSTALL_CONFIG_WRITE = [Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin)]
+@router.post("/config", response_model=SystemConfigResponse, dependencies=INSTALL_CONFIG_WRITE)
 def create_system_config(config_data: SystemConfigCreate, ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)):
     """Create or update system configuration"""
     try:
@@ -177,7 +181,7 @@ def get_system_config(config_key: str, ctx: RequestContext = Depends(get_request
         logger.error(f"Error getting system config {config_key}: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
-@router.put("/config/{config_key}", response_model=SystemConfigResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.put("/config/{config_key}", response_model=SystemConfigResponse, dependencies=INSTALL_CONFIG_WRITE)
 def update_system_config(
     config_key: str, 
     config_data: SystemConfigCreate, 
