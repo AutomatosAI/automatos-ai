@@ -23,6 +23,8 @@ export const NOTE_MAX_CHARS = 500
 
 /** How often a run that is queued or running is read again. */
 export const RUN_POLL_MS = 2_500
+/** How many failed reads in a row a run under way is tried again before following stops and says so. */
+export const RUN_POLL_RETRIES = 3
 
 export const NOT_FOUND_STATUS = 404
 export const CONFLICT_STATUS = 409

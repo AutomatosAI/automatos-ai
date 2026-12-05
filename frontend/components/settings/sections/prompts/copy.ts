@@ -175,6 +175,8 @@ export const RUN_WORDS: Readonly<Record<PromptTestRunSummary['state'], string>> 
 export const RUN_NOT_FOUND = 'That test run was not found.'
 export const RUN_LOADING = 'Reading the test run…'
 export const RUN_READ_FAILED = 'The test run did not load.'
+export const RUN_FOLLOW_STALLED =
+  'The run could not be read again after several tries, so what is shown may be out of date. The run itself goes on.'
 export const RUN_TITLE = 'Test result'
 export const RUN_ACTIVE_LINE = 'The run is under way. This page reads it again by itself.'
 export const CASES_TITLE_RESULT = 'Cases'

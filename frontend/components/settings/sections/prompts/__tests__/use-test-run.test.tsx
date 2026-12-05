@@ -1,6 +1,7 @@
 /**
  * PRD-294 §4.5 (US-207) — a test run that is queued or running is read again every RUN_POLL_MS; reading stops when
- * it is done or failed, when the screen goes away, and when another prompt's run is opened.
+ * it is done or failed, when the screen goes away, and when another prompt's run is opened. A read that fails while
+ * the run is followed is tried again, up to RUN_POLL_RETRIES times in a row, then following stops and says so.
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -15,7 +16,7 @@ vi.mock('@/lib/api/system-prompts', () => ({
 }))
 
 import type { PromptTestRun } from '@/lib/api/system-prompts'
-import { RUN_POLL_MS } from '../prompt-model'
+import { RUN_POLL_MS, RUN_POLL_RETRIES } from '../prompt-model'
 import { useTestRun } from '../use-test-run'
 import { runWith } from './prompts-fixtures'
 
@@ -96,5 +97,40 @@ describe('useTestRun', () => {
     await advance(RUN_POLL_MS)
     expect(api.getTestRun).not.toHaveBeenCalled()
     expect(result.current.read).toEqual({ kind: 'none' })
+  })
+
+  it('tries a failed read again and keeps following the run', async () => {
+    const down = Object.assign(new Error('Service unavailable'), { status: 503 })
+    api.getTestRun.mockResolvedValueOnce(run('running')).mockRejectedValueOnce(down).mockResolvedValueOnce(run('running'))
+      .mockResolvedValue(run('done'))
+    const { result } = renderHook(() => useTestRun('p1', 'r1'), { wrapper })
+
+    await advance(0)
+    await advance(RUN_POLL_MS)
+    expect(result.current.read).toMatchObject({ kind: 'ready', run: { state: 'running' } })
+    expect(result.current.stalled).toBe(false)
+    await advance(RUN_POLL_MS * 2)
+    expect(api.getTestRun).toHaveBeenCalledTimes(4)
+    expect(result.current.read).toMatchObject({ kind: 'ready', run: { state: 'done' } })
+  })
+
+  it('stops after RUN_POLL_RETRIES failed reads in a row, says so, keeps the last answer, and Retry follows again', async () => {
+    const down = Object.assign(new Error('Service unavailable'), { status: 503 })
+    api.getTestRun.mockResolvedValueOnce(run('running')).mockRejectedValue(down)
+    const { result } = renderHook(() => useTestRun('p1', 'r1'), { wrapper })
+
+    await advance(0)
+    await advance(RUN_POLL_MS * (RUN_POLL_RETRIES + 1))
+    expect(api.getTestRun).toHaveBeenCalledTimes(RUN_POLL_RETRIES + 2)
+    expect(result.current.stalled).toBe(true)
+    expect(result.current.read).toMatchObject({ kind: 'ready', run: { state: 'running' } })
+    await advance(RUN_POLL_MS * 4)
+    expect(api.getTestRun).toHaveBeenCalledTimes(RUN_POLL_RETRIES + 2)
+
+    api.getTestRun.mockResolvedValue(run('done'))
+    act(() => { result.current.retry() })
+    await advance(0)
+    expect(result.current.stalled).toBe(false)
+    expect(result.current.read).toMatchObject({ kind: 'ready', run: { state: 'done' } })
   })
 })

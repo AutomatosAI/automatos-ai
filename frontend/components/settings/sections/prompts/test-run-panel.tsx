@@ -6,14 +6,15 @@
  * by `useTestRun`); a failed run says its one sentence. A run that is not this prompt's says "not found". It says
  * who started the run (a name, or "the system"). A re-test of the live text (its draft and live version are the
  * same) reads as a test of the live version on its model route, with that version's passed and failed counts and
- * one answer per case.
+ * one answer per case. When reading a run under way kept failing, it says so, with Retry, above the last answer.
  */
 import { SettingsCard } from '@/components/settings/parts/settings-card'
 import type { PromptTestRun } from '@/lib/api/system-prompts'
 
 import { CaseResult } from './case-result'
 import {
-  CASES_RESULT_LINE, CASES_TITLE_RESULT, COST_FACT, RUN_ACTIVE_LINE, RUN_LOADING, RUN_NOT_FOUND, RUN_READ_FAILED, RUN_TITLE,
+  CASES_RESULT_LINE, CASES_TITLE_RESULT, COST_FACT, RUN_ACTIVE_LINE, RUN_FOLLOW_STALLED, RUN_LOADING, RUN_NOT_FOUND,
+  RUN_READ_FAILED, RUN_TITLE,
   RUN_WORDS, STAT_CASES, STAT_CHANGED, STAT_FAILED, STAT_PASSED, STAT_SAME, liveRetestLine, liveTotals, routeWords, runLine,
   runTotals, startedByLine,
 } from './copy'
@@ -107,6 +108,7 @@ export function TestRunPanel({ state, promptName }: TestRunPanelProps) {
   if (read.kind === 'failed') return <FailedLine text={RUN_READ_FAILED} onRetry={state.retry} testId="test-run-failed" />
   return (
     <div className="flex flex-col gap-4" data-testid="test-run">
+      {state.stalled && <FailedLine text={RUN_FOLLOW_STALLED} onRetry={state.retry} testId="test-run-stalled" />}
       <RunHead run={read.run} promptName={promptName} />
       <RunCases run={read.run} />
     </div>
