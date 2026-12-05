@@ -41,6 +41,9 @@ WS = uuid4()
 BACKEND = "https://api.example.test"
 PREVIEW = "/api/workspaces/current/webhook-address/replace-preview"
 REPLACE = "/api/workspaces/current/webhook-address/replace"
+# The one route here that needs a fresh sign-in on the hosted edition (test_prd261_c1_wire.py holds the
+# whole app to the routes that carry step-up).
+WEBHOOK_ADDRESS_STEP_UP_ROUTES = {("POST", REPLACE)}
 MANAGE = "workspace:manage"
 OUTCOME = {"id": "c1", "platform": "slack", "name": "Slack", "outcome": "must_reconnect", "note": "Copy it."}
 

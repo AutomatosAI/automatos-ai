@@ -171,7 +171,9 @@ SWEPT_MODULES = [
     "core/monitoring/automatos_alerts.py",
     "core/database/database.py",
     "api/wizard.py",
-    "api/channels.py",
+    # PRD-293 US-409: the channels routes' one config read, the public API host a webhook address is built
+    # on, moved from api/channels.py to the service that builds the address (the routes read no config now).
+    "services/workspace_webhook_address.py",
     # PRD-251 S0.1: the Socials switches read config, never the environment.
     "modules/socials/settings.py",
 ]

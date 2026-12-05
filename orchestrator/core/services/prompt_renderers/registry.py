@@ -10,7 +10,12 @@ from types import MappingProxyType
 from typing import Any, Awaitable, Callable, Mapping
 
 from core.services.prompt_contracts.case_input import AUTO_SECTION_SLUGS
-from core.services.prompt_renderers import harness, missions, reviews, routing, summaries, workspace_content
+import core.services.prompt_renderers.harness as harness
+import core.services.prompt_renderers.missions as missions
+import core.services.prompt_renderers.reviews as reviews
+import core.services.prompt_renderers.routing as routing
+import core.services.prompt_renderers.summaries as summaries
+import core.services.prompt_renderers.workspace_content as workspace_content
 from core.services.prompt_renderers.auto_chat import render_auto_section
 from core.services.prompt_renderers.call import RenderedCall, RenderError, checked_input
 
