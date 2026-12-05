@@ -6,11 +6,11 @@
 The following files were used as context for generating this wiki page:
 
 - [frontend/components/__tests__/prd264-voice-ai-label.test.tsx](frontend/components/__tests__/prd264-voice-ai-label.test.tsx)
-- [frontend/components/settings/SettingsPanel.tsx](frontend/components/settings/SettingsPanel.tsx)
+- [frontend/lib/settings/sections.ts](frontend/lib/settings/sections.ts)
+- [frontend/components/settings/shell/use-settings-person.ts](frontend/components/settings/shell/use-settings-person.ts)
 - [frontend/components/settings/SystemLLMSettingsTab.tsx](frontend/components/settings/SystemLLMSettingsTab.tsx)
 - [frontend/components/settings/WorkspaceVoiceLiveCard.tsx](frontend/components/settings/WorkspaceVoiceLiveCard.tsx)
-- [frontend/components/settings/__tests__/settings-panel-edition.test.tsx](frontend/components/settings/__tests__/settings-panel-edition.test.tsx)
-- [frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx](frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx)
+- [frontend/lib/settings/__tests__/sections.test.ts](frontend/lib/settings/__tests__/sections.test.ts)
 - [frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx](frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx)
 - [frontend/components/workspace-provider.tsx](frontend/components/workspace-provider.tsx)
 - [orchestrator/alembic/versions/prd_workspace_models_backfill.py](orchestrator/alembic/versions/prd_workspace_models_backfill.py)
@@ -167,9 +167,9 @@ Sources: [orchestrator/core/auth/hybrid.py:134-190](), [orchestrator/api/workspa
 
 The workspace response distinguishes a per-workspace role from the user’s system role: the endpoint returns `role`, resolving it through `resolve_workspace_role` for the applicable request context. It also returns the workspace plan and plan-derived exposure information, with local-edition exposure handled separately. For role gates, plan enforcement, trial ledger behavior, and bootstrap mode, see [Admin Access Control & Plan Tiers](#17.4). [orchestrator/api/workspaces.py:101-114](), [orchestrator/api/workspaces.py:118-141]()
 
-The settings UI also uses system-role state to gate the System Settings tab, and applies an explicit local-edition tab allowlist. See the child page for the full authorization model and its backend gates. [frontend/components/settings/SettingsPanel.tsx:59-73](), [frontend/components/settings/SettingsPanel.tsx:75-99]()
+The Settings page decides which sections a person has from three facts: the role in the open workspace (owners and admins change the Workspace and Connections sections, editors and viewers read them, and Credentials, Billing and the Developer group are for owners and admins only), whether the person is the install's operator (`useSystemRole().isAdmin`, which gives the Platform group), and the edition (Billing on the hosted edition, the Developer group on the hosted and enterprise editions, Session mode on the local edition). Edition gates never use a role. See the child page for the full authorization model and its backend gates. [frontend/lib/settings/sections.ts](), [frontend/components/settings/shell/use-settings-person.ts]()
 
-Sources: [orchestrator/api/workspaces.py:101-114](), [orchestrator/api/workspaces.py:118-141](), [frontend/components/settings/SettingsPanel.tsx:59-73](), [frontend/components/settings/SettingsPanel.tsx:75-99]()
+Sources: [orchestrator/api/workspaces.py:101-114](), [orchestrator/api/workspaces.py:118-141](), [frontend/lib/settings/sections.ts](), [frontend/components/settings/shell/use-settings-person.ts]()
 
 ---
 
@@ -183,9 +183,9 @@ Sources: [orchestrator/core/auth/hybrid.py:14-24](), [orchestrator/api/workspace
 
 ## 17.6 Billing, Credits & Metering
 
-The workspace endpoint exposes plan information and computes an exposure profile based on the edition and workspace plan. The settings panel includes Billing among the hosted-edition tabs, while its local-edition tab allowlist omits Billing. A voice-call mint path also checks plan eligibility and credits before proceeding. For the billing service, credit ledger, metering, alerts, and out-of-credit behavior, see [Billing, Credits & Metering](#17.6). [orchestrator/api/workspaces.py:118-141](), [frontend/components/settings/SettingsPanel.tsx:53-73](), [frontend/components/settings/SettingsPanel.tsx:79-99](), [orchestrator/modules/voice/mint.py:105-128]()
+The workspace endpoint exposes plan information and computes an exposure profile based on the edition and workspace plan. The Settings page has a Billing section on the hosted edition only, for workspace owners and admins; the local and enterprise editions have none. A voice-call mint path also checks plan eligibility and credits before proceeding. For the billing service, credit ledger, metering, alerts, and out-of-credit behavior, see [Billing, Credits & Metering](#17.6). [orchestrator/api/workspaces.py:118-141](), [frontend/lib/settings/sections.ts](), [orchestrator/modules/voice/mint.py:105-128]()
 
-Sources: [orchestrator/api/workspaces.py:118-141](), [frontend/components/settings/SettingsPanel.tsx:53-73](), [frontend/components/settings/SettingsPanel.tsx:79-99](), [orchestrator/modules/voice/mint.py:105-128]()
+Sources: [orchestrator/api/workspaces.py:118-141](), [frontend/lib/settings/sections.ts](), [orchestrator/modules/voice/mint.py:105-128]()
 
 ---
 

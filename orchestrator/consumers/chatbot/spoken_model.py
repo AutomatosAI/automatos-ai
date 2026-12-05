@@ -28,6 +28,10 @@ A lean turn's request may name its model instead, from the agent's allow-list
 (``consumers.chatbot.lean_request``). It moves the same way, held to the agent's policy (not
 Auto's seat), and stays on the agent's own model for the same reasons, said once at info.
 
+PRD-293 US-204: the spoken model's thinking level is Off, always, and its output budget is the
+agent's own, never the one Auto's level enlarged. A requested model keeps the agent's level, its
+budget derived for that model.
+
 Every turn logs the model it answers on: the id, never the person's words.
 """
 from __future__ import annotations
@@ -47,6 +51,8 @@ TURN_MODEL_LOG = "[chat] turn model=%s spoken=%s"
 STAYS_LOG = "[%s] %s not used (%s): the turn answers on the agent's model %s"
 # The spoken model is held to Auto's seat: the quick ask and Auto Live both talk to Auto.
 ORCHESTRATOR_SEAT = True
+# The label a spoken turn's move is logged under; a spoken turn never waits on thinking.
+SPOKEN_LABEL = "spoken"
 
 Stream = Callable[..., AsyncGenerator[Any, None]]
 
@@ -76,7 +82,7 @@ async def spoken_turn_runtime(factory: Any, runtime: Any, workspace_id: Any) -> 
     that model on the key that pays for it. ``runtime`` itself when the turn can't use it (off,
     already on it, or the reason logged once at info)."""
     return await runtime_on(factory, runtime, workspace_id, spoken_model(),
-                            orchestrator_seat=ORCHESTRATOR_SEAT, label="spoken")
+                            orchestrator_seat=ORCHESTRATOR_SEAT, label=SPOKEN_LABEL)
 
 
 async def runtime_on(factory: Any, runtime: Any, workspace_id: Any, wanted: Any, *,
@@ -98,7 +104,8 @@ async def runtime_on(factory: Any, runtime: Any, workspace_id: Any, wanted: Any,
     if reason:
         logger.info(STAYS_LOG, label, model, reason, agent_model)
         return runtime
-    manager = _spoken_manager(factory, runtime, provider, model, resolved, workspace)
+    manager = await _turn_manager(factory, runtime, provider, model, resolved, workspace,
+                                  keeps_level=label != SPOKEN_LABEL)
     return dataclasses.replace(runtime, llm_manager=manager, is_byok=resolved.is_byok,
                                resolved_provider=resolved.provider or provider)
 
@@ -157,24 +164,30 @@ def _key_refusal(runtime: Any, provider: str, resolved: Any) -> Optional[str]:
     return None
 
 
-def _spoken_manager(factory: Any, runtime: Any, provider: str, model: str, resolved: Any, workspace: Any) -> Any:
-    """The spoken model's manager: the agent's settings and output budget, capped by the spoken
-    model's own ceiling, on the resolved key, booked to the agent and the workspace."""
+async def _turn_manager(factory: Any, runtime: Any, provider: str, model: str, resolved: Any, workspace: Any,
+                        *, keeps_level: bool) -> Any:
+    """The turn model's manager: the agent's settings and its own output budget (saved before any
+    thinking level enlarged it), capped by the turn model's own ceiling, on the resolved key, booked
+    to the agent and the workspace. PRD-293 US-204: a spoken turn's level is Off, always: a spoken
+    answer never waits on thinking. A requested model (``keeps_level``) keeps the agent's level, its
+    budget derived for that model (``with_thinking_level_async``, off the event loop)."""
     from core.llm import LLMConfig, LLMManager
     from core.llm.key_resolver import is_workload_identity
     from core.llm.providers import enum_for, workload_identity_region
+    from core.llm.reasoning_request import level_off_tokens, with_thinking_level_async
 
     agent = runtime.llm_manager.config
     ceiling = factory._model_ceiling(model, provider, workspace)  # PRD-285 §5.4: the row for its server
     llm_config = LLMConfig(
         provider=enum_for(provider), model=model, base_url=workload_identity_region(provider),  # PRD-278 US-105
         temperature=agent.temperature,
-        max_tokens=factory._output_budget(agent.max_tokens, ceiling), output_ceiling=ceiling,
+        max_tokens=factory._output_budget(level_off_tokens(agent), ceiling), output_ceiling=ceiling,
         api_key=resolved.api_key, top_p=agent.top_p, frequency_penalty=agent.frequency_penalty,
         presence_penalty=agent.presence_penalty, stop=agent.stop, timeout=agent.timeout,
         workload_identity=is_workload_identity(resolved),
-        reasoning_effort=agent.reasoning_effort,
     )
+    if keeps_level:
+        llm_config = await with_thinking_level_async(llm_config, getattr(agent, "reasoning_effort", None))
     return LLMManager(config=llm_config, workspace_id=workspace, agent_id=runtime.agent_id,
                       is_byok=resolved.is_byok)
 

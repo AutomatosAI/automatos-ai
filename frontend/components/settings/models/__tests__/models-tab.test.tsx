@@ -58,10 +58,10 @@ import { INSTALL_DEFAULT, NOBODY_STOPPED, modelsRouteAnswer, setModelsWorld } fr
 
 const WAIT = { timeout: 3000 }
 
-function renderTab() {
+function renderTab({ readOnly = false }: { readOnly?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  return render(<ModelsTab />, { wrapper })
+  return render(<ModelsTab readOnly={readOnly} />, { wrapper })
 }
 
 function block(provider: string): Promise<HTMLElement> {
@@ -237,6 +237,19 @@ describe('All models', () => {
     const details = await waitFor(() => within(all).getByTestId('model-details'), WAIT)
     expect(details.textContent).toContain('Claude Haiku')
     expect(within(details).queryByRole('button', { name: /choose this model/i })).toBeNull()
+  })
+
+  it('a `model` parameter opens nothing for a person who reads the section only', async () => {
+    who.role = 'viewer'
+    nav.search = 'model=anthropic%3Aclaude-haiku'
+    renderTab({ readOnly: true })
+    const all = await waitFor(() => screen.getByTestId('all-models'), WAIT)
+
+    await waitFor(() => expect(within(all).getAllByTestId('model-row').length).toBe(2), WAIT)
+    // The same address opens the details for a manager within WAIT (above); here they never come.
+    await expect(waitFor(() => within(all).getByTestId('model-details'), { timeout: 1000 })).rejects.toThrow()
+    expect(within(all).getAllByTestId('model-row').length).toBe(2)
+    expect(screen.queryByTestId('linked-model-missing')).toBeNull()
   })
 
   it('a `model` parameter that names nothing listed says so', async () => {

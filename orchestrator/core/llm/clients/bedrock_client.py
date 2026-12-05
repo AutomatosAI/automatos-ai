@@ -43,6 +43,7 @@ from core.llm.reasoning_bedrock import converse_with_thinking
 
 from .base import BaseLLMProvider, LLMResponse, accepts_sampling_params, request_max_tokens, run_blocking
 from .bedrock_converse import answer, converse_messages, converse_tools, history_tools
+from .openai_compatible_client import DEFAULT_TIMEOUT_SECONDS
 
 try:
     import boto3
@@ -101,8 +102,8 @@ def runtime_client(api_key: Optional[str], secret_key: Optional[str], region: Op
 
     ``use_role``: the key resolver answered with the install's own role (PRD-278), the only
     case in which, with ``AWS_USE_WORKLOAD_IDENTITY`` on, the default chain is used.
-    ``extra``: a botocore ``Config`` merged over this one's (the embedding provider's time
-    limits and retries, PRD-278 US-501); None keeps the chat client's own.
+    ``extra``: a botocore ``Config`` merged over this one's: the chat client's read time limit,
+    the embedding provider's time limits and retries (PRD-278 US-501).
     ``chat``: a chat client, which reaches the default chain without the role only while
     ``BEDROCK_USES_ENVIRONMENT_CREDENTIALS`` is on (PRD-287 R7). The embedding client leaves it off.
     """
@@ -191,13 +192,22 @@ class BedrockProvider(BaseLLMProvider):
             raise ImportError("boto3 package not installed. Run: pip install boto3")
         self.model_id = self.config.model
         self.client = runtime_client(self.config.api_key, self.config.secret_key, self.config.base_url,
-                                     use_role=self.config.workload_identity, chat=True)
+                                     use_role=self.config.workload_identity, chat=True,
+                                     extra=Config(read_timeout=self._read_timeout()))
         logger.info(f"Initialized AWS Bedrock (Converse) client with model: {self.model_id}")
 
-    def _request(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict]]) -> Dict[str, Any]:
-        """The Converse request: messages, the system prompt, limits and tools."""
+    def _read_timeout(self) -> float:
+        """How long a call waits for its answer: the config's ``timeout``, else the model-call default
+        the OpenAI-compatible clients use. Not botocore's 60s, which a call with a thinking budget
+        can outlast (PRD-293)."""
+        return float(self.config.timeout) if self.config.timeout else DEFAULT_TIMEOUT_SECONDS
+
+    def _request(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict]],
+                 with_level: bool = False) -> Dict[str, Any]:
+        """The Converse request: messages, the system prompt, limits and tools. ``with_level``: the
+        request carries Auto's thinking level, and asks for the budget its level enlarged."""
         system, turns = converse_messages(messages)
-        inference: Dict[str, Any] = {"maxTokens": request_max_tokens(self.config)}
+        inference: Dict[str, Any] = {"maxTokens": request_max_tokens(self.config, with_level=with_level)}
         if accepts_sampling_params(self.model_id):
             inference["temperature"] = self.config.temperature
         request: Dict[str, Any] = {"modelId": self.model_id, "messages": turns, "inferenceConfig": inference}
@@ -213,7 +223,8 @@ class BedrockProvider(BaseLLMProvider):
         it reads the catalogue, so it stays here). Runs in the caller's thread, or the executor's
         (run_blocking)."""
         try:
-            response = converse_with_thinking(self.client.converse, self._request(messages, tools), self.config)
+            response = converse_with_thinking(
+                self.client.converse, lambda with_level: self._request(messages, tools, with_level), self.config)
         except ClientError as error:
             plain = _plain_error(error, self.model_id)
             if plain:

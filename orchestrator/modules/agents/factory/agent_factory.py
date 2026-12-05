@@ -27,7 +27,7 @@ from core.llm import LLMConfig, LLMManager
 from core.llm.defaults import DEFAULT_MAX_OUTPUT_TOKENS
 from core.llm.key_resolver import ResolvedKey, carries_calls, is_workload_identity, resolve_provider_key  # noqa: F401  # ResolvedKey: re-exported
 from core.llm.no_key import not_set_up_sentence
-from core.llm.reasoning_request import with_thinking_level
+from core.llm.reasoning_request import with_thinking_level_async
 from core.llm.providers import (
     model_is_deployment_name, platform_key_allowed, runs_on_workload_identity, stays_put, stored_provider_enum,
     workload_identity_region,
@@ -927,7 +927,7 @@ class AgentFactory:
         provider_str, model_id_str, resolved = await self._activation_key(
             llm_config_dict, db_agent.name, effective_ws_id,
         )
-        llm_config = with_thinking_level(LLMConfig(  # Auto's thinking level (PRD-293 US-204); others carry none
+        llm_config = await with_thinking_level_async(LLMConfig(  # Auto's level, off the loop (PRD-293 US-204)
             provider=stored_provider_enum(provider_str),
             model=model_id_str,
             base_url=workload_identity_region(provider_str),  # Bedrock's region; None leaves the client's

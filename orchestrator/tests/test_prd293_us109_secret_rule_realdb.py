@@ -213,6 +213,32 @@ def test_a_reset_with_nothing_to_change_records_nothing(db_session, admin, rows)
     assert len(_audits(db_session, admin.workspace_id)) == 1
 
 
+def test_a_reset_whose_record_cannot_be_written_is_not_made(db_session, admin, rows):
+    _bulk(db_session, admin, {"id": rows.plain, "value": "c"})
+    # A workspace that does not exist: the audit row's workspace reference cannot be written.
+    nowhere = SimpleNamespace(**{**vars(admin), "workspace_id": uuid.uuid4()})
+
+    with pytest.raises(HTTPException) as refused:
+        settings_api.reset_settings_to_defaults(category=rows.category, db=db_session, ctx=nowhere)
+
+    assert (refused.value.status_code, refused.value.detail) == (500, settings_api.RESET_NOT_RECORDED)
+    plain = _stored(db_session, rows.plain)
+    assert (plain.value, plain.set_by) == ("c", admin.pk) and plain.set_at is not None
+    assert _audits(db_session, nowhere.workspace_id) == []
+
+
+def test_a_bulk_update_that_lists_a_row_twice_changes_it_once_from_its_true_value(db_session, admin, rows):
+    items = [settings_api.BulkUpdateItem(id=rows.plain, value=value) for value in ("c", "d")]
+
+    changed = settings_api._apply_bulk_changes(settings_api._resolve_bulk_changes(db_session, items), admin.pk)
+
+    assert [(setting.id, setting.value, old_value) for setting, old_value in changed] == [(rows.plain, "d", "b")]
+    db_session.rollback()
+    answer = _bulk(db_session, admin, {"id": rows.plain, "value": "c"}, {"id": rows.plain, "value": "d"})
+    assert answer["message"] == "Updated 1 settings successfully"
+    assert [view.value for view in answer["settings"]] == ["d"] and _stored(db_session, rows.plain).value == "d"
+
+
 def test_the_seed_writes_neither_mark(db_session, admin):
     from core.seeds.seed_system_settings import seed_system_settings
 

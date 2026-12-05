@@ -96,10 +96,15 @@ class ProviderCatalogSync:
         Every refresh (the sync route, a key's Save and the daily job) comes through here, so the release's
         name lands when its row first arrives, and the owners are told of a retirement once the refresh has
         committed it. Only a refresh that brought models applies the name; a failure while applying it, or while
-        telling the owners, is logged and the refresh's answer is returned as it was."""
+        telling the owners, is logged and the refresh's answer is returned as it was. The refresh writes the
+        catalogue's reasoning marks, so this process's cached answers about them are forgotten after it (PRD-293
+        US-204, ``reasoning_request.forget``)."""
+        from core.llm import reasoning_request
+
         slug = registry.normalize_slug(provider)
         self._retired = ()
         result = self._refresh(slug, provider, api_key=api_key, workspace_id=workspace_id)
+        reasoning_request.forget()
         suggest_after_refresh(self.db, slug, result)
         tell_models_retired(self.db, self._retired)
         return result

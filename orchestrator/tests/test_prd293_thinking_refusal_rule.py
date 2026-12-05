@@ -83,7 +83,9 @@ def test_a_chat_completions_400_about_anything_else_is_not():
 def test_a_chat_completions_call_refused_for_thinking_is_asked_once_more_without_it():
     create = _Completions(_openai_400("thinking is not supported for this model"))
 
-    reasoning_request.create_without_refused(create.create, {"model": MARKED, "reasoning_effort": "high"}, MARKED)
+    config = LLMConfig(provider=LLMProvider.OPENAI, model=MARKED, api_key="k", reasoning_effort="high")
+    reasoning_request.create_without_refused(create.create, {"model": MARKED, "reasoning_effort": "high"}, config,
+                                             reasoning_request.without_reasoning)
 
     assert [("reasoning_effort" in sent) for sent in create.sent] == [True, False]
 

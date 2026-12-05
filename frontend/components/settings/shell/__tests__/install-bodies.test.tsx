@@ -29,6 +29,7 @@ vi.mock('@/components/settings/ComposioDenyListTab', () => ({ default: (props: S
 vi.mock('@/components/settings/VoiceLiveArmingTab', () => ({ default: (props: StubProps) => stub('voice', props) }))
 vi.mock('@/components/settings/SocialsSettingsTab', () => ({ default: (props: StubProps) => stub('socials', props) }))
 vi.mock('@/components/settings/BackendAPIKeysSettingsTab', () => ({ default: () => <div data-testid="tab-provider-keys" /> }))
+vi.mock('@/components/settings/modules/add-module', () => ({ AddModule: () => <div data-testid="add-module" /> }))
 vi.mock('@/components/settings/LLMModelsSettingsTab', () => ({
   default: ({ systemSettings, embeddingsSettings }: { systemSettings: { key: string }[]; embeddingsSettings: { key: string }[] }) => (
     <div data-testid="tab-system-models">
@@ -54,6 +55,7 @@ import {
   LimitsBody,
   LoggingBody,
   ModelsInstallCard,
+  SectionInstallCard,
   SocialsInstallCard,
   VoiceInstallCard,
 } from '../install-bodies'
@@ -202,5 +204,30 @@ describe('the install cards on workspace sections (§4.9)', () => {
     const card = screen.getByTestId('settings-install-card')
     expect(card).toHaveAccessibleName('For the whole install')
     expect(await within(card).findByTestId(testId)).toHaveTextContent(keys)
+  })
+})
+
+describe("the open section's install card (§4.1)", () => {
+  it.each([
+    ['models', 'tab-system-models'],
+    ['modules', 'add-module'],
+    ['voice', 'tab-voice'],
+    ['socials', 'tab-socials'],
+  ] as const)('the operator gets %s’s card', async (id, testId) => {
+    render(<SectionInstallCard id={id} isOperator />)
+
+    const card = screen.getByRole('region', { name: 'For the whole install' })
+    expect(await within(card).findByTestId(testId)).toBeInTheDocument()
+  })
+
+  it('nobody else gets one, and a section without one draws nothing', () => {
+    const { container, rerender } = render(<SectionInstallCard id="models" isOperator={false} />)
+    expect(container).toBeEmptyDOMElement()
+
+    rerender(<SectionInstallCard id="modules" isOperator={false} />)
+    expect(container).toBeEmptyDOMElement()
+
+    rerender(<SectionInstallCard id="auto" isOperator />)
+    expect(container).toBeEmptyDOMElement()
   })
 })

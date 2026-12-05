@@ -79,6 +79,8 @@ def test_the_page_shows_cloud_sync_only_where_the_install_syncs_while_its_gate_s
     person = (SETTINGS / "shell" / "use-settings-person.ts").read_text(encoding="utf-8")
     panel = (SETTINGS / "automatos-cloud-panel.tsx").read_text(encoding="utf-8")
     assert "'cloud-sync': ({ hosted }) => hosted.cloudSyncOn," in sections
-    assert "const asks = isOperator && service === true && isWorkspaceManager(role)" in person
-    assert "return { on: asks && status.data?.enabled === true, pending: asks && status.isInitialLoading }" in person
+    assert "const matters = isOperator && isWorkspaceManager(role)" in person
+    assert "const asks = matters && service.on === true" in person
+    assert "on: asks && status.data?.enabled === true," in person
+    assert "pending: (matters && service.pending) || (asks && status.isInitialLoading)," in person
     assert "const asks = useHostedService('cloudSync') === true && isWorkspaceManager(workspace?.role)" in panel

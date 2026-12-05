@@ -14,9 +14,11 @@ budget travels under. Which models refuse sampling parameters is one rule,
 NVIDIA / DeepSeek adapter builds its request here too, so a Claude 4.6+ id on
 OpenRouter goes out without them as it does on the Anthropic route.
 """
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
-from core.llm.reasoning_request import asks_reasoning_model, merged, request_fragment
+from core.llm.reasoning_openrouter import with_details, without_details
+from core.llm.reasoning_request import (asks_reasoning_model, merged, replays_reasoning, request_fragment,
+                                        without_reasoning)
 
 from .base import request_max_tokens, takes_one_sampling_param
 
@@ -53,22 +55,20 @@ def chat_kwargs(
     true. ``stop`` goes out whenever the config sets it.
 
     PRD-293 US-204: the thinking level goes out as the route asks for it
-    (``reasoning_request.request_fragment``); OpenAI and Azure then send a
-    reasoning model's request: no sampling, the budget as ``max_completion_tokens``.
+    (``reasoning_request.request_fragment``), with the budget its level enlarged;
+    OpenAI and Azure then send a reasoning model's request: no sampling, the budget
+    as ``max_completion_tokens``. On OpenRouter a request with the level sends each
+    assistant message's ``reasoning_details`` back (``reasoning_openrouter``); every
+    other request sends no message's ``reasoning_blocks``.
     """
     fragment = request_fragment(config)
     reasoning_model = asks_reasoning_model(config, fragment)
-    if any(isinstance(m, dict) and "reasoning_blocks" in m for m in messages):
-        messages = [
-            {k: v for k, v in m.items() if k != "reasoning_blocks"}
-            if isinstance(m, dict) and "reasoning_blocks" in m else m
-            for m in messages
-        ]
+    sent = with_details(messages) if replays_reasoning(config, fragment) else without_details(messages)
     token_key = COMPLETION_TOKENS if completion_tokens or reasoning_model else LEGACY_MAX_TOKENS
     kwargs: Dict[str, Any] = {
         "model": config.model,
-        "messages": messages,
-        token_key: request_max_tokens(config),
+        "messages": sent,
+        token_key: request_max_tokens(config, with_level=bool(fragment)),
     }
     if sampling and not reasoning_model:
         kwargs.update(_sampling_kwargs(config))
@@ -76,6 +76,28 @@ def chat_kwargs(
     if stop is not None:
         kwargs["stop"] = stop
     return merged(kwargs, fragment)
+
+
+def level_off_kwargs(
+    kwargs: Mapping[str, Any],
+    config: Any,
+    *,
+    sampling: bool,
+    completion_tokens: bool,
+) -> Dict[str, Any]:
+    """``kwargs`` (a request ``chat_kwargs`` built with the thinking level, and what
+    the client added: tools, stream) as ``chat_kwargs`` would have built it with the
+    level off: no reasoning parameter, the budget saved before the level enlarged it
+    under the name the route takes without the level, the sampling parameters when
+    the route sends them, and no replayed reasoning in the messages."""
+    out = {key: value for key, value in without_reasoning(kwargs).items()
+           if key not in (COMPLETION_TOKENS, LEGACY_MAX_TOKENS)}
+    out[COMPLETION_TOKENS if completion_tokens else LEGACY_MAX_TOKENS] = request_max_tokens(config)
+    if sampling:
+        out.update(_sampling_kwargs(config))
+    if "messages" in out:
+        out["messages"] = without_details(out["messages"])
+    return out
 
 
 def tool_calls_from(message: Any) -> Optional[List[Dict[str, Any]]]:

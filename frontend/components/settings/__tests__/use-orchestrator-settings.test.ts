@@ -87,7 +87,7 @@ describe('useOrchestratorHeartbeatRun (PRD-293 US-107)', () => {
 
   it('says why when Run now is refused by its rate limit', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    const limit = 'Run now is limited to 20 runs every 60 seconds in a workspace. Try again shortly.'
+    const limit = 'Run now is limited to 3 runs every 300 seconds in a workspace. Try again in 240 seconds.'
     requestMock.mockImplementation(async (route: string) => {
       if (route === RUN) throw Object.assign(new Error(limit), { status: 429 })
       return { results: [], total: 0 }

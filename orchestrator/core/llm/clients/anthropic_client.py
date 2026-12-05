@@ -24,6 +24,7 @@ from typing import Awaitable, Callable, Dict, Any, List, Optional
 import httpx
 
 from config import config
+from .anthropic_limits import within_nonstreaming
 from .anthropic_stream import AnthropicStreamInterrupted, read_stream, spent
 from .base import BaseLLMProvider, LLMResponse, accepts_sampling_params, request_max_tokens, run_blocking
 from .image_blocks import decoded_image
@@ -523,7 +524,7 @@ class AnthropicProvider(BaseLLMProvider):
 
         def _open() -> Any:  # runs in the worker thread: this call's budget is read there (F196)
             return self.client.messages.stream(
-                **self._request_kwargs(system_message, turns, cache_prefix, tools, False, effort))
+                **self._request_kwargs(system_message, turns, cache_prefix, tools, False, effort, streamed=True))
 
         def _emit(text: str) -> None:
             try:
@@ -546,17 +547,25 @@ class AnthropicProvider(BaseLLMProvider):
         finally:
             stop.set()
 
+    def _max_tokens(self, effort: Optional[str], streamed: bool) -> int:
+        """This call's budget: enlarged for the thinking level only when the call carries it (else the
+        budget saved before the level); a call that is not streamed never asks for more than the SDK
+        takes without a stream (``anthropic_limits``)."""
+        budget = request_max_tokens(self.config, with_level=effort is not None)
+        return budget if streamed else within_nonstreaming(budget, self.config.model)
+
     def _request_kwargs(self, system_message: Any, user_messages: List[Dict[str, Any]],
                         cache_prefix: Optional[str], tools: Optional[List[Dict]], headless: bool,
-                        effort: Optional[str] = None) -> Dict[str, Any]:
+                        effort: Optional[str] = None, *, streamed: bool = False) -> Dict[str, Any]:
         """The Messages API request: model, budget, cached system prompt, messages, tools, and
-        the thinking setting for ``effort`` (Auto's thinking level; none when it is None)."""
+        the thinking setting for ``effort`` (Auto's thinking level; none when it is None).
+        ``streamed``: the request is opened as a stream (``_max_tokens``)."""
         from core.llm.prompt_cache import build_cached_system
         from modules.memory.memory_tool import memory_tool_definition
 
         kwargs = {
             "model": self.config.model,
-            "max_tokens": request_max_tokens(self.config),
+            "max_tokens": self._max_tokens(effort, streamed),
             # PRD-201 S4: emit cache_control on the stable prefix. This IS
             # the Anthropic client, so the marker is inherently on the
             # Anthropic route only (gate-by-provider, §8-Q1). Render order
@@ -611,17 +620,11 @@ class AnthropicProvider(BaseLLMProvider):
 
         try:
             system_message, user_messages = self._convert_messages_to_anthropic_format(messages)
-            
-            kwargs = {
-                "model": self.config.model,
-                "max_tokens": request_max_tokens(self.config),
-                "system": system_message,
-                "messages": user_messages,
-            }
-            if accepts_sampling_params(self.config.model):
-                kwargs["temperature"] = self.config.temperature
+            sampling = {"temperature": self.config.temperature} if accepts_sampling_params(self.config.model) else {}
 
             def _call(effort: Optional[str]) -> LLMResponse:
+                kwargs = {"model": self.config.model, "max_tokens": self._max_tokens(effort, streamed=False),
+                          "system": system_message, "messages": user_messages, **sampling}
                 reply = self.client.messages.create(**thinking_request(kwargs, effort))
                 return self._llm_response(reply, keep_thinking=effort is not None)
 

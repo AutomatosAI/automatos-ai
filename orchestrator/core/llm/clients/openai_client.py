@@ -10,7 +10,7 @@ from typing import Dict, Any, List, Optional
 
 from config import config
 from .base import BaseLLMProvider, LLMResponse, accepts_sampling_params, run_blocking
-from .openai_chat_request import chat_kwargs, tool_calls_from
+from .openai_chat_request import chat_kwargs, level_off_kwargs, tool_calls_from
 from core.llm.no_key import no_key_sentence
 from core.llm.reasoning_request import create_without_refused
 
@@ -70,6 +70,14 @@ class OpenAIProvider(BaseLLMProvider):
         reasoning = not accepts_sampling_params(self.config.model)
         return chat_kwargs(self.config, messages, sampling=not reasoning, completion_tokens=reasoning)
 
+    def _create(self, kwargs: Dict[str, Any]) -> Any:
+        """One Chat Completions call; a model that refuses the thinking level is asked once more as it
+        would have been with the level off (PRD-293 US-204, ``reasoning_request.create_without_refused``)."""
+        reasoning = not accepts_sampling_params(self.config.model)
+        return create_without_refused(
+            self.client.chat.completions.create, kwargs, self.config,
+            lambda sent: level_off_kwargs(sent, self.config, sampling=not reasoning, completion_tokens=reasoning))
+
     async def generate_response(self, messages: List[Dict[str, str]], tools: List[Dict] = None) -> LLMResponse:
         """Generate response using OpenAI API without blocking the event loop"""
         if self.client is None:
@@ -83,7 +91,7 @@ class OpenAIProvider(BaseLLMProvider):
                     formatted_tools = self._sanitize_tools(tools, keep_strict=True)
                     kwargs["tools"] = formatted_tools
 
-                return create_without_refused(self.client.chat.completions.create, kwargs, self.config.model)
+                return self._create(kwargs)
 
             try:
                 response = await run_blocking(_call)
@@ -120,8 +128,7 @@ class OpenAIProvider(BaseLLMProvider):
             raise ValueError(no_key_sentence("openai", self.config.model))
         
         try:
-            response = create_without_refused(
-                self.client.chat.completions.create, self._chat_kwargs(messages), self.config.model)
+            response = self._create(self._chat_kwargs(messages))
             
             return LLMResponse(
                 content=response.choices[0].message.content,

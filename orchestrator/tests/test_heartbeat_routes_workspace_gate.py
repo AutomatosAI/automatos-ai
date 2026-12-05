@@ -11,7 +11,7 @@ now carries two tiers, declared per route:
   see, ``agents:update`` to change, ``agents:execute`` to fire a tick;
 - the orchestrator heartbeat's Run now and history (PRD-293 D28) →
   ``workspace:manage``, the gate that saves it: owners and admins; Run now is
-  held to the ``admin_action`` rate limit of the workspace;
+  held to its own rate limit of the workspace (``heartbeat_run_now``);
 - observability routes (``/status`` = every scheduler job across all
   workspaces, ``/analytics``) → ``require_super_admin``, unchanged.
 
@@ -28,8 +28,8 @@ Pinned here:
    "Super admin only";
 3. the orchestrator heartbeat: owners and admins run it and read its history,
    editors and viewers are refused, history holds only the caller's
-   workspace's rows as ``{results, total}``, and the run past the limit is
-   refused with a plain message.
+   workspace's rows as ``{results, total}``, the run past the limit is
+   refused with a plain message, and the limit is counted off the event loop.
 """
 from __future__ import annotations
 
@@ -385,43 +385,54 @@ ORCH_RUN = "/api/heartbeat/orchestrator/run"
 ORCH_HISTORY = "/api/heartbeat/orchestrator/history"
 
 
+class _FakePipeline:
+    def __init__(self, redis):
+        self._redis, self._ops = redis, []
+
+    def __getattr__(self, name):
+        def queue(*args, **kwargs):
+            self._ops.append((name, args, kwargs))
+            return self
+        return queue
+
+    def execute(self):
+        return [getattr(self._redis, name)(*args, **kwargs) for name, args, kwargs in self._ops]
+
+
 class _FakeRedis:
-    """The sorted-set slice the rate limiter's sliding window uses, in memory."""
+    """The sorted-set commands ``RateLimitStore`` uses, on a dict."""
 
     def __init__(self):
-        self.windows = {}
+        self.z = {}
+
+    def zremrangebyscore(self, key, low, high):
+        marks = self.z.get(key, {})
+        for member in [m for m, score in marks.items() if float(low) <= score <= float(high)]:
+            marks.pop(member)
+
+    def zcard(self, key):
+        return len(self.z.get(key, {}))
+
+    def zrange(self, key, start, end, withscores=False):
+        marks = sorted(self.z.get(key, {}).items(), key=lambda kv: kv[1])[start:end + 1]
+        return marks if withscores else [m for m, _ in marks]
+
+    def zadd(self, key, mapping):
+        self.z.setdefault(key, {}).update(mapping)
+
+    def expire(self, key, ttl):
+        return True
 
     def pipeline(self):
         return _FakePipeline(self)
 
 
-class _FakePipeline:
-    def __init__(self, redis):
-        self._redis, self._ops = redis, []
-
-    def zremrangebyscore(self, key, _low, high):
-        self._ops.append(lambda: self._redis.windows.update(
-            {key: [s for s in self._redis.windows.get(key, []) if s > high]}))
-
-    def zcard(self, key):
-        self._ops.append(lambda: len(self._redis.windows.get(key, [])))
-
-    def zadd(self, key, mapping):
-        self._ops.append(lambda: self._redis.windows.setdefault(key, []).extend(mapping.values()))
-
-    def expire(self, _key, _seconds):
-        self._ops.append(lambda: True)
-
-    def execute(self):
-        return [op() for op in self._ops]
-
-
 @pytest.fixture
 def fake_redis(monkeypatch):
-    import core.security.rate_limiter as limiter
+    from api.widgets.rate_limit import RateLimitStore
 
     redis = _FakeRedis()
-    monkeypatch.setattr(limiter, "_get_redis", lambda: redis)
+    monkeypatch.setattr(heartbeat_api, "_rate_store", RateLimitStore(redis_factory=lambda: redis))
     return redis
 
 
@@ -468,21 +479,52 @@ def test_history_holds_only_the_callers_workspace(service):
     }], "total": 1}
 
 
+def test_run_now_has_a_limit_of_its_own():
+    from core.security.rate_limiter import DEFAULT_LIMITS
+
+    assert heartbeat_api.RUN_NOW_LIMIT == "heartbeat_run_now"
+    assert DEFAULT_LIMITS["heartbeat_run_now"] == (3, 300)
+
+
 def test_run_now_refuses_the_run_past_the_workspace_limit(service, fake_redis):
     from core.security.rate_limiter import DEFAULT_LIMITS
 
-    runs, seconds = DEFAULT_LIMITS["admin_action"]
+    runs, seconds = DEFAULT_LIMITS[heartbeat_api.RUN_NOW_LIMIT]
     c = _client(_user("owner"), _db(role="owner"))
     for _ in range(runs):
         assert c.post(ORCH_RUN).status_code == 200
     refused = c.post(ORCH_RUN)
 
     assert refused.status_code == 429, refused.text
+    retry_after = refused.headers["Retry-After"]
+    assert 1 <= int(retry_after) <= seconds + 1
     assert refused.json()["detail"] == (
-        f"Run now is limited to {runs} runs every {seconds} seconds in a workspace. Try again shortly."
+        f"Run now is limited to {runs} runs every {seconds} seconds in a workspace. "
+        f"Try again in {retry_after} seconds."
     )
-    assert refused.headers["Retry-After"] == str(seconds)
     assert len(service.orchestrator_ran) == runs
+
+
+def test_run_now_counts_its_runs_off_the_event_loop(service, monkeypatch):
+    import asyncio
+
+    threads = []
+
+    class _RecordingStore:
+        def check(self, key_id, limit, window=None, **_kwargs):
+            try:
+                asyncio.get_running_loop()
+                threads.append("event loop")
+            except RuntimeError:
+                threads.append("worker thread")
+            return (True, limit, limit - 1, window)
+
+    monkeypatch.setattr(heartbeat_api, "_rate_store", _RecordingStore())
+    resp = _client(_user("owner"), _db(role="owner")).post(ORCH_RUN)
+
+    assert resp.status_code == 200, resp.text
+    assert threads == ["worker thread"]
+    assert service.orchestrator_ran == [str(_WS)]
 
 
 if __name__ == "__main__":

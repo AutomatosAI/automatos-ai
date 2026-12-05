@@ -169,7 +169,7 @@ This contract enables orchestration of user-side runtime agents obeying platform
 
 ```mermaid
 flowchart TD
-  A["Admin UI: SettingsPanel"] --> B["API: system_settings routes"]
+  A["Admin UI: Settings, Platform sections and install cards"] --> B["API: system_settings routes"]
   B --> C["BulkUpdateItem Pydantic model"]
   C --> D["SQLAlchemy Model: SystemSetting (db table system_settings)"]
   D --> E["Seed Script: seed_system_settings(db: Session)"]

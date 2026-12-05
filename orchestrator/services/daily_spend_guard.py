@@ -95,6 +95,14 @@ def _usd(value: Any) -> Optional[float]:
     return max(NO_CEILING, number) if math.isfinite(number) else None
 
 
+def _warn_not_a_number(raw: Any) -> None:
+    """Log a value set here that is not a finite number. An empty one is "none set here": not logged."""
+    if raw is None or not str(raw).strip():
+        return
+    logger.warning("[spend-guard] setting %s.%s holds %r, not a finite number: no limit is read from it",
+                   SPEND_CATEGORY, SPEND_LIMIT_KEY, str(raw))
+
+
 def _environment_limit() -> float:
     """``SPEND_CEILING_USD``: 0, unset or not a number is no limit."""
     from config import config as app_config
@@ -113,16 +121,20 @@ def spend_limit() -> SpendLimit:
     * Else, or when the value set here is empty or not a number, ``SPEND_CEILING_USD`` decides.
     * With nothing set anywhere there is no limit and nothing is stopped.
 
-    ``SPEND_CEILING_USD`` holds the environment's value or the default (0), so it is both the
-    resolver's environment value and its default. The resolver never raises: a failed read falls
-    back to the environment, so a failed read never stops work.
+    The row is asked for as text (the resolver's default here is the empty text), so a value set
+    here that is not a finite number reaches this function: it is logged as a warning naming the
+    key, and a save refuses such a value (the register's check, ``resolver.write_refusal``). The
+    resolver never raises: a failed read falls back to the environment, so it never stops work.
     """
     from core.settings_register import resolver
 
     from_environment = _environment_limit()
-    stored = _usd(resolver.setting_value(SPEND_CATEGORY, SPEND_LIMIT_KEY, from_environment, from_environment))
-    if stored is not None and resolver.source_of(SPEND_CATEGORY, SPEND_LIMIT_KEY) == resolver.SOURCE_HERE:
-        return SpendLimit(usd=stored, source=SOURCE_SETTING if stored > NO_CEILING else None)
+    raw = resolver.setting_value(SPEND_CATEGORY, SPEND_LIMIT_KEY, from_environment, "")
+    if resolver.source_of(SPEND_CATEGORY, SPEND_LIMIT_KEY) == resolver.SOURCE_HERE:
+        stored = _usd(raw)
+        if stored is not None:
+            return SpendLimit(usd=stored, source=SOURCE_SETTING if stored > NO_CEILING else None)
+        _warn_not_a_number(raw)
     return SpendLimit(
         usd=from_environment,
         source=SOURCE_ENVIRONMENT if from_environment > NO_CEILING else None,

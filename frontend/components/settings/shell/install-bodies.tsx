@@ -4,10 +4,11 @@
  * PRD-293 §4.2 — the System Settings container's sub-tabs, each mounted alone (§4.11: the container is gone).
  * Logging, Rate Limiting and Composio are the Platform sections Logging, Limits and Blocked actions. System &
  * Embeddings and the install's provider keys are Models' card "For the whole install"; the install's Voice and
- * Socials sub-tabs are those sections' cards (§4.9). Each reads its own rows (./use-system-settings.ts) and shows
- * the read's failure with Retry, never an empty form. Prompts and Icons read for themselves.
+ * Socials sub-tabs are those sections' cards (§4.9), and "Add a module" is Modules'. Each reads its own rows
+ * (./use-system-settings.ts) and shows the read's failure with Retry, never an empty form. Prompts and Icons read
+ * for themselves.
  */
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import { AlertCircle, Loader2 } from 'lucide-react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -16,9 +17,11 @@ import APIRateLimitingSettingsTab from '@/components/settings/APIRateLimitingSet
 import BackendAPIKeysSettingsTab from '@/components/settings/BackendAPIKeysSettingsTab'
 import ComposioDenyListTab from '@/components/settings/ComposioDenyListTab'
 import LLMModelsSettingsTab from '@/components/settings/LLMModelsSettingsTab'
+import { AddModule } from '@/components/settings/modules/add-module'
 import SocialsSettingsTab from '@/components/settings/SocialsSettingsTab'
 import SystemLoggingSettingsTab from '@/components/settings/SystemLoggingSettingsTab'
 import VoiceLiveArmingTab from '@/components/settings/VoiceLiveArmingTab'
+import type { SettingsSectionId } from '@/lib/settings/sections'
 
 import { FOR_THE_WHOLE_INSTALL, INSTALL_CARD_LINE } from './settings-copy'
 import { categoryProps, useSystemSettings } from './use-system-settings'
@@ -134,4 +137,30 @@ export function SocialsInstallCard() {
       <SystemSettingsBody>{(state) => <SocialsSettingsTab {...categoryProps(state, 'socials')} />}</SystemSettingsBody>
     </InstallCard>
   )
+}
+
+/** Modules' install card: adding a module's package, which reaches every workspace (PRD-288 D24). */
+function ModulesInstallCard() {
+  return (
+    <InstallCard>
+      <AddModule />
+    </InstallCard>
+  )
+}
+
+const INSTALL_CARDS: Partial<Readonly<Record<SettingsSectionId, ComponentType>>> = {
+  models: ModelsInstallCard,
+  modules: ModulesInstallCard,
+  voice: VoiceInstallCard,
+  socials: SocialsInstallCard,
+}
+
+/**
+ * §4.1, §4.9: the open section's card "For the whole install", for the operator only, or nothing. What the operator
+ * may do here follows from being the operator, never from the role in the open workspace, so the shell draws it
+ * outside the read-only part of the section.
+ */
+export function SectionInstallCard({ id, isOperator }: { readonly id: SettingsSectionId; readonly isOperator: boolean }) {
+  const Card = isOperator ? INSTALL_CARDS[id] : undefined
+  return Card ? <Card /> : null
 }
