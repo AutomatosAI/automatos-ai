@@ -8,6 +8,8 @@
  * - Below 768: `/settings` is the list; a section has a back arrow to it.
  * `/settings` opens the first section the person has on a wider screen. Both routes draw this page
  * (app/settings/page.tsx, app/settings/[...section]/page.tsx); the section comes from the address.
+ * Which sections the person has waits on the server's edition read: loading until it answers, the failed card
+ * with Retry if it fails (./settings-edition-gate.tsx), never a guess.
  */
 import { useMemo } from 'react'
 
@@ -19,10 +21,12 @@ import type {
   SettingsAddress, SettingsGroupView, SettingsPerson, SettingsSectionId, SettingsSectionView,
 } from '@/lib/settings/sections'
 
+import { AdvancedCard } from './advanced/advanced-card'
 import { REBUILT_SECTIONS, SectionBody, sectionHeadAction } from './section-bodies'
 import { PhoneBackLink, SectionSwitcher } from './section-switcher'
 import { SectionView } from './section-view'
 import { LOADING_SETTINGS, SECTIONS_LABEL, SETTINGS_TITLE } from './settings-copy'
+import { SettingsEditionGate } from './settings-edition-gate'
 import { SettingsNavBody, SettingsSectionNav } from './settings-nav'
 import { useSettingsAddress } from './use-settings-address'
 import { useSettingsPerson } from './use-settings-person'
@@ -88,6 +92,7 @@ function SettingsShell({ groups, openId, isOperator }: SettingsShellProps) {
         <SectionView
           key={openId} section={open.section} groupLabel={open.groupLabel} access={open.access}
           rebuilt={REBUILT_SECTIONS.has(openId)} action={sectionHeadAction({ id: openId, isOperator, readOnly })}
+          advanced={<AdvancedCard section={openId} isOperator={isOperator} />}
         >
           <SectionBody id={openId} isOperator={isOperator} readOnly={readOnly} />
         </SectionView>
@@ -111,7 +116,9 @@ export function SettingsPage() {
   const address = useSettingsAddress(person)
   return (
     <MainLayout fullBleed>
-      <SettingsContent person={person} address={address} />
+      <SettingsEditionGate>
+        <SettingsContent person={person} address={address} />
+      </SettingsEditionGate>
     </MainLayout>
   )
 }

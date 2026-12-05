@@ -10,7 +10,8 @@
  * select opens on a pointer press, which a disabled control still receives, and draws its list outside the
  * fieldset; the fieldset stops that press, so no such list opens.
  *
- * On mount, a hash in the address is scrolled to (./use-scroll-to-hash.ts).
+ * The Advanced card sits outside the fieldset: what the operator may do follows from being the operator, not from
+ * the role in the open workspace (§4.1). On mount, a hash in the address is scrolled to (./use-scroll-to-hash.ts).
  */
 import type { PointerEvent, ReactNode } from 'react'
 
@@ -54,12 +55,14 @@ export interface SectionViewProps {
   readonly rebuilt?: boolean
   /** The section's one action, at the right of its head. */
   readonly action?: ReactNode
+  /** The section's folded "Advanced" card (./advanced/advanced-card.tsx), drawn last and never read-only. */
+  readonly advanced?: ReactNode
   readonly children: ReactNode
 }
 
 const HEAD_PADDING = 'px-4 pb-6 pt-4 md:px-8 md:pt-7'
 
-export function SectionView({ section, groupLabel, access, rebuilt = false, action, children }: SectionViewProps) {
+export function SectionView({ section, groupLabel, access, rebuilt = false, action, advanced, children }: SectionViewProps) {
   useScrollToHash()
   const readOnly = access === 'read'
   return (
@@ -79,6 +82,7 @@ export function SectionView({ section, groupLabel, access, rebuilt = false, acti
             <ReadOnlyGate readOnly={readOnly}>{children}</ReadOnlyGate>
           )}
         </div>
+        {advanced}
       </div>
     </section>
   )

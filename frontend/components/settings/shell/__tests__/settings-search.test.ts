@@ -1,22 +1,25 @@
 /**
- * PRD-293 §4.8, US-307 — "Search settings" finds a section by its name, only among the person's own sections,
- * and lists results by kind so settings (kind `setting`) can join them.
+ * PRD-293 §4.8, US-307, US-413 — "Search settings" finds a section by its name and a setting by its label (from
+ * the register), only among the person's own sections, and lists results by kind: sections, then settings.
  */
 import { describe, expect, it } from 'vitest'
 
 import { settingsGroupsFor } from '@/lib/settings/sections'
 import type { SettingsPerson } from '@/lib/settings/sections'
 
-import { searchSettings, sectionSearchEntries } from '../settings-search'
+import { searchSettings, sectionSearchEntries, settingSearchEntries, settingsSearchEntries } from '../settings-search'
 import type { SettingsSearchEntry } from '../settings-search'
+
+const LOCAL = { billing: false, sessionMode: true, cloudSync: true, developer: false, multiPerson: false, profileEditable: true }
+const HOSTED = { billing: true, sessionMode: false, cloudSync: false, developer: true, multiPerson: true, profileEditable: false }
 
 const operator: SettingsPerson = {
   role: 'owner',
   isOperator: true,
-  edition: { isSaaS: false, isLocal: true, isEnterprise: false },
+  edition: LOCAL,
   hosted: { cloudSyncOn: false },
 }
-const viewer: SettingsPerson = { ...operator, role: 'viewer', isOperator: false, edition: { isSaaS: true, isLocal: false, isEnterprise: false } }
+const viewer: SettingsPerson = { ...operator, role: 'viewer', isOperator: false, edition: HOSTED }
 
 const entriesOf = (who: SettingsPerson) => sectionSearchEntries(settingsGroupsFor(who))
 const labels = (who: SettingsPerson, query: string) => searchSettings(entriesOf(who), query).ordered.map((hit) => hit.entry.label)
@@ -28,6 +31,35 @@ describe('the entries', () => {
     expect(entries.find((entry) => entry.label === 'Auto')).toEqual({
       kind: 'section', label: 'Auto', where: 'Workspace', href: '/settings/auto', icon: 'sparkles',
     })
+  })
+})
+
+describe('the setting entries (US-413)', () => {
+  const settingsOf = (who: SettingsPerson) => settingSearchEntries(settingsGroupsFor(who))
+
+  it('is one entry per register setting in a section the person has: where it lives, and the address of its row', () => {
+    expect(settingsOf(operator).find((entry) => entry.label === 'Requests a minute')).toEqual({
+      kind: 'setting',
+      label: 'Requests a minute',
+      where: 'Limits · Platform',
+      href: '/settings/limits#setting-api_rate_limiting.requests_per_minute',
+      icon: 'gauge',
+    })
+    expect(settingsOf(operator).find((entry) => entry.label === 'Lift for the newest document')?.href)
+      .toBe('/settings/models#setting-embeddings.rag_recency_prior')
+  })
+
+  it('never names a setting of a section the person does not have', () => {
+    const viewerSections = new Set(settingsGroupsFor(viewer).flatMap((group) => group.sections.map(({ section }) => section.label)))
+    const entries = settingsOf(viewer)
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries.every((entry) => viewerSections.has(entry.where.split(' · ')[0]))).toBe(true)
+    expect(entries.find((entry) => entry.label === 'Daily spend limit')).toBeUndefined()
+  })
+
+  it('follows the list’s order of sections', () => {
+    const sections = settingsOf(operator).map((entry) => entry.where)
+    expect(sections.indexOf('Limits · Platform')).toBeGreaterThan(sections.lastIndexOf('Auto · Workspace'))
   })
 })
 
@@ -56,6 +88,14 @@ describe('searching', () => {
 
   it('finds nothing for a blank query', () => {
     expect(searchSettings(entriesOf(operator), '   ').ordered).toEqual([])
+  })
+
+  it('finds a setting by its label, among the person’s own sections only', () => {
+    const forOperator = searchSettings(settingsSearchEntries(settingsGroupsFor(operator)), 'requests a minute')
+    expect(forOperator.byKind.setting.map((hit) => hit.entry.label).slice(0, 2))
+      .toEqual(['Requests a minute', 'Requests a minute for one server key'])
+    const forViewer = searchSettings(settingsSearchEntries(settingsGroupsFor(viewer)), 'requests a minute')
+    expect(forViewer.byKind.setting.map((hit) => hit.entry.label)).not.toContain('Requests a minute')
   })
 
   it('lists sections first, then settings', () => {

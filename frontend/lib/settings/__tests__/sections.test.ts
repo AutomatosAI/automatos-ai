@@ -19,9 +19,10 @@ import {
 } from '../sections'
 import type { SettingsPerson, SettingsSectionId } from '../sections'
 
-const HOSTED = { isSaaS: true, isLocal: false, isEnterprise: false }
-const LOCAL = { isSaaS: false, isLocal: true, isEnterprise: false }
-const ENTERPRISE = { isSaaS: false, isLocal: false, isEnterprise: true }
+/** What the server's edition read says each edition offers (`GET /api/settings/edition`). */
+const HOSTED = { billing: true, sessionMode: false, cloudSync: false, developer: true, multiPerson: true, profileEditable: false }
+const LOCAL = { billing: false, sessionMode: true, cloudSync: true, developer: false, multiPerson: false, profileEditable: true }
+const ENTERPRISE = { billing: false, sessionMode: false, cloudSync: false, developer: true, multiPerson: true, profileEditable: false }
 const NO_SYNC = { cloudSyncOn: false }
 
 function person(role: WorkspaceRole | undefined, overrides: Partial<SettingsPerson> = {}): SettingsPerson {
@@ -106,6 +107,33 @@ describe('who has which section (§4.1, D20, D29)', () => {
 
   it('a hosted workspace owner is not the operator: no Platform group', () => {
     expect(idsOf(person('owner'))).not.toContain('prompts')
+  })
+
+  it('each edition gate follows its own fact of the server’s edition read (US-213)', () => {
+    const only = (fact: Partial<typeof LOCAL>) => ({
+      ...LOCAL_OPERATOR, hosted: { cloudSyncOn: true },
+      edition: { billing: false, sessionMode: false, cloudSync: false, developer: false, multiPerson: false, profileEditable: false, ...fact },
+    })
+    const gated = ['billing', 'api-keys', 'webhooks', 'widget', 'session-mode', 'cloud-sync']
+    const gatedIn = (who: SettingsPerson) => idsOf(who).filter((id) => gated.includes(id))
+    expect(gatedIn(only({}))).toEqual([])
+    expect(gatedIn(only({ billing: true }))).toEqual(['billing'])
+    expect(gatedIn(only({ developer: true }))).toEqual(['api-keys', 'webhooks', 'widget'])
+    expect(gatedIn(only({ sessionMode: true }))).toEqual(['session-mode'])
+    expect(gatedIn(only({ cloudSync: true }))).toEqual(['cloud-sync'])
+  })
+
+  it('Cloud sync needs both the edition’s Cloud sync and the Sync on', () => {
+    const syncOnly = { ...LOCAL_OPERATOR, edition: { ...LOCAL, cloudSync: false }, hosted: { cloudSyncOn: true } }
+    expect(idsOf(syncOnly)).not.toContain('cloud-sync')
+  })
+
+  it('the role rules hold whatever the edition offers: a viewer never has Billing or Developer', () => {
+    const everything = { ...HOSTED, sessionMode: true, cloudSync: true }
+    const viewer = person('viewer', { edition: everything, hosted: { cloudSyncOn: true } })
+    expect(idsOf(viewer)).not.toContain('billing')
+    expect(idsOf(viewer)).not.toContain('api-keys')
+    expect(idsOf(viewer)).not.toContain('session-mode')
   })
 
   it('a person whose role is not known yet has You, and Workspace and Connections to read', () => {

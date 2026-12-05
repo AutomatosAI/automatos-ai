@@ -4,17 +4,22 @@
  * PRD-293 §4.5, US-303 — the section list: the groups the person has, each under a quiet heading, and a row per
  * section (its icon and name). The open section's row carries `aria-current="page"`; a section the person may only
  * read says "View only". Rows are 34px on a wide screen and 48px on a phone, where each ends in a chevron.
- * No attention mark is drawn yet: the read that says which sections need attention is US-208's.
+ * A section where something relied on cannot work carries the server's attention mark (US-208,
+ * ./use-settings-attention.ts), in every list the page draws.
  */
+import { useId } from 'react'
 import Link from 'next/link'
 import { ChevronRight } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import type { SettingsAttention } from '@/lib/settings/overview'
 import { settingsSectionHref } from '@/lib/settings/sections'
 import type { SettingsGroupView, SettingsSectionId, SettingsSectionView } from '@/lib/settings/sections'
 
+import { AttentionMark } from './attention-mark'
 import { VIEW_ONLY } from './settings-copy'
 import { SETTINGS_ICONS } from './settings-icons'
+import { useSettingsAttention } from './use-settings-attention'
 
 export type SectionListVariant = 'wide' | 'phone'
 
@@ -32,15 +37,19 @@ interface SectionRowProps {
   readonly open: boolean
   readonly variant: SectionListVariant
   readonly onOpen?: () => void
+  /** The server's mark for this section, when something in it cannot work. */
+  readonly attention?: SettingsAttention
 }
 
-function SectionRow({ view, open, variant, onOpen }: SectionRowProps) {
+function SectionRow({ view, open, variant, onOpen, attention }: SectionRowProps) {
   const { section, access } = view
   const Icon = SETTINGS_ICONS[section.icon]
+  const descriptionId = useId()
   return (
     <Link
       href={settingsSectionHref(section.id)}
       aria-current={open ? 'page' : undefined}
+      aria-describedby={attention?.detail ? descriptionId : undefined}
       onClick={onOpen}
       data-testid="settings-section-row"
       data-section={section.id}
@@ -53,6 +62,7 @@ function SectionRow({ view, open, variant, onOpen }: SectionRowProps) {
     >
       <Icon className={cn('h-4 w-4 shrink-0', open ? 'text-foreground' : 'text-muted-foreground')} aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate">{section.label}</span>
+      {attention && <AttentionMark mark={attention} descriptionId={descriptionId} />}
       {access === 'read' && (
         <span className="shrink-0 text-xs font-normal text-muted-foreground" data-testid="settings-view-only">
           {VIEW_ONLY}
@@ -73,6 +83,7 @@ export interface SectionGroupsProps {
 }
 
 export function SectionGroups({ groups, openId, variant, onOpen }: SectionGroupsProps) {
+  const attention = useSettingsAttention()
   return (
     <>
       {groups.map((group) => (
@@ -86,6 +97,7 @@ export function SectionGroups({ groups, openId, variant, onOpen }: SectionGroups
                 open={view.section.id === openId}
                 variant={variant}
                 onOpen={onOpen}
+                attention={attention.get(view.section.id)}
               />
             ))}
           </div>
