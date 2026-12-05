@@ -311,7 +311,11 @@ root, would fail at the first upload.
 {{- end }}
 {{- end }}
 {{- $storageBackend := toString (get $config "STORAGE_BACKEND" | default "") | trim | lower -}}
+{{- $azWi := has (toString (get $config "AZURE_USE_WORKLOAD_IDENTITY" | default "") | trim | lower) (list "true" "1" "yes") -}}
 {{- if eq $storageBackend "azure_blob" }}
+{{- if not $azWi }}
+{{- fail "config.STORAGE_BACKEND=\"azure_blob\" requires config.AZURE_USE_WORKLOAD_IDENTITY=\"true\": Azure Blob Storage authenticates via AKS Workload Identity only" }}
+{{- end }}
 {{- $azStorageUrl := toString (get $config "AZURE_STORAGE_ACCOUNT_URL" | default "") | trim -}}
 {{- if not (hasPrefix "https://" $azStorageUrl) }}
 {{- fail "config.STORAGE_BACKEND=\"azure_blob\" requires config.AZURE_STORAGE_ACCOUNT_URL to be an https:// Azure Blob Storage account URL" }}
@@ -321,10 +325,21 @@ root, would fail at the first upload.
 {{- fail "config.AZURE_STORAGE_PUBLIC_URL must be an https:// URL when set" }}
 {{- end }}
 {{- end }}
-{{- $azWi := toString (get $config "AZURE_USE_WORKLOAD_IDENTITY" | default "") | trim | lower -}}
 {{- $azEndpoint := toString (get $config "AZURE_OPENAI_ENDPOINT" | default "") | trim -}}
-{{- if and (has $azWi (list "true" "1" "yes")) $azEndpoint (not (hasPrefix "https://" $azEndpoint)) }}
-{{- fail "config.AZURE_OPENAI_ENDPOINT must be an https:// URL when config.AZURE_USE_WORKLOAD_IDENTITY is enabled" }}
+{{- if and $azEndpoint (not (hasPrefix "https://" $azEndpoint)) }}
+{{- fail "config.AZURE_OPENAI_ENDPOINT must be an https:// URL" }}
+{{- end }}
+{{- if $azWi }}
+{{- $podLabels := .Values.api.podLabels | default dict -}}
+{{- if or (not (kindIs "map" $podLabels)) (ne (toString (index $podLabels "azure.workload.identity/use" | default "")) "true") }}
+{{- fail "config.AZURE_USE_WORKLOAD_IDENTITY=\"true\" requires api.podLabels[\"azure.workload.identity/use\"]=\"true\" so the AKS Workload Identity webhook projects the OIDC token into the API pod" }}
+{{- end }}
+{{- if .Values.serviceAccount.create }}
+{{- $apiSaAnn := (.Values.serviceAccount.api | default dict).annotations | default dict -}}
+{{- if not (toString (index $apiSaAnn "azure.workload.identity/client-id" | default "") | trim) }}
+{{- fail "config.AZURE_USE_WORKLOAD_IDENTITY=\"true\" with serviceAccount.create=true requires serviceAccount.api.annotations[\"azure.workload.identity/client-id\"]" }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if hasKey $config "OIDC_CLIENT_SECRET" }}
 {{- fail "config.OIDC_CLIENT_SECRET: a secret is never a chart value. Put it in the Secret existingSecret names, under the key OIDC_CLIENT_SECRET, and remove it from config" }}

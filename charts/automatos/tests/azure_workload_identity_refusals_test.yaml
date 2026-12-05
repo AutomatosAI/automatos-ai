@@ -21,19 +21,58 @@ tests:
       - failedTemplate:
           errorPattern: "api.podLabels.app.kubernetes.io/component: reserved selector label"
 
-  - it: refuses STORAGE_BACKEND=azure_blob without an https AZURE_STORAGE_ACCOUNT_URL
+  - it: refuses STORAGE_BACKEND=azure_blob when AZURE_USE_WORKLOAD_IDENTITY is not enabled
     set:
       config:
         STORAGE_BACKEND: azure_blob
+        AZURE_STORAGE_ACCOUNT_URL: https://stdevdata123456.blob.core.windows.net
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.STORAGE_BACKEND=\"azure_blob\" requires config.AZURE_USE_WORKLOAD_IDENTITY=\"true\""
+
+  - it: refuses STORAGE_BACKEND=azure_blob without an https AZURE_STORAGE_ACCOUNT_URL
+    set:
+      serviceAccount:
+        api:
+          annotations:
+            azure.workload.identity/client-id: "11111111-2222-3333-4444-555555555555"
+      api:
+        podLabels:
+          azure.workload.identity/use: "true"
+      config:
+        STORAGE_BACKEND: azure_blob
+        AZURE_USE_WORKLOAD_IDENTITY: "true"
         AZURE_STORAGE_ACCOUNT_URL: http://insecure.blob.core.windows.net
     asserts:
       - failedTemplate:
           errorPattern: "config.STORAGE_BACKEND=\"azure_blob\" requires config.AZURE_STORAGE_ACCOUNT_URL"
 
-  - it: refuses non-https AZURE_OPENAI_ENDPOINT when AZURE_USE_WORKLOAD_IDENTITY is enabled
+  - it: refuses AZURE_USE_WORKLOAD_IDENTITY without api.podLabels azure.workload.identity/use=true
     set:
+      serviceAccount:
+        api:
+          annotations:
+            azure.workload.identity/client-id: "11111111-2222-3333-4444-555555555555"
       config:
         AZURE_USE_WORKLOAD_IDENTITY: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: "requires api.podLabels\\[\"azure.workload.identity/use\"\\]=\"true\""
+
+  - it: refuses AZURE_USE_WORKLOAD_IDENTITY without serviceAccount.api client-id annotation when serviceAccount.create is true
+    set:
+      api:
+        podLabels:
+          azure.workload.identity/use: "true"
+      config:
+        AZURE_USE_WORKLOAD_IDENTITY: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: "requires serviceAccount.api.annotations\\[\"azure.workload.identity/client-id\"\\]"
+
+  - it: refuses non-https AZURE_OPENAI_ENDPOINT regardless of auth mode
+    set:
+      config:
         AZURE_OPENAI_ENDPOINT: http://foundry.internal
     asserts:
       - failedTemplate:

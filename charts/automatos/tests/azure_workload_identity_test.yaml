@@ -1,6 +1,7 @@
 suite: Azure AKS Workload Identity & Blob Storage wiring (ENT-016)
 templates:
   - templates/api-deployment.yaml
+  - templates/migrate-job.yaml
   - templates/worker.yaml
   - templates/frontend.yaml
   - templates/serviceaccount.yaml
@@ -52,6 +53,9 @@ tests:
                 key: AZURE_OPENAI_API_KEY
                 optional: true
         template: templates/api-deployment.yaml
+      - notExists:
+          path: spec.template.metadata.labels["azure.workload.identity/use"]
+        template: templates/migrate-job.yaml
       - notExists:
           path: spec.template.metadata.labels["azure.workload.identity/use"]
         template: templates/worker.yaml

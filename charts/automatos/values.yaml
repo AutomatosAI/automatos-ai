@@ -303,8 +303,12 @@ api:
     limits:
       memory: 2Gi
   # Extra labels on the API pod template only (e.g. `azure.workload.identity/use: "true"` for
-  # AKS Workload Identity OIDC token injection, ENT-016). Never applied to worker or frontend
-  # pods. Reserved selector labels (app.kubernetes.io/name, instance, component) are refused.
+  # AKS Workload Identity OIDC token injection, ENT-016). Pair `azure.workload.identity/use: "true"`
+  # with `serviceAccount.api.annotations["azure.workload.identity/client-id"]` (when
+  # `serviceAccount.create` is true) and `config.AZURE_USE_WORKLOAD_IDENTITY: "true"`. Never
+  # applied to worker, frontend, or migrate pods (migrations and seeds touch PostgreSQL only,
+  # never object storage or LLMs). Reserved selector labels (app.kubernetes.io/name, instance,
+  # component) are refused.
   podLabels: {}
   # Where the pods may run, each as the pod spec's field of that name; empty: anywhere, the
   # scheduler's choice. The web app, the worker, the migration Job and the memory store take
