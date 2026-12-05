@@ -48,8 +48,10 @@ vi.mock('@/contexts/role-context', () => ({
   useSystemRole: () => ({ isAdmin: world.isAdmin, systemRole: world.isAdmin ? 'admin' : 'user', isLoading: false }),
 }))
 vi.mock('../section-bodies', () => ({
-  SectionBody: ({ id }: { id: string }) => (
-    <div data-testid={`body-${id}`}>
+  REBUILT_SECTIONS: new Set<string>(['channels']),
+  sectionHeadAction: ({ id }: { id: string }) => (id === 'channels' ? <button type="button">Connect a channel</button> : null),
+  SectionBody: ({ id, readOnly }: { id: string; readOnly: boolean }) => (
+    <div data-testid={`body-${id}`} data-read-only={readOnly}>
       <button type="button">Change it</button>
     </div>
   ),
@@ -170,6 +172,25 @@ describe('read-only (D29, US-303)', () => {
 
     expect(screen.queryByText('You have read-only access.')).toBeNull()
     expect(within(screen.getByTestId('body-auto')).getByRole('button', { name: 'Change it' })).toBeEnabled()
+    expect(screen.queryByTestId('settings-section-head-action')).toBeNull()
+  })
+
+  it('a rebuilt section is told it is read-only, and is not disabled wholesale', () => {
+    world.role = 'viewer'
+    at('/settings/channels')
+    render(<SettingsSectionPage />)
+
+    expect(screen.getByText('You have read-only access.')).toBeInTheDocument()
+    expect(screen.queryByTestId('settings-read-only')).toBeNull()
+    expect(screen.getByTestId('body-channels')).toHaveAttribute('data-read-only', 'true')
+  })
+
+  it("a section's one action sits at the right of its head", () => {
+    at('/settings/channels')
+    render(<SettingsSectionPage />)
+
+    const action = screen.getByTestId('settings-section-head-action')
+    expect(within(action).getByRole('button', { name: 'Connect a channel' })).toBeInTheDocument()
   })
 })
 

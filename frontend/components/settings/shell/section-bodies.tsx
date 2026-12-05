@@ -9,7 +9,7 @@
  * - the System Settings sub-tabs are Platform sections, or an operator's card "For the whole install" on Models,
  *   Voice and Socials (./install-bodies.tsx); Automatos Cloud is Cloud sync; the version line is About.
  */
-import type { ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 
 import ProfileSection from '@/app/settings/profile/profile-section'
 import { InstallVersion } from '@/app/settings/profile/install-version'
@@ -45,6 +45,8 @@ import {
 export interface SectionBodyProps {
   /** The install's operator, who also gets the section's card "For the whole install". */
   readonly isOperator: boolean
+  /** The person may read this section and change nothing (D29). A rebuilt section draws its own rows read-only. */
+  readonly readOnly: boolean
 }
 
 const STACK = 'space-y-6'
@@ -150,7 +152,24 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   about: AboutBody,
 }
 
-export function SectionBody({ id, isOperator }: SectionBodyProps & { readonly id: SettingsSectionId }) {
+/**
+ * The sections rebuilt on the Settings parts (Wave 4). Each draws its own read-only state, row by row, so the
+ * shell shows the read-only line above it and does not disable the whole body.
+ */
+export const REBUILT_SECTIONS: ReadonlySet<SettingsSectionId> = new Set<SettingsSectionId>([])
+
+/** A section's one action at the right of its head, where it has one. */
+const HEAD_ACTIONS: Partial<Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>>>> = {}
+
+type OpenSectionProps = SectionBodyProps & { readonly id: SettingsSectionId }
+
+export function SectionBody({ id, isOperator, readOnly }: OpenSectionProps) {
   const Body = BODIES[id]
-  return <Body isOperator={isOperator} />
+  return <Body isOperator={isOperator} readOnly={readOnly} />
+}
+
+/** The open section's head action, or null when it has none. */
+export function sectionHeadAction({ id, isOperator, readOnly }: OpenSectionProps): ReactNode {
+  const Action = HEAD_ACTIONS[id]
+  return Action ? <Action isOperator={isOperator} readOnly={readOnly} /> : null
 }

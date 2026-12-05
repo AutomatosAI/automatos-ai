@@ -19,7 +19,7 @@ import type {
   SettingsAddress, SettingsGroupView, SettingsPerson, SettingsSectionId, SettingsSectionView,
 } from '@/lib/settings/sections'
 
-import { SectionBody } from './section-bodies'
+import { REBUILT_SECTIONS, SectionBody, sectionHeadAction } from './section-bodies'
 import { PhoneBackLink, SectionSwitcher } from './section-switcher'
 import { SectionView } from './section-view'
 import { LOADING_SETTINGS, SECTIONS_LABEL, SETTINGS_TITLE } from './settings-copy'
@@ -78,14 +78,18 @@ interface SettingsShellProps {
 function SettingsShell({ groups, openId, isOperator }: SettingsShellProps) {
   const open = openViewOf(groups, openId)
   if (!open) return <SettingsLoading />
+  const readOnly = open.access === 'read'
   return (
     <div className="flex min-h-0 w-full flex-1" data-testid="settings-page">
       <SettingsSectionNav groups={groups} openId={openId} className="hidden xl:flex" />
       <div className={`relative flex min-w-0 flex-1 flex-col ${CONTENT_SCROLLS_IN_FULL_BLEED}`}>
         <SectionSwitcher groups={groups} section={open.section} groupLabel={open.groupLabel} />
         <PhoneBackLink />
-        <SectionView key={openId} section={open.section} groupLabel={open.groupLabel} access={open.access}>
-          <SectionBody id={openId} isOperator={isOperator} />
+        <SectionView
+          key={openId} section={open.section} groupLabel={open.groupLabel} access={open.access}
+          rebuilt={REBUILT_SECTIONS.has(openId)} action={sectionHeadAction({ id: openId, isOperator, readOnly })}
+        >
+          <SectionBody id={openId} isOperator={isOperator} readOnly={readOnly} />
         </SectionView>
       </div>
     </div>
