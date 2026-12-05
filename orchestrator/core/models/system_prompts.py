@@ -2,19 +2,22 @@
 PRD-58 · PRD-294: System Prompt Management Models
 ==================================================
 
-Database models for versioned system prompts, and each prompt's record of what was made live.
+Database models for versioned system prompts, each prompt's record of what was made live, its test
+cases and its test runs.
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Annotated, Dict, List, Optional
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -43,6 +46,28 @@ CHANGE_HARNESS = "harness"
 REASON_MAX_CHARS = 200
 CHANGE_NOTE_MAX_CHARS = 500
 ONE_LIVE_INDEX = "uq_system_prompt_versions_one_live"
+
+# A prompt's test cases (PRD-294 §4.5): the sizes a case may have.
+CASE_NAME_MAX_CHARS = 120
+CASE_EXPECTATION_MAX_CHARS = 500
+CASE_INPUT_MAX_KEYS = 16
+CASE_INPUT_VALUE_MAX_CHARS = 20_000
+CASE_CHECKS_MAX = 20  # entries in must_contain, and in must_not_contain
+CASE_CHECK_MAX_CHARS = 500
+CASE_NAME_INDEX = "uq_system_prompt_test_cases_name"
+CASE_SEEDED_AS_INDEX = "uq_system_prompt_test_cases_seeded_as"
+CASE_HAS_A_CHECK = "ck_system_prompt_test_cases_has_a_check"
+CASE_HAS_A_CHECK_SQL = (
+    "jsonb_array_length(must_contain) > 0 OR jsonb_array_length(must_not_contain) > 0 "
+    "OR expectation IS NOT NULL"
+)
+
+# A test run's states (``system_prompt_test_runs.state``): queued, then running, then done or failed.
+RUN_QUEUED = "queued"
+RUN_RUNNING = "running"
+RUN_DONE = "done"
+RUN_FAILED = "failed"
+RUN_STATES = (RUN_QUEUED, RUN_RUNNING, RUN_DONE, RUN_FAILED)
 
 
 class SystemPrompt(Base):
@@ -133,11 +158,112 @@ class SystemPromptChange(Base):
     made_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class SystemPromptTestCase(Base):
+    """One test case of a stored prompt (PRD-294 §4.5).
+
+    ``input`` holds the values the call site fills in, by placeholder name (for a section of Auto's
+    prompt, ``message``: the chat message). The checks: ``must_contain`` and ``must_not_contain`` (lists of
+    text) and ``expectation`` (one sentence a judge reads); the database refuses a case with none.
+
+    ``seeded_as`` is the starter case's name when the seed wrote the row (NULL: a person added it); it
+    never changes, so a renamed starter case is still the seed's. ``deleted_at`` marks a starter case a
+    person deleted: the row stays so the seed, which looks for ``seeded_as``, never writes it again.
+    Every reader skips a row with ``deleted_at`` set; a name is unique among a prompt's other cases.
+    """
+
+    __tablename__ = "system_prompt_test_cases"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    prompt_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("system_prompts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name = Column(String(CASE_NAME_MAX_CHARS), nullable=False)
+    input = Column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    must_contain = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    must_not_contain = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    expectation = Column(String(CASE_EXPECTATION_MAX_CHARS), nullable=True)
+    seeded_as = Column(String(CASE_NAME_MAX_CHARS), nullable=True)
+    created_by = Column(Integer, nullable=True)  # users.id; NULL: the seed
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    deleted_at = Column(DateTime, nullable=True)  # a deleted starter case
+
+    __table_args__ = (
+        Index(CASE_NAME_INDEX, "prompt_id", "name", unique=True, postgresql_where=text("deleted_at IS NULL")),
+        Index(CASE_SEEDED_AS_INDEX, "prompt_id", "seeded_as", unique=True,
+              postgresql_where=text("seeded_as IS NOT NULL")),
+        CheckConstraint(CASE_HAS_A_CHECK_SQL, name=CASE_HAS_A_CHECK),
+    )
+
+
+class SystemPromptTestRun(Base):
+    """One Test of a prompt (PRD-294 §4.5): every case run on ``draft_version_id`` and on the live version
+    it is compared with (``live_version_id``; NULL when none was live), through the model route the call
+    site uses (``route_service``, ``route_provider``, ``route_model``).
+
+    ``state`` is one of ``RUN_STATES``. The totals count cases. ``total_cost`` is the sum of the run's
+    ``llm_usage.total_cost``. ``results`` holds one entry per case, in run order::
+
+        {"case_id": str, "name": str, "input": {...},
+         "draft": {"answer": str, "passed": bool, "checks": [{"check": str, "text": str, "passed": bool,
+                                                               "why": str | None}]},
+         "live": {same as draft} | None,
+         "changed": bool}
+
+    Deleting a draft deletes its runs; a live version's runs stay with the prompt.
+    """
+
+    __tablename__ = "system_prompt_test_runs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    prompt_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("system_prompts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    draft_version_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("system_prompt_versions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    live_version_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("system_prompt_versions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    route_service = Column(String(100), nullable=False)
+    route_provider = Column(String(100), nullable=True)
+    route_model = Column(String(255), nullable=True)
+    started_by = Column(Integer, nullable=True)  # users.id; NULL: the system
+    started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    state = Column(String(20), nullable=False, default=RUN_QUEUED)
+    cases_run = Column(Integer, nullable=False, default=0)
+    answers_changed = Column(Integer, nullable=False, default=0)
+    draft_passed = Column(Integer, nullable=False, default=0)
+    draft_failed = Column(Integer, nullable=False, default=0)
+    live_passed = Column(Integer, nullable=False, default=0)
+    live_failed = Column(Integer, nullable=False, default=0)
+    total_cost = Column(Float, nullable=False, default=0.0)
+    results = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+
+
 # ========================================================================
 # Pydantic schemas for API serialization
 # ========================================================================
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator  # noqa: E402
+from pydantic import (  # noqa: E402
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 
 def _one_line(value: str) -> str:
@@ -224,3 +350,68 @@ class PromptCompareResponse(BaseModel):
     base: PromptVersionResponse
     other: PromptVersionResponse
     lines: List[DiffLine]
+
+
+# ------------------------------------------------------------------------ test cases (PRD-294 §4.5)
+
+CASE_NEEDS_A_CHECK = (
+    "A case needs at least one check: text the answer must contain, text it must not contain, or an expectation."
+)
+CASE_ONE_LINE = "A case's name and expectation are one line each."
+
+CaseName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=CASE_NAME_MAX_CHARS)]
+# A check's text is literal: kept exactly as written, spaces included.
+CaseCheckText = Annotated[str, StringConstraints(min_length=1, max_length=CASE_CHECK_MAX_CHARS)]
+CASE_BLANK_CHECK = "A check's text cannot be blank."
+CaseInputValue = Annotated[str, StringConstraints(max_length=CASE_INPUT_VALUE_MAX_CHARS)]
+CaseExpectation = Annotated[str, StringConstraints(strip_whitespace=True, max_length=CASE_EXPECTATION_MAX_CHARS)]
+
+
+def has_a_check(must_contain: List[str], must_not_contain: List[str], expectation: Optional[str]) -> bool:
+    """A case checks its answer at least one way (the table's ``CASE_HAS_A_CHECK`` holds the same rule)."""
+    return bool(must_contain or must_not_contain or expectation)
+
+
+class PromptCaseBody(BaseModel):
+    """Add or edit a test case: the whole case. Its input's names are checked against the keys the prompt
+    takes (``case_input_keys``) by ``core.services.prompt_cases``, which knows the prompt."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: CaseName
+    input: Dict[str, CaseInputValue] = Field(default_factory=dict, max_length=CASE_INPUT_MAX_KEYS)
+    must_contain: List[CaseCheckText] = Field(default_factory=list, max_length=CASE_CHECKS_MAX)
+    must_not_contain: List[CaseCheckText] = Field(default_factory=list, max_length=CASE_CHECKS_MAX)
+    expectation: Optional[CaseExpectation] = None
+
+    @field_validator("name", "expectation")
+    @classmethod
+    def _one_line_each(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None and "\n" in value:
+            raise ValueError(CASE_ONE_LINE)
+        return value or None
+
+    @field_validator("must_contain", "must_not_contain")
+    @classmethod
+    def _no_blank_check(cls, texts: List[str]) -> List[str]:
+        if any(not item.strip() for item in texts):
+            raise ValueError(CASE_BLANK_CHECK)
+        return texts
+
+    @model_validator(mode="after")
+    def _checks_something(self) -> "PromptCaseBody":
+        if not has_a_check(self.must_contain, self.must_not_contain, self.expectation):
+            raise ValueError(CASE_NEEDS_A_CHECK)
+        return self
+
+
+class PromptCaseResponse(BaseModel):
+    id: str
+    name: str
+    input: Dict[str, str]
+    must_contain: List[str]
+    must_not_contain: List[str]
+    expectation: Optional[str] = None
+    seeded: bool  # written by the seed as a starter case
+    created_by: Optional[int] = None  # users.id; None: the seed
+    created_at: str
+    updated_at: str

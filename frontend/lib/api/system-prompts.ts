@@ -122,6 +122,100 @@ export function deleteDraft(promptId: string, versionId: string): Promise<null> 
   return apiClient.request<null>(`${BASE}/${promptId}/versions/${versionId}`, { method: 'DELETE' })
 }
 
+/**
+ * A prompt's test case (PRD-294 §4.5). `input` holds the values the code fills in, by placeholder
+ * name; for a section of Auto's prompt, `message` is the chat message. At least one check is required.
+ * A name the prompt does not take is refused with 422 and the sentence to show; a name in use, 409.
+ */
+export interface PromptTestCaseInput {
+  name: string
+  input: Record<string, string>
+  must_contain: string[]
+  must_not_contain: string[]
+  expectation: string | null
+}
+
+export interface PromptTestCase extends PromptTestCaseInput {
+  id: string
+  /** Written by the seed as a starter case; once deleted it stays deleted. */
+  seeded: boolean
+  /** users.id of the person who added it; null is the seed. */
+  created_by: number | null
+  created_at: string
+  updated_at: string
+}
+
+export type PromptTestRunState = 'queued' | 'running' | 'done' | 'failed'
+
+export interface PromptTestCheckResult {
+  check: 'must_contain' | 'must_not_contain' | 'expectation'
+  text: string
+  passed: boolean
+  /** The judge's one line, for an expectation. */
+  why: string | null
+}
+
+export interface PromptTestAnswer {
+  answer: string
+  passed: boolean
+  checks: PromptTestCheckResult[]
+}
+
+export interface PromptTestCaseResult {
+  case_id: string
+  name: string
+  input: Record<string, string>
+  draft: PromptTestAnswer
+  /** Null when no version was live to compare with. */
+  live: PromptTestAnswer | null
+  changed: boolean
+}
+
+/** One Test of a draft against the live version, through the call site's model route. */
+export interface PromptTestRun {
+  id: string
+  prompt_id: string
+  draft_version_id: string
+  live_version_id: string | null
+  route_service: string
+  route_provider: string | null
+  route_model: string | null
+  /** users.id of the person who started it; null is the system. */
+  started_by: number | null
+  started_at: string
+  state: PromptTestRunState
+  cases_run: number
+  answers_changed: number
+  draft_passed: number
+  draft_failed: number
+  live_passed: number
+  live_failed: number
+  total_cost: number
+  results: PromptTestCaseResult[]
+}
+
+export function listTestCases(promptId: string): Promise<PromptTestCase[]> {
+  return apiClient.request<PromptTestCase[]>(`${BASE}/${promptId}/cases`)
+}
+
+export function addTestCase(promptId: string, testCase: PromptTestCaseInput): Promise<PromptTestCase> {
+  return apiClient.request<PromptTestCase>(`${BASE}/${promptId}/cases`, {
+    method: 'POST',
+    body: JSON.stringify(testCase),
+  })
+}
+
+export function editTestCase(promptId: string, caseId: string, testCase: PromptTestCaseInput): Promise<PromptTestCase> {
+  return apiClient.request<PromptTestCase>(`${BASE}/${promptId}/cases/${caseId}`, {
+    method: 'PUT',
+    body: JSON.stringify(testCase),
+  })
+}
+
+export function deleteTestCase(promptId: string, caseId: string): Promise<null> {
+  return apiClient.request<null>(`${BASE}/${promptId}/cases/${caseId}`, { method: 'DELETE' })
+}
+
 /** Two versions and their line diff; by default the live version against the newest draft. */
 export function compareVersions(promptId: string, baseId?: string, otherId?: string): Promise<PromptComparison> {
   const params = new URLSearchParams()

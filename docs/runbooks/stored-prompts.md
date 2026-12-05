@@ -1,7 +1,7 @@
 # Stored prompts: change, make live, roll back (PRD-294)
 
 **For:** a system admin of an Automatos install. **Where:** Settings, Prompts. **How it works:**
-[PRD-294 §4.2 to §4.4](../PRDS/PRD-294-PROMPT-CHANGE-CONTROL.md).
+[PRD-294 §4.2 to §4.5](../PRDS/PRD-294-PROMPT-CHANGE-CONTROL.md).
 
 The store holds the prompts the product sends to models: Auto's sections, the router, the planner, the
 reviewers and judges, the summaries. Each has a contract in code (`orchestrator/core/services/prompt_contracts/`):
@@ -56,6 +56,35 @@ was live stays live: the screen says "Nothing was changed: the change could not 
 The process that served the change sends the new text at once. Every other process reads the store again
 within 5 seconds. If the store cannot be read, a call site sends its contract's default text and the
 server logs a warning naming the prompt.
+
+## Test cases
+
+Each prompt has test cases (`system_prompt_test_cases`), used to test a draft against the live version
+before it is made live ([PRD-294 §4.5](../PRDS/PRD-294-PROMPT-CHANGE-CONTROL.md)). A case has:
+
+- a **name**, unique among the prompt's cases;
+- an **input**: the values the call is built from, by name. For a section of Auto's prompt, only `message`:
+  the chat message the case sends. For any other prompt, every name the code fills into the text, plus what
+  that call site sends beside the text (for example the planner's `goal` and `agent_roster`). The one list
+  is `orchestrator/core/services/prompt_contracts/case_input.py`. A case must name exactly these keys: one
+  the prompt does not take, or one left out, is refused with a sentence naming the keys it takes;
+- at least one **check**: text the answer must contain, text it must not contain, or an **expectation**
+  (one sentence a judge reads).
+
+**Who.** The same rule as the prompts: a system admin signed in as a person. The routes are
+`GET` and `POST /api/admin/prompts/{id}/cases`, `PUT` and `DELETE /api/admin/prompts/{id}/cases/{case_id}`.
+Adding a case records the person's `users.id`.
+
+**Starter cases.** Every prompt ships with 3 to 6 written cases (`orchestrator/core/seeds/prompt_test_cases/`),
+written by the boot seed after the prompts are seeded. The seed only adds a starter case the prompt has
+never had; it never rewrites one. A starter case can be edited and deleted like any other:
+
+- edited (renamed too), it stays as the person left it;
+- deleted, it stays deleted: the row is kept, hidden, so later boots do not add it back. Its name is free
+  for a new case. To have it back, add it again by hand.
+
+A starter case that does not fit its prompt, or whose name another case already holds, is skipped and the
+server logs a warning naming it.
 
 ## Which version served a call
 

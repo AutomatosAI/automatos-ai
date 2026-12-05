@@ -105,3 +105,9 @@ def test_overhead_and_customer_never_overlap():
 def test_an_unknown_purpose_is_gated_as_customer_work():
     assert call_class("some_new_helper") == "customer"
     assert call_class("memory_distill") == "overhead"
+
+
+def test_a_stored_prompts_test_run_is_the_installs_overhead():
+    """PRD-294 D15: Test runs, re-tests and HARNESS drafts are the install's cost, never a workspace's credits."""
+    assert "prompt_test" in OVERHEAD_PURPOSES and "prompt_test" not in CUSTOMER_PURPOSES
+    assert call_class("prompt_test") == "overhead"

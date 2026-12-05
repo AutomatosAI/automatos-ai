@@ -1,5 +1,5 @@
 {
-  "route_count": 1097,
+  "route_count": 1101,
   "routes": [
     {
       "method": "GET",
@@ -136,6 +136,22 @@
     {
       "method": "GET",
       "path": "/api/admin/prompts/{prompt_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/cases"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/prompts/{prompt_id}/cases"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/prompts/{prompt_id}/cases/{case_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/prompts/{prompt_id}/cases/{case_id}"
     },
     {
       "method": "GET",
