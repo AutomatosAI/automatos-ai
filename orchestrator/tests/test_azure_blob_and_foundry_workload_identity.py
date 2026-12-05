@@ -1,0 +1,378 @@
+"""ENT-016 §6 — Azure Blob Storage adapter & Microsoft Foundry Entra Workload Identity auth.
+
+Pure offline unit tests using httpx.MockTransport and a temporary projected JWT file;
+zero Azure network calls, zero new SDK dependencies.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import boto3
+import httpx
+import pytest
+from botocore.exceptions import ClientError
+
+import core.azure_identity as az_id
+import core.storage.workload_identity as wi
+from config import config
+from core.azure_identity import (
+    FOUNDRY_SCOPE,
+    STORAGE_SCOPE,
+    AzureIdentityError,
+    get_azure_token,
+    reset_azure_token_cache,
+)
+from core.llm import key_resolver
+from core.llm import providers as registry
+from core.llm.clients import azure_client
+from core.llm.clients.base import LLMConfig, LLMProvider
+from core.storage import (
+    FAST_FAIL,
+    StorageNotConfigured,
+    ensure_bucket,
+    get_public_s3_client,
+    get_s3_client,
+    is_storage_configured,
+    reset_s3_client,
+)
+from core.storage.azure_blob import AzureBlobClient, _parse_xml_safe
+
+ORCHESTRATOR = Path(__file__).resolve().parent.parent
+ACCOUNT_URL = "https://strev1dt000001.blob.core.windows.net"
+PUBLIC_ACCOUNT_URL = "https://public-strev1.blob.core.windows.net"
+FOUNDRY_ENDPOINT = "https://foundry-atm-dev.cognitiveservices.azure.com"
+
+
+@pytest.fixture(autouse=True)
+def _clean_state():
+    reset_s3_client()
+    reset_azure_token_cache()
+    yield
+    reset_s3_client()
+    reset_azure_token_cache()
+
+
+def _configure_azure_identity(monkeypatch, tmp_path: Path, *, enabled=True, foundry_flag=False, jwt="eyJ.fake.jwt"):
+    token_file = tmp_path / "azure-identity-token"
+    token_file.write_text(jwt, encoding="utf-8")
+    monkeypatch.setattr(config, "AZURE_USE_WORKLOAD_IDENTITY", enabled)
+    monkeypatch.setattr(config, "AZURE_FOUNDRY_USE_MANAGED_IDENTITY", foundry_flag)
+    monkeypatch.setattr(config, "AZURE_TENANT_ID", "00000000-0000-0000-0000-000000000001")
+    monkeypatch.setattr(config, "AZURE_CLIENT_ID", "00000000-0000-0000-0000-000000000002")
+    monkeypatch.setattr(config, "AZURE_FEDERATED_TOKEN_FILE", str(token_file))
+    monkeypatch.setattr(config, "AZURE_AUTHORITY_HOST", "https://login.microsoftonline.com")
+    return token_file
+
+
+def _configure_azure_storage(monkeypatch, tmp_path: Path, *, account_url=ACCOUNT_URL, public_url="", enabled=True):
+    _configure_azure_identity(monkeypatch, tmp_path, enabled=enabled)
+    monkeypatch.setattr(config, "STORAGE_BACKEND", "azure_blob")
+    monkeypatch.setattr(config, "AZURE_STORAGE_ACCOUNT_URL", account_url)
+    monkeypatch.setattr(config, "AZURE_STORAGE_PUBLIC_URL", public_url)
+    monkeypatch.setattr(config, "S3_DOCUMENTS_BUCKET", "documents")
+    monkeypatch.setattr(config, "S3_ENDPOINT_URL", "")
+    monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", False)
+    monkeypatch.setattr(config, "AWS_ACCESS_KEY_ID", None)
+    monkeypatch.setattr(config, "AWS_SECRET_ACCESS_KEY", None)
+
+
+# --------------------------------------------------------------------------- #
+# Config surface
+# --------------------------------------------------------------------------- #
+
+
+def test_azure_settings_exist_with_safe_defaults_and_are_in_config_surface():
+    expected = {
+        "STORAGE_BACKEND",
+        "AZURE_STORAGE_ACCOUNT_URL",
+        "AZURE_STORAGE_PUBLIC_URL",
+        "AZURE_USE_WORKLOAD_IDENTITY",
+        "AZURE_FOUNDRY_USE_MANAGED_IDENTITY",
+        "AZURE_TENANT_ID",
+        "AZURE_CLIENT_ID",
+        "AZURE_FEDERATED_TOKEN_FILE",
+        "AZURE_AUTHORITY_HOST",
+    }
+    for name in expected:
+        assert hasattr(config, name), f"missing config.{name}"
+    surface = json.loads((ORCHESTRATOR / "reports" / "config-surface.json").read_text())["settings"]
+    assert expected <= set(surface)
+    assert surface == sorted(surface)
+
+
+# --------------------------------------------------------------------------- #
+# Entra Workload Identity token provider
+# --------------------------------------------------------------------------- #
+
+
+def test_entra_token_exchange_caches_per_scope(monkeypatch, tmp_path):
+    _configure_azure_identity(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_post(url, data=None, timeout=None):
+        calls.append((url, dict(data)))
+        scope = data["scope"]
+        return httpx.Response(200, json={"access_token": f"tok-for-{scope}", "expires_in": 3600})
+
+    monkeypatch.setattr(az_id.httpx, "post", fake_post)
+
+    t1 = get_azure_token(FOUNDRY_SCOPE)
+    t2 = get_azure_token(FOUNDRY_SCOPE)
+    t3 = get_azure_token(STORAGE_SCOPE)
+
+    assert t1 == t2 == f"tok-for-{FOUNDRY_SCOPE}"
+    assert t3 == f"tok-for-{STORAGE_SCOPE}"
+    assert len(calls) == 2
+    assert calls[0][0] == "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/oauth2/v2.0/token"
+    assert calls[0][1]["client_assertion"] == "eyJ.fake.jwt"
+    assert calls[0][1]["grant_type"] == "client_credentials"
+
+
+def test_entra_token_missing_env_raises_clear_error(monkeypatch):
+    monkeypatch.setattr(config, "AZURE_TENANT_ID", "")
+    monkeypatch.setattr(config, "AZURE_CLIENT_ID", "")
+    monkeypatch.setattr(config, "AZURE_FEDERATED_TOKEN_FILE", "")
+    with pytest.raises(AzureIdentityError, match="AZURE_TENANT_ID"):
+        get_azure_token(FOUNDRY_SCOPE)
+
+
+def test_entra_token_http_failure_raises_without_leaking_jwt(monkeypatch, tmp_path):
+    _configure_azure_identity(monkeypatch, tmp_path, jwt="super-secret-sa-jwt")
+    monkeypatch.setattr(az_id.httpx, "post", lambda *a, **kw: httpx.Response(401, text="invalid_client"))
+    with pytest.raises(AzureIdentityError, match="HTTP 401") as excinfo:
+        get_azure_token(FOUNDRY_SCOPE)
+    assert "super-secret-sa-jwt" not in str(excinfo.value)
+
+
+# --------------------------------------------------------------------------- #
+# Azure Blob Storage adapter (S3-compatible)
+# --------------------------------------------------------------------------- #
+
+
+def test_storage_factory_selects_azure_blob_without_touching_boto3(monkeypatch, tmp_path):
+    boto_called = []
+    monkeypatch.setattr(boto3, "client", lambda *a, **kw: boto_called.append((a, kw)))
+    _configure_azure_storage(monkeypatch, tmp_path, public_url=PUBLIC_ACCOUNT_URL)
+
+    assert is_storage_configured() is True
+    client = get_s3_client()
+    pub = get_public_s3_client()
+
+    assert isinstance(client, AzureBlobClient)
+    assert isinstance(pub, AzureBlobClient)
+    assert pub is not client
+    assert get_s3_client() is client
+    assert ensure_bucket("documents") is False
+    assert boto_called == []
+
+
+def test_storage_factory_refuses_incomplete_azure_blob_config(monkeypatch, tmp_path):
+    _configure_azure_storage(monkeypatch, tmp_path, account_url="", enabled=True)
+    assert is_storage_configured() is False
+    with pytest.raises(StorageNotConfigured, match="STORAGE_BACKEND=azure_blob"):
+        get_s3_client()
+
+
+class _FakeAzureBlobServer:
+    """In-memory Azure Blob REST API mock for httpx.MockTransport."""
+
+    def __init__(self) -> None:
+        self.blobs: dict[tuple[str, str], tuple[bytes, str, dict[str, str]]] = {}
+        self.udk_key_b64 = base64.b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
+        self.udk_calls = 0
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        assert request.headers.get("authorization") == "Bearer test-storage-token"
+        assert request.headers.get("x-ms-version") == "2023-11-03"
+        qs = parse_qs(request.url.query.decode("ascii"))
+        if request.method == "POST" and qs.get("comp") == ["userdelegationkey"]:
+            return self._handle_udk()
+        parts = request.url.path.lstrip("/").split("/", 1)
+        container, key = parts[0], (parts[1] if len(parts) > 1 else "")
+        if request.method == "HEAD" and qs.get("restype") == ["container"]:
+            return httpx.Response(200 if container == "documents" else 404, headers={"x-ms-error-code": "ContainerNotFound"})
+        if request.method == "GET" and qs.get("comp") == ["list"]:
+            return self._handle_list(container, (qs.get("prefix") or [""])[0])
+        if request.method == "PUT":
+            return self._handle_put(container, key, request)
+        if request.method in ("GET", "HEAD"):
+            return self._handle_read(container, key, request.method)
+        if request.method == "DELETE":
+            existed = self.blobs.pop((container, key), None) is not None
+            return httpx.Response(202 if existed else 404)
+        return httpx.Response(400)
+
+    def _handle_udk(self) -> httpx.Response:
+        self.udk_calls += 1
+        xml = (
+            "<UserDelegationKey>"
+            "<SignedOid>oid-1</SignedOid><SignedTid>tid-1</SignedTid>"
+            "<SignedStart>2026-12-05T00:00:00Z</SignedStart>"
+            "<SignedExpiry>2026-12-05T12:00:00Z</SignedExpiry>"
+            "<SignedService>b</SignedService><SignedVersion>2023-11-03</SignedVersion>"
+            f"<Value>{self.udk_key_b64}</Value>"
+            "</UserDelegationKey>"
+        )
+        return httpx.Response(200, content=xml.encode())
+
+    def _handle_list(self, container: str, prefix: str) -> httpx.Response:
+        items = "".join(
+            f"<Blob><Name>{k}</Name><Properties><Content-Length>{len(d)}</Content-Length></Properties></Blob>"
+            for (c, k), (d, _, _) in sorted(self.blobs.items())
+            if c == container and k.startswith(prefix)
+        )
+        return httpx.Response(200, content=f"<EnumerationResults><Blobs>{items}</Blobs><NextMarker/></EnumerationResults>".encode())
+
+    def _handle_put(self, container: str, key: str, request: httpx.Request) -> httpx.Response:
+        if "x-ms-copy-source" in request.headers:
+            sc, sk = urlsplit(request.headers["x-ms-copy-source"]).path.lstrip("/").split("/", 1)
+            self.blobs[(container, key)] = self.blobs[(sc, sk)]
+            return httpx.Response(202, headers={"etag": '"copied"'})
+        meta = {k[10:]: v for k, v in request.headers.items() if k.lower().startswith("x-ms-meta-")}
+        self.blobs[(container, key)] = (request.content, request.headers.get("content-type", "application/octet-stream"), meta)
+        return httpx.Response(201, headers={"etag": '"etag-1"'})
+
+    def _handle_read(self, container: str, key: str, method: str) -> httpx.Response:
+        if (container, key) not in self.blobs:
+            return httpx.Response(404, headers={"x-ms-error-code": "BlobNotFound"})
+        data, ct, meta = self.blobs[(container, key)]
+        hdrs = {"content-length": str(len(data)), "content-type": ct, "etag": '"etag-1"', **{f"x-ms-meta-{k}": v for k, v in meta.items()}}
+        return httpx.Response(200, content=b"" if method == "HEAD" else data, headers=hdrs)
+
+
+def test_azure_blob_crud_list_copy_and_presign(tmp_path):
+    server = _FakeAzureBlobServer()
+    client = AzureBlobClient(
+        account_url=ACCOUNT_URL,
+        token_provider=lambda: "test-storage-token",
+        http_client=httpx.Client(transport=httpx.MockTransport(server.handle)),
+    )
+
+    client.head_bucket(Bucket="documents")
+    with pytest.raises(ClientError) as missing_bucket:
+        client.head_bucket(Bucket="missing")
+    assert missing_bucket.value.response["Error"]["Code"] == "NoSuchBucket"
+
+    client.put_object(Bucket="documents", Key="ws/a.txt", Body=b"hello world", ContentType="text/plain", Metadata={"owner": "u1"})
+    head = client.head_object(Bucket="documents", Key="ws/a.txt")
+    assert head["ContentLength"] == 11 and head["Metadata"]["owner"] == "u1"
+
+    got = client.get_object(Bucket="documents", Key="ws/a.txt")
+    assert b"".join(got["Body"].iter_chunks(4)) == b"hello world"
+
+    client.copy_object(Bucket="documents", Key="ws/b.txt", CopySource={"Bucket": "documents", "Key": "ws/a.txt"})
+    listed = client.list_objects_v2(Bucket="documents", Prefix="ws/")
+    assert [o["Key"] for o in listed["Contents"]] == ["ws/a.txt", "ws/b.txt"]
+
+    dl = tmp_path / "out.txt"
+    client.download_file("documents", "ws/b.txt", str(dl))
+    assert dl.read_bytes() == b"hello world"
+
+    url1 = client.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": "documents", "Key": "ws/a.txt", "ResponseContentDisposition": "inline"},
+        ExpiresIn=600,
+    )
+    url2 = client.generate_presigned_url("get_object", Params={"Bucket": "documents", "Key": "ws/b.txt"}, ExpiresIn=600)
+    assert server.udk_calls == 1, "User Delegation Key must be cached across presigns"
+    qs1 = parse_qs(urlsplit(url1).query)
+    assert qs1["sv"] == ["2023-11-03"] and qs1["sr"] == ["b"] and qs1["sp"] == ["r"]
+    assert qs1["skoid"] == ["oid-1"] and qs1["rscd"] == ["inline"] and qs1["sig"][0]
+    assert url2.startswith(f"{ACCOUNT_URL}/documents/ws/b.txt?")
+
+    client.delete_objects(Bucket="documents", Delete={"Objects": [{"Key": "ws/a.txt"}, {"Key": "ws/b.txt"}]})
+    with pytest.raises(ClientError) as missing_obj:
+        client.get_object(Bucket="documents", Key="ws/a.txt")
+    assert missing_obj.value.response["Error"]["Code"] == "NoSuchKey"
+
+
+def test_xml_parser_rejects_doctype():
+    with pytest.raises(ValueError, match="DTD"):
+        _parse_xml_safe(b'<!DOCTYPE foo><EnumerationResults/>')
+
+
+def test_workload_identity_startup_refuses_static_azure_key_and_probes_container(monkeypatch, tmp_path):
+    _configure_azure_storage(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "AZURE_OPENAI_API_KEY", "static-key-should-fail")
+    with pytest.raises(wi.WorkloadIdentityError, match="AZURE_OPENAI_API_KEY"):
+        asyncio.run(wi.verify_workload_identity())
+
+    monkeypatch.setattr(config, "AZURE_OPENAI_API_KEY", None)
+    probed = []
+
+    class _FakeBlob:
+        def head_bucket(self, *, Bucket):
+            probed.append(Bucket)
+
+    monkeypatch.setattr(wi, "get_s3_client", lambda profile=FAST_FAIL: _FakeBlob())
+    asyncio.run(wi.verify_workload_identity())
+    assert probed == ["documents"]
+
+
+# --------------------------------------------------------------------------- #
+# Microsoft Foundry Entra Workload Identity auth
+# --------------------------------------------------------------------------- #
+
+
+def test_foundry_workload_identity_resolver_and_live_bearer_refresh(monkeypatch, tmp_path):
+    _configure_azure_identity(monkeypatch, tmp_path, enabled=False, foundry_flag=True)
+    monkeypatch.setattr(config, "AZURE_OPENAI_API_KEY", None)
+    monkeypatch.setattr(config, "AZURE_OPENAI_ENDPOINT", FOUNDRY_ENDPOINT)
+    monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", False)
+
+    assert registry.runs_on_workload_identity("azure") is True
+    assert registry.install_lane("azure") == registry.INSTALL_LANE_ROLE
+    assert registry.workload_identity_region("azure", on_role=True) == FOUNDRY_ENDPOINT
+
+    resolved = key_resolver._role_key("azure", "test-agent", own_key_lookup_failed=False)
+    assert resolved is not None
+    assert key_resolver.is_workload_identity(resolved) is True
+    assert key_resolver.carries_calls(resolved) is True
+    assert resolved.api_key == ""
+    assert resolved.base_url == FOUNDRY_ENDPOINT
+
+    # Prove AzureProvider builds a real OpenAI client sending dynamic Entra Bearer tokens with zero static key.
+    seen_headers = []
+    monkeypatch.setattr(
+        az_id.httpx,
+        "post",
+        lambda *a, **kw: httpx.Response(200, json={"access_token": "entra-foundry-bearer-1", "expires_in": 3600}),
+    )
+
+    def foundry_handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gpt-5.4-mini",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+            },
+        )
+
+    mock_http = httpx.Client(transport=httpx.MockTransport(foundry_handler))
+    monkeypatch.setattr(
+        "core.llm.byok_endpoint.pinned_kwargs",
+        lambda endpoint_from_key, timeout: {"http_client": mock_http},
+    )
+
+    llm_cfg = LLMConfig(
+        provider=LLMProvider.AZURE,
+        model="gpt-5-4-mini",
+        api_key="",
+        base_url=FOUNDRY_ENDPOINT,
+        workload_identity=True,
+    )
+    provider = azure_client.AzureProvider(llm_cfg)
+    reply = provider.generate_response_sync([{"role": "user", "content": "ping"}])
+    assert reply.content == "ok"
+    assert seen_headers == [
+        (f"{FOUNDRY_ENDPOINT}/openai/v1/chat/completions", "Bearer entra-foundry-bearer-1"),
+    ]

@@ -26,8 +26,9 @@ import asyncio
 import logging
 
 from config import config
+from core.azure_identity import AzureIdentityError, azure_workload_identity_enabled
 
-from .s3 import FAST_FAIL, get_s3_client
+from .s3 import FAST_FAIL, get_s3_client, is_azure_blob_backend
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,11 @@ CONFLICTING_CREDENTIALS_MESSAGE = (
     "the key pair to use the pod's own role, or turn AWS_USE_WORKLOAD_IDENTITY off "
     "to use the key."
 )
+CONFLICTING_AZURE_CREDENTIALS_MESSAGE = (
+    "AZURE_USE_WORKLOAD_IDENTITY / AZURE_FOUNDRY_USE_MANAGED_IDENTITY is on and "
+    "AZURE_OPENAI_API_KEY is also set. Use one source of Azure credentials: unset "
+    "AZURE_OPENAI_API_KEY to use Entra Workload Identity, or turn workload identity off."
+)
 
 
 class WorkloadIdentityError(RuntimeError):
@@ -50,22 +56,26 @@ class WorkloadIdentityError(RuntimeError):
 
 
 def assert_one_credential_source() -> None:
-    """Raise when ``AWS_USE_WORKLOAD_IDENTITY`` is on and any part of a key pair is set."""
-    if not config.AWS_USE_WORKLOAD_IDENTITY:
-        return
-    if config.AWS_ACCESS_KEY_ID or config.AWS_SECRET_ACCESS_KEY:
+    """Raise when cloud workload identity is on alongside a static key for that cloud."""
+    if config.AWS_USE_WORKLOAD_IDENTITY and (config.AWS_ACCESS_KEY_ID or config.AWS_SECRET_ACCESS_KEY):
         raise WorkloadIdentityError(CONFLICTING_CREDENTIALS_MESSAGE)
+    if azure_workload_identity_enabled() and config.AZURE_OPENAI_API_KEY:
+        raise WorkloadIdentityError(CONFLICTING_AZURE_CREDENTIALS_MESSAGE)
 
 
 async def verify_workload_identity() -> None:
-    """Start-up: refuse a second credential source, then prove the documents bucket.
+    """Start-up: refuse a second credential source, then prove the documents bucket/container.
 
-    A no-op with ``AWS_USE_WORKLOAD_IDENTITY`` off. Raises ``WorkloadIdentityError``
-    (which aborts boot) on a conflict, a refusal, or no answer in time.
+    A no-op when neither AWS nor Azure workload identity is on. Raises
+    ``WorkloadIdentityError`` (which aborts boot) on a conflict, refusal, or timeout.
     """
-    if not config.AWS_USE_WORKLOAD_IDENTITY:
+    aws_on = bool(config.AWS_USE_WORKLOAD_IDENTITY)
+    azure_on = azure_workload_identity_enabled()
+    if not aws_on and not azure_on:
         return
     assert_one_credential_source()
+    if not aws_on and not is_azure_blob_backend():
+        return
     bucket = config.S3_DOCUMENTS_BUCKET
     try:
         await asyncio.wait_for(asyncio.to_thread(_probe_bucket, bucket), timeout=PROBE_TIMEOUT_SECONDS)
@@ -82,15 +92,16 @@ def _probe_bucket(bucket: str) -> None:
     or instance metadata endpoint) runs on botocore's own timeouts, which a client's
     config cannot set, so this thread may outlive the start-up limit until botocore gives up.
     """
+    import httpx
     from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 
     try:
         get_s3_client(FAST_FAIL).head_bucket(Bucket=bucket)
     except ClientError as exc:
         failure = _probe_failure(bucket, _client_error_kind(exc), type(exc).__name__)
-    except NoCredentialsError as exc:
+    except (NoCredentialsError, AzureIdentityError) as exc:
         failure = _probe_failure(bucket, "no credentials: the SDK found no role for this pod", type(exc).__name__)
-    except BotoCoreError as exc:
+    except (BotoCoreError, httpx.HTTPError) as exc:
         failure = _probe_failure(bucket, f"the request failed ({type(exc).__name__})", type(exc).__name__)
     else:
         return
@@ -120,6 +131,7 @@ def _probe_failure(bucket: str, kind: str, error_class: str) -> WorkloadIdentity
 
 
 __all__ = [
+    "CONFLICTING_AZURE_CREDENTIALS_MESSAGE",
     "CONFLICTING_CREDENTIALS_MESSAGE",
     "PROBE_TIMEOUT_SECONDS",
     "WorkloadIdentityError",

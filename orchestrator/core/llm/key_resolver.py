@@ -187,10 +187,10 @@ def own_key(db: Any, provider_name: str, workspace_id: Any) -> Optional[Resolved
 
 
 def _role_key(provider_name: str, agent_name: str, *, own_key_lookup_failed: bool) -> Optional[ResolvedKey]:
-    """The install's own role, the last tier (PRD-278 US-103): only for a provider that can
-    use it, with ``AWS_USE_WORKLOAD_IDENTITY`` on, and never after the workspace's own key
-    could not be read."""
-    from core.llm.providers import runs_on_workload_identity
+    """The install's own role, the last tier (PRD-278 US-103 / ENT-016): only for a provider
+    that can use it (Bedrock on AWS, Microsoft Foundry on Azure), and never after the
+    workspace's own key could not be read."""
+    from core.llm.providers import install_endpoint, runs_on_workload_identity
 
     if not runs_on_workload_identity(provider_name):
         return None
@@ -198,8 +198,14 @@ def _role_key(provider_name: str, agent_name: str, *, own_key_lookup_failed: boo
         logger.warning("Not using the install's own role for %s (%s): the workspace's own key could not be read",
                        provider_name, agent_name)
         return None
-    logger.info("Using the pod's own role for %s for %s (AWS_USE_WORKLOAD_IDENTITY)", provider_name, agent_name)
-    return ResolvedKey(api_key="", source=SOURCE_WORKLOAD_IDENTITY, is_byok=False, provider=provider_name)
+    logger.info("Using the pod's own workload identity for %s for %s", provider_name, agent_name)
+    return ResolvedKey(
+        api_key="",
+        source=SOURCE_WORKLOAD_IDENTITY,
+        is_byok=False,
+        provider=provider_name,
+        base_url=install_endpoint(provider_name),
+    )
 
 
 def is_workload_identity(resolved: Optional[ResolvedKey]) -> bool:
