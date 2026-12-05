@@ -2,7 +2,8 @@
 
 * ``effort_for``: off or unset sends nothing; ``minimal`` is read as ``low``; a model the catalogue
   does not mark ``supports_reasoning`` gets nothing at any level; the catalogue is asked only for a
-  level that is on, once per route while its answer is cached, and a failed read is not cached.
+  level that is on, once per route while its answer is cached, and a failed read is kept for
+  ``FAILED_READ_SECONDS``, then asked again.
 * The request: OpenRouter carries ``reasoning.effort`` in its body, OpenAI, Azure and your own model
   server carry ``reasoning_effort``; OpenAI and Azure then send a reasoning model's request (no
   sampling, ``max_completion_tokens``). Google, Grok, HuggingFace, DeepSeek and NVIDIA get nothing,
@@ -109,18 +110,25 @@ def test_the_catalogue_is_asked_only_for_a_level_that_is_on_and_once_while_cache
     assert catalogue == [("openrouter", MARKED, None)]
 
 
-def test_a_read_that_failed_answers_no_and_is_asked_again(monkeypatch):
-    reads = []
+def test_a_read_that_failed_answers_no_is_kept_a_few_seconds_then_asked_again(monkeypatch):
+    reads, clock = [], [1000.0]
+    monkeypatch.setattr(reasoning_request, "_now", lambda: clock[0])
     monkeypatch.setattr(reasoning_request, "_read_mark", lambda *key: reads.append(key))  # None: failed
     assert reasoning_request.effort_for(_config()) is None
+    assert reasoning_request.effort_for(_config()) is None
+    assert len(reads) == 1                                   # kept: no second read while it is kept
+    clock[0] += reasoning_request.FAILED_READ_SECONDS + 1
     assert reasoning_request.effort_for(_config()) is None
     assert len(reads) == 2
 
 
+BEDROCK_CLAUDE = "anthropic.claude-opus-5-5"
+
+
 def test_bedrock_is_read_by_its_catalogue_name_and_a_workspaces_address_by_its_owner(catalogue):
-    reasoning_request.effort_for(_config(provider=LLMProvider.AWS_BEDROCK))
+    reasoning_request.effort_for(_config(provider=LLMProvider.AWS_BEDROCK, model=BEDROCK_CLAUDE))
     reasoning_request.effort_for(_config(provider=LLMProvider.OWN_SERVER, endpoint_owner=str(WS)))
-    assert catalogue == [("bedrock", MARKED, None), ("own_server", MARKED, WS)]
+    assert catalogue == [("bedrock", BEDROCK_CLAUDE, None), ("own_server", MARKED, WS)]
 
 
 # ── the request ──────────────────────────────────────────────────────────────
@@ -228,14 +236,16 @@ def test_azure_drops_reasoning_effort_once_when_refused():
 def test_any_other_error_is_raised_as_it_was_after_one_call(error):
     create = _Completions(error)
     with pytest.raises(_Refused):
-        reasoning_request.create_without_refused(create.create, {"reasoning_effort": "high"}, MARKED)
+        reasoning_request.create_without_refused(create.create, {"reasoning_effort": "high"}, _config(),
+                                                 reasoning_request.without_reasoning)
     assert len(create.sent) == 1
 
 
 def test_a_refusal_of_a_request_that_never_carried_it_is_raised():
     create = _Completions(_Refused("reasoning is not supported"))
     with pytest.raises(_Refused):
-        reasoning_request.create_without_refused(create.create, {"model": MARKED}, MARKED)
+        reasoning_request.create_without_refused(create.create, {"model": MARKED}, _config(),
+                                                 reasoning_request.without_reasoning)
     assert len(create.sent) == 1
 
 
@@ -317,3 +327,33 @@ def test_activation_puts_autos_level_on_its_managers_config(factory, monkeypatch
     other = factory._activation_llm_config(_agent(auto=False, name="Planner"), 2, True, None, workspace_id=WS)
     manager, _, _ = asyncio.run(factory._activation_llm_manager(other, _agent(auto=False), 2, WS))
     assert manager.config.reasoning_effort is None and manager.config.max_tokens == 4000
+
+
+def _on_the_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def test_activation_reads_the_catalogue_off_the_event_loop(factory, monkeypatch):
+    from core.llm.key_resolver import ResolvedKey
+
+    where = []
+
+    def read(slug, model, owner):
+        where.append(_on_the_loop())
+        return True
+
+    monkeypatch.setattr(reasoning_request, "_read_mark", read)
+    monkeypatch.setattr(factory, "_platform_unfunded", lambda _ws: None)
+
+    async def resolve(provider, agent_name="", workspace_id=None, own_keys_only=False):
+        return ResolvedKey(api_key="sk-or-test", source="platform", is_byok=False, provider="openrouter")
+
+    monkeypatch.setattr(factory, "_resolve_api_key", resolve)
+    built = factory._activation_llm_config(_agent(auto=True), 1, False, None, workspace_id=WS)
+    asyncio.run(factory._activation_llm_manager(built, _agent(auto=True), 1, WS))
+
+    assert where and not any(where)              # read, and never on the running loop

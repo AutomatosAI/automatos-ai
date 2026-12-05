@@ -81,7 +81,8 @@ export const PROACTIVE_LEVELS: Record<string, { label: string; description: stri
 
 /**
  * The thinking dial (PRD-293 US-205): the levels the save route takes, Off first and the default.
- * A level reaches Auto's model only when the catalogue marks the model as one that reasons.
+ * A level reaches Auto's model only where the server sends one: the catalogue's answer says so for
+ * each model (`takes_thinking_level`).
  */
 export const THINKING_LEVELS: Record<string, string> = {
   off: 'Off',
@@ -91,15 +92,34 @@ export const THINKING_LEVELS: Record<string, string> = {
 }
 export const DEFAULT_THINKING_LEVEL = 'off'
 export const THINKING_HELP = 'How long Auto reasons before it answers. A higher level costs more per answer.'
-export const THINKING_UNSUPPORTED = 'This model does not support it.'
+export const THINKING_UNSUPPORTED = "This model's provider does not take a thinking level."
+export const THINKING_CHECKING = 'Checking whether this model takes a thinking level.'
+export const THINKING_READ_FAILED = 'Could not check whether this model takes a thinking level.'
+export const THINKING_NO_MODEL = 'Choose a model first. The thinking level depends on the model.'
 
-/** Whether Auto's model takes a thinking level: `unknown` until the catalogue has answered. */
-export type ThinkingSupport = 'supported' | 'unsupported' | 'unknown'
+/**
+ * Whether Auto's model takes a thinking level: `unknown` until the catalogue has answered, `failed`
+ * when it could not be read, `no-model` when no model is chosen. The dial is open only on `supported`.
+ */
+export type ThinkingSupport = 'supported' | 'unsupported' | 'unknown' | 'failed' | 'no-model'
 
-/** The level the dial shows: the stored one when the dial offers it, else Off. */
+/**
+ * The level the dial shows: the stored one when the dial is open and offers it, else Off.
+ */
 export function shownThinkingLevel(stored: string | null | undefined, support: ThinkingSupport): string {
-  if (support === 'unsupported' || !stored || !(stored in THINKING_LEVELS)) return DEFAULT_THINKING_LEVEL
+  if (support !== 'supported' || !stored || !(stored in THINKING_LEVELS)) return DEFAULT_THINKING_LEVEL
   return stored
+}
+
+/**
+ * The level a save sends, or undefined to send none (the stored level stays as it is). An open dial
+ * sends what it shows. Off only when the catalogue has answered that the model takes no level, so a
+ * stored level never switches itself on with a later model. While the answer is unknown (being read,
+ * its read failed, or no model is chosen) a save leaves the stored level alone.
+ */
+export function savedThinkingLevel(stored: string | null | undefined, support: ThinkingSupport): string | undefined {
+  if (support === 'supported') return shownThinkingLevel(stored, support)
+  return support === 'unsupported' ? DEFAULT_THINKING_LEVEL : undefined
 }
 
 export const DEFAULT_HARNESS_MODE = 'report_only'

@@ -97,14 +97,36 @@ class LLMConfig:
     # PRD-293 US-204: Auto's thinking level (low, medium, high; None: off), set by agent activation for
     # Auto only. core.llm.reasoning_request.effort_for decides whether a call sends it.
     reasoning_effort: Optional[str] = None
+    # PRD-293 US-204: the max_tokens this config had before its thinking level enlarged it (None: not
+    # enlarged). A request that goes without the level asks for this (request_max_tokens).
+    max_tokens_level_off: Optional[int] = None
 
 
-def request_max_tokens(config: Any) -> int:
+# The key the tool loop carries an answer's own reasoning blocks under, on an assistant message.
+REASONING_BLOCKS = "reasoning_blocks"
+
+
+def request_max_tokens(config: Any, *, with_level: bool = False) -> int:
     """F196: the max_tokens a request sends. It is this call's budget when the
-    manager set one (core.llm.output_budget), else the config's own value."""
-    from core.llm.output_budget import current_call_budget
+    manager set one (core.llm.output_budget), else the config's own value.
 
-    return current_call_budget() or config.max_tokens
+    PRD-293 US-204: ``with_level`` says the request carries the thinking level, and so asks for the
+    budget its level enlarged. Without it a request asks for what it would with the level off
+    (``output_budget.level_off_budget``)."""
+    from core.llm.output_budget import current_call_budget, level_off_budget
+
+    budget = current_call_budget() or config.max_tokens
+    return budget if with_level else level_off_budget(budget, config)
+
+
+def without_reasoning_blocks(messages: List[Any]) -> List[Any]:
+    """``messages`` with no ``reasoning_blocks`` key (an answer's own blocks, which only the client of
+    the provider that wrote them reads); ``messages`` itself when none has one. Every client that
+    passes message dicts on as they are calls this first: no provider takes the key."""
+    if not any(isinstance(message, dict) and REASONING_BLOCKS in message for message in messages or []):
+        return messages
+    return [{key: value for key, value in message.items() if key != REASONING_BLOCKS}
+            if isinstance(message, dict) else message for message in messages]
 
 
 # Claude 4.6 and later go out with no temperature/top_p/top_k (PRD-256 US-008):

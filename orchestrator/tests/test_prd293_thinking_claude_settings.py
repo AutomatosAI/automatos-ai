@@ -15,6 +15,7 @@ import pytest
 
 from core.llm.reasoning_claude import (ANSWER_ROOM_TOKENS, MIN_THINKING_BUDGET, THINKING_BUDGETS,
                                        thinking_fields)
+from core.llm import reasoning_retry
 from core.llm.reasoning_retry import at_level, at_level_async, refuses_thinking
 
 ADAPTIVE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-6",
@@ -28,6 +29,14 @@ NO_SETTING_MODELS = ["claude-3-haiku-20240307", "anthropic.claude-3-5-sonnet-202
 LEVELS = ["low", "medium", "high"]
 ROOMY = 32000
 LOGGER = "core.llm.reasoning_retry"
+
+
+@pytest.fixture(autouse=True)
+def no_refusal_remembered():
+    """A refusal is remembered in the process: each test starts with none."""
+    reasoning_retry.forget_refusals()
+    yield
+    reasoning_retry.forget_refusals()
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -154,3 +163,53 @@ def test_an_awaited_call_is_asked_once_more_the_same_way():
 
     assert asyncio.run(at_level_async(awaited, "low", route="bedrock", model="m")) == "answered at None"
     assert call.asked == ["low", None]
+
+
+# --------------------------------------------------------------------------- the rule reads parameter names
+
+
+@pytest.mark.parametrize("error", [
+    _anthropic_400("model x-reasoning-large is overloaded, retry later"),
+    _anthropic_400("deepthinking-7b: context length exceeded"),
+    _anthropic_400("messages.1.content.0.thinking: Invalid `signature` in `thinking` block"),
+    _anthropic_400("Invalid `signature` in `thinking` block"),
+    _bedrock_error(400, "messages.1.content.0.redacted_thinking.data: invalid"),
+], ids=["a model id", "inside a word", "a replayed block's path", "a replayed block's signature",
+        "a replayed redacted block"])
+def test_a_400_that_names_no_thinking_parameter_is_no_refusal(error):
+    assert refuses_thinking(error) is False
+
+
+@pytest.mark.parametrize("message", [
+    "Unsupported parameter: 'reasoning_effort'", "reasoning is not supported", "`budget_tokens` too small",
+    "output_config: extra inputs are not permitted", "thinking: unknown field"])
+def test_each_thinking_parameter_named_is_a_refusal(message):
+    assert refuses_thinking(_anthropic_400(message)) is True
+
+
+def test_a_replayed_blocks_signature_400_is_raised_after_one_call():
+    call = _Calls(_anthropic_400("Invalid `signature` in `thinking` block"))
+
+    with pytest.raises(Exception, match="signature"):
+        at_level(call, "high", route="anthropic", model="claude-x")
+    assert call.asked == ["high"]
+
+
+# --------------------------------------------------------------------------- a refusal is remembered
+
+
+def test_a_refusal_is_remembered_logged_once_and_forgotten_after_its_time(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    clock = [5000.0]
+    monkeypatch.setattr(reasoning_retry, "_now", lambda: clock[0])
+    refusal = _anthropic_400("thinking is not supported")
+
+    at_level(_Calls(refusal), "high", route="anthropic", model="claude-x")
+    at_level(_Calls(refusal), "high", route="anthropic", model="claude-x")
+
+    assert reasoning_retry.refusal_remembered("anthropic", "claude-x")
+    assert not reasoning_retry.refusal_remembered("anthropic", "claude-y")
+    assert not reasoning_retry.refusal_remembered("bedrock", "claude-x")
+    assert len([record for record in caplog.records if record.name == LOGGER]) == 1
+    clock[0] += reasoning_retry.REFUSAL_MEMORY_SECONDS + 1
+    assert not reasoning_retry.refusal_remembered("anthropic", "claude-x")

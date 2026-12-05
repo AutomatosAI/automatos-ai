@@ -785,7 +785,7 @@ def _build_assistant_tool_message(
     dropped, so the next round never saw what it had already told the owner and
     greeted them again ("Got it, Gerard! …" twice in one reply).
 
-    When the provider returned opaque ``reasoning_blocks`` (a Bedrock or Anthropic answer
+    When the provider returned opaque ``reasoning_blocks`` (a Bedrock, Anthropic or OpenRouter answer
     that reasoned, its blocks in order), attach them so the next round
     sends them back unchanged, as the provider requires on every tool round.
     """

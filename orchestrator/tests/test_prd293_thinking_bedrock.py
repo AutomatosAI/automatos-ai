@@ -13,6 +13,7 @@ of the dial provides; it is set per test.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 
@@ -20,8 +21,10 @@ import pytest
 from botocore.awsrequest import AWSResponse
 from botocore.exceptions import ClientError
 
+from core.llm import reasoning_retry
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.clients.bedrock_client import BedrockProvider
+from core.llm.clients.openai_compatible_client import DEFAULT_TIMEOUT_SECONDS
 from modules.tools.execution.tool_loop import _build_assistant_tool_message
 
 OPUS = "anthropic.claude-opus-5-5"
@@ -72,6 +75,14 @@ def _no_ambient_aws(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "none"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "none"))
+
+
+@pytest.fixture(autouse=True)
+def no_refusal_remembered():
+    """A refusal is remembered in the process: each test starts with none."""
+    reasoning_retry.forget_refusals()
+    yield
+    reasoning_retry.forget_refusals()
 
 
 @pytest.fixture
@@ -225,3 +236,73 @@ def test_another_validation_error_fails_the_call_as_before(level):
     with pytest.raises(ClientError, match="Malformed input request"):
         _round(provider, QUESTION)
     assert len(bodies) == 1
+
+
+def test_a_second_call_after_a_refusal_goes_without_the_level_and_without_a_failed_call(monkeypatch, caplog):
+    """The real ``effort_for``, over a catalogue that marks the model: the refusal is remembered."""
+    from core.llm import reasoning_request
+
+    caplog.set_level(logging.WARNING, logger=RETRY_LOGGER)
+    reasoning_request.forget()
+    monkeypatch.setattr(reasoning_request, "_read_mark", lambda slug, model, owner: True)
+    provider, bodies = _bedrock(SONNET_4_5, (400, "ValidationException", "thinking.type.enabled is not supported"),
+                                _reply([{"text": "18C"}]), _reply([{"text": "19C"}]))
+    provider.config = dataclasses.replace(provider.config, reasoning_effort="high")
+
+    _round(provider, QUESTION)
+    _round(provider, QUESTION)
+    reasoning_request.forget()
+
+    assert ["additionalModelRequestFields" in body for body in bodies] == [True, False, False]
+    assert sum("refused the thinking setting" in record.getMessage() for record in caplog.records) == 1
+
+
+# --------------------------------------------------------------------------- a level with no thinking fields
+
+EARLIER = {"role": "assistant", "content": "Checking Paris.", "reasoning_blocks": [ROUND_ONE[0]],
+           "tool_calls": [{"id": "t1", "type": "function",
+                           "function": {"name": "weather", "arguments": json.dumps({"city": "Paris"})}}]}
+REPLAYED = [*QUESTION, EARLIER, {"role": "tool", "tool_call_id": "t1", "content": "18C, sunny"}]
+
+
+@pytest.mark.parametrize("model, effort, max_tokens", [
+    (NOVA, None, MAX_TOKENS),          # the model takes no level (switched from a Claude mid-turn)
+    (SONNET_4_5, "high", 1024),        # a budget Claude whose maxTokens leaves no room for a budget
+], ids=["no setting for the model", "no room for a budget"])
+def test_a_level_the_call_cannot_carry_sends_no_replayed_reasoning(level, model, effort, max_tokens):
+    level(effort)
+    provider, bodies = _bedrock(model, _reply([{"text": "18C and sunny."}]))
+    provider.config = dataclasses.replace(provider.config, reasoning_effort="high", max_tokens=max_tokens)
+
+    _round(provider, REPLAYED)
+
+    assert "additionalModelRequestFields" not in bodies[0]
+    assert not any("reasoningContent" in block for turn in bodies[0]["messages"] for block in turn["content"])
+
+
+# --------------------------------------------------------------------------- how long a call may take
+
+
+@pytest.mark.parametrize("timeout, waits", [(None, DEFAULT_TIMEOUT_SECONDS), (600, 600.0)],
+                         ids=["the default", "the config's own"])
+def test_a_call_waits_as_long_as_the_other_clients_model_calls_not_botocores_60s(timeout, waits):
+    provider = BedrockProvider(LLMConfig(provider=LLMProvider.AWS_BEDROCK, model=OPUS, api_key=API_KEY,
+                                         base_url="eu-west-1", timeout=timeout))
+
+    assert provider.client.meta.config.read_timeout == waits > 60
+
+
+# --------------------------------------------------------------------------- the enlarged budget
+
+ENLARGED = 24_000
+
+
+def test_the_retry_without_the_level_asks_for_the_saved_budget(level):
+    level("high")
+    provider, bodies = _bedrock(SONNET_4_5, (400, "ValidationException", "thinking.type.enabled is not supported"),
+                                _reply([{"text": "18C"}]))
+    provider.config = dataclasses.replace(provider.config, max_tokens=ENLARGED, max_tokens_level_off=MAX_TOKENS)
+
+    _round(provider, QUESTION)
+
+    assert [body["inferenceConfig"]["maxTokens"] for body in bodies] == [ENLARGED, MAX_TOKENS]

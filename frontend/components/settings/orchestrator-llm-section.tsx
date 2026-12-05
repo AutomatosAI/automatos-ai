@@ -5,7 +5,11 @@
  * PRD-287 US-303: Auto's model is the closed field (auto-model-field.tsx), in place of the
  * provider and model dropdowns.
  * PRD-293 US-205: the thinking dial offers Off, Low, Medium and High, Off by default. It asks the
- * catalogue about Auto's model and is locked, with the reason, when the model does not reason.
+ * catalogue about Auto's model, whose answer carries the server's own rule (`takes_thinking_level`).
+ * It is open only once the answer says the level reaches the model: locked while it is read, locked
+ * with Retry when the read failed, locked with the reason when the model's provider takes none, and
+ * locked with no read while no model is chosen. A locked dial shows Off. The tab's saves send Off only
+ * for a model that takes no level, and no level while the answer is unknown (`onThinkingSupport`).
  * PRD-293 D18: there is no top P or penalty field; Auto's requests use the provider's own defaults.
  */
 
@@ -26,11 +30,12 @@ import { currentFrom } from '@/components/models/use-current-model'
 import { AutoModelField } from './auto-model-field'
 import { ModelPolicyNotice } from './ModelPolicyNotice'
 import {
-  LLMConfig, LLMPatch, LLMValue, OrchestratorConfig, THINKING_HELP, THINKING_LEVELS, THINKING_UNSUPPORTED,
-  ThinkingSupport, shownThinkingLevel,
+  LLMConfig, LLMPatch, LLMValue, OrchestratorConfig, THINKING_CHECKING, THINKING_HELP, THINKING_LEVELS,
+  THINKING_NO_MODEL, THINKING_READ_FAILED, THINKING_UNSUPPORTED, ThinkingSupport, shownThinkingLevel,
 } from './orchestrator-settings-config'
 
 type LLMChange = (key: string, value: LLMValue) => void
+type SupportChange = (support: ThinkingSupport) => void
 
 interface OrchestratorLLMSectionProps {
   orchConfig: OrchestratorConfig | null
@@ -40,12 +45,14 @@ interface OrchestratorLLMSectionProps {
   onOrchChange: (key: string, value: string | boolean) => void
   onSave: () => void
   onReset: () => void
+  /** Told what the dial knows about Auto's model, so a save sends the level the dial shows. */
+  onThinkingSupport?: SupportChange
 }
 
 export function OrchestratorLLMSection(props: OrchestratorLLMSectionProps) {
   const {
     orchConfig, saving,
-    onLLMChange, onLLMPatch, onOrchChange, onSave, onReset,
+    onLLMChange, onLLMPatch, onOrchChange, onSave, onReset, onThinkingSupport,
   } = props
   const [llmOpen, setLlmOpen] = useState(true)
   const policy = useModelPolicy()
@@ -73,7 +80,12 @@ export function OrchestratorLLMSection(props: OrchestratorLLMSectionProps) {
           <CardContent className="space-y-6">
             <ModelPolicyNotice locked={policy.locked} policy={policy} />
             <AutoModelField llm={orchConfig?.llm} onLLMPatch={onLLMPatch} onReset={onReset} saving={saving} />
-            <LLMTuningFields orchConfig={orchConfig} onLLMChange={onLLMChange} onOrchChange={onOrchChange} />
+            <LLMTuningFields
+              orchConfig={orchConfig}
+              onLLMChange={onLLMChange}
+              onOrchChange={onOrchChange}
+              onThinkingSupport={onThinkingSupport}
+            />
 
             {/* LLM Save */}
             <div className="flex justify-end gap-2">
@@ -93,29 +105,41 @@ interface LLMTuningFieldsProps {
   orchConfig: OrchestratorConfig | null
   onLLMChange: LLMChange
   onOrchChange: (key: string, value: string | boolean) => void
+  onThinkingSupport?: SupportChange
 }
 
 /**
- * The dial's state for one catalogue answer about Auto's model: supported only when the catalogue
- * marks the model as one that reasons; unsupported when it marks it otherwise or does not list it
- * (the server then sends no level); unknown when the answer proves neither.
+ * The dial's state for one catalogue answer about Auto's model: supported only when the answer says
+ * the server sends a level to it (`takes_thinking_level`, the rule the call follows); unsupported
+ * when it says otherwise or does not list the model; unknown when the answer proves neither.
  */
 export function thinkingSupport(answer: CatalogAnswer | null | undefined, modelId: string): ThinkingSupport {
   if (!modelId || !answer || !Array.isArray(answer.models)) return 'unknown'
   const current = currentFrom(answer, modelId)
-  if (current.status === 'found') return current.model.supports_reasoning === true ? 'supported' : 'unsupported'
+  if (current.status === 'found') return current.model.takes_thinking_level === true ? 'supported' : 'unsupported'
   return current.status === 'missing' ? 'unsupported' : 'unknown'
 }
 
+/** The note under the dial, for what the dial knows. */
+const THINKING_NOTES: Record<ThinkingSupport, string> = {
+  supported: THINKING_HELP,
+  unsupported: THINKING_UNSUPPORTED,
+  unknown: THINKING_CHECKING,
+  failed: THINKING_READ_FAILED,
+  'no-model': THINKING_NO_MODEL,
+}
+
 /**
- * Whether Auto's model takes a thinking level, read once per model from the catalogue's list read
- * (which finds a model outside the owner's limit too). A read that fails leaves the dial open:
- * the server still sends no level to a model the catalogue does not mark.
+ * Whether Auto's model takes a thinking level, read once per model (and again on `retry`) from the
+ * catalogue's list read, which finds a model outside the owner's limit too. `failed` when the read
+ * fails; `unknown` while it is read; `no-model`, with no read, while no model is chosen. Each answer is
+ * told to `onSupport`.
  */
-function useThinkingSupport(llm?: LLMConfig): ThinkingSupport {
+function useThinkingSupport(llm?: LLMConfig, onSupport?: SupportChange): { support: ThinkingSupport; retry: () => void } {
   const modelId = llm?.model_id?.trim() ?? ''
   const provider = llm?.provider?.trim() || null
-  const key = `${provider ?? ''}|${modelId}`
+  const [attempt, setAttempt] = useState(0)
+  const key = `${provider ?? ''}|${modelId}|${attempt}`
   const [read, setRead] = useState<{ key: string; support: ThinkingSupport } | null>(null)
 
   useEffect(() => {
@@ -125,7 +149,7 @@ function useThinkingSupport(llm?: LLMConfig): ThinkingSupport {
       purpose: 'list', search: modelId, filters: NO_FILTERS, includeNoTools: true, provider,
       offset: 0, limit: CURRENT_LOOKUP_LIMIT,
     })
-      .then((answer) => thinkingSupport(answer, modelId), () => 'unknown' as const)
+      .then((answer) => thinkingSupport(answer, modelId), () => 'failed' as const)
       .then((support) => {
         if (!cancelled) setRead({ key, support })
       })
@@ -134,24 +158,29 @@ function useThinkingSupport(llm?: LLMConfig): ThinkingSupport {
     }
   }, [key, modelId, provider])
 
-  return read?.key === key ? read.support : 'unknown'
+  const answered = read?.key === key ? read.support : 'unknown'
+  const support: ThinkingSupport = modelId ? answered : 'no-model'
+  useEffect(() => {
+    onSupport?.(support)
+  }, [support, onSupport])
+  return { support, retry: () => setAttempt((n) => n + 1) }
 }
 
 interface ThinkingLevelFieldProps {
   orchConfig: OrchestratorConfig | null
   onOrchChange: (key: string, value: string | boolean) => void
+  onThinkingSupport?: SupportChange
 }
 
-function ThinkingLevelField({ orchConfig, onOrchChange }: ThinkingLevelFieldProps) {
-  const support = useThinkingSupport(orchConfig?.llm)
-  const unsupported = support === 'unsupported'
+function ThinkingLevelField({ orchConfig, onOrchChange, onThinkingSupport }: ThinkingLevelFieldProps) {
+  const { support, retry } = useThinkingSupport(orchConfig?.llm, onThinkingSupport)
   return (
     <div className="space-y-2">
       <Label className="flex items-center gap-1">Thinking Level <InlineHelp id="settings.llm.thinking_level" size="sm" /></Label>
       <Select
         value={shownThinkingLevel(orchConfig?.thinking_level, support)}
         onValueChange={(v) => onOrchChange('thinking_level', v)}
-        disabled={unsupported}
+        disabled={support !== 'supported'}
       >
         <SelectTrigger aria-label="Thinking Level">
           <SelectValue />
@@ -163,16 +192,19 @@ function ThinkingLevelField({ orchConfig, onOrchChange }: ThinkingLevelFieldProp
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground" data-testid="thinking-level-note">
-        {unsupported ? THINKING_UNSUPPORTED : THINKING_HELP}
+        {THINKING_NOTES[support]}
       </p>
+      {support === 'failed' && (
+        <Button type="button" variant="outline" size="sm" onClick={retry}>Retry</Button>
+      )}
     </div>
   )
 }
 
-function LLMTuningFields({ orchConfig, onLLMChange, onOrchChange }: LLMTuningFieldsProps) {
+function LLMTuningFields({ orchConfig, onLLMChange, onOrchChange, onThinkingSupport }: LLMTuningFieldsProps) {
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <ThinkingLevelField orchConfig={orchConfig} onOrchChange={onOrchChange} />
+      <ThinkingLevelField orchConfig={orchConfig} onOrchChange={onOrchChange} onThinkingSupport={onThinkingSupport} />
 
       <div className="space-y-2">
         <Label htmlFor="llm_temperature" className="flex items-center gap-1">Temperature <InlineHelp id="settings.llm.temperature" size="sm" /></Label>

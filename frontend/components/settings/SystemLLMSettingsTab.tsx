@@ -13,12 +13,14 @@
  * use-orchestrator-settings.ts (split for the component length rule, PRD-263 PR-1E-a).
  */
 
-import React from 'react'
+import React, { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Save, Loader2 } from 'lucide-react'
 import { HarnessSettingsSection } from './harness-settings-section'
 import { OrchestratorHeartbeatSection } from './orchestrator-heartbeat-section'
 import { OrchestratorLLMSection } from './orchestrator-llm-section'
+import { savedThinkingLevel } from './orchestrator-settings-config'
+import type { ThinkingSupport } from './orchestrator-settings-config'
 import { OrchestratorSoulSection } from './orchestrator-soul-section'
 import {
   useConnectedChannels,
@@ -41,8 +43,13 @@ export default function SystemLLMSettingsTab({ saving: externalSaving }: SystemL
   const connectedChannels = useConnectedChannels()
   const heartbeatRun = useOrchestratorHeartbeatRun()
 
-  const llmSave = useLLMSave(orchConfig, config.setOrchConfig)
-  const { orchSaving, handleSaveOrchestrator } = useOrchestratorSave(orchConfig)
+  // PRD-293 US-205: both saves send the level the dial shows, Off for a model that takes none, and
+  // no level while the answer is unknown (savedThinkingLevel)
+  const [thinkingSupport, setThinkingSupport] = useState<ThinkingSupport>('unknown')
+  const thinkingLevel = savedThinkingLevel(orchConfig?.thinking_level, thinkingSupport)
+
+  const llmSave = useLLMSave(orchConfig, config.setOrchConfig, thinkingLevel)
+  const { orchSaving, handleSaveOrchestrator } = useOrchestratorSave(orchConfig, thinkingLevel)
   const saving = externalSaving ?? llmSave.selfSaving
 
   return (
@@ -55,6 +62,7 @@ export default function SystemLLMSettingsTab({ saving: externalSaving }: SystemL
         onOrchChange={config.handleOrchChange}
         onSave={llmSave.handleSaveLLM}
         onReset={llmSave.handleReset}
+        onThinkingSupport={setThinkingSupport}
       />
 
       <OrchestratorSoulSection

@@ -21,6 +21,7 @@ import httpx
 import pytest
 
 from core.llm.clients.anthropic_client import AnthropicProvider
+from core.llm import reasoning_retry
 from core.llm.clients.base import LLMConfig, LLMProvider
 from modules.tools.execution.tool_loop import ToolLoopExecutor
 from tests.helpers_anthropic_stream import (FakeStream, FakeStreamManager, MESSAGES, listener, sdk_provider,
@@ -35,6 +36,14 @@ TOOLS = [{"type": "function", "function": {"name": name, "description": name,
          for name in ("platform_list_tasks", "platform_list_missions")]
 QUESTION = [{"role": "user", "content": "What is open, and which missions run?"}]
 RETRY_LOGGER = "core.llm.reasoning_retry"
+
+
+@pytest.fixture(autouse=True)
+def no_refusal_remembered():
+    """A refusal is remembered in the process: each test starts with none."""
+    reasoning_retry.forget_refusals()
+    yield
+    reasoning_retry.forget_refusals()
 
 
 @pytest.fixture
@@ -292,19 +301,91 @@ def test_a_refused_setting_is_asked_once_more_without_it(level, caplog):
                for record in caplog.records if record.name == RETRY_LOGGER)
 
 
+EARLIER = {"role": "assistant", "content": "Checking both.", "reasoning_blocks": ROUND_ONE_AS_SENT,
+           "tool_calls": [{"id": f"toolu_{n}", "type": "function",
+                           "function": {"name": name, "arguments": "{}"}}
+                          for n, name in ((1, "platform_list_tasks"), (2, "platform_list_missions"))]}
+RESULTS = [{"role": "tool", "tool_call_id": f"toolu_{n}", "content": "[]"} for n in (1, 2)]
+
+
 def test_a_retry_leaves_the_replayed_thinking_out(level):
     level("high")
-    provider = _provider(ADAPTIVE, _refusal("Invalid `signature` in `thinking` block"), _reply(text_of("ok")))
-    earlier = {"role": "assistant", "content": "Checking both.", "reasoning_blocks": ROUND_ONE_AS_SENT,
-               "tool_calls": [{"id": f"toolu_{n}", "type": "function",
-                               "function": {"name": name, "arguments": "{}"}}
-                              for n, name in ((1, "platform_list_tasks"), (2, "platform_list_missions"))]}
-    results = [{"role": "tool", "tool_call_id": f"toolu_{n}", "content": "[]"} for n in (1, 2)]
+    provider = _provider(BUDGETED, _refusal("thinking: budget_tokens is not supported for this model"),
+                         _reply(text_of("ok"), model=BUDGETED))
 
-    asyncio.run(provider.generate_response([*QUESTION, earlier, *results], TOOLS))
+    asyncio.run(provider.generate_response([*QUESTION, EARLIER, *RESULTS], TOOLS))
 
     retried = _sent(provider, 1)["messages"][1]["content"]
     assert [block["type"] for block in retried] == ["text", "tool_use", "tool_use"]
+
+
+def test_a_400_about_a_replayed_blocks_signature_is_no_refusal_and_is_raised(level):
+    level("high")
+    provider = _provider(ADAPTIVE, _refusal("messages.1.content.0: Invalid `signature` in `thinking` block"))
+
+    with pytest.raises(Exception, match="signature"):
+        asyncio.run(provider.generate_response([*QUESTION, EARLIER, *RESULTS], TOOLS))
+    assert provider.client.messages.create.call_count == 1
+    assert not reasoning_retry.refusal_remembered("anthropic", ADAPTIVE)
+
+
+ENLARGED = 64_000
+
+
+def _enlarged(model, *replies):
+    """A provider whose config the level enlarged from MAX_TOKENS to ENLARGED."""
+    made = _provider(model, *replies)
+    made.config = dataclasses.replace(made.config, max_tokens=ENLARGED, max_tokens_level_off=MAX_TOKENS)
+    return made
+
+
+@pytest.mark.parametrize("call", ["async", "sync"])
+def test_a_call_that_is_not_streamed_never_asks_for_more_than_the_sdk_sends(level, call):
+    """On the real SDK client: past its ten-minute rule it raises ValueError before sending."""
+    level("high")
+    provider = sdk_provider()
+    provider.config = dataclasses.replace(provider.config, reasoning_effort="high", max_tokens=ENLARGED,
+                                          max_tokens_level_off=MAX_TOKENS)
+
+    if call == "async":
+        asyncio.run(provider.generate_response(QUESTION))
+    else:
+        provider.generate_response_sync(QUESTION)
+
+    (asked,) = provider.requests
+    assert MAX_TOKENS < asked["max_tokens"] < ENLARGED
+
+
+def test_a_stream_asks_for_the_whole_enlarged_budget(level):
+    level("high")
+    provider = sdk_provider(_THINKS_THEN_ANSWERS)
+    provider.config = dataclasses.replace(provider.config, reasoning_effort="high", max_tokens=ENLARGED,
+                                          max_tokens_level_off=MAX_TOKENS)
+
+    asyncio.run(provider._stream_response(MESSAGES, None, on_delta=listener()[1]))
+
+    (asked,) = provider.requests
+    assert asked["max_tokens"] == ENLARGED
+
+
+def test_the_retry_without_the_level_asks_for_the_saved_budget(level):
+    level("high")
+    provider = _enlarged(BUDGETED, _refusal("thinking: budget_tokens is not supported for this model"),
+                         _reply(text_of("ok"), model=BUDGETED))
+
+    asyncio.run(provider.generate_response(QUESTION))
+
+    assert _sent(provider, 0)["max_tokens"] > MAX_TOKENS
+    assert _sent(provider, 1)["max_tokens"] == MAX_TOKENS
+
+
+def test_with_the_level_off_an_enlarged_config_asks_for_the_saved_budget(level):
+    level(None)
+    provider = _enlarged(ADAPTIVE, _reply(text_of("ok")))
+
+    asyncio.run(provider.generate_response(QUESTION))
+
+    assert _sent(provider)["max_tokens"] == MAX_TOKENS
 
 
 def test_another_400_fails_the_call_as_before(level):

@@ -24,6 +24,8 @@ import {
 const ORCHESTRATOR_ROUTE = '/api/workspaces/current/orchestrator'
 const HEARTBEAT_HISTORY_ROUTE = '/api/heartbeat/orchestrator/history?limit=1'
 const HEARTBEAT_RUN_FAILED = 'Failed to run orchestrator heartbeat'
+/** The orchestrator field that holds Auto's thinking level (PRD-293 US-205). */
+const THINKING_LEVEL_FIELD = 'thinking_level'
 /** The status the server answers when Run now is past its rate limit: its message says why. */
 const RATE_LIMITED = 429
 
@@ -84,8 +86,13 @@ export function useOrchestratorConfig() {
   }
 }
 
-/** Save LLM through the orchestrator endpoint (→ Auto agent model_config), and reset it to defaults. */
-export function useLLMSave(orchConfig: OrchestratorConfig | null, setOrchConfig: SetOrchConfig) {
+/**
+ * Save LLM through the orchestrator endpoint (→ Auto agent model_config), and reset it to defaults.
+ * PRD-293 US-205: the save sends `thinkingLevel` (`savedThinkingLevel`): Off for a model that takes no
+ * level, so it is not kept for a later model. With none (no dial, or the answer is unknown) it sends no
+ * `thinking_level` and the stored level stays as it is.
+ */
+export function useLLMSave(orchConfig: OrchestratorConfig | null, setOrchConfig: SetOrchConfig, thinkingLevel?: string) {
   const [selfSaving, setSelfSaving] = useState(false)
 
   const handleSaveLLM = async () => {
@@ -99,9 +106,11 @@ export function useLLMSave(orchConfig: OrchestratorConfig | null, setOrchConfig:
       setSelfSaving(true)
       const normalizedProvider = canonicalProvider(orchConfig.llm.provider) || orchConfig.llm.provider
       const llmPayload = { ...orchConfig.llm, provider: normalizedProvider }
-      const saved = await apiClient.request<SavedOrchestrator>(ORCHESTRATOR_ROUTE, { method: 'PUT', body: JSON.stringify({ llm: llmPayload }) })
+      const level = thinkingLevel === undefined ? {} : { [THINKING_LEVEL_FIELD]: thinkingLevel }
+      const body = JSON.stringify({ llm: llmPayload, ...level })
+      const saved = await apiClient.request<SavedOrchestrator>(ORCHESTRATOR_ROUTE, { method: 'PUT', body })
       // PRD-287 US-303: the server's LLM block says whether Auto now follows the install's default
-      if (saved?.orchestrator?.llm) setOrchConfig({ ...orchConfig, llm: saved.orchestrator.llm })
+      if (saved?.orchestrator?.llm) setOrchConfig({ ...orchConfig, ...level, llm: saved.orchestrator.llm })
       toast.success('LLM settings saved')
     } catch (err) {
       toast.error('Failed to save LLM settings')
@@ -128,8 +137,12 @@ export function useLLMSave(orchConfig: OrchestratorConfig | null, setOrchConfig:
   return { selfSaving, handleSaveLLM, handleReset }
 }
 
-/** Save the orchestrator settings: Soul, Heartbeat and HARNESS. */
-export function useOrchestratorSave(orchConfig: OrchestratorConfig | null) {
+/**
+ * Save the orchestrator settings: Soul, Heartbeat and HARNESS, and the thinking level
+ * (`thinkingLevel`, `savedThinkingLevel`, PRD-293 US-205). With none the save sends no
+ * `thinking_level`, and the stored level stays as it is.
+ */
+export function useOrchestratorSave(orchConfig: OrchestratorConfig | null, thinkingLevel?: string) {
   const [orchSaving, setOrchSaving] = useState(false)
 
   const handleSaveOrchestrator = async () => {
@@ -137,8 +150,10 @@ export function useOrchestratorSave(orchConfig: OrchestratorConfig | null) {
     try {
       setOrchSaving(true)
       // An llm block with no model (the config could not be loaded) is left out, not saved over Auto's
-      const { llm, ...rest } = orchConfig
-      const payload = { ...rest, ...(llm?.model_id ? { llm } : {}) }
+      const { llm, ...settings } = orchConfig
+      const rest = Object.fromEntries(Object.entries(settings).filter(([key]) => key !== THINKING_LEVEL_FIELD))
+      const level = thinkingLevel === undefined ? {} : { [THINKING_LEVEL_FIELD]: thinkingLevel }
+      const payload = { ...rest, ...level, ...(llm?.model_id ? { llm } : {}) }
       await apiClient.request(ORCHESTRATOR_ROUTE, { method: 'PUT', body: JSON.stringify(payload) })
       toast.success('Orchestrator settings saved')
     } catch (err) {
