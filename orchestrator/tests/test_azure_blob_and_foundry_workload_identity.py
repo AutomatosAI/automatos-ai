@@ -7,7 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import hmac
+import io
 import json
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -180,68 +185,111 @@ def test_storage_factory_refuses_incomplete_azure_blob_config(monkeypatch, tmp_p
 class _FakeAzureBlobServer:
     """In-memory Azure Blob REST API mock for httpx.MockTransport."""
 
+    LAST_MOD = "Sat, 05 Dec 2026 09:00:00 GMT"
+
     def __init__(self) -> None:
         self.blobs: dict[tuple[str, str], tuple[bytes, str, dict[str, str]]] = {}
         self.udk_key_b64 = base64.b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
         self.udk_calls = 0
+        self.udk_expiries: list[str] = []
+        self.pending_copy_polls: dict[tuple[str, str], list[str]] = {}
+        self.fail_next_statuses: list[int] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.headers.get("authorization") == "Bearer test-storage-token"
         assert request.headers.get("x-ms-version") == "2023-11-03"
+        if self.fail_next_statuses:
+            return httpx.Response(self.fail_next_statuses.pop(0))
         qs = parse_qs(request.url.query.decode("ascii"))
         if request.method == "POST" and qs.get("comp") == ["userdelegationkey"]:
-            return self._handle_udk()
+            return self._handle_udk(request)
         parts = request.url.path.lstrip("/").split("/", 1)
         container, key = parts[0], (parts[1] if len(parts) > 1 else "")
         if request.method == "HEAD" and qs.get("restype") == ["container"]:
             return httpx.Response(200 if container == "documents" else 404, headers={"x-ms-error-code": "ContainerNotFound"})
         if request.method == "GET" and qs.get("comp") == ["list"]:
-            return self._handle_list(container, (qs.get("prefix") or [""])[0])
+            return self._handle_list(container, qs)
         if request.method == "PUT":
             return self._handle_put(container, key, request)
         if request.method in ("GET", "HEAD"):
-            return self._handle_read(container, key, request.method)
+            return self._handle_read(container, key, request)
         if request.method == "DELETE":
             existed = self.blobs.pop((container, key), None) is not None
             return httpx.Response(202 if existed else 404)
         return httpx.Response(400)
 
-    def _handle_udk(self) -> httpx.Response:
+    def _handle_udk(self, request: httpx.Request) -> httpx.Response:
         self.udk_calls += 1
+        req_xml = ET.fromstring(request.content)
+        start = req_xml.findtext("Start") or "2026-12-05T00:00:00Z"
+        expiry = req_xml.findtext("Expiry") or "2026-12-05T12:00:00Z"
+        self.udk_expiries.append(expiry)
         xml = (
             "<UserDelegationKey>"
-            "<SignedOid>oid-1</SignedOid><SignedTid>tid-1</SignedTid>"
-            "<SignedStart>2026-12-05T00:00:00Z</SignedStart>"
-            "<SignedExpiry>2026-12-05T12:00:00Z</SignedExpiry>"
-            "<SignedService>b</SignedService><SignedVersion>2023-11-03</SignedVersion>"
+            f"<SignedOid>oid-1</SignedOid><SignedTid>tid-1</SignedTid>"
+            f"<SignedStart>{start}</SignedStart><SignedExpiry>{expiry}</SignedExpiry>"
+            f"<SignedService>b</SignedService><SignedVersion>2023-11-03</SignedVersion>"
             f"<Value>{self.udk_key_b64}</Value>"
             "</UserDelegationKey>"
         )
         return httpx.Response(200, content=xml.encode())
 
-    def _handle_list(self, container: str, prefix: str) -> httpx.Response:
-        items = "".join(
-            f"<Blob><Name>{k}</Name><Properties><Content-Length>{len(d)}</Content-Length></Properties></Blob>"
-            for (c, k), (d, _, _) in sorted(self.blobs.items())
+    def _handle_list(self, container: str, qs: dict[str, list[str]]) -> httpx.Response:
+        prefix = (qs.get("prefix") or [""])[0]
+        maxresults = int((qs.get("maxresults") or ["1000"])[0])
+        start_idx = int((qs.get("marker") or ["0"])[0])
+        matched = [
+            (k, d) for (c, k), (d, _, _) in sorted(self.blobs.items())
             if c == container and k.startswith(prefix)
+        ]
+        page = matched[start_idx : start_idx + maxresults]
+        next_marker = str(start_idx + maxresults) if start_idx + maxresults < len(matched) else ""
+        items = "".join(
+            f"<Blob><Name>{k}</Name><Properties>"
+            f"<Content-Length>{len(d)}</Content-Length>"
+            f"<Last-Modified>{self.LAST_MOD}</Last-Modified>"
+            f"</Properties></Blob>"
+            for k, d in page
         )
-        return httpx.Response(200, content=f"<EnumerationResults><Blobs>{items}</Blobs><NextMarker/></EnumerationResults>".encode())
+        xml = f"<EnumerationResults><Blobs>{items}</Blobs><NextMarker>{next_marker}</NextMarker></EnumerationResults>"
+        return httpx.Response(200, content=xml.encode())
 
     def _handle_put(self, container: str, key: str, request: httpx.Request) -> httpx.Response:
         if "x-ms-copy-source" in request.headers:
             sc, sk = urlsplit(request.headers["x-ms-copy-source"]).path.lstrip("/").split("/", 1)
             self.blobs[(container, key)] = self.blobs[(sc, sk)]
-            return httpx.Response(202, headers={"etag": '"copied"'})
+            queue = self.pending_copy_polls.get((container, key))
+            copy_status = queue.pop(0) if queue else "success"
+            return httpx.Response(202, headers={"etag": '"copied"', "x-ms-copy-status": copy_status})
         meta = {k[10:]: v for k, v in request.headers.items() if k.lower().startswith("x-ms-meta-")}
         self.blobs[(container, key)] = (request.content, request.headers.get("content-type", "application/octet-stream"), meta)
         return httpx.Response(201, headers={"etag": '"etag-1"'})
 
-    def _handle_read(self, container: str, key: str, method: str) -> httpx.Response:
+    def _handle_read(self, container: str, key: str, request: httpx.Request) -> httpx.Response:
         if (container, key) not in self.blobs:
             return httpx.Response(404, headers={"x-ms-error-code": "BlobNotFound"})
         data, ct, meta = self.blobs[(container, key)]
-        hdrs = {"content-length": str(len(data)), "content-type": ct, "etag": '"etag-1"', **{f"x-ms-meta-{k}": v for k, v in meta.items()}}
-        return httpx.Response(200, content=b"" if method == "HEAD" else data, headers=hdrs)
+        hdrs = {
+            "content-type": ct,
+            "etag": '"etag-1"',
+            "last-modified": self.LAST_MOD,
+            **{f"x-ms-meta-{k}": v for k, v in meta.items()},
+        }
+        queue = self.pending_copy_polls.get((container, key))
+        if request.method == "HEAD" and queue:
+            hdrs["x-ms-copy-status"] = queue.pop(0)
+        rng = request.headers.get("range")
+        if request.method == "GET" and rng:
+            start_s, end_s = rng.removeprefix("bytes=").split("-", 1)
+            start, end = int(start_s), (int(end_s) if end_s else len(data) - 1)
+            if start >= len(data) or start > end:
+                return httpx.Response(416, headers={"x-ms-error-code": "InvalidRange"})
+            sliced = data[start : end + 1]
+            hdrs["content-length"] = str(len(sliced))
+            hdrs["content-range"] = f"bytes {start}-{min(end, len(data) - 1)}/{len(data)}"
+            return httpx.Response(206, content=sliced, headers=hdrs)
+        hdrs["content-length"] = str(len(data))
+        return httpx.Response(200, content=b"" if request.method == "HEAD" else data, headers=hdrs)
 
 
 def test_azure_blob_crud_list_copy_and_presign(tmp_path):
@@ -293,6 +341,123 @@ def test_azure_blob_crud_list_copy_and_presign(tmp_path):
 def test_xml_parser_rejects_doctype():
     with pytest.raises(ValueError, match="DTD"):
         _parse_xml_safe(b'<!DOCTYPE foo><EnumerationResults/>')
+    with pytest.raises(ValueError, match="DTD"):
+        _parse_xml_safe(b'<!doctype foo><EnumerationResults/>')
+
+
+def _expected_2023_11_03_sas_sig(udk_key_b64: str, qs: dict[str, list[str]], account: str, bucket: str, key: str) -> str:
+    """Compute the exact Azure Storage 2023-11-03 User Delegation SAS HMAC-SHA256 signature."""
+    sts = "\n".join([
+        qs["sp"][0], qs["st"][0], qs["se"][0], f"/blob/{account}/{bucket}/{key}",
+        qs["skoid"][0], qs["sktid"][0], qs["skt"][0], qs["ske"][0], qs["sks"][0], qs["skv"][0],
+        "", "", "", "", qs["spr"][0], qs["sv"][0], qs["sr"][0],
+        "", "", "", (qs.get("rscd") or [""])[0], "", "", (qs.get("rsct") or [""])[0],
+    ])
+    return base64.b64encode(hmac.new(base64.b64decode(udk_key_b64), sts.encode("utf-8"), hashlib.sha256).digest()).decode("ascii")
+
+
+def test_azure_blob_presign_hmac_2023_11_03_udk_ttl_and_custom_public_host():
+    server = _FakeAzureBlobServer()
+    client = AzureBlobClient(
+        account_url=ACCOUNT_URL,
+        public_url="https://files.example.com",
+        token_provider=lambda: "test-storage-token",
+        http_client=httpx.Client(transport=httpx.MockTransport(server.handle)),
+    )
+
+    url_1h = client.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": "documents", "Key": "ws/report.pdf", "ResponseContentDisposition": "attachment", "ResponseContentType": "application/pdf"},
+        ExpiresIn=3600,
+    )
+    assert url_1h.startswith("https://files.example.com/documents/ws/report.pdf?")
+    qs = parse_qs(urlsplit(url_1h).query)
+    assert qs["sig"][0] == _expected_2023_11_03_sas_sig(server.udk_key_b64, qs, "strev1dt000001", "documents", "ws/report.pdf")
+    assert server.udk_calls == 1
+
+    # Requesting a 24h SAS exceeds the 12h default UDK and must mint a longer-lived UDK.
+    url_24h = client.generate_presigned_url("get_object", Params={"Bucket": "documents", "Key": "ws/report.pdf"}, ExpiresIn=86400)
+    assert server.udk_calls == 2
+    qs24 = parse_qs(urlsplit(url_24h).query)
+    assert qs24["sig"][0] == _expected_2023_11_03_sas_sig(server.udk_key_b64, qs24, "strev1dt000001", "documents", "ws/report.pdf")
+    # Subsequent 1h presign reuses the 24h UDK.
+    client.generate_presigned_url("get_object", Params={"Bucket": "documents", "Key": "ws/other.pdf"}, ExpiresIn=3600)
+    assert server.udk_calls == 2
+
+    with pytest.raises(ValueError, match="ExpiresIn"):
+        client.generate_presigned_url("get_object", Params={"Bucket": "documents", "Key": "a"}, ExpiresIn=0)
+    with pytest.raises(ValueError, match="ExpiresIn"):
+        client.generate_presigned_url("get_object", Params={"Bucket": "documents", "Key": "a"}, ExpiresIn=8 * 86400)
+
+
+def test_azure_blob_paginator_upload_fileobj_range_and_last_modified():
+    server = _FakeAzureBlobServer()
+    client = AzureBlobClient(
+        account_url=ACCOUNT_URL,
+        token_provider=lambda: "test-storage-token",
+        http_client=httpx.Client(transport=httpx.MockTransport(server.handle)),
+    )
+    for idx in range(5):
+        client.upload_fileobj(io.BytesIO(f"payload-{idx}".encode()), "documents", f"ws/f{idx}.txt", ExtraArgs={"ContentType": "text/plain"})
+
+    pages = list(client.get_paginator("list_objects_v2").paginate(Bucket="documents", Prefix="ws/", MaxKeys=2))
+    assert len(pages) == 3
+    keys = [o["Key"] for p in pages for o in p["Contents"]]
+    assert keys == [f"ws/f{i}.txt" for i in range(5)]
+    assert pages[0]["Contents"][0]["LastModified"] == datetime(2026, 12, 5, 9, 0, 0, tzinfo=timezone.utc)
+    assert client.head_object(Bucket="documents", Key="ws/f0.txt")["LastModified"] == datetime(2026, 12, 5, 9, 0, 0, tzinfo=timezone.utc)
+
+    part = client.get_object(Bucket="documents", Key="ws/f0.txt", Range="bytes=0-6")
+    assert part["ContentRange"] == "bytes 0-6/9"
+    assert part["Body"].read(3) == b"pay"
+    assert part["Body"].read(4) == b"load"
+    part["Body"].close()
+
+    with pytest.raises(ClientError) as bad_range:
+        client.get_object(Bucket="documents", Key="ws/f0.txt", Range="bytes=99-120")
+    assert bad_range.value.response["Error"]["Code"] == "InvalidRange"
+    with pytest.raises(ValueError, match="Unsupported paginator"):
+        client.get_paginator("list_buckets")
+
+
+def test_azure_blob_copy_polling_and_transient_retry(monkeypatch):
+    import core.storage.azure_blob as ab
+
+    monkeypatch.setattr(ab, "COPY_POLL_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(ab, "RETRY_BACKOFF_BASE_SECONDS", 0.0)
+    server = _FakeAzureBlobServer()
+    client = AzureBlobClient(
+        account_url=ACCOUNT_URL,
+        max_attempts=3,
+        token_provider=lambda: "test-storage-token",
+        http_client=httpx.Client(transport=httpx.MockTransport(server.handle)),
+    )
+    client.put_object(Bucket="documents", Key="ws/src.txt", Body=b"copy-me")
+
+    server.pending_copy_polls[("documents", "ws/dst.txt")] = ["pending", "pending", "success"]
+    copied = client.copy_object(Bucket="documents", Key="ws/dst.txt", CopySource={"Bucket": "documents", "Key": "ws/src.txt"})
+    assert copied["CopyObjectResult"]["ETag"] == '"etag-1"'
+    assert server.pending_copy_polls[("documents", "ws/dst.txt")] == []
+
+    server.pending_copy_polls[("documents", "ws/fail.txt")] = ["pending", "failed"]
+    with pytest.raises(ClientError) as failed_copy:
+        client.copy_object(Bucket="documents", Key="ws/fail.txt", CopySource={"Bucket": "documents", "Key": "ws/src.txt"})
+    assert failed_copy.value.response["Error"]["Code"] == "CopyFailed"
+
+    # Transient 503 succeeds after retry under STANDARD (max_attempts=3), fails immediately under FAST_FAIL (1).
+    server.fail_next_statuses = [503, 503]
+    assert client.head_object(Bucket="documents", Key="ws/src.txt")["ContentLength"] == 7
+
+    fast_client = AzureBlobClient(
+        account_url=ACCOUNT_URL,
+        max_attempts=1,
+        token_provider=lambda: "test-storage-token",
+        http_client=httpx.Client(transport=httpx.MockTransport(server.handle)),
+    )
+    server.fail_next_statuses = [503]
+    with pytest.raises(ClientError) as fast_err:
+        fast_client.head_object(Bucket="documents", Key="ws/src.txt")
+    assert fast_err.value.response["ResponseMetadata"]["HTTPStatusCode"] == 503
 
 
 def test_workload_identity_startup_refuses_static_azure_key_and_probes_container(monkeypatch, tmp_path):
@@ -312,6 +477,15 @@ def test_workload_identity_startup_refuses_static_azure_key_and_probes_container
     asyncio.run(wi.verify_workload_identity())
     assert probed == ["documents"]
 
+    class _DeniedBlob:
+        def head_bucket(self, *, Bucket):
+            raise ClientError({"Error": {"Code": "AccessDenied", "Message": "denied"}}, "HeadBucket")
+
+    monkeypatch.setattr(wi, "get_s3_client", lambda profile=FAST_FAIL: _DeniedBlob())
+    with pytest.raises(wi.WorkloadIdentityError, match="AZURE_USE_WORKLOAD_IDENTITY") as probe_err:
+        asyncio.run(wi.verify_workload_identity())
+    assert "AWS_USE_WORKLOAD_IDENTITY" not in str(probe_err.value)
+
 
 # --------------------------------------------------------------------------- #
 # Microsoft Foundry Entra Workload Identity auth
@@ -327,6 +501,9 @@ def test_foundry_workload_identity_resolver_and_live_bearer_refresh(monkeypatch,
     assert registry.runs_on_workload_identity("azure") is True
     assert registry.install_lane("azure") == registry.INSTALL_LANE_ROLE
     assert registry.workload_identity_region("azure", on_role=True) == FOUNDRY_ENDPOINT
+    assert registry.workload_identity_region(
+        "azure", "https://workspace-byok.openai.azure.com", on_role=False
+    ) == "https://workspace-byok.openai.azure.com"
 
     resolved = key_resolver._role_key("azure", "test-agent", own_key_lookup_failed=False)
     assert resolved is not None

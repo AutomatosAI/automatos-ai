@@ -121,9 +121,10 @@ def _client_error_kind(exc) -> str:
 def _probe_failure(bucket: str, kind: str, error_class: str) -> WorkloadIdentityError:
     """The start-up failure for ``bucket``: names it and the kind of failure. Logged once,
     at error level, with the exception's class; raised without its cause, so neither the
-    message nor the traceback carries AWS's own words."""
+    message nor the traceback carries the cloud provider's own words."""
+    flag = "AZURE_USE_WORKLOAD_IDENTITY" if (is_azure_blob_backend() and not config.AWS_USE_WORKLOAD_IDENTITY) else "AWS_USE_WORKLOAD_IDENTITY"
     message = (
-        f"AWS_USE_WORKLOAD_IDENTITY is on, but the documents bucket '{bucket}' "
+        f"{flag} is on, but the documents bucket '{bucket}' "
         f"(S3_DOCUMENTS_BUCKET) could not be reached with the pod's role: {kind}."
     )
     logger.error("%s [%s]", message, error_class)

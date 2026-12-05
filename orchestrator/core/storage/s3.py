@@ -154,15 +154,18 @@ def _build_client(endpoint_url: Optional[str], profile: ClientProfile):
     if is_azure_blob_backend():
         from .azure_blob import AzureBlobClient
 
-        account_url = endpoint_url or config.AZURE_STORAGE_ACCOUNT_URL
+        account_url = config.AZURE_STORAGE_ACCOUNT_URL
+        public_url = endpoint_url or account_url
         client = AzureBlobClient(
             account_url=account_url,
+            public_url=public_url,
             connect_timeout=profile.connect_timeout,
             read_timeout=profile.read_timeout,
+            max_attempts=profile.max_attempts,
         )
         logger.info(
-            "Azure Blob storage client ready: account=%s profile=%s",
-            account_url, "fast-fail" if profile is FAST_FAIL else "standard",
+            "Azure Blob storage client ready: account=%s public=%s profile=%s",
+            account_url, public_url, "fast-fail" if profile is FAST_FAIL else "standard",
         )
         return client
     import boto3
