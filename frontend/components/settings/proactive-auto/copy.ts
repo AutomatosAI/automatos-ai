@@ -38,11 +38,6 @@ export const SAVING = 'Saving…'
 /** Caps stored wrong refuse every check-in until saved again (409 `caps_stored_wrong`): this saves the defaults. */
 export const RESET_CAPS = 'Put the limits back to their defaults'
 
-export const PAUSE_LABEL = 'Pause suggestions'
-export const PAUSE_LINE =
-  'While paused, you get no suggestions and no suggestion notifications. ' +
-  "Your daily brief still comes, unless you've switched the digest off."
-
 interface CapCopy {
   readonly label: string
   readonly note?: string

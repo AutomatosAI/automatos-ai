@@ -53,8 +53,8 @@ def register_channels_actions(registry: ActionRegistry) -> None:
                 "platform": {
                     "type": "string",
                     "description": (
-                        "The messaging platform: telegram, slack, discord, teams, "
-                        "google_chat, signal, imessage, irc, matrix, line, whatsapp or webhook."
+                        "The messaging platform: telegram, slack, discord, whatsapp or webhook "
+                        "(GET /api/channels/platforms lists them)."
                     ),
                 },
                 "config": {

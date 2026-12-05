@@ -2,10 +2,14 @@
  * Voice — Auto Live arming (PRD-207 S7, super-admin surface)
  * ===========================================================
  *
- * The platform master switch + the masked Retell credentials, riding the
+ * The platform master switch + the Retell credentials, riding the
  * same by-category system-settings plane as every other tab. Arming and
  * disarming is THIS page — a toggle, no env var, no redeploy; OFF kills
  * minting AND in-flight webhook turns platform-wide, instantly.
+ *
+ * The two secrets are never sent to the browser (PRD-293 §4.7): each shows Set or
+ * Not set and is replaced or removed on its own (VoiceSecretRow). The section's
+ * Save sends the switch and the agent id only.
  */
 
 import React, { useState } from 'react'
@@ -17,6 +21,7 @@ import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { Loader2, Mic, Save, Shield } from 'lucide-react'
 import { SystemSetting } from '@/lib/api/system-settings'
+import VoiceSecretRow from './VoiceSecretRow'
 
 interface VoiceLiveArmingTabProps {
   settings: SystemSetting[]
@@ -50,24 +55,32 @@ export default function VoiceLiveArmingTab({
   onReset,
 }: VoiceLiveArmingTabProps) {
   const [formData, setFormData] = useState<Record<string, string>>({})
+  // A secret's row as its own Save key or Remove last answered it, until the settings reload.
+  const [secretRows, setSecretRows] = useState<Record<string, SystemSetting>>({})
 
   React.useEffect(() => {
     const initial: Record<string, string> = {}
-    settings.forEach((setting) => {
-      initial[setting.key] =
-        setting.value !== null && setting.value !== undefined
-          ? setting.value
-          : setting.default_value || ''
-    })
+    settings
+      .filter((setting) => !setting.is_sensitive)
+      .forEach((setting) => {
+        initial[setting.key] =
+          setting.value !== null && setting.value !== undefined
+            ? setting.value
+            : setting.default_value || ''
+      })
     setFormData(initial)
+    setSecretRows({})
   }, [settings])
 
   const setField = (key: string, value: string) =>
     setFormData((prev) => ({ ...prev, [key]: value }))
 
+  const findSetting = (key: string) => secretRows[key] ?? settings.find((s) => s.key === key)
   const enabled = (formData['live_enabled'] || 'false') === 'true'
-  const armed = CRED_FIELDS.every((f) => (formData[f.key] || '').trim().length > 0)
-  const findSetting = (key: string) => settings.find((s) => s.key === key)
+  const armed = CRED_FIELDS.every((f) => {
+    const meta = findSetting(f.key)
+    return meta?.is_sensitive ? Boolean(meta.is_set) : (formData[f.key] || '').trim().length > 0
+  })
 
   if (settings.length === 0) {
     return (
@@ -125,20 +138,30 @@ export default function VoiceLiveArmingTab({
               <Shield className="h-4 w-4" />
               Retell credentials
               <span className="text-xs font-normal text-muted-foreground">
-                (stored masked — values shown only to admins)
+                (a saved key is never shown again)
               </span>
             </div>
             {CRED_FIELDS.map((field) => {
               const meta = findSetting(field.key)
+              if (meta?.is_sensitive) {
+                return (
+                  <VoiceSecretRow
+                    key={field.key}
+                    row={meta}
+                    label={field.label}
+                    hint={field.hint}
+                    onChanged={(row) => setSecretRows((prev) => ({ ...prev, [field.key]: row }))}
+                  />
+                )
+              }
               return (
                 <div key={field.key}>
                   <Label htmlFor={`voice-${field.key}`}>{field.label}</Label>
                   <Input
                     id={`voice-${field.key}`}
-                    type={meta?.is_sensitive ? 'password' : 'text'}
+                    type="text"
                     value={formData[field.key] || ''}
                     onChange={(e) => setField(field.key, e.target.value)}
-                    placeholder={meta?.is_sensitive ? '••••••••' : ''}
                     className="mt-1 font-mono"
                     autoComplete="off"
                   />

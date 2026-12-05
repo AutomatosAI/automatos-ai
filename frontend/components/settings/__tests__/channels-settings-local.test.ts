@@ -1,27 +1,36 @@
 /**
- * Channels in the local edition (2026-09-17): a polling-capable platform starts
- * on polling (no public URL), a webhook-only platform says inbound needs one.
+ * Channels in the local edition (2026-09-17): a platform the server says can poll starts on
+ * polling (no public URL), a platform that cannot poll says inbound needs one. The modes come
+ * from the server's list of platforms (PRD-293 US-112).
  */
 import { describe, it, expect } from 'vitest'
 
-import { defaultModeFor, needsPublicUrlLocally, POLLING_CAPABLE_PLATFORMS } from '@/components/settings/ChannelsSettingsTab'
+import { defaultModeFor, needsPublicUrlLocally } from '@/components/settings/channels/channel-platforms'
+import type { ChannelMode, ChannelPlatform } from '@/components/settings/channels/channel-types'
+
+function platform(id: string, modes: ChannelMode[]): ChannelPlatform {
+  return { platform: id, display_name: id, modes, default_mode: modes[0], required_config: [], optional_config: [] }
+}
+
+const TELEGRAM = platform('telegram', ['webhook', 'polling'])
+const SLACK = platform('slack', ['webhook'])
+const WHATSAPP = platform('whatsapp', ['webhook'])
 
 describe('channels in the local edition', () => {
-  it('starts Telegram on polling locally and on the recommended webhook mode hosted', () => {
-    expect(defaultModeFor('telegram', true)).toBe('polling')
-    expect(defaultModeFor('telegram', false)).toBe('webhook')
+  it('starts a polling-capable platform on polling locally and on the server default hosted', () => {
+    expect(defaultModeFor(TELEGRAM, true)).toBe('polling')
+    expect(defaultModeFor(TELEGRAM, false)).toBe('webhook')
   })
 
-  it('leaves single-mode platforms without a picker default', () => {
-    expect(defaultModeFor('slack', true)).toBeUndefined()
-    expect(defaultModeFor('whatsapp', false)).toBeUndefined()
+  it('starts a single-mode platform on its only mode', () => {
+    expect(defaultModeFor(SLACK, true)).toBe('webhook')
+    expect(defaultModeFor(WHATSAPP, false)).toBe('webhook')
   })
 
-  it('flags webhook-only platforms locally, never hosted, never Telegram', () => {
-    expect(needsPublicUrlLocally('slack', true)).toBe(true)
-    expect(needsPublicUrlLocally('whatsapp', true)).toBe(true)
-    expect(needsPublicUrlLocally('telegram', true)).toBe(false)
-    expect(needsPublicUrlLocally('slack', false)).toBe(false)
-    expect(POLLING_CAPABLE_PLATFORMS.has('telegram')).toBe(true)
+  it('flags platforms that cannot poll locally, never hosted, never one that can poll', () => {
+    expect(needsPublicUrlLocally(SLACK, true)).toBe(true)
+    expect(needsPublicUrlLocally(WHATSAPP, true)).toBe(true)
+    expect(needsPublicUrlLocally(TELEGRAM, true)).toBe(false)
+    expect(needsPublicUrlLocally(SLACK, false)).toBe(false)
   })
 })

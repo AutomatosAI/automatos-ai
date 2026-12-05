@@ -9,21 +9,27 @@ now carries two tiers, declared per route:
 - per-agent routes → ``require_workspace_permission`` on the same matrix that
   gates editing the agent (``modules/policy/roles.py``): ``agents:read`` to
   see, ``agents:update`` to change, ``agents:execute`` to fire a tick;
+- the orchestrator heartbeat's Run now and history (PRD-293 D28) →
+  ``workspace:manage``, the gate that saves it: owners and admins; Run now is
+  held to the ``admin_action`` rate limit of the workspace;
 - observability routes (``/status`` = every scheduler job across all
-  workspaces, ``/analytics``, the orchestrator heartbeat) →
-  ``require_super_admin``, unchanged.
+  workspaces, ``/analytics``) → ``require_super_admin``, unchanged.
 
 Pinned here:
-1. the full route table — every route carries exactly ONE of the two gates and
-   is listed in ``EXPECTED``; a new endpoint fails until it is classified, so
-   nothing on this router can land open (the concern that justified the old
-   router-wide lock);
+1. the full route table — every route carries exactly ONE gate and is listed
+   in ``EXPECTED``; a new endpoint fails until it is classified, so nothing on
+   this router can land open (the concern that justified the old router-wide
+   lock);
 2. the lanes through the real FastAPI dependencies with the blessed fake-db
    pattern (``tests/test_prd143_obs_routers_batch1.py``): owner/admin/editor
    read, change and fire; viewer reads only; non-member and API-key principals
    are refused; an agent from another workspace is refused even for an owner;
    the super admin passes everything; the obs routes still say
-   "Super admin only".
+   "Super admin only";
+3. the orchestrator heartbeat: owners and admins run it and read its history,
+   editors and viewers are refused, history holds only the caller's
+   workspace's rows as ``{results, total}``, and the run past the limit is
+   refused with a plain message.
 """
 from __future__ import annotations
 
@@ -74,8 +80,8 @@ EXPECTED = {
     ("GET", "/api/heartbeat/workspace"): "agents:read",
     ("PATCH", "/api/heartbeat/{heartbeat_id}/toggle"): "agents:update",
     ("GET", "/api/heartbeat/{heartbeat_id}/executions"): "agents:read",
-    ("POST", "/api/heartbeat/orchestrator/run"): SU,
-    ("GET", "/api/heartbeat/orchestrator/history"): SU,
+    ("POST", "/api/heartbeat/orchestrator/run"): "workspace:manage",  # PRD-293 D28
+    ("GET", "/api/heartbeat/orchestrator/history"): "workspace:manage",  # PRD-293 D28
     ("GET", "/api/heartbeat/status"): SU,
     ("GET", "/api/heartbeat/analytics"): SU,
 }
@@ -137,10 +143,11 @@ SUPER_ADMIN = UserContext(id="u-gerard", system_role="super_admin", clerk_user_i
 API_KEY_ADMIN = UserContext(id="api_key", email=None, system_role="admin")
 
 
-def _db(*, role=None, agent_ws=_WS, block=_SAVED_BLOCK) -> MagicMock:
+def _db(*, role=None, agent_ws=_WS, block=_SAVED_BLOCK, results=()) -> MagicMock:
     """Query-level fake answering the SQL shapes the gate and the handlers issue:
-    the membership lookup (``role``), the agent ownership check (``agent_ws``)
-    and the saved configuration (``block``). Everything else is empty."""
+    the membership lookup (``role``), the agent ownership check (``agent_ws``),
+    the saved configuration (``block``) and the ``heartbeat_results`` rows of the
+    workspace the query names (``results``). Everything else is empty."""
 
     def execute(stmt, params=None):
         sql = str(stmt)
@@ -153,6 +160,8 @@ def _db(*, role=None, agent_ws=_WS, block=_SAVED_BLOCK) -> MagicMock:
             res.fetchone.return_value = SimpleNamespace(workspace_id=str(agent_ws))
         elif "SELECT configuration FROM agents" in sql:
             res.fetchone.return_value = SimpleNamespace(configuration={"heartbeat": dict(block)})
+        elif "FROM heartbeat_results" in sql and "workspace_id = :ws_id" in sql:
+            res.fetchall.return_value = [r for r in results if str(r.workspace_id) == params["ws_id"]]
         return res
 
     db = MagicMock()
@@ -173,6 +182,7 @@ class _FakeHeartbeatService:
         self.scheduled = []
         self.unscheduled = []
         self.ran = []
+        self.orchestrator_ran = []
 
     def schedule_agent_heartbeat(self, agent_id, workspace_id, hb_config):
         self.scheduled.append((agent_id, workspace_id, hb_config))
@@ -185,6 +195,7 @@ class _FakeHeartbeatService:
         return {"status": "success", "agent_id": agent_id}
 
     async def run_orchestrator_heartbeat(self, workspace_id):
+        self.orchestrator_ran.append(workspace_id)
         return {"status": "success", "workspace_id": workspace_id}
 
     def get_status(self):
@@ -347,8 +358,6 @@ def test_put_accepts_a_public_webhook_even_with_web_access_off(service, fake_dns
     [
         ("GET", "/api/heartbeat/status"),
         ("GET", "/api/heartbeat/analytics"),
-        ("POST", "/api/heartbeat/orchestrator/run"),
-        ("GET", "/api/heartbeat/orchestrator/history"),
     ],
 )
 def test_observability_routes_stay_super_admin_only(method, path, service):
@@ -368,6 +377,112 @@ def test_super_admin_passes_the_per_agent_routes_without_membership(service):
     assert c.get(CONFIG).status_code == 200
     assert c.put(CONFIG, json=PAYLOAD).status_code == 200
     assert service.scheduled
+
+
+# ── 4. The orchestrator heartbeat: Run now and history (PRD-293 D28) ──
+
+ORCH_RUN = "/api/heartbeat/orchestrator/run"
+ORCH_HISTORY = "/api/heartbeat/orchestrator/history"
+
+
+class _FakeRedis:
+    """The sorted-set slice the rate limiter's sliding window uses, in memory."""
+
+    def __init__(self):
+        self.windows = {}
+
+    def pipeline(self):
+        return _FakePipeline(self)
+
+
+class _FakePipeline:
+    def __init__(self, redis):
+        self._redis, self._ops = redis, []
+
+    def zremrangebyscore(self, key, _low, high):
+        self._ops.append(lambda: self._redis.windows.update(
+            {key: [s for s in self._redis.windows.get(key, []) if s > high]}))
+
+    def zcard(self, key):
+        self._ops.append(lambda: len(self._redis.windows.get(key, [])))
+
+    def zadd(self, key, mapping):
+        self._ops.append(lambda: self._redis.windows.setdefault(key, []).extend(mapping.values()))
+
+    def expire(self, _key, _seconds):
+        self._ops.append(lambda: True)
+
+    def execute(self):
+        return [op() for op in self._ops]
+
+
+@pytest.fixture
+def fake_redis(monkeypatch):
+    import core.security.rate_limiter as limiter
+
+    redis = _FakeRedis()
+    monkeypatch.setattr(limiter, "_get_redis", lambda: redis)
+    return redis
+
+
+def _result_row(row_id, workspace_id):
+    return SimpleNamespace(
+        id=row_id, workspace_id=workspace_id, status="success", findings=[{"check": "llm_analysis", "detail": "ok"}],
+        actions_taken=[], tokens_used=12, cost=0.01, created_at=None,
+    )
+
+
+@pytest.mark.parametrize("role", ["owner", "admin"])
+def test_owners_and_admins_run_the_orchestrator_heartbeat_and_read_its_history(role, service, fake_redis):
+    c = _client(_user(role), _db(role=role, results=[_result_row(1, _WS)]))
+
+    run = c.post(ORCH_RUN)
+    assert run.status_code == 200, run.text
+    assert service.orchestrator_ran == [str(_WS)]
+
+    history = c.get(f"{ORCH_HISTORY}?limit=1")
+    assert history.status_code == 200, history.text
+    body = history.json()
+    assert body["total"] == 1
+    assert [r["id"] for r in body["results"]] == [1]
+    assert body["results"][0]["findings"] == [{"check": "llm_analysis", "detail": "ok"}]
+
+
+@pytest.mark.parametrize("role", ["editor", "viewer"])
+def test_editors_and_viewers_may_not_run_or_read_the_orchestrator_heartbeat(role, service, fake_redis):
+    c = _client(_user(role), _db(role=role, results=[_result_row(1, _WS)]))
+    for method, path in (("POST", ORCH_RUN), ("GET", ORCH_HISTORY)):
+        resp = c.request(method, path)
+        assert resp.status_code == 403, f"{role} {method} {path}: {resp.status_code} {resp.text}"
+        assert resp.json()["detail"] == "Permission denied: workspace:manage"
+    assert service.orchestrator_ran == []
+
+
+def test_history_holds_only_the_callers_workspace(service):
+    rows = [_result_row(1, _OTHER_WS), _result_row(2, _WS), _result_row(3, _OTHER_WS)]
+    resp = _client(_user("owner"), _db(role="owner", results=rows)).get(ORCH_HISTORY)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"results": [{
+        "id": 2, "status": "success", "findings": [{"check": "llm_analysis", "detail": "ok"}],
+        "actions_taken": [], "tokens_used": 12, "cost": 0.01, "created_at": None,
+    }], "total": 1}
+
+
+def test_run_now_refuses_the_run_past_the_workspace_limit(service, fake_redis):
+    from core.security.rate_limiter import DEFAULT_LIMITS
+
+    runs, seconds = DEFAULT_LIMITS["admin_action"]
+    c = _client(_user("owner"), _db(role="owner"))
+    for _ in range(runs):
+        assert c.post(ORCH_RUN).status_code == 200
+    refused = c.post(ORCH_RUN)
+
+    assert refused.status_code == 429, refused.text
+    assert refused.json()["detail"] == (
+        f"Run now is limited to {runs} runs every {seconds} seconds in a workspace. Try again shortly."
+    )
+    assert refused.headers["Retry-After"] == str(seconds)
+    assert len(service.orchestrator_ran) == runs
 
 
 if __name__ == "__main__":
