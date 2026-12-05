@@ -210,7 +210,8 @@ _SPECS: Tuple[ProviderSpec, ...] = (
         slug="azure", label="Azure OpenAI (Microsoft Foundry)", kind=KIND_DIRECT, adapter=ADAPTER_AZURE,
         enum_value="azure", env_key="AZURE_OPENAI_API_KEY", aliases=("azure_openai",),
         docs_url=_AZURE_DOCS, setup_note=_AZURE_SETUP, endpoint_placeholder=_AZURE_ENDPOINT_PLACEHOLDER,
-        names_as_given=True, endpoint_form=ENDPOINT_AZURE_V1, install_endpoint_key="AZURE_OPENAI_ENDPOINT",
+        workload_identity=True, names_as_given=True, endpoint_form=ENDPOINT_AZURE_V1,
+        install_endpoint_key="AZURE_OPENAI_ENDPOINT",
     ),
     ProviderSpec(
         slug="bedrock", label="AWS Bedrock", kind=KIND_DIRECT, adapter=ADAPTER_BEDROCK,
@@ -373,13 +374,17 @@ def env_key_counts_for_chat(provider: Optional[str]) -> bool:
 def runs_on_workload_identity(provider: Optional[str]) -> bool:
     """True when this provider's calls are signed by the pod's own cloud role, with no key.
 
-    PRD-278 US-103: the env tier knows a provider by its key (``env_key``), and Bedrock's
-    is ``AWS_ACCESS_KEY_ID``, which an install on the pod's role leaves unset. With
-    ``AWS_USE_WORKLOAD_IDENTITY`` on, that absence is not "not set up" for a provider
-    whose client can use the role.
+    PRD-278 US-103 (Bedrock + ``AWS_USE_WORKLOAD_IDENTITY``) and ENT-016 (Microsoft Foundry
+    ``azure`` + ``AZURE_USE_WORKLOAD_IDENTITY`` with ``AZURE_OPENAI_ENDPOINT`` set).
     """
     spec = get_spec(provider)
-    return bool(spec and spec.workload_identity and config.AWS_USE_WORKLOAD_IDENTITY)
+    if not (spec and spec.workload_identity):
+        return False
+    if spec.slug == "azure":
+        from core.azure_identity import azure_workload_identity_enabled
+
+        return azure_workload_identity_enabled() and bool(install_endpoint("azure"))
+    return bool(config.AWS_USE_WORKLOAD_IDENTITY)
 
 
 def stored_provider_enum(provider: Optional[str]) -> Optional[LLMProvider]:
@@ -413,6 +418,8 @@ def workload_identity_region(provider: Optional[str], named: Optional[str] = Non
     """
     if not runs_on_workload_identity(provider):
         return None
+    if normalize_slug(provider) == "azure":
+        return named if (named and not on_role) else install_endpoint("azure")
     if named and not on_role:
         return named
     from core.llm.clients.bedrock_client import DEFAULT_REGION

@@ -932,7 +932,11 @@ class AgentFactory:
         llm_config = LLMConfig(
             provider=stored_provider_enum(provider_str),
             model=model_id_str,
-            base_url=workload_identity_region(provider_str),  # Bedrock's region; None leaves the client's
+            base_url=workload_identity_region(
+                provider_str,
+                getattr(resolved, "base_url", None),
+                on_role=is_workload_identity(resolved),
+            ),  # Bedrock's region or Azure's install endpoint; None leaves the client's
             temperature=llm_config_dict.get("temperature", 0.7),
             max_tokens=llm_config_dict.get("max_tokens", DEFAULT_MAX_OUTPUT_TOKENS),
             output_ceiling=llm_config_dict.get("output_ceiling"),

@@ -167,7 +167,8 @@ def _spoken_manager(factory: Any, runtime: Any, provider: str, model: str, resol
     agent = runtime.llm_manager.config
     ceiling = factory._model_ceiling(model, provider, workspace)  # PRD-285 §5.4: the row for its server
     llm_config = LLMConfig(
-        provider=enum_for(provider), model=model, base_url=workload_identity_region(provider),  # PRD-278 US-105
+        provider=enum_for(provider), model=model,
+        base_url=workload_identity_region(provider, resolved.base_url, on_role=is_workload_identity(resolved)),  # PRD-278 US-105
         temperature=agent.temperature,
         max_tokens=factory._output_budget(agent.max_tokens, ceiling), output_ceiling=ceiling,
         api_key=resolved.api_key, top_p=agent.top_p, frequency_penalty=agent.frequency_penalty,
