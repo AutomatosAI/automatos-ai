@@ -8,7 +8,7 @@ so its ``input`` names every value that call needs:
   section's own placeholders are filled by that build, never by the case.
 * **A whole prompt**: the names its contract fills into the stored text (``placeholders``), plus
   ``CALL_SITE_INPUTS[slug]``: what that call site sends beside the stored text (the planner's goal, the
-  question being answered, the transcript to checkpoint, the exchange to distill). A call-site input
+  question being answered, the transcript to checkpoint, the exchange to distill, the prompt HARNESS drafts). A call-site input
   never shares a name with a placeholder.
 
 ``case_input_keys`` answers that set; ``case_input_refusal`` refuses a case that names a key outside it or
@@ -50,6 +50,7 @@ CALL_SITE_INPUTS: Mapping[str, FrozenSet[str]] = MappingProxyType({
     "check-in-rules": frozenset({"signals", "open_titles", "hidden_titles"}),
     "memory-distill": frozenset({"user_message", "assistant_response"}),
     "socials-compose": frozenset({"material"}),
+    "harness-prompt-draft": frozenset({"prompt_name", "used_by", "placeholders", "live_text", "failing_cases"}),
 })
 
 NO_CONTRACT = "This prompt is not read by the code any more, so it has no test cases."

@@ -8,6 +8,10 @@ Reads each agent's real weekly counts, judges them against a clean reference
 suggest (services.harness_changes) and submits the audit report. It changes
 nothing (services.harness_mode): in a propose workspace, with proposals switched
 on, each change becomes an owner's Approvals card (services.harness_grants).
+In the install's default workspace it then queues HARNESS's work on stored prompts
+(services.harness_prompt_jobs, PRD-294 §4.7): weekly re-runs of the prompt changes it
+made, and a tested draft for each prompt whose cases fail. That draft is HARNESS's one
+model call (services.harness_prompt_draft); this loop makes none.
 
 Registered at server startup alongside HeartbeatService / CoordinatorService.
 """
@@ -346,6 +350,7 @@ class HarnessService:
         end_open_transaction(db)
         prescribed = await self._phase_prescribe(workspace_id, metrics, diagnosis, run_id, db)
         end_open_transaction(db)
+        await self._phase_prompts(workspace_id, run_id, cur_window)
         report_md, report_status = await self._phase_report(
             workspace_id, diagnosis, list(prescribed.valid), db, iteration,
         )
@@ -482,6 +487,14 @@ class HarnessService:
         logger.info("[HARNESS] PRESCRIBE done — %d suggested, %d dropped, %d Approvals cards",
                     len(prescribed.valid), len(prescribed.dropped), raised.pending)
         return prescribed
+
+    async def _phase_prompts(self, workspace_id: UUID, run_id: int, cur_window: str) -> bool:
+        """PRD-294 §4.7: queue the run's work on stored prompts (services.harness_prompt_jobs), for
+        the install's default workspace only. It runs on the job queue, never here; queueing
+        never raises, so the run's report still goes out."""
+        from services import harness_prompt_jobs
+
+        return await asyncio.to_thread(harness_prompt_jobs.queue_tick, workspace_id, run_id, cur_window)
 
     # ------------------------------------------------------------------
     # Phase 4: REPORT

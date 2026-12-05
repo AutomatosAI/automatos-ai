@@ -15,7 +15,13 @@ Every kind now has one entry in ``KINDS`` (FR-13):
   names the draft version to make live and the version live when it was made; its "inner
   action" is the prompt store's Make live (``PROMPT_MAKE_LIVE``), which the apply action runs
   directly, never through the platform executor. No detector proposes it: a proposal comes
-  through services.harness_prompt_change, for the install's default workspace only.
+  through services.harness_prompt_change, for the install's default workspace only, after
+  HARNESS wrote and tested the draft (services.harness_prompt_jobs).
+* **The prompt rollback** (PRD-294 §4.7, US-306), ``prompt_rollback``, undoes a ``prompt_change``
+  whose cases' pass rate fell below the version it replaced: its inner action is the prompt
+  store's Roll back (``PROMPT_ROLL_BACK``) to that version. Its detector reads the suggestions
+  the post-change check puts in DIAGNOSE's result (services.harness_post_change,
+  services.harness_prompt_watch). Like ``rollback``, it is never judged or rolled back.
 * **Report kinds** are lines of the audit report and nothing else: ``reconnect_app``,
   ``model``, ``description``, ``temperature``, ``tags``, ``routing`` and ``power_mode``.
   The kinds that were dead or placeholders stay report lines (§11-Q9), with no
@@ -40,7 +46,8 @@ rows are never read) number at least HARNESS_MIN_SAMPLES and fail, not counting 
 apply kind only while no Playbook or active Mission that routes to the agent needs the app
 (harness_metrics' app links); otherwise it stays a report line naming what needs the app.
 
-No write, no platform action, no model call: the prior-value readers only read.
+No write, no platform action, no model call: the prior-value readers only read. HARNESS's one
+model call, for ``prompt_change`` only, is services.harness_prompt_draft (PRD-294 §4.7).
 """
 
 from __future__ import annotations
@@ -63,6 +70,7 @@ HEARTBEAT_TUNE = "heartbeat_tune"
 TOOL_ASSIGNMENT_REMOVE = "tool_assignment_remove"
 ROLLBACK = "rollback"
 PROMPT_CHANGE = "prompt_change"
+PROMPT_ROLLBACK = "prompt_rollback"
 
 # The platform actions platform_harness_apply runs as the workspace's Auto (US-052).
 CONFIGURE_HEARTBEAT = "platform_configure_agent_heartbeat"
@@ -71,6 +79,9 @@ ASSIGN_TOOL = "platform_assign_tool_to_agent"
 # The prompt store's Make live (core.services.prompt_versions.make_live), which
 # platform_harness_apply runs for a prompt_change (PRD-294 US-305).
 PROMPT_MAKE_LIVE = "prompt_make_live"
+# The prompt store's Roll back (core.services.prompt_versions.roll_back), which
+# platform_harness_apply runs for a prompt_rollback (PRD-294 US-306).
+PROMPT_ROLL_BACK = "prompt_roll_back"
 
 # What a change predicts will move, by services.harness_diagnose metric name; a tool
 # removal predicts its own agent-app failure rate, which the removal takes to n=0, so
@@ -79,8 +90,8 @@ TASK_SUCCESS = "task_success"
 TOOL_FAILURE_RATE = "tool_failure"
 HEARTBEAT_OBJECTIVE = "heartbeat_objective"
 APP_TOOL_FAILURE = "app_tool_failure"
-# A prompt change predicts its cases' pass rate; the post-change check has no reading of
-# it yet (harness_post_change.judge_prompt_change).
+# A prompt change predicts its cases' pass rate, which the post-change check reads from the
+# weekly re-runs of its cases (harness_post_change.judge_prompt_change, US-306).
 PROMPT_PASS_RATE = "prompt_case_pass_rate"
 # Judged after every applied change, beside its predicted metric (US-056).
 GUARD_METRICS = (TASK_SUCCESS, TOOL_FAILURE_RATE)
@@ -145,9 +156,10 @@ class Evidence:
 
 @dataclass(frozen=True)
 class Proposal:
-    """One change a detector suggests for one agent, before it has an id."""
+    """One change a detector suggests for one agent (or, ``target_slug`` set, one stored
+    prompt), before it has an id."""
 
-    target_id: int
+    target_id: Optional[int]
     target_name: str
     current_value: Dict[str, Any]
     proposed_value: Dict[str, Any]
@@ -156,6 +168,8 @@ class Proposal:
     evidence: Dict[str, Any] = field(default_factory=dict)
     # Set when the kind's gate keeps this suggestion a report line (US-057): why.
     report_only: Optional[str] = None
+    # A stored prompt's slug, for a kind whose target is a prompt (PRD-294 US-306).
+    target_slug: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -375,6 +389,13 @@ def detect_rollbacks(evidence: Evidence) -> Tuple[Proposal, ...]:
     return rollbacks_of(evidence.diagnosis)
 
 
+def detect_prompt_rollbacks(evidence: Evidence) -> Tuple[Proposal, ...]:
+    """The rollbacks of prompt changes the post-change check suggests this run (PRD-294 US-306)."""
+    from services.harness_post_change import prompt_rollbacks_of
+
+    return prompt_rollbacks_of(evidence.diagnosis)
+
+
 # ------------------------------------------------------------------ params and rollback builders
 
 
@@ -454,6 +475,12 @@ def prompt_params(slug: Target, value: Mapping[str, Any]) -> InnerCall:
     """Make version ``value["version"]`` of the stored prompt ``slug`` live: the change (the
     proposed draft) and, for a later rollback, the version it replaced."""
     return InnerCall(PROMPT_MAKE_LIVE, {SLUG_KEY: _slug(slug), VERSION_KEY: _version(value)})
+
+
+def prompt_rollback_params(slug: Target, value: Mapping[str, Any]) -> InnerCall:
+    """Roll the stored prompt ``slug`` back to version ``value["version"]``, the version the
+    change it undoes replaced (PRD-294 US-306)."""
+    return InnerCall(PROMPT_ROLL_BACK, {SLUG_KEY: _slug(slug), VERSION_KEY: _version(value)})
 
 
 # ------------------------------------------------------------------ prior-value readers
@@ -544,6 +571,12 @@ KINDS: Dict[str, ChangeKind] = {kind.name: kind for kind in (
                params_builder=prompt_params, predicted_metric=PROMPT_PASS_RATE,
                prior_value_reader=read_prompt_live_version, rollback_builder=prompt_params,
                target_type=TARGET_PROMPT),
+    # PRD-294 US-306: a prompt change undone, the prompt rolled back to the version it replaced.
+    # Its prior value is the live version when it was suggested (the drift check); never undone.
+    ChangeKind(PROMPT_ROLLBACK, detect_prompt_rollbacks, risk=1, inner_actions=(PROMPT_ROLL_BACK,),
+               params_builder=prompt_rollback_params, predicted_metric=PROMPT_PASS_RATE,
+               prior_value_reader=read_prompt_live_version, rollback_builder=never_rolled_back,
+               target_type=TARGET_PROMPT),
     # Changes no agent setting: the owner reconnects the app.
     ChangeKind(RECONNECT_APP, detect_reconnects, risk=1),
     ChangeKind("model", no_detector, risk=3),
@@ -631,6 +664,7 @@ def _prescription(kind: ChangeKind, proposal: Proposal, rx_id: str) -> Dict[str,
         "prescription_id": rx_id,
         "target_type": kind.target_type,
         "target_id": proposal.target_id,
+        **({"target_slug": proposal.target_slug} if kind.target_type == TARGET_PROMPT else {}),
         "target_name": proposal.target_name,
         "change_type": kind.name,
         "apply_kind": kind.applies and proposal.report_only is None,
@@ -681,12 +715,14 @@ __all__ = [
     "InnerCall",
     "KINDS",
     "PROMPT_CHANGE",
+    "PROMPT_ROLLBACK",
     "Prescribed",
     "Proposal",
     "REPORT_KINDS",
     "TARGET_PROMPT",
     "VERSION_KEY",
     "app_links",
+    "detect_prompt_rollbacks",
     "detect_rollbacks",
     "detect_tool_removals",
     "doubled_interval",

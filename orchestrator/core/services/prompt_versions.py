@@ -25,7 +25,7 @@ other process reads it again within ``PROMPT_CACHE_SECONDS``.
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping, Optional, Tuple
+from typing import Any, Mapping, Optional, Tuple, Union
 from uuid import UUID
 
 from sqlalchemy import func
@@ -128,12 +128,13 @@ def _add_version(db: Session, prompt: SystemPrompt, content: str, change_note: O
 
 
 def save_draft(db: Session, prompt_id: UUID, content: str, change_note: Optional[str],
-               user_id: int) -> SystemPromptVersion:
-    """A new draft of the prompt, checked first; nothing is stored when the text is refused."""
+               author: Union[int, str]) -> SystemPromptVersion:
+    """A new draft of the prompt, checked first; nothing is stored when the text is refused. ``author`` is the
+    person's ``users.id``, or a system author such as HARNESS's (``harness_prompt_evidence.HARNESS_AUTHOR``)."""
     prompt = find_prompt(db, prompt_id, lock=True)
     _checked(prompt.slug, content)
     try:
-        version = _add_version(db, prompt, content, change_note, str(user_id))
+        version = _add_version(db, prompt, content, change_note, str(author))
         db.commit()
     except IntegrityError as clash:
         db.rollback()

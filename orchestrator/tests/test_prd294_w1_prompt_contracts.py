@@ -1,7 +1,7 @@
 """PRD-294 Wave 1 (US-104): every stored prompt has a contract, and a prompt is filled in safely.
 
-* The contracts are exactly the 33 prompts of PRD-294 §4.2, each naming the placeholders its call site
-  fills in, and each contract's placeholders are exactly the ``{name}`` tokens of its default.
+* The contracts are exactly the 33 prompts of PRD-294 §4.2 and HARNESS's own (§4.7), each naming the
+  placeholders its call site fills in, and each contract's placeholders are exactly the ``{name}`` tokens of its default.
 * ``fill_prompt`` replaces only the contract's declared names: a JSON example, ``{{`` and an undeclared
   ``{name}`` are sent exactly as written, a filled-in value is never read again for names, and a call
   that gives a name the contract does not declare, or leaves one out, is refused.
@@ -54,11 +54,13 @@ EXPECTED = {
     "check-in-rules": set(),
     "memory-distill": {"memory_profile"},
     "socials-compose": set(),
+    # PRD-294 §4.7 (US-304): HARNESS's own prompt, how it writes a draft of a stored prompt.
+    "harness-prompt-draft": set(),
 }
 
 
-def test_the_contracts_are_the_33_prompts_of_the_prd():
-    assert len(EXPECTED) == 33
+def test_the_contracts_are_the_33_prompts_of_the_prd_and_harnesss_own():
+    assert len(EXPECTED) == 34
     assert set(CONTRACTS) == set(EXPECTED)
 
 

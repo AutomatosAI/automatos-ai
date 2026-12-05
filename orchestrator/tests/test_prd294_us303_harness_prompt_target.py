@@ -1,7 +1,8 @@
 """PRD-294 US-303 — a HARNESS change can target a stored prompt.
 
 * **The kind.** ``prompt_change`` is registered once in the change-kind registry
-  (services.harness_changes.KINDS), an apply kind whose target type is ``prompt``.
+  (services.harness_changes.KINDS), an apply kind whose target type is ``prompt``; the only other kind on a
+  prompt is its rollback, ``prompt_rollback`` (US-306).
 * **The target.** ``drop_reason`` takes a prompt change's ``target_slug``: a slug the code reads (one with
   a contract) passes; an unknown, blank or missing slug is refused. Every case it refused before is pinned,
   unchanged, in tests/test_prd263_harness_changes_registry.py; an agent's kind still never takes a slug.
@@ -10,7 +11,8 @@
 * **The drift check.** The prior value is the live version number; once another version is live the
   setting no longer reads it.
 * **The post-change check.** A prompt change's row is judged by its slug through
-  ``judge_prompt_change``, never as an agent's row, and answers that there is nothing to judge yet.
+  ``judge_prompt_change``, never as an agent's row. Since US-306 the seam reads the weekly re-runs
+  (services.harness_prompt_watch): with none finished, it answers that there is nothing to judge yet.
 
 The registry and post-change pieces need no database; the column, the reader and the drift check run on
 Postgres (``db_session``, rolled back).
@@ -65,8 +67,9 @@ def test_the_prompt_kind_is_registered_once_as_an_apply_kind_on_a_prompt():
     assert (kind.target_type, kind.inner_actions, kind.risk) == (hc.TARGET_PROMPT, ("prompt_make_live",), 3)
     assert kind.prior_value_reader is hc.read_prompt_live_version
     assert hc.TARGET_TYPES == ("agent", "prompt")
-    assert [name for name in hc.KINDS if hc.targets_a_prompt(name)] == [hc.PROMPT_CHANGE]
-    assert {hc.KINDS[name].target_type for name in hc.KINDS if name != hc.PROMPT_CHANGE} == {hc.TARGET_AGENT}
+    assert [name for name in hc.KINDS if hc.targets_a_prompt(name)] == [hc.PROMPT_CHANGE, hc.PROMPT_ROLLBACK]
+    assert {hc.KINDS[name].target_type for name in hc.KINDS
+            if name not in (hc.PROMPT_CHANGE, hc.PROMPT_ROLLBACK)} == {hc.TARGET_AGENT}
     assert hc.targets_a_prompt(None) is False and hc.targets_a_prompt("no_such_kind") is False
 
 
@@ -263,12 +266,21 @@ def test_a_prompt_change_is_never_judged_as_an_agents_change():
     assert hpc._prompt_row(_applied(ws, target_slug=None)) is False
 
 
-def test_the_seam_answers_that_there_is_nothing_to_judge_yet():
-    row = _applied("00000000-0000-0000-0000-000000000294")
+def _changed_prompt(db):
+    """The prompt as the change left it: version LIVE replaced, version DRAFT live."""
+    return stored_prompt(db, versions=[(filled(), "archived"), (filled(extra=" Be brief."), "active")])
 
-    judged = hpc.judge_prompt_change(None, row)
 
-    assert judged == hpc.PromptJudged("rx-7-p001", SLUG, APPLIED_AT, judged=False, why=hpc.NO_PROMPT_METRIC)
+def test_the_seam_answers_that_there_is_nothing_to_judge_before_a_weekly_re_run_finished(db_session,
+                                                                                          seed_workspace):
+    from services import harness_prompt_watch
+
+    row = _applied(seed_workspace())
+    _changed_prompt(db_session)
+
+    judged = hpc.judge_prompt_change(db_session, row)
+
+    assert judged == hpc.PromptJudged("rx-7-p001", SLUG, APPLIED_AT, judged=False, why=harness_prompt_watch.WAITING)
     assert judged.rollback is None
 
 
@@ -278,11 +290,15 @@ def test_the_weekly_check_reports_the_prompt_change_and_reads_no_agent_metric(db
         raise AssertionError("a prompt change is not judged on an agent's rates")
 
     monkeypatch.setattr("services.harness_metrics.read_window", _no_agent_reading)
+    from services import harness_prompt_watch
+
     ws = seed_workspace()
+    _changed_prompt(db_session)
     db_session.add(_applied(ws))
     db_session.flush()
 
     result = hpc.check_sync(db_session, ws, NEXT_WEEK, hpc.settings_from_config())
 
     assert result == hpc.PostChange(
-        (f"- The stored prompt {SLUG}, changed by HARNESS 2026-11-25: not judged ({hpc.NO_PROMPT_METRIC}).",), ())
+        (f"- The stored prompt {SLUG}, changed by HARNESS 2026-11-25: not judged ({harness_prompt_watch.WAITING}).",),
+        ())

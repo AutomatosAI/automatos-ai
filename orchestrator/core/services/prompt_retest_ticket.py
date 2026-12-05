@@ -38,6 +38,7 @@ KEY_DIGEST_CHARS = 16
 FAILED_CASES_LISTED = 20
 TITLE_MAX_CHARS = 500  # board_tasks.title
 NO_REASON = "no reason given"
+DRAFT_ARM, LIVE_ARM = "draft", "live"  # a run result's two sides
 _LOCK = text("SELECT pg_advisory_xact_lock(hashtext(:key))")
 
 
@@ -76,7 +77,8 @@ def change_key(slug: str, old: RouteKey, new: RouteKey) -> str:
     return f"{slug}:{hashlib.sha256(parts.encode()).hexdigest()[:KEY_DIGEST_CHARS]}"
 
 
-def _first_why(answer: Mapping[str, Any]) -> str:
+def why_it_failed(answer: Mapping[str, Any]) -> str:
+    """The first reason one version's answer to a case failed: its error, else its first failed check's line."""
     if answer.get("error"):
         return str(answer["error"])
     reasons = [check.get("why") for check in answer.get("checks") or []
@@ -84,10 +86,11 @@ def _first_why(answer: Mapping[str, Any]) -> str:
     return str(reasons[0]) if reasons else NO_REASON
 
 
-def failed_cases(results: Sequence[Mapping[str, Any]]) -> Tuple[FailedCase, ...]:
-    """The cases the live version failed in a re-test (its draft arm: a re-test runs the live text), in run order."""
-    answers = ((entry, entry.get("draft")) for entry in results or ())
-    return tuple(FailedCase(name=str(entry.get("name") or ""), why=_first_why(answer))
+def failed_cases(results: Sequence[Mapping[str, Any]], arm: str = DRAFT_ARM) -> Tuple[FailedCase, ...]:
+    """The cases ``arm`` failed in a run, in run order: by default its draft arm, which in a re-test is the live
+    version (a re-test runs the live text as both arms)."""
+    answers = ((entry, entry.get(arm)) for entry in results or ())
+    return tuple(FailedCase(name=str(entry.get("name") or ""), why=why_it_failed(answer))
                  for entry, answer in answers if isinstance(answer, Mapping) and not answer.get("passed"))
 
 
@@ -175,7 +178,7 @@ def file_ticket(db: Session, workspace_id: Union[str, UUID], verdict: Verdict) -
 
 
 __all__ = [
-    "CLOSED_STATUSES", "FailedCase", "RESULT_LINK", "SETTINGS_PROMPTS_PATH", "TICKET_ACTOR", "TICKET_SOURCE",
+    "CLOSED_STATUSES", "DRAFT_ARM", "FailedCase", "LIVE_ARM", "RESULT_LINK", "SETTINGS_PROMPTS_PATH", "TICKET_ACTOR", "TICKET_SOURCE",
     "TICKET_TAG", "Verdict", "change_key", "failed_cases", "file_ticket", "needs_ticket", "open_ticket",
-    "result_link", "ticket_text", "ticket_title",
+    "result_link", "ticket_text", "ticket_title", "why_it_failed",
 ]

@@ -119,7 +119,9 @@ it is stopped and fails, saying so. A run still queued or running 45 minutes aft
 restarted, or no job worker took it) reads as failed, with the reason, the next time the prompt's runs or
 versions are read or a run of it is started.
 
-**What it costs.** Each case makes two answer calls, and two judge calls when it has an expectation. Before a
+**What it costs.** Each case makes two answer calls, and two judge calls when it has an expectation. A run the
+system starts to test the live version against itself (a re-test after its model changed) asks each case once
+and records the same answer on both sides, so it costs half. Before a
 run, `GET /api/admin/prompts/{id}/runs/estimate?version_id=<the draft>` gives the number of model calls and
 the two models. It gives a cost only from what earlier runs really cost: the average cost per case of the
 prompt's last five finished runs on the same provider and model, times the cases now. With no such run it
@@ -142,3 +144,52 @@ audit row names it (`"test_run_id"`). Roll back and Reset to default record no t
 Each model call's usage row (`llm_usage.prompt_versions`) names the stored prompts the call was built
 from, as `{"slug": version}`; `null` means the code's default text was sent because the store had no live
 version. A prompt read while a call is being built is booked on the first model call that follows it.
+
+## HARNESS proposes a change
+
+HARNESS can propose a new version of a stored prompt whose test cases fail. It does so only in the install's
+default workspace (`DEFAULT_WORKSPACE_ID`), while that workspace's HARNESS mode is `propose` and
+`HARNESS_SELF_MANAGEMENT_ENABLED` is on. After each HARNESS run there, a job (`harness_prompt.tick`) looks at
+every prompt with cases.
+
+**The evidence.** A prompt is a candidate when the latest finished run in which its live version answered has
+cases that version failed: a re-test after its model changed, or a person's test of a draft against it.
+HARNESS's weekly counts of agents' work are never evidence for a prompt. A prompt is skipped while it has an
+open HARNESS card, while a run of it is queued or running, once HARNESS has written a draft from that run, and
+when the run was HARNESS's own test. HARNESS never drafts its own prompt, `harness-prompt-draft`.
+
+**The draft.** For each candidate, a job (`harness_prompt.draft`) makes one model call. It is the only model
+call HARNESS makes. The call uses the stored prompt `harness-prompt-draft` (edit and test it like any other)
+with the prompt's name, its use, the names the code fills in, its live text and up to ten failing cases. It is
+booked as `harness_prompt_draft`, overhead, with `execution_id` `harness_prompt_draft:<run>:<slug>`. The draft
+is saved as a new version through the same check as a person's draft, by the author `system:harness`. A draft
+the check refuses, an answer with no draft in it, or a call that fails, raises no card; the job log says why.
+The job is tried once.
+
+**The test.** The draft is then tested against the live version, a run started by the system on the model the
+call site uses now, booked as `prompt_test`. A job (`harness_prompt.propose`) looks at the run every five
+minutes, for up to an hour. When it finished, HARNESS raises the card. A run that failed, or did not finish in
+that time, raises no card; the job log says why.
+
+**The card.** It appears in Command Center > Governance > Approvals and on a HARNESS evidence ticket. Under
+"Why" it shows: the failed cases and the first reason each failed, the model they ran on, and a link to that
+run's result (`/settings/prompts?prompt=<slug>&run=<run id>`); the draft's test (cases run, passes and
+failures of each version, answers changed, cost, and its link); and the lines the draft removes (`- `) and
+adds (`+ `), up to 60. A prompt has one open HARNESS card at a time. Only a system admin signed in as a person
+approves, denies or withdraws it. Approving makes that draft live if the live version is still the one the
+card names; the change row's action is `harness` and its reason "Proposed by HARNESS, approved by <person>".
+If another version went live in the meantime, nothing changes and the card ends `drifted`.
+
+## HARNESS watches its change
+
+After a HARNESS change goes live, each HARNESS run in the default workspace re-runs the prompt's cases once a
+week, for `HARNESS_POST_CHANGE_MAX_WEEKS` weeks: the version HARNESS made live against the version it replaced,
+on the model the call site uses now, booked as `prompt_test`. The re-runs stop when another version goes live.
+
+The weekly report sums the passes of the finished re-runs. When the version HARNESS made live passed fewer
+cases than the one it replaced, HARNESS raises a second card: roll the prompt back to the replaced version.
+It follows the same rules: one open card per prompt, a system admin decides, and nothing changes if another
+version went live since. Approving rolls back through Roll back, with the reason "Rolled back by HARNESS,
+approved by <person>", and the HARNESS change is marked `rolled_back`. Once a rollback card for a change has
+been raised, denied or withdrawn, HARNESS does not raise another for it. A system admin can still roll back by
+hand in Settings > Prompts at any time.

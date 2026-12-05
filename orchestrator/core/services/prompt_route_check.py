@@ -8,11 +8,16 @@ service, the provider and the model; any of the three differing is a change. A p
 its live version has nothing to compare and is never "changed". A prompt whose model is now not set, or not
 allowed, is logged and skipped: no run could be made on it.
 
-**The re-test.** A changed route starts a run of the prompt's cases on its live version (as both arms: the run
-answers each case with the live text) on the route it takes now, started by the system (``started_by`` NULL),
-its job queued in the same transaction. One run of a prompt is queued or running at a time (the runs table's
-partial unique index): a prompt with a run in progress is skipped this time, and the next check catches the
-change. No prompt's text changes here, ever.
+**The re-test.** A changed route starts a run of the prompt's cases on its live version (as both arms: the runner
+answers each case once, with the live text, and records it for both) on the route it takes now, started by the
+system (``started_by`` NULL), its job queued in the same transaction. One run of a prompt is queued or running at a
+time (the runs table's partial unique index): a prompt with a run in progress is skipped this time, and the next
+check catches the change. No prompt's text changes here, ever.
+
+**A system-started run.** :func:`start_system_run` is the one way the system starts a run, with no person behind
+it: the re-test here, HARNESS's test of its own draft and its weekly watch of a change it made (PRD-294 §4.7,
+``services.harness_prompt_jobs`` and ``services.harness_prompt_watch``). ``prompt_test_runs.start_run`` stays the
+path of a signed-in person.
 
 Reading only, apart from the run a re-test writes; every function takes the caller's session and runs off the
 event loop.
@@ -177,21 +182,33 @@ def has_active_run(db: Session, prompt_id: UUID) -> bool:
         SystemPromptTestRun.state.in_((RUN_QUEUED, RUN_RUNNING))).first() is not None
 
 
-def start_retest(db: Session, change: RouteChange, workspace_id: str,
-                 on_started: OnStarted) -> Optional[SystemPromptTestRun]:
-    """A queued run of the prompt's cases on its live version, on the route it takes now, started by the system;
-    its job and ``on_started``'s writes in the same transaction, so they exist only if the run does. None, and
-    nothing written, while another run of the prompt is queued or running: the next check catches the change."""
+@dataclass(frozen=True)
+class SystemRun:
+    """A run the system starts: the prompt, the version tested (the draft arm), the version it is compared with
+    (the live arm; the same version for a re-test) and the route it runs on."""
+
+    prompt_id: UUID
+    slug: str
+    draft_version_id: UUID
+    live_version_id: UUID
+    route: RouteKey
+
+
+def start_system_run(db: Session, wanted: SystemRun, workspace_id: str,
+                     on_started: OnStarted) -> Optional[SystemPromptTestRun]:
+    """A queued run started by the system (``started_by`` NULL), its job and ``on_started``'s writes in the same
+    transaction, so they exist only if the run does. None, and nothing written, while another run of the prompt is
+    queued or running (logged). Commits."""
     from core.services.prompt_run_reads import close_stopped_runs
     from core.services.prompt_test_runner import queue_run
 
-    close_stopped_runs(db, change.prompt_id)
-    if has_active_run(db, change.prompt_id):
-        logger.info("[prompt-route] %s: a run is in progress; the next check re-tests it", change.slug)
+    close_stopped_runs(db, wanted.prompt_id)
+    if has_active_run(db, wanted.prompt_id):
+        logger.info("[prompt-run] %s: a run is in progress; no system run now", wanted.slug)
         return None
     run = SystemPromptTestRun(
-        prompt_id=change.prompt_id, draft_version_id=change.live_version_id, live_version_id=change.live_version_id,
-        route_service=change.new.service, route_provider=change.new.provider, route_model=change.new.model,
+        prompt_id=wanted.prompt_id, draft_version_id=wanted.draft_version_id, live_version_id=wanted.live_version_id,
+        route_service=wanted.route.service, route_provider=wanted.route.provider, route_model=wanted.route.model,
         started_by=None, state=RUN_QUEUED,
     )
     db.add(run)
@@ -199,17 +216,30 @@ def start_retest(db: Session, change: RouteChange, workspace_id: str,
         db.flush()
     except IntegrityError:
         db.rollback()
-        logger.info("[prompt-route] %s: another run started meanwhile; the next check re-tests it", change.slug)
+        logger.info("[prompt-run] %s: another run started meanwhile; no system run now", wanted.slug)
         return None
     queue_run(db, run.id, workspace_id)
     on_started(db, run)
     db.commit()
-    logger.info("[prompt-route] %s: route moved from %s to %s; re-test %s queued",
-                change.slug, change.old.label(), change.new.label(), run.id)
+    return run
+
+
+def start_retest(db: Session, change: RouteChange, workspace_id: str,
+                 on_started: OnStarted) -> Optional[SystemPromptTestRun]:
+    """A queued run of the prompt's cases on its live version, on the route it takes now, started by the system
+    (:func:`start_system_run`). None, and nothing written, while another run of the prompt is queued or running:
+    the next check catches the change."""
+    wanted = SystemRun(prompt_id=change.prompt_id, slug=change.slug, draft_version_id=change.live_version_id,
+                       live_version_id=change.live_version_id, route=change.new)
+    run = start_system_run(db, wanted, workspace_id, on_started)
+    if run is not None:
+        logger.info("[prompt-route] %s: route moved from %s to %s; re-test %s queued",
+                    change.slug, change.old.label(), change.new.label(), run.id)
     return run
 
 
 __all__ = [
     "NOT_SET_LABEL", "RouteChange", "RouteKey", "change_of", "failed_on", "has_active_run", "latest_finished_run",
     "prompts_with_cases", "route_changed", "route_changes", "route_key", "route_now", "run_route", "start_retest",
+    "SystemRun", "start_system_run",
 ]

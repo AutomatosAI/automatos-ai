@@ -48,6 +48,8 @@ APPLY_FAILED = "The change could not be made ({error}); nothing changed"
 APPLY_UNAVAILABLE = "The HARNESS change could not be applied. Try again shortly."
 APPLIED_MESSAGE = "Applied the approved HARNESS change {rx_id} ({kind}) to agent #{agent_id}."
 PROMPT_APPLIED_MESSAGE = "Applied the approved HARNESS change {rx_id}: version {version} of the stored prompt {slug} is live."
+PROMPT_ROLLED_BACK_MESSAGE = ("Applied the approved HARNESS rollback {rx_id}: version {version} of the stored prompt "
+                              "{slug} is live again.")
 # The inner change ran, but its row had already left ``applying``: the card must not say
 # "nothing changed", nor report the row ``applied``.
 APPLY_UNRECORDED = "The change was made, but its HARNESS ledger entry could not be marked applied"
@@ -161,7 +163,8 @@ async def harness_apply(
     its end). Not committed: the approval API's resume commits with the grant's result.
     A prompt change (PRD-294 US-305) passes the same checks, its prior value the live version
     number, and then makes its draft live through the prompt store (_apply_prompt), whose
-    change and audit rows commit together.
+    change and audit rows commit together. A prompt rollback (US-306) does the same with the
+    version the change replaced, through the store's roll back.
     """
     rx_id = params.get("rx_id") if isinstance(params, dict) else None
     if not isinstance(rx_id, str) or not rx_id:
@@ -209,25 +212,32 @@ async def _apply(db: Session, workspace_id: UUID, rx_id: str) -> Dict[str, Any]:
 def _apply_prompt(
     db: Session, workspace_id: UUID, row: "HarnessTaskLedger", grant: Any, current: Dict[str, Any]
 ) -> Dict[str, Any]:
-    """Make a prompt change's draft live through the prompt store (PRD-294 US-305): only in the
-    install's default workspace with proposals on (D12), attributed to the system admin who
-    approved the card, with its change row (action ``harness``) and audit row. The store commits
-    them with this row's ``applying``; the row then ends ``applied``, or ``failed`` with why
-    nothing was made live (the store's refusal rolls back its own writes)."""
-    from services import harness_changes, harness_prompt_change
+    """Make a prompt change's draft live through the prompt store (PRD-294 US-305), or for a prompt
+    rollback (US-306) the version the change replaced: only in the install's default workspace
+    with proposals on (D12), attributed to the system admin who approved the card, with its change
+    row (action ``harness`` or ``roll_back``) and audit row. The store commits them with this
+    row's ``applying``; the row then ends ``applied``, or ``failed`` with why nothing was made live
+    (the store's refusal rolls back its own writes). An applied rollback moves the change it undoes
+    to ``rolled_back``."""
+    from services import harness_changes, harness_post_change, harness_prompt_change
 
-    refused = harness_prompt_change.make_draft_live(db, workspace_id, row, grant)
+    rollback = row.kind == harness_changes.PROMPT_ROLLBACK
+    apply = harness_prompt_change.roll_back_prompt if rollback else harness_prompt_change.make_draft_live
+    refused = apply(db, workspace_id, row, grant)
     if refused is not None:
         return _failed(db, row, refused[:ERROR_CHARS])
     if not _mark_applied(db, workspace_id, row, current):
         return {"success": False, "error": APPLY_UNRECORDED}
+    if rollback:
+        harness_post_change.close_rolled_back(db, row)
     proposed = row.proposed_value if isinstance(row.proposed_value, dict) else {}
-    version = proposed.get(harness_changes.VERSION_KEY)
+    message = PROMPT_ROLLED_BACK_MESSAGE if rollback else PROMPT_APPLIED_MESSAGE
     return {
         "success": True,
         "rx_id": row.rx_id,
         "prompt": row.target_slug,
-        "message": PROMPT_APPLIED_MESSAGE.format(rx_id=row.rx_id, slug=row.target_slug, version=version),
+        "message": message.format(rx_id=row.rx_id, slug=row.target_slug,
+                                  version=proposed.get(harness_changes.VERSION_KEY)),
     }
 
 

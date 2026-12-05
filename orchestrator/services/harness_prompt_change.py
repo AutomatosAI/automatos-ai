@@ -1,4 +1,4 @@
-"""PRD-294 §4.7 (US-303, US-305): HARNESS proposes a change to a stored prompt; a system admin decides it.
+"""PRD-294 §4.7 (US-303 to US-306): HARNESS proposes a change to a stored prompt; a system admin decides it.
 
 A ``prompt_change`` (services.harness_changes) targets a stored prompt by slug, install-wide. This module
 holds the pieces of the kind that are not the registry's:
@@ -20,8 +20,12 @@ holds the pieces of the kind that are not the registry's:
   ``make_live``, with the reason "Proposed by HARNESS, approved by <person>" and a change row of action
   ``harness``; ``platform_harness_apply`` runs it after its own checks (the grant, the drift check on the
   live version number). Denying leaves the draft a draft and the live version as it was.
+* **Rolling back (US-306).** A ``prompt_rollback`` card, raised when the weekly re-runs after a change show
+  the version HARNESS made live passing fewer cases than the one it replaced, makes that version live again:
+  :func:`roll_back_prompt`, through the store's ``roll_back``, with the reason "Rolled back by HARNESS,
+  approved by <person>". Same gate (D12) and same deciders (D19).
 
-No model call: the draft is written elsewhere and handed in.
+No model call here: the draft is written by ``services.harness_prompt_draft`` and handed in.
 """
 from __future__ import annotations
 
@@ -41,11 +45,13 @@ logger = logging.getLogger(__name__)
 # A prompt proposal's id: its run, then its own sequence, apart from the detectors' rx-<run>-<seq>.
 PROMPT_RX_ID = "rx-{run_id}-p{seq:03d}"
 HARNESS_REASON = "Proposed by HARNESS, approved by {person}"
+ROLLBACK_REASON = "Rolled back by HARNESS, approved by {person}"
 # Why platform_harness_apply made nothing live (the card and the ledger row keep it).
 NOT_HERE = "a change to a stored prompt runs only in the install's default workspace, with HARNESS proposals on"
 NO_APPROVER = "the person who approved it could not be read"
 NO_DRAFT = "the proposed draft is no longer there"
 DRAFT_GONE = "the proposed version is not a draft of this prompt"
+NOT_ARCHIVED = "the version to roll back to is no longer an earlier version of this prompt"
 EXPECTED = "{name} passes its cases"
 
 
@@ -93,14 +99,21 @@ def prompt_prescription(run_id: int, seq: int, *, slug: str, draft_version: int,
     }
 
 
-def _draft_of(db: Session, slug: str, version_number: Any) -> Any:
-    """The prompt's version ``version_number`` while it is a draft, else None."""
-    from core.models.system_prompts import VERSION_DRAFT, SystemPrompt, SystemPromptVersion
+def _version_of(db: Session, slug: str, version_number: Any, status: str) -> Any:
+    """The prompt's version ``version_number`` while its status is ``status``, else None."""
+    from core.models.system_prompts import SystemPrompt, SystemPromptVersion
 
     return (db.query(SystemPromptVersion).join(SystemPrompt, SystemPrompt.id == SystemPromptVersion.prompt_id)
             .filter(SystemPrompt.slug == slug, SystemPromptVersion.version_number == version_number,
-                    SystemPromptVersion.status == VERSION_DRAFT)
+                    SystemPromptVersion.status == status)
             .first())
+
+
+def _draft_of(db: Session, slug: str, version_number: Any) -> Any:
+    """The prompt's version ``version_number`` while it is a draft, else None."""
+    from core.models.system_prompts import VERSION_DRAFT
+
+    return _version_of(db, slug, version_number, VERSION_DRAFT)
 
 
 def propose(db: Session, workspace_id: Union[UUID, str], run_id: int, seq: int, *, slug: str, draft_version: int,
@@ -167,11 +180,11 @@ def approver_of(db: Session, grant: Any) -> Optional[Approver]:
     return Approver(row[0], row[1] or row[2]) if row is not None else None
 
 
-def harness_reason(person: str) -> str:
+def harness_reason(person: str, template: str = HARNESS_REASON) -> str:
     """The change row's reason: one line, within the store's limit."""
     from core.models.system_prompts import REASON_MAX_CHARS
 
-    return HARNESS_REASON.format(person=" ".join(person.split()))[:REASON_MAX_CHARS]
+    return template.format(person=" ".join(person.split()))[:REASON_MAX_CHARS]
 
 
 # ------------------------------------------------------------------ applying (US-305)
@@ -203,5 +216,31 @@ def make_draft_live(db: Session, workspace_id: Union[UUID, str], row: Any, grant
     return None
 
 
+def roll_back_prompt(db: Session, workspace_id: Union[UUID, str], row: Any, grant: Any) -> Optional[str]:
+    """Make the version a HARNESS prompt change replaced live again (US-306), through
+    ``prompt_versions.roll_back`` (action ``roll_back``, the reason naming HARNESS and the approver, its audit
+    row in this workspace), or say why nothing changed. The store commits it all or rolls it all back."""
+    from core.models.system_prompts import VERSION_ARCHIVED
+    from core.services import prompt_versions
+    from services import admin_audit
+
+    if not prompt_kind_on(db, workspace_id):
+        return NOT_HERE
+    approver = approver_of(db, grant)
+    if approver is None:
+        return NO_APPROVER
+    proposed = row.proposed_value if isinstance(row.proposed_value, dict) else {}
+    earlier = _version_of(db, row.target_slug, proposed.get(hc.VERSION_KEY), VERSION_ARCHIVED)
+    if earlier is None:
+        return NOT_ARCHIVED
+    who = admin_audit.AdminRequest(user_id=approver.user_id, workspace_id=workspace_id)
+    try:
+        prompt_versions.roll_back(db, earlier.prompt_id, earlier.id, harness_reason(approver.name, ROLLBACK_REASON),
+                                  who)
+    except prompt_versions.PromptChangeRefused as refusal:
+        return refusal.message
+    return None
+
+
 __all__ = ["Approver", "approver_of", "harness_reason", "is_default_workspace", "is_prompt_card",
-           "make_draft_live", "prompt_kind_on", "prompt_prescription", "propose"]
+           "make_draft_live", "prompt_kind_on", "prompt_prescription", "propose", "roll_back_prompt"]

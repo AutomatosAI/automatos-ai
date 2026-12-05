@@ -247,17 +247,25 @@ def _raisable(workspace_id: UUID, rx: Mapping[str, Any]) -> bool:
     return not targets_a_prompt(rx.get("change_type")) or is_default_workspace(workspace_id)
 
 
+def _held_per(target_id: Any, slug: Any, kind: Any) -> Tuple[Any, Any, Any]:
+    """What one open card is held per: an agent and the kind; a stored prompt, whatever the kind (one
+    open card per prompt, PRD-294 §4.7: a change and its rollback never wait side by side)."""
+    from services.harness_changes import TARGET_PROMPT, targets_a_prompt
+
+    return (target_id, slug, TARGET_PROMPT if targets_a_prompt(kind) else kind)
+
+
 def _target_key(rx: Mapping[str, Any]) -> Tuple[Any, Any, Any]:
-    """What one open card is held per: the agent (or prompt) and the kind."""
-    return rx.get("target_id"), rx.get("target_slug"), rx.get("change_type")
+    """What one open card is held per, for a proposal (:func:`_held_per`)."""
+    return _held_per(rx.get("target_id"), rx.get("target_slug"), rx.get("change_type"))
 
 
 def _due(db: "Session", workspace_id: UUID, proposals: Sequence[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
-    """The valid apply-kind proposals to raise: none for an agent (or stored prompt) and kind
+    """The valid apply-kind proposals to raise: none for an agent and kind (or a stored prompt)
     that already has an open ledger row (a card waiting for its click, or being applied), and
     no prompt change outside the install's default workspace (_raisable)."""
     taken: Set[Tuple[Any, Any, Any]] = {
-        tuple(row) for row in
+        _held_per(*row) for row in
         db.query(HarnessTaskLedger.target_agent_id, HarnessTaskLedger.target_slug, HarnessTaskLedger.kind)
         .filter(HarnessTaskLedger.workspace_id == workspace_id, HarnessTaskLedger.state.in_(OPEN_STATES)).all()}
     raisable = [rx for rx in proposals if _raisable(workspace_id, rx)]
