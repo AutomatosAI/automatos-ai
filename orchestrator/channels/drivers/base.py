@@ -124,6 +124,14 @@ class ChannelDriver(ABC):
     #: channel is connected as, in order of preference. Empty: the platform names no account.
     account_keys: tuple[str, ...] = ()
 
+    #: PRD-293 US-409: in webhook mode the platform delivers inbound messages to the workspace's webhook
+    #: address, so replacing that address concerns the channel. False: nothing arrives there.
+    receives_at_workspace_address: bool = False
+
+    #: PRD-293 US-409: what a person does when the workspace's address is replaced and the driver cannot
+    #: give the platform the new one itself. One sentence.
+    address_change_step: str = "Reconnect it in Channels."
+
     @classmethod
     def account_of(cls, metadata: Mapping[str, Any]) -> Optional[str]:
         """The account the channel is connected as ("Connected as ..."), from the metadata its last
@@ -195,6 +203,26 @@ class ChannelDriver(ABC):
         """Return the currently-registered webhook URL on the platform,
         or None if no webhook is set. Used by status reconciliation."""
         return None
+
+    async def reregister_webhook(
+        self,
+        *,
+        workspace_id: str,
+        config: Mapping[str, Any],
+        webhook_url: str,
+    ) -> VerifyResult:
+        """Give the platform the workspace's new webhook address after the old one was replaced
+        (PRD-293 US-409), with only what the channel's row holds. The default is "cannot": a driver
+        implements it only where its connect path already registers the address through the
+        platform's API, and makes no other call."""
+        raise NotImplementedError(
+            f"{type(self).__name__} cannot register a webhook address again"
+        )
+
+    @classmethod
+    def can_reregister_webhook(cls) -> bool:
+        """Whether this driver implements ``reregister_webhook``."""
+        return cls.reregister_webhook is not ChannelDriver.reregister_webhook
 
     # ------------------------------------------------------------------
     # Polling-mode (default = unsupported)

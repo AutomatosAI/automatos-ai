@@ -219,7 +219,7 @@ Sources: [frontend/components/settings/ChannelsSettingsTab.tsx](), [frontend/com
 
 ### Webhook URL construction
 
-`_webhook_url_for()` queries `workspaces.webhook_key`; if a key exists, it constructs an inbound URL using `_PUBLIC_API_HOST` and the `/api/webhooks/ws/{webhook_key}` path. If the key is absent, it returns `None` [orchestrator/api/channels.py:67-79]().
+`_webhook_url_for()` queries `workspaces.webhook_key`; if a key exists, it constructs an inbound URL on `config.PUBLIC_API_HOST` with the `/api/webhooks/ws/{webhook_key}` path (`channel_webhook_address` in `orchestrator/services/workspace_webhook_address.py`, which Replace address also uses). If the key is absent, it returns `None` [orchestrator/api/channels.py:67-79]().
 
 Sources: [orchestrator/api/channels.py:67-79]()
 

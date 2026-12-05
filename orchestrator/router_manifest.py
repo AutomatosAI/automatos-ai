@@ -63,6 +63,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.widget_marketplace"),
     RouterSpec("api.workspace_github"),
     RouterSpec("api.workspaces"),
+    RouterSpec("api.workspace_webhook_address"),  # PRD-293 US-409 — Replace the workspace's webhook address
     RouterSpec("api.activity"),
     RouterSpec("api.heartbeat"),
     RouterSpec("api.channels"),

@@ -20,7 +20,6 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from config import config
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
@@ -38,6 +37,7 @@ from channels.drivers import (
     get_driver,
     list_platforms,
 )
+from services.workspace_webhook_address import channel_webhook_address
 from services.ingress_gate import (  # PRD-225 US-006: per-channel trust gate
     TRIGGER_MODES,
     normalize_trigger_mode,
@@ -48,18 +48,14 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/channels", tags=["channels"])
 
-# Public-API host used to build inbound webhook URLs. Override via env
-# PUBLIC_API_HOST (e.g. ``api.staging.automatos.app``) — default matches
-# production. (PRD-142 W3-S5 / G7 — env via config.)
-_PUBLIC_API_HOST = config.PUBLIC_API_HOST
-
 
 # ---------------------------------------------------------------------------
 # Driver-mediated helpers
 # ---------------------------------------------------------------------------
 
 def _webhook_url_for(db: Session, workspace_id) -> Optional[str]:
-    """Build the inbound webhook URL the platform should POST to. Uses
+    """Build the inbound webhook URL the platform should POST to, on the
+    public API host (``PUBLIC_API_HOST``). Uses
     ``workspaces.webhook_key`` (URL-as-secret) so the URL itself
     authenticates the inbound request. None if no key is provisioned —
     caller decides whether to fail or skip install."""
@@ -69,7 +65,7 @@ def _webhook_url_for(db: Session, workspace_id) -> Optional[str]:
     ).fetchone()
     if not row or not row.webhook_key:
         return None
-    return f"https://{_PUBLIC_API_HOST}/api/webhooks/ws/{row.webhook_key}"
+    return channel_webhook_address(row.webhook_key)
 
 
 UNKNOWN_ERROR = "Unknown error"

@@ -44,6 +44,9 @@ class SlackDriver(ChannelDriver):
         ("default_channel", "Default Channel", "#sales-leads or C0123ABCDEF"),
     )
     account_keys = ("team", "user")  # auth.test's workspace name, else the bot user
+    # Slack posts events to the address pasted in the Slack app's settings; no API changes it.
+    receives_at_workspace_address = True
+    address_change_step = "Copy its new address from Channels into your Slack app's Event Subscriptions."
 
     async def verify(self, *, workspace_id: str, config: Mapping[str, Any]) -> VerifyResult:
         token = str(config.get("bot_token") or "").strip()
