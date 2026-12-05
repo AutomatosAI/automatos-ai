@@ -12,6 +12,8 @@ DB against the registered jobs for both sources:
 
 * ``agent_scheduled_tasks`` rows ↔ ``scheduled_task_<id>`` jobs
 * ``agents.configuration.heartbeat`` blocks ↔ ``agent_hb_<id>`` jobs
+* ``workspaces.settings.orchestrator.heartbeat`` blocks ↔ ``orch_hb_<workspace id>`` jobs
+  (PRD-293 US-106: a saved change, a switch-off included, applies within one pass)
 * cron playbooks (``workflow_recipes.schedule_config``) ↔ ``playbook_cron_<id>``
   jobs (F132: Auto's schedules reached no scheduler and fired only if a restart
   re-read them)
@@ -46,13 +48,18 @@ def run_reconcile_once(scheduler: Any, db: Optional[Any] = None) -> Dict[str, An
         db = SessionLocal()
     try:
         tasks = ScheduledTaskService(db, workspace_id=None).reconcile_with_scheduler(scheduler)
-        heartbeats = get_heartbeat_service().reconcile_agent_heartbeats(db)
+        heartbeat_service = get_heartbeat_service()
+        heartbeats = heartbeat_service.reconcile_agent_heartbeats(db)
+        orchestrator_heartbeats = heartbeat_service.reconcile_orchestrator_heartbeats(db)
         playbooks = get_playbook_scheduler().reconcile_with_db(db)
         socials = schedule_jobs.reconcile(scheduler, db)
     finally:
         if owns_db:
             db.close()
-    return {"tasks": tasks, "heartbeats": heartbeats, "playbooks": playbooks, "socials": socials}
+    return {
+        "tasks": tasks, "heartbeats": heartbeats, "orchestrator_heartbeats": orchestrator_heartbeats,
+        "playbooks": playbooks, "socials": socials,
+    }
 
 
 def _tick(scheduler: Any = None) -> None:

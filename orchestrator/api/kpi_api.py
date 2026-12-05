@@ -2,7 +2,8 @@
 KPI API — Command Centre Dashboard Widgets
 ============================================
 
-5 endpoints returning pre-aggregated KPI data for frontend widgets.
+5 endpoints returning pre-aggregated KPI data for frontend widgets, and the
+operator's read of the daily spend limit (``/daily-spend``, system admin only).
 All workspace-scoped via hybrid auth and gated by require_workspace_admin.
 """
 
@@ -16,12 +17,14 @@ from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.models import Agent
 from core.models.core import LLMUsage, BoardTask, RecipeExecution, WorkflowTemplate
 from core.models.orchestration import OrchestrationRun
 from core.models.orchestration_enums import StateType
+from services import daily_spend_guard
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +160,32 @@ def get_cost_tracker(
     except Exception as e:
         logger.error("KPI cost-tracker failed: %s", e, exc_info=True)
         return {"total_cost": 0, "change_pct": 0, "daily_trend": [], "top_agents": [], "period": period}
+
+
+# ── Daily spend limit (PRD-293 US-110) ───────────────────────
+
+
+@router.get("/daily-spend", dependencies=[Depends(require_system_admin)])
+def get_daily_spend(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """The daily spend limit, for the operator (a system admin, on top of the router's gate).
+
+    ``limit_usd`` is the limit in force, or null when there is none; ``limit_source`` is where it
+    comes from (``setting``, ``environment``) or null. ``spent_today_usd`` is this workspace's
+    spend so far in the current spend day, which runs from ``spend_day_started_at`` to
+    ``spend_day_ends_at`` (UTC).
+    """
+    today = daily_spend_guard.spend_today(db, ctx.workspace_id)
+    has_limit = today.limit.usd > daily_spend_guard.NO_CEILING
+    return {
+        "limit_usd": round(today.limit.usd, 2) if has_limit else None,
+        "limit_source": today.limit.source,
+        "spent_today_usd": round(today.spent_usd, 4),
+        "spend_day_started_at": today.since.isoformat(),
+        "spend_day_ends_at": today.ends.isoformat(),
+    }
 
 
 # ── Agent Performance ────────────────────────────────────────

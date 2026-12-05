@@ -31,7 +31,10 @@ Design notes:
   silently drop a completion event.
 * **External delivery** is delegated to
   ``core.services.notification_service.send_workspace_notification`` which
-  already knows how to talk to Telegram / Slack / webhooks.
+  already knows how to talk to Telegram / Slack / webhooks. A send that does
+  not go out (no channel connected, the platform refused it) is logged and the
+  notice is posted in the bell instead, unless the dispatch already wrote a
+  bell row (PRD-293 US-113, D16).
 * **Push** (PRD-266 US-010d, K7) is never a preference destination: a
   ``push`` row is each person's switch, read by the fan-out. After the
   destinations, the three push types go to ``services.push.fanout.hand_over``
@@ -158,6 +161,10 @@ _STATUS_ICON: dict[str, str] = {
 }
 
 _EXTERNAL_DESTINATIONS: frozenset[str] = frozenset({"telegram", "slack", "webhook"})
+_IN_APP = "in_app"
+# PRD-293 US-113: the rows that leave Automatos; one whose send did not go out posts in the bell instead.
+_OUTSIDE_DESTINATIONS: frozenset[str] = _EXTERNAL_DESTINATIONS | {"channel"}
+_NOT_DELIVERED = "[Dispatcher] %s was not delivered to %s (ws=%s): posted in the bell instead"
 
 _MESSAGE_TRUNCATE = 200
 
@@ -280,7 +287,7 @@ class NotificationDispatcher:
         Returns a dict with a ``dispatched_to`` list naming every
         destination that was actually fired (``in_app``, ``telegram``,
         ``slack``, ``webhook``, ``channel:<uuid>``, ``push``). Silent and failed
-        destinations are not included. An event a ``holding`` block keeps back
+        destinations are not included; a failed outside send's bell row is (``in_app``). An event a ``holding`` block keeps back
         goes nowhere and says so (``held_back``).
 
         PRD-289 Wave 4: a ``room_mention`` goes nowhere (``ROOM_MENTION_EVENT``): no bell row, no
@@ -372,45 +379,91 @@ class NotificationDispatcher:
         A failed in-app row was written in a savepoint (``_insert_in_app``), so it is taken
         back alone: the caller's transaction stays usable. Returns the destinations fired and
         the in-app row's id (the first written, or None when none was).
+
+        PRD-293 US-113 (D16): a row for an outside channel (Telegram, Slack, a webhook, one
+        named channel) whose send did not go out posts the notice in the bell instead, unless
+        this dispatch already wrote a bell row, so a notice is never lost without a word
+        (``_bell_instead``). A row that is off or silent is not a failed send.
         """
         dispatched: list[str] = []
         notification_id: Optional[str] = None
+        missed: list[dict[str, Any]] = []
         for pref in prefs:
             destination = _live_destination(pref)
             if destination is None:
                 continue
-            try:
-                fired, row_id = await self._fire(notice, pref, destination)
-            except Exception:  # the dispatcher never raises
-                logger.exception(
-                    "[Dispatcher] Failed to deliver event_type=%s destination=%s ws=%s",
-                    notice.event_type,
-                    destination,
-                    self.workspace_id,
-                )
-                continue
+            fired, row_id = await self._fire_logged(notice, pref, destination)
             if fired:
                 dispatched.append(fired)
+            elif destination in _OUTSIDE_DESTINATIONS:
+                missed.append({**pref, "destination": destination})
+            notification_id = notification_id or row_id
+        if missed and _IN_APP not in dispatched:
+            posted, row_id = self._bell_instead(notice, missed)
+            if posted:
+                dispatched.append(_IN_APP)
             notification_id = notification_id or row_id
         return dispatched, notification_id
+
+    async def _fire_logged(
+        self, notice: _Notice, pref: dict[str, Any], destination: str
+    ) -> tuple[Optional[str], Optional[str]]:
+        """``_fire``, with a failure logged and read as nothing fired: the dispatcher never raises."""
+        try:
+            return await self._fire(notice, pref, destination)
+        except Exception:  # the dispatcher never raises
+            logger.exception(
+                "[Dispatcher] Failed to deliver event_type=%s destination=%s ws=%s",
+                notice.event_type,
+                destination,
+                self.workspace_id,
+            )
+            return None, None
+
+    def _bell_instead(
+        self, notice: _Notice, missed: list[dict[str, Any]]
+    ) -> tuple[bool, Optional[str]]:
+        """Log the outside sends that did not go out and post the notice in the bell.
+
+        The bell row is for the person the first missed row belongs to (None: the whole
+        workspace). Returns whether it was written, and its id.
+        """
+        logger.warning(
+            _NOT_DELIVERED,
+            notice.event_type,
+            ", ".join(pref["destination"] for pref in missed),
+            self.workspace_id,
+        )
+        try:
+            return True, self._bell_row(notice, missed[0].get("user_id", notice.user_id))
+        except Exception:  # the dispatcher never raises
+            logger.exception(
+                "[Dispatcher] The bell row for undelivered event_type=%s failed ws=%s",
+                notice.event_type,
+                self.workspace_id,
+            )
+            return False, None
+
+    def _bell_row(self, notice: _Notice, user_id: Optional[int]) -> Optional[str]:
+        """Write the notice's in-app row for ``user_id``; its id (None when none came back)."""
+        return self._insert_in_app(
+            user_id=user_id,
+            event_type=notice.event_type,
+            title=notice.title,
+            message=notice.message,
+            link_type=notice.link_type,
+            link_id=notice.link_id,
+            agent_id=notice.agent_id,
+            agent_name=notice.agent_name,
+            status=notice.status,
+        )
 
     async def _fire(
         self, notice: _Notice, pref: dict[str, Any], destination: str
     ) -> tuple[Optional[str], Optional[str]]:
         """Deliver one row: ``(what fired or None, the in-app row's id or None)``."""
-        if destination == "in_app":
-            row_id = self._insert_in_app(
-                user_id=pref.get("user_id", notice.user_id),
-                event_type=notice.event_type,
-                title=notice.title,
-                message=notice.message,
-                link_type=notice.link_type,
-                link_id=notice.link_id,
-                agent_id=notice.agent_id,
-                agent_name=notice.agent_name,
-                status=notice.status,
-            )
-            return "in_app", row_id
+        if destination == _IN_APP:
+            return _IN_APP, self._bell_row(notice, pref.get("user_id", notice.user_id))
         if destination in _EXTERNAL_DESTINATIONS:
             sent = await send_workspace_notification(
                 self.workspace_id, self._external_body(notice), channel=destination

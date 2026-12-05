@@ -85,7 +85,7 @@ KEPT = {
     "system_logging": ["log_level", "log_format"],
     "api_rate_limiting": ["requests_per_window", "window_seconds"],
     "backend_api_keys": ["cohere_api_key"],
-    "llm_cost_audit": ["mission_budget_alert_usd", "daily_budget_alert_usd"],
+    "llm_cost_audit": ["mission_budget_alert_usd", "spend_ceiling_usd"],  # US-110: the daily spend limit
     "coordinator": [],
 }
 

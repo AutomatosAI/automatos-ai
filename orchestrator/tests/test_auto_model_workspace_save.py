@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -28,7 +29,8 @@ from core.llm import new_agent_model
 HAIKU = ("anthropic", "claude-haiku-5-5")
 SONNET = ("anthropic", "claude-sonnet-5-5")
 GEMINI_SEED = {"provider": "openrouter", "model_id": "google/gemini-2.5-flash", "temperature": 0.7, "max_tokens": 4000}
-ADMIN = NS(auth_type="clerk", user=NS(system_role="admin"))
+ADMIN = NS(auth_type="clerk", user=NS(system_role="admin"), workspace_id="ws-admin")
+STAMP = datetime(2026, 12, 5, tzinfo=timezone.utc)
 
 
 @pytest.fixture
@@ -183,6 +185,10 @@ class _ResetDb:
     def __init__(self, settings):
         self.settings = settings
         self.committed = self.rolled_back = 0
+        self.added = []  # a reset's audit records
+
+    def add(self, entry):
+        self.added.append(entry)
 
     def query(self, *entities):
         return self
@@ -201,7 +207,10 @@ class _ResetDb:
 
 
 def _setting(category, key, value, default_value):
-    return NS(category=category, key=key, value=value, default_value=default_value, is_sensitive=False)
+    """A row with every column a reset answers (it answers the rows it changed, PRD-293 §4.7)."""
+    return NS(id=1, category=category, key=key, value=value, default_value=default_value, is_sensitive=False,
+              value_type="string", description=None, is_required=False, validation_rules=None,
+              created_at=STAMP, updated_at=STAMP, created_by="system", set_at=STAMP, set_by=None)
 
 
 def _reset(settings, category=None):
@@ -221,7 +230,8 @@ def test_a_reset_that_moves_the_platform_default_restamps(restamps):
     model = _setting("orchestrator_llm", "model", "openai/gpt-5.5", "claude-haiku-5-5")
     reply, db = _reset([model, _setting("orchestrator_llm", "temperature", "0.2", "0.7")], "orchestrator_llm")
     assert model.value == "claude-haiku-5-5" and restamps == [db]
-    assert reply["auto_models"] == {"moved": 2, "by_route": {}} and db.committed == 2
+    # the reset with one audit record for each of the two rows, in one commit; then the moves
+    assert reply["auto_models"] == {"moved": 2, "by_route": {}} and db.committed == 2 and len(db.added) == 2
 
 
 def test_a_reset_that_leaves_the_route_does_not_restamp(restamps):

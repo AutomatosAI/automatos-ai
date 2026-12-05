@@ -382,6 +382,8 @@ OPERATOR_WORKSPACE_SETTINGS_KEYS = (
     "default_notification_channel",
     "voice_live",  # PRD-207 S4: {enabled, monthly_cap_minutes, retell_voice_id}
 )
+# What ``default_notification_channel`` may be: the names the tool's description offers.
+DEFAULT_NOTIFICATION_CHANNELS = frozenset({"in_app", "webhook", "telegram", "slack"})
 
 
 async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -438,13 +440,11 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
             applied = merged
             ignored = []
         else:  # default_notification_channel
-            from api.workspaces import _VALID_NOTIFICATION_CHANNELS
-
             channel = str(value or "").strip().lower()
-            if channel not in _VALID_NOTIFICATION_CHANNELS:
+            if channel not in DEFAULT_NOTIFICATION_CHANNELS:
                 return {
                     "success": False,
-                    "error": f"default_notification_channel must be one of {sorted(_VALID_NOTIFICATION_CHANNELS)}, got {value!r}",
+                    "error": f"default_notification_channel must be one of {sorted(DEFAULT_NOTIFICATION_CHANNELS)}, got {value!r}",
                 }
             settings["default_notification_channel"] = channel
             applied = channel
@@ -463,12 +463,19 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
         return {"success": False, "error": str(exc)}
 
 
+# platform_update_system_setting: a secret is never emptied through Auto (PRD-293 D32).
+SECRET_NOT_EMPTIED = (
+    "An empty value does not remove a secret. A system admin removes it in Settings → System Settings."
+)
+
+
 def _masked_setting(s) -> Dict[str, Any]:
     return {
         "id": s.id,
         "category": s.category,
         "key": s.key,
         "value": "****" if s.is_sensitive else s.value,
+        "is_set": bool(s.value),
         "is_sensitive": bool(s.is_sensitive),
         "is_required": bool(s.is_required),
         "description": s.description,
@@ -508,9 +515,18 @@ def _restamp_auto_models(db: Session, setting, old_value: Optional[str]) -> Dict
     return {"auto_models": auto_model_sync.restamp_after_settings_change(db, [(setting, old_value)])}
 
 
+def _driver_pk(params: Dict[str, Any]) -> Optional[int]:
+    """The ``users.id`` the executor injected as ``_driving_user_id`` (never the model's), or None."""
+    value = params.get("_driving_user_id")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update one system setting by category + key (platform-wide — the
-    action carries requires_confirmation=True for exactly that reason)."""
+    action carries requires_confirmation=True for exactly that reason).
+
+    As a save from a screen does (PRD-293 §4.6), it records when and for whom (``set_at``,
+    ``set_by``: the driving person). A secret is never emptied here."""
     category = params.get("category")
     key = params.get("key")
     value = params.get("value")
@@ -521,12 +537,14 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         from datetime import datetime
 
         from core.llm.model_policy_install import check_system_setting_write
-        from core.models.system_settings import SystemSetting
+        from core.models.system_settings import SystemSetting, record_set
+        from services.daily_spend_guard import spend_limit_refusal
         from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 
         allowed, reason = check_system_setting_write(str(category), str(key), str(value))
-        if not allowed:
-            return {"success": False, "error": reason, "status_code": 422}
+        refusal = reason if not allowed else spend_limit_refusal(str(category), str(key), str(value))
+        if refusal is not None:
+            return {"success": False, "error": refusal, "status_code": 422}
 
         setting = None if category in RESERVED_SETTING_CATEGORIES else (
             db.query(SystemSetting)
@@ -535,10 +553,13 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         )
         if not setting:
             return {"success": False, "error": f"Setting not found: {category}.{key}"}
+        if setting.is_sensitive and not str(value).strip():
+            return {"success": False, "error": SECRET_NOT_EMPTIED}
 
         old_value = setting.value
         setting.value = str(value)
         setting.updated_at = datetime.utcnow()
+        record_set(setting, _driver_pk(params))
         db.commit()
 
         logger.info(

@@ -10,6 +10,7 @@ faked (tests/test_auto_model_from_config_restamp_realdb.py holds the SQL filter)
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 
 import pytest
@@ -24,6 +25,7 @@ SONNET = ("anthropic", "claude-sonnet-5-5")
 GEMINI_SEED = {"provider": "openrouter", "model_id": "google/gemini-2.5-flash", "temperature": 0.7, "max_tokens": 4000}
 GPT4O_SEED = {"provider": "openrouter", "model_id": "openai/gpt-4o", "temperature": 0.7, "max_tokens": 4000}
 CHOSEN = {"provider": "openrouter", "model_id": "openai/gpt-5.5", "temperature": 0.2, "max_tokens": 4000}
+STAMP = datetime(2026, 12, 5, tzinfo=timezone.utc)
 
 
 class _Db:
@@ -159,7 +161,10 @@ MEMBER = NS(auth_type="clerk", user=NS(system_role="user"))
 
 
 def _setting(category, key, value):
-    return NS(id=7, category=category, key=key, value=value, description=None, is_sensitive=False)
+    """A row with every column the routes answer (they answer the rows they save, PRD-293 §4.7)."""
+    return NS(id=7, category=category, key=key, value=value, description=None, is_sensitive=False,
+              value_type="string", is_required=False, default_value=None, validation_rules=None,
+              created_at=STAMP, updated_at=STAMP, created_by="system", set_at=None, set_by=None)
 
 
 @pytest.fixture
@@ -221,7 +226,9 @@ def test_a_bulk_update_that_changes_the_model_restamps_and_reports_it(restamps):
 
 def test_a_bulk_update_elsewhere_leaves_the_reply_as_it_was(restamps):
     reply = _bulk(_setting("system_llm", "model", "google/gemini-2.5-flash"), "claude-haiku-5-5")
-    assert restamps == [] and reply == {"message": "Updated 1 settings successfully"}
+    assert restamps == [] and "auto_models" not in reply
+    assert reply["message"] == "Updated 1 settings successfully"
+    assert [(row.key, row.value) for row in reply["settings"]] == [("model", "claude-haiku-5-5")]
 
 
 def _boom(db):

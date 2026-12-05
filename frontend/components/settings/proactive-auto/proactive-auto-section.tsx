@@ -5,7 +5,8 @@
  *
  * - **The workspace switch** (`settings.proactive.enabled`): an owner or admin flips it and tightens the caps
  *   (GET/PUT /api/proactive/settings); everyone else sees the switch read-only with who can change it.
- * - **Pause suggestions**: the signed-in person's own, for every role (GET/PUT /api/proactive/me).
+ * - **Pause suggestions**, the person's own, is in Settings → Notifications (PRD-293 §4.2,
+ *   `../notifications/pause-suggestions-row.tsx`).
  *
  * Both reads answer the workspace's `effective_mode` (the platform's mode where the switch is on, else off, failing
  * closed), never the platform setting itself; the section draws one line from it. Both editions draw the same
@@ -23,7 +24,6 @@ import { cn } from '@/lib/utils'
 import { CapsForm } from './caps-form'
 import { LOADING, PROACTIVE_INTRO, PROACTIVE_TITLE, RESET_CAPS, SAVING } from './copy'
 import { FailureLine } from './parts'
-import { PauseSuggestionsRow } from './pause-row'
 import { ManagedWorkspaceSwitch, ReadOnlyWorkspaceSwitch } from './workspace-switch'
 
 function Loading() {
@@ -82,7 +82,7 @@ function WorkspacePart({ workspace }: { readonly workspace: Workspace | null }) 
   return <ReadOnlyWorkspaceSwitch settings={workspace.settings} />
 }
 
-/** Proactive Auto's workspace switch, its caps for those who may change them, and the person's own pause. */
+/** Proactive Auto's workspace switch and its caps for those who may change them. */
 export function ProactiveAutoSection() {
   const workspace = useWorkspaceOptional()?.workspace ?? null
   return (
@@ -90,7 +90,6 @@ export function ProactiveAutoSection() {
       <Eyebrow>{PROACTIVE_TITLE}</Eyebrow>
       <p className="text-sm text-muted-foreground">{PROACTIVE_INTRO}</p>
       <WorkspacePart workspace={workspace} />
-      <PauseSuggestionsRow />
     </section>
   )
 }

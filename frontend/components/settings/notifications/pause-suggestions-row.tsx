@@ -3,11 +3,13 @@
 /**
  * PRD-268 §6.9 — "Pause suggestions", the signed-in person's own, for every role: GET and PUT /api/proactive/me
  * `{paused}`. Shown at once and put back, with the server's sentence, when the server refuses. A paused person gets
- * no suggestions and no suggestion notifications; the brief still comes unless the digest is off.
+ * no suggestions and no suggestion notifications; the brief still comes unless the digest is off. PRD-293 §4.2: it is
+ * the person's own, so it sits in Settings → Notifications.
  */
 import { useChangeMyProactiveSettings, useMyProactiveSettings } from '@/hooks/use-proactive-settings'
-import { LOADING, PAUSE_LABEL, PAUSE_LINE } from './copy'
-import { FailureLine, SwitchRow } from './parts'
+import { LOADING } from '../proactive-auto/copy'
+import { FailureLine, SwitchRow } from '../proactive-auto/parts'
+import { PAUSE_LABEL, PAUSE_LINE } from './copy'
 
 export function PauseSuggestionsRow() {
   const mine = useMyProactiveSettings()
@@ -21,7 +23,7 @@ export function PauseSuggestionsRow() {
     )
   }
   return (
-    <div className="border-t border-border pt-2">
+    <div>
       <SwitchRow
         label={PAUSE_LABEL}
         detail={PAUSE_LINE}

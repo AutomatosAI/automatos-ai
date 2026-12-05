@@ -1467,18 +1467,14 @@ class Config:
     # ceiling lifted, rather than discarded after being paid for.
     GRAPH_EXTRACTION_RETRY_OUTPUT_TOKENS: int = int(os.getenv("GRAPH_EXTRACTION_RETRY_OUTPUT_TOKENS", "6000"))
 
-    # The spend guard's own dials (fix-order §4). The first version borrowed
-    # ``llm_cost_audit.daily_budget_alert_usd`` — a key whose name says "alert" —
-    # and counted from date_trunc('day', NOW()), which is wrong three ways for
-    # this workload: an overnight run spans two UTC days, so last night's spend
-    # counted against tonight's ceiling ($10.89 of night 2's $20 before it had
-    # spent anything); the window reset at 00:00Z = 01:00 local, in the MIDDLE of
-    # every run it governs; and NOW() is the server's clock, not the owner's.
+    # The spend guard's own dials: ``llm_cost_audit.spend_ceiling_usd`` is read
+    # first, then SPEND_CEILING_USD. Neither is set by default, so there is no
+    # daily limit until an operator sets one (PRD-293 D27).
     #
-    # A "spend day" therefore starts at SPEND_DAY_START_HOUR in SPEND_TIMEZONE —
-    # midday by default, so a run from the evening to the small hours sits
-    # wholly inside ONE window and last night sits wholly inside the previous
-    # one. 0 turns the ceiling off, which is the historical behaviour.
+    # A "spend day" starts at SPEND_DAY_START_HOUR in SPEND_TIMEZONE: midday by
+    # default, so a run from the evening to the small hours sits wholly inside
+    # ONE window, and the window does not reset in the middle of the work it
+    # governs. 0 means no limit.
     SPEND_CEILING_USD: float = float(os.getenv("SPEND_CEILING_USD", "0") or 0)
     SPEND_DAY_START_HOUR: int = int(os.getenv("SPEND_DAY_START_HOUR", "12"))
     SPEND_TIMEZONE: str = os.getenv("SPEND_TIMEZONE", "Europe/Lisbon")

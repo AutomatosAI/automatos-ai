@@ -70,7 +70,7 @@ Sources: [orchestrator/core/services/notification_dispatcher.py:1-7] [orchestrat
 | In-app insert | Runs on the caller’s session; the caller owns the transaction. The dispatcher does not commit. [orchestrator/core/services/notification_dispatcher.py:11-13]() |
 | In-app insert and channel lookup | Each runs in a savepoint; a failed statement rolls back only its own savepoint and is logged. [orchestrator/core/services/notification_dispatcher.py:14-18]() |
 | Bounded notification fields | Fitted before insert to avoid `VARCHAR` overflow. The bounded fields are `event_type`, `title`, `link_type`, `agent_name`, and `status`; cuts end with an ellipsis. [orchestrator/core/services/notification_columns.py:1-8] [orchestrator/core/services/notification_columns.py:20-28] [orchestrator/core/services/notification_columns.py:31-46]() |
-| External channel delivery | Delegated to `send_workspace_notification`. [orchestrator/core/services/notification_dispatcher.py:32-34]() |
+| External channel delivery | Delegated to `send_workspace_notification`. A send to Telegram, Slack, a webhook or one named channel that does not go out (no channel connected, the platform refused it) is logged and the notice is posted in the bell instead, unless the same dispatch already wrote a bell row. A row that is off or `silent` is not a failed send. [orchestrator/core/services/notification_dispatcher.py]() |
 | Push delivery | Handed to `services.push.fanout.hand_over`; it is not a preference destination. [orchestrator/core/services/notification_dispatcher.py:35-38]() |
 
 Sources: [orchestrator/core/services/notification_dispatcher.py:11-20] [orchestrator/core/services/notification_dispatcher.py:32-38] [orchestrator/core/services/notification_columns.py:1-8] [orchestrator/core/services/notification_columns.py:20-46]()
@@ -147,6 +147,21 @@ Sources: [orchestrator/core/services/notification_dispatcher.py:29-31] [orchestr
 | `agent_error` | Agent error event. [orchestrator/core/services/notification_dispatcher.py:124-125]() |
 
 Sources: [orchestrator/core/services/notification_dispatcher.py:58-126]()
+
+### The events Settings offers
+
+Settings → Notifications draws one list from the server: `GET /api/notification-preferences/events` serves every event in `VALID_EVENT_TYPES`, once, in a group with a plain label (`core/services/notification_catalogue.py`), except `daily_digest` and `room_mention`, which are only ever a phone's push switch. A test fails when the dispatcher gains an event the list does not serve. The same read lists the destinations (`in_app`, `telegram`, `slack`, `webhook`, `silent`) and says, for each outside one, whether the workspace has a channel the sender can use (`connected`). "Heartbeat complete" is where heartbeat reports go.
+
+Each event has a scope, from how its callers raise it:
+
+* `workspace`: every caller dispatches it for the workspace, with no person, so the dispatcher reads only the workspace's rows (`user_id IS NULL`) for it. Tasks, questions, reviews, heartbeats, reports, agent errors, triggers, Playbooks, social posts, billing and credits, and an app's sign-in ending are such. An owner or admin (`workspace:manage`) sets where they go, for everyone.
+* `person`: at least one caller dispatches it to one person, so that person's own rows apply. Approvals (the watcher asks the watch's creator), Auto's messages and suggestions, Missions, the watcher, a model that stopped working and reported content are such. Each person sets their own.
+
+The events read says each event's scope and whether the caller may change the workspace's (`can_change_workspace`).
+
+`GET /api/notification-preferences` lists only stored rows: the caller's own, and for a `workspace` event the workspace's row, never a leftover row of the person's that delivery would ignore. An event with none is shown as not set: the dispatcher sends it to the bell. A Telegram, Slack or webhook destination with no connected channel is shown as not delivering. A change sends that one event's rows, its push rows kept, because `PUT` replaces every row the caller has for each event it names. A `workspace` event's destination rows replace the workspace's rows instead, and changing them needs `workspace:manage`: anyone else gets 403 with a sentence, and a request that mixes both scopes is refused whole, so nothing is half saved. Rows sent back exactly as stored are no change and need no permission (the phone app sends every row the read gave it with each push switch it changes). Push rows are always the person's own.
+
+Sources: [orchestrator/core/services/notification_catalogue.py]() [orchestrator/core/services/notification_preference_scope.py]() [orchestrator/api/notifications.py]() [frontend/components/settings/NotificationsSettingsTab.tsx]()
 
 ---
 

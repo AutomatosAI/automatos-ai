@@ -80,7 +80,7 @@ A line that names something secret is never stored, and the card says so.
 | **Hide** | Puts a suggestion away for 14 days, with an optional reason. |
 | **Cancel** on a follow-up | Stops it. |
 
-**Pause suggestions** is in **Settings → Orchestrator → Proactive Auto**, for every member. Quiet hours are set
+**Pause suggestions** is in **Settings → Notifications**, for every member. Quiet hours are set
 through the API (`PUT /api/proactive/me`); there is no control for them in Settings yet.
 
 ## Local edition and hosted edition
@@ -95,8 +95,8 @@ Proactive Auto is the same code in both editions. What differs:
 | "What Auto depends on" details | Also show where each check reached and how long it took | Never show a host or a time |
 | Phone notifications | Only after someone agrees to send them through Expo (**Settings → Phones & devices**) | Available |
 
-In both editions, the daily spend ceiling, if your workspace has one, stops new check-ins and Starts once it is
-reached. Hide always works.
+In both editions, the daily spend limit, if the person who runs the install set one (there is none by default),
+stops new check-ins and Starts once your workspace's spend for the day reaches it. Hide always works.
 
 ## Privacy: what a check-in reads, and that it never writes
 

@@ -255,6 +255,24 @@ def test_agreeing_is_stored_with_its_time_and_discovery_follows(make_client, loc
     assert rows[consent.KEY_ANSWERED_AT].value == T0.isoformat()
 
 
+def test_an_answer_records_when_and_who_gave_it(make_client, local, operator, db_session):
+    """PRD-293 §4.6: a person's save records ``set_at`` and ``set_by`` on both rows."""
+    assert make_client(operator).put(PUSH_CONSENT, json={"agreed": True}).status_code == 200
+
+    who = operator.user.raw_claims["user_id"]
+    rows = _rows(db_session)
+    assert {key: row.set_by for key, row in rows.items()} == {consent.KEY_PUSH_VIA_EXPO: who,
+                                                              consent.KEY_ANSWERED_AT: who}
+    assert all(row.set_at is not None for row in rows.values())
+
+
+def test_a_write_for_no_person_records_neither(local, db_session):
+    consent.set_push_consent(db_session, True)
+
+    rows = _rows(db_session)
+    assert len(rows) == 2 and all((row.set_at, row.set_by) == (None, None) for row in rows.values())
+
+
 def test_declining_is_answered_but_not_agreed(make_client, local, operator, db_session, monkeypatch):
     client = make_client(operator)
     client.put(PUSH_CONSENT, json={"agreed": True})
@@ -283,7 +301,7 @@ def test_the_body_is_one_boolean(make_client, local, operator, db_session, body)
 
 def test_a_failed_write_is_503_rolled_back_and_logged_by_type(make_client, local, operator, db_session,
                                                              monkeypatch, caplog):
-    def _dropped(db, agreed):
+    def _dropped(db, agreed, saved_by=None):
         raise OperationalError("UPDATE system_settings SET value='true'", {}, Exception("connection lost"))
 
     monkeypatch.setattr(consent, "set_push_consent", _dropped)

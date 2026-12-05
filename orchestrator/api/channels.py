@@ -51,15 +51,6 @@ router = APIRouter(prefix="/api/channels", tags=["channels"])
 # production. (PRD-142 W3-S5 / G7 — env via config.)
 _PUBLIC_API_HOST = config.PUBLIC_API_HOST
 
-# Kept so callers passing a platform not in the driver registry still
-# get a clear "unsupported" error rather than a 500. The driver
-# registry is the source of truth for what's wireable end-to-end.
-_SUPPORTED_PLATFORMS = {
-    "telegram", "slack", "discord", "teams", "google_chat",
-    "signal", "imessage", "irc", "matrix", "line", "whatsapp",
-    "webhook",
-}
-
 
 # ---------------------------------------------------------------------------
 # Driver-mediated helpers
@@ -160,20 +151,6 @@ def _mark_active(db: Session, channel_id: str) -> None:
         logger.exception("Failed to mark channel %s active", channel_id)
         db.rollback()
 
-_REQUIRED_CONFIG = {
-    "telegram": ["bot_token"],
-    "slack": ["bot_token", "signing_secret"],
-    "discord": ["bot_token"],
-    "teams": ["app_id", "app_password"],
-    "google_chat": ["service_account_key"],
-    "signal": ["phone_number"],
-    "imessage": ["apple_id"],
-    "irc": ["server", "channel", "nickname"],
-    "matrix": ["homeserver_url", "access_token"],
-    "line": ["channel_access_token", "channel_secret"],
-    "whatsapp": ["phone_number_id", "access_token"],
-}
-
 
 @router.get("")
 def list_channels(
@@ -264,14 +241,15 @@ def _validate_connect_request(
     config: Dict[str, Any],
     default_agent_id: Optional[str],
 ) -> None:
-    """Raise ``ValueError`` before anything is written: an unsupported platform,
-    missing required config fields, or another workspace's default agent."""
-    if platform not in _SUPPORTED_PLATFORMS:
-        raise ValueError(f"Platform must be one of {_SUPPORTED_PLATFORMS}")
+    """Raise ``ValueError`` before anything is written: a platform with no
+    driver, a field its driver requires left empty, or another workspace's
+    default agent. The driver registry is the one list of platforms."""
+    try:
+        driver_cls = get_driver(platform)
+    except UnknownPlatform:
+        raise ValueError(f"Platform must be one of {list_platforms()}") from None
 
-    # Validate required config fields
-    required = _REQUIRED_CONFIG.get(platform, [])
-    missing = [f for f in required if not config.get(f)]
+    missing = [key for key, _label, _placeholder in driver_cls.required_config if not config.get(key)]
     if missing:
         raise ValueError(f"Missing required config fields for {platform}: {missing}")
     # F149: a channel's default agent is one of its own workspace's.
@@ -403,31 +381,16 @@ async def connect_channel_for_workspace(
     (PRD-143 S10), so the driver-mediated verify + install_webhook behaviour
     cannot drift between the dashboard and Auto. A polling-mode bot is started
     by the worker that owns channel polling (``channels.polling``), never in
-    the request's own process. Raises ``ValueError`` on an unsupported platform
-    or missing required config fields — the router maps that to HTTP 400.
+    the request's own process. Raises ``ValueError`` on a platform with no
+    driver or a required field left empty, before any row is written — the
+    router maps that to HTTP 400.
     """
     platform = (platform or "").lower()
     _validate_connect_request(db, workspace_id, platform, config, default_agent_id)
     conn_id = _insert_inactive_connection(db, workspace_id, platform, config, default_agent_id)
 
-    # ------------------------------------------------------------------
     # PRD-008-A.4 — driver-mediated verify + (install_webhook | the polling worker)
-    # ------------------------------------------------------------------
-    try:
-        driver = get_driver(platform)()
-    except UnknownPlatform:
-        # Platform is in _SUPPORTED_PLATFORMS but has no driver yet —
-        # row is saved, but caller gets a clear note.
-        return {
-            "id": str(conn_id),
-            "platform": platform,
-            "status": "inactive",
-            "test": {
-                "status": "error",
-                "detail": f"No driver registered for {platform!r} yet — row saved",
-            },
-        }
-
+    driver = get_driver(platform)()
     requested_mode = _connect_mode(driver, mode)
 
     verify_result = await driver.verify(workspace_id=str(workspace_id), config=config)
@@ -616,7 +579,9 @@ async def delete_channel(
 @router.get("/platforms")
 async def list_supported_platforms() -> List[Dict[str, Any]]:
     """Return every registered driver with the config fields the connect
-    form needs to collect and the connectivity modes it supports."""
+    form needs to collect and the connectivity modes it supports. This is
+    the one list of platforms a channel can be connected to: connect
+    validates against the same drivers."""
     out: List[Dict[str, Any]] = []
     for platform in list_platforms():
         try:
