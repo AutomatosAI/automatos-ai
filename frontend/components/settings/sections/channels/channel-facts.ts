@@ -61,7 +61,7 @@ export function defaultAgentName(channel: ConnectedChannel): string | null {
 }
 
 /** What happens to a message that comes in on the channel, in words; null when the read does not say. */
-export function incomingWords(channel: ChannelRow): string | null {
+export function incomingWords(channel: ConnectedChannel): string | null {
   const mode = channel.trigger_mode
   return mode ? TRIGGER_WORDS[mode] ?? null : null
 }
