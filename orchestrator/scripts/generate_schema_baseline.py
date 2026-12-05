@@ -393,8 +393,7 @@ def _ensure_extension(conn, ext_name: str, sql_name: str) -> None:
     fail with ``InsufficientPrivilege`` even when the admin pre-installed it.
     """
     exists = conn.execute(
-        text("SELECT 1 FROM pg_extension WHERE extname = :name"),
-        {"name": ext_name},
+        text("SELECT 1 FROM pg_extension WHERE extname = :name").bindparams(name=ext_name)
     ).scalar()
     if not exists:
         try:
