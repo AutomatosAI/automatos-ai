@@ -101,7 +101,7 @@ Sources: [orchestrator/api/heartbeat.py:111-162](), [orchestrator/alembic/versio
 
 The FastAPI router is declared with prefix `/api/heartbeat` and tag `heartbeat`. The module defines `_READ`, `_UPDATE`, and `_EXECUTE` dependencies for `agents:read`, `agents:update`, and `agents:execute`, respectively, plus `_SU` for super-admin access. [orchestrator/api/heartbeat.py:46-55]()
 
-The configuration read route requires `_READ`, while the configuration update route requires `_UPDATE`. Both handlers obtain a hybrid request context and database session through dependencies. The router distinguishes workspace-scoped per-agent routes, the orchestrator heartbeat's Run now and history (`workspace:manage`, owners and admins; Run now held to the workspace's `admin_action` rate limit; history answers `{results, total}`), and the super-admin observability routes `/status` and `/analytics`. [orchestrator/api/heartbeat.py:30-45](), [orchestrator/api/heartbeat.py:111-147]()
+The configuration read route requires `_READ`, while the configuration update route requires `_UPDATE`. Both handlers obtain a hybrid request context and database session through dependencies. The router distinguishes workspace-scoped per-agent routes, the orchestrator heartbeat's Run now and history (`workspace:manage`, owners and admins; Run now held to the workspace's own `heartbeat_run_now` rate limit, 3 runs every 300 seconds by default; history answers `{results, total}`), and the super-admin observability routes `/status` and `/analytics`. [orchestrator/api/heartbeat.py:30-45](), [orchestrator/api/heartbeat.py:111-147]()
 
 Sources: [orchestrator/api/heartbeat.py:19-25](), [orchestrator/api/heartbeat.py:30-55](), [orchestrator/api/heartbeat.py:111-147]()
 
