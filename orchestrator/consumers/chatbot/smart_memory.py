@@ -171,11 +171,14 @@ class SmartMemoryManager:
         lane (F182): a widget's agent-only lookup, or autonomous work's lookup
         without chat transcripts, is never served a chat turn's result. And the run's
         memory reader (Wave 4b): a labelled agent's lookup is never another reader's. And the turn's
-        end user (PRD-274 W3): their lookup reads their own facts, never served to another's."""
+        end user (PRD-274 W3): their lookup reads their own facts, never served to another's.
+        And lean status (PRD-274 W2): lean turns format memories plain, without earlier-conversation labels."""
         from core.security.end_user_turn import end_user_key
+        from core.security.lean_grants import lean_turn
         from core.security.memory_audience import reader_key
 
-        return f"{workspace_id}:{agent_id}:{viewer_subject_id}:{lane}{reader_key()}{end_user_key()}:{query[:50]}"
+        lean_tag = ":lean" if lean_turn() else ""
+        return f"{workspace_id}:{agent_id}:{viewer_subject_id}:{lane}{reader_key()}{end_user_key()}{lean_tag}:{query[:50]}"
 
     async def retrieve_memories(
         self,

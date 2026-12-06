@@ -68,10 +68,14 @@ Builder = Callable[..., Awaitable[str]]
 
 
 def labels_what_is_remembered(build: Builder) -> Builder:
-    """Wrap an async builder of the memory block: what it returns opens with the rule."""
+    """Wrap an async builder of the memory block: what it returns opens with the rule,
+    except on a lean product turn whose domain memory stays free of Auto's database-figure boilerplate."""
     @functools.wraps(build)
     async def wrapped(*args: Any, **kwargs: Any) -> str:
-        return with_the_rule(await build(*args, **kwargs))
+        from core.security.lean_grants import lean_turn
+
+        block = await build(*args, **kwargs)
+        return block if lean_turn() else with_the_rule(block)
     return wrapped
 
 

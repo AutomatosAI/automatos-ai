@@ -70,29 +70,33 @@ def labelled(memories: Sequence[Any]) -> tuple:
                  for m in memories)
 
 
-def _lines(memories: Sequence[Dict[str, Any]]) -> List[str]:
-    """The block's lines for one tier: each memory cut to ``MAX_CHARS``, then labelled."""
+def _lines(memories: Sequence[Dict[str, Any]], *, plain: bool = False) -> List[str]:
+    """The block's lines for one tier: each memory cut to ``MAX_CHARS``, labelled unless ``plain``."""
     lines = []
     for mem in memories:
         text = mem.get("memory", "")
         if text and len(text) > MIN_CHARS:
             cut = text[:MAX_CHARS] + "..." if len(text) > MAX_CHARS else text
-            lines.append(f"  - {recalled(mem, cut)}")
+            lines.append(f"  - {cut}" if plain else f"  - {recalled(mem, cut)}")
     return lines
 
 
 def recalled_block(memories: List[Dict[str, Any]], user_name: Optional[str]) -> str:
     """The SmartMemoryManager's memory block: the user's name, what is known about them (global
-    memories first), then what is known with this agent, each line labelled."""
+    memories first), then what is known with this agent, each line labelled on Auto's turns
+    and plain on a lean product turn."""
+    from core.security.lean_grants import lean_turn
+
     if not memories and not user_name:
         return ""
+    plain = lean_turn()
     lines = [f"User's name: {user_name}"] if user_name else []
     tiers = (("\nAbout this user:", [m for m in memories if m.get("_tier") != "agent"][:GLOBAL_LINES]),
              ("\nWith this agent specifically:", [m for m in memories if m.get("_tier") == "agent"][:AGENT_LINES]))
     for heading, tier in tiers:
         if tier:
             lines.append(heading)
-            lines.extend(_lines(tier))
+            lines.extend(_lines(tier, plain=plain))
     return "\n".join(lines)
 
 
@@ -101,9 +105,14 @@ Format = Callable[[Any, Any, Any], str]
 
 def labels_the_bundle(format_bundle: Format) -> Format:
     """Wrap ``MemorySection._format_context_bundle(self, bundle, ctx)``: it formats a copy of the
-    Context Router's bundle whose long-term memories and temporal results carry their labels."""
+    Context Router's bundle whose long-term memories and temporal results carry their labels,
+    leaving a lean product turn's memories plain."""
     @functools.wraps(format_bundle)
     def wrapped(self: Any, bundle: Any, ctx: Any) -> str:
+        from core.security.lean_grants import lean_turn
+
+        if lean_turn():
+            return format_bundle(self, bundle, ctx)
         if dataclasses.is_dataclass(bundle) and not isinstance(bundle, type):
             names = {f.name for f in dataclasses.fields(bundle)} & set(_RECALLED_FIELDS)
             bundle = dataclasses.replace(bundle, **{name: labelled(getattr(bundle, name) or ()) for name in names})
