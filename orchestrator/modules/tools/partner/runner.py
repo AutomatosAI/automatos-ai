@@ -27,7 +27,9 @@ import inspect
 import json
 import logging
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 
 from modules.tools.partner import client, limits
@@ -78,6 +80,7 @@ class Resolved:
     auth_driver: Optional[str] = None
     max_concurrency: int = limits.DEFAULT_MAX_CONCURRENCY
     max_calls_per_minute: int = limits.DEFAULT_MAX_CALLS_PER_MINUTE
+    is_v2: bool = False
 
 
 @dataclass(frozen=True)
@@ -120,6 +123,7 @@ def resolve(db: Any, workspace_id: Any, agent_id: Any, tool_name: str) -> Option
                     auth_driver=installed.pack.auth_driver,
                     max_concurrency=installed.pack.max_concurrency,
                     max_calls_per_minute=installed.pack.max_calls_per_minute,
+                    is_v2=installed.pack.is_v2,
                 )
     return None
 
@@ -159,16 +163,15 @@ async def _credential(resolved: Resolved, workspace_id: Any) -> Mapping[str, Any
 
 
 def _check_enterprise_write_gate(operation: Operation) -> None:
-    """PRD-295 D7 / §5.4: block v2 write/destructive ops in enterprise unless explicitly enabled."""
+    """PRD-295 D7 / §5.4: block v2 write/destructive ops where the edition disables partner writes."""
     if operation.method == "GET" and operation.effective_risk == "read":
         return
-    from config import config
+    from core import editions
 
-    edition = (getattr(config, "AUTH_EDITION", "saas") or "saas").strip().lower()
-    if edition == "enterprise" and not bool(getattr(config, "ENTERPRISE_PARTNER_WRITES_ENABLED", False)):
+    if not editions.current().partner_writes:
         raise PartnerRefusal(
             ENTERPRISE_WRITES_DISABLED,
-            "Write operations on partner packs are disabled in enterprise edition "
+            "Write operations on partner packs are disabled on this install "
             "(ENTERPRISE_PARTNER_WRITES_ENABLED=false).",
             403,
         )
@@ -197,6 +200,7 @@ async def _resolve_request_auth(
                 repository=repo,
                 permissions=operation.github_permissions or None,
                 allowed_repositories=credential.get("allowed_repositories"),
+                credential=SimpleNamespace(id=resolved.credential_id) if resolved.credential_id is not None else None,
                 workspace_id=workspace_id,
                 user_id=acting_user_id,
             )
@@ -241,23 +245,33 @@ async def _call(
         )
         url = request_url(base_url, operation, arguments)
         body = arguments.get(BODY_KEY) if operation.body is not None else None
-        async with limits.pack_call_slot(
-            workspace_id,
-            resolved.pack_name,
-            max_concurrency=resolved.max_concurrency,
-            max_calls_per_minute=resolved.max_calls_per_minute,
-        ):
+        slot = (
+            limits.pack_call_slot(
+                workspace_id,
+                resolved.pack_name,
+                max_concurrency=resolved.max_concurrency,
+                max_calls_per_minute=resolved.max_calls_per_minute,
+            )
+            if resolved.is_v2
+            else nullcontext()
+        )
+        async with slot:
             if operation.method == "GET" and body is None:
                 answer = await client.get(url, headers)
             else:
                 answer = await client.request(operation.method, url, headers, json_body=body)
         return Outcome(_result_of(resolved, operation, answer), operation, answer.status_code)
     except PartnerRefusal as refusal:
+        msg = refusal.message
+        if operation.method != "GET" and refusal.status_code is None and refusal.code != limits.RATE_LIMITED_LOCAL:
+            msg += " The external write may have succeeded — verify state before retrying."
+            refusal = PartnerRefusal(refusal.code, msg, refusal.status_code)
         result = refused(resolved.pack_name, resolved.name, refusal, operation)
         return Outcome(result, operation, refusal.status_code, refusal.code)
     except Exception:  # noqa: BLE001 — logged; the call fails clearly and is still recorded
         logger.exception("[partner-tools] %s failed after its key was read", resolved.name)
-        failure = PartnerRefusal(FAILED, "The partner tool failed.")
+        suffix = " The external write may have succeeded — verify state before retrying." if operation.method != "GET" else ""
+        failure = PartnerRefusal(FAILED, f"The partner tool failed.{suffix}")
         return Outcome(refused(resolved.pack_name, resolved.name, failure, operation), operation, error_code=FAILED)
 
 
@@ -273,7 +287,8 @@ async def _recorded(resolved: Resolved, outcome: Outcome, started: float, agent_
                 success=succeeded_call, agent_id=agent_id, error_code=outcome.error_code)
         except Exception:  # noqa: BLE001 — logged; an unrecorded call's answer is withheld
             logger.exception("[partner-tools] the audit row for %s could not be written", resolved.name)
-            unrecorded = PartnerRefusal(AUDIT_FAILED, "The call could not be recorded, so its answer is withheld.")
+            suffix = " The external write may have succeeded — verify state before retrying." if outcome.operation.method != "GET" else ""
+            unrecorded = PartnerRefusal(AUDIT_FAILED, f"The call could not be recorded, so its answer is withheld.{suffix}")
             return refused(resolved.pack_name, resolved.name, unrecorded, outcome.operation)
     logger.info("[partner-tools] %s %s: status=%s success=%s %dms", resolved.name, outcome.operation.name,
                 outcome.status_code, succeeded_call, duration_ms)
@@ -312,6 +327,30 @@ async def _resolved_for(executor: Any, call: Mapping[str, Any]) -> Optional[Reso
         return None
 
 
+def _confirmation_block_if_plane_inactive(action_def: Any, call: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Fail closed on ``requires_confirmation`` even when ``AUTOMATOS_POLICY_PLANE`` is off or shadow."""
+    if not getattr(action_def, "requires_confirmation", False):
+        return None
+    caller_ctx = call.get("caller_context") if isinstance(call.get("caller_context"), Mapping) else {}
+    if caller_ctx.get("actor_type") == "user_direct":
+        return None
+    from config import config
+
+    plane = str(getattr(config, "AUTOMATOS_POLICY_PLANE", "off") or "off").strip().lower()
+    if plane != "on":
+        return {
+            "success": False,
+            "error_code": "approval_required",
+            "requires_approval": True,
+            "tool": action_def.name,
+            "error": (
+                f"Action '{action_def.name}' requires human confirmation before execution "
+                "(policy plane is inactive; refusing to run unconfirmed external write)."
+            ),
+        }
+    return None
+
+
 async def _gated_run(executor: Any, resolved: Resolved, call: Mapping[str, Any]) -> Dict[str, Any]:
     """Run the call behind the executor's own gates, and write its telemetry row and trace.
     A partner's answer is not kept as a tool-outcome memory: the partner's records stay the
@@ -321,6 +360,8 @@ async def _gated_run(executor: Any, resolved: Resolved, call: Mapping[str, Any])
 
     tool_name, agent_id, workspace_id = resolved.name, call.get("agent_id"), call.get("workspace_id")
     parameters = call.get("parameters") if isinstance(call.get("parameters"), dict) else {}
+    caller_ctx = call.get("caller_context") if isinstance(call.get("caller_context"), Mapping) else {}
+    acting_user = caller_ctx.get("driving_user_id") or caller_ctx.get("user_id")
     trace = call.get("trace_id") or "no-trace"
     started = time.monotonic()
     result: Dict[str, Any] = {"success": False, "error": "The partner tool did not run.", "tool": tool_name}
@@ -335,11 +376,18 @@ async def _gated_run(executor: Any, resolved: Resolved, call: Mapping[str, Any])
             selected_op = None
         action_def = partner_action_definition(resolved.pack_name, resolved.tool, selected_op)
         with scoped_action_definition(action_def):
-            blocked = executor._widget_gate(tool_name, parameters, trace) or executor._policy_gate_check(
-                tool_name, parameters, agent_id=agent_id, workspace_id=workspace_id,
-                caller_context=call.get("caller_context"), trace=trace)
+            blocked = (
+                executor._widget_gate(tool_name, parameters, trace)
+                or _confirmation_block_if_plane_inactive(action_def, call)
+                or executor._policy_gate_check(
+                    tool_name, parameters, agent_id=agent_id, workspace_id=workspace_id,
+                    caller_context=call.get("caller_context"), trace=trace,
+                )
+            )
         result = blocked if blocked is not None else await run(
-            resolved, parameters, workspace_id=workspace_id, agent_id=agent_id)
+            resolved, parameters, workspace_id=workspace_id, agent_id=agent_id,
+            acting_user_id=str(acting_user) if acting_user is not None else None,
+        )
         return result
     except Exception:  # noqa: BLE001 — logged; the model is told the tool failed, never why in internals
         logger.exception("[partner-tools] %s failed", tool_name)

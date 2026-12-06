@@ -23,7 +23,7 @@ import logging
 import re
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from modules.tools.partner.pack import PACK_NAME, PartnerPack, full_tool_name, is_read_only_tool, pack_schemas, tool_schema
+from modules.tools.partner.pack import PACK_NAME, PartnerPack, full_tool_name, is_read_only_tool, tool_schema
 from modules.tools.partner.store import installed_packs, may_use, same_workspace
 
 logger = logging.getLogger(__name__)

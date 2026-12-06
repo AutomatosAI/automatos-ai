@@ -112,7 +112,11 @@ def checked_arguments(operation: Operation, arguments: Mapping[str, Any]) -> Dic
         raise PartnerRefusal(BAD_ARGUMENTS, f"{too_long} must be at most {MAX_ARGUMENT_CHARS} characters.")
     for name in placeholders(operation.path):
         text = _text(scalar_args[name])
-        if not PATH_VALUE.fullmatch(text) or set(text) <= {"."}:
+        if name == "file_path":
+            segments = text.strip("/").split("/") if text.strip("/") else []
+            if not segments or any(not PATH_VALUE.fullmatch(seg) or set(seg) <= {"."} for seg in segments):
+                raise PartnerRefusal(BAD_ARGUMENTS, f"'{name}' must be a valid relative path with safe segments.")
+        elif not PATH_VALUE.fullmatch(text) or set(text) <= {"."}:
             raise PartnerRefusal(BAD_ARGUMENTS, f"'{name}' must be one plain id: letters, digits and . _ ~ : @ - only.")
 
     checked = dict(scalar_args)
@@ -163,7 +167,12 @@ def request_url(base_url: str, operation: Operation, arguments: Mapping[str, Any
     in_path = set(placeholders(operation.path))
     path = operation.path
     for name in in_path:
-        path = path.replace("{" + name + "}", quote(_text(arguments[name]), safe=""))
+        raw_val = _text(arguments[name])
+        if name == "file_path":
+            encoded = "/".join(quote(seg, safe="") for seg in raw_val.strip("/").split("/"))
+        else:
+            encoded = quote(raw_val, safe="")
+        path = path.replace("{" + name + "}", encoded)
     query = {
         **operation.query,
         **{key: value for key, value in arguments.items() if key not in in_path and key != BODY_KEY},

@@ -294,10 +294,12 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+              "sha": {"type": "string", "minLength": 7, "maxLength": 64, "description": "Expected PR head commit SHA (prevents merging unexpected commits)"},
               "commit_title": {"type": "string", "maxLength": 256},
               "commit_message": {"type": "string", "maxLength": 4000},
               "merge_method": {"type": "string", "enum": ["merge", "squash", "rebase"]}
-            }
+            },
+            "required": ["sha"]
           },
           "response": {
             "keep": ["sha", "merged", "message"],
@@ -383,7 +385,7 @@
             "properties": {
               "owner": {"type": "string", "description": "Repository owner"},
               "repo": {"type": "string", "description": "Repository name"},
-              "q": {"type": "string", "description": "GitHub code search query"}
+              "q": {"type": "string", "description": "GitHub code search query (include repo:owner/name to scope results)"}
             },
             "required": ["owner", "repo", "q"]
           },

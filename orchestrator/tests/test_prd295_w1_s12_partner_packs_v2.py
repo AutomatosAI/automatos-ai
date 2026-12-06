@@ -32,7 +32,7 @@ from modules.tools.partner.pack import (
     parse_pack,
 )
 from modules.tools.partner.request import PartnerRefusal, checked_arguments
-from modules.tools.untrusted_output import BEGIN_MARKER
+from modules.tools.untrusted_output import BEGIN_MARKER, END_MARKER
 
 PACKS_DIR = Path(__file__).resolve().parents[1] / "modules" / "tools" / "partner" / "packs"
 
@@ -142,7 +142,7 @@ def test_v2_validation_enforces_mandatory_risk_and_bounded_body_schema():
 async def test_v2_write_executes_fences_output_and_respects_enterprise_gate(monkeypatch):
     pack = parse_pack(_minimal_v2_pack())
     resolved = runner.Resolved(pack.name, pack.tools[0], "ticketer_tickets", credential_id=9,
-                               auth_driver="generic_api", max_concurrency=2, max_calls_per_minute=2)
+                               auth_driver="generic_api", max_concurrency=2, max_calls_per_minute=2, is_v2=True)
     sent_requests = []
 
     def handler(req: httpx.Request) -> httpx.Response:
@@ -174,7 +174,7 @@ async def test_v2_write_executes_fences_output_and_respects_enterprise_gate(monk
     assert len(audited) == 1
 
     fenced = ToolResultFormatter.format_for_llm(res, "ticketer_tickets")
-    assert BEGIN_MARKER in fenced and res["metadata"]["output_fenced"] is True
+    assert BEGIN_MARKER in fenced and END_MARKER in fenced
 
     # Per-pack rate limit (max_calls_per_minute=2) refuses the 3rd call
     res2 = await runner.run(resolved, {"body": {"title": "Ship 2"}}, workspace_id=ws, agent_id=1)
@@ -192,13 +192,13 @@ def test_lean_grant_for_exposes_read_only_partner_tools_by_default(monkeypatch):
     lean_agent = SimpleNamespace(
         id=7,
         workspace_id=ws_id,
-        configuration={"mode": "lean", "tool_groups": [], "partner_packs": ["githubpdlc"]},
+        configuration={"runtime_profile": "lean", "tool_groups": [], "partner_packs": ["githubpdlc"]},
     )
     lean_write_agent = SimpleNamespace(
         id=8,
         workspace_id=ws_id,
         configuration={
-            "mode": "lean",
+            "runtime_profile": "lean",
             "tool_groups": [],
             "partner_packs": ["githubpdlc"],
             "lean_partner_writes_enabled": True,
@@ -216,23 +216,98 @@ def test_lean_grant_for_exposes_read_only_partner_tools_by_default(monkeypatch):
     )
 
     class _FakeDB:
-        def __init__(self, agent_map):
-            self._map = agent_map
+        def __init__(self, agent):
+            self._agent = agent
 
         def query(self, _model):
             return SimpleNamespace(
-                filter=lambda *_a, **_kw: SimpleNamespace(first=lambda: self._next)
+                filter=lambda *_a, **_kw: SimpleNamespace(first=lambda: self._agent)
             )
 
-    # Default lean agent: ONLY read-only `githubpdlc_repo_read` is granted (not issues or pull_requests!)
-    names_ro = offer.partner_tool_names(_FakeDB({}), lean_agent, read_only=True)
-    assert names_ro == ["githubpdlc_repo_read"]
+    # Default lean agent: lean_grant_for() grants ONLY read-only `githubpdlc_repo_read`
+    grants_ro = lean_turn.lean_grant_for(_FakeDB(lean_agent), lean_agent.id)
+    assert grants_ro is not None and "githubpdlc_repo_read" in grants_ro
+    assert "githubpdlc_issues" not in grants_ro and "githubpdlc_pull_requests" not in grants_ro
     assert lean_turn.lean_partner_writes_allowed(lean_agent) is False
 
-    # Opt-in lean agent: all 3 tools granted
-    names_rw = offer.partner_tool_names(_FakeDB({}), lean_write_agent, read_only=False)
-    assert set(names_rw) == {"githubpdlc_issues", "githubpdlc_pull_requests", "githubpdlc_repo_read"}
+    # Opt-in lean agent: lean_grant_for() grants all 3 tools
+    grants_rw = lean_turn.lean_grant_for(_FakeDB(lean_write_agent), lean_write_agent.id)
+    assert grants_rw is not None
+    assert {"githubpdlc_issues", "githubpdlc_pull_requests", "githubpdlc_repo_read"} <= set(grants_rw)
     assert lean_turn.lean_partner_writes_allowed(lean_write_agent) is True
+
+
+@pytest.mark.asyncio
+async def test_requires_confirmation_fails_closed_when_policy_plane_off(monkeypatch):
+    pack = parse_pack(_minimal_v2_pack())
+    resolved = runner.Resolved(pack.name, pack.tools[0], "ticketer_tickets", credential_id=9, is_v2=True)
+    monkeypatch.setattr(config, "AUTOMATOS_POLICY_PLANE", "off", raising=False)
+    fake_exec = SimpleNamespace(
+        _widget_gate=lambda *_a, **_k: None,
+        _policy_gate_check=lambda *_a, **_k: None,
+    )
+    called_run = []
+
+    async def _never_run(*_a, **_k):
+        called_run.append(True)
+        return {"success": True}
+
+    monkeypatch.setattr(runner, "run", _never_run)
+    out = await runner._gated_run(
+        fake_exec,
+        resolved,
+        {"parameters": {"body": {"title": "Ship"}}, "agent_id": 1, "workspace_id": uuid4()},
+    )
+    assert out["success"] is False and out["error_code"] == "approval_required"
+    assert called_run == []
+
+
+def test_get_file_supports_safe_multi_segment_paths_and_rejects_traversal():
+    from modules.tools.partner.request import request_url
+
+    pack = _load_github_pdlc_pack()
+    repo_read = next(t for t in pack.tools if t.name == "repo_read")
+    get_file_op = next(op for op in repo_read.operations if op.name == "get_file")
+    checked = checked_arguments(get_file_op, {"owner": "acme", "repo": "demo", "file_path": "src/app/main.py"})
+    url = request_url("https://api.github.com", get_file_op, checked)
+    assert url == "https://api.github.com/repos/acme/demo/contents/src/app/main.py"
+    with pytest.raises(PartnerRefusal, match="safe segments"):
+        checked_arguments(get_file_op, {"owner": "acme", "repo": "demo", "file_path": "src/../secrets.env"})
+
+
+@pytest.mark.asyncio
+async def test_github_app_cache_isolated_between_workspaces(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from core.credentials.drivers import github_app
+
+    github_app.clear_token_cache()
+    priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = priv.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("utf-8")
+    mints = []
+    exp = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+
+    def _handler(_req: httpx.Request) -> httpx.Response:
+        mints.append(len(mints) + 1)
+        return httpx.Response(201, json={"token": f"ghs_tok_{len(mints)}", "expires_at": exp, "permissions": {"issues": "read"}})
+
+    transport = httpx.MockTransport(_handler)
+    ws_a, ws_b = uuid4(), uuid4()
+    t_a = await github_app.mint_installation_token(
+        app_id="10", private_key_pem=pem, installation_id="999", repository="acme/demo",
+        permissions={"issues": "read"}, credential=SimpleNamespace(id=1), workspace_id=ws_a, transport=transport,
+    )
+    t_b = await github_app.mint_installation_token(
+        app_id="10", private_key_pem=pem, installation_id="999", repository="acme/demo",
+        permissions={"issues": "read"}, credential=SimpleNamespace(id=2), workspace_id=ws_b, transport=transport,
+    )
+    assert t_a.token != t_b.token and len(mints) == 2
+    github_app.clear_token_cache()
 
 
 async def _allow_public(url: str, *, purpose: str, enforce_switch: bool = True):
