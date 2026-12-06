@@ -141,7 +141,7 @@ except ImportError:
     pass
 
 try:
-    from .connector_webhooks import ConnectorWebhookEvent  # PRD-295 S2.4: Durable connector webhook events
+    from .connector_webhooks import ConnectorWebhookEvent  # noqa: F401  # PRD-295 S2.4: Durable connector webhook events
 except ImportError:
     pass
 
