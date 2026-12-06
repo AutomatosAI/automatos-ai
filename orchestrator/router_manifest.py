@@ -176,6 +176,8 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.admin_credential_rotation"),
     # PRD-295 S1.1 -- in-core OAuth 2.0 PKCE start and callback routes (workspace:manage).
     RouterSpec("api.connectors_oauth"),
+    # PRD-295 S2.2 -- workspace MCP-Out server registration, refresh, and removal (workspace:manage).
+    RouterSpec("api.mcp_connectors"),
     # PRD-288 W1 -- the modules this install knows, with their states for the workspace
     # (GET /api/modules, /api/modules/{module_id}): any member.
     RouterSpec("api.modules"),
