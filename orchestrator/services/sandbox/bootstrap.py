@@ -1,0 +1,30 @@
+"""Startup driver registration for configured coding sandboxes (PRD-296 S2.2 & S3.2)."""
+
+from __future__ import annotations
+
+import logging
+from typing import List
+
+from config import config
+from core import editions
+from services.sandbox.drivers.docker_local import DockerLocalSandboxDriver
+from services.sandbox.manager import register_sandbox_driver
+
+logger = logging.getLogger(__name__)
+
+
+def register_configured_sandbox_drivers() -> List[str]:
+    """Register edition-permitted coding sandbox drivers whose runner URL & auth are configured."""
+    caps = editions.current()
+    if not caps.allows_coding_sandboxes:
+        return []
+    registered: List[str] = []
+    if (
+        "docker_local" in caps.allowed_sandbox_drivers
+        and getattr(config, "SANDBOX_LOCAL_RUNNER_URL", "")
+        and getattr(config, "SANDBOX_RUNNER_TOKEN", "")
+    ):
+        register_sandbox_driver(DockerLocalSandboxDriver())
+        registered.append("docker_local")
+        logger.info("Registered coding sandbox driver: docker_local")
+    return registered
