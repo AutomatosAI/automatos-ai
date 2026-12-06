@@ -17,14 +17,32 @@ export function formatDuration(seconds: number): string {
 // PRD-27: Chat Utilities
 // ===================================================================
 
+const UUID_BYTES = 16
+const UUID_VERSION_INDEX = 6
+const UUID_VARIANT_INDEX = 8
+
+function formatUuidV4(bytes: Uint8Array): string {
+  const copy = Uint8Array.from(bytes)
+  copy[UUID_VERSION_INDEX] = (copy[UUID_VERSION_INDEX] & 0x0f) | 0x40
+  copy[UUID_VARIANT_INDEX] = (copy[UUID_VARIANT_INDEX] & 0x3f) | 0x80
+  const hex = Array.from(copy, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 /**
- * Generate a unique UUID
+ * Generate a unique UUID v4. Uses crypto.randomUUID in secure contexts and falls
+ * back to crypto.getRandomValues (plain HTTP / LAN) or Math.random when unavailable.
  */
 export function generateUUID(): string {
-  // Generate proper UUID v4 format
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-    const r = Math.random() * 16 | 0
-    const v = c === 'x' ? r : (r & 0x3 | 0x8)
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    return formatUuidV4(crypto.getRandomValues(new Uint8Array(UUID_BYTES)))
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    const v = c === 'x' ? r : (r & 0x3) | 0x8
     return v.toString(16)
   })
 }

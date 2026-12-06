@@ -12,7 +12,7 @@ import { usePageContext } from '@/lib/page-context'
 import { MessageWithReceipts as Message } from './message-with-receipts' // PRD-256: the receipts above the reply
 import { MultimodalInput } from '@/components/proactive/composer-with-suggestion' // PRD-264: its box and controls pause while the AI label is hidden; voice never does. PRD-268: + the suggestion pinned above it in the Auto thread
 import { ArtifactViewer } from './artifact-viewer'
-import { generateTitle } from '@/lib/utils'
+import { generateTitle, generateUUID } from '@/lib/utils'
 import { updateChatTitle } from '@/lib/chat/api'
 import type { ChatMessage, VisibilityType, Artifact, AppUsage, CodeSnippet, DocumentReference, DatabaseResult, RoutingInfo } from '@/types'
 import { apiClient } from '@/lib/api-client'
@@ -497,7 +497,7 @@ export function Chat({
 
           // Transform emails to the format EmailWidget expects
           const emailList = toolData.emails.map((email: any) => ({
-            id: email.id || email.messageId || crypto.randomUUID(),
+            id: email.id || email.messageId || generateUUID(),
             threadId: email.threadId,
             subject: email.subject || '(No Subject)',
             from: parseEmailAddress(email.from || email.sender),
