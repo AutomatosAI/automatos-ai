@@ -1545,8 +1545,8 @@
     gap: 18px;
     overflow-y: auto;
   }
-  :is(.studio, .cc-page) .cc-headrow { display: flex; align-items: flex-end; gap: 18px; }
-  :is(.studio, .cc-page) .cc-headrow > .cc-head { flex: 1; min-width: 0; }
+  :is(.studio, .cc-page) .cc-headrow { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 18px; }
+  :is(.studio, .cc-page) .cc-headrow > .cc-head { flex: 1 1 320px; min-width: 0; }
   :is(.studio, .cc-page) .cc-eyebrow {
     font-family: var(--font-geist-mono, monospace);
     font-size: 10.5px; letter-spacing: 0.10em; text-transform: uppercase;
@@ -1567,7 +1567,7 @@
     font-family: var(--font-geist-mono, monospace);
     font-weight: 600; color: hsl(var(--foreground));
   }
-  :is(.studio, .cc-page) .cc-actions { display: inline-flex; gap: 6px; flex-shrink: 0; }
+  :is(.studio, .cc-page) .cc-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; max-width: 100%; }
   :is(.studio, .cc-cal-root) .cc-btn {
     display: inline-flex; align-items: center; gap: 6px;
     height: 30px; padding: 0 12px;

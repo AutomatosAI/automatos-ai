@@ -39,7 +39,7 @@ const STUDIO_HEADER_HTML =
   '<h1 data-testid="page-title" class="cc-h1">Knowledge Bases</h1><p class="cc-sub">What they read.</p></div>' +
   '<div class="cc-actions"><button>Add</button></div></div>'
 const CLASSIC_HEADER_HTML =
-  '<div class="flex flex-col sm:flex-row justify-between items-start gap-3"><div class="min-w-0">' +
+  '<div class="flex flex-col sm:flex-row sm:flex-wrap justify-between items-start gap-3"><div class="flex-1 min-w-0 sm:basis-[320px]">' +
   '<h1 data-testid="page-title" class="text-2xl md:text-3xl font-bold mb-1 md:mb-2">Knowledge <span class="gradient-text">Bases</span></h1>' +
   '<p class="text-sm md:text-base text-muted-foreground">Docs</p></div></div>'
 const EMPTY_STATE_HTML =
