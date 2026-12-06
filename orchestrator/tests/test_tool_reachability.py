@@ -113,9 +113,16 @@ def _workspace_dispatch_names() -> Set[str]:
     return names
 
 
+def _sandbox_dispatch_names() -> Set[str]:
+    """PRD-296 S2.1: ``sandbox_*`` tools intercepted by ``@runs_sandbox_tools``."""
+    from modules.tools import sandbox_tools
+
+    return set(sandbox_tools.SANDBOX_TOOL_NAMES) & set(sandbox_tools._ACTION_SPECS)
+
+
 def _reachable_handlers() -> Set[str]:
     """Union of every name the dispatch layer can resolve a handler for."""
-    return _platform_handler_names() | _workspace_dispatch_names()
+    return _platform_handler_names() | _workspace_dispatch_names() | _sandbox_dispatch_names()
 
 
 # ===========================================================================
@@ -164,14 +171,14 @@ def test_registry_is_non_vacuous():
         f"Live registry has only {len(_ACTION_NAMES)} actions — expected ≥140. "
         "Registry init likely broke; the reachability assertion would be vacuous."
     )
-    # Namespace invariant the resolver relies on: every action is platform_* or
-    # workspace_*. A third prefix would route to neither dispatch path.
+    # Namespace invariant the resolver relies on: every action is platform_*,
+    # workspace_*, or sandbox_* (PRD-296). Any other prefix would route nowhere.
     stray = [
         n
         for n in _ACTION_NAMES
-        if not n.startswith("platform_") and not n.startswith("workspace_")
+        if not n.startswith(("platform_", "workspace_", "sandbox_"))
     ]
-    assert not stray, f"Actions with no platform_/workspace_ prefix: {stray}"
+    assert not stray, f"Actions with no platform_/workspace_/sandbox_ prefix: {stray}"
 
 
 def test_every_registry_action_resolves_a_handler():

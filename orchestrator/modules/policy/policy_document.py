@@ -231,7 +231,7 @@ def set_policy_document(
 # ---------------------------------------------------------------------------
 
 # External-execution tools default to external_side_effect unless explicitly marked destructive or read.
-_DEFAULT_EXTERNAL_TOOL_NAMES = frozenset({"composio_execute"})
+_DEFAULT_EXTERNAL_TOOL_NAMES = frozenset({"composio_execute", "sandbox_create", "sandbox_exec"})
 _DEFAULT_EXTERNAL_TOOL_PREFIXES = ("composio_", "workspace_exec")
 
 

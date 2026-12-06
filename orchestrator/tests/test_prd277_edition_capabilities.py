@@ -44,6 +44,8 @@ TRUTH_TABLE = {
         "partner_writes": True,
         "core_pr_merge": True,
         "allows_autonomous_webhook_triggers": True,
+        "allows_coding_sandboxes": True,
+        "allowed_sandbox_drivers": frozenset({"docker_local"}),
         "hosted_services_by_setting": False,
         "push_needs_consent": True,
         "operator_is_user": True,
@@ -83,6 +85,8 @@ TRUTH_TABLE = {
         "partner_writes": True,
         "core_pr_merge": True,
         "allows_autonomous_webhook_triggers": True,
+        "allows_coding_sandboxes": False,
+        "allowed_sandbox_drivers": frozenset(),
         "hosted_services_by_setting": False,
         "push_needs_consent": False,
         "operator_is_user": False,
@@ -122,6 +126,8 @@ TRUTH_TABLE = {
         "partner_writes": False,                        # PRD-295 D7: off until ENTERPRISE_PARTNER_WRITES_ENABLED=true
         "core_pr_merge": False,                         # PRD-295 S2.3: off until ENTERPRISE_CORE_PR_MERGE_ENABLED=true
         "allows_autonomous_webhook_triggers": False,    # PRD-295 S2.4: enterprise signals stay ticket-only
+        "allows_coding_sandboxes": False,               # PRD-296 S2.1: off until ENTERPRISE_CODING_SANDBOXES_ENABLED=true
+        "allowed_sandbox_drivers": frozenset({"k8s_sandbox_runner"}),  # PRD-296 S2.1: enterprise runner only
         "hosted_services_by_setting": True,             # D-12, US-704: each one is its own setting
         "push_needs_consent": True,                     # G-1
         "operator_is_user": False,                      # G-2
@@ -152,7 +158,7 @@ LOCAL_TRUE = (
     "anonymous_operator", "profile_editable", "device_pairing", "session_mode",
     "calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items", "push_needs_consent", "operator_is_user",
     "seeds_first_run_content", "generates_first_run_credential_key",
-    "chat_seeds_user_name", "live_agent_named_apart",
+    "chat_seeds_user_name", "live_agent_named_apart", "allows_coding_sandboxes",
 )
 SAAS_TRUE = (
     "multi_person", "billing", "hosts_automatos_cloud", "guards_user_endpoints",
