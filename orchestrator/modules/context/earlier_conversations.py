@@ -111,7 +111,7 @@ def labels_the_bundle(format_bundle: Format) -> Format:
     def wrapped(self: Any, bundle: Any, ctx: Any) -> str:
         from core.security.lean_grants import lean_turn
 
-        if lean_turn() or getattr(ctx, "context_mode", None) == "lean":
+        if lean_turn():
             return format_bundle(self, bundle, ctx)
         if dataclasses.is_dataclass(bundle) and not isinstance(bundle, type):
             names = {f.name for f in dataclasses.fields(bundle)} & set(_RECALLED_FIELDS)

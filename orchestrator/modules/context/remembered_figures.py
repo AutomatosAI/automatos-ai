@@ -67,25 +67,15 @@ def with_the_rule(block: str) -> str:
 Builder = Callable[..., Awaitable[str]]
 
 
-def _is_lean_context(args: tuple, kwargs: dict) -> bool:
-    """True when the current call renders a lean product turn (context var or SectionContext.context_mode)."""
-    from core.security.lean_grants import lean_turn
-
-    if lean_turn():
-        return True
-    for value in (*args, *kwargs.values()):
-        if getattr(value, "context_mode", None) == "lean":
-            return True
-    return False
-
-
 def labels_what_is_remembered(build: Builder) -> Builder:
     """Wrap an async builder of the memory block: what it returns opens with the rule,
     except on a lean product turn whose domain memory stays free of Auto's database-figure boilerplate."""
     @functools.wraps(build)
     async def wrapped(*args: Any, **kwargs: Any) -> str:
+        from core.security.lean_grants import lean_turn
+
         block = await build(*args, **kwargs)
-        return block if _is_lean_context(args, kwargs) else with_the_rule(block)
+        return block if lean_turn() else with_the_rule(block)
     return wrapped
 
 

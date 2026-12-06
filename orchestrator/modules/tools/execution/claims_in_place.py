@@ -51,11 +51,11 @@ def reads_ahead() -> bool:
 def in_place(loop: Any, reply: Any) -> Optional[Any]:
     """A copy of ``reply`` with its unbacked claims taken out and the not-done line in the first one's
     place (``claim_removed``), logged with the claim and its sentence; None when it calls a tool, says
-    nothing, runs on a lean product turn, or claims nothing the run's calls did not do
+    nothing, runs on a read-only lean turn, or claims nothing the run's calls did not do
     (``loop.promises``: whose voice it is, RVW-7; ``loop.read_ahead``: the turn read before the loop, N17-5)."""
-    from core.security.lean_grants import lean_turn
+    from core.security.lean_grants import lean_reads_only
 
-    if lean_turn():
+    if lean_reads_only():
         return None
     text = getattr(reply, "content", None)
     if not isinstance(text, str) or not text.strip() or getattr(reply, "tool_calls", None):

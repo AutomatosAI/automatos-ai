@@ -236,12 +236,15 @@ def no_prefetch_on_a_lean_turn(prefetch: Callable[..., AsyncGenerator[Any, None]
 
 
 def no_claim_loop_on_a_lean_turn(check: Callable[..., Any]) -> Callable[..., Any]:
-    """Wrap ``StreamingChatService._first_reply_goes_through_the_loop``: a lean agent speaks in
-    its product's voice, never Auto's workspace operator, so its first reply is not bounced into
-    Auto's claim-recovery loop on verbs like 'sent' or 'shared'."""
+    """Wrap ``StreamingChatService._first_reply_goes_through_the_loop``: a read-only lean agent
+    speaks in its product's voice and cannot perform writes, so its first reply is not bounced
+    into Auto's claim-recovery loop on verbs like 'sent' or 'shared'. Lean turns granted any
+    write tool still run the check."""
     @functools.wraps(check)
     async def wrapped(chat: Any, *args: Any, **kwargs: Any) -> bool:
-        if lean_turn_of(chat):
+        from core.security.lean_grants import reads_only_grants
+
+        if reads_only_grants(getattr(chat, "_lean_actions", None)):
             return False
         return await check(chat, *args, **kwargs)
     return wrapped
