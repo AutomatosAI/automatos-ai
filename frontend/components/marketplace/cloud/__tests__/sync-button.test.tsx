@@ -144,6 +144,8 @@ describe('the status line', () => {
     expect(await screen.findByTestId('cloud-sync-status')).toHaveTextContent(
       /^Last synced 2m ago · 3 themes · 2 agents · 1 Playbook · 1 plugin$/,
     )
+    expect(screen.getByTestId('cloud-sync')).toHaveClass('flex-wrap', 'max-w-full')
+    expect(screen.getByRole('button', { name: /Sync with Automatos Cloud/i })).toHaveClass('shrink-0')
   })
 
   it('shows the last error in plain words, as text', async () => {

@@ -1567,7 +1567,7 @@
     font-family: var(--font-geist-mono, monospace);
     font-weight: 600; color: hsl(var(--foreground));
   }
-  :is(.studio, .cc-page) .cc-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+  :is(.studio, .cc-page) .cc-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; max-width: 100%; }
   :is(.studio, .cc-cal-root) .cc-btn {
     display: inline-flex; align-items: center; gap: 6px;
     height: 30px; padding: 0 12px;
