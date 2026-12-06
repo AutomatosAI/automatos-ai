@@ -3,10 +3,11 @@
 Implements PRD-281 Wave 1/2 + PRD-295 S0.2:
 - Canonical registry of every store holding values encrypted by ``EncryptionService``
 - Startup decryption probe (``verify_credential_key_on_boot``) that runs off the event loop,
-  refuses to auto-generate a key when stored data exists or on non-local editions, and fails fast
-  when no configured key can decrypt existing data (never logging ciphertext or plaintext)
+  refuses to auto-generate a key when stored data exists or outside first-run local installs,
+  tolerates transient DB unavailability (deferring to ``/health/ready``), and fails fast on
+  ``EncryptionKeyError`` without logging any secret or ciphertext
 - Durable PRD-276 jobs ``credentials.reencrypt`` and ``credentials.key_report`` walking every store
-  in short-transaction batches with compare-and-swap writes so concurrent user updates are preserved.
+  in short-transaction batches with compare-and-swap writes and durable audit completion rows.
 """
 
 from __future__ import annotations
@@ -17,10 +18,11 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
-from config import config
+from core import editions
 from core.credentials.encryption import (
     EncryptionKeyError,
     EncryptionService,
@@ -33,13 +35,17 @@ logger = logging.getLogger(__name__)
 
 REENCRYPT_JOB_KIND = "credentials.reencrypt"
 REPORT_JOB_KIND = "credentials.key_report"
+REENCRYPT_FINISHED_ACTION = "credentials:key_reencrypt_finished"
+REPORT_FINISHED_ACTION = "credentials:key_report_finished"
+AUDIT_RESOURCE = "credential_encryption_key"
 DEFAULT_BATCH_SIZE = 100
+STARTUP_PROBE_TIMEOUT_SECONDS = 5.0
+STARTUP_SAMPLE_LIMIT = 5
 SHOPIFY_TOKEN_KEY = "shopify_access_token"
 DELIVERY_CONTACT_KEY = "contact_sealed"
 DELIVERY_JOB_KIND = "widget_destination.deliver"
 
-_LAST_REENCRYPT_REPORT: Optional[Dict[str, Any]] = None
-_LAST_KEY_REPORT: Optional[Dict[str, Any]] = None
+BatchResult = Tuple[List[Tuple[Any, str]], Optional[Any]]
 
 
 @dataclass(frozen=True)
@@ -49,8 +55,9 @@ class EncryptedStoreSpec:
     name: str
     table_name: str
     schema: Optional[str]
-    fetch_batch: Callable[[Session, Optional[Any], int], List[Tuple[Any, str]]]
+    fetch_batch: Callable[[Session, Optional[Any], int], BatchResult]
     write_cas: Callable[[Session, Any, str, str], bool]
+    fetch_newest: Optional[Callable[[Session, int], List[Tuple[Any, str]]]] = None
 
 
 def _table_exists(db: Session, table_name: str, schema: Optional[str] = None) -> bool:
@@ -62,18 +69,39 @@ def _table_exists(db: Session, table_name: str, schema: Optional[str] = None) ->
     return bool(inspector.has_table(table_name, schema=effective_schema))
 
 
+def _is_postgres(db: Session) -> bool:
+    bind = db.get_bind()
+    return bind is not None and bind.dialect.name == "postgresql"
+
+
 def _make_column_store(
     name: str,
     model_loader: Callable[[], Tuple[Any, str, str]],
 ) -> EncryptedStoreSpec:
-    def _fetch(db: Session, last_id: Optional[Any], limit: int) -> List[Tuple[Any, str]]:
+    def _fetch(db: Session, last_id: Optional[Any], limit: int) -> BatchResult:
         model, pk_name, col_name = model_loader()
         pk_col = getattr(model, pk_name)
         val_col = getattr(model, col_name)
         query = db.query(pk_col, val_col).filter(val_col.isnot(None), val_col != "")
         if last_id is not None:
             query = query.filter(pk_col > last_id)
-        return [(row[0], str(row[1])) for row in query.order_by(pk_col.asc()).limit(limit).all()]
+        rows = query.order_by(pk_col.asc()).limit(limit).all()
+        items = [(row[0], str(row[1])) for row in rows]
+        next_cursor = rows[-1][0] if len(rows) == limit else None
+        return items, next_cursor
+
+    def _fetch_newest(db: Session, limit: int) -> List[Tuple[Any, str]]:
+        model, pk_name, col_name = model_loader()
+        pk_col = getattr(model, pk_name)
+        val_col = getattr(model, col_name)
+        rows = (
+            db.query(pk_col, val_col)
+            .filter(val_col.isnot(None), val_col != "")
+            .order_by(pk_col.desc())
+            .limit(limit)
+            .all()
+        )
+        return [(row[0], str(row[1])) for row in rows]
 
     def _write_cas(db: Session, row_id: Any, old_val: str, new_val: str) -> bool:
         model, pk_name, col_name = model_loader()
@@ -94,31 +122,57 @@ def _make_column_store(
         schema=table.schema,
         fetch_batch=_fetch,
         write_cas=_write_cas,
+        fetch_newest=_fetch_newest,
     )
 
 
 def _fetch_workspace_shopify_tokens(
     db: Session, last_id: Optional[Any], limit: int
-) -> List[Tuple[Any, str]]:
-    from core.models.core import Workspace
+) -> BatchResult:
+    from core.models.workspaces import Workspace
 
     query = db.query(Workspace.id, Workspace.settings).filter(Workspace.settings.isnot(None))
     if last_id is not None:
         query = query.filter(Workspace.id > last_id)
+    rows = query.order_by(Workspace.id.asc()).limit(limit).all()
     out: List[Tuple[Any, str]] = []
-    for ws_id, settings in query.order_by(Workspace.id.asc()).limit(limit).all():
+    for ws_id, settings in rows:
         token = (settings or {}).get(SHOPIFY_TOKEN_KEY) if isinstance(settings, dict) else None
         if isinstance(token, str) and token:
             out.append((ws_id, token))
+    next_cursor = rows[-1][0] if len(rows) == limit else None
+    return out, next_cursor
+
+
+def _fetch_newest_workspace_shopify_tokens(db: Session, limit: int) -> List[Tuple[Any, str]]:
+    from core.models.workspaces import Workspace
+
+    rows = (
+        db.query(Workspace.id, Workspace.settings)
+        .filter(Workspace.settings.isnot(None))
+        .order_by(Workspace.id.desc())
+        .limit(max(limit * 10, 50))
+        .all()
+    )
+    out: List[Tuple[Any, str]] = []
+    for ws_id, settings in rows:
+        token = (settings or {}).get(SHOPIFY_TOKEN_KEY) if isinstance(settings, dict) else None
+        if isinstance(token, str) and token:
+            out.append((ws_id, token))
+            if len(out) >= limit:
+                break
     return out
 
 
 def _write_workspace_shopify_token(
     db: Session, row_id: Any, old_val: str, new_val: str
 ) -> bool:
-    from core.models.core import Workspace
+    from core.models.workspaces import Workspace
 
-    ws = db.query(Workspace).filter(Workspace.id == row_id).first()
+    query = db.query(Workspace).filter(Workspace.id == row_id)
+    if _is_postgres(db):
+        query = query.with_for_update()
+    ws = query.first()
     if ws is None or not isinstance(ws.settings, dict):
         return False
     if ws.settings.get(SHOPIFY_TOKEN_KEY) != old_val:
@@ -132,7 +186,7 @@ def _write_workspace_shopify_token(
 
 def _fetch_pending_delivery_jobs(
     db: Session, last_id: Optional[Any], limit: int
-) -> List[Tuple[Any, str]]:
+) -> BatchResult:
     from core.models.jobs import DONE, DEAD, Job
 
     query = db.query(Job.id, Job.payload).filter(
@@ -141,12 +195,14 @@ def _fetch_pending_delivery_jobs(
     )
     if last_id is not None:
         query = query.filter(Job.id > last_id)
+    rows = query.order_by(Job.id.asc()).limit(limit).all()
     out: List[Tuple[Any, str]] = []
-    for job_id, payload in query.order_by(Job.id.asc()).limit(limit).all():
+    for job_id, payload in rows:
         sealed = (payload or {}).get(DELIVERY_CONTACT_KEY) if isinstance(payload, dict) else None
         if isinstance(sealed, str) and sealed:
             out.append((job_id, sealed))
-    return out
+    next_cursor = rows[-1][0] if len(rows) == limit else None
+    return out, next_cursor
 
 
 def _write_pending_delivery_job(
@@ -154,7 +210,10 @@ def _write_pending_delivery_job(
 ) -> bool:
     from core.models.jobs import Job
 
-    job = db.query(Job).filter(Job.id == row_id).first()
+    query = db.query(Job).filter(Job.id == row_id)
+    if _is_postgres(db):
+        query = query.with_for_update()
+    job = query.first()
     if job is None or not isinstance(job.payload, dict):
         return False
     if job.payload.get(DELIVERY_CONTACT_KEY) != old_val:
@@ -173,9 +232,9 @@ def _credential_loader() -> Tuple[Any, str, str]:
 
 
 def _user_api_key_loader() -> Tuple[Any, str, str]:
-    from core.models.core import UserAPIKey
+    from core.models.core import UserApiKey
 
-    return UserAPIKey, "id", "encrypted_key"
+    return UserApiKey, "id", "encrypted_key"
 
 
 def _signing_secret_loader() -> Tuple[Any, str, str]:
@@ -186,8 +245,8 @@ def _signing_secret_loader() -> Tuple[Any, str, str]:
 
 def get_encrypted_stores() -> Tuple[EncryptedStoreSpec, ...]:
     """Return every store holding values encrypted by ``EncryptionService``."""
-    from core.models.core import Workspace
     from core.models.jobs import Job
+    from core.models.workspaces import Workspace
 
     return (
         _make_column_store("credentials.encrypted_data", _credential_loader),
@@ -199,6 +258,7 @@ def get_encrypted_stores() -> Tuple[EncryptedStoreSpec, ...]:
             schema=Workspace.__table__.schema,
             fetch_batch=_fetch_workspace_shopify_tokens,
             write_cas=_write_workspace_shopify_token,
+            fetch_newest=_fetch_newest_workspace_shopify_tokens,
         ),
         EncryptedStoreSpec(
             name="jobs.payload.contact_sealed",
@@ -210,17 +270,22 @@ def get_encrypted_stores() -> Tuple[EncryptedStoreSpec, ...]:
     )
 
 
-def find_one_stored_ciphertext(
-    db: Session, stores: Optional[Iterable[EncryptedStoreSpec]] = None
-) -> Optional[Tuple[str, str]]:
-    """Return ``(store_name, ciphertext)`` for the first stored value found, or ``None``."""
+def _sample_stored_ciphertexts(
+    db: Session,
+    stores: Optional[Iterable[EncryptedStoreSpec]] = None,
+    limit_per_store: int = STARTUP_SAMPLE_LIMIT,
+) -> List[Tuple[str, str]]:
+    """Return up to ``limit_per_store`` newest ciphertexts from the first non-empty store."""
     for spec in (stores if stores is not None else get_encrypted_stores()):
         if not _table_exists(db, spec.table_name, spec.schema):
             continue
-        batch = spec.fetch_batch(db, None, 1)
-        if batch:
-            return spec.name, batch[0][1]
-    return None
+        if spec.fetch_newest is not None:
+            rows = spec.fetch_newest(db, limit_per_store)
+        else:
+            rows, _ = spec.fetch_batch(db, None, limit_per_store)
+        if rows:
+            return [(spec.name, ct) for _, ct in rows]
+    return []
 
 
 def verify_credential_key_at_startup(
@@ -231,37 +296,38 @@ def verify_credential_key_at_startup(
 ) -> None:
     """Fail-closed startup check (PRD-281 US-102 / PRD-295 S0.2).
 
-    - Refuses to auto-generate a key when stored encrypted data already exists or when
-      ``AUTH_EDITION != "local"``.
-    - Probes one stored value against the configured key(s); raises ``EncryptionKeyError`` if
-      unreadable without logging any secret or ciphertext.
+    - Refuses to auto-generate a key when stored encrypted data exists or outside first-run local.
+    - Probes newest stored values against configured key(s); fails if stored rows exist and none
+      decrypts, without ever logging secrets or ciphertext.
     """
-    sample = find_one_stored_ciphertext(db, stores=stores)
-    edition = (getattr(config, "AUTH_EDITION", "local") or "local").strip().lower()
+    samples = _sample_stored_ciphertexts(db, stores=stores)
 
     if encryption is None and not has_configured_key():
-        if sample is not None:
+        if samples:
             raise EncryptionKeyError(
-                f"CREDENTIAL_ENCRYPTION_KEY is missing while encrypted data exists in {sample[0]}; "
+                f"CREDENTIAL_ENCRYPTION_KEY is missing while encrypted data exists in {samples[0][0]}; "
                 "refusing to generate a replacement key."
             )
-        if edition != "local":
+        if not editions.current().generates_first_run_credential_key:
             raise EncryptionKeyError(
-                f"CREDENTIAL_ENCRYPTION_KEY must be configured in AUTH_EDITION={edition}."
+                f"CREDENTIAL_ENCRYPTION_KEY must be configured in AUTH_EDITION={editions.current_name()}."
             )
 
     service = encryption if encryption is not None else get_encryption_service()
-    if sample is None:
+    if not samples:
         return
 
-    store_name, ciphertext = sample
-    try:
-        service.decrypt(ciphertext)
-    except EncryptionKeyError as exc:
-        raise EncryptionKeyError(
-            f"Configured CREDENTIAL_ENCRYPTION_KEY cannot decrypt existing data in {store_name}; "
-            "check CREDENTIAL_ENCRYPTION_KEY and CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS."
-        ) from exc
+    for _store_name, ciphertext in samples:
+        try:
+            service.decrypt(ciphertext)
+            return
+        except EncryptionKeyError:
+            continue
+
+    raise EncryptionKeyError(
+        f"Configured CREDENTIAL_ENCRYPTION_KEY cannot decrypt existing data in {samples[0][0]}; "
+        "check CREDENTIAL_ENCRYPTION_KEY and CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS."
+    )
 
 
 def _verify_on_own_session() -> None:
@@ -275,8 +341,28 @@ def _verify_on_own_session() -> None:
 
 
 async def verify_credential_key_on_boot() -> None:
-    """Run the startup credential-key probe off the asyncio event loop."""
-    await asyncio.to_thread(_verify_on_own_session)
+    """Run the startup credential-key probe off the asyncio event loop.
+
+    Key mismatches and missing required keys raise ``EncryptionKeyError`` (aborting boot).
+    Transient DB connectivity/timeout failures are logged so ``/health/ready`` reports DB state.
+    """
+    if not has_configured_key() and not editions.current().generates_first_run_credential_key:
+        raise EncryptionKeyError(
+            f"CREDENTIAL_ENCRYPTION_KEY must be configured in AUTH_EDITION={editions.current_name()}."
+        )
+    try:
+        await asyncio.wait_for(
+            asyncio.to_thread(_verify_on_own_session),
+            timeout=STARTUP_PROBE_TIMEOUT_SECONDS,
+        )
+    except EncryptionKeyError:
+        raise
+    except (SQLAlchemyError, OSError, asyncio.TimeoutError) as exc:
+        logger.warning(
+            "Startup credential-key probe skipped because database is unreachable (%s); "
+            "readiness will remain degraded until DB recovers.",
+            type(exc).__name__,
+        )
 
 
 def _reencrypt_store(
@@ -295,13 +381,10 @@ def _reencrypt_store(
     if not _table_exists(db, spec.table_name, spec.schema):
         return counts
 
-    last_id: Optional[Any] = None
+    cursor: Optional[Any] = None
     while True:
-        batch = spec.fetch_batch(db, last_id, batch_size)
-        if not batch:
-            break
-        for row_id, ciphertext in batch:
-            last_id = row_id
+        items, next_cursor = spec.fetch_batch(db, cursor, batch_size)
+        for row_id, ciphertext in items:
             if service.is_encrypted_with_primary(ciphertext):
                 counts["already_current"] += 1
                 continue
@@ -317,6 +400,9 @@ def _reencrypt_store(
             elif changed:
                 counts["skipped_concurrent"] += 1
         db.commit()
+        if next_cursor is None:
+            break
+        cursor = next_cursor
     return counts
 
 
@@ -328,12 +414,11 @@ def reencrypt_all_stores(
     batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> Dict[str, Any]:
     """Walk every registered store in short-transaction batches and re-encrypt onto the primary key."""
-    global _LAST_REENCRYPT_REPORT
     service = encryption if encryption is not None else get_encryption_service()
     per_store: Dict[str, Dict[str, Any]] = {}
     for spec in (stores if stores is not None else get_encrypted_stores()):
         per_store[spec.name] = _reencrypt_store(db, spec, service, batch_size)
-    report = {
+    return {
         "stores": per_store,
         "totals": {
             "rewritten": sum(s["rewritten"] for s in per_store.values()),
@@ -342,8 +427,6 @@ def reencrypt_all_stores(
             "unreadable": sum(s["unreadable"] for s in per_store.values()),
         },
     }
-    _LAST_REENCRYPT_REPORT = report
-    return report
 
 
 def _report_store(
@@ -355,13 +438,10 @@ def _report_store(
     counts = {"primary": 0, "previous": 0, "unreadable": 0}
     if not _table_exists(db, spec.table_name, spec.schema):
         return counts
-    last_id: Optional[Any] = None
+    cursor: Optional[Any] = None
     while True:
-        batch = spec.fetch_batch(db, last_id, batch_size)
-        if not batch:
-            break
-        for row_id, ciphertext in batch:
-            last_id = row_id
+        items, next_cursor = spec.fetch_batch(db, cursor, batch_size)
+        for _row_id, ciphertext in items:
             if service.is_encrypted_with_primary(ciphertext):
                 counts["primary"] += 1
                 continue
@@ -370,6 +450,9 @@ def _report_store(
                 counts["previous"] += 1
             except EncryptionKeyError:
                 counts["unreadable"] += 1
+        if next_cursor is None:
+            break
+        cursor = next_cursor
     return counts
 
 
@@ -381,13 +464,12 @@ def report_key_usage(
     batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> Dict[str, Any]:
     """Read-only inventory of values encrypted under primary vs previous keys (safe-to-retire check)."""
-    global _LAST_KEY_REPORT
     service = encryption if encryption is not None else get_encryption_service()
     per_store: Dict[str, Dict[str, int]] = {}
     for spec in (stores if stores is not None else get_encrypted_stores()):
         per_store[spec.name] = _report_store(db, spec, service, batch_size)
     total_previous = sum(s["previous"] for s in per_store.values())
-    report = {
+    return {
         "stores": per_store,
         "totals": {
             "primary": sum(s["primary"] for s in per_store.values()),
@@ -396,16 +478,50 @@ def report_key_usage(
         },
         "safe_to_remove_previous_keys": total_previous == 0,
     }
-    _LAST_KEY_REPORT = report
-    return report
 
 
-def last_rotation_reports() -> Dict[str, Optional[Dict[str, Any]]]:
-    """Return the latest in-process re-encryption and key-usage reports (no secrets)."""
-    return {
-        "reencrypt": _LAST_REENCRYPT_REPORT,
-        "key_report": _LAST_KEY_REPORT,
+def _record_finish_audit(
+    db: Session, *, action: str, job: Any, report: Dict[str, Any],
+) -> None:
+    """Persist a non-sensitive completion summary in ``audit_logs`` for multi-replica status reads."""
+    from services import admin_audit
+
+    payload = job.payload or {}
+    who = admin_audit.AdminRequest(
+        user_id=None,
+        workspace_id=payload.get("workspace_id") or getattr(job, "workspace_id", None),
+    )
+    details = {
+        "job_id": str(getattr(job, "id", "")),
+        "requested_by": str(payload.get("requested_by") or ""),
+        "report": report,
     }
+    try:
+        admin_audit.record(
+            db, who, action=action, resource_type=AUDIT_RESOURCE,
+            resource_id=str(getattr(job, "id", "")), details=details,
+        )
+    except Exception:  # noqa: BLE001 — completion audit must not discard already-committed re-encryption
+        logger.exception("Failed to write completion audit for %s (job=%s)", action, getattr(job, "id", ""))
+
+
+def latest_persisted_rotation_reports(db: Session) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Read the latest finished re-encryption and key-report summaries from ``audit_logs``."""
+    from core.workspaces.audit import AuditLog
+
+    out: Dict[str, Optional[Dict[str, Any]]] = {"reencrypt": None, "key_report": None}
+    mapping = (("reencrypt", REENCRYPT_FINISHED_ACTION), ("key_report", REPORT_FINISHED_ACTION))
+    for key, action in mapping:
+        row = (
+            db.query(AuditLog)
+            .filter(AuditLog.action == action)
+            .order_by(AuditLog.created_at.desc())
+            .first()
+        )
+        details = getattr(row, "details", None) if row is not None else None
+        if isinstance(details, dict) and isinstance(details.get("report"), dict):
+            out[key] = details["report"]
+    return out
 
 
 def _run_reencrypt_job(job: Any) -> Dict[str, Any]:
@@ -414,7 +530,9 @@ def _run_reencrypt_job(job: Any) -> Dict[str, Any]:
     batch_size = int((job.payload or {}).get("batch_size") or DEFAULT_BATCH_SIZE)
     db = SessionLocal()
     try:
-        return reencrypt_all_stores(db, batch_size=max(1, min(batch_size, 1000)))
+        report = reencrypt_all_stores(db, batch_size=max(1, min(batch_size, 1000)))
+        _record_finish_audit(db, action=REENCRYPT_FINISHED_ACTION, job=job, report=report)
+        return report
     finally:
         db.close()
 
@@ -425,7 +543,9 @@ def _run_report_job(job: Any) -> Dict[str, Any]:
     batch_size = int((job.payload or {}).get("batch_size") or DEFAULT_BATCH_SIZE)
     db = SessionLocal()
     try:
-        return report_key_usage(db, batch_size=max(1, min(batch_size, 1000)))
+        report = report_key_usage(db, batch_size=max(1, min(batch_size, 1000)))
+        _record_finish_audit(db, action=REPORT_FINISHED_ACTION, job=job, report=report)
+        return report
     finally:
         db.close()
 

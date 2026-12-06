@@ -4,9 +4,8 @@
 - ``POST /api/admin/credentials/rotate/report``: enqueue durable ``credentials.key_report`` job
 - ``GET  /api/admin/credentials/rotate/status``: non-sensitive key metadata + latest job status
 
-All routes require a platform admin (``caller_is_admin``). Both mutating routes additionally require
-a recent step-up check (``require_step_up``). No route ever accepts or returns key material.
-Plain ``def`` handlers over the synchronous session (AGENTS.md).
+All routes require a platform admin (``caller_is_admin``) checked BEFORE step-up (``require_step_up``).
+No route ever accepts or returns key material. Plain ``def`` handlers over the synchronous session.
 """
 
 from __future__ import annotations
@@ -23,9 +22,10 @@ from core.auth.roles import caller_is_admin
 from core.auth.step_up import require_step_up
 from core.credentials.encryption import get_encryption_service
 from core.credentials.rotation import (
+    AUDIT_RESOURCE,
     REENCRYPT_JOB_KIND,
     REPORT_JOB_KIND,
-    last_rotation_reports,
+    latest_persisted_rotation_reports,
 )
 from core.database.database import get_db
 from core.jobs import enqueue
@@ -35,15 +35,32 @@ from services import admin_audit
 router = APIRouter(prefix="/api/admin/credentials/rotate", tags=["Admin Credentials"])
 
 FORBIDDEN = 403
+CONFLICT = 409
 ADMIN_REQUIRED = "Only a platform admin can manage credential key rotation."
 STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
-AUDIT_RESOURCE = "credential_encryption_key"
+_ACTIVE_STATUSES = ("queued", "running")
 
 
 def _require_admin(ctx: RequestContext) -> None:
     user = getattr(ctx, "user", None)
     if user is None or not caller_is_admin(user):
         raise HTTPException(status_code=FORBIDDEN, detail=ADMIN_REQUIRED)
+
+
+def _require_admin_dep(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+) -> RequestContext:
+    _require_admin(ctx)
+    return ctx
+
+
+def _active_job(db: Session, kind: str) -> Any:
+    return (
+        db.query(Job)
+        .filter(Job.kind == kind, Job.status.in_(_ACTIVE_STATUSES))
+        .order_by(Job.created_at.desc())
+        .first()
+    )
 
 
 def _latest_job_summary(db: Session, kind: str) -> Dict[str, Any] | None:
@@ -65,7 +82,33 @@ def _latest_job_summary(db: Session, kind: str) -> Dict[str, Any] | None:
     }
 
 
-@router.post("/reencrypt", dependencies=[Depends(STEP_UP)])
+def _enqueue_singleton_job(
+    db: Session, ctx: RequestContext, request: Request, *, kind: str, audit_action: str,
+) -> Dict[str, Any]:
+    existing = _active_job(db, kind)
+    if existing is not None:
+        raise HTTPException(
+            status_code=CONFLICT,
+            detail=f"A {kind} job is already active (job_id={existing.id}).",
+        )
+    actor_id = str(getattr(ctx.user, "user_id", "") or getattr(ctx.user, "id", "") or "")
+    ws_id = str(ctx.workspace_id) if getattr(ctx, "workspace_id", None) else None
+    job_id = enqueue(
+        db, kind, {"requested_by": actor_id, "workspace_id": ws_id}, workspace_id=None,
+    )
+    db.commit()
+    admin_audit.record_after(
+        db,
+        ctx,
+        request,
+        action=audit_action,
+        resource_type=AUDIT_RESOURCE,
+        details={"job_id": str(job_id)},
+    )
+    return {"queued": True, "job_id": str(job_id), "kind": kind}
+
+
+@router.post("/reencrypt", dependencies=[Depends(_require_admin_dep), Depends(STEP_UP)])
 def start_reencrypt(
     request: Request,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -73,21 +116,12 @@ def start_reencrypt(
 ) -> Dict[str, Any]:
     """Enqueue a durable credential re-encryption job under the current primary key."""
     _require_admin(ctx)
-    actor_id = str(getattr(ctx.user, "user_id", "") or getattr(ctx.user, "id", "") or "")
-    job_id = enqueue(db, REENCRYPT_JOB_KIND, {"requested_by": actor_id}, workspace_id=None)
-    db.commit()
-    admin_audit.record_after(
-        db,
-        ctx,
-        request,
-        action="credentials:key_reencrypt_started",
-        resource_type=AUDIT_RESOURCE,
-        details={"job_id": str(job_id)},
+    return _enqueue_singleton_job(
+        db, ctx, request, kind=REENCRYPT_JOB_KIND, audit_action="credentials:key_reencrypt_started",
     )
-    return {"queued": True, "job_id": str(job_id), "kind": REENCRYPT_JOB_KIND}
 
 
-@router.post("/report", dependencies=[Depends(STEP_UP)])
+@router.post("/report", dependencies=[Depends(_require_admin_dep), Depends(STEP_UP)])
 def start_key_report(
     request: Request,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -95,18 +129,9 @@ def start_key_report(
 ) -> Dict[str, Any]:
     """Enqueue a read-only credential key-usage report job."""
     _require_admin(ctx)
-    actor_id = str(getattr(ctx.user, "user_id", "") or getattr(ctx.user, "id", "") or "")
-    job_id = enqueue(db, REPORT_JOB_KIND, {"requested_by": actor_id}, workspace_id=None)
-    db.commit()
-    admin_audit.record_after(
-        db,
-        ctx,
-        request,
-        action="credentials:key_report_started",
-        resource_type=AUDIT_RESOURCE,
-        details={"job_id": str(job_id)},
+    return _enqueue_singleton_job(
+        db, ctx, request, kind=REPORT_JOB_KIND, audit_action="credentials:key_report_started",
     )
-    return {"queued": True, "job_id": str(job_id), "kind": REPORT_JOB_KIND}
 
 
 @router.get("/status")
@@ -114,7 +139,7 @@ def get_rotation_status(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Return non-sensitive key metadata, latest job states, and latest reports."""
+    """Return non-sensitive key metadata, latest job states, and persisted reports."""
     _require_admin(ctx)
     return {
         "key_info": get_encryption_service().get_key_info(),
@@ -122,7 +147,7 @@ def get_rotation_status(
             "reencrypt": _latest_job_summary(db, REENCRYPT_JOB_KIND),
             "report": _latest_job_summary(db, REPORT_JOB_KIND),
         },
-        "reports": last_rotation_reports(),
+        "reports": latest_persisted_rotation_reports(db),
     }
 
 

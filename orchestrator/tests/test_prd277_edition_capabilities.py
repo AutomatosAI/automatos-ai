@@ -46,6 +46,7 @@ TRUTH_TABLE = {
         "operator_is_user": True,
         "guards_user_endpoints": False,
         "seeds_first_run_content": True,
+        "generates_first_run_credential_key": True,
         "chat_seeds_user_name": True,
         "install_description": "own_computer",
         "live_agent_named_apart": True,
@@ -81,6 +82,7 @@ TRUTH_TABLE = {
         "operator_is_user": False,
         "guards_user_endpoints": True,
         "seeds_first_run_content": False,
+        "generates_first_run_credential_key": False,
         "chat_seeds_user_name": False,
         "install_description": "hosted",
         "live_agent_named_apart": False,
@@ -116,6 +118,7 @@ TRUTH_TABLE = {
         "operator_is_user": False,                      # G-2
         "guards_user_endpoints": True,                  # G-3
         "seeds_first_run_content": False,               # G-4
+        "generates_first_run_credential_key": False,    # PRD-281 / PRD-295 S0.2: never auto-generate outside local
         "chat_seeds_user_name": True,                   # G-6
         "install_description": "organisation",          # G-5
         "live_agent_named_apart": False,                # G-7
@@ -139,7 +142,8 @@ TRUTH_TABLE = {
 LOCAL_TRUE = (
     "anonymous_operator", "profile_editable", "device_pairing", "session_mode",
     "calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items", "push_needs_consent", "operator_is_user",
-    "seeds_first_run_content", "chat_seeds_user_name", "live_agent_named_apart",
+    "seeds_first_run_content", "generates_first_run_credential_key",
+    "chat_seeds_user_name", "live_agent_named_apart",
 )
 SAAS_TRUE = (
     "multi_person", "billing", "hosts_automatos_cloud", "guards_user_endpoints",

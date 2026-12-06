@@ -71,7 +71,7 @@ def test_the_query_carries_the_persons_words_to_the_generator():
             patch(f"{SERVICE}._emit_nl2sql_primitive", MagicMock()), \
             patch("core.database.database.SessionLocal", MagicMock()), \
             patch("core.credentials.service.CredentialStore", return_value=cred_store), \
-            patch("core.credentials.encryption.EncryptionService", return_value=enc), \
+            patch("core.credentials.encryption.get_encryption_service", return_value=enc), \
             patch("modules.context.ContextService", context_service):
         result = asyncio.run(svc.query_database(source_id="36", natural_language_query=RESTATED, user_id="u-1",
                                                 workspace_id="ws-1", auto_train=False, owner_question=OWN_WORDS))

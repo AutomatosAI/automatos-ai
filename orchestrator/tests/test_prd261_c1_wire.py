@@ -75,6 +75,7 @@ from tests.test_prd277_w6_paired_phone import PUSH_CONSENT_STEP_UP_ROUTES  # noq
 from tests.test_prd288_w1_routes import MODULE_STEP_UP_ROUTES  # noqa: E402
 from tests.test_prd288_w3_records_routes import RECORDS_STEP_UP_ROUTES  # noqa: E402
 from tests.test_prd293_us409_webhook_address_routes import WEBHOOK_ADDRESS_STEP_UP_ROUTES  # noqa: E402
+from tests.test_prd295_w0_s02_credential_rotation import CREDENTIAL_ROTATION_STEP_UP_ROUTES  # noqa: E402
 
 C1_MODULES = {
     "marketplace_themes_submit_router": submit_api, "marketplace_themes_router": listings_api,
@@ -338,7 +339,7 @@ def test_the_app_carries_step_up_on_the_w_b2_account_w_c1_and_w_c3_routes_only(l
     expected = (B2_STEP_UP_ROUTES | ACCOUNT_STEP_UP_ROUTES | C1_STEP_UP_ROUTES | C3_STEP_UP_ROUTES
                 | SESSION_STEP_UP_ROUTES | WAITING_STEP_UP_ROUTES | CLOUD_SYNC_STEP_UP_ROUTES
                 | PUSH_CONSENT_STEP_UP_ROUTES | MODULE_STEP_UP_ROUTES | RECORDS_STEP_UP_ROUTES
-                | WEBHOOK_ADDRESS_STEP_UP_ROUTES)
+                | WEBHOOK_ADDRESS_STEP_UP_ROUTES | CREDENTIAL_ROTATION_STEP_UP_ROUTES)
     assert {_key(name) for name in live_app["step_up"]} == expected
 
 

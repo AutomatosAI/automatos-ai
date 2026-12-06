@@ -749,6 +749,11 @@ class Config:
     CREDENTIAL_ENCRYPTION_KEY: str = os.getenv("CREDENTIAL_ENCRYPTION_KEY")
     # PRD-281 / PRD-295 S0.2: comma-separated older Fernet keys (newest first) accepted
     # for decryption only during zero-downtime multi-replica key rotation.
+    # Safe 2-phase multi-replica rollout:
+    #   (0) Deploy CREDENTIAL_ENCRYPTION_KEY=<old>, CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS=<new>
+    #   (1) Deploy CREDENTIAL_ENCRYPTION_KEY=<new>, CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS=<old>
+    #   (2) Run credentials.reencrypt until credentials.key_report reports previous == 0
+    #   (3) Remove <old> from CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS
     CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS: str = os.getenv("CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS", "")
     # Where the auto-generated Fernet key is persisted when CREDENTIAL_ENCRYPTION_KEY
     # is unset. Default = the historical location (core/.credential_key, inside the

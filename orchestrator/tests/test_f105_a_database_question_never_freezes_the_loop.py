@@ -80,7 +80,7 @@ def service(monkeypatch):
     monkeypatch.setattr(f"{SERVICE}._emit_nl2sql_primitive", MagicMock())
     monkeypatch.setattr("core.database.database.SessionLocal", MagicMock())
     monkeypatch.setattr("core.credentials.service.CredentialStore", MagicMock(return_value=credentials))
-    monkeypatch.setattr("core.credentials.encryption.EncryptionService", MagicMock(return_value=encryption))
+    monkeypatch.setattr("core.credentials.encryption.get_encryption_service", lambda: encryption)
     monkeypatch.setattr("modules.context.ContextService", MagicMock())
     return svc
 

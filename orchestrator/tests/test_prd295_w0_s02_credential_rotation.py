@@ -39,11 +39,18 @@ from core.credentials.encryption import (
 )
 from core.credentials.rotation import (
     EncryptedStoreSpec,
+    get_encrypted_stores,
     reencrypt_all_stores,
     report_key_usage,
     verify_credential_key_at_startup,
+    verify_credential_key_on_boot,
 )
 from core.database.database import get_db
+
+CREDENTIAL_ROTATION_STEP_UP_ROUTES = {
+    ("POST", "/api/admin/credentials/rotate/reencrypt"),
+    ("POST", "/api/admin/credentials/rotate/report"),
+}
 
 
 def _make_key() -> str:
@@ -144,7 +151,9 @@ def _sqlite_kv_store():
         stmt = sa.select(tbl.c.id, tbl.c.ciphertext).order_by(tbl.c.id.asc()).limit(limit)
         if last_id is not None:
             stmt = stmt.where(tbl.c.id > last_id)
-        return [(r[0], r[1]) for r in db.execute(stmt).fetchall()]
+        rows = [(r[0], r[1]) for r in db.execute(stmt).fetchall()]
+        next_cursor = rows[-1][0] if len(rows) == limit else None
+        return rows, next_cursor
 
     def _cas(db, row_id, old_val, new_val):
         res = db.execute(
@@ -329,3 +338,75 @@ def test_admin_rotation_routes_enforce_admin_and_never_return_keys(tmp_path, mon
     resp_reenc = client.post("/api/admin/credentials/rotate/reencrypt")
     assert resp_reenc.status_code == 200 and resp_reenc.json()["queued"] is True
     assert queued_kinds == ["credentials.reencrypt"]
+
+
+def test_get_encrypted_stores_imports_all_real_models():
+    """Every registered store in get_encrypted_stores() resolves real ORM models without ImportError."""
+    stores = get_encrypted_stores()
+    names = [s.name for s in stores]
+    assert "credentials.encrypted_data" in names
+    assert "user_api_keys.encrypted_key" in names
+    assert "workspace_signing_secrets.secret_encrypted" in names
+    assert "workspaces.settings.shopify_access_token" in names
+    assert "jobs.payload.contact_sealed" in names
+
+
+def test_sparse_store_pagination_advances_past_empty_pages(tmp_path, monkeypatch):
+    """Stores that filter JSON payloads in Python keep scanning past >100 empty rows."""
+    key1, key2 = _make_key(), _make_key()
+    _configure_keys(monkeypatch, primary=key1, key_file=tmp_path / ".key")
+    svc1 = EncryptionService()
+    token_ct = svc1.encrypt("shpat_secret_123")
+
+    # 150 token-less workspaces followed by 1 workspace with a Shopify token.
+    all_rows = [(i, None) for i in range(1, 151)] + [(151, token_ct)]
+    stored = dict(all_rows)
+
+    def _fetch(_db, last_id, limit):
+        rows = [(i, stored[i]) for i in sorted(stored) if last_id is None or i > last_id][:limit]
+        items = [(i, v) for i, v in rows if v]
+        next_cursor = rows[-1][0] if len(rows) == limit else None
+        return items, next_cursor
+
+    def _cas(_db, row_id, old_val, new_val):
+        if stored.get(row_id) != old_val:
+            return False
+        stored[row_id] = new_val
+        return True
+
+    spec = EncryptedStoreSpec(
+        name="sparse.shopify", table_name="secret_rows", schema=None,
+        fetch_batch=_fetch, write_cas=_cas,
+    )
+    session_factory, _, _ = _sqlite_kv_store()
+    _configure_keys(monkeypatch, primary=key2, previous=key1, key_file=tmp_path / ".key")
+    svc2 = EncryptionService()
+
+    with session_factory() as db:
+        before = report_key_usage(db, encryption=svc2, stores=(spec,), batch_size=50)
+        assert before["totals"]["previous"] == 1
+        assert before["safe_to_remove_previous_keys"] is False
+        res = reencrypt_all_stores(db, encryption=svc2, stores=(spec,), batch_size=50)
+        assert res["totals"]["rewritten"] == 1
+        after = report_key_usage(db, encryption=svc2, stores=(spec,), batch_size=50)
+        assert after["totals"] == {"primary": 1, "previous": 0, "unreadable": 0}
+        assert after["safe_to_remove_previous_keys"] is True
+
+
+@pytest.mark.asyncio
+async def test_boot_probe_tolerates_unreachable_db_and_dedupes_previous_keys(tmp_path, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    import core.credentials.rotation as rot_mod
+
+    key1, key2 = _make_key(), _make_key()
+    _configure_keys(monkeypatch, primary=key2, previous=f"{key2},{key1},{key1}", edition="enterprise", key_file=tmp_path / ".key")
+    svc = EncryptionService()
+    assert svc.previous_keys == [key1.encode("utf-8")]
+    assert svc.get_key_info()["key_file_path"] is None
+
+    def _db_down():
+        raise OperationalError("SELECT 1", {}, Exception("connection refused"))
+
+    monkeypatch.setattr(rot_mod, "_verify_on_own_session", _db_down)
+    # Must NOT raise on DB outage (readiness handles DB health)
+    await verify_credential_key_on_boot()

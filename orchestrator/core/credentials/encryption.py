@@ -17,6 +17,7 @@ from typing import Callable, List, Optional, Tuple
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from config import config
+from core import editions
 
 logger = logging.getLogger(__name__)
 
@@ -82,9 +83,15 @@ class EncryptionService:
         self._allow_generate = allow_generate
         self._has_stored_data = has_stored_data
         self.key = self._load_or_generate_key()
-        self.previous_keys: List[bytes] = parse_previous_keys(
+        parsed_previous = parse_previous_keys(
             getattr(config, "CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS", "")
         )
+        seen = {self.key}
+        self.previous_keys: List[bytes] = []
+        for candidate in parsed_previous:
+            if candidate not in seen:
+                seen.add(candidate)
+                self.previous_keys.append(candidate)
         self._rebuild_ciphers()
         logger.info(
             "Encryption service initialized (previous_keys=%d)",
@@ -118,8 +125,8 @@ class EncryptionService:
                 logger.error("Invalid encryption key in file %s (key value redacted)", key_file)
                 raise EncryptionKeyError(f"Invalid encryption key in {key_file}") from exc
 
-        edition = (getattr(config, "AUTH_EDITION", "local") or "local").strip().lower()
-        if allow_generate is False or edition != "local":
+        if allow_generate is False or not editions.current().generates_first_run_credential_key:
+            edition = editions.current_name()
             raise EncryptionKeyError(
                 f"CREDENTIAL_ENCRYPTION_KEY is missing in AUTH_EDITION={edition}; "
                 "refusing to auto-generate a key."
@@ -219,11 +226,12 @@ class EncryptionService:
         """Return non-sensitive metadata about the active encryption configuration."""
         key_file = configured_key_file()
         exists = key_file.exists()
+        source = "environment_variable" if config.CREDENTIAL_ENCRYPTION_KEY else "file"
         return {
-            "source": "environment_variable" if config.CREDENTIAL_ENCRYPTION_KEY else "file",
+            "source": source,
             "key_file_exists": exists,
-            "key_file_path": str(key_file) if exists else str(key_file),
-            "key_file_permissions": oct(key_file.stat().st_mode)[-3:] if exists else None,
+            "key_file_path": str(key_file) if source == "file" else None,
+            "key_file_permissions": oct(key_file.stat().st_mode)[-3:] if exists and source == "file" else None,
             "previous_keys_count": len(self.previous_keys),
             "algorithm": "MultiFernet (AES-128-CBC + HMAC-SHA256)" if self.previous_keys else "Fernet (AES-128-CBC + HMAC-SHA256)",
         }
