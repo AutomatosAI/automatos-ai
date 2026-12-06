@@ -34,11 +34,12 @@ function formatUuidV4(bytes: Uint8Array): string {
  * back to crypto.getRandomValues (plain HTTP / LAN) or Math.random when unavailable.
  */
 export function generateUUID(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
+  const webCrypto = globalThis.crypto
+  if (typeof webCrypto?.randomUUID === 'function') {
+    return webCrypto.randomUUID()
   }
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    return formatUuidV4(crypto.getRandomValues(new Uint8Array(UUID_BYTES)))
+  if (typeof webCrypto?.getRandomValues === 'function') {
+    return formatUuidV4(webCrypto.getRandomValues(new Uint8Array(UUID_BYTES)))
   }
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0

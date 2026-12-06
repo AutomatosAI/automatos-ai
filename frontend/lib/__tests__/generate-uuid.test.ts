@@ -32,11 +32,19 @@ describe('generateUUID', () => {
     expect(getRandomValues).toHaveBeenCalledTimes(2)
   })
 
-  it('falls back to a valid UUID v4 when crypto is unavailable', () => {
+  it('sets RFC 4122 version-4 and variant bitmasks deterministically', () => {
+    vi.stubGlobal('crypto', { getRandomValues: (arr: Uint8Array) => arr.fill(0x00) })
+    expect(generateUUID()).toBe('00000000-0000-4000-8000-000000000000')
+
+    vi.stubGlobal('crypto', { getRandomValues: (arr: Uint8Array) => arr.fill(0xff) })
+    expect(generateUUID()).toBe('ffffffff-ffff-4fff-bfff-ffffffffffff')
+  })
+
+  it('falls back to a valid UUID v4 when crypto is unavailable or null', () => {
     vi.stubGlobal('crypto', undefined)
+    expect(generateUUID()).toMatch(UUID_V4)
 
-    const id = generateUUID()
-
-    expect(id).toMatch(UUID_V4)
+    vi.stubGlobal('crypto', null)
+    expect(generateUUID()).toMatch(UUID_V4)
   })
 })

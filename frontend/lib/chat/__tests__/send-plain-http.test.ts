@@ -14,6 +14,7 @@ vi.mock('@/lib/auth-hooks', () => ({
 }))
 
 import { useChat } from '@/lib/chat/hooks'
+import { messageText } from '@/lib/chat/message-text'
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
@@ -62,10 +63,10 @@ describe('useChat sendMessage over plain HTTP (no crypto.randomUUID)', () => {
     expect(result.current.messages).toHaveLength(2)
     const [userMessage, assistantMessage] = result.current.messages
     expect(userMessage.role).toBe('user')
-    expect(userMessage.content).toBe('Hello Auto')
+    expect(messageText(userMessage)).toBe('Hello Auto')
     expect(userMessage.id).toMatch(UUID_V4)
     expect(assistantMessage.role).toBe('assistant')
-    expect(assistantMessage.content).toBe('Hello from Auto.')
+    expect(messageText(assistantMessage)).toBe('Hello from Auto.')
     expect(assistantMessage.id).toMatch(UUID_V4)
     expect(assistantMessage.id).not.toBe(userMessage.id)
   })
