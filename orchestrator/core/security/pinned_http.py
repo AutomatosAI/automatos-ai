@@ -236,7 +236,7 @@ class PinnedTransport(httpx.HTTPTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.scheme != HTTPS:
             raise AddressRefused(NOT_HTTPS, request=request)
-        target = resolve_outbound(str(request.url), enforce_switch=False)
+        target = resolve_outbound(str(request.url), purpose="model", enforce_switch=False)
         if not target.ok:
             raise AddressRefused(target.reason, request=request)
         if self._limits is None:

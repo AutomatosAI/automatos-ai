@@ -77,7 +77,7 @@ def receiver(monkeypatch):
     delivery id, as the callback contract asks receivers to; answers are set with ``answer``."""
     got, effects, answers = [], {}, [200]
 
-    async def resolve_async(url, *, enforce_switch=True):
+    async def resolve_async(url, *, purpose="", enforce_switch=True):
         return PUBLIC
 
     def handle(request):

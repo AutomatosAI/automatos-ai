@@ -108,7 +108,7 @@ async def _send(url: str, target: OutboundTarget, headers: Mapping[str, str]) ->
 
 async def get(url: str, headers: Mapping[str, str]) -> Answer:
     """GET ``url`` with ``headers`` (the key among them), or raise :class:`PartnerRefusal`."""
-    target = await resolve_outbound_async(url, enforce_switch=False)  # an operator's destination, not web access
+    target = await resolve_outbound_async(url, purpose="partner", enforce_switch=False)  # an operator's destination, not web access
     if not target.ok or target.scheme != REQUIRED_SCHEME:
         logger.warning("[partner-tools] address refused: %s", target.reason if not target.ok else "not https")
         raise PartnerRefusal(HOST_REFUSED, "The partner's address was refused: it must be a public https host.")

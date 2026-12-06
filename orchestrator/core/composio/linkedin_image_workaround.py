@@ -346,7 +346,7 @@ def _extract_author(params: Dict[str, Any], creds: Dict[str, Any]) -> Optional[s
 async def _fetch_image_url(url: str, http: httpx.AsyncClient) -> Tuple[Optional[bytes], Optional[str]]:
     """Image bytes from ``url``, or ``(None, why not)``. The URL is checked and
     pinned by ``core/security/web_access.py``: a refused URL sends no request."""
-    target = await resolve_outbound_async(url, enforce_switch=False)
+    target = await resolve_outbound_async(url, purpose="fetch", enforce_switch=False)
     if not target.ok:
         logger.warning("[LinkedIn] Refused image URL %s: %s", url[:80], target.reason)
         return None, f"refused: {target.reason}"

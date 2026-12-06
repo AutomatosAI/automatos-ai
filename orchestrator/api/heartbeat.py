@@ -172,7 +172,7 @@ async def save_agent_heartbeat_config(
         # here with the reason so the form can say why; the sink re-checks and
         # pins the address at send time (services/heartbeat_service.py), so a
         # DNS answer that changes later cannot undo this.
-        target = await resolve_outbound_async(webhook_url, enforce_switch=False)
+        target = await resolve_outbound_async(webhook_url, purpose="callback", enforce_switch=False)
         if not target.ok:
             raise HTTPException(400, f"webhook_url refused: {target.reason}")
     stored = {**payload.dict(), "webhook_url": webhook_url or None}

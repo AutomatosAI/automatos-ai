@@ -63,7 +63,7 @@ ClientFactory = Callable[[], httpx.Client]
 
 
 def _checked_target(url: str):
-    target = resolve_outbound(url, enforce_switch=False)
+    target = resolve_outbound(url, purpose="fetch", enforce_switch=False)
     if not target.ok:
         raise FetchRefused(f"Blocked document URL: {target.reason}")
     if not ipaddress.ip_address(target.ip).is_global:

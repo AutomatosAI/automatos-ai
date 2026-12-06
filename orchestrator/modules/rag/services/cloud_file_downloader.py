@@ -439,7 +439,7 @@ class CloudFileDownloader:
         logger.info(f"Downloading from URL: {url[:100]}...")
         with httpx.Client(timeout=60.0, follow_redirects=False) as client:
             for _ in range(_MAX_REDIRECTS + 1):
-                target = resolve_outbound(url, enforce_switch=False)
+                target = resolve_outbound(url, purpose="fetch", enforce_switch=False)
                 if not target.ok:
                     # The reason names what a host resolved to — server log
                     # only, or the sync listing becomes an internal-DNS oracle

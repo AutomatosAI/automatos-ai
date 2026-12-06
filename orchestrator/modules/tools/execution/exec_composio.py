@@ -19,7 +19,11 @@ _composio_executor = None
 
 
 def get_composio_executor(db: Any) -> Any:
-    """A Composio executor for ``db``, or None when Composio cannot be imported."""
+    """A Composio executor for ``db``, or None when Composio is disabled or cannot be imported."""
+    from core.composio.gate import composio_allowed
+
+    if not composio_allowed():
+        return None
     global _composio_executor
     if _composio_executor is None:
         try:

@@ -1386,7 +1386,7 @@ class HeartbeatService:
             from core.security.web_access import build_pinned_request, resolve_outbound_async
 
             # Off the event loop and bounded (RESOLVE_TIMEOUT_SECONDS).
-            target = await resolve_outbound_async(webhook_url, enforce_switch=False)
+            target = await resolve_outbound_async(webhook_url, purpose="callback", enforce_switch=False)
             if not target.ok:
                 logger.warning(
                     "[Heartbeat] report_to=webhook refused for agent=%s: %s",

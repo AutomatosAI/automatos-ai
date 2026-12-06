@@ -64,10 +64,10 @@ def seeded(new_session):
 @pytest.fixture
 def reachable(monkeypatch):
     """hooks.example.com resolves to a public address, at request time and at send time."""
-    async def resolve_async(url, *, enforce_switch=True):
+    async def resolve_async(url, *, purpose="", enforce_switch=True):
         return PUBLIC
 
-    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, enforce_switch=True: PUBLIC)
+    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, purpose="", enforce_switch=True: PUBLIC)
     monkeypatch.setattr("core.security.web_access.resolve_outbound_async", resolve_async)
 
 
@@ -195,7 +195,7 @@ def test_a_callback_to_a_blocked_address_is_refused(url):
 
 def test_a_callback_must_be_https(monkeypatch):
     plain = OutboundTarget(ok=True, reason="", host="hooks.example.com", ip="93.184.216.34", port=80, scheme="http")
-    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, enforce_switch=True: plain)
+    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, purpose="", enforce_switch=True: plain)
     with pytest.raises(rc.CallbackUrlRefused, match="https"):
         rc.check_callback_url("http://hooks.example.com/runs")
 
@@ -206,7 +206,7 @@ def test_a_refused_callback_files_nothing_and_an_accepted_one_rides_the_tickets_
 
     ws, agent_id = seeded
     monkeypatch.setattr("core.security.web_access.resolve_outbound",
-                        lambda url, *, enforce_switch=True: OutboundTarget(ok=False, reason="blocked range"))
+                        lambda url, *, purpose="", enforce_switch=True: OutboundTarget(ok=False, reason="blocked range"))
     with pytest.raises(HTTPException) as refused:
         _run(new_session, ws, agent_id, "https://intranet.example.com/hook")
     s = new_session()
@@ -214,7 +214,7 @@ def test_a_refused_callback_files_nothing_and_an_accepted_one_rides_the_tickets_
     s.close()
     assert refused.value.status_code == 422 and "blocked range" in refused.value.detail and filed == 0
 
-    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, enforce_switch=True: PUBLIC)
+    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, purpose="", enforce_switch=True: PUBLIC)
     answer = _run(new_session, ws, agent_id)
     row = _callback(new_session, answer["task_id"])
     assert answer["callback_url"] == HOOK and (row.url, row.status, row.attempts) == (HOOK, "pending", 0)
@@ -267,7 +267,7 @@ def test_an_address_that_turns_private_by_send_time_is_never_posted_to(seeded, n
     task_id = _run(new_session, ws, agent_id)["task_id"]
     _end(new_session, task_id)
 
-    async def rebound(url, *, enforce_switch=True):
+    async def rebound(url, *, purpose="", enforce_switch=True):
         return OutboundTarget(ok=False, reason="resolves to a blocked range")
 
     monkeypatch.setattr("core.security.web_access.resolve_outbound_async", rebound)

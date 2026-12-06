@@ -151,7 +151,7 @@ def check_callback_url(url: str) -> None:
     """Refuses a URL the platform won't POST to: not https, or resolving to a blocked address."""
     from core.security.web_access import resolve_outbound
 
-    target = resolve_outbound(url, enforce_switch=False)  # a caller's destination, not agent web access
+    target = resolve_outbound(url, purpose="callback", enforce_switch=False)  # a caller's destination, not agent web access
     if not target.ok:
         raise CallbackUrlRefused(f"callback_url refused: {target.reason}")
     if target.scheme != REQUIRED_SCHEME:
@@ -326,7 +326,7 @@ async def _post_once(delivery: Delivery) -> Tuple[Optional[int], Optional[str]]:
     """One signed POST to the address checked just now; (status code, error)."""
     from core.security.web_access import build_pinned_request, resolve_outbound_async
 
-    target = await resolve_outbound_async(delivery.url, enforce_switch=False)
+    target = await resolve_outbound_async(delivery.url, purpose="callback", enforce_switch=False)
     if not target.ok or target.scheme != REQUIRED_SCHEME:
         return None, f"refused: {target.reason or 'not https'}"
     headers = {"Content-Type": "application/json", EVENT_HEADER: EVENT, DELIVERY_HEADER: delivery.delivery_id,

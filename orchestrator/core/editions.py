@@ -193,6 +193,7 @@ class EditionCapabilities:
     calls_theme_revocations: bool
     calls_cloud_sync: bool
     calls_cloud_items: bool
+    calls_composio: bool
     hosted_services_by_setting: bool
     push_needs_consent: bool
     operator_is_user: bool
@@ -228,6 +229,7 @@ _LOCAL = EditionCapabilities(
     calls_theme_revocations=True,
     calls_cloud_sync=True,
     calls_cloud_items=True,
+    calls_composio=True,
     hosted_services_by_setting=False,
     push_needs_consent=True,
     operator_is_user=True,
@@ -263,6 +265,7 @@ _SAAS = EditionCapabilities(
     calls_theme_revocations=False,
     calls_cloud_sync=False,
     calls_cloud_items=False,
+    calls_composio=True,
     hosted_services_by_setting=False,
     push_needs_consent=False,
     operator_is_user=False,
@@ -302,6 +305,7 @@ _ENTERPRISE = EditionCapabilities(
     calls_theme_revocations=False,
     calls_cloud_sync=False,
     calls_cloud_items=False,
+    calls_composio=False,
     hosted_services_by_setting=True,
     push_needs_consent=True,
     operator_is_user=False,
@@ -336,6 +340,7 @@ HOSTED_SERVICE_SETTINGS: Mapping[str, str] = MappingProxyType({
     "calls_theme_revocations": "ENTERPRISE_CALLS_THEME_REVOCATIONS",
     "calls_cloud_sync": "ENTERPRISE_CALLS_CLOUD_SYNC",
     "calls_cloud_items": "ENTERPRISE_CALLS_CLOUD_ITEMS",
+    "calls_composio": "ENTERPRISE_CALLS_COMPOSIO",
 })
 # The forms config.py's other switches read as on ("1", "true", "yes", "on"), and their plain
 # off forms. A setting's value is trimmed and lower-cased first; unset is off.
