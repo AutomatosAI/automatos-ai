@@ -564,7 +564,7 @@ for a host that serves Copilot.
 
 ## Antigravity CLI (PRD-283)
 
-Antigravity (`agy` 1.5.20+, macOS only for now) runs on the hooks tier with your
+Antigravity (`agy` 1.5.20+, macOS and Linux) runs on the hooks tier with your
 own Google account sign-in (`agy` interactively once). API-key mode
 (`modelProvider: "gemini"` in `~/.gemini/antigravity-cli/settings.json`) is
 refused before spawn.
@@ -594,20 +594,24 @@ refused before spawn.
   and checks again after 15 minutes: the host reads no reset time from `agy`.
   An organisation's empty prepaid balance is not a pause: it is an error the
   operator has to fix.
-- **The sandbox.** On macOS, `--sandbox` + `enableTerminalSandbox: true` uses
-  `sandbox-exec` (Seatbelt) and denies `read_file(<plugin_dir>)` plus platform
-  secret paths. `--no-session-sandbox` disables it on an already-isolated host.
-  Linux and Windows stay gated (`antigravity_platform_unverified`) until
-  their plugin discovery and sandbox are verified (PRD-283 S2.2).
+- **The sandbox.** `--sandbox` + `enableTerminalSandbox: true` denies
+  `read_file(<plugin_dir>)` plus platform secret paths. On macOS it uses
+  `sandbox-exec` (Seatbelt); on Linux `agy` runs its own built-in `exebox`
+  unprivileged user-namespace sandbox (no `bwrap` or `socat` needed, though
+  Ubuntu 24.04+ with `kernel.apparmor_restrict_unprivileged_userns = 1` needs
+  an AppArmor profile granting `userns` to the `agy` binary or setting that
+  sysctl to `0`). `--no-session-sandbox` disables it on an already-isolated
+  host. Native Windows stays gated (`antigravity_platform_unverified`) until
+  its sandbox, ConPTY, and ACLs are verified (PRD-283 S2.2).
 
 | Code | When | What to do |
 |---|---|---|
-| `antigravity_platform_unverified` | Host OS is not macOS | Run the host on macOS: Linux and Windows are not verified yet |
+| `antigravity_platform_unverified` | Host OS is not macOS or Linux | Run the host on macOS or Linux (WSL2 may work on Windows, not yet verified): native Windows is not verified yet |
 | `antigravity_missing` | No `agy` on your PATH | Install Antigravity CLI (`brew install --cask antigravity-cli` or installer) |
 | `antigravity_too_old` | Older than 1.5.20 | Update `agy` |
 | `antigravity_api_key_mode` | `settings.json` sets `modelProvider: "gemini"` | Switch back to Google account sign-in |
 | `antigravity_not_logged_in` | No `~/.gemini/antigravity-cli/installation_id` | Run `agy` once and sign in |
-| `antigravity_sandbox_unavailable` | Sandboxing enabled and `sandbox-exec` missing | Install Xcode Command Line Tools, or use `--no-session-sandbox` on an isolated host |
+| `antigravity_sandbox_unavailable` | Sandboxing enabled and OS prerequisites missing | macOS: install Xcode Command Line Tools (`sandbox-exec`). Linux: enable unprivileged user namespaces (on Ubuntu 24.04+, add an AppArmor `userns` profile for `agy` or set `kernel.apparmor_restrict_unprivileged_userns=0`). Or pass `--no-session-sandbox` on an isolated host |
 
 ## Review, and where held commands appear
 
