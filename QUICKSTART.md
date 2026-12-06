@@ -314,6 +314,8 @@ install is reachable, then put TLS in front.
    It prints the code (it works once, for ten minutes) and its pairing link.
    For App Review, `--review --ttl-hours N` mints one code that lasts N hours (at most 336,
    two weeks); it still works once, and minting it is written to the audit log.
+   `--workspace-id <uuid>` or `--workspace-slug <slug>` pairs the device to another
+   workspace on this install instead of the default one.
 4. **Pair phones from Studio.** **Settings → Phones & devices → Get a pairing
    code** shows a code, its ten-minute countdown and the pairing link; enter the
    code in Automatos Go. Another browser opens the web address and enters a code

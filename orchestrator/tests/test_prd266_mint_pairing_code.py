@@ -467,37 +467,31 @@ def test_soft_deleted_workspace_fails_cleanly(db_session, paired, by_slug):
     assert paired.session.closes == 1
 
 
+@pytest.mark.parametrize("state", [{"is_active": False}, {"paused_at": datetime.now(timezone.utc)}])
 @pytest.mark.parametrize("by_slug", [False, True])
-def test_inactive_workspace_fails_cleanly(db_session, paired, by_slug):
-    slug = f"inactive-ws-{uuid.uuid4().hex[:8]}"
-    ws_id = _seed_workspace(db_session, name="Inactive WS", slug=slug, is_active=False)
+def test_a_paused_or_inactive_workspace_mints_as_the_device_lane_admits_it(db_session, paired, by_slug, state):
+    """The device lane lets the operator (an admin) into a paused workspace and never reads is_active."""
+    slug = f"held-ws-{uuid.uuid4().hex[:8]}"
+    ws_id = _seed_workspace(db_session, name="Held WS", slug=slug, **state)
     flag, value = ("--workspace-slug", slug) if by_slug else ("--workspace-id", str(ws_id))
 
     exit_code, out, err = _run(flag, value)
 
-    assert (exit_code, out) == (script.EXIT_FAILED, "")
-    assert "inactive" in err.lower()
-    assert _rows(db_session, paired, workspace_id=ws_id) == []
-    assert paired.session.closes == 1
+    assert (exit_code, err) == (script.EXIT_OK, "")
+    assert f"Workspace:    Held WS ({ws_id})" in out
+    assert len(_rows(db_session, paired, workspace_id=ws_id)) == 1
 
 
-@pytest.mark.parametrize("by_slug", [False, True])
-def test_paused_workspace_fails_cleanly(db_session, paired, by_slug):
-    slug = f"paused-ws-{uuid.uuid4().hex[:8]}"
-    ws_id = _seed_workspace(
-        db_session,
-        name="Paused WS",
-        slug=slug,
-        paused_at=datetime.now(timezone.utc),
-    )
-    flag, value = ("--workspace-slug", slug) if by_slug else ("--workspace-id", str(ws_id))
+def test_a_deleted_default_workspace_is_refused_like_a_named_one(db_session, paired):
+    db_session.execute(text("UPDATE workspaces SET deleted_at = now() WHERE id = CAST(:id AS uuid)"),
+                       {"id": str(paired.workspace_id)})
+    db_session.flush()
 
-    exit_code, out, err = _run(flag, value)
+    exit_code, out, err = _run()
 
     assert (exit_code, out) == (script.EXIT_FAILED, "")
-    assert "paused" in err.lower()
-    assert _rows(db_session, paired, workspace_id=ws_id) == []
-    assert paired.session.closes == 1
+    assert "deleted" in err.lower() and str(paired.workspace_id) in err
+    assert _rows(db_session, paired) == []
 
 
 def test_ambiguous_workspace_slug_fails_and_suggests_workspace_id(db_session, paired):
@@ -508,7 +502,7 @@ def test_ambiguous_workspace_slug_fails_and_suggests_workspace_id(db_session, pa
     exit_code, out, err = _run("--workspace-slug", slug)
 
     assert (exit_code, out) == (script.EXIT_FAILED, "")
-    assert "--workspace-id" in err
+    assert "--workspace-id" in err and str(ws_a) in err and str(ws_b) in err
     assert _rows(db_session, paired, workspace_id=ws_a) == []
     assert _rows(db_session, paired, workspace_id=ws_b) == []
     assert paired.session.closes == 1

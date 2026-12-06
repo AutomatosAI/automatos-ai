@@ -15,10 +15,16 @@ is no request here to read a base URL from (K15). ``--name`` labels the device u
 with a name of its own. Once a browser is paired, it mints codes from Settings → Phones &
 devices.
 
-``--workspace-id UUID`` and ``--workspace-slug SLUG`` (mutually exclusive) target a specific
-active, non-deleted, non-paused local workspace instead of ``DEFAULT_WORKSPACE_ID``, so an
-operator running multiple workspaces on one local install can pair a browser or phone to a
-secondary workspace. When neither is given, ``DEFAULT_WORKSPACE_ID`` is used unchanged.
+``--workspace-id UUID`` and ``--workspace-slug SLUG`` (mutually exclusive) pair the device to
+another workspace on the same install instead of ``DEFAULT_WORKSPACE_ID``. Every target, the
+default included, must exist and not be deleted: the device lane's own rule
+(``core.auth.hybrid._workspace_exists``), reused so a code is never minted for a workspace the
+lane would refuse, nor refused for one it would take. A paused workspace is not refused: the
+lane lets an admin into one, and the operator is an admin.
+
+The flag chooses the device's working workspace, not a narrower access level. A console-minted
+device is the local operator, ``super_admin`` (``core.auth.device``): a request naming another
+workspace is 403, but install-wide routes answer it as they answer the operator anywhere.
 
 ``--review --ttl-hours N`` (D13) mints App Review's code: one code, single-use like every
 other, that lasts N hours (1 to ``REVIEW_CODE_MAX_HOURS``, two weeks) so the reviewer can pair
@@ -32,7 +38,7 @@ install, which has no operator (each person pairs their own phone from Settings)
 ``DEFAULT_WORKSPACE_ID`` (unless an explicit workspace flag is passed), on invalid CLI flags,
 and on a local install that is not in paired mode, saying how to turn it on:
 ``POST /api/v1/mobile/pair`` answers only in paired mode, so a code minted there could never
-be used. Exit 1 when the requested workspace is missing/deleted/inactive/paused/ambiguous,
+be used. Exit 1 when the requested workspace is missing, deleted or (by slug) ambiguous,
 the operator's row is missing, or the database fails. A database error is printed by its type
 only, because its text carries the statement's bound parameters (the code's hash among them);
 the code itself is printed once, to this console, and never logged.
@@ -44,7 +50,7 @@ import argparse
 from dataclasses import dataclass
 import os
 import sys
-from typing import Any, Mapping, Optional, Sequence, TextIO, Tuple
+from typing import Optional, Sequence, TextIO, Tuple
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -80,13 +86,8 @@ REVIEW_CODE_SOURCE = "console"
 WORKSPACE_SLUG_MAX_LENGTH = 255
 
 _WORKSPACE_NAME_BY_ID = text("SELECT name FROM workspaces WHERE id = :id LIMIT 1")
-_WORKSPACE_BY_ID = text(
-    "SELECT id, name, slug, is_active, paused_at, deleted_at "
-    "FROM workspaces WHERE id = :id LIMIT 1"
-)
 _WORKSPACES_BY_SLUG = text(
-    "SELECT id, name, slug, is_active, paused_at, deleted_at "
-    "FROM workspaces WHERE slug = :slug ORDER BY created_at ASC"
+    "SELECT id, deleted_at FROM workspaces WHERE slug = :slug ORDER BY created_at ASC"
 )
 
 SAAS_REFUSAL = (
@@ -114,10 +115,8 @@ INVALID_WORKSPACE_ID = "--workspace-id must be a valid UUID"
 INVALID_WORKSPACE_SLUG = f"--workspace-slug must be 1 to {WORKSPACE_SLUG_MAX_LENGTH} characters"
 WORKSPACE_NOT_FOUND = "Workspace not found: {target}. Nothing was written."
 WORKSPACE_DELETED = "Workspace {target} is deleted and cannot be paired. Nothing was written."
-WORKSPACE_INACTIVE = "Workspace {target} is inactive and cannot be paired. Nothing was written."
-WORKSPACE_PAUSED = "Workspace {target} is paused and cannot be paired. Nothing was written."
 WORKSPACE_SLUG_AMBIGUOUS = (
-    "Multiple workspaces match slug '{slug}'; pass --workspace-id instead. Nothing was written."
+    "Workspaces {ids} all have slug '{slug}'; pass --workspace-id with one of them. Nothing was written."
 )
 WORKSPACE_LINE = "Workspace:    {workspace}\n"
 REPORT = (
@@ -233,37 +232,32 @@ def refusal(has_explicit_workspace: bool = False) -> Optional[str]:
     return None
 
 
-def _assert_target_workspace_usable(row: Mapping[str, Any], target_label: str) -> TargetWorkspace:
-    """Confirm a fetched workspace row is active, unpaused, and not soft-deleted."""
-    ws_id = UUID(str(row["id"]))
-    name = row["name"]
-    label = f"'{name}' ({ws_id})" if name else target_label
-    if row["deleted_at"] is not None:
-        raise WorkspaceUnavailable(WORKSPACE_DELETED.format(target=label))
-    if row["is_active"] is False:
-        raise WorkspaceUnavailable(WORKSPACE_INACTIVE.format(target=label))
-    if row["paused_at"] is not None:
-        raise WorkspaceUnavailable(WORKSPACE_PAUSED.format(target=label))
-    return TargetWorkspace(id=ws_id, name=name)
-
-
 def _resolve_workspace_by_id(db: Session, workspace_id: UUID) -> TargetWorkspace:
-    row = db.execute(_WORKSPACE_BY_ID, {"id": str(workspace_id)}).mappings().first()
+    """``workspace_id`` as the target, refused when missing or deleted (the device lane's rule)."""
+    from core.auth import hybrid  # at call time, as core.auth.device imports it
+
+    row = db.execute(_WORKSPACE_NAME_BY_ID, {"id": str(workspace_id)}).fetchone()
     if row is None:
         raise WorkspaceUnavailable(WORKSPACE_NOT_FOUND.format(target=workspace_id))
-    return _assert_target_workspace_usable(row, str(workspace_id))
+    name = row[0]
+    if not hybrid._workspace_exists(db, workspace_id):
+        label = f"'{name}' ({workspace_id})" if name else str(workspace_id)
+        raise WorkspaceUnavailable(WORKSPACE_DELETED.format(target=label))
+    return TargetWorkspace(id=workspace_id, name=name)
 
 
 def _resolve_workspace_by_slug(db: Session, slug: str) -> TargetWorkspace:
+    """The one live workspace with ``slug``; a deleted twin is passed over, two live ones refused."""
     rows = db.execute(_WORKSPACES_BY_SLUG, {"slug": slug}).mappings().all()
     if not rows:
         raise WorkspaceUnavailable(WORKSPACE_NOT_FOUND.format(target=f"slug '{slug}'"))
-    live = [row for row in rows if row["deleted_at"] is None]
+    live = [UUID(str(row["id"])) for row in rows if row["deleted_at"] is None]
     if not live:
         raise WorkspaceUnavailable(WORKSPACE_DELETED.format(target=f"slug '{slug}'"))
     if len(live) > 1:
-        raise WorkspaceUnavailable(WORKSPACE_SLUG_AMBIGUOUS.format(slug=slug))
-    return _assert_target_workspace_usable(live[0], f"slug '{slug}'")
+        ids = ", ".join(str(ws_id) for ws_id in live)
+        raise WorkspaceUnavailable(WORKSPACE_SLUG_AMBIGUOUS.format(ids=ids, slug=slug))
+    return _resolve_workspace_by_id(db, live[0])
 
 
 def _resolve_target_workspace(
@@ -271,14 +265,10 @@ def _resolve_target_workspace(
     workspace_id: Optional[UUID] = None,
     workspace_slug: Optional[str] = None,
 ) -> TargetWorkspace:
-    """Resolve the target workspace from CLI flags, or ``DEFAULT_WORKSPACE_ID`` when omitted."""
-    if workspace_id is not None:
-        return _resolve_workspace_by_id(db, workspace_id)
+    """The flags' workspace, else ``DEFAULT_WORKSPACE_ID``, each held to the same rule."""
     if workspace_slug is not None:
         return _resolve_workspace_by_slug(db, workspace_slug)
-    default_id = _workspace_id()
-    row = db.execute(_WORKSPACE_NAME_BY_ID, {"id": str(default_id)}).fetchone()
-    return TargetWorkspace(id=default_id, name=row[0] if row else None)
+    return _resolve_workspace_by_id(db, workspace_id if workspace_id is not None else _workspace_id())
 
 
 def _operator_pk(db: Session, workspace_id: UUID) -> int:
@@ -339,26 +329,18 @@ def mint(
     name: Optional[str] = None,
     ttl_hours: Optional[int] = None,
     workspace_id: Optional[UUID] = None,
-) -> pairing.PairingCode:
-    """Mint and commit a code for the local operator in ``workspace_id`` (default ``DEFAULT_WORKSPACE_ID``).
+    workspace_slug: Optional[str] = None,
+) -> Tuple[TargetWorkspace, pairing.PairingCode]:
+    """Resolve the target workspace, then mint and commit a code for the local operator in it.
 
+    The target is ``workspace_id`` or ``workspace_slug`` when given, else ``DEFAULT_WORKSPACE_ID``.
     ``ttl_hours`` (``--review``) makes it App Review's code: it lasts that many hours, and its
     audit row is committed with it. Without it the code lasts ``PAIRING_CODE_TTL_SECONDS``.
     A database error rolls back and is re-raised for ``main`` to report by its type.
     """
-    target_id = workspace_id if workspace_id is not None else _workspace_id()
     try:
-        return _mint_code(db, target_id, name=name, ttl_hours=ttl_hours)
-    except SQLAlchemyError:
-        db.rollback()
-        raise
-
-
-def _resolve_and_mint(db: Session, args: argparse.Namespace) -> Tuple[TargetWorkspace, pairing.PairingCode]:
-    try:
-        target = _resolve_target_workspace(db, args.workspace_id, args.workspace_slug)
-        issued = _mint_code(db, target.id, name=args.name, ttl_hours=args.ttl_hours)
-        return target, issued
+        target = _resolve_target_workspace(db, workspace_id, workspace_slug)
+        return target, _mint_code(db, target.id, name=name, ttl_hours=ttl_hours)
     except SQLAlchemyError:
         db.rollback()
         raise
@@ -413,7 +395,7 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout, err: Te
         return EXIT_REFUSED
     db = SessionLocal()
     try:
-        target, issued = _resolve_and_mint(db, args)
+        target, issued = mint(db, args.name, args.ttl_hours, args.workspace_id, args.workspace_slug)
     except (WorkspaceUnavailable, OperatorMissing, MobileUrlError, ReviewAuditFailed) as failure:
         print(str(failure), file=err)
         return EXIT_FAILED
