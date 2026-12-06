@@ -23,6 +23,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.credentials.drivers.oauth2_pkce import (
     OAuth2DriverError,
+    OAuthScopeIsolationError,
     OAuthStateError,
     exchange_authorization_code,
     issue_authorization_url,
@@ -48,7 +49,7 @@ class OAuthCallbackRequest(BaseModel):
 def allowed_redirect_uris() -> List[str]:
     """Exact allowlist of OAuth callback URLs derived from ``config.FRONTEND_URL``."""
     base = (getattr(config, "FRONTEND_URL", "") or "http://localhost:3000").strip().rstrip("/")
-    return [f"{base}/tools/oauth/callback", f"{base}/api/connectors/oauth/callback"]
+    return [f"{base}/tools/oauth/callback"]
 
 
 def _load_workspace_credential(db: Session, workspace_id: Any, credential_id: int) -> Credential:
@@ -94,6 +95,7 @@ def start_oauth_flow(
             redirect_uri=body.redirect_uri,
             scopes=str(cred_data.get("scopes") or ""),
             allowed_redirect_uris=allowed_redirect_uris(),
+            db=db,
         )
     except OAuth2DriverError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -122,6 +124,8 @@ async def complete_oauth_callback(
             code=body.code,
             state=body.state,
         )
+    except OAuthScopeIsolationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except OAuthStateError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except OAuth2DriverError as exc:

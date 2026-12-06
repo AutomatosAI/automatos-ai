@@ -137,9 +137,24 @@ async def test_github_app_single_repo_ghes_cache_and_workflows_refusal(rsa_keypa
             private_key_pem=priv_pem,
             installation_id="999",
             repository="acme/other-repo",
+            permissions={"issues": "read"},
             allowed_repositories="acme/demo-app",
             transport=transport,
         )
+
+    # Refuses missing permissions or missing repository (unless explicit metadata:read discovery)
+    with pytest.raises(github_app.GitHubAppError, match="non-empty"):
+        await github_app.mint_installation_token(
+            app_id="101", private_key_pem=priv_pem, installation_id="999",
+            repository="acme/demo-app", permissions={}, transport=transport,
+        )
+    with pytest.raises(github_app.GitHubAppError, match="specific repository"):
+        await github_app.mint_installation_token(
+            app_id="101", private_key_pem=priv_pem, installation_id="999",
+            permissions={"issues": "read"}, transport=transport,
+        )
+    with pytest.raises(github_app.GitHubAppError, match="query"):
+        github_app.normalize_api_base_url("https://api.github.com?evil=1")
 
     # Custom GHES api_base_url + single-repo + minimal permissions + audit + <=45min cache
     minted = await github_app.mint_installation_token(
@@ -193,6 +208,8 @@ async def test_github_app_audit_fail_closed_and_revocation_marks_expired(rsa_key
             app_id="101",
             private_key_pem=priv_pem,
             installation_id="999",
+            repository="acme/demo-app",
+            permissions={"issues": "read"},
             transport=ok_transport,
             db=failing_db,
             credential=cred,
@@ -212,6 +229,8 @@ async def test_github_app_audit_fail_closed_and_revocation_marks_expired(rsa_key
             app_id="101",
             private_key_pem=priv_pem,
             installation_id="999",
+            repository="acme/demo-app",
+            permissions={"issues": "read"},
             transport=revoked_transport,
             db=ok_db,
             credential=cred,
@@ -219,6 +238,23 @@ async def test_github_app_audit_fail_closed_and_revocation_marks_expired(rsa_key
         )
     assert cred.test_status == "expired"
     assert notified == [(ws_id, "github")]
+
+    # Unexpected workflows permission in GitHub response triggers DELETE /installation/token before raising
+    deleted_tokens = []
+
+    def _wf_handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "DELETE" and req.url.path.endswith("/installation/token"):
+            deleted_tokens.append(req.headers.get("Authorization"))
+            return httpx.Response(204)
+        return httpx.Response(201, json={"token": "ghs_bad_wf", "expires_at": exp, "permissions": {"workflows": "write"}})
+
+    with pytest.raises(github_app.GitHubAppError, match="workflows"):
+        await github_app.mint_installation_token(
+            app_id="101", private_key_pem=priv_pem, installation_id="999",
+            repository="acme/demo-app", permissions={"issues": "read"},
+            transport=httpx.MockTransport(_wf_handler),
+        )
+    assert deleted_tokens == ["Bearer ghs_bad_wf"]
 
 
 def test_oauth2_pkce_state_binding_single_use_and_redirect_allowlist():
@@ -252,9 +288,11 @@ def test_oauth2_pkce_state_binding_single_use_and_redirect_allowlist():
     assert qs["code_challenge_method"] == ["S256"]
     assert qs["state"] == [started.state]
 
-    # Wrong user fails AND burns the state (single-use)
+    # Wrong user fails WITHOUT burning the legitimate owner's state; owner consumes once, replay fails.
     with pytest.raises(oauth2_pkce.OAuthStateError):
         oauth2_pkce.consume_state(started.state, workspace_id=ws_id, user_id="user-b")
+    consumed_ok = oauth2_pkce.consume_state(started.state, workspace_id=ws_id, user_id="user-a")
+    assert consumed_ok.credential_id == 5
     with pytest.raises(oauth2_pkce.OAuthStateError):
         oauth2_pkce.consume_state(started.state, workspace_id=ws_id, user_id="user-a")
 
@@ -327,3 +365,65 @@ async def test_oauth2_scope_isolation_refresh_and_invalid_grant(monkeypatch):
         )
     assert cred.test_status == "expired"
     assert notified == [(ws_id, "linear")]
+
+    # invalid_client does NOT mark credential expired (raises transient OAuth2DriverError)
+    cred.test_status = "passed"
+    client_err_transport = httpx.MockTransport(lambda _req: httpx.Response(401, json={"error": "invalid_client"}))
+    with pytest.raises(oauth2_pkce.OAuth2DriverError) as exc_ce:
+        await oauth2_pkce.get_or_refresh_access_token(
+            db, credential=cred, workspace_id=ws_id, acting_user_id="user-owner", transport=client_err_transport,
+        )
+    assert not isinstance(exc_ce.value, oauth2_pkce.OAuthTokenExpiredError)
+    assert cred.test_status == "passed"
+
+
+@pytest.mark.asyncio
+async def test_oauth2_concurrent_refresh_does_not_deadlock_and_runs_once():
+    import asyncio
+
+    enc = get_encryption_service()
+    ws_id = uuid4()
+    past = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    payload = {
+        "provider": "linear", "client_id": "cid-1", "token_url": "https://api.linear.app/oauth/token",
+        "scope_kind": "workspace", "access_token": "old", "refresh_token": "ref-1", "expires_at": past,
+    }
+    cred = SimpleNamespace(id=99, encrypted_data=enc.encrypt_dict(payload), test_status="passed", test_message="")
+    db = _RecordingDB()
+    refresh_calls = 0
+
+    async def _slow_refresh(_req: httpx.Request) -> httpx.Response:
+        nonlocal refresh_calls
+        refresh_calls += 1
+        await asyncio.sleep(0.05)
+        return httpx.Response(200, json={"access_token": "single-fresh", "refresh_token": "ref-2", "expires_in": 3600})
+
+    transport = httpx.MockTransport(_slow_refresh)
+    t1, t2 = await asyncio.gather(
+        oauth2_pkce.get_or_refresh_access_token(db, credential=cred, workspace_id=ws_id, transport=transport),
+        oauth2_pkce.get_or_refresh_access_token(db, credential=cred, workspace_id=ws_id, transport=transport),
+    )
+    assert t1 == "single-fresh" and t2 == "single-fresh"
+    assert refresh_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_oauth2_personal_scope_takeover_refused():
+    enc = get_encryption_service()
+    ws_id = uuid4()
+    payload = {
+        "provider": "linear", "client_id": "cid-1", "token_url": "https://api.linear.app/oauth/token",
+        "scope_kind": "user", "owner_user_id": "user-owner",
+    }
+    cred = SimpleNamespace(id=105, encrypted_data=enc.encrypt_dict(payload), test_status="passed", test_message="")
+    started = oauth2_pkce.issue_authorization_url(
+        workspace_id=ws_id, user_id="user-attacker", credential_id=105,
+        authorize_url="https://provider.example/oauth/authorize", client_id="cid-1",
+        redirect_uri="https://app.automatos.test/tools/oauth/callback", scopes="read",
+        allowed_redirect_uris=["https://app.automatos.test/tools/oauth/callback"],
+    )
+    with pytest.raises(oauth2_pkce.OAuthScopeIsolationError):
+        await oauth2_pkce.exchange_authorization_code(
+            _RecordingDB(), credential=cred, workspace_id=ws_id,
+            user_id="user-attacker", code="code-1", state=started.state,
+        )

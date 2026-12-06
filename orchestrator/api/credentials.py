@@ -484,6 +484,9 @@ async def get_credential(
         try:
             decrypted = store.encryption_service.decrypt_dict(cred.encrypted_data)
             field_names = list(decrypted.keys())
+            if cred_type.name == "oauth2_app_connection":
+                from core.credentials.drivers.oauth2_pkce import OAUTH_REDACTED_FIELDS
+                decrypted = {k: v for k, v in decrypted.items() if k not in OAUTH_REDACTED_FIELDS}
         except Exception:
             field_names = []
             decrypted = {}

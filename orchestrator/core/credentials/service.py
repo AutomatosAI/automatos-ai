@@ -153,8 +153,15 @@ class CredentialStore:
         if not cred_type:
             raise CredentialValidationError(f"Credential type {credential_data.credential_type_id} not found")
         
+        # Strip driver-managed OAuth fields on create so callers cannot spoof owner_user_id/tokens.
+        payload_data = dict(credential_data.credential_data)
+        if cred_type.name == "oauth2_app_connection":
+            from core.credentials.drivers.oauth2_pkce import OAUTH_DRIVER_MANAGED_FIELDS
+            for protected_key in OAUTH_DRIVER_MANAGED_FIELDS:
+                payload_data.pop(protected_key, None)
+
         # Validate required fields
-        self._validate_credential_data(credential_data.credential_data, cred_type.schema_definition)
+        self._validate_credential_data(payload_data, cred_type.schema_definition)
         
         # Check for duplicate name in same environment + workspace
         dup_filters = [
@@ -173,7 +180,7 @@ class CredentialStore:
         
         # Encrypt credential data
         try:
-            encrypted_data = self.encryption_service.encrypt_dict(credential_data.credential_data)
+            encrypted_data = self.encryption_service.encrypt_dict(payload_data)
         except Exception as e:
             logger.error(f"Failed to encrypt credential data: {e}")
             raise EncryptionKeyError(f"Encryption failed: {e}")
@@ -327,8 +334,16 @@ class CredentialStore:
         
         # Update credential data (requires re-encryption)
         if update_data.credential_data is not None:
-            self._validate_credential_data(update_data.credential_data, cred_type.schema_definition)
-            encrypted_data = self.encryption_service.encrypt_dict(update_data.credential_data)
+            merged_data = dict(update_data.credential_data)
+            if cred_type.name == "oauth2_app_connection":
+                from core.credentials.drivers.oauth2_pkce import OAUTH_DRIVER_MANAGED_FIELDS
+                existing_data = self.encryption_service.decrypt_dict(credential.encrypted_data)
+                for protected_key in OAUTH_DRIVER_MANAGED_FIELDS:
+                    merged_data.pop(protected_key, None)
+                    if protected_key in existing_data:
+                        merged_data[protected_key] = existing_data[protected_key]
+            self._validate_credential_data(merged_data, cred_type.schema_definition)
+            encrypted_data = self.encryption_service.encrypt_dict(merged_data)
             credential.encrypted_data = encrypted_data
             credential.test_status = 'not_tested'  # Reset test status
             changes['credential_data'] = 'updated'
