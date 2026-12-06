@@ -1,20 +1,21 @@
 """Declarative ``automatos-signal/v1`` mapper and durable webhook processor (PRD-295 S2.4).
 
 Enterprise governance boundary (§5.3 / §5.4):
-- In ``AUTH_EDITION=enterprise`` (and by default everywhere), external signals ONLY create/update
-  a human-triaged Board Ticket (fenced untrusted summary). External webhook payloads NEVER
-  auto-start agents or Playbooks in enterprise edition.
+- Where ``editions.current().allows_autonomous_webhook_triggers`` is False (``enterprise``),
+  external signals ONLY create/update a human-triaged Board Ticket (fenced untrusted summary).
+  External webhook payloads NEVER auto-start agents or Playbooks in enterprise edition.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional
 from uuid import UUID
 
-from config import config
+from core import editions
 from core.jobs.registry import job_handler
 from core.models.connector_webhooks import (
     STATUS_FAILED,
@@ -27,6 +28,21 @@ logger = logging.getLogger(__name__)
 
 SIGNAL_SCHEMA = "automatos-signal/v1"
 PROCESS_WEBHOOK_JOB_KIND = "connectors.process_webhook"
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+# Actionable GitHub signal kinds that warrant filing a human-triaged Board Ticket.
+ACTIONABLE_GITHUB_KINDS = frozenset({
+    "github.issues.opened",
+    "github.issues.reopened",
+    "github.pull_request.opened",
+    "github.pull_request.reopened",
+    "github.check_suite.completed",
+    "github.workflow_run.completed",
+})
+
+
+def _clean_title(raw: str) -> str:
+    return _CTRL_RE.sub(" ", str(raw or "")).strip()
 
 
 def map_to_signal(
@@ -47,7 +63,7 @@ def map_to_signal(
         "schema": SIGNAL_SCHEMA,
         "source": prov,
         "kind": f"{prov}.{ev}" + (f".{action}" if action else ""),
-        "subject": subject,
+        "subject": _clean_title(subject),
         "severity": severity,
         "dedup_key": f"{prov}:{delivery_id}",
         "payload": {
@@ -69,12 +85,12 @@ def _extract_subject_and_severity(
     if prov == "github" and ev == "issues" and isinstance(payload.get("issue"), Mapping):
         issue = payload["issue"]
         num = issue.get("number")
-        title = str(issue.get("title") or "").strip()[:180]
+        title = _clean_title(str(issue.get("title") or ""))[:180]
         return f"{repo or 'github'}#{num}: {title}", "info", str(issue.get("body") or "")[:1500]
     if prov == "github" and ev == "pull_request" and isinstance(payload.get("pull_request"), Mapping):
         pr = payload["pull_request"]
         num = pr.get("number")
-        title = str(pr.get("title") or "").strip()[:180]
+        title = _clean_title(str(pr.get("title") or ""))[:180]
         return f"{repo or 'github'} PR #{num}: {title}", "info", str(pr.get("body") or "")[:1500]
     if prov == "github" and ev in ("check_suite", "workflow_run"):
         obj = payload.get(ev) if isinstance(payload.get(ev), Mapping) else {}
@@ -85,14 +101,25 @@ def _extract_subject_and_severity(
     return f"{prov}:{ev}" + (f" ({action})" if action else ""), "info", text_summary
 
 
+def is_actionable_signal(signal: Mapping[str, Any]) -> bool:
+    """Filter out noisy non-actionable webhook events (e.g. GitHub ping or green check runs)."""
+    source = str(signal.get("source") or "").lower()
+    kind = str(signal.get("kind") or "").lower()
+    if source == "github":
+        if kind not in ACTIONABLE_GITHUB_KINDS:
+            return False
+        if kind in ("github.check_suite.completed", "github.workflow_run.completed"):
+            return str(signal.get("severity") or "") == "high"
+    return True
+
+
 def allows_autonomous_webhook_triggers() -> bool:
     """PRD-295 §5.3: external webhooks NEVER auto-trigger Playbooks/agents in enterprise edition."""
-    edition = (getattr(config, "AUTH_EDITION", "saas") or "saas").strip().lower()
-    return edition != "enterprise"
+    return bool(editions.current().allows_autonomous_webhook_triggers)
 
 
 def create_triage_ticket_for_signal(db: Any, workspace_id: Any, signal: Mapping[str, Any]) -> Optional[int]:
-    """Create a human-triaged Board Ticket for an external signal with fenced untrusted content."""
+    """Create a human-triaged Board Ticket in ``inbox`` with fenced untrusted content."""
     from core.models.core import BoardTask
 
     fenced_body = fence_external_tool_output(
@@ -100,12 +127,16 @@ def create_triage_ticket_for_signal(db: Any, workspace_id: Any, signal: Mapping[
         source=f"webhook:{signal.get('source', 'external')}",
         tool_name=str(signal.get("kind") or "signal"),
     )
+    title = _clean_title(f"[Signal] {str(signal.get('subject') or 'External event')}")[:240]
     task = BoardTask(
         workspace_id=workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id)),
-        title=f"[Signal] {str(signal.get('subject') or 'External event')}"[:240],
+        title=title,
         description=fenced_body,
-        status="backlog",
+        status="inbox",
         priority="high" if signal.get("severity") == "high" else "medium",
+        source_type="signal",
+        created_by_type="system",
+        review_mode="human",
     )
     db.add(task)
     db.flush()
@@ -128,7 +159,8 @@ def process_webhook_event_sync(db: Any, event_id: str) -> Dict[str, Any]:
             row.payload_json if isinstance(row.payload_json, Mapping) else {},
             delivery_id=row.delivery_id,
         )
-        ticket_id = create_triage_ticket_for_signal(db, row.workspace_id, signal)
+        actionable = is_actionable_signal(signal)
+        ticket_id = create_triage_ticket_for_signal(db, row.workspace_id, signal) if actionable else None
         row.signal_json = signal
         row.status = STATUS_PROCESSED
         row.error_message = None
@@ -136,6 +168,7 @@ def process_webhook_event_sync(db: Any, event_id: str) -> Dict[str, Any]:
         db.commit()
         return {
             "processed": True,
+            "ignored": not actionable,
             "ticket_id": ticket_id,
             "routing_mode": "ticket_only" if not allows_autonomous_webhook_triggers() else "ticket_default",
             "signal_kind": signal["kind"],

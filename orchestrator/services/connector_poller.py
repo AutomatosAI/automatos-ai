@@ -98,6 +98,48 @@ def persist_and_enqueue_event(
         return False, None
 
 
+async def _ingest_delivery_item(
+    db: Any,
+    item: Mapping[str, Any],
+    *,
+    base: str,
+    headers: Mapping[str, str],
+    credential: Any,
+    expected_inst_id: Optional[str],
+    existing: set[str],
+    only_failed: bool,
+    transport: Optional[httpx.AsyncBaseTransport],
+) -> str:
+    """Return ``'ingested'``, ``'skipped'``, or ``'failed'`` for one GitHub hook delivery item."""
+    if expected_inst_id is not None and item.get("installation_id") is not None:
+        if str(item.get("installation_id")) != expected_inst_id:
+            return "skipped"
+    guid = str(item.get("guid") or item.get("id") or "").strip()
+    if not guid or guid in existing:
+        return "skipped"
+    status_code = int(item.get("status_code") or 0)
+    if only_failed and 200 <= status_code < 300:
+        return "skipped"
+    detail_resp = await _pinned_get(f"{base}/app/hook/deliveries/{item['id']}", headers, transport)
+    if not 200 <= detail_resp.status_code < 300:
+        return "failed"
+    detail = detail_resp.json()
+    req_payload = (detail.get("request") or {}).get("payload") if isinstance(detail, Mapping) else {}
+    inserted, _ = persist_and_enqueue_event(
+        db,
+        workspace_id=credential.workspace_id,
+        connection_id=credential.id,
+        delivery_id=guid,
+        provider="github",
+        event_type=str(item.get("event") or "unknown"),
+        payload=req_payload if isinstance(req_payload, Mapping) else {},
+    )
+    if inserted:
+        existing.add(guid)
+        return "ingested"
+    return "skipped"
+
+
 async def reconcile_github_app_deliveries(
     db: Any,
     *,
@@ -106,7 +148,7 @@ async def reconcile_github_app_deliveries(
     only_failed: bool = False,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> Dict[str, Any]:
-    """Poll ``GET /app/hook/deliveries`` and ingest any missed or failed deliveries."""
+    """Poll ``GET /app/hook/deliveries`` and ingest any missed or failed deliveries for this installation."""
     base = normalize_api_base_url(cred_fields.get("api_base_url"))
     app_jwt = build_app_jwt(str(cred_fields["app_id"]), str(cred_fields["private_key_pem"]))
     headers = {
@@ -118,44 +160,34 @@ async def reconcile_github_app_deliveries(
     resp = await _pinned_get(f"{base}/app/hook/deliveries?per_page=50", headers, transport)
     if not 200 <= resp.status_code < 300:
         raise RuntimeError(f"GitHub hook deliveries list failed (HTTP {resp.status_code}).")
-    deliveries = resp.json() if isinstance(resp.json(), list) else []
-
-    existing = {
-        row[0]
-        for row in db.query(ConnectorWebhookEvent.delivery_id)
-        .filter(ConnectorWebhookEvent.connection_id == credential.id)
-        .all()
-    }
-    ingested = 0
-    skipped = 0
+    raw_list = resp.json()
+    deliveries = [d for d in (raw_list if isinstance(raw_list, list) else []) if isinstance(d, Mapping)]
+    batch_guids = [str(d.get("guid") or d.get("id") or "").strip() for d in deliveries]
+    batch_guids = [g for g in batch_guids if g]
+    existing = (
+        {
+            row[0]
+            for row in db.query(ConnectorWebhookEvent.delivery_id)
+            .filter(
+                ConnectorWebhookEvent.connection_id == credential.id,
+                ConnectorWebhookEvent.delivery_id.in_(batch_guids),
+            )
+            .all()
+        }
+        if batch_guids
+        else set()
+    )
+    expected_inst = str(cred_fields.get("installation_id") or "").strip() or None
+    ingested = skipped = 0
     for item in deliveries:
-        if not isinstance(item, Mapping):
-            continue
-        guid = str(item.get("guid") or item.get("id") or "").strip()
-        if not guid or guid in existing:
-            skipped += 1
-            continue
-        status_code = int(item.get("status_code") or 0)
-        if only_failed and 200 <= status_code < 300:
-            skipped += 1
-            continue
-        detail_resp = await _pinned_get(f"{base}/app/hook/deliveries/{item['id']}", headers, transport)
-        if not 200 <= detail_resp.status_code < 300:
-            continue
-        detail = detail_resp.json()
-        req_payload = (detail.get("request") or {}).get("payload") if isinstance(detail, Mapping) else {}
-        inserted, _ = persist_and_enqueue_event(
-            db,
-            workspace_id=credential.workspace_id,
-            connection_id=credential.id,
-            delivery_id=guid,
-            provider="github",
-            event_type=str(item.get("event") or "unknown"),
-            payload=req_payload if isinstance(req_payload, Mapping) else {},
+        outcome = await _ingest_delivery_item(
+            db, item, base=base, headers=headers, credential=credential,
+            expected_inst_id=expected_inst, existing=existing, only_failed=only_failed, transport=transport,
         )
-        if inserted:
+        if outcome == "ingested":
             ingested += 1
-            existing.add(guid)
+        elif outcome == "skipped":
+            skipped += 1
     return {"checked": len(deliveries), "ingested": ingested, "skipped": skipped}
 
 

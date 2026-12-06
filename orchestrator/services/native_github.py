@@ -29,6 +29,15 @@ def _uuid(val: Any) -> UUID:
     return val if isinstance(val, UUID) else UUID(str(val))
 
 
+def expected_git_host(api_base_url: Optional[str]) -> str:
+    """Return the exact git HTTPS host corresponding to a GitHub / GHES ``api_base_url``."""
+    base = normalize_api_base_url(api_base_url)
+    host = (urlparse(base).hostname or "").lower()
+    if host == "api.github.com":
+        return "github.com"
+    return host
+
+
 def find_workspace_github_app(db: Any, workspace_id: Any) -> Optional[Tuple[Any, Dict[str, Any]]]:
     """Return ``(credential, decrypted_fields)`` for the workspace's active ``github_app``, or None."""
     if db is None or workspace_id is None:
@@ -111,6 +120,7 @@ async def list_installation_repos(
         installation_id=str(fields["installation_id"]),
         api_base_url=base,
         permissions={"metadata": "read"},
+        allow_installation_wide=True,
         transport=transport,
         db=db,
         credential=credential,
@@ -138,8 +148,12 @@ async def list_installation_repos(
     ]
 
 
-def _repo_from_clone_url(repo_url: str) -> Optional[str]:
+def _repo_from_clone_url(repo_url: str, *, expected_host: Optional[str] = None) -> Optional[str]:
     parsed = urlparse(repo_url or "")
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return None
+    if expected_host and parsed.hostname.lower() != expected_host.lower():
+        return None
     parts = [p for p in parsed.path.strip("/").split("/") if p]
     if len(parts) < 2:
         return None
@@ -156,8 +170,9 @@ async def mint_read_only_clone_token(
     workspace_id: Any,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> Optional[str]:
-    """Mint a single-repo ``contents: read`` installation token for HTTPS cloning."""
-    repo = _repo_from_clone_url(repo_url)
+    """Mint a single-repo ``contents: read`` installation token for HTTPS cloning on the exact host."""
+    host = expected_git_host(fields.get("api_base_url"))
+    repo = _repo_from_clone_url(repo_url, expected_host=host)
     if not repo:
         return None
     minted = await mint_installation_token(
@@ -176,6 +191,18 @@ async def mint_read_only_clone_token(
     return minted.token
 
 
+def inject_clone_token(repo_url: str, token: str, *, allowed_host: str) -> str:
+    """Inject an HTTPS clone token ONLY when ``repo_url``'s exact hostname equals ``allowed_host``."""
+    parsed = urlparse(repo_url or "")
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return repo_url
+    if parsed.hostname.lower() != allowed_host.lower() or parsed.username or parsed.password:
+        return repo_url
+    port_part = f":{parsed.port}" if parsed.port else ""
+    query_part = f"?{parsed.query}" if parsed.query else ""
+    return f"https://x-access-token:{token}@{parsed.hostname}{port_part}{parsed.path}{query_part}"
+
+
 class NativeGitHubExecutor:
     """Drop-in async executor for ``ticket_pr_merge`` backed by Plane 1 ``github_app``."""
 
@@ -185,11 +212,13 @@ class NativeGitHubExecutor:
         credential: Any,
         fields: Mapping[str, Any],
         *,
+        merge_action: Optional[str] = None,
         transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> None:
         self.db = db
         self.credential = credential
         self.fields = dict(fields)
+        self._merge_action = merge_action
         self.transport = transport
 
     async def execute(
@@ -202,6 +231,12 @@ class NativeGitHubExecutor:
         app_name: str = "GITHUB",
         skip_validation: bool = True,
     ) -> Dict[str, Any]:
+        from core.composio.deny_list import composio_action_denial_async
+
+        denial = await composio_action_denial_async(action)
+        if denial is not None:
+            return {"success": False, "error": denial}
+
         owner = str(params.get("owner") or "").strip()
         repo = str(params.get("repo") or "").strip()
         base = normalize_api_base_url(self.fields.get("api_base_url"))
@@ -233,9 +268,8 @@ class NativeGitHubExecutor:
         except Exception as exc:  # noqa: BLE001 — returns structured failure to caller
             return {"success": False, "error": str(exc)}
 
-    @staticmethod
     def _plan_action(
-        action: str, params: Mapping[str, Any], owner: str, repo: str
+        self, action: str, params: Mapping[str, Any], owner: str, repo: str
     ) -> Tuple[Optional[str], str, Dict[str, str], Optional[Dict[str, Any]]]:
         if action == "GITHUB_GET_A_PULL_REQUEST":
             num = int(params["pull_number"])
@@ -244,7 +278,7 @@ class NativeGitHubExecutor:
             ref = str(params["ref"])
             per_page = int(params.get("per_page") or 100)
             return "GET", f"/repos/{owner}/{repo}/commits/{ref}/check-runs?per_page={per_page}", {"checks": "read"}, None
-        if action == "GITHUB_MERGE_A_PULL_REQUEST":
+        if self._merge_action and action == self._merge_action:
             num = int(params["pull_number"])
             body = {
                 k: params[k]

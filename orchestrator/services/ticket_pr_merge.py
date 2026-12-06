@@ -159,15 +159,16 @@ async def _merge(db: Any, ctx: Any, task_id: int, decided_at: Any, shown: Any) -
         return not_merged(NEEDS_OWNER)
     if not await asyncio.to_thread(github_connected, db, workspace_id):
         return not_merged(NOT_CONNECTED)
-    executor = _executor(db, workspace_id)
+    executor = await _executor_for(db, workspace_id)
     ready = await _readiness(executor, workspace_id, address, view.get("branch"))
     if ready.merged_already:
         return ALREADY_MERGED_NOTE.format(url=address.url)
     if ready.reason:
         logger.info("[ticket-pr-merge] ticket #%s: %s not merged: %s", task_id, address.url, ready.reason)
         return not_merged(ready.reason)
-    edition = (getattr(config, "AUTH_EDITION", "saas") or "saas").strip().lower()
-    if edition == "enterprise" and not bool(getattr(config, "ENTERPRISE_CORE_PR_MERGE_ENABLED", False)):
+    from core import editions
+
+    if not editions.current().core_pr_merge:
         return not_merged(ENTERPRISE_MERGE_DISABLED)
     return await _squash_merge(executor, workspace_id, address, ready.head_sha or "", task_id=task_id,
                                decided_at=decided_at)
@@ -244,15 +245,25 @@ def github_connected(db: Any, workspace_id: Any) -> bool:
     return GITHUB_APP in {str(app).upper().strip() for app in connected}
 
 
-def _executor(db: Any, workspace_id: Any = None) -> Any:
-    from services.native_github import NativeGitHubExecutor, find_workspace_github_app
-
-    native = find_workspace_github_app(db, workspace_id) if workspace_id is not None else None
-    if native is not None:
-        return NativeGitHubExecutor(db, native[0], native[1])
+def _default_executor(db: Any) -> Any:
     from core.composio.tool_executor import ComposioToolExecutor
 
     return ComposioToolExecutor(db)
+
+
+_executor = _default_executor
+
+
+async def _executor_for(db: Any, workspace_id: Any) -> Any:
+    """Prefer Plane 1 ``github_app`` when ``_executor`` is not patched; lookup runs off the event loop."""
+    if _executor is not _default_executor:
+        return _executor(db)
+    from services.native_github import NativeGitHubExecutor, find_workspace_github_app
+
+    native = await asyncio.to_thread(find_workspace_github_app, db, workspace_id)
+    if native is not None:
+        return NativeGitHubExecutor(db, native[0], native[1], merge_action=MERGE_PULL_REQUEST)
+    return _executor(db)
 
 
 async def _call(executor: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> Tuple[Optional[Mapping], str]:

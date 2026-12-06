@@ -233,9 +233,11 @@ async def clone_github_repo(
         from services import native_github
 
         token = None
+        allowed_host = "github.com"
         native = await asyncio.to_thread(native_github.find_workspace_github_app, db, ctx.workspace_id)
         if native is not None:
             cred, fields = native
+            allowed_host = native_github.expected_git_host(fields.get("api_base_url"))
             token = await native_github.mint_read_only_clone_token(
                 db, cred, fields, repo_url=body.repo_url, workspace_id=ctx.workspace_id,
             )
@@ -247,12 +249,9 @@ async def clone_github_repo(
                 client.get_app_access_token, entity_id, "GITHUB"
             )
         if token:
-            # Inject token into HTTPS URL: https://x-access-token:{token}@github.com/...
-            if clone_url.startswith("https://github.com"):
-                clone_url = clone_url.replace(
-                    "https://github.com",
-                    f"https://x-access-token:{token}@github.com",
-                )
+            injected = native_github.inject_clone_token(clone_url, token, allowed_host=allowed_host)
+            if injected != clone_url:
+                clone_url = injected
                 logger.info("Injected GitHub token for authenticated clone")
     except Exception as e:
         logger.warning("Could not retrieve GitHub token (public clone only): %s", e)

@@ -104,11 +104,31 @@ async def test_s23_native_github_repos_clone_and_pr_merge_with_composio_off(rsa_
     )
     assert clone_tok == "ghs_native_tok"
 
+    async def _allow_all(_action):
+        return None
+
+    monkeypatch.setattr("core.composio.deny_list.composio_action_denial_async", _allow_all)
     executor = native_github.NativeGitHubExecutor(None, None, fields, transport=transport)
     pr_res = await executor.execute(action="GITHUB_GET_A_PULL_REQUEST", params={"owner": "acme", "repo": "demo", "pull_number": 12}, workspace_id=ws_id)
     assert pr_res["success"] is True and pr_res["data"]["number"] == 12
     chk_res = await executor.execute(action="GITHUB_LIST_CHECK_RUNS_FOR_A_REF", params={"owner": "acme", "repo": "demo", "ref": "a" * 40}, workspace_id=ws_id)
     assert chk_res["success"] is True and chk_res["data"]["total_count"] == 1
+
+    # Exact clone host check: refuses attacker prefix host, supports GHES
+    assert native_github.inject_clone_token(
+        "https://github.com.attacker.example/acme/demo.git", "tok", allowed_host="github.com",
+    ) == "https://github.com.attacker.example/acme/demo.git"
+    assert native_github.inject_clone_token(
+        "https://ghes.corp.internal/acme/demo.git", "tok", allowed_host="ghes.corp.internal",
+    ) == "https://x-access-token:tok@ghes.corp.internal/acme/demo.git"
+
+    # Platform deny list stops NativeGitHubExecutor too
+    async def _deny_all(_action):
+        return "Action denied by platform administrator."
+
+    monkeypatch.setattr("core.composio.deny_list.composio_action_denial_async", _deny_all)
+    denied = await executor.execute(action="GITHUB_GET_A_PULL_REQUEST", params={"owner": "acme", "repo": "demo", "pull_number": 12}, workspace_id=ws_id)
+    assert denied["success"] is False and "denied" in denied["error"]
 
     # Enterprise mode refuses core PR merge by default
     monkeypatch.setattr(config, "ENTERPRISE_CORE_PR_MERGE_ENABLED", False, raising=False)
@@ -213,6 +233,51 @@ def test_s24_exact_path_webhook_large_payload_dedup_and_transactional_enqueue(mo
     )
     assert dup.status_code == 202 and dup.json()["duplicate"] is True and len(enqueued) == 1
 
+    # Unknown connection ID returns same uniform 401 (no connection ID enumeration)
+    class _EmptySessionProxy(_SessionProxy):
+        def query(self, model):
+            from core.models.credentials import Credential
+            if model is Credential:
+                return SimpleNamespace(filter=lambda *_a, **_k: SimpleNamespace(first=lambda: None))
+            return self._real.query(model)
+
+    app.dependency_overrides[get_db] = lambda: _EmptySessionProxy(session_factory())
+    unknown = client.post(
+        "/api/connectors/webhook",
+        content=raw_body,
+        headers={"X-Automatos-Connection": "9999", "X-Hub-Signature-256": sig},
+    )
+    assert unknown.status_code == 401 and unknown.json()["detail"] == wh_api.INVALID_SIG_DETAIL
+    app.dependency_overrides[get_db] = _override_db
+
+    # Slack url_verification returns 200 challenge after HMAC verification
+    import time as _time
+    slack_ts = str(int(_time.time()))
+    slack_body = json.dumps({"type": "url_verification", "challenge": "chal-xyz-123"}).encode("utf-8")
+    slack_sig = "v0=" + hmac.new(secret.encode("utf-8"), f"v0:{slack_ts}:".encode("utf-8") + slack_body, hashlib.sha256).hexdigest()
+    slack_ok = client.post(
+        "/api/connectors/webhook",
+        content=slack_body,
+        headers={"X-Automatos-Connection": "42", "X-Slack-Signature": slack_sig, "X-Slack-Request-Timestamp": slack_ts},
+    )
+    assert slack_ok.status_code == 200 and slack_ok.json() == {"challenge": "chal-xyz-123"}
+
+    # Non-actionable GitHub ping is marked ignored (no spam ticket)
+    ping_sig = connector_signals.map_to_signal("github", "ping", {}, delivery_id="ping-1")
+    assert connector_signals.is_actionable_signal(ping_sig) is False
+    # Actionable signal creates inbox BoardTask with signal provenance
+    added_tasks = []
+    fake_task_db = SimpleNamespace(add=lambda obj: added_tasks.append(obj), flush=lambda: None)
+    connector_signals.create_triage_ticket_for_signal(
+        fake_task_db, ws_id,
+        connector_signals.map_to_signal("github", "issues", large_payload, delivery_id="deliv-1"),
+    )
+    assert len(added_tasks) == 1
+    assert added_tasks[0].status == "inbox"
+    assert added_tasks[0].source_type == "signal"
+    assert added_tasks[0].created_by_type == "system"
+    assert added_tasks[0].review_mode == "human"
+
     # Process the durable event: maps to automatos-signal/v1 and creates fenced triage ticket
     monkeypatch.setattr(config, "AUTH_EDITION", "enterprise", raising=False)
     created_tickets = []
@@ -236,7 +301,7 @@ async def test_s24_github_delivery_reconciler_recovers_missed_events(rsa_pem, mo
     session_factory = _sqlite_webhook_db()
     ws_id = uuid4()
     cred = SimpleNamespace(id=55, workspace_id=ws_id)
-    fields = {"app_id": "101", "private_key_pem": rsa_pem, "api_base_url": "https://api.github.com"}
+    fields = {"app_id": "101", "installation_id": "777", "private_key_pem": rsa_pem, "api_base_url": "https://api.github.com"}
 
     enqueued = []
     monkeypatch.setattr(
@@ -249,8 +314,9 @@ async def test_s24_github_delivery_reconciler_recovers_missed_events(rsa_pem, mo
         url = str(req.url)
         if "/app/hook/deliveries?" in url:
             return httpx.Response(200, json=[
-                {"id": 9001, "guid": "missed-guid-1", "event": "issues", "status_code": 502},
-                {"id": 9002, "guid": "ok-guid-2", "event": "ping", "status_code": 200},
+                {"id": 9001, "guid": "missed-guid-1", "event": "issues", "status_code": 502, "installation_id": 777},
+                {"id": 9002, "guid": "ok-guid-2", "event": "ping", "status_code": 200, "installation_id": 777},
+                {"id": 9003, "guid": "other-org-guid", "event": "issues", "status_code": 502, "installation_id": 888},
             ])
         if url.endswith("/app/hook/deliveries/9001"):
             return httpx.Response(200, json={"request": {"payload": {"action": "opened", "issue": {"number": 3, "title": "Missed"}}}})
@@ -261,7 +327,7 @@ async def test_s24_github_delivery_reconciler_recovers_missed_events(rsa_pem, mo
         stats = await connector_poller.reconcile_github_app_deliveries(
             db, credential=cred, cred_fields=fields, only_failed=True, transport=transport,
         )
-        assert stats == {"checked": 2, "ingested": 1, "skipped": 1}
+        assert stats == {"checked": 3, "ingested": 1, "skipped": 2}
         # Re-running is idempotent (already recorded in connector_webhook_events)
         stats2 = await connector_poller.reconcile_github_app_deliveries(
             db, credential=cred, cred_fields=fields, only_failed=True, transport=transport,

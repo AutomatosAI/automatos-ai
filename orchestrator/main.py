@@ -972,6 +972,8 @@ PATH_BODY_LIMITS = {
     # Auto's server voice: a sentence of a reply is far under 16 KiB, so a bigger body is refused as it
     # arrives, never read whole first.
     SPEECH_ROUTE: SPEECH_MAX_BODY_BYTES,
+    # PRD-295 S2.4: exact-path connector webhook receiver, stream-capped to 1 MB.
+    "/api/connectors/webhook": 1_000_000,
 }
 
 
