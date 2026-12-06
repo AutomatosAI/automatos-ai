@@ -176,11 +176,15 @@ def install_pack(db: Any, workspace_id: Any, pack: PartnerPack, credential_id: i
     _check_agents(db, workspace_id, agents)
     tool_id = tool_id_for(pack.name)
     row = _rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id).first()
+    existing_module_id = (row.configuration or {}).get("module_id") if row is not None and isinstance(row.configuration, dict) else None
     if row is None:
         row = WorkspaceToolConfig(workspace_id=_uuid(workspace_id), tool_id=tool_id, display_name=pack.title)
         db.add(row)
     row.display_name, row.enabled, row.credential_id = pack.title, True, int(credential_id)
-    row.configuration = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(agents)}
+    new_cfg: Dict[str, Any] = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(agents)}
+    if existing_module_id:
+        new_cfg["module_id"] = existing_module_id
+    row.configuration = new_cfg
     row.cached_metadata = {"version": pack.version, "tools": [tool.name for tool in pack.tools]}
     db.commit()
     logger.info("[partner-tools] pack %s %s installed in workspace %s for %d agent(s)", pack.name, pack.version,

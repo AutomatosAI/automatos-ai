@@ -29,6 +29,7 @@ from modules.tools.partner.pack import (
 SUPPORTED_HTTP_METHODS = ("get", "post", "put", "patch", "delete")
 _SLUG_RE = re.compile(r"[^a-z0-9_]+")
 _PARAM_TYPES = {"string", "integer", "number", "boolean"}
+_PARAM_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
 
 
 def _slug(raw: str, max_len: int = 30) -> str:
@@ -93,6 +94,9 @@ def _extract_parameters(spec: Mapping[str, Any], path_item: Mapping[str, Any], o
         location = param.get("in")
         name = str(param.get("name") or "").strip()
         if location not in ("path", "query") or not name or name in ("operation", "body"):
+            continue
+        if not _PARAM_NAME_RE.fullmatch(name):
+            sys.stderr.write(f"warning: skipping invalid parameter name {name!r}\n")
             continue
         p_schema = _resolve_ref(spec, param.get("schema") or {"type": "string"})
         p_type = p_schema.get("type") if p_schema.get("type") in _PARAM_TYPES else "string"
@@ -172,7 +176,33 @@ def _build_operation(
             bounded = _bound_body_schema(spec, json_body["schema"], depth=1)
             if bounded and bounded.get("type") == "object":
                 entry["body"] = bounded
+            elif req_body.get("required") is True:
+                sys.stderr.write(f"warning: dropping {upper_method} {path} whose required requestBody exceeds depth cap\n")
+                return {}
     return entry
+
+
+def _collect_tools(
+    spec: Mapping[str, Any],
+    paths: Mapping[str, Any],
+    path_filter: Optional[set[str]],
+    method_filter: set[str],
+) -> List[Dict[str, Any]]:
+    tools: List[Dict[str, Any]] = []
+    used_tool_names: set[str] = set()
+    for path, path_item in paths.items():
+        if (path_filter is not None and path not in path_filter) or not isinstance(path_item, Mapping):
+            continue
+        for method in SUPPORTED_HTTP_METHODS:
+            if method not in method_filter or not isinstance(path_item.get(method), Mapping):
+                continue
+            built_op = _build_operation(spec, str(path), method, path_item, path_item[method], used_tool_names)
+            if not built_op:
+                continue
+            tools.append({"name": built_op["name"], "description": built_op["description"], "operations": [built_op]})
+            if len(tools) >= 20:
+                return tools
+    return tools
 
 
 def convert_openapi_to_pack(
@@ -186,34 +216,15 @@ def convert_openapi_to_pack(
     include_methods: Optional[Iterable[str]] = None,
 ) -> PartnerPack:
     """Convert selected OpenAPI 3.x endpoints into a validated ``PartnerPack`` (v2)."""
+    openapi_ver = str(spec.get("openapi") or "").strip()
+    if not openapi_ver.startswith("3."):
+        raise ValueError(f"Expected OpenAPI 3.x spec (got openapi={openapi_ver!r}).")
     paths = spec.get("paths")
     if not isinstance(paths, Mapping) or not paths:
         raise ValueError("OpenAPI spec has no 'paths' entries.")
     path_filter = {p.strip() for p in include_paths if p.strip()} if include_paths else None
     method_filter = {m.strip().lower() for m in include_methods if m.strip()} if include_methods else set(SUPPORTED_HTTP_METHODS)
-
-    tools: List[Dict[str, Any]] = []
-    used_tool_names: set[str] = set()
-    for path, path_item in paths.items():
-        if path_filter is not None and path not in path_filter:
-            continue
-        if not isinstance(path_item, Mapping):
-            continue
-        for method in SUPPORTED_HTTP_METHODS:
-            if method not in method_filter or not isinstance(path_item.get(method), Mapping):
-                continue
-            op = path_item[method]
-            built_op = _build_operation(spec, str(path), method, path_item, op, used_tool_names)
-            tools.append({
-                "name": built_op["name"],
-                "description": built_op["description"],
-                "operations": [built_op],
-            })
-            if len(tools) >= 20:
-                break
-        if len(tools) >= 20:
-            break
-
+    tools = _collect_tools(spec, paths, path_filter, method_filter)
     if not tools:
         raise ValueError("No matching OpenAPI operations found to convert.")
 
@@ -237,11 +248,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--version", default="1.0.0", help="Semver version (default 1.0.0)")
     parser.add_argument("--auth-driver", default="generic_api", choices=("generic_api", "http_basic_auth", "github_app", "oauth2_app_connection"))
     parser.add_argument("--paths", default="", help="Optional comma-separated path filter")
+    parser.add_argument("--methods", default="", help="Optional comma-separated HTTP method filter (get,post,put,patch,delete)")
     parser.add_argument("--out", default="-", help="Output path (or '-' for stdout)")
     args = parser.parse_args(argv)
 
     spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
     include_paths = [p.strip() for p in args.paths.split(",") if p.strip()] or None
+    include_methods = [m.strip().lower() for m in args.methods.split(",") if m.strip()] or None
     pack = convert_openapi_to_pack(
         spec,
         pack_name=args.name,
@@ -249,6 +262,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         version=args.version,
         auth_driver=args.auth_driver,
         include_paths=include_paths,
+        include_methods=include_methods,
     )
     rendered = json.dumps(pack.as_stored(), indent=2) + "\n"
     if args.out == "-":

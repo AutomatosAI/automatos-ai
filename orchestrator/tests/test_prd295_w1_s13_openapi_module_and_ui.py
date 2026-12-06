@@ -98,6 +98,10 @@ def test_openapi_importer_produces_valid_v2_pack():
     assert ops["createorder"].body["additionalProperties"] is False
     assert ops["deleteorder"].method == "DELETE" and ops["deleteorder"].effective_risk == "destructive"
 
+    # Non-3.x OpenAPI spec is refused
+    with pytest.raises(ValueError, match="OpenAPI 3.x"):
+        convert_openapi_to_pack({"swagger": "2.0", "paths": {"/x": {"get": {}}}}, pack_name="oldapi", title="Old")
+
 
 def test_module_host_partner_pack_validation_and_non_destructive_toggle():
     valid_json = (PACKS_DIR / "github_pdlc_v2.json").read_text(encoding="utf-8")
@@ -156,6 +160,20 @@ def test_module_host_partner_pack_validation_and_non_destructive_toggle():
     assert stored_rows[0].credential_id == 99
     assert stored_rows[0].configuration["agents"] == [1, 2]
 
+    # Refuses takeover of a hand-installed pack owned by nobody or another module
+    other_manifest = SimpleNamespace(id="other.module", parts=manifest.parts)
+    with pytest.raises(ManifestRefused, match="not owned by"):
+        mh_packs.enable_module_partner_packs(db, ws_id, pkg, other_manifest)
+
+    # Module without partner-pack parts returns 0 immediately without touching package.files
+    class _ForbiddenFilesPkg:
+        @property
+        def files(self):
+            raise AssertionError("package.files must not be touched when no partner-pack part exists")
+
+    empty_manifest = SimpleNamespace(id="acme.nopacks", parts=())
+    assert mh_packs.enable_module_partner_packs(db, ws_id, _ForbiddenFilesPkg(), empty_manifest) == 0
+
 
 def test_session_tool_groups_opt_in_connectors_preserves_defaults(monkeypatch):
     assert "connectors" not in stg.DEFAULT_SESSION_TOOL_GROUPS
@@ -167,7 +185,7 @@ def test_session_tool_groups_opt_in_connectors_preserves_defaults(monkeypatch):
     assert "connectors" not in stg.effective_groups(default_agent)
     assert stg.effective_groups(opt_in_agent) == ["connectors"]
 
-    monkeypatch.setattr(offer, "partner_tool_names", lambda _db, _agent: ["githubpdlc_issues", "acme_orders"])
+    monkeypatch.setattr(offer, "partner_tool_names", lambda _db, _agent, read_only=False: ["githubpdlc_issues", "acme_orders"])
     assert stg.connector_tools_for_agent(object(), default_agent) == []
     assert stg.connector_tools_for_agent(object(), opt_in_agent) == ["acme_orders", "githubpdlc_issues"]
 

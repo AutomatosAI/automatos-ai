@@ -135,9 +135,11 @@ def connector_tools_for_agent(db: Any, agent: Any) -> List[str]:
     """Fixed per-agent custom connector tool names when the opt-in ``connectors`` group is enabled."""
     if "connectors" not in effective_groups(agent):
         return []
+    from consumers.chatbot.lean_turn import is_lean, lean_partner_writes_allowed
     from modules.tools.partner.offer import partner_tool_names
 
-    return sorted(partner_tool_names(db, agent))
+    read_only = is_lean(agent) and not lean_partner_writes_allowed(agent)
+    return sorted(partner_tool_names(db, agent, read_only=read_only))
 
 
 def tools_for_groups(groups: Iterable[str]) -> List[str]:
@@ -206,5 +208,8 @@ def groups_payload(agent: Any, enabled: Optional[List[str]] = None) -> Dict[str,
         "available": [
             {"id": g.id, "label": g.label, "description": g.description, "tools": list(g.tools)}
             for g in SESSION_TOOL_GROUPS
+        ] + [
+            {"id": g.id, "label": g.label, "description": g.description, "tools": list(g.tools), "opt_in": True}
+            for g in OPT_IN_TOOL_GROUPS
         ],
     }

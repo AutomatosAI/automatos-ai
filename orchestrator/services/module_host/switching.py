@@ -139,7 +139,11 @@ def switch_on(db: Session, actor: Actor, package: ModulePackage, shown_scopes: S
         db.rollback()
         raise SwitchRefused(refusal)
     brought_in = _bring_in_or_refuse(db, actor, current, state.manifest)
-    packs_on = enable_module_partner_packs(db, workspace_id, current, state.manifest)
+    try:
+        packs_on = enable_module_partner_packs(db, workspace_id, current, state.manifest)
+    except ManifestRefused as exc:
+        db.rollback()
+        raise SwitchRefused(exc.message) from None
     key = add_module_key(db, workspace_id, state.manifest)
     choice.is_on, choice.switched_on_at, choice.switched_on_by = True, _now(), actor.user_id
     details = {"version": current.version, "scopes": list(state.manifest.scopes), "key_id": key.id if key else None,
