@@ -54,7 +54,7 @@ message pointing at WSL2. What it needs, and what differs from macOS and Linux:
   with npm runs through a `.cmd` file, which the host refuses: `cmd.exe` would
   read the session's prompt as commands. **Codex** is not served on native
   Windows (for Codex agents, run the host inside WSL2), and **Antigravity**
-  (`agy`) is macOS-only until Linux and Windows are verified.
+  (`agy`) is verified on macOS and Linux (for Antigravity on Windows, run inside WSL2 until native Windows is verified).
 - **No session sandbox.** Claude Code sandboxes its commands on macOS and Linux
   only. Start the host with `--no-session-sandbox` on a machine you accept as
   isolated. Without it, every session is refused with that reason.

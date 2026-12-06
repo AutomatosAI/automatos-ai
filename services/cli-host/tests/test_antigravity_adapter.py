@@ -37,9 +37,11 @@ def test_preflight_checks_platform_version_api_key_login_and_sandbox(fake_antigr
     a = _adapter(fake_antigravity_home)
     assert a.preflight() is None
 
-    # Platform gate (Wave 1 macOS only).
-    linux = _adapter(fake_antigravity_home, platform="linux")
-    assert linux.preflight().code == "antigravity_platform_unverified"
+    # Platform gate: macOS and Linux verified; Windows remains gated (PRD-283 S2.2).
+    monkeypatch.setattr(antigravity_plugin, "_linux_sandbox_unavailable_reason", lambda _b: None)
+    assert _adapter(fake_antigravity_home, platform="linux").preflight() is None
+    win = _adapter(fake_antigravity_home, platform="win32")
+    assert win.preflight().code == "antigravity_platform_unverified"
 
     # API-key billing refused.
     agy_settings = fake_antigravity_home / ".gemini" / "antigravity-cli" / "settings.json"
@@ -333,3 +335,55 @@ def test_security_hardening_cwd_confinement_sandbox_denials_and_malformed_inputs
     monkeypatch.setattr(antigravity_plugin.shutil, "which", lambda _n: None)
     monkeypatch.setattr(antigravity_plugin.os.path, "exists", lambda _p: False)
     assert _adapter(fake_antigravity_home, sandbox=True).preflight().code == "antigravity_sandbox_unavailable"
+
+
+def test_linux_sandbox_preflight_checks_userns_and_apparmor(fake_antigravity_home, short_tmp, monkeypatch):
+    from automatos_cli_host.adapters import antigravity_plugin
+
+    proc_sys = short_tmp / "proc_sys"
+    (proc_sys / "kernel").mkdir(parents=True)
+    (proc_sys / "user").mkdir(parents=True)
+    aa_dir = short_tmp / "apparmor.d"
+    aa_dir.mkdir()
+    agy_bin = str(FAKE_ANTIGRAVITY)
+
+    # Unrestricted Linux host -> sandbox available.
+    (proc_sys / "user" / "max_user_namespaces").write_text("65536\n", encoding="utf-8")
+    (proc_sys / "kernel" / "unprivileged_userns_clone").write_text("1\n", encoding="utf-8")
+    (proc_sys / "kernel" / "apparmor_restrict_unprivileged_userns").write_text("0\n", encoding="utf-8")
+    assert antigravity_plugin._linux_sandbox_unavailable_reason(agy_bin, proc_sys=proc_sys, apparmor_dir=aa_dir) is None
+
+    # user.max_user_namespaces = 0 -> refused.
+    (proc_sys / "user" / "max_user_namespaces").write_text("0\n", encoding="utf-8")
+    assert "max_user_namespaces" in (
+        antigravity_plugin._linux_sandbox_unavailable_reason(agy_bin, proc_sys=proc_sys, apparmor_dir=aa_dir) or ""
+    )
+    (proc_sys / "user" / "max_user_namespaces").write_text("65536\n", encoding="utf-8")
+
+    # kernel.unprivileged_userns_clone = 0 -> refused.
+    (proc_sys / "kernel" / "unprivileged_userns_clone").write_text("0\n", encoding="utf-8")
+    assert "unprivileged_userns_clone" in (
+        antigravity_plugin._linux_sandbox_unavailable_reason(agy_bin, proc_sys=proc_sys, apparmor_dir=aa_dir) or ""
+    )
+    (proc_sys / "kernel" / "unprivileged_userns_clone").write_text("1\n", encoding="utf-8")
+
+    # Ubuntu AppArmor restriction without matching profile -> refused; commented/deny/other-binary rules do NOT pass.
+    (proc_sys / "kernel" / "apparmor_restrict_unprivileged_userns").write_text("1\n", encoding="utf-8")
+    (aa_dir / "other").write_text(
+        f"profile other /usr/bin/other {{\n  userns,\n}}\nprofile agy {os.path.realpath(agy_bin)} {{\n  # userns,\n  deny userns,\n}}\n",
+        encoding="utf-8",
+    )
+    reason = antigravity_plugin._linux_sandbox_unavailable_reason(agy_bin, proc_sys=proc_sys, apparmor_dir=aa_dir)
+    assert reason and "AppArmor" in reason
+    orig_check = antigravity_plugin._linux_sandbox_unavailable_reason
+    monkeypatch.setattr(antigravity_plugin, "_linux_sandbox_unavailable_reason",
+                        lambda b: orig_check(b, proc_sys=proc_sys, apparmor_dir=aa_dir))
+    assert _adapter(fake_antigravity_home, platform="linux", sandbox=True).preflight().code == "antigravity_sandbox_unavailable"
+    assert _adapter(fake_antigravity_home, platform="linux", sandbox=False).preflight() is None
+
+    # Valid AppArmor profile granting userns to agy -> allowed.
+    (aa_dir / "agy").write_text(
+        f"abi <abi/5.0>,\nprofile agy {os.path.realpath(agy_bin)} flags=(unconfined) {{\n  userns,\n}}\n",
+        encoding="utf-8",
+    )
+    assert _adapter(fake_antigravity_home, platform="linux", sandbox=True).preflight() is None
