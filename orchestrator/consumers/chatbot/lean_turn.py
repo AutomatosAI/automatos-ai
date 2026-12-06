@@ -73,9 +73,16 @@ def granted_names(agent: Any) -> List[str]:
     return granted
 
 
+def lean_partner_writes_allowed(agent: Any) -> bool:
+    """PRD-295 D8: lean turns expose read-only partner tools by default; writes require explicit opt-in."""
+    cfg = getattr(agent, "configuration", None)
+    return bool(isinstance(cfg, dict) and cfg.get("lean_partner_writes_enabled") is True)
+
+
 def lean_grant_for(db: Any, agent_id: Any) -> Optional[List[str]]:
     """The turn's grants when ``agent_id`` is a lean agent; None for any other turn. The tools
-    of the partner packs the agent lists (PRD-275) are grants too."""
+    of the partner packs the agent lists (PRD-275 / PRD-295 D8) are filtered to read-only ops
+    by default so lean turns never gain unguarded external writes."""
     from config import config
 
     if not getattr(config, "LEAN_TURNS_ENABLED", False):
@@ -86,7 +93,8 @@ def lean_grant_for(db: Any, agent_id: Any) -> Optional[List[str]]:
     agent = db.query(Agent).filter(Agent.id == agent_id).first() if db is not None else None
     if agent is None or not is_lean(agent):
         return None
-    return [*granted_names(agent), *partner_tool_names(db, agent)]
+    read_only = not lean_partner_writes_allowed(agent)
+    return [*granted_names(agent), *partner_tool_names(db, agent, read_only=read_only)]
 
 
 def lean_tool_surface(granted: List[str], *, is_super_admin: bool, db: Any = None) -> List[Dict[str, Any]]:

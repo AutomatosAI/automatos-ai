@@ -30,12 +30,18 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 
-from modules.tools.partner import client
+from modules.tools.partner import client, limits
 from modules.tools.partner.answer import refused, succeeded
 from modules.tools.partner.offer import granted_packs, partner_tools_enabled
-from modules.tools.partner.pack import Operation, Tool, split_tool_name
+from modules.tools.partner.pack import BODY_KEY, Operation, Tool, split_tool_name
 from modules.tools.partner.request import (
-    PartnerRefusal, auth_headers, checked_arguments, checked_base_url, chosen_operation, request_url,
+    PartnerRefusal,
+    auth_headers,
+    checked_arguments,
+    checked_base_url,
+    chosen_operation,
+    render_repository_template,
+    request_url,
 )
 from modules.tools.partner.shape import UNEXPECTED_ANSWER, shaped
 from modules.tools.partner.store import credential_fields, installed_packs, may_use, on_own_session, record_call
@@ -58,6 +64,7 @@ HTTP_ERROR = "partner_http_error"
 CREDENTIAL_FAILED = "partner_credential_failed"
 AUDIT_FAILED = "partner_audit_failed"
 FAILED = "partner_tool_failed"
+ENTERPRISE_WRITES_DISABLED = "partner_enterprise_writes_disabled"
 
 
 @dataclass(frozen=True)
@@ -68,6 +75,9 @@ class Resolved:
     tool: Tool
     name: str
     credential_id: Optional[int]
+    auth_driver: Optional[str] = None
+    max_concurrency: int = limits.DEFAULT_MAX_CONCURRENCY
+    max_calls_per_minute: int = limits.DEFAULT_MAX_CALLS_PER_MINUTE
 
 
 @dataclass(frozen=True)
@@ -102,7 +112,15 @@ def resolve(db: Any, workspace_id: Any, agent_id: Any, tool_name: str) -> Option
             return None
         for tool in installed.pack.tools:
             if tool.name == parts[1]:
-                return Resolved(installed.pack.name, tool, tool_name, installed.credential_id)
+                return Resolved(
+                    installed.pack.name,
+                    tool,
+                    tool_name,
+                    installed.credential_id,
+                    auth_driver=installed.pack.auth_driver,
+                    max_concurrency=installed.pack.max_concurrency,
+                    max_calls_per_minute=installed.pack.max_calls_per_minute,
+                )
     return None
 
 
@@ -140,16 +158,99 @@ async def _credential(resolved: Resolved, workspace_id: Any) -> Mapping[str, Any
         raise PartnerRefusal(CREDENTIAL_FAILED, "The pack's credential could not be read.") from None
 
 
-async def _call(resolved: Resolved, operation: Operation, arguments: Mapping[str, Any], workspace_id: Any) -> Outcome:
-    """Read the key, send the GET and shape the answer; every way it can end is an Outcome."""
+def _check_enterprise_write_gate(operation: Operation) -> None:
+    """PRD-295 D7 / §5.4: block v2 write/destructive ops in enterprise unless explicitly enabled."""
+    if operation.method == "GET" and operation.effective_risk == "read":
+        return
+    from config import config
+
+    edition = (getattr(config, "AUTH_EDITION", "saas") or "saas").strip().lower()
+    if edition == "enterprise" and not bool(getattr(config, "ENTERPRISE_PARTNER_WRITES_ENABLED", False)):
+        raise PartnerRefusal(
+            ENTERPRISE_WRITES_DISABLED,
+            "Write operations on partner packs are disabled in enterprise edition "
+            "(ENTERPRISE_PARTNER_WRITES_ENABLED=false).",
+            403,
+        )
+
+
+async def _resolve_request_auth(
+    resolved: Resolved,
+    operation: Operation,
+    arguments: Mapping[str, Any],
+    credential: Mapping[str, Any],
+    workspace_id: Any,
+    acting_user_id: Optional[str] = None,
+) -> tuple[str, Dict[str, str]]:
+    """Resolve ``(base_url, headers)`` for generic_api, http_basic_auth, github_app, or oauth2."""
+    driver = resolved.auth_driver
+    if driver == "github_app" or ("app_id" in credential and "private_key_pem" in credential):
+        from core.credentials.drivers.github_app import GitHubAppError, mint_installation_token
+
+        repo = render_repository_template(operation, arguments)
+        try:
+            minted = await mint_installation_token(
+                app_id=str(credential.get("app_id") or ""),
+                private_key_pem=str(credential.get("private_key_pem") or ""),
+                installation_id=str(credential.get("installation_id") or ""),
+                api_base_url=credential.get("api_base_url"),
+                repository=repo,
+                permissions=operation.github_permissions or None,
+                allowed_repositories=credential.get("allowed_repositories"),
+                workspace_id=workspace_id,
+                user_id=acting_user_id,
+            )
+        except GitHubAppError as exc:
+            raise PartnerRefusal(CREDENTIAL_FAILED, str(exc)) from None
+        headers = {**operation.headers, "Authorization": f"Bearer {minted.token}"}
+        return checked_base_url(minted.api_base_url), headers
+
+    if driver == "oauth2_app_connection" or ("token_url" in credential and "access_token" in credential):
+        from core.credentials.drivers.oauth2_pkce import OAuth2DriverError, assert_token_access_allowed
+
+        try:
+            assert_token_access_allowed(credential, acting_user_id=acting_user_id)
+        except OAuth2DriverError as exc:
+            raise PartnerRefusal(CREDENTIAL_FAILED, str(exc), 403) from None
+        token = str(credential.get("access_token") or "").strip()
+        if not token:
+            raise PartnerRefusal(CREDENTIAL_FAILED, "The pack's OAuth connection has no active access token.")
+        headers = {**operation.headers, "Authorization": f"Bearer {token}"}
+        return checked_base_url(credential.get("base_url")), headers
+
+    headers = {**operation.headers, **auth_headers(credential)}
+    return checked_base_url(credential.get("base_url")), headers
+
+
+async def _call(
+    resolved: Resolved,
+    operation: Operation,
+    arguments: Mapping[str, Any],
+    workspace_id: Any,
+    acting_user_id: Optional[str] = None,
+) -> Outcome:
+    """Read the key, send the HTTP request and shape the answer; every way it can end is an Outcome."""
     try:
         credential = await _credential(resolved, workspace_id)
     except PartnerRefusal as refusal:
         result = refused(resolved.pack_name, resolved.name, refusal, operation)
         return Outcome(result, operation, error_code=refusal.code, key_read=False)
     try:
-        url = request_url(checked_base_url(credential.get("base_url")), operation, arguments)
-        answer = await client.get(url, auth_headers(credential))
+        base_url, headers = await _resolve_request_auth(
+            resolved, operation, arguments, credential, workspace_id, acting_user_id=acting_user_id,
+        )
+        url = request_url(base_url, operation, arguments)
+        body = arguments.get(BODY_KEY) if operation.body is not None else None
+        async with limits.pack_call_slot(
+            workspace_id,
+            resolved.pack_name,
+            max_concurrency=resolved.max_concurrency,
+            max_calls_per_minute=resolved.max_calls_per_minute,
+        ):
+            if operation.method == "GET" and body is None:
+                answer = await client.get(url, headers)
+            else:
+                answer = await client.request(operation.method, url, headers, json_body=body)
         return Outcome(_result_of(resolved, operation, answer), operation, answer.status_code)
     except PartnerRefusal as refusal:
         result = refused(resolved.pack_name, resolved.name, refusal, operation)
@@ -179,15 +280,23 @@ async def _recorded(resolved: Resolved, outcome: Outcome, started: float, agent_
     return outcome.result
 
 
-async def run(resolved: Resolved, arguments: Mapping[str, Any], *, workspace_id: Any, agent_id: Any) -> Dict[str, Any]:
+async def run(
+    resolved: Resolved,
+    arguments: Mapping[str, Any],
+    *,
+    workspace_id: Any,
+    agent_id: Any,
+    acting_user_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """Run one call of a partner tool and return its result. Never raises a refusal."""
     started = time.monotonic()
     try:
         operation, own = chosen_operation(resolved.tool, arguments)
+        _check_enterprise_write_gate(operation)
         checked = checked_arguments(operation, own)
     except PartnerRefusal as refusal:  # nothing was sent and the key was not read
         return refused(resolved.pack_name, resolved.name, refusal)
-    outcome = await _call(resolved, operation, checked, workspace_id)
+    outcome = await _call(resolved, operation, checked, workspace_id, acting_user_id=acting_user_id)
     return await _recorded(resolved, outcome, started, agent_id)
 
 

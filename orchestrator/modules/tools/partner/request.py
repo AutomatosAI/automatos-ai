@@ -1,44 +1,40 @@
-"""Partner tools: from a model's call to the one GET the server will send (PRD-275).
+"""Partner tools: from a model's call to the validated HTTP request (PRD-275 & PRD-295 S1.2).
 
-The model chooses an operation and its parameter values, nothing else. The address comes
-from the workspace's credential and the path from the pack, so a call can only reach the
-partner's own host, on a path the pack declares:
-
-* arguments are checked against the operation's schema, and a name the operation does not
-  declare is refused;
-* a path value is one plain segment (``PATH_VALUE``), percent-encoded, so it cannot add a
-  segment, a query or a host;
-* the URL that results must have the base URL's origin, or nothing is sent;
-* the key goes in a header the server writes, never in the URL.
-
-Pure: no I/O. Every refusal is a :class:`PartnerRefusal` the caller turns into a result.
+Pure: no I/O. Validates scalar path/query parameters AND bounded v2 JSON request bodies
+(depth <= 4, serialized <= 32 KB, additionalProperties: false), enforces same-origin URL
+construction, and builds auth headers for generic_api and http_basic_auth credentials.
 """
 from __future__ import annotations
 
+import base64
+import json
 import re
 from typing import Any, Dict, Mapping, Optional, Tuple
 from urllib.parse import quote, urlencode, urlsplit
 
 from jsonschema import Draft202012Validator
 
-from modules.tools.partner.pack import OPERATION_KEY, Operation, Tool, placeholders
+from modules.tools.partner.pack import (
+    BODY_KEY,
+    MAX_BODY_BYTES,
+    MAX_BODY_DEPTH,
+    OPERATION_KEY,
+    Operation,
+    Tool,
+    placeholders,
+)
 
 REQUIRED_SCHEME = "https"
 HTTPS_PORT = 443
-# One path segment: an id, a number, a slug. Never a slash, a dot segment, a query or a space.
 PATH_VALUE = re.compile(r"[A-Za-z0-9._~:@-]{1,200}")
-# A key header is named for what it carries (X-API-Key, Api-Key, X-Auth-Token) and nothing else, so a
-# credential cannot name a header that changes what the request means: a method override, a forwarded
-# address, Host.
 KEY_HEADER = re.compile(r"[A-Za-z0-9-]{0,58}(key|token)", re.IGNORECASE)
 UNSAFE_HEADER_PREFIXES = ("x-forwarded-", "x-http-method", "x-method", "proxy-", "sec-")
-# What a key is made of: visible ASCII. A space or a line break would rewrite the header.
 KEY_TEXT = re.compile(r"[\x21-\x7e]{1,4096}")
-# A value the model sends is a word, an id or a short phrase: never a document.
 MAX_ARGUMENT_CHARS = 1_000
 DEFAULT_KEY_HEADER = "X-API-Key"
 AUTH_BEARER = "bearer"
 AUTH_HEADER = "header"
+AUTH_BASIC = "basic"
 FAULTS_SHOWN = 5
 
 BAD_ARGUMENTS = "partner_bad_arguments"
@@ -48,11 +44,7 @@ OTHER_HOST = "partner_other_host"
 
 
 class PartnerRefusal(Exception):
-    """A call the platform will not make, or an answer it will not pass on.
-
-    ``code`` names why (the result's ``error_code``); ``status_code`` is the partner's HTTP
-    status when there was one.
-    """
+    """A call the platform will not make, or an answer it will not pass on."""
 
     def __init__(self, code: str, message: str, status_code: Optional[int] = None) -> None:
         super().__init__(message)
@@ -62,7 +54,6 @@ class PartnerRefusal(Exception):
 
 
 def chosen_operation(tool: Tool, arguments: Mapping[str, Any]) -> Tuple[Operation, Dict[str, Any]]:
-    """The operation a call names, and the arguments that are that operation's own."""
     own = {key: value for key, value in arguments.items() if key != OPERATION_KEY}
     if len(tool.operations) == 1:
         return tool.operations[0], own
@@ -79,22 +70,59 @@ def _fault(error: Any) -> str:
     return f"{where}: {error.message}" if where else error.message
 
 
+def _json_depth(value: Any, current: int = 0) -> int:
+    if isinstance(value, dict):
+        return max((_json_depth(v, current + 1) for v in value.values()), default=current + 1)
+    if isinstance(value, list):
+        return max((_json_depth(v, current + 1) for v in value), default=current + 1)
+    return current
+
+
+def _check_body_value(operation: Operation, body_val: Any) -> Dict[str, Any]:
+    if not isinstance(body_val, dict):
+        raise PartnerRefusal(BAD_ARGUMENTS, f"'{operation.name}' requires '{BODY_KEY}' to be a JSON object.")
+    errors = sorted(
+        Draft202012Validator(operation.body).iter_errors(body_val),
+        key=lambda error: [str(part) for part in error.path],
+    )
+    if errors:
+        faults = "; ".join(_fault(error) for error in errors[:FAULTS_SHOWN])
+        raise PartnerRefusal(BAD_ARGUMENTS, f"'{operation.name}' body is invalid: {faults}")
+    if _json_depth(body_val) > MAX_BODY_DEPTH:
+        raise PartnerRefusal(BAD_ARGUMENTS, f"'{operation.name}' body exceeds max nesting depth of {MAX_BODY_DEPTH}.")
+    raw_bytes = len(json.dumps(body_val, ensure_ascii=False).encode("utf-8"))
+    if raw_bytes > MAX_BODY_BYTES:
+        raise PartnerRefusal(BAD_ARGUMENTS, f"'{operation.name}' body exceeds {MAX_BODY_BYTES} bytes.")
+    return dict(body_val)
+
+
 def checked_arguments(operation: Operation, arguments: Mapping[str, Any]) -> Dict[str, Any]:
-    """``arguments`` when they fit the operation; a refusal that says what does not."""
+    """Validate path/query arguments and optional v2 JSON body against ``operation``."""
+    scalar_args = {k: v for k, v in arguments.items() if k != BODY_KEY}
     schema = {**operation.parameters.as_json_schema(), "additionalProperties": False}
-    errors = sorted(Draft202012Validator(schema).iter_errors(dict(arguments)),
-                    key=lambda error: [str(part) for part in error.path])
+    errors = sorted(
+        Draft202012Validator(schema).iter_errors(scalar_args),
+        key=lambda error: [str(part) for part in error.path],
+    )
     if errors:
         faults = "; ".join(_fault(error) for error in errors[:FAULTS_SHOWN])
         raise PartnerRefusal(BAD_ARGUMENTS, f"'{operation.name}' cannot run with these arguments: {faults}")
-    long = [name for name, value in arguments.items() if isinstance(value, str) and len(value) > MAX_ARGUMENT_CHARS]
-    if long:
-        raise PartnerRefusal(BAD_ARGUMENTS, f"{long} must be at most {MAX_ARGUMENT_CHARS} characters.")
+    too_long = [name for name, value in scalar_args.items() if isinstance(value, str) and len(value) > MAX_ARGUMENT_CHARS]
+    if too_long:
+        raise PartnerRefusal(BAD_ARGUMENTS, f"{too_long} must be at most {MAX_ARGUMENT_CHARS} characters.")
     for name in placeholders(operation.path):
-        text = _text(arguments[name])
+        text = _text(scalar_args[name])
         if not PATH_VALUE.fullmatch(text) or set(text) <= {"."}:
             raise PartnerRefusal(BAD_ARGUMENTS, f"'{name}' must be one plain id: letters, digits and . _ ~ : @ - only.")
-    return dict(arguments)
+
+    checked = dict(scalar_args)
+    if operation.body is not None:
+        if BODY_KEY not in arguments:
+            raise PartnerRefusal(BAD_ARGUMENTS, f"'{operation.name}' requires a '{BODY_KEY}' object.")
+        checked[BODY_KEY] = _check_body_value(operation, arguments[BODY_KEY])
+    elif BODY_KEY in arguments:
+        raise PartnerRefusal(BAD_ARGUMENTS, f"'{operation.name}' does not accept a request '{BODY_KEY}'.")
+    return checked
 
 
 def _text(value: Any) -> str:
@@ -109,16 +137,13 @@ def _origin(url: str) -> Tuple[str, str, int]:
 
 
 def same_origin(base_url: str, url: str) -> bool:
-    """``url`` goes to the scheme, host and port ``base_url`` names."""
     try:
         return _origin(base_url) == _origin(url)
-    except ValueError:  # a port that is not a number: not the same origin as anything
+    except ValueError:
         return False
 
 
 def checked_base_url(raw: Any) -> str:
-    """The credential's base URL when the platform will call it: https, a host, and nothing
-    after the path. The refusal never repeats the URL, which may hold what it should not."""
     text = str(raw or "").strip()
     try:
         parts = urlsplit(text)
@@ -134,13 +159,15 @@ def checked_base_url(raw: Any) -> str:
 
 
 def request_url(base_url: str, operation: Operation, arguments: Mapping[str, Any]) -> str:
-    """The URL for one call: the base URL, the operation's path with its values encoded, and
-    the rest of the arguments as the query. Refused unless it stays on the base URL's origin."""
+    """Build URL with encoded path params and scalar query params (excluding v2 ``body``)."""
     in_path = set(placeholders(operation.path))
     path = operation.path
     for name in in_path:
         path = path.replace("{" + name + "}", quote(_text(arguments[name]), safe=""))
-    query = {**operation.query, **{key: value for key, value in arguments.items() if key not in in_path}}
+    query = {
+        **operation.query,
+        **{key: value for key, value in arguments.items() if key not in in_path and key != BODY_KEY},
+    }
     url = base_url.rstrip("/") + path
     if query:
         url = f"{url}?{urlencode({key: _text(value) for key, value in query.items()})}"
@@ -149,8 +176,29 @@ def request_url(base_url: str, operation: Operation, arguments: Mapping[str, Any
     return url
 
 
+def render_repository_template(operation: Operation, arguments: Mapping[str, Any]) -> Optional[str]:
+    """Resolve ``operation.repository_template`` (e.g. ``'{owner}/{repo}'``) from validated args."""
+    tpl = operation.repository_template
+    if not tpl:
+        return None
+    rendered = tpl
+    for name in placeholders(tpl):
+        if name not in arguments:
+            raise PartnerRefusal(BAD_ARGUMENTS, f"Missing repository template argument '{name}'.")
+        rendered = rendered.replace("{" + name + "}", _text(arguments[name]))
+    return rendered
+
+
 def auth_headers(credential: Mapping[str, Any]) -> Dict[str, str]:
-    """The header that carries the key, as the credential says to send it."""
+    """Build auth header for ``generic_api`` (bearer/header) or ``http_basic_auth``."""
+    if credential.get("username") is not None and credential.get("password") is not None and not credential.get("api_key"):
+        user = str(credential.get("username") or "")
+        pw = str(credential.get("password") or "")
+        if not user or not KEY_TEXT.fullmatch(pw):
+            raise PartnerRefusal(BAD_CREDENTIAL, "The pack's basic-auth credential is missing username or password.")
+        encoded = base64.b64encode(f"{user}:{pw}".encode("utf-8")).decode("ascii")
+        return {"Authorization": f"Basic {encoded}"}
+
     key = str(credential.get("api_key") or "").strip()
     if not KEY_TEXT.fullmatch(key):
         raise PartnerRefusal(BAD_CREDENTIAL, "The pack's credential has no usable API key.")
@@ -167,5 +215,17 @@ def auth_headers(credential: Mapping[str, Any]) -> Dict[str, str]:
     return {name: key}
 
 
-__all__ = ["BAD_ARGUMENTS", "BAD_BASE_URL", "BAD_CREDENTIAL", "OTHER_HOST", "PartnerRefusal", "auth_headers",
-           "checked_arguments", "checked_base_url", "chosen_operation", "request_url", "same_origin"]
+__all__ = [
+    "BAD_ARGUMENTS",
+    "BAD_BASE_URL",
+    "BAD_CREDENTIAL",
+    "OTHER_HOST",
+    "PartnerRefusal",
+    "auth_headers",
+    "checked_arguments",
+    "checked_base_url",
+    "chosen_operation",
+    "render_repository_template",
+    "request_url",
+    "same_origin",
+]
