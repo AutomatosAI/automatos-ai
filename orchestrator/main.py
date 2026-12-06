@@ -974,6 +974,8 @@ PATH_BODY_LIMITS = {
     SPEECH_ROUTE: SPEECH_MAX_BODY_BYTES,
     # PRD-295 S2.4: exact-path connector webhook receiver, stream-capped to 1 MB.
     "/api/connectors/webhook": 1_000_000,
+    # PRD-296 S1.1: Zero-Token Git Branch-Guard Proxy, stream-capped to 50 MiB packfiles.
+    "/api/git-proxy/": 50 * 1024 * 1024,
 }
 
 

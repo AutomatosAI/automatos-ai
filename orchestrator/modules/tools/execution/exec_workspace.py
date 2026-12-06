@@ -3,6 +3,7 @@ Workspace tool executor -- proxy calls to the workspace worker via WorkspaceClie
 Extracted from unified_executor.py.
 """
 
+import asyncio
 import base64
 import logging
 from typing import Any, Dict, Optional
@@ -12,6 +13,62 @@ from .shown_reads import shows_a_read_file
 from .worker_read_paths import reads_in_the_workers_form
 
 logger = logging.getLogger(__name__)
+
+
+def _workspace_git_succeeded(result: Dict[str, Any]) -> bool:
+    if "exit_code" in result:
+        return result.get("exit_code") == 0
+    return bool(result.get("success"))
+
+
+async def _run_workspace_git(
+    client: Any,
+    *,
+    workspace_id: Any,
+    caller_context: Optional[Dict[str, Any]] = None,
+    operation: str,
+    cwd: Optional[str],
+    args: str,
+) -> Dict[str, Any]:
+    """Run ``workspace_git``, routing clones via the Git Branch-Guard Proxy when configured."""
+    if operation != "clone":
+        return await client.git(operation=operation, cwd=cwd, args=args)
+
+    from core.database.database import SessionLocal
+    from services.git_proxy.workspace_git_bridge import (
+        derive_task_id_from_context,
+        maybe_rewrite_workspace_git_clone,
+        redact_proxy_token,
+        safe_revoke_grant,
+    )
+
+    task_id = derive_task_id_from_context(caller_context)
+
+    def _issue() -> tuple[str, Any]:
+        db = SessionLocal()
+        try:
+            return maybe_rewrite_workspace_git_clone(db, workspace_id=workspace_id, task_id=task_id, args=args)
+        finally:
+            db.close()
+
+    effective_args, grant = await asyncio.to_thread(_issue)
+    result = await client.git(operation=operation, cwd=cwd, args=effective_args)
+    if grant is not None:
+        if not _workspace_git_succeeded(result):
+            def _revoke() -> None:
+                db_rev = SessionLocal()
+                try:
+                    safe_revoke_grant(db_rev, grant)
+                finally:
+                    db_rev.close()
+
+            await asyncio.to_thread(_revoke)
+        else:
+            result["allowed_branch_prefix"] = grant.allowed_branch_prefix
+        for key in ("output", "stdout", "stderr", "error"):
+            if isinstance(result.get(key), str):
+                result[key] = redact_proxy_token(result[key], grant)
+    return result
 
 
 # Keys in caller_context that indicate the source of the execution. First
@@ -457,7 +514,10 @@ async def execute_workspace_action(
             operation = parameters.get("operation", "")
             if not operation:
                 return {"success": False, "error": "operation is required", "tool": tool_name}
-            result = await client.git(
+            result = await _run_workspace_git(
+                client,
+                workspace_id=workspace_id,
+                caller_context=caller_context,
                 operation=operation,
                 cwd=parameters.get("cwd") or repo_dir,
                 args=parameters.get("args", ""),

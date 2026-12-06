@@ -667,6 +667,10 @@ class Config:
     # PRD-282 US-103/104 + PRD-295 D3: exact purpose=host:port private allowances
     # (partner, model, mcp, git_proxy only; refused in saas).
     OUTBOUND_PRIVATE_ALLOW: str = (os.getenv("OUTBOUND_PRIVATE_ALLOW") or "").strip()
+    # PRD-296 S1.1: Base URL for the host-side Zero-Token Git Branch-Guard Proxy
+    # (must be https:// off-loopback; http:// permitted on loopback only).
+    GIT_PROXY_BASE_URL: str = (os.getenv("GIT_PROXY_BASE_URL") or "").strip().rstrip("/")
+    GIT_PROXY_MAX_BODY_BYTES: int = int(os.getenv("GIT_PROXY_MAX_BODY_BYTES", str(50 * 1024 * 1024)))
     # Which engine answers web_search: auto = the first configured of
     # openrouter -> composio -> searxng. "off" disables search but not fetch.
     _WEB_SEARCH_PROVIDER_RAW = (os.getenv("WEB_SEARCH_PROVIDER", "auto") or "auto").strip().lower()
@@ -3189,6 +3193,12 @@ class Config:
             self.OUTBOUND_PRIVATE_ALLOW,
             allow_private=not getattr(capabilities, "hosts_automatos_cloud", False),
         )
+        if self.GIT_PROXY_BASE_URL:
+            from services.git_proxy.grants import validate_proxy_base_url
+            try:
+                validate_proxy_base_url(self.GIT_PROXY_BASE_URL)
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
 
     def _require_sign_in_on_clerk_edition(self) -> None:
         """The hosted edition (``AUTH_EDITION=saas``, Clerk sign-in) starts only with

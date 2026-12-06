@@ -146,6 +146,11 @@ except ImportError:
     pass
 
 try:
+    from .sandbox_git_grants import SandboxGitGrant  # noqa: F401  # PRD-296 S1.1: Zero-token Git Branch-Guard Proxy grants
+except ImportError:
+    pass
+
+try:
     from .channels import *  # PRD-55: Channel Connections
 except ImportError:
     pass

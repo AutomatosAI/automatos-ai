@@ -206,6 +206,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-287 US-403, US-405 -- the agents that cannot run, with their fix, and moving agents to the default or
     # their fix through the checked save (/api/models/agents/*); members read, agent editors move, own workspace.
     RouterSpec("api.agent_model_moves"),
+    # PRD-296 S1.1 -- Zero-Token Smart-HTTP Git Branch-Guard Proxy (/api/git-proxy/*);
+    # authenticated by opaque short-lived gtok_* grants bound to workspace/task/repo/prefix.
+    RouterSpec("api.git_proxy"),
 )
 
 

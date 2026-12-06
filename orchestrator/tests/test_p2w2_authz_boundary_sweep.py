@@ -93,6 +93,10 @@ OWN_AUTH_ROUTES = {
     ("POST", "/api/code-graph/webhook/github"),
     ("POST", "/api/composio/webhook"),
     ("POST", "/api/connectors/webhook"),
+    # PRD-296 S1.1: Smart-HTTP Git Branch-Guard Proxy — authenticated by hashed short-lived
+    # opaque gtok_* grants via HTTP Basic/Bearer (sandboxes hold no user/Clerk session).
+    ("POST", "/api/git-proxy/{grant_id}/{owner}/{repo_git}/git-upload-pack"),
+    ("POST", "/api/git-proxy/{grant_id}/{owner}/{repo_git}/git-receive-pack"),
     ("POST", "/api/github/webhook"),
     ("POST", "/api/webhooks/recipe/{webhook_id}"),
     ("POST", "/api/webhooks/ws/{workspace_key}"),
