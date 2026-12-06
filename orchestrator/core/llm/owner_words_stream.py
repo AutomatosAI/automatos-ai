@@ -134,16 +134,18 @@ def _owner_text(messages: List[Dict[str, Any]]) -> str:
 
 
 def _autos_turn() -> bool:
+    from core.security.lean_grants import lean_turn
+
     from .usage_context import LANE_CHAT, current_usage_scope
 
-    return current_usage_scope().get("request_type") == LANE_CHAT
+    return current_usage_scope().get("request_type") == LANE_CHAT and not lean_turn()
 
 
 @watched  # FX-017: the turn's screen records the exact text each call streamed
 async def in_owner_words(stream: Callable[..., Awaitable[Any]], messages: List[Dict[str, Any]],
                          tools: Optional[List[Dict[str, Any]]], on_delta: Delta) -> Any:
     """``stream`` the call, with Auto's text to the owner said in the owner's words
-    (live and in the response); any other lane's stream is left as it comes."""
+    (live and in the response); lean turns and any other lane's stream are left as they come."""
     if not _autos_turn():
         return await stream(messages, tools, on_delta=on_delta)
     words = OwnerWords(offered_names(tools), _owner_text(messages))
