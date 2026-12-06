@@ -121,3 +121,14 @@ def test_fresh_reply_opening_leaves_lean_turns_alone_and_still_guards_auto():
     auto_opening = opening_for(messages, reprompt=False, streams=True)
     assert auto_opening is not None
     assert auto_opening.trim("As I said, Mira runs the inn.") == "Mira runs the inn."
+
+
+def test_smart_memory_cache_key_separates_lean_and_full_turns():
+    from consumers.chatbot.smart_memory import SmartMemoryManager
+
+    mgr = object.__new__(SmartMemoryManager)
+    full_key = mgr._get_cache_key("ws-1", 7, "who is Mira?")
+    with lean_grants(["platform_search_memory"]):
+        lean_key = mgr._get_cache_key("ws-1", 7, "who is Mira?")
+    assert full_key != lean_key
+    assert ":lean:" in lean_key and ":lean:" not in full_key
