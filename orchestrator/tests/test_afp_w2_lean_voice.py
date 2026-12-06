@@ -8,8 +8,9 @@
   unperformed work to end users.
 - All lean turns render domain memory plain (no Auto database-figure rule or ``From an earlier
   conversation on …`` prefix), with ``SmartMemoryManager._get_cache_key`` separating lean and full
-  cached contexts, and bypass Auto's ``in_owner_words`` snake_case scrubber so domain IDs stream
-  untouched. Non-lean (Auto) turns remain unchanged.
+  cached contexts, and bypass Auto's ``in_owner_words`` snake_case scrubber and F205's
+  re-prompt after a failed call, so domain IDs stream and stay untouched. Non-lean (Auto) turns
+  remain unchanged.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from consumers.chatbot.lean_turn import no_claim_loop_on_a_lean_turn
+from consumers.chatbot.owner_words import internal_names, internal_vocabulary
 from core.llm.clients.base import LLMResponse
 from core.llm.fresh_reply import opening_for
 from core.llm.owner_words_stream import in_owner_words
@@ -228,3 +230,20 @@ def test_in_owner_words_still_scrubs_on_non_lean_turns():
 
     assert "".join(text for _kind, text in seen) == expected
     assert response.content == expected
+
+
+_AFTER_A_FAILED_CALL = "The goblin_king slips past; `target_id` wisp_1 was out of reach."
+
+
+@pytest.mark.parametrize("grants", [READ_ONLY_CORE, WRITE_GRANTS, []])
+def test_f205_names_nothing_on_lean_turns(grants):
+    vocabulary = internal_vocabulary(_OFFERED_TARGET_TOOL)
+    assert "target_id" in vocabulary
+    with lean_grants(grants):
+        assert internal_names(_AFTER_A_FAILED_CALL, vocabulary, "Attack the goblin king.") == []
+
+
+def test_f205_still_names_platform_words_on_non_lean_turns():
+    vocabulary = internal_vocabulary(_OFFERED_TARGET_TOOL)
+    with lean_grants(None):
+        assert internal_names(_AFTER_A_FAILED_CALL, vocabulary, "Attack the goblin king.") == ["target_id"]

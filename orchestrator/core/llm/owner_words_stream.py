@@ -16,6 +16,9 @@ parameter Auto made up, written as code ("`send_back_reason`"). The live text an
 saved answer read the same: a word is held back until it is whole, so a name split
 across two deltas is still found. Code in a fenced block is left as written. Only
 the owner-facing text changes: tool calls, their arguments and results are untouched.
+
+A lean agent's turn (PRD-274) streams as it comes: its reply is a product's, and its
+domain ids (``goblin_king``, ``target_id``) are the product's words, not the platform's.
 """
 from __future__ import annotations
 
