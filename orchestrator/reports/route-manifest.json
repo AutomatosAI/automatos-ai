@@ -1,5 +1,5 @@
 {
-  "route_count": 1111,
+  "route_count": 1114,
   "routes": [
     {
       "method": "GET",
@@ -64,6 +64,18 @@
     {
       "method": "GET",
       "path": "/api/admin/analytics/dashboard"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/credentials/rotate/reencrypt"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/credentials/rotate/report"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/credentials/rotate/status"
     },
     {
       "method": "POST",

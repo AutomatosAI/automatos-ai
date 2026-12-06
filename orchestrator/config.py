@@ -747,6 +747,9 @@ class Config:
     DEFAULT_WORKSPACE_ID: str = os.getenv("DEFAULT_WORKSPACE_ID")
     WORKSPACE_ID: str = os.getenv("WORKSPACE_ID")
     CREDENTIAL_ENCRYPTION_KEY: str = os.getenv("CREDENTIAL_ENCRYPTION_KEY")
+    # PRD-281 / PRD-295 S0.2: comma-separated older Fernet keys (newest first) accepted
+    # for decryption only during zero-downtime multi-replica key rotation.
+    CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS: str = os.getenv("CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS", "")
     # Where the auto-generated Fernet key is persisted when CREDENTIAL_ENCRYPTION_KEY
     # is unset. Default = the historical location (core/.credential_key, inside the
     # image's writable layer — lost on container recreate). The local edition

@@ -252,6 +252,10 @@ ADMIN_GATED_IN_HANDLER = {
     ("POST", "/api/admin/themes/revocations"),
     ("POST", "/api/admin/themes/revocations/{revocation_id}/lift"),
     ("POST", "/api/admin/themes/revocations/sync/pull"),
+    # PRD-281 / PRD-295 S0.2: staged credential key rotation admin routes
+    # (api/admin_credential_rotation.py) call `_require_admin(ctx)` first behind `STEP_UP`.
+    ("POST", "/api/admin/credentials/rotate/reencrypt"),
+    ("POST", "/api/admin/credentials/rotate/report"),
     # PRD-265 US-007: grant/take-back a workspace's credits
     # (api/admin_credits.py adjust_workspace_credits) — platform-admin gate in
     # the handler body (`_require_platform_admin(ctx)` -> `caller_is_admin`,

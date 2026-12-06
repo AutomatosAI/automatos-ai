@@ -125,7 +125,7 @@ class DatabaseKnowledgeService:
         # Step 1: Resolve and test credentials
         from core.credentials.service import CredentialStore
         from core.database.database import SessionLocal
-        from core.credentials.encryption import EncryptionService
+        from core.credentials.encryption import get_encryption_service
         
         db_session = SessionLocal()
         try:
@@ -135,7 +135,7 @@ class DatabaseKnowledgeService:
                 raise ValueError(f"Credential {credential_id} not found")
             
             # Decrypt the credential data
-            encryption = EncryptionService()
+            encryption = get_encryption_service()
             credentials = encryption.decrypt_dict(credential.encrypted_data)
         finally:
             db_session.close()
@@ -398,7 +398,7 @@ class DatabaseKnowledgeService:
         from sqlalchemy import create_engine, text
         from core.credentials.service import CredentialStore
         from core.database.database import SessionLocal
-        from core.credentials.encryption import EncryptionService
+        from core.credentials.encryption import get_encryption_service
 
         start_time = datetime.utcnow()
 
@@ -421,7 +421,7 @@ class DatabaseKnowledgeService:
             if not credential:
                 raise ValueError(f"Credential {source.credential_id} not found")
 
-            encryption = EncryptionService()
+            encryption = get_encryption_service()
             credentials = encryption.decrypt_dict(credential.encrypted_data)
         finally:
             db_session.close()
@@ -904,7 +904,7 @@ class DatabaseKnowledgeService:
         and PRD-160 S4 template execution)."""
         from core.credentials.service import CredentialStore
         from core.database.database import SessionLocal
-        from core.credentials.encryption import EncryptionService
+        from core.credentials.encryption import get_encryption_service
 
         db_session = SessionLocal()
         try:
@@ -912,7 +912,7 @@ class DatabaseKnowledgeService:
             credential = cred_store.get_credential(source.credential_id)
             if not credential:
                 raise ValueError(f"Credential {source.credential_id} not found")
-            encryption = EncryptionService()
+            encryption = get_encryption_service()
             return encryption.decrypt_dict(credential.encrypted_data)
         finally:
             db_session.close()
