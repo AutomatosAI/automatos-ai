@@ -68,6 +68,18 @@ SESSION_TOOL_GROUPS: Tuple[ToolGroup, ...] = (
 )
 GROUP_IDS: Tuple[str, ...] = tuple(g.id for g in SESSION_TOOL_GROUPS)
 DEFAULT_SESSION_TOOL_GROUPS: Tuple[str, ...] = GROUP_IDS
+# PRD-295 S1.3: opt-in per-agent group exposing assigned workspace custom connector packs
+# without mutating existing agents' default tool lists or mid-session prompt cache.
+OPT_IN_TOOL_GROUPS: Tuple[ToolGroup, ...] = (
+    ToolGroup(
+        "connectors",
+        "Custom Connectors",
+        "Expose this agent's assigned workspace custom connector packs (v1/v2); fixed at session start.",
+        (),
+    ),
+)
+OPT_IN_GROUP_IDS: Tuple[str, ...] = tuple(g.id for g in OPT_IN_TOOL_GROUPS)
+ALL_GROUP_IDS: Tuple[str, ...] = GROUP_IDS + OPT_IN_GROUP_IDS
 _GROUPED = {name for g in SESSION_TOOL_GROUPS for name in g.tools}
 # Always on: every session tool no group owns, in the list's own order.
 CORE_TOOLS: Tuple[str, ...] = tuple(n for n in st.tool_names() if n not in _GROUPED)
@@ -82,14 +94,14 @@ def parse_groups(value: Any) -> List[str]:
     order. Raises :class:`UnknownToolGroup` for anything else."""
     items = value.split(",") if isinstance(value, str) else value
     if not isinstance(items, (list, tuple)):
-        raise UnknownToolGroup(f"{GROUPS_KEY} must be a list of group ids: {', '.join(GROUP_IDS)}")
+        raise UnknownToolGroup(f"{GROUPS_KEY} must be a list of group ids: {', '.join(ALL_GROUP_IDS)}")
     asked = [str(i).strip() for i in items if str(i).strip()]
-    unknown = [i for i in asked if i not in GROUP_IDS]
+    unknown = [i for i in asked if i not in ALL_GROUP_IDS]
     if unknown:
         raise UnknownToolGroup(
-            f"unknown session tool group(s): {', '.join(unknown)}. The groups are: {', '.join(GROUP_IDS)}."
+            f"unknown session tool group(s): {', '.join(unknown)}. The groups are: {', '.join(ALL_GROUP_IDS)}."
         )
-    return [g for g in GROUP_IDS if g in asked]
+    return [g for g in ALL_GROUP_IDS if g in asked]
 
 
 def check_configuration(configuration: Any) -> None:
@@ -116,7 +128,16 @@ def effective_groups(agent: Any) -> List[str]:
         return list(DEFAULT_SESSION_TOOL_GROUPS)
     raw = agent.configuration.get(GROUPS_KEY)
     known = {str(i).strip() for i in raw} if isinstance(raw, (list, tuple)) else set()
-    return [g for g in GROUP_IDS if g in known]
+    return [g for g in ALL_GROUP_IDS if g in known]
+
+
+def connector_tools_for_agent(db: Any, agent: Any) -> List[str]:
+    """Fixed per-agent custom connector tool names when the opt-in ``connectors`` group is enabled."""
+    if "connectors" not in effective_groups(agent):
+        return []
+    from modules.tools.partner.offer import partner_tool_names
+
+    return sorted(partner_tool_names(db, agent))
 
 
 def tools_for_groups(groups: Iterable[str]) -> List[str]:
