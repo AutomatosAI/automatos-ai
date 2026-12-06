@@ -1,0 +1,45 @@
+# Reference Enterprise Kubernetes Namespace & Least-Privilege RBAC (PRD-296 Wave 3 · S3.2).
+# Core Automatos API pods NEVER receive this ServiceAccount or any Kubernetes API permissions.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: automatos-sandboxes
+  labels:
+    app.kubernetes.io/part-of: automatos
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: automatos-sandbox-runner
+  namespace: automatos-sandboxes
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: automatos-sandbox-runner-pod-manager
+  namespace: automatos-sandboxes
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/log"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: automatos-sandbox-runner-pod-manager
+  namespace: automatos-sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: automatos-sandbox-runner
+    namespace: automatos-sandboxes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: automatos-sandbox-runner-pod-manager
