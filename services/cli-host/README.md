@@ -606,7 +606,7 @@ refused before spawn.
 
 | Code | When | What to do |
 |---|---|---|
-| `antigravity_platform_unverified` | Host OS is not macOS or Linux | Run the host on macOS or Linux (or WSL2 on Windows): native Windows is not verified yet |
+| `antigravity_platform_unverified` | Host OS is not macOS or Linux | Run the host on macOS or Linux (WSL2 may work on Windows, not yet verified): native Windows is not verified yet |
 | `antigravity_missing` | No `agy` on your PATH | Install Antigravity CLI (`brew install --cask antigravity-cli` or installer) |
 | `antigravity_too_old` | Older than 1.5.20 | Update `agy` |
 | `antigravity_api_key_mode` | `settings.json` sets `modelProvider: "gemini"` | Switch back to Google account sign-in |

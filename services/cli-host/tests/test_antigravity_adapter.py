@@ -353,6 +353,11 @@ def test_linux_sandbox_preflight_checks_userns_and_apparmor(fake_antigravity_hom
     (proc_sys / "kernel" / "apparmor_restrict_unprivileged_userns").write_text("0\n", encoding="utf-8")
     assert antigravity_plugin._linux_sandbox_unavailable_reason(agy_bin, proc_sys=proc_sys, apparmor_dir=aa_dir) is None
 
+    # Missing / unreadable user.max_user_namespaces -> refused (fail closed, without claiming "= 0").
+    (proc_sys / "user" / "max_user_namespaces").unlink()
+    missing_ns = antigravity_plugin._linux_sandbox_unavailable_reason(agy_bin, proc_sys=proc_sys, apparmor_dir=aa_dir)
+    assert missing_ns and "could not be read" in missing_ns and "= 0" not in missing_ns
+
     # user.max_user_namespaces = 0 -> refused.
     (proc_sys / "user" / "max_user_namespaces").write_text("0\n", encoding="utf-8")
     assert "max_user_namespaces" in (
@@ -367,21 +372,41 @@ def test_linux_sandbox_preflight_checks_userns_and_apparmor(fake_antigravity_hom
     )
     (proc_sys / "kernel" / "unprivileged_userns_clone").write_text("1\n", encoding="utf-8")
 
-    # Ubuntu AppArmor restriction without matching profile -> refused; commented/deny/other-binary rules do NOT pass.
+    # Ubuntu AppArmor restriction: commented, deny, other-binary, symlink-only, and nested child rules must NOT pass.
     (proc_sys / "kernel" / "apparmor_restrict_unprivileged_userns").write_text("1\n", encoding="utf-8")
+    agy_link = short_tmp / "agy_link"
+    os.symlink(agy_bin, agy_link)
     (aa_dir / "other").write_text(
-        f"profile other /usr/bin/other {{\n  userns,\n}}\nprofile agy {os.path.realpath(agy_bin)} {{\n  # userns,\n  deny userns,\n}}\n",
+        f"profile other /usr/bin/other {{\n  userns,\n}}\n"
+        f"profile agy_sym {agy_link} {{\n  userns,\n}}\n"
+        f"profile agy {os.path.realpath(agy_bin)} {{\n"
+        f"  # userns,\n"
+        f"  deny userns,\n"
+        f"  profile child /usr/bin/helper {{\n    userns,\n  }}\n"
+        f"}}\n",
         encoding="utf-8",
     )
-    reason = antigravity_plugin._linux_sandbox_unavailable_reason(agy_bin, proc_sys=proc_sys, apparmor_dir=aa_dir)
-    assert reason and "AppArmor" in reason
+    reason = antigravity_plugin._linux_sandbox_unavailable_reason(str(agy_link), proc_sys=proc_sys, apparmor_dir=aa_dir)
+    assert reason and "AppArmor" in reason and "apparmor_parser -r" in reason
     orig_check = antigravity_plugin._linux_sandbox_unavailable_reason
     monkeypatch.setattr(antigravity_plugin, "_linux_sandbox_unavailable_reason",
                         lambda b: orig_check(b, proc_sys=proc_sys, apparmor_dir=aa_dir))
     assert _adapter(fake_antigravity_home, platform="linux", sandbox=True).preflight().code == "antigravity_sandbox_unavailable"
     assert _adapter(fake_antigravity_home, platform="linux", sandbox=False).preflight() is None
 
-    # Valid AppArmor profile granting userns to agy -> allowed.
+    # @{HOME} profile variable in header is expanded before locating the profile body brace.
+    home_bin = fake_antigravity_home / "bin" / "agy_home"
+    home_bin.parent.mkdir(parents=True)
+    home_bin.write_text("#!/bin/sh\necho 1.5.25\n", encoding="utf-8")
+    home_bin.chmod(0o755)
+    monkeypatch.setattr(antigravity_plugin.Path, "home", classmethod(lambda cls: fake_antigravity_home.resolve()))
+    (aa_dir / "agy_home").write_text(
+        "abi <abi/5.0>,\nprofile agy @{HOME}/bin/agy_home flags=(unconfined) {\n  @{exec_path} mr,\n  userns,\n}\n",
+        encoding="utf-8",
+    )
+    assert orig_check(str(home_bin), proc_sys=proc_sys, apparmor_dir=aa_dir) is None
+
+    # Valid AppArmor profile granting userns directly to resolved agy -> allowed.
     (aa_dir / "agy").write_text(
         f"abi <abi/5.0>,\nprofile agy {os.path.realpath(agy_bin)} flags=(unconfined) {{\n  userns,\n}}\n",
         encoding="utf-8",

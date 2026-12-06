@@ -83,6 +83,7 @@ def has_local_login(home: Optional[Path] = None) -> bool:
 _APPARMOR_SKIP_SUFFIXES = (
     ".dpkg-old", ".dpkg-new", ".dpkg-dist", ".dpkg-bak", ".rpmnew", ".rpmsave", ".ucf-old", ".ucf-dist",
 )
+_APPARMOR_VAR_RE = re.compile(r"@\{[A-Za-z0-9_]+\}")
 _USERNS_ALLOW_RE = re.compile(r"^\s*(?:allow\s+)?userns(?:\s+[^,]+)?\s*,")
 
 
@@ -93,38 +94,56 @@ def _read_sysctl(path: Path) -> Optional[str]:
         return None
 
 
-def _profile_matches_binary(header: str, candidates: Tuple[str, ...], home: str) -> bool:
+def _profile_matches_binary(header: str, resolved_binary: str, home: str) -> bool:
     expanded = header.replace("@{HOME}", home)
     try:
         tokens = set(shlex.split(expanded))
     except ValueError:
         tokens = {tok.strip('"') for tok in expanded.split()}
-    return any(cand in tokens for cand in candidates)
+    return resolved_binary in tokens
 
 
-def _file_grants_userns(text: str, candidates: Tuple[str, ...], home: str) -> bool:
+def _file_grants_userns(text: str, resolved_binary: str, home: str) -> bool:
+    """True when a top-level profile for ``resolved_binary`` directly grants ``userns``."""
     in_match = False
     depth = 0
     for raw in text.splitlines():
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        body = line
-        if depth == 0 and "{" in line:
-            header, body = line.split("{", 1)
-            in_match = _profile_matches_binary(header, candidates, home)
-        if in_match and _USERNS_ALLOW_RE.match(body):
+        expanded = line.replace("@{HOME}", home)
+        brace_view = _APPARMOR_VAR_RE.sub("", expanded)
+        body = expanded
+        if depth == 0 and "{" in brace_view:
+            header, body = brace_view.split("{", 1)
+            in_match = _profile_matches_binary(header, resolved_binary, home)
+        next_depth = max(0, depth + brace_view.count("{") - brace_view.count("}"))
+        # Only rules directly inside the matched top-level profile (depth == 1, or single-line
+        # ``profile ... { userns, }`` transitioning 0 -> 0) apply to the binary; nested child
+        # profiles / hats (depth >= 2) do not grant userns to the parent.
+        in_top_level = in_match and (
+            (depth == 0 and "{" in brace_view and next_depth <= 1)
+            or (depth == 1 and next_depth <= 1)
+        )
+        if in_top_level and _USERNS_ALLOW_RE.match(body):
             return True
-        depth = max(0, depth + line.count("{") - line.count("}"))
+        depth = next_depth
         if depth == 0:
             in_match = False
     return False
 
 
 def _has_apparmor_userns_profile(binary: Optional[str], apparmor_dir: Path = Path("/etc/apparmor.d")) -> bool:
+    """Static preflight check for a ``userns`` profile on ``os.path.realpath(binary)``.
+
+    AppArmor attaches profiles to the resolved executable path (not symlinks). Reading
+    ``/etc/apparmor.d`` cannot prove ``apparmor_parser -r`` has loaded the profile because
+    ``/sys/kernel/security/apparmor/profiles`` is root-only; runtime post-spawn verification
+    of ``/proc/<pid>/attr/apparmor/current`` is tracked as a follow-up.
+    """
     if not binary or not apparmor_dir.is_dir():
         return False
-    candidates = tuple(dict.fromkeys((str(Path(binary)), os.path.realpath(binary))))
+    resolved_binary = os.path.realpath(binary)
     home = str(Path.home())
     try:
         entries = list(apparmor_dir.iterdir())
@@ -137,7 +156,7 @@ def _has_apparmor_userns_profile(binary: Optional[str], apparmor_dir: Path = Pat
             text = entry.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if _file_grants_userns(text, candidates, home):
+        if _file_grants_userns(text, resolved_binary, home):
             return True
     return False
 
@@ -146,7 +165,16 @@ def _linux_sandbox_unavailable_reason(
     binary: Optional[str], *, proc_sys: Path = Path("/proc/sys"), apparmor_dir: Path = Path("/etc/apparmor.d")
 ) -> Optional[str]:
     """Verify Linux unprivileged user namespaces for Antigravity's built-in ``exebox`` sandbox."""
-    if _read_sysctl(proc_sys / "user" / "max_user_namespaces") == "0":
+    max_ns = _read_sysctl(proc_sys / "user" / "max_user_namespaces")
+    if max_ns is None:
+        return ("Antigravity's terminal sandbox requires Linux unprivileged user namespaces, but "
+                "`/proc/sys/user/max_user_namespaces` could not be read. Verify user namespaces are enabled, "
+                "or start the CLI host with `--no-session-sandbox` on an already-isolated host.")
+    try:
+        max_ns_int = int(max_ns)
+    except ValueError:
+        max_ns_int = 0
+    if max_ns_int <= 0:
         return ("Antigravity's terminal sandbox needs unprivileged user namespaces on Linux "
                 "(user.max_user_namespaces = 0). Raise it via sysctl, or start the CLI host with "
                 "`--no-session-sandbox` on an already-isolated host.")
@@ -162,7 +190,8 @@ def _linux_sandbox_unavailable_reason(
         target = os.path.realpath(binary) if binary else "agy"
         return ("Antigravity's terminal sandbox is blocked by AppArmor on this Linux host "
                 "(kernel.apparmor_restrict_unprivileged_userns = 1). Add an AppArmor profile granting "
-                f"`userns` to `{target}` (or run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`), "
+                f"`userns` to `{target}` and load it (`sudo apparmor_parser -r /etc/apparmor.d/agy`) "
+                "(or run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`), "
                 "or start the CLI host with `--no-session-sandbox` on an already-isolated host.")
     return None
 
