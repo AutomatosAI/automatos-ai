@@ -3164,7 +3164,9 @@ class Config:
                                       "FRONTEND_URL": self._FRONTEND_URL_FROM_ENV})
         check_database_tls(capabilities, {name: getattr(self, name) for name in DATABASE_TLS_START_UP_SETTINGS})
         from core.security.outbound_allow import validate_outbound_private_allow
-        validate_outbound_private_allow(self.OUTBOUND_PRIVATE_ALLOW, edition_name=self.AUTH_EDITION)
+        validate_outbound_private_allow(
+            self.OUTBOUND_PRIVATE_ALLOW, allow_private=not capabilities.hosts_automatos_cloud,
+        )
 
     def _require_sign_in_on_clerk_edition(self) -> None:
         """The hosted edition (``AUTH_EDITION=saas``, Clerk sign-in) starts only with

@@ -12,6 +12,7 @@ under ``AUTH_EDITION=saas`` fail startup loudly.
 """
 from __future__ import annotations
 
+import functools
 import ipaddress
 import logging
 import re
@@ -36,6 +37,14 @@ _ALLOWABLE_PRIVATE_NETWORKS = (
 )
 # AWS IPv6 IMDS lives inside ULA — never allow it.
 _AWS_IPV6_IMDS = ipaddress.ip_address("fd00:ec2::254")
+_BLOCKED_HOSTNAMES: FrozenSet[str] = frozenset({
+    "localhost",
+    "metadata",
+    "metadata.google.internal",
+    "metadata.goog",
+    "instance-data",
+    "metadata.azure.internal",
+})
 _HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
 _MAX_PORT = 65535
 
@@ -79,18 +88,32 @@ def _split_host_port(host_port: str, entry: str) -> Tuple[str, int]:
     return host, port
 
 
-def _validate_host_literal(host: str, entry: str) -> None:
+def _canonical_host(host: str) -> str:
+    norm = (host or "").strip().lower().rstrip(".")
+    try:
+        return str(ipaddress.ip_address(norm))
+    except ValueError:
+        return norm
+
+
+def _validate_host_literal(host: str, entry: str) -> str:
     try:
         addr = ipaddress.ip_address(host)
     except ValueError:
+        if host in _BLOCKED_HOSTNAMES or host.endswith(".localhost"):
+            raise ValueError(
+                f"OUTBOUND_PRIVATE_ALLOW entry {entry!r} names a reserved loopback or metadata hostname"
+            ) from None
         if not _HOST_RE.match(host):
             raise ValueError(f"OUTBOUND_PRIVATE_ALLOW entry {entry!r} has invalid hostname {host!r}") from None
-        return
-    if not is_private_ip_allowable(str(addr)):
+        return host
+    canonical = str(addr)
+    if not is_private_ip_allowable(canonical):
         raise ValueError(
             f"OUTBOUND_PRIVATE_ALLOW entry {entry!r} names a non-allowable address "
             "(loopback, link-local, metadata, CGNAT, or public addresses cannot be listed)"
         )
+    return canonical
 
 
 def _parse_single_entry(raw_entry: str) -> AllowedPrivateEndpoint:
@@ -110,30 +133,36 @@ def _parse_single_entry(raw_entry: str) -> AllowedPrivateEndpoint:
             f"(only {allowed} may use private allowances)"
         )
     host, port = _split_host_port(host_port.strip(), entry)
-    _validate_host_literal(host, entry)
-    return AllowedPrivateEndpoint(purpose=purpose, host=host, port=port)
+    canonical_host = _validate_host_literal(host, entry)
+    return AllowedPrivateEndpoint(purpose=purpose, host=canonical_host, port=port)
 
 
-def parse_outbound_private_allow(
-    raw: Optional[str], *, edition_name: Optional[str] = None,
-) -> Tuple[AllowedPrivateEndpoint, ...]:
-    """Parse and strictly validate ``OUTBOUND_PRIVATE_ALLOW`` (PRD-282 US-103/104 + PRD-295 D3)."""
-    text = (raw or "").strip()
+@functools.lru_cache(maxsize=32)
+def _parse_cached(text: str, allow_private: bool) -> Tuple[AllowedPrivateEndpoint, ...]:
     if not text:
         return ()
-    if (edition_name or "").strip().lower() == "saas":
+    if not allow_private:
         raise ValueError(
-            "OUTBOUND_PRIVATE_ALLOW cannot be set in AUTH_EDITION=saas: "
-            "the hosted edition must never reach private network addresses."
+            "OUTBOUND_PRIVATE_ALLOW cannot be set on the hosted edition: "
+            "it must never reach private network addresses."
         )
     parts = [p for p in text.split(",") if p.strip()]
     return tuple(_parse_single_entry(part) for part in parts)
 
 
-def validate_outbound_private_allow(raw: Optional[str], *, edition_name: Optional[str] = None) -> Tuple[AllowedPrivateEndpoint, ...]:
+def parse_outbound_private_allow(
+    raw: Optional[str], *, allow_private: bool = True,
+) -> Tuple[AllowedPrivateEndpoint, ...]:
+    """Parse and strictly validate ``OUTBOUND_PRIVATE_ALLOW`` (PRD-282 US-103/104 + PRD-295 D3)."""
+    return _parse_cached((raw or "").strip(), bool(allow_private))
+
+
+def validate_outbound_private_allow(
+    raw: Optional[str], *, allow_private: bool = True,
+) -> Tuple[AllowedPrivateEndpoint, ...]:
     """Startup check: raises RuntimeError on invalid config; logs valid entries once."""
     try:
-        entries = parse_outbound_private_allow(raw, edition_name=edition_name)
+        entries = parse_outbound_private_allow(raw, allow_private=allow_private)
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
     if entries:
@@ -143,7 +172,7 @@ def validate_outbound_private_allow(raw: Optional[str], *, edition_name: Optiona
 
 
 def is_allowed_private_target(
-    purpose: str, host: str, port: int, raw: Optional[str], *, edition_name: Optional[str] = None,
+    purpose: str, host: str, port: int, raw: Optional[str], *, allow_private: bool = True,
 ) -> bool:
     """True iff ``(purpose, host, port)`` matches an exact validated entry in ``OUTBOUND_PRIVATE_ALLOW``."""
     if purpose not in ALLOWABLE_PRIVATE_PURPOSES:
@@ -151,10 +180,10 @@ def is_allowed_private_target(
     if not (raw or "").strip():
         return False
     try:
-        entries = parse_outbound_private_allow(raw, edition_name=edition_name)
+        entries = parse_outbound_private_allow(raw, allow_private=allow_private)
     except ValueError:
         return False
-    norm_host = (host or "").strip().lower().rstrip(".")
+    norm_host = _canonical_host(host)
     return any(e.purpose == purpose and e.host == norm_host and e.port == port for e in entries)
 
 

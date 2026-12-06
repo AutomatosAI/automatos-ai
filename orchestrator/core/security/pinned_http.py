@@ -222,9 +222,10 @@ class PinnedTransport(httpx.HTTPTransport):
     """Sends each request to the address ``resolve_outbound`` checked, never re-resolving; with
     ``limits``, under them."""
 
-    def __init__(self, limits: Optional[CallLimits] = None) -> None:
+    def __init__(self, limits: Optional[CallLimits] = None, *, purpose: str = "model") -> None:
         super().__init__()
         self._limits = limits
+        self._purpose = purpose
         if limits is not None:
             _use_pool(self, _deadline_pool())
 
@@ -236,7 +237,7 @@ class PinnedTransport(httpx.HTTPTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.scheme != HTTPS:
             raise AddressRefused(NOT_HTTPS, request=request)
-        target = resolve_outbound(str(request.url), purpose="model", enforce_switch=False)
+        target = resolve_outbound(str(request.url), purpose=self._purpose, enforce_switch=False)
         if not target.ok:
             raise AddressRefused(target.reason, request=request)
         if self._limits is None:
@@ -275,10 +276,14 @@ class PinnedTransport(httpx.HTTPTransport):
                               extensions=response.extensions)
 
 
-def pinned_client(timeout: float, limits: Optional[CallLimits] = None) -> httpx.Client:
+def pinned_client(
+    timeout: float, limits: Optional[CallLimits] = None, *, purpose: str = "model",
+) -> httpx.Client:
     """A client for a user-supplied endpoint: pinned, https only, and never following a redirect;
     with ``limits``, each call held to them."""
-    return httpx.Client(transport=PinnedTransport(limits=limits), follow_redirects=False, timeout=timeout)
+    return httpx.Client(
+        transport=PinnedTransport(limits=limits, purpose=purpose), follow_redirects=False, timeout=timeout,
+    )
 
 
 def _in_chain(exc: Optional[BaseException], kind: Type[_E]) -> Optional[_E]:

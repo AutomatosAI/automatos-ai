@@ -148,16 +148,18 @@ def resolve_outbound(url: str, *, purpose: str, enforce_switch: bool = True) -> 
     return _checked_address(host, port, scheme, purpose=norm_purpose)
 
 
-def _checked_address(host: str, port: int, scheme: str, *, purpose: str = "fetch") -> OutboundTarget:
+def _checked_address(host: str, port: int, scheme: str, *, purpose: str) -> OutboundTarget:
     """DNS, then the private-range check on EVERY answer, then the pin."""
+    norm_purpose = _validate_purpose(purpose)
     addresses, failure = _resolve_addresses(host, port)
     if failure:
         return OutboundTarget(False, f"'{host}' is not reachable from agents: {failure}", host)
-    edition_name = editions.current_name()
+    allow_private = not editions.current().hosts_automatos_cloud
     private_allowed = is_allowed_private_target(
-        purpose, host, port, getattr(config, "OUTBOUND_PRIVATE_ALLOW", ""), edition_name=edition_name,
+        norm_purpose, host, port, getattr(config, "OUTBOUND_PRIVATE_ALLOW", ""), allow_private=allow_private,
     )
     used_private_allowance = False
+    saw_public = False
     for ip in addresses:
         blocked = blocked_network_for(ip)
         if blocked == "invalid":
@@ -169,17 +171,23 @@ def _checked_address(host: str, port: int, scheme: str, *, purpose: str = "fetch
             return OutboundTarget(
                 False, f"'{host}' is not reachable from agents: resolves into a blocked range ({blocked})", host
             )
+        saw_public = True
+    if used_private_allowance and saw_public:
+        return OutboundTarget(
+            False, f"'{host}' is not reachable from agents: resolves to mixed public and private addresses", host
+        )
     if used_private_allowance:
-        logger.info("Outbound private allowance used: purpose=%s host=%s port=%d", purpose, host, port)
+        logger.info("Outbound private allowance used: purpose=%s host=%s port=%d", norm_purpose, host, port)
     # Prefer an IPv4 answer — the compose network and most home routes are v4.
     pinned = next((ip for ip in addresses if ":" not in ip), addresses[0])
     return OutboundTarget(True, "OK", host, pinned, port, scheme)
 
 
-def resolve_host(host: str, port: int) -> OutboundTarget:
+def resolve_host(host: str, port: int, *, purpose: str) -> OutboundTarget:
     """:func:`resolve_outbound` for a bare ``host:port`` (a database, Redis or SSH
     server): no scheme and no ``WEB_ACCESS`` switch, the same denylist, the same
     check on every resolved address, and the address to connect to."""
+    norm_purpose = _validate_purpose(purpose)
     name = (host or "").strip().strip("[]").lower().rstrip(".")
     if not name:
         return OutboundTarget(False, "No hostname given")
@@ -187,7 +195,7 @@ def resolve_host(host: str, port: int) -> OutboundTarget:
         return OutboundTarget(False, f"'{name}' is on this server's WEB_ACCESS_DENY list", name)
     if isinstance(port, bool) or not isinstance(port, int) or not 0 < port <= MAX_PORT:
         return OutboundTarget(False, "Malformed port", name)
-    return _checked_address(name, port, "")
+    return _checked_address(name, port, "", purpose=norm_purpose)
 
 
 # System DNS has no timeout of its own; a resolver that never answers must
@@ -230,23 +238,25 @@ def destinations_guarded() -> bool:
     return editions.current().multi_person
 
 
-async def operator_destination_async(url: str, *, purpose: str = "callback") -> OutboundTarget:
+async def operator_destination_async(url: str, *, purpose: str) -> OutboundTarget:
     """Whether a user-saved URL (a webhook, a credential's API) may be called, and where.
 
     Guarded (:func:`destinations_guarded`): :func:`resolve_outbound` without the
     ``WEB_ACCESS`` switch, so send to the pinned address and follow no redirect.
     Otherwise the URL is used as given (``pinned`` is False)."""
+    norm_purpose = _validate_purpose(purpose)
     if destinations_guarded():
-        return await resolve_outbound_async(url, purpose=purpose, enforce_switch=False)
+        return await resolve_outbound_async(url, purpose=norm_purpose, enforce_switch=False)
     return OutboundTarget(True, "OK", _host_of(url))
 
 
-async def operator_host_async(host: str, port: int) -> OutboundTarget:
+async def operator_host_async(host: str, port: int, *, purpose: str = "partner") -> OutboundTarget:
     """:func:`operator_destination_async` for a bare ``host:port`` (a database, Redis
     or SSH server): guarded, :func:`resolve_host` (connect to ``ip``); otherwise the
     host is used as given."""
+    norm_purpose = _validate_purpose(purpose)
     if destinations_guarded():
-        return await _off_the_loop(resolve_host, host, port, host=host)
+        return await _off_the_loop(resolve_host, host, port, host=host, purpose=norm_purpose)
     return OutboundTarget(True, "OK", host, "", port)
 
 

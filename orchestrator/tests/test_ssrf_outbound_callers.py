@@ -79,9 +79,9 @@ def test_destinations_are_guarded_wherever_several_people_share_the_server(editi
 
 def test_resolve_host_refuses_each_blocked_range_and_pins_a_public_address():
     for host in BLOCKED_HOSTS:
-        target = wa.resolve_host(host, 5432)
+        target = wa.resolve_host(host, 5432, purpose="partner")
         assert not target.ok and "blocked range" in target.reason
-    target = wa.resolve_host("DB.example.com.", 5432)
+    target = wa.resolve_host("DB.example.com.", 5432, purpose="partner")
     assert (target.ok, target.host, target.ip, target.port, target.pinned) == (
         True, "db.example.com", PUBLIC_IP, 5432, True)
 
@@ -91,23 +91,23 @@ def test_resolve_host_checks_every_answer_not_just_the_first(monkeypatch):
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_IP, port)),
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.1.2.3", port)),
     ])
-    assert not wa.resolve_host("mixed.example.com", 6379).ok
+    assert not wa.resolve_host("mixed.example.com", 6379, purpose="partner").ok
 
 
 def test_resolve_host_refuses_a_denied_host_a_bad_port_and_no_host(monkeypatch):
     monkeypatch.setattr(config, "WEB_ACCESS_DENY", ("example.com",), raising=False)
-    assert "WEB_ACCESS_DENY" in wa.resolve_host("db.example.com", 5432).reason
+    assert "WEB_ACCESS_DENY" in wa.resolve_host("db.example.com", 5432, purpose="partner").reason
     monkeypatch.setattr(config, "WEB_ACCESS_DENY", (), raising=False)
-    assert wa.resolve_host("db.example.com", 0).reason == "Malformed port"
-    assert wa.resolve_host("db.example.com", 70000).reason == "Malformed port"
-    assert wa.resolve_host("  ", 5432).reason == "No hostname given"
+    assert wa.resolve_host("db.example.com", 0, purpose="partner").reason == "Malformed port"
+    assert wa.resolve_host("db.example.com", 70000, purpose="partner").reason == "Malformed port"
+    assert wa.resolve_host("  ", 5432, purpose="partner").reason == "No hostname given"
 
 
 def test_a_single_operator_install_uses_the_destination_as_given(edition, monkeypatch):
     edition("local")
     monkeypatch.setattr(wa, "_getaddrinfo", _no_dns)
-    url_target = _run(wa.operator_destination_async("http://127.0.0.1:5678/hook"))
-    host_target = _run(wa.operator_host_async("localhost", 5432))
+    url_target = _run(wa.operator_destination_async("http://127.0.0.1:5678/hook", purpose="callback"))
+    host_target = _run(wa.operator_host_async("localhost", 5432, purpose="partner"))
     assert url_target.ok and not url_target.pinned
     assert host_target.ok and not host_target.pinned and host_target.host == "localhost"
 
