@@ -5,6 +5,53 @@ import { useCallback, useEffect, useState } from 'react'
 import { apiClient } from '@/lib/api-client'
 import type { McpServerView } from './mcp-connector-types'
 
+interface SaveServerInput {
+  slug: string
+  displayName: string
+  endpointUrl: string
+  allowToolsInput: string
+  agentsInput: string
+  trustHints: boolean
+  servers: McpServerView[]
+}
+
+async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; message: string }> {
+  const name = input.slug.trim().toLowerCase()
+  if (!name || !input.endpointUrl.trim().startsWith('https://')) {
+    return { ok: false, message: 'Provide a lowercase slug and an https:// endpoint URL.' }
+  }
+  const existing = input.servers.find((s) => s.name === name)
+  const allow_tools = input.allowToolsInput.split(',').map((s) => s.trim()).filter(Boolean)
+  const agents = input.agentsInput.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0)
+  await apiClient.put(`/api/mcp-connectors/${encodeURIComponent(name)}`, {
+    display_name: input.displayName.trim() || name,
+    endpoint_url: input.endpointUrl.trim(),
+    credential_id: existing?.credential_id ?? null,
+    allow_tools,
+    max_tools: existing?.max_tools ?? 30,
+    trust_read_only_hints: input.trustHints,
+    agents,
+  })
+  return { ok: true, message: `Registered MCP server "${name}".` }
+}
+
+async function refreshMcpServerTools(name: string): Promise<string> {
+  const res = await apiClient.post<McpServerView>(`/api/mcp-connectors/${encodeURIComponent(name)}/refresh`, {})
+  return `Refreshed "${name}": ${res?.discovered_tool_count ?? 0} tool(s) discovered (icons stripped).`
+}
+
+async function deleteMcpServer(name: string): Promise<string> {
+  await apiClient.delete(`/api/mcp-connectors/${encodeURIComponent(name)}`)
+  return `Removed MCP server "${name}".`
+}
+
+function useBusyAction(setBusy: (b: boolean) => void) {
+  return async (fn: () => Promise<void>) => {
+    setBusy(true)
+    try { await fn() } finally { setBusy(false) }
+  }
+}
+
 export function useMcpConnectors() {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [servers, setServers] = useState<McpServerView[]>([])
@@ -17,110 +64,43 @@ export function useMcpConnectors() {
   const [trustHints, setTrustHints] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const withBusy = useBusyAction(setBusy)
 
   const refresh = useCallback(async () => {
     try {
       const res = await apiClient.get<{ servers: McpServerView[] }>('/api/mcp-connectors')
-      setServers(res?.servers ?? [])
-      setAvailable(true)
-    } catch {
-      setAvailable(false)
-    }
+      setServers(res?.servers ?? []); setAvailable(true)
+    } catch { setAvailable(false) }
   }, [])
 
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
+  useEffect(() => { void refresh() }, [refresh])
 
-  const handleSave = async () => {
-    setStatusMsg(null)
-    const name = slug.trim().toLowerCase()
-    if (!name || !endpointUrl.trim().startsWith('https://')) {
-      setStatusMsg('Provide a lowercase slug and an https:// endpoint URL.')
-      return
-    }
-    const existing = servers.find((s) => s.name === name)
-    const allow_tools = allowToolsInput.split(',').map((s) => s.trim()).filter(Boolean)
-    const agents = agentsInput
-      .split(',')
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isInteger(n) && n > 0)
-
-    setBusy(true)
-    try {
-      await apiClient.put(`/api/mcp-connectors/${encodeURIComponent(name)}`, {
-        display_name: displayName.trim() || name,
-        endpoint_url: endpointUrl.trim(),
-        credential_id: existing?.credential_id ?? null,
-        allow_tools,
-        max_tools: existing?.max_tools ?? 30,
-        trust_read_only_hints: trustHints,
-        agents,
-      })
-      setShowForm(false)
-      setSlug('')
-      setDisplayName('')
-      setEndpointUrl('')
-      setAllowToolsInput('')
-      setAgentsInput('')
-      setTrustHints(false)
-      setStatusMsg(`Registered MCP server "${name}".`)
-      await refresh()
-    } catch (err: unknown) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to save MCP server')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleRefreshTools = async (name: string) => {
-    setBusy(true)
+  const handleSave = () => withBusy(async () => {
     setStatusMsg(null)
     try {
-      const res = await apiClient.post<McpServerView>(`/api/mcp-connectors/${encodeURIComponent(name)}/refresh`, {})
-      setStatusMsg(`Refreshed "${name}": ${res?.discovered_tool_count ?? 0} tool(s) discovered (icons stripped).`)
-      await refresh()
-    } catch (err: unknown) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to refresh MCP server')
-    } finally {
-      setBusy(false)
-    }
-  }
+      const res = await submitMcpServer({ slug, displayName, endpointUrl, allowToolsInput, agentsInput, trustHints, servers })
+      if (res.ok) {
+        setShowForm(false); setSlug(''); setDisplayName(''); setEndpointUrl('')
+        setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false); await refresh()
+      }
+      setStatusMsg(res.message)
+    } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to save MCP server') }
+  })
 
-  const handleRemove = async (name: string) => {
-    setBusy(true)
-    try {
-      await apiClient.delete(`/api/mcp-connectors/${encodeURIComponent(name)}`)
-      setStatusMsg(`Removed MCP server "${name}".`)
-      await refresh()
-    } catch (err: unknown) {
-      setStatusMsg(err instanceof Error ? err.message : `Failed to remove "${name}"`)
-    } finally {
-      setBusy(false)
-    }
-  }
+  const handleRefreshTools = (name: string) => withBusy(async () => {
+    setStatusMsg(null)
+    try { setStatusMsg(await refreshMcpServerTools(name)); await refresh() }
+    catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to refresh MCP server') }
+  })
+
+  const handleRemove = (name: string) => withBusy(async () => {
+    try { setStatusMsg(await deleteMcpServer(name)); await refresh() }
+    catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : `Failed to remove "${name}"`) }
+  })
 
   return {
-    available,
-    servers,
-    showForm,
-    setShowForm,
-    slug,
-    setSlug,
-    displayName,
-    setDisplayName,
-    endpointUrl,
-    setEndpointUrl,
-    allowToolsInput,
-    setAllowToolsInput,
-    agentsInput,
-    setAgentsInput,
-    trustHints,
-    setTrustHints,
-    statusMsg,
-    busy,
-    handleSave,
-    handleRefreshTools,
-    handleRemove,
+    available, servers, showForm, setShowForm, slug, setSlug, displayName, setDisplayName,
+    endpointUrl, setEndpointUrl, allowToolsInput, setAllowToolsInput, agentsInput, setAgentsInput,
+    trustHints, setTrustHints, statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
   }
 }

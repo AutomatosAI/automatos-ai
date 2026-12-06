@@ -237,10 +237,31 @@ def _confirmation_block_if_plane_inactive(action_def: Any, call: Mapping[str, An
     return None
 
 
-async def _gated_mcp_run(executor: Any, resolved: ResolvedMcpTool, call: Mapping[str, Any]) -> Dict[str, Any]:
+def _record_mcp_run_observability(
+    tool_name: str,
+    parameters: Dict[str, Any],
+    call: Mapping[str, Any],
+    result: Dict[str, Any],
+    started: float,
+) -> None:
     from core.observability.tracer import fire_tool_trace
     from modules.tools.execution.telemetry import fire_telemetry
 
+    duration_ms = int((time.monotonic() - started) * 1000)
+    ran = bool(result.get("success"))
+    fire_telemetry(
+        tool_name=tool_name, parameters=parameters, agent_id=call.get("agent_id"),
+        workspace_id=call.get("workspace_id"), result=result, execution_time_ms=duration_ms,
+        caller_context=call.get("caller_context"),
+    )
+    fire_tool_trace(
+        tool_name=tool_name, success=ran, duration_ms=duration_ms,
+        workspace_id=call.get("workspace_id"), agent_id=call.get("agent_id"),
+        error=None if ran else result.get("error"),
+    )
+
+
+async def _gated_mcp_run(executor: Any, resolved: ResolvedMcpTool, call: Mapping[str, Any]) -> Dict[str, Any]:
     tool_name = resolved.full_name
     parameters = call.get("parameters") if isinstance(call.get("parameters"), dict) else {}
     caller_ctx = call.get("caller_context") if isinstance(call.get("caller_context"), Mapping) else {}
@@ -281,17 +302,7 @@ async def _gated_mcp_run(executor: Any, resolved: ResolvedMcpTool, call: Mapping
         )
         return result
     finally:
-        duration_ms, ran = int((time.monotonic() - started) * 1000), bool(result.get("success"))
-        fire_telemetry(
-            tool_name=tool_name, parameters=parameters, agent_id=call.get("agent_id"),
-            workspace_id=call.get("workspace_id"), result=result, execution_time_ms=duration_ms,
-            caller_context=call.get("caller_context"),
-        )
-        fire_tool_trace(
-            tool_name=tool_name, success=ran, duration_ms=duration_ms,
-            workspace_id=call.get("workspace_id"), agent_id=call.get("agent_id"),
-            error=None if ran else result.get("error"),
-        )
+        _record_mcp_run_observability(tool_name, parameters, call, result, started)
 
 
 def runs_mcp_tools(execute: Execute) -> Execute:

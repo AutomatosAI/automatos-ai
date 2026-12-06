@@ -12,6 +12,71 @@ interface Props {
   onRemove: (name: string) => void
 }
 
+interface CardProps {
+  srv: McpServerView
+  busy: boolean
+  confirming: boolean
+  onRefreshTools: (name: string) => void
+  onRemoveClick: (name: string) => void
+}
+
+function McpServerCard({ srv, busy, confirming, onRefreshTools, onRemoveClick }: CardProps) {
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium">{srv.display_name}</span>
+            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">{srv.name}</span>
+          </div>
+          <div className="text-xs text-muted-foreground">
+            {srv.endpoint_url} · {srv.effective_tool_count}/{srv.discovered_tool_count} tool(s) active ·{' '}
+            {srv.agents.length} agent(s)
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onRefreshTools(srv.name)}
+            className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Refresh Schemas
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onRemoveClick(srv.name)}
+            aria-label={confirming ? `Confirm remove MCP ${srv.name}` : `Remove MCP ${srv.name}`}
+            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
+          >
+            <Trash2 className="h-3 w-3" />
+            {confirming ? 'Confirm?' : null}
+          </button>
+        </div>
+      </div>
+      {srv.tools.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {srv.tools.slice(0, 12).map((t) => (
+            <span
+              key={t.name}
+              className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px]"
+            >
+              {t.requires_confirmation ? (
+                <ShieldAlert className="h-3 w-3 text-warning" />
+              ) : (
+                <ShieldCheck className="h-3 w-3 text-success" />
+              )}
+              {t.name} ({t.permission_level})
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function McpServerList({ servers, busy, onRefreshTools, onRemove }: Props) {
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
 
@@ -31,58 +96,14 @@ export function McpServerList({ servers, busy, onRefreshTools, onRemove }: Props
   return (
     <div className="space-y-3">
       {servers.map((srv) => (
-        <div key={srv.name} className="space-y-2 rounded-lg border border-border p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-medium">{srv.display_name}</span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">{srv.name}</span>
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {srv.endpoint_url} · {srv.effective_tool_count}/{srv.discovered_tool_count} tool(s) active ·{' '}
-                {srv.agents.length} agent(s)
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onRefreshTools(srv.name)}
-                className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"
-              >
-                <RefreshCw className="h-3 w-3" />
-                Refresh Schemas
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleRemoveClick(srv.name)}
-                aria-label={confirmRemove === srv.name ? `Confirm remove MCP ${srv.name}` : `Remove MCP ${srv.name}`}
-                className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
-              >
-                <Trash2 className="h-3 w-3" />
-                {confirmRemove === srv.name ? 'Confirm?' : null}
-              </button>
-            </div>
-          </div>
-          {srv.tools.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {srv.tools.slice(0, 12).map((t) => (
-                <span
-                  key={t.name}
-                  className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px]"
-                >
-                  {t.requires_confirmation ? (
-                    <ShieldAlert className="h-3 w-3 text-warning" />
-                  ) : (
-                    <ShieldCheck className="h-3 w-3 text-success" />
-                  )}
-                  {t.name} ({t.permission_level})
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
+        <McpServerCard
+          key={srv.name}
+          srv={srv}
+          busy={busy}
+          confirming={confirmRemove === srv.name}
+          onRefreshTools={onRefreshTools}
+          onRemoveClick={handleRemoveClick}
+        />
       ))}
     </div>
   )
