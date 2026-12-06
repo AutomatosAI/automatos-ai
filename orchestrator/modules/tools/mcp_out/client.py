@@ -74,7 +74,6 @@ async def _read_capped(response: httpx.Response, max_bytes: int) -> bytes:
 
 
 def _parse_sse_rpc(text: str, request_id: int) -> Dict[str, Any]:
-    last_msg: Optional[Dict[str, Any]] = None
     for line in text.splitlines():
         if not line.startswith("data:"):
             continue
@@ -85,13 +84,9 @@ def _parse_sse_rpc(text: str, request_id: int) -> Dict[str, Any]:
             parsed = json.loads(payload)
         except ValueError:
             continue
-        if isinstance(parsed, dict):
-            last_msg = parsed
-            if parsed.get("id") == request_id:
-                return parsed
-    if last_msg is not None:
-        return last_msg
-    raise MCPClientError("mcp_invalid_sse", "MCP SSE response contained no JSON-RPC payload.")
+        if isinstance(parsed, dict) and parsed.get("id") == request_id:
+            return parsed
+    raise MCPClientError("mcp_invalid_sse", "MCP SSE response contained no matching JSON-RPC payload for this request.")
 
 
 def _parse_rpc_body(content_type: str, raw: bytes, request_id: int) -> Dict[str, Any]:
@@ -196,8 +191,9 @@ class McpClient:
         msg = _parse_rpc_body(resp.headers.get("content-type", ""), raw, req_id)
         if "error" in msg and msg["error"] is not None:
             err = msg["error"]
-            detail = err.get("message") if isinstance(err, dict) else str(err)
-            raise MCPClientError("mcp_rpc_error", f"MCP RPC error: {detail}")
+            code = err.get("code") if isinstance(err, dict) else None
+            suffix = f" (code {code})" if isinstance(code, int) else ""
+            raise MCPClientError("mcp_rpc_error", f"Remote MCP server returned a JSON-RPC error{suffix}.")
         result = msg.get("result")
         return result if isinstance(result, dict) else {"value": result}
 

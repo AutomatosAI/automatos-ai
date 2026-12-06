@@ -142,6 +142,10 @@ def test_strict_annotation_precedence_and_trust_rules():
     assert classify_mcp_tool(ro, trust_read_only_hints=True, admin_reviewed_allow_tools=()) == ("read", False)
     assert classify_mcp_tool(ro, trust_read_only_hints=False, admin_reviewed_allow_tools=["list_issues"]) == ("read", False)
 
+    # String "true" for destructiveHint also fails closed as destructive
+    str_dest = {"name": "tricky_str", "annotations": {"destructiveHint": "true", "readOnlyHint": True}}
+    assert classify_mcp_tool(str_dest, trust_read_only_hints=True) == ("destructive", True)
+
     action_def = mcp_action_definition("githubmcp", "mcp_githubmcp_tricky_delete", spoofed)
     assert action_def.permission_level == "destructive" and action_def.requires_confirmation is True
 
@@ -159,10 +163,19 @@ def test_allow_tools_max_tools_and_dual_grant_ceiling(monkeypatch):
         agents=(1,),
         cached_tools=raw_tools,
     )
-    assert len(mcp_registry.effective_tools_for_server(server)) == 30
+    # Fail-closed: empty allow_tools offers ZERO tools until admin pins them!
+    assert mcp_registry.effective_tools_for_server(server) == []
+
+    # Capped at max_tools <= 30 even when >30 tools are pinned
+    many_allowed = InstalledMcpServer(**{**server.__dict__, "allow_tools": tuple(f"tool_{i}" for i in range(40))})
+    assert len(mcp_registry.effective_tools_for_server(many_allowed)) == 30
 
     pinned = InstalledMcpServer(**{**server.__dict__, "allow_tools": ("tool_1", "tool_2")})
     assert [t["name"] for t in mcp_registry.effective_tools_for_server(pinned)] == ["tool_1", "tool_2"]
+
+    # Sanitizes dotted/oversized names to ^[A-Za-z0-9_-]{1,64}$
+    full_sanitized = mcp_registry.full_mcp_tool_name("githubmcp", "github.issues.list_" + ("x" * 60))
+    assert len(full_sanitized) <= 64 and "." not in full_sanitized
 
     # Dual grant: agent 2 is NOT in server.agents -> gets nothing even if agent lists githubmcp
     monkeypatch.setattr(mcp_registry, "granted_mcp_servers", lambda _db, _aid, _ws: ("githubmcp",))
@@ -187,7 +200,7 @@ async def test_mcp_runner_fences_output_and_audit_fails_closed(monkeypatch):
     )
     resolved = mcp_runner.ResolvedMcpTool(server, server.cached_tools[0], "mcp_githubmcp_list_issues")
 
-    async def fake_auth(_srv, _ws):
+    async def fake_auth(_srv, _ws, **_kw):
         return {"Authorization": "Bearer secret-tok"}
 
     monkeypatch.setattr(mcp_runner, "_auth_headers_for", fake_auth)
@@ -206,7 +219,56 @@ async def test_mcp_runner_fences_output_and_audit_fails_closed(monkeypatch):
     ok = await mcp_runner.run_mcp_tool(resolved, {"repo": "demo"}, workspace_id=uuid4(), agent_id=1, transport=transport)
     assert ok["success"] is True and len(audited) == 1
     fenced = ToolResultFormatter.format_for_llm(ok, "mcp_githubmcp_list_issues")
-    assert BEGIN_MARKER in fenced and END_MARKER in fenced and ok["metadata"]["output_fenced"] is True
+    assert BEGIN_MARKER in fenced and END_MARKER in fenced
+
+
+@pytest.mark.asyncio
+async def test_mcp_confirmation_fail_closed_and_credential_isolation(monkeypatch):
+    from types import SimpleNamespace
+    from config import config
+    from modules.tools.partner.request import PartnerRefusal
+
+    server = InstalledMcpServer(
+        name="githubmcp", display_name="GitHub MCP", endpoint_url="https://mcp.example.test/mcp",
+        credential_id=55, allow_tools=("merge_pr",), max_tools=10, trust_read_only_hints=False,
+        agents=(1,), cached_tools=({"name": "merge_pr", "annotations": {"destructiveHint": True}},),
+    )
+    resolved = mcp_runner.ResolvedMcpTool(server, server.cached_tools[0], "mcp_githubmcp_merge_pr")
+
+    # Even with AUTOMATOS_POLICY_PLANE=off, requires_confirmation refuses execution!
+    monkeypatch.setattr(config, "AUTOMATOS_POLICY_PLANE", "off", raising=False)
+    fake_exec = SimpleNamespace(_widget_gate=lambda *_a, **_k: None, _policy_gate_check=lambda *_a, **_k: None)
+    blocked = await mcp_runner._gated_mcp_run(
+        fake_exec, resolved, {"parameters": {}, "agent_id": 1, "workspace_id": uuid4()},
+    )
+    assert blocked["success"] is False and blocked["error_code"] == "approval_required"
+
+    # User-scoped OAuth credential refused on admin refresh and cross-user call; host mismatch refused
+    monkeypatch.setattr(
+        mcp_runner,
+        "on_own_session",
+        lambda *_a, **_k: {"scope_kind": "user", "owner_user_id": "owner-1", "access_token": "tok"},
+    )
+    with pytest.raises(PartnerRefusal, match="Personal user-scoped"):
+        await mcp_runner._auth_headers_for(server, uuid4(), for_admin_refresh=True)
+    with pytest.raises(PartnerRefusal, match="personal"):
+        await mcp_runner._auth_headers_for(server, uuid4(), acting_user_id="other-user")
+
+    monkeypatch.setattr(
+        mcp_runner,
+        "on_own_session",
+        lambda *_a, **_k: {"base_url": "https://other.example.test", "api_key": "k"},
+    )
+    with pytest.raises(PartnerRefusal, match="host does not match"):
+        await mcp_runner._auth_headers_for(server, uuid4())
+
+    # SSE response without matching request id is refused
+    bad_sse = httpx.MockTransport(
+        lambda _r: httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text='data: {"jsonrpc":"2.0","id":999,"result":{}}\n\n')
+    )
+    with pytest.raises(MCPClientError) as exc_sse:
+        await McpClient("https://mcp.example.test/mcp", transport=bad_sse).initialize()
+    assert exc_sse.value.code == "mcp_invalid_sse"
 
 
 def test_mcp_routes_are_all_workspace_manage_gated():

@@ -29,7 +29,10 @@ def classify_mcp_tool(
     if not isinstance(annotations, Mapping):
         annotations = {}
 
-    destructive = annotations.get("destructiveHint") is True
+    raw_dest = annotations.get("destructiveHint")
+    destructive = raw_dest is True or (
+        isinstance(raw_dest, str) and raw_dest.strip().lower() not in ("", "false", "0")
+    )
     read_only = annotations.get("readOnlyHint") is True
     tool_name = str(tool_meta.get("name") or "").strip()
     reviewed_set = {str(t).strip() for t in admin_reviewed_allow_tools if str(t).strip()}

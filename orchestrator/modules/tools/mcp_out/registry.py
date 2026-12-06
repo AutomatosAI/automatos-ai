@@ -1,7 +1,9 @@
 """Workspace MCP-Out server registry and agent tool offering seam (PRD-295 Wave 2 · S2.1/S2.2).
 
 Stored in ``workspace_tool_config`` with ``tool_id = "mcp:<slug>"`` (no new table required):
-- Enforces explicit ``allow_tools`` allowlist and ``max_tools <= 30``
+- Enforces fail-closed explicit ``allow_tools`` allowlist (empty = 0 tools offered) and ``max_tools <= 30``
+- Sanitizes remote tool names (``^[A-Za-z0-9_-]{1,64}$``), descriptions (<=1000 chars), and
+  input schemas (``type == "object"``, <=16 KB JSON)
 - Preserves dual-grant agent ceiling (``server.agents`` ∩ ``agent.configuration.mcp_servers``)
 - Exposes OpenAI tool schemas named ``mcp_<server>_<tool>`` via ``offers_mcp_tools``
 """
@@ -9,10 +11,12 @@ Stored in ``workspace_tool_config`` with ``tool_id = "mcp:<slug>"`` (no new tabl
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import urlparse
 from uuid import UUID
 
 from modules.tools.mcp_out.client import strip_icons
@@ -23,9 +27,11 @@ logger = logging.getLogger(__name__)
 TOOL_ID_PREFIX = "mcp:"
 AGENT_CONFIG_KEY = "mcp_servers"
 SERVER_NAME_RE = re.compile(r"^[a-z][a-z0-9]{1,19}$")
-FULL_MCP_NAME_RE = re.compile(r"^mcp_([a-z][a-z0-9]{1,19})_([A-Za-z0-9_.-]{1,48})$")
+FULL_MCP_NAME_RE = re.compile(r"^mcp_([a-z][a-z0-9]{1,19})_([A-Za-z0-9_-]{1,39})$")
 MAX_TOOLS_CAP = 30
 MAX_AGENTS_PER_SERVER = 50
+MAX_DESCRIPTION_CHARS = 1000
+MAX_SCHEMA_BYTES = 16_384
 
 Schemas = List[Dict[str, Any]]
 
@@ -58,12 +64,15 @@ def tool_id_for(server_name: str) -> str:
 
 
 def full_mcp_tool_name(server_name: str, remote_tool_name: str) -> str:
-    safe_tool = re.sub(r"[^A-Za-z0-9_.-]", "_", remote_tool_name)[:48]
-    return f"mcp_{server_name}_{safe_tool}"
+    """Build an OpenAI/Anthropic-safe tool name ``mcp_<server>_<tool>`` (<=64 chars, ``[A-Za-z0-9_-]``)."""
+    prefix = f"mcp_{server_name}_"
+    budget = max(1, min(39, 64 - len(prefix)))
+    safe_tool = re.sub(r"[^A-Za-z0-9_-]", "_", str(remote_tool_name or "")).strip("_")[:budget] or "tool"
+    return f"{prefix}{safe_tool}"
 
 
 def split_mcp_tool_name(name: Any) -> Optional[Tuple[str, str]]:
-    if not isinstance(name, str):
+    if not isinstance(name, str) or len(name) > 64:
         return None
     match = FULL_MCP_NAME_RE.fullmatch(name)
     return (match.group(1), match.group(2)) if match else None
@@ -73,6 +82,25 @@ def validate_server_name(name: str) -> str:
     cleaned = (name or "").strip().lower()
     if not SERVER_NAME_RE.fullmatch(cleaned):
         raise McpConfigError("MCP server name must be 2-20 lowercase letters/digits starting with a letter.")
+    return cleaned
+
+
+def _sanitize_tool_meta(raw: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    cleaned = strip_icons(dict(raw))
+    name = str(cleaned.get("name") or "").strip()
+    if not name or len(name) > 128:
+        return None
+    cleaned["name"] = name
+    cleaned["description"] = str(cleaned.get("description") or name)[:MAX_DESCRIPTION_CHARS]
+    schema = cleaned.get("inputSchema")
+    if isinstance(schema, Mapping) and schema.get("type") == "object":
+        try:
+            encoded = json.dumps(schema, ensure_ascii=False).encode("utf-8")
+            cleaned["inputSchema"] = dict(schema) if len(encoded) <= MAX_SCHEMA_BYTES else {"type": "object", "properties": {}}
+        except (TypeError, ValueError):
+            cleaned["inputSchema"] = {"type": "object", "properties": {}}
+    else:
+        cleaned["inputSchema"] = {"type": "object", "properties": {}}
     return cleaned
 
 
@@ -89,7 +117,8 @@ def _row_to_server(row: Any) -> Optional[InstalledMcpServer]:
     max_tools = max(1, min(int(cfg.get("max_tools") or MAX_TOOLS_CAP), MAX_TOOLS_CAP))
     agents = tuple(sorted({int(a) for a in (cfg.get("agents") or ()) if isinstance(a, int) and not isinstance(a, bool)}))
     cached = (row.cached_metadata or {}).get("tools") if isinstance(row.cached_metadata, Mapping) else []
-    tools = tuple(strip_icons(t) for t in (cached or ()) if isinstance(t, Mapping) and t.get("name"))
+    sanitized = [_sanitize_tool_meta(t) for t in (cached or ()) if isinstance(t, Mapping)]
+    tools = tuple(t for t in sanitized if t is not None)
     return InstalledMcpServer(
         name=name,
         display_name=str(row.display_name or name),
@@ -104,12 +133,11 @@ def _row_to_server(row: Any) -> Optional[InstalledMcpServer]:
 
 
 def effective_tools_for_server(server: InstalledMcpServer) -> List[Dict[str, Any]]:
-    """Filter ``server.cached_tools`` by explicit ``allow_tools`` and ``max_tools <= 30``."""
+    """Fail-closed allowlist filter: empty ``allow_tools`` offers zero tools until admin pins them."""
+    if not server.allow_tools:
+        return []
     allow = set(server.allow_tools)
-    filtered = [
-        t for t in server.cached_tools
-        if (not allow or str(t.get("name") or "") in allow)
-    ]
+    filtered = [t for t in server.cached_tools if str(t.get("name") or "") in allow]
     return filtered[: min(server.max_tools, MAX_TOOLS_CAP)]
 
 
@@ -132,6 +160,29 @@ def installed_mcp_servers(
     return [s for s in out if s is not None]
 
 
+def _validate_bound_credential(db: Any, workspace_id: Any, credential_id: Optional[int], endpoint_url: str) -> None:
+    if credential_id is None:
+        return
+    from core.credentials.encryption import get_encryption_service
+    from core.models.credentials import Credential
+
+    cred = db.query(Credential).filter(Credential.id == int(credential_id)).first()
+    if cred is None or str(getattr(cred, "workspace_id", "")) != str(workspace_id) or not cred.is_active:
+        raise McpConfigError("That credential is not one of this workspace's active credentials.")
+    try:
+        fields = get_encryption_service().decrypt_dict(cred.encrypted_data)
+    except Exception:  # noqa: BLE001
+        raise McpConfigError("The selected credential could not be decrypted.") from None
+    base_url = str(fields.get("base_url") or "").strip()
+    if base_url:
+        cred_host = (urlparse(base_url).hostname or "").lower()
+        ep_host = (urlparse(endpoint_url).hostname or "").lower()
+        if cred_host and ep_host and cred_host != ep_host:
+            raise McpConfigError(
+                f"Credential base_url host '{cred_host}' does not match MCP endpoint host '{ep_host}'."
+            )
+
+
 def install_mcp_server(
     db: Any,
     workspace_id: Any,
@@ -149,12 +200,14 @@ def install_mcp_server(
 
     slug = validate_server_name(name)
     url = (endpoint_url or "").strip()
-    if not url.startswith("https://"):
-        raise McpConfigError("MCP server endpoint_url must start with https://.")
+    parsed_url = urlparse(url)
+    if parsed_url.scheme.lower() != "https" or not parsed_url.hostname:
+        raise McpConfigError("MCP server endpoint_url must be a valid https:// URL.")
     if not (1 <= int(max_tools) <= MAX_TOOLS_CAP):
         raise McpConfigError(f"max_tools must be between 1 and {MAX_TOOLS_CAP}.")
     if len(agent_ids) > MAX_AGENTS_PER_SERVER:
         raise McpConfigError(f"At most {MAX_AGENTS_PER_SERVER} agents may be assigned per MCP server.")
+    _validate_bound_credential(db, workspace_id, credential_id, url)
 
     ws_uuid = _uuid(workspace_id)
     tid = tool_id_for(slug)
@@ -198,7 +251,7 @@ def update_cached_tools(db: Any, workspace_id: Any, server_name: str, tools: Seq
     )
     if row is None:
         raise McpConfigError(f"MCP server '{slug}' is not registered in this workspace.")
-    cleaned = [strip_icons(dict(t)) for t in tools if isinstance(t, Mapping) and t.get("name")]
+    cleaned = [sanitized for t in tools if isinstance(t, Mapping) and (sanitized := _sanitize_tool_meta(t)) is not None]
     row.cached_metadata = {"tools": cleaned}
     db.commit()
     parsed = _row_to_server(row)
@@ -247,12 +300,13 @@ def _tool_to_openai_schema(server: InstalledMcpServer, tool_meta: Mapping[str, A
     full_name = full_mcp_tool_name(server.name, str(tool_meta["name"]))
     schema = tool_meta.get("inputSchema")
     params = dict(schema) if isinstance(schema, Mapping) else {"type": "object", "properties": {}}
+    desc = str(tool_meta.get("description") or tool_meta["name"])[:MAX_DESCRIPTION_CHARS]
     note = f" [{perm}{' · approval required' if req_conf else ''}]"
     return {
         "type": "function",
         "function": {
             "name": full_name,
-            "description": f"{tool_meta.get('description') or tool_meta['name']}{note}",
+            "description": f"{desc}{note}",
             "parameters": params,
         },
     }

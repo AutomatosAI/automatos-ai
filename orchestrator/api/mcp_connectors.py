@@ -37,6 +37,7 @@ from modules.tools.mcp_out.registry import (
     update_cached_tools,
 )
 from modules.tools.mcp_out.runner import _auth_headers_for
+from modules.tools.partner.request import PartnerRefusal
 
 router = APIRouter(prefix="/api/mcp-connectors", tags=["mcp-connectors"])
 
@@ -67,7 +68,7 @@ def _describe_server(server: InstalledMcpServer) -> Dict[str, Any]:
             "description": str(meta.get("description") or ""),
             "permission_level": perm,
             "requires_confirmation": req_conf,
-            "allowed": (not server.allow_tools) or (t_name in server.allow_tools),
+            "allowed": bool(server.allow_tools) and (t_name in server.allow_tools),
         })
     return {
         "name": server.name,
@@ -131,9 +132,11 @@ async def refresh_mcp_server_tools(
         raise HTTPException(status_code=404, detail=f"MCP server '{name}' is not registered in this workspace.")
     server = found[0]
     try:
-        headers = await _auth_headers_for(server, ctx.workspace_id)
+        headers = await _auth_headers_for(server, ctx.workspace_id, for_admin_refresh=True)
         client = McpClient(server.endpoint_url, headers=headers)
         tools = await client.list_tools()
+    except PartnerRefusal as exc:
+        raise HTTPException(status_code=exc.status_code or 422, detail=exc.message) from None
     except MCPClientError as exc:
         raise HTTPException(status_code=502, detail=exc.message) from None
     updated = await asyncio.to_thread(update_cached_tools, db, ctx.workspace_id, server.name, tools)

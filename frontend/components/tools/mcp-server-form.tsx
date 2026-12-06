@@ -1,0 +1,106 @@
+'use client'
+
+interface Props {
+  slug: string
+  displayName: string
+  endpointUrl: string
+  allowToolsInput: string
+  agentsInput: string
+  trustHints: boolean
+  busy: boolean
+  onSlugChange: (v: string) => void
+  onDisplayNameChange: (v: string) => void
+  onEndpointUrlChange: (v: string) => void
+  onAllowToolsChange: (v: string) => void
+  onAgentsChange: (v: string) => void
+  onTrustHintsChange: (v: boolean) => void
+  onSave: () => void
+}
+
+export function McpServerForm({
+  slug,
+  displayName,
+  endpointUrl,
+  allowToolsInput,
+  agentsInput,
+  trustHints,
+  busy,
+  onSlugChange,
+  onDisplayNameChange,
+  onEndpointUrlChange,
+  onAllowToolsChange,
+  onAgentsChange,
+  onTrustHintsChange,
+  onSave,
+}: Props) {
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-background p-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-xs">
+          <span className="font-medium">Server Slug</span>
+          <input
+            type="text"
+            value={slug}
+            onChange={(e) => onSlugChange(e.target.value)}
+            placeholder="e.g. githubmcp"
+            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="font-medium">Display Name</span>
+          <input
+            type="text"
+            value={displayName}
+            onChange={(e) => onDisplayNameChange(e.target.value)}
+            placeholder="GitHub MCP Server"
+            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+          />
+        </label>
+      </div>
+      <label className="block space-y-1 text-xs">
+        <span className="font-medium">HTTPS Endpoint URL</span>
+        <input
+          type="url"
+          value={endpointUrl}
+          onChange={(e) => onEndpointUrlChange(e.target.value)}
+          placeholder="https://mcp.internal.corp/mcp"
+          className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+        />
+      </label>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-xs">
+          <span className="font-medium">Pinned allow_tools (comma-separated)</span>
+          <input
+            type="text"
+            value={allowToolsInput}
+            onChange={(e) => onAllowToolsChange(e.target.value)}
+            placeholder="list_issues, get_pull_request"
+            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="font-medium">Assigned Agent IDs</span>
+          <input
+            type="text"
+            value={agentsInput}
+            onChange={(e) => onAgentsChange(e.target.value)}
+            placeholder="1, 2"
+            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+          />
+        </label>
+      </div>
+      <label className="flex items-center gap-2 text-xs">
+        <input type="checkbox" checked={trustHints} onChange={(e) => onTrustHintsChange(e.target.checked)} />
+        <span>Trust remote readOnlyHint annotations (admin-verified server only)</span>
+      </label>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onSave}
+        className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
+      >
+        {busy ? 'Saving…' : 'Register MCP Server'}
+      </button>
+    </div>
+  )
+}
