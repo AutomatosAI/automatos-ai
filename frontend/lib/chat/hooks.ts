@@ -10,6 +10,7 @@ import { completeRunningToolCalls, upsertTaskCard, upsertToolCall } from '@/lib/
 import { errorFromDataPayload, parseErrorFrame } from '@/lib/chat/errors'
 import { withoutNarration } from '@/lib/chat/narration'
 import { reportedSessionRefusal } from '@/lib/enterprise/chat-refusal'
+import { generateUUID } from '@/lib/utils'
 import { toast } from 'sonner'
 
 /** PRD-237 S7: the client-side placeholder shown while the server finishes a turn. */
@@ -156,7 +157,7 @@ export function useChat({
         : message
 
       const userMessage: ChatMessage = {
-        id: crypto.randomUUID(),
+        id: generateUUID(),
         role: 'user',
         content: messageObj.content || '',
         parts: messageObj.parts || [{ type: 'text', text: messageObj.content || '' }],
@@ -167,7 +168,7 @@ export function useChat({
       setStatus('streaming')
       setErrorCode(null) // clear any prior block before this attempt
 
-      const assistantMessageId = crypto.randomUUID()
+      const assistantMessageId = generateUUID()
       const assistantMessage: ChatMessage = {
         id: assistantMessageId,
         role: 'assistant',
