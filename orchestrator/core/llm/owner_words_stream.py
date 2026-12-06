@@ -16,6 +16,9 @@ parameter Auto made up, written as code ("`send_back_reason`"). The live text an
 saved answer read the same: a word is held back until it is whole, so a name split
 across two deltas is still found. Code in a fenced block is left as written. Only
 the owner-facing text changes: tool calls, their arguments and results are untouched.
+
+A lean agent's turn (PRD-274) streams as it comes: its reply is a product's, and its
+domain ids (``goblin_king``, ``target_id``) are the product's words, not the platform's.
 """
 from __future__ import annotations
 
@@ -134,16 +137,18 @@ def _owner_text(messages: List[Dict[str, Any]]) -> str:
 
 
 def _autos_turn() -> bool:
+    from core.security.lean_grants import lean_turn
+
     from .usage_context import LANE_CHAT, current_usage_scope
 
-    return current_usage_scope().get("request_type") == LANE_CHAT
+    return current_usage_scope().get("request_type") == LANE_CHAT and not lean_turn()
 
 
 @watched  # FX-017: the turn's screen records the exact text each call streamed
 async def in_owner_words(stream: Callable[..., Awaitable[Any]], messages: List[Dict[str, Any]],
                          tools: Optional[List[Dict[str, Any]]], on_delta: Delta) -> Any:
     """``stream`` the call, with Auto's text to the owner said in the owner's words
-    (live and in the response); any other lane's stream is left as it comes."""
+    (live and in the response); lean turns and any other lane's stream are left as they come."""
     if not _autos_turn():
         return await stream(messages, tools, on_delta=on_delta)
     words = OwnerWords(offered_names(tools), _owner_text(messages))

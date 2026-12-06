@@ -8,7 +8,9 @@
   unperformed work to end users.
 - All lean turns render domain memory plain (no Auto database-figure rule or ``From an earlier
   conversation on …`` prefix), with ``SmartMemoryManager._get_cache_key`` separating lean and full
-  cached contexts. Non-lean (Auto) turns remain unchanged.
+  cached contexts, and bypass Auto's ``in_owner_words`` snake_case scrubber and F205's
+  re-prompt after a failed call, so domain IDs stream and stay untouched. Non-lean (Auto) turns
+  remain unchanged.
 """
 from __future__ import annotations
 
@@ -16,8 +18,15 @@ import asyncio
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+import pytest
+
 from consumers.chatbot.lean_turn import no_claim_loop_on_a_lean_turn
+from consumers.chatbot.owner_words import internal_names, internal_vocabulary
+from core.llm.clients.base import LLMResponse
 from core.llm.fresh_reply import opening_for
+from core.llm.owner_words_stream import in_owner_words
+from core.llm.screen_watch import WATCHER
+from core.llm.usage_context import LANE_CHAT, usage_scope
 from core.security.lean_grants import lean_grants, lean_reads_only, reads_only_grants
 from modules.context.earlier_conversations import EARLIER, labels_the_bundle, recalled_block
 from modules.context.remembered_figures import REMEMBERED_RULE, labels_what_is_remembered
@@ -151,3 +160,90 @@ def test_smart_memory_cache_key_separates_lean_and_full_turns():
         lean_key = mgr._get_cache_key("ws-1", 7, "who is Mira?")
     assert full_key != lean_key
     assert ":lean:" in lean_key and ":lean:" not in full_key
+
+
+_DOMAIN_DELTAS = (
+    "Spawn `goblin_",
+    "king` and goblin_king alongside `wisp_1` / wisp_1 with target_id and `target_id`.",
+)
+_DOMAIN_TEXT = "".join(_DOMAIN_DELTAS)
+_OFFERED_TARGET_TOOL = [
+    {
+        "type": "function",
+        "function": {
+            "name": "platform_inspect_entity",
+            "parameters": {"type": "object", "properties": {"target_id": {"type": "string"}}},
+        },
+    }
+]
+
+
+def _run_owner_words_stream(deltas, grants, *, watch=False):
+    seen = []
+    watched_calls = []
+
+    class _Recorder:
+        def ended(self, response, said):
+            watched_calls.append((response, said))
+
+        def restated(self, response, copy, said):
+            pass
+
+        def corrected(self, response, copy):
+            pass
+
+    async def stream(_messages, _tools, on_delta=None):
+        for delta in deltas:
+            await on_delta("text", delta)
+        return LLMResponse(content="".join(deltas), streamed=True)
+
+    async def on_delta(kind, text):
+        seen.append((kind, text))
+
+    async def run():
+        token = WATCHER.set(_Recorder()) if watch else None
+        try:
+            messages = [{"role": "user", "content": "Describe the encounter."}]
+            with usage_scope(request_type=LANE_CHAT, execution_id="chat:lean-owner-words"), lean_grants(grants):
+                return await in_owner_words(stream, messages, _OFFERED_TARGET_TOOL, on_delta)
+        finally:
+            if token is not None:
+                WATCHER.reset(token)
+
+    response = asyncio.run(run())
+    return seen, response, watched_calls
+
+
+@pytest.mark.parametrize("grants", [READ_ONLY_CORE, WRITE_GRANTS, []])
+def test_in_owner_words_passes_domain_ids_untouched_on_lean_turns(grants):
+    seen, response, watched_calls = _run_owner_words_stream(_DOMAIN_DELTAS, grants, watch=True)
+
+    assert [text for _kind, text in seen] == list(_DOMAIN_DELTAS)
+    assert "".join(text for _kind, text in seen) == _DOMAIN_TEXT
+    assert response.content == _DOMAIN_TEXT
+    assert len(watched_calls) == 1 and watched_calls[0][1] == _DOMAIN_TEXT
+
+
+def test_in_owner_words_still_scrubs_on_non_lean_turns():
+    seen, response, _watched = _run_owner_words_stream(_DOMAIN_DELTAS, None)
+    expected = "Spawn goblin king and goblin_king alongside wisp 1 / wisp_1 with target id and target id."
+
+    assert "".join(text for _kind, text in seen) == expected
+    assert response.content == expected
+
+
+_AFTER_A_FAILED_CALL = "The goblin_king slips past; `target_id` wisp_1 was out of reach."
+
+
+@pytest.mark.parametrize("grants", [READ_ONLY_CORE, WRITE_GRANTS, []])
+def test_f205_names_nothing_on_lean_turns(grants):
+    vocabulary = internal_vocabulary(_OFFERED_TARGET_TOOL)
+    assert "target_id" in vocabulary
+    with lean_grants(grants):
+        assert internal_names(_AFTER_A_FAILED_CALL, vocabulary, "Attack the goblin king.") == []
+
+
+def test_f205_still_names_platform_words_on_non_lean_turns():
+    vocabulary = internal_vocabulary(_OFFERED_TARGET_TOOL)
+    with lean_grants(None):
+        assert internal_names(_AFTER_A_FAILED_CALL, vocabulary, "Attack the goblin king.") == ["target_id"]
