@@ -92,6 +92,7 @@ OWN_AUTH_ROUTES = {
     # PRD-194 (P2-13) territory; classified here, not re-gated.
     ("POST", "/api/code-graph/webhook/github"),
     ("POST", "/api/composio/webhook"),
+    ("POST", "/api/connectors/webhook"),
     ("POST", "/api/github/webhook"),
     ("POST", "/api/webhooks/recipe/{webhook_id}"),
     ("POST", "/api/webhooks/ws/{workspace_key}"),

@@ -110,6 +110,9 @@ NOT_THIS_REPO = "GitHub says it belongs to {base}, not {repository}"
 FROM_A_FORK = "it comes from another repository ({head}), not from a branch of {base}"
 OTHER_BRANCH = "its branch is {ref}, not {branch}, the branch the session reported"
 NO_REASON = "no reason given"
+ENTERPRISE_MERGE_DISABLED = (
+    "core pull-request merging is disabled in enterprise edition (ENTERPRISE_CORE_PR_MERGE_ENABLED=false)"
+)
 
 
 @dataclass(frozen=True)
@@ -156,13 +159,16 @@ async def _merge(db: Any, ctx: Any, task_id: int, decided_at: Any, shown: Any) -
         return not_merged(NEEDS_OWNER)
     if not await asyncio.to_thread(github_connected, db, workspace_id):
         return not_merged(NOT_CONNECTED)
-    executor = _executor(db)
+    executor = _executor(db, workspace_id)
     ready = await _readiness(executor, workspace_id, address, view.get("branch"))
     if ready.merged_already:
         return ALREADY_MERGED_NOTE.format(url=address.url)
     if ready.reason:
         logger.info("[ticket-pr-merge] ticket #%s: %s not merged: %s", task_id, address.url, ready.reason)
         return not_merged(ready.reason)
+    edition = (getattr(config, "AUTH_EDITION", "saas") or "saas").strip().lower()
+    if edition == "enterprise" and not bool(getattr(config, "ENTERPRISE_CORE_PR_MERGE_ENABLED", False)):
+        return not_merged(ENTERPRISE_MERGE_DISABLED)
     return await _squash_merge(executor, workspace_id, address, ready.head_sha or "", task_id=task_id,
                                decided_at=decided_at)
 
@@ -221,9 +227,15 @@ def approved_pull_request(db: Any, workspace_id: Any, task_id: int, decided_at: 
 
 
 def github_connected(db: Any, workspace_id: Any) -> bool:
-    """The workspace has a live GitHub connection (the check ``skip_validation`` leaves out). Read
-    only (``reading_only``): a pending connection is not settled here, so this request takes no row
-    lock that it would then hold across the merge's calls to GitHub (the F210 lesson)."""
+    """The workspace has a live GitHub connection (native Plane 1 ``github_app`` preferred,
+    falling back to Composio only when ``composio_allowed()`` is True)."""
+    from core.composio.gate import composio_allowed
+    from services.native_github import find_workspace_github_app
+
+    if find_workspace_github_app(db, workspace_id) is not None:
+        return True
+    if not composio_allowed():
+        return False
     from core.composio.entity_manager import EntityManager
     from core.read_only_call import reading_only
 
@@ -232,7 +244,12 @@ def github_connected(db: Any, workspace_id: Any) -> bool:
     return GITHUB_APP in {str(app).upper().strip() for app in connected}
 
 
-def _executor(db: Any) -> Any:
+def _executor(db: Any, workspace_id: Any = None) -> Any:
+    from services.native_github import NativeGitHubExecutor, find_workspace_github_app
+
+    native = find_workspace_github_app(db, workspace_id) if workspace_id is not None else None
+    if native is not None:
+        return NativeGitHubExecutor(db, native[0], native[1])
     from core.composio.tool_executor import ComposioToolExecutor
 
     return ComposioToolExecutor(db)
