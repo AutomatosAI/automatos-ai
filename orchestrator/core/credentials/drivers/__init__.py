@@ -1,0 +1,51 @@
+"""In-core credential authentication drivers (PRD-295 Plane 1 · S1.1)."""
+
+from core.credentials.drivers.github_app import (
+    FORBIDDEN_PERMISSIONS,
+    GitHubAppAuditError,
+    GitHubAppError,
+    GitHubAppRevokedError,
+    MintedGitHubToken,
+    build_app_jwt,
+    clear_token_cache,
+    mint_installation_token,
+    normalize_api_base_url,
+)
+from core.credentials.drivers.oauth2_pkce import (
+    OAuth2AuditError,
+    OAuth2DriverError,
+    OAuthScopeIsolationError,
+    OAuthStateError,
+    OAuthTokenExpiredError,
+    assert_token_access_allowed,
+    code_challenge_s256,
+    consume_state,
+    exchange_authorization_code,
+    generate_code_verifier,
+    get_or_refresh_access_token,
+    issue_authorization_url,
+)
+
+__all__ = [
+    "FORBIDDEN_PERMISSIONS",
+    "GitHubAppAuditError",
+    "GitHubAppError",
+    "GitHubAppRevokedError",
+    "MintedGitHubToken",
+    "OAuth2AuditError",
+    "OAuth2DriverError",
+    "OAuthScopeIsolationError",
+    "OAuthStateError",
+    "OAuthTokenExpiredError",
+    "assert_token_access_allowed",
+    "build_app_jwt",
+    "clear_token_cache",
+    "code_challenge_s256",
+    "consume_state",
+    "exchange_authorization_code",
+    "generate_code_verifier",
+    "get_or_refresh_access_token",
+    "issue_authorization_url",
+    "mint_installation_token",
+    "normalize_api_base_url",
+]

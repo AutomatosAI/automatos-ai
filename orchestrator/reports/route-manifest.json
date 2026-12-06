@@ -1,5 +1,5 @@
 {
-  "route_count": 1114,
+  "route_count": 1116,
   "routes": [
     {
       "method": "GET",
@@ -1000,6 +1000,14 @@
     {
       "method": "POST",
       "path": "/api/composio/webhook"
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors/oauth/callback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors/oauth/start"
     },
     {
       "method": "POST",

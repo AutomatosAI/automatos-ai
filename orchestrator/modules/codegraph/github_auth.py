@@ -54,15 +54,10 @@ async def _installation_token(
     if cached and cached[1] - 60 > time.time():
         return cached[0]
 
-    import jwt  # PyJWT
     import httpx
+    from core.credentials.drivers.github_app import build_app_jwt
 
-    now = int(time.time())
-    app_jwt = jwt.encode(
-        {"iat": now - 60, "exp": now + 540, "iss": app_id},
-        private_key,
-        algorithm="RS256",
-    )
+    app_jwt = build_app_jwt(app_id, private_key, ttl_seconds=540)
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.post(
             f"https://api.github.com/app/installations/{installation_id}/access_tokens",
