@@ -18,6 +18,7 @@ import io
 import logging
 import re
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -101,10 +102,39 @@ def paired(monkeypatch, db_session, seed_workspace):
     return SimpleNamespace(workspace_id=workspace_id, user_pk=user_pk, session=borrowed)
 
 
-def _rows(db, paired) -> list:
+def _rows(db, paired, workspace_id=None) -> list:
     db.expire_all()
-    return db.query(MobileDevice).filter(MobileDevice.workspace_id == paired.workspace_id,
+    target_ws = workspace_id if workspace_id is not None else paired.workspace_id
+    return db.query(MobileDevice).filter(MobileDevice.workspace_id == target_ws,
                                          MobileDevice.user_id == paired.user_pk).all()
+
+
+def _seed_workspace(
+    db,
+    *,
+    name: str = "Secondary Workspace",
+    slug: str | None = None,
+    is_active: bool = True,
+    paused_at: datetime | None = None,
+    deleted_at: datetime | None = None,
+) -> uuid.UUID:
+    ws_id = uuid.uuid4()
+    db.execute(
+        text(
+            "INSERT INTO workspaces (id, name, slug, is_active, paused_at, deleted_at) "
+            "VALUES (CAST(:id AS uuid), :name, :slug, :is_active, :paused_at, :deleted_at)"
+        ),
+        {
+            "id": str(ws_id),
+            "name": name,
+            "slug": slug,
+            "is_active": is_active,
+            "paused_at": paused_at,
+            "deleted_at": deleted_at,
+        },
+    )
+    db.flush()
+    return ws_id
 
 
 # --------------------------------------------------------------------------- the mint
@@ -252,3 +282,233 @@ def test_a_database_error_is_printed_by_its_type_only(monkeypatch):
 
 def test_the_docstring_names_the_console_command():
     assert "docker compose exec backend python -m scripts.mint_pairing_code" in script.__doc__
+    assert "--workspace-id" in script.__doc__
+
+
+# --------------------------------------------------------------------------- multi-workspace targeting
+
+
+def test_default_prints_target_workspace_name_and_id(paired):
+    exit_code, out, err = _run()
+
+    assert (exit_code, err) == (script.EXIT_OK, "")
+    assert f"Workspace:    test-ws ({paired.workspace_id})" in out
+
+
+def test_workspace_id_mints_pairs_and_authenticates_against_secondary_workspace_only(
+    db_session, paired, monkeypatch,
+):
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+
+    from api import mobile_devices
+    from core.auth import device, hybrid
+    from core.auth.dependencies import RequestContext
+    from core.auth.hybrid import get_request_context_hybrid
+    from core.database.database import get_db
+
+    secondary_ws_id = _seed_workspace(db_session, name="Lore Crafter (Dev)", slug=f"lore-crafter-{uuid.uuid4().hex[:8]}")
+
+    exit_code, out, err = _run("--workspace-id", str(secondary_ws_id), "--name", DEVICE_NAME)
+
+    assert (exit_code, err) == (script.EXIT_OK, "")
+    assert f"Workspace:    Lore Crafter (Dev) ({secondary_ws_id})" in out
+    code = CODE_LINE.search(out).group(1)
+    assert _rows(db_session, paired, workspace_id=paired.workspace_id) == []
+    [pending_row] = _rows(db_session, paired, workspace_id=secondary_ws_id)
+    assert (pending_row.kind, pending_row.status, pending_row.name) == ("paired", "pending", DEVICE_NAME)
+
+    monkeypatch.setattr(mobile_devices, "_rate_store", SimpleNamespace(check=lambda *a, **k: (True, 3, 2, 600)))
+    monkeypatch.setattr(device, "SessionLocal", lambda: _BorrowedSession(db_session))
+    monkeypatch.setattr(hybrid, "_enrich_log_context", lambda ctx: None)
+
+    app = FastAPI()
+    app.include_router(mobile_devices.router)
+    app.dependency_overrides[get_db] = lambda: db_session
+
+    @app.get("/api/v1/test-probe")
+    def _probe(ctx: RequestContext = Depends(get_request_context_hybrid)):
+        return {
+            "workspace_id": str(ctx.workspace_id),
+            "auth_type": ctx.auth_type,
+            "role": ctx.user.system_role,
+        }
+
+    client = TestClient(app)
+    pair_res = client.post(
+        "/api/v1/mobile/pair",
+        json={"code": code, "platform": "web", "install_id": "prd266-secondary-browser"},
+    )
+    assert pair_res.status_code == 200, pair_res.text
+    body = pair_res.json()
+    assert body["workspace_id"] == str(secondary_ws_id)
+    assert body["token"].startswith("amd_")
+    auth_headers = {"Authorization": f"Bearer {body['token']}"}
+
+    default_probe = client.get("/api/v1/test-probe", headers=auth_headers)
+    assert default_probe.status_code == 200, default_probe.text
+    assert default_probe.json() == {
+        "workspace_id": str(secondary_ws_id),
+        "auth_type": "device",
+        "role": "super_admin",
+    }
+
+    matching_probe = client.get(
+        "/api/v1/test-probe",
+        headers={**auth_headers, "X-Workspace-ID": str(secondary_ws_id)},
+    )
+    assert matching_probe.status_code == 200, matching_probe.text
+    assert matching_probe.json()["workspace_id"] == str(secondary_ws_id)
+
+    wrong_ws_probe = client.get(
+        "/api/v1/test-probe",
+        headers={**auth_headers, "X-Workspace-ID": str(paired.workspace_id)},
+    )
+    assert wrong_ws_probe.status_code == 403
+    assert wrong_ws_probe.json()["detail"] == device.OTHER_WORKSPACE
+
+
+def test_workspace_slug_targets_secondary_workspace_ignoring_deleted_twin(db_session, paired):
+    slug = f"lore-crafter-{uuid.uuid4().hex[:8]}"
+    _seed_workspace(
+        db_session,
+        name="Old Lore Crafter",
+        slug=slug,
+        deleted_at=datetime.now(timezone.utc),
+    )
+    live_ws_id = _seed_workspace(db_session, name="Lore Crafter (Dev)", slug=slug)
+
+    exit_code, out, err = _run("--workspace-slug", slug, "--name", DEVICE_NAME)
+
+    assert (exit_code, err) == (script.EXIT_OK, "")
+    assert f"Workspace:    Lore Crafter (Dev) ({live_ws_id})" in out
+    assert _rows(db_session, paired, workspace_id=paired.workspace_id) == []
+    [row] = _rows(db_session, paired, workspace_id=live_ws_id)
+    assert (row.status, row.name) == ("pending", DEVICE_NAME)
+
+
+def test_workspace_id_works_when_default_workspace_id_is_unset(db_session, paired, monkeypatch):
+    secondary_ws_id = _seed_workspace(db_session, name="Standalone Secondary")
+    monkeypatch.setattr(config, "DEFAULT_WORKSPACE_ID", None)
+
+    exit_code, out, err = _run("--workspace-id", str(secondary_ws_id))
+
+    assert (exit_code, err) == (script.EXIT_OK, "")
+    assert f"Workspace:    Standalone Secondary ({secondary_ws_id})" in out
+    assert len(_rows(db_session, paired, workspace_id=secondary_ws_id)) == 1
+
+
+@pytest.mark.parametrize("edition, mode", [("saas", "paired"), ("local", "off"), ("local", "open")])
+def test_workspace_id_still_refuses_in_saas_and_non_paired_mode(monkeypatch, edition, mode):
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+    monkeypatch.setattr(config, "LOCAL_REMOTE_ACCESS", mode)
+    monkeypatch.setattr(script, "SessionLocal", _never_opened)
+
+    exit_code, out, _err = _run("--workspace-id", str(uuid.uuid4()))
+
+    assert (exit_code, out) == (script.EXIT_REFUSED, "")
+
+
+@pytest.mark.parametrize("bad_id", ["not-a-uuid", "", "12345"])
+def test_invalid_workspace_id_is_refused_before_opening_db(monkeypatch, bad_id):
+    monkeypatch.setattr(script, "SessionLocal", _never_opened)
+
+    with pytest.raises(SystemExit) as refused:
+        _run("--workspace-id", bad_id)
+
+    assert refused.value.code == script.EXIT_REFUSED
+
+
+def test_workspace_id_and_workspace_slug_are_mutually_exclusive(monkeypatch):
+    monkeypatch.setattr(script, "SessionLocal", _never_opened)
+
+    with pytest.raises(SystemExit) as refused:
+        _run("--workspace-id", str(uuid.uuid4()), "--workspace-slug", "lore-crafter")
+
+    assert refused.value.code == script.EXIT_REFUSED
+
+
+def test_missing_workspace_id_fails_cleanly_and_writes_nothing(db_session, paired):
+    missing_id = uuid.uuid4()
+
+    exit_code, out, err = _run("--workspace-id", str(missing_id))
+
+    assert (exit_code, out) == (script.EXIT_FAILED, "")
+    assert str(missing_id) in err and "not found" in err.lower()
+    assert _rows(db_session, paired, workspace_id=paired.workspace_id) == []
+    assert paired.session.closes == 1
+
+
+def test_missing_workspace_slug_fails_cleanly_and_writes_nothing(db_session, paired):
+    exit_code, out, err = _run("--workspace-slug", f"no-such-slug-{uuid.uuid4().hex[:8]}")
+
+    assert (exit_code, out) == (script.EXIT_FAILED, "")
+    assert "not found" in err.lower()
+    assert _rows(db_session, paired, workspace_id=paired.workspace_id) == []
+    assert paired.session.closes == 1
+
+
+@pytest.mark.parametrize("by_slug", [False, True])
+def test_soft_deleted_workspace_fails_cleanly(db_session, paired, by_slug):
+    slug = f"deleted-ws-{uuid.uuid4().hex[:8]}"
+    ws_id = _seed_workspace(
+        db_session,
+        name="Deleted WS",
+        slug=slug,
+        deleted_at=datetime.now(timezone.utc),
+    )
+    flag, value = ("--workspace-slug", slug) if by_slug else ("--workspace-id", str(ws_id))
+
+    exit_code, out, err = _run(flag, value)
+
+    assert (exit_code, out) == (script.EXIT_FAILED, "")
+    assert "deleted" in err.lower()
+    assert _rows(db_session, paired, workspace_id=ws_id) == []
+    assert paired.session.closes == 1
+
+
+@pytest.mark.parametrize("by_slug", [False, True])
+def test_inactive_workspace_fails_cleanly(db_session, paired, by_slug):
+    slug = f"inactive-ws-{uuid.uuid4().hex[:8]}"
+    ws_id = _seed_workspace(db_session, name="Inactive WS", slug=slug, is_active=False)
+    flag, value = ("--workspace-slug", slug) if by_slug else ("--workspace-id", str(ws_id))
+
+    exit_code, out, err = _run(flag, value)
+
+    assert (exit_code, out) == (script.EXIT_FAILED, "")
+    assert "inactive" in err.lower()
+    assert _rows(db_session, paired, workspace_id=ws_id) == []
+    assert paired.session.closes == 1
+
+
+@pytest.mark.parametrize("by_slug", [False, True])
+def test_paused_workspace_fails_cleanly(db_session, paired, by_slug):
+    slug = f"paused-ws-{uuid.uuid4().hex[:8]}"
+    ws_id = _seed_workspace(
+        db_session,
+        name="Paused WS",
+        slug=slug,
+        paused_at=datetime.now(timezone.utc),
+    )
+    flag, value = ("--workspace-slug", slug) if by_slug else ("--workspace-id", str(ws_id))
+
+    exit_code, out, err = _run(flag, value)
+
+    assert (exit_code, out) == (script.EXIT_FAILED, "")
+    assert "paused" in err.lower()
+    assert _rows(db_session, paired, workspace_id=ws_id) == []
+    assert paired.session.closes == 1
+
+
+def test_ambiguous_workspace_slug_fails_and_suggests_workspace_id(db_session, paired):
+    slug = f"duplicate-slug-{uuid.uuid4().hex[:8]}"
+    ws_a = _seed_workspace(db_session, name="WS A", slug=slug)
+    ws_b = _seed_workspace(db_session, name="WS B", slug=slug)
+
+    exit_code, out, err = _run("--workspace-slug", slug)
+
+    assert (exit_code, out) == (script.EXIT_FAILED, "")
+    assert "--workspace-id" in err
+    assert _rows(db_session, paired, workspace_id=ws_a) == []
+    assert _rows(db_session, paired, workspace_id=ws_b) == []
+    assert paired.session.closes == 1

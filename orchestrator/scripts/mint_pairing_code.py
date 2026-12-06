@@ -2,16 +2,23 @@
 
 With ``LOCAL_REMOTE_ACCESS=paired`` a request with no credential is refused, so the
 operator's first browser (or phone) cannot ask Studio for a code. This mints one for the
-local operator (``LOCAL_OPERATOR_EMAIL``'s ``users`` row) in ``DEFAULT_WORKSPACE_ID``,
-through ``services.mobile.pairing``::
+local operator (``LOCAL_OPERATOR_EMAIL``'s ``users`` row) in ``DEFAULT_WORKSPACE_ID`` (or
+the workspace named by ``--workspace-id`` / ``--workspace-slug``), through
+``services.mobile.pairing``::
 
-    docker compose exec backend python -m scripts.mint_pairing_code [--name NAME] [--review --ttl-hours N]
+    docker compose exec backend python -m scripts.mint_pairing_code [--workspace-id UUID | --workspace-slug SLUG] [--name NAME] [--review --ttl-hours N]
 
-It prints the code, when it expires (ten minutes) and its pair link, the universal link
-``{FRONTEND_URL}/go/pair?api=…&code=…`` (never a custom scheme). The link names
-``https://<PUBLIC_API_HOST>`` once the operator has set it, else ``BACKEND_URL``: there is no
-request here to read a base URL from (K15). ``--name`` labels the device until it pairs with
-a name of its own. Once a browser is paired, it mints codes from Settings → Phones & devices.
+It prints the target workspace, the code, when it expires (ten minutes) and its pair link,
+the universal link ``{FRONTEND_URL}/go/pair?api=…&code=…`` (never a custom scheme). The link
+names ``https://<PUBLIC_API_HOST>`` once the operator has set it, else ``BACKEND_URL``: there
+is no request here to read a base URL from (K15). ``--name`` labels the device until it pairs
+with a name of its own. Once a browser is paired, it mints codes from Settings → Phones &
+devices.
+
+``--workspace-id UUID`` and ``--workspace-slug SLUG`` (mutually exclusive) target a specific
+active, non-deleted, non-paused local workspace instead of ``DEFAULT_WORKSPACE_ID``, so an
+operator running multiple workspaces on one local install can pair a browser or phone to a
+secondary workspace. When neither is given, ``DEFAULT_WORKSPACE_ID`` is used unchanged.
 
 ``--review --ttl-hours N`` (D13) mints App Review's code: one code, single-use like every
 other, that lasts N hours (1 to ``REVIEW_CODE_MAX_HOURS``, two weeks) so the reviewer can pair
@@ -22,26 +29,29 @@ ten minutes, and nothing but this script can make one last longer.
 
 Refuses (exit 2) on the saas edition, where phones sign in with Clerk, on an enterprise
 install, which has no operator (each person pairs their own phone from Settings), without
-``DEFAULT_WORKSPACE_ID``, and on a local install that is not in paired mode, saying how to
-turn it on: ``POST /api/v1/mobile/pair`` answers only in paired mode, so a code minted
-there could never be used. Exit 1 when the operator's row is missing or the database
-fails. A database error is printed by its type only, because its text carries the
-statement's bound parameters (the code's hash among them); the code itself is printed once,
-to this console, and never logged.
+``DEFAULT_WORKSPACE_ID`` (unless an explicit workspace flag is passed), on invalid CLI flags,
+and on a local install that is not in paired mode, saying how to turn it on:
+``POST /api/v1/mobile/pair`` answers only in paired mode, so a code minted there could never
+be used. Exit 1 when the requested workspace is missing/deleted/inactive/paused/ambiguous,
+the operator's row is missing, or the database fails. A database error is printed by its type
+only, because its text carries the statement's bound parameters (the code's hash among them);
+the code itself is printed once, to this console, and never logged.
 """
 
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import os
 import sys
-from typing import Optional, Sequence, TextIO
+from typing import Any, Mapping, Optional, Sequence, TextIO, Tuple
 from urllib.parse import urlsplit
 from uuid import UUID
 
 # Make orchestrator package imports work when run directly.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from sqlalchemy import text  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
@@ -67,6 +77,17 @@ REVIEW_CODE_MAX_HOURS = 336
 REVIEW_CODE_ACTION = "mobile:review_pairing_code_issued"
 REVIEW_CODE_RESOURCE = "pairing_code"
 REVIEW_CODE_SOURCE = "console"
+WORKSPACE_SLUG_MAX_LENGTH = 255
+
+_WORKSPACE_NAME_BY_ID = text("SELECT name FROM workspaces WHERE id = :id LIMIT 1")
+_WORKSPACE_BY_ID = text(
+    "SELECT id, name, slug, is_active, paused_at, deleted_at "
+    "FROM workspaces WHERE id = :id LIMIT 1"
+)
+_WORKSPACES_BY_SLUG = text(
+    "SELECT id, name, slug, is_active, paused_at, deleted_at "
+    "FROM workspaces WHERE slug = :slug ORDER BY created_at ASC"
+)
 
 SAAS_REFUSAL = (
     "This console mints pairing codes for the local edition's operator (AUTH_EDITION=local). On the "
@@ -89,6 +110,16 @@ AUDIT_FAILED = "Could not mint a review code: its audit row could not be written
 TTL_HOURS_RANGE = f"--ttl-hours must be a whole number of hours from 1 to {REVIEW_CODE_MAX_HOURS}"
 REVIEW_NEEDS_TTL = "--review needs --ttl-hours N: how many hours the review code lasts"
 TTL_NEEDS_REVIEW = "--ttl-hours is only for --review: every other code lasts {minutes} minutes"
+INVALID_WORKSPACE_ID = "--workspace-id must be a valid UUID"
+INVALID_WORKSPACE_SLUG = f"--workspace-slug must be 1 to {WORKSPACE_SLUG_MAX_LENGTH} characters"
+WORKSPACE_NOT_FOUND = "Workspace not found: {target}. Nothing was written."
+WORKSPACE_DELETED = "Workspace {target} is deleted and cannot be paired. Nothing was written."
+WORKSPACE_INACTIVE = "Workspace {target} is inactive and cannot be paired. Nothing was written."
+WORKSPACE_PAUSED = "Workspace {target} is paused and cannot be paired. Nothing was written."
+WORKSPACE_SLUG_AMBIGUOUS = (
+    "Multiple workspaces match slug '{slug}'; pass --workspace-id instead. Nothing was written."
+)
+WORKSPACE_LINE = "Workspace:    {workspace}\n"
 REPORT = (
     "Pairing code: {code}\n"
     "Expires at:   {expires_at} (in {lifetime}; it works once)\n"
@@ -107,8 +138,20 @@ LOOPBACK_LINK_HINT = (
 )
 
 
+@dataclass(frozen=True)
+class TargetWorkspace:
+    """The workspace a minted pairing code targets."""
+
+    id: UUID
+    name: Optional[str] = None
+
+
 class OperatorMissing(RuntimeError):
     """``LOCAL_OPERATOR_EMAIL`` has no ``users`` row to mint the code for."""
+
+
+class WorkspaceUnavailable(RuntimeError):
+    """The requested workspace is missing, deleted, inactive, paused, or ambiguous."""
 
 
 class ReviewAuditFailed(RuntimeError):
@@ -132,8 +175,27 @@ def _ttl_hours(value: str) -> int:
     return hours
 
 
+def _parsed_workspace_id(value: str) -> UUID:
+    try:
+        return UUID(value.strip())
+    except ValueError:
+        raise argparse.ArgumentTypeError(INVALID_WORKSPACE_ID) from None
+
+
+def _workspace_slug(value: str) -> str:
+    slug = value.strip()
+    if not slug or len(slug) > WORKSPACE_SLUG_MAX_LENGTH:
+        raise argparse.ArgumentTypeError(INVALID_WORKSPACE_SLUG)
+    return slug
+
+
 def _args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Mint a one-time code that pairs a browser or phone")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--workspace-id", type=_parsed_workspace_id, default=None, metavar="UUID",
+                        help="Target workspace UUID (defaults to DEFAULT_WORKSPACE_ID)")
+    target.add_argument("--workspace-slug", type=_workspace_slug, default=None, metavar="SLUG",
+                        help="Target workspace slug (mutually exclusive with --workspace-id)")
     parser.add_argument("--name", type=_device_name, default=None,
                         help="A label for the device, until it pairs with a name of its own")
     parser.add_argument("--review", action="store_true",
@@ -155,7 +217,7 @@ def _workspace_id() -> Optional[UUID]:
         return None
 
 
-def refusal() -> Optional[str]:
+def refusal(has_explicit_workspace: bool = False) -> Optional[str]:
     """Why this install may not mint a code now, or ``None`` when it may.
 
     Only where devices pair AND there is an operator to mint for (local): in enterprise a code is
@@ -164,11 +226,59 @@ def refusal() -> Optional[str]:
     capabilities = editions.current()
     if not (capabilities.device_pairing and capabilities.anonymous_operator):
         return SAAS_REFUSAL
-    if _workspace_id() is None:
+    if not has_explicit_workspace and _workspace_id() is None:
         return NO_WORKSPACE_REFUSAL
     if config.LOCAL_REMOTE_ACCESS != MODE_PAIRED:
         return NOT_PAIRED_REFUSAL.format(mode=config.LOCAL_REMOTE_ACCESS)
     return None
+
+
+def _assert_target_workspace_usable(row: Mapping[str, Any], target_label: str) -> TargetWorkspace:
+    """Confirm a fetched workspace row is active, unpaused, and not soft-deleted."""
+    ws_id = UUID(str(row["id"]))
+    name = row["name"]
+    label = f"'{name}' ({ws_id})" if name else target_label
+    if row["deleted_at"] is not None:
+        raise WorkspaceUnavailable(WORKSPACE_DELETED.format(target=label))
+    if row["is_active"] is False:
+        raise WorkspaceUnavailable(WORKSPACE_INACTIVE.format(target=label))
+    if row["paused_at"] is not None:
+        raise WorkspaceUnavailable(WORKSPACE_PAUSED.format(target=label))
+    return TargetWorkspace(id=ws_id, name=name)
+
+
+def _resolve_workspace_by_id(db: Session, workspace_id: UUID) -> TargetWorkspace:
+    row = db.execute(_WORKSPACE_BY_ID, {"id": str(workspace_id)}).mappings().first()
+    if row is None:
+        raise WorkspaceUnavailable(WORKSPACE_NOT_FOUND.format(target=workspace_id))
+    return _assert_target_workspace_usable(row, str(workspace_id))
+
+
+def _resolve_workspace_by_slug(db: Session, slug: str) -> TargetWorkspace:
+    rows = db.execute(_WORKSPACES_BY_SLUG, {"slug": slug}).mappings().all()
+    if not rows:
+        raise WorkspaceUnavailable(WORKSPACE_NOT_FOUND.format(target=f"slug '{slug}'"))
+    live = [row for row in rows if row["deleted_at"] is None]
+    if not live:
+        raise WorkspaceUnavailable(WORKSPACE_DELETED.format(target=f"slug '{slug}'"))
+    if len(live) > 1:
+        raise WorkspaceUnavailable(WORKSPACE_SLUG_AMBIGUOUS.format(slug=slug))
+    return _assert_target_workspace_usable(live[0], f"slug '{slug}'")
+
+
+def _resolve_target_workspace(
+    db: Session,
+    workspace_id: Optional[UUID] = None,
+    workspace_slug: Optional[str] = None,
+) -> TargetWorkspace:
+    """Resolve the target workspace from CLI flags, or ``DEFAULT_WORKSPACE_ID`` when omitted."""
+    if workspace_id is not None:
+        return _resolve_workspace_by_id(db, workspace_id)
+    if workspace_slug is not None:
+        return _resolve_workspace_by_slug(db, workspace_slug)
+    default_id = _workspace_id()
+    row = db.execute(_WORKSPACE_NAME_BY_ID, {"id": str(default_id)}).fetchone()
+    return TargetWorkspace(id=default_id, name=row[0] if row else None)
 
 
 def _operator_pk(db: Session, workspace_id: UUID) -> int:
@@ -207,24 +317,48 @@ def _audit_review_code(db: Session, workspace_id: UUID, operator_pk: int, issued
         raise ReviewAuditFailed(AUDIT_FAILED)
 
 
-def mint(db: Session, name: Optional[str] = None, ttl_hours: Optional[int] = None) -> pairing.PairingCode:
-    """Mint and commit a code for the local operator in ``DEFAULT_WORKSPACE_ID``.
+def _mint_code(
+    db: Session,
+    workspace_id: UUID,
+    name: Optional[str] = None,
+    ttl_hours: Optional[int] = None,
+) -> pairing.PairingCode:
+    operator_pk = _operator_pk(db, workspace_id)
+    issued = pairing.create_pairing_code(
+        db, workspace_id, operator_pk, request_base_url=config.BACKEND_URL, name=name,
+        ttl_seconds=None if ttl_hours is None else ttl_hours * SECONDS_PER_HOUR,
+    )
+    if ttl_hours is not None:
+        _audit_review_code(db, workspace_id, operator_pk, issued, name, ttl_hours)
+    db.commit()
+    return issued
+
+
+def mint(
+    db: Session,
+    name: Optional[str] = None,
+    ttl_hours: Optional[int] = None,
+    workspace_id: Optional[UUID] = None,
+) -> pairing.PairingCode:
+    """Mint and commit a code for the local operator in ``workspace_id`` (default ``DEFAULT_WORKSPACE_ID``).
 
     ``ttl_hours`` (``--review``) makes it App Review's code: it lasts that many hours, and its
     audit row is committed with it. Without it the code lasts ``PAIRING_CODE_TTL_SECONDS``.
     A database error rolls back and is re-raised for ``main`` to report by its type.
     """
-    workspace_id = _workspace_id()
+    target_id = workspace_id if workspace_id is not None else _workspace_id()
     try:
-        operator_pk = _operator_pk(db, workspace_id)
-        issued = pairing.create_pairing_code(
-            db, workspace_id, operator_pk, request_base_url=config.BACKEND_URL, name=name,
-            ttl_seconds=None if ttl_hours is None else ttl_hours * SECONDS_PER_HOUR,
-        )
-        if ttl_hours is not None:
-            _audit_review_code(db, workspace_id, operator_pk, issued, name, ttl_hours)
-        db.commit()
-        return issued
+        return _mint_code(db, target_id, name=name, ttl_hours=ttl_hours)
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+
+
+def _resolve_and_mint(db: Session, args: argparse.Namespace) -> Tuple[TargetWorkspace, pairing.PairingCode]:
+    try:
+        target = _resolve_target_workspace(db, args.workspace_id, args.workspace_slug)
+        issued = _mint_code(db, target.id, name=args.name, ttl_hours=args.ttl_hours)
+        return target, issued
     except SQLAlchemyError:
         db.rollback()
         raise
@@ -237,14 +371,25 @@ def _lifetime(ttl_hours: Optional[int]) -> str:
     return f"{ttl_hours} hour" if ttl_hours == 1 else f"{ttl_hours} hours"
 
 
-def report(issued: pairing.PairingCode, ttl_hours: Optional[int] = None) -> str:
-    """The console's lines for a minted code: the code, its expiry and its pair link.
+def _workspace_label(workspace: TargetWorkspace) -> str:
+    if workspace.name:
+        return f"{workspace.name} ({workspace.id})"
+    return str(workspace.id)
+
+
+def report(
+    issued: pairing.PairingCode,
+    ttl_hours: Optional[int] = None,
+    workspace: Optional[TargetWorkspace] = None,
+) -> str:
+    """The console's lines for a minted code: target workspace, the code, its expiry and its pair link.
 
     A review code (``ttl_hours``) says so. A link whose API address is loopback
     (``BACKEND_URL``'s default, while ``PUBLIC_API_HOST`` is unset) gets a line saying a phone
     cannot use it, and how to fix that.
     """
-    lines = REPORT.format(
+    prefix = WORKSPACE_LINE.format(workspace=_workspace_label(workspace)) if workspace is not None else ""
+    lines = prefix + REPORT.format(
         code=issued.code,
         expires_at=issued.expires_at.isoformat(timespec="seconds"),
         lifetime=_lifetime(ttl_hours),
@@ -261,14 +406,15 @@ def report(issued: pairing.PairingCode, ttl_hours: Optional[int] = None) -> str:
 def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
     """Mint one code and print it; the exit code says whether it was refused or failed."""
     args = _args(argv)
-    refused = refusal()
+    explicit_workspace = args.workspace_id is not None or args.workspace_slug is not None
+    refused = refusal(has_explicit_workspace=explicit_workspace)
     if refused:
         print(refused, file=err)
         return EXIT_REFUSED
     db = SessionLocal()
     try:
-        issued = mint(db, args.name, args.ttl_hours)
-    except (OperatorMissing, MobileUrlError, ReviewAuditFailed) as failure:
+        target, issued = _resolve_and_mint(db, args)
+    except (WorkspaceUnavailable, OperatorMissing, MobileUrlError, ReviewAuditFailed) as failure:
         print(str(failure), file=err)
         return EXIT_FAILED
     except SQLAlchemyError as failure:
@@ -276,7 +422,7 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout, err: Te
         return EXIT_FAILED
     finally:
         db.close()
-    print(report(issued, args.ttl_hours), file=out)
+    print(report(issued, args.ttl_hours, workspace=target), file=out)
     return EXIT_OK
 
 
