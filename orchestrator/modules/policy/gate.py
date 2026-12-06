@@ -277,7 +277,11 @@ class PolicyGate:
             return Verdict.allow("full-autonomy: act without asking")
 
         permission_level = getattr(action_def, "permission_level", None)
-        requires_confirmation = bool(getattr(action_def, "requires_confirmation", False))
+        category = str(getattr(action_def, "category", "") or "")
+        connector_confirmation = (
+            bool(getattr(action_def, "requires_confirmation", False))
+            and category.startswith(("partner:", "mcp:"))
+        )
         risk = _policy_doc.classify_action(
             call.tool_name,
             permission_level=permission_level,
@@ -285,7 +289,7 @@ class PolicyGate:
             action_def=action_def,
         )
         route = doc.route_for(risk)
-        if route == "auto" and not requires_confirmation:
+        if route == "auto" and not connector_confirmation:
             return Verdict.allow(f"posture={doc.posture} routes {risk} to auto")
         return Verdict.ask(
             PolicyError(

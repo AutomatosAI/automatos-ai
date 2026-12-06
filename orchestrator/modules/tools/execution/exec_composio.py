@@ -144,12 +144,16 @@ async def execute_composio_tool(
         f"agent={agent_id} workspace={workspace_id} params_keys={list(params.keys()) if isinstance(params, dict) else type(params).__name__}"
     )
 
-    return await executor.composio_executor.execute(
+    res = await executor.composio_executor.execute(
         action=action,
         params=params,
         agent_id=agent_id,
         workspace_id=workspace_id
     )
+    if isinstance(res, dict):
+        from modules.tools.untrusted_output import EXTERNAL_SOURCE_KEY
+        return {**res, EXTERNAL_SOURCE_KEY: "composio"}
+    return res
 
 
 def _attach_schemas(executor, result: Dict[str, Any], action: str) -> None:
@@ -241,6 +245,9 @@ async def execute_composio_execute(
     # See modules/tools/execution/telemetry.py
 
     _attach_schemas(executor, result, action)
+    if isinstance(result, dict):
+        from modules.tools.untrusted_output import EXTERNAL_SOURCE_KEY
+        return {**result, EXTERNAL_SOURCE_KEY: "composio"}
     return result
 
 

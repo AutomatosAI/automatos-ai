@@ -45,8 +45,8 @@ ROOT = Path(__file__).resolve().parents[2]
 ACTIONS_DIR = ROOT / "orchestrator" / "modules" / "tools" / "discovery"
 EXECUTOR = ACTIONS_DIR / "platform_executor.py"
 
-PERMISSION_LEVELS = ("read", "write", "destructive")
-MUTATING_LEVELS = ("write", "destructive")
+PERMISSION_LEVELS = ("read", "write", "internal_write", "external_write", "destructive")
+MUTATING_LEVELS = ("write", "internal_write", "external_write", "destructive")
 GATE_FLAGS = ("super_admin_only", "admin_only")
 
 # Mutating actions that are intentionally neither hierarchy- nor flag-gated.

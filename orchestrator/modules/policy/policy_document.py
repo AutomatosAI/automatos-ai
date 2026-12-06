@@ -230,9 +230,9 @@ def set_policy_document(
 # confidently place as read/internal is treated as the higher-risk class.
 # ---------------------------------------------------------------------------
 
-# External-execution tools with no explicit ActionDefinition default to external_side_effect.
+# External-execution tools default to external_side_effect unless explicitly marked destructive or read.
 _DEFAULT_EXTERNAL_TOOL_NAMES = frozenset({"composio_execute"})
-_DEFAULT_EXTERNAL_TOOL_PREFIXES = ("workspace_exec",)
+_DEFAULT_EXTERNAL_TOOL_PREFIXES = ("composio_", "workspace_exec")
 
 
 def classify_action(
@@ -248,11 +248,12 @@ def classify_action(
     partner packs (v1/v2), MCP-Out, and Composio:
     - ``destructive`` -> ``destructive``
     - ``external_write`` -> ``external_side_effect``
+    - Composio / ``workspace_exec`` -> ``external_side_effect`` (unless explicitly ``read``)
     - ``internal_write`` / ``write`` -> ``internal_write``
     - ``read`` -> ``read``
     When no explicit ``permission_level`` is provided, falls back conservatively:
-    Composio / ``workspace_exec`` -> ``external_side_effect``, template/brand publish -> ``publish``,
-    read-shaped ``platform_*`` -> ``read``, everything else -> ``internal_write``.
+    template/brand publish -> ``publish``, read-shaped ``platform_*`` -> ``read``,
+    everything else -> ``internal_write``.
     """
     name = (tool_name or "").lower()
     level = permission_level if permission_level is not None else getattr(action_def, "permission_level", None)
@@ -262,13 +263,12 @@ def classify_action(
         return RISK_DESTRUCTIVE
     if normalized == "external_write":
         return RISK_EXTERNAL
+    if is_composio or name in _DEFAULT_EXTERNAL_TOOL_NAMES or name.startswith(_DEFAULT_EXTERNAL_TOOL_PREFIXES):
+        return RISK_READ if normalized == "read" else RISK_EXTERNAL
     if normalized in ("internal_write", "write"):
         return RISK_INTERNAL_WRITE
     if normalized == "read":
         return RISK_READ
-
-    if is_composio or name in _DEFAULT_EXTERNAL_TOOL_NAMES or name.startswith(_DEFAULT_EXTERNAL_TOOL_PREFIXES):
-        return RISK_EXTERNAL
 
     # Template / brand-kit publish is the human-approves-publish case (§5).
     if "publish" in name and ("template" in name or "brand" in name):

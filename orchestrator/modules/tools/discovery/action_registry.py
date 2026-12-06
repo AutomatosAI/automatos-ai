@@ -31,6 +31,12 @@ VALID_PERMISSION_LEVELS = frozenset({
     "external_write",
     "destructive",
 })
+MUTATING_PERMISSION_LEVELS = frozenset({
+    "write",
+    "internal_write",
+    "external_write",
+    "destructive",
+})
 
 _scoped_actions: ContextVar[Optional[Dict[str, "ActionDefinition"]]] = ContextVar(
     "scoped_action_definitions", default=None
@@ -45,6 +51,13 @@ def normalize_permission_level(level: Optional[str]) -> Optional[str]:
     if cleaned == "write":
         return "internal_write"
     return cleaned
+
+
+def is_mutating_permission(level: Optional[str]) -> bool:
+    """True when ``level`` represents any non-read mutation (internal/external write or destructive)."""
+    if level is None:
+        return False
+    return str(level).strip().lower() in MUTATING_PERMISSION_LEVELS
 
 
 @contextmanager

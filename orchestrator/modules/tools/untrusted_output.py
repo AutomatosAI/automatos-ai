@@ -49,14 +49,25 @@ def fence_external_tool_output(
     *,
     source: str,
     tool_name: str,
+    max_chars: Optional[int] = None,
 ) -> str:
-    """Wrap external tool output text in an unbreakable untrusted-data boundary fence."""
+    """Wrap external tool output text in an unbreakable untrusted-data boundary fence.
+
+    When ``max_chars`` is supplied and large enough to hold the fence envelope, truncates the
+    inner payload *before* wrapping so the closing backticks and ``END_MARKER`` always survive.
+    """
     safe_source = re.sub(r"[^a-zA-Z0-9_.:/-]", "_", str(source or "external"))[:80]
     safe_tool = re.sub(r"[^a-zA-Z0-9_.:/-]", "_", str(tool_name or "unknown"))[:120]
     sanitized = _neutralize_markers(str(text or ""))
     fence = "`" * max(3, _longest_backtick_run(sanitized) + 1)
     header = f"{BEGIN_MARKER} source={safe_source} tool={safe_tool}]\n{_INJECTION_GUARD}"
-    return f"{header}\n{fence}text\n{sanitized}\n{fence}\n{END_MARKER}"
+    opening = f"{header}\n{fence}text\n"
+    closing = f"\n{fence}\n{END_MARKER}"
+    if max_chars is not None and len(opening) + len(sanitized) + len(closing) > max_chars:
+        inner_budget = max_chars - len(opening) - len(closing) - len(CUT_NOTE)
+        if inner_budget >= 0:
+            sanitized = sanitized[:inner_budget] + CUT_NOTE
+    return f"{opening}{sanitized}{closing}"
 
 
 def external_source_for_result(result: Any, tool_name: str) -> Optional[str]:
@@ -83,10 +94,34 @@ def external_source_for_result(result: Any, tool_name: str) -> Optional[str]:
 
 
 def _format_mcp_result(result: Mapping[str, Any], tool_name: str, max_chars: int) -> str:
+    if not result.get("success", False):
+        return f"Tool {tool_name} failed: {result.get('error', 'Unknown error')}"
     body = json.dumps({"data": result.get("data"), "metadata": result.get("metadata")}, default=str, ensure_ascii=False)
     if len(body) > max_chars:
-        body = body[:max(0, max_chars - 30)] + "\n... (cut short: ask for less)"
+        body = body[:max(0, max_chars - len(CUT_NOTE))] + CUT_NOTE
     return f"Tool: {tool_name}\nStatus: success\n\n{body}"
+
+
+def _wrap_within_budget(
+    formatted: str, *, source: str, tool_name: str, max_chars: int,
+) -> str:
+    trusted_prefix = f"Tool: {tool_name}\nStatus: success\n\n"
+    if formatted.startswith(trusted_prefix):
+        payload = formatted[len(trusted_prefix):]
+        fenced = trusted_prefix + fence_external_tool_output(
+            payload,
+            source=source,
+            tool_name=tool_name,
+            max_chars=max(0, max_chars - len(trusted_prefix)),
+        )
+    else:
+        fenced = fence_external_tool_output(
+            formatted, source=source, tool_name=tool_name, max_chars=max_chars,
+        )
+    if len(fenced) <= max_chars:
+        return fenced
+    # Only reached for tiny synthetic budgets where even the fence envelope + CUT_NOTE cannot fit.
+    return fenced[:max(0, max_chars - len(CUT_NOTE))] + CUT_NOTE
 
 
 def fences_external_tool_output(format_for_llm: Callable[..., str]) -> Callable[..., str]:
@@ -95,24 +130,17 @@ def fences_external_tool_output(format_for_llm: Callable[..., str]) -> Callable[
     @functools.wraps(format_for_llm)
     def wrapped(result: Dict[str, Any], tool_name: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
         source = external_source_for_result(result, tool_name)
-        if source is None or not isinstance(result, dict) or not result.get("success", False):
+        if source is None or not isinstance(result, dict):
+            return format_for_llm(result, tool_name, max_chars)
+        succeeded = bool(result.get("success", False))
+        # Automatos's own fixed PartnerRefusal strings carry no remote body and stay exact.
+        if not succeeded and PARTNER_KEY in result:
             return format_for_llm(result, tool_name, max_chars)
         if MCP_KEY in result:
             formatted = _format_mcp_result(result, tool_name, max_chars)
         else:
             formatted = format_for_llm(result, tool_name, max_chars)
-        if isinstance(result.get("metadata"), dict):
-            result["metadata"]["output_fenced"] = True
-            result["metadata"]["output_fence_source"] = source
-        trusted_prefix = f"Tool: {tool_name}\nStatus: success\n\n"
-        if formatted.startswith(trusted_prefix):
-            payload = formatted[len(trusted_prefix):]
-            fenced = trusted_prefix + fence_external_tool_output(payload, source=source, tool_name=tool_name)
-        else:
-            fenced = fence_external_tool_output(formatted, source=source, tool_name=tool_name)
-        if len(fenced) <= max_chars:
-            return fenced
-        return fenced[:max(0, max_chars - len(CUT_NOTE))] + CUT_NOTE
+        return _wrap_within_budget(formatted, source=source, tool_name=tool_name, max_chars=max_chars)
 
     return wrapped
 
