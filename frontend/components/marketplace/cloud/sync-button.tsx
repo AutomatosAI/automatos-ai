@@ -47,12 +47,13 @@ function CloudSyncControls() {
   if (!canManage || !status.data?.enabled) return null
   const syncing = sync.isLoading
   return (
-    <div className="flex flex-wrap items-center gap-2" data-testid="cloud-sync">
+    <div className="flex flex-wrap items-center gap-2 max-w-full" data-testid="cloud-sync">
       <SyncStatusLine status={status.data} />
       <Button
         type="button"
         size="sm"
         variant="outline"
+        className="shrink-0"
         disabled={syncing}
         aria-busy={syncing}
         title={syncing ? SYNCING : undefined}

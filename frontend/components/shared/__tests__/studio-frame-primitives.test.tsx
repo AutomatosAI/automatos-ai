@@ -5,6 +5,8 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { readFileSync } from 'fs'
+import path from 'path'
 import type { ReactNode } from 'react'
 import { Bot } from 'lucide-react'
 
@@ -33,6 +35,14 @@ describe('PageHeader', () => {
     expect(container.querySelector('.cc-sub')).toHaveTextContent('What they can read.')
     expect(container.querySelector('.cc-actions button')).toHaveTextContent('Add')
     expect(container.querySelector('.gradient-text')).toBeNull()
+  })
+  it('Studio: wide actions wrap beneath the head instead of squeezing the title and lede', () => {
+    const css = readFileSync(path.resolve(__dirname, '../../../app/globals.css'), 'utf8')
+    const desktop = css.slice(0, css.indexOf('── Studio compact'))
+    expect(desktop).toContain(':is(.studio, .cc-page) .cc-headrow { display: flex; flex-wrap: wrap;')
+    expect(desktop).toContain(':is(.studio, .cc-page) .cc-headrow > .cc-head { flex: 1 1 320px; min-width: 0; }')
+    expect(desktop).toContain(':is(.studio, .cc-page) .cc-actions { display: inline-flex; flex-wrap: wrap;')
+    expect(desktop).toContain('max-width: 100%;')
   })
   it('Classic: the gradient title and subtitle, unchanged', () => {
     const { container } = render(<PageHeader title="Knowledge" titleAccent="Bases" subtitle="Docs" />)
