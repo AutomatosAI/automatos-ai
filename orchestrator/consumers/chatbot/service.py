@@ -54,8 +54,8 @@ from consumers.chatbot.tool_summary import SKIPPED_SUMMARY, tool_result_summary
 from consumers.chatbot.tool_cut import TOOL_RESULT_TOKEN_BUDGET as _TOOL_RESULT_TOKEN_BUDGET, logs_what_the_cut_keeps
 from consumers.chatbot.tool_router import get_tool_router
 from consumers.chatbot.lean_turn import (  # Wave 2: a lean agent's turn, step by step
-    a_lean_turns_prompt, lean_grant_for, no_app_search_on_a_lean_turn, no_pinned_documents_on_a_lean_turn,
-    no_prefetch_on_a_lean_turn, offers_a_lean_turn_its_grants,
+    a_lean_turns_prompt, lean_grant_for, no_app_search_on_a_lean_turn, no_claim_loop_on_a_lean_turn,
+    no_pinned_documents_on_a_lean_turn, no_prefetch_on_a_lean_turn, offers_a_lean_turn_its_grants,
 )
 from consumers.chatbot.early_lookups import once_the_agent_is_active, starts_its_lookups_early  # voice latency D-2
 from consumers.chatbot.turn_embeddings import embeds_each_text_once  # voice latency D-3
@@ -1350,6 +1350,7 @@ class StreamingChatService:
         if found.message:
             llm_messages.append(found.message)
 
+    @no_claim_loop_on_a_lean_turn  # PRD-274: a lean product agent is not bounced into Auto's claim loop
     @a_bare_pointer_goes_through_the_loop  # F419: or it only points to a draft the owner asked for here
     async def _first_reply_goes_through_the_loop(
         self, response: Any, use_tools: Optional[List[Dict[str, Any]]],

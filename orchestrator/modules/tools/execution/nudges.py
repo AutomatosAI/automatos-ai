@@ -99,6 +99,10 @@ def announced_step(text: str, outcomes: Optional[List[Any]] = None) -> Optional[
     a cue ("let me", "now let me", "I'll") and either ends on a colon or stops
     mid-sentence; "let me know" is never a step. P256-FIX-RVW-37 (F261-A): with the loop's
     ``outcomes``, a reply ending "I will now send …" with no done write of that family is one too."""
+    from core.security.lean_grants import lean_turn
+
+    if lean_turn():
+        return None
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     if not lines:
         return None

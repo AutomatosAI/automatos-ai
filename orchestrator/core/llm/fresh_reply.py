@@ -193,13 +193,15 @@ class Opening:
 
 
 def opening_for(messages: Optional[Messages], *, reprompt: bool, streams: bool) -> Optional[Opening]:
-    """The checks for the reply to ``messages``: a re-prompt's apology (F295); for a call that streams,
-    a copy of the not-done line (in a fresh conversation or one that holds it) and, in a fresh one, a
-    back-reference to an earlier reply. None when there is nothing to check."""
+    """The checks for the reply to ``messages``: a re-prompt's apology (F295); for a call that streams
+    outside a lean product turn, a copy of the not-done line (in a fresh conversation or one that holds
+    it) and, in a fresh one, a back-reference to an earlier reply. None when there is nothing to check."""
     from core.llm.reprompt_reply import without_an_opening_apology
+    from core.security.lean_grants import lean_turn
 
-    fresh = streams and opens_the_conversation(messages)
-    the_line = streams and (fresh or holds_the_line(messages))
+    auto_stream = streams and not lean_turn()
+    fresh = auto_stream and opens_the_conversation(messages)
+    the_line = auto_stream and (fresh or holds_the_line(messages))
     cuts = ((without_the_platforms_line,) if the_line else ()) + ((without_an_opening_apology,) if reprompt else ()) \
         + ((without_a_back_reference,) if fresh else ())
     waits = ((could_be_the_platforms_line,) if the_line else ()) + ((_back_reference_pending,) if fresh else ())
