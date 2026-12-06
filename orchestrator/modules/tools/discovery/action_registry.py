@@ -17,9 +17,46 @@ import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
+
+# PRD-295 S0.3: unified permission vocabulary across built-in actions, partner packs,
+# MCP-Out tools, and Composio actions ("write" remains a backward-compatible alias for
+# "internal_write").
+VALID_PERMISSION_LEVELS = frozenset({
+    "read",
+    "write",
+    "internal_write",
+    "external_write",
+    "destructive",
+})
+
+_scoped_actions: ContextVar[Optional[Dict[str, "ActionDefinition"]]] = ContextVar(
+    "scoped_action_definitions", default=None
+)
+
+
+def normalize_permission_level(level: Optional[str]) -> Optional[str]:
+    """Normalize ``"write"`` to ``"internal_write"`` while preserving all other levels."""
+    if level is None:
+        return None
+    cleaned = str(level).strip().lower()
+    if cleaned == "write":
+        return "internal_write"
+    return cleaned
+
+
+@contextmanager
+def scoped_action_definition(action: "ActionDefinition") -> Iterator[None]:
+    """Temporarily expose a dynamic connector/MCP ``ActionDefinition`` in this task's context."""
+    current = dict(_scoped_actions.get() or {})
+    current[action.name] = action
+    token = _scoped_actions.set(current)
+    try:
+        yield
+    finally:
+        _scoped_actions.reset(token)
 
 # PRD-251B US-B106 (B3, off means invisible): the action categories the current turn's
 # workspace is not shown (Socials while it is off for it). A turn's entry sets them
@@ -66,7 +103,7 @@ class ActionDefinition:
     description: str                    # For embedding + LLM tool description
     category: str                       # "agents", "analytics", "recipes", etc.
     parameters: Dict[str, Any]          # OpenAI function parameters schema
-    permission_level: str               # "read" | "write" | "destructive": always stated
+    permission_level: str               # "read" | "write" | "internal_write" | "external_write" | "destructive"
     requires_confirmation: bool = False
     workspace_scoped: bool = True
     admin_only: bool = False
@@ -106,6 +143,13 @@ class ActionDefinition:
                 f"ActionDefinition {name!r} states no permission_level: give it read, write or destructive"
             )
         return super().__new__(cls)
+
+    def __post_init__(self) -> None:
+        if self.permission_level not in VALID_PERMISSION_LEVELS:
+            raise ValueError(
+                f"ActionDefinition {self.name!r} has invalid permission_level {self.permission_level!r}; "
+                f"expected one of {sorted(VALID_PERMISSION_LEVELS)}"
+            )
 
     def is_available(self) -> bool:
         if self.available is None:
@@ -162,7 +206,10 @@ class ActionRegistry:
         self._actions[action.name] = action
 
     def get(self, name: str) -> Optional[ActionDefinition]:
-        """Get an action by name."""
+        """Get an action by name (checking task-scoped dynamic connector definitions first)."""
+        scoped = _scoped_actions.get()
+        if scoped and name in scoped:
+            return scoped[name]
         self._ensure_initialized()
         return self._actions.get(name)
 

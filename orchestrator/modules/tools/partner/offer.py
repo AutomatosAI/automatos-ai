@@ -100,6 +100,35 @@ def _read(db: Any, what: str, read: Callable[[], Any], fallback: Any) -> Any:
         return fallback
 
 
+def partner_action_definition(pack_name: str, tool: Any, operation: Optional[Any] = None) -> Any:
+    """Materialize a unified ``ActionDefinition`` for a partner pack tool/operation (PRD-295 S0.3)."""
+    from modules.tools.discovery.action_registry import ActionDefinition
+
+    risk = getattr(operation, "risk", None) if operation is not None else None
+    if not risk:
+        op_risks = [getattr(op, "risk", "read") for op in getattr(tool, "operations", ()) or ()]
+        if "destructive" in op_risks:
+            risk = "destructive"
+        elif "external_write" in op_risks:
+            risk = "external_write"
+        else:
+            risk = "read"
+    requires_confirmation = bool(
+        getattr(operation, "requires_confirmation", risk in ("external_write", "destructive"))
+        if operation is not None
+        else risk in ("external_write", "destructive")
+    )
+    return ActionDefinition(
+        name=full_tool_name(pack_name, tool),
+        description=getattr(tool, "description", "") or f"Partner tool {tool.name}",
+        category=f"partner:{pack_name}",
+        parameters={"type": "object", "properties": {}},
+        permission_level=risk,
+        requires_confirmation=requires_confirmation,
+        workspace_scoped=True,
+    )
+
+
 def with_partner_tools(tools: Schemas, db: Any, agent_id: Any, workspace_id: Any) -> Schemas:
     """``tools`` and the agent's partner tools, as a new list. A name already offered is not
     offered again: two tools of one name would fail the model call."""

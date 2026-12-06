@@ -216,9 +216,19 @@ async def _gated_run(executor: Any, resolved: Resolved, call: Mapping[str, Any])
     started = time.monotonic()
     result: Dict[str, Any] = {"success": False, "error": "The partner tool did not run.", "tool": tool_name}
     try:
-        blocked = executor._widget_gate(tool_name, parameters, trace) or executor._policy_gate_check(
-            tool_name, parameters, agent_id=agent_id, workspace_id=workspace_id,
-            caller_context=call.get("caller_context"), trace=trace)
+        from modules.tools.discovery.action_registry import scoped_action_definition
+        from modules.tools.partner.offer import partner_action_definition
+
+        selected_op = None
+        try:
+            selected_op, _ = chosen_operation(resolved.tool, parameters)
+        except PartnerRefusal:
+            selected_op = None
+        action_def = partner_action_definition(resolved.pack_name, resolved.tool, selected_op)
+        with scoped_action_definition(action_def):
+            blocked = executor._widget_gate(tool_name, parameters, trace) or executor._policy_gate_check(
+                tool_name, parameters, agent_id=agent_id, workspace_id=workspace_id,
+                caller_context=call.get("caller_context"), trace=trace)
         result = blocked if blocked is not None else await run(
             resolved, parameters, workspace_id=workspace_id, agent_id=agent_id)
         return result
