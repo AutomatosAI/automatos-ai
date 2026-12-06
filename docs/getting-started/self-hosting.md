@@ -1933,6 +1933,13 @@ for example `FRONTEND_URL must be an http(s) URL with a host`.
    (`LOCAL_OPERATOR_EMAIL`) in the local workspace (`DEFAULT_WORKSPACE_ID`). Type
    it into *Pair this browser*, or pair a phone with it (step 3).
 
+   On an install with more than one workspace, `--workspace-id <uuid>` or
+   `--workspace-slug <slug>` pairs the device to that workspace instead; the script
+   prints which workspace the code is for, and refuses one that is missing or
+   deleted. This chooses the device's working workspace, not a narrower access
+   level: a console-minted device is the operator everywhere, so install-wide
+   admin pages still answer it.
+
    The script refuses (exit 2) unless the install runs `paired`, and says how to
    turn it on. Exit 1 means it could not mint, and the message says why. Most
    often the operator's user row is missing: start the stack once (`make up`),
