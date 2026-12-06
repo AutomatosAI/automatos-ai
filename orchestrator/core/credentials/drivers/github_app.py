@@ -348,6 +348,32 @@ def _mint_request_payload(
     return headers, body
 
 
+async def _mint_and_audit(
+    *,
+    base: str,
+    inst_id: str,
+    app_id: str,
+    private_key_pem: str,
+    repo_names: Tuple[str, ...],
+    validated_perms: Mapping[str, str],
+    now: float,
+    db: Any,
+    credential: Any,
+    workspace_id: Any,
+    user_id: Optional[str],
+    transport: Optional[httpx.AsyncBaseTransport],
+) -> MintedGitHubToken:
+    headers, body = _mint_request_payload(app_id, private_key_pem, repo_names, validated_perms)
+    resp = await _send_github_request("POST", f"{base}/app/installations/{inst_id}/access_tokens", headers, body, transport)
+    minted = await _handle_mint_response(
+        resp, base=base, inst_id=inst_id, repo_names=repo_names, now=now,
+        db=db, credential=credential, workspace_id=workspace_id, user_id=user_id, transport=transport,
+    )
+    audit_meta = {"api_base_url": base, "repositories": list(repo_names), "permissions": minted.permissions, "cached": False}
+    _audit_mint(db, credential, user_id=user_id, success=True, error_message=None, metadata=audit_meta)
+    return minted
+
+
 async def mint_installation_token(
     *,
     app_id: str,
@@ -389,15 +415,11 @@ async def mint_installation_token(
         )
         if cached is not None:
             return cached
-
-    headers, body = _mint_request_payload(app_id, private_key_pem, repo_names, validated_perms)
-    resp = await _send_github_request("POST", f"{base}/app/installations/{inst_id}/access_tokens", headers, body, transport)
-    minted = await _handle_mint_response(
-        resp, base=base, inst_id=inst_id, repo_names=repo_names, now=now,
+    minted = await _mint_and_audit(
+        base=base, inst_id=inst_id, app_id=app_id, private_key_pem=private_key_pem,
+        repo_names=repo_names, validated_perms=validated_perms, now=now,
         db=db, credential=credential, workspace_id=workspace_id, user_id=user_id, transport=transport,
     )
-    audit_meta = {"api_base_url": base, "repositories": list(repo_names), "permissions": minted.permissions, "cached": False}
-    _audit_mint(db, credential, user_id=user_id, success=True, error_message=None, metadata=audit_meta)
     if use_cache:
         _TOKEN_CACHE[cache_key] = minted
     return minted

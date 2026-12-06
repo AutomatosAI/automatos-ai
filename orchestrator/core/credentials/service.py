@@ -334,18 +334,7 @@ class CredentialStore:
         
         # Update credential data (requires re-encryption)
         if update_data.credential_data is not None:
-            merged_data = dict(update_data.credential_data)
-            if cred_type.name == "oauth2_app_connection":
-                from core.credentials.drivers.oauth2_pkce import OAUTH_DRIVER_MANAGED_FIELDS
-                existing_data = self.encryption_service.decrypt_dict(credential.encrypted_data)
-                for protected_key in OAUTH_DRIVER_MANAGED_FIELDS:
-                    merged_data.pop(protected_key, None)
-                    if protected_key in existing_data:
-                        merged_data[protected_key] = existing_data[protected_key]
-            self._validate_credential_data(merged_data, cred_type.schema_definition)
-            encrypted_data = self.encryption_service.encrypt_dict(merged_data)
-            credential.encrypted_data = encrypted_data
-            credential.test_status = 'not_tested'  # Reset test status
+            self._apply_credential_data_update(credential, cred_type, update_data.credential_data)
             changes['credential_data'] = 'updated'
         
         # Update other fields
@@ -382,6 +371,24 @@ class CredentialStore:
         
         logger.info(f"Updated credential '{credential.name}' (ID: {credential_id})")
         return credential
+
+    def _apply_credential_data_update(
+        self,
+        credential: Credential,
+        cred_type: CredentialType,
+        incoming_data: Dict[str, Any],
+    ) -> None:
+        merged_data = dict(incoming_data)
+        if cred_type.name == "oauth2_app_connection":
+            from core.credentials.drivers.oauth2_pkce import OAUTH_DRIVER_MANAGED_FIELDS
+            existing_data = self.encryption_service.decrypt_dict(credential.encrypted_data)
+            for protected_key in OAUTH_DRIVER_MANAGED_FIELDS:
+                merged_data.pop(protected_key, None)
+                if protected_key in existing_data:
+                    merged_data[protected_key] = existing_data[protected_key]
+        self._validate_credential_data(merged_data, cred_type.schema_definition)
+        credential.encrypted_data = self.encryption_service.encrypt_dict(merged_data)
+        credential.test_status = 'not_tested'  # Reset test status
     
     def delete_credential(
         self,
