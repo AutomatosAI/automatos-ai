@@ -32,11 +32,7 @@ import api.admin_credential_rotation as rot_api
 from config import config
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.credentials.encryption import (
-    EncryptionKeyError,
-    EncryptionService,
-    reset_encryption_service,
-)
+from core.credentials import encryption as enc_mod
 from core.credentials.rotation import (
     EncryptedStoreSpec,
     get_encrypted_stores,
@@ -59,9 +55,9 @@ def _make_key() -> str:
 
 @pytest.fixture(autouse=True)
 def _clean_singleton():
-    reset_encryption_service()
+    enc_mod.reset_encryption_service()
     yield
-    reset_encryption_service()
+    enc_mod.reset_encryption_service()
 
 
 def _configure_keys(monkeypatch, *, primary: str | None, previous: str = "", edition: str = "local", key_file: Path):
@@ -74,13 +70,13 @@ def _configure_keys(monkeypatch, *, primary: str | None, previous: str = "", edi
 def test_single_key_backward_compat_and_multi_key_decryption(tmp_path, monkeypatch):
     key1, key2 = _make_key(), _make_key()
     _configure_keys(monkeypatch, primary=key1, previous="", key_file=tmp_path / ".key")
-    svc1 = EncryptionService()
+    svc1 = enc_mod.EncryptionService()
     token_k1 = svc1.encrypt("secret-payload-v1")
     assert svc1.decrypt(token_k1) == "secret-payload-v1"
     assert svc1.is_encrypted_with_primary(token_k1) is True
 
     _configure_keys(monkeypatch, primary=key2, previous=key1, key_file=tmp_path / ".key")
-    svc2 = EncryptionService()
+    svc2 = enc_mod.EncryptionService()
     assert svc2.decrypt(token_k1) == "secret-payload-v1"
     assert svc2.is_encrypted_with_primary(token_k1) is False
 
@@ -101,14 +97,14 @@ def test_single_key_backward_compat_and_multi_key_decryption(tmp_path, monkeypat
 def test_malformed_key_names_setting_and_redacts_value(tmp_path, monkeypatch):
     bad = "not-a-valid-fernet-key-MARKER-999"
     _configure_keys(monkeypatch, primary=bad, key_file=tmp_path / ".key")
-    with pytest.raises(EncryptionKeyError) as exc:
-        EncryptionService()
+    with pytest.raises(enc_mod.EncryptionKeyError) as exc:
+        enc_mod.EncryptionService()
     assert "CREDENTIAL_ENCRYPTION_KEY" in str(exc.value)
     assert bad not in str(exc.value)
 
     _configure_keys(monkeypatch, primary=_make_key(), previous=bad, key_file=tmp_path / ".key")
-    with pytest.raises(EncryptionKeyError) as exc2:
-        EncryptionService()
+    with pytest.raises(enc_mod.EncryptionKeyError) as exc2:
+        enc_mod.EncryptionService()
     assert "CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS" in str(exc2.value)
     assert bad not in str(exc2.value)
 
@@ -116,7 +112,7 @@ def test_malformed_key_names_setting_and_redacts_value(tmp_path, monkeypatch):
 def test_rotate_key_in_memory_promotes_new_primary(tmp_path, monkeypatch):
     key1, key2 = _make_key(), _make_key()
     _configure_keys(monkeypatch, primary=key1, key_file=tmp_path / ".key")
-    svc = EncryptionService()
+    svc = enc_mod.EncryptionService()
     ct1 = svc.encrypt("alpha")
     svc.rotate_key(key2.encode("utf-8"))
     assert svc.decrypt(ct1) == "alpha"
@@ -129,8 +125,8 @@ def test_rotate_key_in_memory_promotes_new_primary(tmp_path, monkeypatch):
 def test_missing_key_refuses_to_auto_generate_outside_local(tmp_path, monkeypatch, edition):
     key_file = tmp_path / ".key"
     _configure_keys(monkeypatch, primary=None, edition=edition, key_file=key_file)
-    with pytest.raises(EncryptionKeyError) as exc:
-        EncryptionService()
+    with pytest.raises(enc_mod.EncryptionKeyError) as exc:
+        enc_mod.EncryptionService()
     assert "CREDENTIAL_ENCRYPTION_KEY" in str(exc.value)
     assert not key_file.exists()
 
@@ -194,23 +190,23 @@ def test_startup_probe_fails_on_missing_or_wrong_key_and_passes_on_fresh_local(t
     # Missing key with stored data fails closed even on local
     missing_file = tmp_path / "missing" / ".key"
     _configure_keys(monkeypatch, primary=None, edition="local", key_file=missing_file)
-    reset_encryption_service()
-    with session_factory() as db, pytest.raises(EncryptionKeyError) as exc_missing:
+    enc_mod.reset_encryption_service()
+    with session_factory() as db, pytest.raises(enc_mod.EncryptionKeyError) as exc_missing:
         verify_credential_key_at_startup(db, stores=(spec,))
     assert "CREDENTIAL_ENCRYPTION_KEY" in str(exc_missing.value)
     assert not missing_file.exists()
 
     # Wrong key fails closed and never logs plaintext or ciphertext
     _configure_keys(monkeypatch, primary=key2, previous="", edition="enterprise", key_file=missing_file)
-    reset_encryption_service()
-    with caplog.at_level(logging.DEBUG), session_factory() as db, pytest.raises(EncryptionKeyError):
+    enc_mod.reset_encryption_service()
+    with caplog.at_level(logging.DEBUG), session_factory() as db, pytest.raises(enc_mod.EncryptionKeyError):
         verify_credential_key_at_startup(db, stores=(spec,))
     assert secret_plain not in caplog.text
     assert ct1 not in caplog.text
 
     # Correct previous key passes probe
     _configure_keys(monkeypatch, primary=key2, previous=key1, edition="enterprise", key_file=missing_file)
-    reset_encryption_service()
+    enc_mod.reset_encryption_service()
     with session_factory() as db:
         verify_credential_key_at_startup(db, stores=(spec,))
 
@@ -220,7 +216,7 @@ def test_end_to_end_four_step_rotation_with_cas_and_unreadable_row(tmp_path, mon
     key1, key2 = _make_key(), _make_key()
 
     _configure_keys(monkeypatch, primary=key1, previous="", key_file=tmp_path / ".key")
-    svc1 = EncryptionService()
+    svc1 = enc_mod.EncryptionService()
     with session_factory() as db:
         db.execute(sa.insert(tbl).values(id="a-1", ciphertext=svc1.encrypt("val-1")))
         db.execute(sa.insert(tbl).values(id="a-2", ciphertext=svc1.encrypt("val-2")))
@@ -229,7 +225,7 @@ def test_end_to_end_four_step_rotation_with_cas_and_unreadable_row(tmp_path, mon
 
     # Step 1: Add key2 as current, key1 as previous
     _configure_keys(monkeypatch, primary=key2, previous=key1, key_file=tmp_path / ".key")
-    svc2 = EncryptionService()
+    svc2 = enc_mod.EncryptionService()
 
     # Report before re-encrypt shows 2 previous, 1 unreadable, not safe
     with session_factory() as db:
@@ -271,13 +267,13 @@ def test_end_to_end_four_step_rotation_with_cas_and_unreadable_row(tmp_path, mon
 
     # Step 4: Remove key1; key2 reads both values (including concurrent edit); key1 alone fails!
     _configure_keys(monkeypatch, primary=key2, previous="", key_file=tmp_path / ".key")
-    svc_key2_only = EncryptionService()
+    svc_key2_only = enc_mod.EncryptionService()
     with session_factory() as db:
         rows = dict(db.execute(sa.select(tbl.c.id, tbl.c.ciphertext)).fetchall())
     assert svc_key2_only.decrypt(rows["a-1"]) == "val-1"
     assert svc_key2_only.decrypt(rows["a-2"]) == "user-concurrent-edit"
 
-    with pytest.raises(EncryptionKeyError):
+    with pytest.raises(enc_mod.EncryptionKeyError):
         svc1.decrypt(rows["a-1"])
 
 
@@ -355,7 +351,7 @@ def test_sparse_store_pagination_advances_past_empty_pages(tmp_path, monkeypatch
     """Stores that filter JSON payloads in Python keep scanning past >100 empty rows."""
     key1, key2 = _make_key(), _make_key()
     _configure_keys(monkeypatch, primary=key1, key_file=tmp_path / ".key")
-    svc1 = EncryptionService()
+    svc1 = enc_mod.EncryptionService()
     token_ct = svc1.encrypt("shpat_secret_123")
 
     # 150 token-less workspaces followed by 1 workspace with a Shopify token.
@@ -380,7 +376,7 @@ def test_sparse_store_pagination_advances_past_empty_pages(tmp_path, monkeypatch
     )
     session_factory, _, _ = _sqlite_kv_store()
     _configure_keys(monkeypatch, primary=key2, previous=key1, key_file=tmp_path / ".key")
-    svc2 = EncryptionService()
+    svc2 = enc_mod.EncryptionService()
 
     with session_factory() as db:
         before = report_key_usage(db, encryption=svc2, stores=(spec,), batch_size=50)
@@ -400,7 +396,7 @@ async def test_boot_probe_tolerates_unreachable_db_and_dedupes_previous_keys(tmp
 
     key1, key2 = _make_key(), _make_key()
     _configure_keys(monkeypatch, primary=key2, previous=f"{key2},{key1},{key1}", edition="enterprise", key_file=tmp_path / ".key")
-    svc = EncryptionService()
+    svc = enc_mod.EncryptionService()
     assert svc.previous_keys == [key1.encode("utf-8")]
     assert svc.get_key_info()["key_file_path"] is None
 

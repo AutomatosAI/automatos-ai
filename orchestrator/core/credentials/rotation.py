@@ -23,12 +23,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from core import editions
-from core.credentials.encryption import (
-    EncryptionKeyError,
-    EncryptionService,
-    get_encryption_service,
-    has_configured_key,
-)
+from core.credentials import encryption as _enc
 from core.jobs.registry import job_handler
 
 logger = logging.getLogger(__name__)
@@ -292,7 +287,7 @@ def verify_credential_key_at_startup(
     db: Session,
     *,
     stores: Optional[Iterable[EncryptedStoreSpec]] = None,
-    encryption: Optional[EncryptionService] = None,
+    encryption: Optional[_enc.EncryptionService] = None,
 ) -> None:
     """Fail-closed startup check (PRD-281 US-102 / PRD-295 S0.2).
 
@@ -302,18 +297,18 @@ def verify_credential_key_at_startup(
     """
     samples = _sample_stored_ciphertexts(db, stores=stores)
 
-    if encryption is None and not has_configured_key():
+    if encryption is None and not _enc.has_configured_key():
         if samples:
-            raise EncryptionKeyError(
+            raise _enc.EncryptionKeyError(
                 f"CREDENTIAL_ENCRYPTION_KEY is missing while encrypted data exists in {samples[0][0]}; "
                 "refusing to generate a replacement key."
             )
         if not editions.current().generates_first_run_credential_key:
-            raise EncryptionKeyError(
+            raise _enc.EncryptionKeyError(
                 f"CREDENTIAL_ENCRYPTION_KEY must be configured in AUTH_EDITION={editions.current_name()}."
             )
 
-    service = encryption if encryption is not None else get_encryption_service()
+    service = encryption if encryption is not None else _enc.get_encryption_service()
     if not samples:
         return
 
@@ -321,10 +316,10 @@ def verify_credential_key_at_startup(
         try:
             service.decrypt(ciphertext)
             return
-        except EncryptionKeyError:
+        except _enc.EncryptionKeyError:
             continue
 
-    raise EncryptionKeyError(
+    raise _enc.EncryptionKeyError(
         f"Configured CREDENTIAL_ENCRYPTION_KEY cannot decrypt existing data in {samples[0][0]}; "
         "check CREDENTIAL_ENCRYPTION_KEY and CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS."
     )
@@ -346,8 +341,8 @@ async def verify_credential_key_on_boot() -> None:
     Key mismatches and missing required keys raise ``EncryptionKeyError`` (aborting boot).
     Transient DB connectivity/timeout failures are logged so ``/health/ready`` reports DB state.
     """
-    if not has_configured_key() and not editions.current().generates_first_run_credential_key:
-        raise EncryptionKeyError(
+    if not _enc.has_configured_key() and not editions.current().generates_first_run_credential_key:
+        raise _enc.EncryptionKeyError(
             f"CREDENTIAL_ENCRYPTION_KEY must be configured in AUTH_EDITION={editions.current_name()}."
         )
     try:
@@ -355,7 +350,7 @@ async def verify_credential_key_on_boot() -> None:
             asyncio.to_thread(_verify_on_own_session),
             timeout=STARTUP_PROBE_TIMEOUT_SECONDS,
         )
-    except EncryptionKeyError:
+    except _enc.EncryptionKeyError:
         raise
     except (SQLAlchemyError, OSError, asyncio.TimeoutError) as exc:
         logger.warning(
@@ -368,7 +363,7 @@ async def verify_credential_key_on_boot() -> None:
 def _reencrypt_store(
     db: Session,
     spec: EncryptedStoreSpec,
-    service: EncryptionService,
+    service: _enc.EncryptionService,
     batch_size: int,
 ) -> Dict[str, Any]:
     counts: Dict[str, Any] = {
@@ -390,7 +385,7 @@ def _reencrypt_store(
                 continue
             try:
                 new_ciphertext, changed = service.rotate_token(ciphertext)
-            except EncryptionKeyError:
+            except _enc.EncryptionKeyError:
                 counts["unreadable"] += 1
                 counts["unreadable_rows"].append(str(row_id))
                 logger.warning("Credential re-encrypt skipped unreadable row in %s (id=%s)", spec.name, row_id)
@@ -409,12 +404,12 @@ def _reencrypt_store(
 def reencrypt_all_stores(
     db: Session,
     *,
-    encryption: Optional[EncryptionService] = None,
+    encryption: Optional[_enc.EncryptionService] = None,
     stores: Optional[Iterable[EncryptedStoreSpec]] = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> Dict[str, Any]:
     """Walk every registered store in short-transaction batches and re-encrypt onto the primary key."""
-    service = encryption if encryption is not None else get_encryption_service()
+    service = encryption if encryption is not None else _enc.get_encryption_service()
     per_store: Dict[str, Dict[str, Any]] = {}
     for spec in (stores if stores is not None else get_encrypted_stores()):
         per_store[spec.name] = _reencrypt_store(db, spec, service, batch_size)
@@ -432,7 +427,7 @@ def reencrypt_all_stores(
 def _report_store(
     db: Session,
     spec: EncryptedStoreSpec,
-    service: EncryptionService,
+    service: _enc.EncryptionService,
     batch_size: int,
 ) -> Dict[str, int]:
     counts = {"primary": 0, "previous": 0, "unreadable": 0}
@@ -448,7 +443,7 @@ def _report_store(
             try:
                 service.decrypt(ciphertext)
                 counts["previous"] += 1
-            except EncryptionKeyError:
+            except _enc.EncryptionKeyError:
                 counts["unreadable"] += 1
         if next_cursor is None:
             break
@@ -459,12 +454,12 @@ def _report_store(
 def report_key_usage(
     db: Session,
     *,
-    encryption: Optional[EncryptionService] = None,
+    encryption: Optional[_enc.EncryptionService] = None,
     stores: Optional[Iterable[EncryptedStoreSpec]] = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> Dict[str, Any]:
     """Read-only inventory of values encrypted under primary vs previous keys (safe-to-retire check)."""
-    service = encryption if encryption is not None else get_encryption_service()
+    service = encryption if encryption is not None else _enc.get_encryption_service()
     per_store: Dict[str, Dict[str, int]] = {}
     for spec in (stores if stores is not None else get_encrypted_stores()):
         per_store[spec.name] = _report_store(db, spec, service, batch_size)
