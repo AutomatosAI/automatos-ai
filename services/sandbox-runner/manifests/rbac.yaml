@@ -1,4 +1,6 @@
-# Reference Enterprise Kubernetes Namespace & Least-Privilege RBAC (PRD-296 Wave 3 · S3.2).
+# Reference Example: Enterprise Kubernetes Namespace, Least-Privilege RBAC & Quotas (PRD-296 S3.2).
+# NOTE: Production enterprise deployments own cluster namespaces, admission policies, and
+# kubelet `podPidsLimit` (which enforces per-pod fork-bomb PID limits on Kubernetes nodes).
 # Core Automatos API pods NEVER receive this ServiceAccount or any Kubernetes API permissions.
 apiVersion: v1
 kind: Namespace
@@ -25,9 +27,10 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["create", "get", "list", "delete"]
+    verbs: ["create", "get", "delete"]
+  # pods/exec keeps create + get to support WebSocket exec upgrades on older clusters.
   - apiGroups: [""]
-    resources: ["pods/exec", "pods/log"]
+    resources: ["pods/exec"]
     verbs: ["create", "get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -43,3 +46,37 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: automatos-sandbox-runner-pod-manager
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: automatos-sandboxes-quota
+  namespace: automatos-sandboxes
+spec:
+  hard:
+    pods: "20"
+    requests.cpu: "16"
+    requests.memory: 32Gi
+    limits.cpu: "32"
+    limits.memory: 64Gi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: automatos-sandboxes-limits
+  namespace: automatos-sandboxes
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "2"
+        memory: 2Gi
+        ephemeral-storage: 2Gi
+      defaultRequest:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 512Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
+        ephemeral-storage: 4Gi

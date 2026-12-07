@@ -8,6 +8,7 @@ from typing import List
 from config import config
 from core import editions
 from services.sandbox.drivers.docker_local import DockerLocalSandboxDriver
+from services.sandbox.drivers.k8s_runner_client import K8sSandboxRunnerClient
 from services.sandbox.manager import register_sandbox_driver
 
 logger = logging.getLogger(__name__)
@@ -27,4 +28,12 @@ def register_configured_sandbox_drivers() -> List[str]:
         register_sandbox_driver(DockerLocalSandboxDriver())
         registered.append("docker_local")
         logger.info("Registered coding sandbox driver: docker_local")
+    if (
+        "k8s_sandbox_runner" in caps.allowed_sandbox_drivers
+        and getattr(config, "SANDBOX_K8S_RUNNER_URL", "")
+        and getattr(config, "SANDBOX_RUNNER_TOKEN", "")
+    ):
+        register_sandbox_driver(K8sSandboxRunnerClient())
+        registered.append("k8s_sandbox_runner")
+        logger.info("Registered coding sandbox driver: k8s_sandbox_runner")
     return registered

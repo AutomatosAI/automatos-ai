@@ -1,6 +1,7 @@
-# Reference Enterprise Kubernetes NetworkPolicies (PRD-296 Wave 3 · S3.2).
-# 1. Coding sandboxes default-deny all ingress and egress except CoreDNS and the Git Proxy pods.
-# 2. Git Proxy ingress accepts traffic ONLY from coding-sandbox pods in automatos-sandboxes and API pods.
+# Reference Example: Enterprise Kubernetes NetworkPolicies (PRD-296 Wave 3 · S3.2).
+# NOTE: Production enterprise deployments own cluster namespaces and adapt namespace selectors
+# to their release namespace. Dedicated Git Proxy service runs with label
+# `app.kubernetes.io/component: git-proxy` (PRD-296 D1).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -15,7 +16,6 @@ spec:
     - Egress
   ingress: []
   egress:
-    # Cluster DNS only
     - to:
         - namespaceSelector:
             matchLabels:
@@ -28,7 +28,6 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Automatos Git Branch-Guard Proxy pods ONLY (pod-label egress, never bare CIDR)
     - to:
         - namespaceSelector:
             matchLabels:
@@ -39,6 +38,31 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-runner-ingress-api-only
+  namespace: automatos-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: sandbox-runner
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: automatos
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 8090
         - protocol: TCP
           port: 8443
 ---

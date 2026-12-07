@@ -2,9 +2,10 @@
 
 The core Automatos API holds ZERO Kubernetes ServiceAccount tokens and ZERO pod-creation
 privileges. This client talks to the isolated ``k8s_sandbox_runner`` HTTPS endpoint using
-DNS-pinned outbound requests (``core.security.web_access``) and optional Plane 1 mTLS
-client certificates (``core.credentials.drivers.mtls``), propagating the runner-assigned
-pod IP into ``SandboxHandle.source_ip`` so ``SandboxManager`` binds ``gtok_*`` to that pod.
+fail-closed DNS-pinned outbound requests (``core.security.web_access`` with
+``enforce_switch=False`` and explicit ``target.ok`` check) plus optional Plane 1 mTLS
+client certificates, propagating the runner-assigned pod IP into ``SandboxHandle.source_ip``
+so ``SandboxManager`` binds ``gtok_*`` to that pod.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from core import editions
 from core.security import web_access
 from services.git_proxy.grants import IssuedGitGrant
 from services.sandbox.protocol import (
+    DEFAULT_MAX_OUTPUT_BYTES,
     ExecResult,
     RepoSyncResult,
     SandboxError,
@@ -65,8 +67,8 @@ class K8sSandboxRunnerClient:
         if parsed.scheme != "https" or not parsed.hostname:
             raise SandboxPolicyError("SANDBOX_K8S_RUNNER_URL must be a valid https:// URL.")
         token = (self._runner_token or getattr(config, "SANDBOX_RUNNER_TOKEN", "") or "").strip()
-        if not token and self._ssl_context is None:
-            raise SandboxPolicyError("k8s_sandbox_runner requires either mTLS ssl_context or SANDBOX_RUNNER_TOKEN.")
+        if not token:
+            raise SandboxPolicyError("SANDBOX_RUNNER_TOKEN must be configured for k8s_sandbox_runner.")
         return url, token
 
     async def _request(
@@ -79,12 +81,9 @@ class K8sSandboxRunnerClient:
     ) -> Dict[str, Any]:
         base_url, token = self._assert_permitted()
         full_url = f"{base_url}{path}"
-        headers = {"Accept": "application/json"}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-
+        headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
         verify_opt: Any = self._ssl_context if self._ssl_context is not None else True
-        client_kwargs: Dict[str, Any] = {"timeout": timeout_s, "verify": verify_opt}
+        client_kwargs: Dict[str, Any] = {"timeout": timeout_s, "verify": verify_opt, "follow_redirects": False, "trust_env": False}
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
         try:
@@ -92,13 +91,17 @@ class K8sSandboxRunnerClient:
                 if self._transport is not None:
                     resp = await client.request(method, full_url, json=payload, headers=headers)
                 else:
-                    target = await web_access.resolve_outbound_async(full_url, purpose="partner")
+                    target = await web_access.resolve_outbound_async(full_url, purpose="partner", enforce_switch=False)
+                    if not target.ok:
+                        raise SandboxError(f"k8s_sandbox_runner host refused by outbound policy: {target.reason}")
                     req = web_access.build_pinned_request(client, method, full_url, target, json=payload, headers=headers)
                     resp = await client.send(req)
-        except (httpx.HTTPError, web_access.WebAccessBlocked) as exc:
+        except httpx.HTTPError as exc:
             raise SandboxError(f"k8s_sandbox_runner request failed: {_scrub_gtok(type(exc).__name__)}") from None
         if resp.status_code >= 400:
             raise SandboxError(f"k8s_sandbox_runner returned HTTP {resp.status_code}: {_scrub_gtok(resp.text[:300])}")
+        if len(resp.content) > 16 * 1024 * 1024:
+            raise SandboxError("k8s_sandbox_runner response exceeded 16 MiB safety ceiling.")
         return resp.json() if resp.content else {}
 
     async def create_session(self, spec: SandboxSpec) -> SandboxHandle:
@@ -117,7 +120,7 @@ class K8sSandboxRunnerClient:
                 "ttl_seconds": spec.ttl_seconds,
                 "git_proxy_url": spec.git_proxy_url,
             },
-            timeout_s=60.0,
+            timeout_s=90.0,
         )
         return SandboxHandle(
             session_id=str(data.get("session_id") or spec.session_id),
@@ -168,7 +171,12 @@ class K8sSandboxRunnerClient:
         data = await self._request(
             "POST",
             f"/v1/sessions/{handle.session_id}/exec",
-            payload={"argv": list(argv), "cwd": cwd, "timeout_s": int(timeout_s)},
+            payload={
+                "argv": list(argv),
+                "cwd": cwd,
+                "timeout_s": int(timeout_s),
+                "max_output_bytes": DEFAULT_MAX_OUTPUT_BYTES,
+            },
             timeout_s=float(timeout_s) + 15.0,
         )
         return ExecResult(

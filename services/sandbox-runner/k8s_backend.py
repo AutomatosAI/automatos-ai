@@ -2,13 +2,19 @@
 
 Lives exclusively in the dedicated ``sandbox-runner`` service — NEVER imported by the core
 Automatos API. Holds a narrow namespace-scoped Kubernetes Role in ``automatos-sandboxes``
-only and enforces the Kubernetes ``restricted`` PodSecurity profile on every spawned pod.
+only, enforces Kubernetes ``restricted`` PodSecurity, fails closed when
+``SANDBOX_ALLOWED_IMAGES`` is unset, defaults to ``@sha256:`` image digest pinning, and
+polls newly created pods until ``Running`` with a real ``podIP`` (so ``gtok_*`` grants are
+always IP-bound).
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
+import posixpath
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -17,11 +23,7 @@ import httpx
 _SAFE_SESSION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,80}$")
 _SAFE_IMAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,240}$")
 _FORBIDDEN_NAMESPACES = frozenset({"default", "kube-system", "kube-public", "kube-node-lease"})
-_DEFAULT_ALLOWED_IMAGES = (
-    "ghcr.io/automatosai/sandbox-python:latest",
-    "ghcr.io/automatosai/sandbox-node:latest",
-    "ghcr.io/automatosai/sandbox-polyglot:latest",
-)
+_ALLOWED_EGRESS_MODES = frozenset({"proxy_only", "mirror_allowlist"})
 _SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 _SA_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 
@@ -37,18 +39,20 @@ class K8sRunnerApiError(RuntimeError):
 @dataclass(frozen=True)
 class K8sRunnerConfig:
     namespace: str = "automatos-sandboxes"
-    allowed_images: Tuple[str, ...] = _DEFAULT_ALLOWED_IMAGES
-    require_pinned_digest: bool = False
+    allowed_images: Tuple[str, ...] = ()
+    require_pinned_digest: bool = True
     api_base_url: str = "https://kubernetes.default.svc"
     ephemeral_storage_mb: int = 2048
     ca_bundle_configmap: Optional[str] = "automatos-git-proxy-ca"
+    pod_ready_timeout_s: float = 60.0
+    pod_poll_interval_s: float = 0.5
 
     @classmethod
     def from_env(cls) -> "K8sRunnerConfig":
         ns = (os.getenv("SANDBOX_K8S_NAMESPACE") or "automatos-sandboxes").strip()
         raw_imgs = (os.getenv("SANDBOX_ALLOWED_IMAGES") or "").strip()
-        allowed = tuple(i.strip() for i in raw_imgs.split(",") if i.strip()) if raw_imgs else _DEFAULT_ALLOWED_IMAGES
-        require_digest = (os.getenv("SANDBOX_REQUIRE_IMAGE_DIGEST") or "false").strip().lower() in ("1", "true", "yes")
+        allowed = tuple(i.strip() for i in raw_imgs.split(",") if i.strip())
+        require_digest = (os.getenv("SANDBOX_REQUIRE_IMAGE_DIGEST") or "true").strip().lower() in ("1", "true", "yes")
         host = (os.getenv("KUBERNETES_SERVICE_HOST") or "kubernetes.default.svc").strip()
         port = (os.getenv("KUBERNETES_SERVICE_PORT") or "443").strip()
         ca_cm = (os.getenv("SANDBOX_GIT_PROXY_CA_CONFIGMAP") or "automatos-git-proxy-ca").strip() or None
@@ -80,11 +84,25 @@ def _validate_image(image_ref: str, cfg: K8sRunnerConfig) -> str:
     clean = str(image_ref or "").strip()
     if not clean or not _SAFE_IMAGE_RE.match(clean):
         raise K8sRunnerConfigError("Invalid sandbox container image reference.")
-    if cfg.allowed_images and clean not in cfg.allowed_images:
+    if not cfg.allowed_images:
+        raise K8sRunnerConfigError("SANDBOX_ALLOWED_IMAGES must be configured (fail-closed).")
+    if clean not in cfg.allowed_images:
         raise K8sRunnerConfigError(f"Image '{clean}' is not in configured SANDBOX_ALLOWED_IMAGES.")
     if cfg.require_pinned_digest and "@sha256:" not in clean:
         raise K8sRunnerConfigError("Sandbox image must be pinned by @sha256 digest.")
     return clean
+
+
+def _validate_rel_path(path: str, *, allow_dot: bool = False) -> str:
+    raw = str(path or "").strip()
+    if allow_dot and raw == ".":
+        return "."
+    if not raw or raw.startswith("/") or "\x00" in raw or "\\" in raw:
+        raise K8sRunnerConfigError(f"Invalid relative sandbox path: {path!r}")
+    norm = posixpath.normpath(raw)
+    if norm in ("", ".", "..") or norm.startswith("../"):
+        raise K8sRunnerConfigError(f"Path traversal forbidden in sandbox path: {path!r}")
+    return norm
 
 
 def _pod_volumes_and_mounts(cfg: K8sRunnerConfig) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, str]]]:
@@ -146,9 +164,11 @@ def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dic
     session_id = str(spec.get("session_id") or "")
     pod_name = _pod_name(session_id)
     image_ref = _validate_image(str(spec.get("image_ref") or ""), cfg)
+    egress_mode = str(spec.get("egress_mode") or "proxy_only").strip()
+    if egress_mode not in _ALLOWED_EGRESS_MODES:
+        raise K8sRunnerConfigError(f"Unsupported sandbox egress_mode '{egress_mode}'.")
     cpu_limit = max(0.25, min(float(spec.get("cpu_limit") or 2.0), 8.0))
     memory_mb = max(256, min(int(spec.get("memory_mb") or 2048), 16384))
-    egress_mode = str(spec.get("egress_mode") or "proxy_only")
     ttl_s = max(60, min(int(spec.get("ttl_seconds") or 3600), 14400))
     volumes, mounts, env = _pod_volumes_and_mounts(cfg)
     container = _sandbox_container_spec(
@@ -192,6 +212,18 @@ def _scrub_gtok(text: str) -> str:
     return re.sub(r"gtok_[A-Za-z0-9._-]+", "gtok_[REDACTED]", text)
 
 
+def build_k8s_exec_argv(argv: Sequence[str], *, cwd: Optional[str], timeout_s: int) -> List[str]:
+    """Build shell-free ``env --chdir=<dir> -- timeout -s KILL -- <t> <argv...>`` command."""
+    if not argv or isinstance(argv, (str, bytes)):
+        raise K8sRunnerConfigError("argv must be a non-empty list of strings.")
+    workdir = "/workspace"
+    if cwd:
+        rel = _validate_rel_path(cwd, allow_dot=True)
+        workdir = "/workspace" if rel == "." else posixpath.join("/workspace", rel)
+    clamped = max(1, min(int(timeout_s), 900))
+    return ["env", f"--chdir={workdir}", "--", "timeout", "-s", "KILL", "--", str(clamped), *argv]
+
+
 class K8sRunnerBackend:
     """Kubernetes Pod API backend for ``k8s_sandbox_runner`` (Enterprise edition)."""
 
@@ -232,16 +264,38 @@ class K8sRunnerBackend:
             kwargs["verify"] = _SA_CA_PATH
         return kwargs
 
+    async def _poll_pod_running_ip(self, client: httpx.AsyncClient, ns: str, pod_name: str) -> str:
+        deadline = time.monotonic() + max(1.0, self._cfg.pod_ready_timeout_s)
+        while time.monotonic() < deadline:
+            resp = await client.get(f"/api/v1/namespaces/{ns}/pods/{pod_name}")
+            if resp.status_code >= 400:
+                raise K8sRunnerApiError(f"K8s pod poll failed ({resp.status_code}): {_scrub_gtok(resp.text[:300])}")
+            status = (resp.json() or {}).get("status") or {}
+            phase = str(status.get("phase") or "")
+            pod_ip = str(status.get("podIP") or "").strip()
+            if phase == "Running" and pod_ip:
+                return pod_ip
+            if phase in ("Failed", "Succeeded"):
+                raise K8sRunnerApiError(f"Sandbox pod terminated unexpectedly in phase '{phase}'.")
+            await asyncio.sleep(self._cfg.pod_poll_interval_s)
+        raise K8sRunnerApiError("Timed out waiting for sandbox pod to reach Running with podIP.")
+
     async def create_session(self, spec: Mapping[str, Any]) -> Dict[str, Any]:
         manifest = build_k8s_pod_manifest(spec, self._cfg)
         ns = manifest["metadata"]["namespace"]
         pod_name = manifest["metadata"]["name"]
         async with httpx.AsyncClient(**self._client_kwargs(60.0)) as client:
             resp = await client.post(f"/api/v1/namespaces/{ns}/pods", json=manifest)
-        if resp.status_code >= 400:
-            raise K8sRunnerApiError(f"K8s pod create failed ({resp.status_code}): {_scrub_gtok(resp.text[:300])}")
-        body = resp.json() if resp.content else {}
-        pod_ip = (body.get("status") or {}).get("podIP")
+            if resp.status_code >= 400:
+                raise K8sRunnerApiError(f"K8s pod create failed ({resp.status_code}): {_scrub_gtok(resp.text[:300])}")
+            status = (resp.json() if resp.content else {}).get("status") or {}
+            pod_ip = str(status.get("podIP") or "").strip() if status.get("phase") == "Running" else ""
+            if not pod_ip:
+                try:
+                    pod_ip = await self._poll_pod_running_ip(client, ns, pod_name)
+                except Exception:
+                    await client.delete(f"/api/v1/namespaces/{ns}/pods/{pod_name}", params={"gracePeriodSeconds": "0"})
+                    raise
         session_id = str(spec["session_id"])
         self._pods[session_id] = pod_name
         return {
@@ -277,34 +331,40 @@ class K8sRunnerBackend:
         argv: Sequence[str],
         cwd: Optional[str] = None,
         timeout_s: int = 120,
+        max_output_bytes: int = 65536,
     ) -> Dict[str, Any]:
-        if not argv or isinstance(argv, (str, bytes)):
-            raise K8sRunnerConfigError("argv must be a non-empty list of strings.")
+        wrapped = build_k8s_exec_argv(argv, cwd=cwd, timeout_s=timeout_s)
         if self._exec_executor is None:
             raise K8sRunnerApiError("Kubernetes pod exec bridge is not configured.")
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
         res = await self._exec_executor.exec(
-            self._cfg.namespace, pod_name, argv=list(argv), cwd=cwd, timeout_s=timeout_s,
+            self._cfg.namespace, pod_name, argv=wrapped, cwd=cwd, timeout_s=timeout_s,
         )
+        cap = max(256, min(int(max_output_bytes), 65536))
+        out_txt = _scrub_gtok(str(res.get("stdout") or ""))
+        err_txt = _scrub_gtok(str(res.get("stderr") or ""))
+        trunc = bool(res.get("truncated", False)) or len(out_txt.encode()) + len(err_txt.encode()) > cap
         return {
             "exit_code": int(res.get("exit_code", 1)),
-            "stdout": _scrub_gtok(str(res.get("stdout") or "")),
-            "stderr": _scrub_gtok(str(res.get("stderr") or "")),
+            "stdout": out_txt[:cap],
+            "stderr": err_txt[: max(0, cap - len(out_txt[:cap]))],
             "duration_ms": int(res.get("duration_ms") or 0),
-            "truncated": bool(res.get("truncated", False)),
+            "truncated": trunc,
         }
 
     async def copy_files(self, session_id: str, files_b64: Mapping[str, str]) -> None:
         if self._exec_executor is None:
             raise K8sRunnerApiError("Kubernetes pod exec bridge is not configured.")
+        cleaned = {_validate_rel_path(k): v for k, v in files_b64.items()}
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
-        await self._exec_executor.copy_files(self._cfg.namespace, pod_name, dict(files_b64))
+        await self._exec_executor.copy_files(self._cfg.namespace, pod_name, cleaned)
 
     async def read_artifacts(self, session_id: str, paths: Sequence[str]) -> Dict[str, str]:
         if self._exec_executor is None:
             raise K8sRunnerApiError("Kubernetes pod exec bridge is not configured.")
+        cleaned = [_validate_rel_path(p) for p in paths]
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
-        return await self._exec_executor.read_artifacts(self._cfg.namespace, pod_name, list(paths))
+        return await self._exec_executor.read_artifacts(self._cfg.namespace, pod_name, cleaned)
 
     async def destroy_session(self, session_id: str) -> None:
         pod_name = self._pods.pop(session_id, None) or _pod_name(session_id)
