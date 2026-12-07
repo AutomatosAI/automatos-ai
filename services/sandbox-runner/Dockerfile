@@ -1,6 +1,6 @@
 # Hardened non-root image for the zero-secret Automatos Sandbox Runner (PRD-296 S3.2).
 # Holds zero Automatos DB credentials, zero CREDENTIAL_ENCRYPTION_KEY, and zero orchestrator code.
-FROM python:3.11-slim
+FROM python:3.11-slim@sha256:673719e071ecf27434fd2635bbd8d00f49f4fdd81f243143438a42ced8bedf60
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
