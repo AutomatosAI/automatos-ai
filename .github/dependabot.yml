@@ -52,6 +52,7 @@ updates:
       - /frontend
       - /orchestrator
       - /services/media-render
+      - /services/sandbox-runner
       - /services/voice-tts
       - /services/workspace-worker
     schedule:

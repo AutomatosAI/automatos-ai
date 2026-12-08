@@ -1,0 +1,95 @@
+# Reference Example: Enterprise Kubernetes NetworkPolicies (PRD-296 Wave 3 · S3.2).
+# NOTE: Production enterprise deployments own cluster namespaces and adapt namespace selectors
+# to their release namespace. Dedicated Git Proxy service runs with label
+# `app.kubernetes.io/component: git-proxy` (PRD-296 D1).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-default-deny-and-proxy-egress
+  namespace: automatos-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: coding-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: automatos
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: git-proxy
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-runner-ingress-api-only
+  namespace: automatos-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: sandbox-runner
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: automatos
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 8090
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: git-proxy-ingress-restricted
+  namespace: automatos
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: git-proxy
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: automatos-sandboxes
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: coding-sandbox
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 8443
