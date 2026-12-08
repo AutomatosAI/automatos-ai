@@ -199,6 +199,7 @@ class EditionCapabilities:
     operator_is_user: bool
     guards_user_endpoints: bool
     seeds_first_run_content: bool
+    generates_first_run_credential_key: bool
     chat_seeds_user_name: bool
     install_description: str
     live_agent_named_apart: bool
@@ -235,6 +236,7 @@ _LOCAL = EditionCapabilities(
     operator_is_user=True,
     guards_user_endpoints=False,
     seeds_first_run_content=True,
+    generates_first_run_credential_key=True,
     chat_seeds_user_name=True,
     install_description=INSTALL_OWN_COMPUTER,
     live_agent_named_apart=True,
@@ -271,6 +273,7 @@ _SAAS = EditionCapabilities(
     operator_is_user=False,
     guards_user_endpoints=True,
     seeds_first_run_content=False,
+    generates_first_run_credential_key=False,
     chat_seeds_user_name=False,
     install_description=INSTALL_HOSTED,
     live_agent_named_apart=False,
@@ -311,6 +314,7 @@ _ENTERPRISE = EditionCapabilities(
     operator_is_user=False,
     guards_user_endpoints=True,
     seeds_first_run_content=False,
+    generates_first_run_credential_key=False,
     chat_seeds_user_name=True,
     install_description=INSTALL_ORGANISATION,
     live_agent_named_apart=False,

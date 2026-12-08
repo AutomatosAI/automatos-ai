@@ -704,6 +704,11 @@ async def lifespan(app: FastAPI):
 
     await verify_embedding_sizes()
 
+    # PRD-281 / PRD-295 S0.2: fail-closed startup decryption probe off the event loop.
+    from core.credentials.rotation import verify_credential_key_on_boot
+
+    await verify_credential_key_on_boot()
+
     # PRD-262 US-034: uvicorn listens once the lifespan yields, so /health answers
     # from here; the rest of the boot runs in the background, and /health/ready
     # answers 503 until it has finished.

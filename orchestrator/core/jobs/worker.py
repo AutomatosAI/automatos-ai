@@ -46,6 +46,7 @@ HANDLER_MODULES = (
     "services.prompt_route_jobs",  # prompt_route.check, prompt_route.verdict (PRD-294 US-301, US-302)
     "core.services.prompt_test_runner",  # prompt_test.run (a stored prompt's Test, PRD-294 US-203)
     "services.harness_prompt_jobs",  # harness_prompt.tick, .draft, .propose (HARNESS and stored prompts, PRD-294 §4.7)
+    "core.credentials.rotation",  # credentials.reencrypt, credentials.key_report (PRD-281 / PRD-295 S0.2)
 )
 MIN_POLL_SECONDS = 0.5  # a zero or negative JOBS_POLL_SECONDS would spin the loop
 WORKER_ROLE = "worker"
