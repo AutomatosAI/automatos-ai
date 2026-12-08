@@ -66,6 +66,7 @@ TRUTH_TABLE = {
         "module_entitlement": "default",
         "all_workspaces_admin": False,
         "page_changes_need_approval": False,
+        "optional_setup_in_attention": True,
     },
     "saas": {
         "sign_in": "clerk",
@@ -107,6 +108,7 @@ TRUTH_TABLE = {
         "module_entitlement": "plan",
         "all_workspaces_admin": True,
         "page_changes_need_approval": False,
+        "optional_setup_in_attention": True,
     },
     "enterprise": {
         "sign_in": "oidc",                              # §5.1
@@ -148,6 +150,7 @@ TRUTH_TABLE = {
         "module_entitlement": "default",                # PRD-288 §9.5: core's default, or a registered provider
         "all_workspaces_admin": False,                  # PRD-288 US-105: Workspace Admin stays the hosted console
         "page_changes_need_approval": True,             # PRD-288 D42: another manager approves a page's version
+        "optional_setup_in_attention": False,           # #1823: optional web search / Expo push stay off sidebar badges
     },
 }
 
@@ -177,6 +180,7 @@ NON_ENTERPRISE_TRUE = (
     "partner_writes",
     "core_pr_merge",
     "allows_autonomous_webhook_triggers",
+    "optional_setup_in_attention",
 )
 
 

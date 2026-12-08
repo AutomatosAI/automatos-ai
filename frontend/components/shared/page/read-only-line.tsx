@@ -17,17 +17,19 @@ const READ_ONLY_LINE_CLASS =
 export interface ReadOnlyLineProps {
   /** `read-only-line` by default. */
   readonly testId?: string
+  /** Optional custom copy; defaults to "You have read-only access.". */
+  readonly label?: string
   /** Classes merged onto the line (its margin where it sits). */
   readonly className?: string
   /** Drawn after the words, on the same line (a link back, say). */
   readonly children?: ReactNode
 }
 
-export function ReadOnlyLine({ testId = 'read-only-line', className, children }: ReadOnlyLineProps) {
+export function ReadOnlyLine({ testId = 'read-only-line', label = READ_ONLY, className, children }: ReadOnlyLineProps) {
   return (
     <div role="status" data-testid={testId} className={cn(READ_ONLY_LINE_CLASS, className)}>
       <Lock className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
-      {READ_ONLY}
+      {label}
       {children}
     </div>
   )

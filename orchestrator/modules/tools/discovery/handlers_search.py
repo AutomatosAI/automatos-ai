@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from modules.tools.discovery.memory_off import off_when_nothing_is_found
+from modules.tools.discovery.memory_off import durable_memory_off_answer, off_when_nothing_is_found
 from modules.tools.discovery.room_reads import seen_in_a_room  # PRD-289 §5.6
 
 logger = logging.getLogger(__name__)
@@ -67,7 +67,7 @@ async def search_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
     try:
         service = get_unified_memory_service()
         if not service.is_durable_configured:
-            return {"success": False, "error": "Memory service not configured (QDRANT_URL empty)"}
+            return durable_memory_off_answer()
         found, scanned, total_agents = await _memories_in_tiers(db, service, workspace_id, query, limit)
         kept = owners_memories(found, agents_document_names(db, workspace_id))
         return _memory_search_answer(query, kept, limit, (scanned, total_agents), len(found) - len(kept))
@@ -200,6 +200,10 @@ async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
     if not memory_id:
         return {"success": False, "error": "memory_id is required"}
     try:
+        from modules.memory.unified_memory_service import get_unified_memory_service
+
+        if not get_unified_memory_service().is_durable_configured:
+            return durable_memory_off_answer()
         return await forget(str(memory_id), workspace_id, subject_of(params.get("_driving_user_id")))
     except Exception as e:
         logger.error("[PlatformExecutor] delete_memory failed: %s", e, exc_info=True)

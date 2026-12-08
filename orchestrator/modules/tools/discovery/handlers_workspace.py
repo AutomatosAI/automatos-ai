@@ -10,7 +10,13 @@ from sqlalchemy.orm import Session
 from core.auth.clerk_person import clerk_person_row
 from core.composio.pending_connections import CONNECTED, EXPIRED
 from core.composio.workspace_apps import AgentsByApp, agents_by_app, needs_connecting
-from modules.tools.discovery.memory_off import NOT_SAVED, memory_is_off, memory_off_answer, off_when_nothing_is_found
+from modules.tools.discovery.memory_off import (
+    NOT_SAVED,
+    durable_memory_off_answer,
+    memory_is_off,
+    memory_off_answer,
+    off_when_nothing_is_found,
+)
 from modules.tools.discovery.memory_owner import owned_by_the_driver
 from modules.tools.discovery.memory_source import defaults_the_source_type
 from modules.tools.discovery.memory_write import memory_metadata, memory_params_refusal, owner_turns, rule_answer
@@ -92,7 +98,7 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
     try:
         service = get_unified_memory_service()
         if not service.is_durable_configured:
-            return {"success": False, "error": "Memory service not configured (QDRANT_URL empty)"}
+            return durable_memory_off_answer()
 
         ws_id = str(workspace_id)
 
@@ -261,7 +267,7 @@ async def store_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
 
         service = get_unified_memory_service()
         if not service.is_durable_configured:
-            return {"success": False, "error": "Memory service not configured (QDRANT_URL empty)"}
+            return durable_memory_off_answer(NOT_SAVED)
 
         ws_id = str(workspace_id)
         # F189: a model-chosen agent_id filed the memory in THAT agent's namespace,
