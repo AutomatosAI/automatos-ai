@@ -3,7 +3,7 @@
   "files": {
     "app/agents/page.tsx": "be1507c267aef413c7548e36bc6f2992b4ce48cfc39a613637d3eff6dd08ef2d",
     "app/assignments/page.tsx": "b60e8d030a3772855c7a921052f6547cb904e4920c49fcacb5ad191d416800d2",
-    "app/chat/page.tsx": "6aa8a56f6d73d0b446886b38640123092cd6b54583b05021adaca7e6124e1b58",
+    "app/chat/page.tsx": "b372e6f4fe16cecf243638f0d16afb58e02982332ac16a039699822a6e49be96",
     "app/command-center/page.tsx": "20dbb683b75d710843ca454b79d75eaced31cd5a6f91115261a4920ec9e2f419",
     "app/deliverables/page.tsx": "8d6daee8922c2619cc71e7bd3bb23e177f5fc6b22bb14e9eedd49225a5b96d55",
     "app/documents/page.tsx": "c9f4e8544bcee335de2a26132cb6d7f1945e1ec0dd1c467e19116702beadf808",
