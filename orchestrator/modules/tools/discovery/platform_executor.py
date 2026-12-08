@@ -856,7 +856,9 @@ class PlatformActionExecutor:
         # rate limiter so denied calls don't spend rate-limit budget.
         # Only mutating actions in _HIERARCHY_TARGETS are gated; everything
         # else (workspace-scoped, admin-only, read) falls through.
-        if action_def and action_def.permission_level in ("write", "destructive"):
+        from modules.tools.discovery.action_registry import is_mutating_permission
+
+        if action_def and is_mutating_permission(action_def.permission_level):
             target_spec = _HIERARCHY_TARGETS.get(action_name)
             if target_spec is not None:
                 denied = await run_in_threadpool(
@@ -944,7 +946,7 @@ class PlatformActionExecutor:
                 target_type=target_type,
                 workspace_id=self.workspace_id,
                 target_id=target_id,
-                change_type="update" if action_def.permission_level == "write" else "delete",
+                change_type="delete" if action_def.permission_level == "destructive" else "update",
                 source="platform_tool",
                 caller_context=caller_context,
             )
@@ -983,7 +985,9 @@ class PlatformActionExecutor:
         """The answer to a write over its rate limit, else None. On the loop: the limiter is async."""
         # Rate limit write/destructive actions — scoped per (workspace, agent)
         # so a chatty Auto session doesn't starve mission tasks of headroom.
-        if action_def and action_def.permission_level in ("write", "destructive"):
+        from modules.tools.discovery.action_registry import is_mutating_permission
+
+        if action_def and is_mutating_permission(action_def.permission_level):
             try:
                 from core.security.rate_limiter import check_rate_limit, DEFAULT_LIMITS
                 _agent_id = params.get("_agent_id") if isinstance(params, dict) else None

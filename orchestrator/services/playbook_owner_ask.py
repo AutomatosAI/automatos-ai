@@ -264,7 +264,8 @@ def _changes_something(action: str) -> bool:
     except Exception:  # noqa: BLE001 -- no registry: judge by the name
         definition = None
     if definition is not None:
-        return definition.permission_level in ("write", "destructive")
+        from modules.tools.discovery.action_registry import is_mutating_permission
+        return is_mutating_permission(definition.permission_level)
     words = set(re.split(r"[^a-z0-9]+", action.lower()))
     return not (words & _READ_VERBS)
 

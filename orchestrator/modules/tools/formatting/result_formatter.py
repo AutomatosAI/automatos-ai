@@ -16,6 +16,7 @@ from modules.tools.formatting import board_page, document_brand_note, generated_
 from modules.tools.formatting.approval_view import carries_the_approval_view
 from modules.tools.formatting.card_digest import carries_the_question, params_digest
 from modules.tools.partner.answer import reads_a_partner_answer_whole  # PRD-275
+from modules.tools.untrusted_output import fences_external_tool_output  # PRD-295 S0.3
 
 logger = logging.getLogger(__name__)
 
@@ -828,6 +829,7 @@ class ToolResultFormatter:
     _tool_params_digest = staticmethod(params_digest)
     
     @staticmethod
+    @fences_external_tool_output  # PRD-295 S0.3: fence external connector outputs before model context
     @document_brand_note.the_documents_brand_check_is_read  # brand kit at generation: banned words, last
     @generated_document_summary.summarises_generated_documents
     @tickets_by_number.names_tickets_by_number  # 7 Oct: the model reads a ticket by its board number only

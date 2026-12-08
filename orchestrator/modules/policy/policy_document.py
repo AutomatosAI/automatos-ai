@@ -230,9 +230,9 @@ def set_policy_document(
 # confidently place as read/internal is treated as the higher-risk class.
 # ---------------------------------------------------------------------------
 
-# Composio actions carry an external side-effect by nature (they act on a
-# third-party app). Sends/refunds/discounts/posts are the classic ask cases.
-_EXTERNAL_TOOL_PREFIXES = ("composio_", "workspace_exec")
+# External-execution tools default to external_side_effect unless explicitly marked destructive or read.
+_DEFAULT_EXTERNAL_TOOL_NAMES = frozenset({"composio_execute"})
+_DEFAULT_EXTERNAL_TOOL_PREFIXES = ("composio_", "workspace_exec")
 
 
 def classify_action(
@@ -240,31 +240,39 @@ def classify_action(
     *,
     permission_level: Optional[str] = None,
     is_composio: bool = False,
+    action_def: Optional[Any] = None,
 ) -> str:
-    """Classify a tool call into a risk class (pure).
+    """Classify a tool call into a risk class uniformly across all tool lanes (pure).
 
-    - Composio / external-exec tools ⇒ ``external_side_effect`` (they touch a
-      third-party app), unless the registry marks them ``destructive``.
-    - Platform/registry tools use ``permission_level``: ``destructive`` ⇒
-      destructive; ``write`` ⇒ internal_write; ``read``/unknown ⇒ read.
-    - The template/brand-kit *publish* step is flagged ``publish`` by name.
+    Reads ``permission_level`` (or ``action_def.permission_level``) uniformly across built-ins,
+    partner packs (v1/v2), MCP-Out, and Composio:
+    - ``destructive`` -> ``destructive``
+    - ``external_write`` -> ``external_side_effect``
+    - Composio / ``workspace_exec`` -> ``external_side_effect`` (unless explicitly ``read``)
+    - ``internal_write`` / ``write`` -> ``internal_write``
+    - ``read`` -> ``read``
+    When no explicit ``permission_level`` is provided, falls back conservatively:
+    template/brand publish -> ``publish``, read-shaped ``platform_*`` -> ``read``,
+    everything else -> ``internal_write``.
     """
     name = (tool_name or "").lower()
+    level = permission_level if permission_level is not None else getattr(action_def, "permission_level", None)
+    normalized = str(level).strip().lower() if level is not None else None
 
-    if permission_level == "destructive":
+    if normalized == "destructive":
         return RISK_DESTRUCTIVE
-
-    if is_composio or name.startswith(_EXTERNAL_TOOL_PREFIXES):
+    if normalized == "external_write":
         return RISK_EXTERNAL
+    if is_composio or name in _DEFAULT_EXTERNAL_TOOL_NAMES or name.startswith(_DEFAULT_EXTERNAL_TOOL_PREFIXES):
+        return RISK_READ if normalized == "read" else RISK_EXTERNAL
+    if normalized in ("internal_write", "write"):
+        return RISK_INTERNAL_WRITE
+    if normalized == "read":
+        return RISK_READ
 
     # Template / brand-kit publish is the human-approves-publish case (§5).
     if "publish" in name and ("template" in name or "brand" in name):
         return RISK_PUBLISH
-
-    if permission_level == "write":
-        return RISK_INTERNAL_WRITE
-    if permission_level == "read":
-        return RISK_READ
 
     # Unknown platform tool with no permission signal: treat a bare
     # ``platform_*`` read-shaped name as read, everything else as internal

@@ -835,10 +835,14 @@ async def _execute_step(
                     "composio_direct": True,
                     "success": call_ok,
                 })
+                from modules.tools.untrusted_output import fence_external_tool_output
+                fenced_composio_text = fence_external_tool_output(
+                    result_text, source="composio", tool_name=tool_name, max_chars=20000,
+                )
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tool_id,
-                    "content": result_text[:20000],
+                    "content": fenced_composio_text,
                 })
                 continue
 
