@@ -35,6 +35,7 @@ from modules.tools.execution.owner_reasons import OWNER_REASON, intent_gate_erro
 from modules.tools.formatting.result_formatter import ToolResultFormatter
 from modules.tools.discovery.signal_recorder import ToolSignal, get_tool_signal_recorder
 from modules.tools.partner.offer import offers_partner_tools  # PRD-275
+from modules.tools.mcp_out.registry import offers_mcp_tools  # PRD-295 S2.1
 from core.database.database import SessionLocal
 from core.composio.client import composio_available, composio_unavailable_reason
 
@@ -968,6 +969,7 @@ def _resolve_workspace_admin(
     return is_admin
 
 
+@offers_mcp_tools  # PRD-295 S2.1: dual-granted remote/in-VPC MCP-Out tools join the agent's tools
 @offers_partner_tools  # PRD-275: the tools of the partner packs the agent lists join its tools
 def _get_tools_for_agent_core(
     *,

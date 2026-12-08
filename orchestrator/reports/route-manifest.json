@@ -1,5 +1,5 @@
 {
-  "route_count": 1119,
+  "route_count": 1123,
   "routes": [
     {
       "method": "GET",
@@ -1952,6 +1952,22 @@
     {
       "method": "GET",
       "path": "/api/marketplace/updates"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp-connectors"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/mcp-connectors/{name}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/mcp-connectors/{name}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp-connectors/{name}/refresh"
     },
     {
       "method": "GET",
