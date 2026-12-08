@@ -178,6 +178,9 @@ class EditionCapabilities:
     page_changes_need_approval: a workspace's own version of a module's page waits until another
         workspace manager approves it, and until then everyone sees what was shown before (PRD-288
         §11.6, D42). Where it is off, a saved version is shown at once.
+    optional_setup_in_attention: whether optional setup findings (unconfigured external web search,
+        unanswered Expo push consent) raise red sidebar attention badges in ``GET /api/settings/attention``.
+        True on local and SaaS; False on enterprise where those hosted/external features are opt-in.
     """
 
     sign_in: str
@@ -219,6 +222,7 @@ class EditionCapabilities:
     module_entitlement: str
     all_workspaces_admin: bool
     page_changes_need_approval: bool
+    optional_setup_in_attention: bool
 
 
 _LOCAL = EditionCapabilities(
@@ -261,6 +265,7 @@ _LOCAL = EditionCapabilities(
     module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
     all_workspaces_admin=False,
     page_changes_need_approval=False,
+    optional_setup_in_attention=True,
 )
 
 _SAAS = EditionCapabilities(
@@ -303,6 +308,7 @@ _SAAS = EditionCapabilities(
     module_entitlement=MODULE_ENTITLEMENT_PLAN,
     all_workspaces_admin=True,
     page_changes_need_approval=False,
+    optional_setup_in_attention=True,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -349,6 +355,7 @@ _ENTERPRISE = EditionCapabilities(
     module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
     all_workspaces_admin=False,
     page_changes_need_approval=True,
+    optional_setup_in_attention=False,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({

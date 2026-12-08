@@ -44,7 +44,8 @@ async def memory_is_off(service: Any) -> bool:
 
 def off_when_nothing_is_found(count_key: str) -> Callable[[Handler], Handler]:
     """Wrap a memory read whose answer counts what it found in ``count_key``: an answer that found
-    nothing, while the store has no embedding provider, becomes ``memory_off_answer()``."""
+    nothing while durable memory is unconfigured or has no embedding provider becomes a memory-off
+    answer rather than an empty-memory answer."""
     def wrap(handler: Handler) -> Handler:
         @functools.wraps(handler)
         async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -53,7 +54,10 @@ def off_when_nothing_is_found(count_key: str) -> Callable[[Handler], Handler]:
                 return answer
             from modules.memory.unified_memory_service import get_unified_memory_service
 
-            return memory_off_answer() if await memory_is_off(get_unified_memory_service()) else answer
+            service = get_unified_memory_service()
+            if not getattr(service, "is_durable_configured", True):
+                return durable_memory_off_answer()
+            return memory_off_answer() if await memory_is_off(service) else answer
         return wrapped
     return wrap
 

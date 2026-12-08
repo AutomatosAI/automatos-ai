@@ -200,6 +200,10 @@ async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
     if not memory_id:
         return {"success": False, "error": "memory_id is required"}
     try:
+        from modules.memory.unified_memory_service import get_unified_memory_service
+
+        if not get_unified_memory_service().is_durable_configured:
+            return durable_memory_off_answer()
         return await forget(str(memory_id), workspace_id, subject_of(params.get("_driving_user_id")))
     except Exception as e:
         logger.error("[PlatformExecutor] delete_memory failed: %s", e, exc_info=True)

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from config import config
 from core import editions
 from services import ai_providers
+from services.mobile.urls import MobileUrlError, web_url
 
 logger = logging.getLogger(__name__)
 
@@ -70,14 +71,15 @@ def ai_providers_or_none(db: Session, workspace_id: Any) -> Optional[List[Dict[s
 
 
 def _webhook_base_url() -> str:
-    """Resolve the webhook origin: explicit BACKEND_URL first, then FRONTEND_URL when the API shares it."""
+    """Resolve the webhook origin: explicit BACKEND_URL first, then web_url() when the API shares it."""
     configured = (config.BACKEND_URL or "").strip().rstrip("/")
     if configured and configured != LOCAL_BACKEND_URL:
         return configured
     if editions.current().api_on_public_address:
-        public = (getattr(config, "FRONTEND_URL", "") or "").strip().rstrip("/")
-        if public:
-            return public
+        try:
+            return web_url()
+        except MobileUrlError:
+            pass
     return configured or LOCAL_BACKEND_URL
 
 

@@ -69,7 +69,10 @@ export function usePendingAgentLink(): PendingAgentLink | null {
   return useContext(AgentLinkContext)
 }
 
-/** Re-arm the current `/chat?agent=<id>` link so a freshly opened draft chat inherits that agent. */
+/**
+ * Re-arm the current `/chat?agent=<id>` link so a freshly opened draft chat (`+ New`) inherits the
+ * URL's agent even if the user previously switched the composer to another agent in that tab.
+ */
 export function useResetAgentLink(): () => void {
   return useContext(AgentLinkResetContext)
 }

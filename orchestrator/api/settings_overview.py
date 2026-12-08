@@ -243,8 +243,11 @@ def unconnected_platforms(db: Session, workspace_id: UUID) -> Tuple[str, ...]:
     return tuple(sorted({row.platform for row in waiting if running(str(row.id)) is False}))
 
 
+_OPTIONAL_SETUP_MARKS = frozenset({readiness.SEARCH_NONE, readiness.PUSH_UNANSWERED})
+
+
 def _readiness_marks(workspace_id: UUID, locale: str) -> Tuple[Mark, ...]:
-    suppress = frozenset({readiness.PUSH_UNANSWERED}) if editions.current().hosted_services_by_setting else frozenset()
+    suppress = frozenset() if editions.current().optional_setup_in_attention else _OPTIONAL_SETUP_MARKS
     return tuple(
         Mark(*READINESS_MARKS[finding.detail], detail=say(locale, finding.detail))
         for finding in readiness_findings(workspace_id)
