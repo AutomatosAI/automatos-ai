@@ -44,6 +44,7 @@ from services.sandbox.protocol import (
     SandboxHandle,
     SandboxPathError,
     SandboxPolicyError,
+    SandboxSessionRecycledError,
     SandboxSpec,
     SandboxTimeoutError,
     truncate_output,
@@ -275,6 +276,28 @@ class SandboxManager:
         row.status = STATUS_FAILED
         db.commit()
 
+    def _validate_source_ip_binding(self, driver_name: str, row: SandboxSession, handle: SandboxHandle) -> None:
+        if not row.repo or handle.source_ip:
+            return
+        if driver_name == "k8s_sandbox_runner":
+            raise SandboxPolicyError("k8s_sandbox_runner must return pod source_ip to bind gtok_* grants.")
+        if driver_name == "agentcore":
+            # AgentCore microVMs egress via shared AWS VPC Hyperplane ENIs so per-session
+            # source_ip is unavailable. Compensating control: restrict the Git Branch-Guard
+            # Proxy ingress security group strictly to the AgentCore Runtime's dedicated SG.
+            logger.info(
+                "Sandbox %s (%s): issuing gtok_* grant without per-session source_ip; "
+                "relying on Git proxy security-group ingress restriction.",
+                row.id,
+                driver_name,
+            )
+
+    def _mark_session_recycled(self, db: Session, row: SandboxSession) -> None:
+        revoke_session_grants(db, str(row.id))
+        row.status = STATUS_FAILED
+        db.commit()
+        _audit_sandbox_event(db, row, action="sandbox_recycled", success=False)
+
     async def _provision_reserved_session(
         self,
         db: Session,
@@ -294,8 +317,7 @@ class SandboxManager:
             handle = await driver.create_session(spec)
             row.external_ref = handle.external_ref
             row.source_ip = handle.source_ip
-            if driver.driver_name == "k8s_sandbox_runner" and row.repo and not handle.source_ip:
-                raise SandboxPolicyError("k8s_sandbox_runner must return pod source_ip to bind gtok_* grants.")
+            self._validate_source_ip_binding(driver.driver_name, row, handle)
             grant = self._issue_bound_grant(db, row, effective_ttl=effective_ttl, proxy_base_url=proxy_base_url)
             row.git_grant_id = grant.grant_id if grant else None
             row.status = STATUS_ACTIVE
@@ -377,9 +399,13 @@ class SandboxManager:
                 raise SandboxPolicyError("Sandbox session has no bound repo/credential for sync_repo.")
             row.git_grant_id = active_grant.grant_id
             db.commit()
-        return await driver.sync_repo(
-            _session_handle(row), active_grant, base_ref=base_ref, branch_name=target_branch, depth=clean_depth,
-        )
+        try:
+            return await driver.sync_repo(
+                _session_handle(row), active_grant, base_ref=base_ref, branch_name=target_branch, depth=clean_depth,
+            )
+        except SandboxSessionRecycledError:
+            self._mark_session_recycled(db, row)
+            raise
 
     async def exec(
         self,
@@ -408,6 +434,9 @@ class SandboxManager:
             )
         except asyncio.TimeoutError as exc:
             raise SandboxTimeoutError(f"Sandbox command timed out after {capped_timeout}s.") from exc
+        except SandboxSessionRecycledError:
+            self._mark_session_recycled(db, row)
+            raise
         half_cap = capped_bytes // 2
         stdout, trunc_out = truncate_output(raw.stdout, half_cap)
         stderr, trunc_err = truncate_output(raw.stderr, capped_bytes - len(stdout.encode("utf-8")))
@@ -426,7 +455,11 @@ class SandboxManager:
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id)
         driver = self._driver_for(row.driver)
-        await driver.copy_files(_session_handle(row), validate_file_transfer(files))
+        try:
+            await driver.copy_files(_session_handle(row), validate_file_transfer(files))
+        except SandboxSessionRecycledError:
+            self._mark_session_recycled(db, row)
+            raise
 
     async def read_artifacts(
         self, db: Session, *, workspace_id: Any, session_id: str, paths: Sequence[str], agent_id: Optional[int] = None,
@@ -435,7 +468,11 @@ class SandboxManager:
         row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id)
         driver = self._driver_for(row.driver)
         clean_paths = [validate_relative_sandbox_path(p) for p in paths]
-        raw = await driver.read_artifacts(_session_handle(row), clean_paths)
+        try:
+            raw = await driver.read_artifacts(_session_handle(row), clean_paths)
+        except SandboxSessionRecycledError:
+            self._mark_session_recycled(db, row)
+            raise
         total = 0
         bounded: Dict[str, bytes] = {}
         for p, data in raw.items():

@@ -32,6 +32,10 @@ class SandboxTimeoutError(SandboxError):
     """Raised when a sandbox command exceeds its execution timeout."""
 
 
+class SandboxSessionRecycledError(SandboxError):
+    """Raised when the backing runtime recycled or replaced the sandbox microVM."""
+
+
 @dataclass(frozen=True)
 class SandboxSpec:
     """Specification passed to ``SandboxConnector.create_session``."""

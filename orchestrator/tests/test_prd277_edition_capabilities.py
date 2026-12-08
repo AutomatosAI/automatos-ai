@@ -127,7 +127,7 @@ TRUTH_TABLE = {
         "core_pr_merge": False,                         # PRD-295 S2.3: off until ENTERPRISE_CORE_PR_MERGE_ENABLED=true
         "allows_autonomous_webhook_triggers": False,    # PRD-295 S2.4: enterprise signals stay ticket-only
         "allows_coding_sandboxes": False,               # PRD-296 S2.1: off until ENTERPRISE_CODING_SANDBOXES_ENABLED=true
-        "allowed_sandbox_drivers": frozenset({"k8s_sandbox_runner"}),  # PRD-296 S2.1: enterprise runner only
+        "allowed_sandbox_drivers": frozenset({"k8s_sandbox_runner", "agentcore"}),  # PRD-296: enterprise runners
         "hosted_services_by_setting": True,             # D-12, US-704: each one is its own setting
         "push_needs_consent": True,                     # G-1
         "operator_is_user": False,                      # G-2

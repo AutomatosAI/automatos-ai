@@ -23,6 +23,7 @@ from core.credentials.drivers.audit import DriverAuditError, record_driver_audit
 
 ALLOWED_AWS_SERVICES = frozenset({
     "bedrock",
+    "bedrock-agentcore",
     "bedrock-runtime",
     "cloudwatch",
     "ecs",

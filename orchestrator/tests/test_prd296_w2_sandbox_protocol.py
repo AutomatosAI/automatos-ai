@@ -181,7 +181,7 @@ def test_edition_capabilities_for_coding_sandboxes(monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
     monkeypatch.setattr(config, "ENTERPRISE_CODING_SANDBOXES_ENABLED", False)
     assert editions.current().allows_coding_sandboxes is False
-    assert editions.current().allowed_sandbox_drivers == frozenset({"k8s_sandbox_runner"})
+    assert editions.current().allowed_sandbox_drivers == frozenset({"k8s_sandbox_runner", "agentcore"})
 
     monkeypatch.setattr(config, "ENTERPRISE_CODING_SANDBOXES_ENABLED", True)
     assert editions.current().allows_coding_sandboxes is True
