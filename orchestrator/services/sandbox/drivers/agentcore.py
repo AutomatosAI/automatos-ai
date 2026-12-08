@@ -14,9 +14,10 @@ Security invariants verified in Phase 2 live spike (``eu-north-1``):
 - Each Automatos sandbox maps 1-to-1 to a dedicated >=33-character
   ``X-Amzn-Bedrock-AgentCore-Runtime-Session-Id`` microVM and is explicitly
   torn down via ``POST .../stopruntimesession``.
-- Silent microVM recycle (HTTP ``410`` ``session_recycled``) raises
-  ``SandboxSessionRecycledError`` so ``SandboxManager`` marks the session failed and
-  revokes its ``gtok_*`` grants instead of running in an empty workspace.
+- Silent microVM recycle (``{"ok": false, "code": "session_recycled"}`` or HTTP
+  ``410``) raises ``SandboxSessionRecycledError`` so ``SandboxManager`` marks the
+  session failed and revokes its ``gtok_*`` grants instead of running in an empty
+  workspace.
 - Any ``gtok_*`` Git proxy grant is scrubbed from raised errors.
 """
 
@@ -216,8 +217,16 @@ class AgentCoreSandboxDriver:
             raise SandboxSessionRecycledError(f"AgentCore runtime microVM recycled (HTTP 410): {detail}")
         if status_code >= 400:
             detail = _scrub_gtok(raw_body[:300].decode("utf-8", errors="replace"))
+            if status_code == 424 and "session_recycled" in detail:
+                raise SandboxSessionRecycledError(f"AgentCore runtime microVM recycled (HTTP 424): {detail}")
             raise SandboxError(f"AgentCore runtime returned HTTP {status_code}: {detail}")
-        return json.loads(raw_body.decode("utf-8")) if raw_body else {}
+        data = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+        if isinstance(data, dict) and data.get("ok") is False:
+            err = _scrub_gtok(str(data.get("error") or data.get("code") or "sandbox error")[:300])
+            if data.get("code") == "session_recycled":
+                raise SandboxSessionRecycledError(f"AgentCore runtime microVM recycled: {err}")
+            raise SandboxError(f"AgentCore sandbox operation failed: {err}")
+        return data
 
     async def _send_http(
         self,

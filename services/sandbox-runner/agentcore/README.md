@@ -26,12 +26,12 @@ Hardened non-root ARM64 (`linux/arm64`) container image implementing the Amazon 
 
 3. **Git Branch-Guard Proxy Compensating Control (No Per-Session `source_ip`):**
    - AgentCore microVMs egress via shared AWS VPC Hyperplane ENIs, so `create_session` returns `source_ip=None` and `gtok_*` grants are not bound to a single pod IP (unlike `k8s_sandbox_runner`).
-   - **Required compensating control:** restrict the Git Branch-Guard Proxy listener's ingress Security Group strictly to the AgentCore Runtime's dedicated Security Group so `gtok_*` tokens cannot be replayed from any other workload in the VPC.
+   - **Required compensating control:** serve `/api/git-proxy/*` behind a **dedicated internal listener / NLB** (not the main API load balancer that also admits end users and other services) and restrict that listener's ingress Security Group strictly to the AgentCore Runtime's dedicated Security Group so `gtok_*` tokens cannot be replayed from any other workload in the VPC.
 
 4. **Session Lifecycle (`lifecycleConfiguration`) & Recycle Detection:**
    - AgentCore's default `idleRuntimeSessionTimeout` is 15 minutes, whereas Automatos sandbox TTLs default to `SANDBOX_MAX_TTL_SECONDS=3600` (1 hour) and agent turns frequently pause on human approval cards.
    - Configure the runtime's `lifecycleConfiguration` so both `idleRuntimeSessionTimeout` and `maxLifetime` are `>= SANDBOX_MAX_TTL_SECONDS` (e.g., `3600` seconds).
-   - As defense-in-depth, `create_session` writes `/workspace/.automatos_session`; if AWS recycles the microVM mid-session, subsequent ops return HTTP `410` (`session_recycled`) and `SandboxManager` marks the session failed and revokes its `gtok_*` grants instead of running in an empty workspace.
+   - As defense-in-depth, `create_session` writes `/workspace/.automatos_session`; if AWS recycles the microVM mid-session, subsequent ops return HTTP `200` with `{"ok": false, "code": "session_recycled"}` (passed through verbatim by `InvokeAgentRuntime` without wrapping in a `424 RuntimeClientError`), which `AgentCoreSandboxDriver` raises as `SandboxSessionRecycledError` so `SandboxManager` marks the session failed and revokes its `gtok_*` grants instead of running in an empty workspace.
 
 5. **Process Isolation Trade-Off (Shared UID `10001`):**
    - Both `server.py` and executed agent commands run as non-root uid `10001` inside the single-session microVM. Blast radius stays contained to that single session's Firecracker VM; splitting `server.py` and agent execution into separate uids is tracked as a future hardening improvement.

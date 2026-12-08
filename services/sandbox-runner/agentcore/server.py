@@ -276,7 +276,9 @@ class AgentCoreHandler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8"))
             self._send_json(200, dispatch_operation(body))
         except SessionRecycledError as exc:
-            self._send_json(410, {"ok": False, "code": "session_recycled", "error": _scrub(str(exc))})
+            # Return HTTP 200 with structured code so AgentCore InvokeAgentRuntime passes
+            # the payload through verbatim instead of wrapping 4xx in 424 RuntimeClientError.
+            self._send_json(200, {"ok": False, "code": "session_recycled", "error": _scrub(str(exc))})
         except (ValueError, FileNotFoundError) as exc:
             self._send_json(400, {"ok": False, "error": _scrub(str(exc))})
         except Exception as exc:  # noqa: BLE001

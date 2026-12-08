@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from uuid import uuid4
 
 import httpx
@@ -357,10 +357,34 @@ async def test_agentcore_driver_refuses_mirror_allowlist_and_handles_410_and_str
     cn_arn = "arn:aws-cn:bedrock-agentcore:cn-north-1:123456789012:runtime/atm_cn_sandbox-Ab12Cd34Ef"
     gov_arn = "arn:aws-us-gov:bedrock-agentcore:us-gov-west-1:123456789012:runtime/atm_gov_sandbox-Ab12Cd34Ef"
     assert parse_agentcore_runtime_arn(cn_arn) == (cn_arn, "cn-north-1")
-    assert ".amazonaws.com.cn/" in _agentcore_url("cn-north-1", cn_arn, "invocations", "DEFAULT")
-    assert ".amazonaws.com/" in _agentcore_url("us-gov-west-1", gov_arn, "invocations", "DEFAULT")
+    cn_parsed = urlparse(_agentcore_url("cn-north-1", cn_arn, "invocations", "DEFAULT"))
+    gov_parsed = urlparse(_agentcore_url("us-gov-west-1", gov_arn, "invocations", "DEFAULT"))
+    assert cn_parsed.scheme == "https" and cn_parsed.hostname == "bedrock-agentcore.cn-north-1.amazonaws.com.cn"
+    assert gov_parsed.scheme == "https" and gov_parsed.hostname == "bedrock-agentcore.us-gov-west-1.amazonaws.com"
 
-    # Refuse unsupported egress_mode
+    # Refuse unsupported egress_mode and map both HTTP 200 {code: session_recycled} and HTTP 410
+    driver_recycled_200 = AgentCoreSandboxDriver(
+        runtime_arn=SAMPLE_ARN,
+        credentials_loader=lambda: TEMP_CREDS,
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(200, json={"ok": False, "code": "session_recycled", "error": "marker missing"})
+        ),
+    )
+    # Cross-region AWS_REGION does not break _assert_permitted when SANDBOX_AGENTCORE_REGION is unset
+    assert driver_recycled_200._assert_permitted()[1] == "eu-north-1"
+
+    bad_spec = SandboxSpec(
+        session_id="sess-mirror", workspace_id="ws-1", task_id="t-1", image_ref="img:1", egress_mode="mirror_allowlist"
+    )
+    with pytest.raises(SandboxPolicyError, match="proxy_only"):
+        await driver_recycled_200.create_session(bad_spec)
+
+    # HTTP 200 {"ok": false, "code": "session_recycled"} (passthrough-safe) maps to SandboxSessionRecycledError
+    handle = SandboxHandle(session_id="sess-recycled", driver="agentcore", external_ref=build_runtime_session_id("sess-recycled"))
+    with pytest.raises(SandboxSessionRecycledError, match="marker missing"):
+        await driver_recycled_200.exec(handle, ["git", "status"])
+
+    # HTTP 410 also maps to SandboxSessionRecycledError
     driver_410 = AgentCoreSandboxDriver(
         runtime_arn=SAMPLE_ARN,
         credentials_loader=lambda: TEMP_CREDS,
@@ -368,17 +392,6 @@ async def test_agentcore_driver_refuses_mirror_allowlist_and_handles_410_and_str
             lambda _req: httpx.Response(410, json={"ok": False, "code": "session_recycled", "error": "marker missing"})
         ),
     )
-    # Cross-region AWS_REGION does not break _assert_permitted when SANDBOX_AGENTCORE_REGION is unset
-    assert driver_410._assert_permitted()[1] == "eu-north-1"
-
-    bad_spec = SandboxSpec(
-        session_id="sess-mirror", workspace_id="ws-1", task_id="t-1", image_ref="img:1", egress_mode="mirror_allowlist"
-    )
-    with pytest.raises(SandboxPolicyError, match="proxy_only"):
-        await driver_410.create_session(bad_spec)
-
-    # HTTP 410 maps to SandboxSessionRecycledError (subclass of SandboxError)
-    handle = SandboxHandle(session_id="sess-recycled", driver="agentcore", external_ref=build_runtime_session_id("sess-recycled"))
     with pytest.raises(SandboxSessionRecycledError, match="HTTP 410"):
         await driver_410.exec(handle, ["git", "status"])
 
