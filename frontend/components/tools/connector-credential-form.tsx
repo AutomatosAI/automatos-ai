@@ -7,7 +7,7 @@
  * Generic API key, HTTP Basic, mTLS client cert, AWS IAM workload identity)
  * directly inside Tools & Integrations without leaving the page.
  */
-import { useState, type FormEvent } from 'react'
+import { useState, type CSSProperties, type FormEvent } from 'react'
 import { KeyRound } from 'lucide-react'
 
 import { createCredential, getCredentialTypeByName } from '@/lib/api/credentials'
@@ -17,6 +17,7 @@ interface FieldSpec {
   readonly label: string
   readonly kind: 'text' | 'password' | 'textarea' | 'select'
   readonly required?: boolean
+  readonly secret?: boolean
   readonly placeholder?: string
   readonly defaultValue?: string
   readonly options?: readonly string[]
@@ -37,7 +38,7 @@ export const DIRECT_AUTH_DRIVERS: readonly DriverSpec[] = [
     fields: [
       { key: 'app_id', label: 'App ID', kind: 'text', required: true, placeholder: '123456' },
       { key: 'installation_id', label: 'Installation ID', kind: 'text', required: true, placeholder: '98765432' },
-      { key: 'private_key_pem', label: 'Private Key (PEM)', kind: 'textarea', required: true, placeholder: 'Paste PEM-encoded RSA private key' },
+      { key: 'private_key_pem', label: 'Private Key (PEM)', kind: 'textarea', required: true, secret: true, placeholder: 'Paste PEM-encoded RSA private key' },
       { key: 'allowed_repositories', label: 'Allowed Repositories (optional, comma-separated)', kind: 'text', placeholder: 'owner/repo-a, owner/repo-b' },
       { key: 'api_base_url', label: 'GitHub API Base URL (optional, for GHE)', kind: 'text', placeholder: 'https://api.github.com' },
     ],
@@ -77,7 +78,7 @@ export const DIRECT_AUTH_DRIVERS: readonly DriverSpec[] = [
     hint: 'Client certificate & private key for internal zero-trust endpoints.',
     fields: [
       { key: 'client_cert_pem', label: 'Client Certificate (PEM)', kind: 'textarea', required: true, placeholder: 'Paste PEM-encoded client certificate' },
-      { key: 'client_key_pem', label: 'Client Private Key (PEM)', kind: 'textarea', required: true, placeholder: 'Paste PEM-encoded client private key' },
+      { key: 'client_key_pem', label: 'Client Private Key (PEM)', kind: 'textarea', required: true, secret: true, placeholder: 'Paste PEM-encoded client private key' },
       { key: 'ca_bundle_pem', label: 'CA Bundle (PEM, optional)', kind: 'textarea', placeholder: 'Paste PEM-encoded CA bundle (optional)' },
       { key: 'allowed_host', label: 'Allowed Host (optional)', kind: 'text', placeholder: 'internal.corp.example' },
     ],
@@ -117,12 +118,26 @@ function CredentialFieldInput({
   value: string
   onChange: (next: string) => void
 }) {
+  const [revealed, setRevealed] = useState(false)
   const fullWidth = field.kind === 'textarea'
+  const maskStyle =
+    field.secret && !revealed ? ({ WebkitTextSecurity: 'disc' } as CSSProperties) : undefined
   return (
     <label className={`space-y-1 ${fullWidth ? 'sm:col-span-2' : ''}`}>
-      <span className="font-medium text-foreground">
-        {field.label}
-        {field.required && <span className="text-destructive"> *</span>}
+      <span className="flex items-center justify-between font-medium text-foreground">
+        <span>
+          {field.label}
+          {field.required && <span className="text-destructive"> *</span>}
+        </span>
+        {field.secret && (
+          <button
+            type="button"
+            onClick={() => setRevealed((v) => !v)}
+            className="text-[11px] font-normal text-muted-foreground hover:text-foreground"
+          >
+            {revealed ? 'Hide key' : 'Show key'}
+          </button>
+        )}
       </span>
       {field.kind === 'textarea' ? (
         <textarea
@@ -131,6 +146,7 @@ function CredentialFieldInput({
           required={field.required}
           spellCheck={false}
           autoComplete="off"
+          style={maskStyle}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={field.placeholder}

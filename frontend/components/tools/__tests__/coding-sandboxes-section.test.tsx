@@ -58,6 +58,14 @@ const sampleStatus: SandboxStatusView = {
       metadata: { repo: 'acme/demo-webapp', ref: 'refs/heads/main' },
       created_at: '2026-12-07T23:05:00Z',
     },
+    {
+      id: 8,
+      action: 'git_proxy_push',
+      success: true,
+      error_message: null,
+      metadata: { repo: 'acme/demo-webapp', status: 200, refs: ['refs/heads/automatos/task-TASK-101-fix'] },
+      created_at: '2026-12-07T23:06:00Z',
+    },
   ],
 }
 
@@ -69,7 +77,7 @@ describe('CodingSandboxesSection', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('renders runtime health, active sessions, audit trail, and supports Destroy', async () => {
+  it('renders runtime health, active sessions, audit refs/status, and requires inline confirm for Destroy', async () => {
     mockGet.mockResolvedValueOnce(sampleStatus).mockResolvedValueOnce({ ...sampleStatus, sessions: [] })
     mockDelete.mockResolvedValueOnce({ destroyed: true })
 
@@ -78,13 +86,33 @@ describe('CodingSandboxesSection', () => {
     expect(await screen.findByText('Coding Sandboxes & Git Branch-Guard Proxy')).toBeInTheDocument()
     expect(screen.getByText('docker_local')).toBeInTheDocument()
     expect(screen.getByText('TASK-101')).toBeInTheDocument()
-    expect(screen.getByText(/Recent Sandbox & Branch-Guard Audit \(1\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Recent Sandbox & Branch-Guard Audit \(2\)/)).toBeInTheDocument()
+    expect(screen.getByText('HTTP 200')).toBeInTheDocument()
+    expect(screen.getByText('(refs/heads/automatos/task-TASK-101-fix)')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Destroy/i }))
+    // First click opens inline confirmation without firing DELETE yet
+    fireEvent.click(screen.getByRole('button', { name: /Destroy sandbox TASK-101/i }))
+    expect(mockDelete).not.toHaveBeenCalled()
+
+    // Confirm click executes DELETE
+    fireEvent.click(screen.getByRole('button', { name: /Confirm destroy sandbox TASK-101/i }))
 
     await waitFor(() =>
       expect(mockDelete).toHaveBeenCalledWith('/api/sandboxes/11111111-1111-4111-8111-111111111111'),
     )
     expect(await screen.findByRole('status')).toHaveTextContent(/Destroyed sandbox session 11111111/)
+  })
+
+  it('shows accurate copy when policy plane is off and allowed_images is enforced by the runner', async () => {
+    mockGet.mockResolvedValueOnce({
+      ...sampleStatus,
+      policy_plane_mode: 'off',
+      allowed_images: [],
+      sessions: [],
+      recent_audits: [],
+    })
+    render(<CodingSandboxesSection />)
+    expect(await screen.findByText('Sandbox tools always ask for approval')).toBeInTheDocument()
+    expect(screen.getByText('Enforced by the runner')).toBeInTheDocument()
   })
 })

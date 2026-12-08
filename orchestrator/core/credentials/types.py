@@ -1205,6 +1205,14 @@ ALL_CREDENTIAL_TYPES = [
         "description": "Basic HTTP authentication credentials",
         "schema_definition": [
             {
+                "displayName": "Base URL",
+                "name": "base_url",
+                "type": "string",
+                "required": False,
+                "placeholder": "https://api.example.com",
+                "description": "Optional HTTPS origin for custom connector packs using HTTP Basic auth",
+            },
+            {
                 "displayName": "Username",
                 "name": "username",
                 "type": "string",

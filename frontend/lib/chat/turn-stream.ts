@@ -85,10 +85,18 @@ function foldFrame(state: ReadState, frame: ChatFrame, handlers: ChatTurnHandler
       handlers.onAgent(frame.name)
       return state
     case 'room-turn':
-      // A room's frame (PRD-289): a personal chat's stream never carries one.
+    case 'reasoning':
+    case 'progress':
+    case 'tool-data':
+    case 'receipts':
+      // Spoken turns only read text, narration, chat-id, agent, and error frames.
       return state
-    default:
+    case 'error':
       return { ...state, errorMessage: frame.message }
+    default: {
+      const exhaustive: never = frame
+      return exhaustive
+    }
   }
 }
 

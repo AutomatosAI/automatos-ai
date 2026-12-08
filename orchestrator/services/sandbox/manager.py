@@ -462,7 +462,7 @@ class SandboxManager:
         cap = max(1, min(int(limit), 100))
         q = db.query(SandboxSession).filter(SandboxSession.workspace_id == ws_uuid)
         if not include_inactive:
-            q = q.filter(SandboxSession.status.in_((STATUS_ACTIVE, STATUS_PROVISIONING)))
+            q = q.filter(SandboxSession.status.in_((STATUS_ACTIVE, STATUS_PROVISIONING, STATUS_DESTROYING, STATUS_FAILED)))
         if task_id and str(task_id).strip():
             q = q.filter(SandboxSession.task_id == str(task_id).strip())
         return q.order_by(SandboxSession.created_at.desc()).limit(cap).all()

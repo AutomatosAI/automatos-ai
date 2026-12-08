@@ -595,6 +595,21 @@ async def _run_gated_sandbox_tool(
         _record_sandbox_observability(tool_name, parameters, call, result, started)
 
 
+def normalize_platform_execute_params(raw: Mapping[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """Mirror ``UnifiedToolExecutor.execute_tool`` platform_execute normalisation.
+
+    Treats empty ``params`` as missing and merges any top-level keys not already
+    present in ``params`` without mutating the caller's dict.
+    """
+    action = str(raw.get("action") or "").strip()
+    nested = raw.get("params")
+    action_params = dict(nested) if isinstance(nested, dict) and nested else {}
+    for key, val in raw.items():
+        if key not in ("action", "params") and key not in action_params:
+            action_params[key] = val
+    return action, action_params
+
+
 def _unwrap_sandbox_call(
     tool_name: Any, arguments: Dict[str, Any],
 ) -> Optional[Tuple[str, Dict[str, Any]]]:
@@ -602,15 +617,8 @@ def _unwrap_sandbox_call(
     if tool_name in SANDBOX_TOOL_NAMES:
         return str(tool_name), arguments
     if tool_name == "platform_execute" and isinstance(arguments.get("parameters"), dict):
-        raw = arguments["parameters"]
-        action = str(raw.get("action") or "").strip()
+        action, inner = normalize_platform_execute_params(arguments["parameters"])
         if action in SANDBOX_TOOL_NAMES:
-            nested = raw.get("params")
-            inner = (
-                nested
-                if isinstance(nested, dict)
-                else {k: v for k, v in raw.items() if k not in ("action", "params")}
-            )
             return action, {**arguments, "tool_name": action, "parameters": inner}
     return None
 

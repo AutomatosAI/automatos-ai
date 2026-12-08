@@ -63,7 +63,7 @@ export interface SandboxStatusView {
   recent_audits: SandboxAuditView[]
 }
 
-const ACTIVE_STATUSES = new Set(['active', 'provisioning'])
+const DESTROYABLE_STATUSES = new Set(['active', 'provisioning', 'failed'])
 
 function isSandboxStatus(value: unknown): value is SandboxStatusView {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
@@ -107,13 +107,73 @@ function StatusTile({ label, value, ok, detail }: { label: string; value: string
   )
 }
 
+function DestroyControl({
+  session,
+  destroying,
+  confirming,
+  onAskConfirm,
+  onCancelConfirm,
+  onConfirm,
+}: {
+  session: SandboxSessionView
+  destroying: boolean
+  confirming: boolean
+  onAskConfirm: () => void
+  onCancelConfirm: () => void
+  onConfirm: () => void
+}) {
+  const label = session.task_id || session.session_id.slice(0, 8)
+  if (confirming) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <span className="text-[11px] text-destructive">Destroy?</span>
+        <button
+          type="button"
+          disabled={destroying}
+          onClick={onConfirm}
+          aria-label={`Confirm destroy sandbox ${label}`}
+          className="rounded-md bg-destructive px-2 py-1 text-xs font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-50"
+        >
+          {destroying ? 'Destroying…' : 'Confirm'}
+        </button>
+        <button
+          type="button"
+          disabled={destroying}
+          onClick={onCancelConfirm}
+          className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50"
+        >
+          Cancel
+        </button>
+      </div>
+    )
+  }
+  return (
+    <button
+      type="button"
+      disabled={destroying}
+      onClick={onAskConfirm}
+      aria-label={`Destroy sandbox ${label}`}
+      className="inline-flex items-center gap-1 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+    >
+      <Trash2 className="h-3 w-3" />
+      {session.status === 'failed' ? 'Retry destroy' : 'Destroy'}
+    </button>
+  )
+}
+
 function SessionsTable({
   sessions,
   destroyingId,
+  confirmingId,
+  onAskConfirm,
+  onCancelConfirm,
   onDestroy,
 }: {
   sessions: SandboxSessionView[]
   destroyingId: string | null
+  confirmingId: string | null
+  onAskConfirm: (sessionId: string) => void
+  onCancelConfirm: () => void
   onDestroy: (sessionId: string) => void
 }) {
   if (sessions.length === 0) {
@@ -126,7 +186,7 @@ function SessionsTable({
   return (
     <div className="space-y-2">
       {sessions.map((s) => {
-        const active = ACTIVE_STATUSES.has(s.status)
+        const destroyable = DESTROYABLE_STATUSES.has(s.status)
         return (
           <div
             key={s.session_id}
@@ -154,23 +214,31 @@ function SessionsTable({
                 {s.expires_at && <span>Expires {formatRelative(s.expires_at)}</span>}
               </div>
             </div>
-            {active && (
-              <button
-                type="button"
-                disabled={destroyingId === s.session_id}
-                onClick={() => onDestroy(s.session_id)}
-                aria-label={`Destroy sandbox ${s.task_id || s.session_id.slice(0, 8)}`}
-                className="inline-flex items-center gap-1 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
-              >
-                <Trash2 className="h-3 w-3" />
-                {destroyingId === s.session_id ? 'Destroying…' : 'Destroy'}
-              </button>
+            {destroyable && (
+              <DestroyControl
+                session={s}
+                destroying={destroyingId === s.session_id}
+                confirming={confirmingId === s.session_id}
+                onAskConfirm={() => onAskConfirm(s.session_id)}
+                onCancelConfirm={onCancelConfirm}
+                onConfirm={() => onDestroy(s.session_id)}
+              />
             )}
           </div>
         )
       })}
     </div>
   )
+}
+
+function auditRefsLabel(meta: Record<string, unknown> | undefined): string | null {
+  if (!meta) return null
+  if (typeof meta.ref === 'string' && meta.ref) return meta.ref
+  if (Array.isArray(meta.refs)) {
+    const names = meta.refs.filter((r): r is string => typeof r === 'string' && Boolean(r))
+    if (names.length > 0) return names.join(', ')
+  }
+  return null
 }
 
 function AuditTrail({ audits }: { audits: SandboxAuditView[] }) {
@@ -189,8 +257,9 @@ function AuditTrail({ audits }: { audits: SandboxAuditView[] }) {
       </summary>
       <ul className="mt-2 space-y-1.5 border-t border-border/60 pt-2">
         {audits.slice(0, 10).map((evt) => {
-          const ref = typeof evt.metadata?.ref === 'string' ? evt.metadata.ref : null
+          const refsLabel = auditRefsLabel(evt.metadata)
           const repo = typeof evt.metadata?.repo === 'string' ? evt.metadata.repo : null
+          const statusCode = typeof evt.metadata?.status === 'number' ? evt.metadata.status : null
           return (
             <li key={evt.id} className="flex items-start justify-between gap-3 py-0.5">
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -201,8 +270,13 @@ function AuditTrail({ audits }: { audits: SandboxAuditView[] }) {
                     <XCircle className="h-3 w-3 shrink-0 text-destructive" aria-label="Denied" />
                   )}
                   <span className="shrink-0 font-mono text-[11px] font-medium text-foreground">{evt.action}</span>
+                  {statusCode !== null && (
+                    <span className="shrink-0 rounded bg-muted px-1 py-0.2 font-mono text-[10px] text-muted-foreground">
+                      HTTP {statusCode}
+                    </span>
+                  )}
                   {repo && <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{repo}</span>}
-                  {ref && <span className="shrink-0 font-mono text-[11px] text-muted-foreground">({ref})</span>}
+                  {refsLabel && <span className="shrink-0 font-mono text-[11px] text-muted-foreground">({refsLabel})</span>}
                 </div>
                 {evt.error_message && (
                   <p className="break-words pl-5 text-[11px] text-destructive/90">{evt.error_message}</p>
@@ -226,6 +300,7 @@ export function CodingSandboxesSection() {
   const [includeInactive, setIncludeInactive] = useState(false)
   const [loading, setLoading] = useState(false)
   const [destroyingId, setDestroyingId] = useState<string | null>(null)
+  const [confirmingId, setConfirmingId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const reqSeq = useRef(0)
 
@@ -254,21 +329,24 @@ export function CodingSandboxesSection() {
 
   const handleDestroy = async (sessionId: string) => {
     setDestroyingId(sessionId)
+    setConfirmingId(null)
     setNotice(null)
     try {
       await apiClient.delete(`/api/sandboxes/${encodeURIComponent(sessionId)}`)
       setNotice(`Destroyed sandbox session ${sessionId.slice(0, 8)} and revoked its Git Proxy grants.`)
-      await refresh(includeInactive, true)
     } catch (err: unknown) {
       setNotice(err instanceof Error ? err.message : 'Failed to destroy sandbox session.')
     } finally {
       setDestroyingId(null)
+      await refresh(includeInactive, true)
     }
   }
 
   const driverReady = status.allows_coding_sandboxes && status.registered_drivers.length > 0 && status.runner_configured
   const driverLabel = status.registered_drivers.join(', ') || status.default_driver || 'None registered'
-  const imagesLabel = status.allowed_images.length > 0 ? status.allowed_images.join(', ') : 'Any configured image'
+  const imagesLabel = status.allowed_images.length > 0 ? status.allowed_images.join(', ') : 'Enforced by the runner'
+  const policyDetail =
+    status.policy_plane_mode === 'on' ? 'Enforcing all tool approvals' : 'Sandbox tools always ask for approval'
 
   return (
     <section aria-label="Coding Sandboxes" className="space-y-4 rounded-xl border border-border bg-card p-5">
@@ -320,8 +398,8 @@ export function CodingSandboxesSection() {
         <StatusTile
           label="Policy Plane"
           value={status.policy_plane_mode.toUpperCase()}
-          ok={status.policy_plane_mode === 'on'}
-          detail={status.policy_plane_mode === 'on' ? 'Enforcing tool approvals' : 'Not enforcing approvals'}
+          ok
+          detail={policyDetail}
         />
         <StatusTile
           label="Git Branch-Guard Proxy"
@@ -332,7 +410,7 @@ export function CodingSandboxesSection() {
         <StatusTile
           label="Quotas & Images"
           value={`Max ${status.max_concurrent_per_workspace} · TTL ${formatTtl(status.max_ttl_seconds)}`}
-          ok={status.allowed_images.length > 0}
+          ok
           detail={imagesLabel}
         />
       </div>
@@ -341,7 +419,14 @@ export function CodingSandboxesSection() {
         <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
           {includeInactive ? `Recent Sessions (${status.sessions.length})` : `Active Sandboxes (${status.sessions.length})`}
         </h3>
-        <SessionsTable sessions={status.sessions} destroyingId={destroyingId} onDestroy={(id) => void handleDestroy(id)} />
+        <SessionsTable
+          sessions={status.sessions}
+          destroyingId={destroyingId}
+          confirmingId={confirmingId}
+          onAskConfirm={setConfirmingId}
+          onCancelConfirm={() => setConfirmingId(null)}
+          onDestroy={(id) => void handleDestroy(id)}
+        />
       </div>
 
       <AuditTrail audits={status.recent_audits} />

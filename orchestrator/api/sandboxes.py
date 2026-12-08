@@ -23,12 +23,36 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.credentials import Credential, CredentialAuditLog
-from core.models.sandbox_sessions import SandboxSession
+from core.models.sandbox_sessions import STATUS_FAILED, SandboxSession
 from services.sandbox.manager import SandboxManager, registered_sandbox_drivers
 
 router = APIRouter(prefix="/api/sandboxes", tags=["sandboxes"])
 
-_SAFE_AUDIT_META_KEYS = frozenset({"session_id", "driver", "image_ref", "repo", "branch", "ref", "final_status"})
+_SAFE_AUDIT_META_KEYS = frozenset({
+    "session_id", "driver", "image_ref", "repo", "branch", "ref", "status", "final_status",
+})
+
+
+def _extract_ref_names(raw_refs: Any) -> List[str]:
+    """Return string ref names only from a push audit's ``refs`` list."""
+    if not isinstance(raw_refs, list):
+        return []
+    names: List[str] = []
+    for item in raw_refs:
+        ref_name = item.get("ref") if isinstance(item, dict) else item
+        if isinstance(ref_name, str) and ref_name.strip():
+            names.append(ref_name.strip())
+    return names
+
+
+def _safe_audit_metadata(meta: Any) -> Dict[str, Any]:
+    if not isinstance(meta, dict):
+        return {}
+    safe_meta: Dict[str, Any] = {k: meta[k] for k in _SAFE_AUDIT_META_KEYS if k in meta}
+    refs = _extract_ref_names(meta.get("refs"))
+    if refs:
+        safe_meta["refs"] = refs
+    return safe_meta
 
 
 def _parse_allowed_images() -> List[str]:
@@ -71,14 +95,12 @@ def _recent_sandbox_audits(db: Session, workspace_id: UUID, limit: int = 20) -> 
     )
     out: List[Dict[str, Any]] = []
     for row in rows:
-        meta = row.audit_metadata if isinstance(row.audit_metadata, dict) else {}
-        safe_meta = {k: meta[k] for k in _SAFE_AUDIT_META_KEYS if k in meta}
         out.append({
             "id": row.id,
             "action": row.action,
             "success": bool(row.success),
             "error_message": row.error_message,
-            "metadata": safe_meta,
+            "metadata": _safe_audit_metadata(row.audit_metadata),
             "created_at": row.created_at.isoformat() if row.created_at else None,
         })
     return out
@@ -129,12 +151,23 @@ async def destroy_sandbox_session(
     if ctx.workspace_id is None:
         raise HTTPException(status_code=400, detail="Workspace context required.")
     try:
-        UUID(str(session_id))
+        sid = UUID(str(session_id))
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="Invalid sandbox session_id.") from exc
     destroyed = await SandboxManager().destroy_session(
         db, workspace_id=ctx.workspace_id, session_id=session_id,
     )
     if not destroyed:
+        ws_uuid = ctx.workspace_id if isinstance(ctx.workspace_id, UUID) else UUID(str(ctx.workspace_id))
+        row = (
+            db.query(SandboxSession)
+            .filter(SandboxSession.id == sid, SandboxSession.workspace_id == ws_uuid)
+            .first()
+        )
+        if row is not None and row.status == STATUS_FAILED:
+            raise HTTPException(
+                status_code=502,
+                detail="Destroy failed; Git Proxy grants were revoked and teardown will be retried.",
+            )
         raise HTTPException(status_code=404, detail="Sandbox session not found or already inactive.")
     return {"destroyed": True, "session_id": session_id}

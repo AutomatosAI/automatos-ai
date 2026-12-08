@@ -138,10 +138,51 @@ async def test_destroy_sandbox_session_rejects_bad_uuid():
 @pytest.mark.asyncio
 async def test_destroy_sandbox_session_returns_404_when_missing():
     sid = str(uuid4())
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = None
     with patch("api.sandboxes.SandboxManager.destroy_session", new=AsyncMock(return_value=False)):
         with pytest.raises(HTTPException) as exc:
-            await destroy_sandbox_session(sid, ctx=_ctx(), db=MagicMock())
+            await destroy_sandbox_session(sid, ctx=_ctx(), db=db)
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_destroy_sandbox_session_returns_502_when_teardown_failed():
+    sid = str(uuid4())
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(status="failed")
+    with patch("api.sandboxes.SandboxManager.destroy_session", new=AsyncMock(return_value=False)):
+        with pytest.raises(HTTPException) as exc:
+            await destroy_sandbox_session(sid, ctx=_ctx(), db=db)
+    assert exc.value.status_code == 502
+    assert "retried" in exc.value.detail
+
+
+def test_recent_sandbox_audits_keeps_push_ref_names_and_status():
+    now = datetime(2026, 12, 7, 23, 20, tzinfo=timezone.utc)
+    audit_row = SimpleNamespace(
+        id=43,
+        action="git_proxy_push",
+        success=True,
+        error_message=None,
+        audit_metadata={
+            "repo": "acme/demo-webapp",
+            "status": 200,
+            "refs": [{"ref": "refs/heads/automatos/task-101-fix", "old_oid": "0000", "new_oid": "abcd"}],
+            "shallow_count": 0,
+        },
+        created_at=now,
+    )
+    db = MagicMock()
+    db.query.return_value.join.return_value.filter.return_value.order_by.return_value.limit.return_value.all.return_value = [
+        audit_row,
+    ]
+    rows = _recent_sandbox_audits(db, uuid4(), limit=10)
+    assert rows[0]["metadata"] == {
+        "repo": "acme/demo-webapp",
+        "status": 200,
+        "refs": ["refs/heads/automatos/task-101-fix"],
+    }
 
 
 @pytest.mark.asyncio
@@ -218,6 +259,26 @@ def test_unwrap_sandbox_call_handles_platform_execute_wrapper():
     assert wrapped is not None
     assert wrapped[0] == "sandbox_create"
     assert wrapped[1]["parameters"] == {"repo": "acme/demo-webapp", "task_id": "T-1"}
+
+    empty_params = _unwrap_sandbox_call(
+        "platform_execute",
+        {
+            "tool_name": "platform_execute",
+            "parameters": {"action": "sandbox_create", "params": {}, "repo": "acme/demo-webapp", "task_id": "T-2"},
+        },
+    )
+    assert empty_params is not None
+    assert empty_params[1]["parameters"] == {"repo": "acme/demo-webapp", "task_id": "T-2"}
+
+    merged = _unwrap_sandbox_call(
+        "platform_execute",
+        {
+            "tool_name": "platform_execute",
+            "parameters": {"action": "sandbox_create", "params": {"repo": "acme/demo-webapp"}, "task_id": "T-3"},
+        },
+    )
+    assert merged is not None
+    assert merged[1]["parameters"] == {"repo": "acme/demo-webapp", "task_id": "T-3"}
 
     other = _unwrap_sandbox_call(
         "platform_execute",
