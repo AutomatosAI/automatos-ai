@@ -23,10 +23,18 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.credentials import Credential, CredentialAuditLog
-from core.models.sandbox_sessions import STATUS_FAILED, SandboxSession
+from core.models.sandbox_sessions import (
+    STATUS_ACTIVE,
+    STATUS_DESTROYING,
+    STATUS_FAILED,
+    STATUS_PROVISIONING,
+    SandboxSession,
+)
 from services.sandbox.manager import SandboxManager, registered_sandbox_drivers
 
 router = APIRouter(prefix="/api/sandboxes", tags=["sandboxes"])
+
+_PANEL_ACTIVE_STATUSES = (STATUS_ACTIVE, STATUS_PROVISIONING, STATUS_DESTROYING, STATUS_FAILED)
 
 _SAFE_AUDIT_META_KEYS = frozenset({
     "session_id", "driver", "image_ref", "repo", "branch", "ref", "status", "final_status",
@@ -122,7 +130,11 @@ def get_sandbox_status(
         or str(getattr(config, "SANDBOX_K8S_RUNNER_URL", "") or "").strip()
     )
     rows = SandboxManager().list_sessions(
-        db, workspace_id=ctx.workspace_id, include_inactive=include_inactive, limit=25,
+        db,
+        workspace_id=ctx.workspace_id,
+        include_inactive=include_inactive,
+        statuses=None if include_inactive else _PANEL_ACTIVE_STATUSES,
+        limit=25,
     )
     return {
         "allows_coding_sandboxes": bool(caps.allows_coding_sandboxes),

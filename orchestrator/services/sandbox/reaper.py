@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from core.jobs.registry import job_handler
 from core.models.sandbox_sessions import (
     STATUS_ACTIVE,
+    STATUS_DESTROYING,
     STATUS_EXPIRED,
     STATUS_FAILED,
     STATUS_PROVISIONING,
@@ -44,7 +45,10 @@ async def reap_expired_sessions(
             or_(
                 and_(SandboxSession.status == STATUS_ACTIVE, SandboxSession.expires_at <= cutoff),
                 SandboxSession.status == STATUS_FAILED,
-                and_(SandboxSession.status == STATUS_PROVISIONING, SandboxSession.created_at <= prov_cutoff),
+                and_(
+                    SandboxSession.status.in_((STATUS_PROVISIONING, STATUS_DESTROYING)),
+                    SandboxSession.created_at <= prov_cutoff,
+                ),
             )
         )
         .all()

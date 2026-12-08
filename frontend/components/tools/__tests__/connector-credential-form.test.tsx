@@ -57,4 +57,13 @@ describe('ConnectorCredentialForm', () => {
     expect(screen.getByLabelText('Client Certificate (PEM)')).toBeInTheDocument()
     expect(screen.getByLabelText('Client Private Key (PEM)')).toBeInTheDocument()
   })
+
+  it('does not toggle key masking when clicking the Private Key label text', () => {
+    render(<ConnectorCredentialForm onCreated={vi.fn()} onCancel={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Show key' })).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Private Key (PEM)'))
+    expect(screen.getByRole('button', { name: 'Show key' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show key' }))
+    expect(screen.getByRole('button', { name: 'Hide key' })).toBeInTheDocument()
+  })
 })

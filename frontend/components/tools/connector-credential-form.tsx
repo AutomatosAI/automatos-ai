@@ -120,15 +120,16 @@ function CredentialFieldInput({
 }) {
   const [revealed, setRevealed] = useState(false)
   const fullWidth = field.kind === 'textarea'
+  const inputId = `connector-field-${field.key}`
   const maskStyle =
     field.secret && !revealed ? ({ WebkitTextSecurity: 'disc' } as CSSProperties) : undefined
   return (
-    <label className={`space-y-1 ${fullWidth ? 'sm:col-span-2' : ''}`}>
-      <span className="flex items-center justify-between font-medium text-foreground">
-        <span>
+    <div className={`space-y-1 ${fullWidth ? 'sm:col-span-2' : ''}`}>
+      <div className="flex items-center justify-between font-medium text-foreground">
+        <label htmlFor={inputId}>
           {field.label}
           {field.required && <span className="text-destructive"> *</span>}
-        </span>
+        </label>
         {field.secret && (
           <button
             type="button"
@@ -138,9 +139,10 @@ function CredentialFieldInput({
             {revealed ? 'Hide key' : 'Show key'}
           </button>
         )}
-      </span>
+      </div>
       {field.kind === 'textarea' ? (
         <textarea
+          id={inputId}
           aria-label={field.label}
           rows={3}
           required={field.required}
@@ -154,6 +156,7 @@ function CredentialFieldInput({
         />
       ) : field.kind === 'select' ? (
         <select
+          id={inputId}
           aria-label={field.label}
           value={value || field.defaultValue || ''}
           onChange={(e) => onChange(e.target.value)}
@@ -167,6 +170,7 @@ function CredentialFieldInput({
         </select>
       ) : (
         <input
+          id={inputId}
           aria-label={field.label}
           type={field.kind}
           required={field.required}
@@ -177,7 +181,7 @@ function CredentialFieldInput({
           className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
         />
       )}
-    </label>
+    </div>
   )
 }
 

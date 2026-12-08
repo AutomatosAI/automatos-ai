@@ -63,7 +63,7 @@ export interface SandboxStatusView {
   recent_audits: SandboxAuditView[]
 }
 
-const DESTROYABLE_STATUSES = new Set(['active', 'provisioning', 'failed'])
+const DESTROYABLE_STATUSES = new Set(['active', 'provisioning', 'destroying', 'failed'])
 
 function isSandboxStatus(value: unknown): value is SandboxStatusView {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
@@ -156,7 +156,7 @@ function DestroyControl({
       className="inline-flex items-center gap-1 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
     >
       <Trash2 className="h-3 w-3" />
-      {session.status === 'failed' ? 'Retry destroy' : 'Destroy'}
+      {session.status === 'failed' || session.status === 'destroying' ? 'Retry destroy' : 'Destroy'}
     </button>
   )
 }
