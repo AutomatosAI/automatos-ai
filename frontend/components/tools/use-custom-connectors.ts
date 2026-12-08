@@ -85,6 +85,19 @@ function useBusyRunner(setBusy: (b: boolean) => void) {
   }
 }
 
+function useConnectionTester(refresh: () => Promise<void>, setStatusMsg: (m: string | null) => void) {
+  const [testingCredId, setTestingCredId] = useState<number | null>(null)
+  const handleTestConnection = (conn: ConnectorConnectionView) => {
+    setTestingCredId(conn.id)
+    setStatusMsg(null)
+    return executeConnectionTest(conn)
+      .then((msg) => { setStatusMsg(msg); return refresh() })
+      .catch((err: unknown) => setStatusMsg(err instanceof Error ? err.message : `Failed to test "${conn.name}"`))
+      .finally(() => setTestingCredId(null))
+  }
+  return { testingCredId, handleTestConnection }
+}
+
 export function useCustomConnectors() {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [packs, setPacks] = useState<InstalledPackView[]>([])
@@ -92,7 +105,6 @@ export function useCustomConnectors() {
   const [starters, setStarters] = useState<StarterPackView[]>([])
   const [showEditor, setShowEditor] = useState(false)
   const [showNewConnection, setShowNewConnection] = useState(false)
-  const [testingCredId, setTestingCredId] = useState<number | null>(null)
   const [packJson, setPackJson] = useState('')
   const [selectedCredId, setSelectedCredId] = useState('')
   const [agentIdsInput, setAgentIdsInput] = useState('')
@@ -109,6 +121,7 @@ export function useCustomConnectors() {
   }, [])
 
   useEffect(() => { void refresh() }, [refresh])
+  const { testingCredId, handleTestConnection } = useConnectionTester(refresh, setStatusMsg)
 
   const handleInstall = () => withBusy(async () => {
     setStatusMsg(null)
@@ -131,14 +144,6 @@ export function useCustomConnectors() {
     try { setDryRunOutput(await executePackDryRun(pack, dryRunArgs)) }
     catch (err: unknown) { setDryRunOutput(err instanceof Error ? err.message : 'Dry-run failed') }
   })
-
-  const handleTestConnection = (conn: ConnectorConnectionView) => {
-    setTestingCredId(conn.id); setStatusMsg(null)
-    return executeConnectionTest(conn)
-      .then((msg) => { setStatusMsg(msg); return refresh() })
-      .catch((err: unknown) => setStatusMsg(err instanceof Error ? err.message : `Failed to test "${conn.name}"`))
-      .finally(() => setTestingCredId(null))
-  }
 
   return {
     available, packs, connections, starters, showEditor, setShowEditor,
