@@ -132,7 +132,7 @@ async def fetch(url: str, *, max_bytes: int, timeout_seconds: float) -> bytes:
     again, and at most ``max_bytes``. :class:`FileOutputError` otherwise."""
     try:
         for _ in range(MAX_REDIRECTS + 1):
-            target = await resolve_outbound_async(url, enforce_switch=False)
+            target = await resolve_outbound_async(url, purpose="fetch", enforce_switch=False)
             if not target.ok:
                 # The reason names what the host resolved to: the server log only.
                 logger.warning("[SocialsMedia] refused a tool's file link %s: %s", url[:120], target.reason)

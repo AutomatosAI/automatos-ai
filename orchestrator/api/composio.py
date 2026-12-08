@@ -42,9 +42,17 @@ from core.routing.ingestors.jira_trigger import JiraTriggerIngestor
 from services import webhook_dedup
 from config import config
 
+from core.composio.gate import require_composio_allowed
+
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/composio", tags=["Composio"])
+
+def _require_composio_route() -> None:
+    """PRD-295 S0.1: refuse Composio routes when ``calls_composio`` is off."""
+    require_composio_allowed()
+
+
+router = APIRouter(prefix="/api/composio", tags=["Composio"], dependencies=[Depends(_require_composio_route)])
 SUBSCRIPTION_NOT_FOUND = "Subscription not found"
 
 

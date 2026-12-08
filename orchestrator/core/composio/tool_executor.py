@@ -417,6 +417,16 @@ class ComposioToolExecutor:
         """
         start_time = time.time()
 
+        from core.composio.gate import composio_disabled_reason
+
+        disabled_reason = composio_disabled_reason()
+        if disabled_reason is not None:
+            return {
+                "success": False,
+                "error": disabled_reason,
+                "action": str(action or "").strip(),
+            }
+
         # Normalize action and derive app name
         action = str(action or "").strip()
         if not action:

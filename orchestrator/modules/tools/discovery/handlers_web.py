@@ -110,7 +110,7 @@ def _pinned_request(client: httpx.AsyncClient, url: str, target: OutboundTarget)
 async def _resolve(url: str) -> OutboundTarget:
     # System DNS is blocking; keep it off the event loop, and bounded — a
     # resolver that never answers is a refusal (RESOLVE_TIMEOUT_SECONDS).
-    return await resolve_outbound_async(url)
+    return await resolve_outbound_async(url, purpose="fetch")
 
 
 @dataclass(frozen=True)

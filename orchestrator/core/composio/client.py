@@ -1313,6 +1313,10 @@ _client_instance: Optional[ComposioClient] = None
 def get_composio_client() -> ComposioClient:
     """Get or create the Composio client singleton (one, even when several
     lookup threads ask at once: F105)."""
+    from core.composio.gate import COMPOSIO_DISABLED_MESSAGE, composio_allowed
+
+    if not composio_allowed():
+        raise RuntimeError(COMPOSIO_DISABLED_MESSAGE)
     global _client_instance
     if _client_instance is None:
         with _client_lock:
@@ -1344,6 +1348,10 @@ _availability: Optional[Tuple[bool, Optional[str]]] = None
 
 
 def _probe_composio_availability() -> Tuple[bool, Optional[str]]:
+    from core.composio.gate import COMPOSIO_DISABLED_MESSAGE, composio_allowed
+
+    if not composio_allowed():
+        return False, COMPOSIO_DISABLED_MESSAGE
     if not config.COMPOSIO_API_KEY:
         return False, COMPOSIO_UNAVAILABLE_NO_KEY
     if find_spec(COMPOSIO_SDK_PACKAGE) is None:
@@ -1352,6 +1360,10 @@ def _probe_composio_availability() -> Tuple[bool, Optional[str]]:
 
 
 def _composio_availability() -> Tuple[bool, Optional[str]]:
+    from core.composio.gate import COMPOSIO_DISABLED_MESSAGE, composio_allowed
+
+    if not composio_allowed():
+        return False, COMPOSIO_DISABLED_MESSAGE
     global _availability
     if _availability is None:
         _availability = _probe_composio_availability()

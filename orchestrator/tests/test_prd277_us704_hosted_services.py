@@ -83,10 +83,11 @@ from tests.test_prd277_enterprise_start_up import (  # noqa: E402,F401  (the rel
     _restore_config_module,
 )
 
-REVOCATIONS, SYNC, ITEMS = (editions.HOSTED_SERVICE_SETTINGS[field] for field in (
-    "calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items"))
-SETTINGS = (REVOCATIONS, SYNC, ITEMS)
-FIELDS = ("calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items")
+REVOCATIONS, SYNC, ITEMS, COMPOSIO = (editions.HOSTED_SERVICE_SETTINGS[field] for field in (
+    "calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items", "calls_composio"))
+SETTINGS = (REVOCATIONS, SYNC, ITEMS, COMPOSIO)
+FIELDS = ("calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items", "calls_composio")
+AUTOMATOS_CLOUD_FIELDS = ("calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items")
 FEED_URL = "https://feed.example.test/api/themes/revocations"
 CLOUD = "https://cloud.example.test"
 WS = uuid.uuid4()
@@ -104,8 +105,8 @@ GARBAGE = dict.fromkeys(SETTINGS, MARKER)
 
 
 def _switch(monkeypatch, edition, **values):
-    """``edition`` with each named setting set (``revocations``, ``sync``, ``items``), the rest ``false``."""
-    named = {"revocations": REVOCATIONS, "sync": SYNC, "items": ITEMS}
+    """``edition`` with each named setting set (``revocations``, ``sync``, ``items``, ``composio``), the rest ``false``."""
+    named = {"revocations": REVOCATIONS, "sync": SYNC, "items": ITEMS, "composio": COMPOSIO}
     monkeypatch.setattr(config, "AUTH_EDITION", edition)
     for key, setting in named.items():
         monkeypatch.setattr(config, setting, values.get(key, "false"))
@@ -204,7 +205,9 @@ def test_local_and_saas_ignore_the_settings(monkeypatch, edition, settings):
 
 def test_local_calls_each_service_and_saas_calls_none():
     local, saas = editions.capabilities_for("local"), editions.capabilities_for("saas")
-    assert all(getattr(local, field) for field in FIELDS) and not any(getattr(saas, field) for field in FIELDS)
+    assert all(getattr(local, field) for field in FIELDS)
+    assert not any(getattr(saas, field) for field in AUTOMATOS_CLOUD_FIELDS)
+    assert saas.calls_composio is True
     assert saas.hosts_automatos_cloud and not local.hosts_automatos_cloud
 
 

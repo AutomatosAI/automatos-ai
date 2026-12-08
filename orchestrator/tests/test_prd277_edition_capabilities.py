@@ -40,6 +40,7 @@ TRUTH_TABLE = {
         "calls_theme_revocations": True,
         "calls_cloud_sync": True,
         "calls_cloud_items": True,
+        "calls_composio": True,
         "hosted_services_by_setting": False,
         "push_needs_consent": True,
         "operator_is_user": True,
@@ -74,6 +75,7 @@ TRUTH_TABLE = {
         "calls_theme_revocations": False,
         "calls_cloud_sync": False,
         "calls_cloud_items": False,
+        "calls_composio": True,
         "hosted_services_by_setting": False,
         "push_needs_consent": False,
         "operator_is_user": False,
@@ -108,6 +110,7 @@ TRUTH_TABLE = {
         "calls_theme_revocations": False,               # D-12, US-704: off until the operator switches it on
         "calls_cloud_sync": False,                      # D-12, US-704
         "calls_cloud_items": False,                     # D-12, US-704
+        "calls_composio": False,                        # PRD-295 D1: off until ENTERPRISE_CALLS_COMPOSIO=true
         "hosted_services_by_setting": True,             # D-12, US-704: each one is its own setting
         "push_needs_consent": True,                     # G-1
         "operator_is_user": False,                      # G-2
@@ -149,6 +152,8 @@ SAAS_TRUE = (
 ENTERPRISE_ONLY = ("issues_sessions", "hosted_services_by_setting", "agent_http_own_hosts_only",
                    "device_pairing_by_setting", "api_on_public_address", "requires_verified_database_tls",
                    "device_tokens_age_out", "page_changes_need_approval")
+# Capabilities True on both local and saas, off by default in enterprise (PRD-295 D1).
+NON_ENTERPRISE_TRUE = ("calls_composio",)
 
 
 @pytest.mark.parametrize("edition", ["local", "saas", "enterprise"])
@@ -165,9 +170,11 @@ def test_enterprise_never_has_the_operator_and_never_bills():
 
 def test_the_boolean_lists_cover_every_boolean_capability():
     booleans = {f.name for f in dataclasses.fields(EditionCapabilities) if f.type in (bool, "bool")}
-    assert booleans == set(LOCAL_TRUE) | set(SAAS_TRUE) | set(ENTERPRISE_ONLY)
-    assert not set(LOCAL_TRUE) & set(SAAS_TRUE)
-    assert not (set(LOCAL_TRUE) | set(SAAS_TRUE)) & set(ENTERPRISE_ONLY)
+    sets = (set(LOCAL_TRUE), set(SAAS_TRUE), set(ENTERPRISE_ONLY), set(NON_ENTERPRISE_TRUE))
+    assert booleans == set().union(*sets)
+    for i, left in enumerate(sets):
+        for right in sets[i + 1:]:
+            assert not (left & right)
 
 
 def test_exactly_local_saas_and_enterprise_have_rows():
@@ -233,6 +240,8 @@ def test_capabilities_match_todays_edition_comparisons(monkeypatch, edition):
         assert getattr(caps, name) is (config.AUTH_EDITION == "saas"), name
     for name in ENTERPRISE_ONLY:
         assert getattr(caps, name) is False, name
+    for name in NON_ENTERPRISE_TRUE:
+        assert getattr(caps, name) is True, name
 
 
 def test_only_enterprise_issues_sessions():

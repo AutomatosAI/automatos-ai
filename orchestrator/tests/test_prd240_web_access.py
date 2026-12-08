@@ -142,29 +142,29 @@ def test_denylist_is_suffix_matched(monkeypatch):
 
 def test_resolve_outbound_order_and_pinning(monkeypatch, web_on):
     monkeypatch.setattr(config, "WEB_ACCESS_DENY", ("blocked.test",))
-    t = wa.resolve_outbound("https://docs.python.org/3/")
+    t = wa.resolve_outbound("https://docs.python.org/3/", purpose="fetch")
     assert t.ok and t.host == "docs.python.org" and t.ip == PUBLIC_IP and t.port == 443 and t.scheme == "https"
-    assert wa.resolve_outbound("http://docs.python.org/").port == 80
-    ok, reason, _ = wa.validate_outbound_url("ftp://docs.python.org/x")
+    assert wa.resolve_outbound("http://docs.python.org/", purpose="fetch").port == 80
+    ok, reason, _ = wa.validate_outbound_url("ftp://docs.python.org/x", purpose="fetch")
     assert not ok and "http" in reason
-    ok, reason, _ = wa.validate_outbound_url("https://www.blocked.test/page")
+    ok, reason, _ = wa.validate_outbound_url("https://www.blocked.test/page", purpose="fetch")
     assert not ok and "WEB_ACCESS_DENY" in reason
-    ok, reason, _ = wa.validate_outbound_url("http://postgres:5432/")
+    ok, reason, _ = wa.validate_outbound_url("http://postgres:5432/", purpose="fetch")
     assert not ok and "blocked range" in reason
-    assert not wa.validate_outbound_url("http://host.docker.internal/")[0]
-    assert not wa.validate_outbound_url("http://localhost:8000/")[0]
+    assert not wa.validate_outbound_url("http://host.docker.internal/", purpose="fetch")[0]
+    assert not wa.validate_outbound_url("http://localhost:8000/", purpose="fetch")[0]
 
 
 def test_switch_off_refuses_before_resolving(monkeypatch, web_off):
     calls: List[str] = []
     monkeypatch.setattr(wa, "_getaddrinfo", lambda *a, **k: calls.append(a) or [(2, 1, 6, "", (PUBLIC_IP, 443))])
-    ok, reason, _ = wa.validate_outbound_url("https://example.org/")
+    ok, reason, _ = wa.validate_outbound_url("https://example.org/", purpose="fetch")
     assert not ok and "WEB_ACCESS=off" in reason
     assert calls == []
 
 
 def test_private_ranges_are_refused_even_with_an_empty_denylist(monkeypatch, web_on):
-    ok, reason, _ = wa.validate_outbound_url("http://169.254.169.254/latest/meta-data/")
+    ok, reason, _ = wa.validate_outbound_url("http://169.254.169.254/latest/meta-data/", purpose="fetch")
     assert not ok and "blocked range" in reason
 
 
@@ -172,18 +172,18 @@ def test_a_name_with_one_private_answer_among_public_ones_is_refused(monkeypatch
     def split_horizon(host, port, proto=None):
         return [(2, 1, 6, "", (PUBLIC_IP, port)), (2, 1, 6, "", ("10.1.1.1", port))]
     monkeypatch.setattr(wa, "_getaddrinfo", split_horizon)
-    assert not wa.resolve_outbound("https://rebind.test/").ok
+    assert not wa.resolve_outbound("https://rebind.test/", purpose="fetch").ok
 
 
 def test_malformed_port_and_failed_dns_are_refusals_not_exceptions(monkeypatch, web_on):
-    ok, reason, _ = wa.validate_outbound_url("http://example.com:abc/")
+    ok, reason, _ = wa.validate_outbound_url("http://example.com:abc/", purpose="fetch")
     assert not ok and "port" in reason.lower()
 
     def nxdomain(host, port, proto=None):
         import socket
         raise socket.gaierror("no such host")
     monkeypatch.setattr(wa, "_getaddrinfo", nxdomain)
-    ok, reason, _ = wa.validate_outbound_url("https://nope.invalid/")
+    ok, reason, _ = wa.validate_outbound_url("https://nope.invalid/", purpose="fetch")
     assert not ok and "DNS" in reason
 
 

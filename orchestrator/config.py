@@ -664,6 +664,9 @@ class Config:
         for h in (os.getenv("WEB_ACCESS_DENY", "") or "").split(",")
         if h.strip()
     )
+    # PRD-282 US-103/104 + PRD-295 D3: exact purpose=host:port private allowances
+    # (partner, model, mcp, git_proxy only; refused in saas).
+    OUTBOUND_PRIVATE_ALLOW: str = (os.getenv("OUTBOUND_PRIVATE_ALLOW") or "").strip()
     # Which engine answers web_search: auto = the first configured of
     # openrouter -> composio -> searxng. "off" disables search but not fetch.
     _WEB_SEARCH_PROVIDER_RAW = (os.getenv("WEB_SEARCH_PROVIDER", "auto") or "auto").strip().lower()
@@ -724,6 +727,7 @@ class Config:
     ENTERPRISE_CALLS_THEME_REVOCATIONS: str = (os.getenv("ENTERPRISE_CALLS_THEME_REVOCATIONS") or "false").strip().lower()
     ENTERPRISE_CALLS_CLOUD_SYNC: str = (os.getenv("ENTERPRISE_CALLS_CLOUD_SYNC") or "false").strip().lower()
     ENTERPRISE_CALLS_CLOUD_ITEMS: str = (os.getenv("ENTERPRISE_CALLS_CLOUD_ITEMS") or "false").strip().lower()
+    ENTERPRISE_CALLS_COMPOSIO: str = (os.getenv("ENTERPRISE_CALLS_COMPOSIO") or "false").strip().lower()
     # PRD-277 US-601, §5.10: whether phones pair in enterprise (on when unset; read as these three are).
     ENTERPRISE_DEVICE_PAIRING: str = (os.getenv("ENTERPRISE_DEVICE_PAIRING") or "true").strip().lower()
     # PRD-277 US-601: days a device token lives from its phone's last pairing or sign-in; enterprise only, 1 to 3650.
@@ -3159,6 +3163,14 @@ class Config:
                                       **self._install_model_env(),
                                       "FRONTEND_URL": self._FRONTEND_URL_FROM_ENV})
         check_database_tls(capabilities, {name: getattr(self, name) for name in DATABASE_TLS_START_UP_SETTINGS})
+        self._validate_outbound_private_allow(capabilities)
+
+    def _validate_outbound_private_allow(self, capabilities: object) -> None:
+        from core.security.outbound_allow import validate_outbound_private_allow
+        validate_outbound_private_allow(
+            self.OUTBOUND_PRIVATE_ALLOW,
+            allow_private=not getattr(capabilities, "hosts_automatos_cloud", False),
+        )
 
     def _require_sign_in_on_clerk_edition(self) -> None:
         """The hosted edition (``AUTH_EDITION=saas``, Clerk sign-in) starts only with

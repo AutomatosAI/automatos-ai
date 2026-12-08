@@ -416,6 +416,7 @@ async def _execute_step(
     from modules.tools.services.composio_tool_service import ComposioToolService
     from core.composio.tool_executor import resolve_file_uploads
     from core.composio.deny_list import composio_action_denial_async
+    from core.composio.gate import composio_allowed
     from core.composio.off_loop import ComposioLookupTimeout, composio_lookup
     from core.composio.post_gate import post_action_refusal
     from modules.agents.factory.agent_factory import AgentFactory
@@ -474,7 +475,8 @@ async def _execute_step(
     composio_timed_out = False
     lookup_agent_id = agent.id
     lookup_prompt = prompt_for_hints or clean_prompt
-    if not widget_turn():
+    _composio_enabled = composio_allowed()
+    if not widget_turn() and _composio_enabled:
         try:
             composio_result = await composio_lookup(
                 lambda session: ComposioToolService(session).get_tools_for_step(
@@ -497,7 +499,7 @@ async def _execute_step(
             f"[recipe_step] SDK search: strategy={composio_result.strategy} "
             f"actions={len(composio_result.action_set)} search_ms={composio_result.search_ms}"
         )
-    elif not widget_turn() and not composio_timed_out:
+    elif not widget_turn() and _composio_enabled and not composio_timed_out:
         # Fallback: existing hint service with composio_execute mega-tool
         if composio_result:
             composio_result.strategy = "hint_fallback"

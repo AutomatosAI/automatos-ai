@@ -140,7 +140,7 @@ def endpoint_refusal(url: str, guarded: Optional[bool] = None, *, noun: str = pr
         return f"The {noun} must start with https://."
     from core.security.web_access import resolve_outbound
 
-    target = resolve_outbound(url, enforce_switch=False)
+    target = resolve_outbound(url, purpose="model", enforce_switch=False)
     if target.ok:
         return None
     if general is None:

@@ -586,5 +586,5 @@ def test_the_url_fetch_uses_the_one_ssrf_decision_and_no_copy_of_it():
     assert "ip_address" not in source and "is_global" not in source
     assert lw.resolve_outbound_async is web_access.resolve_outbound_async
     assert lw.build_pinned_request is web_access.build_pinned_request
-    assert re.search(r"resolve_outbound_async\(\s*url,\s*enforce_switch=False\s*\)", source)
+    assert re.search(r'resolve_outbound_async\(\s*url,\s*purpose="fetch",\s*enforce_switch=False\s*\)', source)
     assert re.search(r"build_pinned_request\(\s*http,\s*\"GET\",\s*url,\s*target\s*\)", source)
