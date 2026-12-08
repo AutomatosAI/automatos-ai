@@ -864,7 +864,7 @@
 "tests/test_p2w0_memory_recall.py": 0.12,
 "tests/test_p2w0_playbook_failure_visibility.py": 0.09,
 "tests/test_p2w0_s8_vector_probe.py": 0.07,
-"tests/test_p2w0_service_imports_resolve.py": 42.1,
+"tests/test_p2w0_service_imports_resolve.py": 1.5,
 "tests/test_p2w0_telemetry_canary.py": 1.64,
 "tests/test_p2w0_telemetry_user_id.py": 0.68,
 "tests/test_p2w1_agent_skills_repair.py": 0.12,

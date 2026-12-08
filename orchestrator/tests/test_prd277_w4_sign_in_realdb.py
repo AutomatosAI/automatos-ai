@@ -678,7 +678,13 @@ def test_a_hook_that_refuses_ends_the_sign_in_and_keeps_no_person(install, monke
 
 
 def _browser_line(record) -> bool:
-    """The test's own browser (httpx in TestClient and in ``approve``) logging the address it opened."""
+    """The test's own browser (httpx/httpcore in TestClient and in ``approve``) logging requests."""
+    from core.monitoring.request_log_guard import REQUEST_LIBRARIES
+
+    if record.levelno < logging.WARNING and any(
+        record.name == lib or record.name.startswith(f"{lib}.") for lib in REQUEST_LIBRARIES
+    ):
+        return True
     message = record.getMessage()
     return record.name == "httpx" and (INSTALL in message or "/authorize?" in message)
 
