@@ -1,5 +1,5 @@
 {
-  "route_count": 1123,
+  "route_count": 1124,
   "routes": [
     {
       "method": "GET",
@@ -1008,6 +1008,10 @@
     {
       "method": "POST",
       "path": "/api/connectors/oauth/start"
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors/webhook"
     },
     {
       "method": "POST",

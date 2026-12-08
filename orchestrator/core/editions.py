@@ -195,6 +195,8 @@ class EditionCapabilities:
     calls_cloud_items: bool
     calls_composio: bool
     partner_writes: bool
+    core_pr_merge: bool
+    allows_autonomous_webhook_triggers: bool
     hosted_services_by_setting: bool
     push_needs_consent: bool
     operator_is_user: bool
@@ -233,6 +235,8 @@ _LOCAL = EditionCapabilities(
     calls_cloud_items=True,
     calls_composio=True,
     partner_writes=True,
+    core_pr_merge=True,
+    allows_autonomous_webhook_triggers=True,
     hosted_services_by_setting=False,
     push_needs_consent=True,
     operator_is_user=True,
@@ -271,6 +275,8 @@ _SAAS = EditionCapabilities(
     calls_cloud_items=False,
     calls_composio=True,
     partner_writes=True,
+    core_pr_merge=True,
+    allows_autonomous_webhook_triggers=True,
     hosted_services_by_setting=False,
     push_needs_consent=False,
     operator_is_user=False,
@@ -313,6 +319,8 @@ _ENTERPRISE = EditionCapabilities(
     calls_cloud_items=False,
     calls_composio=False,
     partner_writes=False,
+    core_pr_merge=False,
+    allows_autonomous_webhook_triggers=False,
     hosted_services_by_setting=True,
     push_needs_consent=True,
     operator_is_user=False,
@@ -474,7 +482,8 @@ def current() -> EditionCapabilities:
     hosted = with_hosted_service_settings(row, settings)
     paired = with_device_pairing_setting(hosted, getattr(config, DEVICE_PAIRING_SETTING, None))
     partner_writes = bool(getattr(config, "ENTERPRISE_PARTNER_WRITES_ENABLED", False))
-    return replace(paired, partner_writes=partner_writes)
+    core_pr_merge = bool(getattr(config, "ENTERPRISE_CORE_PR_MERGE_ENABLED", False))
+    return replace(paired, partner_writes=partner_writes, core_pr_merge=core_pr_merge)
 
 
 __all__ = [
