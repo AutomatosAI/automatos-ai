@@ -42,7 +42,7 @@ ARG MEDIA_ASSETS=fetch
 # PRD-262 US-007: Node.js 24 (LTS until April 2028) comes from the official image.
 # It gets its own stage so the tag@digest pin sits on a FROM line, which is the
 # only place an updater reads (it never reads a bare `COPY --from=<image>`).
-FROM node:24-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d AS node
+FROM node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS node
 
 # Node, stripped. The same stage, byte for byte, in services/workspace-worker/Dockerfile
 # and services/media-render/Dockerfile, so the two images share one node layer on a host.
@@ -58,14 +58,14 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # uv from its own image, in a named stage for the same reason (as the worker's, US-044).
-FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 
 # The media assets, fetched, at the paths the media assets image carries them
 # (scripts/ci/media_assets.py): /kokoro/<release>/<file> and /music/<id>.<ext>.
 # Kokoro v1.0 (Apache-2.0 weights) comes from its GitHub release. Every track in
 # music/manifest.json is fetched from its source URL and checked against its sha256
 # (media_render/music_build.py --fetch-only): a mismatch FAILS the build.
-FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 AS assets-fetch
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS assets-fetch
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends curl; \
@@ -88,7 +88,7 @@ FROM assets-${MEDIA_ASSETS} AS assets
 # (media_render/voices_build.py; about 14 MB less). The build fails if the
 # catalogue names a voice the upstream file lacks. SHA256SUMS describes the
 # upstream file, not the rewritten one, so it does not ship.
-FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 AS kokoro
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS kokoro
 COPY --link --from=assets /kokoro/model-files-v1.0/kokoro-v1.0.onnx /kokoro/model-files-v1.0/voices-v1.0.bin /opt/kokoro/
 COPY --link kokoro/SHA256SUMS /opt/kokoro/SHA256SUMS
 COPY --link media_render/voices.json media_render/voices_build.py /build/voices/
@@ -106,7 +106,7 @@ RUN cd /opt/kokoro && sha256sum -c SHA256SUMS \
 # checksum database. The js stage puts the binary where npm put its own and
 # fails the build unless esbuild's JavaScript API accepts it, which it does only
 # when the binary's version is the locked package's.
-FROM golang:1.26.10-trixie@sha256:fd9a91f0ece5664556f4851d06dce5e5b505a71166dffd385a03ba9d200b6983 AS esbuild
+FROM golang:1.26.11-trixie@sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d AS esbuild
 RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out go install -trimpath -buildvcs=false \
         -ldflags='-s -w -buildid=' github.com/evanw/esbuild/cmd/esbuild@v0.28.2 \
     && /out/esbuild --version
@@ -240,7 +240,7 @@ RUN set -eux; \
 #   library and cryptography's are stripped with the rest; c2pa and cryptography
 #   are imported and the SDK's version printed before the layer is kept, so a
 #   release that needs the deleted files, or a library the strip broke, fails here.
-FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 AS py
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS py
 COPY --from=uv /uv /usr/local/bin/uv
 COPY requirements.lock /opt/media-render/requirements.lock
 COPY media_render/espeak_build.py /opt/media-render/build/espeak_build.py
@@ -287,7 +287,7 @@ RUN python /opt/media-render/build/music_build.py /opt/media-render/build/manife
         --tracks /opt/media-render/assets/music \
     && chmod -R a+rX /opt/media-render/music
 
-FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 AS runtime
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
 
 # PRD-262 #22: the node binary stripped (about 20 MB of symbols). First on the base:
 # where the worker copies it the same way, a host with both images keeps one node
