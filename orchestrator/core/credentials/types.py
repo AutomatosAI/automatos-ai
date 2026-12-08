@@ -1266,7 +1266,156 @@ ALL_CREDENTIAL_TYPES = [
         },
         "is_system": True
     },
-    
+
+    # ========================================================================
+    # PRD-295 PLANE 1: IN-CORE AUTH DRIVERS (GITHUB APP & OAUTH2 PKCE)
+    # ========================================================================
+    {
+        "name": "github_app",
+        "display_name": "GitHub App",
+        "category": "development",
+        "icon": "git-branch",
+        "domain": "github.com",
+        "description": "Workspace-scoped GitHub App installation minting short-lived single-repo tokens (supports GitHub.com and GitHub Enterprise Server)",
+        "documentation_url": "https://docs.github.com/en/apps",
+        "schema_definition": [
+            {
+                "displayName": "App ID",
+                "name": "app_id",
+                "type": "string",
+                "required": True,
+                "description": "Numeric GitHub App ID"
+            },
+            {
+                "displayName": "Installation ID",
+                "name": "installation_id",
+                "type": "string",
+                "required": True,
+                "description": "Target GitHub App Installation ID"
+            },
+            {
+                "displayName": "Private Key (PEM)",
+                "name": "private_key_pem",
+                "type": "password",
+                "required": True,
+                "typeOptions": {"password": True},
+                "description": "RSA private key in PEM format used to sign short-lived RS256 App JWTs"
+            },
+            {
+                "displayName": "API Base URL",
+                "name": "api_base_url",
+                "type": "string",
+                "required": False,
+                "default": "https://api.github.com",
+                "description": "GitHub API root (override for GitHub Enterprise Server, e.g. https://github.corp.internal/api/v3)"
+            },
+            {
+                "displayName": "Webhook Secret",
+                "name": "webhook_secret",
+                "type": "password",
+                "required": False,
+                "typeOptions": {"password": True},
+                "description": "Optional HMAC-SHA256 secret verifying inbound GitHub webhooks"
+            },
+            {
+                "displayName": "Allowed Repositories",
+                "name": "allowed_repositories",
+                "type": "string",
+                "required": False,
+                "description": "Optional comma-separated owner/repo allowlist restricting token minting"
+            }
+        ],
+        "is_system": True
+    },
+    {
+        "name": "oauth2_app_connection",
+        "display_name": "OAuth 2.0 App Connection (PKCE)",
+        "category": "api",
+        "icon": "key",
+        "description": "In-core OAuth 2.0 Authorization Code + S256 PKCE connection with workspace or per-user scope isolation",
+        "schema_definition": [
+            {
+                "displayName": "Provider",
+                "name": "provider",
+                "type": "string",
+                "required": True,
+                "description": "Short provider identifier (e.g. linear, jira, slack, hubspot)"
+            },
+            {
+                "displayName": "Client ID",
+                "name": "client_id",
+                "type": "string",
+                "required": True
+            },
+            {
+                "displayName": "Client Secret",
+                "name": "client_secret",
+                "type": "password",
+                "required": False,
+                "typeOptions": {"password": True}
+            },
+            {
+                "displayName": "Authorize URL",
+                "name": "authorize_url",
+                "type": "string",
+                "required": True
+            },
+            {
+                "displayName": "Token URL",
+                "name": "token_url",
+                "type": "string",
+                "required": True
+            },
+            {
+                "displayName": "Scopes",
+                "name": "scopes",
+                "type": "string",
+                "required": False,
+                "default": ""
+            },
+            {
+                "displayName": "Scope Kind",
+                "name": "scope_kind",
+                "type": "options",
+                "required": True,
+                "default": "workspace",
+                "typeOptions": {
+                    "options": [
+                        {"name": "Workspace Shared", "value": "workspace"},
+                        {"name": "Personal User", "value": "user"}
+                    ]
+                }
+            },
+            {
+                "displayName": "Owner User ID",
+                "name": "owner_user_id",
+                "type": "hidden",
+                "required": False
+            },
+            {
+                "displayName": "Access Token",
+                "name": "access_token",
+                "type": "password",
+                "required": False,
+                "typeOptions": {"password": True}
+            },
+            {
+                "displayName": "Refresh Token",
+                "name": "refresh_token",
+                "type": "password",
+                "required": False,
+                "typeOptions": {"password": True}
+            },
+            {
+                "displayName": "Expires At (ISO-8601 UTC)",
+                "name": "expires_at",
+                "type": "hidden",
+                "required": False
+            }
+        ],
+        "is_system": True
+    },
+
     # Add more credential types here... (n8n has 400+)
     # This is a curated subset - the system supports unlimited custom types
 ]
