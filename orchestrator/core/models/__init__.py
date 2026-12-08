@@ -147,6 +147,7 @@ except ImportError:
 
 try:
     from .sandbox_git_grants import SandboxGitGrant  # noqa: F401  # PRD-296 S1.1: Zero-token Git Branch-Guard Proxy grants
+    from .sandbox_sessions import SandboxSession  # noqa: F401  # PRD-296 S2.1: Ephemeral coding sandbox sessions
 except ImportError:
     pass
 

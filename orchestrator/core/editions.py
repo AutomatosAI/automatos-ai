@@ -197,6 +197,8 @@ class EditionCapabilities:
     partner_writes: bool
     core_pr_merge: bool
     allows_autonomous_webhook_triggers: bool
+    allows_coding_sandboxes: bool
+    allowed_sandbox_drivers: FrozenSet[str]
     hosted_services_by_setting: bool
     push_needs_consent: bool
     operator_is_user: bool
@@ -237,6 +239,8 @@ _LOCAL = EditionCapabilities(
     partner_writes=True,
     core_pr_merge=True,
     allows_autonomous_webhook_triggers=True,
+    allows_coding_sandboxes=True,
+    allowed_sandbox_drivers=frozenset({"docker_local"}),
     hosted_services_by_setting=False,
     push_needs_consent=True,
     operator_is_user=True,
@@ -277,6 +281,8 @@ _SAAS = EditionCapabilities(
     partner_writes=True,
     core_pr_merge=True,
     allows_autonomous_webhook_triggers=True,
+    allows_coding_sandboxes=False,
+    allowed_sandbox_drivers=frozenset(),
     hosted_services_by_setting=False,
     push_needs_consent=False,
     operator_is_user=False,
@@ -321,6 +327,8 @@ _ENTERPRISE = EditionCapabilities(
     partner_writes=False,
     core_pr_merge=False,
     allows_autonomous_webhook_triggers=False,
+    allows_coding_sandboxes=False,
+    allowed_sandbox_drivers=frozenset({"k8s_sandbox_runner"}),
     hosted_services_by_setting=True,
     push_needs_consent=True,
     operator_is_user=False,
@@ -483,7 +491,13 @@ def current() -> EditionCapabilities:
     paired = with_device_pairing_setting(hosted, getattr(config, DEVICE_PAIRING_SETTING, None))
     partner_writes = bool(getattr(config, "ENTERPRISE_PARTNER_WRITES_ENABLED", False))
     core_pr_merge = bool(getattr(config, "ENTERPRISE_CORE_PR_MERGE_ENABLED", False))
-    return replace(paired, partner_writes=partner_writes, core_pr_merge=core_pr_merge)
+    coding_sandboxes = bool(getattr(config, "ENTERPRISE_CODING_SANDBOXES_ENABLED", False))
+    return replace(
+        paired,
+        partner_writes=partner_writes,
+        core_pr_merge=core_pr_merge,
+        allows_coding_sandboxes=coding_sandboxes,
+    )
 
 
 __all__ = [

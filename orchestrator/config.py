@@ -671,6 +671,11 @@ class Config:
     # (must be https:// off-loopback; http:// permitted on loopback only).
     GIT_PROXY_BASE_URL: str = (os.getenv("GIT_PROXY_BASE_URL") or "").strip().rstrip("/")
     GIT_PROXY_MAX_BODY_BYTES: int = int(os.getenv("GIT_PROXY_MAX_BODY_BYTES", str(50 * 1024 * 1024)))
+    # PRD-296 S2.1: Ephemeral coding sandbox lifecycle defaults and quotas.
+    SANDBOX_DEFAULT_DRIVER: str = (os.getenv("SANDBOX_DEFAULT_DRIVER") or "").strip()
+    SANDBOX_ALLOWED_IMAGES: str = (os.getenv("SANDBOX_ALLOWED_IMAGES") or "").strip()
+    SANDBOX_MAX_TTL_SECONDS: int = int(os.getenv("SANDBOX_MAX_TTL_SECONDS", "3600"))
+    SANDBOX_MAX_CONCURRENT_PER_WORKSPACE: int = int(os.getenv("SANDBOX_MAX_CONCURRENT_PER_WORKSPACE", "3"))
     # Which engine answers web_search: auto = the first configured of
     # openrouter -> composio -> searxng. "off" disables search but not fetch.
     _WEB_SEARCH_PROVIDER_RAW = (os.getenv("WEB_SEARCH_PROVIDER", "auto") or "auto").strip().lower()
@@ -741,6 +746,11 @@ class Config:
     # in favor of approver-signed branch-forward landing (read-only PR/check inspection stays active).
     ENTERPRISE_CORE_PR_MERGE_ENABLED: bool = (
         os.getenv("ENTERPRISE_CORE_PR_MERGE_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    )
+    # PRD-296 S2.1: in AUTH_EDITION=enterprise, coding sandboxes stay disabled by default
+    # until an operator explicitly configures k8s_sandbox_runner and enables this flag.
+    ENTERPRISE_CODING_SANDBOXES_ENABLED: bool = (
+        os.getenv("ENTERPRISE_CODING_SANDBOXES_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
     )
     # PRD-277 US-601, §5.10: whether phones pair in enterprise (on when unset; read as these three are).
     ENTERPRISE_DEVICE_PAIRING: str = (os.getenv("ENTERPRISE_DEVICE_PAIRING") or "true").strip().lower()

@@ -141,6 +141,15 @@ def _register_module_actions(registry: ActionRegistry) -> None:
     register_module_record_actions(registry)
 
 
+def _register_workspace_and_sandbox_actions(registry: ActionRegistry) -> None:
+    """Workspace tools (file I/O, grep, exec, git) and PRD-296 coding sandboxes."""
+    from .workspace_actions import register_workspace_actions
+    from modules.tools.sandbox_tools import register_sandbox_actions
+
+    register_workspace_actions(registry)
+    register_sandbox_actions(registry)
+
+
 def register_all_actions(registry: ActionRegistry) -> None:
     """Register all platform actions with the registry."""
     register_agents_actions(registry)
@@ -191,6 +200,4 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_web_actions(registry)  # PRD-240: every agent can read and search the web
     register_socials_actions(registry)  # PRD-251 US-116: agents draft Socials posts; people approve
 
-    # Workspace tools (file I/O, grep, exec, git)
-    from .workspace_actions import register_workspace_actions
-    register_workspace_actions(registry)
+    _register_workspace_and_sandbox_actions(registry)
