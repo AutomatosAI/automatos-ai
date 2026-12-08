@@ -1,15 +1,13 @@
-"""Partner tool packs: the format (PRD-275).
+"""Partner tool packs: v1 (read-only) and v2 (opt-in writes + auth drivers) format (PRD-275 & PRD-295 S1.2).
 
-A pack is a JSON document an operator installs into a workspace. It declares read-only tools
-on a partner's own HTTP API. Each tool is a small set of GET operations; each operation is a
-path template, the parameters the model may send, and the part of the answer to keep. A pack
-carries no host and no key: those are the workspace's credential (``store``), so one pack
-serves a development and a production install, and the model never sees either.
+``automatos-partner-pack/v1`` remains strictly read-only (GET only, no body, no risk field,
+no auth_driver) so existing v1 packs stay untouched and immutable.
 
-There is no method field: every operation is a GET. An unknown field is refused, so a pack
-that asks for anything else does not install.
-
-This module is pure. It checks a pack and builds the tool schemas the model is offered.
+``automatos-partner-pack/v2`` adds opt-in HTTP methods (GET/POST/PUT/PATCH/DELETE), mandatory
+explicit risk metadata on non-GET ops (``external_write`` | ``destructive``), bounded JSON Schema
+``body`` (max nesting depth 4, max serialized body 32 KB, ``additionalProperties: false``),
+auth drivers (``generic_api``, ``http_basic_auth``, ``github_app``, ``oauth2_app_connection``),
+and per-pack rate/concurrency caps.
 """
 from __future__ import annotations
 
@@ -20,10 +18,11 @@ from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 SCHEMA_ID = "automatos-partner-pack/v1"
-# The argument that picks one of a tool's operations; no parameter may take its name.
+SCHEMA_ID_V2 = "automatos-partner-pack/v2"
+SUPPORTED_SCHEMAS = (SCHEMA_ID, SCHEMA_ID_V2)
+
 OPERATION_KEY = "operation"
-# A pack's tools are offered as "<pack>_<tool>": the pack is the part before the first underscore.
-# Together they stay within the 64 characters a model provider allows a tool name.
+BODY_KEY = "body"
 PACK_NAME = r"^[a-z][a-z0-9]{1,19}$"
 TOOL_NAME = r"^[a-z][a-z0-9_]{1,40}$"
 OPERATION_NAME = r"^[a-z][a-z0-9_]{0,30}$"
@@ -31,21 +30,25 @@ VERSION = r"^\d+\.\d+\.\d+$"
 FULL_TOOL_NAME = re.compile(r"([a-z][a-z0-9]{1,19})_([a-z][a-z0-9_]{1,40})")
 PARAMETER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,40}")
 FIELD_PATH = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
-# Literal segments and {parameter} placeholders: no host, no query, no dot segments.
 PATH = re.compile(r"(/([A-Za-z0-9_~-][A-Za-z0-9._~-]*|\{[A-Za-z][A-Za-z0-9_]{0,40}\}))+")
 PLACEHOLDER = re.compile(r"\{([A-Za-z][A-Za-z0-9_]{0,40})\}")
-# Names the platform's own tools start with: a pack may not take one.
 RESERVED_PACK_NAMES = frozenset({"platform", "workspace", "composio", "widget"})
+
+HTTPMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
+OperationRisk = Literal["read", "external_write", "destructive"]
+AuthDriverName = Literal["generic_api", "http_basic_auth", "github_app", "oauth2_app_connection"]
 
 DEFAULT_MAX_ITEMS = 25
 MAX_ITEMS_CEILING = 200
-# The chat keeps the first 2,000 tokens of a tool's answer (consumers.chatbot.tool_cut). The caps
-# here are sized to stay under that, so an answer is cut to whole records before the chat can cut
-# one in half.
 DEFAULT_MAX_CHARS = 4_000
 MAX_CHARS_CEILING = 6_000
 MAX_PACK_CHARS = 200_000
+MAX_BODY_DEPTH = 4
+MAX_BODY_BYTES = 32_768
 ERRORS_SHOWN = 8
+FORBIDDEN_GITHUB_PERMS = frozenset({"workflows"})
+FORBIDDEN_STATIC_HEADERS = frozenset({"authorization", "host", "cookie", "proxy-authorization", "content-length"})
+UNSAFE_STATIC_HEADER_PREFIXES = ("x-forwarded-", "x-http-method", "x-method", "proxy-", "sec-")
 
 Scalar = Union[bool, int, float, str]
 
@@ -58,8 +61,45 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
 
+def _check_body_object(node: Dict[str, Any], depth: int) -> None:
+    if node.get("additionalProperties") is not False:
+        raise ValueError("every object in a body schema must set additionalProperties: false")
+    props = node.get("properties")
+    if props is None:
+        return
+    if not isinstance(props, dict) or len(props) > 40:
+        raise ValueError("body object properties must be a mapping with at most 40 keys")
+    for sub in props.values():
+        _check_body_schema_node(sub, depth + 1)
+
+
+def _check_body_schema_node(node: Any, depth: int) -> None:
+    if depth > MAX_BODY_DEPTH:
+        raise ValueError(f"body schema exceeds maximum nesting depth of {MAX_BODY_DEPTH}")
+    if not isinstance(node, dict):
+        raise ValueError("body schema nodes must be JSON objects")
+    if any(k in node for k in ("$ref", "$defs", "definitions", "oneOf", "anyOf", "allOf", "not")):
+        raise ValueError("body schema may not use $ref, definitions, or combinators")
+    node_type = node.get("type")
+    if node_type == "object":
+        _check_body_object(node, depth)
+    elif node_type == "array":
+        items = node.get("items")
+        if not isinstance(items, dict):
+            raise ValueError("array nodes in body schema must declare an 'items' schema")
+        _check_body_schema_node(items, depth + 1)
+    elif node_type not in ("string", "integer", "number", "boolean"):
+        raise ValueError(f"unsupported body schema type: {node_type!r}")
+
+
+def _validate_body_schema(body: Dict[str, Any]) -> None:
+    if not isinstance(body, dict) or body.get("type") != "object":
+        raise ValueError("body schema must be a JSON Schema object (type: 'object')")
+    _check_body_schema_node(body, 1)
+
+
 class Parameter(_Strict):
-    """One value the model may send: a scalar, described for the model."""
+    """One scalar value the model may send in path or query."""
 
     type: Literal["string", "integer", "number", "boolean"]
     description: str = Field(default="", max_length=500)
@@ -70,13 +110,12 @@ class Parameter(_Strict):
     maxLength: Optional[int] = Field(default=None, ge=1, le=1000)
 
     def as_json_schema(self) -> Dict[str, Any]:
-        """The JSON Schema for this value: only what the pack set."""
         return {key: (list(value) if isinstance(value, tuple) else value)
                 for key, value in self.model_dump().items() if value is not None and value != ""}
 
 
 class Parameters(_Strict):
-    """An operation's parameters, written as the JSON Schema object the model is shown."""
+    """An operation's scalar path/query parameters."""
 
     type: Literal["object"] = "object"
     properties: Dict[str, Parameter] = Field(default_factory=dict, max_length=30)
@@ -84,17 +123,17 @@ class Parameters(_Strict):
 
     @model_validator(mode="after")
     def _names_are_declared(self) -> "Parameters":
-        bad = [name for name in self.properties if not PARAMETER_NAME.fullmatch(name) or name == OPERATION_KEY]
+        reserved = {OPERATION_KEY, BODY_KEY}
+        bad = [name for name in self.properties if not PARAMETER_NAME.fullmatch(name) or name in reserved]
         if bad:
             raise ValueError(f"parameter names {bad} are not allowed: use letters, digits and '_'; "
-                             f"'{OPERATION_KEY}' is reserved")
+                             f"'{OPERATION_KEY}' and '{BODY_KEY}' are reserved")
         missing = [name for name in self.required if name not in self.properties]
         if missing:
             raise ValueError(f"required names {missing} are not in properties")
         return self
 
     def as_json_schema(self) -> Dict[str, Any]:
-        """The schema a call's arguments are checked against, and the model is shown."""
         return {"type": "object",
                 "properties": {name: spec.as_json_schema() for name, spec in self.properties.items()},
                 "required": list(self.required)}
@@ -118,15 +157,33 @@ class ResponseShape(_Strict):
 
 
 class Operation(_Strict):
-    """One GET on the partner's API."""
+    """One HTTP operation on a partner's API (GET in v1; GET/POST/PUT/PATCH/DELETE in v2)."""
 
     name: str = Field(pattern=OPERATION_NAME)
     description: str = Field(min_length=1, max_length=600)
+    method: HTTPMethod = "GET"
     path: str = Field(max_length=300)
     parameters: Parameters = Field(default_factory=Parameters)
-    # Query values every call of this operation sends, whatever the model asks.
     query: Dict[str, Scalar] = Field(default_factory=dict, max_length=20)
+    body: Optional[Dict[str, Any]] = None
+    risk: Optional[OperationRisk] = None
+    requires_confirmation: Optional[bool] = None
+    github_permissions: Dict[str, Literal["read", "write"]] = Field(default_factory=dict, max_length=10)
+    repository_template: Optional[str] = Field(default=None, max_length=200)
+    headers: Dict[str, str] = Field(default_factory=dict, max_length=10)
     response: ResponseShape
+
+    @property
+    def effective_risk(self) -> OperationRisk:
+        if self.risk is not None:
+            return self.risk
+        return "read" if self.method == "GET" else "external_write"
+
+    @property
+    def effective_requires_confirmation(self) -> bool:
+        if self.requires_confirmation is not None:
+            return self.requires_confirmation
+        return self.effective_risk in ("external_write", "destructive")
 
     @model_validator(mode="after")
     def _path_and_parameters_agree(self) -> "Operation":
@@ -140,7 +197,20 @@ class Operation(_Strict):
         clash = [key for key in self.query if key in self.parameters.properties or not PARAMETER_NAME.fullmatch(key)]
         if clash:
             raise ValueError(f"fixed query names {clash} must be plain names that are not also parameters")
+        self._validate_v2_fields()
         return self
+
+    def _validate_v2_fields(self) -> None:
+        if self.method == "GET" and self.body is not None:
+            raise ValueError("GET operations may not declare a request body")
+        if self.body is not None:
+            _validate_body_schema(self.body)
+        if any(k.strip().lower() in FORBIDDEN_GITHUB_PERMS for k in self.github_permissions):
+            raise ValueError("github_permissions may never request 'workflows'")
+        for h_name in self.headers:
+            low = h_name.strip().lower()
+            if low in FORBIDDEN_STATIC_HEADERS or low.startswith(UNSAFE_STATIC_HEADER_PREFIXES):
+                raise ValueError(f"static header '{h_name}' is not allowed")
 
 
 class Tool(_Strict):
@@ -148,7 +218,6 @@ class Tool(_Strict):
 
     name: str = Field(pattern=TOOL_NAME)
     description: str = Field(min_length=1, max_length=1000)
-    # The permission the partner's key needs for this tool, said when the partner refuses the key.
     scope: str = Field(default="", max_length=100)
     operations: Tuple[Operation, ...] = Field(min_length=1, max_length=12)
 
@@ -166,40 +235,95 @@ class Tool(_Strict):
 
 
 class PartnerPack(_Strict):
-    """A partner's read-only tools, as an operator installs them."""
+    """A partner's declarative HTTP tools, as an operator installs them (v1 or v2)."""
 
-    schema_id: Literal["automatos-partner-pack/v1"] = Field(alias="schema")
+    schema_id: Literal["automatos-partner-pack/v1", "automatos-partner-pack/v2"] = Field(alias="schema")
     name: str = Field(pattern=PACK_NAME)
     title: str = Field(min_length=1, max_length=80)
     version: str = Field(pattern=VERSION)
     description: str = Field(default="", max_length=500)
+    auth_driver: Optional[AuthDriverName] = None
+    max_concurrency: int = Field(default=4, ge=1, le=20)
+    max_calls_per_minute: int = Field(default=60, ge=1, le=600)
     tools: Tuple[Tool, ...] = Field(min_length=1, max_length=20)
 
+    @property
+    def is_v2(self) -> bool:
+        return self.schema_id == SCHEMA_ID_V2
+
     @model_validator(mode="after")
-    def _names_are_free(self) -> "PartnerPack":
+    def _names_and_version_rules(self) -> "PartnerPack":
         if self.name in RESERVED_PACK_NAMES:
             raise ValueError(f"'{self.name}' is a name the platform's own tools use; choose another")
         names = [tool.name for tool in self.tools]
         if len(set(names)) != len(names):
             raise ValueError(f"tool names must be unique, got {names}")
+        for tool in self.tools:
+            for op in tool.operations:
+                self._check_op_version_rules(op)
         return self
 
+    def _check_op_version_rules(self, op: Operation) -> None:
+        if not self.is_v2:
+            if self.auth_driver is not None:
+                raise ValueError("auth_driver requires schema 'automatos-partner-pack/v2'")
+            if op.method != "GET" or op.body is not None or op.risk is not None or op.github_permissions:
+                raise ValueError("v1 packs are strictly read-only GET; use schema 'automatos-partner-pack/v2' for writes/risk/body")
+            return
+        if op.method != "GET" and op.risk not in ("external_write", "destructive"):
+            raise ValueError(
+                f"v2 non-GET operation '{op.name}' ({op.method}) must explicitly declare "
+                "risk: 'external_write' or 'destructive'"
+            )
+
     def as_stored(self) -> Dict[str, Any]:
-        """The pack as JSON, in the words it was written in."""
-        return self.model_dump(mode="json", by_alias=True)
+        dumped = self.model_dump(mode="json", by_alias=True, exclude_none=True)
+        if not self.is_v2:
+            for key in ("auth_driver", "max_concurrency", "max_calls_per_minute"):
+                dumped.pop(key, None)
+            for tool in dumped.get("tools", ()):
+                for op in tool.get("operations", ()):
+                    for key in ("method", "body", "risk", "requires_confirmation",
+                                "github_permissions", "repository_template", "headers"):
+                        op.pop(key, None)
+        return dumped
 
 
 def placeholders(path: str) -> List[str]:
-    """The parameter names a path template takes, in order."""
     return PLACEHOLDER.findall(path)
 
 
+def is_read_only_tool(tool: Tool) -> bool:
+    """True iff every operation in ``tool`` is GET with ``effective_risk == 'read'``."""
+    return all(op.method == "GET" and op.effective_risk == "read" for op in tool.operations)
+
+
+def _reject_v1_v2_only_keys(data: Dict[str, Any]) -> None:
+    if data.get("schema") != SCHEMA_ID:
+        return
+    v2_pack_keys = {"auth_driver", "max_concurrency", "max_calls_per_minute"}
+    v2_op_keys = {"method", "body", "risk", "requires_confirmation", "github_permissions", "repository_template", "headers"}
+    bad_pack = sorted(v2_pack_keys & set(data.keys()))
+    if bad_pack:
+        raise PackError(f"v1 packs do not accept {bad_pack}; use schema '{SCHEMA_ID_V2}'")
+    for tool in data.get("tools") or ():
+        if not isinstance(tool, dict):
+            continue
+        for op in tool.get("operations") or ():
+            if not isinstance(op, dict):
+                continue
+            bad_op = sorted(v2_op_keys & set(op.keys()))
+            if bad_op:
+                raise PackError(f"v1 operation '{op.get('name', '?')}' does not accept {bad_op}; use '{SCHEMA_ID_V2}'")
+
+
 def parse_pack(data: Any) -> PartnerPack:
-    """The pack ``data`` describes. Raises :class:`PackError` naming each fault."""
+    """Validate and parse a v1 or v2 pack dict. Raises :class:`PackError` naming each fault."""
     if not isinstance(data, dict):
         raise PackError("A pack is a JSON object.")
     if len(json.dumps(data, default=str)) > MAX_PACK_CHARS:
         raise PackError(f"A pack is at most {MAX_PACK_CHARS} characters of JSON.")
+    _reject_v1_v2_only_keys(data)
     try:
         return PartnerPack.model_validate(data)
     except ValidationError as invalid:
@@ -209,12 +333,10 @@ def parse_pack(data: Any) -> PartnerPack:
 
 
 def full_tool_name(pack_name: str, tool: Tool) -> str:
-    """The name the model calls the tool by."""
     return f"{pack_name}_{tool.name}"
 
 
 def split_tool_name(name: Any) -> Optional[Tuple[str, str]]:
-    """``(pack name, tool name)`` for a name shaped like a pack's tool; None for any other."""
     match = FULL_TOOL_NAME.fullmatch(name) if isinstance(name, str) else None
     return (match.group(1), match.group(2)) if match else None
 
@@ -223,16 +345,25 @@ def _takes(operation: Operation) -> str:
     required = set(operation.parameters.required)
     needs = [name for name in operation.parameters.properties if name in required]
     may = [name for name in operation.parameters.properties if name not in required]
+    if operation.body is not None:
+        needs.append(BODY_KEY)
     parts = [f"needs {', '.join(needs)}" if needs else "", f"may take {', '.join(may)}" if may else ""]
     said = "; ".join(part for part in parts if part)
     return f"{operation.name}: {operation.description}" + (f" ({said})" if said else "")
 
 
+def _single_operation_schema(operation: Operation) -> Dict[str, Any]:
+    schema = operation.parameters.as_json_schema()
+    if operation.body is not None:
+        schema["properties"][BODY_KEY] = operation.body
+        if BODY_KEY not in schema["required"]:
+            schema["required"].append(BODY_KEY)
+    return schema
+
+
 def _parameters_schema(tool: Tool) -> Dict[str, Any]:
-    """One operation: its own parameters. Several: ``operation`` picks one, and every
-    parameter is optional here because each operation is checked on its own when called."""
     if len(tool.operations) == 1:
-        return tool.operations[0].parameters.as_json_schema()
+        return _single_operation_schema(tool.operations[0])
     properties: Dict[str, Any] = {OPERATION_KEY: {
         "type": "string",
         "enum": [operation.name for operation in tool.operations],
@@ -241,23 +372,20 @@ def _parameters_schema(tool: Tool) -> Dict[str, Any]:
     for operation in tool.operations:
         for name, spec in operation.parameters.properties.items():
             properties.setdefault(name, spec.as_json_schema())
+        if operation.body is not None and BODY_KEY not in properties:
+            properties[BODY_KEY] = {"type": "object", "description": "JSON request body for write operations."}
     return {"type": "object", "properties": properties, "required": [OPERATION_KEY]}
 
 
 def tool_schema(pack: PartnerPack, tool: Tool) -> Dict[str, Any]:
-    """The tool in the function format the model is offered."""
+    """The tool in the OpenAI function schema format offered to the model."""
+    suffix = f"Read-only: answers from {pack.title}." if is_read_only_tool(tool) else f"Connector tool for {pack.title}."
     return {"type": "function", "function": {
         "name": full_tool_name(pack.name, tool),
-        "description": f"{tool.description} Read-only: answers from {pack.title}.",
+        "description": f"{tool.description} {suffix}",
         "parameters": _parameters_schema(tool),
     }}
 
 
 def pack_schemas(pack: PartnerPack) -> List[Dict[str, Any]]:
-    """Every tool of the pack, as the model is offered them."""
     return [tool_schema(pack, tool) for tool in pack.tools]
-
-
-__all__ = ["OPERATION_KEY", "Operation", "PackError", "Parameter", "Parameters", "PartnerPack", "ResponseShape",
-           "SCHEMA_ID", "Tool", "full_tool_name", "pack_schemas", "parse_pack", "placeholders", "split_tool_name",
-           "tool_schema"]

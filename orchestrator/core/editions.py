@@ -194,6 +194,7 @@ class EditionCapabilities:
     calls_cloud_sync: bool
     calls_cloud_items: bool
     calls_composio: bool
+    partner_writes: bool
     hosted_services_by_setting: bool
     push_needs_consent: bool
     operator_is_user: bool
@@ -231,6 +232,7 @@ _LOCAL = EditionCapabilities(
     calls_cloud_sync=True,
     calls_cloud_items=True,
     calls_composio=True,
+    partner_writes=True,
     hosted_services_by_setting=False,
     push_needs_consent=True,
     operator_is_user=True,
@@ -268,6 +270,7 @@ _SAAS = EditionCapabilities(
     calls_cloud_sync=False,
     calls_cloud_items=False,
     calls_composio=True,
+    partner_writes=True,
     hosted_services_by_setting=False,
     push_needs_consent=False,
     operator_is_user=False,
@@ -309,6 +312,7 @@ _ENTERPRISE = EditionCapabilities(
     calls_cloud_sync=False,
     calls_cloud_items=False,
     calls_composio=False,
+    partner_writes=False,
     hosted_services_by_setting=True,
     push_needs_consent=True,
     operator_is_user=False,
@@ -468,7 +472,9 @@ def current() -> EditionCapabilities:
 
     settings = {name: getattr(config, name, None) for name in HOSTED_SERVICE_SETTINGS.values()}
     hosted = with_hosted_service_settings(row, settings)
-    return with_device_pairing_setting(hosted, getattr(config, DEVICE_PAIRING_SETTING, None))
+    paired = with_device_pairing_setting(hosted, getattr(config, DEVICE_PAIRING_SETTING, None))
+    partner_writes = bool(getattr(config, "ENTERPRISE_PARTNER_WRITES_ENABLED", False))
+    return replace(paired, partner_writes=partner_writes)
 
 
 __all__ = [

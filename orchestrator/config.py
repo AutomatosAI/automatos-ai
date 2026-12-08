@@ -728,6 +728,11 @@ class Config:
     ENTERPRISE_CALLS_CLOUD_SYNC: str = (os.getenv("ENTERPRISE_CALLS_CLOUD_SYNC") or "false").strip().lower()
     ENTERPRISE_CALLS_CLOUD_ITEMS: str = (os.getenv("ENTERPRISE_CALLS_CLOUD_ITEMS") or "false").strip().lower()
     ENTERPRISE_CALLS_COMPOSIO: str = (os.getenv("ENTERPRISE_CALLS_COMPOSIO") or "false").strip().lower()
+    # PRD-295 D7 / §5.4: in AUTH_EDITION=enterprise, write/destructive v2 partner-pack operations
+    # stay disabled by default until regulated Enterprise write rules are amended.
+    ENTERPRISE_PARTNER_WRITES_ENABLED: bool = (
+        os.getenv("ENTERPRISE_PARTNER_WRITES_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    )
     # PRD-277 US-601, §5.10: whether phones pair in enterprise (on when unset; read as these three are).
     ENTERPRISE_DEVICE_PAIRING: str = (os.getenv("ENTERPRISE_DEVICE_PAIRING") or "true").strip().lower()
     # PRD-277 US-601: days a device token lives from its phone's last pairing or sign-in; enterprise only, 1 to 3650.

@@ -23,7 +23,7 @@ import logging
 import re
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from modules.tools.partner.pack import PACK_NAME, PartnerPack, full_tool_name, pack_schemas
+from modules.tools.partner.pack import PACK_NAME, PartnerPack, full_tool_name, is_read_only_tool, tool_schema
 from modules.tools.partner.store import installed_packs, may_use, same_workspace
 
 logger = logging.getLogger(__name__)
@@ -81,10 +81,24 @@ def schema_name(schema: Any) -> Optional[str]:
     return function.get("name") if isinstance(function, Mapping) else None
 
 
-def _schemas_for(db: Any, workspace_id: Any, names: Iterable[str], agent_id: Any) -> Schemas:
+def _schemas_for(
+    db: Any,
+    workspace_id: Any,
+    names: Iterable[str],
+    agent_id: Any,
+    *,
+    read_only: bool = False,
+) -> Schemas:
     """The tools of the named packs the workspace installed for ``agent_id``."""
-    return [schema for installed in installed_packs(db, workspace_id, names) if may_use(installed, agent_id)
-            for schema in pack_schemas(installed.pack)]
+    schemas: Schemas = []
+    for installed in installed_packs(db, workspace_id, names):
+        if not may_use(installed, agent_id):
+            continue
+        for tool in installed.pack.tools:
+            if read_only and not is_read_only_tool(tool):
+                continue
+            schemas.append(tool_schema(installed.pack, tool))
+    return schemas
 
 
 def _read(db: Any, what: str, read: Callable[[], Any], fallback: Any) -> Any:
@@ -101,23 +115,23 @@ def _read(db: Any, what: str, read: Callable[[], Any], fallback: Any) -> Any:
 
 
 def partner_action_definition(pack_name: str, tool: Any, operation: Optional[Any] = None) -> Any:
-    """Materialize a unified ``ActionDefinition`` for a partner pack tool/operation (PRD-295 S0.3)."""
+    """Materialize a unified ``ActionDefinition`` for a partner pack tool/operation (PRD-295 S0.3/S1.2)."""
     from modules.tools.discovery.action_registry import ActionDefinition
 
-    risk = getattr(operation, "risk", None) if operation is not None else None
-    if not risk:
-        op_risks = [getattr(op, "risk", "read") for op in getattr(tool, "operations", ()) or ()]
+    if operation is not None:
+        risk = getattr(operation, "effective_risk", None) or getattr(operation, "risk", None) or "read"
+        requires_confirmation = bool(
+            getattr(operation, "effective_requires_confirmation", risk in ("external_write", "destructive"))
+        )
+    else:
+        op_risks = [getattr(op, "effective_risk", "read") for op in getattr(tool, "operations", ()) or ()]
         if "destructive" in op_risks:
             risk = "destructive"
         elif "external_write" in op_risks:
             risk = "external_write"
         else:
             risk = "read"
-    requires_confirmation = bool(
-        getattr(operation, "requires_confirmation", risk in ("external_write", "destructive"))
-        if operation is not None
-        else risk in ("external_write", "destructive")
-    )
+        requires_confirmation = risk in ("external_write", "destructive")
     return ActionDefinition(
         name=full_tool_name(pack_name, tool),
         description=getattr(tool, "description", "") or f"Partner tool {tool.name}",
@@ -158,25 +172,35 @@ def offers_partner_tools(core: Callable[..., Schemas]) -> Callable[..., Schemas]
     return wrapped
 
 
-def _agent_schemas(db: Any, agent: Any) -> Schemas:
+def _agent_schemas(db: Any, agent: Any, *, read_only: bool = False) -> Schemas:
     """The tools of the packs the agent lists and its own workspace installed for it."""
     names = packs_named(getattr(agent, "configuration", None))
     workspace_id, agent_id = getattr(agent, "workspace_id", None), getattr(agent, "id", None)
     if not names or workspace_id is None:
         return []
-    return _read(db, f"agent {agent_id}'s partner tools", lambda: _schemas_for(db, workspace_id, names, agent_id), [])
+    return _read(
+        db,
+        f"agent {agent_id}'s partner tools",
+        lambda: _schemas_for(db, workspace_id, names, agent_id, read_only=read_only),
+        [],
+    )
 
 
-def partner_tool_names(db: Any, agent: Any) -> List[str]:
-    """A lean turn's grants: the names of the agent's partner tools."""
+def partner_tool_names(db: Any, agent: Any, *, read_only: bool = False) -> List[str]:
+    """A lean turn's grants: the names of the agent's partner tools (filtered to read-only when requested)."""
     if not partner_tools_enabled() or db is None or agent is None:
         return []
-    return [name for name in (schema_name(schema) for schema in _agent_schemas(db, agent)) if name]
+    return [name for name in (schema_name(schema) for schema in _agent_schemas(db, agent, read_only=read_only)) if name]
 
 
-def granted_partner_schemas(db: Any, agent_id: Any, granted: Optional[Iterable[str]]) -> Schemas:
-    """A lean turn's surface: the agent's partner tools that its grants name. The workspace is
-    the agent's own, as it is for the grants (``partner_tool_names``)."""
+def granted_partner_schemas(
+    db: Any,
+    agent_id: Any,
+    granted: Optional[Iterable[str]],
+    *,
+    read_only: bool = False,
+) -> Schemas:
+    """A lean turn's surface: the agent's partner tools that its grants name."""
     from core.models import Agent
 
     allowed = set(granted or ())
@@ -185,7 +209,7 @@ def granted_partner_schemas(db: Any, agent_id: Any, granted: Optional[Iterable[s
     agent = _read(db, f"agent {agent_id}", lambda: db.query(Agent).filter(Agent.id == agent_id).first(), None)
     if agent is None:
         return []
-    return [schema for schema in _agent_schemas(db, agent) if schema_name(schema) in allowed]
+    return [schema for schema in _agent_schemas(db, agent, read_only=read_only) if schema_name(schema) in allowed]
 
 
 def taken_names(db: Any, pack: PartnerPack) -> List[str]:

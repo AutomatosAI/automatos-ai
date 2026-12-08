@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import httpx
 
@@ -95,10 +95,19 @@ def _sent_headers(target: OutboundTarget, headers: Mapping[str, str]) -> Dict[st
     return {**own, **host, **headers}
 
 
-async def _send(url: str, target: OutboundTarget, headers: Mapping[str, str]) -> Answer:
+async def _send(
+    method: str,
+    url: str,
+    target: OutboundTarget,
+    headers: Mapping[str, str],
+    json_body: Optional[Mapping[str, Any]] = None,
+) -> Answer:
+    req_kwargs: Dict[str, Any] = {"headers": dict(headers)}
+    if json_body is not None:
+        req_kwargs["json"] = dict(json_body)
     async with _async_client(follow_redirects=False, verify=True, trust_env=False,
                              timeout=httpx.Timeout(TIMEOUT_SECONDS)) as client:
-        response = await client.send(build_pinned_request(client, "GET", url, target, headers=dict(headers)),
+        response = await client.send(build_pinned_request(client, method, url, target, **req_kwargs),
                                      stream=True)
         try:
             return await _answer(response)
@@ -106,15 +115,21 @@ async def _send(url: str, target: OutboundTarget, headers: Mapping[str, str]) ->
             await response.aclose()
 
 
-async def get(url: str, headers: Mapping[str, str]) -> Answer:
-    """GET ``url`` with ``headers`` (the key among them), or raise :class:`PartnerRefusal`."""
-    target = await resolve_outbound_async(url, purpose="partner", enforce_switch=False)  # an operator's destination, not web access
+async def request(
+    method: str,
+    url: str,
+    headers: Mapping[str, str],
+    *,
+    json_body: Optional[Mapping[str, Any]] = None,
+) -> Answer:
+    """Send a DNS-pinned HTTPS request (GET/POST/PUT/PATCH/DELETE) for a partner pack."""
+    target = await resolve_outbound_async(url, purpose="partner", enforce_switch=False)
     if not target.ok or target.scheme != REQUIRED_SCHEME:
         logger.warning("[partner-tools] address refused: %s", target.reason if not target.ok else "not https")
         raise PartnerRefusal(HOST_REFUSED, "The partner's address was refused: it must be a public https host.")
     try:
         async with asyncio.timeout(TOTAL_SECONDS):
-            return await _send(url, target, _sent_headers(target, headers))
+            return await _send(method, url, target, _sent_headers(target, headers), json_body=json_body)
     except (TimeoutError, httpx.TimeoutException):
         raise PartnerRefusal(TIMED_OUT, "The partner did not answer in time.") from None
     except httpx.HTTPError as failed:
@@ -122,5 +137,10 @@ async def get(url: str, headers: Mapping[str, str]) -> Answer:
         raise PartnerRefusal(UNREACHABLE, "The partner could not be reached.") from None
 
 
+async def get(url: str, headers: Mapping[str, str]) -> Answer:
+    """GET ``url`` with ``headers`` (the key among them), or raise :class:`PartnerRefusal`."""
+    return await request("GET", url, headers)
+
+
 __all__ = ["Answer", "HOST_REFUSED", "MAX_RESPONSE_BYTES", "REDIRECT_REFUSED", "RESPONSE_TOO_LARGE", "TIMED_OUT",
-           "TOTAL_SECONDS", "UNREACHABLE", "UNREADABLE", "get"]
+           "TOTAL_SECONDS", "UNREACHABLE", "UNREADABLE", "get", "request"]

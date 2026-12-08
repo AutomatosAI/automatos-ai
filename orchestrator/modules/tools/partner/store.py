@@ -35,6 +35,12 @@ PACK_KEY = "pack"
 AGENTS_KEY = "agents"
 MAX_AGENTS_PER_PACK = 50
 CREDENTIAL_TYPE = "generic_api"
+SUPPORTED_V2_CREDENTIAL_TYPES = frozenset({
+    "generic_api",
+    "http_basic_auth",
+    "github_app",
+    "oauth2_app_connection",
+})
 SERVICE_NAME = "partner_tools"
 AUDIT_ACTION = "partner_call"
 NO_CREDENTIAL = "partner_no_credential"
@@ -125,7 +131,7 @@ def installed_packs(db: Any, workspace_id: Any, names: Optional[Iterable[str]] =
     return [pack for pack in found if pack is not None]
 
 
-def _check_credential(db: Any, workspace_id: Any, credential_id: int) -> None:
+def _check_credential(db: Any, workspace_id: Any, credential_id: int, pack: Optional[PartnerPack] = None) -> None:
     from core.models.credentials import Credential, CredentialType
 
     found = (db.query(Credential, CredentialType.name)
@@ -133,7 +139,14 @@ def _check_credential(db: Any, workspace_id: Any, credential_id: int) -> None:
              .filter(Credential.id == int(credential_id)).first())
     if found is None or not same_workspace(found[0].workspace_id, workspace_id) or not found[0].is_active:
         raise PackError("That credential is not one of this workspace's active credentials.")
-    if found[1] != CREDENTIAL_TYPE:
+    cred_type = found[1]
+    if pack is not None and pack.is_v2:
+        if pack.auth_driver and cred_type != pack.auth_driver:
+            raise PackError(f"Pack '{pack.name}' requires a '{pack.auth_driver}' credential, got '{cred_type}'.")
+        if cred_type not in SUPPORTED_V2_CREDENTIAL_TYPES:
+            raise PackError(f"Unsupported credential type '{cred_type}' for v2 partner pack.")
+        return
+    if cred_type != CREDENTIAL_TYPE:
         raise PackError(f"A pack's credential must be of the type '{CREDENTIAL_TYPE}': a base URL and an API key.")
 
 
@@ -159,7 +172,7 @@ def install_pack(db: Any, workspace_id: Any, pack: PartnerPack, credential_id: i
     from core.models.tool_assignments import WorkspaceToolConfig
 
     agents = _agent_ids(list(agent_ids))
-    _check_credential(db, workspace_id, credential_id)
+    _check_credential(db, workspace_id, credential_id, pack=pack)
     _check_agents(db, workspace_id, agents)
     tool_id = tool_id_for(pack.name)
     row = _rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id).first()

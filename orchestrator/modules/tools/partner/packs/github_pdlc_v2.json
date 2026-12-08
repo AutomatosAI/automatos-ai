@@ -1,0 +1,402 @@
+{
+  "schema": "automatos-partner-pack/v2",
+  "name": "githubpdlc",
+  "title": "GitHub PDLC",
+  "version": "1.0.0",
+  "description": "Curated 12-operation GitHub PDLC connector backed by a workspace GitHub App installation (read, PR/issue workflows, and gated merge).",
+  "auth_driver": "github_app",
+  "max_concurrency": 4,
+  "max_calls_per_minute": 60,
+  "tools": [
+    {
+      "name": "issues",
+      "description": "Read GitHub issues and post issue/PR comments.",
+      "scope": "issues:read/write",
+      "operations": [
+        {
+          "name": "list_issues",
+          "description": "List open or closed issues in a repository.",
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/issues",
+          "risk": "read",
+          "github_permissions": {"issues": "read"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "state": {"type": "string", "enum": ["open", "closed", "all"], "description": "Issue state filter"},
+              "per_page": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Max items per page"}
+            },
+            "required": ["owner", "repo"]
+          },
+          "response": {
+            "keep": ["number", "title", "state", "html_url", "user.login", "labels", "created_at", "updated_at"],
+            "max_items": 25,
+            "max_chars": 4000
+          }
+        },
+        {
+          "name": "get_issue",
+          "description": "Fetch full details of one GitHub issue by number.",
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/issues/{issue_number}",
+          "risk": "read",
+          "github_permissions": {"issues": "read"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "issue_number": {"type": "integer", "minimum": 1, "description": "Issue or PR number"}
+            },
+            "required": ["owner", "repo", "issue_number"]
+          },
+          "response": {
+            "keep": ["number", "title", "body", "state", "html_url", "user.login", "labels", "created_at", "updated_at"],
+            "max_chars": 4000
+          }
+        },
+        {
+          "name": "comment_issue_or_pr",
+          "description": "Post a comment on a GitHub issue or pull request.",
+          "method": "POST",
+          "path": "/repos/{owner}/{repo}/issues/{issue_number}/comments",
+          "risk": "external_write",
+          "requires_confirmation": true,
+          "github_permissions": {"issues": "write"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "issue_number": {"type": "integer", "minimum": 1, "description": "Issue or PR number"}
+            },
+            "required": ["owner", "repo", "issue_number"]
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "body": {"type": "string", "minLength": 1, "maxLength": 16000}
+            },
+            "required": ["body"]
+          },
+          "response": {
+            "keep": ["id", "html_url", "created_at", "user.login"],
+            "max_chars": 2000
+          }
+        }
+      ]
+    },
+    {
+      "name": "pull_requests",
+      "description": "Inspect, create, label, and merge pull requests.",
+      "scope": "pull_requests:read/write",
+      "operations": [
+        {
+          "name": "list_prs",
+          "description": "List pull requests in a repository.",
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/pulls",
+          "risk": "read",
+          "github_permissions": {"pull_requests": "read"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "state": {"type": "string", "enum": ["open", "closed", "all"]},
+              "per_page": {"type": "integer", "minimum": 1, "maximum": 50}
+            },
+            "required": ["owner", "repo"]
+          },
+          "response": {
+            "keep": ["number", "title", "state", "draft", "html_url", "head.ref", "base.ref", "user.login"],
+            "max_items": 25,
+            "max_chars": 4000
+          }
+        },
+        {
+          "name": "get_pr",
+          "description": "Fetch full metadata for a single pull request.",
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/pulls/{pull_number}",
+          "risk": "read",
+          "github_permissions": {"pull_requests": "read"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "pull_number": {"type": "integer", "minimum": 1}
+            },
+            "required": ["owner", "repo", "pull_number"]
+          },
+          "response": {
+            "keep": ["number", "title", "body", "state", "draft", "mergeable", "mergeable_state", "html_url", "head.ref", "head.sha", "base.ref"],
+            "max_chars": 4000
+          }
+        },
+        {
+          "name": "get_pr_diff",
+          "description": "List changed files and patch hunks for a pull request.",
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/pulls/{pull_number}/files",
+          "risk": "read",
+          "github_permissions": {"pull_requests": "read"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "pull_number": {"type": "integer", "minimum": 1},
+              "per_page": {"type": "integer", "minimum": 1, "maximum": 50}
+            },
+            "required": ["owner", "repo", "pull_number"]
+          },
+          "response": {
+            "keep": ["filename", "status", "additions", "deletions", "patch"],
+            "max_items": 30,
+            "max_chars": 6000
+          }
+        },
+        {
+          "name": "create_pr",
+          "description": "Open a new pull request from a ticket branch into a base branch.",
+          "method": "POST",
+          "path": "/repos/{owner}/{repo}/pulls",
+          "risk": "external_write",
+          "requires_confirmation": true,
+          "github_permissions": {"pull_requests": "write", "contents": "read"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"}
+            },
+            "required": ["owner", "repo"]
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "title": {"type": "string", "minLength": 1, "maxLength": 256},
+              "head": {"type": "string", "minLength": 1, "maxLength": 200},
+              "base": {"type": "string", "minLength": 1, "maxLength": 200},
+              "body": {"type": "string", "maxLength": 16000},
+              "draft": {"type": "boolean"}
+            },
+            "required": ["title", "head", "base"]
+          },
+          "response": {
+            "keep": ["number", "title", "state", "draft", "html_url", "head.ref", "base.ref"],
+            "max_chars": 2000
+          }
+        },
+        {
+          "name": "update_pr_labels",
+          "description": "Replace labels on a pull request or issue.",
+          "method": "PUT",
+          "path": "/repos/{owner}/{repo}/issues/{pull_number}/labels",
+          "risk": "external_write",
+          "requires_confirmation": true,
+          "github_permissions": {"issues": "write"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "pull_number": {"type": "integer", "minimum": 1}
+            },
+            "required": ["owner", "repo", "pull_number"]
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "labels": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1, "maxLength": 50}
+              }
+            },
+            "required": ["labels"]
+          },
+          "response": {
+            "keep": ["name", "color"],
+            "max_items": 20,
+            "max_chars": 2000
+          }
+        },
+        {
+          "name": "merge_pr",
+          "description": "Merge an approved pull request (destructive; requires human confirmation).",
+          "method": "PUT",
+          "path": "/repos/{owner}/{repo}/pulls/{pull_number}/merge",
+          "risk": "destructive",
+          "requires_confirmation": true,
+          "github_permissions": {"pull_requests": "write", "contents": "write"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "pull_number": {"type": "integer", "minimum": 1}
+            },
+            "required": ["owner", "repo", "pull_number"]
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sha": {"type": "string", "minLength": 7, "maxLength": 64, "description": "Expected PR head commit SHA (prevents merging unexpected commits)"},
+              "commit_title": {"type": "string", "maxLength": 256},
+              "commit_message": {"type": "string", "maxLength": 4000},
+              "merge_method": {"type": "string", "enum": ["merge", "squash", "rebase"]}
+            },
+            "required": ["sha"]
+          },
+          "response": {
+            "keep": ["sha", "merged", "message"],
+            "max_chars": 2000
+          }
+        }
+      ]
+    },
+    {
+      "name": "repo_read",
+      "description": "Read-only repository inspection: check runs, file contents, and code search.",
+      "scope": "contents:read,checks:read",
+      "operations": [
+        {
+          "name": "list_check_runs",
+          "description": "List CI check runs for a commit SHA or branch ref.",
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/commits/{ref}/check-runs",
+          "risk": "read",
+          "github_permissions": {"checks": "read"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "ref": {"type": "string", "description": "Commit SHA or branch name"}
+            },
+            "required": ["owner", "repo", "ref"]
+          },
+          "response": {
+            "root": "check_runs",
+            "keep": ["name", "status", "conclusion", "html_url"],
+            "max_items": 30,
+            "max_chars": 4000
+          }
+        },
+        {
+          "name": "get_file",
+          "description": "Fetch file metadata and base64 content at a path in a repository.",
+          "method": "GET",
+          "path": "/repos/{owner}/{repo}/contents/{file_path}",
+          "risk": "read",
+          "github_permissions": {"contents": "read"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "file_path": {"type": "string", "description": "Path to file within repository"},
+              "ref": {"type": "string", "description": "Commit SHA or branch name"}
+            },
+            "required": ["owner", "repo", "file_path"]
+          },
+          "response": {
+            "keep": ["name", "path", "sha", "size", "encoding", "content", "html_url"],
+            "max_chars": 6000
+          }
+        },
+        {
+          "name": "search_code",
+          "description": "Search code matching a query string.",
+          "method": "GET",
+          "path": "/search/code",
+          "risk": "read",
+          "github_permissions": {"contents": "read"},
+          "repository_template": "{owner}/{repo}",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string", "description": "Repository owner"},
+              "repo": {"type": "string", "description": "Repository name"},
+              "q": {"type": "string", "description": "GitHub code search query (include repo:owner/name to scope results)"}
+            },
+            "required": ["owner", "repo", "q"]
+          },
+          "response": {
+            "root": "items",
+            "keep": ["name", "path", "sha", "html_url"],
+            "max_items": 20,
+            "max_chars": 4000
+          }
+        }
+      ]
+    }
+  ]
+}

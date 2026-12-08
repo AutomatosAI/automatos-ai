@@ -41,6 +41,7 @@ TRUTH_TABLE = {
         "calls_cloud_sync": True,
         "calls_cloud_items": True,
         "calls_composio": True,
+        "partner_writes": True,
         "hosted_services_by_setting": False,
         "push_needs_consent": True,
         "operator_is_user": True,
@@ -77,6 +78,7 @@ TRUTH_TABLE = {
         "calls_cloud_sync": False,
         "calls_cloud_items": False,
         "calls_composio": True,
+        "partner_writes": True,
         "hosted_services_by_setting": False,
         "push_needs_consent": False,
         "operator_is_user": False,
@@ -113,6 +115,7 @@ TRUTH_TABLE = {
         "calls_cloud_sync": False,                      # D-12, US-704
         "calls_cloud_items": False,                     # D-12, US-704
         "calls_composio": False,                        # PRD-295 D1: off until ENTERPRISE_CALLS_COMPOSIO=true
+        "partner_writes": False,                        # PRD-295 D7: off until ENTERPRISE_PARTNER_WRITES_ENABLED=true
         "hosted_services_by_setting": True,             # D-12, US-704: each one is its own setting
         "push_needs_consent": True,                     # G-1
         "operator_is_user": False,                      # G-2
@@ -157,7 +160,7 @@ ENTERPRISE_ONLY = ("issues_sessions", "hosted_services_by_setting", "agent_http_
                    "device_pairing_by_setting", "api_on_public_address", "requires_verified_database_tls",
                    "device_tokens_age_out", "page_changes_need_approval")
 # Capabilities True on both local and saas, off by default in enterprise (PRD-295 D1).
-NON_ENTERPRISE_TRUE = ("calls_composio",)
+NON_ENTERPRISE_TRUE = ("calls_composio", "partner_writes")
 
 
 @pytest.mark.parametrize("edition", ["local", "saas", "enterprise"])
