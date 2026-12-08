@@ -1,5 +1,5 @@
 {
-  "route_count": 1124,
+  "route_count": 1127,
   "routes": [
     {
       "method": "GET",
@@ -1476,6 +1476,18 @@
     {
       "method": "GET",
       "path": "/api/generated-images/{image_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/git-proxy/{grant_id}/{owner}/{repo_git}/git-receive-pack"
+    },
+    {
+      "method": "POST",
+      "path": "/api/git-proxy/{grant_id}/{owner}/{repo_git}/git-upload-pack"
+    },
+    {
+      "method": "GET",
+      "path": "/api/git-proxy/{grant_id}/{owner}/{repo_git}/info/refs"
     },
     {
       "method": "GET",

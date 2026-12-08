@@ -267,7 +267,7 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd294_w1_prompt_changes_20261205 — the tables of prompt test cases and test runs
 # 2026-12-05 (PRD-294 Wave 3): prd294_w3_harness_target_slug_20261205 chains onto
 # prd294_w2_test_cases_20261205 — a HARNESS change can name the stored prompt it targets
-EXPECTED_HEAD = "prd295_w2_connector_webhooks_20261206"
+EXPECTED_HEAD = "prd296_w1_sandbox_git_grants_20261206"
 
 
 def _literal(node: ast.AST):

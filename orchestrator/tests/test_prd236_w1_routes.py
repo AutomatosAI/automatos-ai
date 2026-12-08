@@ -562,7 +562,10 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-06 (PRD-295 Wave 2 S2.4): prd295_w2_connector_webhooks_20261206 chains onto that revision — durable connector_webhook_events table; the guard follows it.
     prd295_w2_connector_webhooks = (versions / "prd295_w2_connector_webhooks_20261206.py").read_text()
     assert 'down_revision = "prd294_w3_harness_target_slug_20261205"' in prd295_w2_connector_webhooks
-    assert 'EXPECTED_HEAD = "prd295_w2_connector_webhooks_20261206"' in guard
+    # 2026-12-06 (PRD-296 Wave 1 S1.1): prd296_w1_sandbox_git_grants_20261206 chains onto that revision — sandbox_git_grants table; the guard follows it.
+    prd296_w1_git_grants = (versions / "prd296_w1_sandbox_git_grants_20261206.py").read_text()
+    assert 'down_revision = "prd295_w2_connector_webhooks_20261206"' in prd296_w1_git_grants
+    assert 'EXPECTED_HEAD = "prd296_w1_sandbox_git_grants_20261206"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
