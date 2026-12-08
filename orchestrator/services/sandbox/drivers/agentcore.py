@@ -7,16 +7,22 @@ signatures (``core.credentials.drivers.aws_iam``, service ``bedrock-agentcore``)
 
 Security invariants verified in Phase 2 live spike (``eu-north-1``):
 - Zero static AWS keys (``AKIA*`` and tokenless credentials are refused).
-- Every request targets ``https://bedrock-agentcore.<region>.amazonaws.com`` with
-  fail-closed DNS-pinned outbound checks (``core.security.web_access``).
+- Every request targets ``https://bedrock-agentcore.<region>.<aws-dns-suffix>`` built
+  exclusively from the validated runtime ARN (never user-steerable), supporting both
+  public AWS endpoints and PrivateLink Interface VPC Endpoints with TLS verification,
+  no redirects, and a streaming 16 MiB response cap.
 - Each Automatos sandbox maps 1-to-1 to a dedicated >=33-character
   ``X-Amzn-Bedrock-AgentCore-Runtime-Session-Id`` microVM and is explicitly
   torn down via ``POST .../stopruntimesession``.
+- Silent microVM recycle (HTTP ``410`` ``session_recycled``) raises
+  ``SandboxSessionRecycledError`` so ``SandboxManager`` marks the session failed and
+  revokes its ``gtok_*`` grants instead of running in an empty workspace.
 - Any ``gtok_*`` Git proxy grant is scrubbed from raised errors.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
@@ -33,7 +39,6 @@ from core.credentials.drivers.aws_iam import (
     load_ambient_workload_credentials,
     sign_aws_sigv4_headers,
 )
-from core.security import web_access
 from services.git_proxy.grants import IssuedGitGrant
 from services.sandbox.protocol import (
     DEFAULT_EXEC_TIMEOUT_S,
@@ -47,6 +52,7 @@ from services.sandbox.protocol import (
     SandboxHandle,
     SandboxPathError,
     SandboxPolicyError,
+    SandboxSessionRecycledError,
     SandboxSpec,
     truncate_output,
     validate_exec_argv,
@@ -59,7 +65,7 @@ MIN_RUNTIME_SESSION_ID_LEN = 33
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 _RUNTIME_ARN_RE = re.compile(
-    r"^arn:aws(?:-[a-z-]+)?:bedrock-agentcore:([a-z]{2}(?:-[a-z]+)+-\d+):\d{12}:runtime/[A-Za-z][A-Za-z0-9_-]{1,80}$"
+    r"^arn:(aws(?:-us-gov|-cn)?):bedrock-agentcore:([a-z]{2}(?:-[a-z]+)+-\d+):\d{12}:runtime/[A-Za-z][A-Za-z0-9_-]{1,80}$"
 )
 _QUALIFIER_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SAFE_SESSION_CHARS_RE = re.compile(r"[^A-Za-z0-9_-]+")
@@ -67,6 +73,10 @@ _SAFE_SESSION_CHARS_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 def _scrub_gtok(text: str) -> str:
     return re.sub(r"gtok_[A-Za-z0-9._-]+", "gtok_[REDACTED]", text)
+
+
+def _partition_dns_suffix(runtime_arn: str) -> str:
+    return "amazonaws.com.cn" if runtime_arn.startswith("arn:aws-cn:") else "amazonaws.com"
 
 
 def parse_agentcore_runtime_arn(runtime_arn: str, *, expected_region: Optional[str] = None) -> Tuple[str, str]:
@@ -78,7 +88,7 @@ def parse_agentcore_runtime_arn(runtime_arn: str, *, expected_region: Optional[s
             "SANDBOX_AGENTCORE_RUNTIME_ARN must be a valid Bedrock AgentCore Runtime ARN "
             "(arn:aws:bedrock-agentcore:<region>:<account>:runtime/<id>)."
         )
-    arn_region = match.group(1)
+    arn_region = match.group(2)
     explicit = str(expected_region or "").strip().lower()
     if explicit and explicit != arn_region:
         raise SandboxPolicyError(
@@ -101,7 +111,17 @@ def build_runtime_session_id(session_id: str) -> str:
 def _agentcore_url(region: str, runtime_arn: str, action: str, qualifier: str) -> str:
     encoded_arn = quote(runtime_arn, safe="")
     encoded_q = quote(qualifier, safe="")
-    return f"https://bedrock-agentcore.{region}.amazonaws.com/runtimes/{encoded_arn}/{action}?qualifier={encoded_q}"
+    dns_suffix = _partition_dns_suffix(runtime_arn)
+    return f"https://bedrock-agentcore.{region}.{dns_suffix}/runtimes/{encoded_arn}/{action}?qualifier={encoded_q}"
+
+
+async def _read_bounded_body(resp: httpx.Response) -> bytes:
+    buf = bytearray()
+    async for chunk in resp.aiter_bytes():
+        if len(buf) + len(chunk) > MAX_RESPONSE_BYTES:
+            raise SandboxError("AgentCore runtime response exceeded 16 MiB safety ceiling.")
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 def _decode_artifacts(raw_map: Mapping[str, Any]) -> Dict[str, bytes]:
@@ -154,14 +174,14 @@ class AgentCoreSandboxDriver:
             raise SandboxPolicyError(f"Invalid SANDBOX_AGENTCORE_QUALIFIER: {qualifier!r}")
         return arn, region, qualifier
 
-    def _signed_headers(self, url: str, *, region: str, body: bytes, runtime_session_id: str) -> Dict[str, str]:
+    async def _signed_headers(self, url: str, *, region: str, body: bytes, runtime_session_id: str) -> Dict[str, str]:
         base_headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
             "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id": runtime_session_id,
         }
         try:
-            creds = self._credentials_loader()
+            creds = await asyncio.to_thread(self._credentials_loader)
             sig_headers = sign_aws_sigv4_headers(
                 "POST",
                 url,
@@ -187,17 +207,17 @@ class AgentCoreSandboxDriver:
         arn, region, qualifier = self._assert_permitted()
         url = _agentcore_url(region, arn, action, qualifier)
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else b""
-        headers = self._signed_headers(url, region=region, body=body, runtime_session_id=runtime_session_id)
-        resp = await self._send_http(url, body=body, headers=headers, timeout_s=timeout_s)
-        if allow_404 and resp.status_code == 404:
+        headers = await self._signed_headers(url, region=region, body=body, runtime_session_id=runtime_session_id)
+        status_code, raw_body = await self._send_http(url, body=body, headers=headers, timeout_s=timeout_s)
+        if allow_404 and status_code == 404:
             return {}
-        if resp.status_code >= 400:
-            raise SandboxError(
-                f"AgentCore runtime returned HTTP {resp.status_code}: {_scrub_gtok(resp.text[:300])}"
-            )
-        if len(resp.content) > MAX_RESPONSE_BYTES:
-            raise SandboxError("AgentCore runtime response exceeded 16 MiB safety ceiling.")
-        return resp.json() if resp.content else {}
+        if status_code == 410:
+            detail = _scrub_gtok(raw_body[:300].decode("utf-8", errors="replace"))
+            raise SandboxSessionRecycledError(f"AgentCore runtime microVM recycled (HTTP 410): {detail}")
+        if status_code >= 400:
+            detail = _scrub_gtok(raw_body[:300].decode("utf-8", errors="replace"))
+            raise SandboxError(f"AgentCore runtime returned HTTP {status_code}: {detail}")
+        return json.loads(raw_body.decode("utf-8")) if raw_body else {}
 
     async def _send_http(
         self,
@@ -206,23 +226,24 @@ class AgentCoreSandboxDriver:
         body: bytes,
         headers: Mapping[str, str],
         timeout_s: float,
-    ) -> httpx.Response:
+    ) -> Tuple[int, bytes]:
+        # Host is constructed solely from the validated ARN partition and region, so private
+        # AWS PrivateLink Interface VPC Endpoint IPs are permitted alongside public endpoints.
         client_kwargs: Dict[str, Any] = {"timeout": timeout_s, "follow_redirects": False, "trust_env": False}
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
         try:
             async with httpx.AsyncClient(**client_kwargs) as client:
-                if self._transport is not None:
-                    return await client.post(url, content=body, headers=headers)
-                target = await web_access.resolve_outbound_async(url, purpose="partner", enforce_switch=False)
-                if not target.ok:
-                    raise SandboxError(f"AgentCore endpoint refused by outbound policy: {target.reason}")
-                req = web_access.build_pinned_request(client, "POST", url, target, content=body, headers=headers)
-                return await client.send(req)
+                async with client.stream("POST", url, content=body, headers=headers) as resp:
+                    return resp.status_code, await _read_bounded_body(resp)
         except httpx.HTTPError as exc:
             raise SandboxError(f"AgentCore runtime request failed: {_scrub_gtok(type(exc).__name__)}") from None
 
     async def create_session(self, spec: SandboxSpec) -> SandboxHandle:
+        if spec.egress_mode != "proxy_only":
+            raise SandboxPolicyError(
+                f"AgentCore driver only supports egress_mode='proxy_only' (got {spec.egress_mode!r})."
+            )
         runtime_session_id = build_runtime_session_id(spec.session_id)
         data = await self._post_agentcore(
             "invocations",
@@ -261,6 +282,7 @@ class AgentCoreSandboxDriver:
             runtime_session_id=runtime_session_id,
             payload={
                 "op": "sync_repo",
+                "session_id": handle.session_id,
                 "proxy_url": grant.remote_url,
                 "repo": grant.repo,
                 "base_ref": base_ref,
@@ -293,6 +315,7 @@ class AgentCoreSandboxDriver:
             runtime_session_id=runtime_session_id,
             payload={
                 "op": "exec",
+                "session_id": handle.session_id,
                 "argv": cleaned_argv,
                 "cwd": cwd,
                 "timeout_s": bounded_timeout,
@@ -317,7 +340,7 @@ class AgentCoreSandboxDriver:
         await self._post_agentcore(
             "invocations",
             runtime_session_id=runtime_session_id,
-            payload={"op": "copy_files", "files_b64": encoded},
+            payload={"op": "copy_files", "session_id": handle.session_id, "files_b64": encoded},
             timeout_s=60.0,
         )
 
@@ -327,7 +350,7 @@ class AgentCoreSandboxDriver:
         data = await self._post_agentcore(
             "invocations",
             runtime_session_id=runtime_session_id,
-            payload={"op": "read_artifacts", "paths": cleaned_paths},
+            payload={"op": "read_artifacts", "session_id": handle.session_id, "paths": cleaned_paths},
             timeout_s=60.0,
         )
         return _decode_artifacts(data.get("files_b64") or {})

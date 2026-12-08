@@ -680,7 +680,7 @@ class Config:
     SANDBOX_K8S_RUNNER_URL: str = (os.getenv("SANDBOX_K8S_RUNNER_URL") or "").strip().rstrip("/")
     SANDBOX_RUNNER_TOKEN: str = (os.getenv("SANDBOX_RUNNER_TOKEN") or "").strip()
     SANDBOX_AGENTCORE_RUNTIME_ARN: str = (os.getenv("SANDBOX_AGENTCORE_RUNTIME_ARN") or "").strip()
-    SANDBOX_AGENTCORE_REGION: str = (os.getenv("SANDBOX_AGENTCORE_REGION") or os.getenv("AWS_REGION") or "").strip()
+    SANDBOX_AGENTCORE_REGION: str = (os.getenv("SANDBOX_AGENTCORE_REGION") or "").strip()
     SANDBOX_AGENTCORE_QUALIFIER: str = (os.getenv("SANDBOX_AGENTCORE_QUALIFIER") or "DEFAULT").strip() or "DEFAULT"
     # Which engine answers web_search: auto = the first configured of
     # openrouter -> composio -> searxng. "off" disables search but not fetch.
