@@ -97,6 +97,8 @@ def test_with_a_full_pool_the_check_reads_busy_and_the_route_answers_at_once(
 
         monkeypatch.setattr(database, "SessionLocal", no_database_work)
         monkeypatch.setattr(health_probe, "database_status", no_database_work)
+        import main  # noqa: F401 — warm module import outside the route latency budget
+
         started = time.monotonic()
         answered = _route(state)
         route_took = time.monotonic() - started
