@@ -16,12 +16,17 @@
  * proxy adds a server key, which a room refuses.
  */
 import { apiClient } from '@/lib/api-client'
+import { approvalsInPart, type ApprovalCard } from '@/lib/chat/approvals'
 import { withoutNarration } from '@/lib/chat/narration'
+import { liveReceipts, liveReceiptsFromToolData } from '@/lib/chat/receipts'
 import { parseChatLine, type ChatFrame } from '@/lib/chat/turn-frames'
 import { withSession } from '@/lib/enterprise/session-transport'
+import type { Receipt } from '@/types'
 import { roomMessagesPath } from './api'
 import { detailSentence } from './errors'
 import type { PostRoomMessageInput, RoomMessage } from './types'
+
+const MAX_PROGRESS_LINES = 12
 
 /** One mentioned agent's reply as it is written. */
 export interface RoomTurn {
@@ -30,6 +35,11 @@ export interface RoomTurn {
   /** The message it answers (the person's), as the frame names it. */
   readonly replyTo: string | null
   readonly text: string
+  readonly reasoning?: string
+  readonly progress?: readonly string[]
+  readonly receipts?: readonly Receipt[]
+  readonly receiptsAbove?: readonly string[]
+  readonly approvals?: readonly ApprovalCard[]
 }
 
 export interface RoomPostHandlers {
@@ -74,21 +84,71 @@ export function postBody(input: PostRoomMessageInput): Record<string, unknown> {
   }
 }
 
-function withLastText(state: StreamState, next: (text: string) => string): StreamState {
+function withLastTurn(state: StreamState, next: (last: RoomTurn) => RoomTurn): StreamState {
   const last = state.turns[state.turns.length - 1]
-  if (!last) return state // text before any room-turn names no agent: nothing to attribute it to
-  return { ...state, turns: [...state.turns.slice(0, -1), { ...last, text: next(last.text) }] }
+  if (!last) return state // frames before any room-turn name no agent: nothing to attribute them to
+  return { ...state, turns: [...state.turns.slice(0, -1), next(last)] }
 }
 
-/** One frame folded into the replies: a room-turn opens one, text fills the latest, an error is kept. */
+function appendProgress(existing: readonly string[] | undefined, line: string): readonly string[] {
+  const trimmed = line.trim()
+  if (!trimmed) return existing ?? []
+  return [...(existing ?? []).slice(-(MAX_PROGRESS_LINES - 1)), trimmed]
+}
+
+function mergeApprovals(
+  existing: readonly ApprovalCard[] | undefined,
+  raised: readonly ApprovalCard[],
+): readonly ApprovalCard[] | undefined {
+  if (raised.length === 0) return existing
+  const seen = new Set((existing ?? []).map((card) => card.key))
+  const fresh = raised.filter((card) => !seen.has(card.key))
+  return fresh.length > 0 ? [...(existing ?? []), ...fresh] : existing
+}
+
+function foldToolData(last: RoomTurn, data: Readonly<Record<string, unknown>>): RoomTurn {
+  const forwarded = { type: 'tool-data', data }
+  const liveRec = liveReceiptsFromToolData(forwarded)
+  const raised = approvalsInPart(forwarded)
+  const approvals = mergeApprovals(last.approvals, raised)
+  if (!liveRec && approvals === last.approvals) return last
+  return {
+    ...last,
+    ...(liveRec?.receipts !== undefined ? { receipts: liveRec.receipts } : {}),
+    ...(liveRec?.receiptsAbove !== undefined ? { receiptsAbove: liveRec.receiptsAbove } : {}),
+    ...(approvals !== undefined ? { approvals } : {}),
+  }
+}
+
+/** One frame folded into the replies: a room-turn opens one, text/thinking/receipts/approvals fill the latest. */
 export function foldRoomFrame(state: StreamState, frame: ChatFrame): StreamState {
   switch (frame.kind) {
     case 'room-turn':
       return { ...state, turns: [...state.turns, { agentId: frame.agentId, agentName: frame.agentName, replyTo: frame.replyTo, text: '' }] }
     case 'text':
-      return withLastText(state, (text) => text + frame.text)
+      return withLastTurn(state, (last) => ({ ...last, text: last.text + frame.text }))
     case 'narration':
-      return withLastText(state, (text) => withoutNarration(text, frame.text))
+      return withLastTurn(state, (last) => {
+        const cleaned = withoutNarration(last.text, frame.text)
+        if (frame.retracted === true || !frame.text.trim()) return { ...last, text: cleaned }
+        return { ...last, text: cleaned, progress: appendProgress(last.progress, frame.text) }
+      })
+    case 'reasoning':
+      return withLastTurn(state, (last) => ({ ...last, reasoning: (last.reasoning ?? '') + frame.delta }))
+    case 'progress':
+      return withLastTurn(state, (last) => ({ ...last, progress: appendProgress(last.progress, frame.text) }))
+    case 'tool-data':
+      return withLastTurn(state, (last) => foldToolData(last, frame.data))
+    case 'receipts':
+      return withLastTurn(state, (last) => {
+        const liveRec = liveReceipts(frame.data)
+        if (!liveRec.receipts && !liveRec.receiptsAbove) return last
+        return {
+          ...last,
+          ...(liveRec.receipts !== undefined ? { receipts: liveRec.receipts } : {}),
+          ...(liveRec.receiptsAbove !== undefined ? { receiptsAbove: liveRec.receiptsAbove } : {}),
+        }
+      })
     case 'error':
       return { ...state, error: frame.message }
     default:
@@ -115,15 +175,19 @@ export async function readRoomStream(
   const decoder = new TextDecoder()
   let buffer = ''
   let state = START
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    const lines = (buffer + decoder.decode(value, { stream: true })).split('\n')
-    buffer = lines.pop() ?? ''
-    state = foldLines(state, lines, onTurns)
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const lines = (buffer + decoder.decode(value, { stream: true })).split('\n')
+      buffer = lines.pop() ?? ''
+      state = foldLines(state, lines, onTurns)
+    }
+    state = foldLines(state, [buffer + decoder.decode()], onTurns)
+    return state.error
+  } finally {
+    reader.releaseLock()
   }
-  state = foldLines(state, [buffer + decoder.decode()], onTurns)
-  return state.error
 }
 
 async function refusalOf(response: Response): Promise<RoomPostOutcome> {

@@ -42,6 +42,11 @@ router = APIRouter(prefix="/api/partner-packs", tags=["partner-packs"])
 OFF = "Partner tools are off on this server (PARTNER_TOOLS_ENABLED)."
 NOT_FOUND, UNPROCESSABLE, BAD_REQUEST = 404, 422, 400
 STARTER_PACKS_DIR = Path(__file__).resolve().parents[1] / "modules" / "tools" / "partner" / "packs"
+DIRECT_AUTH_CREDENTIAL_TYPES = SUPPORTED_V2_CREDENTIAL_TYPES | frozenset({
+    "github_api",
+    "mtls_client_cert",
+    "aws_iam_workload_identity",
+})
 
 
 class InstallRequest(BaseModel):
@@ -153,6 +158,8 @@ def list_connector_connections(
 ) -> Dict[str, Any]:
     """List workspace credentials usable by custom connectors with 4-state health (no secrets)."""
     _require_on()
+    if ctx.workspace_id is None:
+        raise HTTPException(status_code=BAD_REQUEST, detail="Workspace context required.")
     from core.models.credentials import Credential, CredentialType
 
     rows = (
@@ -160,7 +167,7 @@ def list_connector_connections(
         .join(CredentialType, Credential.credential_type_id == CredentialType.id)
         .filter(
             Credential.workspace_id == ctx.workspace_id,
-            CredentialType.name.in_(sorted(SUPPORTED_V2_CREDENTIAL_TYPES)),
+            CredentialType.name.in_(sorted(DIRECT_AUTH_CREDENTIAL_TYPES)),
         )
         .order_by(Credential.created_at.desc())
         .all()
@@ -172,6 +179,7 @@ def list_connector_connections(
                 "name": cred.name,
                 "driver": type_name,
                 "driver_label": display_name,
+                "pack_compatible": type_name in SUPPORTED_V2_CREDENTIAL_TYPES,
                 "health": _connection_health(cred),
                 "test_status": cred.test_status,
                 "test_message": cred.test_message,

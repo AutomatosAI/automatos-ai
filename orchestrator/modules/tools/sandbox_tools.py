@@ -595,6 +595,26 @@ async def _run_gated_sandbox_tool(
         _record_sandbox_observability(tool_name, parameters, call, result, started)
 
 
+def _unwrap_sandbox_call(
+    tool_name: Any, arguments: Dict[str, Any],
+) -> Optional[Tuple[str, Dict[str, Any]]]:
+    """Match direct ``sandbox_*`` calls and ``platform_execute(action='sandbox_*')`` wrappers."""
+    if tool_name in SANDBOX_TOOL_NAMES:
+        return str(tool_name), arguments
+    if tool_name == "platform_execute" and isinstance(arguments.get("parameters"), dict):
+        raw = arguments["parameters"]
+        action = str(raw.get("action") or "").strip()
+        if action in SANDBOX_TOOL_NAMES:
+            nested = raw.get("params")
+            inner = (
+                nested
+                if isinstance(nested, dict)
+                else {k: v for k, v in raw.items() if k not in ("action", "params")}
+            )
+            return action, {**arguments, "tool_name": action, "parameters": inner}
+    return None
+
+
 def runs_sandbox_tools(execute: Execute) -> Execute:
     """Wrap ``UnifiedToolExecutor.execute_tool`` so PRD-296 coding sandbox tools run here."""
     sig = inspect.signature(execute)
@@ -603,10 +623,11 @@ def runs_sandbox_tools(execute: Execute) -> Execute:
     async def wrapped(self: Any, *args: Any, **kwargs: Any) -> Dict[str, Any]:
         bound = sig.bind(self, *args, **kwargs)
         bound.apply_defaults()
-        tool_name = bound.arguments.get("tool_name")
-        if tool_name not in SANDBOX_TOOL_NAMES:
+        unwrapped = _unwrap_sandbox_call(bound.arguments.get("tool_name"), bound.arguments)
+        if unwrapped is None:
             return await execute(self, *args, **kwargs)
-        return await _run_gated_sandbox_tool(self, str(tool_name), bound.arguments)
+        resolved_name, resolved_args = unwrapped
+        return await _run_gated_sandbox_tool(self, resolved_name, resolved_args)
 
     return wrapped
 

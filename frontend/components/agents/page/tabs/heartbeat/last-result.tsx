@@ -5,6 +5,7 @@
  * has never run. §4.9a: a section of the tab's side column, bordered as the General tab's side sections are;
  * a long word in the summary breaks rather than widening the column.
  */
+import { MarkdownView } from '@/components/shared/markdown-view'
 import { Label } from '@/components/ui/label'
 import { LAST_RESULT_LABEL, NO_DETAILS, SUCCESS_STATUS, UNKNOWN_TIME } from './heartbeat-copy'
 import type { HeartbeatResult } from './heartbeat-model'
@@ -21,7 +22,9 @@ export function LastResult({ result }: { result: HeartbeatResult | null }) {
           <span className={`h-2 w-2 rounded-full ${tone}`} />
           <span className="text-xs text-muted-foreground">{when}</span>
         </div>
-        <p className="text-xs whitespace-pre-wrap break-words">{result.summary || result.result || NO_DETAILS}</p>
+        <MarkdownView density="compact" className="text-xs break-words">
+          {result.summary || result.result || NO_DETAILS}
+        </MarkdownView>
       </div>
     </section>
   )

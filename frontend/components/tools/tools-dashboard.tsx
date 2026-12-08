@@ -23,6 +23,7 @@ import { useIntegrationsStatus } from '@/hooks/use-tools-api'
 import { NeedsConnectingSection, YourAppsSection } from './app-sections'
 import type { AppView } from './app-view'
 import { CatalogueSection } from './catalogue-section'
+import { CodingSandboxesSection } from './coding-sandboxes-section'
 import { CustomConnectorsSection } from './custom-connectors-section'
 import { McpConnectorsSection } from './mcp-connectors-section'
 import { SEARCH_APPS } from './copy'
@@ -78,6 +79,7 @@ function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: Too
       />
       <CustomConnectorsSection />
       <McpConnectorsSection />
+      <CodingSandboxesSection />
       <CatalogueSection
         apps={lists.catalogue}
         total={lists.catalogueTotal}

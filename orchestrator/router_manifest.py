@@ -209,6 +209,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-296 S1.1 -- Zero-Token Smart-HTTP Git Branch-Guard Proxy (/api/git-proxy/*);
     # authenticated by opaque short-lived gtok_* grants bound to workspace/task/repo/prefix.
     RouterSpec("api.git_proxy"),
+    # PRD-296 Wave 4 -- Workspace coding sandbox status, live sessions, and kill switch (/api/sandboxes/*);
+    # owners and admins (workspace:manage), own workspace only.
+    RouterSpec("api.sandboxes"),
 )
 
 

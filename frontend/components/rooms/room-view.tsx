@@ -6,13 +6,14 @@
  * What the person may do comes from their workspace role and their room role (lib/rooms/permissions.ts); on the
  * local edition no person is ever offered (D10).
  */
-import { useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { Hash } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { useOpenRoom } from '@/hooks/use-open-room'
 import { useProfile } from '@/hooks/use-profile'
 import { isLocal } from '@/lib/auth-edition'
+import { cardsOfChat, useChatApprovalsStore } from '@/lib/chat-controller/approvals'
 import { isGone, roomErrorMessage } from '@/lib/rooms/errors'
 import { mentionableMembers } from '@/lib/rooms/members'
 import { toMessageViews } from '@/lib/rooms/message-view'
@@ -49,6 +50,28 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
     () => toMessageViews(withPending({ saved: messages.messages, own: send.own, turns: send.turns, me, myName }), me),
     [messages.messages, send.own, send.turns, me, myName],
   )
+  const approvalScope = `room:${roomId}`
+  const filedApprovals = useChatApprovalsStore((state) => state.filed)
+  const setApprovalStatus = useChatApprovalsStore((state) => state.setStatus)
+  const openApprovals = useMemo(
+    () => cardsOfChat(filedApprovals, approvalScope).filter((card) => card.status !== 'closed'),
+    [filedApprovals, approvalScope],
+  )
+  // On room leave, close already-answered cards so remounting the room never resurrects live Approve/Deny buttons.
+  useEffect(() => () => {
+    const store = useChatApprovalsStore.getState()
+    for (const card of cardsOfChat(store.filed, approvalScope)) {
+      if (card.status === 'answered') store.setStatus(approvalScope, card.key, 'closed')
+    }
+  }, [approvalScope])
+  const { reloadLatest } = messages
+  const handleApprovalDecided = useCallback((key: string) => {
+    setApprovalStatus(approvalScope, key, 'answered')
+    void reloadLatest()
+  }, [reloadLatest, approvalScope, setApprovalStatus])
+  const handleApprovalClosed = useCallback((key: string) => {
+    setApprovalStatus(approvalScope, key, 'closed')
+  }, [approvalScope, setApprovalStatus])
 
   if (detail.isInitialLoading) return <LoadingState variant="page" label="Opening the room" />
   if (detail.error || !room) {
@@ -76,6 +99,9 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
           loadingEarlier={messages.loadingEarlier}
           onLoadEarlier={() => void messages.loadEarlier()}
           answering={answering}
+          approvals={openApprovals}
+          onApprovalDecided={handleApprovalDecided}
+          onApprovalClosed={handleApprovalClosed}
         />
       )}
       {messages.loaded && messages.error && <p role="alert" className="px-4 pb-1 text-xs text-destructive">{messages.error}</p>}

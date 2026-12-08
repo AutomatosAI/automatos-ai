@@ -36,6 +36,7 @@ export interface ConnectorConnectionView {
   name: string
   driver: string
   driver_label: string
+  pack_compatible?: boolean
   health: 'connected' | 'expired' | 'needs_test' | 'disabled'
   test_status?: string | null
   test_message?: string | null

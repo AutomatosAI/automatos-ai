@@ -10,6 +10,8 @@
  * ("replied to" when the ask was refused or timed out). Everything else is an ordinary message (`kind: 'message'`,
  * `line: null`), as in Wave 1: a person's message, an agent's reply to a person, and a reply whose ask is not loaded.
  */
+import type { ChatMessage, Receipt } from '@/types'
+import { receiptsOf } from '@/lib/chat/receipts'
 import { ANSWERED, ASKED, REPLIED_TO, UNANSWERED_STATES, askReason, askStateLabel } from './ask-copy'
 import { FORMER_MEMBER, REMOVED_MESSAGE } from './constants'
 import type { RoomAuthor, RoomMessage, RoomMessagePart } from './types'
@@ -49,6 +51,14 @@ export interface RoomMessageView {
   readonly authorKind: AuthorKind | null
   readonly mine: boolean
   readonly text: string
+  /** Persisted or streaming reasoning trace (rendered in collapsible Thought process block). */
+  readonly reasoning: string
+  /** Persisted or live pre-tool narration / progress lines. */
+  readonly narration: readonly string[]
+  /** Persisted or live turn receipts (undefined when the turn produced none). */
+  readonly receipts?: readonly Receipt[]
+  /** Live receipts warning lines shown above the reply text. */
+  readonly receiptsAbove?: readonly string[]
   readonly createdAt: string | null
   readonly replyTo: ReplyView | null
   readonly pending: boolean
@@ -58,7 +68,10 @@ export interface RoomMessageView {
 }
 
 /** A message as the list holds it: saved, or pending on this page. */
-export type ShownMessage = RoomMessage & { readonly pending?: boolean }
+export type ShownMessage = RoomMessage & {
+  readonly pending?: boolean
+  readonly receiptsAbove?: readonly string[]
+}
 
 const REMOVED_PART = 'removed'
 const TEXT_PART = 'text'
@@ -77,6 +90,29 @@ export function messageText(parts: readonly RoomMessagePart[]): string {
     .filter((part) => part.type === TEXT_PART && typeof part.text === 'string' && part.text)
     .map((part) => part.text as string)
     .join(PART_JOINER)
+}
+
+/** The persisted or streaming reasoning text across the message's reasoning parts. */
+export function messageReasoning(parts: readonly RoomMessagePart[]): string {
+  return parts
+    .filter((part) => part.type === 'reasoning')
+    .map((part) => (typeof part.reasoning === 'string' ? part.reasoning : typeof part.text === 'string' ? part.text : ''))
+    .filter(Boolean)
+    .join(PART_JOINER)
+}
+
+/** The persisted or live narration/progress lines of a message (defensive against malformed parts). */
+export function messageNarration(parts: readonly RoomMessagePart[]): readonly string[] {
+  return parts.flatMap((part) => {
+    if (part.type !== 'narration') return []
+    const raw = typeof part.narration === 'string' ? part.narration : typeof part.text === 'string' ? part.text : ''
+    return raw ? raw.split(/\n{2,}/).map((line) => line.trim()).filter(Boolean) : []
+  })
+}
+
+/** The persisted or live receipts of a message, or undefined when none were emitted. */
+export function messageReceipts(parts: readonly RoomMessagePart[]): readonly Receipt[] | undefined {
+  return receiptsOf({ parts: parts as unknown as ChatMessage['parts'] })
 }
 
 function cut(text: string, limit: number): string {
@@ -142,11 +178,22 @@ export function toMessageView(
   const base = { id: message.id, createdAt: message.createdAt, pending: message.pending === true }
   if (isRemoved(message.parts)) {
     return {
-      ...base, removed: true, authorName: null, authorKind: null, mine: false, text: REMOVED_MESSAGE, replyTo: null, kind: 'message', line: null,
+      ...base,
+      removed: true,
+      authorName: null,
+      authorKind: null,
+      mine: false,
+      text: REMOVED_MESSAGE,
+      reasoning: '',
+      narration: [],
+      replyTo: null,
+      kind: 'message',
+      line: null,
     }
   }
   const author = authorOf(message)
   const mine = me !== null && message.author?.type === 'user' && message.author.id === me
+  const receipts = messageReceipts(message.parts)
   return {
     ...base,
     removed: false,
@@ -154,6 +201,10 @@ export function toMessageView(
     authorKind: author.kind,
     mine,
     text: messageText(message.parts),
+    reasoning: messageReasoning(message.parts),
+    narration: messageNarration(message.parts),
+    ...(receipts !== undefined ? { receipts } : {}),
+    ...(message.receiptsAbove ? { receiptsAbove: message.receiptsAbove } : {}),
     replyTo: replyView(message.replyTo, byId),
     ...lineOf(message, byId),
   }

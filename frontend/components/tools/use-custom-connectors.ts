@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { apiClient } from '@/lib/api-client'
+import { testCredential } from '@/lib/api/credentials'
 import type {
   ConnectorConnectionView,
   InstalledPackView,
@@ -66,6 +67,13 @@ async function executePackDryRun(pack: InstalledPackView, dryRunArgs: string): P
   return res?.fenced_preview || JSON.stringify(res?.result ?? {}, null, 2)
 }
 
+async function executeConnectionTest(conn: ConnectorConnectionView): Promise<string> {
+  const res = await testCredential(conn.id)
+  return res.success
+    ? `Connection "${conn.name}" passed: ${res.message}`
+    : `Connection "${conn.name}" check failed: ${res.message}`
+}
+
 function useBusyRunner(setBusy: (b: boolean) => void) {
   return async (fn: () => Promise<void>) => {
     setBusy(true)
@@ -83,6 +91,8 @@ export function useCustomConnectors() {
   const [connections, setConnections] = useState<ConnectorConnectionView[]>([])
   const [starters, setStarters] = useState<StarterPackView[]>([])
   const [showEditor, setShowEditor] = useState(false)
+  const [showNewConnection, setShowNewConnection] = useState(false)
+  const [testingCredId, setTestingCredId] = useState<number | null>(null)
   const [packJson, setPackJson] = useState('')
   const [selectedCredId, setSelectedCredId] = useState('')
   const [agentIdsInput, setAgentIdsInput] = useState('')
@@ -122,8 +132,17 @@ export function useCustomConnectors() {
     catch (err: unknown) { setDryRunOutput(err instanceof Error ? err.message : 'Dry-run failed') }
   })
 
+  const handleTestConnection = (conn: ConnectorConnectionView) => {
+    setTestingCredId(conn.id); setStatusMsg(null)
+    return executeConnectionTest(conn)
+      .then((msg) => { setStatusMsg(msg); return refresh() })
+      .catch((err: unknown) => setStatusMsg(err instanceof Error ? err.message : `Failed to test "${conn.name}"`))
+      .finally(() => setTestingCredId(null))
+  }
+
   return {
     available, packs, connections, starters, showEditor, setShowEditor,
+    showNewConnection, setShowNewConnection, testingCredId, handleTestConnection, refresh,
     packJson, setPackJson, selectedCredId, setSelectedCredId, agentIdsInput, setAgentIdsInput,
     dryRunArgs, setDryRunArgs, statusMsg, setStatusMsg, dryRunOutput, busy,
     handleInstall, handleRemove, handleDryRun,

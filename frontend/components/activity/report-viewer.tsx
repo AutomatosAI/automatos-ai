@@ -12,6 +12,7 @@ import {
   Shield,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { MarkdownView } from '@/components/shared/markdown-view'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useReport, useGradeReport } from '@/hooks/use-reports-api'
@@ -99,7 +100,12 @@ export function ReportViewer({ reportId, onClose }: ReportViewerProps) {
       />
 
       {/* Slide-over panel */}
-      <div className="fixed inset-y-0 right-0 z-50 w-full sm:w-[60%] md:w-[55%] lg:w-[50%] max-w-[800px] glass-panel border-l border-border/50 shadow-2xl overflow-y-auto">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={report?.title || 'Report details'}
+        className="fixed inset-y-0 right-0 z-50 w-full sm:w-[60%] md:w-[55%] lg:w-[50%] max-w-[800px] glass-panel border-l border-border/50 shadow-2xl overflow-y-auto"
+      >
         <ReportViewerHeader report={report} onClose={onClose} onDownload={handleDownload} />
 
         {isLoading ? (
@@ -139,9 +145,7 @@ export function ReportViewer({ reportId, onClose }: ReportViewerProps) {
             <div className="glass-card p-4 sm:p-6">
               <h3 className="text-sm font-medium text-muted-foreground mb-3">Report Content</h3>
               {report.content ? (
-                <div className="prose prose-sm prose-invert max-w-none whitespace-pre-wrap text-sm leading-relaxed">
-                  {report.content}
-                </div>
+                <MarkdownView>{report.content}</MarkdownView>
               ) : report.content_error ? (
                 <div className="text-sm text-destructive">
                   Could not load report content: {report.content_error}

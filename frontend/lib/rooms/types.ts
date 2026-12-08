@@ -3,6 +3,8 @@
  * Rooms page reads it. Times are ISO strings with an offset (utc_iso).
  */
 
+import type { Receipt } from '@/types'
+
 /** A person (`user`, their users.id) or an agent (`agent`, its agents.id). */
 export type MemberType = 'user' | 'agent'
 
@@ -13,10 +15,13 @@ export interface RoomAuthor {
   readonly name: string
 }
 
-/** One part of a stored message: text, or the `removed` marker an erased message keeps. */
+/** One part of a stored message: text, reasoning, narration, receipts, or the `removed` marker. */
 export interface RoomMessagePart {
   readonly type: string
   readonly text?: string
+  readonly reasoning?: string
+  readonly narration?: string
+  readonly receipts?: readonly Receipt[]
 }
 
 export interface MentionRef {
