@@ -98,4 +98,22 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
       expect(screen.getByText(/BEGIN UNTRUSTED EXTERNAL DATA/)).toBeTruthy()
     })
   })
+
+  it('makes zero /api/partner-packs calls when enabled={false} (#1816)', async () => {
+    const { container } = render(<CustomConnectorsSection enabled={false} />)
+    await waitFor(() => {
+      expect(container.innerHTML).toBe('')
+    })
+    expect(getMock).not.toHaveBeenCalled()
+  })
+
+  it('stops after /api/partner-packs 404 without fanning out to /connections or /catalog (#1816)', async () => {
+    getMock.mockRejectedValueOnce(new Error('HTTP 404'))
+    const { container } = render(<CustomConnectorsSection />)
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledTimes(1)
+    })
+    expect(getMock).toHaveBeenCalledWith('/api/partner-packs')
+    expect(container.innerHTML).toBe('')
+  })
 })

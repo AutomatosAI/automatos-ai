@@ -24,14 +24,18 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
 }
 
 async function fetchConnectorBundle() {
-  const [packsRes, connRes, catRes] = await Promise.allSettled([
-    apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs'),
+  let packsRes: { packs?: InstalledPackView[] } | null
+  try {
+    packsRes = await apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs')
+  } catch {
+    return null
+  }
+  const [connRes, catRes] = await Promise.allSettled([
     apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections'),
     apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog'),
   ])
-  if (packsRes.status === 'rejected') return null
   return {
-    packs: packsRes.value?.packs ?? [],
+    packs: packsRes?.packs ?? [],
     connections: connRes.status === 'fulfilled' ? (connRes.value?.connections ?? []) : [],
     starters: catRes.status === 'fulfilled' ? (catRes.value?.starters ?? []) : [],
   }
@@ -98,11 +102,7 @@ function useConnectionTester(refresh: () => Promise<void>, setStatusMsg: (m: str
   return { testingCredId, handleTestConnection }
 }
 
-export function useCustomConnectors() {
-  const [available, setAvailable] = useState<boolean | null>(null)
-  const [packs, setPacks] = useState<InstalledPackView[]>([])
-  const [connections, setConnections] = useState<ConnectorConnectionView[]>([])
-  const [starters, setStarters] = useState<StarterPackView[]>([])
+function useConnectorDraftState() {
   const [showEditor, setShowEditor] = useState(false)
   const [showNewConnection, setShowNewConnection] = useState(false)
   const [packJson, setPackJson] = useState('')
@@ -111,45 +111,57 @@ export function useCustomConnectors() {
   const [dryRunArgs, setDryRunArgs] = useState('')
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [dryRunOutput, setDryRunOutput] = useState<string | null>(null)
+  return {
+    showEditor, setShowEditor, showNewConnection, setShowNewConnection,
+    packJson, setPackJson, selectedCredId, setSelectedCredId,
+    agentIdsInput, setAgentIdsInput, dryRunArgs, setDryRunArgs,
+    statusMsg, setStatusMsg, dryRunOutput, setDryRunOutput,
+  }
+}
+
+export function useCustomConnectors(enabled?: boolean) {
+  const [available, setAvailable] = useState<boolean | null>(enabled === false ? false : null)
+  const [packs, setPacks] = useState<InstalledPackView[]>([])
+  const [connections, setConnections] = useState<ConnectorConnectionView[]>([])
+  const [starters, setStarters] = useState<StarterPackView[]>([])
   const [busy, setBusy] = useState(false)
+  const draft = useConnectorDraftState()
   const withBusy = useBusyRunner(setBusy)
 
   const refresh = useCallback(async () => {
+    if (enabled === false) { setAvailable(false); return }
     const bundle = await fetchConnectorBundle()
     if (!bundle) return setAvailable(false)
     setPacks(bundle.packs); setConnections(bundle.connections); setStarters(bundle.starters); setAvailable(true)
-  }, [])
+  }, [enabled])
 
   useEffect(() => { void refresh() }, [refresh])
-  const { testingCredId, handleTestConnection } = useConnectionTester(refresh, setStatusMsg)
+  const { testingCredId, handleTestConnection } = useConnectionTester(refresh, draft.setStatusMsg)
 
   const handleInstall = () => withBusy(async () => {
-    setStatusMsg(null)
+    draft.setStatusMsg(null)
     try {
-      const outcome = await submitPackInstall(packJson, selectedCredId, agentIdsInput)
-      if (outcome.ok) { setShowEditor(false); await refresh() }
-      setStatusMsg(outcome.message)
-    } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to install pack') }
+      const outcome = await submitPackInstall(draft.packJson, draft.selectedCredId, draft.agentIdsInput)
+      if (outcome.ok) { draft.setShowEditor(false); await refresh() }
+      draft.setStatusMsg(outcome.message)
+    } catch (err: unknown) { draft.setStatusMsg(err instanceof Error ? err.message : 'Failed to install pack') }
   })
 
   const handleRemove = (name: string) => withBusy(async () => {
     try {
       await apiClient.delete(`/api/partner-packs/${encodeURIComponent(name)}`)
-      setStatusMsg(`Removed custom connector "${name}".`); await refresh()
-    } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : `Failed to remove "${name}"`) }
+      draft.setStatusMsg(`Removed custom connector "${name}".`); await refresh()
+    } catch (err: unknown) { draft.setStatusMsg(err instanceof Error ? err.message : `Failed to remove "${name}"`) }
   })
 
   const handleDryRun = (pack: InstalledPackView) => withBusy(async () => {
-    setDryRunOutput(null)
-    try { setDryRunOutput(await executePackDryRun(pack, dryRunArgs)) }
-    catch (err: unknown) { setDryRunOutput(err instanceof Error ? err.message : 'Dry-run failed') }
+    draft.setDryRunOutput(null)
+    try { draft.setDryRunOutput(await executePackDryRun(pack, draft.dryRunArgs)) }
+    catch (err: unknown) { draft.setDryRunOutput(err instanceof Error ? err.message : 'Dry-run failed') }
   })
 
   return {
-    available, packs, connections, starters, showEditor, setShowEditor,
-    showNewConnection, setShowNewConnection, testingCredId, handleTestConnection, refresh,
-    packJson, setPackJson, selectedCredId, setSelectedCredId, agentIdsInput, setAgentIdsInput,
-    dryRunArgs, setDryRunArgs, statusMsg, setStatusMsg, dryRunOutput, busy,
-    handleInstall, handleRemove, handleDryRun,
+    available, packs, connections, starters, busy, testingCredId,
+    handleTestConnection, refresh, handleInstall, handleRemove, handleDryRun, ...draft,
   }
 }

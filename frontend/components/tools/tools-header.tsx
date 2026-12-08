@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/shared/page-header'
 import { useSystemRoleOptional } from '@/contexts/role-context'
-import { useSyncToolsCache, useToolsStats } from '@/hooks/use-tools-api'
+import { useIntegrationsStatus, useSyncToolsCache, useToolsStats } from '@/hooks/use-tools-api'
 import { formatRelative } from '@/lib/format-relative'
 import { LAST_SYNCED, SYNC, SYNCING, appCount } from './copy'
 
@@ -26,9 +26,10 @@ export const TOOLS_LEDE =
 /** "Last synced 3h ago" and Sync, for system admins only. */
 export function ToolsSyncControls() {
   const isAdmin = useSystemRoleOptional()?.isAdmin === true
+  const { data: integrationsStatus } = useIntegrationsStatus()
   const { data: stats } = useToolsStats()
   const sync = useSyncToolsCache()
-  if (!isAdmin) return null
+  if (!isAdmin || integrationsStatus?.edition_disabled) return null
   return (
     <div className="flex items-center gap-3" data-testid="tools-sync">
       <span className="text-xs text-muted-foreground">

@@ -99,4 +99,26 @@ describe('PRD-233 S2 — IntegrationsDisabledCard', () => {
     const card = screen.getByTestId('integrations-sync-failed')
     expect(card.textContent).toContain('Reason: Composio rejected the API key. Check COMPOSIO_KEY.')
   })
+
+  it('renders nothing on Enterprise installs where Composio is disabled by edition (#1813)', () => {
+    const { container } = render(
+      <IntegrationsDisabledCard
+        status={{
+          ...noKey,
+          edition_disabled: true,
+          partner_tools_enabled: false,
+          reason: 'Composio is disabled on this install (calls_composio is off).',
+        }}
+      />,
+    )
+    expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByTestId('integrations-disabled')).not.toBeInTheDocument()
+  })
+
+  it('omits Custom Connectors from the local no-key copy when partner_tools_enabled is false (#1816)', () => {
+    render(<IntegrationsDisabledCard status={{ ...noKey, edition_disabled: false, partner_tools_enabled: false }} />)
+    const text = screen.getByTestId('integrations-disabled').textContent || ''
+    expect(text).toContain('Remote MCP servers and Coding Sandboxes below')
+    expect(text).not.toContain('Custom Connectors')
+  })
 })

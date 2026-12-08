@@ -31,18 +31,38 @@ const LOG_PREFIX = '[brief]'
 const NOT_OPENED = "The day's brief wasn't opened"
 /** The open's refusal where the workspace's proactive mode is off (api/proactive_brief.py BRIEF_OFF). */
 const BRIEF_OFF = 'brief_off'
+const BRIEF_OFF_STORAGE_PREFIX = 'automatos:brief_off:'
 
 type Asked = ReadonlySet<string>
 
 const dayKey = (workspaceId: string, localDate: string): string => `${workspaceId}:${localDate}`
 
+function isBriefOffRemembered(key: string): boolean {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage.getItem(`${BRIEF_OFF_STORAGE_PREFIX}${key}`) === '1'
+  } catch {
+    return false
+  }
+}
+
+function rememberBriefOff(key: string): void {
+  try {
+    if (typeof window !== 'undefined') window.sessionStorage.setItem(`${BRIEF_OFF_STORAGE_PREFIX}${key}`, '1')
+  } catch {
+    // Storage blocked: per-load ref still prevents duplicate calls in this load.
+  }
+}
+
 /**
  * Logs why the open didn't answer: its status and code, once per workspace and date in a load. `brief_off` (the
- * workspace's proactive mode is off) is the expected answer there, so it logs nothing.
+ * workspace's proactive mode is off) is the expected answer there, so it logs nothing and caches for the tab session.
  */
-function logNotOpened(error: unknown): void {
+function logNotOpened(key: string, error: unknown): void {
   const refusal = refusalOf(error)
-  if (refusal?.code === BRIEF_OFF) return
+  if (refusal?.code === BRIEF_OFF) {
+    rememberBriefOff(key)
+    return
+  }
   console.warn(LOG_PREFIX, NOT_OPENED, refusal?.status ?? null, refusal?.code ?? refusal?.detail ?? String(error))
 }
 
@@ -56,9 +76,9 @@ export function BriefOnOpen(): null {
     if (workspaceId === null) return
     const day = browserDay()
     const key = dayKey(workspaceId, day.local_date)
-    if (asked.current.has(key) || rememberedBrief(workspaceId, day.local_date) !== null) return
+    if (asked.current.has(key) || isBriefOffRemembered(key) || rememberedBrief(workspaceId, day.local_date) !== null) return
     asked.current = new Set([...Array.from(asked.current), key])
-    mutateAsync(day).catch(logNotOpened)
+    mutateAsync(day).catch((error) => logNotOpened(key, error))
   }, [workspaceId, mutateAsync])
 
   return null

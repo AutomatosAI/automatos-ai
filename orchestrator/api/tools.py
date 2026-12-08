@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from core import editions
 from core.auth import person as people
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
@@ -114,6 +115,10 @@ class IntegrationsStatusOut(BaseModel):
     sync_status: Optional[str] = None
     # Why that sync failed, when the reason is one for people (Composio rejected the key).
     sync_error: Optional[str] = None
+    # True when the install's edition policy turns Composio off by design (e.g. Enterprise default).
+    edition_disabled: bool = False
+    # True when in-boundary Custom Connectors (PRD-275 / PRD-295 partner packs) are enabled.
+    partner_tools_enabled: bool = False
 
 
 def _marketplace_connected_set(db: Session, workspace_id: Any) -> set:
@@ -288,6 +293,8 @@ def integrations_status(
         last_sync=last_sync,
         sync_status=latest_job.status if latest_job else None,
         sync_error=failed_job_reason(latest_job),
+        edition_disabled=not editions.current().calls_composio,
+        partner_tools_enabled=bool(config.PARTNER_TOOLS_ENABLED),
     )
 
 

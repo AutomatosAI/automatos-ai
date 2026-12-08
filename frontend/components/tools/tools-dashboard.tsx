@@ -63,7 +63,15 @@ function useToolsPageModel(): ToolsPageModel {
 }
 
 /** Needs connecting, Your apps and All apps: the same in both styles; the sort of Your apps in its heading. */
-function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: ToolsVariant }) {
+function ToolsSections({
+  model,
+  variant,
+  partnerToolsEnabled,
+}: {
+  model: ToolsPageModel
+  variant: ToolsVariant
+  partnerToolsEnabled?: boolean
+}) {
   const { controls, lists, dialogs, permission, connecting, onConnect } = model
   const connect = { permission, connecting, onConnect }
   return (
@@ -77,7 +85,7 @@ function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: Too
         onOpen={dialogs.openDetails}
         sort={<SortControl variant={variant} sortBy={controls.sortBy} onSort={controls.setSortBy} />}
       />
-      <CustomConnectorsSection />
+      <CustomConnectorsSection enabled={partnerToolsEnabled} />
       <McpConnectorsSection />
       <CodingSandboxesSection />
       <CatalogueSection
@@ -133,7 +141,13 @@ export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}
   const model = useToolsPageModel()
   const { controls, lists } = model
   const { data: integrationsStatus } = useIntegrationsStatus()
-  const body = <ToolsSections model={model} variant={variant} />
+  const body = (
+    <ToolsSections
+      model={model}
+      variant={variant}
+      partnerToolsEnabled={integrationsStatus?.partner_tools_enabled}
+    />
+  )
   const modals = <ToolsModals model={model} />
 
   if (variant === 'studio') {
