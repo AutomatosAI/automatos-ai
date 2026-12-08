@@ -17,8 +17,8 @@ import { useCustomConnectors } from './use-custom-connectors'
 export { buildGitHubAppManifest } from './connector-types'
 export type { ConnectorConnectionView, InstalledPackView, StarterPackView } from './connector-types'
 
-export function CustomConnectorsSection() {
-  const state = useCustomConnectors()
+export function CustomConnectorsSection({ enabled }: { enabled?: boolean | null } = {}) {
+  const state = useCustomConnectors(enabled)
   if (state.available !== true) return null
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'

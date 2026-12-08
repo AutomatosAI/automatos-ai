@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/shared/page-header'
 import { useSystemRoleOptional } from '@/contexts/role-context'
-import { useSyncToolsCache, useToolsStats } from '@/hooks/use-tools-api'
+import { useIntegrationsStatus, useSyncToolsCache, useToolsStats } from '@/hooks/use-tools-api'
 import { formatRelative } from '@/lib/format-relative'
 import { LAST_SYNCED, SYNC, SYNCING, appCount } from './copy'
 
@@ -26,9 +26,10 @@ export const TOOLS_LEDE =
 /** "Last synced 3h ago" and Sync, for system admins only. */
 export function ToolsSyncControls() {
   const isAdmin = useSystemRoleOptional()?.isAdmin === true
+  const { data: integrationsStatus } = useIntegrationsStatus()
   const { data: stats } = useToolsStats()
   const sync = useSyncToolsCache()
-  if (!isAdmin) return null
+  if (!isAdmin || integrationsStatus?.edition_disabled) return null
   return (
     <div className="flex items-center gap-3" data-testid="tools-sync">
       <span className="text-xs text-muted-foreground">
@@ -48,10 +49,11 @@ export function ToolsSyncControls() {
   )
 }
 
-/** The catalogue's size, from `GET /api/tools/stats`. */
-function useCatalogueSize(): string {
+/** The catalogue's size, from `GET /api/tools/stats` (omitted when Composio is disabled by edition). */
+function useCatalogueSize(): string | null {
+  const editionDisabled = useIntegrationsStatus().data?.edition_disabled === true
   const { data: stats } = useToolsStats()
-  return appCount(stats?.total_tools)
+  return editionDisabled ? null : appCount(stats?.total_tools)
 }
 
 export function StudioToolsHead() {
@@ -59,7 +61,7 @@ export function StudioToolsHead() {
   return (
     <div className="cc-headrow">
       <div className="cc-head">
-        <p className="cc-eyebrow">{TOOLS_EYEBROW} · {size}</p>
+        <p className="cc-eyebrow">{size ? `${TOOLS_EYEBROW} · ${size}` : TOOLS_EYEBROW}</p>
         <h1 className="cc-h1">Tools &amp; Integrations</h1>
         <p className="cc-sub">{TOOLS_LEDE}</p>
       </div>
@@ -76,14 +78,16 @@ export function ClassicToolsHead() {
     <PageHeader
       title={TOOLS_TITLE}
       titleAccent={TOOLS_TITLE_ACCENT}
-      eyebrow={`${TOOLS_EYEBROW} · ${size}`}
+      eyebrow={size ? `${TOOLS_EYEBROW} · ${size}` : TOOLS_EYEBROW}
       lede={TOOLS_LEDE}
       actions={
         <div className="flex items-center gap-3 flex-wrap">
-          <Badge variant="outline" className="text-primary border-primary/30">
-            <div className="w-2 h-2 bg-[hsl(var(--success))] rounded-full animate-pulse mr-2" />
-            {size}
-          </Badge>
+          {size && (
+            <Badge variant="outline" className="text-primary border-primary/30">
+              <div className="w-2 h-2 bg-[hsl(var(--success))] rounded-full animate-pulse mr-2" />
+              {size}
+            </Badge>
+          )}
           <ToolsSyncControls />
         </div>
       }

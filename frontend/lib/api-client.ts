@@ -1457,7 +1457,6 @@ export interface ApiHttpError extends Error {
  * a structured refusal such as step-up's, lib/theme-host/api.ts) and the response's `headers` ride it.
  */
 async function httpErrorOf(response: Response): Promise<ApiHttpError> {
-  console.error('❌ API Error:', response.status, response.statusText)
   let detail = response.statusText
   let errorBody: unknown
   try {
@@ -1468,6 +1467,11 @@ async function httpErrorOf(response: Response): Promise<ApiHttpError> {
     }
   } catch {
     // Response body not JSON, use statusText
+  }
+  const errorCode = (errorBody as { code?: unknown } | null)?.code
+  const expectedQuiet404 = response.status === 404 && errorCode === 'brief_off'
+  if (!expectedQuiet404) {
+    console.error('❌ API Error:', response.status, response.statusText)
   }
   const attached = { headers: response.headers, ...(errorBody === undefined ? {} : { body: errorBody }) }
   if (response.status === 401) {
@@ -2746,6 +2750,8 @@ class ApiClient {
       last_sync: string | null
       sync_status: 'running' | 'completed' | 'failed' | string | null
       sync_error: string | null
+      edition_disabled?: boolean
+      partner_tools_enabled?: boolean
     }>('/api/tools/integrations/status')
   }
 

@@ -31,9 +31,14 @@ interface IntegrationsDisabledCardProps {
 
 export function IntegrationsDisabledCard({ status }: IntegrationsDisabledCardProps) {
   if (!status) return null
+  if (status.edition_disabled) return null
 
   if (!status.available) {
     const title = status.key_configured ? INTEGRATIONS_DISABLED_TITLE : INTEGRATIONS_DISABLED_NO_KEY_TITLE
+    const inBoundaryList =
+      status.partner_tools_enabled === false
+        ? 'Remote MCP servers and Coding Sandboxes'
+        : 'Custom Connectors, Remote MCP servers, and Coding Sandboxes'
     return (
       <Alert data-testid="integrations-disabled" className="border-[hsl(var(--warning))]/40">
         <PlugZap className="h-4 w-4" />
@@ -46,7 +51,7 @@ export function IntegrationsDisabledCard({ status }: IntegrationsDisabledCardPro
           </p>
           {status.reason ? <p className="text-muted-foreground">Reason: {status.reason}</p> : null}
           <p className="text-muted-foreground">
-            Native platform tools keep working — along with Custom Connectors, Remote MCP servers, and Coding Sandboxes below. Only the managed Composio catalogue is off.
+            Native platform tools keep working — along with {inBoundaryList} below. Only the managed Composio catalogue is off.
           </p>
         </AlertDescription>
       </Alert>

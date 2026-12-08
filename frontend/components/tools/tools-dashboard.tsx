@@ -63,37 +63,53 @@ function useToolsPageModel(): ToolsPageModel {
 }
 
 /** Needs connecting, Your apps and All apps: the same in both styles; the sort of Your apps in its heading. */
-function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: ToolsVariant }) {
+function ToolsSections({
+  model,
+  variant,
+  editionDisabled,
+  partnerToolsEnabled,
+}: {
+  model: ToolsPageModel
+  variant: ToolsVariant
+  editionDisabled: boolean
+  partnerToolsEnabled?: boolean | null
+}) {
   const { controls, lists, dialogs, permission, connecting, onConnect } = model
   const connect = { permission, connecting, onConnect }
   return (
     <div className="space-y-8">
-      <NeedsConnectingSection apps={lists.needed} viewMode={controls.viewMode} onOpen={dialogs.openDetails} {...connect} />
-      <YourAppsSection
-        apps={lists.connected}
-        viewMode={controls.viewMode}
-        loading={lists.workspaceLoading}
-        searching={controls.search.trim() !== ''}
-        onOpen={dialogs.openDetails}
-        sort={<SortControl variant={variant} sortBy={controls.sortBy} onSort={controls.setSortBy} />}
-      />
-      <CustomConnectorsSection />
+      {!editionDisabled && (
+        <>
+          <NeedsConnectingSection apps={lists.needed} viewMode={controls.viewMode} onOpen={dialogs.openDetails} {...connect} />
+          <YourAppsSection
+            apps={lists.connected}
+            viewMode={controls.viewMode}
+            loading={lists.workspaceLoading}
+            searching={controls.search.trim() !== ''}
+            onOpen={dialogs.openDetails}
+            sort={<SortControl variant={variant} sortBy={controls.sortBy} onSort={controls.setSortBy} />}
+          />
+        </>
+      )}
+      <CustomConnectorsSection enabled={partnerToolsEnabled} />
       <McpConnectorsSection />
       <CodingSandboxesSection />
-      <CatalogueSection
-        apps={lists.catalogue}
-        total={lists.catalogueTotal}
-        loading={lists.catalogueLoading}
-        fetching={lists.catalogueFetching}
-        hasMore={lists.hasMore}
-        onMore={lists.loadMore}
-        categories={lists.categories}
-        category={controls.category}
-        onCategory={controls.setCategory}
-        viewMode={controls.viewMode}
-        onOpen={dialogs.openDetails}
-        {...connect}
-      />
+      {!editionDisabled && (
+        <CatalogueSection
+          apps={lists.catalogue}
+          total={lists.catalogueTotal}
+          loading={lists.catalogueLoading}
+          fetching={lists.catalogueFetching}
+          hasMore={lists.hasMore}
+          onMore={lists.loadMore}
+          categories={lists.categories}
+          category={controls.category}
+          onCategory={controls.setCategory}
+          viewMode={controls.viewMode}
+          onOpen={dialogs.openDetails}
+          {...connect}
+        />
+      )}
     </div>
   )
 }
@@ -132,8 +148,18 @@ function ClassicToolbar({ controls, fetching }: { controls: ToolsControls; fetch
 export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}) {
   const model = useToolsPageModel()
   const { controls, lists } = model
-  const { data: integrationsStatus } = useIntegrationsStatus()
-  const body = <ToolsSections model={model} variant={variant} />
+  const integrationsQuery = useIntegrationsStatus()
+  const integrationsStatus = integrationsQuery.data
+  const editionDisabled = integrationsStatus?.edition_disabled === true
+  const partnerToolsEnabled = integrationsQuery.isLoading ? null : integrationsStatus?.partner_tools_enabled
+  const body = (
+    <ToolsSections
+      model={model}
+      variant={variant}
+      editionDisabled={editionDisabled}
+      partnerToolsEnabled={partnerToolsEnabled}
+    />
+  )
   const modals = <ToolsModals model={model} />
 
   if (variant === 'studio') {
@@ -142,17 +168,19 @@ export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}
         <StudioToolsHead />
         {/* PRD-233 S2: no Composio key ⇒ say so instead of an empty grid */}
         <IntegrationsDisabledCard status={integrationsStatus} />
-        <div className="cc-toolbar">
-          <SearchInput value={controls.search} onChange={controls.setSearch} placeholder={SEARCH_APPS} loading={lists.catalogueFetching} className="flex-1 cc-search" />
-          <div className="cc-seg" role="group" aria-label="View">
-            <button type="button" className={controls.viewMode === 'grid' ? 'on' : ''} onClick={() => controls.setViewMode('grid')} aria-label="Grid view">
-              <Grid3X3 style={{ width: 11, height: 11 }} /> Grid
-            </button>
-            <button type="button" className={controls.viewMode === 'list' ? 'on' : ''} onClick={() => controls.setViewMode('list')} aria-label="List view">
-              <List style={{ width: 11, height: 11 }} /> List
-            </button>
+        {!editionDisabled && (
+          <div className="cc-toolbar">
+            <SearchInput value={controls.search} onChange={controls.setSearch} placeholder={SEARCH_APPS} loading={lists.catalogueFetching} className="flex-1 cc-search" />
+            <div className="cc-seg" role="group" aria-label="View">
+              <button type="button" className={controls.viewMode === 'grid' ? 'on' : ''} onClick={() => controls.setViewMode('grid')} aria-label="Grid view">
+                <Grid3X3 style={{ width: 11, height: 11 }} /> Grid
+              </button>
+              <button type="button" className={controls.viewMode === 'list' ? 'on' : ''} onClick={() => controls.setViewMode('list')} aria-label="List view">
+                <List style={{ width: 11, height: 11 }} /> List
+              </button>
+            </div>
           </div>
-        </div>
+        )}
         {body}
         {modals}
       </div>
@@ -165,7 +193,7 @@ export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}
       {/* PRD-233 S2: no Composio key ⇒ say so instead of an empty grid */}
       <IntegrationsDisabledCard status={integrationsStatus} />
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.2 }} className="space-y-6">
-        <ClassicToolbar controls={controls} fetching={lists.catalogueFetching} />
+        {!editionDisabled && <ClassicToolbar controls={controls} fetching={lists.catalogueFetching} />}
         {body}
       </motion.div>
       {modals}

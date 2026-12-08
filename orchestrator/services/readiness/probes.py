@@ -94,7 +94,7 @@ def model_route(db: Session, workspace_id: UUID) -> Finding:
     except ValueError:
         return Finding(NEEDS_SETUP, i.MODEL_UNSET, fix=i.CHOOSE_MODEL)
     named = _model_named(manager.config)
-    if not manager.config.api_key:
+    if not manager.config.api_key and not getattr(manager.config, "workload_identity", False):
         return Finding(NEEDS_SETUP, i.MODEL_NO_KEY, fix=i.ADD_KEY, where=named)
     return Finding(READY, i.MODEL_READY, where=named)
 
