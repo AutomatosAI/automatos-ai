@@ -83,6 +83,7 @@ def test_not_ready_while_starting_and_while_no_check_has_finished():
 def test_with_a_full_pool_the_check_reads_busy_and_the_route_answers_at_once(
         one_connection_pool, monkeypatch):  # noqa: F811
     import core.database.database as database
+    import main  # noqa: F401 — warm module import before patching SessionLocal or timing _route
 
     monkeypatch.setattr(config, "HEALTH_POOL_STUCK_SECONDS", 10 ** 9)  # busy, never stuck, here
     state = _state(None)
@@ -97,8 +98,6 @@ def test_with_a_full_pool_the_check_reads_busy_and_the_route_answers_at_once(
 
         monkeypatch.setattr(database, "SessionLocal", no_database_work)
         monkeypatch.setattr(health_probe, "database_status", no_database_work)
-        import main  # noqa: F401 — warm module import outside the route latency budget
-
         started = time.monotonic()
         answered = _route(state)
         route_took = time.monotonic() - started
