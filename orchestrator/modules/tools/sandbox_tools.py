@@ -19,7 +19,7 @@ import hashlib
 import inspect
 import logging
 import time
-from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
+from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
 
 from core import editions
 from core.database.session_health import rollback_if_aborted
