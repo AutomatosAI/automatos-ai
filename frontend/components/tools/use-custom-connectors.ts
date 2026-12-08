@@ -23,7 +23,20 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-async function fetchConnectorBundle() {
+async function fetchConnectorBundle(knownEnabled: boolean) {
+  if (knownEnabled) {
+    const [packsRes, connRes, catRes] = await Promise.allSettled([
+      apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs'),
+      apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections'),
+      apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog'),
+    ])
+    if (packsRes.status === 'rejected') return null
+    return {
+      packs: packsRes.value?.packs ?? [],
+      connections: connRes.status === 'fulfilled' ? (connRes.value?.connections ?? []) : [],
+      starters: catRes.status === 'fulfilled' ? (catRes.value?.starters ?? []) : [],
+    }
+  }
   let packsRes: { packs?: InstalledPackView[] } | null
   try {
     packsRes = await apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs')
@@ -119,7 +132,7 @@ function useConnectorDraftState() {
   }
 }
 
-export function useCustomConnectors(enabled?: boolean) {
+export function useCustomConnectors(enabled?: boolean | null) {
   const [available, setAvailable] = useState<boolean | null>(enabled === false ? false : null)
   const [packs, setPacks] = useState<InstalledPackView[]>([])
   const [connections, setConnections] = useState<ConnectorConnectionView[]>([])
@@ -129,8 +142,9 @@ export function useCustomConnectors(enabled?: boolean) {
   const withBusy = useBusyRunner(setBusy)
 
   const refresh = useCallback(async () => {
+    if (enabled === null) return
     if (enabled === false) { setAvailable(false); return }
-    const bundle = await fetchConnectorBundle()
+    const bundle = await fetchConnectorBundle(enabled === true)
     if (!bundle) return setAvailable(false)
     setPacks(bundle.packs); setConnections(bundle.connections); setStarters(bundle.starters); setAvailable(true)
   }, [enabled])

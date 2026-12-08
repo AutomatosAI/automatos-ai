@@ -578,3 +578,38 @@ describe('the Classic frame', () => {
     expect(await catalogueCards()).toHaveLength(60)
   })
 })
+
+describe('Enterprise edition_disabled (#1813 / #1816)', () => {
+  it.each(['studio', 'classic'] as const)(
+    '%s: hides Composio banner, Sync, search toolbar, empty catalogue sections, and skips /api/partner-packs',
+    async (variant) => {
+      sys.isAdmin = true
+      workspaceApps = { apps: [], total: 0, needs_connecting: [] }
+      api.getToolsStats.mockResolvedValue({ total_tools: 0, last_synced: null })
+      api.getIntegrationsStatus.mockResolvedValue({
+        available: false,
+        edition_disabled: true,
+        partner_tools_enabled: false,
+        reason: 'Composio is disabled on this install.',
+        key_configured: false,
+        apps_cached: 0,
+        last_sync: null,
+        sync_status: null,
+        sync_error: null,
+      })
+
+      renderPage(variant)
+
+      await waitFor(() => expect(api.getIntegrationsStatus).toHaveBeenCalled())
+      expect(screen.queryByTestId('integrations-disabled-card')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('tools-sync')).not.toBeInTheDocument()
+      expect(screen.queryByPlaceholderText('Search apps…')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('needs-connecting')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('your-apps')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('all-apps')).not.toBeInTheDocument()
+      expect(screen.queryByText('No apps found.')).not.toBeInTheDocument()
+      expect(screen.queryByText(/0 apps/)).not.toBeInTheDocument()
+      expect(getCalls().filter((path) => path.startsWith('/api/partner-packs'))).toEqual([])
+    },
+  )
+})

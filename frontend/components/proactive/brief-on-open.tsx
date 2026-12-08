@@ -55,7 +55,8 @@ function rememberBriefOff(key: string): void {
 
 /**
  * Logs why the open didn't answer: its status and code, once per workspace and date in a load. `brief_off` (the
- * workspace's proactive mode is off) is the expected answer there, so it logs nothing and caches for the tab session.
+ * workspace's proactive mode is off) is the expected answer there, so it logs nothing and caches per tab/day in
+ * sessionStorage (if proactive mode is toggled on later, it takes effect in a new tab or on the next local date).
  */
 function logNotOpened(key: string, error: unknown): void {
   const refusal = refusalOf(error)

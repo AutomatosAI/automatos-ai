@@ -17,7 +17,7 @@ import { useCustomConnectors } from './use-custom-connectors'
 export { buildGitHubAppManifest } from './connector-types'
 export type { ConnectorConnectionView, InstalledPackView, StarterPackView } from './connector-types'
 
-export function CustomConnectorsSection({ enabled }: { enabled?: boolean } = {}) {
+export function CustomConnectorsSection({ enabled }: { enabled?: boolean | null } = {}) {
   const state = useCustomConnectors(enabled)
   if (state.available !== true) return null
 

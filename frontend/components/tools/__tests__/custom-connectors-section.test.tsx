@@ -107,6 +107,34 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
     expect(getMock).not.toHaveBeenCalled()
   })
 
+  it('waits without calling /api/partner-packs while enabled={null} and stays idle when settled to false (#1816)', async () => {
+    const { container, rerender } = render(<CustomConnectorsSection enabled={null} />)
+    expect(getMock).not.toHaveBeenCalled()
+    expect(container.innerHTML).toBe('')
+
+    rerender(<CustomConnectorsSection enabled={false} />)
+    await waitFor(() => {
+      expect(container.innerHTML).toBe('')
+    })
+    expect(getMock).not.toHaveBeenCalled()
+  })
+
+  it('fetches partner-packs, connections, and catalog in parallel when enabled={true} (#1816)', async () => {
+    getMock.mockImplementation((url: string) => {
+      if (url === '/api/partner-packs') return Promise.resolve({ packs: [] })
+      if (url === '/api/partner-packs/connections') return Promise.resolve({ connections: [] })
+      return Promise.resolve({ starters: [] })
+    })
+
+    render(<CustomConnectorsSection enabled={true} />)
+    await waitFor(() => {
+      expect(screen.getByText('Custom Connectors & Direct Auth')).toBeTruthy()
+    })
+    expect(getMock).toHaveBeenCalledWith('/api/partner-packs')
+    expect(getMock).toHaveBeenCalledWith('/api/partner-packs/connections')
+    expect(getMock).toHaveBeenCalledWith('/api/partner-packs/catalog')
+  })
+
   it('stops after /api/partner-packs 404 without fanning out to /connections or /catalog (#1816)', async () => {
     getMock.mockRejectedValueOnce(new Error('HTTP 404'))
     const { container } = render(<CustomConnectorsSection />)
