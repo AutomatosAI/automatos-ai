@@ -14,18 +14,20 @@ from typing import Mapping
 from services.module_host.brings import KIND_AGENT, check_brought
 from services.module_host.manifest import Manifest
 from services.module_host.page_defaults import default_pages
+from services.module_host.partner_packs import check_partner_packs
 from services.module_host.records.declared import declared_of
 from services.module_host.room_kinds import check_room_kinds
 
 
 def check_content(manifest: Manifest, files: Mapping[str, str]) -> None:
     """``declared_of(manifest, files)``, then ``default_pages(manifest, files, declared)``, then
-    ``check_brought(manifest, files)``, then ``check_room_kinds``. Raises ``ManifestRefused`` (``records``, ``page``,
-    ``item`` or ``rooms``) naming the file and what broke."""
+    ``check_brought(manifest, files)``, then ``check_room_kinds``, then ``check_partner_packs``.
+    Raises ``ManifestRefused`` naming the file and what broke."""
     declared = declared_of(manifest, files)
     default_pages(manifest, files, declared)
     brought = check_brought(manifest, files)
     check_room_kinds(manifest, files, frozenset(item.key for item in brought if item.kind == KIND_AGENT))
+    check_partner_packs(manifest, files)
 
 
 __all__ = ["check_content"]

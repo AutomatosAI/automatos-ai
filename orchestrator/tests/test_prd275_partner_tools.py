@@ -793,8 +793,14 @@ def test_every_route_is_for_the_workspaces_managers():
     from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 
     served = {(method, route.path) for route in api.router.routes for method in route.methods - {"HEAD", "OPTIONS"}}
-    assert served == {("GET", "/api/partner-packs"), ("PUT", "/api/partner-packs/{name}"),
-                      ("DELETE", "/api/partner-packs/{name}")}
+    assert served == {
+        ("GET", "/api/partner-packs"),
+        ("GET", "/api/partner-packs/catalog"),
+        ("GET", "/api/partner-packs/connections"),
+        ("PUT", "/api/partner-packs/{name}"),
+        ("DELETE", "/api/partner-packs/{name}"),
+        ("POST", "/api/partner-packs/{name}/dry-run"),
+    }
     for route in api.router.routes:
         gates = [getattr(dependency.call, PERMISSION_MARKER_ATTR, None) for dependency in route.dependant.dependencies]
         assert "workspace:manage" in gates, route.path

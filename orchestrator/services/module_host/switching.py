@@ -59,6 +59,7 @@ from services.module_host.module_keys import MintedKey, add_module_key, revoke_m
 from services.module_host.module_paused import pause_copies
 from services.module_host.module_skills_off import disable_skills
 from services.module_host.packages import Actor, audit_row, locked_package, manifest_of
+from services.module_host.partner_packs import disable_module_partner_packs, enable_module_partner_packs
 from services.module_host.states import ModuleState, state_of
 from services.package_installer import PackageInstallError
 
@@ -138,10 +139,15 @@ def switch_on(db: Session, actor: Actor, package: ModulePackage, shown_scopes: S
         db.rollback()
         raise SwitchRefused(refusal)
     brought_in = _bring_in_or_refuse(db, actor, current, state.manifest)
+    try:
+        packs_on = enable_module_partner_packs(db, workspace_id, current, state.manifest)
+    except ManifestRefused as exc:
+        db.rollback()
+        raise SwitchRefused(exc.message) from None
     key = add_module_key(db, workspace_id, state.manifest)
     choice.is_on, choice.switched_on_at, choice.switched_on_by = True, _now(), actor.user_id
     details = {"version": current.version, "scopes": list(state.manifest.scopes), "key_id": key.id if key else None,
-               **brought_in.as_details()}
+               "partner_packs_enabled": packs_on, **brought_in.as_details()}
     db.add(audit_row(actor, SWITCHED_ON, module_id, details, name=state.manifest.name))
     db.commit()
     return SwitchedOn(state=_fresh_state(db, workspace_id, current), key=key)
@@ -162,9 +168,11 @@ def switch_off(db: Session, actor: Actor, package: ModulePackage) -> ModuleState
     revoked = revoke_module_keys(db, workspace_id, module_id)
     paused = pause_copies(db, module_id, workspace_id)
     skills_off = disable_skills(db, module_id, workspace_id)
+    packs_off = disable_module_partner_packs(db, workspace_id, module_id)
     choice.is_on, choice.switched_off_at = False, _now()
     db.add(audit_row(actor, SWITCHED_OFF, module_id, {"version": package.version, "keys_revoked": revoked,
-                                                      "agents_paused": paused, "skills_disabled": skills_off}))
+                                                      "agents_paused": paused, "skills_disabled": skills_off,
+                                                      "partner_packs_disabled": packs_off}))
     db.commit()
     return _fresh_state(db, workspace_id, package)
 
@@ -181,11 +189,13 @@ def switch_off_without_package(db: Session, actor: Actor, module_id: str) -> boo
     revoked = revoke_module_keys(db, workspace_id, module_id)
     paused = pause_copies(db, module_id, workspace_id)
     skills_off = disable_skills(db, module_id, workspace_id)
+    packs_off = disable_module_partner_packs(db, workspace_id, module_id)
     if was_on:
         choice.is_on, choice.switched_off_at = False, _now()
-    if was_on or revoked or paused or skills_off:
+    if was_on or revoked or paused or skills_off or packs_off:
         db.add(audit_row(actor, SWITCHED_OFF, module_id, {"version": None, "keys_revoked": revoked,
-                                                          "agents_paused": paused, "skills_disabled": skills_off}))
+                                                          "agents_paused": paused, "skills_disabled": skills_off,
+                                                          "partner_packs_disabled": packs_off}))
     db.commit()
     return True
 

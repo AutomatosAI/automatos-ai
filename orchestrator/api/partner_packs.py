@@ -1,19 +1,19 @@
-"""Partner packs: the read-only tools a workspace installs on a partner's own API (PRD-275).
+"""Partner packs: custom declarative HTTP connectors installed in a workspace (PRD-275 & PRD-295 S1.3).
 
-``GET /api/partner-packs`` lists the workspace's packs. ``PUT /api/partner-packs/{name}``
-installs a pack, or replaces the one of that name, with the credential its calls use.
-``DELETE /api/partner-packs/{name}`` removes it. All three are for the workspace's managers
-(``workspace:manage``), as creating the credential is, and all three answer 404 while
-``PARTNER_TOOLS_ENABLED`` is off. Plain ``def`` routes: FastAPI runs them in its threadpool,
-off the event loop.
+- ``GET    /api/partner-packs``                list installed packs (v1 and v2)
+- ``GET    /api/partner-packs/catalog``        list bundled starter packs (e.g. github_pdlc_v2)
+- ``GET    /api/partner-packs/connections``    list workspace connector credentials with 4-state health
+- ``PUT    /api/partner-packs/{name}``         install or replace a pack
+- ``DELETE /api/partner-packs/{name}``         remove a pack
+- ``POST   /api/partner-packs/{name}/dry-run`` execute ONE read-only operation against an installed pack
 
-Installing a pack names the agents that may use it (``agents``); none means it is offered to
-no one. An agent is offered a pack's tools when the install allows it *and* its
-``configuration.partner_packs`` lists the pack (``PUT /api/agents/{id}``). So whoever may edit
-an agent cannot give it a partner's records the workspace's managers did not allow.
+All routes require ``workspace:manage`` and return 404 while ``PARTNER_TOOLS_ENABLED`` is off.
 """
 from __future__ import annotations
 
+import asyncio
+import json
+from pathlib import Path
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -24,25 +24,36 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from modules.tools.formatting.result_formatter import ToolResultFormatter
+from modules.tools.partner import runner as partner_runner
 from modules.tools.partner.offer import partner_tools_enabled, taken_names
 from modules.tools.partner.pack import PackError, full_tool_name, parse_pack
 from modules.tools.partner.store import (
-    MAX_AGENTS_PER_PACK, InstalledPack, install_pack, installed_packs, remove_pack,
+    MAX_AGENTS_PER_PACK,
+    SUPPORTED_V2_CREDENTIAL_TYPES,
+    InstalledPack,
+    install_pack,
+    installed_packs,
+    remove_pack,
 )
 
 router = APIRouter(prefix="/api/partner-packs", tags=["partner-packs"])
 
 OFF = "Partner tools are off on this server (PARTNER_TOOLS_ENABLED)."
-NOT_FOUND, UNPROCESSABLE = 404, 422
+NOT_FOUND, UNPROCESSABLE, BAD_REQUEST = 404, 422, 400
+STARTER_PACKS_DIR = Path(__file__).resolve().parents[1] / "modules" / "tools" / "partner" / "packs"
 
 
 class InstallRequest(BaseModel):
-    """A pack, the id of the workspace's ``generic_api`` credential its calls use, and the
-    agents that may use it (none: the pack is offered to no one)."""
-
     pack: Dict[str, Any]
     credential_id: int
     agents: List[int] = Field(default_factory=list, max_length=MAX_AGENTS_PER_PACK)
+
+
+class DryRunRequest(BaseModel):
+    tool: str = Field(..., min_length=1, max_length=64)
+    operation: str = Field(..., min_length=1, max_length=64)
+    arguments: Dict[str, Any] = Field(default_factory=dict)
 
 
 def _require_on() -> None:
@@ -53,26 +64,132 @@ def _require_on() -> None:
 def _described(installed: InstalledPack) -> Dict[str, Any]:
     pack = installed.pack
     return {
-        "name": pack.name, "title": pack.title, "version": pack.version, "description": pack.description,
-        "credential_id": installed.credential_id, "agents": list(installed.agents),
-        "tools": [{"name": full_tool_name(pack.name, tool), "description": tool.description, "scope": tool.scope,
-                   "operations": [operation.name for operation in tool.operations]} for tool in pack.tools],
+        "name": pack.name,
+        "title": pack.title,
+        "version": pack.version,
+        "schema": pack.schema_id,
+        "auth_driver": pack.auth_driver or "generic_api",
+        "description": pack.description,
+        "credential_id": installed.credential_id,
+        "agents": list(installed.agents),
+        "max_concurrency": pack.max_concurrency,
+        "max_calls_per_minute": pack.max_calls_per_minute,
+        "tools": [
+            {
+                "name": full_tool_name(pack.name, tool),
+                "description": tool.description,
+                "scope": tool.scope,
+                "operations": [op.name for op in tool.operations],
+            }
+            for tool in pack.tools
+        ],
+        "operation_details": [
+            {
+                "tool": tool.name,
+                "name": op.name,
+                "method": op.method,
+                "path": op.path,
+                "risk": op.effective_risk,
+                "requires_confirmation": op.effective_requires_confirmation,
+            }
+            for tool in pack.tools
+            for op in tool.operations
+        ],
     }
 
 
+def _connection_health(cred: Any) -> str:
+    if not getattr(cred, "is_active", False):
+        return "disabled"
+    status = str(getattr(cred, "test_status", "") or "").strip().lower()
+    if status == "expired":
+        return "expired"
+    if status == "passed":
+        return "connected"
+    return "needs_test"
+
+
 @router.get("", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def list_partner_packs(ctx: RequestContext = Depends(get_request_context_hybrid),
-                       db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """The packs this workspace has installed, and the tools each one gives an agent that lists it."""
+def list_partner_packs(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """List the workspace's installed partner packs (v1 and v2)."""
     _require_on()
     return {"packs": [_described(installed) for installed in installed_packs(db, ctx.workspace_id)]}
 
 
+@router.get("/catalog", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+def list_starter_packs(
+    _ctx: RequestContext = Depends(get_request_context_hybrid),
+) -> Dict[str, Any]:
+    """List bundled starter packs shipped with Automatos (e.g. github_pdlc_v2)."""
+    _require_on()
+    starters: List[Dict[str, Any]] = []
+    if STARTER_PACKS_DIR.is_dir():
+        for path in sorted(STARTER_PACKS_DIR.glob("*.json")):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                parsed = parse_pack(raw)
+                starters.append({
+                    "id": path.stem,
+                    "name": parsed.name,
+                    "title": parsed.title,
+                    "version": parsed.version,
+                    "schema": parsed.schema_id,
+                    "auth_driver": parsed.auth_driver or "generic_api",
+                    "description": parsed.description,
+                    "pack": raw,
+                })
+            except (ValueError, PackError):
+                continue
+    return {"starters": starters}
+
+
+@router.get("/connections", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+def list_connector_connections(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """List workspace credentials usable by custom connectors with 4-state health (no secrets)."""
+    _require_on()
+    from core.models.credentials import Credential, CredentialType
+
+    rows = (
+        db.query(Credential, CredentialType.name, CredentialType.display_name)
+        .join(CredentialType, Credential.credential_type_id == CredentialType.id)
+        .filter(
+            Credential.workspace_id == ctx.workspace_id,
+            CredentialType.name.in_(sorted(SUPPORTED_V2_CREDENTIAL_TYPES)),
+        )
+        .order_by(Credential.created_at.desc())
+        .all()
+    )
+    return {
+        "connections": [
+            {
+                "id": cred.id,
+                "name": cred.name,
+                "driver": type_name,
+                "driver_label": display_name,
+                "health": _connection_health(cred),
+                "test_status": cred.test_status,
+                "test_message": cred.test_message,
+                "last_tested": cred.last_tested.isoformat() if cred.last_tested else None,
+            }
+            for cred, type_name, display_name in rows
+        ]
+    }
+
+
 @router.put("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def install_partner_pack(name: str, body: InstallRequest,
-                         ctx: RequestContext = Depends(get_request_context_hybrid),
-                         db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Install the pack, or replace the one of its name. 422 says what a pack must change."""
+def install_partner_pack(
+    name: str,
+    body: InstallRequest,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Install or replace a partner pack (v1 or v2). 422 names every validation fault."""
     _require_on()
     try:
         pack = parse_pack(body.pack)
@@ -87,10 +204,58 @@ def install_partner_pack(name: str, body: InstallRequest,
 
 
 @router.delete("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def remove_partner_pack(name: str, ctx: RequestContext = Depends(get_request_context_hybrid),
-                        db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Remove the pack: its tools are offered to no agent from the next turn."""
+def remove_partner_pack(
+    name: str,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Remove an installed partner pack."""
     _require_on()
     if not remove_pack(db, ctx.workspace_id, name):
         raise HTTPException(status_code=NOT_FOUND, detail="No pack of that name is installed in this workspace.")
     return {"removed": name}
+
+
+@router.post("/{name}/dry-run", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+async def dry_run_read_operation(
+    name: str,
+    body: DryRunRequest,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Execute one read-only (GET / risk='read') operation of an installed pack as a live dry-run."""
+    _require_on()
+    found = await asyncio.to_thread(installed_packs, db, ctx.workspace_id, [name])
+    if not found:
+        raise HTTPException(status_code=NOT_FOUND, detail="No pack of that name is installed in this workspace.")
+    installed = found[0]
+    tool = next((t for t in installed.pack.tools if t.name == body.tool or full_tool_name(name, t) == body.tool), None)
+    if tool is None:
+        raise HTTPException(status_code=NOT_FOUND, detail=f"Tool '{body.tool}' not found in pack '{name}'.")
+    op = next((o for o in tool.operations if o.name == body.operation), None)
+    if op is None:
+        raise HTTPException(status_code=NOT_FOUND, detail=f"Operation '{body.operation}' not found in tool '{tool.name}'.")
+    if op.method != "GET" or op.effective_risk != "read":
+        raise HTTPException(
+            status_code=BAD_REQUEST,
+            detail="Dry-run supports read-only GET operations only.",
+        )
+
+    resolved = partner_runner.Resolved(
+        installed.pack.name,
+        tool,
+        full_tool_name(installed.pack.name, tool),
+        installed.credential_id,
+        auth_driver=installed.pack.auth_driver,
+        max_concurrency=installed.pack.max_concurrency,
+        max_calls_per_minute=installed.pack.max_calls_per_minute,
+    )
+    args = {**body.arguments, "operation": op.name} if len(tool.operations) > 1 else dict(body.arguments)
+    actor_id = str(getattr(getattr(ctx, "user", None), "id", "") or "") or None
+    result = await partner_runner.run(
+        resolved, args, workspace_id=ctx.workspace_id, agent_id=None, acting_user_id=actor_id,
+    )
+    return {
+        "result": result,
+        "fenced_preview": ToolResultFormatter.format_for_llm(result, resolved.name),
+    }

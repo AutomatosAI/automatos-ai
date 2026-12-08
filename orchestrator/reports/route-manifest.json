@@ -1,5 +1,5 @@
 {
-  "route_count": 1116,
+  "route_count": 1119,
   "routes": [
     {
       "method": "GET",
@@ -2310,12 +2310,24 @@
       "path": "/api/partner-packs"
     },
     {
+      "method": "GET",
+      "path": "/api/partner-packs/catalog"
+    },
+    {
+      "method": "GET",
+      "path": "/api/partner-packs/connections"
+    },
+    {
       "method": "DELETE",
       "path": "/api/partner-packs/{name}"
     },
     {
       "method": "PUT",
       "path": "/api/partner-packs/{name}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/partner-packs/{name}/dry-run"
     },
     {
       "method": "GET",

@@ -62,6 +62,7 @@ from services.module_host.module_keys import revoke_keys_everywhere
 from services.module_host.module_paused import pause_copies
 from services.module_host.module_skills_off import disable_skills
 from services.module_host.needs import check_hard_needs
+from services.module_host.partner_packs import disable_module_partner_packs
 from services.module_host.signature import check_signature
 
 logger = logging.getLogger(__name__)
@@ -169,8 +170,9 @@ def remove_package(db: Session, module_id: str, actor: Actor) -> bool:
     revoked = revoke_keys_everywhere(db, module_id)
     paused = pause_copies(db, module_id)  # PRD-290 §5.2: the copies stay, paused; the source rows stay too
     skills_off = disable_skills(db, module_id)  # and its skills stay, turned off, in every workspace
+    packs_off = disable_module_partner_packs(db, None, module_id)  # partner packs stay, disabled, keeping creds
     details = {"version": package.version, "workspaces_switched_off": switched_off, "keys_revoked": revoked,
-               "agents_paused": paused, "skills_disabled": skills_off}
+               "agents_paused": paused, "skills_disabled": skills_off, "partner_packs_disabled": packs_off}
     db.add(audit_row(actor, PACKAGE_REMOVED, module_id, details))
     db.delete(package)
     db.commit()

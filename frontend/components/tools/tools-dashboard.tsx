@@ -23,6 +23,7 @@ import { useIntegrationsStatus } from '@/hooks/use-tools-api'
 import { NeedsConnectingSection, YourAppsSection } from './app-sections'
 import type { AppView } from './app-view'
 import { CatalogueSection } from './catalogue-section'
+import { CustomConnectorsSection } from './custom-connectors-section'
 import { SEARCH_APPS } from './copy'
 import { DisconnectDialog } from './disconnect-dialog'
 import { IntegrationsDisabledCard } from './integrations-disabled-card' // PRD-233 S2: honest no-key state
@@ -74,6 +75,7 @@ function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: Too
         onOpen={dialogs.openDetails}
         sort={<SortControl variant={variant} sortBy={controls.sortBy} onSort={controls.setSortBy} />}
       />
+      <CustomConnectorsSection />
       <CatalogueSection
         apps={lists.catalogue}
         total={lists.catalogueTotal}

@@ -1,0 +1,131 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+
+import { apiClient } from '@/lib/api-client'
+import type {
+  ConnectorConnectionView,
+  InstalledPackView,
+  StarterPackView,
+} from './connector-types'
+
+function parseJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return {}
+  try {
+    const parsed = JSON.parse(trimmed)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+async function fetchConnectorBundle() {
+  const [packsRes, connRes, catRes] = await Promise.allSettled([
+    apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs'),
+    apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections'),
+    apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog'),
+  ])
+  if (packsRes.status === 'rejected') return null
+  return {
+    packs: packsRes.value?.packs ?? [],
+    connections: connRes.status === 'fulfilled' ? (connRes.value?.connections ?? []) : [],
+    starters: catRes.status === 'fulfilled' ? (catRes.value?.starters ?? []) : [],
+  }
+}
+
+async function submitPackInstall(packJson: string, selectedCredId: string, agentIdsInput: string) {
+  const parsed = parseJsonObject(packJson)
+  const name = parsed ? String(parsed.name || '').trim() : ''
+  const credId = Number(selectedCredId)
+  if (!parsed || !name || !Number.isFinite(credId) || credId <= 0) {
+    return { ok: false, message: 'Provide valid pack JSON with a "name" and select a workspace connection.' }
+  }
+  const agents = agentIdsInput.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0)
+  await apiClient.put(`/api/partner-packs/${encodeURIComponent(name)}`, {
+    pack: parsed,
+    credential_id: credId,
+    agents,
+  })
+  return { ok: true, message: `Installed custom connector "${name}".` }
+}
+
+async function executePackDryRun(pack: InstalledPackView, dryRunArgs: string): Promise<string> {
+  const readOp = (pack.operation_details ?? []).find(
+    (op) => op.method === 'GET' && op.risk === 'read' && Boolean(op.tool),
+  )
+  if (!readOp || !readOp.tool) return 'No read-only GET operation available for dry-run in this pack.'
+  const argsObj = parseJsonObject(dryRunArgs)
+  if (argsObj === null) return 'Dry-run arguments must be a valid JSON object.'
+  const res = await apiClient.post<{ fenced_preview?: string; result?: unknown }>(
+    `/api/partner-packs/${encodeURIComponent(pack.name)}/dry-run`,
+    { tool: readOp.tool, operation: readOp.name, arguments: argsObj },
+  )
+  return res?.fenced_preview || JSON.stringify(res?.result ?? {}, null, 2)
+}
+
+function useBusyRunner(setBusy: (b: boolean) => void) {
+  return async (fn: () => Promise<void>) => {
+    setBusy(true)
+    try {
+      await fn()
+    } finally {
+      setBusy(false)
+    }
+  }
+}
+
+export function useCustomConnectors() {
+  const [available, setAvailable] = useState<boolean | null>(null)
+  const [packs, setPacks] = useState<InstalledPackView[]>([])
+  const [connections, setConnections] = useState<ConnectorConnectionView[]>([])
+  const [starters, setStarters] = useState<StarterPackView[]>([])
+  const [showEditor, setShowEditor] = useState(false)
+  const [packJson, setPackJson] = useState('')
+  const [selectedCredId, setSelectedCredId] = useState('')
+  const [agentIdsInput, setAgentIdsInput] = useState('')
+  const [dryRunArgs, setDryRunArgs] = useState('')
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [dryRunOutput, setDryRunOutput] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const withBusy = useBusyRunner(setBusy)
+
+  const refresh = useCallback(async () => {
+    const bundle = await fetchConnectorBundle()
+    if (!bundle) return setAvailable(false)
+    setPacks(bundle.packs); setConnections(bundle.connections); setStarters(bundle.starters); setAvailable(true)
+  }, [])
+
+  useEffect(() => { void refresh() }, [refresh])
+
+  const handleInstall = () => withBusy(async () => {
+    setStatusMsg(null)
+    try {
+      const outcome = await submitPackInstall(packJson, selectedCredId, agentIdsInput)
+      if (outcome.ok) { setShowEditor(false); await refresh() }
+      setStatusMsg(outcome.message)
+    } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to install pack') }
+  })
+
+  const handleRemove = (name: string) => withBusy(async () => {
+    try {
+      await apiClient.delete(`/api/partner-packs/${encodeURIComponent(name)}`)
+      setStatusMsg(`Removed custom connector "${name}".`); await refresh()
+    } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : `Failed to remove "${name}"`) }
+  })
+
+  const handleDryRun = (pack: InstalledPackView) => withBusy(async () => {
+    setDryRunOutput(null)
+    try { setDryRunOutput(await executePackDryRun(pack, dryRunArgs)) }
+    catch (err: unknown) { setDryRunOutput(err instanceof Error ? err.message : 'Dry-run failed') }
+  })
+
+  return {
+    available, packs, connections, starters, showEditor, setShowEditor,
+    packJson, setPackJson, selectedCredId, setSelectedCredId, agentIdsInput, setAgentIdsInput,
+    dryRunArgs, setDryRunArgs, statusMsg, setStatusMsg, dryRunOutput, busy,
+    handleInstall, handleRemove, handleDryRun,
+  }
+}
