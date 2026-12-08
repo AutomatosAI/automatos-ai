@@ -709,6 +709,11 @@ async def lifespan(app: FastAPI):
 
     await verify_credential_key_on_boot()
 
+    # PRD-296 S2.2: register edition-permitted coding sandbox drivers when configured.
+    from services.sandbox.bootstrap import register_configured_sandbox_drivers
+
+    register_configured_sandbox_drivers()
+
     # PRD-262 US-034: uvicorn listens once the lifespan yields, so /health answers
     # from here; the rest of the boot runs in the background, and /health/ready
     # answers 503 until it has finished.
