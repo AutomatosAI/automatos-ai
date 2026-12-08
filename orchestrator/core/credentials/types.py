@@ -1416,6 +1416,87 @@ ALL_CREDENTIAL_TYPES = [
         "is_system": True
     },
 
+    {
+        "name": "mtls_client_cert",
+        "display_name": "mTLS Client Certificate",
+        "category": "infrastructure",
+        "icon": "shield",
+        "description": "Mutual TLS client certificate and private key for private/enterprise endpoints (PRD-296 S3.1)",
+        "schema_definition": [
+            {
+                "displayName": "Client Certificate (PEM)",
+                "name": "client_cert_pem",
+                "type": "string",
+                "required": True,
+                "description": "PEM-encoded X.509 client certificate",
+                "typeOptions": {"rows": 6},
+            },
+            {
+                "displayName": "Client Private Key (PEM)",
+                "name": "client_key_pem",
+                "type": "password",
+                "required": True,
+                "description": "PEM-encoded private key (never returned in API responses)",
+                "typeOptions": {"password": True, "rows": 6},
+            },
+            {
+                "displayName": "CA Bundle (PEM)",
+                "name": "ca_bundle_pem",
+                "type": "string",
+                "required": False,
+                "description": "Optional custom PEM CA certificate bundle",
+                "typeOptions": {"rows": 6},
+            },
+            {
+                "displayName": "Allowed Host",
+                "name": "allowed_host",
+                "type": "string",
+                "required": False,
+                "description": "Optional target hostname pin for this mTLS certificate",
+            },
+        ],
+        "is_system": True,
+    },
+
+    {
+        "name": "aws_iam_workload_identity",
+        "display_name": "AWS IAM Workload Identity (SigV4)",
+        "category": "cloud",
+        "icon": "cloud",
+        "description": "Workload-identity AWS SigV4 signing via IRSA or EKS Pod Identity (no static keys)",
+        "schema_definition": [
+            {
+                "displayName": "AWS Service",
+                "name": "service",
+                "type": "string",
+                "required": True,
+                "description": "Allowlisted AWS service name (e.g. execute-api, bedrock-runtime, s3, logs)",
+            },
+            {
+                "displayName": "AWS Region",
+                "name": "region",
+                "type": "string",
+                "required": True,
+                "description": "AWS region (e.g. us-east-1, eu-west-1)",
+            },
+            {
+                "displayName": "Role ARN",
+                "name": "role_arn",
+                "type": "string",
+                "required": True,
+                "description": "Workspace-scoped IAM Role ARN assumed via workload identity",
+            },
+            {
+                "displayName": "Allowed Host",
+                "name": "allowed_host",
+                "type": "string",
+                "required": False,
+                "description": "Optional target endpoint hostname pin",
+            },
+        ],
+        "is_system": True,
+    },
+
     # Add more credential types here... (n8n has 400+)
     # This is a curated subset - the system supports unlimited custom types
 ]

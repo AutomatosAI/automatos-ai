@@ -1,5 +1,17 @@
 """In-core credential authentication drivers (PRD-295 Plane 1 · S1.1)."""
 
+from core.credentials.drivers.aws_iam import (
+    ALLOWED_AWS_SERVICES,
+    AwsAmbientCredentials,
+    AwsIamAuditError,
+    AwsIamDriverError,
+    AwsIamStaticKeyForbiddenError,
+    assume_workspace_role,
+    load_ambient_workload_credentials,
+    sign_aws_sigv4_headers,
+    sign_request_with_workload_identity,
+    validate_aws_iam_fields,
+)
 from core.credentials.drivers.github_app import (
     FORBIDDEN_PERMISSIONS,
     GitHubAppAuditError,
@@ -10,6 +22,14 @@ from core.credentials.drivers.github_app import (
     clear_token_cache,
     mint_installation_token,
     normalize_api_base_url,
+)
+from core.credentials.drivers.mtls import (
+    MTLS_REDACTED_FIELDS,
+    MtlsAuditError,
+    MtlsDriverError,
+    ValidatedMtlsMaterial,
+    build_mtls_ssl_context,
+    validate_mtls_fields,
 )
 from core.credentials.drivers.oauth2_pkce import (
     OAuth2AuditError,
@@ -27,18 +47,29 @@ from core.credentials.drivers.oauth2_pkce import (
 )
 
 __all__ = [
+    "ALLOWED_AWS_SERVICES",
+    "AwsAmbientCredentials",
+    "AwsIamAuditError",
+    "AwsIamDriverError",
+    "AwsIamStaticKeyForbiddenError",
     "FORBIDDEN_PERMISSIONS",
     "GitHubAppAuditError",
     "GitHubAppError",
     "GitHubAppRevokedError",
     "MintedGitHubToken",
+    "MTLS_REDACTED_FIELDS",
+    "MtlsAuditError",
+    "MtlsDriverError",
     "OAuth2AuditError",
     "OAuth2DriverError",
     "OAuthScopeIsolationError",
     "OAuthStateError",
     "OAuthTokenExpiredError",
+    "ValidatedMtlsMaterial",
     "assert_token_access_allowed",
+    "assume_workspace_role",
     "build_app_jwt",
+    "build_mtls_ssl_context",
     "clear_token_cache",
     "code_challenge_s256",
     "consume_state",
@@ -46,6 +77,11 @@ __all__ = [
     "generate_code_verifier",
     "get_or_refresh_access_token",
     "issue_authorization_url",
+    "load_ambient_workload_credentials",
     "mint_installation_token",
     "normalize_api_base_url",
+    "sign_aws_sigv4_headers",
+    "sign_request_with_workload_identity",
+    "validate_aws_iam_fields",
+    "validate_mtls_fields",
 ]

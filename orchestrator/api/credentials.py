@@ -63,6 +63,19 @@ def get_client_ip(request: Request) -> str:
     return client_ip(request)
 
 
+def _redact_credential_data(cred_type_name: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip write-only private keys and OAuth tokens before returning API responses."""
+    if cred_type_name == "oauth2_app_connection":
+        from core.credentials.drivers.oauth2_pkce import OAUTH_REDACTED_FIELDS
+        return {k: v for k, v in data.items() if k not in OAUTH_REDACTED_FIELDS}
+    if cred_type_name == "mtls_client_cert":
+        from core.credentials.drivers.mtls import MTLS_REDACTED_FIELDS
+        return {k: v for k, v in data.items() if k not in MTLS_REDACTED_FIELDS}
+    if cred_type_name == "github_app":
+        return {k: v for k, v in data.items() if k != "private_key_pem"}
+    return data
+
+
 def _check_credential_workspace(cred, ctx: RequestContext) -> None:
     """Verify credential belongs to the caller's workspace (BOLA protection).
 
@@ -484,9 +497,7 @@ async def get_credential(
         try:
             decrypted = store.encryption_service.decrypt_dict(cred.encrypted_data)
             field_names = list(decrypted.keys())
-            if cred_type.name == "oauth2_app_connection":
-                from core.credentials.drivers.oauth2_pkce import OAUTH_REDACTED_FIELDS
-                decrypted = {k: v for k, v in decrypted.items() if k not in OAUTH_REDACTED_FIELDS}
+            decrypted = _redact_credential_data(cred_type.name, decrypted)
         except Exception:
             field_names = []
             decrypted = {}
@@ -744,12 +755,13 @@ async def resolve_credential(
         )
         
         cred_type = store.get_credential_type(credential.credential_type_id)
-        
+        safe_data = _redact_credential_data(cred_type.name, decrypted_data)
+
         return CredentialResolveResponse(
             credential_id=credential.id,
             credential_name=credential.name,
             credential_type=cred_type.name,
-            data=decrypted_data,
+            data=safe_data,
             environment=credential.environment,
             resolved_at=datetime.utcnow()
         )
