@@ -8,6 +8,7 @@ import { ArrowLeft } from 'lucide-react'
 import { toast } from 'sonner'
 import { MainLayout } from '@/components/layout/main-layout'
 import { Chat } from '@/components/chatbot/chat'
+import { useResetAgentLink } from '@/components/chatbot/agent-link'
 import { ChatTabs, type ChatTab } from '@/components/chatbot/chat-tabs'
 import { FirstRunNudge } from '@/components/local/first-run-nudge'
 import { AppSidebar } from '@/components/chatbot/sidebar'
@@ -91,6 +92,7 @@ export default function ChatPage() {
   const closeTab = useChatSessionStore((s) => s.closeTab)
   const closeDraft = useChatSessionStore((s) => s.closeDraft)
   const setTitles = useChatSessionStore((s) => s.setTitles)
+  const resetAgentLink = useResetAgentLink()
 
   const [view, setView] = useState<ConversationView | null>(null)
   const [draftInstance, setDraftInstance] = useState(0)
@@ -214,8 +216,9 @@ export default function ChatPage() {
     newDraft()
     setView(DRAFT_VIEW)
     setDraftInstance((v) => v + 1) // a fresh composer even when a draft was already showing
+    resetAgentLink()
     setIsHistoryOpen(false)
-  }, [newDraft])
+  }, [newDraft, resetAgentLink])
 
   const tabs: ChatTab[] = sessionTabs(session).map((tab) => ({
     id: tab.id,

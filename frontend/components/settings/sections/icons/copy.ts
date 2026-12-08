@@ -41,7 +41,7 @@ function lineStyle(colour: string): IconStyle {
 }
 
 export const ICON_STYLES: readonly IconStyle[] = [
-  { id: 'default', label: 'Core Gradient', description: 'Icons in several colours, with a gradient.', preview: ['brain-2', 'cog', 'graph'] },
+  { id: 'default', label: 'Core Gradient', description: 'Icons in several colours, with a gradient.', preview: ['atom', 'view-setting-gear', 'graph'] },
   ...['Orange', 'Blue', 'Green', 'Red', 'Yellow', 'Purple'].map(lineStyle),
 ]
 

@@ -23,7 +23,7 @@ import { ReadOnlyLine } from '@/components/shared/page/read-only-line'
 import { authEdition } from '@/lib/auth-edition'
 import type { AuthEdition } from '@/lib/auth-edition'
 import { AccountPanel, useAccountPanelState } from './account-panel'
-import { PROFILE_PART_LABEL } from './copy'
+import { MANAGED_BY_ORGANISATION, PROFILE_PART_LABEL } from './copy'
 import { EnterpriseAccountCards } from './enterprise-account'
 import { PROFILE_AREA, ProfileFormCard } from './profile-form-card'
 import { InstallFactsCard, WorkspaceIdCard } from './profile-side'
@@ -74,7 +74,7 @@ function EnterpriseProfile({ readOnly, edition }: EditionBodyProps) {
       section="profile" readOnly read={SECTION_READY}
       main={(
         <>
-          {!readOnly && <ReadOnlyLine />}
+          {!readOnly && <ReadOnlyLine label={MANAGED_BY_ORGANISATION} />}
           <EnterpriseAccountCards />
         </>
       )}

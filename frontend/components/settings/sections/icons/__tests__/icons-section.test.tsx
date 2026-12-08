@@ -5,6 +5,8 @@
  * read with only the changed places set; a refused save says why and keeps the change; Discard puts it back;
  * leaving with a change asks; a style is saved at once.
  */
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -29,6 +31,7 @@ vi.mock('@/components/shared/icon-selector', () => ({
 }))
 
 import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
+import { ICON_STYLES } from '../copy'
 import { IconsSection } from '../icons-section'
 
 const STORED = {
@@ -200,5 +203,15 @@ describe('Settings → Icons, choosing while a save is out', () => {
     expect(api.updateSystemConfigKey).toHaveBeenCalledWith('system_icon_mappings', expect.not.objectContaining({ nav_team: 'rocket' }))
     expect((await place('nav_team')).getByTestId('picker-value')).toHaveTextContent('rocket')
     expect(saveBar()).not.toBeNull()
+  })
+
+  it('every preview icon in ICON_STYLES resolves to an existing SVG asset (#1825)', () => {
+    const publicIcons = path.resolve(process.cwd(), 'public/assets/icons')
+    for (const style of ICON_STYLES) {
+      const dir = style.id === 'default' ? publicIcons : path.join(publicIcons, style.id)
+      for (const name of style.preview) {
+        expect(existsSync(path.join(dir, `${name}.svg`)), `${style.id}/${name}.svg`).toBe(true)
+      }
+    }
   })
 })

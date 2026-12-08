@@ -18,12 +18,23 @@ from core.llm.embedding_status import MEMORY_OFF, NO_EMBEDDING_PROVIDER, store_c
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 NOT_SAVED = "Memory NOT saved."
+DURABLE_MEMORY_UNCONFIGURED = "durable_memory_unconfigured"
+DURABLE_MEMORY_OFF = (
+    "Long-term memory is turned off on this install; nothing can be stored or recalled. "
+    "Tell the owner long-term memory is not enabled on this install."
+)
 
 
 def memory_off_answer(lead: str = "") -> Dict[str, Any]:
     """A memory tool's answer while memory is off on this install: a NEW dict each time."""
     error = f"{lead} {MEMORY_OFF}" if lead else MEMORY_OFF
     return {"success": False, "memory_off": True, "reason_code": NO_EMBEDDING_PROVIDER, "error": error}
+
+
+def durable_memory_off_answer(lead: str = "") -> Dict[str, Any]:
+    """A memory tool's answer when the durable vector memory store is unconfigured on this install."""
+    error = f"{lead} {DURABLE_MEMORY_OFF}" if lead else DURABLE_MEMORY_OFF
+    return {"success": False, "memory_off": True, "reason_code": DURABLE_MEMORY_UNCONFIGURED, "error": error}
 
 
 async def memory_is_off(service: Any) -> bool:
@@ -47,4 +58,12 @@ def off_when_nothing_is_found(count_key: str) -> Callable[[Handler], Handler]:
     return wrap
 
 
-__all__ = ["NOT_SAVED", "memory_is_off", "memory_off_answer", "off_when_nothing_is_found"]
+__all__ = [
+    "DURABLE_MEMORY_OFF",
+    "DURABLE_MEMORY_UNCONFIGURED",
+    "NOT_SAVED",
+    "durable_memory_off_answer",
+    "memory_is_off",
+    "memory_off_answer",
+    "off_when_nothing_is_found",
+]

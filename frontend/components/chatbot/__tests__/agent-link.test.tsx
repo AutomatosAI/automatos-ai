@@ -31,7 +31,7 @@ vi.mock('@/components/chatbot/multimodal-input', () => ({
 vi.mock('@/components/proactive/pinned-suggestion', () => ({ PinnedSuggestion: () => null }))
 vi.mock('@/components/proactive/calibration-offer', () => ({ CalibrationOffer: () => null, useCalibrationOffered: () => false }))
 
-import { AgentLinkProvider, agentIdFromLink } from '@/components/chatbot/agent-link'
+import { AgentLinkProvider, agentIdFromLink, useResetAgentLink } from '@/components/chatbot/agent-link'
 import { MultimodalInput } from '@/components/proactive/composer-with-suggestion'
 import { EMPTY_CHAT_SESSION, type ChatSession } from '@/lib/chat/chat-session'
 import { useChatSessionStore } from '@/stores/chat-session-store'
@@ -172,5 +172,30 @@ describe('without a link the composer is as before', () => {
     const pick = vi.fn()
     render(chatTree(pick, 'c1', { bare: true }))
     expect(pick).not.toHaveBeenCalled()
+  })
+
+  it('re-arms the current ?agent=<id> link when useResetAgentLink is called on + New (#1826)', () => {
+    let reset: () => void = () => {}
+    function ResetHook() {
+      reset = useResetAgentLink()
+      return null
+    }
+    const pick = vi.fn()
+    const view = render(
+      <AgentLinkProvider>
+        <ResetHook />
+        <MultimodalInput chatId="c1" status="ready" stop={() => {}} sendMessage={() => {}} selectedVisibilityType="private" onAgentChange={pick} />
+      </AgentLinkProvider>,
+    )
+    expect(pick.mock.calls).toEqual([[9]])
+    act(() => reset())
+    setSession(NEW_CHAT)
+    view.rerender(
+      <AgentLinkProvider>
+        <ResetHook />
+        <MultimodalInput chatId="" status="ready" stop={() => {}} sendMessage={() => {}} selectedVisibilityType="private" onAgentChange={pick} />
+      </AgentLinkProvider>,
+    )
+    expect(pick.mock.calls).toEqual([[9], [9]])
   })
 })

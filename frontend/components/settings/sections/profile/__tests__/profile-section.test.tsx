@@ -295,7 +295,7 @@ describe('Settings → Profile, hosted edition', () => {
 describe('Settings → Profile, enterprise edition', () => {
   it('is read-only: the line, the person and the workspace as text, and who changes them', async () => {
     draw('enterprise')
-    expect(screen.getByTestId('read-only-line')).toHaveTextContent('You have read-only access.')
+    expect(screen.getByTestId('read-only-line')).toHaveTextContent("Changed in your organisation's sign-in.")
     expect(screen.getByText(PROFILE_MANAGED_NOTE)).toBeInTheDocument()
     expect(within(screen.getByTestId('profile-name')).getByTestId('setting-row-value')).toHaveTextContent('Ada Example')
     expect(within(screen.getByTestId('profile-email')).getByTestId('setting-row-value')).toHaveTextContent('ada@example.test')

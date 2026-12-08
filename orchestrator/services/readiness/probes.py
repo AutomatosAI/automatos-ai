@@ -111,6 +111,8 @@ def web_search(db: Session, workspace_id: UUID) -> Finding:
         return Finding(NEEDS_SETUP, i.SEARCH_OFF)
     backend = search.resolve_backend(db, workspace_id)
     if backend is None:
+        if editions.current().hosted_services_by_setting:
+            return Finding(NEEDS_SETUP, i.SEARCH_OFF)
         return Finding(NEEDS_SETUP, i.SEARCH_NONE, fix=i.ADD_KEY)
     where = _host(config.SEARXNG_URL) if backend == search.BACKEND_SEARXNG else None
     return Finding(READY, _SEARCH_DETAILS[backend], where=where)

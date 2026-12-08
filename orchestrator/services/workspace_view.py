@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Mapping, Optional
 from sqlalchemy.orm import Session
 
 from config import config
+from core import editions
 from services import ai_providers
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,18 @@ def ai_providers_or_none(db: Session, workspace_id: Any) -> Optional[List[Dict[s
         return None
 
 
+def _webhook_base_url() -> str:
+    """Resolve the webhook origin: explicit BACKEND_URL first, then FRONTEND_URL when the API shares it."""
+    configured = (config.BACKEND_URL or "").strip().rstrip("/")
+    if configured and configured != LOCAL_BACKEND_URL:
+        return configured
+    if editions.current().api_on_public_address:
+        public = (getattr(config, "FRONTEND_URL", "") or "").strip().rstrip("/")
+        if public:
+            return public
+    return configured or LOCAL_BACKEND_URL
+
+
 def webhook_fields(webhook_key: Optional[str], shown: bool) -> Dict[str, Optional[str]]:
     """The answer's ``webhook_url`` and ``webhook_key``, read from the workspace's key.
 
@@ -76,7 +89,7 @@ def webhook_fields(webhook_key: Optional[str], shown: bool) -> Dict[str, Optiona
     """
     if not shown or not webhook_key:
         return {"webhook_url": None, "webhook_key": None}
-    base = config.BACKEND_URL or LOCAL_BACKEND_URL
+    base = _webhook_base_url()
     return {"webhook_url": f"{base}{WORKSPACE_WEBHOOK_PATH}{webhook_key}", "webhook_key": webhook_key}
 
 
