@@ -291,7 +291,7 @@ def test_a_keys_file_that_cannot_be_read_fails_with_a_plain_message(tmp_path):
         sv.load_keys(tmp_path / "missing.json")
 
 
-def test_the_shipped_keys_file_holds_exactly_automatoss_theme_signing_key():
+def test_the_shipped_keys_file_holds_exactly_automatoss_signing_keys():
     assert sv.KEYS_PATH == _ORCH / "services" / "themes" / "data" / "signing-keys.json"
     shipped = {"schema": 1, "keys": [SHIPPED_KEY, SHIPPED_MODULE_KEY]}
     assert sv.KEYS_PATH.read_text(encoding="utf-8") == json.dumps(shipped, separators=(",", ":")) + "\n"
