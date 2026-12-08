@@ -8,12 +8,15 @@
  */
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Bot, CornerDownRight, Loader2, User } from 'lucide-react'
+import { Bot, ChevronRight, CornerDownRight, ListChecks, Loader2, User } from 'lucide-react'
 import { chatMarkdownComponents } from '@/components/chatbot/markdown-components'
+import { ReasoningBlock } from '@/components/chatbot/reasoning-block'
+import { ReceiptsBlock } from '@/components/chatbot/receipts-block'
 import { formatAbsoluteDate, formatRelative } from '@/lib/format-relative'
 import { initialsFor } from '@/lib/initials'
 import { FORMER_MEMBER } from '@/lib/rooms/constants'
 import type { AuthorKind, ReplyView, RoomMessageView } from '@/lib/rooms/message-view'
+import type { Receipt } from '@/types'
 import { cn } from '@/lib/utils'
 
 const KIND_LABELS: Readonly<Record<AuthorKind, string>> = { person: 'Person', agent: 'Agent', former: FORMER_MEMBER }
@@ -50,20 +53,78 @@ export function MessageTime({ at }: { at: string | null }) {
   )
 }
 
-export function MessageBody({ view }: { view: RoomMessageView }) {
-  if (!view.text && view.pending) {
+function WorkingNotesBlock({ lines, streaming }: { lines: readonly string[]; streaming: boolean }) {
+  if (lines.length === 0) return null
+  if (streaming) {
     return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-        <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
-        {WRITING}
-      </p>
+      <div
+        role="status"
+        className="space-y-1 rounded-lg border border-border/40 bg-secondary/20 px-2.5 py-1.5 text-xs text-muted-foreground"
+        data-testid="room-working-notes"
+      >
+        <div className="flex items-center gap-1.5 font-medium text-foreground">
+          <Loader2 aria-hidden className="h-3 w-3 animate-spin text-primary/70" />
+          Working…
+        </div>
+        <ul className="space-y-0.5 pl-4 text-muted-foreground/90">
+          {lines.map((line, index) => (
+            <li key={index} className="list-disc break-words">
+              {line}
+            </li>
+          ))}
+        </ul>
+      </div>
     )
   }
   return (
-    <div className="space-y-2 break-words text-sm [overflow-wrap:anywhere]">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={chatMarkdownComponents}>
-        {view.text}
-      </ReactMarkdown>
+    <details
+      className="group/notes rounded-lg border border-border/40 bg-secondary/20 text-xs"
+      data-testid="room-working-notes"
+    >
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1 text-muted-foreground [&::-webkit-details-marker]:hidden">
+        <ListChecks aria-hidden className="h-3.5 w-3.5 text-primary/60" />
+        <span>Working notes ({lines.length})</span>
+        <ChevronRight aria-hidden className="ml-auto h-3 w-3 transition-transform group-open/notes:rotate-90" />
+      </summary>
+      <ul className="max-h-64 space-y-1 overflow-y-auto px-2.5 pb-2 pl-6 text-muted-foreground/90">
+        {lines.map((line, index) => (
+          <li key={index} className="list-disc break-words">
+            {line}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+export function MessageBody({ view }: { view: RoomMessageView }) {
+  const showSpinner = !view.text && view.pending && !view.reasoning && view.narration.length === 0
+  return (
+    <div className="space-y-2">
+      {view.reasoning && (
+        <ReasoningBlock text={view.reasoning} streaming={view.pending} answerStarted={Boolean(view.text)} />
+      )}
+      {view.narration.length > 0 && (
+        <WorkingNotesBlock lines={view.narration} streaming={view.pending && !view.text} />
+      )}
+      {view.receipts !== undefined && (
+        <ReceiptsBlock
+          receipts={view.receipts as Receipt[]}
+          above={view.receiptsAbove as string[] | undefined}
+        />
+      )}
+      {showSpinner ? (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+          <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
+          {WRITING}
+        </p>
+      ) : view.text ? (
+        <div className="space-y-2 break-words text-sm [overflow-wrap:anywhere]">
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={chatMarkdownComponents}>
+            {view.text}
+          </ReactMarkdown>
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -128,6 +128,22 @@ describe('streamChatTurn', () => {
     expect(told.onText.mock.calls.map(([text]) => text)).toEqual(['Let me check. ', '', 'You have two meetings.'])
   })
 
+  it('ignores reasoning, progress, tool-data, and receipts frames without failing a spoken turn', async () => {
+    const extraFrames = [
+      'd:{"type":"reasoning","data":{"delta":"Thinking..."}}\n',
+      'd:{"type":"progress","data":{"text":"Running check"}}\n',
+      'd:{"type":"tool-data","data":{"receipts":{"receipts":[]}}}\n',
+      'd:{"type":"receipts","data":{"receipts":[]}}\n',
+    ]
+    for (const extra of extraFrames) {
+      vi.stubGlobal('fetch', vi.fn(async () => chatResponse(['0:"Hello"\n', extra, '0:" there"\n'])))
+      const told = handlers()
+      const outcome = await streamChatTurn(SPOKEN, told, new AbortController().signal)
+      expect(outcome, extra).toEqual({ kind: 'finished' })
+      expect(told.onText).toHaveBeenLastCalledWith('Hello there')
+    }
+  })
+
   it('ends as a failed turn with the turn’s own sentence on an e: frame', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => chatResponse(['0:"Partly"\ne:{"message":"The model stopped answering."}\n'])))
 

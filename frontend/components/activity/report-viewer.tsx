@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useCallback } from 'react'
+import { useEffect, useCallback, useRef } from 'react'
 import { formatDistanceToNow, format } from 'date-fns'
 import {
   Star,
@@ -12,6 +12,7 @@ import {
   Shield,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { MarkdownView } from '@/components/shared/markdown-view'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useReport, useGradeReport } from '@/hooks/use-reports-api'
@@ -50,21 +51,43 @@ interface ReportViewerProps {
 export function ReportViewer({ reportId, onClose }: ReportViewerProps) {
   const { data, isLoading } = useReport(reportId, { enabled: !!reportId })
   const gradeReport = useGradeReport()
+  const dialogRef = useRef<HTMLDivElement>(null)
 
   const report = data?.report
 
-  // Close on Escape
+  // Close on Escape and trap Tab focus inside the modal drawer
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        onClose()
+        return
+      }
+      if (e.key !== 'Tab' || !dialogRef.current) return
+      const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])',
+      )
+      if (focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
     },
     [onClose]
   )
 
   useEffect(() => {
-    if (reportId) {
-      document.addEventListener('keydown', handleKeyDown)
-      return () => document.removeEventListener('keydown', handleKeyDown)
+    if (!reportId) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialogRef.current?.focus()
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      previous?.focus()
     }
   }, [reportId, handleKeyDown])
 
@@ -99,7 +122,14 @@ export function ReportViewer({ reportId, onClose }: ReportViewerProps) {
       />
 
       {/* Slide-over panel */}
-      <div className="fixed inset-y-0 right-0 z-50 w-full sm:w-[60%] md:w-[55%] lg:w-[50%] max-w-[800px] glass-panel border-l border-border/50 shadow-2xl overflow-y-auto">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={report?.title || 'Report details'}
+        className="fixed inset-y-0 right-0 z-50 w-full sm:w-[60%] md:w-[55%] lg:w-[50%] max-w-[800px] glass-panel border-l border-border/50 shadow-2xl overflow-y-auto focus:outline-none"
+      >
         <ReportViewerHeader report={report} onClose={onClose} onDownload={handleDownload} />
 
         {isLoading ? (
@@ -139,9 +169,7 @@ export function ReportViewer({ reportId, onClose }: ReportViewerProps) {
             <div className="glass-card p-4 sm:p-6">
               <h3 className="text-sm font-medium text-muted-foreground mb-3">Report Content</h3>
               {report.content ? (
-                <div className="prose prose-sm prose-invert max-w-none whitespace-pre-wrap text-sm leading-relaxed">
-                  {report.content}
-                </div>
+                <MarkdownView>{report.content}</MarkdownView>
               ) : report.content_error ? (
                 <div className="text-sm text-destructive">
                   Could not load report content: {report.content_error}

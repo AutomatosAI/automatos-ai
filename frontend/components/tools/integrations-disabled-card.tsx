@@ -46,7 +46,7 @@ export function IntegrationsDisabledCard({ status }: IntegrationsDisabledCardPro
           </p>
           {status.reason ? <p className="text-muted-foreground">Reason: {status.reason}</p> : null}
           <p className="text-muted-foreground">
-            Native platform tools keep working; only third-party app integrations are off.
+            Native platform tools keep working — along with Custom Connectors, Remote MCP servers, and Coding Sandboxes below. Only the managed Composio catalogue is off.
           </p>
         </AlertDescription>
       </Alert>

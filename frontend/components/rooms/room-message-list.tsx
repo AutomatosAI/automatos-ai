@@ -11,6 +11,9 @@ import { useEffect, useRef } from 'react'
 import { Loader2, MessagesSquare } from 'lucide-react'
 import { EmptyState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
+import { MissionApprovalWidget } from '@/components/widgets/MissionApprovalWidget'
+import { ToolApprovalWidget } from '@/components/widgets/ToolApprovalWidget'
+import { MISSION_APPROVAL_TITLE, sourceName, TOOL_APPROVAL_TITLE, type FiledApproval } from '@/lib/chat/approvals'
 import type { RoomMessageView } from '@/lib/rooms/message-view'
 import { RoomAskLine } from './room-ask-line'
 import { RoomMessageItem } from './room-message'
@@ -29,22 +32,73 @@ export interface RoomMessageListProps {
   readonly onLoadEarlier: () => void
   /** Someone else's mention has an agent answering. */
   readonly answering: boolean
+  /** Open tool / mission approval cards raised in this room during this session. */
+  readonly approvals?: readonly FiledApproval[]
+  readonly onApprovalDecided?: (key: string) => void
+  readonly onApprovalClosed?: (key: string) => void
 }
 
-/** What changes when the bottom of the list changes: the newest message, and how much of it is written. */
-function newestMark(views: readonly RoomMessageView[]): string {
+/** What changes when the bottom of the list changes: the newest message, its length, and open approval count. */
+function newestMark(views: readonly RoomMessageView[], approvalCount: number): string {
   const newest = views[views.length - 1]
-  return newest ? `${newest.id}:${newest.text.length}` : ''
+  return newest
+    ? `${newest.id}:${newest.text.length}:${newest.reasoning.length}:${newest.narration.length}:${approvalCount}`
+    : `${approvalCount}`
 }
 
 function nearBottom(box: HTMLElement): boolean {
   return box.scrollHeight - box.scrollTop - box.clientHeight <= FOLLOW_SLACK_PX
 }
 
-export function RoomMessageList({ views, hasMore, loadingEarlier, onLoadEarlier, answering }: RoomMessageListProps) {
+function RoomApprovalCard({
+  card,
+  onDecided,
+  onClose,
+}: {
+  card: FiledApproval
+  onDecided?: (key: string) => void
+  onClose?: (key: string) => void
+}) {
+  const metadata = {
+    source: { type: 'tool' as const, name: sourceName(card) },
+    createdAt: card.filedAt,
+  }
+  if (card.kind === 'mission') {
+    return (
+      <MissionApprovalWidget
+        id={card.key}
+        title={MISSION_APPROVAL_TITLE}
+        data={card.data}
+        metadata={metadata}
+        onClose={() => onClose?.(card.key)}
+      />
+    )
+  }
+  return (
+    <ToolApprovalWidget
+      id={card.key}
+      title={TOOL_APPROVAL_TITLE}
+      data={card.data}
+      metadata={metadata}
+      onDecided={() => onDecided?.(card.key)}
+      onClose={() => onClose?.(card.key)}
+    />
+  )
+}
+
+export function RoomMessageList({
+  views,
+  hasMore,
+  loadingEarlier,
+  onLoadEarlier,
+  answering,
+  approvals = [],
+  onApprovalDecided,
+  onApprovalClosed,
+}: RoomMessageListProps) {
   const bottom = useRef<HTMLDivElement>(null)
   const following = useRef(true)
-  const mark = newestMark(views)
+  const mark = newestMark(views, approvals.length)
   const mineNewest = views[views.length - 1]?.mine === true
 
   useEffect(() => {
@@ -76,6 +130,18 @@ export function RoomMessageList({ views, hasMore, loadingEarlier, onLoadEarlier,
             view.line ? <RoomAskLine key={view.id} view={view} /> : <RoomMessageItem key={view.id} view={view} />
           ))}
         </ol>
+      )}
+      {approvals.length > 0 && (
+        <div className="mt-3 space-y-2 px-2 pl-11" data-testid="room-approvals">
+          {approvals.map((card) => (
+            <RoomApprovalCard
+              key={card.key}
+              card={card}
+              onDecided={onApprovalDecided}
+              onClose={onApprovalClosed}
+            />
+          ))}
+        </div>
       )}
       {answering && (
         <p className="flex items-center gap-2 px-2 pt-2 text-xs text-muted-foreground" role="status">

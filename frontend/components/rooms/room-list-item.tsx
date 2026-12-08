@@ -10,6 +10,7 @@ import { formatRelative } from '@/lib/format-relative'
 import { FORMER_MEMBER } from '@/lib/rooms/constants'
 import { roomKindLabel } from '@/lib/rooms/kinds'
 import type { RoomSummary } from '@/lib/rooms/types'
+import { stripMarkdown } from '@/lib/strip-markdown'
 import { cn } from '@/lib/utils'
 
 export const MUTED_MARK = 'Muted'
@@ -25,7 +26,7 @@ function preview(room: RoomSummary): string {
   const last = room.lastMessage
   if (!last) return 'No messages yet'
   const who = last.author?.name ?? FORMER_MEMBER
-  return `${who}: ${last.text}`
+  return `${who}: ${stripMarkdown(last.text)}`
 }
 
 export function RoomListItem({ room, active, unread, onOpen }: RoomListItemProps) {

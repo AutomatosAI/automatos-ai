@@ -1,14 +1,18 @@
 'use client'
 
-import { AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react'
 
 import { HEALTH_BADGE, type ConnectorConnectionView } from './connector-types'
 
+const TESTABLE_DRIVERS = new Set(['generic_api', 'github_api'])
+
 interface Props {
   connections: ConnectorConnectionView[]
+  testingId?: number | null
+  onTest?: (conn: ConnectorConnectionView) => void
 }
 
-export function ConnectorConnectionsList({ connections }: Props) {
+export function ConnectorConnectionsList({ connections, testingId, onTest }: Props) {
   return (
     <div className="space-y-2">
       <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -16,31 +20,49 @@ export function ConnectorConnectionsList({ connections }: Props) {
       </h3>
       {connections.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No GitHub App, OAuth2 PKCE, or API key credentials configured yet.
+          No GitHub App, OAuth2 PKCE, or direct-auth credentials configured yet. Click &ldquo;New Connection&rdquo; above to add one.
         </p>
       ) : (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {connections.map((conn) => {
             const badge = HEALTH_BADGE[conn.health] ?? HEALTH_BADGE.needs_test
+            const isTesting = testingId === conn.id
             return (
               <div
                 key={conn.id}
-                className="flex items-center justify-between rounded-lg border border-border px-3 py-2"
+                className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
               >
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium">{conn.name}</div>
-                  <div className="text-[11px] text-muted-foreground">{conn.driver_label}</div>
+                  <div className="truncate text-[11px] text-muted-foreground">
+                    {conn.driver_label}
+                    {conn.test_message ? ` · ${conn.test_message}` : ''}
+                  </div>
                 </div>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.cls}`}
-                >
-                  {conn.health === 'connected' ? (
-                    <CheckCircle2 className="h-3 w-3" />
-                  ) : (
-                    <AlertTriangle className="h-3 w-3" />
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                  >
+                    {conn.health === 'connected' ? (
+                      <CheckCircle2 className="h-3 w-3" />
+                    ) : (
+                      <AlertTriangle className="h-3 w-3" />
+                    )}
+                    {badge.label}
+                  </span>
+                  {onTest && TESTABLE_DRIVERS.has(conn.driver) && (
+                    <button
+                      type="button"
+                      disabled={isTesting}
+                      onClick={() => onTest(conn)}
+                      aria-label={`Test connection ${conn.name}`}
+                      title={`Test connection "${conn.name}"`}
+                      className="rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      {isTesting ? <RefreshCw className="h-3 w-3 animate-spin" /> : 'Test'}
+                    </button>
                   )}
-                  {badge.label}
-                </span>
+                </div>
               </div>
             )
           })}

@@ -455,13 +455,16 @@ class SandboxManager:
         workspace_id: Any,
         task_id: Optional[str] = None,
         include_inactive: bool = False,
+        statuses: Optional[Sequence[str]] = None,
         limit: int = 25,
     ) -> list[SandboxSession]:
         """List sandbox sessions in a workspace (active/provisioning by default)."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         cap = max(1, min(int(limit), 100))
         q = db.query(SandboxSession).filter(SandboxSession.workspace_id == ws_uuid)
-        if not include_inactive:
+        if statuses is not None:
+            q = q.filter(SandboxSession.status.in_(tuple(statuses)))
+        elif not include_inactive:
             q = q.filter(SandboxSession.status.in_((STATUS_ACTIVE, STATUS_PROVISIONING)))
         if task_id and str(task_id).strip():
             q = q.filter(SandboxSession.task_id == str(task_id).strip())

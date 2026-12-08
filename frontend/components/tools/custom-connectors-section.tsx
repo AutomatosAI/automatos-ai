@@ -5,9 +5,10 @@
  *
  * Quietly hides when `PARTNER_TOOLS_ENABLED` is off (404) or caller lacks manage rights.
  */
-import { ExternalLink, Plug, Plus } from 'lucide-react'
+import { ExternalLink, KeyRound, Plug, Plus } from 'lucide-react'
 
 import { ConnectorConnectionsList } from './connector-connections-list'
+import { ConnectorCredentialForm } from './connector-credential-form'
 import { ConnectorInstalledPacks } from './connector-installed-packs'
 import { ConnectorPackEditor } from './connector-pack-editor'
 import { buildGitHubAppManifest } from './connector-types'
@@ -48,6 +49,14 @@ export function CustomConnectorsSection() {
           </form>
           <button
             type="button"
+            onClick={() => state.setShowNewConnection((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            {state.showNewConnection ? 'Close Form' : 'New Connection'}
+          </button>
+          <button
+            type="button"
             onClick={() => state.setShowEditor((v) => !v)}
             className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
           >
@@ -63,7 +72,22 @@ export function CustomConnectorsSection() {
         </div>
       )}
 
-      <ConnectorConnectionsList connections={state.connections} />
+      {state.showNewConnection && (
+        <ConnectorCredentialForm
+          onCancel={() => state.setShowNewConnection(false)}
+          onCreated={async (createdName) => {
+            state.setShowNewConnection(false)
+            state.setStatusMsg(`Saved connection "${createdName}".`)
+            await state.refresh()
+          }}
+        />
+      )}
+
+      <ConnectorConnectionsList
+        connections={state.connections}
+        testingId={state.testingCredId}
+        onTest={(conn) => void state.handleTestConnection(conn)}
+      />
 
       {state.starters.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -87,7 +111,7 @@ export function CustomConnectorsSection() {
 
       {state.showEditor && (
         <ConnectorPackEditor
-          connections={state.connections}
+          connections={state.connections.filter((c) => c.pack_compatible !== false)}
           packJson={state.packJson}
           selectedCredId={state.selectedCredId}
           agentIdsInput={state.agentIdsInput}

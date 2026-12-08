@@ -19,7 +19,7 @@ import hashlib
 import inspect
 import logging
 import time
-from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
+from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
 
 from core import editions
 from core.database.session_health import rollback_if_aborted
@@ -595,6 +595,34 @@ async def _run_gated_sandbox_tool(
         _record_sandbox_observability(tool_name, parameters, call, result, started)
 
 
+def normalize_platform_execute_params(raw: Mapping[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """Mirror ``UnifiedToolExecutor.execute_tool`` platform_execute normalisation.
+
+    Treats empty ``params`` as missing and merges any top-level keys not already
+    present in ``params`` without mutating the caller's dict.
+    """
+    action = str(raw.get("action") or "").strip()
+    nested = raw.get("params")
+    action_params = dict(nested) if isinstance(nested, dict) and nested else {}
+    for key, val in raw.items():
+        if key not in ("action", "params") and key not in action_params:
+            action_params[key] = val
+    return action, action_params
+
+
+def _unwrap_sandbox_call(
+    tool_name: Any, arguments: Dict[str, Any],
+) -> Optional[Tuple[str, Dict[str, Any]]]:
+    """Match direct ``sandbox_*`` calls and ``platform_execute(action='sandbox_*')`` wrappers."""
+    if tool_name in SANDBOX_TOOL_NAMES:
+        return str(tool_name), arguments
+    if tool_name == "platform_execute" and isinstance(arguments.get("parameters"), dict):
+        action, inner = normalize_platform_execute_params(arguments["parameters"])
+        if action in SANDBOX_TOOL_NAMES:
+            return action, {**arguments, "tool_name": action, "parameters": inner}
+    return None
+
+
 def runs_sandbox_tools(execute: Execute) -> Execute:
     """Wrap ``UnifiedToolExecutor.execute_tool`` so PRD-296 coding sandbox tools run here."""
     sig = inspect.signature(execute)
@@ -603,10 +631,11 @@ def runs_sandbox_tools(execute: Execute) -> Execute:
     async def wrapped(self: Any, *args: Any, **kwargs: Any) -> Dict[str, Any]:
         bound = sig.bind(self, *args, **kwargs)
         bound.apply_defaults()
-        tool_name = bound.arguments.get("tool_name")
-        if tool_name not in SANDBOX_TOOL_NAMES:
+        unwrapped = _unwrap_sandbox_call(bound.arguments.get("tool_name"), bound.arguments)
+        if unwrapped is None:
             return await execute(self, *args, **kwargs)
-        return await _run_gated_sandbox_tool(self, str(tool_name), bound.arguments)
+        resolved_name, resolved_args = unwrapped
+        return await _run_gated_sandbox_tool(self, resolved_name, resolved_args)
 
     return wrapped
 

@@ -10,6 +10,7 @@
  * does in chat.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useChatApprovalsStore } from '@/lib/chat-controller/approvals'
 import { cancelRoomTurn } from '@/lib/rooms/api'
 import { roomErrorMessage } from '@/lib/rooms/errors'
 import type { PendingOwn } from '@/lib/rooms/pending'
@@ -50,6 +51,22 @@ function resultOf(outcome: RoomPostOutcome): SendResult {
   }
 }
 
+function fileRoomTurnApprovals(
+  approvalScope: string,
+  sendKey: string,
+  turns: readonly RoomTurn[],
+  filedKeys: Set<string>,
+): void {
+  const store = useChatApprovalsStore.getState()
+  turns.forEach((turn, idx) => {
+    if (!turn.approvals || turn.approvals.length === 0) return
+    const fresh = turn.approvals.filter((card) => !filedKeys.has(card.key))
+    if (fresh.length === 0) return
+    fresh.forEach((card) => filedKeys.add(card.key))
+    store.file(approvalScope, fresh, turn.replyTo ?? `${sendKey}:${idx}:${turn.agentId}`, new Date())
+  })
+}
+
 /**
  * `heldIds` answers the ids of the saved messages on the page when a message is sent, so a saved row that was
  * already there is never taken for the new one (lib/rooms/pending.ts).
@@ -78,7 +95,12 @@ export function useRoomSend(roomId: string, onSettled: () => Promise<void>, held
     const reading = new AbortController()
     controller.current = reading
     const markSaved = (savedId: string) => setOwn((held) => (held && held.key === key ? { ...held, savedId } : held))
-    const outcome = await postRoomMessage(roomId, input, { onPosted: markSaved, onTurns: setTurns }, reading.signal)
+    const filedKeys = new Set<string>()
+    const handleTurns = (nextTurns: readonly RoomTurn[]) => {
+      setTurns(nextTurns)
+      fileRoomTurnApprovals(`room:${roomId}`, key, nextTurns, filedKeys)
+    }
+    const outcome = await postRoomMessage(roomId, input, { onPosted: markSaved, onTurns: handleTurns }, reading.signal)
     if (outcome.kind === 'saved') markSaved(outcome.message.id)
     if (outcome.kind === 'saved' || outcome.kind === 'streamed') await settle.current()
     if (controller.current === reading) controller.current = null

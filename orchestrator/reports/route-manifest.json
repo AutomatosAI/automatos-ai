@@ -1,5 +1,5 @@
 {
-  "route_count": 1127,
+  "route_count": 1129,
   "routes": [
     {
       "method": "GET",
@@ -2652,6 +2652,14 @@
     {
       "method": "POST",
       "path": "/api/routing/triggers/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sandboxes/status"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/sandboxes/{session_id}"
     },
     {
       "method": "GET",
