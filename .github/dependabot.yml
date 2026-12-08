@@ -53,6 +53,7 @@ updates:
       - /orchestrator
       - /services/media-render
       - /services/sandbox-runner
+      - /services/sandbox-runner/agentcore
       - /services/voice-tts
       - /services/workspace-worker
     schedule:

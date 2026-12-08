@@ -128,6 +128,7 @@ def get_sandbox_status(
     runner_url = (
         str(getattr(config, "SANDBOX_LOCAL_RUNNER_URL", "") or "").strip()
         or str(getattr(config, "SANDBOX_K8S_RUNNER_URL", "") or "").strip()
+        or str(getattr(config, "SANDBOX_AGENTCORE_RUNTIME_ARN", "") or "").strip()
     )
     rows = SandboxManager().list_sessions(
         db,
