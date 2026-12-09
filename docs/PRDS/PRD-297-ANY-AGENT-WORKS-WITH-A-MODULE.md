@@ -1,6 +1,6 @@
 # PRD-297: Any agent can work with a module — a module's tools, a room kind's crew, and work handed on from a room
 
-**Status:** Draft for review, 9 Dec 2026. Nothing is built. Decisions D1 and D2 (§8) are the owner's, of 9 Dec 2026. D3 to D9 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Status:** Draft for review, 9 Dec 2026. Nothing is built. Decisions D1 and D2 (§8) are the owner's, of 9 Dec 2026. D3 to D9 each carry a recommendation, and the recommendation stands unless the owner changes it. Reviewed by Dave on 9 Dec 2026: his four points are in §5.4, §5.6, §5.7 and §10.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 990ee35db`, read on 9 Dec 2026. 297 is the next free number (no open pull request, remote branch or local worktree holds it).
 **Labels:** **[T]** read in code at `990ee35db`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -34,7 +34,7 @@ A workspace should be able to staff a module's room as it staffs any work: with 
 | Tool packs and connectors | Data. A pack's tools call an HTTP API with a credential the workspace stores. Granted twice over: the pack lists its agents, and the agent lists its packs | `modules/tools/partner/`, `mcp_out/` **[T]** |
 | A module's tool pack | Installed when the module is switched on, with no agent listed and no credential, so no agent is offered it until a manager finishes it by hand | `services/module_host/partner_packs.py` **[T]** |
 | Built-in code | A package compiled into the install registers routes, pages, jobs and tables for its module, once, while the app starts. It cannot register a tool. Core ships none | `services/module_host/built_in/host.py`, `loader.py` **[T]** |
-| A ticket from a room | An agent in a live room turn can file an unassigned ticket and change its safe details. It cannot hand a ticket to an agent, move it, or start a Mission or a Playbook | `modules/tools/discovery/room_reads.py` (since #1837) **[T]** |
+| A ticket from a room | An agent in a live room turn can file an unassigned ticket and change its safe details. It cannot hand a ticket to an agent, move it, or start a Mission or a Playbook | `modules/tools/discovery/room_reads.py` (since #1837, in `v0.15.3`) **[T]** |
 | Who makes a room | A person, signed in. No agent, key or job can | `api/rooms_common.py` **[T]** |
 
 ---
@@ -128,7 +128,8 @@ def register(host):
 - **Offered to an agent only when** the module is present, allowed and on in the workspace, by the gate its routes have **[T]**, and the agent works with the module (§5.1).
 - **Runs for the person who asked.** The handler is handed the workspace, that person, the agent, the room when there is one, and the module's records through the reach the routes use, so permission keys apply to a tool as they do to a route **[I]**.
 - **Risk is declared.** A tool states its permission level, as every platform action must **[T]**. One that writes outside the module, or destroys, goes through the confirmation card and the policy plane as a platform action does **[T]**.
-- **In a run set for later**, only a tool of level `read` runs, the rule a platform action follows **[T]**.
+- **In a room.** The room's gate refuses every action that is not on its list, a new one included **[T]** (`modules/tools/discovery/room_reads.py`). A module's tool is not added to that list by name. The gate takes it by its registration: in a live turn it runs at the level it declared, and in a run set for later only a tool of level `read` runs, the rule a platform action follows **[T]**. A tool starts no work outside the turn. It hands on a ticket, starts a Mission or runs a Playbook only through core's own actions, which the gate still judges.
+- **A tool that waits** for the module's program holds no database session and no transaction while it waits. It waits no longer than `MODULE_RECORD_WAIT_MAX_SECONDS` **[T]** (60 unless set), in short steps, and when the time runs out it gives back the record's id, so the agent can read the answer later. A turn is never held open by a program that does not answer.
 - **What it returns** reaches the model marked as data from a module **[I]**.
 - **At most 20 tools** for one module **[I]**.
 - **Built-in code is trusted code.** That sentence does not change (`docs/module-host/_index.md`). A tool is one more thing such code can do with the app's own rights. Only load a package you would let change core.
@@ -153,7 +154,7 @@ A kind's `agents` in the package become its **suggested crew**.
 - **Making a room.** The dialog shows the crew, each with what it is for, and the person may take one out or add another for this room alone.
 - **An agent that cannot join** (paused, removed, over the limit) is left out and named, as today **[T]**.
 - **A newer package** never changes a workspace's crew. The Modules screen says when the suggestion changed, and offers it.
-- **Joining a crew is working with the module.** Adding an agent to a kind's crew also records that it works with that module, in the same step, and the screen says so (D4). Taking it out of the crew leaves that as it is.
+- **Joining a crew is working with the module.** Adding an agent to a kind's crew also records that it works with that module, in the same step, and the screen says so (D4). Taking it out of the crew leaves that as it is: the screen says the agent still works with the module, and offers to end that in the same step.
 
 A kind is still declared by its module, and a room is still made by a person.
 
@@ -161,12 +162,13 @@ A kind is still declared by its module, and a room is still made by a person.
 
 Since #1837 an agent in a live room turn files an unassigned ticket **[T]**. What is still refused is the ticket that starts an agent's run: the run would happen outside the turn and outside the room's rule.
 
-This wave allows it, on four conditions:
+This wave allows it, on five conditions:
 
-1. **The person confirms it in the room.** A card names the ticket, the agent and what it is asked to do. No wording in a message stands in for the card.
-2. **The run acts for that person**, with that person's permissions and no others **[I]**.
-3. **The ticket says where it came from**: its source is the room **[T]** (`source_type`, `source_id` exist on a ticket).
-4. **The room hears back.** When the run ends, or stops to ask for an approval, one line is posted to the room, through the path a scheduled run of a room posts by **[T]**.
+1. **The agent is in the room.** A ticket is handed only to an active agent member of the room, as an ask is **[T]** (`services/rooms/ask_checks.py`). An agent outside it is refused in a sentence that says to add it.
+2. **The person confirms it in the room.** A card names the ticket, the agent and what it is asked to do. No wording in a message stands in for the card.
+3. **The run acts for that person**, with that person's permissions and no others. A ticket's run does not carry a person's permissions today **[T]** (`services/board_dispatcher.py`). This wave carries the person through the dispatcher, and it does not ship without that.
+4. **The ticket says where it came from**: its source is the room, and the person who confirmed it **[T]** (`source_type`, `source_id` exist on a ticket).
+5. **The room hears back.** When the run ends, or stops to ask for an approval, one line is posted to the room as that agent, through the path a scheduled run of a room posts by **[T]**. That path refuses a post from an agent that is not a member **[T]** (`services/rooms/background.py`), which is the reason for the first condition. An agent taken out of the room before its run ends posts nothing, and the ticket still says how it ended.
 
 - **Sub-tickets** work as on the board: a ticket may name its parent **[T]**.
 - **Bounded.** At most 5 tickets handed on from one turn, and 20 open at once from one room **[I]**.
@@ -214,6 +216,8 @@ Each wave is one or two pull requests, and each can ship alone.
   - [ ] It is offered only while the module is on, and only to an agent that works with it.
   - [ ] It runs with the permission keys of the person who asked.
   - [ ] A name outside the module's id, a name twice, a tool with no permission level, and a twenty-first tool each stop the app from starting, naming the package.
+  - [ ] In a room, a module's tool runs in a live turn at its level, and only a `read` tool runs in a run set for later.
+  - [ ] A tool that waits holds no transaction, stops at the cap, and gives back the record's id.
   - [ ] With no built-in package named, core offers exactly the tools it offers today.
 - **US-202 · S.** As a workspace manager, I give a module's tool pack its credential once, and every agent that works with the module is offered it.
 
@@ -229,7 +233,8 @@ Each wave is one or two pull requests, and each can ship alone.
 
 - **US-401 · M.** As a person in a room, I can confirm a ticket for an agent that the lead proposes, and I am told in the room when its run ends.
   - [ ] Without the card nothing is assigned. A person who may not create a ticket for an agent is refused.
-  - [ ] The run reads and writes as that person may.
+  - [ ] A ticket is handed only to an agent that is a member of the room.
+  - [ ] The run reads and writes as that person may, and as nobody else may.
   - [ ] The limits hold, and nothing is handed on from a run set for later.
 
 ### Wave 5 — A room from a ticket
@@ -254,7 +259,7 @@ Each wave is one or two pull requests, and each can ship alone.
 | D1 | How a module gives agents abilities of its own | **Decided by the owner, 9 Dec 2026: a module's code registers tools.** In core that is built-in code, which is ours, compiled in and trusted. Not chosen: tools declared as data against a module's records, which any module could have brought. A module of data parts brings a tool pack |
 | D2 | Who chooses the agents of a kind of room | **Decided by the owner, 9 Dec 2026: the module suggests, the workspace decides** |
 | D3 | What is granted | The whole module, to one agent at a time. One tool at a time is finer and is one more screen to keep right |
-| D4 | Whether joining a crew grants it | Yes, in the same step, said on the screen. A crew member that cannot write is the fault this PRD is for |
+| D4 | Whether joining a crew grants it | Yes, in the same step, said on the screen. A crew member that cannot write is the fault this PRD is for. Leaving a crew does not take it away: the screen says so and offers to |
 | D5 | A tool's name | `m_<namespace>__<slug>__<name>`, as a module's tables are named |
 | D6 | Where a built-in package comes from | An install that wants one runs an API image that carries it. Core ships none and its own image does not change. How the first module's image is made belongs to that module's repository |
 | D7 | A ticket for an agent from a room | Allowed with the person's card, their access for the run, and a line back to the room (§5.7) |
@@ -276,8 +281,8 @@ Each wave is one or two pull requests, and each can ship alone.
 
 ## 10. Not checked
 
-- **Which process runs a tool's handler.** A built-in package must be in every image that does: the API's, and the worker's if a tool call runs there. Not traced.
-- **Whose access an assigned ticket's run has today** on the board, outside a room. §5.7 says what it must be for a ticket from a room.
+- **Answered in review, 9 Dec 2026: which process runs a tool's handler.** The registry, the tool router and the tool loop run only in the API. `services/workspace-worker` imports none of them **[T]**. A built-in package needs to be in the API image and in no other.
+- **Answered in review, 9 Dec 2026: whose access an assigned ticket's run has.** Not a person's, today. §5.7 makes carrying the person through the dispatcher a condition of wave 4.
 - **How a confirmation card is drawn in a room.** Rooms draw approvals since #1810; whether a card for a ticket fits that was not read.
 - **How a tool pack's output and a platform action's output are marked** on their way to the model, beyond the marks the research found. §5.4 asks for the same.
 - **The cost of the opening lines.** §5.2 adds up to 120 characters for each agent member, ten at most.
