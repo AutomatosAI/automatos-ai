@@ -24,6 +24,7 @@ The database work of each call runs in one synchronous function, awaited through
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 from uuid import UUID
 
@@ -75,6 +76,31 @@ def text_param(params: Mapping[str, Any], name: str) -> Optional[str]:
     """``params[name]`` as a non-empty stripped string, or None."""
     value = params.get(name)
     return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _whole_number_text(value: str) -> Optional[int]:
+    text = value.strip()
+    digits = text[1:] if text[:1] in ("+", "-") else text
+    if not digits or not digits.isascii() or not digits.isdigit():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def coerce_whole_number(value: Any) -> Optional[int]:
+    """``value`` as an ``int`` when it is a whole number (a non-boolean ``int``, a finite whole-number ``float``
+    such as ``15.0``, or a stripped ASCII integer string such as ``"15"`` or ``"+15"``), or None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value.is_integer() else None
+    if isinstance(value, str):
+        return _whole_number_text(value)
+    return None
 
 
 def address_of(params: Mapping[str, Any]) -> Optional[tuple]:
@@ -143,10 +169,11 @@ def _list_query(params: Mapping[str, Any]) -> Dict[str, Any]:
             raise RecordsProblem(UNPROCESSABLE, BAD_LIST_PARAM.format(name=name, kind="text"))
         if value:
             query[name] = value
-    limit = params.get("limit")
-    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int)):
-        raise RecordsProblem(UNPROCESSABLE, BAD_LIST_PARAM.format(name="limit", kind="a whole number"))
-    if limit is not None:
+    raw_limit = params.get("limit")
+    if raw_limit is not None:
+        limit = coerce_whole_number(raw_limit)
+        if limit is None:
+            raise RecordsProblem(UNPROCESSABLE, BAD_LIST_PARAM.format(name="limit", kind="a whole number from 1 to 100"))
         query["limit"] = str(limit)
     where = params.get("where") or {}
     if not isinstance(where, dict):
