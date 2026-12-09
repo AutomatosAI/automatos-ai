@@ -1,14 +1,22 @@
+'use client'
+
 /**
  * PRD-288 §11.4 — a `RecordList`'s table: the type's title field first, then the document's columns, each
- * headed by its field's label. Each row holds the link that opens the record on the list's `open` page,
- * and every value is plain text; a sensitive value left out for this caller says so.
+ * headed by its field's label. Each row holds the link that opens the record on the list's `open` page
+ * and navigates to it on row click; a sensitive value left out for this caller says so.
  */
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import type { MouseEvent } from 'react'
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { HIDDEN_FROM_YOU } from '@/lib/described-pages/labels'
 import type { ModuleRecord, RecordField, RecordTypeView } from '@/lib/described-pages/types'
 import { fieldOf, fieldsOf, isWithheld, recordTitle, shownValue } from '@/lib/described-pages/values'
+
+import { FieldValueView } from './record-ref'
+
+const INTERACTIVE_SELECTOR = 'a, button, input, select, textarea, [role="button"], [role="link"]'
 
 /** The title field, then each column the document names that the type has. */
 export function tableFields(type: RecordTypeView, columns: readonly string[]): readonly RecordField[] {
@@ -39,14 +47,38 @@ function TitleCell({ type, field, record, href }: { type: RecordTypeView; field:
   )
 }
 
-function RecordRow({ type, fields, record, href }: { type: RecordTypeView; fields: readonly RecordField[]; record: ModuleRecord; href: string | null }) {
+function shouldNavigateRow(event: MouseEvent<HTMLTableRowElement>): boolean {
+  if (event.defaultPrevented || event.button !== 0) return false
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
+  if (typeof window !== 'undefined' && (window.getSelection()?.toString() ?? '') !== '') return false
+  const target = event.target as HTMLElement | null
+  return target?.closest(INTERACTIVE_SELECTOR) === null
+}
+
+function RecordRow({
+  type,
+  fields,
+  record,
+  href,
+  onNavigate,
+}: {
+  type: RecordTypeView
+  fields: readonly RecordField[]
+  record: ModuleRecord
+  href: string | null
+  onNavigate: (href: string) => void
+}) {
   const [first, ...rest] = fields
   return (
-    <TableRow data-testid={`dp-row-${record.id}`}>
+    <TableRow
+      data-testid={`dp-row-${record.id}`}
+      className={href === null ? undefined : 'cursor-pointer'}
+      onClick={href === null ? undefined : (event) => { if (shouldNavigateRow(event)) onNavigate(href) }}
+    >
       {first !== undefined && <TitleCell type={type} field={first} record={record} href={href} />}
       {rest.map((field) => (
         <TableCell key={field.name} className="text-muted-foreground">
-          {cellText(field, record)}
+          <FieldValueView field={field} record={record} />
         </TableCell>
       ))}
     </TableRow>
@@ -54,6 +86,7 @@ function RecordRow({ type, fields, record, href }: { type: RecordTypeView; field
 }
 
 export function RecordsTable({ type, fields, records, hrefOf }: RecordsTableProps) {
+  const router = useRouter()
   return (
     <div className="rounded-xl border border-border">
       <Table>
@@ -66,7 +99,14 @@ export function RecordsTable({ type, fields, records, hrefOf }: RecordsTableProp
         </TableHeader>
         <TableBody>
           {records.map((record) => (
-            <RecordRow key={record.id} type={type} fields={fields} record={record} href={hrefOf(record)} />
+            <RecordRow
+              key={record.id}
+              type={type}
+              fields={fields}
+              record={record}
+              href={hrefOf(record)}
+              onNavigate={(href) => router.push(href)}
+            />
           ))}
         </TableBody>
       </Table>

@@ -5,16 +5,17 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { pageHref, pagesById, recordIdOf } from '../address'
+import { pageHref, pagesById, recordDetailHref, recordIdOf } from '../address'
 import { RECORD_LIST_PAGE_SIZE, TIMELINE_LIMIT, recordListQuery, timelineQuery } from '../list-query'
 import { recordsSearch, whereSearch } from '../requests'
-import type { ComponentOf } from '../types'
+import type { ComponentOf, RecordActionView } from '../types'
 import {
   changedData,
   createData,
   fieldValueOf,
   fromDatetimeLocal,
   initialFormValues,
+  isActionAlreadyApplied,
   shownValue,
   toDatetimeLocal,
 } from '../values'
@@ -44,6 +45,15 @@ describe('the addresses a page links to', () => {
     expect(pageHref(pages, 'incident', 'rec 1/2')).toBe(`${DESCRIBED_PAGES[1].href}?record=rec+1%2F2`)
     expect(pageHref(pages, 'incident', null)).toBe(DESCRIBED_PAGES[1].href)
     expect(pageHref(pages, 'nowhere', 'rec-1')).toBeNull()
+  })
+
+  it('finds a record detail page href by type id or matching path, else null', () => {
+    expect(recordDetailHref(pages, 'incident', RECORD_ONE)).toBe(`${DESCRIBED_PAGES[1].href}?record=${RECORD_ONE}`)
+    expect(recordDetailHref(pages, 'service', RECORD_ONE)).toBeNull()
+    const byPath = new Map([
+      ['service-detail', { id: 'service-detail', path: 'service', label: 'Service', menu: false, href: '/m/automatos/example/service' }],
+    ])
+    expect(recordDetailHref(byPath, 'service', RECORD_ONE)).toBe(`/m/automatos/example/service?record=${RECORD_ONE}`)
   })
 
   it('reads the record an address names only when it is a UUID, in any case', () => {
@@ -123,5 +133,16 @@ describe('a record’s values', () => {
     })
     expect(changedData(fields, start, start)).toEqual({})
     expect(fieldValueOf(fieldNamed('cost'), 'lots')).toBe('lots')
+  })
+
+  it('detects when a record already matches every field in an action’s set map', () => {
+    const close: RecordActionView = { name: 'close', label: 'Close', type: 'incident', set: { status: 'closed' }, confirm: null, can_run: true }
+    expect(isActionAlreadyApplied(close, INCIDENT_ONE)).toBe(false)
+    expect(isActionAlreadyApplied(close, { ...INCIDENT_ONE, data: { ...INCIDENT_ONE.data, status: 'closed' } })).toBe(true)
+    expect(isActionAlreadyApplied(close, { ...INCIDENT_ONE, data: { ...INCIDENT_ONE.data, status: 'closed' }, withheld: ['status'] })).toBe(false)
+    expect(isActionAlreadyApplied({ ...close, set: undefined }, INCIDENT_ONE)).toBe(false)
+    const clear: RecordActionView = { ...close, set: { opened_on: null } }
+    expect(isActionAlreadyApplied(clear, INCIDENT_ONE)).toBe(false)
+    expect(isActionAlreadyApplied(clear, { ...INCIDENT_ONE, data: { summary: 'Disk full' } })).toBe(true)
   })
 })

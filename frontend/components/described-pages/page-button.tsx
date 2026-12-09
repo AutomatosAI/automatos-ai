@@ -19,7 +19,7 @@ import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { useModulePageOpens } from '@/hooks/use-module-page-opens'
-import { useRunModuleRecordAction } from '@/hooks/use-module-records'
+import { useModuleRecord, useRunModuleRecordAction } from '@/hooks/use-module-records'
 import { pageHref } from '@/lib/described-pages/address'
 import { openHref } from '@/lib/described-pages/opens'
 import {
@@ -31,7 +31,7 @@ import {
   unknownActionSentence,
 } from '@/lib/described-pages/labels'
 import type { ComponentOf, RecordActionView } from '@/lib/described-pages/types'
-import { actionOf } from '@/lib/described-pages/values'
+import { actionOf, isActionAlreadyApplied, typeOf } from '@/lib/described-pages/values'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
 import { PartNote, useDescribedPage } from './scope'
@@ -63,10 +63,16 @@ function TargetButton({ id, label }: { id: string; label: string }) {
 }
 
 function ActionButton({ label, action, writable }: { label: string; action: RecordActionView; writable: boolean }) {
-  const { moduleId, recordId } = useDescribedPage()
+  const { moduleId, records, recordId } = useDescribedPage()
   const [asking, setAsking] = useState(false)
   const run = useRunModuleRecordAction(moduleId)
-  const enabled = action.can_run && writable && recordId !== null
+  const hasSet = action.set !== undefined && Object.keys(action.set).length > 0
+  const canReadTarget = records !== null && typeOf(records, action.type)?.can_read === true
+  const currentRecord = useModuleRecord(moduleId, action.type, hasSet && canReadTarget ? recordId : null)
+  const alreadyApplied = isActionAlreadyApplied(action, currentRecord.data)
+  const enabled = action.can_run && writable && recordId !== null && !alreadyApplied
+
+  if (alreadyApplied && !asking) return null
 
   const confirm = async () => {
     if (recordId === null) return

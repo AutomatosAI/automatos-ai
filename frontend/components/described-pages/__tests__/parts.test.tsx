@@ -119,6 +119,43 @@ describe('Record', () => {
     expect(await screen.findByText(NO_RECORD_IN_ADDRESS)).toBeInTheDocument()
     expect(api.getModuleRecord).not.toHaveBeenCalled()
   })
+
+  it('resolves a record-type field to the referenced record’s title and links to its detail page', async () => {
+    const NOTE_ID = '0b6c6f2e-1d2a-4c3b-9f10-00000000b001'
+    const NOTE_VIEW: ComponentOf<'Record'> = { id: 'one', component: 'Record', type: 'note', fields: ['text', 'incident'] }
+    const noteRecord = moduleRecord(NOTE_ID, { text: 'Escalated', incident: RECORD_ONE }, { type: 'note' })
+    address(NOTE_ID)
+    api.getModuleRecord.mockImplementation((_module: string, type: string, id: string) => {
+      if (type === 'note' && id === NOTE_ID) return Promise.resolve(noteRecord)
+      if (type === 'incident' && id === RECORD_ONE) return Promise.resolve(INCIDENT_ONE)
+      return Promise.reject(refusal(404, 'Not found.'))
+    })
+    renderDescribed(api, documentOf(NOTE_VIEW), { pageId: 'incident' })
+
+    const link = await screen.findByRole('link', { name: 'Disk full' })
+    expect(link).toHaveAttribute('href', `/m/automatos/example/incident?record=${RECORD_ONE}`)
+    expect(api.getModuleRecord).toHaveBeenCalledWith(MODULE_ID, 'incident', RECORD_ONE)
+  })
+
+  it('falls back to the raw ID when a record-type reference cannot be resolved or read', async () => {
+    const NOTE_ID = '0b6c6f2e-1d2a-4c3b-9f10-00000000b002'
+    const NOTE_VIEW: ComponentOf<'Record'> = { id: 'one', component: 'Record', type: 'note', fields: ['text', 'incident'] }
+    const noteRecord = moduleRecord(NOTE_ID, { text: 'Orphaned', incident: RECORD_ONE }, { type: 'note' })
+    address(NOTE_ID)
+    api.getModuleRecord.mockImplementation((_module: string, type: string) => {
+      if (type === 'note') return Promise.resolve(noteRecord)
+      return Promise.reject(refusal(404, 'Not found.'))
+    })
+    const unreadableTarget = {
+      ...RECORDS,
+      types: RECORDS.types.map((t) => (t.name === 'incident' ? { ...t, can_read: false } : t)),
+    }
+    renderDescribed(api, documentOf(NOTE_VIEW), { pageId: 'incident', records: unreadableTarget })
+
+    await waitFor(() => expect(screen.getByTestId('dp-one')).toHaveTextContent(RECORD_ONE))
+    expect(screen.queryByRole('link', { name: RECORD_ONE })).toBeNull()
+    expect(api.getModuleRecord).not.toHaveBeenCalledWith(MODULE_ID, 'incident', RECORD_ONE)
+  })
 })
 
 describe('Timeline', () => {
@@ -158,6 +195,8 @@ describe('Button', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Close incident' }))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('Close this incident?')
+    expect(dialog).toHaveStyle({ transform: 'translate(-50%, -50%)' })
+    expect(dialog.className).not.toMatch(/slide-|zoom-/)
     expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Close'])
     expect(api.runModuleRecordAction).not.toHaveBeenCalled()
 
@@ -188,6 +227,25 @@ describe('Button', () => {
     const refused = { ...RECORDS, actions: RECORDS.actions.map((action) => ({ ...action, can_run: false })) }
     renderDescribed(api, documentOf(CLOSE), { pageId: 'incident', records: refused })
     expect(await screen.findByRole('button', { name: 'Close incident' })).toBeDisabled()
+  })
+
+  it('hides the action button once the record already matches the action’s set map, and after transitioning', async () => {
+    address(RECORD_ONE)
+    const recordsWithSet = {
+      ...RECORDS,
+      actions: RECORDS.actions.map((action) => ({ ...action, set: { status: 'closed' } })),
+    }
+    const closedIncident = { ...INCIDENT_ONE, data: { ...INCIDENT_ONE.data, status: 'closed' } }
+    api.getModuleRecord.mockResolvedValueOnce(INCIDENT_ONE).mockResolvedValue(closedIncident)
+    api.runModuleRecordAction.mockResolvedValue(closedIncident)
+
+    renderDescribed(api, documentOf(CLOSE), { pageId: 'incident', records: recordsWithSet })
+    fireEvent.click(await screen.findByRole('button', { name: 'Close incident' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Close incident' })).toBeNull())
   })
 })
 

@@ -180,6 +180,10 @@ describe('the records answers (§11.3)', () => {
   it('reads the types and actions as served, a field with no label showing its name', () => {
     expect(parseRecordsAnswer(wire(RECORDS))).toEqual(RECORDS)
     const served = wire(RECORDS)
+    const actions = served.actions as Json[]
+    const withSet = { ...served, actions: [{ ...actions[0], set: { status: 'closed', urgent: false } }] }
+    expect(parseRecordsAnswer(withSet)?.actions[0].set).toEqual({ status: 'closed', urgent: false })
+    expect(parseRecordsAnswer({ ...served, actions: [{ ...actions[0], set: { status: { nested: true } } }] })).toBeNull()
     const types = served.types as Json[]
     const unlabelled = { ...served, types: [{ ...types[0], fields: [{ name: 'summary', type: 'text', required: true }] }] }
     expect(parseRecordsAnswer(unlabelled)?.types[0].fields[0]).toEqual({

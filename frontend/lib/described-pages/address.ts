@@ -29,6 +29,23 @@ export function pageHref(
   return `${page.href}?${new URLSearchParams([[RECORD_PARAM, recordId]]).toString()}`
 }
 
+/**
+ * The address of a detail page for record type `typeName` showing `recordId`, or null when the module
+ * declares no page matching that type (by page id first, then by page path).
+ */
+export function recordDetailHref(
+  pages: ReadonlyMap<string, ModulePartPage>,
+  typeName: string,
+  recordId: string,
+): string | null {
+  const byId = pages.get(typeName)
+  if (byId !== undefined) return pageHref(pages, byId.id, recordId)
+  for (const page of pages.values()) {
+    if (page.path === typeName) return pageHref(pages, page.id, recordId)
+  }
+  return null
+}
+
 /** A record's id: a UUID in its usual 8-4-4-4-12 hex form, any case. */
 const RECORD_ID_GRAMMAR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 

@@ -114,6 +114,46 @@ describe('what a list asks for and draws', () => {
     expect(screen.queryByRole('button', { name: NEXT_PAGE })).toBeNull()
   })
 
+  it('navigates to the record detail page when clicking a row, while ignoring link and modifier clicks', async () => {
+    api.listModuleRecords.mockResolvedValue({ records: [INCIDENT_ONE, INCIDENT_TWO], next_cursor: null })
+    renderDescribed(api, documentOf(LIST))
+
+    const row = await screen.findByTestId(`dp-row-${RECORD_ONE}`)
+    expect(row).toHaveClass('cursor-pointer')
+    // Clicking a non-link cell navigates via router.push.
+    fireEvent.click(within(row).getByText('high'))
+    expect(navigation.router.push).toHaveBeenCalledWith(`/m/automatos/example/incident?record=${RECORD_ONE}`)
+
+    // Modifier clicks and direct clicks on the title link are left to the browser/link.
+    navigation.router.push.mockClear()
+    fireEvent.click(within(row).getByText('high'), { metaKey: true })
+    fireEvent.click(within(row).getByRole('link', { name: 'Disk full' }))
+    expect(navigation.router.push).not.toHaveBeenCalled()
+  })
+
+  it('resolves record-type columns in a list table to their title and link without hijacking link clicks', async () => {
+    const NOTE_ID = '0b6c6f2e-1d2a-4c3b-9f10-00000000b010'
+    const NOTE_LIST: ComponentOf<'RecordList'> = {
+      id: 'notes',
+      component: 'RecordList',
+      type: 'note',
+      columns: ['text', 'incident'],
+      open: 'incident',
+    }
+    api.listModuleRecords.mockResolvedValue({
+      records: [moduleRecord(NOTE_ID, { text: 'Investigating', incident: RECORD_ONE }, { type: 'note' })],
+      next_cursor: null,
+    })
+    api.getModuleRecord.mockResolvedValue(INCIDENT_ONE)
+    renderDescribed(api, documentOf(NOTE_LIST))
+
+    const row = await screen.findByTestId(`dp-row-${NOTE_ID}`)
+    const refLink = await within(row).findByRole('link', { name: 'Disk full' })
+    expect(refLink).toHaveAttribute('href', `/m/automatos/example/incident?record=${RECORD_ONE}`)
+    fireEvent.click(refLink)
+    expect(navigation.router.push).not.toHaveBeenCalled()
+  })
+
   it('offers a choice filter’s choices and a boolean filter’s yes and no, each after Any', async () => {
     api.listModuleRecords.mockResolvedValue({ records: [INCIDENT_ONE], next_cursor: null })
     renderDescribed(api, documentOf(LIST))

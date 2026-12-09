@@ -113,9 +113,14 @@ export interface RunModuleRecordAction {
 
 /** Runs a declared action on one record, then reloads the module's records. */
 export function useRunModuleRecordAction(moduleId: string) {
+  const ws = useWorkspaceId()
+  const queryClient = useQueryClient()
   const refresh = useRefreshModuleRecords(moduleId)
   return useMutation<ModuleRecord, unknown, RunModuleRecordAction>({
     mutationFn: ({ type, recordId, action }) => apiClient.runModuleRecordAction(moduleId, type, recordId, action),
-    onSuccess: refresh,
+    onSuccess: (updated, { type, recordId }) => {
+      queryClient.setQueryData(moduleRecordKeys.one(ws, moduleId, type, recordId), updated)
+      return refresh()
+    },
   })
 }

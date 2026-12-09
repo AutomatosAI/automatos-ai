@@ -74,6 +74,44 @@ describe("PRD-288 §9.4 — the active entry, from the served match prefixes", (
     expect(resolveActiveEntryId(menu, '/m/other')).toBe('outer')
   })
 
+  it('highlights the matching plural module menu item when viewing a singular child detail page', () => {
+    const base = MODULE_SECTION.entries[0]
+    const modulePagesSection = {
+      ...MODULE_SECTION,
+      entries: [
+        { ...base, id: 'acme.ops/incidents', label: 'Incidents', href: '/m/acme/ops', match: ['/m/acme/ops'] },
+        { ...base, id: 'acme.ops/services', label: 'Services', href: '/m/acme/ops/services', match: ['/m/acme/ops/services'] },
+        { ...base, id: 'acme.ops/postmortems', label: 'Postmortems', href: '/m/acme/ops/postmortems', match: ['/m/acme/ops/postmortems'] },
+        { ...base, id: 'acme.ops/policies', label: 'Policies', href: '/m/acme/ops/policies', match: ['/m/acme/ops/policies'] },
+        { ...base, id: 'acme.ops/statuses', label: 'Statuses', href: '/m/acme/ops/statuses', match: ['/m/acme/ops/statuses'] },
+      ],
+    }
+    const menu: MenuDocument = { ...CORE_MENU, sections: [...CORE_MENU.sections, modulePagesSection] }
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/service')).toBe('acme.ops/services')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/service/edit')).toBe('acme.ops/services')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/postmortem')).toBe('acme.ops/postmortems')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/policy')).toBe('acme.ops/policies')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/status')).toBe('acme.ops/statuses')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/incident')).toBe('acme.ops/incidents')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/nowhere')).toBe('acme.ops/incidents')
+
+    // An explicit exact match still takes precedence over singular-plural matching.
+    const withExact: MenuDocument = {
+      ...CORE_MENU,
+      sections: [
+        ...CORE_MENU.sections,
+        {
+          ...modulePagesSection,
+          entries: [
+            ...modulePagesSection.entries,
+            { ...base, id: 'acme.ops/service-exact', label: 'Service', href: '/m/acme/ops/service', match: ['/m/acme/ops/service'] },
+          ],
+        },
+      ],
+    }
+    expect(resolveActiveEntryId(withExact, '/m/acme/ops/service')).toBe('acme.ops/service-exact')
+  })
+
   it('says whether a path is on a prefix or under it, by the same rule', () => {
     expect(isOnPrefix('/settings', '/settings')).toBe(true)
     expect(isOnPrefix('/settings/models', '/settings')).toBe(true)

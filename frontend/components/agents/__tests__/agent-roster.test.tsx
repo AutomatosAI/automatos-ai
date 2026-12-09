@@ -26,7 +26,7 @@ vi.mock('@/components/agents/runtime-section', () => ({
 vi.mock('@/hooks/use-system-config-api', () => ({ useSystemIcons: () => ({ data: {} }) }))
 vi.mock('@/components/shared', () => ({
   PremiumIcon: () => <span data-testid="icon" />,
-  StatusBadge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  StatusBadge: ({ children, className }: { children: ReactNode; className?: string }) => <span className={className}>{children}</span>,
 }))
 
 import { AgentRoster } from '../agent-roster'
@@ -104,5 +104,26 @@ describe.each<ViewMode>(['grid', 'list'])('the Roster in %s view', (view) => {
     draw(view, 'all', '', true)
     expect(screen.getByTestId('roster-loading')).toBeInTheDocument()
     expect(screen.queryAllByTestId('agent-card')).toHaveLength(0)
+  })
+})
+
+describe('Roster grid card model badge truncation', () => {
+  it('truncates long model identifiers within card boundaries', () => {
+    const entries = rosterEntries(
+      [agent(21, 'Incident Commander', {
+        agent_model_config: { provider: 'bedrock', model_id: 'eu.anthropic.claude-sonnet-4-5-20250929-v1:0' },
+      })],
+      null,
+      { canEdit: true, role: 'editor' },
+      [],
+    )
+    render(<AgentRoster entries={entries} loading={false} searchTerm="" statusFilter="all" viewMode="grid" />)
+    const card = screen.getByTestId('agent-card')
+    expect(card).toHaveClass('min-w-0', 'overflow-hidden')
+    const modelText = within(card).getByText('EU.ANTHROPIC.CLAUDE')
+    expect(modelText).toHaveClass('truncate')
+    expect(modelText).toHaveAttribute('title', 'EU.ANTHROPIC.CLAUDE')
+    expect(modelText.parentElement).toHaveClass('min-w-0', 'max-w-full')
+    expect(modelText.parentElement?.parentElement).toHaveClass('min-w-0')
   })
 })

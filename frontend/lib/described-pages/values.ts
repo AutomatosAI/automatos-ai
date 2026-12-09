@@ -43,6 +43,24 @@ export function actionOf(records: RecordsAnswer, name: string): RecordActionView
   return records.actions.find((action) => action.name === name)
 }
 
+/**
+ * True when every field/value in `action.set` already matches `record.data` (treating an unset field as
+ * null, and never assuming a match on a withheld sensitive field).
+ */
+export function isActionAlreadyApplied(
+  action: RecordActionView,
+  record: ModuleRecord | undefined,
+): boolean {
+  if (record === undefined || action.set === undefined) return false
+  const entries = Object.entries(action.set)
+  if (entries.length === 0) return false
+  return entries.every(([field, target]) => {
+    if (isWithheld(record, field)) return false
+    const current = record.data[field] ?? null
+    return current === target
+  })
+}
+
 /** The fields `names` picks from the type, in that order; a name the type lacks is skipped. */
 export function fieldsOf(type: RecordTypeView, names: readonly string[]): readonly RecordField[] {
   return names.map((name) => fieldOf(type, name)).filter((field): field is RecordField => field !== undefined)

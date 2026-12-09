@@ -53,12 +53,17 @@ export interface RecordTypeView {
   readonly count: number | null
 }
 
+/** Scalar value an action's `set` map assigns to a field. */
+export type ActionSetValue = string | number | boolean | null
+
 /** A declared action as `GET /records` serves it to this caller (§11.3, D38). */
 export interface RecordActionView {
   readonly name: string
   readonly label: string
   /** The record type it acts on. */
   readonly type: string
+  /** Fields and values the action sets when run; absent on servers older than the action-set field. */
+  readonly set?: Readonly<Record<string, ActionSetValue>>
   readonly confirm: string | null
   readonly can_run: boolean
 }
