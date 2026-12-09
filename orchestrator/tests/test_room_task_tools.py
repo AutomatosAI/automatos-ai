@@ -240,11 +240,10 @@ def test_missing_asker_or_role_lookup_error_fails_closed_in_a_room(monkeypatch, 
     handler.assert_not_called()
 
 
-def test_unauthorized_update_with_closing_status_is_denied_before_raising_approval_card(monkeypatch):
-    """A viewer attempting ``platform_update_task`` with ``status='done'`` is denied at ``clear()``,
-    never raising an owner-only approval card."""
-    monkeypatch.setattr(handlers_module_pages, "role_of_user", lambda db, ws, uid, su: "viewer")
-    ask_spy = MagicMock(side_effect=AssertionError("approval card must not be raised for unauthorized caller"))
+def test_update_with_status_is_refused_as_not_started_here_before_card_or_handler(monkeypatch):
+    """``platform_update_task`` with ``status`` is refused in a room before any gate, approval card, or handler."""
+    monkeypatch.setattr(handlers_module_pages, "role_of_user", lambda db, ws, uid, su: "owner")
+    ask_spy = MagicMock(side_effect=AssertionError("approval card must not be raised for refused room param"))
     monkeypatch.setattr("modules.tools.discovery.owner_only.platform_ask", ask_spy)
 
     executor = _executor(monkeypatch)
@@ -256,9 +255,34 @@ def test_unauthorized_update_with_closing_status_is_denied_before_raising_approv
             executor.execute(UPDATE, {"task_id": 42, "status": "done"}, _context(LIVE.asker_id))
         )
 
-    assert answer["success"] is False and answer["permission_denied"] is True
-    assert answer["required_permission"] == "missions:update"
-    ask_spy.assert_not_called()
+    assert answer["success"] is False
+    assert answer["error"] == NOT_STARTED_HERE
+    assert answer["owner_reason"] == NOT_IN_A_ROOM_REASON
+    handler.assert_not_called()
+
+
+@pytest.mark.parametrize("action, params", [
+    (CREATE, {"title": "Run this", "description": "Now", "agent_id": 7}),
+    (CREATE, {"title": "Run this", "description": "Now", "assigned_agent_name": "Scout"}),
+    (UPDATE, {"task_id": 42, "agent_id": 7}),
+    (UPDATE, {"task_id": 42, "agent_name": "Scout"}),
+    (UPDATE, {"task_id": 42, "status": "in_progress"}),
+    (UPDATE, {"task_id": 42, "status": "assigned"}),
+    (UPDATE, {"task_id": 42, "send_back": True, "note": "Redo this"}),
+])
+def test_room_refuses_task_params_that_start_or_move_agent_work(monkeypatch, action, params):
+    """Every create/update parameter that assigns, moves, or rejects a ticket is refused with ``NOT_STARTED_HERE``."""
+    monkeypatch.setattr(handlers_module_pages, "role_of_user", lambda db, ws, uid, su: "owner")
+    executor = _executor(monkeypatch)
+    handler = AsyncMock(return_value={"success": True})
+    executor._handlers[action] = handler
+
+    with room_turn(LIVE):
+        answer = asyncio.run(executor.execute(action, dict(params), _context(LIVE.asker_id)))
+
+    assert answer["success"] is False
+    assert answer["error"] == NOT_STARTED_HERE
+    assert answer["owner_reason"] == NOT_IN_A_ROOM_REASON
     handler.assert_not_called()
 
 

@@ -166,37 +166,118 @@ def test_room_task_writes_are_judged_on_the_askers_workspace_permissions(world, 
         handler.assert_not_called()
 
 
-def test_authorized_asker_creates_and_updates_a_real_board_task_in_a_room(world):
-    from core.models.core import BoardTask
+def test_authorized_asker_creates_and_updates_a_real_board_task_in_a_room(world, monkeypatch):
+    """An authorized asker can file an unassigned Inbox ticket and update safe fields (including description on
+    an unworked card) in a room via Auto without ever waking the dispatcher."""
+    from core.models.core import Agent, BoardTask
+
+    woke = []
+    monkeypatch.setattr(
+        "modules.tools.discovery.handlers_board_tasks._notify_dispatch_safe",
+        lambda *args, **kwargs: woke.append((args, kwargs)),
+    )
+    auto = Agent(
+        workspace_id=world.home,
+        name="Auto",
+        agent_type="auto",
+        status="active",
+        is_system_agent=True,
+        configuration={},
+    )
+    world.db.add(auto)
+    world.db.commit()
+    world.db.refresh(auto)
 
     executor = _executor(world)
     ctx = _context(world.room, world.ed)
 
-    with room_turn(_mark(world, world.ed)):
+    with room_turn(RoomTurn(room_id=str(world.room.id), workspace_id=str(world.home), asker_id=world.ed.pk, agent_id=auto.id)):
         created = asyncio.run(executor.execute(
             "platform_create_task",
             {
                 "title": "Investigate checkout errors",
                 "description": "Linked from incident room",
-                "agent_id": world.scout,
-                "_agent_id": world.scout,
+                "_agent_id": auto.id,
             },
             ctx,
         ))
         assert created["success"] is True, created
+        assert created["status"] == "inbox"
         task_id = created["task_id"]
 
         updated = asyncio.run(executor.execute(
             "platform_update_task",
-            {"task_id": task_id, "priority": "urgent", "tags": ["incident"], "_agent_id": world.scout},
+            {
+                "task_id": task_id,
+                "priority": "urgent",
+                "tags": ["incident"],
+                "description": "Linked to incident INC-42",
+                "_agent_id": auto.id,
+            },
             ctx,
         ))
         assert updated["success"] is True, updated
 
+    assert woke == []
     world.db.expire_all()
     row = world.db.get(BoardTask, task_id)
     assert row is not None
-    assert (row.title, row.priority, row.tags) == ("Investigate checkout errors", "urgent", ["incident"])
+    assert (row.title, row.priority, row.tags, row.status, row.assigned_agent_id) == (
+        "Investigate checkout errors", "urgent", ["incident"], "inbox", None,
+    )
+    assert "INC-42" in (row.description or "")
+
+
+def test_room_refuses_board_task_params_that_start_work_on_real_postgres(world, monkeypatch):
+    """In a real room turn, assigning on create or assigning/moving/rejecting/re-briefing a worked card on update
+    is refused with NOT_STARTED_HERE and never wakes the dispatcher or launches an agent."""
+    from core.models.core import BoardTask
+
+    woke = []
+    launched = []
+    monkeypatch.setattr(
+        "modules.tools.discovery.handlers_board_tasks._notify_dispatch_safe",
+        lambda *args, **kwargs: woke.append(args),
+    )
+    monkeypatch.setattr(
+        "api.board_tasks._launch_task_execution",
+        lambda *args, **kwargs: launched.append((args, kwargs)),
+    )
+
+    worked = BoardTask(
+        workspace_id=world.home,
+        title="Already worked ticket",
+        description="Original brief",
+        status="review",
+        assigned_agent_id=world.scout,
+    )
+    world.db.add(worked)
+    world.db.commit()
+    world.db.refresh(worked)
+
+    executor = _executor(world)
+    ctx = _context(world.room, world.ed)
+
+    refused_calls = [
+        ("platform_create_task", {"title": "Assigned", "description": "Starts work", "agent_id": world.scout}),
+        ("platform_create_task", {"title": "Assigned", "description": "Starts work", "assigned_agent_name": "Scout"}),
+        ("platform_update_task", {"task_id": worked.id, "agent_id": world.scout}),
+        ("platform_update_task", {"task_id": worked.id, "agent_name": "Scout"}),
+        ("platform_update_task", {"task_id": worked.id, "status": "in_progress"}),
+        ("platform_update_task", {"task_id": worked.id, "send_back": True, "note": "Redo"}),
+        ("platform_update_task", {"task_id": worked.id, "description": "Re-brief from room"}),
+    ]
+    with room_turn(_mark(world, world.ed)):
+        for action, params in refused_calls:
+            out = asyncio.run(executor.execute(action, dict(params), ctx))
+            assert out["success"] is False, (action, params, out)
+            assert out["error"] == NOT_STARTED_HERE, (action, params, out)
+
+    assert woke == []
+    assert launched == []
+    world.db.expire_all()
+    refreshed = world.db.get(BoardTask, worked.id)
+    assert refreshed.status == "review" and refreshed.description == "Original brief"
 
 
 # ── work that would run outside the room ──────────────────────────────────────
