@@ -117,8 +117,10 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_web_fetch", "platform_web_search", "platform_query_data", "platform_get_intake_status",
     # reports and deliverables (a file's content comes back without it: the volume is not read in a room)
     "platform_get_latest_report", "platform_browse_reports", "platform_list_deliverables", "platform_get_deliverable",
-    # the board, schedules, Missions and Watches: reads
+    # the board, schedules, Missions and Watches: reads, plus task create and update judged on the asker's
+    # workspace permissions (``ROOM_WORKSPACE_PERMISSIONS``; refused in a later run)
     "platform_list_tasks", "platform_board_snapshot", "platform_board_summary", "platform_wait_for_task",
+    "platform_create_task", "platform_update_task",
     "platform_list_scheduled_tasks", "platform_get_schedule", "platform_list_missions", "platform_list_watches",
     "platform_get_watch",
     # governance reads
@@ -174,9 +176,9 @@ READS_ACROSS_THE_ROOM = frozenset({
 # Refused: work that runs later, or as another agent's run or a job, outside this turn and the room's rule.
 STARTS_WORK_ELSEWHERE = frozenset({
     "platform_create_mission", "platform_execute_playbook",
-    "platform_schedule_playbook", "platform_create_task",
-    # a ticket handed to, moved for, re-opened for or filed for an agent starts that agent's run
-    "platform_assign_task", "platform_update_task", "platform_update_task_status", "platform_notify_owner",
+    "platform_schedule_playbook",
+    # a ticket handed to or moved for an agent starts that agent's run
+    "platform_assign_task", "platform_update_task_status", "platform_notify_owner",
     # a Mission's plan approved, resumed, re-planned or sent back runs its agents
     "platform_approve_mission", "platform_resume_mission", "platform_replan_mission", "platform_update_mission_plan",
     "platform_reject_mission",
@@ -456,6 +458,70 @@ def asker_is_an_admin(db: Any, workspace_id: Any, caller_context: Any) -> bool:
                                                         "system_role": built.get("system_role")})
 
 
+# Workspace permissions required in a room's live turn, matching the HTTP board routes
+# (``api/board_tasks.py``: POST requires ``missions:create``, PATCH requires ``missions:update``).
+# Judged on the mark's asker (never a model parameter) and never bypassed by full autonomy.
+ROOM_WORKSPACE_PERMISSIONS: Dict[str, str] = {
+    "platform_create_task": "missions:create",
+    "platform_update_task": "missions:update",
+}
+
+
+def asker_has_workspace_permission(
+    db: Any, workspace_id: Any, permission: str, caller_context: Any,
+) -> bool:
+    """In a room's live turn, whether the mark's asker holds ``permission`` in ``workspace_id``
+    (``modules.policy.roles.workspace_has_permission``). Fails closed on missing asker, missing db,
+    later runs, or lookup errors; the full-autonomy dial never satisfies it."""
+    turn = current_room_turn()
+    if turn is None or turn.later or not turn.asker_id or workspace_id is None:
+        return False
+    from core.security.driving_user import SUPER_ADMIN
+    from modules.policy.roles import WorkspaceRole, workspace_has_permission
+
+    built = caller_context if isinstance(caller_context, dict) else {}
+    if built.get("system_role") == SUPER_ADMIN:
+        return workspace_has_permission(WorkspaceRole.OWNER.value, permission)
+    if db is None:
+        return False
+    from modules.tools.discovery.handlers_module_pages import role_of_user
+
+    try:
+        with db.begin_nested():
+            role = role_of_user(db, workspace_id, turn.asker_id, False)
+    except Exception:  # noqa: BLE001 — an unreadable membership grants no permission
+        logger.warning(
+            "[rooms] workspace-permission lookup failed for user %s in %s",
+            turn.asker_id, workspace_id, exc_info=True,
+        )
+        return False
+    return workspace_has_permission(role, permission)
+
+
+def room_permission_denial(
+    db: Any, workspace_id: Any, action_name: str, caller_context: Any,
+) -> Optional[Dict[str, Any]]:
+    """In a room's turn, deny an action in ``ROOM_WORKSPACE_PERMISSIONS`` when the mark's asker
+    does not hold the required workspace permission; None otherwise (or outside a room)."""
+    if not in_a_room_turn():
+        return None
+    required = ROOM_WORKSPACE_PERMISSIONS.get(action_name)
+    if required is None:
+        return None
+    if asker_has_workspace_permission(db, workspace_id, required, caller_context):
+        return None
+    logger.warning(
+        "[rooms] %s denied in room — asker lacks workspace permission '%s' (workspace=%s)",
+        action_name, required, workspace_id,
+    )
+    return {
+        "success": False,
+        "permission_denied": True,
+        "required_permission": required,
+        "error": f"Action '{action_name}' requires workspace permission '{required}'.",
+    }
+
+
 def read_as_the_room(action_name: str, params: Any) -> Any:
     """``params`` for the handler: in a room's turn, a call in ``READ_AS_NO_ONE`` carries no person; in a room's
     later run no call does (no person drives it, so a person key it carries was not set by the server)."""
@@ -500,7 +566,10 @@ def seen_in_a_room(memories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return without_notes_kept_from_this_turn(shown)
 
 
-__all__ = ["LATER_READS_ONLY", "READ_IN_A_LATER_RUN", "read_by_its_registry", "writes_in_a_later_run", "asker_is_an_admin", "no_instruction_is_approval", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM", "KEPT_FOR_LATER_RUNS", "KEPT_IN_THE_ROOMS_FIELD", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
+__all__ = ["LATER_READS_ONLY", "READ_IN_A_LATER_RUN", "ROOM_WORKSPACE_PERMISSIONS", "read_by_its_registry",
+           "writes_in_a_later_run", "asker_has_workspace_permission", "asker_is_an_admin",
+           "no_instruction_is_approval", "room_permission_denial", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM",
+           "KEPT_FOR_LATER_RUNS", "KEPT_IN_THE_ROOMS_FIELD", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
            "NOT_KEPT_FOR_LATER", "NOT_READABLE", "ROOM_CLASSES", "allowed_in_a_room", "decoded_in_a_room",
            "room_refusal", "NOT_IN_A_ROOM", "NOT_ON_THE_WORKSPACE", "NOT_READ_ACROSS", "NOT_READ_HERE",
            "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE", "READS_ACROSS_THE_ROOM", "READ_AS_NO_ONE", "RUNS_ON_THE_WORKSPACE",

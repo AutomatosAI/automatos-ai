@@ -6,7 +6,7 @@
 * An admin-only call is judged on the asker: it runs for an admin's mention and is refused for an editor's,
   whoever made the room.
 * Work that would run later, or as another agent's run, outside the room (a scheduled task, a Watch, a Mission,
-  a Playbook run or timer, a ticket filed, handed, moved or re-opened for an agent, a heartbeat, a HARNESS run,
+  a Playbook run or timer, a ticket handed to or moved for an agent, a heartbeat, a HARNESS run,
   a blog post's Mission) is not started from a room: refused before any gate with one sentence the agent can
   pass on, its handler never run. Outside a room each call goes on as before.
 * The owner's words the call rules read are the asker's own messages in the room, never another member's; a
@@ -132,6 +132,71 @@ def test_an_admin_only_call_is_judged_on_the_asker_not_the_rooms_maker(world, pr
         assert answer == {"success": False, "permission_denied": True, "required_role": "owner_or_admin",
                           "error": REFUSED}
         handler.assert_not_called()
+
+
+@pytest.mark.parametrize("asker, runs", [
+    ("boss", True), ("admin", True), ("ed", True), ("vic", False), ("departed", False),
+], ids=["owner", "admin", "editor", "viewer", "departed"])
+@pytest.mark.parametrize("action, perm", [
+    ("platform_create_task", "missions:create"),
+    ("platform_update_task", "missions:update"),
+])
+def test_room_task_writes_are_judged_on_the_askers_workspace_permissions(world, asker, runs, action, perm):
+    room = _admins_room(world)
+    someone = getattr(world, asker)
+    executor = _executor(world)
+    executor._full_autonomy = lambda: True  # full autonomy never grants workspace permissions in a room
+    handler = AsyncMock(return_value={"success": True, "handler": "ran"})
+    executor._handlers[action] = handler
+    executor._hierarchy_denial = lambda *args, **kwargs: None
+
+    with room_turn(_mark(world, someone, room)):
+        answer = asyncio.run(executor.execute(action, {"task_id": 1}, _context(room, someone)))
+
+    if runs:
+        assert answer == {"success": True, "handler": "ran"}
+        handler.assert_awaited_once()
+    else:
+        assert answer == {
+            "success": False,
+            "permission_denied": True,
+            "required_permission": perm,
+            "error": f"Action '{action}' requires workspace permission '{perm}'.",
+        }
+        handler.assert_not_called()
+
+
+def test_authorized_asker_creates_and_updates_a_real_board_task_in_a_room(world):
+    from core.models.core import BoardTask
+
+    executor = _executor(world)
+    ctx = _context(world.room, world.ed)
+
+    with room_turn(_mark(world, world.ed)):
+        created = asyncio.run(executor.execute(
+            "platform_create_task",
+            {
+                "title": "Investigate checkout errors",
+                "description": "Linked from incident room",
+                "agent_id": world.scout,
+                "_agent_id": world.scout,
+            },
+            ctx,
+        ))
+        assert created["success"] is True, created
+        task_id = created["task_id"]
+
+        updated = asyncio.run(executor.execute(
+            "platform_update_task",
+            {"task_id": task_id, "priority": "urgent", "tags": ["incident"], "_agent_id": world.scout},
+            ctx,
+        ))
+        assert updated["success"] is True, updated
+
+    world.db.expire_all()
+    row = world.db.get(BoardTask, task_id)
+    assert row is not None
+    assert (row.title, row.priority, row.tags) == ("Investigate checkout errors", "urgent", ["incident"])
 
 
 # ── work that would run outside the room ──────────────────────────────────────

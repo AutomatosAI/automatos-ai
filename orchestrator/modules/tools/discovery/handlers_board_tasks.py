@@ -251,7 +251,7 @@ async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
         "review_mode": task.review_mode,  # F180: what was kept, so the reply says what is true
     }
     if auto_approve_held:
-        result["auto_approve"] = "not applied: a call from the public widget is no approval"
+        result["auto_approve"] = auto_approve_held
     result.update(assign_lane_supervision(db, workspace_id, params, task, title, description, assigned_agent_id))
 
     # PRD-238 S6: the chat renders a live card for the ticket Auto just filed.

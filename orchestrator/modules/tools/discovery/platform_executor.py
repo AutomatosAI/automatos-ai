@@ -140,7 +140,7 @@ from modules.tools.discovery.confirmation_gate import asks_at_the_confirmation_g
 from modules.tools.discovery.check_in_lane import carries_the_check_in, reads_only_in_a_check_in  # PRD-268 US-C02b/C03b
 from modules.tools.discovery.session_ticket import carries_the_session_ticket  # PRD-255 US-012
 from modules.tools.discovery.question_turns import answers_the_question_first  # F381 (night 11)
-from modules.tools.discovery.room_reads import (asker_is_an_admin, in_a_room_turn, kept_to_the_room, no_instruction_is_approval, read_as_the_room, the_dial_skips_no_card)  # PRD-289 §5.6
+from modules.tools.discovery.room_reads import (asker_is_an_admin, in_a_room_turn, kept_to_the_room, no_instruction_is_approval, read_as_the_room, room_permission_denial, the_dial_skips_no_card)  # PRD-289 §5.6
 from modules.tools.discovery.board_task_list import list_board_tasks  # F424: pages, one total
 from modules.tools.execution.owner_reasons import NO_SUCH_ACTION, SENT_WRONG, refused  # F449
 from modules.tools.discovery.handlers_board_tasks import (
@@ -721,6 +721,12 @@ class PlatformActionExecutor:
                         "required_role": "owner_or_admin",
                         "error": admin_refusal(action_name),  # PRD-286 W4: some say who to ask
                     }
+
+            # Room workspace-permission gate — in a room's live turn, board task writes
+            # require the asker's own workspace permission (missions:create / missions:update).
+            room_denied = room_permission_denial(self.db, self.workspace_id, action_name, caller_context)
+            if room_denied is not None:
+                return room_denied
 
             # 2026-08-06 (Gerard): a destructive/write action INSTRUCTED by a
             # workspace owner/admin in an interactive chat turn does not ask
