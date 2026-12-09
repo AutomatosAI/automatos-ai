@@ -102,6 +102,16 @@ def names_of(db: Any, user_ids: Iterable[int], agent_ids: Iterable[int]) -> Tupl
     return user_names, agent_names
 
 
+def agent_is_session(configuration: Any) -> bool:
+    """Whether an agent runs as a terminal CLI session and therefore cannot answer in a room."""
+    return runtime_kind_of(configuration or {}) == RUNTIME_CLI
+
+
+def agent_can_answer(status: Optional[str], configuration: Any) -> bool:
+    """Whether an agent with ``status`` and ``configuration`` can currently answer a room ``@`` mention."""
+    return status == AGENT_ACTIVE and not agent_is_session(configuration)
+
+
 def _agent_info(db: Any, agent_ids: Iterable[int]) -> Dict[int, Tuple[Optional[str], Optional[str], bool]]:
     """Each agent's display name, status, and whether it can currently answer in a room."""
     agents = sorted({int(agent_id) for agent_id in agent_ids})
@@ -109,11 +119,7 @@ def _agent_info(db: Any, agent_ids: Iterable[int]) -> Dict[int, Tuple[Optional[s
         return {}
     rows = db.query(Agent.id, Agent.name, Agent.status, Agent.configuration).filter(Agent.id.in_(agents)).all()
     return {
-        row.id: (
-            row.name,
-            row.status,
-            row.status == AGENT_ACTIVE and runtime_kind_of(row.configuration or {}) != RUNTIME_CLI,
-        )
+        row.id: (row.name, row.status, agent_can_answer(row.status, row.configuration))
         for row in rows
     }
 
@@ -154,10 +160,13 @@ def room_roster(db: Any, room: Any) -> Roster:
 
 
 __all__ = [
+    "AGENT_ACTIVE",
     "ASKERS_ROLES",
     "Roster",
     "RosterEntry",
     "active_people",
+    "agent_can_answer",
+    "agent_is_session",
     "asker_may_post",
     "entries_of",
     "names_of",

@@ -44,7 +44,8 @@ class _FakeDb:
         raise AssertionError(f"Unexpected query columns: {columns!r}")
 
 
-def test_entries_of_and_member_view_expose_agent_status_and_can_answer():
+def test_entries_of_and_member_view_expose_agent_status_and_can_answer() -> None:
+    """Roster entries and member views carry agent status and answerability, omitting both for people."""
     now = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
     users = [SimpleNamespace(id=1, name="Rita", username="rita")]
     agents = [
@@ -80,7 +81,8 @@ def test_entries_of_and_member_view_expose_agent_status_and_can_answer():
     assert by_id[10]["status"] == "active" and by_id[10]["canAnswer"] is False
 
 
-def test_member_view_omits_optional_fields_for_legacy_roster_entry():
+def test_member_view_omits_optional_fields_for_legacy_roster_entry() -> None:
+    """Legacy roster entries without status or can_answer omit those optional keys from member_view."""
     entry = RosterEntry(MENTION_AGENT, 7, "Auto", "member", None)
     assert member_view(entry) == {
         "type": MENTION_AGENT,

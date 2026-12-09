@@ -3,7 +3,7 @@
  * id), the candidates not yet in the room, the members the `@` list offers, and who is the person signed in.
  */
 import { describe, expect, it } from 'vitest'
-import { isMe, isMentionableAgent, memberKey, mentionableMembers, notInRoom, parseMemberKey } from '../members'
+import { isMe, isMentionable, memberKey, mentionableMembers, notInRoom, parseMemberKey } from '../members'
 import type { RoomMember } from '../types'
 
 const MEMBERS: readonly RoomMember[] = [
@@ -52,11 +52,12 @@ describe('members', () => {
       { type: 'agent', id: 7, name: 'Auto' },
       { type: 'agent', id: 11, name: 'Legacy Agent' },
     ])
-    expect(isMentionableAgent(mixed[1])).toBe(true)
-    expect(isMentionableAgent(mixed[2])).toBe(false)
-    expect(isMentionableAgent(mixed[3])).toBe(false)
-    expect(isMentionableAgent(mixed[4])).toBe(false)
-    expect(isMentionableAgent(mixed[5])).toBe(true)
+    expect(isMentionable(mixed[0])).toBe(true)
+    expect(isMentionable(mixed[1])).toBe(true)
+    expect(isMentionable(mixed[2])).toBe(false)
+    expect(isMentionable(mixed[3])).toBe(false)
+    expect(isMentionable(mixed[4])).toBe(false)
+    expect(isMentionable(mixed[5])).toBe(true)
   })
 
   it('knows the person signed in, never an agent with their id', () => {
