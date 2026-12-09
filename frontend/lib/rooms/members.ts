@@ -23,9 +23,19 @@ export function notInRoom(candidates: readonly RoomCandidate[], members: readonl
   return candidates.filter((candidate) => !held.has(memberKey(candidate)))
 }
 
+/** Whether a room member can currently be mentioned (excludes paused, inactive, or non-answering agents). */
+export function isMentionable(member: RoomMember): boolean {
+  if (member.type !== 'agent') return true
+  if (member.canAnswer === false) return false
+  if (member.status != null && member.status !== 'active') return false
+  return true
+}
+
 /** The members as the `@` list offers them. */
 export function mentionableMembers(members: readonly RoomMember[]): readonly RoomCandidate[] {
-  return members.filter((member) => member.name.trim()).map(({ type, id, name }) => ({ type, id, name }))
+  return members
+    .filter((member) => member.name.trim() && isMentionable(member))
+    .map(({ type, id, name }) => ({ type, id, name }))
 }
 
 /** Whether a member is the person signed in. */

@@ -18,6 +18,7 @@ const API_PREFIX = "/api"
 // Simple API client for demonstration - replace with your actual API client
 // Import real API client
 import { apiClient } from "@/lib/api-client"
+import { roomsQueryKeys } from '@/hooks/use-rooms'
 
 // Agent API client using main API client
 const agentApiClient = {
@@ -344,6 +345,7 @@ export function useUpdateAgentConfig() {
       // The whole agents family: the agent's own read and the list (its rows, the Roster, the list-borne
       // cannot-run sentence) both carry the name and status; the caller says what was saved
       queryClient.invalidateQueries({ queryKey: agentQueryKeys.agents })
+      queryClient.invalidateQueries({ queryKey: roomsQueryKeys.all })
       return data
     },
     onError: (error) => {

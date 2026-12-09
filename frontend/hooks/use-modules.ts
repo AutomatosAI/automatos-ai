@@ -37,6 +37,7 @@ import type {
   ModuleSwitchOnResult,
 } from '@/lib/modules/types'
 import { themeErrorMessage, useStepUp } from '@/lib/theme-host/api'
+import { roomsQueryKeys } from './use-rooms'
 
 export const moduleQueryKeys = {
   all: (workspaceId: string | null) => ['modules', workspaceId] as const,
@@ -81,6 +82,7 @@ function useRefreshModules(): () => Promise<void> {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: moduleQueryKeys.all(workspaceId) }),
       queryClient.invalidateQueries({ queryKey: MENU_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: roomsQueryKeys.all }),
     ])
   }
 }

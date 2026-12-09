@@ -137,10 +137,16 @@ const PAGE_BY_ROUTE: ReadonlyArray<readonly [string, string]> = [
 ]
 const HOME_PAGE = 'chat'
 const OTHER_PAGE = 'dashboard'
+const WIDGET_HIDDEN_PREFIXES: readonly string[] = ['/chat', '/rooms']
 
 function currentPageOf(pathname: string | null): string {
   if (pathname === '/') return HOME_PAGE
   return PAGE_BY_ROUTE.find(([prefix]) => pathname?.startsWith(prefix))?.[1] ?? OTHER_PAGE
+}
+
+function hidesAutoWidget(pathname: string | null): boolean {
+  if (!pathname) return false
+  return WIDGET_HIDDEN_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
 }
 
 interface ClassicShellProps extends DesktopShellProps {
@@ -249,9 +255,9 @@ export function MainLayout({ children, fullBleed = false }: MainLayoutProps) {
   const themeLayout = useThemeLayout()
   const pathname = usePathname()
 
-  // Auto Widget — floating assistant on every page except /chat, in every shell
+  // Auto Widget — floating assistant on every page except /chat and /rooms, in every shell
   const autoWidget = (
-    <AutoWidget position="bottom-right" currentPage={currentPageOf(pathname)} visible={!pathname?.startsWith('/chat')} />
+    <AutoWidget position="bottom-right" currentPage={currentPageOf(pathname)} visible={!hidesAutoWidget(pathname)} />
   )
 
   // PRD-260 D7, PRD-261 A-04b: under a theme, from its entry's minWidth up, the theme's frame
