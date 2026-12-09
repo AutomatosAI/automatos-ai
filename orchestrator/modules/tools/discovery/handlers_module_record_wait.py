@@ -29,8 +29,8 @@ from starlette.concurrency import run_in_threadpool
 
 from config import config
 from modules.tools.discovery.handlers_module_records import (
-    NEEDS_ADDRESS, NEEDS_RECORD_ID, NOT_READ, address_of, answered, as_data, asker_or_problem, refusal,
-    require_on, text_param, whole_number,
+    NEEDS_ADDRESS, NEEDS_RECORD_ID, NOT_READ, address_of, answered, as_data, asker_or_problem, coerce_whole_number,
+    refusal, require_on, text_param,
 )
 from services.module_host.records import reach
 from services.module_host.records.reach import RecordsProblem
@@ -66,7 +66,7 @@ def _wait_of(params: Mapping[str, Any]) -> Optional[Wait]:
     raw = params.get("wait_seconds")
     if raw is None:
         return None
-    seconds = whole_number(raw)
+    seconds = coerce_whole_number(raw)
     if seconds is None or seconds < 0:
         raise RecordsProblem(UNPROCESSABLE, BAD_WAIT)
     if seconds == 0:

@@ -80,7 +80,7 @@ def text_param(params: Mapping[str, Any], name: str) -> Optional[str]:
 
 def _whole_number_text(value: str) -> Optional[int]:
     text = value.strip()
-    digits = text[1:] if text.startswith("-") else text
+    digits = text[1:] if text[:1] in ("+", "-") else text
     if not digits or not digits.isascii() or not digits.isdigit():
         return None
     try:
@@ -89,9 +89,9 @@ def _whole_number_text(value: str) -> Optional[int]:
         return None
 
 
-def whole_number(value: Any) -> Optional[int]:
+def coerce_whole_number(value: Any) -> Optional[int]:
     """``value`` as an ``int`` when it is a whole number (a non-boolean ``int``, a finite whole-number ``float``
-    such as ``15.0``, or a stripped ASCII integer string such as ``"15"``), or None."""
+    such as ``15.0``, or a stripped ASCII integer string such as ``"15"`` or ``"+15"``), or None."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -171,9 +171,9 @@ def _list_query(params: Mapping[str, Any]) -> Dict[str, Any]:
             query[name] = value
     raw_limit = params.get("limit")
     if raw_limit is not None:
-        limit = whole_number(raw_limit)
+        limit = coerce_whole_number(raw_limit)
         if limit is None:
-            raise RecordsProblem(UNPROCESSABLE, BAD_LIST_PARAM.format(name="limit", kind="a whole number"))
+            raise RecordsProblem(UNPROCESSABLE, BAD_LIST_PARAM.format(name="limit", kind="a whole number from 1 to 100"))
         query["limit"] = str(limit)
     where = params.get("where") or {}
     if not isinstance(where, dict):

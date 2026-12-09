@@ -223,6 +223,7 @@ def test_a_get_without_its_names_is_refused(params, sentence):
     ({"wait_seconds": "1.5"}, wait_handlers.BAD_WAIT),
     ({"wait_seconds": "15.0"}, wait_handlers.BAD_WAIT),
     ({"wait_seconds": "-"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "+"}, wait_handlers.BAD_WAIT),
     ({"wait_seconds": "²"}, wait_handlers.BAD_WAIT),
     ({"wait_seconds": "١٥"}, wait_handlers.BAD_WAIT),
     ({"wait_seconds": "9" * 5000}, wait_handlers.BAD_WAIT),
@@ -241,6 +242,7 @@ def test_a_wait_that_cannot_be_read_is_refused(params, sentence):
     (15, 15),
     (15.0, 15),
     ("15", 15),
+    ("+15", 15),
     (" 15 ", 15),
     (900, 60),
     (900.0, 60),
@@ -252,7 +254,7 @@ def test_a_wait_accepts_whole_numbers_as_ints_floats_or_strings_and_caps_to_max(
     assert wait is not None and wait.seconds == expected and isinstance(wait.seconds, int)
 
 
-@pytest.mark.parametrize("raw", [0, 0.0, -0.0, "0", " 0 ", None])
+@pytest.mark.parametrize("raw", [0, 0.0, -0.0, "0", "+0", "-0", " 0 ", None])
 def test_a_wait_of_zero_or_none_reads_once(monkeypatch, raw):
     monkeypatch.setattr(config, "MODULE_RECORD_WAIT_MAX_SECONDS", 60)
     params = {"field": "status"} if raw is None else {"wait_seconds": raw, "field": "status"}
@@ -273,6 +275,7 @@ _INCIDENT_TYPE = RecordType(
     (1.0, 1),
     (100.0, 100),
     ("15", 15),
+    ("+15", 15),
     (" 15 ", 15),
     ("1", 1),
     ("100", 100),
@@ -298,6 +301,7 @@ def test_a_list_limit_accepts_whole_numbers_as_ints_floats_or_strings(raw, expec
     "1.5",
     "15.0",
     "-",
+    "+",
     "²",
     "١٥",
     "9" * 5000,
@@ -306,7 +310,7 @@ def test_a_list_limit_accepts_whole_numbers_as_ints_floats_or_strings(raw, expec
 def test_a_list_limit_rejects_non_whole_numbers(raw):
     with pytest.raises(handlers.RecordsProblem) as refused:
         handlers._list_query({"limit": raw})
-    assert refused.value.message == handlers.BAD_LIST_PARAM.format(name="limit", kind="a whole number")
+    assert refused.value.message == handlers.BAD_LIST_PARAM.format(name="limit", kind="a whole number from 1 to 100")
 
 
 @pytest.mark.parametrize("raw", [0, 0.0, "0", -1, -1.0, "-1", 101, 101.0, "101"])
