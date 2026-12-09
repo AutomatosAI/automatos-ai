@@ -13,24 +13,27 @@ import type { ComponentOf, ModuleRecord, RecordTypeView } from '@/lib/described-
 import { fieldOf, shownValue } from '@/lib/described-pages/values'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
+import { FieldValueView } from './record-ref'
 import { cellText } from './records-table'
 import { PartNote, gateType, useDescribedPage } from './scope'
 
 type TimelineComponent = ComponentOf<'Timeline'>
 
-/** A field's value as plain text, or '' for a field the type does not have. */
-function textOf(type: RecordTypeView, name: string | undefined, record: ModuleRecord): string {
-  const field = name === undefined ? undefined : fieldOf(type, name)
-  return field === undefined ? '' : cellText(field, record)
-}
-
 function Entry({ component, type, record }: { component: TimelineComponent; type: RecordTypeView; record: ModuleRecord }) {
-  const body = textOf(type, component.body, record)
+  const titleField = fieldOf(type, component.title)
+  const bodyField = component.body === undefined ? undefined : fieldOf(type, component.body)
+  const hasBody = bodyField !== undefined && cellText(bodyField, record) !== ''
   return (
     <li className="space-y-1 border-l border-border pl-4">
       <span className="block text-xs text-muted-foreground">{shownValue(fieldOf(type, component.at), record.data[component.at])}</span>
-      <span className="block text-sm font-medium text-foreground">{textOf(type, component.title, record)}</span>
-      {body !== '' && <p className="whitespace-pre-line text-sm text-muted-foreground">{body}</p>}
+      <span className="block text-sm font-medium text-foreground">
+        {titleField === undefined ? '' : <FieldValueView field={titleField} record={record} />}
+      </span>
+      {hasBody && bodyField !== undefined && (
+        <p className="whitespace-pre-line text-sm text-muted-foreground">
+          <FieldValueView field={bodyField} record={record} />
+        </p>
+      )}
     </li>
   )
 }

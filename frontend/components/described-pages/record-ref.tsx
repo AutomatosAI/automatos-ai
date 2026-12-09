@@ -15,11 +15,19 @@ import { isWithheld, recordTitle, shownValue, typeOf } from '@/lib/described-pag
 
 import { useDescribedPage } from './scope'
 
+const REF_STALE_MS = 5 * 60_000
+
 export function RecordRefValue({ targetTypeName, recordId }: { targetTypeName: string; recordId: string }) {
   const { moduleId, records, pages } = useDescribedPage()
   const targetType = records === null ? undefined : typeOf(records, targetTypeName)
   const canRead = targetType?.can_read === true
-  const referenced = useModuleRecord(moduleId, targetTypeName, canRead ? recordId : null)
+  const referenced = useModuleRecord(moduleId, targetTypeName, canRead ? recordId : null, { staleTime: REF_STALE_MS })
+  if (canRead && referenced.isLoading) {
+    return <span className="text-muted-foreground" title={recordId}>…</span>
+  }
+  if (canRead && referenced.isError) {
+    return <span className="text-muted-foreground" title={recordId}>{recordId}</span>
+  }
   const label = targetType !== undefined && referenced.data !== undefined
     ? recordTitle(targetType, referenced.data)
     : recordId

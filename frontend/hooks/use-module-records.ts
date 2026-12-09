@@ -69,13 +69,18 @@ export function useModuleRecordCount(moduleId: string, type: string, where: Wher
 }
 
 /** One record; nothing is asked while `recordId` is null. */
-export function useModuleRecord(moduleId: string, type: string, recordId: string | null) {
+export function useModuleRecord(
+  moduleId: string,
+  type: string,
+  recordId: string | null,
+  options?: { readonly staleTime?: number },
+) {
   const ws = useWorkspaceId()
   return useQuery<ModuleRecord>({
     queryKey: moduleRecordKeys.one(ws, moduleId, type, recordId ?? ''),
     enabled: !!ws && recordId !== null,
     queryFn: () => apiClient.getModuleRecord(moduleId, type, recordId as string),
-    staleTime: RECORDS_STALE_MS,
+    staleTime: options?.staleTime ?? RECORDS_STALE_MS,
   })
 }
 

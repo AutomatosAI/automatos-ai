@@ -156,6 +156,21 @@ describe('Record', () => {
     expect(screen.queryByRole('link', { name: RECORD_ONE })).toBeNull()
     expect(api.getModuleRecord).not.toHaveBeenCalledWith(MODULE_ID, 'incident', RECORD_ONE)
   })
+
+  it('renders plain text with no link when a referenced record returns 404 (deleted)', async () => {
+    const NOTE_ID = '0b6c6f2e-1d2a-4c3b-9f10-00000000b003'
+    const NOTE_VIEW: ComponentOf<'Record'> = { id: 'one', component: 'Record', type: 'note', fields: ['text', 'incident'] }
+    const noteRecord = moduleRecord(NOTE_ID, { text: 'Dangling', incident: RECORD_ONE }, { type: 'note' })
+    address(NOTE_ID)
+    api.getModuleRecord.mockImplementation((_module: string, type: string) => {
+      if (type === 'note') return Promise.resolve(noteRecord)
+      return Promise.reject(refusal(404, 'Not found.'))
+    })
+    renderDescribed(api, documentOf(NOTE_VIEW), { pageId: 'incident' })
+
+    await waitFor(() => expect(screen.getByTestId('dp-one')).toHaveTextContent(RECORD_ONE))
+    expect(screen.queryByRole('link', { name: RECORD_ONE })).toBeNull()
+  })
 })
 
 describe('Timeline', () => {
@@ -196,7 +211,9 @@ describe('Button', () => {
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('Close this incident?')
     expect(dialog).toHaveStyle({ transform: 'translate(-50%, -50%)' })
-    expect(dialog.className).not.toMatch(/slide-|zoom-/)
+    expect(dialog.className).toContain('slide-in-from-left-1/2')
+    expect(dialog.className).toContain('slide-in-from-top-1/2')
+    expect(dialog.className).not.toMatch(/zoom-/)
     expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Close'])
     expect(api.runModuleRecordAction).not.toHaveBeenCalled()
 
