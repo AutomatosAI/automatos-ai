@@ -5,7 +5,8 @@ route that shows it.
   is ``{type: "user" | "agent", id, name}``, or null when the author is gone (or the message has none).
   ``mentions`` is the server-checked list, ``[]`` for none. ``ask`` is the agent's ask the message is
   (``services.rooms.ask_views``, PRD-289 Wave 2), null for every other message.
-* A member: ``{type: "user" | "agent", id, name, role, addedAt}``.
+* A member: ``{type: "user" | "agent", id, name, role, addedAt}``; for agents, also ``status`` and ``canAnswer``
+  when known (``canAnswer`` is false for paused, inactive, or CLI session agents).
 * A room: ``{id, title, roomKind, roomKindLabel, createdAt, updatedAt, myRole, myMuted, members, memberCount,
   peopleCount, agentCount}``; in the caller's list, a summary without ``members`` and with
   ``lastMessage`` (``{id, author, text, createdAt}`` or null). ``myMuted`` (PRD-289 Wave 4, D12) is
@@ -76,8 +77,19 @@ def last_message_view(row: Any, user_names: Mapping[int, str], agent_names: Mapp
 
 def member_view(entry: RosterEntry) -> Dict[str, Any]:
     """A shown member."""
-    return {"type": entry.kind, "id": entry.id, "name": entry.name, "role": entry.role,
-            "addedAt": utc_iso(entry.added_at)}
+    view: Dict[str, Any] = {
+        "type": entry.kind,
+        "id": entry.id,
+        "name": entry.name,
+        "role": entry.role,
+        "addedAt": utc_iso(entry.added_at),
+    }
+    if entry.kind == MENTION_AGENT:
+        if entry.status is not None:
+            view["status"] = entry.status
+        if entry.can_answer is not None:
+            view["canAnswer"] = entry.can_answer
+    return view
 
 
 def _counts(people: int, agents: int) -> Dict[str, int]:

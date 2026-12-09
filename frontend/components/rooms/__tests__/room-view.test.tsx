@@ -4,7 +4,7 @@
  * answered (`turnInFlight`) shows a line, but not while this person is the one streaming.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import React from 'react'
 import type { Room } from '@/lib/rooms/types'
 
@@ -103,5 +103,21 @@ describe('RoomView', () => {
     show()
     expect(screen.getByText('Night review')).toBeTruthy()
     expect(screen.queryByText(/acme\.crew/)).toBeNull()
+  })
+
+  it('excludes paused and inactive agents from the @ mention picker while keeping active ones', () => {
+    state.room = room('member', {
+      members: [
+        { type: 'user', id: 5, name: 'Rita', role: 'member', addedAt: null },
+        { type: 'agent', id: 7, name: 'Auto', role: 'member', addedAt: null, status: 'active', canAnswer: true },
+        { type: 'agent', id: 8, name: 'Watchkeeper', role: 'member', addedAt: null, status: 'paused', canAnswer: false },
+        { type: 'agent', id: 9, name: 'Retired', role: 'member', addedAt: null, status: 'inactive', canAnswer: false },
+      ],
+    })
+    show()
+    const box = screen.getByLabelText(COMPOSER_LABEL)
+    fireEvent.change(box, { target: { value: '@' } })
+    const options = screen.getAllByRole('option').map((option) => option.textContent ?? '')
+    expect(options).toEqual(['AutoAgent'])
   })
 })

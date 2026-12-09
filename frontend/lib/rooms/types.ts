@@ -71,6 +71,10 @@ export interface RoomMember {
   readonly name: string
   readonly role: string
   readonly addedAt: string | null
+  /** Present for agents: e.g. `'active'`, `'paused'`, `'inactive'`. */
+  readonly status?: string | null
+  /** Present for agents: false when inactive, paused, or running as a CLI session. */
+  readonly canAnswer?: boolean
 }
 
 interface RoomBase {

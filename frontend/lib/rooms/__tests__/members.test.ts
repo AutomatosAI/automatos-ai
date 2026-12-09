@@ -3,7 +3,7 @@
  * id), the candidates not yet in the room, the members the `@` list offers, and who is the person signed in.
  */
 import { describe, expect, it } from 'vitest'
-import { isMe, memberKey, mentionableMembers, notInRoom, parseMemberKey } from '../members'
+import { isMe, isMentionableAgent, memberKey, mentionableMembers, notInRoom, parseMemberKey } from '../members'
 import type { RoomMember } from '../types'
 
 const MEMBERS: readonly RoomMember[] = [
@@ -36,6 +36,27 @@ describe('members', () => {
       { type: 'user', id: 7, name: 'Rita' },
       { type: 'agent', id: 7, name: 'Auto' },
     ])
+  })
+
+  it('excludes paused, inactive, and non-answering agents from the @ list', () => {
+    const mixed: readonly RoomMember[] = [
+      { type: 'user', id: 1, name: 'Rita', role: 'owner', addedAt: null },
+      { type: 'agent', id: 7, name: 'Auto', role: 'member', addedAt: null, status: 'active', canAnswer: true },
+      { type: 'agent', id: 8, name: 'Watchkeeper', role: 'member', addedAt: null, status: 'paused', canAnswer: false },
+      { type: 'agent', id: 9, name: 'Retired', role: 'member', addedAt: null, status: 'inactive' },
+      { type: 'agent', id: 10, name: 'Terminal Bot', role: 'member', addedAt: null, status: 'active', canAnswer: false },
+      { type: 'agent', id: 11, name: 'Legacy Agent', role: 'member', addedAt: null },
+    ]
+    expect(mentionableMembers(mixed)).toEqual([
+      { type: 'user', id: 1, name: 'Rita' },
+      { type: 'agent', id: 7, name: 'Auto' },
+      { type: 'agent', id: 11, name: 'Legacy Agent' },
+    ])
+    expect(isMentionableAgent(mixed[1])).toBe(true)
+    expect(isMentionableAgent(mixed[2])).toBe(false)
+    expect(isMentionableAgent(mixed[3])).toBe(false)
+    expect(isMentionableAgent(mixed[4])).toBe(false)
+    expect(isMentionableAgent(mixed[5])).toBe(true)
   })
 
   it('knows the person signed in, never an agent with their id', () => {

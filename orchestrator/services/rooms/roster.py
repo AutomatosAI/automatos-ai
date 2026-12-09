@@ -19,9 +19,11 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequ
 
 from core import editions
 from core.auth import person as people
+from core.cli_runtime import RUNTIME_CLI, runtime_kind_of
 from core.models.core import Agent, User
 from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MENTION_AGENT, MENTION_USER, ChatMember
 
+AGENT_ACTIVE = "active"
 UNNAMED_PERSON = "Someone"
 UNNAMED_AGENT = "An agent"
 ASKERS_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})  # who may post may ask (api/rooms.py)
@@ -29,13 +31,19 @@ ASKERS_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})  # who may pos
 
 @dataclass(frozen=True)
 class RosterEntry:
-    """One shown member: a person (``kind`` ``user``) or an agent, with their name and room role."""
+    """One shown member: a person (``kind`` ``user``) or an agent, with their name and room role.
+
+    For agents, ``status`` is the agent's current status (e.g. ``active``, ``paused``, ``inactive``) and
+    ``can_answer`` is whether the agent can currently answer a room ``@`` mention (active and not a CLI session).
+    """
 
     kind: str
     id: int
     name: str
     role: str
     added_at: Optional[datetime]
+    status: Optional[str] = None
+    can_answer: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -94,19 +102,40 @@ def names_of(db: Any, user_ids: Iterable[int], agent_ids: Iterable[int]) -> Tupl
     return user_names, agent_names
 
 
+def _agent_info(db: Any, agent_ids: Iterable[int]) -> Dict[int, Tuple[Optional[str], Optional[str], bool]]:
+    """Each agent's display name, status, and whether it can currently answer in a room."""
+    agents = sorted({int(agent_id) for agent_id in agent_ids})
+    if not agents:
+        return {}
+    rows = db.query(Agent.id, Agent.name, Agent.status, Agent.configuration).filter(Agent.id.in_(agents)).all()
+    return {
+        row.id: (
+            row.name,
+            row.status,
+            row.status == AGENT_ACTIVE and runtime_kind_of(row.configuration or {}) != RUNTIME_CLI,
+        )
+        for row in rows
+    }
+
+
 def entries_of(db: Any, rows: Sequence[ChatMember]) -> Tuple[RosterEntry, ...]:
-    """``rows`` as roster entries, with names."""
-    user_names, agent_names = names_of(db, [r.user_id for r in rows if r.user_id is not None],
-                                       [r.agent_id for r in rows if r.agent_id is not None])
-    return tuple(_entry(row, user_names, agent_names) for row in rows)
+    """``rows`` as roster entries, with names (and each agent's status and answerability)."""
+    user_names, _ = names_of(db, [r.user_id for r in rows if r.user_id is not None], ())
+    agent_info = _agent_info(db, [r.agent_id for r in rows if r.agent_id is not None])
+    return tuple(_entry(row, user_names, agent_info) for row in rows)
 
 
-def _entry(row: ChatMember, user_names: Mapping[int, str], agent_names: Mapping[int, str]) -> RosterEntry:
+def _entry(
+    row: ChatMember,
+    user_names: Mapping[int, str],
+    agent_info: Mapping[int, Tuple[Optional[str], Optional[str], bool]],
+) -> RosterEntry:
     if row.user_id is not None:
         return RosterEntry(MENTION_USER, row.user_id, user_names.get(row.user_id) or UNNAMED_PERSON, row.role,
                            row.created_at)
-    return RosterEntry(MENTION_AGENT, row.agent_id, agent_names.get(row.agent_id) or UNNAMED_AGENT, row.role,
-                       row.created_at)
+    name, status, can_answer = agent_info.get(row.agent_id, (None, None, False))
+    return RosterEntry(MENTION_AGENT, row.agent_id, name or UNNAMED_AGENT, row.role,
+                       row.created_at, status=status, can_answer=can_answer)
 
 
 def asker_may_post(roster: Roster, asker_id: int) -> bool:
