@@ -176,7 +176,7 @@ def test_the_types_answer_says_what_this_caller_may_do(db, ws, mod):
     assert [(t["can_read"], t["can_change"], t["count"]) for t in (types["incident"], types["note"])] == [
         (True, True, 1), (True, True, 0)]
     assert body["actions"] == [{"name": "close", "label": "Close", "type": "incident",
-                                "confirm": "Close this incident?", "can_run": True}]
+                                "set": {"status": "closed"}, "confirm": "Close this incident?", "can_run": True}]
 
 
 def test_the_owner_makes_reads_lists_counts_changes_acts_on_and_removes_records(db, ws, mod):

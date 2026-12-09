@@ -13,7 +13,7 @@ import type { ComponentOf, ModuleRecord, RecordField, RecordTypeView } from '@/l
 import { fieldsOf } from '@/lib/described-pages/values'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
-import { cellText } from './records-table'
+import { FieldValueView } from './record-ref'
 import { PartNote, gateType, useDescribedPage } from './scope'
 
 type RecordComponent = ComponentOf<'Record'>
@@ -24,7 +24,9 @@ export function FieldList({ fields, record }: { fields: readonly RecordField[]; 
       {fields.map((field) => (
         <div key={field.name} className="space-y-1">
           <dt className="text-xs uppercase tracking-wide text-muted-foreground">{field.label}</dt>
-          <dd className="text-sm text-foreground">{cellText(field, record)}</dd>
+          <dd className="text-sm text-foreground">
+            <FieldValueView field={field} record={record} />
+          </dd>
         </div>
       ))}
     </dl>

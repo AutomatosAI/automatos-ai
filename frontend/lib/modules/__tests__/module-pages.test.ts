@@ -139,6 +139,7 @@ describe("PRD-288 §10.4 — the menu core serves for a module's pages", () => {
   it('marks each entry on its own page and the pages under it, the longer match winning', () => {
     expect(resolveActiveEntryId(menu, '/m/automatos/example')).toBe(`${MODULE_ID}/overview`)
     expect(resolveActiveEntryId(menu, '/m/automatos/example/incidents')).toBe(`${MODULE_ID}/incident`)
+    expect(resolveActiveEntryId(menu, '/m/automatos/example/incident')).toBe(`${MODULE_ID}/incident`)
     expect(resolveActiveEntryId(menu, '/m/automatos/example/incidents/timeline')).toBe(`${MODULE_ID}/incident`)
     expect(resolveActiveEntryId(menu, '/m/automatos/example/nowhere')).toBe(`${MODULE_ID}/overview`)
   })

@@ -20,6 +20,7 @@ import {
 import { isName, parsePageDocument } from './parse-document'
 import {
   CATALOGUE_ID,
+  type ActionSetValue,
   type FieldType,
   type FieldValue,
   type MakerBy,
@@ -96,12 +97,30 @@ function parseTypeView(value: unknown): RecordTypeView | null {
   })
 }
 
+function isActionSetValue(value: unknown): value is ActionSetValue {
+  return value === null || isString(value) || isBoolean(value) || isFiniteNumber(value)
+}
+
+function parseActionSet(value: unknown): Readonly<Record<string, ActionSetValue>> | null | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value) || !Object.values(value).every(isActionSetValue)) return null
+  return Object.freeze({ ...(value as Record<string, ActionSetValue>) })
+}
+
 function parseActionView(value: unknown): RecordActionView | null {
   if (!isRecord(value) || !isName(value.name) || !isName(value.type)) return null
   const confirm = value.confirm === undefined ? null : value.confirm
-  if (!isStringOrNull(confirm) || !isBoolean(value.can_run)) return null
+  const set = parseActionSet(value.set)
+  if (!isStringOrNull(confirm) || !isBoolean(value.can_run) || set === null) return null
   const label = isNonEmptyString(value.label) ? value.label : value.name
-  return Object.freeze({ name: value.name, label, type: value.type, confirm, can_run: value.can_run })
+  return Object.freeze({
+    name: value.name,
+    label,
+    type: value.type,
+    ...(set !== undefined ? { set } : {}),
+    confirm,
+    can_run: value.can_run,
+  })
 }
 
 /** `GET /records`. */

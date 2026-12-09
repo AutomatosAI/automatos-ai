@@ -213,8 +213,8 @@ def _type_entry(db: Session, target: Target, record_type: RecordType, writable: 
 def _action_entry(target: Target, action: Action, writable: bool) -> Dict[str, Any]:
     """One action as this caller may use it."""
     can_run = writable and holds_change(target.caller, target.module_id, reach.action_key(target, action))
-    return {"name": action.name, "label": action.label, "type": action.type, "confirm": action.confirm,
-            "can_run": can_run}
+    return {"name": action.name, "label": action.label, "type": action.type, "set": dict(action.set),
+            "confirm": action.confirm, "can_run": can_run}
 
 
 @router.get("/{module_id}/records")

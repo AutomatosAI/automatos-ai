@@ -31,16 +31,17 @@ function ModelChip({ agent, cliRegistry }: Pick<RosterCardProps, 'cliRegistry'> 
   const session = runtimeBadge(agent.configuration, cliRegistry)
   if (session) {
     return (
-      <StatusBadge size="sm" status="primary">
-        <Terminal className="mr-0.5 h-2.5 w-2.5" aria-hidden="true" />
-        {session.text}
+      <StatusBadge size="sm" status="primary" className="min-w-0 max-w-full">
+        <Terminal className="mr-0.5 h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+        <span className="truncate" title={session.text}>{session.text}</span>
       </StatusBadge>
     )
   }
+  const modelName = modelNameOf(agent)
   return (
-    <StatusBadge size="sm" status={providerToneOf(agent)}>
-      <Bot className="mr-0.5 h-2.5 w-2.5" aria-hidden="true" />
-      {modelNameOf(agent)}
+    <StatusBadge size="sm" status={providerToneOf(agent)} className="min-w-0 max-w-full">
+      <Bot className="mr-0.5 h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+      <span className="truncate" title={modelName}>{modelName}</span>
     </StatusBadge>
   )
 }
@@ -82,7 +83,7 @@ export function RosterCard({ entry, mappings, cliRegistry, index }: RosterCardPr
   const { agent } = entry
   return (
     <motion.div
-      className="h-full"
+      className="h-full min-w-0"
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: ENTER_SECONDS, delay: index * STAGGER_SECONDS }}
@@ -92,7 +93,7 @@ export function RosterCard({ entry, mappings, cliRegistry, index }: RosterCardPr
         aria-label={cardLabel(entry, PINNED_MARK)}
         data-testid="agent-card"
         data-agent={agent.id}
-        className="glass-card card-glow flex h-full flex-col p-6 text-foreground no-underline transition-all duration-300 hover:border-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="glass-card card-glow flex h-full min-w-0 flex-col overflow-hidden p-6 text-foreground no-underline transition-all duration-300 hover:border-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <div className="mb-4 flex min-w-0 items-center space-x-3">
           <RosterIcon agent={agent} mappings={mappings} size={CARD_ICON_SIZE} plainSize="w-10 h-10" />
@@ -104,7 +105,7 @@ export function RosterCard({ entry, mappings, cliRegistry, index }: RosterCardPr
             <RosterSubtitle entry={entry} className="block text-xs text-muted-foreground" />
           </div>
         </div>
-        <div className="mb-4 flex items-center gap-2">
+        <div className="mb-4 flex min-w-0 items-center gap-2">
           <RosterStatus status={entry.status} />
           <ModelChip agent={agent} cliRegistry={cliRegistry} />
         </div>
