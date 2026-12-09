@@ -53,8 +53,9 @@ def new_chat_ticket(
     workspace_id: Any, params: Dict[str, Any], *, title: str, description: str, assigned_agent_id: Optional[int],
     initial_status: str, planning_data: Any, review_mode: str, sla_deadline: Any,
 ) -> Any:
-    """The card Auto files, built and not added."""
+    """The card Auto files, built and not added. Filed in a room's turn, its source is the room (``room_source``)."""
     from core.models.core import BoardTask
+    from modules.tools.discovery.room_ticket_rule import room_source
 
     return BoardTask(
         workspace_id=workspace_id,
@@ -71,6 +72,7 @@ def new_chat_ticket(
         # PRD-234 S3: Auto can set the review gate and a due date when filing.
         review_mode=review_mode,
         sla_deadline=sla_deadline,
+        **room_source(),
     )
 
 

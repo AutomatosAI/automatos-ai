@@ -8,10 +8,11 @@ and the platform executor reads the mark, never a parameter the model can write:
   refused class with its own sentence. In a room's turn an action runs only when it is classified as allowed;
   any other, an action added later and not yet classified included, is refused before any gate or card
   (``NOT_CLEARED``). Most actions are decided by name alone; an action that can store instructions or a timer
-  for a later run, or change a setting later runs read, is refused whole. For ``platform_create_task`` and
-  ``platform_update_task``, filing an unassigned ticket and editing safe metadata are allowed in a live room
-  turn (judged on the asker's workspace permissions, ``ROOM_WORKSPACE_PERMISSIONS``), while every parameter
-  that assigns an agent, moves status, rejects (``send_back``), or re-briefs a worked card is refused with
+  for a later run, or change a setting later runs read, is refused whole. ``platform_create_task`` and
+  ``platform_update_task`` run in a live room turn (judged on the asker's workspace permissions,
+  ``ROOM_WORKSPACE_PERMISSIONS``) under ``room_ticket_rule``: a ticket is filed unassigned and records the room
+  as its source, a turn files a bounded number, an edit never assigns or moves a ticket, and a room changes
+  the content of a ticket it filed, while that waits unassigned in the Inbox; any other such call is refused with
   ``NOT_STARTED_HERE`` (``room_task_work_refusal``). Allowed: reads that are the room's or the workspace's own and keyed on
   no person or team, and one-off writes done now that the asker asked for. Refused: the calls that write
   memory (what is said in a room stays in the room) and one person's own things; reads that can cross the
@@ -61,6 +62,7 @@ import logging
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
 from modules.tools.discovery.room_schedules import kept_to_this_rooms_work
+from modules.tools.discovery.room_ticket_rule import ticket_call_refused
 
 from core.security.room_turn import current_room_turn, in_a_later_room_run, in_a_room_turn
 
@@ -120,9 +122,9 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_web_fetch", "platform_web_search", "platform_query_data", "platform_get_intake_status",
     # reports and deliverables (a file's content comes back without it: the volume is not read in a room)
     "platform_get_latest_report", "platform_browse_reports", "platform_list_deliverables", "platform_get_deliverable",
-    # the board, schedules, Missions and Watches: reads, plus unassigned task filing and safe metadata edits
-    # judged on the asker's workspace permissions (``ROOM_WORKSPACE_PERMISSIONS``, ``room_task_work_refusal``;
-    # refused in a later run)
+    # the board, schedules, Missions and Watches: reads, plus filing an unassigned ticket and editing one under
+    # ``room_ticket_rule``, judged on the asker's workspace permissions (``ROOM_WORKSPACE_PERMISSIONS``,
+    # ``room_task_work_refusal``; refused in a later run)
     "platform_list_tasks", "platform_board_snapshot", "platform_board_summary", "platform_wait_for_task",
     "platform_create_task", "platform_update_task",
     "platform_list_scheduled_tasks", "platform_get_schedule", "platform_list_missions", "platform_list_watches",
@@ -182,7 +184,7 @@ STARTS_WORK_ELSEWHERE = frozenset({
     "platform_create_mission", "platform_execute_playbook",
     "platform_schedule_playbook",
     # a ticket assigned to or moved for an agent starts that agent's run (the same params on
-    # platform_create_task / platform_update_task are refused by room_task_work_refusal)
+    # platform_create_task / platform_update_task are refused by room_task_work_refusal, room_ticket_rule)
     "platform_assign_task", "platform_update_task_status", "platform_notify_owner",
     # a Mission's plan approved, resumed, re-planned or sent back runs its agents
     "platform_approve_mission", "platform_resume_mission", "platform_replan_mission", "platform_update_mission_plan",
@@ -405,77 +407,25 @@ def runs_off_the_room(run: Execute) -> Execute:
     return wrapped
 
 
-_ROOM_CREATE_WORK_PARAMS = ("agent_id", "assigned_agent_name")
-_ROOM_UPDATE_WORK_PARAMS = ("agent_id", "agent_name", "status", "send_back")
-
-
-def _has_param(params: Dict[str, Any], key: str) -> bool:
-    """Whether ``params`` supplies a non-empty / truthy value for ``key``."""
-    value = params.get(key)
-    if value is None:
-        return False
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return bool(value.strip())
-    return True
-
-
-def _is_worked_board_task(db: Any, workspace_id: Any, task_id: Any) -> bool:
-    """Whether ``task_id`` names a board ticket whose agent has already worked on it (fail-closed on lookup error)."""
-    if db is None or workspace_id is None or task_id is None:
-        return False
-    from core.models.core import BoardTask
-    from modules.tools.discovery.ticket_edits import WORKED
-    from services.ticket_refs import ticket_id_named
-
-    try:
-        resolved_id, _ = ticket_id_named(db, workspace_id, task_id)
-        if resolved_id is None:
-            return False
-        row = db.query(BoardTask.status).filter(
-            BoardTask.id == int(resolved_id),
-            BoardTask.workspace_id == workspace_id,
-        ).first()
-        return row is not None and row.status in WORKED
-    except Exception:  # noqa: BLE001 — fail closed so a worked card cannot be re-briefed from a room
-        logger.warning("[rooms] worked-task check failed for task %r in %s", task_id, workspace_id, exc_info=True)
-        return True
-
-
 async def room_task_work_refusal(executor: Any, action_name: str, params: Any) -> Optional[Dict[str, Any]]:
-    """In a room's live turn, refuse task create/update params that assign, move, reject, or re-brief a worked card."""
+    """In a room's turn, the refusal for a task call ``room_ticket_rule`` refuses: one that assigns or moves a
+    ticket, or changes the content of a ticket the room did not file or that no longer waits unassigned in the
+    Inbox. None otherwise."""
     if not in_a_room_turn() or not isinstance(params, dict):
         return None
-    from starlette.concurrency import run_in_threadpool
-
+    if not await ticket_call_refused(executor, action_name, params):
+        return None
     from modules.tools.execution.owner_reasons import refused
 
-    if action_name == "platform_create_task":
-        if any(_has_param(params, key) for key in _ROOM_CREATE_WORK_PARAMS):
-            return refused(NOT_STARTED_HERE, NOT_IN_A_ROOM_REASON)
-        return None
-    if action_name == "platform_update_task":
-        if any(_has_param(params, key) for key in _ROOM_UPDATE_WORK_PARAMS):
-            return refused(NOT_STARTED_HERE, NOT_IN_A_ROOM_REASON)
-        if _has_param(params, "description"):
-            worked = await run_in_threadpool(
-                _is_worked_board_task,
-                getattr(executor, "db", None),
-                getattr(executor, "workspace_id", None),
-                params.get("task_id"),
-            )
-            if worked:
-                return refused(NOT_STARTED_HERE, NOT_IN_A_ROOM_REASON)
-    return None
+    return refused(NOT_STARTED_HERE, NOT_IN_A_ROOM_REASON)
 
 
 def kept_to_the_room(execute: Execute) -> Execute:
     """Wrap ``PlatformActionExecutor.execute``: in a room's turn, the params are decoded once
     (``decoded_in_a_room``) and that same value is both judged and passed on; a call ``room_refusal`` refuses is
     refused before anything else runs, and so is a cancel of later work that is not this room's
-    (``room_schedules.kept_to_this_rooms_work``: never named on a card) or a task call whose params would
-    start agent work outside the room (``room_task_work_refusal``)."""
+    (``room_schedules.kept_to_this_rooms_work``: never named on a card) or a task call ``room_ticket_rule``
+    refuses (``room_task_work_refusal``)."""
     @functools.wraps(execute)
     async def wrapped(self: Any, action_name: str, params: Any, caller_context: Any = None) -> Dict[str, Any]:
         params = decoded_in_a_room(params)

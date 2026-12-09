@@ -29,7 +29,7 @@ ORPHANED_BOARD_SQL = """
       AND bt.started_at < :cutoff
       AND (bt.lease_until IS NULL OR bt.lease_until < :now)
       AND (
-          bt.source_type = 'user'
+          bt.source_type IN ('user', 'room')
           OR (bt.source_type = 'recipe' AND EXISTS (
               SELECT 1 FROM recipe_executions re
               WHERE re.execution_id = bt.source_id

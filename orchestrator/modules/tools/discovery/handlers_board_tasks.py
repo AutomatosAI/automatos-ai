@@ -21,6 +21,7 @@ from modules.tools.discovery.ticket_moves import keeps_the_board_rules
 from modules.tools.discovery.auto_approve_scope import auto_approves_only_what_it_runs
 from modules.tools.discovery.agent_refs import gives_the_card_on_update, resolve_active_agent, takes_the_agent_id
 from modules.tools.discovery.cannot_call_warning import says_what_it_cannot_call
+from modules.tools.discovery.room_ticket_rule import filed_within_the_turns_limit, read_again_as_a_room_writes
 from modules.tools.discovery.board_task_filing import (
     assign_lane_supervision, auto_approve_on_create, new_chat_ticket, planning_data_of,
     review_mode_or_refusal, tell_the_owner_if_it_waits,
@@ -197,6 +198,7 @@ def _chat_assignee(db: Session, workspace_id: UUID,
 @auto_approves_only_what_it_runs  # auto_approve runs only publish_blog; others wait for the owner
 @takes_the_agent_id("assigned_agent_name")  # FX-012: agent_id beside the name; an id wins
 @says_what_it_cannot_call  # F430: a CLI agent's card names what its sessions cannot call
+@filed_within_the_turns_limit  # PRD-289 §5.3: a room's turn files at most ROOM_TICKETS_PER_TURN tickets
 async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create a board task (called by agents via platform_create_task). Its pieces are in
     ``board_task_filing``; an assigned card's consent commits with the card itself."""
@@ -506,6 +508,7 @@ async def _update_many_board_task_statuses(
 
 @gives_the_card_on_update  # FX-012: agent_id/agent_name give the card as platform_assign_task does
 @by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers
+@read_again_as_a_room_writes  # PRD-289 §5.3: a room's edit reads the ticket again, locked, before any write
 @briefs_like_the_board  # F241 (7b), F279 (8): send_back is the board's Reject, a new brief its Re-brief
 @notes_say_who_asked  # F241 (7b): a note in a chat a person drives is theirs
 @guarded_and_recorded(EDIT)  # F241: never a closed ticket; each change noted on its ticket
