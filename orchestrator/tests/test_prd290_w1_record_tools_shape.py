@@ -28,6 +28,10 @@ from modules.tools.discovery.module_record_turns import (RUN_WINDOW_SECONDS, Cou
                                                          take_a_record_write)
 from modules.tools.discovery.room_reads import (ALLOWED_IN_A_ROOM, LATER_READS_ONLY, READ_IN_A_LATER_RUN, ROOM_CLASSES,
                                                 room_refusal)
+from services.module_host.records.declared import RecordType
+from services.module_host.records.fields import FIELD_TEXT, Field
+from services.module_host.records.query import parse_query
+from services.module_host.records.refusals import RecordRefused
 
 LIST, GET = "platform_list_module_records", "platform_get_module_record"
 CREATE, CHANGE = "platform_create_module_record", "platform_change_module_record"
@@ -59,8 +63,10 @@ def test_each_tool_is_registered_in_the_modules_category_with_its_level_and_no_c
 def test_the_list_takes_the_routes_filters_and_the_get_takes_the_wait():
     listed = _definition(LIST).parameters["properties"]
     assert {"where", "sort", "order", "limit", "cursor"} <= set(listed)
+    assert listed["limit"]["type"] == "integer"
     got = _definition(GET).parameters["properties"]
     assert {"wait_seconds", "field", "while_value"} <= set(got)
+    assert got["wait_seconds"]["type"] == "integer"
     assert {"data", "action"} <= set(_definition(CHANGE).parameters["properties"])
 
 
@@ -200,8 +206,30 @@ def test_a_get_without_its_names_is_refused(params, sentence):
 
 
 @pytest.mark.parametrize("params, sentence", [
-    ({"wait_seconds": -1}, wait_handlers.BAD_WAIT), ({"wait_seconds": "ten"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": -1}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": -1.0}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "-1"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": 1.5}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": -1.5}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": float("nan")}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": float("inf")}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": float("-inf")}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": True}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": False}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "ten"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "abc"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": ""}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "   "}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "1.5"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "15.0"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "-"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "²"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "١٥"}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": "9" * 5000}, wait_handlers.BAD_WAIT),
+    ({"wait_seconds": [15]}, wait_handlers.BAD_WAIT),
     ({"wait_seconds": 5}, wait_handlers.NEEDS_FIELD),
+    ({"wait_seconds": 5.0}, wait_handlers.NEEDS_FIELD),
+    ({"wait_seconds": "5"}, wait_handlers.NEEDS_FIELD),
 ])
 def test_a_wait_that_cannot_be_read_is_refused(params, sentence):
     with pytest.raises(wait_handlers.RecordsProblem) as refused:
@@ -209,11 +237,84 @@ def test_a_wait_that_cannot_be_read_is_refused(params, sentence):
     assert refused.value.message == sentence
 
 
-def test_a_wait_is_cut_to_the_installs_most_and_zero_reads_once(monkeypatch):
+@pytest.mark.parametrize("raw, expected", [
+    (15, 15),
+    (15.0, 15),
+    ("15", 15),
+    (" 15 ", 15),
+    (900, 60),
+    (900.0, 60),
+    ("900", 60),
+])
+def test_a_wait_accepts_whole_numbers_as_ints_floats_or_strings_and_caps_to_max(monkeypatch, raw, expected):
     monkeypatch.setattr(config, "MODULE_RECORD_WAIT_MAX_SECONDS", 60)
-    assert wait_handlers._wait_of({"wait_seconds": 900, "field": "status"}).seconds == 60
-    assert wait_handlers._wait_of({"wait_seconds": 0, "field": "status"}) is None
-    assert wait_handlers._wait_of({}) is None
+    wait = wait_handlers._wait_of({"wait_seconds": raw, "field": "status"})
+    assert wait is not None and wait.seconds == expected and isinstance(wait.seconds, int)
+
+
+@pytest.mark.parametrize("raw", [0, 0.0, -0.0, "0", " 0 ", None])
+def test_a_wait_of_zero_or_none_reads_once(monkeypatch, raw):
+    monkeypatch.setattr(config, "MODULE_RECORD_WAIT_MAX_SECONDS", 60)
+    params = {"field": "status"} if raw is None else {"wait_seconds": raw, "field": "status"}
+    assert wait_handlers._wait_of(params) is None
+
+
+_INCIDENT_TYPE = RecordType(
+    name="incident", label="Incident", title="summary", evidence=False,
+    read_key="read", change_key="manage", keep_days=None, remove_after_days=None,
+    fields=(Field(name="summary", label="Summary", type=FIELD_TEXT, required=True, sensitive=False,
+                  choices=(), of=None),),
+)
+
+
+@pytest.mark.parametrize("raw, expected", [
+    (15, 15),
+    (15.0, 15),
+    (1.0, 1),
+    (100.0, 100),
+    ("15", 15),
+    (" 15 ", 15),
+    ("1", 1),
+    ("100", 100),
+])
+def test_a_list_limit_accepts_whole_numbers_as_ints_floats_or_strings(raw, expected):
+    query = handlers._list_query({"limit": raw})
+    assert query["limit"] == str(expected)
+    parsed = parse_query(_INCIDENT_TYPE, query)
+    assert parsed.limit == expected
+
+
+@pytest.mark.parametrize("raw", [
+    1.5,
+    -1.5,
+    float("nan"),
+    float("inf"),
+    float("-inf"),
+    True,
+    False,
+    "abc",
+    "",
+    "   ",
+    "1.5",
+    "15.0",
+    "-",
+    "²",
+    "١٥",
+    "9" * 5000,
+    [15],
+])
+def test_a_list_limit_rejects_non_whole_numbers(raw):
+    with pytest.raises(handlers.RecordsProblem) as refused:
+        handlers._list_query({"limit": raw})
+    assert refused.value.message == handlers.BAD_LIST_PARAM.format(name="limit", kind="a whole number")
+
+
+@pytest.mark.parametrize("raw", [0, 0.0, "0", -1, -1.0, "-1", 101, 101.0, "101"])
+def test_a_list_limit_out_of_bounds_is_refused_after_coercion(raw):
+    query = handlers._list_query({"limit": raw})
+    with pytest.raises(RecordRefused) as refused:
+        parse_query(_INCIDENT_TYPE, query)
+    assert refused.value.message == "limit is a whole number from 1 to 100."
 
 
 def test_a_change_needs_data_or_an_action_and_not_both():

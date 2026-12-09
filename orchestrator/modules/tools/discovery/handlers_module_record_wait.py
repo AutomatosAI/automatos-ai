@@ -30,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from config import config
 from modules.tools.discovery.handlers_module_records import (
     NEEDS_ADDRESS, NEEDS_RECORD_ID, NOT_READ, address_of, answered, as_data, asker_or_problem, refusal,
-    require_on, text_param,
+    require_on, text_param, whole_number,
 )
 from services.module_host.records import reach
 from services.module_host.records.reach import RecordsProblem
@@ -63,10 +63,11 @@ def text_of(value: Any) -> str:
 def _wait_of(params: Mapping[str, Any]) -> Optional[Wait]:
     """The wait the call asks for, cut to the install's most, or None for a single read; ``RecordsProblem`` for a
     wait that cannot be read."""
-    seconds = params.get("wait_seconds")
-    if seconds is None:
+    raw = params.get("wait_seconds")
+    if raw is None:
         return None
-    if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 0:
+    seconds = whole_number(raw)
+    if seconds is None or seconds < 0:
         raise RecordsProblem(UNPROCESSABLE, BAD_WAIT)
     if seconds == 0:
         return None
