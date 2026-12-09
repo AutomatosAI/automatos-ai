@@ -77,14 +77,20 @@ def new_chat_ticket(
 def auto_approve_on_create(
     db: Session, workspace_id: Any, task: Any, planning_data: Any, params: Dict[str, Any],
     notify_board: Callable[..., None],
-) -> Tuple[Optional[Dict[str, Any]], bool]:
-    """The answer when the card's approval action ran at once, and whether a widget call's auto_approve was held."""
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """The answer when the card's approval action ran at once, and the reason auto_approve was held (if any)."""
     # Auto-approve: execute the approval action immediately, skip human review.
-    # F155: a public widget visitor's call is never an approval; the task waits.
+    # F155: a public widget visitor's call is never an approval; PRD-289: neither is a call in a room.
+    from core.security.room_turn import in_a_room_turn
     from core.security.surface import widget_turn
 
-    auto_approve_held = bool(params.get("auto_approve")) and widget_turn()
-    auto_approve = params.get("auto_approve", False) and not auto_approve_held
+    held_reason: Optional[str] = None
+    if params.get("auto_approve"):
+        if widget_turn():
+            held_reason = "not applied: a call from the public widget is no approval"
+        elif in_a_room_turn():
+            held_reason = "not applied: a call in a room is no approval"
+    auto_approve = bool(params.get("auto_approve", False)) and held_reason is None
     if auto_approve and planning_data and planning_data.get("approval_action"):
         approval_action = planning_data["approval_action"]
         action_type = approval_action.get("type")
@@ -107,11 +113,11 @@ def auto_approve_on_create(
                 "title": task.title,
                 "auto_approved": True,
                 "action_executed": action_type,
-            }, auto_approve_held
+            }, held_reason
         except Exception as approve_err:
             logger.error("[BoardTasks] Auto-approve failed: %s", approve_err, exc_info=True)
             # Fall through to normal review flow
-    return None, auto_approve_held
+    return None, held_reason
 
 
 async def tell_the_owner_if_it_waits(
