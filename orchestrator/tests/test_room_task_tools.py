@@ -9,22 +9,31 @@
   missing askers and lookup errors are denied fail-closed even under full autonomy, before any approval card or
   handler runs.
 * ``auto_approve`` on ``platform_create_task`` is held inside a room (no instruction is approval in a room).
+* ``room_ticket_rule``: a room changes a ticket's content (``title``, ``description``, ``note``, ``review_mode``,
+  ``tags``) only on a ticket it filed, while that is in the Inbox with no agent assigned, and the ticket is read
+  again as the edit is written; ``priority`` changes on any ticket. A room files a plain ticket: no approval to
+  run, no status but the Inbox, and under no ticket but one of its own. A room's tags are plain words. A
+  parameter is given when its key is present and its value is not None. A ticket not found in the workspace,
+  and one whose lookup fails, are refused. A ticket filed in a room has the room as its source, and one turn
+  files at most ``ROOM_TICKETS_PER_TURN``.
 
 No database, model or network.
 """
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
+from config import config
 from core.security.room_turn import RoomTurn, room_turn
 from modules.tools.discovery import handlers_module_pages, platform_executor
-from modules.tools.discovery.board_task_filing import auto_approve_on_create
+from modules.tools.discovery.board_task_filing import auto_approve_on_create, new_chat_ticket
 from modules.tools.discovery.platform_executor import PlatformActionExecutor
 from modules.tools.discovery.room_reads import (
     ALLOWED_IN_A_ROOM,
@@ -37,7 +46,15 @@ from modules.tools.discovery.room_reads import (
     STARTS_WORK_ELSEWHERE,
     room_permission_denial,
     room_refusal,
+    room_task_work_refusal,
 )
+from modules.tools.discovery.room_ticket_rule import (
+    ROOM_TICKET_LIMIT,
+    ROOM_TICKET_SOURCE,
+    filed_within_the_turns_limit,
+    still_open_at_the_write,
+)
+from services.task_reconciler import ORPHANED_BOARD_SQL
 
 WS = UUID("00000000-0000-4000-8000-000000001830")
 ROOM_ID = "5d1c2f9e-0000-4000-8000-000000001830"
@@ -79,6 +96,63 @@ def _context(asker_id: int, *, system_role=None):
     if system_role is not None:
         ctx["system_role"] = system_role
     return ctx
+
+
+@pytest.fixture
+def ids_as_given(monkeypatch):
+    """Tickets named by their platform id (``ticket_id_named``'s reading of numbers has its own tests)."""
+    monkeypatch.setattr("services.ticket_refs.ticket_id_named", lambda db, workspace_id, ref: (int(ref), None))
+
+
+class _Rows:
+    """``query(...).filter(*criteria).first()`` over plain rows, each criterion a ``column == value``."""
+
+    def __init__(self, rows):
+        self._rows = tuple(rows)
+
+    def filter(self, *criteria):
+        return _Rows(row for row in self._rows
+                     if all(getattr(row, c.left.key) == c.right.value for c in criteria))
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
+
+class _Board:
+    """The board the room's ticket rule reads: its tickets as rows, or a lookup that raises ``error``."""
+
+    def __init__(self, *rows, error=None):
+        self.rows = rows
+        self.error = error
+
+    def begin_nested(self):
+        return nullcontext()
+
+    def query(self, *columns):
+        if self.error is not None:
+            raise self.error
+        return _Rows(self.rows)
+
+
+OTHER_ROOM = "7a2b3c4d-0000-4000-8000-000000001830"
+
+
+def _ticket(status="inbox", agent=None, *, task_id=42, workspace_id=WS, source=ROOM_TICKET_SOURCE, room=ROOM_ID):
+    """A ticket's row: by default one this room filed. ``source`` and ``room`` make it somebody else's."""
+    return SimpleNamespace(id=task_id, workspace_id=workspace_id, status=status, assigned_agent_id=agent,
+                           source_type=source, source_id=room, description="Original brief")
+
+
+def _judged(action, params, board):
+    """``room_task_work_refusal`` in the room's live turn, on ``board``."""
+    executor = SimpleNamespace(db=board, workspace_id=WS)
+    with room_turn(LIVE):
+        return asyncio.run(room_task_work_refusal(executor, action, dict(params)))
+
+
+def _is_the_rooms_refusal(answer):
+    return (answer is not None and answer["success"] is False and answer["error"] == NOT_STARTED_HERE
+            and answer["owner_reason"] == NOT_IN_A_ROOM_REASON)
 
 
 # ── room classification & later runs ──────────────────────────────────────────
@@ -151,8 +225,11 @@ def test_authorized_workspace_roles_can_create_and_update_tasks_in_a_room(monkey
     (CREATE, {"title": "Checkout 500s", "description": "Linked to INC-42"}),
     (UPDATE, {"task_id": 42, "title": "Updated title"}),
 ])
-def test_super_admin_asker_can_create_and_update_tasks_in_a_room(monkeypatch, action, params):
+def test_super_admin_asker_can_create_and_update_tasks_in_a_room(monkeypatch, ids_as_given, action, params):
     executor = _executor(monkeypatch)
+    # A title changes in a room only on a ticket the room filed, unassigned in the Inbox: ticket 42 is one.
+    executor.db.query.return_value.filter.return_value.first.return_value = MagicMock(
+        status="inbox", assigned_agent_id=None, source_type=ROOM_TICKET_SOURCE, source_id=ROOM_ID)
     handler = AsyncMock(return_value={"success": True, "task_id": 42})
     executor._handlers[action] = handler
 
@@ -308,3 +385,280 @@ def test_auto_approve_on_create_is_held_inside_a_room():
     assert held_reason == "not applied: a call in a room is no approval"
     assert task.status == "review"
     notify.assert_not_called()
+
+
+# ── a room changes the content of a ticket it filed, while that waits unassigned in the Inbox ─────────────
+
+WORDING_EDITS = [
+    {"title": "Compare three suppliers"},
+    {"description": "Compare three suppliers on price"},
+    {"note": "The supplier replied"},
+    {"review_mode": "human"},
+    {"tags": ["incident"]},
+]
+SAFE_EDITS = [{"priority": "high"}]
+NOT_THIS_ROOMS = [
+    _ticket("inbox", source="user", room=None),
+    _ticket("inbox", source="signal", room="a-source"),
+    _ticket("inbox", room=OTHER_ROOM),
+]
+PAST_THE_INBOX = ("assigned", "in_progress", "review", "blocked", "done", "failed")
+AGENT = 7
+
+
+@pytest.mark.parametrize("edit", WORDING_EDITS)
+def test_wording_and_review_change_on_an_unassigned_inbox_ticket(ids_as_given, edit):
+    assert _judged(UPDATE, {"task_id": 42, **edit}, _Board(_ticket("inbox"))) is None
+
+
+@pytest.mark.parametrize("edit", WORDING_EDITS)
+def test_wording_and_review_are_refused_on_an_inbox_ticket_with_an_agent(ids_as_given, edit):
+    assert _is_the_rooms_refusal(_judged(UPDATE, {"task_id": 42, **edit}, _Board(_ticket("inbox", AGENT))))
+
+
+@pytest.mark.parametrize("status", PAST_THE_INBOX)
+@pytest.mark.parametrize("edit", WORDING_EDITS)
+def test_wording_and_review_are_refused_on_a_ticket_past_the_inbox(ids_as_given, edit, status):
+    """Refused by its state alone: the ticket has no agent."""
+    assert _is_the_rooms_refusal(_judged(UPDATE, {"task_id": 42, **edit}, _Board(_ticket(status))))
+
+
+@pytest.mark.parametrize("status", ("inbox",) + PAST_THE_INBOX)
+@pytest.mark.parametrize("edit", SAFE_EDITS)
+def test_a_safe_detail_changes_on_a_ticket_in_any_state(ids_as_given, edit, status):
+    assert _judged(UPDATE, {"task_id": 42, **edit}, _Board(_ticket(status, AGENT))) is None
+
+
+@pytest.mark.parametrize("ticket", NOT_THIS_ROOMS, ids=["a-person-s", "a-source-s", "another-room-s"])
+@pytest.mark.parametrize("edit", WORDING_EDITS)
+def test_content_changes_only_on_a_ticket_this_room_filed(ids_as_given, edit, ticket):
+    """Each is unassigned in the Inbox: it is refused for whose it is."""
+    assert _is_the_rooms_refusal(_judged(UPDATE, {"task_id": 42, **edit}, _Board(ticket)))
+
+
+@pytest.mark.parametrize("ticket", NOT_THIS_ROOMS, ids=["a-person-s", "a-source-s", "another-room-s"])
+def test_priority_changes_on_a_ticket_this_room_did_not_file(ids_as_given, ticket):
+    assert _judged(UPDATE, {"task_id": 42, "priority": "high"}, _Board(ticket)) is None
+
+
+@pytest.mark.parametrize("said", ["", "  ", False])
+def test_a_description_of_any_value_is_refused_on_a_ticket_in_review(monkeypatch, ids_as_given, said):
+    board = _Board(_ticket("review", AGENT))
+    executor = _executor(monkeypatch)
+    executor.db = board
+    handler = AsyncMock(return_value={"success": True})
+    executor._handlers[UPDATE] = handler
+
+    with room_turn(LIVE):
+        answer = asyncio.run(executor.execute(UPDATE, {"task_id": 42, "description": said}, _context(LIVE.asker_id)))
+
+    assert _is_the_rooms_refusal(answer)
+    handler.assert_not_called()
+    assert board.rows[0].description == "Original brief"
+
+
+@pytest.mark.parametrize("action, params", [
+    (CREATE, {"title": "Run this", "description": "Now", "agent_id": ""}),
+    (CREATE, {"title": "Run this", "description": "Now", "agent_id": 0}),
+    (CREATE, {"title": "Run this", "description": "Now", "agent_id": False}),
+    (CREATE, {"title": "Run this", "description": "Now", "assigned_agent_name": ""}),
+    (CREATE, {"title": "Run this", "description": "Now", "assigned_agent_name": "  "}),
+    (UPDATE, {"task_id": 42, "agent_id": ""}),
+    (UPDATE, {"task_id": 42, "agent_id": 0}),
+    (UPDATE, {"task_id": 42, "agent_name": "  "}),
+    (UPDATE, {"task_id": 42, "status": ""}),
+    (UPDATE, {"task_id": 42, "status": "  "}),
+    (UPDATE, {"task_id": 42, "send_back": False}),
+])
+def test_an_assign_or_move_parameter_of_any_value_is_refused(ids_as_given, action, params):
+    """Refused for the parameter alone: ticket 42 is this room's, unassigned in the Inbox."""
+    assert _is_the_rooms_refusal(_judged(action, params, _Board(_ticket("inbox"))))
+
+
+@pytest.mark.parametrize("edit", WORDING_EDITS)
+@pytest.mark.parametrize("board", [
+    _Board(),
+    _Board(_ticket("inbox", workspace_id=UUID("00000000-0000-4000-8000-000000009999"))),
+], ids=["no-such-ticket", "another-workspace"])
+def test_wording_is_refused_for_a_ticket_this_workspace_does_not_hold(ids_as_given, board, edit):
+    assert _is_the_rooms_refusal(_judged(UPDATE, {"task_id": 42, **edit}, board))
+
+
+def test_wording_is_refused_when_the_ticket_cannot_be_read_and_the_failure_is_logged(ids_as_given, caplog):
+    board = _Board(error=RuntimeError("db unavailable"))
+
+    with caplog.at_level(logging.ERROR, logger="modules.tools.discovery.room_ticket_rule"):
+        answer = _judged(UPDATE, {"task_id": 42, "description": "A new brief"}, board)
+
+    assert _is_the_rooms_refusal(answer)
+    logged = [r for r in caplog.records if r.name == "modules.tools.discovery.room_ticket_rule"]
+    assert logged and logged[0].levelno == logging.ERROR and logged[0].exc_info is not None
+
+
+# ── a room files a plain ticket ───────────────────────────────────────────────
+
+PLAIN = {"title": "Checkout 500s", "description": "Linked to INC-42"}
+
+
+def test_a_plain_ticket_is_filed_in_a_room(ids_as_given):
+    assert _judged(CREATE, {**PLAIN, "priority": "high", "status": "inbox", "tags": ["incident", "payments"],
+                            "review_mode": "human"}, _Board()) is None
+
+
+@pytest.mark.parametrize("extra", [
+    {"approval_action": {"type": "create_blog", "topic": "x"}},
+    {"approval_action": {}},
+    {"status": "review"},
+    {"status": "assigned"},
+    {"status": "done"},
+    {"status": ""},
+])
+def test_a_room_files_nothing_that_waits_for_an_approval_or_starts_past_the_inbox(ids_as_given, extra):
+    assert _is_the_rooms_refusal(_judged(CREATE, {**PLAIN, **extra}, _Board()))
+
+
+@pytest.mark.parametrize("status", ("inbox",) + PAST_THE_INBOX)
+def test_a_ticket_is_filed_under_one_this_room_filed_whatever_its_state(ids_as_given, status):
+    assert _judged(CREATE, {**PLAIN, "parent_task_id": 42}, _Board(_ticket(status, AGENT))) is None
+
+
+@pytest.mark.parametrize("board", [
+    _Board(),
+    _Board(_ticket("inbox", workspace_id=UUID("00000000-0000-4000-8000-000000009999"))),
+    *(_Board(ticket) for ticket in NOT_THIS_ROOMS),
+], ids=["no-such-ticket", "another-workspace", "a-person-s", "a-source-s", "another-room-s"])
+def test_a_ticket_is_not_filed_under_one_this_room_did_not_file(ids_as_given, board):
+    assert _is_the_rooms_refusal(_judged(CREATE, {**PLAIN, "parent_task_id": 42}, board))
+
+
+def test_a_parent_that_cannot_be_read_is_refused_and_the_failure_is_logged(ids_as_given, caplog):
+    with caplog.at_level(logging.ERROR, logger="modules.tools.discovery.room_ticket_rule"):
+        answer = _judged(CREATE, {**PLAIN, "parent_task_id": 42}, _Board(error=RuntimeError("db unavailable")))
+    assert _is_the_rooms_refusal(answer)
+    assert [r for r in caplog.records if r.name == "modules.tools.discovery.room_ticket_rule" and r.exc_info]
+
+
+# ── a room's tags are plain words ─────────────────────────────────────────────
+
+MARKED_TAGS = [
+    ["escalation"], ["Escalation "], ["incident", "blocked:17"], ["watch:3"], ["stalled:9"], ["harness"],
+    ["module:acme.orders"], ["module-install"], ["a:b"],
+]
+
+
+@pytest.mark.parametrize("tags", MARKED_TAGS)
+def test_a_tag_the_platform_reads_as_its_own_is_refused_on_a_new_ticket_and_on_an_edit(ids_as_given, tags):
+    assert _is_the_rooms_refusal(_judged(CREATE, {**PLAIN, "tags": tags}, _Board()))
+    assert _is_the_rooms_refusal(_judged(UPDATE, {"task_id": 42, "tags": tags}, _Board(_ticket("inbox"))))
+
+
+def test_plain_tags_are_set_on_a_ticket_this_room_filed(ids_as_given):
+    assert _judged(UPDATE, {"task_id": 42, "tags": ["incident", "payments"]}, _Board(_ticket("inbox"))) is None
+
+
+# ── the ticket is read again as a room's edit is written ──────────────────────
+
+class _Session:
+    """A session whose ``refresh`` brings a row up to date with ``now``, and notes how it was asked."""
+
+    def __init__(self, **now):
+        self.now = now
+        self.refreshed = []
+
+    def refresh(self, row, with_for_update=None):
+        self.refreshed.append(with_for_update)
+        for name, value in self.now.items():
+            setattr(row, name, value)
+
+
+def test_an_edit_s_content_is_written_while_the_ticket_still_waits():
+    db, row = _Session(), _ticket("inbox")
+    with room_turn(LIVE):
+        assert still_open_at_the_write(db, row, {"task_id": 42, "description": "A new brief"}) is True
+    assert db.refreshed == [True]  # read again, and locked until the edit commits
+
+
+@pytest.mark.parametrize("now", [
+    {"assigned_agent_id": AGENT},
+    {"status": "assigned", "assigned_agent_id": AGENT},
+    {"status": "in_progress"},
+    {"source_type": "user", "source_id": None},
+])
+@pytest.mark.parametrize("edit", WORDING_EDITS)
+def test_an_edit_s_content_is_not_written_to_a_ticket_that_no_longer_waits(edit, now):
+    db, row = _Session(**now), _ticket("inbox")
+    with room_turn(LIVE):
+        assert still_open_at_the_write(db, row, {"task_id": 42, **edit}) is False
+
+
+def test_an_edit_with_no_content_and_an_edit_outside_a_room_are_not_read_again():
+    db, row = _Session(status="done"), _ticket("review", AGENT, source="user", room=None)
+    with room_turn(LIVE):
+        assert still_open_at_the_write(db, row, {"task_id": 42, "priority": "high"}) is True
+    assert still_open_at_the_write(db, row, {"task_id": 42, "description": "A new brief"}) is True
+    assert db.refreshed == [] and row.status == "review"
+
+
+# ── a ticket filed in a room says so ──────────────────────────────────────────
+
+def _filed(params):
+    return new_chat_ticket(WS, params, title="Checkout 500s", description="Linked to INC-42", assigned_agent_id=None,
+                           initial_status="inbox", planning_data=None, review_mode="auto", sla_deadline=None)
+
+
+def test_a_ticket_filed_in_a_room_has_the_room_as_its_source():
+    with room_turn(LIVE):
+        task = _filed({"source_type": "user", "source_id": "elsewhere"})  # the source is the room's mark alone
+    assert (task.source_type, task.source_id) == (ROOM_TICKET_SOURCE, ROOM_ID)
+
+
+def test_a_ticket_filed_outside_a_room_keeps_the_default_source():
+    task = _filed({})
+    assert task.source_type is None and task.source_id is None  # the columns' defaults apply on insert
+
+
+def test_a_room_ticket_whose_run_is_lost_is_swept_like_any_other_ticket():
+    assert f"'{ROOM_TICKET_SOURCE}'" in ORPHANED_BOARD_SQL
+
+
+# ── a room turn files a bounded number of tickets ─────────────────────────────
+
+def test_a_room_turn_files_at_most_the_limit_and_a_new_turn_counts_again(monkeypatch):
+    monkeypatch.setattr(config, "ROOM_TICKETS_PER_TURN", 5)
+    filing = AsyncMock(return_value={"success": True})
+    handler = filed_within_the_turns_limit(filing)
+    this_turn, next_turn = f"t-{uuid4().hex}", f"t-{uuid4().hex}"
+
+    with room_turn(LIVE):
+        answers = [asyncio.run(handler(None, WS, {"title": "x", "_turn_id": this_turn})) for _ in range(6)]
+        fresh = asyncio.run(handler(None, WS, {"title": "x", "_turn_id": next_turn}))
+
+    assert answers[:5] == [{"success": True}] * 5
+    assert answers[5]["success"] is False
+    assert answers[5]["error"] == ROOM_TICKET_LIMIT.format(limit=5) and "5 tickets" in answers[5]["error"]
+    assert fresh == {"success": True}
+    assert filing.await_count == 6
+
+
+def test_a_room_call_with_no_turn_id_is_counted_by_its_room_and_asker(monkeypatch):
+    monkeypatch.setattr(config, "ROOM_TICKETS_PER_TURN", 5)
+    filing = AsyncMock(return_value={"success": True})
+    handler = filed_within_the_turns_limit(filing)
+    mark = RoomTurn(room_id=str(uuid4()), workspace_id=str(WS), asker_id=11, agent_id=42)
+
+    with room_turn(mark):
+        answers = [asyncio.run(handler(None, WS, {"title": "x"})) for _ in range(6)]
+
+    assert [a["success"] for a in answers] == [True] * 5 + [False]
+    assert filing.await_count == 5
+
+
+def test_outside_a_room_filing_is_not_counted(monkeypatch):
+    monkeypatch.setattr(config, "ROOM_TICKETS_PER_TURN", 1)
+    filing = AsyncMock(return_value={"success": True})
+    handler = filed_within_the_turns_limit(filing)
+    turn = f"t-{uuid4().hex}"
+
+    answers = [asyncio.run(handler(None, WS, {"title": "x", "_turn_id": turn})) for _ in range(3)]
+
+    assert answers == [{"success": True}] * 3

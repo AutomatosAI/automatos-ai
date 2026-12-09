@@ -251,9 +251,15 @@ def test_room_refuses_board_task_params_that_start_work_on_real_postgres(world, 
         status="review",
         assigned_agent_id=world.scout,
     )
-    world.db.add(worked)
+    # Neither is this room's: one waits for its agent, one waits in the Inbox, filed by a person.
+    queued = BoardTask(workspace_id=world.home, title="Queued ticket", description="Original brief",
+                       status="assigned", assigned_agent_id=world.scout)
+    waiting = BoardTask(workspace_id=world.home, title="A person's ticket", description="Original brief",
+                        status="inbox")
+    world.db.add_all([worked, queued, waiting])
     world.db.commit()
-    world.db.refresh(worked)
+    for row in (worked, queued, waiting):
+        world.db.refresh(row)
 
     executor = _executor(world)
     ctx = _context(world.room, world.ed)
@@ -266,6 +272,17 @@ def test_room_refuses_board_task_params_that_start_work_on_real_postgres(world, 
         ("platform_update_task", {"task_id": worked.id, "status": "in_progress"}),
         ("platform_update_task", {"task_id": worked.id, "send_back": True, "note": "Redo"}),
         ("platform_update_task", {"task_id": worked.id, "description": "Re-brief from room"}),
+        ("platform_update_task", {"task_id": worked.id, "title": "A new title"}),
+        ("platform_update_task", {"task_id": worked.id, "note": "A note"}),
+        ("platform_update_task", {"task_id": worked.id, "review_mode": "auto"}),
+        ("platform_update_task", {"task_id": worked.id, "tags": ["incident"]}),
+        ("platform_update_task", {"task_id": queued.id, "description": "Re-brief from room"}),
+        ("platform_update_task", {"task_id": waiting.id, "description": "Re-brief from room"}),
+        ("platform_create_task", {"title": "Approve", "description": "Later", "status": "review"}),
+        ("platform_create_task", {"title": "Approve", "description": "Later",
+                                  "approval_action": {"type": "create_blog", "topic": "A topic"}}),
+        ("platform_create_task", {"title": "Marked", "description": "Tags", "tags": ["escalation", "blocked:1"]}),
+        ("platform_create_task", {"title": "Under", "description": "Another's", "parent_task_id": worked.id}),
     ]
     with room_turn(_mark(world, world.ed)):
         for action, params in refused_calls:
@@ -278,6 +295,9 @@ def test_room_refuses_board_task_params_that_start_work_on_real_postgres(world, 
     world.db.expire_all()
     refreshed = world.db.get(BoardTask, worked.id)
     assert refreshed.status == "review" and refreshed.description == "Original brief"
+    assert (refreshed.title, refreshed.tags or []) == ("Already worked ticket", [])
+    for untouched in (queued, waiting):
+        assert world.db.get(BoardTask, untouched.id).description == "Original brief"
 
 
 # ── work that would run outside the room ──────────────────────────────────────

@@ -21,6 +21,9 @@ from modules.tools.discovery.ticket_moves import keeps_the_board_rules
 from modules.tools.discovery.auto_approve_scope import auto_approves_only_what_it_runs
 from modules.tools.discovery.agent_refs import gives_the_card_on_update, resolve_active_agent, takes_the_agent_id
 from modules.tools.discovery.cannot_call_warning import says_what_it_cannot_call
+from modules.tools.discovery.room_ticket_rule import (
+    filed_within_the_turns_limit, still_open_at_the_write, the_rooms_refusal,
+)
 from modules.tools.discovery.board_task_filing import (
     assign_lane_supervision, auto_approve_on_create, new_chat_ticket, planning_data_of,
     review_mode_or_refusal, tell_the_owner_if_it_waits,
@@ -197,6 +200,7 @@ def _chat_assignee(db: Session, workspace_id: UUID,
 @auto_approves_only_what_it_runs  # auto_approve runs only publish_blog; others wait for the owner
 @takes_the_agent_id("assigned_agent_name")  # FX-012: agent_id beside the name; an id wins
 @says_what_it_cannot_call  # F430: a CLI agent's card names what its sessions cannot call
+@filed_within_the_turns_limit  # PRD-289 §5.3: a room's turn files at most ROOM_TICKETS_PER_TURN tickets
 async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create a board task (called by agents via platform_create_task). Its pieces are in
     ``board_task_filing``; an assigned card's consent commits with the card itself."""
@@ -530,6 +534,8 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     ).first()
     if not task:
         return {"success": False, "error": f"Task {task_id} not found in this workspace"}
+    if not still_open_at_the_write(db, task, params):  # PRD-289 §5.3: read again, and locked, as a room writes
+        return the_rooms_refusal()
 
     changed: Dict[str, Any] = {}
 
