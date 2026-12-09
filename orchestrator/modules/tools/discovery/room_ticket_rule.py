@@ -6,15 +6,16 @@ asker's workspace permissions) under these rules, each read from the turn's mark
 from a parameter the model can write:
 
 * **A room files a plain ticket.** It is filed unassigned (``agent_id`` and ``assigned_agent_name`` are
-  refused), in the Inbox (a ``status`` other than ``inbox`` is refused), with no approval to run
-  (``approval_action`` is refused), and under no ticket but one this room filed (``parent_task_id``).
+  refused), in the Inbox (a ``status`` other than ``inbox`` is refused), with no approval to run and no
+  planning data (``approval_action`` and ``planning_data`` are refused), and under no ticket but one this
+  room filed (``parent_task_id``).
 * **Nothing is assigned or moved.** An edit never gives a ticket to an agent or moves it (``agent_id``,
   ``agent_name``, ``status`` and ``send_back`` are refused).
 * **A room changes the content of its own tickets, while they wait.** ``title``, ``description``, ``note``,
   ``review_mode`` and ``tags`` change only on a ticket of this workspace that this room filed, and that is in
   the Inbox with no agent assigned. Any other ticket is refused, and so is a ticket that is not found and one
-  whose lookup fails (logged). The ticket is read again, and locked, when the edit is written
-  (``still_open_at_the_write``). ``priority`` changes on any ticket.
+  whose lookup fails (logged). The ticket is read again, and locked, before anything of the edit is written
+  (``read_again_as_a_room_writes``). ``priority`` changes on any ticket.
 * **A room's tags are plain words.** A tag that holds a colon, and a tag the platform gives its own meaning
   (an escalation's, the harness's, a module host's), are refused on a new ticket and on an edit.
 * **A parameter is given** when its key is present and its value is not None: an empty text, spaces,
@@ -28,7 +29,7 @@ from a parameter the model can write:
 
 ``room_reads.room_task_work_refusal`` answers the room's refusal for a call ``ticket_call_refused`` refuses;
 ``handlers_board_tasks.create_board_task`` carries ``room_source`` and ``filed_within_the_turns_limit``, and
-``update_board_task`` asks ``still_open_at_the_write``.
+``update_board_task`` carries ``read_again_as_a_room_writes``, outside every wrapper of its that writes.
 """
 from __future__ import annotations
 
@@ -56,7 +57,7 @@ TASK_PARAM = "task_id"
 STATUS_PARAM = "status"
 PARENT_PARAM = "parent_task_id"
 TAGS_PARAM = "tags"
-CREATE_WORK_PARAMS = ("agent_id", "assigned_agent_name", "approval_action")
+CREATE_WORK_PARAMS = ("agent_id", "assigned_agent_name", "approval_action", "planning_data")
 UPDATE_WORK_PARAMS = ("agent_id", "agent_name", "status", "send_back")
 CONTENT_PARAMS = ("title", "description", "note", "review_mode", TAGS_PARAM)
 # The tag of an escalation's card (services/escalation_service.py), which the platform reads as its own mark.
@@ -179,15 +180,55 @@ async def ticket_call_refused(executor: Any, action_name: str, params: Dict[str,
     return False
 
 
-def still_open_at_the_write(db: Any, task: Any, params: Dict[str, Any]) -> bool:
-    """Whether an edit's content may be written to ``task`` now. Outside a room's turn, and for an edit that
-    changes no content, always. In a room's turn the row is read again and locked until the edit commits, and
-    must still be a ticket this room filed, in the Inbox, with no agent assigned."""
-    turn = current_room_turn()
-    if turn is None or not any_given(params, CONTENT_PARAMS):
-        return True
-    db.refresh(task, with_for_update=True)
-    return _is_open(task, str(turn.room_id))
+def _as_an_id(task_id: Any) -> Optional[int]:
+    """``task_id`` as a ticket's platform id, or None when it is not one."""
+    if task_id is None or isinstance(task_id, bool):
+        return None
+    try:
+        return int(task_id)
+    except (TypeError, ValueError):
+        return None
+
+
+def _open_and_locked(db: Any, workspace_id: Any, task_id: Any, room_id: str) -> bool:
+    """Whether the ticket with the platform id ``task_id`` is, now, one this room filed that waits in the Inbox
+    with no agent assigned. Its row stays locked until the caller's transaction ends. False when ``task_id`` is
+    no id, when ``workspace_id`` holds no such ticket, and when the read fails (logged)."""
+    from core.models.core import BoardTask
+
+    ticket_id = _as_an_id(task_id)
+    if ticket_id is None:
+        return False
+    try:
+        with db.begin_nested():
+            row = (db.query(BoardTask.status, BoardTask.assigned_agent_id, BoardTask.source_type,
+                            BoardTask.source_id)
+                   .filter(BoardTask.id == ticket_id, BoardTask.workspace_id == workspace_id)
+                   .with_for_update()
+                   .first())
+    except Exception:  # noqa: BLE001 -- fails closed: the room's edit is refused
+        logger.exception("[rooms] could not read ticket %r in %s again; a room's edit of it is refused",
+                         task_id, workspace_id)
+        return False
+    return _is_open(row, room_id)
+
+
+def read_again_as_a_room_writes(handler: Handler) -> Handler:
+    """Wrap ``update_board_task`` inside ``by_ticket_number`` (so the ticket is named by its platform id) and
+    outside every wrapper of its that writes: in a room's turn, an edit that changes content reads the ticket
+    again, locked, before anything is written. A ticket that is no longer one this room filed, in the Inbox,
+    with no agent assigned gets the room's refusal, and so does an edit that names no ticket. An edit with no
+    content and an edit outside a room run as they are."""
+    @functools.wraps(handler)
+    async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        turn = current_room_turn()
+        given = params or {}
+        if turn is None or not any_given(given, CONTENT_PARAMS):
+            return await handler(db, workspace_id, params)
+        if not _open_and_locked(db, workspace_id, given.get(TASK_PARAM), str(turn.room_id)):
+            return the_rooms_refusal()
+        return await handler(db, workspace_id, params)
+    return wrapped
 
 
 def the_rooms_refusal() -> Dict[str, Any]:
@@ -235,4 +276,4 @@ def filed_within_the_turns_limit(handler: Handler) -> Handler:
 __all__ = ["CONTENT_PARAMS", "CREATE_WORK_PARAMS", "ESCALATION_TAG", "OPEN_STATUS", "ROOM_TICKET_LIMIT",
            "ROOM_TICKET_LIMIT_REASON", "ROOM_TICKET_SOURCE", "UPDATE_WORK_PARAMS", "any_given",
            "filed_in_the_room", "filed_within_the_turns_limit", "is_given", "open_to_the_room", "plain_tags",
-           "room_source", "still_open_at_the_write", "the_rooms_refusal", "ticket_call_refused"]
+           "read_again_as_a_room_writes", "room_source", "the_rooms_refusal", "ticket_call_refused"]

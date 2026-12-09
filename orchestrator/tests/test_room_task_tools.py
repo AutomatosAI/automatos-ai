@@ -11,8 +11,9 @@
 * ``auto_approve`` on ``platform_create_task`` is held inside a room (no instruction is approval in a room).
 * ``room_ticket_rule``: a room changes a ticket's content (``title``, ``description``, ``note``, ``review_mode``,
   ``tags``) only on a ticket it filed, while that is in the Inbox with no agent assigned, and the ticket is read
-  again as the edit is written; ``priority`` changes on any ticket. A room files a plain ticket: no approval to
-  run, no status but the Inbox, and under no ticket but one of its own. A room's tags are plain words. A
+  again, locked, before any part of the edit is written; ``priority`` changes on any ticket. A room files a
+  plain ticket: no approval to run, no planning data, no status but the Inbox, and under no ticket but one of
+  its own. A room's tags are plain words. A
   parameter is given when its key is present and its value is not None. A ticket not found in the workspace,
   and one whose lookup fails, are refused. A ticket filed in a room has the room as its source, and one turn
   files at most ``ROOM_TICKETS_PER_TURN``.
@@ -33,6 +34,7 @@ import pytest
 from config import config
 from core.security.room_turn import RoomTurn, room_turn
 from modules.tools.discovery import handlers_module_pages, platform_executor
+from modules.tools.discovery.handlers_board_tasks import update_board_task
 from modules.tools.discovery.board_task_filing import auto_approve_on_create, new_chat_ticket
 from modules.tools.discovery.platform_executor import PlatformActionExecutor
 from modules.tools.discovery.room_reads import (
@@ -52,7 +54,7 @@ from modules.tools.discovery.room_ticket_rule import (
     ROOM_TICKET_LIMIT,
     ROOM_TICKET_SOURCE,
     filed_within_the_turns_limit,
-    still_open_at_the_write,
+    read_again_as_a_room_writes,
 )
 from services.task_reconciler import ORPHANED_BOARD_SQL
 
@@ -105,25 +107,34 @@ def ids_as_given(monkeypatch):
 
 
 class _Rows:
-    """``query(...).filter(*criteria).first()`` over plain rows, each criterion a ``column == value``."""
+    """``query(...).filter(*criteria).first()`` over plain rows, each criterion a ``column == value``.
+    ``with_for_update()`` is noted in ``locks``."""
 
-    def __init__(self, rows):
+    def __init__(self, rows, locks):
         self._rows = tuple(rows)
+        self._locks = locks
 
     def filter(self, *criteria):
-        return _Rows(row for row in self._rows
-                     if all(getattr(row, c.left.key) == c.right.value for c in criteria))
+        return _Rows((row for row in self._rows
+                      if all(getattr(row, c.left.key) == c.right.value for c in criteria)), self._locks)
+
+    def with_for_update(self):
+        self._locks.append(True)
+        return self
 
     def first(self):
         return self._rows[0] if self._rows else None
 
 
 class _Board:
-    """The board the room's ticket rule reads: its tickets as rows, or a lookup that raises ``error``."""
+    """The board the room's ticket rule reads: its tickets as rows, or a lookup that raises ``error``. It notes
+    each read that locked a row (``locks``) and each commit (``commits``)."""
 
     def __init__(self, *rows, error=None):
         self.rows = rows
         self.error = error
+        self.locks = []
+        self.commits = 0
 
     def begin_nested(self):
         return nullcontext()
@@ -131,7 +142,10 @@ class _Board:
     def query(self, *columns):
         if self.error is not None:
             raise self.error
-        return _Rows(self.rows)
+        return _Rows(self.rows, self.locks)
+
+    def commit(self):
+        self.commits += 1
 
 
 OTHER_ROOM = "7a2b3c4d-0000-4000-8000-000000001830"
@@ -508,6 +522,9 @@ def test_a_plain_ticket_is_filed_in_a_room(ids_as_given):
 @pytest.mark.parametrize("extra", [
     {"approval_action": {"type": "create_blog", "topic": "x"}},
     {"approval_action": {}},
+    {"planning_data": {"approval_action": {"type": "create_blog", "topic": "x"}}},
+    {"planning_data": {"kind": "approval"}},
+    {"planning_data": {}},
     {"status": "review"},
     {"status": "assigned"},
     {"status": "done"},
@@ -556,47 +573,104 @@ def test_plain_tags_are_set_on_a_ticket_this_room_filed(ids_as_given):
     assert _judged(UPDATE, {"task_id": 42, "tags": ["incident", "payments"]}, _Board(_ticket("inbox"))) is None
 
 
-# ── the ticket is read again as a room's edit is written ──────────────────────
+# ── the ticket is read again before a room's edit writes anything ─────────────
 
-class _Session:
-    """A session whose ``refresh`` brings a row up to date with ``now``, and notes how it was asked."""
-
-    def __init__(self, **now):
-        self.now = now
-        self.refreshed = []
-
-    def refresh(self, row, with_for_update=None):
-        self.refreshed.append(with_for_update)
-        for name, value in self.now.items():
-            setattr(row, name, value)
+NO_LONGER_WAITING = [
+    _ticket("inbox", AGENT),
+    *(_ticket(status) for status in PAST_THE_INBOX),
+    *NOT_THIS_ROOMS,
+]
 
 
-def test_an_edit_s_content_is_written_while_the_ticket_still_waits():
-    db, row = _Session(), _ticket("inbox")
-    with room_turn(LIVE):
-        assert still_open_at_the_write(db, row, {"task_id": 42, "description": "A new brief"}) is True
-    assert db.refreshed == [True]  # read again, and locked until the edit commits
+def _edited(params, board, turn=LIVE):
+    """``read_again_as_a_room_writes`` around a handler that only notes its call, on ``board``: the answer and
+    the handler. ``turn=None`` is a call outside a room."""
+    handler = AsyncMock(return_value={"success": True})
+    wrapped = read_again_as_a_room_writes(handler)
+    with room_turn(turn) if turn is not None else nullcontext():
+        return asyncio.run(wrapped(board, WS, dict(params))), handler
 
 
-@pytest.mark.parametrize("now", [
-    {"assigned_agent_id": AGENT},
-    {"status": "assigned", "assigned_agent_id": AGENT},
-    {"status": "in_progress"},
-    {"source_type": "user", "source_id": None},
-])
 @pytest.mark.parametrize("edit", WORDING_EDITS)
-def test_an_edit_s_content_is_not_written_to_a_ticket_that_no_longer_waits(edit, now):
-    db, row = _Session(**now), _ticket("inbox")
-    with room_turn(LIVE):
-        assert still_open_at_the_write(db, row, {"task_id": 42, **edit}) is False
+def test_a_content_edit_runs_on_a_ticket_that_still_waits_and_its_row_is_locked(edit):
+    board, params = _Board(_ticket("inbox")), {"task_id": 42, **edit}
+
+    answer, handler = _edited(params, board)
+
+    assert answer == {"success": True}
+    handler.assert_awaited_once_with(board, WS, params)
+    assert board.locks == [True]  # read again, and locked until the edit commits
+
+
+@pytest.mark.parametrize("ticket", NO_LONGER_WAITING)
+@pytest.mark.parametrize("edit", WORDING_EDITS)
+def test_a_content_edit_reaches_no_writer_on_a_ticket_that_no_longer_waits(edit, ticket):
+    answer, handler = _edited({"task_id": 42, **edit}, _Board(ticket))
+
+    assert _is_the_rooms_refusal(answer)
+    handler.assert_not_called()
+
+
+@pytest.mark.parametrize("board", [
+    _Board(),
+    _Board(_ticket("inbox", workspace_id=UUID("00000000-0000-4000-8000-000000009999"))),
+], ids=["no-such-ticket", "another-workspace"])
+def test_a_content_edit_reaches_no_writer_for_a_ticket_this_workspace_does_not_hold(board):
+    answer, handler = _edited({"task_id": 42, "description": "A new brief"}, board)
+
+    assert _is_the_rooms_refusal(answer)
+    handler.assert_not_called()
+
+
+@pytest.mark.parametrize("named", [{}, {"task_id": None}, {"task_id": ""}, {"task_id": "soon"}, {"task_id": True}])
+def test_a_content_edit_that_names_no_ticket_reaches_no_writer(named):
+    board = _Board(_ticket("inbox", task_id=1))
+
+    answer, handler = _edited({**named, "description": "A new brief"}, board)
+
+    assert _is_the_rooms_refusal(answer)
+    handler.assert_not_called()
+    assert board.locks == []  # nothing was read for it
+
+
+def test_a_content_edit_is_refused_when_the_ticket_cannot_be_read_again_and_the_failure_is_logged(caplog):
+    with caplog.at_level(logging.ERROR, logger="modules.tools.discovery.room_ticket_rule"):
+        answer, handler = _edited({"task_id": 42, "note": "The supplier replied"},
+                                  _Board(error=RuntimeError("db unavailable")))
+
+    assert _is_the_rooms_refusal(answer)
+    handler.assert_not_called()
+    assert [r for r in caplog.records if r.name == "modules.tools.discovery.room_ticket_rule" and r.exc_info]
 
 
 def test_an_edit_with_no_content_and_an_edit_outside_a_room_are_not_read_again():
-    db, row = _Session(status="done"), _ticket("review", AGENT, source="user", room=None)
+    board = _Board(_ticket("review", AGENT, source="user", room=None))
+
+    in_the_room, safe = _edited({"task_id": 42, "priority": "high"}, board)
+    outside, worded = _edited({"task_id": 42, "description": "A new brief"}, board, turn=None)
+
+    assert in_the_room == outside == {"success": True}
+    safe.assert_awaited_once()
+    worded.assert_awaited_once()
+    assert board.locks == []
+
+
+@pytest.mark.parametrize("ticket", NO_LONGER_WAITING)
+@pytest.mark.parametrize("edit", WORDING_EDITS)
+def test_the_edit_tool_writes_no_part_of_an_edit_to_a_ticket_that_no_longer_waits(monkeypatch, edit, ticket):
+    """The tool itself, with each of its wrappers, in a call a person drives: a note is theirs to write there
+    and a new description is a brief, and neither is written."""
+    monkeypatch.setattr("services.ticket_refs._resolve_refs", lambda db, workspace_id, params: (dict(params), None))
+    note_written = MagicMock()
+    monkeypatch.setattr("modules.tools.discovery.ticket_edits._write_note", note_written)
+    board, before = _Board(ticket), dict(vars(ticket))
+
     with room_turn(LIVE):
-        assert still_open_at_the_write(db, row, {"task_id": 42, "priority": "high"}) is True
-    assert still_open_at_the_write(db, row, {"task_id": 42, "description": "A new brief"}) is True
-    assert db.refreshed == [] and row.status == "review"
+        answer = asyncio.run(update_board_task(board, WS, {"task_id": 42, "_user_id": LIVE.asker_id, **edit}))
+
+    assert _is_the_rooms_refusal(answer)
+    note_written.assert_not_called()
+    assert vars(ticket) == before and board.commits == 0
 
 
 # ── a ticket filed in a room says so ──────────────────────────────────────────
