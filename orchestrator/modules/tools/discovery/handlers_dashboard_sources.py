@@ -7,7 +7,7 @@ and the caller is the person the server says the call is made for (``handlers_da
   record types of the modules on in the workspace, the connected apps and whether tool feeds can run here.
 * With ``app``: that app's read actions only, each with its input and output schema from the action cache. An app
   can have hundreds of actions with large schemas, so the answer is kept to a size a model can hold: ``search``
-  keeps the actions whose names hold every word it gives, at most ``ACTIONS_PER_CALL`` are listed, and a schema
+  keeps the actions whose names (after the app's own name) hold every word it gives, at most ``ACTIONS_PER_CALL`` are listed, and a schema
   over ``SCHEMA_MAX_CHARS`` characters is given as its outline (``outline_of``: names and types). The answer says
   in a sentence what was cut and how to narrow it.
 
@@ -57,9 +57,18 @@ def search_words(search: Optional[str]) -> Tuple[str, ...]:
     return tuple(word for word in SEARCH_SPLIT.split(search.upper()) if word)
 
 
-def matching(names: Sequence[str], words: Sequence[str]) -> List[str]:
-    """The names that hold every word, in their order; all of them when there is no word."""
-    return [name for name in names if all(word in name.upper() for word in words)]
+def own_part(name: str, app: str) -> str:
+    """An action's name without its app's name in front (``SHOP_LIST_ORDERS`` of ``SHOP``: ``LIST_ORDERS``), so a
+    search reads the action's own words."""
+    prefix = app.upper() + "_"
+    upper = name.upper()
+    return upper[len(prefix):] if upper.startswith(prefix) else upper
+
+
+def matching(names: Sequence[str], words: Sequence[str], app: str = "") -> List[str]:
+    """The names whose own part (``own_part``) holds every word, in their order; all of them when there is no
+    word."""
+    return [name for name in names if all(word in own_part(name, app) for word in words)]
 
 
 def _schema_size(schema: Any) -> int:
@@ -100,7 +109,7 @@ def app_listing(db: Session, workspace_id: UUID, app: str, search: Optional[str]
     connected = connected_apps(db, workspace_id)
     readable = read_action_names(db, (app,) if app in connected else ())
     words = search_words(search)
-    matched = matching(readable.get(app, []), words)
+    matched = matching(readable.get(app, []), words, app)
     listing = app_actions(db, app, {app: matched[:ACTIONS_PER_CALL]} if app in readable else {},
                           app_labels(db, (app,)))
     actions, schemas_cut = fitted(listing["actions"])
@@ -133,5 +142,5 @@ async def list_dashboard_sources_tool(db: Session, workspace_id: UUID, params: D
 
 __all__ = [
     "ACTIONS_PER_CALL", "SCHEMA_MAX_CHARS", "app_listing", "fitted", "list_dashboard_sources_tool", "matching",
-    "search_words",
+    "own_part", "search_words",
 ]
