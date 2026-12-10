@@ -147,6 +147,7 @@ def get_current_workspace(
         # PRD-289 Wave 1: whether this install has rooms switched on (ROOMS_ENABLED). The web app shows
         # its Rooms menu item and page only then; every /api/rooms route answers 404 while it is off.
         "rooms": bool(config.ROOMS_ENABLED),
+        "dashboards": bool(config.DASHBOARDS_ENABLED),  # PRD-300 W1: every /api/dashboards route is 404 while off
         **webhook,
         "settings": settings,
         # PRD-266 US-017c (D23): the AI providers for the app's consent sheet; null

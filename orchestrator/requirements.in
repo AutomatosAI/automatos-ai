@@ -97,6 +97,11 @@ redis>=4.5.0
 # proofs run on qdrant-client's in-memory engine, so requirements-dev.txt keeps it for CI.
 paramiko>=2.9.0
 jsonschema>=4.0.0
+# A2UI 1.0 (PRD-300): the A2UI project's own library checks a page document against core's
+# catalogue (services/a2ui_pages). Pinned exactly: the specification is 1.0 and stable, the
+# library is still 0.x and releases about weekly, so an upgrade is a change someone reads.
+# It brings babel; the lock already holds its other requirements.
+a2ui-core==0.9.0
 
 # Document processing & OCR. pdfplumber also extracts PDF tables (PRD-262 US-023).
 pdfplumber>=0.11.7

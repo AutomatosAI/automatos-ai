@@ -56,8 +56,9 @@ PAGE_DIGEST_LENGTH = 64
 PAGE_STATUS_MAX = 16
 PAGE_NOTE_MAX = 500
 
-# Who owns a page version: a module (by its id). The column leaves room for other owners later.
+# Who owns a page version: a module (by its id), or a workspace's dashboard (by its id, PRD-300 §5.4).
 PAGE_OWNER_MODULE = "module"
+PAGE_OWNER_DASHBOARD = "dashboard"
 # A page version's status: the one shown, the one that waits for approval (D42), one a newer version replaced,
 # one refused, one withdrawn (back to the default).
 PAGE_SHOWN, PAGE_WAITING, PAGE_REPLACED, PAGE_REFUSED, PAGE_WITHDRAWN = "shown", "waiting", "replaced", "refused", "withdrawn"
@@ -153,7 +154,7 @@ class PageDocument(Base):
 
 
 __all__ = [
-    "MODULE_ID_MAX", "MODULE_VERSION_MAX", "PAGE_OWNER_MODULE", "PAGE_REFUSED", "PAGE_REPLACED", "PAGE_SHOWN",
-    "PAGE_WAITING", "PAGE_WITHDRAWN", "RECORD_TYPE_MAX", "SIGNING_KEY_ID_MAX", "ModuleRecord", "ModulePackage",
-    "PageDocument", "WorkspaceModule",
+    "MODULE_ID_MAX", "MODULE_VERSION_MAX", "PAGE_OWNER_DASHBOARD", "PAGE_OWNER_MODULE", "PAGE_REFUSED",
+    "PAGE_REPLACED", "PAGE_SHOWN", "PAGE_WAITING", "PAGE_WITHDRAWN", "RECORD_TYPE_MAX", "SIGNING_KEY_ID_MAX",
+    "ModuleRecord", "ModulePackage", "PageDocument", "WorkspaceModule",
 ]

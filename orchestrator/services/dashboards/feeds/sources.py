@@ -1,0 +1,113 @@
+"""PRD-300 §5.9, §5.10 (US-112, the listing): what a dashboard can read, for one caller in one workspace.
+
+``list_sources`` answers::
+
+    {"automatos": [{"read", "label", "params", "outline"}],
+     "modules": [{"module", "label", "types": [{"type", "label", "fields": [{"name", "label", "type"}]}]}],
+     "apps": [{"app", "label", "read_actions"}],
+     "tools": {"available", "reason"},
+     "app": null | {"app", "label", "actions": [{"action", "label", "what", "input", "output"}]}}
+
+* ``automatos``: core's named reads this role may use (``reads.may_use``).
+* ``modules``: the modules on in the workspace that this role may use (``visible.is_visible``), each with the record
+  types this role may read (``records.access.may_read_type``). A field is listed by its name, label and type, never
+  a value; a module with no type this role reads is left out.
+* ``apps``: the workspace's connected apps, each with how many of its cached actions a feed may run (the read rule
+  and the deny list, ``connected.may_run``). ``tools`` says whether tool feeds can run on this install.
+* With ``app``: that app's actions a feed may run, at most ``ACTIONS_MAX``, in name order, each with its input
+  schema and output schema from the action cache and its description cut at ``WHAT_MAX`` characters. An app the
+  workspace has not connected is a ``FeedRefused``.
+
+Nothing here asks Composio, and nothing commits.
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any, Dict, List, Mapping, Optional
+
+from sqlalchemy.orm import Session
+
+from core.composio.gate import composio_disabled_reason
+from core.models.composio_cache import ComposioActionCache
+from services.dashboards.feeds.connected import (
+    app_labels, cached_actions, connected_apps, label_of, read_action_names,
+)
+from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.feeds.reads import NAMED_READS, may_use, read_listing
+from services.module_host.records.access import Caller, may_read_type
+from services.module_host.records.declared import RecordType, declared_for
+from services.module_host.records.store import type_view
+from services.module_host.states import states_for_workspace
+from services.module_host.visible import is_visible
+
+ACTIONS_MAX = 200
+WHAT_MAX = 300
+FIELD_KEYS = ("name", "label", "type")
+
+TOOLS_OFF = ("Connected apps are switched off on this install, so a dashboard can show core's numbers and modules' "
+             "records, and no feed from a connected app.")
+APP_NOT_CONNECTED = "{label} is not connected in this workspace. Connect it in Tools, then ask for its actions again."
+
+
+def _type_listing(record_type: RecordType) -> Dict[str, Any]:
+    """``{type, label, fields: [{name, label, type}]}``: a record type's names, never a value."""
+    view = type_view(record_type)
+    return {"type": view["name"], "label": view["label"],
+            "fields": [{key: field[key] for key in FIELD_KEYS} for field in view["fields"]]}
+
+
+def module_sources(db: Session, workspace_id: Any, role: Optional[str]) -> List[Dict[str, Any]]:
+    """The modules on in the workspace that ``role`` may use, each with the record types ``role`` may read."""
+    caller = Caller(role=role)
+    listed = []
+    for state in states_for_workspace(db, workspace_id):
+        if not is_visible(state, role):
+            continue
+        types = [_type_listing(record_type) for record_type in declared_for(state.package).types
+                 if may_read_type(caller, state.module_id, record_type.read_key, record_type.label).allowed]
+        if types:
+            listed.append({"module": state.module_id, "label": state.manifest.name, "types": types})
+    return listed
+
+
+def tools_state() -> Dict[str, Any]:
+    """``{available, reason}``: whether tool feeds can run on this install, and why not in a sentence."""
+    off = composio_disabled_reason() is not None
+    return {"available": not off, "reason": TOOLS_OFF if off else None}
+
+
+def _action_listing(row: ComposioActionCache) -> Dict[str, Any]:
+    """One action a feed may run, with its input and output schemas from the cache."""
+    return {"action": row.action_name, "label": row.display_name or row.action_name,
+            "what": (row.description or "")[:WHAT_MAX], "input": copy.deepcopy(row.parameters or {}),
+            "output": copy.deepcopy(row.response_schema or {})}
+
+
+def app_actions(db: Session, app: str, connected: Mapping[str, List[str]],
+                labels: Mapping[str, str]) -> Dict[str, Any]:
+    """``{app, label, actions}`` for a connected app: its first ``ACTIONS_MAX`` actions a feed may run, by name.
+    ``connected`` maps each connected app to those actions' names (``read_action_names``)."""
+    if app not in connected:
+        raise FeedRefused(APP_NOT_CONNECTED.format(label=label_of(app_labels(db, (app,)), app)))
+    rows = cached_actions(db, app, connected[app][:ACTIONS_MAX])
+    return {"app": app, "label": label_of(labels, app), "actions": [_action_listing(row) for row in rows]}
+
+
+def list_sources(db: Session, workspace_id: Any, role: Optional[str], app: Optional[str] = None) -> Dict[str, Any]:
+    """What a dashboard can read (PRD §5.9, §5.10): core's named reads the role may use, the record types of the
+    modules on in the workspace, the connected apps; and with ``app``, that app's read-only actions, each with
+    its input schema and its output schema from the action cache. ``FeedRefused`` when ``app`` is not connected."""
+    apps = connected_apps(db, workspace_id)
+    labels = app_labels(db, apps)
+    readable = read_action_names(db, apps)
+    return {
+        "automatos": [read_listing(read) for read in NAMED_READS.values() if may_use(read, role)],
+        "modules": module_sources(db, workspace_id, role),
+        "apps": [{"app": name, "label": label_of(labels, name), "read_actions": len(readable[name])}
+                 for name in apps],
+        "tools": tools_state(),
+        "app": app_actions(db, str(app).upper(), readable, labels) if app is not None else None,
+    }
+
+
+__all__ = ["ACTIONS_MAX", "WHAT_MAX", "app_actions", "list_sources", "module_sources", "tools_state"]

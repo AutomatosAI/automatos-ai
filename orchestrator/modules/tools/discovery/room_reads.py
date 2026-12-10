@@ -105,6 +105,9 @@ ALLOWED_IN_A_ROOM = frozenset({
     # settings: reads; members: one-off changes the gates judge on the asker
     "platform_get_autonomy_level", "platform_get_power_mode", "platform_list_channels", "platform_get_widget_config",
     "platform_read_module_page",
+    # dashboards (PRD-300 US-113): the sources and the dashboards the asker may open, and a trial whose answer is
+    # outlines only, each judged on the asker by the dashboards service
+    "platform_list_dashboard_sources", "platform_read_dashboard", "platform_try_dashboard_feed",
     # a module's records as the asker may use them (PRD-290 US-104): reads, and one-off writes the asker asked
     # for, each judged on the asker by the records' own access; a later run reads none and writes none
     "platform_list_module_records", "platform_get_module_record", "platform_create_module_record",
@@ -211,6 +214,8 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_create_blueprint", "platform_update_blueprint", "platform_create_routing_rule",
     "platform_configure_channel", "platform_update_widget_config",
     "platform_change_module_page",
+    # a dashboard made or changed: its tool feeds run on a timer later (PRD-300 US-113)
+    "platform_save_dashboard",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
     # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",

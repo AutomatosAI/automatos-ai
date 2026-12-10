@@ -2588,6 +2588,20 @@ class Config:
     # installs with the credential that holds the partner's base URL and key (modules/tools/partner).
     # Off by default: until it is on, no pack installs, none is offered to an agent and none runs.
     PARTNER_TOOLS_ENABLED: bool = os.getenv("PARTNER_TOOLS_ENABLED", "false").strip().lower() == "true"
+    # Dashboards (PRD-300 Wave 1): a workspace's own pages of figures, charts and tables, each a document in
+    # A2UI 1.0, filled by feeds (services/a2ui_pages, services/dashboards). Off by default: until it is on,
+    # every dashboard route answers 404 and the feeds job does nothing.
+    DASHBOARDS_ENABLED: bool = os.getenv("DASHBOARDS_ENABLED", "false").strip().lower() == "true"
+    # How often, in seconds, the feeds job looks for tool feeds that are due.
+    DASHBOARD_FEEDS_TICK_SECONDS: int = int(os.getenv("DASHBOARD_FEEDS_TICK_SECONDS", "60"))
+    # The shortest interval, in seconds, a tool feed may ask to be run at.
+    DASHBOARD_FEED_MIN_SECONDS: int = int(os.getenv("DASHBOARD_FEED_MIN_SECONDS", "300"))
+    # The longest one run of a tool feed may take, in seconds; past it the run has failed.
+    DASHBOARD_FEED_TIMEOUT_SECONDS: int = int(os.getenv("DASHBOARD_FEED_TIMEOUT_SECONDS", "30"))
+    # The most tool feeds the shown dashboards of one workspace may hold; a save past it is refused.
+    DASHBOARD_TOOL_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_TOOL_FEEDS_PER_WORKSPACE", "50"))
+    # The most trial runs of a feed one workspace may make in an hour.
+    DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
     # Rooms (PRD-289 Wave 1): a chat with members, people and agents (core/models/rooms.py, services/rooms).
     # Off by default: until Wave 1 is complete and it is on, the room routes answer 404.
     # A mention's push (Wave 4) also needs Redis (REDIS_URL) for its once-only mark: without Redis no

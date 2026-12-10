@@ -1,0 +1,121 @@
+"""PRD-300 §5.9, §5.10 (US-112): one feed definition run once, storing nothing. A manager's act.
+
+``try_feed`` serves ``POST /api/dashboards/feeds/try`` and Auto's trial tool alike; ``dashboard_sources`` serves
+``GET /api/dashboards/sources`` and Auto's sources tool (a manager's: what a feed can read, ``feeds.sources``).
+
+1. ``admit_trial`` (on the database, through ``db_work``): a manager only (403); the workspace's trials in the last
+   hour under ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` (429, counted from the "feed tried" audit rows, under the
+   workspace's trial lock, ``locks.hold_workspace``, held until the audit row is committed, so two trials at once
+   never both pass the last place); the
+   definition checked as a save checks it (``checked_feed``, then ``feed_problem``: 422 with the sentence); then
+   the audit row "feed tried", naming the source (the app and the action, the read, or the module and the type),
+   never a parameter's value or the answer. The caller's ``db_work`` commits it before anything runs.
+2. The run, in the caller's workspace and no other: a tool feed through ``feed_run.run_tool_feed``; a module feed
+   and an automatos feed read now as the caller (``view_reads``). **With no request context** (Auto's tool has
+   none), an automatos feed is not run: the answer is its read's declared outline, with no data.
+
+The answer is ``{"status", "data", "outline", "error", "took_ms", "keys_hidden"}``: the shaped data for a person,
+and apart from it the outline of the raw answer (``outline_of``: its structure, never a value, showing only the keys
+core knows from outside the answer), so a caller that may show only structure (Auto) takes ``outline`` and leaves
+``data``. ``keys_hidden`` is true when a tool action's stored output schema names nothing, so no key is shown. The
+route answers the same outline as Auto's tool: one behaviour. Problems raise ``PageProblem`` with a status and a sentence.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Dict, Optional
+
+from sqlalchemy.orm import Session
+
+from config import config
+from core.auth.dependencies import RequestContext
+from services.dashboards.access import check_manager
+from services.dashboards.audit import FEED_TRIED, acts_since, audit_workspace
+from services.dashboards.feed_rows import utc_now
+from services.dashboards.feed_run import STATUS_OK, DbWork, FeedOutcome, run_tool_feed
+from services.dashboards.feeds.allowed import feed_problem
+from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, Feed, checked_feed
+from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.feeds.sources import list_sources
+from services.dashboards.locks import TRIALS_LOCK_NAMESPACE, hold_workspace
+from services.dashboards.view_reads import automatos_outcome, module_outcome, outline_only
+from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
+
+TRIAL_KEY = "trial"
+TRIES_WINDOW_SECONDS = 3600
+TOO_MANY_REQUESTS = 429
+SOURCE_NAMES = {KIND_TOOL: ("app", "action"), KIND_AUTOMATOS: ("read",), KIND_MODULE: ("module", "type")}
+
+TOO_MANY_TRIES = ("This workspace has tried {limit} feeds in the last hour, the most an hour allows. Try again "
+                  "later, or save the dashboard and let its feeds run.")
+
+
+def dashboard_sources(db: Session, caller: PageCaller, app: Optional[str] = None) -> Dict[str, Any]:
+    """What a dashboard can read, for a manager (403 otherwise): ``feeds.sources.list_sources`` for the caller's
+    workspace and role; with ``app``, its read-only actions. 422 with a sentence for an app not connected."""
+    check_manager(caller)
+    try:
+        return list_sources(db, caller.workspace_id, caller.role, app)
+    except FeedRefused as refused:
+        raise PageProblem(UNFIT, refused.message) from None
+
+
+def tried_details(feed: Feed) -> Dict[str, Any]:
+    """What the audit row of a trial names: the source's kind and its names, never a parameter or an answer."""
+    return {"kind": feed.kind, **{name: feed.source[name] for name in SOURCE_NAMES[feed.kind]}}
+
+
+def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
+    """The checks before a trial runs, then its audit row (module docstring, step 1). Does not commit."""
+    check_manager(caller)
+    hold_workspace(db, TRIALS_LOCK_NAMESPACE, caller.workspace_id)
+    limit = int(config.DASHBOARD_FEED_TRIES_PER_HOUR)
+    if acts_since(db, caller.workspace_id, FEED_TRIED, TRIES_WINDOW_SECONDS) >= limit:
+        raise PageProblem(TOO_MANY_REQUESTS, TOO_MANY_TRIES.format(limit=limit))
+    try:
+        feed = checked_feed(TRIAL_KEY, definition)
+    except FeedRefused as refused:
+        raise PageProblem(UNFIT, refused.message) from None
+    problem = feed_problem(db, caller.workspace_id, feed)
+    if problem is not None:
+        raise PageProblem(UNFIT, problem.message)
+    audit_workspace(db, caller, FEED_TRIED, tried_details(feed))
+    db.flush()
+    return feed
+
+
+def answer_of(outcome: FeedOutcome) -> Dict[str, Any]:
+    """A trial's answer: ``{"status", "data", "outline", "error", "took_ms", "keys_hidden"}``."""
+    return {"status": outcome.status, "data": outcome.data, "outline": outcome.outline, "error": outcome.error,
+            "took_ms": outcome.took_ms, "keys_hidden": outcome.keys_hidden}
+
+
+async def _outcome(feed: Feed, caller: PageCaller, db_work: DbWork, ctx: Optional[RequestContext],
+                   executor: Optional[Any], now: datetime) -> FeedOutcome:
+    """The admitted feed run once, as the caller, in the caller's workspace."""
+    if feed.kind == KIND_TOOL:
+        return await run_tool_feed(feed, caller.workspace_id, db_work=db_work, executor=executor, now=now,
+                                   with_outline=True)
+    if feed.kind == KIND_MODULE:
+        return await db_work(module_outcome, caller, feed, now, True)
+    if ctx is None:
+        return FeedOutcome(STATUS_OK, None, None, 0, outline_only(feed))
+    return await db_work(automatos_outcome, ctx, caller, feed, now, True)
+
+
+async def try_feed(caller: PageCaller, definition: Any, *, db_work: DbWork, ctx: Optional[RequestContext] = None,
+                   executor: Optional[Any] = None, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Run one feed definition once for ``caller`` and store nothing (module docstring).
+
+    ``db_work``: ``await db_work(fn, *args)`` runs ``fn(db, *args)`` off the event loop on the caller's session
+    and commits after it (rolling back when it raises), so the audit row is kept before the run. ``ctx``: the
+    request context, or None (Auto's tool): an automatos feed is then not run. ``executor``: the Composio executor
+    (``feed_run.default_executor()`` when None). Raises ``PageProblem`` (403, 422 or 429)."""
+    feed = await db_work(admit_trial, caller, definition)
+    outcome = await _outcome(feed, caller, db_work, ctx, executor, now or utc_now())
+    return answer_of(outcome)
+
+
+__all__ = [
+    "TOO_MANY_TRIES", "TRIAL_KEY", "admit_trial", "answer_of", "dashboard_sources", "tried_details", "try_feed",
+]

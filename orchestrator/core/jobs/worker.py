@@ -51,6 +51,7 @@ HANDLER_MODULES = (
     "services.connector_signals",  # connectors.process_webhook (PRD-295 S2.4)
     "services.connector_poller",  # connectors.poll_reconcile (PRD-295 S2.4)
     "services.sandbox.reaper",  # sandbox.reap_expired (PRD-296 S2.1)
+    "services.dashboards.feed_scheduler",  # dashboards.feeds (PRD-300 US-111)
 )
 MIN_POLL_SECONDS = 0.5  # a zero or negative JOBS_POLL_SECONDS would spin the loop
 WORKER_ROLE = "worker"
