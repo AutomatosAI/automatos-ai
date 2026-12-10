@@ -133,7 +133,7 @@ describe('folded shut until opened', () => {
     show(<AdvancedCard section="limits" isOperator />)
 
     expect(header()).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByTestId('card-summary')).toHaveTextContent('3 settings most installs never change')
+    expect(screen.getByTestId('card-summary')).toHaveTextContent('4 settings most installs never change')
     expect(api.read).not.toHaveBeenCalled()
 
     fireEvent.click(header())
