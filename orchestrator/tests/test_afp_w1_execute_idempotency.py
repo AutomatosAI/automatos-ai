@@ -2,7 +2,8 @@
 
 The key files one ticket per workspace. Repeating the request answers 200 with the run it started
 (``Idempotent-Replayed: true``); the same key on a different request is a 409; two requests racing
-on one key still file one ticket. Real database.
+on one key still file one ticket. A retry naming the agent by its public id replays the run too, and a
+public id not of the workspace is answered as an unknown integer id is. Real database.
 """
 from __future__ import annotations
 
@@ -130,6 +131,44 @@ def test_two_requests_racing_on_one_key_file_one_ticket(seeded, new_session, mon
     loser, response = _execute(new_session, ws, agent_id, "race-1")
     assert loser["task_id"] == winner["task_id"] and loser["replayed"] is True and response.status_code == 200
     assert len(looked) == 2 and _tickets(new_session, ws) == 1
+
+
+def _one(new_session, sql, **params):
+    s = new_session()
+    try:
+        return s.execute(text(sql), params).scalar()
+    finally:
+        s.close()
+
+
+def _refusal(new_session, ws, agent_ref, key):
+    with pytest.raises(HTTPException) as refused:
+        _execute(new_session, ws, agent_ref, key)
+    return refused.value.status_code, refused.value.detail
+
+
+def test_a_retry_by_public_id_replays_the_run_whichever_id_named_the_agent(seeded, new_session):
+    (ws, agent_id), _ = seeded
+    public_id = _one(new_session, "SELECT public_id FROM agents WHERE id = :a", a=agent_id)
+    first, _ = _execute(new_session, ws, public_id, "by-public-id")
+    again, response = _execute(new_session, ws, public_id, "by-public-id")
+    by_integer, _ = _execute(new_session, ws, agent_id, "by-public-id")
+    assert first["agent_id"] == agent_id and again["replayed"] is True and response.status_code == 200
+    assert again["task_id"] == by_integer["task_id"] == first["task_id"] and _tickets(new_session, ws) == 1
+
+
+@pytest.mark.parametrize("whose", ["unknown", "another workspace's"])
+def test_a_public_id_not_of_the_workspace_is_answered_as_an_unknown_integer(seeded, new_session, whose):
+    (ws, agent_id), (_, other_agent) = seeded
+    public_id = (uuid.uuid4() if whose == "unknown"
+                 else _one(new_session, "SELECT public_id FROM agents WHERE id = :a", a=other_agent))
+    unknown_integer = _one(new_session, "SELECT COALESCE(MAX(id), 0) + 1 FROM agents")
+    assert _refusal(new_session, ws, public_id, None) == _refusal(new_session, ws, unknown_integer, None) == (
+        404, "Agent not found")
+    _execute(new_session, ws, agent_id, "k-earlier")
+    under_the_key = _refusal(new_session, ws, unknown_integer, "k-earlier")
+    assert under_the_key[0] == 409 and _refusal(new_session, ws, public_id, "k-earlier") == under_the_key
+    assert _tickets(new_session, ws) == 1
 
 
 @pytest.mark.parametrize("key", ["", "has space", "tab\\there", "é", "x" * 256])

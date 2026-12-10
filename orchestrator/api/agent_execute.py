@@ -19,12 +19,17 @@ A signed-in member whose role grants ``agents:execute`` may call it, and so may 
 server key listing ``agents:execute`` (``core.auth.server_key_gate``, PRD-274 §5.2); the run is then
 the key's workspace's, and its ticket says a key filed it.
 
+``agent_id`` is the agent's integer id or its public id (``agents.public_id``, a UUID: the id a product's
+workspace answer names its agents by). A public id is resolved within the caller's workspace
+(``core.utils.agent_resolver``); one no agent of that workspace carries gets an unknown integer's answer.
+
 A plain ``def``: FastAPI runs it in its threadpool, off the event loop.
 """
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Callable, Dict, Optional
+from typing import Annotated, Any, Callable, Dict, Optional, Union
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -77,10 +82,27 @@ def _title(body: AgentRunRequest) -> str:
     return first_line[:TITLE_FROM_INPUT] or "Run"
 
 
-def _runnable_agent(db: Session, workspace_id: Any, agent_id: int) -> Any:
+def _agent_pk(db: Session, workspace_id: Any, agent_ref: Union[int, UUID]) -> Optional[int]:
+    """The integer id the path names. An integer is taken as it is, as before; a public id is resolved within the
+    caller's workspace, and one no agent of it carries is None, which no agent's id equals: the route then answers
+    as it does an unknown integer (404, or 409 under an earlier run's ``Idempotency-Key``)."""
+    from core.utils.agent_resolver import resolve_agent_id
+
+    if isinstance(agent_ref, int):
+        return agent_ref
+    try:
+        return resolve_agent_id(db, agent_ref, workspace_id)
+    except HTTPException as missing:
+        if missing.status_code != status.HTTP_404_NOT_FOUND:
+            raise
+        return None
+
+
+def _runnable_agent(db: Session, workspace_id: Any, agent_id: Optional[int]) -> Any:
     from core.models import Agent
 
-    agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first()
+    agent = None if agent_id is None else (
+        db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first())
     if agent is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
     if agent.status != "active":
@@ -89,7 +111,7 @@ def _runnable_agent(db: Session, workspace_id: Any, agent_id: int) -> Any:
 
 
 @router.post("/{agent_id}/execute", status_code=status.HTTP_202_ACCEPTED)
-def execute_agent(agent_id: int, body: AgentRunRequest, response: Response,
+def execute_agent(agent_id: Union[int, UUID], body: AgentRunRequest, response: Response,
                   idempotency_key: Annotated[Optional[str], Header(alias=IDEMPOTENCY_HEADER)] = None,
                   ctx: RequestContext = Depends(require_workspace_permission_or_server_key(
                       "agents:execute", AGENTS_EXECUTE)),
@@ -100,10 +122,11 @@ def execute_agent(agent_id: int, body: AgentRunRequest, response: Response,
 
     _checked_input(body.input)
     key = _checked_key(idempotency_key)
+    agent_pk = _agent_pk(db, ctx.workspace_id, agent_id)
     earlier = _earlier_run(db, ctx.workspace_id, key)
     if earlier is not None:
-        return _replayed(db, earlier, agent_id, body, response)
-    agent = _runnable_agent(db, ctx.workspace_id, agent_id)
+        return _replayed(db, earlier, agent_pk, body, response)
+    agent = _runnable_agent(db, ctx.workspace_id, agent_pk)
     attach = _callback(ctx.workspace_id, body.callback_url)
     columns = new_ticket_columns(db, ctx.workspace_id, {
         "title": _title(body), "raw_prompt": body.input, "assigned_agent_id": agent.id})
@@ -114,7 +137,7 @@ def execute_agent(agent_id: int, body: AgentRunRequest, response: Response,
         earlier = _earlier_run(db, ctx.workspace_id, key)
         if earlier is None:
             raise
-        return _replayed(db, earlier, agent_id, body, response)
+        return _replayed(db, earlier, agent_pk, body, response)
     return _answer(task, agent.name, body.callback_url)
 
 
@@ -156,8 +179,10 @@ def _earlier_run(db: Session, workspace_id: Any, key: Optional[str]) -> Any:
                     BoardTask.source_id == key).first())
 
 
-def _replayed(db: Session, task: Any, agent_id: int, body: AgentRunRequest, response: Response) -> Dict[str, Any]:
-    """The run an earlier request with this key started; a different request under the key is a 409."""
+def _replayed(db: Session, task: Any, agent_id: Optional[int], body: AgentRunRequest,
+              response: Response) -> Dict[str, Any]:
+    """The run an earlier request with this key started; a different request under the key is a 409. ``agent_id``
+    is the resolved integer id, so a retry by public id matches the run it started; None matches no run."""
     from core.models import Agent
     from core.models.run_callbacks import RunCallback
 

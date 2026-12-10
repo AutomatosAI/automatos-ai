@@ -18,7 +18,7 @@ A public key needs the origins it may be used from (``allowed_domains``), checke
 
 The answer names the roster's agents as they are in the workspace (``agents``: each one's public id,
 name and slug), on a find as on a create, so the product's server can name an agent to its key without a
-second call.
+second call: ``POST /api/agents/{agent_id}/execute`` and the chat turn's ``agentId`` both take the public id.
 """
 from __future__ import annotations
 

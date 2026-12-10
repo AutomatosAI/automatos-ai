@@ -178,7 +178,8 @@ The product's own routes (`orchestrator/api/products.py`), each called with the 
   each as `{"id": "<public id>", "name": "…", "slug": "…"}`, oldest first: the workspace's agents that carry one of
   the product's roster slugs (a slug is unique in a workspace). The id is the agent's public id (`agents.public_id`);
   the slug is the roster's own name for the agent, the same in every workspace the product makes. A row without a
-  public id is left out of the answer and logged.
+  public id is left out of the answer and logged. Both routes a key starts an agent on take that public id:
+  `POST /api/agents/{id}/execute` (which takes the integer id as well) and the chat turn's `agentId`.
 - `GET /api/products/{product_id}/workspaces` lists the product's workspaces; `DELETE …/{workspace_id}` closes
   one, and `POST …/{workspace_id}/restore` opens it again within its grace (decision 25).
 - `GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret` answers
@@ -287,7 +288,9 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
 ### Wave 1: headless access (built)
 
 - A real `POST /api/agents/{id}/execute`: the run is a board ticket assigned to the agent, answered at once with
-  its id (#1461), in place of the fixed response (§8-8). Its `input` is at most `agent_runs.input_max_chars`
+  its id (#1461), in place of the fixed response (§8-8). `{id}` is the agent's integer id or its public id
+  (`agents.public_id`), resolved within the caller's workspace; a public id of another workspace, or of none, is
+  answered as an unknown integer id is, and a retry by public id under an `Idempotency-Key` replays the run. Its `input` is at most `agent_runs.input_max_chars`
   characters, a setting of the install (Settings → Limits, Advanced; environment twin `AGENT_RUN_INPUT_MAX_CHARS`):
   20,000 unless set, held from 1,000 to 100,000 (`orchestrator/core/agent_run_input.py` says why). A longer input
   is the same 422 as before, naming the setting's number; it is never cut.
