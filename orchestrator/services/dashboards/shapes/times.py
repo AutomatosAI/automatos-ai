@@ -16,6 +16,7 @@ import math
 from datetime import datetime, timedelta
 from typing import Any, Dict, Mapping
 
+from services.dashboards.shapes.check_common import listed
 from services.dashboards.shapes.errors import ShapeRefused, shown
 from services.dashboards.shapes.values import as_utc
 
@@ -61,9 +62,9 @@ def checked_time_word(value: Any, *, where: str) -> Dict[str, Any]:
     if extra is not None:
         raise ShapeRefused(TIME_WORD_KEY.format(where=where, key=shown(extra)))
     if TIME_KEY not in value:
-        raise ShapeRefused(NO_TIME.format(where=where, words=", ".join(TIME_WORDS)))
+        raise ShapeRefused(NO_TIME.format(where=where, words=listed(TIME_WORDS)))
     if value[TIME_KEY] not in TIME_WORDS:
-        raise ShapeRefused(UNKNOWN_TIME.format(where=where, value=shown(value[TIME_KEY]), words=", ".join(TIME_WORDS)))
+        raise ShapeRefused(UNKNOWN_TIME.format(where=where, value=shown(value[TIME_KEY]), words=listed(TIME_WORDS)))
     checked: Dict[str, Any] = {TIME_KEY: value[TIME_KEY]}
     if OFFSET_KEY in value:
         checked[OFFSET_KEY] = _checked_offset(value[OFFSET_KEY], where)
@@ -75,7 +76,7 @@ def checked_time_word(value: Any, *, where: str) -> Dict[str, Any]:
 def _checked_format(value: Any, where: str) -> str:
     """``as``: one of ``TIME_FORMATS``."""
     if value not in TIME_FORMATS:
-        raise ShapeRefused(UNKNOWN_FORMAT.format(where=where, value=shown(value), formats=", ".join(TIME_FORMATS)))
+        raise ShapeRefused(UNKNOWN_FORMAT.format(where=where, value=shown(value), formats=listed(TIME_FORMATS)))
     return value
 
 
