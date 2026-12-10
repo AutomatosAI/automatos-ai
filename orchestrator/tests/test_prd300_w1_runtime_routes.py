@@ -255,7 +255,7 @@ def test_with_no_request_context_a_core_read_answers_its_declared_outline_and_is
     body = asyncio.run(try_feed(caller, BOARD, db_work=r.inline_work(db)))
 
     assert body == {"status": "ok", "data": None, "outline": NAMED_READS["board.stats"].outline, "error": None,
-                    "took_ms": 0}
+                    "took_ms": 0, "keys_hidden": False}
     assert len(_tried(db, ws)) == 1
 
 

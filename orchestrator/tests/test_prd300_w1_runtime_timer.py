@@ -130,7 +130,7 @@ def test_a_tick_claims_at_most_its_cap_oldest_first(db, owner, shop, monkeypatch
     for offset, dashboard_id in enumerate((first, second)):
         for row in r.rows(db, dashboard_id).values():
             row.next_run_at = MOMENT - timedelta(minutes=10 - offset)
-    db.commit()
+        db.commit()  # before rows() is asked again: it reads afresh and would drop these edits
 
     claimed = feed_claims.claim_due(db, MOMENT)
 
@@ -147,7 +147,7 @@ def _many_due(db, owner, shop, minutes_ago):
     for dashboard_id in made:
         for row in r.rows(db, dashboard_id).values():
             row.next_run_at = MOMENT - timedelta(minutes=minutes_ago)
-    db.commit()
+        db.commit()  # before rows() is asked again: it reads afresh and would drop these edits
     return made
 
 

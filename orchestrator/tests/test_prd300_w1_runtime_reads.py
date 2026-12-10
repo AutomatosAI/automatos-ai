@@ -144,7 +144,7 @@ def test_one_failing_feed_leaves_the_others_ok(db, ws, owner, monkeypatch):
     monkeypatch.setattr(activity, "get_board_stats", broken)
     states = _states(_read(db, owner[0], dashboard_id))
 
-    assert list(states) == ["board", "cost", "orders"]
+    assert sorted(states) == ["board", "cost", "orders"]  # a stored document keeps no order of its feeds
     assert (states["board"]["status"], states["board"]["data"], states["board"]["error"]) == (
         "failed", None, view_reads.READ_FAILED)
     assert (states["cost"]["status"], states["cost"]["data"]) == ("ok", {"value": 12.5})

@@ -107,7 +107,8 @@ def make(db, caller: PageCaller, feeds: Mapping[str, Any], audience: str = "work
 
 
 def rows(db, dashboard_id: Any) -> Dict[str, DashboardFeedValue]:
-    """The dashboard's feed rows, read afresh, by feed key."""
+    """The dashboard's feed rows, read afresh, by feed key. Reading afresh drops any edit of a row that is not
+    flushed yet (``expire_all``): commit the edits of one dashboard's rows before asking for another's."""
     db.expire_all()
     wanted = uuid.UUID(str(dashboard_id))
     found = db.query(DashboardFeedValue).filter(DashboardFeedValue.dashboard_id == wanted).all()
