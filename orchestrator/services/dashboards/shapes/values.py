@@ -76,10 +76,9 @@ def date_of(value: Any) -> Optional[datetime]:
         return _date_of_number(value)
     if isinstance(value, str) and len(value) <= DATE_TEXT_MAX_CHARS:
         try:
-            moment = datetime.fromisoformat(value)
-        except ValueError:
+            return as_utc(datetime.fromisoformat(value))
+        except (ValueError, OverflowError):
             return None
-        return as_utc(moment)
     return None
 
 
@@ -87,15 +86,16 @@ def _date_of_number(number: Number) -> Optional[datetime]:
     """Seconds since 1970 (milliseconds above ``MILLISECONDS_ABOVE``) as a moment in UTC, or None out of range."""
     if isinstance(number, float) and not math.isfinite(number):
         return None
-    seconds = number / MILLISECONDS_PER_SECOND if number > MILLISECONDS_ABOVE else number
     try:
+        seconds = number / MILLISECONDS_PER_SECOND if number > MILLISECONDS_ABOVE else number
         return datetime.fromtimestamp(seconds, tz=timezone.utc)
     except (OverflowError, OSError, ValueError):
         return None
 
 
 def as_utc(moment: datetime) -> datetime:
-    """``moment`` in UTC: a moment with no zone is taken to be in UTC already."""
+    """``moment`` in UTC: a moment with no zone is taken to be in UTC already. ``OverflowError`` when moving it to
+    UTC leaves the years a datetime holds (``0001-01-01T00:00:00+05:00``): ``date_of`` catches it."""
     if moment.tzinfo is None:
         return moment.replace(tzinfo=timezone.utc)
     return moment.astimezone(timezone.utc)
