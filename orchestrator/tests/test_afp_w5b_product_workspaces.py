@@ -180,9 +180,9 @@ def test_found_again_the_answer_names_the_roster_as_it_is_now(new_session, world
     s = new_session()
     s.execute(text("UPDATE agents SET name = 'Front desk (renamed)' WHERE workspace_id = CAST(:w AS uuid)"),
               {"w": first["workspace_id"]})
-    s.execute(text("INSERT INTO agents (name, agent_type, owner_type, workspace_id, slug) "
-                   "VALUES ('Own helper', 'custom', 'workspace', CAST(:w AS uuid), :slug)"),
-              {"w": first["workspace_id"], "slug": f"w5b-own-{uuid.uuid4().hex[:8]}"})
+    s.execute(text("INSERT INTO agents (name, agent_type, owner_type, workspace_id, slug, public_id) "
+                   "VALUES ('Own helper', 'custom', 'workspace', CAST(:w AS uuid), :slug, CAST(:p AS uuid))"),
+              {"w": first["workspace_id"], "slug": f"w5b-own-{uuid.uuid4().hex[:8]}", "p": str(uuid.uuid4())})
     s.commit()
     s.close()
     again = _find(client, product)
@@ -192,8 +192,7 @@ def test_found_again_the_answer_names_the_roster_as_it_is_now(new_session, world
 
 
 class _Rows:
-    """A session whose one query answers ``rows``: the database holds ``agents.public_id`` NOT NULL
-    (migration ``agents_public_id_default``), so a row without one can only be handed in."""
+    """A session whose one query answers ``rows``, so the test needs no agent rows of its own."""
 
     def __init__(self, rows):
         self._rows = tuple(rows)

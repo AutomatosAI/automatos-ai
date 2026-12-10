@@ -49,9 +49,10 @@ def seeded(new_session):
     agents = []
     for ws in workspaces:
         s.execute(text("INSERT INTO workspaces (id, name) VALUES (CAST(:id AS uuid), 'w1-idempotency')"), {"id": ws})
-        agents.append(s.execute(text("INSERT INTO agents (name, agent_type, workspace_id, status) "
-                                     "VALUES ('Billing', 'custom', CAST(:w AS uuid), 'active') RETURNING id"),
-                                {"w": ws}).scalar())
+        # A public id as every agent has one: the model's default is Python-side, so raw SQL must give it.
+        agents.append(s.execute(text("INSERT INTO agents (name, agent_type, workspace_id, status, public_id) "
+                                     "VALUES ('Billing', 'custom', CAST(:w AS uuid), 'active', CAST(:p AS uuid)) "
+                                     "RETURNING id"), {"w": ws, "p": str(uuid.uuid4())}).scalar())
     s.commit()
     s.close()
     yield list(zip(workspaces, agents))
@@ -141,6 +142,13 @@ def _one(new_session, sql, **params):
         s.close()
 
 
+def _public_id(new_session, agent_id):
+    """The agent's public id, as the route's path gives it (a UUID); a missing one fails here, not in the route."""
+    found = _one(new_session, "SELECT public_id FROM agents WHERE id = :a", a=agent_id)
+    assert found is not None, "the seeded agent has no public id"
+    return uuid.UUID(str(found))
+
+
 def _refusal(new_session, ws, agent_ref, key):
     with pytest.raises(HTTPException) as refused:
         _execute(new_session, ws, agent_ref, key)
@@ -149,7 +157,7 @@ def _refusal(new_session, ws, agent_ref, key):
 
 def test_a_retry_by_public_id_replays_the_run_whichever_id_named_the_agent(seeded, new_session):
     (ws, agent_id), _ = seeded
-    public_id = _one(new_session, "SELECT public_id FROM agents WHERE id = :a", a=agent_id)
+    public_id = _public_id(new_session, agent_id)
     first, _ = _execute(new_session, ws, public_id, "by-public-id")
     again, response = _execute(new_session, ws, public_id, "by-public-id")
     by_integer, _ = _execute(new_session, ws, agent_id, "by-public-id")
@@ -160,8 +168,7 @@ def test_a_retry_by_public_id_replays_the_run_whichever_id_named_the_agent(seede
 @pytest.mark.parametrize("whose", ["unknown", "another workspace's"])
 def test_a_public_id_not_of_the_workspace_is_answered_as_an_unknown_integer(seeded, new_session, whose):
     (ws, agent_id), (_, other_agent) = seeded
-    public_id = (uuid.uuid4() if whose == "unknown"
-                 else _one(new_session, "SELECT public_id FROM agents WHERE id = :a", a=other_agent))
+    public_id = uuid.uuid4() if whose == "unknown" else _public_id(new_session, other_agent)
     unknown_integer = _one(new_session, "SELECT COALESCE(MAX(id), 0) + 1 FROM agents")
     assert _refusal(new_session, ws, public_id, None) == _refusal(new_session, ws, unknown_integer, None) == (
         404, "Agent not found")
