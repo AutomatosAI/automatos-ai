@@ -175,8 +175,10 @@ The product's own routes (`orchestrator/api/products.py`), each called with the 
 - `POST /api/products/{product_id}/workspaces` finds or creates a customer's workspace by `external_id`: 201
   when created, 200 when found. Both answers carry `workspace_id`, `name`, `external_id`, `api_key` (once),
   `key_minted`, `agents_installed`, `is_new`, and `agents`: the roster's agents as they are in that workspace,
-  each as `{"id": "<public id>", "name": "…"}`, oldest first. The id is the agent's public id, the one a key
-  names an agent by.
+  each as `{"id": "<public id>", "name": "…", "slug": "…"}`, oldest first: the workspace's agents that carry one of
+  the product's roster slugs (a slug is unique in a workspace). The id is the agent's public id (`agents.public_id`);
+  the slug is the roster's own name for the agent, the same in every workspace the product makes. A row without a
+  public id is left out of the answer and logged.
 - `GET /api/products/{product_id}/workspaces` lists the product's workspaces; `DELETE …/{workspace_id}` closes
   one, and `POST …/{workspace_id}/restore` opens it again within its grace (decision 25).
 - `GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret` answers

@@ -3,7 +3,8 @@
 ``POST /api/products/{id}/workspaces`` with the product's key: a new workspace (201) carries the product and the
 customer's external id, starts with the product's roster and gets a key of the product's type and scopes; found
 again (200), it is the same workspace, seeded once, and gets a new key only when the product doesn't reuse keys.
-Both answers name the roster's agents as they are in the workspace, by public id and name.
+Both answers name the roster's agents as they are in the workspace, by public id, name and slug; a row with no
+public id is left out, with one warning.
 A product never reaches another's workspace, a closed workspace isn't reopened (409), a public key needs its
 origins (422, nothing written), and two requests creating one workspace at once end with one.
 """
@@ -150,10 +151,10 @@ def test_a_new_workspace_carries_the_product_its_roster_and_a_key(new_session, w
 
 
 def _roster_in(new_session, workspace_id):
-    """The workspace's agents as the answer names them: public id and name, oldest first."""
-    rows = _row(new_session, "SELECT public_id, name FROM agents WHERE workspace_id = CAST(:w AS uuid) ORDER BY id",
-                w=workspace_id)
-    return [{"id": str(public_id), "name": name} for public_id, name in rows]
+    """The workspace's agents as the answer names them: public id, name and slug, oldest first."""
+    rows = _row(new_session, "SELECT public_id, name, slug FROM agents WHERE workspace_id = CAST(:w AS uuid) "
+                             "ORDER BY id", w=workspace_id)
+    return [{"id": str(public_id), "name": name, "slug": slug} for public_id, name, slug in rows]
 
 
 def test_a_new_workspace_names_its_roster_agents_by_public_id(new_session, world):
@@ -161,6 +162,7 @@ def test_a_new_workspace_names_its_roster_agents_by_public_id(new_session, world
     assert body["agents"] == _roster_in(new_session, body["workspace_id"])
     [agent] = body["agents"]
     assert agent["name"] == "Front desk" and str(uuid.UUID(agent["id"])) == agent["id"]
+    assert agent["slug"] == world.agent
 
 
 def test_found_again_it_is_the_same_workspace_seeded_once_and_keeps_its_key(new_session, world):
@@ -185,7 +187,40 @@ def test_found_again_the_answer_names_the_roster_as_it_is_now(new_session, world
     s.close()
     again = _find(client, product)
     assert again.status_code == 200
-    assert again.json()["agents"] == [{"id": first["agents"][0]["id"], "name": "Front desk (renamed)"}]
+    assert again.json()["agents"] == [{"id": first["agents"][0]["id"], "name": "Front desk (renamed)",
+                                       "slug": world.agent}]
+
+
+class _Rows:
+    """A session whose one query answers ``rows``: the database holds ``agents.public_id`` NOT NULL
+    (migration ``agents_public_id_default``), so a row without one can only be handed in."""
+
+    def __init__(self, rows):
+        self._rows = tuple(rows)
+
+    def query(self, *columns):
+        return self
+
+    def filter(self, *conditions):
+        return self
+
+    def order_by(self, *columns):
+        return self
+
+    def all(self):
+        return list(self._rows)
+
+
+def test_a_roster_agent_without_a_public_id_is_left_out_with_one_warning(caplog):
+    named = uuid.uuid4()
+    rows = [(named, "Front desk", "desk"), (None, "Billing", "billing"), (None, "Returns", "returns")]
+    roster = SimpleNamespace(agent_slugs=["desk", "billing", "returns"], ops_manager_slug=None)
+    with caplog.at_level("WARNING", logger=product_workspaces.logger.name):
+        agents = product_workspaces.roster_agents(_Rows(rows), uuid.uuid4(), roster)
+    assert agents == [{"id": str(named), "name": "Front desk", "slug": "desk"}]
+    assert "None" not in str(agents)
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "2 roster agent(s) without a public id" in warnings[0].getMessage()
 
 
 def test_a_product_that_doesnt_reuse_keys_gets_a_new_one_on_every_find(new_session, world):
