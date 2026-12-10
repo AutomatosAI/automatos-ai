@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { latestStepResults, summariseStepRuns } from '../step-runs'
+import { latestStepResults, ordersAreNumeric, stepRunsInOrder, summariseStepRuns } from '../step-runs'
 import type { ReviewedStepResult, StepReview } from '../types'
 
 interface Result extends ReviewedStepResult {
@@ -65,5 +65,22 @@ describe('a run whose review sent the work back once', () => {
     summariseStepRuns(results)
     latestStepResults(results)
     expect(results).toEqual(unchanged)
+  })
+})
+
+describe('merging by order only when every result has one', () => {
+  it('all numeric orders with a repeat: the latest per order', () => {
+    const results = [result(1, { output_preview: 'first' }), result(2), result(1, { output_preview: 'second', review_round: 1 })]
+    expect(ordersAreNumeric(results)).toBe(true)
+    expect(latestStepResults(results)).toEqual([results[2], results[1]])
+    expect(stepRunsInOrder(results).map((step) => step.runs)).toEqual([2, 1])
+  })
+  it('any result without a numeric order: the list back unchanged, one entry per result', () => {
+    const noOrder = { status: 'success', output_preview: 'old run' } as unknown as Result
+    const textOrder = { order: '2', status: 'failed' } as unknown as Result
+    const results = [noOrder, result(1), noOrder, textOrder]
+    expect(ordersAreNumeric(results)).toBe(false)
+    expect(latestStepResults(results)).toEqual(results)
+    expect(stepRunsInOrder(results).map((step) => step.runs)).toEqual([1, 1, 1, 1])
   })
 })

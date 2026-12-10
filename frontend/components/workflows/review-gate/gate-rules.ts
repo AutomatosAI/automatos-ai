@@ -21,7 +21,7 @@ export interface GateRuleStep {
 }
 
 /** True unless the step is a document step, which runs no agent. */
-export function isAgentStep(step: { order: number; type?: string }): boolean {
+export function isAgentStep(step: { type?: string }): boolean {
   return step.type !== DOCUMENT_STEP_TYPE
 }
 

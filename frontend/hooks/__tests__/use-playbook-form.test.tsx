@@ -21,7 +21,7 @@ vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), succe
 
 import { toast } from 'sonner'
 import { formStepsFromApi, usePlaybookForm, type ApiPlaybookStep } from '@/hooks/use-playbook-form'
-import { regateAfterEdit } from '@/components/workflows/review-gate/gate-rules'
+import { defaultGate, gateTargets, regateAfterEdit } from '@/components/workflows/review-gate/gate-rules'
 
 const ADDRESS = 'custom-14896903'
 const CAPTIONS = 'Write the two Instagram captions for this week.'
@@ -175,6 +175,25 @@ describe('a review gate in the editor', () => {
     expect(toast.error).toHaveBeenCalledWith('Validation Error', {
       description: expect.stringMatching(/^Step 1: .*earlier agent step/),
     })
+  })
+
+  it('with a document step at 2, the gate on step 3 can send the work back to step 1 only', () => {
+    const steps = formStepsFromApi([
+      GATED[0],
+      { step_id: 'doc', order: 2, type: 'generate_document' },
+      { step_id: 's3', order: 3, agent_id: 325, prompt_template: REVIEW, error_handling: 'stop' },
+    ])
+    expect(steps[1].type).toBe('generate_document')
+    expect(steps[0]).not.toHaveProperty('type')
+    expect(gateTargets(steps, steps[2]).map((s) => s.order)).toEqual([1])
+    expect(gateTargets(steps, steps[1])).toEqual([])
+    expect(defaultGate(steps, 2)).toEqual({ send_back_to: 1, max_loops: 2 })
+  })
+
+  it('a step made in the form sends no type key', async () => {
+    const body = await saved(inTheEditor())
+    expect(body.steps[0]).not.toHaveProperty('type')
+    expect(body.template_definition.steps[0]).not.toHaveProperty('type')
   })
 
   it("a gate the server refuses shows the server's words", async () => {

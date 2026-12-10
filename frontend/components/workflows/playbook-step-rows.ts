@@ -4,7 +4,7 @@
  * row also carries how many times it ran and each review round. Pure.
  */
 import type { PlaybookStepResult } from './playbook-step-progress'
-import { summariseStepRuns } from './review-gate/step-runs'
+import { stepRunsInOrder, summariseStepRuns } from './review-gate/step-runs'
 import type { StepReview } from './review-gate/types'
 
 export type PlaybookRunStatus = 'pending' | 'running' | 'completed' | 'failed'
@@ -73,12 +73,11 @@ export function buildStepRows({ totalSteps, steps, stepResults, currentStep, sta
 /**
  * The run's progress, 0 to 100: the share of steps whose latest result succeeded. A step that
  * ran three times counts once, so a run that loops never passes 100%; a run with no repeats
- * gives what it always gave.
+ * gives what it always gave, and so do results with no numeric order (each counts, as before).
  */
 export function progressPercent(stepResults: readonly PlaybookStepResult[], totalSteps: number, status: PlaybookRunStatus): number {
   if (status === 'completed') return 100
   if (!(totalSteps > 0)) return 0
-  const succeeded = Array.from(summariseStepRuns(stepResults).values())
-    .filter((step) => step.latest.status === 'success').length
+  const succeeded = stepRunsInOrder(stepResults).filter((step) => step.latest.status === 'success').length
   return Math.min(100, Math.round((succeeded / totalSteps) * 100))
 }

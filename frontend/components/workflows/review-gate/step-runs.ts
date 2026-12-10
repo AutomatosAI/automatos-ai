@@ -35,9 +35,28 @@ export function summariseStepRuns<R extends RunResult>(results: readonly R[]): M
   return byOrder
 }
 
-/** Each step's latest result, one per step, by order. */
+/** True when every result names its step by a numeric order. Results of very old runs may not. */
+export function ordersAreNumeric(results: readonly { order: unknown }[]): boolean {
+  return results.every((result) => typeof result.order === 'number' && Number.isFinite(result.order))
+}
+
+/**
+ * The entries a run view lists. When every result has a numeric order: one per step, its latest
+ * result, by order. Otherwise nothing is merged: one entry per result, in list order, as before.
+ */
+export function stepRunsInOrder<R extends RunResult>(results: readonly R[]): StepRuns<R>[] {
+  if (!ordersAreNumeric(results)) {
+    return results.map((result) => ({
+      order: result.order,
+      latest: result,
+      runs: 1,
+      rounds: result.review ? [result.review] : [],
+    }))
+  }
+  return Array.from(summariseStepRuns(results).values()).sort((a, b) => a.order - b.order)
+}
+
+/** The results a run view lists: each step's latest when every order is numeric, else all of them in list order. */
 export function latestStepResults<R extends RunResult>(results: readonly R[]): R[] {
-  return Array.from(summariseStepRuns(results).values())
-    .sort((a, b) => a.order - b.order)
-    .map((step) => step.latest)
+  return stepRunsInOrder(results).map((step) => step.latest)
 }

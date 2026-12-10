@@ -17,10 +17,15 @@ export interface ApiPlaybookStep {
   pass_to?: string
   error_handling?: string
   pre_exec?: string
+  /** Set only on a step that is not an agent step, such as `generate_document`. */
+  type?: string
   review_gate?: ReviewGate | null
 }
 
-/** One form step in the API's shape. A step with no review gate sends no `review_gate` key (PRD-298). */
+/**
+ * One form step in the API's shape. A step with no review gate sends no `review_gate` key (PRD-298),
+ * and only a loaded step that had a `type` sends one back: a step made in the form has none.
+ */
 function apiStepOf(step: PlaybookFormStep, index: number) {
   return {
     step_id: step.step_id || `step-${index + 1}`,
@@ -31,6 +36,7 @@ function apiStepOf(step: PlaybookFormStep, index: number) {
     ...(step.pre_exec ? { pre_exec: step.pre_exec } : {}),
     error_handling: step.error_handling || 'stop',
     ...(step.review_gate ? { review_gate: toApiGate(step.review_gate) } : {}),
+    ...(step.type ? { type: step.type } : {}),
   }
 }
 
@@ -45,6 +51,7 @@ function definitionStepOf(s: ReturnType<typeof apiStepOf>) {
     ...(s.pass_to ? { pass_to: s.pass_to } : {}),
     ...(s.pre_exec ? { pre_exec: s.pre_exec } : {}),
     ...(s.review_gate ? { review_gate: s.review_gate } : {}),
+    ...(s.type ? { type: s.type } : {}),
   }
 }
 
@@ -59,6 +66,7 @@ export function formStepsFromApi(steps: readonly ApiPlaybookStep[] | null | unde
     error_handling: step.error_handling || 'stop',
     pre_exec: step.pre_exec || '',
     ...(step.review_gate ? { review_gate: toApiGate(step.review_gate) } : {}),
+    ...(step.type ? { type: step.type } : {}),
   }))
 }
 

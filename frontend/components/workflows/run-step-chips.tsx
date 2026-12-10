@@ -1,7 +1,7 @@
 'use client'
 
 import { Activity, AlertTriangle, CheckCircle, Clock } from 'lucide-react'
-import { summariseStepRuns } from './review-gate/step-runs'
+import { stepRunsInOrder } from './review-gate/step-runs'
 import { RunCount } from './review-gate/review-rounds'
 import type { ReviewedStepResult } from './review-gate/types'
 
@@ -28,17 +28,18 @@ function ChipIcon({ status }: { status: string }) {
 
 /**
  * A run card's step preview: one chip per step with its latest result. PRD-298: a step a review
- * gate sent back appears once, with how many times it ran.
+ * gate sent back appears once, with how many times it ran. Results with no numeric order (very old
+ * runs) are not merged: one chip each, in list order.
  */
 export function RunStepChips({ results }: { results: readonly RunStepChipResult[] }) {
   if (results.length === 0) return null
-  const steps = Array.from(summariseStepRuns(results).values()).sort((a, b) => a.order - b.order)
+  const steps = stepRunsInOrder(results)
   return (
     <div className="mt-3 pt-3 border-t border-border/30">
       <div className="flex gap-2 flex-wrap">
-        {steps.map(({ order, latest, runs }) => (
+        {steps.map(({ latest, runs }, i) => (
           <div
-            key={order}
+            key={i}
             className={`flex items-center gap-1 text-xs px-2 py-1 rounded-md ${CHIP_TONES[latest.status] ?? 'bg-secondary/50 text-muted-foreground'}`}
           >
             <ChipIcon status={latest.status} />

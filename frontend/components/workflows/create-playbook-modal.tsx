@@ -45,6 +45,8 @@ export interface PlaybookFormValues {
     pass_to?: string
     error_handling: string
     pre_exec?: string
+    /** As loaded: set only on a step that is not an agent step (`generate_document`); a new step has none. */
+    type?: string
     /** PRD-298: absent when the step has no review gate. */
     review_gate?: ReviewGate
   }>

@@ -64,15 +64,17 @@ export function ErrorHandlingField({ index }: { index: number }) {
   const step = steps[index]
   if (!step) return null
   const gated = Boolean(step.review_gate)
+  const fieldId = `error-handling-${step.step_id}`
   const choose = (value: string) =>
     methods.setValue('steps', steps.map((s, i) => (i === index ? { ...s, error_handling: value } : s)))
   return (
     <div>
-      <Label htmlFor={`error-handling-${step.step_id}`} className="text-xs text-muted-foreground">Error Handling</Label>
+      <Label htmlFor={fieldId} className="text-xs text-muted-foreground">Error Handling</Label>
       <select
-        id={`error-handling-${step.step_id}`}
+        id={fieldId}
         value={step.error_handling}
         onChange={(e) => choose(e.target.value)}
+        aria-describedby={gated ? `${fieldId}-gate` : undefined}
         className={SELECT_CLASS}
       >
         {ERROR_HANDLING_OPTIONS.map((opt) => (
@@ -81,6 +83,11 @@ export function ErrorHandlingField({ index }: { index: number }) {
           </option>
         ))}
       </select>
+      {gated && (
+        <p id={`${fieldId}-gate`} className="text-[10px] text-muted-foreground mt-1">
+          &quot;Skip Step&quot; is off while this step has a review gate: a review that fails to run must stop the run.
+        </p>
+      )}
     </div>
   )
 }
@@ -139,13 +146,14 @@ export function ReviewGateControl({ index, agents }: { index: number; agents: re
   const blockedBySkip = !gate && step.error_handling === SKIP_ERROR_HANDLING
   const setGate = (next: ReviewGate | undefined) => methods.setValue('steps', withGate(steps, index, next))
   const idBase = `review-gate-${step.step_id}`
+  const describedBy = blockedBySkip ? `${idBase}-help ${idBase}-skip` : `${idBase}-help`
 
   return (
     <div className="space-y-2 pt-1">
       <div className="flex items-start justify-between gap-3">
         <div>
           <Label htmlFor={idBase} className="text-xs text-muted-foreground">Review gate</Label>
-          <p className="text-[10px] text-muted-foreground mt-1">
+          <p id={`${idBase}-help`} className="text-[10px] text-muted-foreground mt-1">
             If this step asks for changes, the work goes back to the chosen step with its findings. After the last
             time, the run stops and asks you.
           </p>
@@ -154,11 +162,12 @@ export function ReviewGateControl({ index, agents }: { index: number; agents: re
           id={idBase}
           checked={Boolean(gate)}
           disabled={blockedBySkip}
+          aria-describedby={describedBy}
           onCheckedChange={(on) => setGate(on ? defaultGate(steps, index) : undefined)}
         />
       </div>
       {blockedBySkip && (
-        <p className="text-[10px] text-muted-foreground">
+        <p id={`${idBase}-skip`} className="text-[10px] text-muted-foreground">
           Not available with &quot;Skip Step&quot; error handling: a review that fails to run must stop the run.
         </p>
       )}

@@ -58,6 +58,16 @@ describe('a run whose review sent the work back', () => {
     expect(progressPercent(results, 2, 'running')).toBe(100)
     expect(progressPercent([...results, result(1)], 3, 'running')).toBe(67)
   })
+  it('a step re-run with review_round and no review shows its run count and no verdict rounds', () => {
+    const redone = [result(1), result(2, { review: changes }), result(1, { review_round: 1, output_preview: 'redone' })]
+    const rows = buildStepRows({ totalSteps: 2, steps, stepResults: redone, currentStep: 2, status: 'running' })
+    expect(rows[0]).toMatchObject({ runs: 2, rounds: [] })
+    expect(rows[0].result?.output_preview).toBe('redone')
+  })
+  it('counts every result with no numeric order, as before', () => {
+    const old = [{ ...result(1), order: undefined }, { ...result(2), order: undefined }] as unknown as PlaybookStepResult[]
+    expect(progressPercent(old, 3, 'running')).toBe(67)
+  })
   it('counts a step by its latest result', () => {
     const redoFailed = [result(1), result(2, { review: changes }), result(1, { status: 'failed', review_round: 1 })]
     expect(progressPercent(redoFailed, 2, 'failed')).toBe(50)

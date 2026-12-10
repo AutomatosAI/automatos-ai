@@ -55,6 +55,18 @@ describe('the review gate in the step builder', () => {
     render(<Builder steps={[step(1), step(2)]} index={0} />)
     expect(screen.queryByRole('switch')).toBeNull()
     expect(screen.getByLabelText('Error Handling')).toBeInTheDocument()
+    expect(screen.queryByText(/is off while this step has a review gate/)).toBeNull()
+  })
+
+  it('is not offered on a document step, and a document step is never a target', () => {
+    const steps = [step(1), step(2, { type: 'generate_document', agent_id: '' }), step(3), step(4)]
+    const { unmount } = render(<Builder steps={steps} index={1} />)
+    expect(screen.queryByRole('switch')).toBeNull()
+    unmount()
+    render(<Builder steps={steps} index={3} />)
+    fireEvent.click(theSwitch())
+    expect(stepsNow()[3].review_gate).toEqual({ send_back_to: 3, max_loops: 2 })
+    expect(screen.getAllByRole('option', { name: /^Step \d/ }).map((o) => o.textContent)).toEqual(['Step 1 (Writer)', 'Step 3 (Writer)'])
   })
 
   it('switched on, sends the work back to the nearest earlier step, 2 times', () => {
@@ -87,11 +99,14 @@ describe('the review gate in the step builder', () => {
     render(<Builder steps={[step(1), step(2, { error_handling: 'skip' })]} index={1} />)
     expect(theSwitch()).toBeDisabled()
     expect(screen.getByText(/Not available with "Skip Step" error handling/)).toBeInTheDocument()
+    expect(theSwitch()).toHaveAccessibleDescription(/the work goes back to the chosen step.*Not available with "Skip Step"/)
   })
 
   it('while on, "Skip Step" cannot be chosen as the error handling', () => {
     render(<Builder steps={[step(1), step(2, { review_gate: { send_back_to: 1 } })]} index={1} />)
     expect(screen.getByRole('option', { name: 'Skip Step' })).toBeDisabled()
     expect(screen.getByRole('option', { name: 'Retry Step' })).not.toBeDisabled()
+    expect(screen.getByLabelText('Error Handling')).toHaveAccessibleDescription(/"Skip Step" is off while this step has a review gate/)
+    expect(theSwitch()).toHaveAccessibleDescription(/^If this step asks for changes/)
   })
 })
