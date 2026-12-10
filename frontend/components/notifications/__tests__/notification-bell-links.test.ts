@@ -40,6 +40,7 @@ const BACKEND_NOTIFICATION_LINK_TYPES = [
   'social_posted', // PRD-251C US-C403: plan_notify.notify_weekly_note (the weekly note)
   'content_report', // PRD-266 US-016a: services/content_reports/service.py (the owner's notice)
   'chat', // PRD-266 US-012b: services/notification_events/auto_message.py (Auto messaged you)
+  'room', // Issue #1806: services/notification_events/room_mention.py (room @mention)
   'suggestion', // PRD-268 US-C08a: services/proactive/delivery.py (suggestion_ready)
   'app_connection', // PRD-286 US-505: core/composio/expiry_notice.py (a sign-in expired; link_id = the app, lower case)
   'model_key', // PRD-287 US-406: core/llm/model_notice.py (a key in use stopped working; link_id = the provider)
@@ -91,6 +92,13 @@ describe('PRD-227 US-003 — bell deep-link drift guard', () => {
       '/chat?chatId=0d9f2c51-7a43-4b8e-9c61-2e5f7a1b3c4d',
     )
     expect(linkFor(row('chat'))).toBe('/chat')
+  })
+
+  it('Issue #1806: a room mention opens that room via /rooms?room=<id>, or /rooms without one', () => {
+    expect(linkFor(row('room', '0d9f2c51-7a43-4b8e-9c61-2e5f7a1b3c4d'))).toBe(
+      '/rooms?room=0d9f2c51-7a43-4b8e-9c61-2e5f7a1b3c4d',
+    )
+    expect(linkFor(row('room'))).toBe('/rooms')
   })
 
   it('PRD-286 US-505: an expired sign-in opens that app on Tools & Integrations', () => {

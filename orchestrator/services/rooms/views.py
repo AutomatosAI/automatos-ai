@@ -111,14 +111,14 @@ def room_view(room: Any, roster: Roster, my_role: Optional[str], my_muted: bool 
 
 
 def room_summary(room: Any, my_role: str, members: Sequence[Any], last: Optional[Dict[str, Any]],
-                 my_muted: bool = False, *, kind_label: str) -> Dict[str, Any]:
-    """A room in the caller's list: its counts (of ``members``, shown memberships), latest message and its kind's
-    label (``kind_label``)."""
+                 my_muted: bool = False, *, kind_label: str, unread_count: int = 0) -> Dict[str, Any]:
+    """A room in the caller's list: its counts (of ``members``, shown memberships), latest message, unread
+    count and its kind's label (``kind_label``)."""
     agents = sum(1 for row in members if row.agent_id is not None)
     return {
         "id": str(room.id), "title": room.title, "roomKind": room.room_kind, "roomKindLabel": kind_label,
         "createdAt": utc_iso(room.created_at), "updatedAt": utc_iso(room.updated_at), "myRole": my_role,
-        "myMuted": bool(my_muted),
+        "myMuted": bool(my_muted), "unreadCount": int(unread_count),
         **_counts(len(members) - agents, agents), "lastMessage": last,
     }
 

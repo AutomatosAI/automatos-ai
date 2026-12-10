@@ -14,6 +14,7 @@ room's members, leaving, renaming and deleting are ``api/rooms_members.py``. Wha
 | ``GET /api/rooms/replies?agent_id=&limit=&before=`` | ``rooms:read`` | one agent's replies, from the caller's rooms only (PRD-291 US-307) |
 | ``GET /api/rooms/{room_id}`` | ``rooms:read`` + member | the room, its members, the caller's role, whether they muted it |
 | ``GET /api/rooms/{room_id}/messages`` | ``rooms:read`` + member | messages, paged back by ``before`` |
+| ``POST /api/rooms/{room_id}/read`` | ``rooms:read`` + member | advance the caller's ``last_read_at`` watermark monotonically |
 | ``POST /api/rooms/{room_id}/messages`` | ``rooms:post`` + room owner or member | post (201); mentioned agents answer (a stream, ``api/rooms_turns.py``); mentioned people are pushed |
 | ``POST /api/rooms/{room_id}/cancel`` | ``rooms:post`` + the post's asker or the room's owner | stop one post's turns |
 
@@ -38,6 +39,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER
+from core.utils.timestamps import utc_iso
 from services.board_events import notify_room_event
 from services.notification_events import room_mention
 from services.rooms import manage, reads
@@ -47,7 +49,7 @@ from services.rooms.access import room_for_member
 from services.rooms.ask_views import AskCursorRefused, agent_asks_page
 from services.rooms.audit import RoomNotSaved
 from services.rooms.eligibility import JoinRefused
-from services.rooms.members import MemberRefused
+from services.rooms.members import MemberRefused, mark_read
 from services.rooms.mentions import MentionRefused, room_mentions
 from services.rooms.messages import RoomMessageRefused, save_room_message
 from services.rooms.reply_views import ReplyCursorRefused, agent_replies_page
@@ -203,6 +205,19 @@ def get_room_messages(
         return reads.messages_page(db, opened.room, before=before, limit=limit)
     except reads.CursorRefused as refused:
         raise refusal(refused) from None
+
+
+@router.post("/{room_id}/read")
+def mark_room_read(
+    room_id: str,
+    ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Advance the caller's read watermark (``last_read_at``) for this room monotonically; 404 for a non-member."""
+    opened = room_for_member(db, ctx, room_id)
+    read_at = mark_read(db, opened.member)
+    db.commit()
+    return {"roomId": str(opened.room.id), "lastReadAt": utc_iso(read_at)}
 
 
 def _poster(db: Session, ctx: RequestContext, room_id: str) -> Any:

@@ -57,3 +57,23 @@ describe('roomKindLabel', () => {
     expect(roomKindLabel({ roomKind: 'channel' })).toBe('Channel')
   })
 })
+
+describe('RoomListItem unread badge (Issue #1806)', () => {
+  it('shows the persisted unreadCount badge when inactive and hides it when active', () => {
+    render(<RoomListItem room={summary({ unreadCount: 3 })} active={false} unread={false} onOpen={vi.fn()} />)
+    expect(screen.getByLabelText('3 unread')).toHaveTextContent('3')
+
+    cleanup()
+    render(<RoomListItem room={summary({ unreadCount: 3 })} active={true} unread={false} onOpen={vi.fn()} />)
+    expect(screen.queryByLabelText('3 unread')).toBeNull()
+  })
+
+  it('caps large unread counts at 99+ and falls back to the unread dot for live-only events', () => {
+    render(<RoomListItem room={summary({ unreadCount: 120 })} active={false} unread={false} onOpen={vi.fn()} />)
+    expect(screen.getByLabelText('120 unread')).toHaveTextContent('99+')
+
+    cleanup()
+    render(<RoomListItem room={summary({ unreadCount: 0 })} active={false} unread={true} onOpen={vi.fn()} />)
+    expect(screen.getByRole('img', { name: 'Unread' })).toBeTruthy()
+  })
+})

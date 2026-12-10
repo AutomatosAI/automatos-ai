@@ -267,7 +267,11 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd294_w1_prompt_changes_20261205 — the tables of prompt test cases and test runs
 # 2026-12-05 (PRD-294 Wave 3): prd294_w3_harness_target_slug_20261205 chains onto
 # prd294_w2_test_cases_20261205 — a HARNESS change can name the stored prompt it targets
-EXPECTED_HEAD = "prd297_w3_room_kind_crews_20261210"
+# 2026-12-10 (PRD-297 Wave 3 US-301): prd297_w3_room_kind_crews_20261210 chains onto
+# prd296_w2_sandbox_sessions_20261206 — workspace_room_kind_crews table.
+# 2026-12-10 (Issue #1806): rooms_member_last_read_at_20261210 chains onto
+# prd297_w3_room_kind_crews_20261210 — chat_members.last_read_at (nullable TIMESTAMPTZ).
+EXPECTED_HEAD = "rooms_member_last_read_at_20261210"
 
 
 def _literal(node: ast.AST):

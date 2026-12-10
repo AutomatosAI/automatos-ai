@@ -140,6 +140,10 @@ class RoomReplies:
             return self._save_while_waited_for(*args, **kwargs)
         saved = self._chats.save_message(*args, **kwargs)
         self._progress.answered(self._call.agent_id)
+        if getattr(saved, "mentions", None):
+            from services.notification_events.room_mention import notify_bell_mentions
+
+            notify_bell_mentions(self.db, self._room, saved, commit=False)
         if self._plan.ask_id is not None:
             _settle_the_ask(self.db, self._plan.ask_id, saved)
         notify_room_event(self.db, workspace_id=self._room.workspace_id, chat_id=self._room.id, message_id=saved.id)
@@ -160,6 +164,10 @@ class RoomReplies:
                             self._call.agent_id)
                 return None
             saved = self._held.save_message(*args, **kwargs)
+            if getattr(saved, "mentions", None):
+                from services.notification_events.room_mention import notify_bell_mentions
+
+                notify_bell_mentions(self.db, self._room, saved, commit=False)
             settle_from_the_turn(self.db, self._plan.ask_id, saved)
             notify_room_event(self.db, workspace_id=self._room.workspace_id, chat_id=self._room.id,
                               message_id=saved.id)

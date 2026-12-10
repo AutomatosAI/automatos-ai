@@ -119,6 +119,8 @@ export interface RoomLastMessage {
 /** One row of `GET /api/rooms`. */
 export interface RoomSummary extends RoomBase {
   readonly lastMessage: RoomLastMessage | null
+  /** Issue #1806: persisted unread message count for the calling member. */
+  readonly unreadCount?: number
 }
 
 /** `GET /api/rooms/{id}/messages`: oldest first; `nextBefore` pages further back while `hasMore`. */

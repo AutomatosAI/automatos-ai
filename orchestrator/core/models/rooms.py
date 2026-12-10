@@ -149,6 +149,9 @@ class ChatMember(Base):
     # PRD-289 Wave 4 (D12): the member muted the room, so a mention of them sends no push. A membership
     # added again is a new row, so it starts unmuted.
     muted = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    # Issue #1806: per-member read watermark; NULL until the member marks the room read (unread counts
+    # fall back to created_at when NULL).
+    last_read_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint(ONE_MEMBER_CHECK, name=ONE_MEMBER_CHECK_NAME),

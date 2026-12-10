@@ -13,7 +13,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { agentHref } from '@/lib/agents/agent-address'
-import { Bell, Check, X, Settings as SettingsIcon } from 'lucide-react'
+import { Bell, Check, Hash, X, Settings as SettingsIcon } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 
 import { Button } from '@/components/ui/button'
@@ -35,6 +35,7 @@ import { commandCenterHref } from '@/lib/command-center/sections'
 import { TOOLS_PATH, toolsAppPath } from '@/lib/tools/links'
 import { SETTINGS_MODELS_PATH } from '@/lib/settings/models-links'
 import { settingsSectionHref } from '@/lib/settings/sections'
+import { roomHref } from '@/lib/rooms/links'
 
 // PRD-293 §4.3: the person's own notification settings, Settings → Notifications.
 export const NOTIFICATION_SETTINGS_HREF = settingsSectionHref('notifications')
@@ -87,6 +88,9 @@ export function linkFor(row: NotificationRow): string | null {
     // PRD-266 US-012b: Auto messaged you → that chat (the Command Center feed's chat link).
     case 'chat':
       return link_id ? `/chat?chatId=${link_id}` : '/chat'
+    // Issue #1806: a room @mention → that room on /rooms?room=<id>.
+    case 'room':
+      return roomHref(link_id)
     // PRD-225: an agent question → answering resumes the work. PRD-252 R1: the
     // board opens the ticket it was asked on, at the question.
     case 'question':
@@ -144,6 +148,7 @@ interface NotificationItemProps {
 
 function NotificationItem({ row, onClick, onDismiss }: NotificationItemProps) {
   const unread = !row.read_at
+  const isRoomMention = row.link_type === 'room'
   const relative = row.created_at
     ? formatDistanceToNow(new Date(row.created_at), { addSuffix: true })
     : ''
@@ -163,12 +168,19 @@ function NotificationItem({ row, onClick, onDismiss }: NotificationItemProps) {
         unread ? 'bg-primary/[0.03]' : ''
       }`}
     >
-      <span
-        className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${statusDotClass(row.status)} ${
-          unread ? '' : 'opacity-40'
-        }`}
-        aria-hidden
-      />
+      {isRoomMention ? (
+        <Hash
+          className={`mt-1 h-3.5 w-3.5 flex-shrink-0 text-primary ${unread ? '' : 'opacity-40'}`}
+          aria-hidden
+        />
+      ) : (
+        <span
+          className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${statusDotClass(row.status)} ${
+            unread ? '' : 'opacity-40'
+          }`}
+          aria-hidden
+        />
+      )}
       <div className="flex-1 min-w-0">
         <div className="flex items-start justify-between gap-2">
           <p className="text-sm font-medium text-foreground truncate">

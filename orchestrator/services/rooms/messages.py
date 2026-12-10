@@ -116,7 +116,7 @@ def save_room_message(db: Any, room: Any, parts: Sequence[Mapping[str, Any]], *,
         "mentions": checked_mentions(mentions),
         "reply_to_message_id": _replied_to(db, room, reply_to_message_id),
     }
-    return ChatService(_Authored(db, fields)).save_message(
+    saved = ChatService(_Authored(db, fields)).save_message(
         chat_id=str(room.id),
         role=PERSONS_ROLE if author_user_id is not None else AGENTS_ROLE,
         parts=[dict(part) for part in parts],
@@ -125,6 +125,11 @@ def save_room_message(db: Any, room: Any, parts: Sequence[Mapping[str, Any]], *,
         source=source,
         message_id=message_id,
     )
+    if fields["mentions"]:
+        from services.notification_events.room_mention import notify_bell_mentions
+
+        notify_bell_mentions(db, room, saved)
+    return saved
 
 
 __all__ = [

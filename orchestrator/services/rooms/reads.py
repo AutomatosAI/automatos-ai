@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import exists, select, text, true, tuple_
+from sqlalchemy import and_, exists, func, select, text, true, tuple_
 from sqlalchemy.orm import aliased, load_only
 
 from core.models.core import Chat, Message
@@ -75,6 +75,33 @@ def _latest_messages(db: Any, room_ids: List[Any]) -> Dict[Any, Any]:
     return {row.chat_id: row for row in rows}
 
 
+def _unread_counts(db: Any, workspace: uuid.UUID, user_id: int, room_ids: List[Any]) -> Dict[Any, int]:
+    """Unread message count per room for ``user_id`` in one batched SQL query: messages created after the
+    member's ``last_read_at`` (or membership ``created_at`` when NULL), excluding the viewer's own messages."""
+    if not room_ids:
+        return {}
+    watermark = func.timezone("UTC", func.coalesce(ChatMember.last_read_at, ChatMember.created_at))
+    stmt = (
+        select(ChatMember.chat_id, func.count(Message.id).label("unread_count"))
+        .join(
+            Message,
+            and_(
+                Message.chat_id == ChatMember.chat_id,
+                Message.created_at > watermark,
+                Message.author_user_id.is_distinct_from(user_id),
+            ),
+        )
+        .where(
+            ChatMember.workspace_id == workspace,
+            ChatMember.user_id == user_id,
+            ChatMember.left_at.is_(None),
+            ChatMember.chat_id.in_(room_ids),
+        )
+        .group_by(ChatMember.chat_id)
+    )
+    return {row.chat_id: int(row.unread_count) for row in db.execute(stmt).all()}
+
+
 def _holds_agent(workspace: uuid.UUID, agent_id: int) -> Any:
     """The room (``Chat``, correlated) holds the agent as an active member: the definition
     ``services.rooms.members.agent_membership`` reads (its row, ``left_at`` NULL), in the room's workspace."""
@@ -100,12 +127,13 @@ def rooms_of(db: Any, workspace_id: Any, user_id: int, limit: int,
     room_ids = [room.id for room, _role, _muted in rows]
     members = shown_rows_by_room(db, workspace, room_ids)
     latest = _latest_messages(db, room_ids)
+    unread = _unread_counts(db, workspace, user_id, room_ids)
     user_names, agent_names = names_of(db, *author_ids(list(latest.values())))
     labels = kind_labels(db, (room.room_kind for room, _role, _muted in rows))
     return [
         room_summary(room, role, members.get(room.id, []),
                      last_message_view(latest[room.id], user_names, agent_names) if room.id in latest else None,
-                     my_muted=muted, kind_label=labels[room.room_kind])
+                     my_muted=muted, kind_label=labels[room.room_kind], unread_count=unread.get(room.id, 0))
         for room, role, muted in rows
     ]
 

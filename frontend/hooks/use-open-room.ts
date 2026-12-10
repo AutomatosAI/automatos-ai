@@ -6,19 +6,28 @@
  * room, or a reply ends, its newest messages are asked again and so are the room and the list (whose newest message
  * and order changed). A change made here (rename, a member) is written into the cache at once.
  */
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Room } from '@/lib/rooms/types'
 import { useRoomEvents } from './use-room-events'
 import { useRoomMessages } from './use-room-messages'
 import { useRoomSend } from './use-room-send'
-import { roomsQueryKeys, useRoomDetail } from './use-rooms'
+import { roomsQueryKeys, useMarkRoomRead, useRoomDetail } from './use-rooms'
 
 export function useOpenRoom(roomId: string) {
   const queryClient = useQueryClient()
   const detail = useRoomDetail(roomId)
   const messages = useRoomMessages(roomId)
+  const { mutate: markRead } = useMarkRoomRead()
+  const markedRoomRef = useRef<string | null>(null)
   const { reloadLatest } = messages
+
+  // Issue #1806: once an accessible room loads, advance the caller's read watermark on the server.
+  useEffect(() => {
+    if (detail.data?.id !== roomId || markedRoomRef.current === roomId) return
+    markedRoomRef.current = roomId
+    markRead(roomId)
+  }, [detail.data?.id, roomId, markRead])
 
   const refreshRoom = useCallback(async () => {
     await Promise.all([
@@ -38,7 +47,9 @@ export function useOpenRoom(roomId: string) {
   const send = useRoomSend(roomId, settle, heldIds)
 
   useRoomEvents(roomId, (route) => {
-    if (route.target === 'open-room') void settle()
+    if (route.target !== 'open-room') return
+    if (route.messageId !== null) markRead(roomId)
+    void settle()
   })
 
   const changed = useCallback((room: Room) => {
