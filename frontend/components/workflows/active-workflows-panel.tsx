@@ -53,6 +53,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { useActiveWorkflows, useExecuteWorkflowAdvanced } from '@/hooks/use-workflow-api'
 import { LiveProgressPanel } from './live-progress-panel'
+import { RunStepChips } from './run-step-chips'
+import type { ReviewedStepResult } from './review-gate/types'
 import { apiClient } from '@/lib/api-client'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -113,7 +115,7 @@ interface RecipeRun {
     duration_ms: number;
     tokens_used: number;
     error: string | null;
-  }>;
+  } & ReviewedStepResult>;
   started_at: string | null;
   completed_at: string | null;
   duration: string | null;
@@ -695,41 +697,8 @@ export function ActiveWorkflowsPanel({ onWorkflowClick, onPlaybookRunClick: onRe
                     </Button>
                   </div>
 
-                  {/* Step Results Preview (collapsed) */}
-                  {run.step_results && run.step_results.length > 0 && (
-                    <div className="mt-3 pt-3 border-t border-border/30">
-                      <div className="flex gap-2 flex-wrap">
-                        {run.step_results.map((step: any, stepIdx: number) => (
-                          <div
-                            key={stepIdx}
-                            className={`flex items-center gap-1 text-xs px-2 py-1 rounded-md ${
-                              step.status === 'success'
-                                ? 'bg-success/10 text-success'
-                                : step.status === 'failed'
-                                  ? 'bg-destructive/10 text-destructive'
-                                  : step.status === 'running'
-                                    ? 'bg-info/10 text-info'
-                                    : 'bg-secondary/50 text-muted-foreground'
-                            }`}
-                          >
-                            {step.status === 'success' ? (
-                              <CheckCircle className="w-3 h-3" />
-                            ) : step.status === 'failed' ? (
-                              <AlertTriangle className="w-3 h-3" />
-                            ) : step.status === 'running' ? (
-                              <Activity className="w-3 h-3 animate-pulse" />
-                            ) : (
-                              <Clock className="w-3 h-3" />
-                            )}
-                            <span>{step.agent_name}</span>
-                            {step.duration_ms > 0 && (
-                              <span className="opacity-60">({(step.duration_ms / 1000).toFixed(1)}s)</span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  {/* Step Results Preview (collapsed): one chip per step, its latest result */}
+                  <RunStepChips results={run.step_results || []} />
                 </motion.div>
               )
             })}

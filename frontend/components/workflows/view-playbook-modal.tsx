@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { PlaybookSuggestionsPanel } from './playbook-suggestions-panel'
+import { PlaybookStepSummary, type PlaybookStepSummaryStep } from './playbook-step-summary'
 import { cn } from '@/lib/utils'
 
 interface PlaybookExecutionHistoryItem {
@@ -189,26 +190,8 @@ export function ViewPlaybookModal({
                   </h3>
                   {recipe.steps && recipe.steps.length > 0 ? (
                     <div className="space-y-3">
-                      {recipe.steps.map((step: any, idx: number) => (
-                        <div key={idx} className="flex items-start gap-3 bg-secondary/30 rounded-lg p-4 border border-border/30">
-                          <div className="w-8 h-8 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center shrink-0 text-sm font-bold text-primary">
-                            {step.order}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="text-sm font-medium text-foreground mb-1">{step.prompt_template || `Step ${step.order}`}</div>
-                            {step.agent_id && (
-                              <div className="text-xs text-muted-foreground flex items-center gap-1">
-                                <Bot className="w-3 h-3" />
-                                <span>Agent ID: {step.agent_id}</span>
-                              </div>
-                            )}
-                            {step.error_handling && (
-                              <div className="text-xs text-muted-foreground mt-1">
-                                Error handling: {step.error_handling}
-                              </div>
-                            )}
-                          </div>
-                        </div>
+                      {recipe.steps.map((step: PlaybookStepSummaryStep, idx: number) => (
+                        <PlaybookStepSummary key={idx} step={step} />
                       ))}
                     </div>
                   ) : (

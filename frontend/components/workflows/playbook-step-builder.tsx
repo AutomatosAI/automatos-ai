@@ -19,6 +19,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useAgents } from '@/hooks/use-agent-api'
 import type { PlaybookFormValues } from './create-playbook-modal'
+import { ErrorHandlingField, ReviewGateControl, keepGatesValid } from './review-gate/review-gate-control'
 
 interface Agent {
   id: number
@@ -45,13 +46,6 @@ const getModelDisplayName = (modelId?: string): string => {
   }
   return modelNames[modelId] || modelId.split('-')[0].toUpperCase()
 }
-
-const ERROR_HANDLING_OPTIONS = [
-  { value: 'stop', label: 'Stop Execution' },
-  { value: 'skip', label: 'Skip Step' },
-  { value: 'retry', label: 'Retry Step' },
-  { value: 'fallback', label: 'Use Fallback' },
-]
 
 function VariableHighlightTextarea({
   value,
@@ -141,7 +135,7 @@ export function PlaybookStepBuilder() {
       ...step,
       pass_to: step.pass_to === removedId ? undefined : step.pass_to,
     }))
-    methods.setValue('steps', cleaned)
+    methods.setValue('steps', keepGatesValid(steps, cleaned))
   }
 
   const moveStep = (index: number, direction: 'up' | 'down') => {
@@ -155,7 +149,7 @@ export function PlaybookStepBuilder() {
 
     // Re-number orders
     const reordered = updated.map((step, i) => ({ ...step, order: i + 1 }))
-    methods.setValue('steps', reordered)
+    methods.setValue('steps', keepGatesValid(steps, reordered))
   }
 
   const updateStep = (index: number, field: keyof PlaybookFormValues['steps'][0], value: string | undefined) => {
@@ -390,21 +384,10 @@ export function PlaybookStepBuilder() {
                 </select>
               </div>
 
-              <div>
-                <Label className="text-xs text-muted-foreground">Error Handling</Label>
-                <select
-                  value={step.error_handling}
-                  onChange={(e) => updateStep(index, 'error_handling', e.target.value)}
-                  className="w-full mt-1 bg-secondary/50 rounded-xl border border-border/30 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 appearance-none cursor-pointer"
-                >
-                  {ERROR_HANDLING_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <ErrorHandlingField index={index} />
             </div>
+
+            <ReviewGateControl index={index} agents={agents} />
           </motion.div>
         ))}
       </AnimatePresence>

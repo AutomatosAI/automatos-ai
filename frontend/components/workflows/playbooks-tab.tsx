@@ -46,6 +46,7 @@ import {
 } from '@/hooks/use-playbook-api'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { useAgents } from '@/hooks/use-agent-api'
+import { formStepsFromApi } from '@/hooks/use-playbook-form'
 import { toast } from 'sonner'
 import { CreatePlaybookModal } from './create-playbook-modal'
 import { ViewPlaybookModal } from './view-playbook-modal'
@@ -224,15 +225,7 @@ export function PlaybooksTab({
     const backendConfig = playbook.execution_config || {}
     const backendSchedule = playbook.schedule_config || {}
 
-    const formSteps = (playbook.steps || []).map((step: any, idx: number) => ({
-      step_id: step.step_id || `step-${idx + 1}`,
-      order: step.order ?? idx + 1,
-      agent_id: step.agent_id != null ? String(step.agent_id) : '',
-      prompt_template: step.prompt_template || '',
-      pass_to: step.pass_to,
-      error_handling: step.error_handling || 'stop',
-      pre_exec: step.pre_exec || '',
-    }))
+    const formSteps = formStepsFromApi(playbook.steps)
 
     const initialData = {
       name: playbook.name || '',

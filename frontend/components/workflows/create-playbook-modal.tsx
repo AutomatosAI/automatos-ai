@@ -21,6 +21,7 @@ import { PlaybookExecutionConfig } from './playbook-execution-config'
 import { PlaybookScheduleConfig } from './playbook-schedule-config'
 import { PlaybookPreviewPanel } from './playbook-preview-panel'
 import { usePlaybookForm } from '@/hooks/use-playbook-form'
+import type { ReviewGate } from './review-gate/types'
 
 const STEPS = [
   { id: 'basic', label: 'Basic Configuration', icon: ChefHat },
@@ -44,6 +45,8 @@ export interface PlaybookFormValues {
     pass_to?: string
     error_handling: string
     pre_exec?: string
+    /** PRD-298: absent when the step has no review gate. */
+    review_gate?: ReviewGate
   }>
   execution_config: {
     mode: string
@@ -61,6 +64,9 @@ export interface PlaybookFormValues {
     webhook_id?: string
   }
 }
+
+/** One step as the Playbook form holds it. */
+export type PlaybookFormStep = PlaybookFormValues['steps'][number]
 
 interface CreatePlaybookModalProps {
   open: boolean

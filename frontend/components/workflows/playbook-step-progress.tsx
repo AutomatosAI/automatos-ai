@@ -17,12 +17,17 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { apiClient } from '@/lib/api-client'
+import { buildStepRows, progressPercent as runProgress, type PlaybookRunStepDef } from './playbook-step-rows'
+import { ReviewRoundFeedback, StepRunsLine } from './review-gate/review-rounds'
+import type { ReviewedStepResult } from './review-gate/types'
 
-export interface PlaybookStepResult {
+/** One entry of a run's `step_results`. PRD-298: a gate step's carries `review`, a step it sent back `review_round`. */
+export interface PlaybookStepResult extends ReviewedStepResult {
   step_id: string
   order: number
   agent_id: number
   agent_name: string
+  prompt_template?: string
   status: 'pending' | 'running' | 'success' | 'failed'
   output?: string
   output_preview?: string
@@ -47,7 +52,7 @@ interface PlaybookStepProgressProps {
   totalSteps: number
   status: 'pending' | 'running' | 'completed' | 'failed'
   stepResults: PlaybookStepResult[]
-  steps?: Array<{ step_id: string; order: number; prompt_template: string; agent_id: number }>
+  steps?: PlaybookRunStepDef[]
   recipeId?: string
   executionId?: string
 }
@@ -91,34 +96,11 @@ export function PlaybookStepProgress({
     }
   }
 
-  // Build step data: merge recipe steps definition with execution results
-  const stepData = React.useMemo(() => {
-    const items: Array<{
-      order: number
-      stepId: string
-      prompt: string
-      agentName: string
-      agentId: number
-      status: 'pending' | 'running' | 'success' | 'failed'
-      result?: PlaybookStepResult
-    }> = []
-
-    for (let i = 0; i < totalSteps; i++) {
-      const stepDef = steps?.[i]
-      const result = stepResults.find(r => r.order === i + 1)
-
-      items.push({
-        order: i + 1,
-        stepId: stepDef?.step_id || result?.step_id || `step-${i + 1}`,
-        prompt: stepDef?.prompt_template || result?.prompt_template || '',
-        agentName: result?.agent_name || `Agent ${stepDef?.agent_id || '?'}`,
-        agentId: stepDef?.agent_id || result?.agent_id || 0,
-        status: result?.status || (i + 1 < currentStep ? 'success' : i + 1 === currentStep && status === 'running' ? 'running' : 'pending'),
-        result,
-      })
-    }
-    return items
-  }, [totalSteps, steps, stepResults, currentStep, status])
+  // One row per step with its latest result (PRD-298: a step a review gate sent back ran more than once)
+  const stepData = React.useMemo(
+    () => buildStepRows({ totalSteps, steps, stepResults, currentStep, status }),
+    [totalSteps, steps, stepResults, currentStep, status],
+  )
 
   const statusLabel = status === 'running'
     ? `Step ${currentStep} of ${totalSteps} — Running`
@@ -128,11 +110,7 @@ export function PlaybookStepProgress({
     ? `Failed at step ${currentStep} of ${totalSteps}`
     : 'Pending'
 
-  const progressPercent = status === 'completed'
-    ? 100
-    : totalSteps > 0
-    ? Math.round(((stepResults.filter(r => r.status === 'success').length) / totalSteps) * 100)
-    : 0
+  const progressPercent = runProgress(stepResults, totalSteps, status)
 
   return (
     <div className="glass-panel rounded-2xl p-4 space-y-4">
@@ -181,7 +159,7 @@ export function PlaybookStepProgress({
         <AnimatePresence initial={false}>
           {stepData.map((step, idx) => {
             const isExpanded = expandedSteps.has(step.order)
-            const hasOutput = step.result?.output || step.result?.output_preview || step.result?.error || (step.result?.tool_calls?.length || 0) > 0 || (step.result?.tool_calls_summary?.length || 0) > 0 || step.result?.log_url
+            const hasOutput = step.result?.output || step.result?.output_preview || step.result?.error || (step.result?.tool_calls?.length || 0) > 0 || (step.result?.tool_calls_summary?.length || 0) > 0 || step.result?.log_url || step.rounds.length > 0
 
             return (
               <motion.div
@@ -244,6 +222,7 @@ export function PlaybookStepProgress({
                     <p className="text-sm truncate text-foreground/80">
                       {step.prompt.length > 80 ? step.prompt.slice(0, 80) + '...' : step.prompt || 'No prompt defined'}
                     </p>
+                    <StepRunsLine runs={step.runs} rounds={step.rounds} />
                   </div>
 
                   {/* Metrics + expand indicator */}
@@ -283,6 +262,7 @@ export function PlaybookStepProgress({
                             {step.result.error}
                           </div>
                         )}
+                        <ReviewRoundFeedback rounds={step.rounds} />
 
                         {/* Tool calls summary (compact from DB) */}
                         {step.result.tool_calls_summary && step.result.tool_calls_summary.length > 0 && !fullLogs[step.order] && (
