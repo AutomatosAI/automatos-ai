@@ -1,0 +1,340 @@
+"""PRD-300 §5.2 (D2, D13, D14): core's A2UI catalogue, ``https://automatos.app/a2ui/catalogs/pages/v1/catalog.json``.
+
+Core owns it. Each of its thirteen components is written once here, as a ``Component``: its name, what it draws,
+and its properties, each with its kind (``kinds.py``: what it takes, its caps, whether it may be a binding) and the
+sentence that tells a person or Auto what it is. From this one table come:
+
+* ``catalog_document()``: the A2UI 1.0 catalog document (JSON Schema), laid out as A2UI's basic 1.0 catalog is
+  (``catalog_json.py``);
+* ``describe_catalogue()``: the same catalogue in plain words, for Auto and the docs;
+* core's own check of a page's components (``shape.py``).
+
+The four layout components and the six record components keep the names and properties ``automatos-page/v1`` gave
+them (``services.described_pages.catalogue``); ``Stat``, ``Chart`` and ``Table`` are new; ``Columns`` takes 2 to 4
+children (D14). A Button's ``action`` is A2UI's own ``Action`` (``actions.py``). The catalogue lists no functions,
+so nothing in a page is ever run.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Dict, Mapping, Optional, Tuple
+
+from services.a2ui_pages.actions import BUTTON_ACTION, EVENT_NAMES, NAME, PAGE, RECORD_NAME_FORM, RECORD_NAME_PATTERN
+from services.a2ui_pages.catalog_json import document_of
+from services.a2ui_pages.formats import FORMAT, FORMAT_STYLES
+from services.a2ui_pages.kinds import (
+    Bindable, Children, Choice, Field, Fields, ListOf, MapOf, Number, Scalar, Text, may_bind,
+)
+from services.marketplace_bundles.schema import MODULE_PAGE_LABEL_MAX, SCALAR_TEXT_MAX
+
+A2UI_VERSION = "1.0"
+CATALOG_ID = "https://automatos.app/a2ui/catalogs/pages/v1/catalog.json"
+CATALOG_TITLE = "Automatos pages"
+CATALOG_DESCRIPTION = ("The components an Automatos page may use: a dashboard's layout and feed components, and a "
+                       "module's record components. No functions.")
+# The surface's extensions (A2UI reserves createSurface.metadata.extensions for a host's own data):
+# FEEDS_EXTENSION holds a dashboard's feed definitions by key; PAGE_EXTENSION a module page's {"locked": bool}.
+FEEDS_EXTENSION = "app_automatos_feeds"
+PAGE_EXTENSION = "app_automatos_page"
+LOCKED_KEY = "locked"
+FEED_KEY_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
+FEED_KEY_MAX = 32
+FEED_KEY_FORM = "a lower-case letter, then up to 31 lower-case letters, digits or underscores"
+FEEDS_MAX = 12
+FEEDS_ROOT = "feeds"  # the data model: /feeds/<feed key>/...
+# A component's id: as a feed's key. A2UI does not allow a hyphen in an id.
+COMPONENT_ID_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
+COMPONENT_ID_MAX = 32
+COMPONENT_ID_FORM = "a lower-case letter, then up to 31 lower-case letters, digits or underscores (no hyphen)"
+ROOT_ID = "root"
+COMPONENTS_MIN, COMPONENTS_MAX = 1, 40
+DOCUMENT_MAX_BYTES = 64 * 1024
+
+# The two kinds of page.
+DASHBOARD, MODULE_PAGE = "dashboard", "module"
+PAGE_KINDS: Tuple[str, ...] = (DASHBOARD, MODULE_PAGE)
+LAYOUT_COMPONENTS: Tuple[str, ...] = ("Stack", "Columns", "Heading", "Text")
+FEED_COMPONENTS: Tuple[str, ...] = ("Stat", "Chart", "Table")
+RECORD_COMPONENTS: Tuple[str, ...] = ("Tiles", "RecordList", "Record", "RecordForm", "Timeline", "Button")
+ON_ANY, ON_MODULE = "any", "module"
+
+# A component's own two keys, and a container's children.
+ID_KEY, COMPONENT_KEY, CHILDREN_KEY, FEED_KEY = "id", "component", "children", "feed"
+
+# The caps of §5.2's table and of automatos-page/v1's.
+STACK_CHILDREN_MIN, STACK_CHILDREN_MAX = 1, 20
+COLUMNS_CHILDREN_MIN, COLUMNS_CHILDREN_MAX = 2, 4
+HEADING_TEXT_MAX = 120
+TEXT_MAX = 2000
+LABEL_MAX = MODULE_PAGE_LABEL_MAX
+SERIES_MIN, SERIES_MAX = 1, 5
+POINTS_MAX = 500
+POINT_X_MAX = 64
+TABLE_COLUMNS_MIN, TABLE_COLUMNS_MAX = 1, 8
+TABLE_ROWS_MAX = 50
+TABLE_LIMIT_MIN, TABLE_LIMIT_MAX = 1, 50
+CELL_TEXT_MAX = 500
+CHART_KINDS: Tuple[str, ...] = ("bar", "line", "area", "parts")
+GOOD_DIRECTIONS: Tuple[str, ...] = ("up", "down", "none")
+TILES_MIN, TILES_MAX = 1, 8
+LIST_COLUMNS_MIN, LIST_COLUMNS_MAX = 1, 8
+FILTERS_MAX = 6
+FIELDS_MIN, FIELDS_MAX = 1, 40
+WHERE_MAX = 40
+SORT_ORDERS: Tuple[str, ...] = ("asc", "desc")
+
+COMPONENT_ID = Text(COMPONENT_ID_MAX, pattern=COMPONENT_ID_PATTERN, form=COMPONENT_ID_FORM)
+FEED_NAME = Text(FEED_KEY_MAX, pattern=FEED_KEY_PATTERN, form=FEED_KEY_FORM)
+LABEL = Text(LABEL_MAX, label=True)
+WHERE = MapOf(RECORD_NAME_PATTERN, RECORD_NAME_FORM, Scalar(SCALAR_TEXT_MAX), WHERE_MAX)
+
+
+@dataclass(frozen=True)
+class Prop:
+    """One property of a component: its name, its kind, whether a component must have it, and what it is, in
+    words."""
+
+    name: str
+    kind: Any
+    required: bool
+    what: str
+
+    @property
+    def binds(self) -> bool:
+        """Whether the property, or a value inside it (a Chart's points), may be a binding to the page's data."""
+        return may_bind(self.kind)
+
+
+@dataclass(frozen=True)
+class Component:
+    """One entry of the catalogue: its name, its properties, what it draws, and where it may be used."""
+
+    name: str
+    props: Tuple[Prop, ...]
+    draws: str
+    on: str = ON_ANY
+
+    @property
+    def keys(self) -> Tuple[str, ...]:
+        """Every key a component of this kind may have: its id, its name and its properties."""
+        return (ID_KEY, COMPONENT_KEY) + tuple(prop.name for prop in self.props)
+
+    def prop(self, name: str) -> Optional[Prop]:
+        """Its property named ``name``, or None."""
+        return next((prop for prop in self.props if prop.name == name), None)
+
+
+def _children(least: int, most: int, where: str) -> Prop:
+    return Prop(CHILDREN_KEY, Children(least, most, COMPONENT_ID), True,
+                f"A list of the ids of {least} to {most} other components of the page, shown {where}. Never a "
+                "template.")
+
+
+def _text(most: int) -> Prop:
+    return Prop("text", Bindable(Text(most)), True,
+                f"Plain text of 1 to {most} characters, or a binding to text in the page's data.")
+
+
+def _label(required: bool, what: str) -> Prop:
+    return Prop("label", LABEL, required, f"Plain text of 1 to {LABEL_MAX} characters: {what}.")
+
+
+FORMAT_PROP = Prop("format", FORMAT, False,
+                   f"{{style, currency?, digits?, compact?}}: style is one of {', '.join(FORMAT_STYLES)}; currency is "
+                   "three upper-case letters, given exactly when the style is currency; digits is 0 to 6; compact is "
+                   "true or false.")
+FEED_PROP = Prop(FEED_KEY, FEED_NAME, False,
+                 "The key of a feed the dashboard declares: the tile's frame shows its source, when it was refreshed "
+                 "and a failure in words.")
+POINT = Fields((Field("x", Scalar(POINT_X_MAX, booleans=False)), Field("y", Number())))
+SERIES = Fields((
+    Field("label", LABEL),
+    Field("points", Bindable(ListOf(POINT, 0, POINTS_MAX))),
+))
+TABLE_COLUMN = Fields((
+    Field("key", NAME),
+    Field("label", LABEL),
+    Field("format", FORMAT, required=False),
+))
+ROW = MapOf(RECORD_NAME_PATTERN, RECORD_NAME_FORM, Scalar(CELL_TEXT_MAX), TABLE_COLUMNS_MAX)
+TILE = Fields((Field("label", LABEL), Field("type", NAME), Field("where", WHERE, required=False)))
+SORT = Fields((Field("by", NAME), Field("order", Choice(SORT_ORDERS))))
+
+
+def _type(what: str) -> Prop:
+    return Prop("type", NAME, True, f"The name of a record type the module declares: {what}.")
+
+
+def _fields(name: str, least: int, most: int, what: str) -> Prop:
+    return Prop(name, ListOf(NAME, least, most), least > 0, f"{least} to {most} names of fields of the type: {what}.")
+
+
+def _field(name: str, required: bool, what: str) -> Prop:
+    return Prop(name, NAME, required, f"The name of a field of the type: {what}.")
+
+
+def _page(name: str, what: str) -> Prop:
+    return Prop(name, PAGE, False, f"The id of a page of the same module: {what}.")
+
+
+WHERE_PROP = Prop("where", WHERE, False,
+                  "A field of the type mapped to the value it must equal: a choice, boolean, record or text field, "
+                  "each at most once.")
+OF_PROP = _field("of", False, "a record field; only the records whose field is the record the address names "
+                              "(?record=<id>) are shown")
+
+LAYOUT: Tuple[Component, ...] = (
+    Component("Stack", (_children(STACK_CHILDREN_MIN, STACK_CHILDREN_MAX, "top to bottom"),),
+              "Its children, top to bottom."),
+    Component("Columns", (_children(COLUMNS_CHILDREN_MIN, COLUMNS_CHILDREN_MAX, "side by side"),),
+              "Its children side by side, equal widths; one under another on a narrow screen."),
+    Component("Heading", (_text(HEADING_TEXT_MAX),), "A heading."),
+    Component("Text", (_text(TEXT_MAX),), "A paragraph."),
+)
+
+FEED: Tuple[Component, ...] = (
+    Component("Stat", (
+        _label(True, "what the figure is"),
+        Prop("value", Bindable(Number()), True, "The figure: a number, or a binding to one in the page's data."),
+        Prop("change", Bindable(Number()), False,
+             "The change against the period before: a number, or a binding to one."),
+        Prop("changeLabel", LABEL, False, f"Plain text of 1 to {LABEL_MAX} characters that says what the change is "
+                                          "against, such as \"on last week\"."),
+        Prop("good", Choice(GOOD_DIRECTIONS), False,
+             "Which way of the change is good: " + ", ".join(GOOD_DIRECTIONS) + "."),
+        FORMAT_PROP,
+        FEED_PROP,
+    ), "One figure and its label, and the change against the period before."),
+    Component("Chart", (
+        _label(True, "what the chart shows"),
+        Prop("kind", Choice(CHART_KINDS), True, "The kind of chart: " + ", ".join(CHART_KINDS) + "."),
+        Prop("series", ListOf(SERIES, SERIES_MIN, SERIES_MAX), True,
+             f"{SERIES_MIN} to {SERIES_MAX} series, each {{label, points}}: points is a list of up to {POINTS_MAX} "
+             "{x, y}, or a binding to one."),
+        FORMAT_PROP,
+        FEED_PROP,
+    ), "A chart: bars, a line, an area, or the parts of a whole."),
+    Component("Table", (
+        _label(True, "what the table lists"),
+        Prop("columns", ListOf(TABLE_COLUMN, TABLE_COLUMNS_MIN, TABLE_COLUMNS_MAX), True,
+             f"{TABLE_COLUMNS_MIN} to {TABLE_COLUMNS_MAX} columns, each {{key, label, format?}}: key names the value "
+             "of each row the column shows."),
+        Prop("rows", Bindable(ListOf(ROW, 0, TABLE_ROWS_MAX)), True,
+             f"Up to {TABLE_ROWS_MAX} rows, each an object of a column's key to its value; or a binding to them."),
+        Prop("limit", Number(TABLE_LIMIT_MIN, TABLE_LIMIT_MAX, integer=True), False,
+             f"How many rows to show, {TABLE_LIMIT_MIN} to {TABLE_LIMIT_MAX}."),
+        FEED_PROP,
+    ), "Rows and columns, with how many rows there are in all."),
+)
+
+RECORD: Tuple[Component, ...] = (
+    Component("Tiles", (Prop("tiles", ListOf(TILE, TILES_MIN, TILES_MAX), True,
+                             f"{TILES_MIN} to {TILES_MAX} tiles, each {{label, type, where?}}: a label of 1 to "
+                             f"{LABEL_MAX} characters, a record type and, optionally, a where as a list's."),),
+              "One count for each tile: how many records of the type match.", ON_MODULE),
+    Component("RecordList", (
+        _type("the records listed"),
+        _fields("columns", LIST_COLUMNS_MIN, LIST_COLUMNS_MAX, "the columns of the table, in order"),
+        _fields("filters", 0, FILTERS_MAX, "the filters a person can set; each a choice or boolean field"),
+        WHERE_PROP,
+        OF_PROP,
+        Prop("sort", SORT, False, "{by, order}: by a text, number, date or datetime field, or created_at; order asc "
+                                  "or desc."),
+        _page("open", "the page a row opens, for that row's record"),
+        _page("create", "the page a button opens to make a record"),
+    ), "A table of the type's records with its filters and a pager.", ON_MODULE),
+    Component("Record", (_type("the record shown"), _fields("fields", FIELDS_MIN, FIELDS_MAX, "the fields shown")),
+              "The fields of the record the address names (?record=<id>).", ON_MODULE),
+    Component("RecordForm", (
+        _type("the record made or changed"),
+        _fields("fields", FIELDS_MIN, FIELDS_MAX, "the fields of the form"),
+        _page("then", "the page opened after saving"),
+    ), "A form. It makes a record when the address names none, and changes the one it names.", ON_MODULE),
+    Component("Timeline", (
+        _type("the records shown"),
+        _field("at", True, "a date or datetime field, when each entry happened"),
+        _field("title", True, "a text field, each entry's title"),
+        _field("body", False, "a text or long_text field, each entry's body"),
+        OF_PROP,
+    ), "The type's records as dated entries, newest first.", ON_MODULE),
+    Component("Button", (
+        _label(True, "what the button does"),
+        Prop("action", BUTTON_ACTION, True,
+             "{\"event\": {\"name\", \"context\"}}, where the name is one of " + ", ".join(EVENT_NAMES) + ": "
+             "record_action with {\"action\": <an action the module declares>}, run on the record the address names "
+             "after its sentence to confirm; open_page with {\"page\": <a page of the same module>}; open_room or "
+             "open_ticket with {\"field\": <a field of the record the page shows>}, the room or board ticket whose id "
+             "that field holds. A viewer who may not open it does not see the button."),
+    ), "A button that runs an action on the record the address names, opens a page, or opens the room or board "
+       "ticket a field of that record names.", ON_MODULE),
+)
+
+COMPONENTS: Tuple[Component, ...] = LAYOUT + FEED + RECORD
+COMPONENT_NAMES: Tuple[str, ...] = tuple(component.name for component in COMPONENTS)
+CATALOGUE: Mapping[str, Component] = MappingProxyType({component.name: component for component in COMPONENTS})
+CONTAINER_NAMES: Tuple[str, ...] = tuple(component.name for component in COMPONENTS
+                                         if CHILDREN_KEY in component.keys)
+
+# The rules every page follows, beside each component's own (§5.1 to §5.3).
+RULES: Tuple[str, ...] = (
+    f"A page is one A2UI {A2UI_VERSION} message: {{\"version\": \"{A2UI_VERSION}\", \"createSurface\": "
+    f"{{\"surfaceId\", \"catalogId\": \"{CATALOG_ID}\", \"components\", \"metadata\"?}}}}, of at most 64 KiB. "
+    "Core sets surfaceId.",
+    "A stored page holds layout and feed definitions, never data: no dataModel, no theme and no sendDataModel.",
+    f"\"components\" is a flat list of {COMPONENTS_MIN} to {COMPONENTS_MAX} components. Each has an \"id\" "
+    f"({COMPONENT_ID_FORM}; once in the page), a \"component\" (one of the names below) and only the properties its "
+    "entry lists. No @catalogId, @accessibility, @metadata or @checks.",
+    f"Exactly one component has the id \"{ROOT_ID}\". Every other one is a child of exactly one "
+    f"{' or '.join(CONTAINER_NAMES)}: a tree, with no loop and nothing left over. Children are a list of ids, never "
+    "a template.",
+    "A property that binds (text, value, change, points, rows) takes a value or exactly {\"@path\": \"<JSON "
+    "Pointer>\"}. Nothing else binds, and nothing is called: the catalogue has no functions.",
+    f"A dashboard uses only {', '.join(LAYOUT_COMPONENTS + FEED_COMPONENTS)}. It declares its feeds in "
+    f"metadata.extensions.{FEEDS_EXTENSION}, at most {FEEDS_MAX}, each under a key ({FEED_KEY_FORM}); every binding "
+    f"is under /{FEEDS_ROOT}/<a feed it declares>/, and every feed property names a feed it declares.",
+    f"A module's page may use every component, binds nothing and declares no feed; metadata.extensions."
+    f"{PAGE_EXTENSION} may say {{\"{LOCKED_KEY}\": true}} or {{\"{LOCKED_KEY}\": false}}.",
+    "Text is plain text. Nothing is run: no script, expression, function, HTML or address outside the page.",
+)
+
+
+def component_named(name: str) -> Optional[Component]:
+    """The catalogue's entry named ``name``, or None when the catalogue has none."""
+    return CATALOGUE.get(name)
+
+
+def describe_catalogue() -> Dict[str, Any]:
+    """The catalogue in plain words, for Auto's tools and the docs: ``{id, version, rules, components: [{name, on,
+    properties: [{name, required, binds, what}], draws}]}``, the components in §5.2's order. ``on`` is "any" or
+    "module" (a module's page only). A new dict on every call."""
+    return {
+        "id": CATALOG_ID,
+        "version": A2UI_VERSION,
+        "rules": list(RULES),
+        "components": [{
+            "name": entry.name,
+            "on": entry.on,
+            "properties": [{"name": prop.name, "required": prop.required, "binds": prop.binds, "what": prop.what}
+                           for prop in entry.props],
+            "draws": entry.draws,
+        } for entry in COMPONENTS],
+    }
+
+
+def catalog_document() -> Dict[str, Any]:
+    """The A2UI 1.0 catalog document (JSON Schema, ``catalogId`` ``CATALOG_ID``, protocol version 1.0, no
+    functions), built from the table. A new dict on every call. Served by GET /api/dashboards/catalogue and given
+    to Auto."""
+    return document_of(COMPONENTS, catalog_id=CATALOG_ID, version=A2UI_VERSION, title=CATALOG_TITLE,
+                       description=CATALOG_DESCRIPTION, instructions="\n".join(RULES))
+
+
+__all__ = [
+    "A2UI_VERSION", "CATALOG_ID", "CATALOGUE", "CHILDREN_KEY", "COMPONENTS", "COMPONENTS_MAX", "COMPONENTS_MIN",
+    "COMPONENT_ID_PATTERN", "COMPONENT_KEY", "COMPONENT_NAMES", "CONTAINER_NAMES", "Component", "DASHBOARD",
+    "DOCUMENT_MAX_BYTES", "FEED_COMPONENTS", "FEED_KEY", "FEED_KEY_PATTERN", "FEEDS_EXTENSION", "FEEDS_MAX",
+    "FEEDS_ROOT", "ID_KEY", "LAYOUT_COMPONENTS", "LOCKED_KEY", "MODULE_PAGE", "ON_ANY",
+    "ON_MODULE", "PAGE_EXTENSION", "PAGE_KINDS", "Prop", "RECORD_COMPONENTS", "ROOT_ID", "RULES", "catalog_document",
+    "component_named", "describe_catalogue",
+]
