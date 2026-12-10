@@ -219,8 +219,8 @@ def test_an_action_gone_from_the_cache_is_failed_and_not_called(db, owner, shop)
     assert "is not an action of Test Shop that Automatos knows" in _not_called(db, dashboard_id, "failed")
 
 
-def test_an_action_the_provider_marks_as_one_that_deletes_after_it_was_saved_is_failed_and_not_called(db, owner,
-                                                                                                       shop):
+def test_an_action_the_provider_marks_as_one_that_deletes_after_it_was_saved_is_failed_and_not_called(
+        db, owner, shop):
     dashboard_id = _dashboard(db, owner, r.orders_feed(*shop))
     db.query(ComposioActionCache).filter(ComposioActionCache.action_name == shop[1]).update(
         {"tags": ["readOnlyHint", "destructiveHint"]}, synchronize_session=False)
