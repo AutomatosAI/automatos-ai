@@ -39,7 +39,7 @@ import inspect
 import json
 import logging
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol, Tuple, Union
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol, Tuple, Union, runtime_checkable
 
 from services import session_tool_groups, session_tools
 from services.session_tools import SessionContext, SessionToolRefused
@@ -90,6 +90,7 @@ SESSION_INSTRUCTIONS = (
 )
 
 
+@runtime_checkable
 class Caller(Protocol):
     """Who is on the wire: what it is offered, and how its calls are scoped (PRD-299)."""
 
@@ -145,7 +146,10 @@ class SessionCaller:
 
 
 def _as_caller(ctx: Union[SessionContext, Caller]) -> Caller:
-    return SessionCaller(ctx) if isinstance(ctx, SessionContext) else ctx
+    """A caller is served as it is. Anything else is a ticket session's context, wrapped as it was
+    read before: the session route hands over what it resolved, which is nothing at all for a
+    message that calls no tool (tests/test_f131_a_failed_step_never_reports_complete.py)."""
+    return ctx if isinstance(ctx, Caller) else SessionCaller(ctx)
 
 
 def _error(rpc_id: Any, code: int, message: str, data: Any = None) -> Dict[str, Any]:
