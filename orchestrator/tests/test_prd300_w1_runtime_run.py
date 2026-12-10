@@ -5,8 +5,9 @@
 * A good answer stores its shaped data, the time, the duration and failures 0; an answer that looks cut off is
   ``partial``.
 * A failed result, a timeout, an answer with no list where the shape looks, an app no longer connected, Composio
-  off on the install, an action now on the deny list, an action gone from the cache, and an executor that raises:
-  each sets its state and its sentence, adds one to the failures and keeps the last data. Only the four checks
+  off on the install, an action now on the deny list, an action gone from the cache, an action the provider has
+  since marked as a change, and an executor that raises:
+  each sets its state and its sentence, adds one to the failures and keeps the last data. Only the checks
   before a call stop the executor from being called.
 * The provider's own error text is in no stored field and in no outcome.
 
@@ -25,6 +26,7 @@ from core.models.composio import ComposioConnection
 from core.models.composio_cache import ComposioActionCache
 from services.dashboards import feed_claims, feed_run
 from services.dashboards.feed_scheduler import run_tick
+from services.dashboards.feeds import read_rule, tool_allowed
 from services.dashboards.feeds.definition import checked_feed
 from services.dashboards.shapes.apply import rows_of
 from services.dashboards.shapes.errors import ShapeRefused
@@ -215,6 +217,16 @@ def test_an_action_gone_from_the_cache_is_failed_and_not_called(db, owner, shop)
 
     assert "is not an action of Test Shop that Automatos knows" in _not_called(db, dashboard_id, "failed")
 
+
+def test_an_action_the_provider_marks_as_one_that_deletes_after_it_was_saved_is_failed_and_not_called(db, owner,
+                                                                                                       shop):
+    dashboard_id = _dashboard(db, owner, r.orders_feed(*shop))
+    db.query(ComposioActionCache).filter(ComposioActionCache.action_name == shop[1]).update(
+        {"tags": ["readOnlyHint", "destructiveHint"]}, synchronize_session=False)
+    db.commit()
+
+    assert _not_called(db, dashboard_id, "failed") == tool_allowed.NOT_A_READ.format(
+        key="orders", problem=read_rule.MARKED.format(action=shop[1], does="deletes"))
 
 def test_the_provider_text_reaches_no_outcome(db, ws, shop):
     feed = checked_feed("orders", r.orders_feed(*shop))

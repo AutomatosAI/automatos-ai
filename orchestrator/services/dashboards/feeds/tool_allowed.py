@@ -7,7 +7,9 @@ In this order, the first that fails answers:
 2. The app is not one the workspace has connected: ``not_connected``.
 3. The action is on the Composio deny list: ``failed``.
 4. The action is not in the action cache for that app: ``failed``.
-5. Its name does not say it only reads (``read_rule``): ``failed``.
+5. It does not only read by the read rule (``read_rule.read_only_problem``: the provider's change mark on the
+   cached row's ``tags``, a change verb in its name, or a name that does not begin with a read word after its
+   app's name): ``failed``.
 6. Its parameters, with every time word resolved at this moment (Shapes' ``resolved_params``), do not pass the
    action's cached input schema: ``failed``, naming the parameter.
 
@@ -143,7 +145,7 @@ def tool_problem(db: Session, workspace_id: Any, feed: Feed, now: Optional[datet
     row = cached_action(db, app, action)
     if row is None:
         return _problem(STATUS_FAILED, NOT_CACHED, label=label, **named)
-    not_a_read = read_only_problem(action)
+    not_a_read = read_only_problem(action, app, row.tags)
     if not_a_read is not None:
         return _problem(STATUS_FAILED, NOT_A_READ, problem=not_a_read, **named)
     return params_problem(feed, row.parameters, now or datetime.now(timezone.utc))

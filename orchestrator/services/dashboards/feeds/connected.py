@@ -3,8 +3,10 @@
 Nothing here asks Composio. The connected apps are the workspace's ``active`` connection rows
 (``EntityManager.get_connected_apps``, as the Tools page reads them); an app's actions are the rows of the action
 cache (``composio_actions_cache``), filled by the metadata sync. An action a feed may run passes the read rule
-(``read_rule.read_only_problem``) and is off the Composio deny list (``composio_action_denial``, answered from
-its per-process cache once read).
+(``read_rule.read_only_problem``, on its name, its app and the provider's marks in its cached ``tags``) and is off
+the Composio deny list (``composio_action_denial``, answered from its per-process cache once read). The save check
+(``tool_allowed.tool_problem``) asks the same read rule on the same row, so the sources list and a save never
+disagree.
 
 Every read is scoped to the workspace asked about; the action cache and the app cache are install-wide.
 """
@@ -37,23 +39,24 @@ def app_labels(db: Session, apps: Iterable[str]) -> Dict[str, str]:
     return {name: found.get(name, name) for name in names}
 
 
-def may_run(action: str) -> bool:
-    """Whether a feed may run ``action`` by its name: it only reads, and it is off the deny list."""
-    return read_only_problem(action) is None and composio_action_denial(action) is None
+def may_run(action: str, app: str, tags: Any) -> bool:
+    """Whether a feed may run ``action`` of ``app``: it only reads by the read rule (its name and the provider's
+    marks in ``tags``), and it is off the deny list."""
+    return read_only_problem(action, app, tags) is None and composio_action_denial(action) is None
 
 
 def read_action_names(db: Session, apps: Iterable[str]) -> Dict[str, List[str]]:
     """For each of ``apps``, the names of its cached actions a feed may run (``may_run``), in name order. Reads
-    the names alone, never a schema."""
+    each row's name and marks (``tags``), never a schema."""
     names = tuple(apps)
     found: Dict[str, List[str]] = {name: [] for name in names}
     if not names:
         return found
-    rows = (db.query(ComposioActionCache.app_name, ComposioActionCache.action_name)
+    rows = (db.query(ComposioActionCache.app_name, ComposioActionCache.action_name, ComposioActionCache.tags)
             .filter(ComposioActionCache.app_name.in_(names))
             .order_by(ComposioActionCache.app_name, ComposioActionCache.action_name).all())
-    for app_name, action_name in rows:
-        if may_run(action_name):
+    for app_name, action_name, tags in rows:
+        if may_run(action_name, app_name, tags):
             found[app_name].append(action_name)
     return found
 

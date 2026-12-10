@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Mapping
 from config import config
 from services.a2ui_pages.catalogue import A2UI_VERSION, CATALOG_ID, FEEDS_EXTENSION, FEEDS_MAX, FEEDS_ROOT
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS
-from services.dashboards.feeds.read_rule import CHANGE_VERBS, READ_WORDS
+from services.dashboards.feeds.read_rule import CHANGE_VERBS, READ_FORMS, READ_WORDS
 from services.dashboards.shapes.buckets import BUCKETS
 from services.dashboards.shapes.check import SHAPE_KINDS
 from services.dashboards.shapes.check_parts import AGGREGATES, LIMIT_MAX, LIMIT_MIN
@@ -91,8 +91,9 @@ def _source_rules() -> List[str]:
         "Core's reads and a module's records are read when the page is opened, as the person who opens it. A tool "
         f"feed runs on a timer: every is its interval in seconds, {int(config.DASHBOARD_FEED_MIN_SECONDS)} to "
         f"{EVERY_MAX_SECONDS}, {EVERY_DEFAULT_SECONDS} when left out. Only a tool feed has every.",
-        f"A tool feed's action only reads: its name holds a read word ({_words(READ_WORDS)}) and none of these: "
-        f"{_words(CHANGE_VERBS)}. Its params fit the action's input schema.",
+        "A tool feed's action only reads: after its app's name, its name begins with a read word "
+        f"({_words(READ_WORDS | READ_FORMS)}) and holds none of these: {_words(CHANGE_VERBS)}; and the app does not "
+        "mark it as an action that creates, changes or deletes. Its params fit the action's input schema.",
         f"A parameter may be a time word: {{\"time\": one of {_words(TIME_WORDS)}, \"offset_days\"?: a whole "
         f"number, \"as\"?: one of {_words(TIME_FORMATS)}}}. It is worked out at each run, in UTC; a week starts on "
         "Monday.",

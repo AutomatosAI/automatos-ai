@@ -28,6 +28,7 @@ from services.a2ui_pages.document import PageRefused, checked_page, dashboard_su
 from services.dashboards import checks
 from services.dashboards.feeds.allowed import feed_problem
 from services.dashboards.feeds.definition import checked_feed
+from services.dashboards.feeds import read_rule, tool_allowed
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.records import NewDashboard, make_dashboard
 from services.module_host.module_pages import PageCaller
@@ -157,3 +158,36 @@ def test_a_dashboard_auto_makes_says_so(db, ws, owner):
 
     assert made["dashboard"]["made_by_auto"] is True
     assert d.audit_rows(db, ws)[-1][3]["made_by_auto"] is True
+
+
+# --------------------------------------------------------------------------- the read rule at a save
+
+
+def _put_refused(manager, dashboard_id, document):
+    answer = manager.put(d.url(dashboard_id, "/version"), json={"document": document})
+    assert answer.status_code == 422, answer.text
+    return answer.json()["detail"]
+
+
+def test_a_version_whose_action_reads_by_its_name_but_is_marked_as_a_change_is_refused(db, ws, manager, app):
+    name, _ = app
+    marked = f"{name}_LIST_REFUNDS"
+    f.cache_action(db, name, marked, parameters=f.ORDERS_SCHEMA, tags=["readOnlyHint", "updateHint"])
+    made = d.make_one(manager)["dashboard"]["id"]
+
+    sentence = _put_refused(manager, made, d.document({"orders": d.tool_feed(name, marked)}))
+
+    assert sentence == tool_allowed.NOT_A_READ.format(
+        key="orders", problem=read_rule.MARKED.format(action=marked, does="changes"))
+
+
+def test_a_version_whose_action_has_a_read_word_that_is_not_first_is_refused(db, ws, manager, app):
+    name, _ = app
+    later = f"{name}_ORDERS_LIST"
+    f.cache_action(db, name, later, parameters=f.ORDERS_SCHEMA)
+    made = d.make_one(manager)["dashboard"]["id"]
+
+    sentence = _put_refused(manager, made, d.document({"orders": d.tool_feed(name, later)}))
+
+    assert sentence == tool_allowed.NOT_A_READ.format(key="orders",
+                                                      problem=read_rule.NO_READ_WORD.format(action=later))

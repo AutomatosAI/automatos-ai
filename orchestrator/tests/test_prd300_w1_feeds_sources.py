@@ -3,7 +3,8 @@
 * For a manager: core's eight reads, the module on in the workspace with its record types (names and types, never
   a value), the connected apps each with how many actions a feed may run, and tool feeds available.
 * A viewer is listed core's five reads that are not a manager's.
-* An app's actions hold only the reads off the deny list, in name order, at most ``ACTIONS_MAX``, each with its
+* An app's actions hold only the reads off the deny list (an action the provider marks as a change, or whose name
+  does not begin with a read word, is neither listed nor counted), in name order, at most ``ACTIONS_MAX``, each with its
   input and output schemas and its description cut at 300 characters.
 * Another workspace's apps are never listed, and asking for an app the workspace has not connected is refused.
 * With Composio off on the install, ``tools`` says so in a sentence.
@@ -115,6 +116,17 @@ def test_an_apps_actions_hold_only_its_reads_off_the_deny_list_with_both_schemas
     assert orders["what"] == ("Lists orders. " + "x" * 400)[:300] and len(orders["what"]) == 300
     assert listed["actions"][0]["output"] == {}
 
+
+def test_an_action_marked_as_a_change_or_whose_read_word_is_not_first_is_neither_listed_nor_counted(db, ws, shop):
+    f.cache_action(db, shop, f"{shop}_LIST_REFUNDS", tags=["readOnlyHint", "updateHint"])
+    f.cache_action(db, shop, f"{shop}_ORDERS_LIST")
+    f.cache_action(db, shop, f"{shop}_LIST_PRODUCTS", tags=["readOnlyHint", "important"])
+
+    answer = list_sources(db, ws, "owner", app=shop)
+
+    assert answer["apps"] == [{"app": shop, "label": "Test Shop", "read_actions": 3}]
+    assert [action["action"] for action in answer["app"]["actions"]] == [
+        f"{shop}_GET_ORDER", f"{shop}_LIST_ORDERS", f"{shop}_LIST_PRODUCTS"]
 
 def test_an_apps_actions_stop_at_the_cap_in_name_order(db, ws, shop, monkeypatch):
     monkeypatch.setattr(sources, "ACTIONS_MAX", 1)

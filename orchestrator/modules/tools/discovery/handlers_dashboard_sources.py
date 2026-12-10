@@ -27,6 +27,7 @@ from modules.tools.discovery.handlers_dashboards import answered_off_loop, drivi
 from services.dashboards.access import check_manager
 from services.dashboards.feeds.connected import app_labels, connected_apps, read_action_names
 from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.feeds.read_rule import own_words
 from services.dashboards.feeds.sources import app_actions
 from services.dashboards.shapes.outline import outline_of
 from services.dashboards.trial import dashboard_sources
@@ -41,8 +42,9 @@ SEARCH_SPLIT = re.compile(r"[\s_\-]+")
 NOT_LISTED = "The sources could not be listed just now. Try again in a moment."
 ACTIONS_CUT = ("Only the first {listed} of the {matching} read actions of {label} that match are listed. Give search "
                "with words of the action's name, such as \"list orders\", to narrow them.")
-NO_READ_ACTIONS = ("{label} has no action a feed may run: none of its cached actions only reads by its name, or "
-                   "each one is held back from agents on this install.")
+NO_READ_ACTIONS = ("{label} has no action a feed may run: none of its cached actions begins with a read word and "
+                   "is not marked as one that changes something, or each one is held back from agents on this "
+                   "install.")
 NONE_MATCH = ("None of the read actions of {label} has every word of the search in its name. Search with fewer or "
               "other words, or leave search out to list them.")
 SCHEMAS_CUT = ("{count} schemas were over {most} characters, so each is given as its outline: names and types, "
@@ -59,10 +61,8 @@ def search_words(search: Optional[str]) -> Tuple[str, ...]:
 
 def own_part(name: str, app: str) -> str:
     """An action's name without its app's name in front (``SHOP_LIST_ORDERS`` of ``SHOP``: ``LIST_ORDERS``), so a
-    search reads the action's own words."""
-    prefix = app.upper() + "_"
-    upper = name.upper()
-    return upper[len(prefix):] if upper.startswith(prefix) else upper
+    search reads the action's own words. The app is taken off as the read rule takes it off (``own_words``)."""
+    return "_".join(own_words(name, app)).upper()
 
 
 def matching(names: Sequence[str], words: Sequence[str], app: str = "") -> List[str]:

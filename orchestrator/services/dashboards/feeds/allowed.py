@@ -5,7 +5,7 @@ version is saved (``check_allowed``, which raises ``FeedRefused`` for the first 
 before every run, so each check is a few indexed reads and nothing from the network.
 
 * **A tool feed**: ``tool_allowed.tool_problem`` (Composio on, the app connected, the action off the deny list, in
-  the cache, a read by its name, its parameters fitting its cached input schema).
+  the cache, a read by its name and the provider's mark, its parameters fitting its cached input schema).
 * **A module feed**: the module is on in the workspace (present, allowed and on; read-only counts), it declares the
   type, and ``where`` fits the type (``records.store.parse_where``: a choice, boolean, record or text field that
   is not sensitive, with a value that fits it).

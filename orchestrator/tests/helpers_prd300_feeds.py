@@ -2,8 +2,9 @@
 
 * ``app_name`` gives an app name no other test uses, so a row of the install-wide app cache never collides.
 * ``cache_app`` and ``cache_action`` add rows of ``composio_apps_cache`` and ``composio_actions_cache`` as the
-  metadata sync stores them; ``connect`` adds the workspace's Composio entity (when it has none) and an ``active``
-  connection to each app, as a finished sign-in leaves them. Each only flushes: the test's savepoint session is
+  metadata sync stores them (an action with the provider's marks in ``tags`` when a test gives them); ``connect``
+  adds the workspace's Composio entity (when it has none) and an ``active`` connection to each app, as a finished
+  sign-in leaves them. Each only flushes: the test's savepoint session is
   rolled back at the end.
 * ``deny`` sets the Composio deny list to ``actions`` by its one reading seam (``deny_list._read_denied_actions``,
   as ``test_prd251_deny_list_cache.py`` does), restored by ``monkeypatch``; conftest empties its cache around
@@ -42,13 +43,15 @@ def cache_app(db, app: str, label: str = "Test Shop") -> None:
 
 
 def cache_action(db, app: str, action: str, *, parameters: Any = None, response_schema: Any = None,
-                 description: str = "Lists the shop's orders.") -> None:
-    """One action of the app in the action cache, with its input and output schemas."""
+                 description: str = "Lists the shop's orders.", tags: Any = None) -> None:
+    """One action of the app in the action cache, with its input and output schemas and the provider's marks
+    (``tags``: none when left out, as a row the sync found no marks for)."""
     db.add(ComposioActionCache(
         app_name=app, action_name=action, action_slug=action.lower().replace("_", "-"),
         display_name=action.replace("_", " ").title(), description=description,
         parameters={} if parameters is None else parameters,
         response_schema={} if response_schema is None else response_schema,
+        tags=[] if tags is None else tags,
     ))
     db.flush()
 
