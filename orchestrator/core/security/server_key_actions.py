@@ -381,7 +381,12 @@ OFFERED_DOCUMENTS = (
     "platform_read_document",
     "platform_search_documents",
 )
-OFFERED_DELIVERABLES = ()
+OFFERED_DELIVERABLES = (
+    # US-103: the workspace's Deliverables as every member's Deliverables page lists them (no row of
+    # v_workspace_outputs is limited to a team or kept by a person), each with its text on request and no link.
+    "platform_get_deliverable",
+    "platform_list_deliverables",
+)
 OFFERED_MEMORY = ()
 
 # Each category's tuple under the one scope that opens it. A tuple holds only actions SCOPE_OF gives that

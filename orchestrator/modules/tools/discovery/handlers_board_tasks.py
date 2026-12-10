@@ -423,9 +423,8 @@ async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]
     }
     if params.get("_driving_user_id"):   # N17-6 (F445): the owner's own chat sees the card's send-backs
         answer["task"] = {**answer["task"], **ticket_redo.send_back_seen(db, workspace_id, task, params["_driving_user_id"])}
-    if _widget_turn():  # PRD-299: a server key's files are the Deliverables category's (deliverables:read)
-        return answer
-    return with_its_files(db, workspace_id, task, answer)   # F460 (night 18): the card's files, as the worker reads them
+    # F460 (night 18): the card's files, as the worker reads them; PRD-299: a key's only with deliverables:read
+    return with_its_files(db, workspace_id, task, answer)
 
 
 @by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers
