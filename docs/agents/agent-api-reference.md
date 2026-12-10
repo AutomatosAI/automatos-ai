@@ -9,6 +9,7 @@ The following files were used as context for this page:
 - [orchestrator/api/agent_endpoints.py](orchestrator/api/agent_endpoints.py)
 - [orchestrator/api/agent_plugins.py](orchestrator/api/agent_plugins.py)
 - [orchestrator/api/agent_execute.py](orchestrator/api/agent_execute.py)
+- [orchestrator/services/run_callbacks.py](orchestrator/services/run_callbacks.py)
 - [orchestrator/api/agent_model_config.py](orchestrator/api/agent_model_config.py)
 - [orchestrator/api/agent_model_moves.py](orchestrator/api/agent_model_moves.py)
 - [orchestrator/api/personas.py](orchestrator/api/personas.py)
@@ -72,7 +73,7 @@ The persona routes (`/api/agents/{agent_id}/persona`) are in `orchestrator/api/p
 | GET | `/api/agents/{agent_id}/performance` | The agent's performance figures (see below). |
 | GET | `/api/agents/{agent_id}/mission-history` | The missions the agent took part in. |
 | POST | `/api/agents/{agent_id}/test-capabilities` | Runs capability tests on the agent. |
-| POST | `/api/agents/{agent_id}/execute` | Starts the agent's run from a product's own server (a server key with `agents:execute`). `agent_id` is the agent's integer id or its public id (`agents.public_id`, the id a product's workspace answer gives); a public id no agent of the caller's workspace carries is a 404, as an unknown integer is. The run is a board task assigned to the agent; it answers 202. Its `input` is at most the install's `agent_runs.input_max_chars` characters (20,000 unless set; Settings → Limits, Advanced); a longer one is a 422. |
+| POST | `/api/agents/{agent_id}/execute` | Starts the agent's run from a product's own server (a server key with `agents:execute`). `agent_id` is the agent's integer id or its public id (`agents.public_id`, the id a product's workspace answer gives); a public id no agent of the caller's workspace carries is a 404, as an unknown integer is. The run is a board task assigned to the agent; it answers 202 (see A run's answer). Its `input` is at most the install's `agent_runs.input_max_chars` characters (20,000 unless set; Settings → Limits, Advanced); a longer one is a 422. |
 | GET | `/api/agents/stats` | Counts of the workspace's agents: total, active, inactive and by type. |
 | GET | `/api/agents/types` | The agent types. |
 | GET | `/api/agents/org-chart` | The org chart: one node per agent and an edge for each `reports_to_id`. |
@@ -95,6 +96,32 @@ All three are in `orchestrator/core/models/core.py`.
 **`AgentResponse`**: `id`, `public_id`, `name`, `description`, `job_title`, `team`, `reports_to_id`, `agent_type`, `status`, `configuration`, `performance_metrics`, `tags`, `created_at`, `updated_at`, `created_by`, `skills`, `tools`, `plugins`, `agent_model_config`, `model_usage_stats`, `is_system_agent`, `slug`, `required_role`, `marketplace_category`, `session_tool_gaps` (a session agent's skills that name tools its sessions cannot call) and `unavailable` (why the agent cannot run now, or null).
 
 The list takes no priority filter: a request that still sends `?priority_level=` is answered as if it had not, since FastAPI ignores a query parameter the route does not declare. An agent has no priority, start-on-boot or task-limit setting.
+
+### A run's answer
+
+`POST /api/agents/{agent_id}/execute` answers 202 with:
+
+```json
+{
+    "task_id": 4211,
+    "agent_id": 57,
+    "agent_public_id": "3f2b8c4e-6a1d-4f7e-9b2a-5c8d1e0f7a64",
+    "agent_name": "Billing",
+    "status": "assigned",
+    "task_url": "/api/v1/tasks/4211",
+    "callback_url": "https://hooks.example.com/runs"
+}
+```
+
+`agent_id` is the agent's integer id and `agent_public_id` its public id (`agents.public_id`), the id a product's workspace answer names it by, or null for an agent that carries none. Both are given whichever id the path named. A repeat under the same `Idempotency-Key` answers 200 with the same fields, the header `Idempotent-Replayed: true` and `"replayed": true`.
+
+`task_url` reads the run as it goes (`GET /api/v1/tasks/{task_id}`). That answer names the agent the same way: `assigned_agent_id` beside `agent_public_id`.
+
+### Callbacks
+
+When the request names a `callback_url`, the run's ending is POSTed there once its task ends (done, review, failed or cancelled), with the header `X-Automatos-Event: agent_run.finished` and a signature in `X-Automatos-Signature`, made with the workspace's signing secret (`orchestrator/services/run_callbacks.py`). The body carries `event`, `delivery_id`, `task_id`, `run_id`, `agent_id`, `agent_public_id`, `workspace_id`, `status`, `result`, `error`, `started_at`, `completed_at` and `cost`. `agent_public_id` follows the execute answer's rule, and is null, as `agent_id` is, when the agent has been deleted since the run.
+
+When you write a receiver: after checking the signature, compare the callback's `task_id` with the task ids your own server started (the `task_id` each execute call answered with), and refuse a callback for a task you did not start. The signing secret belongs to the workspace, and every run in that workspace is signed with it, so a valid signature shows that the callback came from your workspace; `task_id` is what ties it to the run you started.
 
 ### Status
 
