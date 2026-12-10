@@ -53,6 +53,13 @@ REPORTS_WRITE = "reports:write"
 # refused there: the scopes reach nothing but the records of the module the key was minted for.
 RECORDS_READ = "records:read"
 RECORDS_WRITE = "records:write"
+# PRD-299 §5.2: a server key connects to Automatos over MCP (POST /api/v1/mcp, api/mcp_server.py).
+# It grants the route alone: what the key may call there is the key's other scopes
+# (core/security/server_key_scopes.py).
+MCP_CONNECT = "mcp:connect"
+# PRD-299: a server key reads the workspace's Deliverables over MCP. Named now so a key can hold it;
+# no action is offered under it until the Deliverables category opens (core/security/server_key_actions.py).
+DELIVERABLES_READ = "deliverables:read"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -81,4 +88,6 @@ VALID_PERMISSIONS: List[str] = [
     REPORTS_WRITE,  # a server key reports a reply in its own chats (api/content_reports.py)
     RECORDS_READ,  # PRD-288 W3 (D44): a module's key reads and writes its own module's records
     RECORDS_WRITE,
+    MCP_CONNECT,  # PRD-299: a server key connects over MCP (api/mcp_server.py)
+    DELIVERABLES_READ,  # PRD-299: a server key reads Deliverables over MCP, once that category opens
 ]
