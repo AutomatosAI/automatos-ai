@@ -60,6 +60,12 @@ MCP_CONNECT = "mcp:connect"
 # PRD-299: a server key reads the workspace's Deliverables over MCP. Named now so a key can hold it;
 # no action is offered under it until the Deliverables category opens (core/security/server_key_actions.py).
 DELIVERABLES_READ = "deliverables:read"
+# PRD-299: a server key reads the workspace's agents, Playbooks and Missions over MCP (the actions
+# core/security/server_key_actions.py offers under each). Named so the handlers that open them read the
+# same string the key list mints; the scopes themselves are unchanged.
+AGENTS_READ = "agents:read"
+PLAYBOOKS_READ = "playbooks:read"
+MISSIONS_READ = "missions:read"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -72,11 +78,11 @@ VALID_PERMISSIONS: List[str] = [
     DOCUMENTS_WRITE,  # and uploads and deletes them (api/documents.py)
     "data:query",
     "data:execute",
-    "agents:read",
+    AGENTS_READ,
     "agents:execute",
-    "missions:read",
+    MISSIONS_READ,
     "missions:execute",
-    "playbooks:read",
+    PLAYBOOKS_READ,
     "playbooks:execute",
     # Board task scopes (PRD-09). Named constant = single source of truth shared
     # with the board auth gate in core/auth/hybrid.py.

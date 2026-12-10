@@ -339,7 +339,18 @@ OFFERED_TASKS = (
     "platform_get_task",
     "platform_list_tasks",
 )
-OFFERED_AGENTS = ()
+OFFERED_AGENTS = (
+    # US-103: the workspace's agents as the owner reads them, less a session agent's working directory
+    # (a folder on its person's computer). platform_fleet_status names an agent's work only where the key
+    # also reads that work's category, and counts open questions in place of naming them
+    # (modules/tools/discovery/fleet_key_view.py). platform_recommend_agent embeds the objective once (a
+    # search's embedding) and writes nothing. Every agents read is offered.
+    "platform_fleet_status",
+    "platform_get_agent",
+    "platform_get_agent_heartbeat",
+    "platform_list_agents",
+    "platform_recommend_agent",
+)
 OFFERED_PLAYBOOKS = ()
 OFFERED_MISSIONS = ()
 OFFERED_DOCUMENTS = ()

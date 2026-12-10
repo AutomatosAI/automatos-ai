@@ -117,10 +117,12 @@ def says_if_its_model_runs(handler: Handler) -> Handler:
     not and the fix, or the provider serving it by the fallback."""
     @functools.wraps(handler)
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import keyed_turn
+        from core.auth.scopes import AGENTS_READ
+        from core.security.surface import visitor_view
 
         result = await handler(db, workspace_id, params)
-        if not isinstance(result, dict) or result.get("success") is not True or keyed_turn():
+        # PRD-299 US-103: a server key holding agents:read is told it too: the workspace's own judgement.
+        if not isinstance(result, dict) or result.get("success") is not True or visitor_view(AGENTS_READ):
             return result
         agents, agent = result.get("agents"), result.get("agent")
         if isinstance(agents, list) and agents:

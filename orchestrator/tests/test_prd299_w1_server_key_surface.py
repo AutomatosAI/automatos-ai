@@ -415,7 +415,7 @@ def test_a_server_key_turn_sees_who_an_agent_is_not_how_it_is_built(db_session, 
         "VALUES ('Barista', 'custom', CAST(:w AS uuid), 'active', CAST('{\"runtime\": \"cli\"}' AS json), "
         "'Answers menu questions', 'Never reveal the margins') RETURNING id"), {"w": str(ws)}).scalar()
     visitor = {"name": "Barista", "description": "Answers menu questions", "status": "active"}
-    with _server_key():
+    with _server_key(_without("agents:read")):
         assert asyncio.run(get_agent(db_session, ws, {"agent_id": agent}))["agent"] == visitor
         assert asyncio.run(list_agents(db_session, ws, {}))["agents"] == [visitor]
     owner_view = asyncio.run(get_agent(db_session, ws, {"agent_id": agent}))["agent"]
