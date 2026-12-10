@@ -298,7 +298,8 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
 - A real `POST /api/agents/{id}/execute`: the run is a board ticket assigned to the agent, answered at once with
   its id (#1461), in place of the fixed response (§8-8). `{id}` is the agent's integer id or its public id
   (`agents.public_id`), resolved within the caller's workspace; a public id of another workspace, or of none, is
-  answered as an unknown integer id is, and a retry by public id under an `Idempotency-Key` replays the run. Its `input` is at most `agent_runs.input_max_chars`
+  answered as an unknown integer id is, and a retry by public id under an `Idempotency-Key` replays the run. The
+  answer, the run's read and its callback name the agent by `agent_public_id` beside the integer (decision 37). Its `input` is at most `agent_runs.input_max_chars`
   characters, a setting of the install (Settings → Limits, Advanced; environment twin `AGENT_RUN_INPUT_MAX_CHARS`):
   20,000 unless set, held from 1,000 to 100,000 (`orchestrator/core/agent_run_input.py` says why). A longer input
   is a 422 with the error type, message, location and context FastAPI gives a body field over its `max_length`,
@@ -593,6 +594,13 @@ Flagged in their PRs, for Gerard to confirm:
     joining on accepting) or give it to a person waiting for a workspace (`POST /api/workspaces/{id}/team/waiting/
     {user_id}`); an install's sign-in hook may set a membership in any workspace; and a member made admin may invite
     others.
+37. **A run's answers name its agent by public id as well as by integer.** The execute answer (the first and a
+    replay), the `agent_run.finished` callback body and the run's read (`GET /api/v1/tasks/{task_id}`, the
+    `task_url`) carry `agent_public_id` beside the integer `agent_id` (`assigned_agent_id` in the run's read): the
+    agent's public id as text, or null when the agent carries none or, in the callback, was deleted since. A
+    product's server holds agents by public id only (the workspace answer gives no integer), so without it the
+    product could not match the agent these answers name. Additive: every existing field keeps its meaning. (Not:
+    turning `agent_id` into the public id, which would break any caller that reads the integer.)
 
 ### Made while building, 16 Nov 2026 (approved by Gerard)
 
