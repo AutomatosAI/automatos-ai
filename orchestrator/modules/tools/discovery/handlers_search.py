@@ -10,6 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.memory_off import durable_memory_off_answer, off_when_nothing_is_found
+from modules.tools.discovery.memory_owner import DRIVER  # the server-injected users.id of who drives the turn
 from modules.tools.discovery.room_reads import seen_in_a_room  # PRD-289 §5.6
 
 logger = logging.getLogger(__name__)
@@ -56,9 +57,11 @@ async def search_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
 
     F325 (night 9b): a memory that names an agent's report or output as where a fact
     came from is left out, and the answer says how many were
-    (modules/memory/agent_sources)."""
+    (modules/memory/agent_sources). PRD-206 Q7: a memory private to a person is read only on a turn
+    that person drives (``services.memory_reader``, the rule ``GET /api/memory/search`` reads by)."""
     from modules.memory.agent_sources import agents_document_names, owners_memories
     from modules.memory.unified_memory_service import get_unified_memory_service
+    from services.memory_reader import readable_by_person
 
     query = params.get("query", "").strip()
     if not query:
@@ -68,7 +71,8 @@ async def search_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
         service = get_unified_memory_service()
         if not service.is_durable_configured:
             return durable_memory_off_answer()
-        found, scanned, total_agents = await _memories_in_tiers(db, service, workspace_id, query, limit)
+        in_tiers, scanned, total_agents = await _memories_in_tiers(db, service, workspace_id, query, limit)
+        found = readable_by_person(in_tiers, params.get(DRIVER))
         kept = owners_memories(found, agents_document_names(db, workspace_id))
         return _memory_search_answer(query, kept, limit, (scanned, total_agents), len(found) - len(kept))
     except Exception as e:
@@ -142,10 +146,13 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
     """Browse/search durable memories. F325 (night 9b): one that names an agent's report
     or output as where a fact came from is left out, and the answer says how many were.
     P256-FIX-N14-4: with no query, the asking person's standing rules come first, each with
-    the id platform_delete_memory takes (the same read the prompt's block makes)."""
+    the id platform_delete_memory takes (the same read the prompt's block makes). PRD-206 Q7: a
+    memory private to a person is listed only on a turn that person drives (``services.memory_reader``,
+    the rule ``GET /api/memory`` reads by)."""
     try:
         from modules.memory.agent_sources import agents_document_names, left_out_note, owners_memories
         from modules.memory.unified_memory_service import get_unified_memory_service
+        from services.memory_reader import readable_by_person
 
         service = get_unified_memory_service()
         ws_id = str(workspace_id)
@@ -160,7 +167,7 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
             results = await service.get_all_memories(
                 workspace_id=ws_id, limit=limit,
             )
-        found = [m for m in (results or []) if isinstance(m, dict)]
+        found = readable_by_person([m for m in (results or []) if isinstance(m, dict)], params.get(DRIVER))
         kept = owners_memories(found, agents_document_names(db, workspace_id))
         rules, unread = ([], {}) if query else await _asking_persons_rules(ws_id, params)
         rule_ids = {str(r.get("id")) for r in rules}
