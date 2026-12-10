@@ -2,13 +2,13 @@
 
 Each row becomes one object with a cell for each column (``values.cell_of``: text cut at 500 characters, a number,
 a boolean, or nothing for an object, a list or a field that is not there). ``total`` is how many rows there are
-after ``where`` and before ``limit``. ``sort`` orders by one column: numbers (and text that holds one) as numbers
-first, then other text and booleans by their text, with nothing last whatever the order; rows that tie keep their
-order. Then ``limit`` cuts.
+after ``where`` and before ``limit``. ``sort`` orders by one column: the cells that are numbers (or text that holds
+one) by their number first, then the other text and booleans by their text, each in the order asked, and the rows
+whose cell is nothing last whatever the order; rows that tie keep their order. Then ``limit`` cuts.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from services.dashboards.shapes.check_parts import ORDERS
 from services.dashboards.shapes.pointers import read_pointer
@@ -17,8 +17,6 @@ from services.dashboards.shapes.values import cell_of, key_text, number_of
 ASC, DESC = ORDERS
 KEY, FIELD, BY, ORDER = "key", "field", "by", "order"
 ROWS, TOTAL = "rows", "total"
-
-CellOrder = Tuple[int, Any, str]
 
 
 def table_data(rows: Sequence[Any], columns: Sequence[Mapping[str, Any]], sort: Optional[Mapping[str, Any]],
@@ -31,18 +29,15 @@ def table_data(rows: Sequence[Any], columns: Sequence[Mapping[str, Any]], sort: 
 
 
 def sorted_rows(rows: List[Dict[str, Any]], by: str, order: str) -> List[Dict[str, Any]]:
-    """``rows`` in ``order`` of their cell ``by``; rows whose cell is nothing last. A new list."""
-    present = [row for row in rows if row[by] is not None]
+    """``rows`` by their cell ``by``: the cells that are numbers first, then the other text, each in ``order``,
+    then the rows whose cell is nothing. A new list; rows that tie keep their order."""
+    reverse = order == DESC
+    numbers = [row for row in rows if number_of(row[by]) is not None]
+    others = [row for row in rows if row[by] is not None and number_of(row[by]) is None]
     empty = [row for row in rows if row[by] is None]
-    return sorted(present, key=lambda row: _cell_order(row[by]), reverse=order == DESC) + empty
-
-
-def _cell_order(cell: Any) -> CellOrder:
-    """How a cell sorts: a number by its value, before anything else by its text."""
-    number = number_of(cell)
-    if number is not None:
-        return (0, number, "")
-    return (1, 0, key_text(cell) or "")
+    return (sorted(numbers, key=lambda row: number_of(row[by]), reverse=reverse)
+            + sorted(others, key=lambda row: key_text(row[by]) or "", reverse=reverse)
+            + empty)
 
 
 __all__ = ["sorted_rows", "table_data"]
