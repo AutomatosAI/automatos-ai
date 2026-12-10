@@ -1,0 +1,152 @@
+# PRD-232 US-005 — synthetic utterance corpus (category: dashboards)
+# =============================================================================
+# Seed INPUT data for the Intent Graph (NOT eval gold; decision §6.3). Every
+# registered non-super_admin_only action in this category gets 15-25 diverse
+# utterances a user might type to invoke it. Consumed by US-006
+# (ActionSemanticIndex embedding text) and US-007 (seeded intent clusters).
+#
+# Schema:
+#   version:  1                     corpus schema version
+#   category: dashboards              registry category (== filename stem)
+#   actions:
+#     <action_name>:
+#       - text: "<what the user types>"
+#         source: authored | example | phrase_map
+#
+#   source provenance:
+#     example    — folded verbatim from ActionDefinition.examples
+#     phrase_map — folded verbatim from AutoBrain _PLATFORM_KEYWORDS (incl. the
+#                  legacy recipe->playbook remap)
+#     authored   — written for this corpus (colloquial / terse / verbose /
+#                  register variants: dashboard·board of figures·view,
+#                  figure·number·stat, feed·source, try·test·check)
+#
+# Regenerate/lint:  cd orchestrator && python -m scripts.generate_utterance_corpus
+# super_admin_only actions are EXCLUDED (fail-closed, read from the registry flag).
+version: 1
+category: dashboards
+actions:
+  platform_list_dashboard_sources:
+  - text: what could a dashboard show from our connected apps?
+    source: example
+  - text: which actions of the shop app read?
+    source: example
+  - text: what can a dashboard read here
+    source: authored
+  - text: list the sources a dashboard can use
+    source: authored
+  - text: which of our apps can feed a dashboard
+    source: authored
+  - text: what numbers could we put on a dashboard
+    source: authored
+  - text: dashboard sources
+    source: authored
+  - text: which read actions does the billing app offer for a dashboard
+    source: authored
+  - text: can a dashboard pull figures out of our crm
+    source: authored
+  - text: what could feed a tile, list the options
+    source: authored
+  - text: which module records can a dashboard count
+    source: authored
+  - text: which of core's own figures can a dashboard chart
+    source: authored
+  - text: what fields does the orders action give back
+    source: authored
+  - text: before we build a dashboard, tell me what we can read
+    source: authored
+  - text: what is there to show on a dashboard for the sales team
+    source: authored
+  platform_read_dashboard:
+  - text: show me our dashboards
+    source: example
+  - text: what is on the sales dashboard?
+    source: example
+  - text: how is a dashboard built?
+    source: example
+  - text: list the dashboards in this workspace
+    source: authored
+  - text: which dashboards do we have
+    source: authored
+  - text: dashboards
+    source: authored
+  - text: open the ops dashboard and tell me its tiles
+    source: authored
+  - text: what does the weekly dashboard show
+    source: authored
+  - text: who can open the sales dashboard
+    source: authored
+  - text: does a version of the dashboard wait for approval
+    source: authored
+  - text: which components can a dashboard use
+    source: authored
+  - text: read the dashboard before we change anything
+    source: authored
+  - text: what feeds does the orders dashboard read
+    source: authored
+  - text: give me the rules for writing a dashboard
+    source: authored
+  - text: what tiles are on the support dashboard
+    source: authored
+  platform_try_dashboard_feed:
+  - text: check that the orders feed reads
+    source: example
+  - text: try a count of this week's orders
+    source: example
+  - text: test this feed before we save the dashboard
+    source: authored
+  - text: run the feed once and give me its outline
+    source: authored
+  - text: does the revenue feed work
+    source: authored
+  - text: try the feed and tell me which keys come back
+    source: authored
+  - text: will this shape give a number for the tile
+    source: authored
+  - text: dry run the orders feed
+    source: authored
+  - text: check the shape fits the answer
+    source: authored
+  - text: try a table of the last ten invoices
+    source: authored
+  - text: see whether the signups feed returns rows
+    source: authored
+  - text: test a sum of paid invoices this month
+    source: authored
+  - text: the feed failed, try a different shape
+    source: authored
+  - text: preview what this feed would give a chart
+    source: authored
+  - text: try the feed
+    source: authored
+  platform_save_dashboard:
+  - text: make me a dashboard of this week's orders
+    source: example
+  - text: add a chart of tasks by status to the dashboard
+    source: example
+  - text: build a dashboard for the sales team
+    source: authored
+  - text: create a dashboard with open tasks and spend
+    source: authored
+  - text: save the dashboard
+    source: authored
+  - text: put a table of the latest orders on the dashboard
+    source: authored
+  - text: i want a dashboard with our revenue this month
+    source: authored
+  - text: new dashboard, weekly numbers
+    source: authored
+  - text: remove the cost chart on the ops dashboard
+    source: authored
+  - text: swap the orders figure for a chart on the dashboard
+    source: authored
+  - text: set up a dashboard everyone in the workspace can open
+    source: authored
+  - text: make a dashboard counting new signups each day
+    source: authored
+  - text: update the dashboard so the chart covers thirty days
+    source: authored
+  - text: add a figure for open invoices to our dashboard
+    source: authored
+  - text: draft a dashboard for the ops review
+    source: authored
