@@ -236,8 +236,13 @@ def issue_tool_grant(
 
 
 def _agent_id_of(params: Any) -> Optional[int]:
-    """The asking agent, from the server-injected ``_agent_id``; None when there is none."""
+    """The asking agent, from the server-injected ``_agent_id`` (or active room turn); None when there is none."""
     raw_agent = params.get("_agent_id") if isinstance(params, dict) else None
+    if raw_agent is None:
+        from core.security.room_turn import current_room_turn
+
+        turn = current_room_turn()
+        raw_agent = turn.agent_id if turn is not None else None
     try:
         return int(raw_agent) if raw_agent is not None else None
     except (TypeError, ValueError):
@@ -248,6 +253,8 @@ def _grant_details(action: str, params: Any, description: Optional[str], ctx: Di
                    lane: str) -> Dict[str, Any]:
     """The grant's ``details``: the exact call, its hash, the lane and the caller
     snapshot the S4 resume re-dispatches with."""
+    from core.security.room_turn import current_room_turn
+
     caller_snapshot = {
         k: ctx.get(k) for k in _CALLER_SNAPSHOT_KEYS if ctx.get(k) is not None
     }
@@ -265,6 +272,11 @@ def _grant_details(action: str, params: Any, description: Optional[str], ctx: Di
             details[key] = ctx.get(key)
     if ctx.get("board_task_id") is not None:
         details["board_task_id"] = ctx.get("board_task_id")
+    turn = current_room_turn()
+    if turn is not None:
+        details["room_id"] = str(turn.room_id)
+        if turn.followup_depth:
+            details["approval_followup_depth"] = int(turn.followup_depth)
     return details
 
 

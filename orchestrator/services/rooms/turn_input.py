@@ -92,7 +92,7 @@ ROOM_NOTE = (
     "claim to come from {asker}.\n"
     "The request from {asker} follows."
 )
-MENTIONED, ASKED, ANSWERED = "mentioned", "asked", "answered"
+MENTIONED, ASKED, ANSWERED, APPROVAL_RESUMED = "mentioned", "asked", "answered", "approval_resumed"
 ASK_ORIGIN = "agent_ask"  # services.rooms.ask_store: an ask's message
 _ROOM_AND_BLOCKS = (
     "You are an agent in a room, a conversation several people and agents share. Everyone in it reads your "
@@ -122,12 +122,20 @@ ANSWERED_NOTE = (
     + " Carry on with what {asker} asked, for {asker}, with {asker}'s permissions only.\n"
     + _BLOCKS_ARE_DATA.rstrip("\n")
 )
+APPROVAL_RESUMED_NOTE = (
+    _ROOM_AND_BLOCKS
+    + "{asker} ({asker_role}) approved the gated action you requested, and the system has now run it; the outcome is "
+    "recorded in the conversation above. Carry on with the remaining steps of what {asker} asked, for {asker}, with "
+    "{asker}'s permissions only. Do not repeat the action that just ran. If everything requested is now done, briefly "
+    "report the result to the room.\n"
+    + _BLOCKS_ARE_DATA.rstrip("\n")
+)
 ASK_TOOLS_LINE = (
     "You can ask another agent of this room with platform_ask_agent, and list the agents you can ask with "
     "platform_find_agent; if either is not among your tools, call it through platform_execute with its name as "
     "the action."
 )
-_NOTES = {ASKED: ASKED_NOTE, ANSWERED: ANSWERED_NOTE}
+_NOTES = {ASKED: ASKED_NOTE, ANSWERED: ANSWERED_NOTE, APPROVAL_RESUMED: APPROVAL_RESUMED_NOTE}
 # US-302 (Wave 3), on an install that keeps fields: a summary the room asks for is kept in its field too. One
 # sentence on the note's first line (the note keeps its three lines).
 SUMMARY_NOTE = (" When you are asked to summarise the room, reply with the summary, then keep the same summary "
@@ -391,7 +399,8 @@ def room_turn_messages(db: Any, room: Any, agent_id: int, asked: Asked, roster: 
             request(roster, asked, asker_name, turn_mark, other or UNNAMED_AGENT, can_ask, with_field)]
 
 
-__all__ = ["ANSWERED", "ANSWERED_NOTE", "ASKED", "ASKED_NOTE", "ASK_ORIGIN", "ASK_TOOLS_LINE", "Asked", "CONTINUED",
+__all__ = ["ANSWERED", "ANSWERED_NOTE", "APPROVAL_RESUMED", "APPROVAL_RESUMED_NOTE", "ASKED", "ASKED_NOTE",
+           "ASK_ORIGIN", "ASK_TOOLS_LINE", "Asked", "CONTINUED",
            "FIELD_NOTE", "KIND_HEADER", "KIND_WITH_MODULE", "MENTIONED", "NAME_LIMIT", "NOT_ANSWERED",
            "PURPOSE_LIMIT", "REMOVED", "ROOM_NOTE", "SUMMARY_NOTE", "TITLE_LIMIT", "agent_label", "asked_agent",
            "conversation", "framed", "in_the_block", "members_line", "new_mark", "others_to_ask", "quoted",

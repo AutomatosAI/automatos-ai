@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, NamedTuple, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -38,8 +39,10 @@ from core.services.approval_grants import approval_values
 from core.models.core import BoardTask
 from modules.policy.ai_act import oversight_for_risk
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
-from services.click_results import executed_summary, failed_summary, said_in_the_chat
-from services.rooms.approvals import answered_by_its_asker, as_the_caller_sees_them, in_its_room, revoked_by_its_asker, runs_in_its_room
+from services.click_results import answered_in_the_room, denied_in_the_chat, executed_summary, failed_summary, said_in_the_chat
+from services.rooms.approval_followup import queue_room_approval_followup
+from services.rooms.approvals import (answered_by_its_asker, as_the_caller_sees_them, in_its_room, revoked_by_its_asker,
+                                      room_of, runs_in_its_room)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/approval-grants", tags=["approval-grants"])
@@ -112,16 +115,25 @@ def _audit(db: Session, ctx: RequestContext, action: str, grant: ApprovalGrant) 
 def list_grants(
     status: Optional[str] = None,
     kind: Optional[str] = None,
+    room_id: Optional[UUID] = None,
     ctx: RequestContext = Depends(require_workspace_question_reader),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """List this workspace's approval grants, newest first.
 
-    Filter by ``status`` and/or ``kind``: the Questions tab reuses THIS route with ``kind=question`` (PRD-225), its rows
-    enriched with their blocked cascade. PRD-292: any role reads ``kind=question`` (``services.question_reads``)."""
+    Filter by ``status``, ``kind``, and/or ``room_id``: the Questions tab reuses THIS route with ``kind=question``
+    (PRD-225), its rows enriched with their blocked cascade. PRD-292: any role reads ``kind=question``
+    (``services.question_reads``). Passing ``room_id`` verifies the caller is an active member of that room in this
+    workspace (404 otherwise) and returns only grants raised in that room — still filtered by
+    ``as_the_caller_sees_them`` so non-askers never read another person's card details."""
     if kind != KIND_QUESTION:  # every other list holds approvals: 403 ANSWERER_ONLY but for those who decide them
         require_workspace_answerer(ctx=ctx, db=db)
     q = db.query(ApprovalGrant).filter(ApprovalGrant.workspace_id == ctx.workspace_id)
+    if room_id is not None:
+        from services.rooms.access import room_for_member
+
+        opened = room_for_member(db, ctx, room_id)
+        q = q.filter(ApprovalGrant.details["caller_context"]["conversation_id"].astext == str(opened.room.id))
     if status:
         q = q.filter(ApprovalGrant.status == status)
     if kind:
@@ -207,7 +219,8 @@ async def grant_approval(
     await _requeue_subject(db, grant)
     db.commit()
     with in_its_room(db, grant):  # PRD-289 §5.6: a room's line is posted under the card's room mark
-        said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
+        click_msg = said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
+    queue_room_approval_followup(db, grant, click_msg)
     _audit(db, ctx, "approval_grant:granted", grant)
     return {"grant": grant.to_dict()}
 
@@ -321,6 +334,8 @@ def deny_approval(
         if ask_marker(grant) is not None:
             dismiss_stopped_run(db, grant)
     db.commit()
+    with in_its_room(db, grant):  # PRD-289 §5.6 / #1805: mirror decline/dismiss into the room thread
+        denied_in_the_chat(db, grant)
     _audit(db, ctx, "question:dismissed" if is_question else "approval_grant:denied", grant)
     return {"grant": grant.to_dict()}
 
@@ -511,6 +526,10 @@ def _confirm_answer_into_chat(db: Session, grant: ApprovalGrant, *, resumed: boo
     channel-hold answer, or a subject whose resume was a no-op, records the
     answer without a false 'resuming' the human would act on."""
     try:
+        if room_of(db, grant) is not None:
+            with in_its_room(db, grant):
+                answered_in_the_room(db, grant, resumed=resumed)
+            return
         from services.chat_messenger import deliver_background_message
 
         from services.playbook_owner_ask import ask_marker

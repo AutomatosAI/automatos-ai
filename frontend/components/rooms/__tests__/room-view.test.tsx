@@ -4,14 +4,24 @@
  * answered (`turnInFlight`) shows a line, but not while this person is the one streaming.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
+import { useChatApprovalsStore } from '@/lib/chat-controller/approvals'
 import type { Room } from '@/lib/rooms/types'
 
 const state = vi.hoisted(() => ({
   room: null as unknown,
   error: null as unknown,
   sending: false,
+}))
+const listApprovalGrants = vi.hoisted(() => vi.fn(async () => ({ grants: [] as unknown[] })))
+
+vi.mock('@/lib/api-client', () => ({
+  apiClient: { listApprovalGrants },
+}))
+vi.mock('@/hooks/use-approval-grants', () => ({
+  useGrantApproval: () => ({ mutateAsync: vi.fn(), isLoading: false }),
+  useDenyApproval: () => ({ mutateAsync: vi.fn(), isLoading: false }),
 }))
 
 vi.mock('@/hooks/use-open-room', () => ({
@@ -55,6 +65,9 @@ function show(workspaceRole = 'editor') {
 afterEach(() => {
   cleanup()
   Object.assign(state, { room: null, error: null, sending: false })
+  listApprovalGrants.mockReset()
+  listApprovalGrants.mockResolvedValue({ grants: [] })
+  useChatApprovalsStore.setState({ filed: [] })
 })
 
 describe('RoomView', () => {
@@ -135,5 +148,47 @@ describe('RoomView', () => {
     state.room = room('owner', { linked_task: null })
     show()
     expect(screen.queryByTestId('linked-task-link')).toBeNull()
+  })
+
+  it('hydrates pending room approval cards on reload and clears them on room switch (Issue #1805)', async () => {
+    state.room = room('member')
+    listApprovalGrants
+      .mockResolvedValueOnce({
+        grants: [
+          {
+            id: 501,
+            workspace_id: 'w1',
+            subject_type: 'tool_call',
+            subject_id: 'sandbox_create:501',
+            tool_name: 'sandbox_create',
+            risk_tier: 'internal_write',
+            agent_id: 7,
+            status: 'pending',
+            kind: 'approval',
+            reason: 'Create sandbox',
+            question_md: 'Create python sandbox',
+            expires_at: '2099-01-01T00:00:00Z',
+            details: { action: 'sandbox_create', params: { template: 'python' }, room_id: 'r1' },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ grants: [] })
+
+    const { rerender } = render(
+      <RoomView roomId="r1" workspaceId="w1" workspaceRole="editor" onBack={vi.fn()} onGone={vi.fn()} />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('room-approvals')).toBeTruthy()
+      expect(screen.getByText('Create python sandbox')).toBeTruthy()
+      expect(screen.getByRole('button', { name: /Approve & run/i })).toBeTruthy()
+    })
+
+    state.room = room('member', { id: 'r2', title: 'Other' })
+    rerender(<RoomView roomId="r2" workspaceId="w1" workspaceRole="editor" onBack={vi.fn()} onGone={vi.fn()} />)
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('room-approvals')).toBeNull()
+    })
   })
 })

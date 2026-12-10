@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple
 from uuid import UUID
 
 logger = logging.getLogger(__name__)
@@ -34,10 +34,17 @@ MAX_IDS = 6
 TITLE_CHARS = 120
 ERROR_CHARS = 500
 ORIGIN = "owner_click"
+ORIGIN_DENIED = "owner_click_denied"
+ORIGIN_ANSWERED = "question_answer"
 LINK_TYPE = "approval"
+QUESTION_LINK_TYPE = "question"
 CHAT_LANE = "chat"
 LINE = "Your click ran: {act} → {ids}"
 NOT_DONE = "Your click ran: {act} → it did not go through: {error}"
+DECLINED_LINE = "Declined: {act} — nothing ran."
+DISMISSED_LINE = "Question dismissed — nothing ran."
+ANSWERED_RESUMING = "Question answered — resuming."
+ANSWERED_RECORDED = "Question answered — answer recorded."
 NO_IDS = "done"
 NO_REASON = "no reason given"
 IDS = "ids"
@@ -75,22 +82,70 @@ def result_ids(raw: Dict[str, Any]) -> Dict[str, str]:
     return dict(list(found.items())[:MAX_IDS])
 
 
-def said_in_the_chat(db: Any, grant: Any) -> None:
+def said_in_the_chat(db: Any, grant: Any) -> Optional[Any]:
     """Tell the chat the ask came from what its click ran (one text line the next turn
-    reads). Never raises: the click has already run, and its grant is committed."""
+    reads). Returns the saved message when posted, else None. Never raises: the click has
+    already run, and its grant is committed."""
     details = grant.details if isinstance(getattr(grant, "details", None), dict) else {}
     result = details.get("executed_result")
     chat_id = details.get("conversation_id")
     if not (isinstance(result, dict) and "success" in result and details.get("lane") == CHAT_LANE
             and _is_uuid(chat_id)):
-        return
+        return None
     from services.chat_messenger import deliver_background_message
 
     caller = details.get("caller_context") if isinstance(details.get("caller_context"), dict) else {}
-    deliver_background_message(db, workspace_id=grant.workspace_id, text=click_line(grant, result),
-                               source={"origin": ORIGIN, "grant_id": grant.id}, chat_id=str(chat_id),
-                               clerk_user_id=caller.get("user_id"), link_type=LINK_TYPE, link_id=str(grant.id),
-                               author_agent_id=getattr(grant, "agent_id", None))  # PRD-289: the acting agent
+    return deliver_background_message(db, workspace_id=grant.workspace_id, text=click_line(grant, result),
+                                      source={"origin": ORIGIN, "grant_id": grant.id}, chat_id=str(chat_id),
+                                      clerk_user_id=caller.get("user_id"), link_type=LINK_TYPE, link_id=str(grant.id),
+                                      author_agent_id=getattr(grant, "agent_id", None))  # PRD-289: the acting agent
+
+
+def _room_outcome_post(db: Any, grant: Any, *, text: str, origin: str, link_type: str) -> Optional[Any]:
+    """Post a fail-soft outcome line into ``grant``'s room as the acting agent, or None outside a room."""
+    from services.chat_messenger import deliver_background_message
+    from services.rooms.approvals import room_of
+
+    room = room_of(db, grant)
+    if room is None:
+        return None
+    details = grant.details if isinstance(getattr(grant, "details", None), dict) else {}
+    caller = details.get("caller_context") if isinstance(details.get("caller_context"), dict) else {}
+    author_agent_id = getattr(grant, "asked_by_agent_id", None) or getattr(grant, "agent_id", None)
+    return deliver_background_message(
+        db,
+        workspace_id=grant.workspace_id,
+        text=text,
+        source={"origin": origin, "grant_id": grant.id},
+        chat_id=str(room.id),
+        clerk_user_id=caller.get("user_id"),
+        link_type=link_type,
+        link_id=str(grant.id),
+        author_agent_id=author_agent_id,
+    )
+
+
+def denied_in_the_chat(db: Any, grant: Any) -> Optional[Any]:
+    """Mirror a room card's decline/dismiss into the room thread (fail-soft, under ``in_its_room``).
+    Never echoes a question's private wording; only posts when the card belongs to a room."""
+    from core.models.approval_grants import KIND_QUESTION
+
+    is_question = getattr(grant, "kind", None) == KIND_QUESTION
+    text = DISMISSED_LINE if is_question else DECLINED_LINE.format(act=_act(grant))
+    return _room_outcome_post(
+        db,
+        grant,
+        text=text,
+        origin=ORIGIN_DENIED,
+        link_type=QUESTION_LINK_TYPE if is_question else LINK_TYPE,
+    )
+
+
+def answered_in_the_room(db: Any, grant: Any, *, resumed: bool) -> Optional[Any]:
+    """Mirror a room question's answer status into the room thread (fail-soft, under ``in_its_room``).
+    Never echoes the asker's raw ``answer_text`` into the shared room thread."""
+    text = ANSWERED_RESUMING if resumed else ANSWERED_RECORDED
+    return _room_outcome_post(db, grant, text=text, origin=ORIGIN_ANSWERED, link_type=QUESTION_LINK_TYPE)
 
 
 def click_line(grant: Any, result: Dict[str, Any]) -> str:
@@ -142,4 +197,6 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-__all__ = ["click_line", "executed_summary", "failed_summary", "result_ids", "said_ids", "said_in_the_chat"]
+__all__ = ["ANSWERED_RECORDED", "ANSWERED_RESUMING", "DECLINED_LINE", "DISMISSED_LINE", "answered_in_the_room",
+           "click_line", "denied_in_the_chat", "executed_summary", "failed_summary", "result_ids", "said_ids",
+           "said_in_the_chat"]

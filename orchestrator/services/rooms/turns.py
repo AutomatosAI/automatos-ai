@@ -94,6 +94,7 @@ class RoomTurnPlan:
     ask_id: Optional[str] = None
     ask_role: Optional[str] = None
     ask_waits: bool = False
+    followup_depth: int = 0
 
 
 class Progress:
@@ -247,7 +248,7 @@ async def _answer(db: Any, room: Any, asked: Any, plan: RoomTurnPlan, call: Agen
     service = streaming_service(db, plan.workspace_id)
     service.chat_service = RoomReplies(db, room, plan, call, progress)
     mark = RoomTurn(room_id=plan.room_id, workspace_id=plan.workspace_id, asker_id=plan.asker_id,
-                    agent_id=call.agent_id, message_id=plan.message_id)
+                    agent_id=call.agent_id, message_id=plan.message_id, followup_depth=plan.followup_depth)
     with room_turn(mark), field_turn(plan.message_id, turn_mark):  # W3: what the turn may keep in the room's field
         async for chunk in service.stream_response_with_agent(
             chat_id=str(room.id), messages=messages, agent_id=call.agent_id, user_id=plan.asker_id,
