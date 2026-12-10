@@ -41,16 +41,20 @@ from modules.tools.discovery.action_registry import (
 )
 from services.module_host.built_in.errors import BuiltInRefused
 from services.module_host.built_in.tables import table_prefix
-from services.module_host.records import reach
 from services.module_host.records.access import CONFLICT, FORBIDDEN, Caller, is_on_here
 from services.module_host.records.audit import Writer
-from services.module_host.records.reach import RecordsProblem
 from services.module_host.records.store import (
     RecordRefused, change_record, create_record, list_records, parse_query, run_action,
 )
 
 if TYPE_CHECKING:
+    from services.module_host.records import reach as _reach_mod
     from services.module_host.states import ModuleState
+
+
+def _reach() -> Any:
+    from services.module_host.records import reach
+    return reach
 
 logger = logging.getLogger(__name__)
 
@@ -223,9 +227,9 @@ def is_built_in_tool(name: Any) -> bool:
 # ── Module records reach & context handed to built-in tool handlers ───────────
 
 
-def _require_module_on(target: reach.Target) -> reach.Target:
+def _require_module_on(target: _reach_mod.Target) -> _reach_mod.Target:
     if not is_on_here(target.state):
-        raise RecordsProblem(CONFLICT, NOT_ON.format(module=target.module_id))
+        raise _reach().RecordsProblem(CONFLICT, NOT_ON.format(module=target.module_id))
     return target
 
 
@@ -260,9 +264,9 @@ def _text_of(value: Any) -> str:
 
 def _check_wait_field(record_type: Any, shown: Mapping[str, Any], field: str) -> None:
     if record_type.field(field) is None:
-        raise RecordsProblem(422, f"The {record_type.label} type has no field named {field}.")
+        raise _reach().RecordsProblem(422, f"The {record_type.label} type has no field named {field}.")
     if field in (shown.get("withheld") or ()):
-        raise RecordsProblem(422, f"You can't wait on {field}: it is withheld from you.")
+        raise _reach().RecordsProblem(422, f"You can't wait on {field}: it is withheld from you.")
 
 
 class ModuleRecordsReach:
@@ -293,7 +297,7 @@ class ModuleRecordsReach:
 
     def _writer(self) -> Writer:
         if self._user_id is None:
-            raise RecordsProblem(FORBIDDEN, NO_ASKER)
+            raise _reach().RecordsProblem(FORBIDDEN, NO_ASKER)
         return Writer(
             workspace_id=self._workspace_id,
             user_id=int(self._user_id),
@@ -313,6 +317,7 @@ class ModuleRecordsReach:
         cursor: Optional[str] = None,
     ) -> Dict[str, Any]:
         """List records of ``type_name`` as the asking person may read them."""
+        reach = _reach()
         target, record_type = reach.readable(self._db, self._workspace_id, self._caller, self._module_id, type_name)
         _require_module_on(target)
         query: Dict[str, Any] = {}
@@ -332,6 +337,7 @@ class ModuleRecordsReach:
 
     def get(self, type_name: str, record_id: Any) -> Dict[str, Any]:
         """Read one record of ``type_name`` as the asking person may read it."""
+        reach = _reach()
         target, record_type = reach.readable(self._db, self._workspace_id, self._caller, self._module_id, type_name)
         _require_module_on(target)
         record = reach.record_of(self._db, target, record_type, record_id)
@@ -339,6 +345,8 @@ class ModuleRecordsReach:
 
     def create(self, type_name: str, data: Mapping[str, Any]) -> Dict[str, Any]:
         """Create one record of ``type_name`` as the asking person and commit."""
+        reach = _reach()
+
         def _write() -> Dict[str, Any]:
             target, record_type = reach.changeable(
                 self._db, self._workspace_id, self._caller, self._module_id, type_name,
@@ -353,6 +361,8 @@ class ModuleRecordsReach:
 
     def change(self, type_name: str, record_id: Any, data: Mapping[str, Any]) -> Dict[str, Any]:
         """Change fields on one record of ``type_name`` as the asking person and commit."""
+        reach = _reach()
+
         def _write() -> Dict[str, Any]:
             target, record_type = reach.changeable(
                 self._db, self._workspace_id, self._caller, self._module_id, type_name,
@@ -368,6 +378,8 @@ class ModuleRecordsReach:
 
     def run_action(self, type_name: str, record_id: Any, action_name: str) -> Dict[str, Any]:
         """Run a declared action on one record of ``type_name`` as the asking person and commit."""
+        reach = _reach()
+
         def _write() -> Dict[str, Any]:
             target = reach.write_target(self._db, self._workspace_id, self._caller, self._module_id)
             record_type = reach.type_of(target, type_name)
@@ -393,6 +405,7 @@ class ModuleRecordsReach:
                 else self._caller.role
             )
             caller = Caller(role=role)
+            reach = _reach()
             target, record_type = reach.readable(session, self._workspace_id, caller, self._module_id, type_name)
             _require_module_on(target)
             record = reach.record_of(session, target, record_type, record_id)
@@ -592,7 +605,7 @@ def built_in_tool_handler(action_name: str) -> Optional[Callable[..., Any]]:
                 raw = await tool.handler(ctx, public)
             else:
                 raw = await run_in_threadpool(tool.handler, ctx, public)
-        except (RecordsProblem, RecordRefused) as problem:
+        except (_reach().RecordsProblem, RecordRefused) as problem:
             return refused(problem.message, problem.message)
         except Exception:  # noqa: BLE001 — logged; never leak internals to the model
             logger.exception("[module-tools] %s failed", tool.full_name)
@@ -758,33 +771,11 @@ def unregister_from_action_registry(full_name: str) -> None:
 
 
 __all__ = [
-    "AGENT_NOT_WORKING_WITH",
-    "MODULE_DATA_KEY",
-    "MODULE_DATA_NOTE",
-    "MODULE_DATA_NOTE_KEY",
-    "NO_ASKER",
-    "NOT_ON",
-    "OUTSIDE_MODULE_ID",
-    "POLL_SECONDS",
-    "READ_ONLY",
-    "READ_PERMISSION",
-    "TOOL_NAME_MAX",
-    "TOO_MANY_TOOLS",
-    "BuiltInTool",
-    "ModuleRecordsReach",
-    "ModuleToolContext",
-    "build_tool",
-    "built_in_module_tool_names",
-    "built_in_tool_for",
-    "built_in_tool_handler",
-    "built_in_tool_name",
-    "granted_built_in_module_schemas",
-    "is_built_in_tool",
-    "is_tool_of",
-    "max_tools_per_module",
-    "offers_built_in_module_tools",
-    "precheck_built_in_tool",
-    "register_in_action_registry",
-    "unregister_from_action_registry",
-    "with_built_in_module_tools",
+    "AGENT_NOT_WORKING_WITH", "MODULE_DATA_KEY", "MODULE_DATA_NOTE", "MODULE_DATA_NOTE_KEY",
+    "NO_ASKER", "NOT_ON", "OUTSIDE_MODULE_ID", "POLL_SECONDS", "READ_ONLY", "READ_PERMISSION",
+    "TOOL_NAME_MAX", "TOO_MANY_TOOLS", "BuiltInTool", "ModuleRecordsReach", "ModuleToolContext",
+    "build_tool", "built_in_module_tool_names", "built_in_tool_for", "built_in_tool_handler",
+    "built_in_tool_name", "granted_built_in_module_schemas", "is_built_in_tool", "is_tool_of",
+    "max_tools_per_module", "offers_built_in_module_tools", "precheck_built_in_tool",
+    "register_in_action_registry", "unregister_from_action_registry", "with_built_in_module_tools",
 ]
