@@ -24,6 +24,7 @@ from config import config
 from core.models.workspaces import Workspace
 from services.dashboards import feed_claims
 from services.dashboards import feed_scheduler as timer
+from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_feeds as f
 from tests import helpers_prd300_runtime as r
@@ -98,6 +99,28 @@ def test_a_row_whose_definition_is_not_the_shown_versions_is_brought_in_line_and
     assert (row.definition_digest, row.status, row.data) == (right, "pending", None)
     assert row.next_run_at == MOMENT
 
+
+def test_a_row_whose_stored_definition_no_longer_passes_its_check_is_kept_and_runs_once_it_passes(db, owner, shop,
+                                                                                                   monkeypatch):
+    dashboard_id = _due(db, owner, shop, every=300)
+    row = r.rows(db, dashboard_id)["orders"]
+    row.status, row.data = "ok", {"value": 5}
+    db.commit()
+    monkeypatch.setattr(config, "DASHBOARD_FEED_MIN_SECONDS", 600)  # the stored every of 300 no longer passes
+    executor = r.FakeExecutor(answer=r.result_of(r.ORDERS))
+
+    _tick(db, executor)
+
+    assert executor.calls == []
+    row = r.rows(db, dashboard_id)["orders"]
+    assert (row.status, row.data) == ("ok", {"value": 5})
+    assert row.next_run_at == MOMENT + timedelta(seconds=EVERY_DEFAULT_SECONDS)
+
+    monkeypatch.setattr(config, "DASHBOARD_FEED_MIN_SECONDS", 300)
+    r.due_now(db, dashboard_id, MOMENT)
+    _tick(db, executor)
+
+    assert len(executor.calls) == 1 and r.rows(db, dashboard_id)["orders"].data == {"value": 3}
 
 def test_a_tick_claims_at_most_its_cap_oldest_first(db, owner, shop, monkeypatch):
     monkeypatch.setattr(feed_claims, "FEEDS_PER_WORKSPACE_PER_TICK", 2 * ELEVEN)  # one workspace's cap out of the way

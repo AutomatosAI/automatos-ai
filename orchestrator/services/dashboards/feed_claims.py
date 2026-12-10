@@ -10,7 +10,10 @@ commits what it did: they are the job's own steps.
   runs of a tick are still one after another, so many slow apps at once still delay the rest. Each one's ``next_run_at`` is moved on by its feed's interval, then the
   transaction commits, and only then are they run: two ticks that overlap, or two workers, never run one feed
   twice for one due time. A row whose definition is not the shown version's any more (or whose dashboard shows
-  nothing) is brought in line (``feed_rows.follow_shown``) and not run. The claimed feeds come back one
+  nothing) is brought in line (``feed_rows.follow_shown``) and not run. A row whose stored definition no longer
+  passes its check (a setting changed since it was saved) is kept, with its data, and looked at again after
+  ``EVERY_DEFAULT_SECONDS``: the dashboard shows it ``failed`` with the sentence meanwhile, and it runs again once
+  the definition passes. The claimed feeds come back one
   workspace's after another's, in the order their first feed was due.
 * ``background_ok``: whether the workspace may spend in the background (``credits.routing.background_allowed``).
 * ``pause``: a workspace where it may not: its claimed feeds are ``unavailable`` with a sentence, their data kept.
@@ -32,7 +35,7 @@ from core.models.workspaces import Workspace
 from services.credits.routing import background_allowed
 from services.dashboards.feed_rows import follow_shown
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, FeedOutcome
-from services.dashboards.feeds.definition import Feed
+from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, Feed
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
 from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
 
@@ -91,18 +94,22 @@ def claim_due(db: Session, now: datetime, limit: int = FEEDS_PER_TICK) -> Tuple[
     documents = shown_documents(db, {row.dashboard_id for row in rows})
     shown_feeds = {key: feeds_by_key(document) for key, document in documents.items()}
     claimed: List[Claimed] = []
-    out_of_line: Dict[Tuple[Any, Any], Tuple[Feed, ...]] = {}
+    out_of_line: Dict[Tuple[Any, Any], Dict[str, Any]] = {}
     for row in rows:
         feeds = shown_feeds.get((row.workspace_id, str(row.dashboard_id)), {})
         feed = feeds.get(row.feed_key)
-        if not isinstance(feed, Feed) or feed.digest != row.definition_digest:
-            out_of_line[(row.workspace_id, row.dashboard_id)] = checked_only(feeds)
+        if isinstance(feed, str):  # its stored definition no longer passes its check: kept, looked at again later
+            row.next_run_at = now + timedelta(seconds=EVERY_DEFAULT_SECONDS)
+            continue
+        if feed is None or feed.digest != row.definition_digest:
+            out_of_line[(row.workspace_id, row.dashboard_id)] = feeds
             continue
         row.next_run_at = now + timedelta(seconds=int(feed.every))
         claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed))
     db.flush()
     for (workspace_id, dashboard_id), feeds in out_of_line.items():
-        follow_shown(db, workspace_id, dashboard_id, feeds, now)
+        refused = [key for key, feed in feeds.items() if isinstance(feed, str)]
+        follow_shown(db, workspace_id, dashboard_id, checked_only(feeds), now, keep=refused)
     db.commit()
     return by_workspace(claimed)
 

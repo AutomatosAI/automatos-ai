@@ -16,7 +16,7 @@ foreign key's ON DELETE CASCADE). Nothing here commits.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -65,14 +65,16 @@ def new_row(workspace_id: Any, dashboard_id: Any, feed: Feed, now: datetime) -> 
 
 
 def follow_shown(db: Session, workspace_id: Any, dashboard_id: Any, feeds: Sequence[Feed],
-                 now: Optional[datetime] = None) -> Tuple[str, ...]:
-    """Bring the dashboard's rows in line with the shown version's ``feeds`` (module docstring). Answers the keys
-    whose rows were made or reset, so they run at the next tick."""
+                 now: Optional[datetime] = None, keep: Iterable[str] = ()) -> Tuple[str, ...]:
+    """Bring the dashboard's rows in line with the shown version's ``feeds`` (module docstring). The rows of
+    ``keep`` stay as they are (the timer's feeds whose stored definition no longer passes its check). Answers the
+    keys whose rows were made or reset, so they run at the next tick."""
     moment = now or utc_now()
     wanted = tool_feeds_of(feeds)
+    kept = frozenset(keep)
     rows = rows_of(db, workspace_id, dashboard_id)
     for key, row in rows.items():
-        if key not in wanted:
+        if key not in wanted and key not in kept:
             db.delete(row)
     started = []
     for key, feed in wanted.items():
