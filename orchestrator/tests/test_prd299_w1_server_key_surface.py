@@ -489,7 +489,7 @@ def test_a_server_key_turn_sees_a_missions_status_not_its_contents(db_session, s
                                      state="verified", output=f"Dear chef, we offer {PRIVATE}."))
     db_session.flush()
 
-    with _server_key():
+    with _server_key(_without("missions:read")):
         mission = asyncio.run(get_mission(db_session, ws, {"mission_id": str(run.id)}))["mission"]
         listed = asyncio.run(list_missions(db_session, ws, {}))["missions"]
     assert set(mission) == {"id", "goal", "state", "task_count", "tasks_done", "created_at", "completed_at"}

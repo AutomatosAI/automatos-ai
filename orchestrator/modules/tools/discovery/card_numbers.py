@@ -43,6 +43,14 @@ def says_the_mission_cards(handler: Handler) -> Handler:
     return _numbering(handler, _mission_numbers)
 
 
+def reads_the_mission_cards(handler: Handler) -> Handler:
+    """A read of missions names each mission's card, and its steps', by number (a server key's only
+    with missions:read and tasks:read)."""
+    from core.auth.scopes import MISSIONS_READ
+
+    return _numbering(handler, _mission_numbers, reads=MISSIONS_READ)
+
+
 def says_the_run_card(handler: Handler) -> Handler:
     """Starting a playbook run makes its card now, and the answer names it by number."""
     return _numbering(handler, functools.partial(_run_numbers, make=True))
@@ -185,4 +193,4 @@ def _uuids(values: Iterable[Any]) -> List[UUID]:
     return found
 
 
-__all__ = ["names_the_run_cards", "says_the_mission_cards", "says_the_run_card"]
+__all__ = ["names_the_run_cards", "reads_the_mission_cards", "says_the_mission_cards", "says_the_run_card"]

@@ -360,7 +360,14 @@ OFFERED_PLAYBOOKS = (
     "platform_get_playbook_execution",
     "platform_list_playbooks",
 )
-OFFERED_MISSIONS = ()
+OFFERED_MISSIONS = (
+    # US-103: the workspace's Missions, their plans, steps and results, never what a person keeps of one:
+    # who started it, its settings and chat, a replan's notes, a step's question to the owner
+    # (modules/tools/discovery/mission_key_view.py). Its cards' numbers, and naming a Mission by one or by
+    # its title, are the board's: only with tasks:read as well.
+    "platform_get_mission",
+    "platform_list_missions",
+)
 OFFERED_DOCUMENTS = ()
 OFFERED_DELIVERABLES = ()
 OFFERED_MEMORY = ()

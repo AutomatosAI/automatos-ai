@@ -81,10 +81,8 @@ def takes_card_numbers(does: str) -> Callable[[Handler], Handler]:
 
         @functools.wraps(handler)
         async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-            from core.security.surface import keyed_turn
-
             said = (params or {}).get("mission_id")
-            if said in (None, "") or db is None or is_uuid(said) or keyed_turn():
+            if said in (None, "") or db is None or is_uuid(said) or _takes_no_number(does):
                 return await handler(db, workspace_id, params)  # no session: the handler's own check refuses
             card, refusal = card_named(db, workspace_id, said)
             named = on_its_mission(db, card, action, does) if card is not None else OnItsMission(None, refusal=refusal)
@@ -96,6 +94,18 @@ def takes_card_numbers(does: str) -> Callable[[Handler], Handler]:
             return _naming_the_step(db, out, card) if named.names_a_step(card) else out
         return wrapped
     return decorate
+
+
+def _takes_no_number(does: str) -> bool:
+    """A key's turn reaches the tool as sent (F155). PRD-299 US-103: a server key's read of a Mission
+    takes a card's number, or its title, when the key holds missions:read and tasks:read (a card is the
+    board's)."""
+    from core.auth.scopes import MISSIONS_READ, TASKS_READ
+    from core.security.surface import keyed_turn, visitor_view
+
+    if does != READS:
+        return keyed_turn()
+    return visitor_view(MISSIONS_READ) or visitor_view(TASKS_READ)
 
 
 class OnItsMission(NamedTuple):

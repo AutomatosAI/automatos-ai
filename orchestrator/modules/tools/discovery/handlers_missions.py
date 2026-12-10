@@ -7,7 +7,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.mission_asks import asks_as_the_owner_says
-from modules.tools.discovery.card_numbers import says_the_mission_cards
+from modules.tools.discovery.card_numbers import reads_the_mission_cards, says_the_mission_cards
+from modules.tools.discovery.mission_key_view import listed_seen, mission_seen
 from modules.tools.discovery.mission_approval_rule import names_the_approval_policy
 from modules.tools.discovery.mission_refs import DECIDES, READS, RUNS, takes_card_numbers
 from modules.tools.discovery.mission_step_verdicts import APPROVES, REJECTS, decided_on_the_step, with_the_check_said
@@ -280,6 +281,22 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
 _DONE_TASK_STATES = ("completed", "verified")
 
 
+def _seen_as_a_visitor() -> bool:
+    """A key's turn reads a Mission as a visitor, unless its server key holds missions:read (PRD-299 US-103)."""
+    from core.auth.scopes import MISSIONS_READ
+    from core.security.surface import visitor_view
+
+    return visitor_view(MISSIONS_READ)
+
+
+def _a_keys_read() -> bool:
+    """A server key's turn whose key holds missions:read: it reads a Mission less what a person keeps."""
+    from core.auth.scopes import MISSIONS_READ
+    from core.security.surface import key_reads
+
+    return key_reads(MISSIONS_READ)
+
+
 def _mission_visitor_view(run: Any, task_count: int, tasks_done: Optional[int] = None) -> Dict[str, Any]:
     """F155: what a public widget turn sees of a mission (missions:read): what it
     is for and how far it has got. Never its config (the owner's staffing,
@@ -297,10 +314,9 @@ def _mission_visitor_view(run: Any, task_count: int, tasks_done: Optional[int] =
     return view
 
 
-@says_the_mission_cards  # F241: each mission's card, by number
+@reads_the_mission_cards  # F241: each mission's card, by number
 async def list_missions(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """List missions in the workspace."""
-    from core.security.surface import keyed_turn
     from core.models.orchestration import OrchestrationRun
 
     query = db.query(OrchestrationRun).filter(
@@ -314,7 +330,7 @@ async def list_missions(db: Session, workspace_id: UUID, params: Dict[str, Any])
     limit = min(int(params.get("limit", 10)), 50)
     runs = query.order_by(OrchestrationRun.created_at.desc()).limit(limit).all()
 
-    if keyed_turn():
+    if _seen_as_a_visitor():
         missions = [_mission_visitor_view(r, len((r.plan or {}).get("tasks", []))) for r in runs]
         return {"success": True, "missions": missions, "total": len(missions)}
 
@@ -331,11 +347,13 @@ async def list_missions(db: Session, workspace_id: UUID, params: Dict[str, Any])
             "created_by": r.created_by,
         })
 
+    if _a_keys_read():  # PRD-299 US-103: never who started a Mission (mission_key_view)
+        result = [listed_seen(row) for row in result]
     return {"success": True, "missions": result, "total": len(result)}
 
 
 @takes_card_numbers(READS)  # F241 (7b): a card's number is its mission
-@says_the_mission_cards  # F241: each mission's card, by number
+@reads_the_mission_cards  # F241: each mission's card, by number
 async def get_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Get full details of a specific mission."""
     from core.models.orchestration import OrchestrationRun, OrchestrationTask
@@ -363,9 +381,7 @@ async def get_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
         OrchestrationTask.run_id == run.id,
     ).order_by(OrchestrationTask.sequence_number).all()
 
-    from core.security.surface import keyed_turn
-
-    if keyed_turn():
+    if _seen_as_a_visitor():
         done = sum(1 for t in tasks if t.state in _DONE_TASK_STATES)
         return {"success": True, "mission": _mission_visitor_view(run, len(tasks), done)}
 
@@ -388,6 +404,8 @@ async def get_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
             "error": t.failure_detail,
         })
 
+    if _a_keys_read():  # PRD-299 US-103: its plan, steps and results; nothing a person keeps
+        return {"success": True, "mission": mission_seen(run, tasks, task_details)}
     return {
         "success": True,
         "mission": {
