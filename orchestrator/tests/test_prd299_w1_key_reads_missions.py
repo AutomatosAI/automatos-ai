@@ -5,8 +5,9 @@ POST /api/v1/mcp:
 
 - platform_list_missions and platform_get_mission answer the owner's view: the goal, the plan's steps and
   each step's result; another workspace's Mission is never listed or read;
-- never what a Mission keeps about a person: who started it, its settings and chat (``config``), a
-  replan's notes, or a step parked on a question to the owner;
+- never what a Mission keeps about a person: who started it, its settings and chat (``config``) or a
+  replan's notes; a step parked on a question to the owner reads as the step stores it (the question is
+  the step's own record, which Studio shows to every member of the workspace);
 - a Mission's card number, and naming a Mission by it or by its card's title, come only with tasks:read
   as well (a card is the board's);
 - a key without missions:read is listed none of them and is refused each;
@@ -24,7 +25,6 @@ import pytest
 from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
-from modules.tools.discovery.mission_key_view import PARKED_NOTE
 from tests.helpers_prd299 import (
     call_tool,
     drop_workspace,
@@ -137,10 +137,17 @@ def test_a_key_never_reads_what_a_mission_keeps_about_a_person(desk):
     listed = _run_action(desk, "platform_list_missions")
     mission = _call(desk, "platform_get_mission", {"mission_id": desk["run"]})["mission"]
     assert "created_by" not in listed["missions"][0] and {"created_by", "config"}.isdisjoint(mission)
-    parked = mission["tasks"][1]
-    assert (parked["result_summary"], parked["error"], parked["waiting"]) == (None, None, PARKED_NOTE)
-    for private in (OWNER, SETTING, NOTE, QUESTION):
+    for private in (OWNER, SETTING, NOTE):
         assert private not in str((listed, mission)), private
+
+
+def test_a_key_reads_a_parked_step_with_the_question_it_put_to_the_owner(desk):
+    """The question is the step's own record: the key that reads the Mission reads it as the step stores
+    it. Nothing over this route answers it."""
+    parked = _call(desk, "platform_get_mission", {"mission_id": desk["run"]})["mission"]["tasks"][1]
+    assert parked["state"] == "stalled"
+    assert parked["result_summary"] == f"Draft so far. {QUESTION}"
+    assert parked["error"] == f"Asked the owner: {QUESTION}"
 
 
 def test_a_missions_card_number_and_title_only_with_tasks_read(desk):

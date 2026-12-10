@@ -353,7 +353,7 @@ OFFERED_AGENTS = (
 )
 OFFERED_PLAYBOOKS = (
     # US-103: the workspace's Playbooks as the owner reads them (their steps, inputs and timers) and their
-    # runs' results, never a question a run put to the owner (modules/tools/discovery/playbook_run_key_view.py).
+    # runs' results, the question a run stopped on included (modules/tools/discovery/playbook_key_reads.py).
     # A run's card number, and finding a run by it, are the board's: only with tasks:read as well.
     # platform_get_playbook_execution reads a step's whole output from the step's stored log when asked.
     "platform_get_playbook",
@@ -361,8 +361,8 @@ OFFERED_PLAYBOOKS = (
     "platform_list_playbooks",
 )
 OFFERED_MISSIONS = (
-    # US-103: the workspace's Missions, their plans, steps and results, never what a person keeps of one:
-    # who started it, its settings and chat, a replan's notes, a step's question to the owner
+    # US-103: the workspace's Missions, their plans, steps and results (a step's question to the owner
+    # included), never what a person keeps of one: who started it, its settings and chat, a replan's notes
     # (modules/tools/discovery/mission_key_view.py). Its cards' numbers, and naming a Mission by one or by
     # its title, are the board's: only with tasks:read as well.
     "platform_get_mission",

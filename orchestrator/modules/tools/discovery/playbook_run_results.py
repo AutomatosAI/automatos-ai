@@ -94,23 +94,22 @@ def _results(db: Session, workspace_id: Any, view: Dict[str, Any], step: Any) ->
 def gives_the_runs_results(handler: Handler) -> Handler:
     """Wrap ``get_playbook_execution``: a run by its card number, and its results.
     A widget turn's visitor view is left as it is (F155). PRD-299 US-103: a server key holding
-    playbooks:read reads the results, finds a run by its card's number only when it also holds
-    tasks:read (a card's number is the board's), and never reads a question the run put to the owner
-    (``playbook_run_key_view``)."""
+    playbooks:read reads the results as the owner does, the question a run stopped on included
+    (``playbook_key_reads``), and finds a run by its card's number only when it also holds tasks:read
+    (a card's number is the board's)."""
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         from core.auth.scopes import PLAYBOOKS_READ, TASKS_READ
         from core.security.surface import visitor_view
-        from modules.tools.discovery.playbook_run_key_view import run_as_a_key_reads_it
 
         if visitor_view(PLAYBOOKS_READ):
             return await handler(db, workspace_id, params)
         run_id = None if visitor_view(TASKS_READ) else _run_id_for_card(db, workspace_id, params.get("execution_id"))
         asked = {**params, "execution_id": run_id} if run_id else params
         result = await handler(db, workspace_id, asked)
-        if isinstance(result, dict) and result.get("success") and isinstance(result.get("execution"), dict):
-            result = {**result, "execution": _results(db, workspace_id, result["execution"], params.get(STEP_PARAM))}
-        return run_as_a_key_reads_it(db, workspace_id, result)
+        if not (isinstance(result, dict) and result.get("success") and isinstance(result.get("execution"), dict)):
+            return result
+        return {**result, "execution": _results(db, workspace_id, result["execution"], params.get(STEP_PARAM))}
     return wrapped
 
 

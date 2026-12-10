@@ -5,9 +5,10 @@ POST /api/v1/mcp:
 
 - platform_list_playbooks and platform_get_playbook answer the owner's view: the steps' prompts, the tags
   and each timer; another workspace's Playbook is never listed or read;
-- platform_get_playbook_execution answers a run's results (its final output, each step's preview); a run
-  that stopped to ask the owner says so, never the question; a run's card number, and finding a run by
-  it, come only with tasks:read as well (a card is the board's);
+- platform_get_playbook_execution answers a run's results (its final output, each step's preview) and why
+  it stopped: a run that stopped to ask the owner reads as the run stores it, its question included (the
+  question is the run's own record, and its card carries the same words for tasks:read); a run's card
+  number, and finding a run by it, come only with tasks:read as well (a card is the board's);
 - a key without playbooks:read is listed none of them and is refused each;
 - a widget turn holding playbooks:read keeps the visitor's view.
 
@@ -25,11 +26,6 @@ import pytest
 from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
-from modules.tools.discovery.playbook_run_key_view import (
-    ASKED_THE_OWNER,
-    DISMISSED_BY_THE_OWNER,
-    WAITS_FOR_THE_OWNER,
-)
 from tests.helpers_prd299 import (
     call_tool,
     drop_workspace,
@@ -159,18 +155,18 @@ def test_a_key_reads_a_runs_results_and_its_card_only_with_tasks_read(shelf):
     assert numbered["execution"]["execution_id"] == shelf["ids"]["done"] and numbered["execution"]["number"] == "#0012"
 
 
-def test_a_key_never_reads_the_question_a_run_put_to_the_owner(shelf):
+def test_a_key_reads_why_a_run_stopped_with_the_question_it_put_to_the_owner(shelf):
+    """The question is the run's own record: the key that reads the run reads it as the run stores it, in
+    the run's error and in the step that asked. Nothing over this route answers it."""
     waiting = _run_action(shelf, "platform_get_playbook_execution",
                           {"execution_id": shelf["ids"]["waiting"], "step": 1})["execution"]
-    assert waiting["error_message"] == WAITS_FOR_THE_OWNER
-    assert waiting["step_results"][0]["asked_the_owner"] == ASKED_THE_OWNER
-    assert "output_preview" not in waiting["step_results"][0]
-    assert waiting["step_output"]["asked_the_owner"] == ASKED_THE_OWNER
+    assert waiting["error_message"] == f"Needs you: {QUESTION}"
+    assert waiting["step_results"][0]["output_preview"] == f"NEEDS YOU: {QUESTION}"
+    assert waiting["step_output"]["output_preview"] == f"NEEDS YOU: {QUESTION}"
     runs = _call(shelf, "platform_get_playbook_execution", {"playbook_id": shelf["ids"]["playbook"]})["executions"]
     errors = {run["execution_id"]: run["error_message"] for run in runs}
-    assert errors == {shelf["ids"]["done"]: None, shelf["ids"]["waiting"]: WAITS_FOR_THE_OWNER,
-                      shelf["ids"]["dismissed"]: DISMISSED_BY_THE_OWNER}
-    assert QUESTION not in str((waiting, runs))
+    assert errors == {shelf["ids"]["done"]: None, shelf["ids"]["waiting"]: f"Needs you: {QUESTION}",
+                      shelf["ids"]["dismissed"]: f"Dismissed by the owner: {QUESTION}"}
 
 
 def test_a_key_without_playbooks_read_is_listed_none_and_refused_each(shelf):

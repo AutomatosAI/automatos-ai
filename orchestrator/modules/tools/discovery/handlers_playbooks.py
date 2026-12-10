@@ -34,7 +34,7 @@ def next_run_note(db, playbook_id) -> str:
 
 
 def _seen_as_a_visitor() -> bool:
-    from modules.tools.discovery.playbook_run_key_view import seen_as_a_visitor
+    from modules.tools.discovery.playbook_key_reads import seen_as_a_visitor
 
     return seen_as_a_visitor()
 

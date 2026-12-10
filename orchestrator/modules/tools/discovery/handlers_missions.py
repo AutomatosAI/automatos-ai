@@ -405,7 +405,7 @@ async def get_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
         })
 
     # PRD-299 US-103: a key holding missions:read reads its plan, steps and results; nothing a person keeps
-    mission = mission_seen(run, tasks, task_details) if _a_keys_read() else {
+    mission = mission_seen(run, task_details) if _a_keys_read() else {
         "id": run.id,
         "goal": run.goal,
         "state": run.state,
