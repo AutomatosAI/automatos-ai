@@ -1264,7 +1264,7 @@ class AgentFactory:
             # F155: a task run under the widget mark (a widget-born mission's) is
             # offered only what the widget key's scopes allow and none of the
             # owner's connected apps, as the widget chat is.
-            from core.security.surface import widget_scopes, widget_turn
+            from core.security.surface import keyed_turn, widget_scopes, widget_turn
 
             on_widget = widget_turn()
             if on_widget:
@@ -1412,12 +1412,15 @@ class AgentFactory:
                         # PRD-201 S5: the Anthropic memory tool is client-executed —
                         # run it against the durable store with the /memories
                         # traversal guard, never through the platform tool registry.
-                        # F155: so the executor's widget gate never sees it; under
-                        # the widget mark it is refused (the store is the owner's).
-                        if name == "memory" and widget_turn():
+                        # F155, PRD-299: so the executor's key gate never sees it; on a
+                        # key's turn, a widget's or a server key's, it is refused (the
+                        # store is the owner's).
+                        if name == "memory" and keyed_turn():
+                            from core.security.server_key_scopes import SERVER_KEY_REFUSAL
                             from core.security.widget_scopes import WIDGET_REFUSAL
 
-                            return {"success": False, "llm_context": json.dumps({"error": WIDGET_REFUSAL})}
+                            refusal = WIDGET_REFUSAL if widget_turn() else SERVER_KEY_REFUSAL
+                            return {"success": False, "llm_context": json.dumps({"error": refusal})}
                         if name == "memory":
                             from modules.memory.memory_tool import (
                                 DurableMemoryStoreBackend,
