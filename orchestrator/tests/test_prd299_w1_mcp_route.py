@@ -348,3 +348,35 @@ def test_a_keys_call_is_never_kept_as_a_lesson_for_the_workspaces_agents(monkeyp
     keyed, unkeyed = asyncio.run(on_and_off_the_turn())
     assert keyed is None and unkeyed is not None
     assert [record["metadata"]["action"] for record in written] == ["platform_get_task"]
+
+
+def test_the_routes_calls_take_slots_of_their_own_through_the_session_tools_mechanism(monkeypatch):
+    """MCP_SERVER_CONCURRENCY bounds the route's calls running at once (services/session_tool_slots.py, as
+    SESSION_TOOL_CONCURRENCY bounds a session's), and a burst on the route takes no session's slot."""
+    from config import config
+    from services import session_tool_slots as slots
+
+    monkeypatch.setattr(config, "MCP_SERVER_CONCURRENCY", 2)
+    monkeypatch.setattr(config, "SESSION_TOOL_CONCURRENCY", 1)
+    running, peak = [0], [0]
+
+    async def one_call(release):
+        async with slots.mcp_server_slot():
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+            await release.wait()
+            running[0] -= 1
+
+    async def burst():
+        release = asyncio.Event()
+        calls = [asyncio.create_task(one_call(release)) for _ in range(5)]
+        await asyncio.sleep(0.01)
+        async with slots.session_tool_slot():  # a session's call still finds its own slot
+            session_ran = True
+        release.set()
+        await asyncio.gather(*calls)
+        return session_ran
+
+    assert asyncio.run(burst()) is True
+    assert peak[0] == 2 == slots.slot_count(slots.MCP_SERVER_SETTING)
+    assert slots.slot_count() == 1
