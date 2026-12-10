@@ -1274,7 +1274,7 @@ class AgentFactory:
 
             # Composio hint injection (enriches composio_execute with action enum + hints)
             workspace_id = agent_runtime.workspace_id
-            composio_apps = [] if on_widget else [
+            composio_apps = [] if keyed_turn() else [  # PRD-299: nor on a server key's turn
                 t for t in (agent_runtime.tools or []) if t.get("provider") == "Composio"
             ]
             if composio_apps:

@@ -83,6 +83,15 @@ def keyed_turn() -> bool:
     return widget_turn() or server_key_turn()
 
 
+def reads_only_the_shared() -> bool:
+    """The turn reads only documents no team limits and no person keeps
+    (services.document_key_access): a server key's turn, by the rule PRD-274
+    set for a key (PRD-299 section 5.4), or a room's (PRD-289 section 5.6)."""
+    from core.security.room_turn import in_a_room_turn
+
+    return server_key_turn() or in_a_room_turn()
+
+
 def widget_team() -> Optional[str]:
     """The widget key's team lock on a widget turn; None on any other turn or
     for a key without one."""

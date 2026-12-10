@@ -99,9 +99,9 @@ class PlatformActionsSection(BaseSection):
 
             hidden = hidden_categories_for_workspace(ctx.workspace_id, ctx.db_session)
 
-            from core.security.surface import widget_turn
+            from core.security.surface import keyed_turn
 
-            if widget_turn():
+            if keyed_turn():
                 return self._build_widget(exclude_names=exclude_names, hidden=hidden)
 
             query = ""

@@ -47,11 +47,12 @@ class _LLM:
         return self.responses[min(len(self.offered) - 1, len(self.responses) - 1)]
 
 
-def _remembered_by_a_task(monkeypatch, responses):
-    """Drive one task through the real execute_with_prompt; return the memory tool's calls."""
+def _run_task(monkeypatch, responses):
+    """Drive one task through the real execute_with_prompt; return the memory tool's calls and the
+    hint injections naming the owner's connected apps."""
     import modules.agents.factory.agent_factory as af
 
-    remembered = []
+    remembered, hints = [], []
 
     class _MemoryTool:
         def __init__(self, store, workspace_id):
@@ -65,6 +66,11 @@ def _remembered_by_a_task(monkeypatch, responses):
     monkeypatch.setattr(af, "get_monitoring_service", lambda: NS(record_agent_execution=lambda **kw: None))
     monkeypatch.setattr("modules.tools.tool_router.get_tools_for_agent_async",
                         AsyncMock(side_effect=lambda **kw: [dict(schema)]))
+
+    async def _inject_composio_hints(self, *a, **k):
+        hints.append("hints")
+
+    monkeypatch.setattr(af.AgentFactory, "_inject_composio_hints", _inject_composio_hints)
     monkeypatch.setattr("modules.memory.memory_tool.MemoryToolBackend", _MemoryTool)
     monkeypatch.setattr("modules.memory.memory_tool.DurableMemoryStoreBackend", lambda: None)
 
@@ -72,11 +78,12 @@ def _remembered_by_a_task(monkeypatch, responses):
     factory.db_session, factory.active_agents, factory.logger = None, {}, logging.getLogger("prd299")
     factory.active_agents[101] = af.AgentRuntime(
         agent_id=101, metadata=af.AgentMetadata(name="Scribe", agent_type="worker"), llm_manager=_LLM(responses),
-        lifecycle_state=af.AgentLifecycle.ACTIVE, created_at=datetime.now(timezone.utc), tools=[],
+        lifecycle_state=af.AgentLifecycle.ACTIVE, created_at=datetime.now(timezone.utc),
+        tools=[{"provider": "Composio", "name": "GMAIL"}],
         tool_executor=NS(execute_tool=AsyncMock(return_value={"ok": True})), workspace_id=WORKSPACE)
     asyncio.run(factory.execute_with_prompt(agent=101, prompt="Note this.", system_prompt="You are Scribe.",
                                             use_memory=False, max_retries=1))
-    return remembered
+    return remembered, hints
 
 
 def test_a_server_key_turn_cannot_reach_the_memory_tool(monkeypatch):
@@ -84,6 +91,15 @@ def test_a_server_key_turn_cannot_reach_the_memory_tool(monkeypatch):
     call = {"id": "call-1", "type": "function",
             "function": {"name": "memory", "arguments": json.dumps({"command": "view", "path": "/memories"})}}
     with _server_key():
-        assert _remembered_by_a_task(monkeypatch, [_answer("", [call]), _answer()]) == []
-    assert _remembered_by_a_task(monkeypatch, [_answer("", [call]), _answer()]) == [
-        {"command": "view", "path": "/memories"}]
+        remembered, _hints = _run_task(monkeypatch, [_answer("", [call]), _answer()])
+    assert remembered == []
+    remembered, _hints = _run_task(monkeypatch, [_answer("", [call]), _answer()])
+    assert remembered == [{"command": "view", "path": "/memories"}]
+
+
+def test_a_server_key_turn_is_given_no_hints_naming_the_owners_connected_apps(monkeypatch):
+    with _server_key():
+        _remembered, hints = _run_task(monkeypatch, [_answer()])
+    assert hints == []
+    _remembered, hints = _run_task(monkeypatch, [_answer()])
+    assert hints == ["hints"]
