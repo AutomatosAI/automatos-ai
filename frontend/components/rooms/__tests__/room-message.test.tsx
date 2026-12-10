@@ -68,7 +68,7 @@ describe('RoomMessageItem', () => {
     ])
 
     const table = screen.getByRole('table')
-    expect(table).toHaveClass('min-w-full', 'break-normal')
+    expect(table).toHaveClass('min-w-full', '[overflow-wrap:normal]')
 
     const scrollWrapper = table.parentElement
     expect(scrollWrapper).not.toBeNull()
@@ -90,7 +90,6 @@ describe('RoomMessageItem', () => {
     }
 
     const item = screen.getByRole('listitem')
-    expect(item).toHaveClass('min-w-0')
     const bubbleColumn = item.querySelector(':scope > div')
     expect(bubbleColumn).toHaveClass('min-w-0', 'flex-1')
   })

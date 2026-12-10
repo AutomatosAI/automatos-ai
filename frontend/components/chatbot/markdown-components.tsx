@@ -94,12 +94,12 @@ export const chatMarkdownComponents = {
     <hr className="border-0 h-px bg-gradient-to-r from-transparent via-primary/30 to-transparent my-4" />
   ),
   // Message containers set `[overflow-wrap:anywhere]` for long URLs/tokens, which is inherited
-  // and shrinks table min-content width to a single character. Reset with `break-normal` on the
-  // table and `whitespace-nowrap` on `<th>` so wide tables scroll inside `overflow-x-auto`
-  // instead of collapsing headers vertically.
+  // and shrinks table min-content width to a single character. Reset with `[overflow-wrap:normal]`
+  // on the table (safe across Tailwind 3 and 4) and `whitespace-nowrap` on `<th>` so wide tables
+  // scroll inside `overflow-x-auto` instead of collapsing columns vertically.
   table: ({ children }: any) => (
     <div className="max-w-full overflow-x-auto rounded-xl border border-border/60 bg-card/50 dark:bg-background/40">
-      <table className="min-w-full break-normal divide-y divide-border/60 text-sm text-foreground">
+      <table className="min-w-full [overflow-wrap:normal] divide-y divide-border/60 text-sm text-foreground">
         {children}
       </table>
     </div>
