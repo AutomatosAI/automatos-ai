@@ -38,6 +38,12 @@ sqlparse>=0.5.4
 sqlglot>=25.5.1  # PRD-160 S2: AST-based NL2SQL SQL validation (SELECT-only, table allowlist, cross-schema)
 greenlet>=3.0.0
 
+# Pattern matching with a time limit: platform_grep_documents matches through regex, whose
+# searches take a timeout and release the GIL in a worker thread (the standard library's re
+# does neither), in modules/tools/discovery/document_grep.py. Pinned at the version a2ui-core
+# and tiktoken already brought into the lock.
+regex==2026.9.29
+
 # Data validation
 pydantic>=2.7.4,<3.0.0
 pydantic-settings>=2.1.0

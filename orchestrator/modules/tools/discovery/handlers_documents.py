@@ -464,7 +464,6 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
 
 _READ_PAGE_TOKEN_BUDGET = 2000   # D11: token-budgeted page per read_document call
 _GREP_MAX_SCAN_CHUNKS = 5000     # bound the literal scan
-_GREP_SNIPPET_TOKENS = 120       # per-match snippet token budget
 
 
 def _widget_team_access() -> list:
@@ -694,21 +693,21 @@ async def grep_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
     """Regex search over document chunk text, workspace+team scoped (S1).
 
     The agent's own team is the security boundary; an explicit ``team`` param can
-    only narrow within it (``effective_team`` prefers the agent team when set).
+    only narrow within it (``effective_team`` prefers the agent team when set). The
+    matching (document_grep) is bounded in time and runs off the event loop.
     """
-    import re
     from sqlalchemy import text as sa_text
     from core.team_access import effective_team
     from modules.rag.retrieval_filters import build_retrieval_filters, scope_where_clause
-    from modules.rag.budget import truncate_to_token_budget
+    from modules.tools.discovery import document_grep
 
     pattern = params.get("pattern")
     if not pattern or not str(pattern).strip():
         return {"success": False, "error": "Missing required parameter: pattern"}
     try:
-        rx = re.compile(pattern, re.IGNORECASE)
-    except re.error as exc:
-        return {"success": False, "error": f"Invalid regular expression: {exc}"}
+        rx = document_grep.compile_pattern(pattern)
+    except document_grep.GrepRefused as exc:
+        return {"success": False, "error": str(exc)}
 
     try:
         limit = max(1, min(int(params.get("limit") or 20), 200))
@@ -743,22 +742,10 @@ async def grep_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
         {"ids": list(doc_names.keys()), "scan": _GREP_MAX_SCAN_CHUNKS},
     ).fetchall()
 
-    matches: List[Dict[str, Any]] = []
-    for row in chunk_rows:
-        content = row.content or ""
-        if not rx.search(content):
-            continue
-        matches.append(
-            {
-                "document_id": row.document_id,
-                "source_id": row.document_id,
-                "filename": doc_names.get(row.document_id),
-                "chunk_index": row.chunk_index,
-                "snippet": truncate_to_token_budget(content, _GREP_SNIPPET_TOKENS),
-            }
-        )
-        if len(matches) >= limit:
-            break
+    try:
+        matches = await document_grep.matching_chunks(rx, chunk_rows, doc_names, limit)
+    except document_grep.GrepRefused as exc:
+        return {"success": False, "error": str(exc)}
 
     return {
         "success": True,

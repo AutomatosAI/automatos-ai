@@ -3342,6 +3342,7 @@ regex==2026.9.29 \
     --hash=sha256:fdd88ed5e20b1bcdd234421e454962c971aa44b653bdb7f1ea9ef683e90fb649 \
     --hash=sha256:fe3fa1dd453ed5c7f5ea23a26218329790ed7197a99b90e94330e313959a7f52
     # via
+    #   -r orchestrator/requirements.in
     #   a2ui-core
     #   tiktoken
 requests==2.34.2 \
