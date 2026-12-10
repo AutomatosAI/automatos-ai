@@ -3,8 +3,10 @@
 * ``GET /api/workspaces/current`` says ``dashboards``: ``config.DASHBOARDS_ENABLED`` as it is, in every edition.
 * With the switch off, every ``/api/dashboards`` route answers 404 before anything else is read: no caller, no
   database, no body is looked at (the database here fails the test if it is touched).
-* Every route is a plain ``def``; its dependencies are, in this order, the switch, the refusal of a server key and
-  the workspace permission PRD §5.10 names; ``/catalogue`` is declared before ``/{dashboard_id}``.
+* Every route is a plain ``def`` but the trial run (``POST /feeds/try``), which awaits a feed and so is an
+  ``async def``; its dependencies are, in this order, the switch, the refusal of a server key and the workspace
+  permission PRD §5.10 names; ``/catalogue``, ``/sources`` and ``/feeds/try`` are declared before
+  ``/{dashboard_id}``.
 * The routes are in the committed route manifest, and the router is in the router manifest.
 
 No database: the switch is the routes' first dependency.
@@ -32,11 +34,18 @@ from router_manifest import MANIFEST_ROUTERS, RouterSpec
 
 MEMBER, MANAGE = "members:read", "workspace:manage"
 ONE = "/api/dashboards/{dashboard_id}"
+TRY = "/api/dashboards/feeds/try"
+AWAITING = {("POST", TRY)}
+STATIC_PATHS = ("/api/dashboards/catalogue", "/api/dashboards/sources", TRY)
 ROUTES = (
     ("GET", "/api/dashboards", MEMBER),
     ("POST", "/api/dashboards", MANAGE),
     ("GET", "/api/dashboards/catalogue", MEMBER),
+    ("GET", "/api/dashboards/sources", MANAGE),
+    ("POST", TRY, MANAGE),
     ("GET", ONE, MEMBER),
+    ("GET", ONE + "/data", MEMBER),
+    ("POST", ONE + "/refresh", MANAGE),
     ("PATCH", ONE, MANAGE),
     ("DELETE", ONE, MANAGE),
     ("PUT", ONE + "/version", MANAGE),
@@ -143,16 +152,17 @@ def test_the_router_has_exactly_these_routes():
 @pytest.mark.parametrize("method,path,permission", ROUTES)
 def test_each_route_is_plain_def_with_the_switch_then_no_key_then_its_permission(method, path, permission):
     route = _route(method, path)
-    assert not inspect.iscoroutinefunction(route.endpoint), route.endpoint.__name__
+    assert inspect.iscoroutinefunction(route.endpoint) == ((method, path) in AWAITING), route.endpoint.__name__
     calls = [dependency.dependency for dependency in route.dependencies]
     assert calls[:2] == [dashboards_common.dashboards_enabled, dashboards_common.refuse_server_key]
     markers = [getattr(call, PERMISSION_MARKER_ATTR, None) for call in calls]
     assert markers[2] == permission and [m for m in markers if m] == [permission]
 
 
-def test_the_catalogue_is_declared_before_a_dashboard_id():
+@pytest.mark.parametrize("static", STATIC_PATHS)
+def test_each_static_path_is_declared_before_a_dashboard_id(static):
     paths = [route.path for route in dashboards_api.router.routes]
-    assert paths.index("/api/dashboards/catalogue") < paths.index(ONE)
+    assert paths.index(static) < paths.index(ONE)
 
 
 def test_the_routes_are_in_the_route_manifest_and_the_router_in_the_router_manifest():
