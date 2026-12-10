@@ -38,6 +38,7 @@ from core.database.tls import create_app_engine as create_engine
 from core.utils.background_tasks import on_the_event_loop
 from core.models import Agent
 from core.models.core import PLAYBOOK_DOCUMENT_STEP, RecipeExecution, WorkflowTemplate as WorkflowRecipe
+from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS, GatedRun, answer_for_owner_check, error_handling_of, latest_per_step
 from core.security.surface import origin_surface, widget_scopes, widget_turn
 from core.security.widget_scopes import widget_tool_surface
 from core.services.playbook_scratchpad import answer_for_next_step
@@ -929,12 +930,13 @@ def _upload_step_log_to_s3(
     execution_id: str,
     step_order: int,
     log_data: Dict[str, Any],
+    run: int = 1,
 ) -> Optional[str]:
     """
     Upload full verbose step log to S3.
 
     Returns the S3 URL on success, None on failure.
-    Path: workspaces/{workspace_id}/logs/executions/{execution_id}/step_{order}.json
+    Path: workspaces/{workspace_id}/logs/executions/{execution_id}/step_{order}.json (step_{order}_run_{run}.json from a step's 2nd run, PRD-298)
     """
     try:
         from config import config
@@ -944,7 +946,8 @@ def _upload_step_log_to_s3(
         if not bucket:
             return None
 
-        s3_key = f"workspaces/{workspace_id}/logs/executions/{execution_id}/step_{step_order}.json"
+        name = f"step_{step_order}" if run <= 1 else f"step_{step_order}_run_{run}"
+        s3_key = f"workspaces/{workspace_id}/logs/executions/{execution_id}/{name}.json"
 
         ensure_bucket(bucket)
         s3 = get_s3_client()
@@ -996,6 +999,7 @@ def _build_compact_step_result(
         "retries": step_result.get("retries", 0),
         "started_at": step_result.get("started_at"),
         "completed_at": step_result.get("completed_at"),
+        **{key: step_result[key] for key in REVIEW_KEYS if key in step_result},  # PRD-298 §4.7
     }
 
     if log_url:
@@ -1367,9 +1371,10 @@ async def _execute_recipe_inner(
         )
 
         # F140: a rerun after the owner answered carries the answers in every step's prompt.
-        from services.playbook_owner_ask import NEEDS_YOU, owner_answers_block, owner_question, stop_for_owner
+        from services.playbook_owner_ask import NEEDS_YOU, ask_owner_or_fail, owner_answers_block, owner_question
 
         owner_answers = owner_answers_block(execution.execution_metadata)
+        gated = GatedRun(steps)  # PRD-298: the loop's cursor; a review gate can send it back
 
         # Execute each step sequentially
         step_results: List[Dict[str, Any]] = []
@@ -1379,7 +1384,7 @@ async def _execute_recipe_inner(
         finished_steps: Dict[int, Dict[str, Any]] = {}
         execution_start = time.time()
 
-        for idx, step in enumerate(steps):
+        for idx, step in gated:
             # Cancellation check — re-read execution row to detect external cancel
             db.expire(execution)
             db.refresh(execution)
@@ -1399,9 +1404,9 @@ async def _execute_recipe_inner(
                 _persist_step_results(db, execution, step_results)
                 # F123: out of time after finished work: say so, and keep the work.
                 stop = _budget_stop(
-                    f"Out of time after step {idx} of {total_steps} "
+                    f"Out of time after step {gated.finished(idx)} of {total_steps} "
                     f"({_span(elapsed)}; budget {_span(total_timeout_sec)})",
-                    idx + 1, step_results, step_result,
+                    idx + 1, step_results, step_result, gated.runs_of(idx) > 1,
                 )
                 await _fail_execution(db, recipe_execution_id, stop[0] if stop else msg,
                                       step_results=step_results, review_card=stop[1] if stop else None)
@@ -1419,9 +1424,8 @@ async def _execute_recipe_inner(
                 )
                 from services.budget_ceiling import playbook_can_afford
 
-                # Estimate this step at the average per-step spend so far (or a
-                # single step's floor when nothing has run yet).
-                per_step_est = (used_usd / max(1, idx)) if idx > 0 else 0.0
+                # This step at the average spend per step run so far (PRD-298: steps may repeat).
+                per_step_est = (used_usd / len(step_results)) if step_results else 0.0
                 if not playbook_can_afford(
                     ceiling_usd=ceiling_usd, used_usd=used_usd, next_step_usd=per_step_est
                 ):
@@ -1433,9 +1437,9 @@ async def _execute_recipe_inner(
                     _persist_step_results(db, execution, step_results)
                     # F123: the dollar ceiling stops the same honest way.
                     stop = _budget_stop(
-                        f"Budget ceiling ${ceiling_usd:.2f} reached after step {idx} of "
+                        f"Budget ceiling ${ceiling_usd:.2f} reached after step {gated.finished(idx)} of "
                         f"{total_steps} (${used_usd:.4f} spent)",
-                        idx + 1, step_results, step_result,
+                        idx + 1, step_results, step_result, gated.runs_of(idx) > 1,
                     )
                     await _fail_execution(db, recipe_execution_id, stop[0] if stop else msg,
                                           step_results=step_results, review_card=stop[1] if stop else None)
@@ -1445,7 +1449,7 @@ async def _execute_recipe_inner(
             step_order = step.get('order', idx + 1)
             agent_id = step.get('agent_id')
             prompt_template = (step.get('prompt_template') or '').strip()
-            error_handling = step.get('error_handling', 'stop')
+            error_handling = error_handling_of(step)  # PRD-298 §4.6: a gate step always stops
             max_retries = step.get('max_retries', 1)
             output_key = step.get('output_key', f'step_{step_order}')
             agent = agent_map.get(agent_id)
@@ -1512,6 +1516,7 @@ async def _execute_recipe_inner(
                 "completed_at": None,
                 "error": None,
                 "retries": 0,
+                **gated.round_of(idx),  # PRD-298: a step a review gate sent the work back to
             }
 
             # Build clean step prompt: input substitutions + trigger context
@@ -1774,6 +1779,7 @@ async def _execute_recipe_inner(
 
             if owner_answers:  # after the F055 check: an answer is the owner's text, not a template
                 clean_step_prompt = f"{clean_step_prompt}\n\n{owner_answers}"
+            clean_step_prompt += gated.take_prompt_tail(idx, step)  # PRD-298: the review's feedback, the verdict ask
 
             # Execute with retries
             attempt = 0
@@ -1839,7 +1845,7 @@ async def _execute_recipe_inner(
                         # F140: a step that asks the owner stops the run and asks them,
                         # never retried. Before F131's rule: B4's step 1 failed to read
                         # the file AND asked for its path; the owner can answer that.
-                        owner_ask = owner_question(step_result["output"], result, prompt_template)
+                        owner_ask = owner_question(answer_for_owner_check(step, step_result["output"]), result, prompt_template)
                         if owner_ask is not None:
                             break
 
@@ -1891,13 +1897,8 @@ async def _execute_recipe_inner(
                 step_result["error"] = f"{NEEDS_YOU} {owner_ask['question']}"
                 step_results.append(_build_compact_step_result(step_result))
                 _persist_step_results(db, execution, step_results)
-                asked = await stop_for_owner(
-                    db, execution=execution, recipe=recipe, step_order=step_order, agent_id=agent_id,
-                    agent_name=agent_name, ask=owner_ask, step_results=step_results,
-                    step_calls=step_result["tool_calls"],
-                )
-                if not asked:
-                    await _fail_execution(db, recipe_execution_id, step_result["error"], step_results=step_results)
+                await ask_owner_or_fail(db, execution=execution, recipe=recipe, step_result=step_result, ask=owner_ask,
+                                        step_results=step_results, step_calls=step_result["tool_calls"], fail=_fail_execution)
                 return
 
             if not success:
@@ -1929,6 +1930,7 @@ async def _execute_recipe_inner(
                     )
                     return
 
+            step_result, review = gated.review(idx, step, step_result)  # PRD-298 §4.4: the gate's verdict
             # --- S3: upload full verbose log ---
             full_log = {
                 "step_id": step_id,
@@ -1942,7 +1944,7 @@ async def _execute_recipe_inner(
                 "tokens_used": step_result.get("tokens_used", 0),
                 "duration_ms": step_result.get("duration_ms", 0),
             }
-            log_url = _upload_step_log_to_s3(workspace_id, recipe_execution_id, step_order, full_log)
+            log_url = _upload_step_log_to_s3(workspace_id, recipe_execution_id, step_order, full_log, run=gated.runs_of(idx))
 
             # --- DB: store compact summary ---
             compact = _build_compact_step_result(step_result, log_url=log_url)
@@ -1966,9 +1968,13 @@ async def _execute_recipe_inner(
             # Update board task progress
             try:
                 from services.board_task_bridge import update_recipe_board_task_progress
-                update_recipe_board_task_progress(db, recipe_execution_id, len(step_results), total_steps)
+                update_recipe_board_task_progress(db, recipe_execution_id, idx + 1, total_steps)  # never past total
             except Exception:
                 db.rollback()
+            if review is not None and review.ask:  # PRD-298 §4.5: the gate stops the run for the owner
+                await ask_owner_or_fail(db, execution=execution, recipe=recipe, step_result=step_result, ask=review.ask,
+                                        step_results=step_results, step_calls=[], fail=_fail_execution)
+                return
 
         # All steps completed successfully
         total_duration = int((time.time() - execution_start) * 1000)
@@ -2308,27 +2314,30 @@ def _budget_stop(
     next_step: int,
     step_results: List[dict],
     last_step: Dict[str, Any],
+    ran_before: bool = False,
 ) -> Optional[Tuple[str, str]]:
     """F123: a run out of budget after finished work fails honestly. Returns
     (error_message, card_result): the reason first, then every completed step,
     then the last one's output. None when no step completed: today's failure
-    stands, with no work to show."""
-    done = [s for s in step_results if s.get("status") == "completed"]
-    if not done:
+    stands, with no work to show. PRD-298: in a run a review gate looped, each
+    step is named once, and a next step that already ran "did not run again"."""
+    ran = [s for s in step_results if s.get("status") == "completed"]
+    if not ran:
         return None
+    done = [s for s in latest_per_step(step_results) if s.get("status") == "completed"] or ran
     orders = [s.get("order") for s in done]
     if len(orders) == 1:
         finished = f"Step {orders[0]} completed; its output is below."
     else:
         finished = f"Steps {_step_numbers(orders)} completed; the last one's output is below."
-    message = f"{reason}. Step {next_step} never started. {finished}"
+    message = f"{reason}. Step {next_step} {'did not run again' if ran_before else 'never started'}. {finished}"
     lines = [message, "", "Completed steps:"]
     for s in done:
         line = (f"- Step {s.get('order')} ({s.get('agent_name')}): completed in "
                 f"{_span((s.get('duration_ms') or 0) / 1000)}, {s.get('tokens_used') or 0:,} tokens")
         lines.append(f"{line}, log {s['log_url']}" if s.get("log_url") else line)
-    lines += ["", f"Step {done[-1].get('order')}'s output:", _final_output(step_results, last_step) or ""]
-    return message, _card_text("\n".join(lines), done[-1].get("log_url"))
+    lines += ["", f"Step {ran[-1].get('order')}'s output:", _final_output(step_results, last_step) or ""]
+    return message, _card_text("\n".join(lines), ran[-1].get("log_url"))
 
 
 def _persist_step_results(db: Session, execution: RecipeExecution, step_results: List[dict]):

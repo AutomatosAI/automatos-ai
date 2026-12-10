@@ -23,6 +23,7 @@ from enum import Enum
 from uuid import uuid4
 # F292: a playbook's steps say their order on every read.
 from core.playbook_steps import steps_in_order
+from core.playbook_review_gate import review_gate_problem
 from core.models.blog_post_review import BlogPostReviewColumns
 from core.models.end_users import END_USER_ID_MAX
 from core.models.user_identities import UserSystemRoleColumns
@@ -1461,7 +1462,8 @@ class WorkflowTemplate(Base):
                 if field not in step:
                     return False, f"Step {idx} missing required field: {field}"
 
-        return True, None
+        gate_problem = review_gate_problem(self.steps)  # PRD-298 §4.2: a review gate that could not work
+        return (False, gate_problem) if gate_problem else (True, None)
 
     def validate_execution_config(self):
         """Validate execution_config structure"""

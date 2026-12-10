@@ -14,6 +14,8 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
+from core.playbook_review_gate import latest_per_step
+
 logger = logging.getLogger(__name__)
 
 FINAL_OUTPUT_PREVIEW_CHARS = 500
@@ -28,12 +30,13 @@ def _report_status(success: bool, step_results: List[dict]) -> str:
     return "warning" if any(s.get("status") in FAILED_STATUSES for s in step_results) else "ok"
 
 
-def _step_line(step: Mapping[str, Any], tokens: Optional[int]) -> str:
-    """One step: its number, agent, status, tokens (from llm_usage) and duration."""
+def _step_line(step: Mapping[str, Any], tokens: Optional[int], runs: int = 1) -> str:
+    """One step: its number, agent, status, tokens (from llm_usage) and duration.
+    PRD-298: a step a review gate ran again has one line, its latest run, with its runs' tokens."""
     order = step.get("order") or step.get("step_order") or "?"
     name = step.get("name") or step.get("agent_name") or "(unnamed)"
     duration = step.get("duration_ms")
-    spent = f"{tokens} tokens" if tokens else "tokens not recorded"
+    spent = (f"{tokens} tokens" + (f" across its {runs} runs" if runs > 1 else "")) if tokens else "tokens not recorded"
     took = f"{duration} ms" if duration is not None else "n/a"
     return f"- **Step {order}: {name}** — {step.get('status', '?')} · {spent} · {took}"
 
@@ -62,8 +65,12 @@ def playbook_report_content(
     lines = [f"# {name} — Playbook Report", f"**Execution:** {execution_id}",
              f"**Status:** {'completed' if success else 'failed'}", ""]
     lines += metrics_lines(metrics, model_label="Primary model")
-    lines += [f"- Steps: {len(step_results)}", "", "## Steps"]
-    lines += [_step_line(step, per_step.get(step.get("order"))) for step in step_results]
+    shown = latest_per_step(step_results)  # the list as it is unless a review gate ran steps again
+    looped = f" ({len(step_results)} step runs)" if len(shown) < len(step_results) else ""
+    lines += [f"- Steps: {len(shown)}{looped}", "", "## Steps"]
+    lines += [_step_line(step, per_step.get(step.get("order")),
+                         sum(1 for each in step_results if each.get("order") == step.get("order")) if looped else 1)
+              for step in shown]
     if metrics.get("models_used"):
         lines += ["", "## Models Used"] + [f"- {model}" for model in metrics["models_used"]]
     return "\n".join(lines + _final_output_lines(final_output))
@@ -73,7 +80,7 @@ def _summary(metrics: Mapping[str, Any], step_results: List[dict]) -> str:
     """'2 steps · $0.3928 · 117721 ms · <the first step's answer>'."""
     from services.report_metrics import cost_summary
 
-    summary = f"{len(step_results)} steps · {cost_summary(metrics)} · {metrics.get('duration_ms', 0)} ms"
+    summary = f"{len(latest_per_step(step_results))} steps · {cost_summary(metrics)} · {metrics.get('duration_ms', 0)} ms"
     first = next((s.get("output_preview") for s in step_results if s.get("output_preview")), None)
     return f"{summary} · {str(first)[:SUMMARY_PREVIEW_CHARS]}" if first else summary
 

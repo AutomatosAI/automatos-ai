@@ -177,7 +177,7 @@ def patch_edges(monkeypatch, *, session, step, pad=_Pad, clock=None):
         monkeypatch.setattr(rex, "time", SimpleNamespace(time=lambda: clock[0]))
     monkeypatch.setattr(rex, "_execute_step", step)
     monkeypatch.setattr(rex, "_is_session_step", lambda db, agent: False)
-    monkeypatch.setattr(rex, "_upload_step_log_to_s3", lambda ws, ex, order, log: LOG.format(order))
+    monkeypatch.setattr(rex, "_upload_step_log_to_s3", lambda ws, ex, order, log, run=1: LOG.format(order))
     monkeypatch.setattr(rex, "_dispatch_playbook_event", _nothing)
     monkeypatch.setattr(rex, "_auto_create_playbook_report", _nothing)
     monkeypatch.setattr(rex, "_ingest_playbook_terminal_watch", lambda *a, **k: None)

@@ -2,6 +2,7 @@
 and execute, which take the owner's "wait for me", are in actions_playbook_runs.py (F242)."""
 
 from .action_registry import ActionDefinition, ActionRegistry
+from .actions_playbook_steps import REVIEW_GATE_DESCRIPTION, REVIEW_GATE_PROPERTIES
 
 # F182 (night 6): what each run needs, declared the way a function signature is.
 _INPUTS_PARAM = {
@@ -85,7 +86,7 @@ def register_playbooks_actions(registry: ActionRegistry) -> None:
         name="platform_update_playbook_step",
         description=(
             "Modify an existing playbook step by its 0-based index. Can change "
-            "prompt, agent, order, or error handling. To change part of a step's "
+            "prompt, agent, order, error handling, or its review gate. To change part of a step's "
             "prompt, pass find and replace: that one passage changes and the rest "
             "stays as written. prompt_template replaces the WHOLE prompt, and the "
             "reply lists every line it dropped."
@@ -130,6 +131,11 @@ def register_playbooks_actions(registry: ActionRegistry) -> None:
                 "output_key": {
                     "type": "string",
                     "description": "New output key name.",
+                },
+                "review_gate": {
+                    "type": ["object", "null"],
+                    "properties": REVIEW_GATE_PROPERTIES,
+                    "description": REVIEW_GATE_DESCRIPTION + " Pass null to remove the step's gate.",
                 },
             },
             "required": ["playbook_id", "step_index"],

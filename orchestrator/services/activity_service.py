@@ -860,7 +860,11 @@ class ActivityService:
         if not total_steps:
             return None
 
-        step_results = execution.step_results or []
+        from core.playbook_review_gate import latest_per_step
+
+        # PRD-298: one result per step, its latest, when a review gate ran steps again
+        raw_results = execution.step_results or []
+        step_results = latest_per_step(raw_results) if isinstance(raw_results, list) else raw_results
         steps = []
         for i in range(total_steps):
             if i < len(step_results):

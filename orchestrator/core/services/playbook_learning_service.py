@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from core.database.database import get_db
 from core.models.core import RecipeExecution, WorkflowTemplate
+from core.playbook_review_gate import latest_per_step
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ class PlaybookLearningService:
         - Timing patterns (e.g., "Step 3 takes >10s consistently")
         """
         patterns: List[Dict[str, Any]] = []
-        step_results = execution.step_results or []
+        step_results = latest_per_step(execution.step_results or [])  # PRD-298: a looped step counts once
 
         # Pattern: Execution failed
         if execution.status == 'failed':
@@ -266,7 +267,7 @@ class PlaybookLearningService:
         - total_retries: Sum of retries across all steps
         - error_count: Number of steps that errored
         """
-        step_results = execution.step_results or []
+        step_results = latest_per_step(execution.step_results or [])  # PRD-298: a looped step counts once
         total_steps = len(step_results)
 
         step_durations: List[Dict[str, Any]] = []

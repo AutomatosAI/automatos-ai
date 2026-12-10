@@ -41,7 +41,7 @@ import json
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -390,6 +390,22 @@ async def stop_for_owner(db: Session, *, execution: Any, recipe: Any, step_order
     logger.info("[F140] %s stopped at step %s to ask the owner (ask #%s)",
                 execution.execution_id, step_order, staged["ask_id"])
     return True
+
+
+async def ask_owner_or_fail(db: Session, *, execution: Any, recipe: Any, step_result: Dict[str, Any],
+                            ask: Dict[str, Any], step_results: List[dict], step_calls: List[dict],
+                            fail: Callable[..., Awaitable[Any]]) -> None:
+    """Stop the run at ``step_result``'s step to ask the owner (``stop_for_owner``);
+    where the run may not ask, or the stop was not saved, ``fail`` it (the
+    executor's ``_fail_execution``) with "Needs you: <question>". A step that asked
+    (F140) and a review gate that stops for the owner (PRD-298) both end here."""
+    asked = await stop_for_owner(
+        db, execution=execution, recipe=recipe, step_order=step_result.get("order"),
+        agent_id=step_result.get("agent_id"), agent_name=step_result.get("agent_name"), ask=ask,
+        step_results=step_results, step_calls=step_calls,
+    )
+    if not asked:
+        await fail(db, execution.execution_id, f"{NEEDS_YOU} {ask['question']}", step_results=step_results)
 
 
 def _stop_saved(db: Session, execution: Any) -> bool:

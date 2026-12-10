@@ -11,6 +11,22 @@ register function is past the length rule.
 from .action_registry import ActionDefinition, ActionRegistry
 from .agent_refs import agent_id_property
 
+# PRD-298: a review step can send the work back. Shared with platform_update_playbook_step.
+REVIEW_GATE_DESCRIPTION = (
+    "Makes this step a review: it ends its answer with a verdict (approve, request_changes or escalate; "
+    "the run tells it how, so the prompt needs no format instructions). request_changes sends the work "
+    "back to an earlier step with the review's feedback and runs on from there, at most max_loops times; "
+    "after that, or on escalate or an unreadable verdict, the run stops and asks the owner. "
+    '{"send_back_to": <order>, "max_loops": <1-5, default 2>}. send_back_to is the ORDER of the earlier '
+    "agent step that redoes the work, as platform_get_playbook shows it in each step's 'order' (step 1 is "
+    "the first step), never a 0-based index. A review step's error_handling cannot be skip. The verdict "
+    "only routes the run: it approves, merges or deploys nothing."
+)
+REVIEW_GATE_PROPERTIES = {
+    "send_back_to": {"type": "integer", "description": "Order of the earlier step that redoes the work."},
+    "max_loops": {"type": "integer", "description": "How many times it may send the work back (1-5, default 2)."},
+}
+
 _ADD_PLAYBOOK_STEP_PARAMETERS = {
     "type": "object",
     "properties": {
@@ -32,7 +48,8 @@ _ADD_PLAYBOOK_STEP_PARAMETERS = {
         },
         "order": {
             "type": "integer",
-            "description": "Position in the step list (0-based). Defaults to end of list.",
+            "description": ("Where to put the step: its 0-based position in the step list (0 puts it "
+                            "first). Defaults to the end. Not a step's order: review_gate's send_back_to is that."),
         },
         "error_handling": {
             "type": "string",
@@ -43,6 +60,7 @@ _ADD_PLAYBOOK_STEP_PARAMETERS = {
             "type": "string",
             "description": "Key name to store this step's output under (for referencing in later steps).",
         },
+        "review_gate": {"type": "object", "properties": REVIEW_GATE_PROPERTIES, "description": REVIEW_GATE_DESCRIPTION},
     },
     "required": ["playbook_id", "prompt_template"],
 }
@@ -55,7 +73,8 @@ def register_add_playbook_step_action(registry: ActionRegistry) -> None:
         description=(
             "Append a new step to an existing playbook. Each step has a prompt template and "
             "the agent that does it (agent_id or agent_name): a step with no agent can't "
-            "run, so none is added without one. Steps execute sequentially."
+            "run, so none is added without one. Steps execute sequentially; a step with a review_gate "
+            "can send the work back to an earlier step."
         ),
         category="playbooks",
         parameters=_ADD_PLAYBOOK_STEP_PARAMETERS,

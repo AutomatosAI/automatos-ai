@@ -129,6 +129,9 @@ async def get_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
 
     steps = playbook.steps or []
     from core.services.playbook_inputs import contract_of
+    from modules.tools.discovery.playbook_step_gates import gate_shown, shown_orders
+
+    orders = shown_orders(steps)  # PRD-298: a gate's send_back_to names a step's order
 
     result = {
         "success": True,
@@ -144,10 +147,12 @@ async def get_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
             "steps": [
                 {
                     "index": i,
+                    "order": orders[i],
                     "prompt_preview": (s.get("prompt_template", "") or "")[:120],
                     "agent_id": s.get("agent_id"),
                     "error_handling": s.get("error_handling", "stop"),
                     "output_key": s.get("output_key"),
+                    **gate_shown(s),
                 }
                 for i, s in enumerate(steps[:10])
                 if isinstance(s, dict)
@@ -393,6 +398,8 @@ async def add_playbook_step(db: Session, workspace_id: UUID, params: Dict[str, A
     if not playbook:
         return {"success": False, "error": "Playbook not found"}
 
+    from modules.tools.discovery.playbook_step_gates import gate_given, steps_with_added
+
     steps = list(playbook.steps or [])
     order = params.get("order", len(steps))
 
@@ -403,16 +410,13 @@ async def add_playbook_step(db: Session, workspace_id: UUID, params: Dict[str, A
         "agent_id": agent_id,
         "error_handling": params.get("error_handling", "stop"),
         "output_key": params.get("output_key"),
+        **gate_given(params),  # PRD-298
     }
 
-    if order >= len(steps):
-        steps.append(step)
-    else:
-        steps.insert(order, step)
-
-    # Re-number all steps
-    for i, s in enumerate(steps):
-        s["step_number"] = i + 1
+    # Placed and every step re-numbered (new dicts); each gate stays on the step it named
+    steps, refusal = steps_with_added(steps, step, order)
+    if refusal:
+        return {"success": False, "error": refusal}
 
     playbook.steps = steps
     flag_modified(playbook, "steps")
@@ -474,6 +478,10 @@ async def update_playbook_step(db: Session, workspace_id: UUID, params: Dict[str
         if field in params and params[field] is not None:
             step[field] = params[field]
             changes.append(f"{field} updated")
+    from modules.tools.discovery.playbook_step_gates import step_with_gate, steps_problem
+
+    step, gate_change = step_with_gate(step, params)  # PRD-298: null removes it
+    changes += [gate_change] if gate_change else []
 
     if not changes:
         from modules.tools.discovery.action_registry import nothing_changed
@@ -482,6 +490,9 @@ async def update_playbook_step(db: Session, workspace_id: UUID, params: Dict[str
                 "error": nothing_changed("platform_update_playbook_step", "playbook_id", "step_index")}
 
     steps[step_index] = step
+    refusal = steps_problem(steps)  # a gate this edit set, or one it broke
+    if refusal:
+        return {"success": False, "playbook_id": playbook.id, "error": refusal}
     playbook.steps = steps
     flag_modified(playbook, "steps")
     db.flush()
@@ -558,11 +569,12 @@ async def delete_playbook_step(db: Session, workspace_id: UUID, params: Dict[str
     if step_index < 0 or step_index >= len(steps):
         return {"success": False, "error": _step_out_of_range(db, workspace_id, playbook, step_index, steps)}
 
-    removed = steps.pop(step_index)
+    from modules.tools.discovery.playbook_step_gates import steps_without
 
-    # Re-number remaining steps
-    for i, s in enumerate(steps):
-        s["step_number"] = i + 1
+    # Re-numbered (new dicts); each gate stays on its step, and none loses the step it sends back to
+    steps, refusal = steps_without(steps, step_index)
+    if refusal:
+        return {"success": False, "playbook_id": playbook.id, "error": refusal}
 
     playbook.steps = steps
     flag_modified(playbook, "steps")
