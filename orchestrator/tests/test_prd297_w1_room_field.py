@@ -109,7 +109,8 @@ def test_room_field_is_never_required_written_by_or_defaulted(extra: dict, said:
                 **ROOM_DOC["types"][0],
                 "fields": [
                     ROOM_DOC["types"][0]["fields"][0],
-                    {**ROOM_DOC["types"][0]["fields"][1], **extra},
+                    ROOM_DOC["types"][0]["fields"][1],
+                    {**ROOM_DOC["types"][0]["fields"][2], **extra},
                 ],
             }
         ],
