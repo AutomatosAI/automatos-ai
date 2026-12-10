@@ -327,10 +327,15 @@ Execute = Callable[..., Awaitable[Dict[str, Any]]]
 
 def allowed_in_a_room(action_name: str) -> bool:
     """Whether ``action_name`` is classified as allowed in a room's turn (with or without narrowed reads); one
-    started from a live turn only in the live turn, never in a later run."""
+    started from a live turn only in the live turn, never in a later run. Built-in module tools (PRD-297 §5.4)
+    are taken by their registration rather than listed by name here."""
     if action_name in STARTED_FROM_A_LIVE_TURN:
         return not in_a_later_room_run()
-    return action_name in ALLOWED_IN_A_ROOM or action_name in NARROWED_IN_A_ROOM
+    if action_name in ALLOWED_IN_A_ROOM or action_name in NARROWED_IN_A_ROOM:
+        return True
+    from services.module_host.built_in.tools import built_in_tool_for
+
+    return built_in_tool_for(action_name) is not None
 
 
 def refused_in_a_room(action_name: str) -> bool:
@@ -357,10 +362,16 @@ def read_by_its_registry(action_name: str) -> bool:
 
 
 def writes_in_a_later_run(action_name: str) -> bool:
-    """Whether this is a room's later run and ``action_name`` is not on ``READ_IN_A_LATER_RUN``: refused there,
-    whatever its registry says. On any other turn, False."""
+    """Whether this is a room's later run and ``action_name`` is not permitted there: refused with
+    ``LATER_READS_ONLY``. Platform actions must be on ``READ_IN_A_LATER_RUN``; built-in module tools
+    (PRD-297 §5.4) run in a later run only when their declared permission is ``read``. On any other turn, False."""
     if not in_a_later_room_run():
         return False
+    from services.module_host.built_in.tools import built_in_tool_for
+
+    built_in = built_in_tool_for(action_name)
+    if built_in is not None:
+        return built_in.permission != READ_LEVEL
     return action_name not in READ_IN_A_LATER_RUN
 
 

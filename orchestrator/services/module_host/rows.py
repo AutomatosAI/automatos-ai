@@ -36,11 +36,13 @@ from sqlalchemy.orm import Session
 from config import config
 from core.models.core import BoardTask
 from core.models.sdk_api_keys import SdkApiKey
+from core.models.tool_assignments import WorkspaceToolConfig
 from services.module_host.brings import previews
 from services.module_host.brings_store import brought_or_nothing
 from services.module_host.ids import page_href, page_path
 from services.module_host.manifest import Part
 from services.module_host.module_defaults import newer_defaults
+from services.module_host.partner_packs import MODULE_ID_KEY, PARTNER_PACK_SOCKET
 from services.module_host.states import ModuleState
 from services.module_host.visible import Viewer, is_visible, viewer_of
 from services.ticket_numbers import ticket_number
@@ -72,7 +74,36 @@ def module_row(db: Session, ctx: Any, state: ModuleState, *, viewer: Optional[Vi
         "contact": config.MODULES_CONTACT or None,
         "brings": previews(brought),
         "newer_defaults": _newer_defaults(db, state, brought) if seen_by.manages else [],
+        "packs_waiting_credential": _packs_waiting_credential(db, state),
     }
+
+
+def _packs_waiting_credential(db: Session, state: ModuleState) -> List[Dict[str, str]]:
+    """Enabled tool packs owned by ``state.module_id`` that have no credential yet (PRD-297 US-202).
+
+    Short-circuits before querying when the module is off or declares no ``partner-pack`` part, and
+    never reads ``module_packages.files``."""
+    if not state.on.value or not any(part.socket == PARTNER_PACK_SOCKET for part in state.manifest.parts):
+        return []
+    prefix = "partner:"
+    rows = (
+        db.query(WorkspaceToolConfig)
+        .filter(
+            WorkspaceToolConfig.workspace_id == state.workspace_id,
+            WorkspaceToolConfig.tool_id.like(f"{prefix}%"),
+            WorkspaceToolConfig.enabled.is_(True),
+            WorkspaceToolConfig.credential_id.is_(None),
+        )
+        .order_by(WorkspaceToolConfig.tool_id, WorkspaceToolConfig.id)
+        .all()
+    )
+    waiting: List[Dict[str, str]] = []
+    for row in rows:
+        cfg = row.configuration if isinstance(row.configuration, dict) else {}
+        if cfg.get(MODULE_ID_KEY) == state.module_id:
+            name = row.tool_id[len(prefix):]
+            waiting.append({"name": name, "title": str(row.display_name or name)})
+    return waiting
 
 
 def _newer_defaults(db: Session, state: ModuleState, brought: Any) -> List[Dict[str, Any]]:

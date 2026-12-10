@@ -2,7 +2,13 @@
  * PRD-293 US-406 — the pure rules of Settings → Modules: which card a module is listed in, the one line under
  * its name, whether it keeps records, and which module the address opens.
  */
-import { falseReasons, installRequestedSentence, scopesChanged, SCOPES_CHANGED } from '@/lib/modules/labels'
+import {
+  falseReasons,
+  installRequestedSentence,
+  packsWaitingCredentialSentence,
+  scopesChanged,
+  SCOPES_CHANGED,
+} from '@/lib/modules/labels'
 import type { ModuleRow } from '@/lib/modules/types'
 
 import { MODULE_GROUPS } from './copy'
@@ -26,6 +32,8 @@ export function groupsOf(rows: readonly ModuleRow[]): readonly ModuleGroup[] {
  */
 export function rowLine(row: ModuleRow): string {
   if (scopesChanged(row)) return SCOPES_CHANGED
+  const waitingPacks = packsWaitingCredentialSentence(row.packs_waiting_credential)
+  if (waitingPacks) return waitingPacks
   if (row.install_request) return installRequestedSentence(row.install_request)
   return falseReasons(row)[0] ?? row.publisher
 }

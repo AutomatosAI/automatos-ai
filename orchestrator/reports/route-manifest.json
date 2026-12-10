@@ -1,5 +1,5 @@
 {
-  "route_count": 1129,
+  "route_count": 1130,
   "routes": [
     {
       "method": "GET",
@@ -2356,6 +2356,10 @@
     {
       "method": "PUT",
       "path": "/api/partner-packs/{name}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/partner-packs/{name}/credential"
     },
     {
       "method": "POST",

@@ -1086,8 +1086,10 @@ class UnifiedToolExecutor:
                 )
                 return result
 
-            # PRD-64: Route platform_* actions to PlatformActionExecutor (direct calls)
-            if tool_name.startswith("platform_"):
+            # PRD-64 & PRD-297 US-201: Route platform_* and built-in module tools to PlatformActionExecutor (direct calls)
+            from services.module_host.built_in.tools import is_built_in_tool
+
+            if tool_name.startswith("platform_") or is_built_in_tool(tool_name):
                 logger.info(f"[tool-trace {trace}] Routing to PlatformActionExecutor: {tool_name}")
                 # F182: a direct call is held to platform_execute's rule. Night 6's
                 # update_task_status sent "reason", which it does not take, and the

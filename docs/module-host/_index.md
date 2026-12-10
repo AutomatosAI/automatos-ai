@@ -19,6 +19,7 @@
 - [orchestrator/services/module_host/built_in/host.py](../../orchestrator/services/module_host/built_in/host.py)
 - [orchestrator/services/module_host/built_in/gate.py](../../orchestrator/services/module_host/built_in/gate.py)
 - [orchestrator/services/module_host/built_in/tables.py](../../orchestrator/services/module_host/built_in/tables.py)
+- [orchestrator/services/module_host/built_in/tools.py](../../orchestrator/services/module_host/built_in/tools.py)
 - [frontend/lib/modules/built-in-pages.ts](../../frontend/lib/modules/built-in-pages.ts)
 - [orchestrator/core/auth/module_key_gate.py](../../orchestrator/core/auth/module_key_gate.py)
 - [orchestrator/api/modules.py](../../orchestrator/api/modules.py)
@@ -196,6 +197,7 @@ def register(host):
     host.add_page("overview")                     # a screen this build ships
     host.add_job("sweep", sweep, max_attempts=3)  # the job kind example.orders:sweep
     host.add_tables(metadata, MIGRATIONS)         # its own tables and their chain
+    host.add_tool("lookup", description="...", parameters={...}, handler=lookup, permission="read")
 ```
 
 - **The loader runs once, while the app starts,** and then closes. A package that cannot be loaded stops the app from starting, with the package named.
@@ -204,6 +206,7 @@ def register(host):
 - **Each route names the permission key it needs** with `host.permission("read")`. These stop the app from starting: a route with no key, a route that changes something (any method but GET or HEAD) and names only the `read` key, and a route that declares OPTIONS.
 - **Pages.** A built-in `screens` part of the manifest lists its pages, each `{id, path, label, menu}`. The page at `/m/<namespace>/<slug>/<path>` draws the screen the build ships for that id, inside whichever theme is active. A page whose `menu` is true has an entry in the module's section of the menu. The pages of a part that is left out have no entry and do not draw. Screens are compiled in through one file, `frontend/lib/modules/built-in-pages.ts`, which is committed empty and written again before a build from a `frontend/ee/<name>/pages.ts` file when one exists.
 - **Tables.** A module's tables are on metadata of their own, named `m_<namespace>__<slug>__<name>`, with their own migration folder and their own version table, `m_<namespace>__<slug>__version`. The step of a deploy that runs core's migrations runs each loaded module's chain after them, one chain at a time across the install. Core's own migrations and their one head are untouched.
+- **Tools.** A built-in module may register up to `MODULE_MAX_TOOLS` (20) tools via `host.add_tool(...)`, named `m_<namespace>__<slug>__<name>` (at most 64 characters) and stored in `ActionRegistry`. Each tool is offered only while the module is present, allowed and on in the workspace and only to an agent that works with the module, runs with the asking person's permission keys and `ctx.records` reach (including transaction-free `wait_for_field` capped at `MODULE_RECORD_WAIT_MAX_SECONDS`), returns data under `module_data`, and in a room's later run runs only when its permission level is `read`.
 - **Present.** A module with a built-in part is present when its package is loaded on this install and every page its manifest names is one the build registered.
 - **Allowed.** Open core's default allows only a module made of data parts, and a module the operator names in `MODULES_ALLOWED`. A module with built-in parts is also allowed by the hosted plan that lists it, or by the code that answers the question on an enterprise install, which registers its answer through `services.module_host.entitlement.register_provider` from its own `register`. The provider answers first, then a plan with a list, which answers alone; `MODULES_ALLOWED` widens only core's default.
 

@@ -34,8 +34,8 @@ from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 
 from modules.tools.partner import client, limits
 from modules.tools.partner.answer import refused, succeeded
-from modules.tools.partner.offer import granted_packs, partner_tools_enabled
-from modules.tools.partner.pack import BODY_KEY, Operation, Tool, split_tool_name
+from modules.tools.partner.offer import granted_packs, module_state_for_pack, partner_tools_enabled
+from modules.tools.partner.pack import BODY_KEY, Operation, Tool, is_read_only_tool, split_tool_name
 from modules.tools.partner.request import (
     PartnerRefusal,
     auth_headers,
@@ -98,23 +98,54 @@ def might_be_partner_tool(executor: Any, tool_name: Any) -> bool:
     """``tool_name`` is shaped like a pack's tool and is not a name the executor routes itself."""
     from modules.tools.execution.refused_calls import is_a_tool
     from modules.tools.execution.unified_executor import TOOL_ALIASES
+    from services.module_host.built_in.tools import is_built_in_tool
 
     if split_tool_name(tool_name) is None or tool_name.startswith(EXECUTOR_PREFIXES):
+        return False
+    if is_built_in_tool(tool_name):
         return False
     return tool_name not in TOOL_ALIASES and not is_a_tool(executor, tool_name)
 
 
-def resolve(db: Any, workspace_id: Any, agent_id: Any, tool_name: str) -> Optional[Resolved]:
-    """The partner tool ``tool_name`` names for this agent: its workspace has the pack installed
-    for this agent, and the agent's configuration lists it. None for anything else."""
-    parts = split_tool_name(tool_name)
-    if parts is None or parts[0] not in granted_packs(db, agent_id, workspace_id):
+def _agent_in_workspace(db: Any, workspace_id: Any, agent_id: Any) -> Optional[Any]:
+    from core.models import Agent
+    from modules.tools.partner.store import same_workspace
+
+    if db is None or agent_id is None or workspace_id is None:
         return None
-    for installed in installed_packs(db, workspace_id, [parts[0]]):
-        if not may_use(installed, agent_id):
-            return None
+    agent = db.query(Agent).filter(Agent.id == agent_id).first()
+    if agent is None or not same_workspace(getattr(agent, "workspace_id", None), workspace_id):
+        return None
+    return agent
+
+
+def resolve(db: Any, workspace_id: Any, agent_id: Any, tool_name: str) -> Optional[Resolved]:
+    """The partner tool ``tool_name`` names for this agent.
+
+    - For a module-owned pack (PRD-297 US-202): the module must be present, allowed and on in
+      ``workspace_id`` and the agent must work with that module (no per-pack lists required).
+    - For a person-installed pack (PRD-275): the workspace must have installed the pack for this
+      agent and the agent's configuration must list it."""
+    parts = split_tool_name(tool_name)
+    if parts is None:
+        return None
+    pack_name, short_tool = parts
+    for installed in installed_packs(db, workspace_id, [pack_name]):
+        module_id = getattr(installed, "module_id", None)
+        if module_id is not None:
+            agent = _agent_in_workspace(db, workspace_id, agent_id)
+            state = module_state_for_pack(db, workspace_id, module_id, agent)
+            if state is None:
+                return None
+            read_only_module = bool(state.read_only)
+        else:
+            if pack_name not in granted_packs(db, agent_id, workspace_id) or not may_use(installed, agent_id):
+                return None
+            read_only_module = False
         for tool in installed.pack.tools:
-            if tool.name == parts[1]:
+            if tool.name == short_tool:
+                if read_only_module and not is_read_only_tool(tool):
+                    return None
                 return Resolved(
                     installed.pack.name,
                     tool,

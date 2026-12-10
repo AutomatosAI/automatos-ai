@@ -35,6 +35,7 @@ from modules.tools.partner.store import (
     install_pack,
     installed_packs,
     remove_pack,
+    set_pack_credential,
 )
 
 router = APIRouter(prefix="/api/partner-packs", tags=["partner-packs"])
@@ -53,6 +54,10 @@ class InstallRequest(BaseModel):
     pack: Dict[str, Any]
     credential_id: int
     agents: List[int] = Field(default_factory=list, max_length=MAX_AGENTS_PER_PACK)
+
+
+class SetCredentialRequest(BaseModel):
+    credential_id: int
 
 
 class DryRunRequest(BaseModel):
@@ -77,6 +82,7 @@ def _described(installed: InstalledPack) -> Dict[str, Any]:
         "description": pack.description,
         "credential_id": installed.credential_id,
         "agents": list(installed.agents),
+        "module_id": getattr(installed, "module_id", None),
         "max_concurrency": pack.max_concurrency,
         "max_calls_per_minute": pack.max_calls_per_minute,
         "tools": [
@@ -209,6 +215,24 @@ def install_partner_pack(
         return _described(install_pack(db, ctx.workspace_id, pack, body.credential_id, body.agents))
     except PackError as refused:
         raise HTTPException(status_code=UNPROCESSABLE, detail=str(refused)) from None
+
+
+@router.patch("/{name}/credential", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+def attach_pack_credential(
+    name: str,
+    body: SetCredentialRequest,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Attach a workspace credential to an installed partner pack (PRD-297 US-202)."""
+    _require_on()
+    try:
+        updated = set_pack_credential(db, ctx.workspace_id, name, body.credential_id)
+    except PackError as refused:
+        raise HTTPException(status_code=UNPROCESSABLE, detail=str(refused)) from None
+    if updated is None:
+        raise HTTPException(status_code=NOT_FOUND, detail="No pack of that name is installed in this workspace.")
+    return _described(updated)
 
 
 @router.delete("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])

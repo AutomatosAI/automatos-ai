@@ -142,6 +142,10 @@ class ActionDefinition:
     # sentence naming the action it belongs to.
     accepts: Tuple[str, ...] = ()
     misplaced: Dict[str, str] = field(default_factory=dict)
+    # PRD-297 US-201: set when this action was registered by a built-in module via ModuleHost.add_tool.
+    # Kept out of generic ActionRegistry listings so only agents working with the module (while on) see it,
+    # while ActionRegistry.get(name) resolves it for confirmation cards, policy plane and room checks.
+    built_in_module_id: Optional[str] = None
 
     def __new__(cls, *args: Any, **kwargs: Any) -> "ActionDefinition":
         """Refuse a definition that states no permission_level, naming the action.
@@ -218,6 +222,14 @@ class ActionRegistry:
             logger.warning(f"[ActionRegistry] Overwriting existing action: {action.name}")
         self._actions[action.name] = action
 
+    def unregister(self, name: str) -> Optional[ActionDefinition]:
+        """Remove a registered action by name (used by built-in module test resets)."""
+        return self._actions.pop(name, None)
+
+    def _core_actions(self) -> List[ActionDefinition]:
+        """Actions offered through the core surface (excludes per-module built-in tools)."""
+        return [a for a in self._actions.values() if a.built_in_module_id is None]
+
     def get(self, name: str) -> Optional[ActionDefinition]:
         """Get an action by name (checking task-scoped dynamic connector definitions first)."""
         scoped = _scoped_actions.get()
@@ -227,25 +239,25 @@ class ActionRegistry:
         return self._actions.get(name)
 
     def get_all(self) -> List[ActionDefinition]:
-        """Get all registered actions."""
+        """Get all registered core actions."""
         self._ensure_initialized()
-        return list(self._actions.values())
+        return self._core_actions()
 
     def get_by_category(self, category: str) -> List[ActionDefinition]:
-        """Get actions filtered by category."""
+        """Get core actions filtered by category."""
         self._ensure_initialized()
-        return [a for a in self._actions.values() if a.category == category]
+        return [a for a in self._core_actions() if a.category == category]
 
     def get_by_tags(self, tags: List[str]) -> List[ActionDefinition]:
-        """Get actions whose tags intersect any of *tags* (OR semantics)."""
+        """Get core actions whose tags intersect any of *tags* (OR semantics)."""
         self._ensure_initialized()
         wanted = set(tags)
-        return [a for a in self._actions.values() if wanted.intersection(a.tags)]
+        return [a for a in self._core_actions() if wanted.intersection(a.tags)]
 
     def get_by_permission(self, level: str) -> List[ActionDefinition]:
-        """Get actions filtered by permission level."""
+        """Get core actions filtered by permission level."""
         self._ensure_initialized()
-        return [a for a in self._actions.values() if a.permission_level == level]
+        return [a for a in self._core_actions() if a.permission_level == level]
 
     def to_openai_tools(
         self,
@@ -262,7 +274,7 @@ class ActionRegistry:
         """
         self._ensure_initialized()
         actions = [
-            a for a in self._actions.values()
+            a for a in self._core_actions()
             if (include_super_admin or not a.super_admin_only) and action_is_available(a)
         ]
         if permission_filter:
@@ -270,9 +282,9 @@ class ActionRegistry:
         return [a.to_openai_schema() for a in actions]
 
     def get_promoted(self) -> List[ActionDefinition]:
-        """Get all actions marked as promoted."""
+        """Get all core actions marked as promoted."""
         self._ensure_initialized()
-        return [a for a in self._actions.values() if a.promoted]
+        return [a for a in self._core_actions() if a.promoted]
 
     def to_first_class_schemas(
         self,
@@ -302,7 +314,7 @@ class ActionRegistry:
         """
         self._ensure_initialized()
         hidden = hidden_categories_now()
-        promoted = [a for a in self._actions.values() if a.promoted and a.category not in hidden and action_is_available(a)]
+        promoted = [a for a in self._core_actions() if a.promoted and a.category not in hidden and action_is_available(a)]
         if first_class_names is not None:
             promoted = [a for a in promoted if a.name in first_class_names]
         if not include_super_admin:
@@ -319,7 +331,7 @@ class ActionRegistry:
         attached first-class this turn (US-014) and the hidden categories (PRD-251B US-B106),
         and only what can run here (F078)."""
         return sorted(
-            a.name for a in self._actions.values()
+            a.name for a in self._core_actions()
             if (not exclude_promoted or not a.promoted)
             and (not exclude_admin or not a.admin_only)
             and (include_super_admin or not a.super_admin_only)
@@ -486,7 +498,7 @@ class ActionRegistry:
         """
         self._ensure_initialized()
         return self._format_actions_summary(
-            list(self._actions.values()),
+            self._core_actions(),
             exclude_admin=exclude_admin,
             exclude_promoted=exclude_promoted,
             include_super_admin=include_super_admin,
@@ -565,7 +577,8 @@ class ActionRegistry:
         return [
             action
             for action in actions
-            if action.name not in blocked
+            if action.built_in_module_id is None
+            and action.name not in blocked
             and action.category not in hidden
             and action_is_available(action)
             and (include_super_admin or not action.super_admin_only)

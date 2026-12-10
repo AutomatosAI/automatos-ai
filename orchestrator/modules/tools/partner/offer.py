@@ -89,13 +89,80 @@ def _schemas_for(
     *,
     read_only: bool = False,
 ) -> Schemas:
-    """The tools of the named packs the workspace installed for ``agent_id``."""
+    """The tools of the named person-installed packs the workspace installed for ``agent_id``."""
     schemas: Schemas = []
     for installed in installed_packs(db, workspace_id, names):
+        if getattr(installed, "module_id", None) is not None:
+            continue  # module-owned packs follow PRD-297 US-202 (agent_works_with), not per-pack lists
         if not may_use(installed, agent_id):
             continue
         for tool in installed.pack.tools:
             if read_only and not is_read_only_tool(tool):
+                continue
+            schemas.append(tool_schema(installed.pack, tool))
+    return schemas
+
+
+def module_state_for_pack(db: Any, workspace_id: Any, module_id: str, agent: Any) -> Optional[Any]:
+    """The module's ``ModuleState`` when ``module_id`` is present, allowed and on in ``workspace_id``
+    and ``agent`` works with ``module_id`` (PRD-297 US-202); None otherwise."""
+    from services.module_host.agent_modules import agent_works_with
+    from services.module_host.packages import package_of
+    from services.module_host.states import state_of
+
+    if agent is None or not agent_works_with(db, agent, module_id):
+        return None
+    package = package_of(db, module_id)
+    if package is None:
+        return None
+    state = state_of(db, workspace_id, package)
+    if not (state.present.value and state.allowed.value and state.on.value):
+        return None
+    return state
+
+
+def _agent_row(db: Any, agent_id: Any, workspace_id: Any) -> Optional[Any]:
+    from core.models import Agent
+
+    if agent_id is None or workspace_id is None:
+        return None
+    agent = db.query(Agent).filter(Agent.id == agent_id).first()
+    if agent is None or not same_workspace(getattr(agent, "workspace_id", None), workspace_id):
+        return None
+    return agent
+
+
+def _module_pack_schemas(
+    db: Any,
+    workspace_id: Any,
+    agent_or_id: Any,
+    *,
+    read_only: bool = False,
+) -> Schemas:
+    """Tools of module-owned packs in ``workspace_id`` for an agent that works with each pack's module.
+
+    Fast path: if no enabled pack in ``workspace_id`` carries ``module_id``, returns ``[]`` without
+    touching agent or module-host tables."""
+    if workspace_id is None or agent_or_id is None:
+        return []
+    module_packs = [p for p in installed_packs(db, workspace_id) if getattr(p, "module_id", None)]
+    if not module_packs:
+        return []
+    agent = agent_or_id if hasattr(agent_or_id, "workspace_id") else _agent_row(db, agent_or_id, workspace_id)
+    if agent is None:
+        return []
+    states: Dict[str, Optional[Any]] = {}
+    schemas: Schemas = []
+    for installed in module_packs:
+        module_id = str(installed.module_id)
+        if module_id not in states:
+            states[module_id] = module_state_for_pack(db, workspace_id, module_id, agent)
+        state = states[module_id]
+        if state is None:
+            continue
+        effective_ro = read_only or bool(state.read_only)
+        for tool in installed.pack.tools:
+            if effective_ro and not is_read_only_tool(tool):
                 continue
             schemas.append(tool_schema(installed.pack, tool))
     return schemas
@@ -144,17 +211,27 @@ def partner_action_definition(pack_name: str, tool: Any, operation: Optional[Any
 
 
 def with_partner_tools(tools: Schemas, db: Any, agent_id: Any, workspace_id: Any) -> Schemas:
-    """``tools`` and the agent's partner tools, as a new list. A name already offered is not
-    offered again: two tools of one name would fail the model call."""
+    """``tools`` and the agent's partner tools (both person-installed and module-owned), as a new list.
+    A name already offered is not offered again: two tools of one name would fail the model call."""
     if not partner_tools_enabled() or db is None:
         return tools
     names = _read(db, f"agent {agent_id}'s packs", lambda: granted_packs(db, agent_id, workspace_id), ())
-    if not names:
+    personal = (
+        _read(db, f"agent {agent_id}'s partner tools", lambda: _schemas_for(db, workspace_id, names, agent_id), [])
+        if names
+        else []
+    )
+    module_owned = _read(
+        db,
+        f"agent {agent_id}'s module tool packs",
+        lambda: _module_pack_schemas(db, workspace_id, agent_id),
+        [],
+    )
+    if not personal and not module_owned:
         return tools
     taken = {schema_name(schema) for schema in tools}
     fresh: Schemas = []
-    for schema in _read(db, f"agent {agent_id}'s partner tools",
-                        lambda: _schemas_for(db, workspace_id, names, agent_id), []):
+    for schema in [*personal, *module_owned]:
         if schema_name(schema) not in taken:
             taken.add(schema_name(schema))
             fresh.append(schema)
@@ -173,17 +250,35 @@ def offers_partner_tools(core: Callable[..., Schemas]) -> Callable[..., Schemas]
 
 
 def _agent_schemas(db: Any, agent: Any, *, read_only: bool = False) -> Schemas:
-    """The tools of the packs the agent lists and its own workspace installed for it."""
+    """The tools of the person-installed packs the agent lists plus module-owned packs of modules it works with."""
     names = packs_named(getattr(agent, "configuration", None))
     workspace_id, agent_id = getattr(agent, "workspace_id", None), getattr(agent, "id", None)
-    if not names or workspace_id is None:
+    if workspace_id is None:
         return []
-    return _read(
+    personal = (
+        _read(
+            db,
+            f"agent {agent_id}'s partner tools",
+            lambda: _schemas_for(db, workspace_id, names, agent_id, read_only=read_only),
+            [],
+        )
+        if names
+        else []
+    )
+    module_owned = _read(
         db,
-        f"agent {agent_id}'s partner tools",
-        lambda: _schemas_for(db, workspace_id, names, agent_id, read_only=read_only),
+        f"agent {agent_id}'s module tool packs",
+        lambda: _module_pack_schemas(db, workspace_id, agent, read_only=read_only),
         [],
     )
+    seen: set[Optional[str]] = set()
+    combined: Schemas = []
+    for schema in [*personal, *module_owned]:
+        name = schema_name(schema)
+        if name and name not in seen:
+            seen.add(name)
+            combined.append(schema)
+    return combined
 
 
 def partner_tool_names(db: Any, agent: Any, *, read_only: bool = False) -> List[str]:
@@ -222,6 +317,6 @@ def taken_names(db: Any, pack: PartnerPack) -> List[str]:
     return [name for name in names if name in TOOL_ALIASES or registry.get_tool(name) is not None]
 
 
-__all__ = ["CONFIG_KEY", "granted_packs", "granted_partner_schemas", "offers_partner_tools", "packs_named",
-           "partner_pack_errors", "partner_tool_names", "partner_tools_enabled", "schema_name", "taken_names",
-           "with_partner_tools"]
+__all__ = ["CONFIG_KEY", "granted_packs", "granted_partner_schemas", "module_state_for_pack",
+           "offers_partner_tools", "packs_named", "partner_pack_errors", "partner_tool_names",
+           "partner_tools_enabled", "schema_name", "taken_names", "with_partner_tools"]

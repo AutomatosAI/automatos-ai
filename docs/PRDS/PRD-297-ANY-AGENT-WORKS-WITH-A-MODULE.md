@@ -213,12 +213,12 @@ Each wave is one or two pull requests, and each can ship alone.
 ### Wave 2 — A module's tools
 
 - **US-201 · M.** As the author of a built-in module, I can register a tool.
-  - [ ] It is offered only while the module is on, and only to an agent that works with it.
-  - [ ] It runs with the permission keys of the person who asked.
-  - [ ] A name outside the module's id, a name twice, a tool with no permission level, and a twenty-first tool each stop the app from starting, naming the package.
-  - [ ] In a room, a module's tool runs in a live turn at its level, and only a `read` tool runs in a run set for later.
-  - [ ] A tool that waits holds no transaction, stops at the cap, and gives back the record's id.
-  - [ ] With no built-in package named, core offers exactly the tools it offers today.
+  - [x] It is offered only while the module is on, and only to an agent that works with it.
+  - [x] It runs with the permission keys of the person who asked.
+  - [x] A name outside the module's id, a name twice, a tool with no permission level, and a twenty-first tool each stop the app from starting, naming the package.
+  - [x] In a room, a module's tool runs in a live turn at its level, and only a `read` tool runs in a run set for later.
+  - [x] A tool that waits holds no transaction, stops at the cap, and gives back the record's id.
+  - [x] With no built-in package named, core offers exactly the tools it offers today.
 - **US-202 · S.** As a workspace manager, I give a module's tool pack its credential once, and every agent that works with the module is offered it.
 
 ### Wave 3 — The crew

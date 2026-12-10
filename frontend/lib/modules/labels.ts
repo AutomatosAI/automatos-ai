@@ -224,3 +224,16 @@ export function newerDefaultSentence(
 export function pausesWhenOff(row: Pick<ModuleRow, 'brings'>): boolean {
   return (row.brings ?? []).some((item) => item.kind === 'agent' || item.kind === 'playbook')
 }
+
+/** PRD-297 US-202 — plain sentence while a module's tool pack is waiting for a workspace credential. */
+export function packsWaitingCredentialSentence(
+  packs: ModuleRow['packs_waiting_credential'],
+): string | null {
+  if (!packs || packs.length === 0) return null
+  if (packs.length === 1) {
+    const label = packs[0].title || packs[0].name
+    return `Tool pack “${label}” is waiting for a credential before agents can use it.`
+  }
+  const names = packs.map((pack) => pack.title || pack.name).join(', ')
+  return `${packs.length} tool packs (${names}) are waiting for a credential before agents can use them.`
+}
