@@ -556,7 +556,7 @@ def test_batch2_tools_operator_tier_and_permission_levels():
 
     # F147 (25 Sep): system settings are every tenant's, so they are the
     # platform operator's; workspace settings are an owner's or admin's.
-    super_admin_gated = {"platform_update_system_setting"}
+    super_admin_gated = {"platform_list_system_settings", "platform_update_system_setting"}
     admin_gated = {"platform_update_workspace_settings", "platform_invite_member", "platform_set_member_role",  # F147, F148
                    "platform_revoke_api_key", "platform_uninstall_plugin"}  # F151
     registry = ActionRegistry()
