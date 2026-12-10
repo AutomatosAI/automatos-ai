@@ -7,6 +7,12 @@
   audience is ``workspace`` AND it has a shown version (``may_open``). Anything else is 404 with one sentence.
 * Where the edition says page changes need approval, a change needs a person (``check_author_known``): the rule
   "another manager than the author approves" can be judged only when the author is known.
+* **An act that writes** a dashboard, its versions or its feed rows (a change, a save, an approval, a refresh, a
+  delete) finds it with ``dashboard_to_change``, which locks the dashboard's row until the caller's transaction
+  ends. Two such acts on one dashboard take turns: a save that meets a delete waits for it and then gets the 404
+  of a dashboard not there, so no version is ever stored for a dashboard that is gone. The lock is
+  ``FOR NO KEY UPDATE``: it holds back another writer of the row, and never the timer adding a feed row that
+  points at it.
 
 Every query is filtered by the caller's workspace. A dashboard's versions are rows of ``page_documents`` under
 ``dashboard_key``. Nothing here commits.
@@ -84,24 +90,35 @@ def check_author_known(caller: PageCaller) -> None:
         raise PageProblem(FORBIDDEN, NO_PERSON_CHANGES)
 
 
-def find_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dashboard:
-    """The dashboard ``dashboard_id`` of the caller's workspace; 404 when there is none (or the id is no id)."""
+def find_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, locked: bool = False) -> Dashboard:
+    """The dashboard ``dashboard_id`` of the caller's workspace; 404 when there is none (or the id is no id).
+    ``locked`` reads its row again from the database and locks it until the caller's transaction ends."""
     wanted = as_uuid(dashboard_id)
     found = None
     if wanted is not None and caller.workspace_id is not None:
-        found = (db.query(Dashboard)
-                 .filter(Dashboard.workspace_id == caller.workspace_id, Dashboard.id == wanted)
-                 .first())
+        query = db.query(Dashboard).filter(Dashboard.workspace_id == caller.workspace_id, Dashboard.id == wanted)
+        if locked:
+            query = query.with_for_update(key_share=True).populate_existing()
+        found = query.first()
     if found is None:
         raise PageProblem(NOT_FOUND, NO_DASHBOARD)
     return found
 
 
 def managed_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dashboard:
-    """The dashboard, for a workspace manager; the same 404 for anyone else as for a dashboard not there."""
+    """The dashboard, for a workspace manager who reads it; the same 404 for anyone else as for a dashboard not
+    there."""
     if not manages(caller):
         raise PageProblem(NOT_FOUND, NO_DASHBOARD)
     return find_dashboard(db, caller, dashboard_id)
+
+
+def dashboard_to_change(db: Session, caller: PageCaller, dashboard_id: Any) -> Dashboard:
+    """The dashboard, for a workspace manager who is about to write it, its row locked until the transaction ends
+    (module docstring); the same 404 for anyone else as for a dashboard not there."""
+    if not manages(caller):
+        raise PageProblem(NOT_FOUND, NO_DASHBOARD)
+    return find_dashboard(db, caller, dashboard_id, locked=True)
 
 
 def may_open(caller: PageCaller, dashboard: Dashboard, has_shown: bool) -> bool:
@@ -130,6 +147,6 @@ def touch(dashboard: Dashboard, caller: PageCaller) -> None:
 
 __all__ = [
     "DASHBOARD_PAGE", "MEMBER_PERMISSION", "NOT_A_MANAGER", "NO_DASHBOARD", "NO_PERSON_CHANGES", "as_uuid",
-    "check_author_known", "check_manager", "dashboard_key", "find_dashboard", "key_of", "managed_dashboard",
-    "manages", "may_open", "needs_approval", "now", "opened_dashboard", "touch",
+    "check_author_known", "check_manager", "dashboard_key", "dashboard_to_change", "find_dashboard", "key_of",
+    "managed_dashboard", "manages", "may_open", "needs_approval", "now", "opened_dashboard", "touch",
 ]

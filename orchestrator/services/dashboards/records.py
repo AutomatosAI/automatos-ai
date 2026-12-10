@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from core.models.dashboards import AUDIENCE_MANAGERS, AUDIENCES, DASHBOARD_TITLE_MAX, Dashboard, DashboardFeedValue
 from core.models.module_host import PAGE_OWNER_DASHBOARD, PageDocument
-from services.dashboards.access import check_author_known, check_manager, managed_dashboard, now, touch
+from services.dashboards.access import check_author_known, check_manager, dashboard_to_change, now, touch
 from services.dashboards.answers import dashboard_answer
 from services.dashboards.audit import (
     DASHBOARD_CHANGED, DASHBOARD_DELETED, DASHBOARD_MADE, audit, versions_named,
@@ -104,7 +104,7 @@ def change_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, title: 
                      audience: Any = None) -> Dict[str, Any]:
     """Change the dashboard's title, its audience, or both, a manager's act. Answers it as
     ``reading.read_dashboard`` does."""
-    dashboard = managed_dashboard(db, caller, dashboard_id)
+    dashboard = dashboard_to_change(db, caller, dashboard_id)
     check_author_known(caller)
     if title is None and audience is None:
         raise PageProblem(UNFIT, NOTHING_TO_CHANGE)
@@ -124,7 +124,7 @@ def change_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, title: 
 def delete_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict[str, Any]:
     """Delete the dashboard, all its versions and its stored feed values, a manager's act. Answers
     ``{"deleted": <its id>, "versions": <how many versions went>}``."""
-    dashboard = managed_dashboard(db, caller, dashboard_id)
+    dashboard = dashboard_to_change(db, caller, dashboard_id)
     check_author_known(caller)
     versions = (db.query(PageDocument)
                 .filter(PageDocument.workspace_id == dashboard.workspace_id,

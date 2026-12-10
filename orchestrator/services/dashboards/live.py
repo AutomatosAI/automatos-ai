@@ -23,7 +23,7 @@ from core.auth.dependencies import RequestContext
 from core.models.dashboards import Dashboard, DashboardFeedValue
 from services.a2ui_pages.catalogue import FEEDS_ROOT
 from services.a2ui_pages.document import dashboard_surface_id, data_model_update, with_data_model
-from services.dashboards.access import managed_dashboard, opened_dashboard
+from services.dashboards.access import dashboard_to_change, opened_dashboard
 from services.dashboards.answers import dashboard_answer
 from services.dashboards.audit import REFRESH_ASKED, acts_since, audit
 from services.dashboards.feed_rows import utc_now
@@ -67,16 +67,11 @@ def dashboard_data(db: Session, ctx: RequestContext, caller: PageCaller, dashboa
     return {"messages": [update]}
 
 
-def _locked(db: Session, dashboard: Dashboard) -> Dashboard:
-    """The dashboard's row, locked to the end of the transaction, so two refreshes at once take turns."""
-    return (db.query(Dashboard).filter(Dashboard.id == dashboard.id, Dashboard.workspace_id == dashboard.workspace_id)
-            .with_for_update().populate_existing().one())
-
-
 def refresh_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict[str, Any]:
     """Make the dashboard's tool feeds due now (module docstring). Answers ``{"dashboard", "feeds"}``: its id and
-    the keys made due."""
-    dashboard = _locked(db, managed_dashboard(db, caller, dashboard_id))
+    the keys made due. The dashboard's row is locked first (``access.dashboard_to_change``), so two refreshes at
+    once take turns and the second one counts the first one's audit row."""
+    dashboard = dashboard_to_change(db, caller, dashboard_id)
     if acts_since(db, dashboard.workspace_id, REFRESH_ASKED, REFRESH_EVERY_SECONDS, str(dashboard.id)):
         raise PageProblem(TOO_MANY_REQUESTS, REFRESHED_JUST_NOW)
     rows = (db.query(DashboardFeedValue)

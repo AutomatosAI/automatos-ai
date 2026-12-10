@@ -28,7 +28,7 @@ from core.models.dashboards import Dashboard
 from core.models.module_host import PAGE_REFUSED, PAGE_REPLACED, PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN, PageDocument
 from services.a2ui_pages.document import digest_of
 from services.dashboards.access import (
-    as_uuid, check_author_known, key_of, managed_dashboard, needs_approval, touch,
+    as_uuid, check_author_known, dashboard_to_change, key_of, needs_approval, touch,
 )
 from services.dashboards.answers import dashboard_answer
 from services.dashboards.audit import (
@@ -72,7 +72,7 @@ def save_dashboard_version(db: Session, caller: PageCaller, dashboard_id: Any, d
                            note: Optional[str] = None) -> Dict[str, Any]:
     """Save a new version of the dashboard, a manager's act: checked, then shown at once or waiting. Answers
     the dashboard as ``reading.read_dashboard`` does."""
-    dashboard = managed_dashboard(db, caller, dashboard_id)
+    dashboard = dashboard_to_change(db, caller, dashboard_id)
     check_author_known(caller)
     checked = checked_version(db, caller.workspace_id, dashboard.id, document, note)
     rows = store_version(db, caller, dashboard, checked, note)
@@ -121,7 +121,7 @@ def decide_dashboard_version(db: Session, caller: PageCaller, dashboard_id: Any,
     dashboard as ``reading.read_dashboard`` does."""
     if not needs_approval():
         raise PageProblem(NOT_FOUND, NO_APPROVAL)
-    dashboard = managed_dashboard(db, caller, dashboard_id)
+    dashboard = dashboard_to_change(db, caller, dashboard_id)
     rows = _waiting_to_decide(db, caller, dashboard, version_id, approve)
     if approve:
         touched = _approve(db, caller, dashboard, rows)
