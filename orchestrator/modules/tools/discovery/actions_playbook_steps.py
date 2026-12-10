@@ -22,6 +22,13 @@ REVIEW_GATE_DESCRIPTION = (
     "the first step), never a 0-based index. A review step's error_handling cannot be skip. The verdict "
     "only routes the run: it approves, merges or deploys nothing."
 )
+# platform_update_playbook_step's order: it moves the step (handlers: playbook_step_gates.steps_with_moved).
+MOVE_STEP_ORDER_DESCRIPTION = (
+    "Moves the step: its new 0-based place in the order the steps run (0 puts it first; a place past the "
+    "end puts it last). The other steps keep their order around it and are renumbered, and each review gate "
+    "stays on its step. Not a step's order: review_gate's send_back_to is that. The reply's step_index is "
+    "the step's index after the move."
+)
 REVIEW_GATE_PROPERTIES = {
     "send_back_to": {"type": "integer", "description": "Order of the earlier step that redoes the work."},
     "max_loops": {"type": "integer", "description": "How many times it may send the work back (1-5, default 2)."},
