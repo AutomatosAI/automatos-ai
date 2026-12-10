@@ -1,0 +1,317 @@
+"""PRD-299 US-101, US-102, US-104: POST /api/v1/mcp, Automatos over MCP for a server key.
+
+- **US-101.** Off by default (404). On, it answers initialize (echoing a supported protocol version, else
+  the newest, which the MCP-Protocol-Version header names), notifications (202), ping, tools/list and
+  tools/call over one JSON answer, with no session id; a GET is 405. Only a server key holding
+  mcp:connect passes. The route is in the committed route manifest and classified by the authz sweep.
+- **US-102.** tools/list: the promoted actions the key may call, then find_action and run_action, in a
+  fixed order and the same bytes each time; ``?tools=all`` lists every action it may call; a key that
+  may call nothing is listed nothing. Each tool's hints match its registry entry. Admin, super-admin and
+  excluded actions are never listed, found or run.
+- **US-104.** A key's call runs on the key's turn, made by no agent and for no person: its log row names
+  no user and records nothing as directed by a person.
+
+The patterns are tests/test_prd245_session_tools.py (the wire), tests/test_afp_w5b_product_workspaces.py
+(a TestClient on one router with real keys) and tests/test_prd299_w1_server_key_surface.py (probes in the
+live registry, the executor's gate).
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from core.security.server_key_actions import EXCLUDED, OFFERED, SCOPE_OF
+from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+from services.mcp_server.caller import KEY_INSTRUCTIONS, UNKNOWN_TOOL
+from tests.helpers_prd299 import (
+    PROTOCOL_VERSION,
+    ROUTE,
+    call_tool,
+    drop_workspace,
+    initialize,
+    list_tools,
+    make_workspace,
+    mint_server_key,
+    route_client,
+    rpc,
+    tool_text,
+)
+
+BOARD = ("mcp:connect", "tasks:read")
+EVERY_OPENED_SCOPE = ("mcp:connect",) + tuple(sorted(set(SCOPE_OF.values())))
+ADMIN_PROBE = "platform_prd299_route_admin_probe"
+SU_PROBE = "platform_prd299_route_su_probe"
+ORCHESTRATOR = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="module")
+def engine():  # conftest's new_session binds to it
+    from sqlalchemy import create_engine
+
+    from core.database.database import get_database_url
+
+    eng = create_engine(get_database_url(), pool_pre_ping=True)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture
+def workspace(new_session):
+    ws = make_workspace(new_session, "prd299-route")
+    yield ws
+    drop_workspace(new_session, ws)
+
+
+@pytest.fixture
+def client(monkeypatch):
+    return route_client(monkeypatch)
+
+
+@pytest.fixture
+def board_key(new_session, workspace):
+    return mint_server_key(new_session, workspace, BOARD)
+
+
+# ── US-101: the route ───────────────────────────────────────────────────────
+
+def test_the_route_is_off_by_default_and_then_answers_404(new_session, workspace, client, monkeypatch):
+    from config import Config, config
+
+    if "MCP_SERVER_ENABLED" not in os.environ:
+        assert Config.MCP_SERVER_ENABLED is False
+    key = mint_server_key(new_session, workspace, BOARD)
+    monkeypatch.setattr(config, "MCP_SERVER_ENABLED", False)
+    assert rpc(client, key["key"], "ping").status_code == 404
+    assert rpc(client, None, "ping").status_code == 404
+
+
+def test_initialize_echoes_a_supported_version_else_the_newest(client, board_key):
+    assert initialize(client, board_key["key"], "2025-06-18")["protocolVersion"] == "2025-06-18"
+    answer = initialize(client, board_key["key"], "2099-01-01")
+    assert answer["protocolVersion"] == PROTOCOL_VERSION == "2025-11-25"
+    assert answer["serverInfo"]["name"] == "automatos" and answer["instructions"] == KEY_INSTRUCTIONS
+    assert answer["capabilities"] == {"tools": {"listChanged": False}}
+    reply = rpc(client, board_key["key"], "initialize", {"protocolVersion": "2025-11-25"})
+    assert reply.headers["MCP-Protocol-Version"] == "2025-11-25"
+    assert "mcp-session-id" not in {name.lower() for name in reply.headers}
+
+
+def test_a_notification_is_202_ping_answers_and_a_get_is_405(client, board_key):
+    assert rpc(client, board_key["key"], "notifications/initialized", rpc_id=None).status_code == 202
+    assert rpc(client, board_key["key"], "ping").json() == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    assert client.get(ROUTE, headers={"Authorization": f"Bearer {board_key['key']}"}).status_code == 405
+
+
+def test_a_body_that_is_not_json_is_a_parse_error(client, board_key):
+    reply = client.post(ROUTE, content=b"{not json", headers={"Authorization": f"Bearer {board_key['key']}",
+                                                               "Content-Type": "application/json"})
+    assert reply.json() == {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "invalid JSON"}}
+
+
+def test_only_a_server_key_with_mcp_connect_reaches_the_route(new_session, workspace, client):
+    no_connect = mint_server_key(new_session, workspace, ("tasks:read",))
+    publishable = mint_server_key(new_session, workspace, BOARD, key_type="public")
+    persons_token = "a-persons-session"
+    assert [rpc(client, token, "ping").status_code
+            for token in (no_connect["key"], publishable["key"], persons_token, None)] == [403, 403, 403, 401]
+
+
+def test_the_route_is_mounted_manifested_and_classified_as_its_own_auth():
+    from core.auth.server_key_gate import KEY_SCOPE_MARKER_ATTR
+    from router_manifest import MANIFEST_ROUTERS
+    from tests.test_p2w2_authz_boundary_sweep import OWN_AUTH_ROUTES
+
+    manifest = json.loads((ORCHESTRATOR / "reports" / "route-manifest.json").read_text())
+    assert {"method": "POST", "path": ROUTE} in manifest["routes"]
+    assert manifest["route_count"] == len(manifest["routes"])
+    assert any(spec.module == "api.mcp_server" and not spec.optional for spec in MANIFEST_ROUTERS)
+    assert ("POST", ROUTE) in OWN_AUTH_ROUTES
+
+    import api.mcp_server as route
+
+    [endpoint] = [r for r in route.router.routes if getattr(r, "path", None) == ROUTE]
+    assert endpoint.methods == {"POST"}
+    marks = [getattr(d.call, KEY_SCOPE_MARKER_ATTR, None) for d in endpoint.dependant.dependencies]
+    assert marks == ["mcp:connect"]
+
+
+# ── US-102: what a key is listed ────────────────────────────────────────────
+
+def test_tools_list_is_the_promoted_actions_then_the_routes_own_and_the_same_bytes(client, board_key):
+    first = rpc(client, board_key["key"], "tools/list")
+    assert first.content == rpc(client, board_key["key"], "tools/list").content
+    assert [tool["name"] for tool in first.json()["result"]["tools"]] == [
+        "platform_get_task", "find_action", "run_action"]
+    every = list_tools(client, board_key["key"], list_all=True)
+    assert [tool["name"] for tool in every] == [
+        "platform_board_snapshot", "platform_board_summary", "platform_get_task", "platform_list_tasks",
+        "find_action", "run_action"]
+    run = every[-1]
+    assert run["inputSchema"]["properties"]["action"]["enum"] == sorted(OFFERED)
+    assert run["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
+
+
+@pytest.mark.parametrize("scopes", [("mcp:connect",), ("mcp:connect", "tasks:write")])
+def test_a_key_that_may_call_nothing_is_listed_nothing(new_session, workspace, client, scopes):
+    key = mint_server_key(new_session, workspace, scopes)
+    assert list_tools(client, key["key"]) == [] == list_tools(client, key["key"], list_all=True)
+
+
+def test_every_offered_tools_hints_match_its_registry_entry():
+    from modules.tools.discovery.action_registry import get_action_registry
+    from services.mcp_server.catalogue import ROUTE_TOOLS, hints, tools_for
+
+    tools = [tool for tool in tools_for(EVERY_OPENED_SCOPE, list_all=True) if tool["name"] not in ROUTE_TOOLS]
+    assert {tool["name"] for tool in tools} == set(OFFERED)
+    for tool in tools:
+        action = get_action_registry().get(tool["name"])
+        assert tool["annotations"] == {"readOnlyHint": action.permission_level == "read",
+                                       "destructiveHint": action.permission_level == "destructive"}, tool["name"]
+        assert tool["description"] == action.description
+        assert tool["inputSchema"]["properties"] == (action.parameters or {}).get("properties", {})
+    assert hints(("write",)) == {"readOnlyHint": False, "destructiveHint": False}
+    assert hints(("read", "destructive")) == {"readOnlyHint": False, "destructiveHint": True}
+
+
+# ── US-102: admin, super-admin and excluded actions are never listed, found or run ──
+
+def _admin_and_super_admin_names():
+    from modules.tools.discovery.action_registry import get_action_registry
+
+    return sorted(a.name for a in get_action_registry().get_all()
+                  if getattr(a, "admin_only", False) or getattr(a, "super_admin_only", False))
+
+
+def test_no_admin_super_admin_or_excluded_action_is_listed_or_callable_by_name():
+    from services.mcp_server.caller import KeyCaller
+    from services.mcp_server.catalogue import tools_for
+
+    never = set(EXCLUDED) | set(_admin_and_super_admin_names())
+    listed = tools_for(EVERY_OPENED_SCOPE, list_all=True)
+    assert never.isdisjoint(tool["name"] for tool in listed)
+    assert never.isdisjoint(listed[-1]["inputSchema"]["properties"]["action"]["enum"])
+    caller = KeyCaller(workspace_id=None, scopes=EVERY_OPENED_SCOPE, principal="sdk:test")
+    assert [name for name in sorted(never) if caller.offered_tool(name) is not None] == []
+
+
+def test_an_excluded_or_admin_action_is_never_run_through_the_route(new_session, workspace, client):
+    from modules.tools.discovery.platform_executor import PlatformActionExecutor
+
+    key = mint_server_key(new_session, workspace, EVERY_OPENED_SCOPE)
+    names = ["platform_list_api_keys"] + _admin_and_super_admin_names()[:1]
+    with patch.object(PlatformActionExecutor, "execute", new=AsyncMock(return_value={"success": True})) as ran:
+        for name in names:
+            by_name = call_tool(client, key["key"], name)
+            assert (by_name["isError"], tool_text(by_name)) == (True, UNKNOWN_TOOL)
+            via_run = call_tool(client, key["key"], "run_action", {"action": name, "params": {}})
+            assert (via_run["isError"], tool_text(via_run)) == (True, SERVER_KEY_REFUSAL)
+    ran.assert_not_awaited()
+
+
+@pytest.fixture
+def probes(monkeypatch):
+    """An admin_only and a super_admin_only read in the live registry, as if a later change offered them."""
+    from core.security import server_key_actions, server_key_scopes
+    from modules.tools.discovery.action_registry import ActionDefinition, get_action_registry
+    from modules.tools.discovery.platform_executor import PlatformActionExecutor
+
+    live = get_action_registry()
+    live.get_all()
+    empty = {"type": "object", "properties": {}, "required": []}
+    for name, flag in ((ADMIN_PROBE, "admin_only"), (SU_PROBE, "super_admin_only")):
+        monkeypatch.setitem(live._actions, name, ActionDefinition(
+            name=name, description="prd299 probe board reader", category="tasks", permission_level="read",
+            parameters=empty, promoted=True, **{flag: True}))
+    monkeypatch.setattr(server_key_actions, "OFFERED", OFFERED | {ADMIN_PROBE, SU_PROBE})
+    monkeypatch.setattr(server_key_scopes, "ACTION_SCOPES",
+                        {**server_key_scopes.ACTION_SCOPES, ADMIN_PROBE: "tasks:read", SU_PROBE: "tasks:read"})
+    handler = AsyncMock(return_value={"success": True, "probe": "ran"})
+    built = PlatformActionExecutor.__init__
+
+    def with_the_probes(self, *args, **kwargs):
+        built(self, *args, **kwargs)
+        self._handlers = {**self._handlers, ADMIN_PROBE: handler, SU_PROBE: handler}
+
+    monkeypatch.setattr(PlatformActionExecutor, "__init__", with_the_probes)
+    return handler
+
+
+def test_an_offered_admin_or_super_admin_action_is_still_never_listed_found_or_run(client, board_key, probes,
+                                                                                  monkeypatch):
+    from modules.tools.discovery import action_semantic_index
+
+    monkeypatch.setattr(action_semantic_index, "get_action_semantic_index",
+                        lambda: (_ for _ in ()).throw(RuntimeError("no ranker here")))
+    listed = [tool["name"] for tool in list_tools(client, board_key["key"], list_all=True)]
+    assert ADMIN_PROBE not in listed and SU_PROBE not in listed
+    found = json.loads(tool_text(call_tool(client, board_key["key"], "find_action", {"query": "prd299 probe"})))
+    assert found["ranker"] == "keyword" and found["matches"] == []
+    for name in (ADMIN_PROBE, SU_PROBE):
+        reply = call_tool(client, board_key["key"], name)
+        assert reply["isError"] is True, name
+    probes.assert_not_awaited()
+
+
+# ── US-102: a call outside the key's scopes, an unknown tool, a failure ────
+
+def test_an_offered_action_the_keys_scopes_do_not_open_is_refused_by_the_executor(new_session, workspace,
+                                                                                  client):
+    key = mint_server_key(new_session, workspace, ("mcp:connect", "agents:read"))
+    reply = call_tool(client, key["key"], "platform_list_tasks")
+    assert (reply["isError"], tool_text(reply)) == (True, SERVER_KEY_REFUSAL)
+
+
+def test_a_route_failure_is_a_fixed_sentence_never_the_exception(client, board_key, caplog):
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+
+    secret = "psycopg.OperationalError at /orchestrator/x.py"
+    with patch.object(UnifiedToolExecutor, "execute_tool", new=AsyncMock(side_effect=RuntimeError(secret))):
+        reply = call_tool(client, board_key["key"], "platform_list_tasks")
+    assert reply["isError"] is True and secret not in tool_text(reply)
+    assert tool_text(reply) == "platform_list_tasks could not run — the operator can see why in the backend log."
+    bad = call_tool(client, board_key["key"], "run_action", {"action": "platform_list_tasks", "params": "all"})
+    assert tool_text(bad) == "run_action's params must be an object."
+
+
+def test_each_call_after_a_requests_first_is_charged_to_the_key(new_session, workspace, client, monkeypatch):
+    from services import key_limits
+
+    key = mint_server_key(new_session, workspace, BOARD)
+    charged = []
+    monkeypatch.setattr(key_limits, "enforce_on_own_session", lambda ctx: charged.append(ctx.api_key_id) or ctx)
+    batch = [{"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": "no_such_tool"}}
+             for n in range(3)]
+    reply = client.post(ROUTE, json=batch, headers={"Authorization": f"Bearer {key['key']}"})
+    assert [message["result"]["isError"] for message in reply.json()] == [True, True, True]
+    assert charged == [key["id"]] * 3  # the gate's one, then the second and third calls
+
+
+# ── US-104: a key's call is the key's, never a person's ─────────────────────
+
+def test_a_keys_call_runs_on_its_turn_for_no_agent_and_no_person(client, board_key):
+    from core.security import surface
+    from core.security.driving_user import driving_user_id
+    from modules.tools.execution import telemetry
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+
+    seen = {}
+
+    async def recorded(self, **kwargs):
+        seen.update(kwargs, turn=(surface.server_key_turn(), surface.server_key_scopes()))
+        return {"success": True, "result": "ok"}
+
+    with patch.object(UnifiedToolExecutor, "execute_tool", new=recorded):
+        call_tool(client, board_key["key"], "platform_list_tasks", {"status": "done"})
+    assert seen["tool_name"] == "platform_execute"
+    assert seen["parameters"] == {"action": "platform_list_tasks", "params": {"status": "done"}}
+    assert (seen["agent_id"], seen["caller_context"]) == (0, None)
+    assert seen["trace_id"] == f"mcp:sdk:{board_key['id']}:platform_list_tasks"
+    assert seen["turn"] == (True, frozenset(BOARD)) and driving_user_id(seen["caller_context"]) is None
+    row = telemetry._log_entry(None, lambda **columns: columns, tool_name="platform_execute",
+                               parameters=seen["parameters"], agent_id=0, workspace_id=None,
+                               result={"success": True}, execution_time_ms=1, ctx={})
+    assert (row["user_id"], row["agent_id"], row["router_decision"]) == (None, None, None)

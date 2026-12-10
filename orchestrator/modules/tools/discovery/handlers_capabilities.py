@@ -10,7 +10,7 @@ through the enum/include_super_admin path instead).
 """
 
 import logging
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, FrozenSet, List, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -130,13 +130,33 @@ def _match_row(action: Any, include_params: bool) -> Dict[str, Any]:
     return row
 
 
+async def _search(query: str, params: Dict[str, Any], eligible: List[Any], hidden: Any) -> Dict[str, Any]:
+    """The search find_tools runs over ``eligible``: its matches, ranked, and how they were ranked."""
+    matched, ranker = await _ranked_matches(query, _find_limit(params), eligible, hidden)
+    include_params = params.get("include_params", True) is not False
+    return {
+        "success": True,
+        "query": query,
+        "ranker": ranker,
+        "matches": [_match_row(action, include_params) for action in matched],
+        "catalog_size": len(eligible),
+    }
+
+
+async def find_among(params: Dict[str, Any], names: FrozenSet[str], hidden: Any) -> Dict[str, Any]:
+    """PRD-299: find_tools' own search, over the discoverable actions ``names`` holds alone (a server key's
+    find_action, over what its scopes open). Never an admin or super-admin action, as find_tools."""
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"success": False, "error": "query parameter is required"}
+    return await _search(query, params, [a for a in _discoverable(hidden) if a.name in names], hidden)
+
+
 async def find_tools(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Search the full platform action catalog by natural-language intent."""
     query = str(params.get("query") or "").strip()
     if not query:
         return {"success": False, "error": "query parameter is required"}
-    limit = _find_limit(params)
-    include_params = params.get("include_params", True) is not False
 
     from modules.tools.discovery.hidden_categories import hidden_categories_for_workspace
 
@@ -144,13 +164,8 @@ async def find_tools(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
     # off for the workspace) is not discoverable either; the handlers' own refusal stays.
     hidden = hidden_categories_for_workspace(workspace_id, db)
     eligible = _for_this_turn(_discoverable(hidden))
-    matched, ranker = await _ranked_matches(query, limit, eligible, hidden)
     return {
-        "success": True,
-        "query": query,
-        "ranker": ranker,
-        "matches": [_match_row(action, include_params) for action in matched],
-        "catalog_size": len(eligible),
+        **await _search(query, params, eligible, hidden),
         "note": (
             "Call any match via platform_execute with its 'action' name and "
             "required params. Nothing relevant? Rephrase the query — the "

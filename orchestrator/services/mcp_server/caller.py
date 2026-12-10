@@ -1,0 +1,108 @@
+"""PRD-299: a server key as the MCP wire's ``Caller`` (``services/session_tools_rpc.py``).
+
+The key's tools are ``catalogue.tools_for`` its scopes. The names it may call are the route's own two
+and every offered action (``core.security.server_key_actions.OFFERED``): an offered action its scopes
+do not open still goes to the executor, whose gate refuses it as it refuses any key
+(``SERVER_KEY_REFUSAL``). Any other name, an admin, super-admin or excluded action's among them, is
+answered with this route's own sentence and runs nothing.
+
+The key's scopes are kept as the key stores them; only the executor's gate reads them.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import UUID
+
+from services.mcp_server.catalogue import FIND_ACTION, ROUTE_TOOLS, RUN_ACTION, tools_for
+
+KEY_INSTRUCTIONS = (
+    "Automatos, for the workspace this server key belongs to. The tools are what the key's scopes "
+    "open: find_action searches them, and run_action runs one by name."
+)
+UNKNOWN_TOOL = "There is no tool by that name on this server."
+ARGUMENTS_NOT_AN_OBJECT = "A tool's arguments must be an object."
+ACTION_NOT_NAMED = "run_action needs the name of the action to run, in action."
+PARAMS_NOT_AN_OBJECT = "run_action's params must be an object."
+
+
+class KeyCallRefused(Exception):
+    """A call the wire refuses before it runs; its message is what the key reads."""
+
+
+@dataclass(frozen=True)
+class KeyTool:
+    """A name the key may call: one of the route's own tools, or an offered action."""
+
+    name: str
+
+
+@dataclass(frozen=True)
+class KeyCaller:
+    """One request's server key: its workspace, its scopes as stored and its principal (``sdk:<id>``)."""
+
+    workspace_id: UUID
+    scopes: Tuple[str, ...]
+    principal: str
+    list_all: bool = False
+    instructions: str = KEY_INSTRUCTIONS
+    refusals: Tuple[type, ...] = (KeyCallRefused,)
+
+    @property
+    def context(self) -> "KeyCaller":
+        return self
+
+    def label(self) -> str:
+        return f"server key {self.principal}"
+
+    def tool_definitions(self) -> List[Dict[str, Any]]:
+        return tools_for(self.scopes, self.list_all)
+
+    def offered_tool(self, name: str) -> Optional[KeyTool]:
+        from core.security.server_key_actions import OFFERED
+
+        return KeyTool(name) if name in ROUTE_TOOLS or name in OFFERED else None
+
+    def not_offered_text(self, name: str) -> str:
+        return UNKNOWN_TOOL
+
+    def resolve_parameters(self, tool: KeyTool, arguments: Any) -> Dict[str, Any]:
+        """The call's arguments as an object; run_action's as ``{"action", "params"}``. Nothing is
+        injected: the workspace and the turn are the server's (``runner``)."""
+        given = {} if arguments is None else arguments
+        if not isinstance(given, dict):
+            raise KeyCallRefused(ARGUMENTS_NOT_AN_OBJECT)
+        if tool.name != RUN_ACTION:
+            return dict(given)
+        action = given.get("action")
+        params = {} if given.get("params") is None else given.get("params")
+        if not isinstance(action, str) or not action.strip():
+            raise KeyCallRefused(ACTION_NOT_NAMED)
+        if not isinstance(params, dict):
+            raise KeyCallRefused(PARAMS_NOT_AN_OBJECT)
+        return {"action": action.strip(), "params": dict(params)}
+
+
+def key_caller(ctx: Any, list_all: bool = False) -> KeyCaller:
+    """The caller for a request the server-key gate let through (``core.auth.server_key_gate``), with
+    its key's scopes read from the key's row (threadpool: a database read)."""
+    return KeyCaller(workspace_id=ctx.workspace_id, scopes=stored_scopes(ctx.api_key_id, ctx.workspace_id),
+                     principal=str(ctx.user.id), list_all=list_all)
+
+
+def stored_scopes(api_key_id: Any, workspace_id: Any) -> Tuple[str, ...]:
+    """The key's scopes as its row holds them, in its own workspace; none for a key that is not there."""
+    from core.database.database import SessionLocal
+    from core.models.sdk_api_keys import SdkApiKey
+
+    db = SessionLocal()
+    try:
+        row = (db.query(SdkApiKey.permissions)
+               .filter(SdkApiKey.id == UUID(str(api_key_id)), SdkApiKey.workspace_id == workspace_id).first())
+    finally:
+        db.close()
+    return tuple(scope for scope in ((row[0] if row else None) or ()) if isinstance(scope, str))
+
+
+__all__ = ["FIND_ACTION", "KEY_INSTRUCTIONS", "KeyCallRefused", "KeyCaller", "KeyTool", "UNKNOWN_TOOL",
+           "key_caller", "stored_scopes"]

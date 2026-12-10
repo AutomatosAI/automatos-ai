@@ -103,6 +103,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-245 W1 -- the loopback MCP endpoint a ticket session calls Automatos
     # through. Same gate as the host routes: 404 unless CLI_RUNTIME_ENABLED.
     RouterSpec("api.session_tools"),
+    # PRD-299 US-101 -- Automatos over MCP (POST /api/v1/mcp) for a server key holding
+    # mcp:connect, on the same wire. 404 unless MCP_SERVER_ENABLED; not edition-gated.
+    RouterSpec("api.mcp_server"),
     # PRD-233 S6 -- the operator's profile (GET both editions, PUT local only).
     RouterSpec("api.profile"),
     # PRD-264 EUAI-10 (D16) -- the public detection route: a SHA-256 in, yes or no out,

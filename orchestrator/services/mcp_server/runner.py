@@ -1,0 +1,105 @@
+"""PRD-299 US-102, US-104: how a server key's call on POST /api/v1/mcp runs.
+
+This is the one place a server key's turn is entered (``turn_surface(SERVER_KEY, scopes)``, the key's
+scopes as stored). Every call takes one of ``MCP_SERVER_CONCURRENCY`` slots first
+(``services/session_tool_slots.py``), then, on the key's turn:
+
+- an offered action called as its own tool, and ``run_action``, run through the tool executor's
+  ``platform_execute`` dispatcher (``UnifiedToolExecutor.execute_tool``), as an agent's call does:
+  its gate refuses on the resolved action what the key's scopes do not open
+  (``SERVER_KEY_REFUSAL``), and every other rule of the executor holds. There is no second path;
+- ``find_action`` runs ``platform_find_tools``' own search over what the key's scopes open
+  (``handlers_capabilities.find_among``), never ``platform_find_tools`` itself.
+
+US-104: a key's call is the key's. It is made by no agent (``agent_id`` 0, so no actor is stamped on
+the action) and for no person (no caller context: no user, no driving user, no conversation), so its
+log row names no user and records nothing as directed by a person. The key is named on the call's
+trace (``mcp:sdk:<key id>:<action>``) in the backend log.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator
+
+from services.mcp_server.caller import KeyCaller, KeyTool
+from services.mcp_server.catalogue import FIND_ACTION, RUN_ACTION
+
+logger = logging.getLogger(__name__)
+
+PLATFORM_DISPATCHER = "platform_execute"
+NO_AGENT = 0
+TRACE = "mcp:{principal}:{name}"
+FIND_NOTE = "Call a match as its own tool, or with run_action and its name. Nothing relevant? Rephrase the query."
+
+
+@contextmanager
+def on_the_keys_turn(caller: KeyCaller) -> Iterator[None]:
+    """The block runs on the server key's turn, under the key's scopes as stored."""
+    from core.security.surface import SERVER_KEY, turn_surface
+
+    with turn_surface(SERVER_KEY, caller.scopes):
+        yield
+
+
+async def run_tool(tool: KeyTool, arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
+    """One tools/call (``services/session_tools_rpc.py``'s ``call``), in a slot, on the key's turn."""
+    from services.session_tool_slots import mcp_server_slot
+
+    async with mcp_server_slot():
+        with on_the_keys_turn(caller):
+            if tool.name == FIND_ACTION:
+                return await _find(arguments, caller)
+            if tool.name == RUN_ACTION:
+                return await _execute(arguments["action"], arguments["params"], caller)
+            return await _execute(tool.name, arguments, caller)
+
+
+async def _execute(action: str, params: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
+    """The action through the executor's dispatcher, on a session of its own, closed off the loop."""
+    from core.database.database import SessionLocal
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+
+    db = SessionLocal()
+    try:
+        return await UnifiedToolExecutor(db).execute_tool(
+            tool_name=PLATFORM_DISPATCHER,
+            parameters={"action": action, "params": params},
+            agent_id=NO_AGENT,
+            workspace_id=caller.workspace_id,
+            trace_id=TRACE.format(principal=caller.principal, name=action),
+            caller_context=None,
+        )
+    finally:
+        await asyncio.to_thread(db.close)
+
+
+async def _find(arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
+    """find_action: the catalogue search over what the key's scopes open, its rows told to call
+    run_action, not the agents' dispatcher."""
+    from core.security.server_key_scopes import allowed_actions
+    from modules.tools.discovery.handlers_capabilities import find_among
+
+    hidden = await asyncio.to_thread(_hidden_categories, caller.workspace_id)
+    found = await find_among(arguments, allowed_actions(caller.scopes), hidden)
+    if not found.get("success"):
+        return found
+    matches = [{**row, "call_with": f"{RUN_ACTION}(action='{row['action']}', params={{...}})"}
+               for row in found.get("matches") or []]
+    return {**found, "matches": matches, "note": FIND_NOTE}
+
+
+def _hidden_categories(workspace_id: Any) -> Any:
+    """The categories the workspace is not shown (PRD-251B), on a session of its own (threadpool)."""
+    from core.database.database import SessionLocal
+    from modules.tools.discovery.hidden_categories import hidden_categories_for_workspace
+
+    db = SessionLocal()
+    try:
+        return hidden_categories_for_workspace(workspace_id, db)
+    finally:
+        db.close()
+
+
+__all__ = ["NO_AGENT", "PLATFORM_DISPATCHER", "on_the_keys_turn", "run_tool"]
