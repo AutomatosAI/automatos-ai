@@ -38,6 +38,7 @@
     {"match": "/api/credentials/cache/clear", "reason": "keys-and-secrets"},
     {"match": "/api/credentials/stats", "reason": "keys-and-secrets"},
     {"match": "/api/v1/callbacks/**", "reason": "keys-and-secrets"},
+    {"match": "GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret", "reason": "keys-and-secrets"},
     {"match": "/api/widgets/**", "reason": "public-or-widget"},
     {"match": "/api/public/**", "reason": "public-or-widget"},
     {"match": "/api/v1/session-tools/**", "reason": "plumbing"},
