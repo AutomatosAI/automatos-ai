@@ -56,13 +56,17 @@ function trigger(p: PlaybookLike): { label: string; kind: 'cron' | 'webhook' | '
   return { label: 'manual', kind: 'manual' }
 }
 
-/** The id of the newest run in a runs answer: a page's first item, or a bare list's. */
+/**
+ * The id of the newest run in a runs answer: a page's first item, or a bare
+ * list's. A run that carries neither id is no run to open: null, never the
+ * text "undefined" in an address.
+ */
 function latestRunIdOf(answer: unknown): string | null {
   const items = (answer as { items?: unknown } | null | undefined)?.items
   const list: unknown[] = Array.isArray(items) ? items : Array.isArray(answer) ? answer : []
   const latest = list[0] as { execution_id?: string; id?: string | number } | undefined
-  if (!latest) return null
-  return latest.execution_id || String(latest.id)
+  const id = latest?.execution_id || latest?.id
+  return id == null || id === '' ? null : String(id)
 }
 
 /**

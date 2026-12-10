@@ -222,6 +222,16 @@ describe('the latest-run button', () => {
     expect(nav.push).not.toHaveBeenCalled()
   })
 
+  it('treats a run that carries no id as no run, and opens no address', async () => {
+    api.getRecipeExecutions.mockResolvedValue({ items: [{ status: 'completed' }] })
+    render(<PlaybooksBody />)
+
+    fireEvent.click(button('Latest run of Weekly digest'))
+
+    await waitFor(() => expect(toasts.shown).toHaveBeenCalledWith('No runs yet', expect.anything()))
+    expect(nav.push).not.toHaveBeenCalled()
+  })
+
   it('says so when the request fails', async () => {
     api.getRecipeExecutions.mockRejectedValue(new Error('The server is busy'))
     render(<PlaybooksBody />)
