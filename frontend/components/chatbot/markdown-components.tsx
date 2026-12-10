@@ -93,9 +93,13 @@ export const chatMarkdownComponents = {
   hr: () => (
     <hr className="border-0 h-px bg-gradient-to-r from-transparent via-primary/30 to-transparent my-4" />
   ),
+  // Message containers set `[overflow-wrap:anywhere]` for long URLs/tokens, which is inherited
+  // and shrinks table min-content width to a single character. Reset with `[overflow-wrap:normal]`
+  // on the table (safe across Tailwind 3 and 4) and `whitespace-nowrap` on `<th>` so wide tables
+  // scroll inside `overflow-x-auto` instead of collapsing columns vertically.
   table: ({ children }: any) => (
-    <div className="overflow-x-auto rounded-xl border border-border/60 bg-card/50 dark:bg-background/40">
-      <table className="min-w-full divide-y divide-border/60 text-sm text-foreground">
+    <div className="max-w-full overflow-x-auto rounded-xl border border-border/60 bg-card/50 dark:bg-background/40">
+      <table className="min-w-full [overflow-wrap:normal] divide-y divide-border/60 text-sm text-foreground">
         {children}
       </table>
     </div>
@@ -112,7 +116,7 @@ export const chatMarkdownComponents = {
     <tr className="hover:bg-secondary/40 transition-colors dark:hover:bg-background/60">{children}</tr>
   ),
   th: ({ children }: any) => (
-    <th className="px-4 py-3 text-left font-semibold text-foreground/80 dark:text-foreground/90">
+    <th className="whitespace-nowrap px-4 py-3 text-left font-semibold text-foreground/80 dark:text-foreground/90">
       {children}
     </th>
   ),
