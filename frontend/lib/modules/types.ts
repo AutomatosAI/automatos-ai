@@ -58,12 +58,22 @@ export interface ModulePart {
   readonly pages?: readonly ModulePartPage[]
 }
 
+/** The previous active key kept alive during a zero-downtime rotation overlap window. */
+export interface ModulePreviousKeyState {
+  readonly id: string
+  readonly prefix: string
+  /** ISO-8601 UTC timestamp when the overlap key expires automatically; null when unbounded. */
+  readonly expires_at?: string | null
+}
+
 /** The module's key while it is on and has one; only a workspace manager is told. */
 export interface ModuleKeyState {
   readonly id: string
   readonly prefix: string
   /** False after an upgrade changed the manifest's scopes: the key is never widened. */
   readonly scopes_match: boolean
+  /** Present during a rotation overlap window until the previous key expires or is revoked. */
+  readonly previous?: ModulePreviousKeyState | null
 }
 
 /** The open install request: a board Task in this workspace. */
@@ -184,6 +194,18 @@ export interface ModuleSwitchOnResult {
 /** `POST /api/modules/{id}/off`: the row after the switch; null when the module's package was removed. */
 export interface ModuleSwitchOffResult {
   readonly module: ModuleRow | null
+}
+
+/** `POST /api/modules/{id}/key/rotate`: the row after rotation, and the newly minted secret (shown once). */
+export interface ModuleRotateKeyResult {
+  readonly module: ModuleRow
+  readonly key: ModuleMintedKey
+}
+
+/** `POST /api/modules/{id}/key/revoke-previous`: the row after revoking the overlap key(s), and how many stopped. */
+export interface ModuleRevokePreviousKeyResult {
+  readonly module: ModuleRow
+  readonly revoked_count: number
 }
 
 /** `POST /api/modules/{id}/install-request`: the Task filed, or the one already open. */

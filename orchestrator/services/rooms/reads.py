@@ -48,7 +48,8 @@ _SEARCH_SQL = text(
     "JOIN chats c ON c.id = m.chat_id AND c.kind = :kind AND c.workspace_id = CAST(:ws AS uuid) "
     "JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = :me AND cm.left_at IS NULL "
     "WHERE m.created_at >= :since AND CASE WHEN jsonb_typeof(m.parts) = 'array' THEN EXISTS ("
-    "  SELECT 1 FROM jsonb_array_elements(m.parts) AS p WHERE p->>'text' ILIKE :pattern ESCAPE '\\') "
+    "  SELECT 1 FROM jsonb_array_elements(m.parts) AS p "
+    "  WHERE p->>'type' = 'text' AND p->>'text' ILIKE :pattern ESCAPE '\\') "
     "ELSE false END "
     "ORDER BY m.created_at DESC, m.id DESC LIMIT :lim"
 )

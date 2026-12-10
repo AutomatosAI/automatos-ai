@@ -69,9 +69,9 @@ export function useRoomCandidates({ workspaceId, people, agents }: CandidateNeed
     retry: false,
   })
   const agentsQuery = useQuery({
-    queryKey: roomsQueryKeys.agents,
+    queryKey: roomsQueryKeys.agents(workspaceId ?? ''),
     queryFn: async () => agentsFrom((await apiClient.getAgents(0, AGENTS_LISTED, { includeWorkspaceSystem: true })) as AgentRow[]),
-    enabled: agents,
+    enabled: agents && Boolean(workspaceId),
     staleTime: CANDIDATES_STALE_MS,
     retry: false,
   })

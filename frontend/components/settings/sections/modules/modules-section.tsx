@@ -24,7 +24,7 @@ import { sectionReadOf } from '@/components/settings/parts/section-read'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 import { refusalOf } from '@/components/shared/page/draft/draft-model'
 import { useModules } from '@/hooks/use-modules'
-import { KEY_CREATED_NOTE, KEY_CREATED_TITLE } from '@/lib/modules/labels'
+import { KEY_CREATED_NOTE, KEY_CREATED_TITLE, KEY_ROTATED_NOTE, KEY_ROTATED_TITLE } from '@/lib/modules/labels'
 import type { ModuleRow } from '@/lib/modules/types'
 
 import { AddModuleCard } from './add-module-card'
@@ -37,10 +37,15 @@ import { ModulesList } from './modules-list'
 
 const LOADING_CARDS: LoadingCards = { main: 2, side: 1 }
 
+interface MintedSecret {
+  readonly secret: string
+  readonly rotated: boolean
+}
+
 interface ColumnsProps extends SectionBodyProps {
   readonly rows: readonly ModuleRow[]
   readonly openId: string | null
-  readonly onKeyMinted: (secret: string) => void
+  readonly onKeyMinted: (secret: string, rotated?: boolean) => void
 }
 
 /** The two columns: an opened module, or the list with the operator's card. */
@@ -66,9 +71,10 @@ function columnsOf({ rows, openId, isOperator, readOnly, onKeyMinted }: ColumnsP
 export function ModulesSection({ isOperator, readOnly }: SectionBodyProps) {
   const modules = useModules()
   const openId = useSearchParams()?.get(OPEN_PARAM) ?? null
-  const [secret, setSecret] = useState<string | null>(null)
+  const [minted, setMinted] = useState<MintedSecret | null>(null)
+  const onKeyMinted = (secret: string, rotated = false) => setMinted({ secret, rotated })
   const columns = modules.data
-    ? columnsOf({ rows: modules.data, openId, isOperator, readOnly, onKeyMinted: setSecret })
+    ? columnsOf({ rows: modules.data, openId, isOperator, readOnly, onKeyMinted })
     : null
   const read = sectionReadOf([modules], refusalOf(modules.error) ?? FAILED_DETAIL)
   return (
@@ -78,7 +84,10 @@ export function ModulesSection({ isOperator, readOnly }: SectionBodyProps) {
         loadingCards={LOADING_CARDS} main={columns?.main ?? null} side={columns?.side ?? null}
       />
       <CreatedKeyDialog
-        createdKey={secret} onClose={() => setSecret(null)} title={KEY_CREATED_TITLE} description={KEY_CREATED_NOTE}
+        createdKey={minted?.secret ?? null}
+        onClose={() => setMinted(null)}
+        title={minted?.rotated ? KEY_ROTATED_TITLE : KEY_CREATED_TITLE}
+        description={minted?.rotated ? KEY_ROTATED_NOTE : KEY_CREATED_NOTE}
       />
     </>
   )

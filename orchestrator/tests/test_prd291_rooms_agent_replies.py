@@ -159,9 +159,26 @@ def test_what_is_not_a_reply_is_left_out(world):
     said(world, NOTHING_SAID, minute=4)
     said(world, parts=[{"type": "removed"}], minute=5)
     said(world, parts=[{"type": "text", "text": "  \n "}], minute=6)
+    said(world, parts=[{"type": "reasoning", "text": "internal thought"}], minute=7)
+    said(world, parts=[{"type": "narration", "text": "Checking files..."}], minute=8)
     posted(world, "Scout, thanks")  # a person's message
 
     assert _ids(_page(world)) == [reply]
+
+
+def test_non_text_parts_never_bleed_into_reply_excerpts_or_no_answer_filter(world):
+    reply = said(
+        world,
+        parts=[
+            {"type": "reasoning", "text": NOTHING_SAID},
+            {"type": "narration", "text": "Looking up the status..."},
+            {"type": "text", "text": "All systems nominal."},
+        ],
+        minute=1,
+    )
+
+    rows = _page(world)["replies"]
+    assert [(r["id"], r["excerpt"]) for r in rows] == [(reply, "All systems nominal.")]
 
 
 def test_an_asks_own_message_is_not_a_reply_and_the_answer_to_it_is(world):

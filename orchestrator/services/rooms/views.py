@@ -25,14 +25,21 @@ from services.rooms.roster import UNNAMED_AGENT, UNNAMED_PERSON, Roster, RosterE
 
 PREVIEW_MAX_CHARS = 140
 ELLIPSIS = "…"
+TEXT_PART = "text"
 
 
 def parts_text(parts: Any) -> str:
-    """The text of a message's parts, joined by spaces."""
+    """The text of a message's text parts (``type == "text"``), joined by spaces."""
     if not isinstance(parts, list):
         return ""
-    return " ".join(part["text"] for part in parts if isinstance(part, dict) and isinstance(part.get("text"), str)
-                    and part["text"]).strip()
+    return " ".join(
+        part["text"]
+        for part in parts
+        if isinstance(part, dict)
+        and part.get("type") == TEXT_PART
+        and isinstance(part.get("text"), str)
+        and part["text"]
+    ).strip()
 
 
 def preview(parts: Any, limit: int = PREVIEW_MAX_CHARS) -> str:

@@ -40,6 +40,8 @@ import type {
   ModulePackageBody,
   ModulePackageResult,
   ModuleReplaceDefaultResult,
+  ModuleRevokePreviousKeyResult,
+  ModuleRotateKeyResult,
   ModuleRow,
   ModuleSwitchOffResult,
   ModuleSwitchOnResult,
@@ -4108,6 +4110,33 @@ class ApiClient {
   /** POST /api/modules/{id}/off: switch it off and revoke its key; nothing else is deleted (manage). */
   async switchModuleOff(moduleId: string): Promise<ModuleSwitchOffResult> {
     return this.request<ModuleSwitchOffResult>(`/api/modules/${encodeURIComponent(moduleId)}/off`, { method: 'POST' })
+  }
+
+  /**
+   * POST /api/modules/{id}/key/rotate: mint a new service key without switching the module off, keeping the
+   * previous key active for overlap (manage + step-up). The new key's secret is returned once.
+   */
+  async rotateModuleKey(moduleId: string): Promise<ModuleRotateKeyResult> {
+    return this.request<ModuleRotateKeyResult>(`/api/modules/${encodeURIComponent(moduleId)}/key/rotate`, {
+      method: 'POST',
+    })
+  }
+
+  /**
+   * POST /api/modules/{id}/key/revoke-previous: revoke the previous overlap key(s), keeping the newest active (manage).
+   * Sends `previous_key_id` when supplied so a stale page refuses with 409 instead of revoking a different key.
+   */
+  async revokePreviousModuleKey(
+    moduleId: string,
+    previousKeyId?: string,
+  ): Promise<ModuleRevokePreviousKeyResult> {
+    return this.request<ModuleRevokePreviousKeyResult>(
+      `/api/modules/${encodeURIComponent(moduleId)}/key/revoke-previous`,
+      {
+        method: 'POST',
+        ...(previousKeyId ? { body: JSON.stringify({ previous_key_id: previousKeyId }) } : {}),
+      },
+    )
   }
 
   /** POST /api/modules/{id}/install-request: file one Task for the operator, or answer the one open (manage). */
