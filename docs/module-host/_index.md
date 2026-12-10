@@ -261,6 +261,7 @@ A `records` data part's files each declare types and actions:
 | `choice` | One of its `choices`: 1 to 50, each 1 to 60 characters |
 | `record` | The id of a record of the type its `of` names, in the same module and workspace |
 | `maker` | Who made the record. Core fills it when the record is made, and nobody sets it (see below) |
+| `room` | The room the record was made in. Core fills it during a room turn, leaves it empty elsewhere, and nobody sets it (see below) |
 
 A field is optional unless it says `required`. A field marked `sensitive` is covered below.
 
@@ -275,7 +276,7 @@ Two optional attributes of a field, and the `maker` field type:
 {"name": "made_by", "label": "Made by", "type": "maker"}
 ```
 
-- **`"written_by": "module"`** (the only value it takes): only the module's own key (scope `records:write`) writes the field. A create or a change by anyone else, a person through the routes or an agent through `platform_create_module_record` and `platform_change_module_record`, whose data names the field (a null included) is refused with a 422 naming the field. A declared action's `set` may name the field: running the action stays under the action's key. Which agents use the record tools at all: any agent lists and reads a module's records, as the person who asked; only the module's own agents and the workspace's Auto create and change them, also as the person who asked.
+- **`"written_by": "module"`** (the only value it takes): only the module's own key (scope `records:write`) writes the field. A create or a change by anyone else, a person through the routes or an agent through `platform_create_module_record` and `platform_change_module_record`, whose data names the field (a null included) is refused with a 422 naming the field. A declared action's `set` may name the field: running the action stays under the action's key. Which agents use the record tools at all: any agent lists and reads a module's records, as the person who asked; the module's own agents, the workspace's Auto, and any agent set to work with the module on its Tools tab (`configuration.modules`, PRD-297 US-101) create and change them, also as the person who asked.
 - **`"default": <value>`**: core writes it when a create leaves the field out (absent or null), whoever creates the record. It must fit the field, or the package is refused naming the field. A field that is `required` and `written_by` the module must have a default, or the package is refused. When a change meets a record stored without a required field that has a default (an upgrade added it), the change writes the default too.
 - **A `maker` field** is filled on create from whoever makes the record, and data that names it, on a create or a change, from anyone (the module's key included), is refused naming the field. It is never `required`, never `written_by` and never has a `default` (the package is refused otherwise); it may be `sensitive`. An action never sets it. Its stored value:
 
@@ -286,6 +287,7 @@ Two optional attributes of a field, and the `maker` field type:
   A person: `by` `person` and their id. An agent's tool call: `by` `agent`, the agent's id and the id of the person it acted for. The module's key: `by` `module` and the module's id. Every other slot is null.
 - **Reading a maker value.** The routes and the record tools serve it as stored, plus `names: {"person": <display name or null>, "agent": <name or null>}`: a person's display name (never their username) while they are active in the workspace, and the name of an agent of the workspace. Otherwise the name is null and the ids remain. A described page shows it as plain text: "Kube for Ana Silva", "Ana Silva" or "the module". A form has no input for a `maker` field or a field the module writes.
 - **A maker field is not a filter or a sort.** The export carries the value as stored (ids, no names), and so does the audit row of a create (`details.maker`).
+- **A `room` field** (PRD-297 US-103) is filled on create with the room's id when the record is made during a room turn, and left absent elsewhere. Data naming it on a create or a change, from anyone (the module's key included), is refused naming the field. Like `maker`, it is never `required`, never `written_by`, has no `default`, cannot be set by a declared action, is not a filter or sort, and has no form input. The routes and record tools serve `{"member": true, "title": <room title>}` to an active member of that room and `{"member": false, "title": null}` to anyone else (a described page shows the room's title to a member and "A room" to anyone else); a page button with `"open": {"room": {"field": f}}` accepts a `room` field and opens it for a member via `/opens`.
 - `GET /records` and the export list each field's `written_by` (`"module"` or null).
 
 ### What is checked, and what an upgrade does

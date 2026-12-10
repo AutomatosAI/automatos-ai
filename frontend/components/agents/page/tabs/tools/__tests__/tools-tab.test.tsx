@@ -8,20 +8,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const world = vi.hoisted(() => ({
   canEdit: true,
   updateToolIds: vi.fn(),
+  setField: vi.fn(),
   assigned: [4] as number[],
+  modules: [] as string[],
   picker: vi.fn(),
+  modulesRows: [] as Array<{ id: string; name: string; description: string; state: string }>,
   api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), request: vi.fn() },
 }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: world.api }))
+vi.mock('@/hooks/use-modules', () => ({
+  useModulesCatalog: () => ({ data: { modules: world.modulesRows }, isLoading: false, isError: false }),
+  useModules: () => ({ data: world.modulesRows, isLoading: false, isError: false }),
+}))
 vi.mock('../../../agent-page-context', () => ({
   useAgentPage: () => ({
     canEdit: world.canEdit,
-    agent: { raw: { tools: [{ id: 4, name: 'GMAIL', connected: true }] } },
+    agent: { is_system_agent: false, raw: { tools: [{ id: 4, name: 'GMAIL', connected: true }] } },
   }),
 }))
 vi.mock('../../../draft/settings-draft', () => ({
-  useSettingsDraft: () => ({ form: { assigned_tools: world.assigned }, updateToolIds: world.updateToolIds }),
+  useSettingsDraft: () => ({
+    form: { assigned_tools: world.assigned, modules: world.modules },
+    setField: world.setField,
+    updateToolIds: world.updateToolIds,
+  }),
 }))
 vi.mock('@/components/agents/tools-picker/agent-tools-picker', () => ({
   AgentToolsPicker: (props: {

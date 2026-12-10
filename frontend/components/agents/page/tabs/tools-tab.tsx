@@ -14,14 +14,15 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useAgentPage } from '../agent-page-context'
 import { useSettingsDraft } from '../draft/settings-draft'
 import { READABLE_CLASS } from '@/components/shared/page/columns'
+import { AgentModulesSection } from './tools/agent-modules-section'
 import { TOOLS_HINT, TOOLS_TITLE } from './tools/tools-copy'
 
 export default function ToolsTab() {
   const { agent, canEdit } = useAgentPage()
-  const { form, updateToolIds } = useSettingsDraft()
+  const { form, setField, updateToolIds } = useSettingsDraft()
   const agentTools = useMemo(() => agentToolsOf(agent.raw), [agent.raw])
   return (
-    <div data-testid="agent-tab-tools">
+    <div data-testid="agent-tab-tools" className="space-y-4">
       <Card className="bg-secondary/30 border-border/30">
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
@@ -40,6 +41,12 @@ export default function ToolsTab() {
           />
         </CardContent>
       </Card>
+      <AgentModulesSection
+        selectedIds={form.modules ?? []}
+        onChange={(next) => setField('modules', next)}
+        readOnly={!canEdit}
+        isAuto={agent.is_system_agent}
+      />
     </div>
   )
 }

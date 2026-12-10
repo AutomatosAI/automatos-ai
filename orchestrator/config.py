@@ -2636,6 +2636,8 @@ class Config:
     # most seconds a read waits for a field to change (a larger wait asked for is cut to this).
     MODULE_RECORD_TOOL_WRITES_PER_TURN: int = int(os.getenv("MODULE_RECORD_TOOL_WRITES_PER_TURN", "20"))
     MODULE_RECORD_WAIT_MAX_SECONDS: int = int(os.getenv("MODULE_RECORD_WAIT_MAX_SECONDS", "60"))
+    # PRD-297 §5.1, §5.9 (US-101): the most modules one agent may be set to work with in its configuration.
+    AGENT_MAX_MODULES: int = int(os.getenv("AGENT_MAX_MODULES", "10"))
     # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"
     # (an email address, a page, a sentence). Empty by default: the screen then names no one.
     MODULES_CONTACT: str = os.getenv("MODULES_CONTACT", "").strip()

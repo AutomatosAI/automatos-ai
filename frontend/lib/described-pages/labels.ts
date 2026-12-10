@@ -30,6 +30,9 @@ export const CHOOSE_RECORD = 'Choose a record'
 export const MADE_BY_MODULE = 'the module'
 export const UNNAMED_PERSON = 'Someone'
 export const UNNAMED_AGENT = 'An agent'
+/** A `room` field (PRD-297 US-103) shown to a non-member, or a member's untitled room. */
+export const A_ROOM = 'A room'
+export const UNNAMED_ROOM = 'Untitled room'
 
 export const NO_RECORDS = 'There is nothing here yet.'
 export const NO_ENTRIES = 'Nothing has happened here yet.'

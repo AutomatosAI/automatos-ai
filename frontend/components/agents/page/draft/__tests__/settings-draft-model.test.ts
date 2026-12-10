@@ -117,6 +117,17 @@ describe('agentUpdatePayload', () => {
     expect(agentUpdatePayload({ ...saved, assigned_tools: [5, 9, 11] }, saved, 'security_expert')).toEqual({ tool_ids: [5, 9, 11] })
   })
 
+  it('sends configuration.modules when modules change and treats module ids as a set', () => {
+    const saved = formOf({ configuration: { runtime: 'api', modules: ['automatos.war-room', 'acme.billing'] } })
+    expect(dirtyFieldsOf({ ...saved, modules: ['acme.billing', 'automatos.war-room'] }, saved)).toEqual([])
+    const updated = { ...saved, modules: ['automatos.war-room'] }
+    expect(dirtyFieldsOf(updated, saved)).toEqual(['modules'])
+    expect(dirtySettingsTabs(updated, saved)).toEqual(['tools'])
+    expect(agentUpdatePayload(updated, saved, 'security_expert')).toEqual({
+      configuration: { modules: ['automatos.war-room'] },
+    })
+  })
+
   it('carries the type, the Marketplace category and the configuration category when the category changes, without the runtime keys', () => {
     const saved = formOf()
     const payload = agentUpdatePayload({ ...saved, agent_type: 'analytics' }, saved, 'security_expert')

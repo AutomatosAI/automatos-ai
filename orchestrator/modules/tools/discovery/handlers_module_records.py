@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from config import config
+from core.security.room_turn import current_room_turn
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.tools.discovery.module_record_turns import take_a_record_write
 from modules.tools.discovery.module_record_writers import require_record_writer
@@ -181,13 +182,20 @@ def _list_query(params: Mapping[str, Any]) -> Dict[str, Any]:
     return {**query, **{f"where.{name}": value for name, value in where.items()}}
 
 
+def _viewer_user_id(params: Mapping[str, Any]) -> Optional[int]:
+    user_id = params.get("_driving_user_id")
+    return int(user_id) if isinstance(user_id, int) and not isinstance(user_id, bool) else None
+
+
 def _list(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:
     """The list, synchronously, as ``GET /records/{type}`` answers it for the asker."""
     caller = asker_or_problem(db, workspace_id, params)
     target, record_type = reach.readable(db, workspace_id, caller, address[0], address[1])
     require_on(target)
     page = list_records(db, workspace_id, target.module_id, record_type, parse_query(record_type, _list_query(params)))
-    records = reach.shown_records(db, target, record_type, page.records)
+    records = reach.shown_records(
+        db, target, record_type, page.records, viewer_user_id=_viewer_user_id(params)
+    )
     return as_data({"success": True, "module_id": target.module_id, "type": record_type.name,
                     "next_cursor": page.next_cursor}, records)
 
@@ -202,6 +210,14 @@ async def list_module_records(db: Session, workspace_id: UUID, params: Dict[str,
 
 # ── create and change ─────────────────────────────────────────────────────────
 
+def _turn_room_id(workspace_id: Any) -> Optional[str]:
+    """The current room's id when running inside a room turn of ``workspace_id`` (PRD-297 US-103), else None."""
+    turn = current_room_turn()
+    if turn is None or str(turn.workspace_id) != str(workspace_id):
+        return None
+    return str(turn.room_id)
+
+
 def _writer(workspace_id: Any, params: Mapping[str, Any], agent: Optional[Any]) -> Writer:
     """The asker as the writer, with ``agent`` writing for them; ``RecordsProblem`` when no person asked.
 
@@ -211,8 +227,13 @@ def _writer(workspace_id: Any, params: Mapping[str, Any], agent: Optional[Any]) 
     user_id = params.get("_driving_user_id")
     if user_id is None:
         raise RecordsProblem(FORBIDDEN, NO_ASKER)
-    return Writer(workspace_id=workspace_id, user_id=int(user_id), agent_id=agent.id if agent else None,
-                  agent_name=agent.name if agent else None)
+    return Writer(
+        workspace_id=workspace_id,
+        user_id=int(user_id),
+        agent_id=agent.id if agent else None,
+        agent_name=agent.name if agent else None,
+        room_id=_turn_room_id(workspace_id),
+    )
 
 
 def _take_a_write(params: Mapping[str, Any]) -> None:
@@ -235,14 +256,14 @@ def _committed(db: Session, write: Callable[[], Dict[str, Any]]) -> Dict[str, An
 def _create(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:
     def write() -> Dict[str, Any]:
         caller = asker_or_problem(db, workspace_id, params)
-        agent = require_record_writer(db, workspace_id, params, address[0])
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
         require_on(target)
+        agent = require_record_writer(db, workspace_id, params, address[0])
         writer = _writer(workspace_id, params, agent)
         _take_a_write(params)
         record = create_record(db, target.module_id, target.declared, record_type, params["data"], writer)
         return as_data({"success": True, "message": MADE.format(type=record_type.label)},
-                       reach.shown_one(db, target, record_type, record))
+                       reach.shown_one(db, target, record_type, record, viewer_user_id=_viewer_user_id(params)))
     return _committed(db, write)
 
 
@@ -260,7 +281,6 @@ async def create_module_record(db: Session, workspace_id: UUID, params: Dict[str
 def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:
     """A change of fields, or a declared action, as ``PATCH`` or ``POST …/actions/{action}`` makes it."""
     caller = asker_or_problem(db, workspace_id, params)
-    agent = require_record_writer(db, workspace_id, params, address[0])
     action_name = text_param(params, "action")
     if action_name is None:
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
@@ -269,6 +289,7 @@ def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address:
         record_type = reach.type_of(target, address[1])
         action = reach.runnable_action(target, record_type, action_name)
     require_on(target)
+    agent = require_record_writer(db, workspace_id, params, address[0])
     record = reach.record_of(db, target, record_type, params.get("record_id"), lock=True)
     writer = _writer(workspace_id, params, agent)
     _take_a_write(params)
@@ -278,7 +299,8 @@ def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address:
     else:
         after = run_action(db, target.module_id, target.declared, action, record, writer)
         message = ACTION_RAN.format(action=action.label or action.name, type=record_type.label)
-    return as_data({"success": True, "message": message}, reach.shown_one(db, target, record_type, after))
+    return as_data({"success": True, "message": message},
+                   reach.shown_one(db, target, record_type, after, viewer_user_id=_viewer_user_id(params)))
 
 
 def _change(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:

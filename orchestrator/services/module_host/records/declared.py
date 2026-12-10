@@ -46,7 +46,8 @@ from services.module_host.ids import KEY_SEPARATOR
 from services.module_host.manifest import Manifest
 from services.module_host.manifest_cache import parsed_manifest
 from services.module_host.records.fields import (
-    FIELD_CHOICE, FIELD_MAKER, FIELD_RECORD, FIELD_TEXT, FIELD_TYPES, WRITTEN_BY_MODULE, Field, Unfit, stored_value,
+    FIELD_CHOICE, FIELD_MAKER, FIELD_RECORD, FIELD_ROOM, FIELD_TEXT, FIELD_TYPES, WRITTEN_BY_MODULE, Field, Unfit,
+    stored_value,
 )
 
 logger = logging.getLogger(__name__)
@@ -101,8 +102,12 @@ SET_REQUIRED_EMPTY = "The records file {path} has the action {name} empty the fi
 SET_UNFIT = "The records file {path} has the action {name} set the field {value} to a value that does not fit: it {reason}."
 SET_MAKER = ("The records file {path} has the action {name} set the field {value}, a maker field: core fills it when "
              "a record is made, and nothing sets it.")
+SET_ROOM = ("The records file {path} has the action {name} set the field {value}, a room field: core fills it when a "
+            "record is made in a room, and nothing sets it.")
 MAKER_RULES = ("The records file {path} declares the maker field {name} of {owner} with {what}: core fills a maker "
                "field from whoever makes the record, so it is never required, never written_by and has no default.")
+ROOM_RULES = ("The records file {path} declares the room field {name} of {owner} with {what}: core fills a room "
+              "field when a record is made in a room, so it is never required, never written_by and has no default.")
 DEFAULT_NULL = "is null, and a default is a value"
 
 DEFAULT_UNFIT = "The records file {path} gives the field {name} of {owner} a default that does not fit: it {reason}."
@@ -316,6 +321,9 @@ def _with_default(path: str, owner: str, field: Field, raw: Mapping[str, Any]) -
     if field.type == FIELD_MAKER:
         _check_maker(path, owner, field, raw)
         return field
+    if field.type == FIELD_ROOM:
+        _check_room(path, owner, field, raw)
+        return field
     if "default" not in raw:
         if field.required and field.written_by == WRITTEN_BY_MODULE:
             raise _refused(NEEDS_DEFAULT, path=path, name=field.name, owner=owner)
@@ -335,6 +343,14 @@ def _check_maker(path: str, owner: str, field: Field, raw: Mapping[str, Any]) ->
                                          ("default", "default" in raw)) if present]
     if broken:
         raise _refused(MAKER_RULES, {"what": " and ".join(broken)}, path=path, name=field.name, owner=owner)
+
+
+def _check_room(path: str, owner: str, field: Field, raw: Mapping[str, Any]) -> None:
+    """A ``room`` field is never required, never ``written_by`` and has no default (PRD-297 §5.3)."""
+    broken = [what for what, present in (("required", field.required), ("written_by", "written_by" in raw),
+                                         ("default", "default" in raw)) if present]
+    if broken:
+        raise _refused(ROOM_RULES, {"what": " and ".join(broken)}, path=path, name=field.name, owner=owner)
 
 
 def _check_key(manifest: Manifest, path: str, owner: str, key: str) -> None:
@@ -379,6 +395,8 @@ def _set_value(path: str, action: str, record_type: RecordType, field_name: str,
         raise _refused(NOT_A_FIELD, path=path, name=action, value=field_name, owner=record_type.name)
     if field.type == FIELD_MAKER:
         raise _refused(SET_MAKER, path=path, name=action, value=field_name)
+    if field.type == FIELD_ROOM:
+        raise _refused(SET_ROOM, path=path, name=action, value=field_name)
     if value is None:
         if field.required:
             raise _refused(SET_REQUIRED_EMPTY, path=path, name=action, value=field_name, owner=record_type.name)

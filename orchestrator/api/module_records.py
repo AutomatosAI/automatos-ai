@@ -178,6 +178,11 @@ def _record_of(db: Session, target: Target, record_type: RecordType, record_id: 
         raise _http(problem) from None
 
 
+def _viewer_user_id(db: Session, ctx: RequestContext, target: Target) -> Optional[int]:
+    """The viewer's ``users.id`` for resolving ``room`` fields; None for a server key."""
+    return None if target.caller.is_key else resolve_user_pk(db, ctx)
+
+
 def _writer(db: Session, ctx: RequestContext, target: Target) -> Writer:
     """Who writes: the module by its key, or the person by their ``users.id`` (403 when none stands behind it)."""
     if target.caller.is_key:
@@ -245,7 +250,12 @@ def list_module_records(module_id: str, type: str, request: Request, ctx: Reques
         page = list_records(db, ctx.workspace_id, module_id, record_type, query)
     except RecordRefused as refusal:
         raise _refusal(db, refusal) from None
-    return {"records": reach.shown_records(db, target, record_type, page.records), "next_cursor": page.next_cursor}
+    return {
+        "records": reach.shown_records(
+            db, target, record_type, page.records, viewer_user_id=_viewer_user_id(db, ctx, target)
+        ),
+        "next_cursor": page.next_cursor,
+    }
 
 
 @router.get("/{module_id}/records/{type}/count")
@@ -271,7 +281,7 @@ def create_module_record(module_id: str, type: str, body: RecordBody, ctx: Reque
     except RecordRefused as refusal:
         raise _refusal(db, refusal) from None
     db.commit()
-    return reach.shown_one(db, target, record_type, record)
+    return reach.shown_one(db, target, record_type, record, viewer_user_id=_viewer_user_id(db, ctx, target))
 
 
 @router.get("/{module_id}/records/{type}/{record_id}")
@@ -279,7 +289,10 @@ def read_module_record(module_id: str, type: str, record_id: str, ctx: RequestCo
                        db: Session = Depends(get_db)) -> Dict[str, Any]:
     """One record of the type, in this workspace."""
     target, record_type = _readable(db, ctx, module_id, type)
-    return reach.shown_one(db, target, record_type, _record_of(db, target, record_type, record_id))
+    return reach.shown_one(
+        db, target, record_type, _record_of(db, target, record_type, record_id),
+        viewer_user_id=_viewer_user_id(db, ctx, target),
+    )
 
 
 @router.patch("/{module_id}/records/{type}/{record_id}")
@@ -294,7 +307,7 @@ def change_module_record(module_id: str, type: str, record_id: str, body: Record
     except RecordRefused as refusal:
         raise _refusal(db, refusal) from None
     db.commit()
-    return reach.shown_one(db, target, record_type, changed)
+    return reach.shown_one(db, target, record_type, changed, viewer_user_id=_viewer_user_id(db, ctx, target))
 
 
 @router.delete("/{module_id}/records/{type}/{record_id}", status_code=NO_CONTENT, response_class=Response)
@@ -330,7 +343,7 @@ def run_module_record_action(module_id: str, type: str, record_id: str, action: 
     except RecordRefused as refusal:
         raise _refusal(db, refusal) from None
     db.commit()
-    return reach.shown_one(db, target, record_type, after)
+    return reach.shown_one(db, target, record_type, after, viewer_user_id=_viewer_user_id(db, ctx, target))
 
 
 # --------------------------------------------------------------------------- the module's data, whole

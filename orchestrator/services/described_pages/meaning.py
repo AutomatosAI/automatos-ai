@@ -21,7 +21,8 @@ Run on a document whose shape and tree passed. ``check_meaning`` refuses the fir
   declares;
 * a Button's ``open`` that is a target (PRD-290 §5.6), ``{"room": {"field": f}}`` or ``{"ticket": {"field": f}}``,
   names a field of the record the page shows: the page has a Record or a RecordForm, and ``f`` is a field of each
-  type they show, a text field for a room (a room's id) and a text or number field for a ticket (a ticket's id).
+  type they show, a text or room field for a room (a room's id) and a text or number field for a ticket (a ticket's
+  id).
 """
 from __future__ import annotations
 
@@ -48,8 +49,11 @@ TITLE_KINDS = ("text",)
 BODY_KINDS = ("text", "long_text")
 OF_KINDS = ("record",)
 WHERE_KINDS = ("choice", "boolean", "record", "text")
-# The kinds of field a Button's target may name: a room's id is a UUID, held as text; a ticket's an integer.
-TARGET_KINDS: Mapping[str, Tuple[str, ...]] = MappingProxyType({OPEN_ROOM: ("text",), OPEN_TICKET: ("text", "number")})
+# The kinds of field a Button's target may name: a room's id is held as text or a room field; a ticket's an integer.
+TARGET_KINDS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
+    OPEN_ROOM: ("text", "room"),
+    OPEN_TICKET: ("text", "number"),
+})
 # A text field's longest value (§11.1).
 TEXT_FIELD_MAX = 500
 

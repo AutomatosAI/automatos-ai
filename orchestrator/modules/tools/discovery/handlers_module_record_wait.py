@@ -111,7 +111,9 @@ def _read_once(bind: Any, workspace_id: Any, params: Mapping[str, Any], address:
         target, record_type = reach.readable(session, workspace_id, caller, address[0], address[1])
         require_on(target)
         record = reach.record_of(session, target, record_type, params.get("record_id"))
-        shown = reach.shown_one(session, target, record_type, record)
+        raw_user = params.get("_driving_user_id")
+        viewer = int(raw_user) if isinstance(raw_user, int) and not isinstance(raw_user, bool) else None
+        shown = reach.shown_one(session, target, record_type, record, viewer_user_id=viewer)
         if wait is not None:
             _seen_field(target, record_type, shown, wait.field)
         return shown

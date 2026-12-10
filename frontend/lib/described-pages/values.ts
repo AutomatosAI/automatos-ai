@@ -10,7 +10,17 @@
  *   only when it sends: an empty input is no value, a `datetime` is sent as ISO 8601 with the browser's
  *   offset, and a number that is not one is sent as typed, so the server's 422 names the field.
  */
-import { MADE_BY_MODULE, NO, NO_VALUE, UNNAMED_AGENT, UNNAMED_PERSON, YES, agentForPerson } from './labels'
+import {
+  A_ROOM,
+  MADE_BY_MODULE,
+  NO,
+  NO_VALUE,
+  UNNAMED_AGENT,
+  UNNAMED_PERSON,
+  UNNAMED_ROOM,
+  YES,
+  agentForPerson,
+} from './labels'
 import type {
   FieldValue,
   MakerValue,
@@ -19,6 +29,7 @@ import type {
   RecordField,
   RecordTypeView,
   RecordsAnswer,
+  RoomValue,
   Where,
 } from './types'
 
@@ -90,18 +101,29 @@ export function makerText(maker: MakerValue): string {
   return agentForPerson(maker.names?.agent ?? UNNAMED_AGENT, person)
 }
 
+/** A room field as plain text (PRD-297 US-103): the room's title for a member, else "A room". */
+export function roomText(room: RoomValue): string {
+  if (!room.member) return A_ROOM
+  const title = room.title?.trim() ?? ''
+  return title !== '' ? title : UNNAMED_ROOM
+}
+
+function isRoomObject(value: MakerValue | RoomValue): value is RoomValue {
+  return 'member' in value
+}
+
 /** A value as plain text. */
 export function shownValue(field: RecordField | undefined, value: FieldValue | undefined): string {
   if (value === null || value === undefined || value === '') return NO_VALUE
-  if (typeof value === 'object') return makerText(value)
+  if (typeof value === 'object') return isRoomObject(value) ? roomText(value) : makerText(value)
   if (typeof value === 'boolean') return value ? YES : NO
   if (field?.type === 'datetime' && typeof value === 'string') return shownDatetime(value)
   return String(value)
 }
 
-/** Whether a person may give the field a value in a form: never a `maker` field, nor one the module writes. */
+/** Whether a person may give the field a value in a form: never `maker`, never `room`, nor one the module writes. */
 export function isFormField(field: RecordField): boolean {
-  return field.type !== 'maker' && field.written_by !== 'module'
+  return field.type !== 'maker' && field.type !== 'room' && field.written_by !== 'module'
 }
 
 function pad(value: number): string {

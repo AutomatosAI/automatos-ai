@@ -44,7 +44,7 @@ import type {
   ModuleSwitchOffResult,
   ModuleSwitchOnResult,
 } from './modules/types'
-import { moduleOf, modulesOf } from './modules/rows'
+import { moduleOf, modulesCatalogOf, modulesOf, type ModulesCatalog } from './modules/rows'
 import type {
   FieldValue,
   ModulePageAnswer,
@@ -4082,6 +4082,11 @@ class ApiClient {
   /** GET /api/modules: every module the install knows, with its states for this workspace (any member). */
   async getModules(): Promise<ModuleRow[]> {
     return modulesOf(await this.request<unknown>('/api/modules'))
+  }
+
+  /** GET /api/modules: modules plus the configured per-agent module limit (PRD-297 US-101). */
+  async getModulesCatalog(): Promise<ModulesCatalog> {
+    return modulesCatalogOf(await this.request<unknown>('/api/modules'))
   }
 
   /** GET /api/modules/{id}: one module (any member); 404 for one the install does not know. */

@@ -40,6 +40,8 @@ export interface SettingsForm {
   readonly model_config: AgentModelConfig
   /** The ticked apps' ids, as the Tools picker gives them. */
   readonly assigned_tools: readonly number[]
+  /** PRD-297 US-101: the module ids this agent works with (`configuration.modules`). */
+  readonly modules: readonly string[]
   /** Runtime and every session field (`components/agents/runtime-section.tsx`). */
   readonly runtime_fields: RuntimeFields
 }
@@ -56,6 +58,7 @@ export const SETTINGS_FIELD_TABS: Readonly<Record<SettingsField, AgentPageTab>> 
   model_config: 'model',
   runtime_fields: 'model',
   assigned_tools: 'tools',
+  modules: 'tools',
 }
 
 const SETTINGS_FIELDS = Object.keys(SETTINGS_FIELD_TABS) as SettingsField[]
@@ -99,6 +102,13 @@ export function modelConfigOf(read: unknown): AgentModelConfig {
   return isConfig ? (stored as AgentModelConfig) : { ...getDefaultModelConfig() }
 }
 
+/** The module ids from `agent.configuration.modules`, deduplicated in order. */
+export function modulesOf(configuration: PageAgent['configuration']): string[] {
+  const raw = configuration?.modules
+  if (!Array.isArray(raw)) return []
+  return Array.from(new Set(raw.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
+}
+
 /** The form for an agent as loaded: `modelRead` is `GET /api/agents/{id}/model-config`'s answer. */
 export function settingsFormOf(agent: PageAgent, modelRead: unknown): SettingsForm {
   return {
@@ -109,6 +119,7 @@ export function settingsFormOf(agent: PageAgent, modelRead: unknown): SettingsFo
     agent_type: categoryOf(agent),
     model_config: modelConfigOf(modelRead),
     assigned_tools: assignedToolIds(agent.raw),
+    modules: modulesOf(agent.configuration),
     runtime_fields: runtimeFieldsFromConfiguration(agent.configuration),
   }
 }
@@ -120,10 +131,20 @@ function canonical(value: unknown): unknown {
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)]))
 }
 
-/** Plain-data equality: key order and undefined keys do not count; the tool ids compare as a set. */
+/** Plain-data equality: key order and undefined keys do not count; tool ids and module ids compare as sets. */
 function sameField(field: SettingsField, a: unknown, b: unknown): boolean {
-  const left = field === 'assigned_tools' ? [...(a as number[])].sort((x, y) => x - y) : a
-  const right = field === 'assigned_tools' ? [...(b as number[])].sort((x, y) => x - y) : b
+  const left =
+    field === 'assigned_tools'
+      ? [...(a as number[])].sort((x, y) => x - y)
+      : field === 'modules'
+        ? [...(a as string[])].sort()
+        : a
+  const right =
+    field === 'assigned_tools'
+      ? [...(b as number[])].sort((x, y) => x - y)
+      : field === 'modules'
+        ? [...(b as string[])].sort()
+        : b
   return JSON.stringify(canonical(left)) === JSON.stringify(canonical(right))
 }
 
@@ -174,11 +195,12 @@ function identityPart(form: SettingsForm, dirty: Dirty): AgentUpdatePayload {
   }
 }
 
-/** The configuration keys that changed: the category, the runtime keys; null when neither did. */
+/** The configuration keys that changed: category, runtime keys, and modules; null when none did. */
 function configurationPart(form: SettingsForm, dirty: Dirty, category: string): Record<string, unknown> | null {
   const configuration = {
     ...when(dirty.has('agent_type'), () => ({ category })),
     ...when(dirty.has('runtime_fields'), () => runtimeConfiguration(normalizeRuntimeFields(form.runtime_fields))),
+    ...when(dirty.has('modules'), () => ({ modules: [...form.modules] })),
   }
   return Object.keys(configuration).length > 0 ? configuration : null
 }

@@ -9,7 +9,17 @@
 export const PAGE_FORMAT = 'automatos-page/v1'
 export const CATALOGUE_ID = 'automatos-catalogue/v1'
 
-export type FieldType = 'text' | 'long_text' | 'number' | 'boolean' | 'date' | 'datetime' | 'choice' | 'record' | 'maker'
+export type FieldType =
+  | 'text'
+  | 'long_text'
+  | 'number'
+  | 'boolean'
+  | 'date'
+  | 'datetime'
+  | 'choice'
+  | 'record'
+  | 'maker'
+  | 'room'
 
 /** Who made a record (PRD-290 US-204): a `maker` field's value, filled by core, never set by anyone. */
 export type MakerBy = 'person' | 'agent' | 'module'
@@ -23,7 +33,13 @@ export interface MakerValue {
   readonly names?: { readonly person: string | null; readonly agent: string | null }
 }
 
-export type FieldValue = string | number | boolean | null | MakerValue
+/** A `room` field's value (PRD-297 US-103): title for a member, or only that there is a room for anyone else. */
+export interface RoomValue {
+  readonly member: boolean
+  readonly title: string | null
+}
+
+export type FieldValue = string | number | boolean | null | MakerValue | RoomValue
 
 /** One field of a record type (§11.1). */
 export interface RecordField {

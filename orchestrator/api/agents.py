@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
 
-def _reject_invalid_runtime(configuration) -> None:
+def _reject_invalid_runtime(configuration, *, previous=None) -> None:
     """PRD-234 S1a: validate the runtime fields of an agent configuration.
 
     ``runtime: cli`` (session mode) needs ``CLI_RUNTIME_ENABLED`` (local edition
@@ -48,6 +48,7 @@ def _reject_invalid_runtime(configuration) -> None:
     from core.security.memory_audience import AUDIENCE_KEY, audience_errors
     from modules.memory.memory_profiles import slug_errors
     from modules.tools.partner.offer import partner_pack_errors
+    from services.module_host.agent_modules import module_list_errors
     from core.cli_runtime import validate_runtime_configuration
 
     reject_unknown_tool_groups(configuration)  # #942: an unknown session tool group is a 422
@@ -56,6 +57,16 @@ def _reject_invalid_runtime(configuration) -> None:
     ) + profile_errors(configuration) + allow_list_errors(configuration) + slug_errors(configuration) \
         + audience_errors((configuration or {}).get(AUDIENCE_KEY), f"configuration.{AUDIENCE_KEY}")  # Waves 2, 4
     errors = errors + partner_pack_errors(configuration)  # PRD-275: partner_packs is a list of pack names
+    errors = errors + module_list_errors(configuration, previous=previous)  # PRD-297 US-101
+    if errors:
+        raise HTTPException(status_code=400, detail={"errors": errors})
+
+
+def _reject_unavailable_modules(db: Session, workspace_id: Any, configuration: Any, previous: Any = None) -> None:
+    """PRD-297 §5.1 (US-101): refuse choosing any module that is not currently on in the workspace."""
+    from services.module_host.agent_modules import workspace_module_errors
+
+    errors = workspace_module_errors(db, workspace_id, configuration, previous=previous)
     if errors:
         raise HTTPException(status_code=400, detail={"errors": errors})
 
@@ -522,6 +533,7 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
 
         for agent_data in agents:
             _reject_invalid_runtime(agent_data.configuration)  # PRD-234 S1a
+            _reject_unavailable_modules(db, ctx.workspace_id, agent_data.configuration)  # PRD-297 US-101
             tags = _normalize_tags(getattr(agent_data, 'tags', None))
             # Check if agent with this name already exists in workspace
             existing = db.query(Agent).filter(Agent.workspace_id == ctx.workspace_id, Agent.name == agent_data.name).first()
@@ -589,6 +601,7 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
         
         tags = _normalize_tags(agent_data.tags if hasattr(agent_data, 'tags') else None)
         _reject_invalid_runtime(agent_data.configuration)  # PRD-234 S1a
+        _reject_unavailable_modules(db, ctx.workspace_id, agent_data.configuration)  # PRD-297 US-101
         clean_team, manager_id = _resolve_agent_org_fields(db, ctx.workspace_id, agent_data)  # #831
 
         # Create agent with workspace
@@ -1048,8 +1061,10 @@ def _update_agent_settings(db: Session, ctx: RequestContext, agent: Agent, agent
         # Merge with existing configuration (shallow — PRD-234 validates the
         # MERGED result so a runtime/provider/model split across two updates
         # can never leave a cli agent half-configured).
-        merged = {**(agent.configuration or {}), **agent_update.configuration}
-        _reject_invalid_runtime(merged)  # PRD-234 S1a
+        previous = agent.configuration or {}
+        merged = {**previous, **agent_update.configuration}
+        _reject_invalid_runtime(merged, previous=previous)  # PRD-234 S1a & PRD-297 US-101
+        _reject_unavailable_modules(db, ctx.workspace_id, agent_update.configuration, previous=previous)  # PRD-297
         agent.configuration = merged
 
     # Handle tool updates (NEW: agent_app_assignments)

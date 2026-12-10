@@ -90,8 +90,9 @@ def _configuration_with_runtime(configuration) -> dict:
     what makes the card able to say so, and the owner able to change it.
     """
     from core.cli_runtime import CONFIG_RUNTIME_KEY, RUNTIME_API, RUNTIME_KINDS
+    from services.module_host.agent_modules import without_workspace_modules
 
-    config = dict(configuration or {})
+    config = dict(without_workspace_modules(configuration) or {})
     raw = config.get(CONFIG_RUNTIME_KEY)
     kind = raw.strip().lower() if isinstance(raw, str) else ""
     config[CONFIG_RUNTIME_KEY] = kind if kind in RUNTIME_KINDS else RUNTIME_API

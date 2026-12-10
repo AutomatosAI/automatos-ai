@@ -821,12 +821,14 @@ def _submit_item_trust(db, ctx):
 
 def _submit_item_clone(db, request, workspace_agent, user_id_int, is_trusted):
     """Create the marketplace clone of the workspace agent."""
-    # Clone to marketplace
+    from services.module_host.agent_modules import without_workspace_modules
+
+    # Clone to marketplace (strip workspace-specific module grants, PRD-297 §5.1)
     marketplace_agent = Agent(
         name=workspace_agent.name,
         description=workspace_agent.description,
         agent_type=workspace_agent.agent_type,
-        configuration=workspace_agent.configuration,
+        configuration=without_workspace_modules(workspace_agent.configuration),
         model_config=workspace_agent.model_config,
         tags=workspace_agent.tags,
         status=workspace_agent.status,
