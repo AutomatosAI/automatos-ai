@@ -35,7 +35,7 @@ function CrewMemberRow({
         )}
         {member.purpose && <p className="truncate text-xs text-muted-foreground">{member.purpose}</p>}
         {isPerRoomAdded && (
-          <p className="text-[11px] text-amber-600 dark:text-amber-400">
+          <p className="text-[11px] text-muted-foreground">
             Added for this room only — if it does not work with this module, it can read but not write its records.
           </p>
         )}
