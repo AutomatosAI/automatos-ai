@@ -256,9 +256,9 @@ def _committed(db: Session, write: Callable[[], Dict[str, Any]]) -> Dict[str, An
 def _create(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:
     def write() -> Dict[str, Any]:
         caller = asker_or_problem(db, workspace_id, params)
-        agent = require_record_writer(db, workspace_id, params, address[0])
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
         require_on(target)
+        agent = require_record_writer(db, workspace_id, params, address[0])
         writer = _writer(workspace_id, params, agent)
         _take_a_write(params)
         record = create_record(db, target.module_id, target.declared, record_type, params["data"], writer)
@@ -281,7 +281,6 @@ async def create_module_record(db: Session, workspace_id: UUID, params: Dict[str
 def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address: tuple) -> Dict[str, Any]:
     """A change of fields, or a declared action, as ``PATCH`` or ``POST …/actions/{action}`` makes it."""
     caller = asker_or_problem(db, workspace_id, params)
-    agent = require_record_writer(db, workspace_id, params, address[0])
     action_name = text_param(params, "action")
     if action_name is None:
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
@@ -290,6 +289,7 @@ def _changed(db: Session, workspace_id: Any, params: Mapping[str, Any], address:
         record_type = reach.type_of(target, address[1])
         action = reach.runnable_action(target, record_type, action_name)
     require_on(target)
+    agent = require_record_writer(db, workspace_id, params, address[0])
     record = reach.record_of(db, target, record_type, params.get("record_id"), lock=True)
     writer = _writer(workspace_id, params, agent)
     _take_a_write(params)

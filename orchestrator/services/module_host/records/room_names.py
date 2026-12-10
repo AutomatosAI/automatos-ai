@@ -18,10 +18,12 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
+from config import config
 from core import editions
 from core.auth import person as people
 from core.models.core import Chat
 from core.models.rooms import CHAT_KIND_ROOM, ChatMember
+from core.security.room_turn import current_room_turn
 from services.module_host.records.declared import RecordType
 from services.module_host.records.fields import FIELD_ROOM
 
@@ -48,6 +50,19 @@ def _active_in_workspace(db: Session, workspace_id: Any, viewer_user_id: int) ->
     return viewer_user_id in people.who_may_open_workspace(db, [viewer_user_id], workspace_id)
 
 
+def _scoped_room_ids(workspace: uuid.UUID, room_ids: Sequence[uuid.UUID]) -> List[uuid.UUID]:
+    """Inside a room turn, reveal titles only for the turn's own room (PRD-297 §5.3 / room_turn rule)."""
+    turn = current_room_turn()
+    if turn is None:
+        return list(room_ids)
+    if str(turn.workspace_id) != str(workspace):
+        return []
+    turn_room = _as_uuid(turn.room_id)
+    if turn_room is None:
+        return []
+    return [rid for rid in room_ids if rid == turn_room]
+
+
 def _member_titles(
     db: Session,
     workspace_id: Any,
@@ -55,16 +70,21 @@ def _member_titles(
     viewer_user_id: Optional[int],
 ) -> Dict[str, Optional[str]]:
     """Map of canonical room UUID string to its title for rooms ``viewer_user_id`` is an active member of."""
+    if not bool(getattr(config, "ROOMS_ENABLED", True)):
+        return {}
     if not room_ids or not isinstance(viewer_user_id, int) or isinstance(viewer_user_id, bool):
         return {}
     workspace = _as_uuid(workspace_id)
     if workspace is None or not _active_in_workspace(db, workspace, viewer_user_id):
         return {}
+    scoped = _scoped_room_ids(workspace, room_ids)
+    if not scoped:
+        return {}
     rows = (
         db.query(Chat.id, Chat.title)
         .join(ChatMember, ChatMember.chat_id == Chat.id)
         .filter(
-            Chat.id.in_(list(room_ids)),
+            Chat.id.in_(scoped),
             Chat.workspace_id == workspace,
             Chat.kind == CHAT_KIND_ROOM,
             ChatMember.user_id == viewer_user_id,

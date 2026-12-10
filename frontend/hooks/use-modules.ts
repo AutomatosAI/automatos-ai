@@ -27,6 +27,7 @@ import { toast } from 'sonner'
 import { useWorkspace } from '@/components/workspace-provider'
 import { apiClient } from '@/lib/api-client'
 import { DEFAULT_REPLACED, MODULE_ADDED, SWITCHED_OFF } from '@/lib/modules/labels'
+import type { ModulesCatalog } from '@/lib/modules/rows'
 import type {
   ModuleInstallRequestResult,
   ModulePackageBody,
@@ -42,6 +43,7 @@ import { roomsQueryKeys } from './use-rooms'
 export const moduleQueryKeys = {
   all: (workspaceId: string | null) => ['modules', workspaceId] as const,
   list: (workspaceId: string | null) => ['modules', workspaceId, 'list'] as const,
+  catalog: (workspaceId: string | null) => ['modules', workspaceId, 'catalog'] as const,
   one: (workspaceId: string | null, moduleId: string) => ['modules', workspaceId, 'one', moduleId] as const,
 }
 
@@ -96,6 +98,17 @@ export function useModules() {
     queryKey: moduleQueryKeys.list(workspaceId),
     enabled: !!workspaceId,
     queryFn: () => apiClient.getModules(),
+    staleTime: 15_000,
+  })
+}
+
+/** Workspace modules plus the configured per-agent module limit (PRD-297 US-101). */
+export function useModulesCatalog() {
+  const workspaceId = useWorkspaceId()
+  return useQuery<ModulesCatalog>({
+    queryKey: moduleQueryKeys.catalog(workspaceId),
+    enabled: !!workspaceId,
+    queryFn: () => apiClient.getModulesCatalog(),
     staleTime: 15_000,
   })
 }

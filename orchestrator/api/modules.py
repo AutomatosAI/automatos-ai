@@ -45,6 +45,7 @@ from core.auth.principal import resolve_user_pk
 from core.auth.step_up import require_step_up
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from services.module_host.agent_modules import max_modules_per_agent
 from services.module_host.ids import is_module_id
 from services.module_host.install_request import InstallRequestRefused, request_install
 from services.module_host.module_defaults import DefaultRefused
@@ -87,8 +88,11 @@ def list_modules(ctx: RequestContext = Depends(get_request_context_hybrid),
                  db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Every module the install knows, with its states for this workspace."""
     viewer = viewer_of(db, ctx)
-    return {"modules": [module_row(db, ctx, state, viewer=viewer)
-                        for state in states_for_workspace(db, ctx.workspace_id)]}
+    return {
+        "modules": [module_row(db, ctx, state, viewer=viewer)
+                    for state in states_for_workspace(db, ctx.workspace_id)],
+        "agent_max_modules": max_modules_per_agent(),
+    }
 
 
 @router.get("/{module_id}", dependencies=[Depends(require_workspace_permission(MEMBER))])

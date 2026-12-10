@@ -213,5 +213,36 @@ def test_room_field_filled_in_room_turn_empty_outside_and_scoped_by_membership(t
         # 4. Page button opens the room for a member, and is omitted for a non-member.
         assert page_opens(db, owner_ctx, mid, p.ONE_PAGE, record_id) == {"to-room": {"room": str(room.id)}}
         assert page_opens(db, outsider_ctx, mid, p.ONE_PAGE, record_id) == {}
+
+        # 5. Inside a room turn of another room (room A), a record from private room B must NOT leak room B's title
+        #    even when the asker is a member of both rooms; room A's own records still show room A's title.
+        wider = Chat(
+            user_id=owner_pk,
+            workspace_id=ws,
+            title="General Ops",
+            kind=CHAT_KIND_ROOM,
+            room_kind=ROOM_KIND_CHANNEL,
+        )
+        db.add(wider)
+        db.flush()
+        members.add_member(db, wider, user_id=owner_pk, role=MEMBER_ROLE_OWNER, added_by_user_id=owner_pk)
+        db.commit()
+
+        turn_wider = RoomTurn(room_id=str(wider.id), workspace_id=str(ws), asker_id=owner_pk, agent_id=auto.id)
+        with room_turn(turn_wider):
+            in_wider = asyncio.run(
+                tools.create_module_record(
+                    db, ws, {**said, "module_id": mid, "type": "incident", "data": {"title": "In wider"}}
+                )
+            )
+            listed = asyncio.run(
+                tools.list_module_records(db, ws, {**said, "module_id": mid, "type": "incident"})
+            )
+        assert in_wider["success"] is True, in_wider
+        assert listed["success"] is True, listed
+        by_title = {item["data"]["title"]: item["data"].get("room") for item in listed[tools.RECORD_DATA_KEY]}
+        assert by_title["In room"] == {"member": False, "title": None}
+        assert by_title["In wider"] == {"member": True, "title": "General Ops"}
+        assert "Launch" not in str(listed)
     finally:
         finish()

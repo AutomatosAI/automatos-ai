@@ -27,7 +27,12 @@ from core.models.core import Agent
 from modules.tools.discovery import handlers_module_records as tools
 from modules.tools.discovery.module_record_writers import NOT_A_WRITER
 from services.module_host import entitlement
-from services.module_host.agent_modules import CONFIG_KEY, module_list_errors, modules_named
+from services.module_host.agent_modules import (
+    CONFIG_KEY,
+    module_list_errors,
+    modules_named,
+    without_workspace_modules,
+)
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.packages import Actor
 from services.module_host.records.written import MODULE_WRITES
@@ -199,3 +204,16 @@ def test_granted_agent_is_still_refused_module_written_fields(db, ws) -> None:
         )
     )
     assert res == {"success": False, "error": MODULE_WRITES.format(name='"answer"')}
+
+
+def test_without_workspace_modules_strips_grants_and_lowered_limit_does_not_trap_edits(monkeypatch) -> None:
+    """Marketplace cloning strips workspace-specific module grants; lowering AGENT_MAX_MODULES never traps edits."""
+    cfg = {"runtime": "api", CONFIG_KEY: ["acme.a", "acme.b", "acme.c"]}
+    assert without_workspace_modules(cfg) == {"runtime": "api"}
+    assert cfg[CONFIG_KEY] == ["acme.a", "acme.b", "acme.c"]
+
+    monkeypatch.setattr(config, "AGENT_MAX_MODULES", 2)
+    assert module_list_errors(cfg) != []
+    assert module_list_errors(cfg, previous=cfg) == []
+    assert module_list_errors({CONFIG_KEY: ["acme.a", "acme.b"]}, previous=cfg) == []
+    assert module_list_errors({CONFIG_KEY: ["acme.a", "acme.b", "acme.d"]}, previous=cfg) != []

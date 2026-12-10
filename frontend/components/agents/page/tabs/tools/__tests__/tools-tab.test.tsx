@@ -18,6 +18,7 @@ const world = vi.hoisted(() => ({
 
 vi.mock('@/lib/api-client', () => ({ apiClient: world.api }))
 vi.mock('@/hooks/use-modules', () => ({
+  useModulesCatalog: () => ({ data: { modules: world.modulesRows }, isLoading: false, isError: false }),
   useModules: () => ({ data: world.modulesRows, isLoading: false, isError: false }),
 }))
 vi.mock('../../../agent-page-context', () => ({

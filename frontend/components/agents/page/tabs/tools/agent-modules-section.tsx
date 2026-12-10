@@ -12,18 +12,19 @@ import { Boxes } from 'lucide-react'
 import { READABLE_CLASS } from '@/components/shared/page/columns'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import { useModules } from '@/hooks/use-modules'
+import { useModulesCatalog } from '@/hooks/use-modules'
 import type { ModuleRow } from '@/lib/modules/types'
 import {
   MODULES_AUTO_NOTE,
   MODULES_EMPTY,
   MODULES_HINT,
   MODULES_LIMIT,
-  MODULES_LIMIT_NOTE,
   MODULES_LOAD_ERROR,
   MODULES_LOADING,
   MODULES_OFF_BADGE,
   MODULES_TITLE,
+  MODULES_UNAVAILABLE_BADGE,
+  modulesLimitNote,
 } from './tools-copy'
 
 export interface AgentModulesSectionProps {
@@ -33,9 +34,9 @@ export interface AgentModulesSectionProps {
   readonly isAuto?: boolean
 }
 
-function toggleModule(selected: readonly string[], id: string, checked: boolean): string[] {
+function toggleModule(selected: readonly string[], id: string, checked: boolean, limit: number): string[] {
   if (checked) {
-    if (selected.includes(id) || selected.length >= MODULES_LIMIT) return [...selected]
+    if (selected.includes(id) || selected.length >= limit) return [...selected]
     return [...selected, id]
   }
   return selected.filter((item) => item !== id)
@@ -46,13 +47,18 @@ interface ModuleOption {
   readonly name: string
   readonly description: string
   readonly isOn: boolean
+  readonly badge: string | null
+}
+
+function staleBadge(known: ModuleRow | undefined): string {
+  return known?.state === 'off' ? MODULES_OFF_BADGE : MODULES_UNAVAILABLE_BADGE
 }
 
 function optionsFrom(rows: readonly ModuleRow[], selectedIds: readonly string[]): ModuleOption[] {
   const byId = new Map(rows.map((row) => [row.id, row]))
   const active: ModuleOption[] = rows
     .filter((row) => row.state === 'on')
-    .map((row) => ({ id: row.id, name: row.name, description: row.description, isOn: true }))
+    .map((row) => ({ id: row.id, name: row.name, description: row.description, isOn: true, badge: null }))
   const activeIds = new Set(active.map((opt) => opt.id))
   const stale: ModuleOption[] = selectedIds
     .filter((id) => !activeIds.has(id))
@@ -63,9 +69,52 @@ function optionsFrom(rows: readonly ModuleRow[], selectedIds: readonly string[])
         name: known?.name ?? id,
         description: known?.description ?? '',
         isOn: false,
+        badge: staleBadge(known),
       }
     })
   return [...active, ...stale]
+}
+
+function usePickerModules() {
+  const catalog = useModulesCatalog()
+  const rows = catalog.data?.modules ?? []
+  const limit = catalog.data?.agentMaxModules ?? MODULES_LIMIT
+  return { rows, limit, isLoading: catalog.isLoading, isError: catalog.isError }
+}
+
+interface ModuleOptionCardProps {
+  readonly option: ModuleOption
+  readonly checked: boolean
+  readonly disabled: boolean
+  readonly onToggle: (checked: boolean) => void
+}
+
+function ModuleOptionCard({ option, checked, disabled, onToggle }: ModuleOptionCardProps) {
+  return (
+    <label
+      data-testid={`agent-module-${option.id}`}
+      className={`flex items-start gap-3 rounded-lg border border-border/50 p-3 transition-colors ${
+        disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-secondary/50'
+      }`}
+    >
+      <Checkbox
+        checked={checked}
+        disabled={disabled}
+        aria-label={option.name}
+        onCheckedChange={(value) => onToggle(value === true)}
+        className="mt-0.5"
+      />
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium text-foreground truncate">{option.name}</span>
+          {option.badge && (
+            <span className="text-xs rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{option.badge}</span>
+          )}
+        </div>
+        {option.description && <p className="text-xs text-muted-foreground line-clamp-2">{option.description}</p>}
+      </div>
+    </label>
+  )
 }
 
 export function AgentModulesSection({
@@ -74,9 +123,9 @@ export function AgentModulesSection({
   readOnly,
   isAuto = false,
 }: AgentModulesSectionProps) {
-  const modulesQuery = useModules()
-  const options = optionsFrom(modulesQuery.data ?? [], selectedIds)
-  const atLimit = selectedIds.length >= MODULES_LIMIT
+  const { rows, limit, isLoading, isError } = usePickerModules()
+  const options = optionsFrom(rows, selectedIds)
+  const atLimit = selectedIds.length >= limit
 
   return (
     <Card className="bg-secondary/30 border-border/30" data-testid="agent-modules-section">
@@ -95,9 +144,9 @@ export function AgentModulesSection({
             {MODULES_AUTO_NOTE}
           </p>
         )}
-        {modulesQuery.isLoading ? (
+        {isLoading ? (
           <p className="text-sm text-muted-foreground">{MODULES_LOADING}</p>
-        ) : modulesQuery.isError ? (
+        ) : isError ? (
           <p className="text-sm text-destructive">{MODULES_LOAD_ERROR}</p>
         ) : options.length === 0 ? (
           <p className="text-sm text-muted-foreground" data-testid="agent-modules-empty">
@@ -109,41 +158,20 @@ export function AgentModulesSection({
               const checked = selectedIds.includes(option.id)
               const disabled = readOnly || (!checked && (!option.isOn || atLimit))
               return (
-                <label
+                <ModuleOptionCard
                   key={option.id}
-                  data-testid={`agent-module-${option.id}`}
-                  className={`flex items-start gap-3 rounded-lg border border-border/50 p-3 transition-colors ${
-                    disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-secondary/50'
-                  }`}
-                >
-                  <Checkbox
-                    checked={checked}
-                    disabled={disabled}
-                    aria-label={option.name}
-                    onCheckedChange={(value) => onChange(toggleModule(selectedIds, option.id, value === true))}
-                    className="mt-0.5"
-                  />
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-foreground truncate">{option.name}</span>
-                      {!option.isOn && (
-                        <span className="text-xs rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
-                          {MODULES_OFF_BADGE}
-                        </span>
-                      )}
-                    </div>
-                    {option.description && (
-                      <p className="text-xs text-muted-foreground line-clamp-2">{option.description}</p>
-                    )}
-                  </div>
-                </label>
+                  option={option}
+                  checked={checked}
+                  disabled={disabled}
+                  onToggle={(next) => onChange(toggleModule(selectedIds, option.id, next, limit))}
+                />
               )
             })}
           </div>
         )}
         {atLimit && !readOnly && (
           <p className="text-xs text-muted-foreground" data-testid="agent-modules-limit-note">
-            {MODULES_LIMIT_NOTE}
+            {modulesLimitNote(limit)}
           </p>
         )}
       </CardContent>

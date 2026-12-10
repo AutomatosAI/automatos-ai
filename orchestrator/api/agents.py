@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
 
-def _reject_invalid_runtime(configuration) -> None:
+def _reject_invalid_runtime(configuration, *, previous=None) -> None:
     """PRD-234 S1a: validate the runtime fields of an agent configuration.
 
     ``runtime: cli`` (session mode) needs ``CLI_RUNTIME_ENABLED`` (local edition
@@ -57,7 +57,7 @@ def _reject_invalid_runtime(configuration) -> None:
     ) + profile_errors(configuration) + allow_list_errors(configuration) + slug_errors(configuration) \
         + audience_errors((configuration or {}).get(AUDIENCE_KEY), f"configuration.{AUDIENCE_KEY}")  # Waves 2, 4
     errors = errors + partner_pack_errors(configuration)  # PRD-275: partner_packs is a list of pack names
-    errors = errors + module_list_errors(configuration)  # PRD-297 US-101: modules is a list of module ids
+    errors = errors + module_list_errors(configuration, previous=previous)  # PRD-297 US-101
     if errors:
         raise HTTPException(status_code=400, detail={"errors": errors})
 
@@ -1063,7 +1063,7 @@ def _update_agent_settings(db: Session, ctx: RequestContext, agent: Agent, agent
         # can never leave a cli agent half-configured).
         previous = agent.configuration or {}
         merged = {**previous, **agent_update.configuration}
-        _reject_invalid_runtime(merged)  # PRD-234 S1a
+        _reject_invalid_runtime(merged, previous=previous)  # PRD-234 S1a & PRD-297 US-101
         _reject_unavailable_modules(db, ctx.workspace_id, agent_update.configuration, previous=previous)  # PRD-297
         agent.configuration = merged
 

@@ -7,16 +7,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   rows: [] as Array<{ id: string; name: string; description: string; state: string }>,
+  agentMaxModules: undefined as number | undefined,
   isLoading: false,
   isError: false,
 }))
 
 vi.mock('@/hooks/use-modules', () => ({
-  useModules: () => ({ data: state.rows, isLoading: state.isLoading, isError: state.isError }),
+  useModulesCatalog: () => ({
+    data: { modules: state.rows, agentMaxModules: state.agentMaxModules },
+    isLoading: state.isLoading,
+    isError: state.isError,
+  }),
 }))
 
 import { AgentModulesSection } from '../agent-modules-section'
-import { MODULES_AUTO_NOTE, MODULES_EMPTY, MODULES_LIMIT, MODULES_LIMIT_NOTE, MODULES_OFF_BADGE } from '../tools-copy'
+import {
+  MODULES_AUTO_NOTE,
+  MODULES_EMPTY,
+  MODULES_LIMIT,
+  MODULES_LIMIT_NOTE,
+  MODULES_OFF_BADGE,
+  MODULES_UNAVAILABLE_BADGE,
+  modulesLimitNote,
+} from '../tools-copy'
 
 beforeEach(() => {
   state.rows = [
@@ -24,6 +37,7 @@ beforeEach(() => {
     { id: 'automatos.signals', name: 'Signals', description: 'Signal intake', state: 'off' },
     { id: 'automatos.executor', name: 'Executor', description: 'GitOps executor', state: 'not_allowed' },
   ]
+  state.agentMaxModules = undefined
   state.isLoading = false
   state.isError = false
 })
@@ -80,5 +94,26 @@ describe('AgentModulesSection', () => {
     render(<AgentModulesSection selectedIds={[]} onChange={vi.fn()} readOnly={false} isAuto />)
     expect(screen.getByTestId('agent-modules-empty')).toHaveTextContent(MODULES_EMPTY)
     expect(screen.getByTestId('agent-modules-auto-note')).toHaveTextContent(MODULES_AUTO_NOTE)
+  })
+
+  it('badges not_allowed saved modules as Unavailable instead of Switched off and keeps them removable', () => {
+    const onChange = vi.fn()
+    render(<AgentModulesSection selectedIds={['automatos.executor']} onChange={onChange} readOnly={false} />)
+    expect(screen.getByText(MODULES_UNAVAILABLE_BADGE)).toBeInTheDocument()
+    expect(screen.queryByText(MODULES_OFF_BADGE)).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Executor' }))
+    expect(onChange).toHaveBeenCalledWith([])
+  })
+
+  it('uses the server-configured agentMaxModules limit for toggle guards and limit note', () => {
+    state.agentMaxModules = 2
+    state.rows = [
+      { id: 'acme.a', name: 'Alpha', description: '', state: 'on' },
+      { id: 'acme.b', name: 'Beta', description: '', state: 'on' },
+      { id: 'acme.c', name: 'Gamma', description: '', state: 'on' },
+    ]
+    render(<AgentModulesSection selectedIds={['acme.a', 'acme.b']} onChange={vi.fn()} readOnly={false} />)
+    expect(screen.getByTestId('agent-modules-limit-note')).toHaveTextContent(modulesLimitNote(2))
+    expect(screen.getByRole('checkbox', { name: 'Gamma' })).toBeDisabled()
   })
 })

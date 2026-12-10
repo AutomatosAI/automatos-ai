@@ -42,7 +42,14 @@ def modules_named(configuration: Any) -> Tuple[str, ...]:
     return tuple(dict.fromkeys(mid for mid in raw if isinstance(mid, str) and is_module_id(mid)))
 
 
-def module_list_errors(configuration: Any) -> List[str]:
+def without_workspace_modules(configuration: Any) -> Any:
+    """Return ``configuration`` without workspace-specific ``modules`` grants (for cross-workspace cloning)."""
+    if not isinstance(configuration, Mapping) or CONFIG_KEY not in configuration:
+        return configuration
+    return {key: value for key, value in configuration.items() if key != CONFIG_KEY}
+
+
+def module_list_errors(configuration: Any, *, previous: Any = None) -> List[str]:
     """Shape errors (empty when valid) for ``configuration.modules``; absent or null means no modules."""
     raw = configuration.get(CONFIG_KEY) if isinstance(configuration, Mapping) else None
     if raw is None:
@@ -53,7 +60,9 @@ def module_list_errors(configuration: Any) -> List[str]:
     if any(not isinstance(mid, str) or not is_module_id(mid) for mid in raw):
         return [f"configuration.{CONFIG_KEY} must contain valid module ids (<namespace>.<slug>)"]
     if len(raw) > limit:
-        return [f"configuration.{CONFIG_KEY} may name at most {limit} modules"]
+        existing = frozenset(modules_named(previous))
+        if not existing or not set(raw).issubset(existing):
+            return [f"configuration.{CONFIG_KEY} may name at most {limit} modules"]
     return []
 
 
@@ -103,5 +112,6 @@ __all__ = [
     "max_modules_per_agent",
     "module_list_errors",
     "modules_named",
+    "without_workspace_modules",
     "workspace_module_errors",
 ]

@@ -8,5 +8,8 @@ export const MODULES_LOADING = 'Loading modules…'
 export const MODULES_LOAD_ERROR = 'Could not load workspace modules.'
 export const MODULES_AUTO_NOTE = 'Auto already works with every active module in this workspace.'
 export const MODULES_OFF_BADGE = 'Switched off'
+export const MODULES_UNAVAILABLE_BADGE = 'Unavailable'
 export const MODULES_LIMIT = 10
-export const MODULES_LIMIT_NOTE = `An agent can work with at most ${MODULES_LIMIT} modules.`
+export const modulesLimitNote = (limit: number = MODULES_LIMIT) =>
+  `An agent can work with at most ${limit} modules.`
+export const MODULES_LIMIT_NOTE = modulesLimitNote(MODULES_LIMIT)
