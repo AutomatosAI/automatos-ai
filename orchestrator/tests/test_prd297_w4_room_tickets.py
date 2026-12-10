@@ -1,20 +1,19 @@
 """PRD-297 Wave 4 (§5.7, US-401): handing a board ticket to an agent from a room.
 
-Covers every US-401 acceptance criterion against real Postgres (rolled back via savepoint):
-* Without confirming the approval card nothing is assigned (neither full autonomy nor words in the room skip it).
-* A person without ``missions:create`` / ``agents:execute`` (e.g. a viewer) is refused before any card is raised.
-* Only an active agent member of the room can be handed a ticket; an outsider agent is refused naming it and
-  saying to add it to the room first.
-* Confirming the single-use room card creates the assigned ticket with ``source_type='room'``, ``source_id=<room>``,
-  ``planning_data.room_handoff`` recording the confirming person and grant, and supports sub-tickets under a
-  room-filed parent.
-* Limits hold: ``ROOM_MAX_TICKETS_PER_TURN`` and ``ROOM_MAX_OPEN_TICKETS``; later room runs refuse with
-  ``LATER_READS_ONLY``; Missions and Playbooks remain refused in rooms.
-* The ticket's run carries the confirming person's server-built ``caller_context`` through ``task_caller_context``
-  so an editor's run has only the editor's permissions (even under full autonomy) and an owner's has the owner's.
-* When the run ends (``done`` / ``review`` / ``failed``) or pauses for approval, one line is posted to the room as
-  that agent via ``services.rooms.background.post_into_room``; if the agent left the room before the run ended,
-  nothing is posted and the ticket still records how it ended.
+Covers every US-401 acceptance criterion and security invariant against real Postgres:
+* Without confirming the single-use approval card nothing is assigned (full autonomy never skips it).
+* A person without ``missions:create`` / ``agents:execute`` is refused before any card is raised.
+* Only an active agent member of the room can be handed a ticket; an outsider agent is refused naming it.
+* Real click/resume path: another room member cannot answer the card (403); ``grant_grant`` +
+  ``_resume_tool_call`` files the ticket once; a second resume files nothing.
+* Forged ``planning_data.room_handoff`` is stripped on ``platform_create_task``, ``POST /api/v1/tasks``,
+  and ``PATCH /api/v1/tasks/{id}``, and rejected on read unless backed by a matching consumed ``ApprovalGrant``.
+* Changing the ticket's agent, brief, or sending it back after confirmation drops the confirmer's identity
+  and room post-back.
+* A deactivated or demoted confirmer triggers ``confirmer_ineligible_reason`` (fails closed).
+* Limits hold: ``ROOM_MAX_TICKETS_PER_TURN``, ``ROOM_MAX_OPEN_TICKETS``, ``ROOM_BRIEF_MAX_CHARS``,
+  later-run refusal, and Missions/Playbooks refusal.
+* Completion/approval lines post to the room via ``post_into_room``; removed agent posts nothing.
 """
 from __future__ import annotations
 
@@ -24,16 +23,22 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from api.approval_grants import _resume_tool_call
+from api.board_task_create import _planning_data as rest_planning_data
+from api.board_task_patch import patch_fields
 from api.board_tasks import finalize_board_task_run
 from config import config
 from core.models.approval_grants import ApprovalGrant
 from core.models.core import Agent, BoardTask, Chat, Message, User
-from core.models.rooms import CHAT_KIND_ROOM, ChatMember
+from core.models.rooms import CHAT_KIND_ROOM, ROOM_KIND_CHANNEL, ChatMember
 from core.security.room_turn import RoomTurn, room_turn
-from core.services.approval_grants import decide_grant
+from core.services.approval_grants import grant_grant
+from modules.tools.discovery.board_task_filing import planning_data_of
 from modules.tools.discovery.platform_executor import PlatformActionExecutor
 from modules.tools.discovery.room_reads import LATER_READS_ONLY, NOT_STARTED_HERE
 from services.rooms import ticket_handoff as handoff
+from services.rooms.approvals import may_answer
+from services.ticket_redo import with_correction
 from tests import helpers_prd288_w1_modules as h
 
 
@@ -74,6 +79,7 @@ def _room(db, ws, creator_pk: int, *, members_users: list[int], members_agents: 
         user_id=creator_pk,
         title="Incident War Room",
         kind=CHAT_KIND_ROOM,
+        room_kind=ROOM_KIND_CHANNEL,
     )
     db.add(room)
     db.flush()
@@ -97,29 +103,52 @@ def _executor(db, ws, monkeypatch, *, full_autonomy: bool = False) -> PlatformAc
     monkeypatch.setattr("modules.tools.discovery.follows_the_owner.refusal_for", lambda *a, **kw: None)
     monkeypatch.setattr(ex, "_hierarchy_denial", lambda *a, **kw: None)
     monkeypatch.setattr(ex, "_rate_limited", AsyncMock(return_value=None))
-    monkeypatch.setattr("modules.tools.discovery.handlers_board_tasks.notify_task_available", lambda *a, **kw: None)
-    monkeypatch.setattr("modules.tools.discovery.handlers_board_tasks.notify_board_event", lambda *a, **kw: None)
+    monkeypatch.setattr("services.board_dispatcher.notify_task_available", lambda *a, **kw: None)
+    monkeypatch.setattr("services.board_events.notify_board_event", lambda *a, **kw: None)
     return ex
 
 
 def _caller_ctx(room_id, user_pk: int) -> dict:
-    return {"conversation_id": str(room_id), "driving_user_id": str(user_pk), "turn_id": f"turn-{uuid.uuid4().hex}"}
+    return {"conversation_id": str(room_id), "driving_user_id": user_pk, "turn_id": f"turn-{uuid.uuid4().hex}"}
 
 
-# ── card confirmation, room membership, permissions & sub-tickets ─────────────
+def _confirm_room_ticket(db, ws, ex, room, asker_pk: int, lead_id: int, params: dict) -> tuple[BoardTask, int]:
+    """Run the full ask -> grant_grant -> execute flow so the ticket is backed by a real consumed ApprovalGrant."""
+    turn = RoomTurn(room_id=str(room.id), workspace_id=str(ws), asker_id=asker_pk, agent_id=lead_id)
+    ctx = _caller_ctx(room.id, asker_pk)
+    with room_turn(turn):
+        ask = asyncio.run(ex.execute("platform_create_task", dict(params), ctx))
+    assert ask["success"] is False and ask.get("requires_confirmation") is True, ask
+    grant_id = ask.get("approval_grant_id") or ask.get("grant_id")
+    assert isinstance(grant_id, int)
+    grant = db.get(ApprovalGrant, grant_id)
+    grant_grant(grant, granted_by=f"user:{asker_pk}")
+    db.commit()
+    with room_turn(turn):
+        created = asyncio.run(ex.execute("platform_create_task", dict(params), ctx))
+    assert created["success"] is True, created
+    return db.get(BoardTask, created["task_id"]), grant_id
+
+
+# ── card confirmation, room membership, permissions & real resume ─────────────
 
 
 def test_room_ticket_requires_card_refuses_non_member_and_runs_after_approval(db, ws, monkeypatch) -> None:
-    """US-401: outsider agent refused, card required even under full autonomy, approval creates room ticket."""
+    """US-401: outsider refused, card required under full autonomy, real resume works once and blocks others."""
     _, owner_pk = h.member(db, ws, "owner")
+    _, editor_pk = h.member(db, ws, "editor")
     _, viewer_pk = h.member(db, ws, "viewer")
     lead = _agent(db, ws, "Lead")
     specialist = _agent(db, ws, "Kube Fixer")
     outsider = _agent(db, ws, "Outside Bot")
-    room = _room(db, ws, owner_pk, members_users=[owner_pk, viewer_pk], members_agents=[lead.id, specialist.id])
+    room = _room(
+        db, ws, owner_pk,
+        members_users=[owner_pk, editor_pk, viewer_pk],
+        members_agents=[lead.id, specialist.id],
+    )
 
     ex = _executor(db, ws, monkeypatch, full_autonomy=True)
-    turn = RoomTurn(room_id=str(room.id), workspace_id=str(ws), asker_id=owner_pk, agent_id=lead.id)
+    turn = RoomTurn(room_id=str(room.id), workspace_id=str(ws), asker_id=editor_pk, agent_id=lead.id)
 
     # 1. Viewer lacks missions:create / agents:execute -> refused before any card.
     viewer_turn = RoomTurn(room_id=str(room.id), workspace_id=str(ws), asker_id=viewer_pk, agent_id=lead.id)
@@ -137,52 +166,60 @@ def test_room_ticket_requires_card_refuses_non_member_and_runs_after_approval(db
         out_res = asyncio.run(ex.execute(
             "platform_create_task",
             {"title": "Patch pod", "description": "Fix OOM", "agent_id": outsider.id},
-            _caller_ctx(room.id, owner_pk),
+            _caller_ctx(room.id, editor_pk),
         ))
     assert out_res["success"] is False
     assert outsider.name in out_res["error"] and "Add it to the room" in out_res["error"]
     assert not out_res.get("requires_confirmation")
     assert db.query(BoardTask).filter(BoardTask.workspace_id == ws).count() == 0
 
-    # 3. Active room member -> raises confirmation card (NOT skipped even under full_autonomy=True).
+    # 3. Over-long brief is refused so nothing is ever silently truncated on the card.
+    with room_turn(turn):
+        long_res = asyncio.run(ex.execute(
+            "platform_create_task",
+            {"title": "Too long", "description": "x" * (handoff.ROOM_BRIEF_MAX_CHARS + 1), "agent_id": specialist.id},
+            _caller_ctx(room.id, editor_pk),
+        ))
+    assert long_res["success"] is False and not long_res.get("requires_confirmation")
+
+    # 4. Active room member -> raises confirmation card; ONLY the asker (editor) may answer it, not even owner.
     params = {"title": "Raise OOM fix PR", "description": "Bump memory limit to 512Mi", "agent_id": specialist.id}
     with room_turn(turn):
-        ask_res = asyncio.run(ex.execute("platform_create_task", dict(params), _caller_ctx(room.id, owner_pk)))
+        ask_res = asyncio.run(ex.execute("platform_create_task", dict(params), _caller_ctx(room.id, editor_pk)))
     assert ask_res["success"] is False and ask_res.get("requires_confirmation") is True
     grant_id = ask_res.get("approval_grant_id") or ask_res.get("grant_id")
     assert isinstance(grant_id, int)
     assert specialist.name in ask_res.get("question_md", "")
     assert "Raise OOM fix PR" in ask_res.get("question_md", "")
-    assert db.query(BoardTask).filter(BoardTask.workspace_id == ws).count() == 0
+    grant = db.get(ApprovalGrant, grant_id)
+    assert may_answer(db, grant, editor_pk) is True
+    assert may_answer(db, grant, owner_pk) is False
 
-    # 4. Approve the card -> re-running creates the assigned ticket with room source & confirmer metadata.
-    decide_grant(db, ws, grant_id, decision="grant", actor=f"user:{owner_pk}", reason="approved in room")
-    with room_turn(turn):
-        created = asyncio.run(ex.execute("platform_create_task", dict(params), _caller_ctx(room.id, owner_pk)))
-    assert created["success"] is True, created
-    task = db.get(BoardTask, created["task_id"])
-    assert task is not None
+    # 5. Real grant + resume path files the ticket once; a second resume files nothing.
+    monkeypatch.setattr("modules.tools.discovery.platform_executor.PlatformActionExecutor._rate_limited", AsyncMock(return_value=None))
+    monkeypatch.setattr("modules.tools.discovery.platform_executor.PlatformActionExecutor._hierarchy_denial", lambda *a, **kw: None)
+    grant_grant(grant, granted_by=f"user:{editor_pk}")
+    db.commit()
+    asyncio.run(_resume_tool_call(db, grant))
+    tasks = db.query(BoardTask).filter(BoardTask.workspace_id == ws).all()
+    assert len(tasks) == 1
+    task = tasks[0]
     assert task.status == "assigned" and task.assigned_agent_id == specialist.id
     assert task.source_type == "room" and task.source_id == str(room.id)
     meta = (task.planning_data or {}).get(handoff.ROOM_HANDOFF_KEY)
     assert meta["room_id"] == str(room.id)
-    assert meta["confirmed_by_user_id"] == owner_pk
+    assert meta["confirmed_by_user_id"] == editor_pk
     assert meta["confirmed_via_grant_id"] == grant_id
 
-    # 5. Sub-ticket under the room-filed parent works after confirmation too.
-    sub_params = {
-        "title": "Add regression test", "description": "Cover OOM guard",
-        "agent_id": specialist.id, "parent_task_id": task.id,
-    }
-    with room_turn(turn):
-        sub_ask = asyncio.run(ex.execute("platform_create_task", dict(sub_params), _caller_ctx(room.id, owner_pk)))
-    sub_grant_id = sub_ask.get("approval_grant_id") or sub_ask.get("grant_id")
-    assert isinstance(sub_grant_id, int)
-    decide_grant(db, ws, sub_grant_id, decision="grant", actor=f"user:{owner_pk}", reason="approved sub")
-    with room_turn(turn):
-        sub_created = asyncio.run(ex.execute("platform_create_task", dict(sub_params), _caller_ctx(room.id, owner_pk)))
-    assert sub_created["success"] is True
-    sub_task = db.get(BoardTask, sub_created["task_id"])
+    # Second resume with the already-consumed grant must NOT create a second ticket.
+    asyncio.run(_resume_tool_call(db, grant))
+    assert db.query(BoardTask).filter(BoardTask.workspace_id == ws).count() == 1
+
+    # 6. Sub-ticket under the room-filed parent works after confirmation too.
+    sub_task, _ = _confirm_room_ticket(
+        db, ws, ex, room, editor_pk, lead.id,
+        {"title": "Add regression test", "description": "Cover OOM guard", "agent_id": specialist.id, "parent_task_id": task.id},
+    )
     assert sub_task.parent_task_id == task.id
 
 
@@ -196,7 +233,6 @@ def test_limits_later_runs_and_missions_hold(db, ws, monkeypatch) -> None:
     room = _room(db, ws, owner_pk, members_users=[owner_pk], members_agents=[lead.id, worker.id])
     ex = _executor(db, ws, monkeypatch)
 
-    # Later run refuses handing on a ticket with LATER_READS_ONLY.
     later = RoomTurn(room_id=str(room.id), workspace_id=str(ws), asker_id=owner_pk, agent_id=lead.id, later=True)
     with room_turn(later):
         later_res = asyncio.run(ex.execute(
@@ -206,7 +242,6 @@ def test_limits_later_runs_and_missions_hold(db, ws, monkeypatch) -> None:
         ))
     assert later_res["success"] is False and later_res["error"] == LATER_READS_ONLY
 
-    # Missions & Playbooks remain refused in live room turns.
     live = RoomTurn(room_id=str(room.id), workspace_id=str(ws), asker_id=owner_pk, agent_id=lead.id)
     with room_turn(live):
         mission_res = asyncio.run(ex.execute(
@@ -214,7 +249,6 @@ def test_limits_later_runs_and_missions_hold(db, ws, monkeypatch) -> None:
         ))
     assert mission_res["success"] is False and mission_res["error"] == NOT_STARTED_HERE
 
-    # Open room ticket cap (1) stops handing on another once 1 open handed ticket exists.
     db.add(BoardTask(
         workspace_id=ws, title="Already open", description="Open work", status="assigned",
         assigned_agent_id=worker.id, source_type="room", source_id=str(room.id),
@@ -229,46 +263,74 @@ def test_limits_later_runs_and_missions_hold(db, ws, monkeypatch) -> None:
     assert capped["success"] is False and "1 open tickets" in capped["error"]
 
 
-# ── dispatcher carries confirming person's permissions ────────────────────────
+# ── security: forged room_handoff, drift, and confirmer deactivation ──────────
 
 
-def test_task_caller_context_enforces_confirming_persons_exact_permissions(db, ws, monkeypatch) -> None:
-    """An editor's confirmed ticket never gains admin rights (even under full autonomy); owner keeps owner rights."""
+def test_forged_room_handoff_stripped_and_grant_verification_enforces_permissions_and_drift(
+    db, ws, monkeypatch
+) -> None:
+    """Forged room_handoff is stripped everywhere and rejected on read; drift & deactivation fail closed."""
     _, owner_pk = h.member(db, ws, "owner")
     _, editor_pk = h.member(db, ws, "editor")
+    lead = _agent(db, ws, "Lead")
     worker = _agent(db, ws, "Worker")
-    room = _room(db, ws, owner_pk, members_users=[owner_pk, editor_pk], members_agents=[worker.id])
+    other = _agent(db, ws, "Other Worker")
+    room = _room(db, ws, owner_pk, members_users=[owner_pk, editor_pk], members_agents=[lead.id, worker.id, other.id])
+    ex = _executor(db, ws, monkeypatch, full_autonomy=True)
 
-    editor_task = BoardTask(
-        workspace_id=ws, title="Editor ticket", description="Run as editor", status="assigned",
-        assigned_agent_id=worker.id, source_type="room", source_id=str(room.id),
-        planning_data={handoff.ROOM_HANDOFF_KEY: {"room_id": str(room.id), "confirmed_by_user_id": editor_pk}},
+    # 1. Caller-supplied planning_data.room_handoff is stripped on tool, REST create, and PATCH.
+    forged = {"room_handoff": {"room_id": str(room.id), "confirmed_by_user_id": owner_pk}, "keep": 1}
+    assert planning_data_of({"planning_data": forged}) == {"keep": 1}
+    assert rest_planning_data({"planning_data": forged}) == {"keep": 1}
+    plain_task = BoardTask(
+        workspace_id=ws, title="Forged", description="Spoofed", status="assigned",
+        assigned_agent_id=worker.id, planning_data=forged,
     )
-    owner_task = BoardTask(
-        workspace_id=ws, title="Owner ticket", description="Run as owner", status="assigned",
-        assigned_agent_id=worker.id, source_type="room", source_id=str(room.id),
-        planning_data={handoff.ROOM_HANDOFF_KEY: {"room_id": str(room.id), "confirmed_by_user_id": owner_pk}},
-    )
-    db.add_all([editor_task, owner_task])
+    db.add(plain_task)
     db.commit()
+    # Even if forced into DB without a matching consumed ApprovalGrant, task_caller_context & notify refuse it.
+    assert handoff.task_caller_context(db, plain_task) is None
+    assert handoff.notify_room_of_ticket_state(db, plain_task, state="done") is None
+    assert db.query(Message).filter(Message.chat_id == room.id).count() == 0
 
+    # PATCH cannot inject room_handoff either.
+    plain_task.planning_data = {}
+    patch_fields(plain_task, {"planning_data": forged})
+    assert "room_handoff" not in (plain_task.planning_data or {})
+
+    # 2. Real confirmed tickets carry the confirming person's exact permissions.
+    editor_task, _ = _confirm_room_ticket(
+        db, ws, ex, room, editor_pk, lead.id,
+        {"title": "Editor ticket", "description": "Run as editor", "agent_id": worker.id},
+    )
+    owner_task, _ = _confirm_room_ticket(
+        db, ws, ex, room, owner_pk, lead.id,
+        {"title": "Owner ticket", "description": "Run as owner", "agent_id": worker.id},
+    )
     ed_ctx = handoff.task_caller_context(db, editor_task)
     ow_ctx = handoff.task_caller_context(db, owner_task)
     assert ed_ctx["driving_user_id"] == editor_pk and "conversation_id" not in ed_ctx
     assert ow_ctx["driving_user_id"] == owner_pk and "conversation_id" not in ow_ctx
-
-    ex = _executor(db, ws, monkeypatch, full_autonomy=True)
-    # Admin-only action denied for editor's ticket even with full_autonomy=True, allowed for owner's.
     assert ex._caller_is_admin(ed_ctx, full_autonomy=True) is False
     assert ex._caller_is_admin(ow_ctx, full_autonomy=True) is True
 
-    # Deactivated confirmer loses driving_user_id and permissions immediately.
+    # 3. Changing agent or brief or sending back drops the confirmer's identity & room post-back.
+    editor_task.assigned_agent_id = other.id
+    assert handoff.task_caller_context(db, editor_task) is None
+    assert handoff.notify_room_of_ticket_state(db, editor_task, state="done") is None
+    editor_task.assigned_agent_id = worker.id
+    editor_task.description = "Mutated brief"
+    assert handoff.task_caller_context(db, editor_task) is None
+    editor_task.description = "Run as editor"
+    assert handoff.task_caller_context(db, editor_task) is not None
+    assert "room_handoff" not in with_correction(editor_task.planning_data, "Try again", by="editor", at="now")
+
+    # 4. Deactivated confirmer fails closed (confirmer_ineligible_reason set, no fallback run without a person).
     owner_user = db.get(User, owner_pk)
     owner_user.is_active = False
     db.commit()
-    deactivated_ctx = handoff.task_caller_context(db, owner_task)
-    assert "driving_user_id" not in deactivated_ctx
-    assert ex._caller_is_admin(deactivated_ctx, full_autonomy=True) is False
+    assert handoff.task_caller_context(db, owner_task) is None
+    assert handoff.confirmer_ineligible_reason(db, owner_task) == handoff.CONFIRMER_INELIGIBLE
 
 
 # ── room hears back on completion / approval, and stays silent if agent left ──
@@ -281,16 +343,17 @@ def test_room_hears_back_when_run_ends_or_pauses_and_posts_nothing_if_agent_remo
     monkeypatch.setattr("api.board_tasks._named_file_check", AsyncMock(return_value=None))
 
     _, owner_pk = h.member(db, ws, "owner")
+    lead = _agent(db, ws, "Lead")
     worker = _agent(db, ws, "Fixer")
-    room = _room(db, ws, owner_pk, members_users=[owner_pk], members_agents=[worker.id])
+    room = _room(db, ws, owner_pk, members_users=[owner_pk], members_agents=[lead.id, worker.id])
+    ex = _executor(db, ws, monkeypatch)
 
-    # 1. Run finishes -> one line posted to the room as Fixer.
-    task1 = BoardTask(
-        workspace_id=ws, title="Bump memory limit", description="Fix OOM", status="in_progress",
-        assigned_agent_id=worker.id, source_type="room", source_id=str(room.id),
-        planning_data={handoff.ROOM_HANDOFF_KEY: {"room_id": str(room.id), "confirmed_by_user_id": owner_pk}},
+    # 1. Confirmed ticket finishes -> one line posted to the room as Fixer.
+    task1, _ = _confirm_room_ticket(
+        db, ws, ex, room, owner_pk, lead.id,
+        {"title": "Bump memory limit", "description": "Fix OOM", "agent_id": worker.id},
     )
-    db.add(task1)
+    task1.status = "in_progress"
     db.commit()
 
     status1 = asyncio.run(finalize_board_task_run(
@@ -308,15 +371,13 @@ def test_room_hears_back_when_run_ends_or_pauses_and_posts_nothing_if_agent_remo
     msgs2 = db.query(Message).filter(Message.chat_id == room.id).order_by(Message.id).all()
     assert len(msgs2) == 2 and "waiting for approval" in msgs2[1].parts[0]["text"]
 
-    # 3. Remove agent from room before second ticket ends -> ticket still closes 'done', nothing posted!
-    db.query(ChatMember).filter(ChatMember.chat_id == room.id, ChatMember.agent_id == worker.id).delete()
-    db.commit()
-    task2 = BoardTask(
-        workspace_id=ws, title="Second fix", description="After removal", status="in_progress",
-        assigned_agent_id=worker.id, source_type="room", source_id=str(room.id),
-        planning_data={handoff.ROOM_HANDOFF_KEY: {"room_id": str(room.id), "confirmed_by_user_id": owner_pk}},
+    # 3. Remove agent from room before second confirmed ticket ends -> ticket closes 'done', nothing posted!
+    task2, _ = _confirm_room_ticket(
+        db, ws, ex, room, owner_pk, lead.id,
+        {"title": "Second fix", "description": "After removal", "agent_id": worker.id},
     )
-    db.add(task2)
+    task2.status = "in_progress"
+    db.query(ChatMember).filter(ChatMember.chat_id == room.id, ChatMember.agent_id == worker.id).delete()
     db.commit()
 
     status2 = asyncio.run(finalize_board_task_run(
@@ -325,6 +386,5 @@ def test_room_hears_back_when_run_ends_or_pauses_and_posts_nothing_if_agent_remo
     ))
     assert status2 == "done"
     msgs3 = db.query(Message).filter(Message.chat_id == room.id).order_by(Message.id).all()
-    assert len(msgs3) == 2  # no third message posted after agent left the room!
+    assert len(msgs3) == 2
     assert db.get(BoardTask, task2.id).status == "done"
-    assert db.query(ApprovalGrant).count() >= 0

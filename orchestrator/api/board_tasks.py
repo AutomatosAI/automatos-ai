@@ -1949,13 +1949,28 @@ def _launch_task_execution(
 
             from modules.agents.factory.agent_factory import AgentFactory
             from services.draft_guides import guides_for_draft
-            from services.rooms.ticket_handoff import task_caller_context
+            from services.rooms.ticket_handoff import (
+                confirmer_ineligible_reason,
+                notify_room_of_ticket_state,
+                task_caller_context,
+            )
+
+            task_row = db.get(BoardTask, task_id)
+            ineligible = confirmer_ineligible_reason(db, task_row)
+            if ineligible is not None and task_row is not None:
+                task_row.status = "failed"
+                task_row.result = ineligible
+                db.commit()
+                notify_room_of_ticket_state(db, task_row, state="failed", detail=ineligible)
+                heartbeat.cancel()
+                db.close()
+                return
 
             # F201: a draft for a customer is written from the workspace's guides.
             run_prompt = await guides_for_draft(db, workspace_id, agent_id, prompt)
             resolved_caller = caller_context
             if resolved_caller is None:
-                resolved_caller = task_caller_context(db, db.get(BoardTask, task_id))
+                resolved_caller = task_caller_context(db, task_row)
             run_context: Dict[str, Any] = {
                 "source": "board_task",
                 "task_id": task_id,

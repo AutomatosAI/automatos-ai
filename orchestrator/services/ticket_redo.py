@@ -186,8 +186,8 @@ NOW_STATUS = "It is now {status}."
 
 def with_correction(planning_data: Any, note: str, *, by: str, at: str) -> Dict[str, Any]:
     """``planning_data`` with ``note`` added to the ticket's corrections (rebuilt,
-    never mutated in place)."""
-    data = dict(planning_data) if isinstance(planning_data, dict) else {}
+    never mutated in place). Clears any prior room_handoff since the brief was changed."""
+    data = {k: v for k, v in (planning_data or {}).items() if k != "room_handoff"} if isinstance(planning_data, dict) else {}
     corrections = list(data.get("owner_corrections") or [])
     corrections.append({"note": note, "by": by, "at": at})
     data["owner_corrections"] = corrections[-MAX_CORRECTIONS_KEPT:]
@@ -196,8 +196,8 @@ def with_correction(planning_data: Any, note: str, *, by: str, at: str) -> Dict[
 
 def with_new_brief(planning_data: Any, old_description: Optional[str], *, by: str, at: str) -> Dict[str, Any]:
     """``planning_data`` with the brief being replaced kept in ``previous_briefs``
-    (rebuilt, never mutated in place), so a re-brief loses nothing."""
-    data = dict(planning_data) if isinstance(planning_data, dict) else {}
+    (rebuilt, never mutated in place), so a re-brief loses nothing. Clears any prior room_handoff."""
+    data = {k: v for k, v in (planning_data or {}).items() if k != "room_handoff"} if isinstance(planning_data, dict) else {}
     briefs = list(data.get("previous_briefs") or [])
     briefs.append({"description": old_description or "", "by": by, "at": at})
     data["previous_briefs"] = briefs[-PREVIOUS_BRIEFS_KEPT:]

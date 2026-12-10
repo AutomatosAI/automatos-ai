@@ -41,9 +41,10 @@ def review_mode_or_refusal(params: Dict[str, Any]) -> Tuple[Optional[str], Optio
 
 
 def planning_data_of(params: Dict[str, Any]) -> Any:
-    """The new card's planning data: the one given, or its approval action alone."""
-    # Build planning_data if approval_action or other planning fields provided
-    planning_data = params.get("planning_data")
+    """The new card's planning data: the one given (minus server-only keys), or its approval action alone."""
+    from services.rooms.ticket_handoff import strip_room_handoff
+
+    planning_data = strip_room_handoff(params.get("planning_data"))
     if not planning_data and params.get("approval_action"):
         planning_data = {"approval_action": params["approval_action"]}
     return planning_data

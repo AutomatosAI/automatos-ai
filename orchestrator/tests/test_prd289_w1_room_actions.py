@@ -264,9 +264,13 @@ def test_room_refuses_board_task_params_that_start_work_on_real_postgres(world, 
     executor = _executor(world)
     ctx = _context(world.room, world.ed)
 
-    refused_calls = [
+    # PRD-297 Wave 4: assigning a ticket on create in a live room raises a confirmation card (never runs
+    # unconfirmed and never wakes the dispatcher or launches an agent).
+    gated_creates = [
         ("platform_create_task", {"title": "Assigned", "description": "Starts work", "agent_id": world.scout}),
         ("platform_create_task", {"title": "Assigned", "description": "Starts work", "assigned_agent_name": "Scout"}),
+    ]
+    refused_calls = [
         ("platform_update_task", {"task_id": worked.id, "agent_id": world.scout}),
         ("platform_update_task", {"task_id": worked.id, "agent_name": "Scout"}),
         ("platform_update_task", {"task_id": worked.id, "status": "in_progress"}),
@@ -285,6 +289,9 @@ def test_room_refuses_board_task_params_that_start_work_on_real_postgres(world, 
         ("platform_create_task", {"title": "Under", "description": "Another's", "parent_task_id": worked.id}),
     ]
     with room_turn(_mark(world, world.ed)):
+        for action, params in gated_creates:
+            out = asyncio.run(executor.execute(action, dict(params), ctx))
+            assert out["success"] is False and out.get("requires_confirmation") is True, (action, params, out)
         for action, params in refused_calls:
             out = asyncio.run(executor.execute(action, dict(params), ctx))
             assert out["success"] is False, (action, params, out)

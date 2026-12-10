@@ -183,12 +183,13 @@ def _named(body: Dict[str, Any], field: str, allowed: Any, default: str) -> str:
 
 
 def _planning_data(body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """The ticket's planning data: an object, or none. Anything else is a 422: the
-    board reads it as an object wherever it shows the ticket (services/ticket_redo)."""
+    """The ticket's planning data: an object (stripped of server-only keys), or none."""
+    from services.rooms.ticket_handoff import strip_room_handoff
+
     planning_data = body.get("planning_data")
     if planning_data is not None and not isinstance(planning_data, dict):
         raise HTTPException(status_code=422, detail="planning_data must be an object, or null")
-    return planning_data
+    return strip_room_handoff(planning_data)
 
 
 def _no_finished_start(requested: Any, planning_data: Optional[Dict[str, Any]]) -> None:

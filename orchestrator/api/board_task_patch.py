@@ -122,9 +122,21 @@ def patch_fields(task: BoardTask, body: Dict[str, Any]) -> None:
         task.review_feedback = str(feedback)[:bt.MAX_REVIEW_FEEDBACK_CHARS] if feedback else None
     if "title" in body:
         task.title = bt._text_of(body["title"], "title")
+    from services.rooms.ticket_handoff import ROOM_HANDOFF_KEY, strip_room_handoff
+
     for field in FIELDS_AS_SENT:
         if field in body:
-            setattr(task, field, body[field])
+            value = body[field]
+            if field == "planning_data":
+                value = strip_room_handoff(value)
+                existing_handoff = (
+                    (task.planning_data or {}).get(ROOM_HANDOFF_KEY)
+                    if isinstance(task.planning_data, dict)
+                    else None
+                )
+                if existing_handoff is not None and isinstance(value, dict):
+                    value = {**value, ROOM_HANDOFF_KEY: existing_handoff}
+            setattr(task, field, value)
     if body.get("note"):
         add_operator_note(task, body["note"])
 
