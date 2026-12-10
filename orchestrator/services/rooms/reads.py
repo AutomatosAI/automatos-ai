@@ -112,7 +112,16 @@ def rooms_of(db: Any, workspace_id: Any, user_id: int, limit: int,
 
 def room_detail(db: Any, room: Any, my_role: Optional[str], my_muted: bool = False) -> Dict[str, Any]:
     """``room`` with its shown members, as the caller sees it (``my_muted``: their membership is muted)."""
-    return room_view(room, room_roster(db, room), my_role, my_muted, kind_label=kind_label(db, room.room_kind))
+    from services.rooms.ticket_rooms import linked_task_for_room
+
+    return room_view(
+        room,
+        room_roster(db, room),
+        my_role,
+        my_muted,
+        kind_label=kind_label(db, room.room_kind),
+        linked_task=linked_task_for_room(db, room),
+    )
 
 
 def _anchor(db: Any, room: Any, before: Any) -> Any:

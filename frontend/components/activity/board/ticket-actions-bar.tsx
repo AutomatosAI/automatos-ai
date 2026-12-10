@@ -7,15 +7,20 @@
  * PRE-11: an approved ticket's answer can be added to Knowledge, and removed.
  */
 
+import { useState } from 'react'
 import Link from 'next/link'
 import { formatDistanceToNow } from 'date-fns'
-import { MessagesSquare, Target, XCircle } from 'lucide-react'
+import { Hash, MessagesSquare, Target, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { discussHref } from '@/lib/discussion'
+import { roomHref } from '@/lib/rooms/links'
+import { mayCreateRooms } from '@/lib/rooms/permissions'
 import { missionHref } from '@/lib/ticket-links'
 import type { BoardTask } from '@/types/board'
 import { useCanAct } from '@/components/command-center/use-can-act'
 import { CardKnowledgeButton, offersKnowledge } from './card-knowledge-button'
+import { OpenTicketRoomDialog } from './open-ticket-room-dialog'
 import { canAssign, canCancel, isMissionTicket, whoStopped } from './ticket-actions'
 import { useAgentChoices, useTicketActions } from './ticket-actions-menu'
 
@@ -33,6 +38,7 @@ export function TicketActionsBar({ task }: { task: BoardTask }) {
           </Link>
         )}
         <DiscussLink task={task} />
+        <TicketRoomControl task={task} />
         {offersKnowledge(task) && <CardKnowledgeButton task={task} />}
       </div>
     )
@@ -62,8 +68,55 @@ export function TicketActionsBar({ task }: { task: BoardTask }) {
         </Button>
       )}
       <DiscussLink task={task} />
+      <TicketRoomControl task={task} />
       {offersKnowledge(task) && <CardKnowledgeButton task={task} />}
     </div>
+  )
+}
+
+/** PRD-297 Wave 5 (US-501): open a room from this ticket, or jump to the room already linked to it. */
+export function TicketRoomControl({ task }: { task: BoardTask }) {
+  const workspaceCtx = useWorkspaceOptional()
+  const [open, setOpen] = useState(false)
+
+  if (task.linked_room) {
+    return (
+      <Link
+        href={roomHref(task.linked_room.id) as any}
+        className="inline-flex h-8 max-w-[240px] items-center gap-1.5 rounded-md border border-border px-3 text-xs text-foreground hover:bg-secondary/60"
+        title={task.linked_room.title}
+        data-testid="linked-room-link"
+      >
+        <Hash className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">{task.linked_room.title}</span>
+      </Link>
+    )
+  }
+
+  const roomsOn = workspaceCtx?.workspace?.rooms === true
+  const canOpen = roomsOn && mayCreateRooms(workspaceCtx?.workspace?.role)
+  if (!canOpen) return null
+
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-8 text-xs"
+        onClick={() => setOpen(true)}
+        data-testid="open-room-button"
+      >
+        <Hash className="w-3.5 h-3.5 mr-1.5" /> Open a room
+      </Button>
+      {open && (
+        <OpenTicketRoomDialog
+          task={task}
+          open={open}
+          onOpenChange={setOpen}
+          workspaceId={workspaceCtx?.workspace?.id ?? null}
+        />
+      )}
+    </>
   )
 }
 

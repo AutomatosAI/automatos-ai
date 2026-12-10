@@ -7,6 +7,7 @@
  * `MuteToggle`, beside Members).
  */
 import { useState } from 'react'
+import Link from 'next/link'
 import { ArrowLeft, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/shared'
@@ -18,6 +19,7 @@ import { roomKindLabel } from '@/lib/rooms/kinds'
 import { roomErrorMessage } from '@/lib/rooms/errors'
 import type { RoomAbilities } from '@/lib/rooms/permissions'
 import type { Room } from '@/lib/rooms/types'
+import { ticketHref } from '@/lib/ticket-links'
 import { MembersDialog } from './members-dialog'
 import { MuteToggle } from './mute-toggle'
 import { RenameRoomDialog } from './rename-room-dialog'
@@ -63,7 +65,23 @@ export function RoomHeader({ room, abilities, me, workspaceId, onBack, onChanged
       )}
       <div className="min-w-0 flex-1">
         <h2 className="truncate text-base font-semibold text-foreground">{room.title}</h2>
-        <p className="text-xs text-muted-foreground">{`${room.peopleCount} people · ${room.agentCount} agents`}</p>
+        <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="shrink-0">{`${room.peopleCount} people · ${room.agentCount} agents`}</span>
+          {room.linked_task && (
+            <>
+              <span aria-hidden className="shrink-0">·</span>
+              <Link
+                href={ticketHref(room.linked_task.id) as any}
+                className="inline-flex min-w-0 items-center gap-1 underline-offset-2 hover:text-foreground hover:underline"
+                title={room.linked_task.title}
+                data-testid="linked-task-link"
+              >
+                <span className="shrink-0 font-mono">{room.linked_task.number ?? `#${room.linked_task.id}`}</span>
+                <span className="truncate">{room.linked_task.title}</span>
+              </Link>
+            </>
+          )}
+        </p>
       </div>
       <Badge variant="secondary">{roomKindLabel(room)}</Badge>
       {room.myRole != null && <MuteToggle room={room} onChanged={onChanged} />}

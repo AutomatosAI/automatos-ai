@@ -32,8 +32,10 @@ from sqlalchemy import event, inspect, text
 from core.models.core import BoardTask
 
 PULL_REQUEST_KEY = "pull_request"
+# PRD-297 Wave 5 (US-501): the room opened from this ticket, written by services.rooms.ticket_rooms.
+LINKED_ROOM_KEY = "linked_room_id"
 # The keys whose stored value wins over a whole-document write: each has one writer, a single statement.
-KEPT_KEYS = (PULL_REQUEST_KEY,)
+KEPT_KEYS = (PULL_REQUEST_KEY, LINKED_ROOM_KEY)
 POSTGRES = "postgresql"
 
 _STORED_UNDER_LOCK = text(

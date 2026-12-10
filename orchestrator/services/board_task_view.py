@@ -37,7 +37,7 @@ def board_dict(task: BoardTask, number: Optional[str] = None) -> Dict[str, Any]:
 
 
 def enrich_with_agents(tasks: List[BoardTask], db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
-    """Join agent info onto task dicts, and (PRE-11) each card's
+    """Join agent info, linked room (PRD-297 W5), and (PRE-11) each card's
     ``knowledge_document_id``: the owner's copy of its answer, or None.
 
     Agents are resolved within ``workspace_id`` only: a task whose
@@ -45,9 +45,15 @@ def enrich_with_agents(tasks: List[BoardTask], db: Session, workspace_id: Any) -
     block rather than leaking that agent's name/icon (defense-in-depth tenant
     isolation — board reads are now reachable by per-workspace SDK keys).
     """
+    from services.rooms.ticket_rooms import linked_rooms_for_tasks
+
     numbers = ticket_numbers(db, workspace_id, tasks)
     agents = _workspace_agents(db, workspace_id, tasks)
-    shown = [_with_agent(board_dict(t, numbers.get(t.id)), agents.get(t.assigned_agent_id)) for t in tasks]
+    rooms = linked_rooms_for_tasks(db, workspace_id, tasks)
+    shown = [
+        {**_with_agent(board_dict(t, numbers.get(t.id)), agents.get(t.assigned_agent_id)), "linked_room": rooms.get(t.id)}
+        for t in tasks
+    ]
     return with_knowledge_ids(db, workspace_id, shown, CARD_TAG)
 
 

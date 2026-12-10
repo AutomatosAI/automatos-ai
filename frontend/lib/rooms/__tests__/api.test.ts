@@ -9,9 +9,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const get = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/api-client', () => ({ apiClient: { get } }))
+const post = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/api-client', () => ({ apiClient: { get, post } }))
 
-import { AGENT_ASKS_PATH, AGENT_REPLIES_PATH, listAgentAsks, listAgentReplies, listAgentRooms, type AgentRepliesPage } from '../api'
+import {
+  AGENT_ASKS_PATH,
+  AGENT_REPLIES_PATH,
+  listAgentAsks,
+  listAgentReplies,
+  listAgentRooms,
+  openRoomFromTicket,
+  ticketRoomPath,
+  type AgentRepliesPage,
+} from '../api'
 import type { AgentAsksPage, RoomSummary } from '../types'
 
 const PAGE: AgentAsksPage = {
@@ -28,7 +38,10 @@ const PAGE: AgentAsksPage = {
   nextBefore: 'a1',
 }
 
-afterEach(() => get.mockReset())
+afterEach(() => {
+  get.mockReset()
+  post.mockReset()
+})
 
 describe('listAgentAsks', () => {
   it('asks for one agent’s asks', async () => {
@@ -98,5 +111,14 @@ describe('listAgentRooms', () => {
     await expect(listAgentRooms(7)).resolves.toEqual([])
     get.mockResolvedValue(undefined)
     await expect(listAgentRooms(7)).resolves.toEqual([])
+  })
+})
+
+describe('openRoomFromTicket (PRD-297 US-501)', () => {
+  it('posts to /api/v1/tasks/{id}/room with the chosen room kind', async () => {
+    post.mockResolvedValue({ id: 'room-1', roomKind: 'acme.cases/triage' })
+    expect(ticketRoomPath(42)).toBe('/api/v1/tasks/42/room')
+    await openRoomFromTicket(42, { roomKind: 'acme.cases/triage' })
+    expect(post).toHaveBeenCalledWith('/api/v1/tasks/42/room', { roomKind: 'acme.cases/triage' })
   })
 })

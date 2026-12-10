@@ -3815,6 +3815,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/tasks/{task_id}/room"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/tasks/{task_id}/run-now"
     },
     {

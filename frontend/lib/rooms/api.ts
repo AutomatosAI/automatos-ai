@@ -10,6 +10,8 @@ import type {
   CreatedRoom,
   MemberType,
   NewRoomMember,
+  OpenTicketRoomInput,
+  OpenedTicketRoom,
   Room,
   RoomKindCrewDetail,
   RoomKindOption,
@@ -66,6 +68,20 @@ export function createRoom(input: CreateRoomInput): Promise<CreatedRoom> {
   if (input.agentIds !== undefined) body.agentIds = input.agentIds
   if (input.includeAuto !== undefined) body.includeAuto = input.includeAuto
   return apiClient.post<CreatedRoom>(ROOMS_PATH, body)
+}
+
+/** PRD-297 Wave 5 (US-501) — path to open a room from a board ticket. */
+export function ticketRoomPath(taskId: string | number): string {
+  return `/api/v1/tasks/${encodeURIComponent(String(taskId))}/room`
+}
+
+/** PRD-297 Wave 5 (US-501) — open a room of a chosen kind from a board ticket. */
+export function openRoomFromTicket(taskId: string | number, input: OpenTicketRoomInput): Promise<OpenedTicketRoom> {
+  const body: Record<string, unknown> = { roomKind: input.roomKind }
+  if (input.title !== undefined && input.title.trim()) body.title = input.title.trim()
+  if (input.agentIds !== undefined) body.agentIds = input.agentIds
+  if (input.includeAuto !== undefined) body.includeAuto = input.includeAuto
+  return apiClient.post<OpenedTicketRoom>(ticketRoomPath(taskId), body)
 }
 
 /** PRD-290 §5.4 / PRD-297 §5.6 — the kinds a room can be made of here: core's, then those of the modules on in the workspace. */

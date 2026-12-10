@@ -12,6 +12,14 @@ export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low'
 
 export type ReviewMode = 'human' | 'llm' | 'auto'
 
+/** PRD-297 Wave 5 (US-501): the room opened from this ticket, if any. */
+export interface LinkedRoom {
+  readonly id: string
+  readonly title: string
+  readonly room_kind: string
+  readonly room_kind_label?: string | null
+}
+
 /** PRD-268 §6.11.1 (US-C17b): a ticket carries where it stands, what happens next and what Try again does (RowStatus). */
 export interface BoardTask extends RowStatus {
   id: string
@@ -69,6 +77,8 @@ export interface BoardTask extends RowStatus {
   knowledge_document_id?: number | null
   /** Ticket PR fields: the pull request its session reported (lib/ticket-pull-request.ts), or null. */
   pull_request?: TicketPullRequest | null
+  /** PRD-297 Wave 5 (US-501): the room opened from this ticket, or null. */
+  linked_room?: LinkedRoom | null
 }
 
 export interface BoardColumn {
