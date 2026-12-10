@@ -6,19 +6,19 @@ as ``output_preview``, and there is no ``output`` key. The quality, learning and
 memory services read ``output``, so for every completed step they found no
 answer: completeness never rose above 0.7, step utilisation was always 0, every
 completed step was recorded as "completed but produced no output", and a step's
-remembered fact never said what the step produced. Auto's run summary in
-``get_playbook_execution`` read the same missing key.
+remembered fact never said what the step produced.
 
 They now read the answer through one reader
 (``core.playbook_review_gate.stored_answer``): ``output_preview``, else
 ``output`` (a result stored as the run built it, such as a skipped step's).
 The stored results below come from the run's own compact builder.
+
+Auto's run summary (``get_playbook_execution``) built its own step previews from
+the same missing key. Its results wrapper has replaced them with the stored
+previews since F321, so that loop is deleted; ``test_f321_a…`` holds the reply.
 """
 from __future__ import annotations
 
-import asyncio
-import inspect
-import uuid
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
 
@@ -34,17 +34,6 @@ def _stored(order, output, status="completed", **extra):
     """A step result as the run stores it."""
     return rex._build_compact_step_result({"order": order, "agent_id": 7, "agent_name": "WRITER",
                                            "status": status, "output": output, "retries": 0, **extra})
-
-
-class _Rows:
-    def __init__(self, row):
-        self._row = row
-
-    def filter(self, *args, **kwargs):
-        return self
-
-    def first(self):
-        return self._row
 
 
 # ── the reader ──────────────────────────────────────────────────────────────
@@ -118,16 +107,3 @@ def test_a_steps_remembered_fact_says_what_it_produced():
 
     assert [r["scope"] for r in records] == ["playbook", "step"]
     assert f"The step produced: {ANSWER}" in records[1]["fact"]
-
-
-# ── Auto's run summary ──────────────────────────────────────────────────────
-
-def test_autos_run_summary_reads_each_steps_stored_answer():
-    from modules.tools.discovery.handlers_playbooks import get_playbook_execution
-
-    run = NS(execution_id="exec-1", recipe_id=1, status="completed", started_at=None, completed_at=None,
-             error_message=None, current_step=2, step_results=[_stored(1, ANSWER), _stored(2, "x" * 250)])
-    summarise = inspect.unwrap(get_playbook_execution)        # the handler under its card and results wrappers
-    got = asyncio.run(summarise(NS(query=lambda model: _Rows(run)), uuid.uuid4(), {"execution_id": "exec-1"}))
-
-    assert [s["output_preview"] for s in got["execution"]["step_results"]] == [ANSWER, "x" * 200]

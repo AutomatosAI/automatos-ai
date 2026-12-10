@@ -4,7 +4,6 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
-from core.playbook_review_gate import stored_answer
 from modules.tools.discovery.card_numbers import names_the_run_cards, says_the_run_card
 from modules.tools.discovery.playbook_run_results import gives_the_runs_results
 from modules.tools.discovery.playbook_schedule_check import checks_the_schedule
@@ -897,17 +896,7 @@ async def get_playbook_execution(db: Session, workspace_id: UUID, params: Dict[s
         if _widget_turn():
             return {"success": True, "execution": _execution_visitor_view(execution)}
 
-        # Summarize step_results (200 char preview per step)
-        step_summaries = []
-        for i, step in enumerate(execution.step_results or []):
-            if isinstance(step, dict):
-                output = str(stored_answer(step) or step.get("result", ""))[:200]
-                step_summaries.append({
-                    "step": i,
-                    "status": step.get("status", "unknown"),
-                    "output_preview": output,
-                })
-
+        # The steps' results and the final output are added by gives_the_runs_results (F321).
         return {
             "success": True,
             "execution": {
@@ -917,7 +906,6 @@ async def get_playbook_execution(db: Session, workspace_id: UUID, params: Dict[s
                 "started_at": execution.started_at.isoformat() if execution.started_at else None,
                 "completed_at": execution.completed_at.isoformat() if execution.completed_at else None,
                 "error_message": execution.error_message,
-                "step_results": step_summaries,
                 "current_step": execution.current_step,
             },
         }
