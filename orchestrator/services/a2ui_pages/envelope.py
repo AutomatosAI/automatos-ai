@@ -3,7 +3,9 @@
 A page, stored, is one A2UI 1.0 ``createSurface`` message that holds layout and feed definitions, never data. In
 this order:
 
-1. its canonical JSON is at most ``DOCUMENT_MAX_BYTES``;
+1. it nests at most ``DOCUMENT_MAX_DEPTH`` objects and lists deep (read without recursion, so a document nested
+   hundreds deep is a refusal, never a fault of the code that copies it), and its canonical JSON is at most
+   ``DOCUMENT_MAX_BYTES``;
 2. it is an object with exactly ``version`` (``"1.0"``) and ``createSurface``;
 3. ``createSurface`` is an object with only ``surfaceId``, ``catalogId``, ``components`` and ``metadata``: a
    ``dataModel``, a ``theme`` or a ``sendDataModel`` is refused with the reason, as is any other key;
@@ -32,7 +34,12 @@ MESSAGE_KEYS = (VERSION_KEY, CREATE_KEY)
 CREATE_KEYS = (SURFACE_KEY, CATALOG_KEY, COMPONENTS_KEY, METADATA_KEY)
 EXTENSION_OF = {DASHBOARD: FEEDS_EXTENSION}
 
+# Deeper than any page needs: the deepest place a page has is a tool feed's parameter, itself at most 16 deep.
+DOCUMENT_MAX_DEPTH = 40
+
 NOT_JSON = "{where}: the document holds a value JSON cannot carry."
+TOO_DEEP = ("{where}: the document nests objects and lists more than " + str(DOCUMENT_MAX_DEPTH) + " deep: a page "
+            "is never nested that far.")
 TOO_LARGE = "{where}: the document is over {most} bytes as JSON: a page is at most 64 KiB."
 NOT_A_MESSAGE = ("{where}: a page is one A2UI message, a JSON object with \"version\" and \"createSurface\".")
 MESSAGE_KEY = ("{where}: the document has the key {key}, which a page does not have: a page is one message with "
@@ -65,6 +72,7 @@ MODULE_WORDS = "a module's page"
 def check_envelope(value: Any, *, kind: str, where: str) -> None:
     """``value`` is one ``createSurface`` message a stored page may be (module docstring); ``PageRefused('shape')``
     naming ``where`` otherwise."""
+    _check_depth(value, where)
     _check_size(value, where)
     if not isinstance(value, dict):
         raise PageRefused(SHAPE, NOT_A_MESSAGE.format(where=where))
@@ -78,6 +86,18 @@ def check_envelope(value: Any, *, kind: str, where: str) -> None:
         raise PageRefused(SHAPE, WRONG_VERSION.format(where=where, value=shown(value[VERSION_KEY])))
     _check_create(value[CREATE_KEY], where)
     _check_metadata(value[CREATE_KEY], kind, where)
+
+
+def _check_depth(value: Any, where: str) -> None:
+    """The document nests objects and lists at most ``DOCUMENT_MAX_DEPTH`` deep, read with a list, not by
+    recursion."""
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        children = item.values() if isinstance(item, Mapping) else item if isinstance(item, (list, tuple)) else ()
+        if children and depth > DOCUMENT_MAX_DEPTH:
+            raise PageRefused(SHAPE, TOO_DEEP.format(where=where))
+        pending.extend((child, depth + 1) for child in children)
 
 
 def _check_size(value: Any, where: str) -> None:

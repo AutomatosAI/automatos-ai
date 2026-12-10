@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, Tuple
 
 import pytest
 
+from services.a2ui_pages import envelope
 from services.a2ui_pages.catalogue import DASHBOARD, MODULE_PAGE
 from services.a2ui_pages.document import PAGE_REFUSAL_CODES, PageRefused, checked_page
 from tests import helpers_prd300_a2ui as h
@@ -258,3 +259,17 @@ def test_html_in_a_text_is_kept_as_the_same_characters():
     h.component(document, "spare")["text"] = html
     page = checked_page(document, kind=DASHBOARD, surface_id=h.SURFACE_ID)
     assert h.component(page.document, "spare")["text"] == html
+
+
+def test_a_document_nested_hundreds_deep_is_a_refusal_not_a_fault():
+    deep: Any = "x"
+    for _ in range(600):
+        deep = {"a": deep}
+    document = h.dashboard()
+    h.create(document)["metadata"]["extensions"]["app_automatos_feeds"]["orders_week"]["source"]["params"] = {"p": deep}
+
+    with pytest.raises(PageRefused) as refused:
+        checked_page(document, kind=DASHBOARD, surface_id=h.SURFACE_ID)
+
+    assert refused.value.code == "shape"
+    assert refused.value.message == envelope.TOO_DEEP.format(where="the document")
