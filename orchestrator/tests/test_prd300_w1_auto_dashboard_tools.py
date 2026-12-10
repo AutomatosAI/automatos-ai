@@ -38,7 +38,6 @@ from services.a2ui_pages.catalogue import CATALOG_ID, DASHBOARD, RULES
 from services.a2ui_pages.document import checked_page, components_of, dashboard_surface_id
 from services.dashboards.access import NO_DASHBOARD, NOT_A_MANAGER
 from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_TOOL, checked_feeds
-from services.dashboards.shapes.outline import outline_of
 
 SOURCES = "platform_list_dashboard_sources"
 TRY = "platform_try_dashboard_feed"
@@ -390,17 +389,38 @@ def test_the_trials_answer_keeps_the_outlines_and_drops_the_data():
     answer = {"status": "ok", "data": {"value": 4, "previous": 2, "change": 2}, "outline": {"orders": {"list": 4}},
               "error": None, "took_ms": 12}
 
-    told = handlers.outlined(answer)
+    told = handlers.outlined(answer, {"kind": "count", "rows": "/orders", "compare": {"field": "/at", "bucket": "week"}})
 
     assert told == {"success": True, "status": "ok", "error": None, "answer_outline": {"orders": {"list": 4}},
-                    "data_outline": outline_of(answer["data"]), "took_ms": 12,
+                    "data_outline": {"value": "number", "previous": "number", "change": "number"}, "took_ms": 12,
                     "about_outlines": handlers.OUTLINES_ONLY}
     assert "4" not in str(told["data_outline"]) and "data" not in told
 
 
+def test_the_shaped_datas_outline_shows_a_tables_column_keys_and_only_the_keys_its_shape_writes():
+    answer = {"status": "ok", "data": {"rows": [{"number": 1, "placed": "2026-12-10"}], "total": 1, "Alice": 2},
+              "outline": {}, "error": None, "took_ms": 1, "keys_hidden": False}
+    shape = {"kind": "table", "rows": "/orders", "columns": [{"key": "number", "field": "/number"},
+                                                             {"key": "placed", "field": "/created_at"}], "limit": 5}
+
+    told = handlers.outlined(answer, shape)
+
+    assert told["data_outline"] == {"rows": {"list": 1, "first": {"number": "number", "placed": "text"}},
+                                    "total": "number", "…": "1 more keys"}
+    assert handlers.outlined(answer, None)["data_outline"] == {"rows": {"list": 1, "first": {"map": 2,
+                                                                                            "each": "number"}},
+                                                              "total": "number", "…": "1 more keys"}
+
+
+def test_a_trial_whose_keys_are_hidden_says_so():
+    told = handlers.outlined({"status": "ok", "data": {"value": 1}, "outline": {"map": 1, "each": "number"},
+                              "error": None, "took_ms": 1, "keys_hidden": True}, {"kind": "value", "field": "/a"})
+    assert handlers.KEYS_HIDDEN in told["about_outlines"] and told["data_outline"] == {"value": "number"}
+
+
 def test_a_core_read_tried_from_a_chat_says_it_was_not_run():
     told = handlers.outlined({"status": "ok", "data": None, "outline": {"total_tasks": "number"}, "error": None,
-                              "took_ms": 0})
+                              "took_ms": 0}, None)
     assert told["data_outline"] is None and handlers.NOT_RUN_HERE in told["about_outlines"]
 
 

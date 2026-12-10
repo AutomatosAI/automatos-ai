@@ -19,7 +19,7 @@ import pytest
 
 from config import config
 from services.dashboards.feeds.reads import NAMED_READS, may_use, read_listing
-from services.dashboards.shapes.outline import outline_of
+from services.dashboards.shapes.outline import outline_names, outline_of
 from services.module_host import entitlement
 from services.module_host.entitlement import ProviderRegistry
 from tests import helpers_prd288_w1_modules as h
@@ -99,7 +99,8 @@ def test_each_read_answers_its_routes_keys_and_its_declared_outline_on_an_empty_
 
     assert json.loads(json.dumps(answer)) == answer  # plain JSON data
     assert sorted(answer) == ANSWER_KEYS[name]
-    assert sorted(outline_of(answer)) == sorted(read.outline)
+    # A key of the real answer the declared outline does not hold would be counted under "…" and fail here.
+    assert sorted(outline_of(answer, outline_names(read.outline))) == sorted(read.outline)
 
 
 @pytest.mark.parametrize("name, given, default", [

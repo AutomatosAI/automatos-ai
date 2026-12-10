@@ -28,6 +28,7 @@ from services.a2ui_pages.document import dashboard_surface_id
 from services.a2ui_pages.library import check_with_library
 from services.dashboards import view_reads
 from services.dashboards.feed_states import feed_states
+from services.dashboards.feeds.definition import checked_feed
 from services.dashboards.feeds.reads import NAMED_READS
 from services.dashboards.shown import feeds_by_key, shown_document
 from services.module_host.records.audit import Writer
@@ -181,6 +182,19 @@ def test_a_module_feed_reads_as_the_viewer_and_keeps_what_they_may_not_see_out(d
     managed = _states(_read(db, owner[0], dashboard_id))
     assert managed["incidents"]["data"]["rows"] == [{"what": "The disk is full", "who": "Dana"}]
     assert (managed["notes"]["status"], managed["notes"]["data"]) == ("ok", {"value": 0})
+
+
+def test_a_module_feeds_outline_shows_the_types_declared_fields_and_no_value(db, ws, owner, module):
+    feed = checked_feed("incidents", _records_feed(module, "incident", f.COUNT_RECORDS))
+
+    outcome = view_reads.module_outcome(db, r.caller_of(ws, owner[1]), feed, MOMENT, True)
+
+    assert outcome.outline["total"] == "number" and outcome.outline["records"]["list"] == 1
+    first = outcome.outline["records"]["first"]
+    assert {"id", "data", "created_at", "updated_at"} <= set(first) and "…" not in first
+    # Every key of the record's data is a field the type declares, so each is shown; no value is.
+    assert set(m.INCIDENT) <= set(first["data"]) and "…" not in first["data"]
+    assert "The disk is full" not in str(outcome.outline) and "Dana" not in str(outcome.outline)
 
 
 # --------------------------------------------------------------------------- a tool feed

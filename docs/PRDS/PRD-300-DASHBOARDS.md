@@ -241,7 +241,7 @@ Four platform tools, in the three-file pattern:
 | `platform_read_dashboard` | The dashboards the person may open, or one dashboard's document with the catalogue, the rules and a worked example | The person driving Auto |
 | `platform_save_dashboard` | Makes a dashboard or saves a version, through the same checks as the routes | A manager, after a confirmation; never on a question |
 
-- **Auto never sees a value from a connected app** (D7). The trial answers structure only. The person sees the figures on the draft.
+- **Auto never sees a value from a connected app** (D7). The trial answers structure only, and of an answer's keys only those core knows from outside the answer: for a tool feed, the property names of the action's stored output schema (`composio_actions_cache.response_schema`, at any depth); for a module feed, the type's declared fields and the names of the record list core writes; for the shaped data, the keys its shape writes. Any other key is counted, never shown, because a key can itself be a customer's name, address or id. When an action's stored output schema names nothing, no key of its answer is shown and the trial says so. The person sees the figures on the draft. `POST /api/dashboards/feeds/try` answers the same outline beside the data.
 - A refusal comes back as a sentence, and Auto corrects the document: A2UI's own prompt, generate, validate loop.
 - At most `DASHBOARD_FEED_TRIES_PER_HOUR` trials for each workspace.
 
@@ -378,7 +378,7 @@ No permission key is added or changed. No money is spent: a Composio call is not
 | D4 | When module pages move | In Wave 2, with the browser, as one change. Wave 1 builds and proves the converter. The other way is to move them in Wave 1 on today's renderer |
 | D5 | Who makes a dashboard | A workspace manager. The audience is managers, or everyone in the workspace |
 | D6 | Read-only | By the action's name (it begins with a read word and holds no verb of a closed list) and the provider's mark (never one that creates, changes or deletes), and the deny list, at save and at every run (§5.5) |
-| D7 | Values and models | No value from a connected app reaches a model. Auto sees structure only |
+| D7 | Values and models | No value from a connected app reaches a model, and no key of an answer that core does not know from outside the answer. Auto sees structure only |
 | D8 | What is stored | Only a tool feed's shaped data. Core's numbers and module records are read at view time as the viewer |
 | D9 | Which tools a feed can run **[?]** | Composio actions in Wave 1. MCP servers and partner packs have no way to run without an agent today, so a feed over them is its own step. On an install where Composio is off, a tool feed answers `unavailable` until then |
 | D10 | Paging **[?]** | One call for each run. A likely cut-off answer is marked `partial` |
@@ -401,7 +401,7 @@ No permission key is added or changed. No money is spent: a Composio call is not
 
 ## 10. Not checked
 
-- **How complete the stored output schemas are.** No action's `response_schema` was sampled. A trial run reads the real answer, so a feed does not depend on the schema, but Auto's first guess does.
+- **How complete the stored output schemas are.** No action's `response_schema` was sampled. A trial shows Auto only the keys that schema names, so Auto can compose a tool feed only for an action whose stored output schema names its fields; for any other action Auto sees types and counts alone. A person trying a feed through the route sees the data.
 - **`a2ui-core` was read, not run.** CI is its first run against core's catalogue. Its default protocol version is 0.9, so the catalogue and every message state 1.0.
 - **The React library and core's `zod`.** `@a2ui/react` 0.17.0 takes React 18 and asks for `zod` 3; the frontend has `zod` 4. Wave 2 settles it.
 - **Whether each of core's named reads can be called outside its route** as §5.5 intends.
@@ -415,7 +415,7 @@ No permission key is added or changed. No money is spent: a Composio call is not
 Where Wave 1 was built otherwise than the design above, and the build stands. Each line says what and why.
 
 - **A container's `children` is an array of `ComponentId` references, not A2UI's `ChildList`.** The Format builder chose it because `ChildList` also admits a template, and a stored page lists its children by id. It stands for Wave 1. A2UI's guide for catalog authors says a list of children uses `ChildList`; the A2UI Python library recognises an array of `ComponentId` references as a child list as well (`catalog/reference_map.py`, "An array of ComponentId (or ChildList) refs declared directly"), so its integrity checks run. A page document is the same either way, so the catalog can change to `ChildList` later without touching a stored page. It is looked at again when the renderer for Studio is chosen.
-- **An outline hides keys that look like data.** An object with a key that is not a field name's form becomes a count and the outline of one value (the Shapes builder's `KEY_FORM` rule). It stands: it is what keeps a name or an address used as a key away from a model.
+- **An outline shows only keys core knows from outside the answer** (§5.9, D7). A key of a field name's form can still be data (a name, a domain, a handle, a user id), so the form alone is not enough. The outline of an answer shows a key only when it is named by the action's stored output schema, the module type's declared fields, or the shape; others are counted (`"…": "N more keys"`), and an object with no such key is a count and the outline of one value. The form is still checked on top. A structure core writes itself (a named read's declared outline, a schema from the action cache) keeps the form rule (`outline_of_core_structure`). The limit: Auto can compose a tool feed only for an action whose stored output schema names its fields. **Open for the owner [?]:** whether a key that repeats across the items of a list may be shown without a schema; that loosens D7 and is not built.
 - **`agent_reports` takes no parameters** as a named read: it always reads the most recent reports across the workspace, since its route's `agent_ids` is free text and a read's parameters are closed lists. It stands.
 - **Making a dashboard writes one audit row, "made",** naming its first version and whether it waits, not a second "version saved" row (§5.4): one act, one row.
 - **`described_as` is at most 2,000 characters** (§5.4 gives no cap): as long as a page's `Text` may be.

@@ -159,13 +159,56 @@ def test_a_marker_in_the_apps_answer_is_nowhere_in_the_trials_answer(db, ws, own
     answer = _call(handlers.try_dashboard_feed_tool, db, ws, owner[1], feed=r.orders_feed(*shop))
 
     assert (answer["success"], answer["status"], answer["error"]) == (True, "ok", None), answer
-    assert answer["answer_outline"] == outline_of(MARKED_ORDERS)
-    assert answer["data_outline"] == outline_of({"value": 2})
+    # The action's stored output names "orders" alone, so each order's own keys are only counted.
+    assert answer["answer_outline"] == {"orders": {"list": 2, "first": {"map": 4, "each": "number"}}}
+    assert answer["answer_outline"] == outline_of(MARKED_ORDERS, {"orders", "data", "successful", "error"})
+    assert answer["data_outline"] == {"value": "number"}
+    assert answer["about_outlines"] == handlers.OUTLINES_ONLY
     whole = json.dumps(answer)
     assert MARKER not in whole and "Pine" not in whole and "4410" not in whole
     assert len(executor.calls) == 1
     assert [row[0] for row in d.audit_rows(db, ws)] == [audit.FEED_TRIED]
 
+
+BY_CUSTOMER = {"total": 4, "by_customer": {"Alice": {"spent": 1}, "acme.com": {"spent": 2}, "@janedoe": {"spent": 3},
+                                           "U02ABCDEF": {"spent": 4}}}
+TOTAL = {"kind": "value", "field": "/total"}
+
+
+def _customers(db, shop, response_schema):
+    app = shop[0]
+    action = f"{app}_LIST_CUSTOMERS"
+    f.cache_action(db, app, action, response_schema=response_schema)
+    db.commit()
+    return r.orders_feed(app, action, shape=TOTAL)
+
+
+def test_keys_of_the_answer_its_stored_output_does_not_name_are_nowhere_in_the_trials_answer(db, ws, owner, shop,
+                                                                                            executor):
+    executor.answer = r.result_of(BY_CUSTOMER)
+    feed = _customers(db, shop, {"type": "object", "properties": {"total": {"type": "integer"},
+                                                                    "by_customer": {"type": "object"}}})
+
+    answer = _call(handlers.try_dashboard_feed_tool, db, ws, owner[1], feed=feed)
+
+    assert (answer["success"], answer["status"]) == (True, "ok"), answer
+    assert answer["answer_outline"] == {"total": "number", "by_customer": {"map": 4, "each": {"map": 1,
+                                                                                             "each": "number"}}}
+    whole = json.dumps(answer)
+    for key in ("Alice", "acme.com", "@janedoe", "U02ABCDEF", "spent"):
+        assert key not in whole
+
+
+def test_an_action_whose_stored_output_names_nothing_shows_no_key_and_says_so(db, ws, owner, shop, executor):
+    executor.answer = r.result_of(BY_CUSTOMER)
+    feed = _customers(db, shop, {})
+
+    answer = _call(handlers.try_dashboard_feed_tool, db, ws, owner[1], feed=feed)
+
+    assert (answer["success"], answer["status"], answer["data_outline"]) == (True, "ok", {"value": "number"}), answer
+    assert answer["answer_outline"] == {"map": 2, "each": "number"}
+    assert handlers.KEYS_HIDDEN in answer["about_outlines"]
+    assert "total" not in json.dumps(answer["answer_outline"]) and "by_customer" not in json.dumps(answer)
 
 def test_the_providers_error_text_is_nowhere_in_the_trials_answer(db, ws, owner, shop, executor):
     executor.answer = r.failed_result()

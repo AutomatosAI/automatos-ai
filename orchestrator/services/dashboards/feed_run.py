@@ -13,7 +13,10 @@
 
 The outcome is a status (``ok``, ``partial``, ``failed``, ``not_connected``, ``unavailable``), the shaped data or
 nothing, a sentence for a person or nothing, how long the run took, and on request the outline of the raw answer
-(``outline_of``: its structure, never a value). **The provider's own error text never reaches a person or a
+(``outline_of``: its structure, never a value). That outline shows only the keys core knows from outside the
+answer: the property names of the action's cached output schema (``response_schema``, ``schema_names``) and the
+names the executor wraps an answer in (``ENVELOPE_KEYS``). When the stored schema names nothing, no key is shown
+and the outcome says so (``keys_hidden``). **The provider's own error text never reaches a person or a
 model:** it is logged on the server, and the outcome carries core's own sentence. A ``ShapeRefused`` sentence is
 core's own and is kept. No exception leaves ``run_tool_feed``: anything unexpected is logged and is a failed run.
 
@@ -28,7 +31,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
+from typing import Any, Awaitable, Callable, Dict, FrozenSet, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
@@ -36,13 +39,13 @@ from config import config
 from modules.socials.recipes.toolkit import PLATFORM_AGENT_ID, error_of, output_of
 from services.dashboards.feed_rows import utc_now
 from services.dashboards.feeds.allowed import feed_problem
-from services.dashboards.feeds.connected import app_labels, label_of
+from services.dashboards.feeds.connected import app_labels, cached_action, label_of
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED, FeedProblem
 from services.dashboards.shapes.apply import apply_shape, rows_of
 from services.dashboards.shapes.cutoff import looks_cut_off
 from services.dashboards.shapes.errors import ShapeRefused
-from services.dashboards.shapes.outline import outline_of
+from services.dashboards.shapes.outline import outline_of, schema_names
 from services.dashboards.shapes.times import resolved_params
 
 logger = logging.getLogger(__name__)
@@ -50,6 +53,8 @@ logger = logging.getLogger(__name__)
 STATUS_OK, STATUS_PARTIAL = "ok", "partial"
 MILLISECONDS = 1000
 SUCCESS_KEY, DATA_KEY, SUCCESSFUL_KEY, ERROR_KEY = "success", "data", "successful", "error"
+# The names an answer can still be wrapped in after ``output_of`` (Composio's envelope, as the client keeps it).
+ENVELOPE_KEYS = frozenset({DATA_KEY, SUCCESSFUL_KEY, ERROR_KEY})
 
 NO_ANSWER = "{label} did not answer this time. The feed tries again at its next interval."
 TIMED_OUT = ("{label} took longer than {seconds} seconds to answer, so this run was stopped. The feed tries again "
@@ -69,15 +74,18 @@ class FeedOutcome:
     error: Optional[str]
     took_ms: int
     outline: Any = None
+    keys_hidden: bool = False
 
 
 @dataclass(frozen=True)
 class ToolCall:
-    """What a run needs from the database before it calls out: why it may not run (or None), and the app's name
-    as a person reads it."""
+    """What a run needs from the database before it calls out: why it may not run (or None), the app's name as a
+    person reads it, and the keys an outline of its answer may show (``known``: empty when the action's stored
+    output schema names nothing)."""
 
     problem: Optional[FeedProblem]
     label: str
+    known: FrozenSet[str] = frozenset()
 
 
 class OwnSessionExecutor:
@@ -108,10 +116,20 @@ def took_since(started: float) -> int:
     return int((time.monotonic() - started) * MILLISECONDS)
 
 
+def known_keys(response_schema: Any) -> FrozenSet[str]:
+    """The keys an outline of the action's answer may show: the property names of its cached output schema and the
+    envelope's names; none at all when the schema names nothing."""
+    named = schema_names(response_schema)
+    return named | ENVELOPE_KEYS if named else frozenset()
+
+
 def tool_call_of(db: Session, workspace_id: Any, feed: Feed) -> ToolCall:
-    """Why the tool feed may not run in the workspace now (or None), and its app's name for a sentence."""
-    app = feed.source["app"]
-    return ToolCall(problem=feed_problem(db, workspace_id, feed), label=label_of(app_labels(db, (app,)), app))
+    """Why the tool feed may not run in the workspace now (or None), its app's name for a sentence, and the keys
+    an outline of its answer may show."""
+    app, action = feed.source["app"], feed.source["action"]
+    row = cached_action(db, app, action)
+    return ToolCall(problem=feed_problem(db, workspace_id, feed), label=label_of(app_labels(db, (app,)), app),
+                    known=known_keys(row.response_schema if row is not None else None))
 
 
 def refusal_of(result: Any) -> Optional[str]:
@@ -125,23 +143,25 @@ def refusal_of(result: Any) -> Optional[str]:
 
 
 def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: datetime, started: float,
-                   with_outline: bool) -> FeedOutcome:
+                   known: Optional[FrozenSet[str]]) -> FeedOutcome:
     """The shape applied to the answer: ``partial`` when it looks cut off, ``ok`` otherwise, ``failed`` with the
-    shape's own sentence when the answer does not fit."""
-    outline = outline_of(answer) if with_outline else None
+    shape's own sentence when the answer does not fit. With ``known`` (None: no outline is asked for), the
+    outline of the answer showing only those keys."""
+    outline = outline_of(answer, known) if known is not None else None
+    hidden = known is not None and not known
     try:
         rows = rows_of(feed.shape, answer)
         data = apply_shape(feed.shape, answer, now=now)
     except ShapeRefused as refused:
-        return FeedOutcome(STATUS_FAILED, None, refused.message, took_since(started), outline)
+        return FeedOutcome(STATUS_FAILED, None, refused.message, took_since(started), outline, hidden)
     status = STATUS_PARTIAL if looks_cut_off(answer, rows, params) else STATUS_OK
-    return FeedOutcome(status, data, None, took_since(started), outline)
+    return FeedOutcome(status, data, None, took_since(started), outline, hidden)
 
 
-async def _called(feed: Feed, workspace_id: Any, label: str, executor: Any, now: datetime, started: float,
+async def _called(feed: Feed, workspace_id: Any, call: ToolCall, executor: Any, now: datetime, started: float,
                   with_outline: bool) -> FeedOutcome:
     """Call the action as the platform, within the timeout, and shape what it answers."""
-    app, action = feed.source["app"], feed.source["action"]
+    app, action, label = feed.source["app"], feed.source["action"], call.label
     params = resolved_params(feed.source.get("params") or {}, now)
     seconds = int(config.DASHBOARD_FEED_TIMEOUT_SECONDS)
     try:
@@ -156,7 +176,7 @@ async def _called(feed: Feed, workspace_id: Any, label: str, executor: Any, now:
     if refusal is not None:
         logger.warning("[dashboards] %s %s for the feed %s failed: %s", app, action, feed.key, refusal)
         return FeedOutcome(STATUS_FAILED, None, NO_ANSWER.format(label=label), took_since(started))
-    return shaped_outcome(feed, output_of(result), params, now, started, with_outline)
+    return shaped_outcome(feed, output_of(result), params, now, started, call.known if with_outline else None)
 
 
 async def run_tool_feed(feed: Feed, workspace_id: Any, *, db_work: DbWork, executor: Optional[Any] = None,
@@ -167,14 +187,14 @@ async def run_tool_feed(feed: Feed, workspace_id: Any, *, db_work: DbWork, execu
         call = await db_work(tool_call_of, workspace_id, feed)
         if call.problem is not None:
             return FeedOutcome(call.problem.status, None, call.problem.message, took_since(started))
-        return await _called(feed, workspace_id, call.label, executor or default_executor(), now or utc_now(),
-                             started, with_outline)
+        return await _called(feed, workspace_id, call, executor or default_executor(), now or utc_now(), started,
+                             with_outline)
     except Exception:  # anything unexpected is a failed run, logged; the provider's text never reaches a person
         logger.exception("[dashboards] the feed %s of workspace %s could not be run", feed.key, workspace_id)
         return FeedOutcome(STATUS_FAILED, None, RUN_FAILED, took_since(started))
 
 
 __all__ = [
-    "DbWork", "FeedOutcome", "NO_ANSWER", "OwnSessionExecutor", "RUN_FAILED", "STATUS_OK", "STATUS_PARTIAL",
-    "TIMED_OUT", "ToolCall", "default_executor", "refusal_of", "run_tool_feed", "shaped_outcome", "tool_call_of",
+    "DbWork", "ENVELOPE_KEYS", "FeedOutcome", "NO_ANSWER", "OwnSessionExecutor", "RUN_FAILED", "STATUS_OK", "STATUS_PARTIAL",
+    "TIMED_OUT", "ToolCall", "default_executor", "known_keys", "refusal_of", "run_tool_feed", "shaped_outcome", "tool_call_of",
 ]

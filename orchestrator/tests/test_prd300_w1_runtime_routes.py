@@ -38,7 +38,7 @@ from tests import helpers_prd300_runtime as r
 
 TRY = d.DASHBOARDS + "/feeds/try"
 SOURCES = d.DASHBOARDS + "/sources"
-TRIAL_KEYS = ["status", "data", "outline", "error", "took_ms"]
+TRIAL_KEYS = ["status", "data", "outline", "error", "took_ms", "keys_hidden"]
 BOARD = {"source": {"kind": "automatos", "read": "board.stats"}, "shape": {"kind": "value", "field": "/total_tasks"}}
 
 
@@ -194,7 +194,10 @@ def test_a_trial_runs_once_stores_nothing_and_audits_the_source_alone(db, ws, ow
     body = answer.json()
     assert list(body) == TRIAL_KEYS
     assert (body["status"], body["data"], body["error"]) == ("ok", {"value": 3}, None)
-    assert body["outline"] == outline_of(r.ORDERS) and isinstance(body["took_ms"], int)
+    # Only the names the action's stored output declares are shown: "orders", not each order's "id" and "total".
+    assert body["outline"] == {"orders": {"list": 3, "first": {"map": 2, "each": "number"}}}
+    assert body["outline"] == outline_of(r.ORDERS, {"orders", "data", "successful", "error"})
+    assert body["keys_hidden"] is False and isinstance(body["took_ms"], int)
     assert [(call["action"], call["params"], call["workspace_id"]) for call in executor.calls] == [
         (action, {"limit": 7}, ws)]
     assert _feed_rows(db, ws) == []
@@ -237,7 +240,7 @@ def test_a_trial_of_a_core_read_runs_it_as_the_caller(db, ws, owner, client_for,
     body = client_for(owner[0]).post(TRY, json={"feed": BOARD}).json()
 
     assert (body["status"], body["data"]) == ("ok", {"value": 4})
-    assert body["outline"] == outline_of({"total_tasks": 4})
+    assert body["outline"] == {"total_tasks": "number"}
     assert [(row[1], row[3]) for row in _tried(db, ws)] == [(None, {"kind": "automatos", "read": "board.stats"})]
 
 

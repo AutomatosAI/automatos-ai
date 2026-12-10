@@ -12,9 +12,11 @@
    and an automatos feed read now as the caller (``view_reads``). **With no request context** (Auto's tool has
    none), an automatos feed is not run: the answer is its read's declared outline, with no data.
 
-The answer is ``{"status", "data", "outline", "error", "took_ms"}``: the shaped data for a person, and apart from it
-the outline of the raw answer (``outline_of``: its structure, never a value), so a caller that may show only
-structure (Auto) takes ``outline`` and leaves ``data``. Problems raise ``PageProblem`` with a status and a sentence.
+The answer is ``{"status", "data", "outline", "error", "took_ms", "keys_hidden"}``: the shaped data for a person,
+and apart from it the outline of the raw answer (``outline_of``: its structure, never a value, showing only the keys
+core knows from outside the answer), so a caller that may show only structure (Auto) takes ``outline`` and leaves
+``data``. ``keys_hidden`` is true when a tool action's stored output schema names nothing, so no key is shown. The
+route answers the same outline as Auto's tool: one behaviour. Problems raise ``PageProblem`` with a status and a sentence.
 """
 from __future__ import annotations
 
@@ -79,9 +81,9 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
 
 
 def answer_of(outcome: FeedOutcome) -> Dict[str, Any]:
-    """A trial's answer: ``{"status", "data", "outline", "error", "took_ms"}``."""
+    """A trial's answer: ``{"status", "data", "outline", "error", "took_ms", "keys_hidden"}``."""
     return {"status": outcome.status, "data": outcome.data, "outline": outcome.outline, "error": outcome.error,
-            "took_ms": outcome.took_ms}
+            "took_ms": outcome.took_ms, "keys_hidden": outcome.keys_hidden}
 
 
 async def _outcome(feed: Feed, caller: PageCaller, db_work: DbWork, ctx: Optional[RequestContext],

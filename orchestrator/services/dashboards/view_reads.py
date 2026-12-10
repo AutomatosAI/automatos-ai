@@ -14,6 +14,11 @@ kept for another.
   "created_at", "updated_at"}], "total": n}``, each record as the viewer may see it
   (``reach.shown_records``): a sensitive field the viewer may not see is not in it.
 
+An outline of either answer (asked by a trial) shows only the keys core knows from outside it
+(``shapes.outline.outline_of``): for a module feed the type's declared field names and the names of the record
+list core writes (``RECORD_LIST_KEYS``, ``RECORD_KEYS``); for an automatos feed the keys of the read's declared
+outline.
+
 Each read runs inside a SAVEPOINT, so a read that fails in the database leaves the session good for the next
 feed. A failure is ``failed`` with a plain sentence; the detail is logged. Nothing here raises, writes or commits.
 """
@@ -23,7 +28,7 @@ import copy
 import logging
 import time
 from datetime import datetime
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -35,7 +40,7 @@ from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.feeds.reads import NAMED_READS, may_use
 from services.dashboards.shapes.apply import apply_shape
 from services.dashboards.shapes.errors import ShapeRefused
-from services.dashboards.shapes.outline import outline_of
+from services.dashboards.shapes.outline import outline_names, outline_of
 from services.module_host.module_pages import PageCaller
 from services.module_host.records import reach
 from services.module_host.records.access import Caller
@@ -46,6 +51,8 @@ logger = logging.getLogger(__name__)
 STATUS_NOT_YOURS = "not_yours"
 MODULE_RECORDS_MAX = 500
 RECORD_KEYS = ("id", "data", "created_at", "updated_at")
+RECORDS_KEY, TOTAL_KEY = "records", "total"
+RECORD_LIST_KEYS = frozenset((RECORDS_KEY, TOTAL_KEY, *RECORD_KEYS))
 
 NOT_YOURS_READ = "Your role can't see these numbers. A workspace owner or admin can."
 NOT_YOURS_RECORDS = "Your role can't read these records."
@@ -64,9 +71,10 @@ def in_savepoint(db: Session, work: Callable[[], Any]) -> Any:
 
 
 def _shaped(feed: Feed, answer: Any, partial: bool, now: datetime, started: float,
-            with_outline: bool) -> FeedOutcome:
-    """The feed's shape applied to an answer read now, with the answer's outline when asked."""
-    outline = outline_of(answer) if with_outline else None
+            known: Optional[FrozenSet[str]]) -> FeedOutcome:
+    """The feed's shape applied to an answer read now, with the answer's outline showing only the ``known`` keys
+    when asked (None: no outline)."""
+    outline = outline_of(answer, known) if known is not None else None
     try:
         data = apply_shape(feed.shape, answer, now=now)
     except ShapeRefused as refused:
@@ -82,8 +90,9 @@ def automatos_answer(db: Session, ctx: RequestContext, viewer: PageCaller, feed:
     return in_savepoint(db, lambda: read.run(db, ctx, dict(feed.source.get("params") or {})))
 
 
-def module_answer(db: Session, viewer: PageCaller, feed: Feed) -> Tuple[Dict[str, Any], bool]:
-    """``({"records": [...], "total": n}, partial)``: the type's newest records as this viewer may see them;
+def module_answer(db: Session, viewer: PageCaller, feed: Feed) -> Tuple[Dict[str, Any], bool, FrozenSet[str]]:
+    """``({"records": [...], "total": n}, partial, known)``: the type's newest records as this viewer may see
+    them, and the keys an outline of them may show (the type's declared field names and ``RECORD_LIST_KEYS``);
     ``_NotYours`` when the viewer may not read the type."""
     module_id, type_name = feed.source["module"], feed.source["type"]
     try:
@@ -91,14 +100,16 @@ def module_answer(db: Session, viewer: PageCaller, feed: Feed) -> Tuple[Dict[str
     except reach.RecordsProblem:
         raise _NotYours() from None
 
-    def read() -> Tuple[Dict[str, Any], bool]:
+    known = RECORD_LIST_KEYS | {field.name for field in record_type.fields}
+
+    def read() -> Tuple[Dict[str, Any], bool, FrozenSet[str]]:
         where = parse_where(record_type, feed.source.get("where") or {})
         query = Query(where=where, sort=SORT_CREATED, descending=True, limit=MODULE_RECORDS_MAX, cursor=None)
         page = list_records(db, viewer.workspace_id, module_id, record_type, query)
         total = count_records(db, viewer.workspace_id, module_id, record_type, where)
         shown = reach.shown_records(db, target, record_type, page.records, viewer_user_id=viewer.user_id)
         records = [{key: record.get(key) for key in RECORD_KEYS} for record in shown]
-        return {"records": records, "total": total}, page.next_cursor is not None
+        return {RECORDS_KEY: records, TOTAL_KEY: total}, page.next_cursor is not None, known
 
     return in_savepoint(db, read)
 
@@ -118,7 +129,8 @@ def automatos_outcome(db: Session, ctx: RequestContext, viewer: PageCaller, feed
     except Exception:  # a read that fails is this feed's failure alone, logged
         logger.exception("[dashboards] the read %s of the feed %s failed", feed.source.get("read"), feed.key)
         return FeedOutcome(STATUS_FAILED, None, READ_FAILED, took_since(started))
-    return _shaped(feed, answer, False, now, started, with_outline)
+    known = outline_names(NAMED_READS[feed.source["read"]].outline) if with_outline else None
+    return _shaped(feed, answer, False, now, started, known)
 
 
 def module_outcome(db: Session, viewer: PageCaller, feed: Feed, now: datetime,
@@ -130,13 +142,13 @@ def module_outcome(db: Session, viewer: PageCaller, feed: Feed, now: datetime,
         problem = feed_problem(db, viewer.workspace_id, feed)
         if problem is not None:
             return FeedOutcome(problem.status, None, problem.message, took_since(started))
-        answer, partial = module_answer(db, viewer, feed)
+        answer, partial, known = module_answer(db, viewer, feed)
     except _NotYours:
         return FeedOutcome(STATUS_NOT_YOURS, None, NOT_YOURS_RECORDS, took_since(started))
     except Exception:  # a read that fails (a ``where`` the type refuses among them) is this feed's alone, logged
         logger.exception("[dashboards] the records of the feed %s could not be read", feed.key)
         return FeedOutcome(STATUS_FAILED, None, RECORDS_FAILED, took_since(started))
-    return _shaped(feed, answer, partial, now, started, with_outline)
+    return _shaped(feed, answer, partial, now, started, known if with_outline else None)
 
 
 def outline_only(feed: Feed) -> Optional[Any]:

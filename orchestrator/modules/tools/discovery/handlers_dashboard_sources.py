@@ -8,7 +8,8 @@ and the caller is the person the server says the call is made for (``handlers_da
 * With ``app``: that app's read actions only, each with its input and output schema from the action cache. An app
   can have hundreds of actions with large schemas, so the answer is kept to a size a model can hold: ``search``
   keeps the actions whose names (after the app's own name) hold every word it gives, at most ``ACTIONS_PER_CALL`` are listed, and a schema
-  over ``SCHEMA_MAX_CHARS`` characters is given as its outline (``outline_of``: names and types). The answer says
+  over ``SCHEMA_MAX_CHARS`` characters is given as its outline (``outline_of_core_structure``: names and types; a schema is the provider's
+  catalogue, never an answer). The answer says
   in a sentence what was cut and how to narrow it.
 
 Nothing here asks the app: the names and schemas come from the action cache.
@@ -29,7 +30,7 @@ from services.dashboards.feeds.connected import app_labels, connected_apps, read
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.read_rule import own_words
 from services.dashboards.feeds.sources import app_actions
-from services.dashboards.shapes.outline import outline_of
+from services.dashboards.shapes.outline import outline_of_core_structure
 from services.dashboards.trial import dashboard_sources
 from services.module_host.module_pages import UNFIT, PageProblem
 
@@ -85,7 +86,7 @@ def fitted(actions: Sequence[Mapping[str, Any]]) -> Tuple[List[Dict[str, Any]], 
         entry = dict(action)
         for key in SCHEMA_KEYS:
             if _schema_size(entry.get(key)) > SCHEMA_MAX_CHARS:
-                entry[key] = {OUTLINE_KEY: outline_of(entry.get(key))}
+                entry[key] = {OUTLINE_KEY: outline_of_core_structure(entry.get(key))}
                 cut += 1
         listed.append(entry)
     return listed, cut

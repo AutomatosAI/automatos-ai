@@ -11,7 +11,7 @@ each run, as ``services/`` does elsewhere, so no import cycle forms.
   called directly. ``may_use`` keeps the same rule by the caller's workspace role: the owner and admin roles
   (``WORKSPACE_ADMIN_ROLES``) for those three, any workspace role for the rest (their routes let any member in).
 * ``params`` are the parameters the route takes that make sense on a dashboard, each with the values it allows.
-* ``outline`` is the structure of the route's answer, in Shapes' ``outline_of`` form: each is ``outline_of`` of an
+* ``outline`` is the structure of the route's answer, in Shapes' outline form: each is ``outline_of_core_structure`` of an
   example answer written by hand from the route's code, every list holding one example item, so a declared
   outline's lists say a length of one. ``tests/test_prd300_w1_feeds_reads.py`` holds each to the route's real
   answer on an empty workspace.
@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_admin import WORKSPACE_ADMIN_ROLES, WORKSPACE_QUESTION_READER_ROLES
-from services.dashboards.shapes.outline import outline_of
+from services.dashboards.shapes.outline import outline_of_core_structure
 
 PERIOD = "period"
 PERIODS = ("1d", "7d", "30d", "90d")          # api/activity.py and api/kpi_api.py: the time windows they read
@@ -44,7 +44,7 @@ ACTIVITY_STATS, BOARD_STATS, NEEDS_YOU, SCHEDULE, AGENT_REPORTS = (
 COST_TRACKER, AGENT_PERFORMANCE, PLAYBOOK_METRICS = "cost.tracker", "agent.performance", "playbook.metrics"
 
 # Example answers, written from each route's code (api/activity.py, services/activity_service.py,
-# services/needs_you.py, api/kpi_api.py). Only their structure is kept (``outline_of``).
+# services/needs_you.py, api/kpi_api.py). Only their structure is kept (``outline_of_core_structure``).
 _ACTIVITY_STATS_EXAMPLE = {"working_now": 0, "channels_live": 0, "completed_today": 0, "needs_attention": 0,
                            "agents_active": 0, "tasks_in_queue": 0, "period": ACTIVITY_DEFAULT_PERIOD}
 _BOARD_STATS_EXAMPLE = {
@@ -149,7 +149,7 @@ _NO_PARAMS: Mapping[str, Tuple[str, ...]] = MappingProxyType({})
 def _read(name: str, label: str, managers_only: bool, params: Mapping[str, Tuple[str, ...]], example: Any,
           run: Callable[..., Any]) -> NamedRead:
     return NamedRead(name=name, label=label, managers_only=managers_only, params=params,
-                     outline=outline_of(example), run=run)
+                     outline=outline_of_core_structure(example), run=run)
 
 
 _READS: Tuple[NamedRead, ...] = (

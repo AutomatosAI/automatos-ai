@@ -22,8 +22,11 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional
 
+from services.dashboards.shapes import aggregate as aggregate_keys
+from services.dashboards.shapes import groups as group_keys
+from services.dashboards.shapes import table as table_keys
 from services.dashboards.shapes.aggregate import aggregate, compared
 from services.dashboards.shapes.check import (
     BY, COLUMNS, COMPARE, FIELD, KIND, LIMIT, NUMBER_KINDS, ROWS, SERIES, SORT, TOP, VALUE, WHERE, X, Y,
@@ -124,4 +127,23 @@ def _pointer_named(pointer: str) -> str:
     return shown(pointer) if pointer else "the top of the answer (the empty pointer)"
 
 
-__all__ = ["SHAPED_MAX_BYTES", "apply_shape", "rows_of"]
+# Every key the shapes write into shaped data themselves (the table above); a table's column keys come from its shape.
+SHAPED_DATA_KEYS = frozenset({
+    aggregate_keys.VALUE, aggregate_keys.PREVIOUS, aggregate_keys.CHANGE, group_keys.POINTS, group_keys.X,
+    group_keys.Y, group_keys.ROWS, group_keys.KEY, group_keys.VALUE, table_keys.ROWS, table_keys.TOTAL,
+})
+
+
+def shaped_keys(shape: Any) -> FrozenSet[str]:
+    """Every key the shaped data of ``shape`` can hold: the keys the shapes write (``SHAPED_DATA_KEYS``) and a
+    table's column keys, which its definition gives. Core knows them from the shape, never from the answer, so an
+    outline of shaped data may show them (``outline.outline_of``). Anything that is not a shape gives the fixed
+    keys alone."""
+    columns = shape.get(COLUMNS) if isinstance(shape, Mapping) else None
+    if not isinstance(columns, list):
+        return SHAPED_DATA_KEYS
+    named = {column.get(table_keys.KEY) for column in columns if isinstance(column, Mapping)}
+    return SHAPED_DATA_KEYS | {key for key in named if isinstance(key, str)}
+
+
+__all__ = ["SHAPED_DATA_KEYS", "SHAPED_MAX_BYTES", "apply_shape", "rows_of", "shaped_keys"]

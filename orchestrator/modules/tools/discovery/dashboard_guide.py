@@ -120,6 +120,10 @@ def _shape_rules() -> List[str]:
         "a Table's rows to .../data/rows. Set the tile's feed to the same key.",
         "Try each feed with platform_try_dashboard_feed before saving: it answers the outline of what came back and "
         "of the shaped data, never a value. Change the shape until the shaped data has what the tile binds to.",
+        "An outline shows only the keys core knows from outside the answer: for a tool feed, the fields the action's "
+        "output schema names (as the sources list gives it); for a module, the type's fields. Other keys are only "
+        "counted. When an action's output schema names no field, no key is shown: do not guess a field's name, "
+        "choose an action whose output names its fields.",
     ]
 
 
