@@ -21,6 +21,8 @@ interface TeamMemberRow {
 interface AgentRow {
   readonly id: number | string
   readonly name?: string | null
+  readonly job_title?: string | null
+  readonly description?: string | null
 }
 
 export const CANDIDATES_FAILED = 'The people and agents who can join could not be loaded.'
@@ -46,7 +48,8 @@ export function agentsFrom(rows: readonly AgentRow[]): readonly RoomCandidate[] 
   return rows.flatMap((row) => {
     const id = toNumber(row.id)
     const name = row.name?.trim() ?? ''
-    return id === null || !name ? [] : [{ type: 'agent' as const, id, name }]
+    const purpose = row.job_title?.trim() || row.description?.trim() || null
+    return id === null || !name ? [] : [{ type: 'agent' as const, id, name, ...(purpose ? { purpose } : {}) }]
   })
 }
 

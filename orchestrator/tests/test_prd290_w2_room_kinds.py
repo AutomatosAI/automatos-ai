@@ -110,10 +110,14 @@ def test_the_kinds_offered_are_core_s_then_those_of_the_modules_on(db, ws, crew,
 
     assert [kind["name"] for kind in before] == ["channel", "standup"]
     assert after[:2] == before
-    assert after[2:] == [
+    assert [{k: item[k] for k in ("name", "label", "module", "auto", "agents")} for item in after[2:]] == [
         {"name": f"{crew.id}/review", "label": "Review", "module": crew.id, "auto": True, "agents": 2},
         {"name": f"{crew.id}/watch", "label": "Watch", "module": crew.id, "auto": False, "agents": 1},
     ]
+    assert [item["is_custom_crew"] for item in after[2:]] == [False, False]
+    assert [item["suggestion_changed"] for item in after[2:]] == [False, False]
+    assert [m["name"] for m in after[2]["crew"]] == ["Watchkeeper", "Mate", "Auto"]
+    assert [m["name"] for m in after[3]["crew"]] == ["Watchkeeper"]
 
 
 # --------------------------------------------------------------------------- making one

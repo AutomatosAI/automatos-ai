@@ -72,6 +72,8 @@ export function newerDefaultsFlag(count: number): string {
   return count === 1 ? 'Newer default' : `${count} newer defaults`
 }
 export const NEWER_DEFAULTS_LINE = 'Copies in this workspace whose module ships a newer default. Your copy is kept until you replace it.'
+export const ROOM_CREWS_TITLE = 'Room crews'
+export const ROOM_CREWS_LINE = 'Choose which agents join a new room of each kind this module brings. Adding an agent also lets it work with this module.'
 
 export const FACTS_TITLE = 'Facts'
 export const PUBLISHER_LABEL = 'Publisher'

@@ -88,8 +88,16 @@ def create_room(
     creator = the_person(db, ctx)
     members = [manage.NewMember(kind=member.type, id=member.id, role=member.role) for member in body.members]
     try:
-        made = make_room(db, workspace_id=ctx.workspace_id, creator_id=creator, title=body.title,
-                         room_kind=body.room_kind, members=members)
+        made = make_room(
+            db,
+            workspace_id=ctx.workspace_id,
+            creator_id=creator,
+            title=body.title,
+            room_kind=body.room_kind,
+            members=members,
+            agent_ids=body.agent_ids,
+            include_auto=body.include_auto,
+        )
     except (JoinRefused, MemberRefused, RoomNotSaved, KindRefused) as refused:
         raise refusal(refused) from None
     detail = reads.room_detail(db, made.room, MEMBER_ROLE_OWNER)

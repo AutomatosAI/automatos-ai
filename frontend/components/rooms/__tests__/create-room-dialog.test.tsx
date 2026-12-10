@@ -10,6 +10,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import React from 'react'
 
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+}
+
 type MockSelectProps = { value: string; onValueChange: (value: string) => void; children: React.ReactNode }
 type MockWrapperProps = { children: React.ReactNode }
 type MockSelectItemProps = { value: string; children: React.ReactNode }
@@ -17,12 +25,18 @@ type MockSelectItemProps = { value: string; children: React.ReactNode }
 const toastWarning = vi.hoisted(() => vi.fn())
 const createRoom = vi.hoisted(() => vi.fn())
 const kindsAnswer = vi.hoisted(() => ({ data: undefined as unknown }))
+const candidatesAnswer = vi.hoisted(() => ({
+  people: [] as unknown[],
+  agents: [] as unknown[],
+  loading: false,
+  error: null as unknown,
+}))
 vi.mock('sonner', () => ({ toast: { warning: toastWarning, error: vi.fn() } }))
 vi.mock('@/lib/rooms/api', () => ({ createRoom }))
 vi.mock('@/hooks/use-room-kinds', () => ({ useRoomKinds: () => kindsAnswer }))
 vi.mock('@/hooks/use-room-candidates', () => ({
   CANDIDATES_FAILED: 'x',
-  useRoomCandidates: () => ({ people: [], agents: [], loading: false, error: null }),
+  useRoomCandidates: () => candidatesAnswer,
 }))
 vi.mock('@/components/ui/select', () => ({
   Select: ({ value, onValueChange, children }: MockSelectProps) => (
@@ -48,6 +62,8 @@ afterEach(() => {
   cleanup()
   vi.clearAllMocks()
   kindsAnswer.data = undefined
+  candidatesAnswer.people = []
+  candidatesAnswer.agents = []
 })
 
 function show(onCreated = vi.fn()) {
@@ -95,5 +111,59 @@ describe('CreateRoomDialog kinds (PRD-290 US-201)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Make the room' }))
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
     expect(toastWarning).not.toHaveBeenCalled()
+  })
+})
+
+describe('CreateRoomDialog crew preview & per-room override (PRD-297 US-302)', () => {
+  const KINDS_WITH_CREW = [
+    { name: 'channel', label: 'Channel', module: null, auto: false, agents: 0 },
+    {
+      name: 'acme.crew/review',
+      label: 'Review',
+      module: 'acme.crew',
+      auto: true,
+      agents: 2,
+      crew: [
+        { id: 10, name: 'Watchkeeper', purpose: 'Monitors overnight logs', is_auto: false },
+        { id: 11, name: 'Auto', purpose: 'Workspace orchestrator', is_auto: true },
+      ],
+      is_custom_crew: false,
+      suggestion_changed: false,
+    },
+  ]
+
+  it('shows the module kind crew with each agent purpose and lets the user remove and add agents for this room alone', async () => {
+    kindsAnswer.data = KINDS_WITH_CREW
+    candidatesAnswer.agents = [
+      { type: 'agent', id: 10, name: 'Watchkeeper', purpose: 'Monitors overnight logs' },
+      { type: 'agent', id: 11, name: 'Auto', purpose: 'Workspace orchestrator' },
+      { type: 'agent', id: 25, name: 'Security Analyst', purpose: 'Triages alerts' },
+    ]
+    const room = { id: 'r3', roomKind: 'acme.crew/review', leftOut: [] }
+    createRoom.mockResolvedValue(room)
+    const onCreated = show()
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Custom night review' } })
+    fireEvent.change(kindSelect(), { target: { value: 'acme.crew/review' } })
+
+    const crewBox = screen.getByTestId('room-kind-crew')
+    expect(within(crewBox).getByText('Watchkeeper')).toBeTruthy()
+    expect(within(crewBox).getByText('Monitors overnight logs')).toBeTruthy()
+    expect(within(crewBox).getByText('Workspace orchestrator')).toBeTruthy()
+
+    // Remove Auto and add Security Analyst for this room alone
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Auto' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Security Analyst' }))
+    expect(within(crewBox).getByText('(changed for this room only)')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Make the room' }))
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(room))
+    expect(createRoom).toHaveBeenCalledWith({
+      title: 'Custom night review',
+      roomKind: 'acme.crew/review',
+      members: [],
+      agentIds: [10, 25],
+      includeAuto: false,
+    })
   })
 })

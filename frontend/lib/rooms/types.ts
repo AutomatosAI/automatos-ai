@@ -135,7 +135,59 @@ export interface NewRoomMember {
   readonly role?: string
 }
 
-/** PRD-290 §5.4 — a kind a room can be made of (`GET /api/rooms/kinds`): core's, or a module's that is on. */
+/** PRD-297 §5.6 — one agent in a room kind's effective crew (`GET /api/rooms/kinds` and `.../crew`). */
+export interface RoomKindCrewMember {
+  readonly id: number
+  readonly name: string
+  readonly purpose: string | null
+  readonly is_auto: boolean
+  /** Present on `GET/PUT/DELETE /api/rooms/kinds/{module_id}/{kind_name}/crew`. */
+  readonly is_module_agent?: boolean
+  readonly has_explicit_grant?: boolean
+}
+
+/** One agent in the module package's suggested crew (`GET /api/rooms/kinds/{module_id}/{kind_name}/crew`). */
+export interface RoomKindSuggestedAgent {
+  readonly id: number | null
+  readonly external_id: string
+  readonly name: string
+  readonly purpose: string | null
+}
+
+/** `GET /api/rooms/kinds/{module_id}/{kind_name}/crew` (PRD-297 Wave 3, US-301). */
+export interface RoomKindCrewDetail {
+  readonly room_kind: string
+  readonly module_id: string
+  readonly kind_name: string
+  readonly label: string
+  readonly is_custom_crew: boolean
+  readonly include_auto: boolean
+  readonly agent_ids: readonly number[]
+  readonly crew: readonly RoomKindCrewMember[]
+  readonly left_out: readonly RoomLeftOut[]
+  readonly suggested: {
+    readonly agents: readonly RoomKindSuggestedAgent[]
+    readonly auto: boolean
+  }
+  readonly suggestion_changed: boolean
+  readonly max_agents: number
+}
+
+/** `PUT /api/rooms/kinds/{module_id}/{kind_name}/crew` request body. */
+export interface UpdateRoomKindCrewInput {
+  readonly agent_ids: readonly number[]
+  readonly include_auto: boolean
+  readonly revoke_module_agent_ids?: readonly number[]
+}
+
+/** `PUT /api/rooms/kinds/{module_id}/{kind_name}/crew` answer (includes D4 grant/revoke outcome). */
+export interface UpdateRoomKindCrewResult extends RoomKindCrewDetail {
+  readonly granted_agent_ids: readonly number[]
+  readonly revoked_agent_ids: readonly number[]
+  readonly still_working_with: readonly { readonly id: number; readonly name: string }[]
+}
+
+/** PRD-290 §5.4 / PRD-297 §5.6 — a kind a room can be made of (`GET /api/rooms/kinds`): core's, or a module's that is on. */
 export interface RoomKindOption {
   /** `channel`, `standup`, or a module's `<module id>/<name>`. */
   readonly name: string
@@ -146,6 +198,12 @@ export interface RoomKindOption {
   readonly auto: boolean
   /** How many of the module's agents the kind adds. */
   readonly agents: number
+  /** PRD-297 US-302: the effective crew joining a new room of this kind, with each agent's purpose. */
+  readonly crew?: readonly RoomKindCrewMember[]
+  /** PRD-297 US-301: true when the workspace saved its own crew for this kind. */
+  readonly is_custom_crew?: boolean
+  /** PRD-297 US-301: true when a newer module package changed its suggested crew since this crew was saved. */
+  readonly suggestion_changed?: boolean
 }
 
 /** An agent a module's kind names that did not join the new room, and why. */
@@ -163,6 +221,9 @@ export interface CreateRoomInput {
   readonly title: string
   readonly roomKind: string
   readonly members: readonly NewRoomMember[]
+  /** PRD-297 US-302: per-room crew override for a module kind (leaves saved kind crew unchanged). */
+  readonly agentIds?: readonly number[]
+  readonly includeAuto?: boolean
 }
 
 /** `POST /api/rooms/{id}/messages`: text only, and the mentions as data beside it (D4). */
@@ -197,4 +258,6 @@ export interface RoomCandidate {
   readonly type: MemberType
   readonly id: number
   readonly name: string
+  /** What an agent is for (its job title, or else its description). */
+  readonly purpose?: string | null
 }

@@ -13,12 +13,21 @@ import { ArrowLeft } from 'lucide-react'
 import { FOCUS_RING } from '@/components/settings/parts/chips'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
 import { ModuleAction } from '@/components/settings/modules/module-action'
+import { ModuleRoomCrews, moduleHasRoomsPart } from '@/components/settings/modules/module-room-crews'
 import { NewerDefaults } from '@/components/settings/modules/newer-defaults'
 import { settingsSectionHref } from '@/lib/settings/sections'
 import type { ModuleRow } from '@/lib/modules/types'
 import { cn } from '@/lib/utils'
 
-import { BACK_TO_LIST, NEWER_DEFAULTS_LINE, NEWER_DEFAULTS_TITLE, STATE_CARD_LINE, STATE_CARD_TITLE } from './copy'
+import {
+  BACK_TO_LIST,
+  NEWER_DEFAULTS_LINE,
+  NEWER_DEFAULTS_TITLE,
+  ROOM_CREWS_LINE,
+  ROOM_CREWS_TITLE,
+  STATE_CARD_LINE,
+  STATE_CARD_TITLE,
+} from './copy'
 import { ModuleNotes } from './module-notes'
 import { ModulePackCredentials } from './module-pack-credentials'
 import { ModuleStateWord } from './module-state-word'
@@ -62,6 +71,11 @@ export function ModuleOpen({ row, readOnly, onKeyMinted }: ModuleOpenProps) {
         <ModuleNotes row={row} />
         {!readOnly && waitingPacks.length > 0 && <ModulePackCredentials packs={waitingPacks} />}
       </SettingsCard>
+      {!readOnly && row.state === 'on' && moduleHasRoomsPart(row) && (
+        <SettingsCard alwaysOpen title={ROOM_CREWS_TITLE} description={ROOM_CREWS_LINE} testId="module-room-crews-card">
+          <ModuleRoomCrews row={row} />
+        </SettingsCard>
+      )}
       {!readOnly && newer.length > 0 && (
         <SettingsCard alwaysOpen title={NEWER_DEFAULTS_TITLE} description={NEWER_DEFAULTS_LINE} testId="module-newer-card">
           <div className="py-3">
