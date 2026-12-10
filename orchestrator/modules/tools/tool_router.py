@@ -969,6 +969,21 @@ def _resolve_workspace_admin(
     return is_admin
 
 
+def _offers_built_in_module_tools(core):
+    """PRD-297 US-201: lazy wrapper so importing modules.tools never creates a cycle with services.module_host."""
+    import functools
+
+    @functools.wraps(core)
+    def wrapped(**kwargs):
+        from services.module_host.built_in.tools import with_built_in_module_tools
+
+        return with_built_in_module_tools(
+            core(**kwargs), kwargs.get("session_used"), kwargs.get("agent_id"), kwargs.get("workspace_id"),
+        )
+    return wrapped
+
+
+@_offers_built_in_module_tools  # PRD-297 US-201: built-in tools of modules the agent works with
 @offers_mcp_tools  # PRD-295 S2.1: dual-granted remote/in-VPC MCP-Out tools join the agent's tools
 @offers_partner_tools  # PRD-275: the tools of the partner packs the agent lists join its tools
 def _get_tools_for_agent_core(

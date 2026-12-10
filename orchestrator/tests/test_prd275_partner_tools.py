@@ -798,6 +798,7 @@ def test_every_route_is_for_the_workspaces_managers():
         ("GET", "/api/partner-packs/catalog"),
         ("GET", "/api/partner-packs/connections"),
         ("PUT", "/api/partner-packs/{name}"),
+        ("PATCH", "/api/partner-packs/{name}/credential"),
         ("DELETE", "/api/partner-packs/{name}"),
         ("POST", "/api/partner-packs/{name}/dry-run"),
     }

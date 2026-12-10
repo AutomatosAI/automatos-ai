@@ -12,6 +12,7 @@ import {
   allowedBasisSentence,
   falseReasons,
   installRequestedSentence,
+  packsWaitingCredentialSentence,
   scopesChanged,
 } from '@/lib/modules/labels'
 import type { ModuleRow } from '@/lib/modules/types'
@@ -27,10 +28,12 @@ interface Note {
 /** The notes of a module's state, in the order a person reads them. */
 function notesOf(row: ModuleRow): readonly Note[] {
   const allowedBy = allowedBasisSentence(row)
+  const waitingPacks = packsWaitingCredentialSentence(row.packs_waiting_credential)
   return [
     ...(allowedBy ? [{ text: allowedBy, testId: 'module-allowed-basis' }] : []),
     ...falseReasons(row).map((reason) => ({ text: reason, testId: 'module-reason' })),
     ...(row.state === 'read_only' ? [{ text: READ_ONLY_WORKS }] : []),
+    ...(waitingPacks ? [{ text: waitingPacks, testId: 'module-packs-waiting-credential', warning: true }] : []),
     ...(row.install_request
       ? [{ text: installRequestedSentence(row.install_request), testId: 'module-install-request' }]
       : []),

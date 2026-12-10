@@ -49,7 +49,7 @@ MODULE_STEP_UP_ROUTES = PACKAGE_STEP_UP_ROUTES | {("POST", "/api/modules/{module
 FOUR_ROUTES = {("GET", MODULES), ("GET", "/api/modules/{module_id}"), *PACKAGE_STEP_UP_ROUTES}
 ROW_KEYS = ["id", "name", "description", "icon", "version", "publisher", "reviewed", "href", "state", "present",
             "allowed", "on", "read_only", "visible", "core_version", "needs", "parts", "permissions", "scopes",
-            "key", "install_request", "contact", "brings", "newer_defaults"]
+            "key", "install_request", "contact", "brings", "newer_defaults", "packs_waiting_credential"]
 
 
 @pytest.fixture

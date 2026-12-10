@@ -52,10 +52,17 @@ def _resolved(tool_name: Any) -> Any:
 
 
 def known_to_only_read(tool_name: Any) -> bool:
-    """Whether a later run may call ``tool_name``: a platform action (its registry then judges it) or a tool on
+    """Whether a later run may call ``tool_name``: a platform action or built-in module tool (whose registry and
+    ``room_reads.writes_in_a_later_run`` then judge it by permission level), or a tool on
     ``READS_NARROWED_TO_THE_ROOM``. Decided by the name alone."""
+    from services.module_host.built_in.tools import is_built_in_tool
+
     name = _resolved(tool_name)
-    return isinstance(name, str) and (name.startswith(PLATFORM_PREFIX) or name in READS_NARROWED_TO_THE_ROOM)
+    return isinstance(name, str) and (
+        name.startswith(PLATFORM_PREFIX)
+        or is_built_in_tool(name)
+        or name in READS_NARROWED_TO_THE_ROOM
+    )
 
 
 def reads_only_in_a_later_run(execute_tool: ExecuteTool) -> ExecuteTool:

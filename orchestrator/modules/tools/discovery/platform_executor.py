@@ -197,6 +197,7 @@ from modules.tools.discovery.handlers_module_records import (  # PRD-290 US-104
 )
 from modules.tools.discovery.handlers_module_record_wait import get_module_record  # PRD-290 US-104
 from modules.tools.discovery.record_tool_agent import agent_of_the_call  # PRD-290 US-104
+from services.module_host.built_in.tools import built_in_tool_handler, is_built_in_tool  # PRD-297 US-201
 from modules.tools.discovery.handlers_activity import get_activity_feed
 from modules.tools.discovery.handlers_room_field import (  # PRD-289 W3: in a room's turn, the room's own field
     field_query, field_inject, field_stability, room_summary,
@@ -823,9 +824,15 @@ class PlatformActionExecutor:
                 params = json.loads(params)
             except (json.JSONDecodeError, TypeError):
                 return refused("Invalid params format: expected dict, got string", SENT_WRONG)  # F449
-        handler = self._handlers.get(action_name)
+        handler = self._handlers.get(action_name) or built_in_tool_handler(action_name)
         if not handler:
             return refused(f"Unknown platform action: {action_name}", NO_SUCH_ACTION)  # F449
+        if action_name not in self._handlers:
+            from services.module_host.built_in.tools import precheck_built_in_tool
+
+            pre = await run_in_threadpool(precheck_built_in_tool, self.db, self.workspace_id, action_name, caller_context)
+            if pre is not None:
+                return pre
 
         # F179: the gates a call clears are one method, so the workspace tools
         # clear the same ones. F105: its reads and the grant it consults or issues are
@@ -1144,7 +1151,7 @@ class PlatformActionExecutor:
         # check it: a playbook's creator (created_by_user_id), an invitation's
         # sender, the owner a role change needs. From the server-built context
         # only: caller-supplied values are ALWAYS stripped first.
-        if action_name in _DRIVER_AWARE_ACTIONS and isinstance(params, dict):
+        if (action_name in _DRIVER_AWARE_ACTIONS or is_built_in_tool(action_name)) and isinstance(params, dict):
             from core.security.driving_user import driving_user_id
 
             params = {k: v for k, v in params.items() if k not in ("_driving_user_id", "_driving_super_admin")}

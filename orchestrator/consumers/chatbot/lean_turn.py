@@ -89,12 +89,17 @@ def lean_grant_for(db: Any, agent_id: Any) -> Optional[List[str]]:
         return None
     from core.models import Agent
     from modules.tools.partner.offer import partner_tool_names
+    from services.module_host.built_in.tools import built_in_module_tool_names
 
     agent = db.query(Agent).filter(Agent.id == agent_id).first() if db is not None else None
     if agent is None or not is_lean(agent):
         return None
     read_only = not lean_partner_writes_allowed(agent)
-    return [*granted_names(agent), *partner_tool_names(db, agent, read_only=read_only)]
+    return [
+        *granted_names(agent),
+        *partner_tool_names(db, agent, read_only=read_only),
+        *built_in_module_tool_names(db, agent, read_only=read_only),
+    ]
 
 
 def lean_tool_surface(granted: List[str], *, is_super_admin: bool, db: Any = None) -> List[Dict[str, Any]]:
@@ -104,7 +109,10 @@ def lean_tool_surface(granted: List[str], *, is_super_admin: bool, db: Any = Non
     from modules.tools.discovery.action_registry import get_action_registry
 
     registry = get_action_registry()
-    actions = [name for name in granted if registry.get(name) is not None]
+    actions = [
+        name for name in granted
+        if (action_def := registry.get(name)) is not None and action_def.built_in_module_id is None
+    ]
     surface: List[Dict[str, Any]] = []
     if actions:
         full = registry.to_dispatcher_schema(
@@ -178,14 +186,21 @@ def offers_a_lean_turn_its_grants(get_tools: Callable[..., Any]) -> Callable[...
             return await get_tools(chat, *args, **kwargs)
         from modules.tools.partner.offer import granted_partner_schemas, partner_tools_enabled
         from modules.tools.partner.store import on_own_session
+        from services.module_host.built_in.registry import REGISTRY as BUILT_IN_REGISTRY
+        from services.module_host.built_in.tools import granted_built_in_module_schemas
 
         surface = lean_tool_surface(chat._lean_actions, is_super_admin=bool(kwargs.get("is_super_admin")),
                                     db=getattr(chat, "db", None))
-        if not partner_tools_enabled():
-            return surface
         agent_id = kwargs.get("agent_id", args[0] if args else None)
-        partner = await asyncio.to_thread(on_own_session, granted_partner_schemas, agent_id, chat._lean_actions)
-        return [*surface, *partner]
+        if partner_tools_enabled():
+            partner = await asyncio.to_thread(on_own_session, granted_partner_schemas, agent_id, chat._lean_actions)
+            surface = [*surface, *partner]
+        if BUILT_IN_REGISTRY.has_tools():
+            built_in = await asyncio.to_thread(
+                on_own_session, granted_built_in_module_schemas, agent_id, chat._lean_actions,
+            )
+            surface = [*surface, *built_in]
+        return surface
     return wrapped
 
 

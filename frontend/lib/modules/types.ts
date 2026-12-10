@@ -124,6 +124,12 @@ export interface ModuleNewerDefault {
   readonly fields: readonly ModuleDefaultField[]
 }
 
+/** PRD-297 US-202 — a tool pack the module brought that still needs a credential in this workspace. */
+export interface ModulePackWaitingCredential {
+  readonly name: string
+  readonly title: string
+}
+
 /** A module's row (§9.3). */
 export interface ModuleRow {
   /** `<namespace>.<slug>` */
@@ -158,6 +164,8 @@ export interface ModuleRow {
   readonly brings: readonly ModuleBrought[]
   /** This workspace's copies whose module document is newer; never overwritten until replaced (US-103). */
   readonly newer_defaults: readonly ModuleNewerDefault[]
+  /** Tool packs this module brought that are waiting for a credential in this workspace (PRD-297 US-202). */
+  readonly packs_waiting_credential?: readonly ModulePackWaitingCredential[]
 }
 
 /** The new key's secret, answered once by `POST /api/modules/{id}/on`. */

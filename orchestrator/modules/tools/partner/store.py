@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 TOOL_ID_PREFIX = "partner:"
 PACK_KEY = "pack"
 AGENTS_KEY = "agents"
+MODULE_ID_KEY = "module_id"
 MAX_AGENTS_PER_PACK = 50
 CREDENTIAL_TYPE = "generic_api"
 SUPPORTED_V2_CREDENTIAL_TYPES = frozenset({
@@ -53,6 +54,7 @@ class InstalledPack:
     pack: PartnerPack
     credential_id: Optional[int]
     agents: Tuple[int, ...] = ()  # the agents the install allows; none means the pack is offered to no one
+    module_id: Optional[str] = None  # PRD-297 US-202: set when brought by a module's partner-pack part
 
 
 def _uuid(value: Any) -> UUID:
@@ -117,7 +119,10 @@ def _installed(row: Any) -> Optional[InstalledPack]:
     if tool_id_for(pack.name) != row.tool_id:
         logger.warning("[partner-tools] the pack stored as %s names itself %s; it is not offered", row.tool_id, pack.name)
         return None
-    return InstalledPack(pack, row.credential_id, _agent_ids((row.configuration or {}).get(AGENTS_KEY)))
+    cfg = row.configuration or {}
+    raw_module_id = cfg.get(MODULE_ID_KEY)
+    module_id = raw_module_id if isinstance(raw_module_id, str) and raw_module_id else None
+    return InstalledPack(pack, row.credential_id, _agent_ids(cfg.get(AGENTS_KEY)), module_id=module_id)
 
 
 def installed_packs(db: Any, workspace_id: Any, names: Optional[Iterable[str]] = None) -> List[InstalledPack]:
@@ -129,6 +134,22 @@ def installed_packs(db: Any, workspace_id: Any, names: Optional[Iterable[str]] =
         query = query.filter(WorkspaceToolConfig.tool_id.in_([tool_id_for(name) for name in names]))
     found = [_installed(row) for row in query.order_by(WorkspaceToolConfig.tool_id, WorkspaceToolConfig.id).all()]
     return [pack for pack in found if pack is not None]
+
+
+def installed_module_packs(db: Any, workspace_id: Any) -> List[InstalledPack]:
+    """Enabled packs owned by a module (``configuration->>'module_id' IS NOT NULL``) in ``workspace_id``."""
+    from core.models.tool_assignments import WorkspaceToolConfig
+
+    rows = (
+        _rows(db, workspace_id)
+        .filter(
+            WorkspaceToolConfig.enabled.is_(True),
+            WorkspaceToolConfig.configuration.op("->>")(MODULE_ID_KEY).isnot(None),
+        )
+        .order_by(WorkspaceToolConfig.tool_id, WorkspaceToolConfig.id)
+        .all()
+    )
+    return [pack for row in rows if (pack := _installed(row)) is not None and pack.module_id]
 
 
 def _check_credential(db: Any, workspace_id: Any, credential_id: int, pack: Optional[PartnerPack] = None) -> None:
@@ -177,19 +198,40 @@ def install_pack(db: Any, workspace_id: Any, pack: PartnerPack, credential_id: i
     tool_id = tool_id_for(pack.name)
     row = _rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id).first()
     existing_module_id = (row.configuration or {}).get("module_id") if row is not None and isinstance(row.configuration, dict) else None
+    if existing_module_id:
+        raise PackError(
+            f"Pack '{pack.name}' belongs to module '{existing_module_id}' and cannot be replaced here. "
+            f"Use PATCH /api/partner-packs/{pack.name}/credential to attach or change its credential."
+        )
     if row is None:
         row = WorkspaceToolConfig(workspace_id=_uuid(workspace_id), tool_id=tool_id, display_name=pack.title)
         db.add(row)
     row.display_name, row.enabled, row.credential_id = pack.title, True, int(credential_id)
-    new_cfg: Dict[str, Any] = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(agents)}
-    if existing_module_id:
-        new_cfg["module_id"] = existing_module_id
-    row.configuration = new_cfg
+    row.configuration = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(agents)}
     row.cached_metadata = {"version": pack.version, "tools": [tool.name for tool in pack.tools]}
     db.commit()
     logger.info("[partner-tools] pack %s %s installed in workspace %s for %d agent(s)", pack.name, pack.version,
                 workspace_id, len(agents))
     return InstalledPack(pack, int(credential_id), agents)
+
+
+def set_pack_credential(db: Any, workspace_id: Any, name: str, credential_id: int) -> Optional[InstalledPack]:
+    """Attach ``credential_id`` to an already-installed pack in ``workspace_id`` (PRD-297 US-202).
+
+    Preserves the pack definition, ``module_id`` ownership, and any existing agent list. Returns None when no
+    pack of ``name`` exists in ``workspace_id``; raises :class:`PackError` if the credential is invalid."""
+    from core.models.tool_assignments import WorkspaceToolConfig
+
+    row = _rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id_for(name)).first()
+    if row is None:
+        return None
+    installed = _installed(row)
+    if installed is None:
+        raise PackError(f"The stored pack '{name}' is invalid and cannot be updated.")
+    _check_credential(db, workspace_id, credential_id, pack=installed.pack)
+    row.credential_id = int(credential_id)
+    db.commit()
+    return InstalledPack(installed.pack, int(credential_id), installed.agents, module_id=installed.module_id)
 
 
 def remove_pack(db: Any, workspace_id: Any, name: str) -> bool:
@@ -237,6 +279,7 @@ def record_call(db: Any, credential_id: int, *, tool: str, operation: str, statu
     db.commit()
 
 
-__all__ = ["AGENTS_KEY", "AUDIT_ACTION", "CREDENTIAL_TYPE", "InstalledPack", "MAX_AGENTS_PER_PACK", "NO_CREDENTIAL",
-           "SERVICE_NAME", "TOOL_ID_PREFIX", "credential_fields", "install_pack", "installed_packs", "may_use",
-           "on_own_session", "record_call", "remove_pack", "same_workspace", "tool_id_for"]
+__all__ = ["AGENTS_KEY", "AUDIT_ACTION", "CREDENTIAL_TYPE", "InstalledPack", "MAX_AGENTS_PER_PACK",
+           "MODULE_ID_KEY", "NO_CREDENTIAL", "SERVICE_NAME", "TOOL_ID_PREFIX", "credential_fields", "install_pack",
+           "installed_packs", "may_use", "on_own_session", "record_call", "remove_pack", "same_workspace",
+           "set_pack_credential", "tool_id_for"]
