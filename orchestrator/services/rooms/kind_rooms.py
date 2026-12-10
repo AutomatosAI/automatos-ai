@@ -35,6 +35,23 @@ class MadeRoom:
     left_out: Tuple[LeftOut, ...] = ()
 
 
+def _create_with_resolved(
+    db: Any,
+    *,
+    workspace_id: Any,
+    creator_id: int,
+    title: str,
+    room_kind: str,
+    members: Sequence[manage.NewMember],
+    found: Any,
+) -> MadeRoom:
+    joining, full = _within_limits(found.agents, members, creator_id)
+    added = [manage.NewMember(kind=MENTION_AGENT, id=agent.id, role=MEMBER_ROLE_MEMBER) for agent in joining]
+    room = manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
+                              room_kind=room_kind, members=[*members, *added])
+    return MadeRoom(room=room, left_out=found.left_out + full)
+
+
 def make_room(
     db: Any,
     *,
@@ -51,10 +68,15 @@ def make_room(
 
     When ``agent_ids`` (or ``include_auto``) is provided for a module kind (PRD-297 §5.6, US-302), those agents
     override the kind's saved/suggested crew for this room alone without mutating ``workspace_room_kind_crews``.
+    When provided for a core kind, they are resolved and added beside ``members`` (deduplicated) rather than dropped.
     """
     if is_core_kind(room_kind):
-        return MadeRoom(room=manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
-                                                room_kind=room_kind, members=members))
+        if agent_ids is None and not include_auto:
+            return MadeRoom(room=manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
+                                                    room_kind=room_kind, members=members))
+        found = resolve_agent_ids(db, workspace_id, agent_ids or (), include_auto=bool(include_auto))
+        return _create_with_resolved(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
+                                     room_kind=room_kind, members=members, found=found)
     kind = kind_of(db, workspace_id, room_kind)
     if agent_ids is not None:
         if include_auto is None:
@@ -69,11 +91,8 @@ def make_room(
         found = kind_agents(db, workspace_id, kind, include_auto_override=include_auto)
     else:
         found = kind_agents(db, workspace_id, kind)
-    joining, full = _within_limits(found.agents, members, creator_id)
-    added = [manage.NewMember(kind=MENTION_AGENT, id=agent.id, role=MEMBER_ROLE_MEMBER) for agent in joining]
-    room = manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
-                              room_kind=kind.kind, members=[*members, *added])
-    return MadeRoom(room=room, left_out=found.left_out + full)
+    return _create_with_resolved(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
+                                 room_kind=kind.kind, members=members, found=found)
 
 
 def _within_limits(agents: Sequence[KindAgent], members: Sequence[manage.NewMember],

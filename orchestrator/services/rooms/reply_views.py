@@ -56,10 +56,10 @@ _AGENT_REPLIES_SQL = text(
     "AND NOT EXISTS (SELECT 1 FROM agent_asks k WHERE k.message_id = m.id) "
     "AND COALESCE(m.source->>'origin', '') NOT IN (:turn_note, :ask_note) "
     "AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts "
-    "  ELSE CAST('[]' AS jsonb) END) AS p WHERE p->>'text' ~ :has_words) "
+    "  ELSE CAST('[]' AS jsonb) END) AS p WHERE p->>'type' = 'text' AND p->>'text' ~ :has_words) "
     "AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts "
     "  ELSE CAST('[]' AS jsonb) END) AS p, unnest(CAST(:no_answer AS text[])) AS said "
-    "  WHERE strpos(p->>'text', said) > 0) "
+    "  WHERE p->>'type' = 'text' AND strpos(p->>'text', said) > 0) "
     "ORDER BY m.created_at DESC, m.id DESC LIMIT :lim"
 )
 
