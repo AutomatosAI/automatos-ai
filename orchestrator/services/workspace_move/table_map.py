@@ -147,6 +147,10 @@ _NOT_MOVED = (
               "leaves which modules are on: the new install may not have the module. Export them from Settings first."),
     not_moved("page_documents", "The workspace's own versions of a module's pages (PRD-288 D45). A workspace move "
               "leaves them behind, as it leaves which modules are on: the new install may not have the module."),
+    not_moved("dashboards", "The workspace's dashboards (PRD-300 D15). A workspace move leaves them behind, with "
+              "their versions, as it leaves a module's pages: their tool feeds run on this install's connections."),
+    not_moved("dashboard_feed_values", "What a dashboard's tool feeds last read (PRD-300 D15). A workspace move leaves "
+              "them behind with their dashboards: each was read through a connection of this install."),
     # In its own schema since PRD-276 §10-7, so the public-schema probe no longer sees it; the rule
     # stays so that the table is still classified wherever it sits.
     not_moved("jobs", "Work queued on this install finishes here; the new install rebuilds its schedules "

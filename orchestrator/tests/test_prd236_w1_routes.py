@@ -574,7 +574,10 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-10 (Issue #1806): rooms_member_last_read_at_20261210 chains onto that revision — chat_members.last_read_at; the guard follows it.
     rooms_last_read = (versions / "rooms_member_last_read_at_20261210.py").read_text()
     assert 'down_revision = "prd297_w3_room_kind_crews_20261210"' in rooms_last_read
-    assert 'EXPECTED_HEAD = "rooms_member_last_read_at_20261210"' in guard
+    # 2026-12-10 (PRD-300 Wave 1): prd300_w1_dashboards_20261210 chains onto that revision — the tables of dashboards and of their stored feed values; the guard follows it.
+    prd300_w1_dashboards = (versions / "prd300_w1_dashboards_20261210.py").read_text()
+    assert 'down_revision = "rooms_member_last_read_at_20261210"' in prd300_w1_dashboards
+    assert 'EXPECTED_HEAD = "prd300_w1_dashboards_20261210"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
