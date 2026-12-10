@@ -36,18 +36,20 @@ import {
   type RecordsAnswer,
   type RecordsExportPage,
   type RecordsPage,
+  type RoomValue,
   type WaitingVersion,
 } from './types'
 
 export { parsePageDocument } from './parse-document'
 
 const FIELD_TYPES: ReadonlySet<unknown> = new Set<FieldType>([
-  'text', 'long_text', 'number', 'boolean', 'date', 'datetime', 'choice', 'record', 'maker',
+  'text', 'long_text', 'number', 'boolean', 'date', 'datetime', 'choice', 'record', 'maker', 'room',
 ])
 const WRITTEN_BY_MODULE = 'module'
 const MAKER_BY: ReadonlySet<unknown> = new Set<MakerBy>(['person', 'agent', 'module'])
 const MAKER_KEYS: ReadonlySet<string> = new Set(['by', 'person', 'agent', 'module', 'names'])
 const MAKER_NAME_KEYS: ReadonlySet<string> = new Set(['person', 'agent'])
+const ROOM_KEYS: ReadonlySet<string> = new Set(['member', 'title'])
 const SOURCES: ReadonlySet<unknown> = new Set(['default', 'workspace'])
 const CHANGES: ReadonlySet<unknown> = new Set(['added', 'removed', 'changed'])
 
@@ -155,8 +157,15 @@ export function isMakerValue(value: unknown): value is MakerValue {
     && isIdOrNull(value.person) && isIdOrNull(value.agent) && isStringOrNull(value.module) && isMakerNames(value.names)
 }
 
+/** A `room` field's value (PRD-297 US-103): membership flag and title (or null for non-members). */
+export function isRoomValue(value: unknown): value is RoomValue {
+  return isRecord(value) && hasOnlyKeys(value, ROOM_KEYS) && isBoolean(value.member)
+    && isStringOrNull(value.title ?? null)
+}
+
 function isFieldValue(value: unknown): value is FieldValue {
-  return value === null || isString(value) || isBoolean(value) || isFiniteNumber(value) || isMakerValue(value)
+  return value === null || isString(value) || isBoolean(value) || isFiniteNumber(value)
+    || isMakerValue(value) || isRoomValue(value)
 }
 
 function parseData(value: unknown): Readonly<Record<string, FieldValue>> | null {

@@ -39,8 +39,9 @@ from services.marketplace_bundles.schema import is_plain_text
 FIELD_TEXT, FIELD_LONG_TEXT, FIELD_NUMBER, FIELD_BOOLEAN = "text", "long_text", "number", "boolean"
 FIELD_DATE, FIELD_DATETIME, FIELD_CHOICE, FIELD_RECORD = "date", "datetime", "choice", "record"
 FIELD_MAKER = "maker"
+FIELD_ROOM = "room"
 FIELD_TYPES = (FIELD_TEXT, FIELD_LONG_TEXT, FIELD_NUMBER, FIELD_BOOLEAN, FIELD_DATE, FIELD_DATETIME, FIELD_CHOICE,
-               FIELD_RECORD, FIELD_MAKER)
+               FIELD_RECORD, FIELD_MAKER, FIELD_ROOM)
 WRITTEN_BY_MODULE = "module"
 MAKER_BY, MAKER_PERSON, MAKER_AGENT, MAKER_MODULE = "by", "person", "agent", "module"
 MAKER_KEYS = frozenset({MAKER_BY, MAKER_PERSON, MAKER_AGENT, MAKER_MODULE})
@@ -67,6 +68,7 @@ IS_DATETIME = "must be a date and time in ISO 8601 with its offset, such as 2026
 IS_CHOICE = "must be one of: {choices}"
 IS_RECORD = "must be the id of a record"
 IS_MAKER = "must say who made the record, as core writes it"
+IS_ROOM = "must be the id of a room"
 
 
 @dataclass(frozen=True)
@@ -185,10 +187,19 @@ def _maker(field: Field, value: Any) -> Any:
     return {key: value[key] for key in (MAKER_BY, MAKER_PERSON, MAKER_AGENT, MAKER_MODULE)}
 
 
+def _room(field: Field, value: Any) -> Any:
+    if not isinstance(value, str):
+        raise Unfit(IS_ROOM)
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        raise Unfit(IS_ROOM) from None
+
+
 _CHECKS: Mapping[str, Callable[[Field, Any], Any]] = {
     FIELD_TEXT: _text(TEXT_MAX), FIELD_LONG_TEXT: _text(LONG_TEXT_MAX), FIELD_NUMBER: _number,
     FIELD_BOOLEAN: _boolean, FIELD_DATE: _date, FIELD_DATETIME: _datetime, FIELD_CHOICE: _choice,
-    FIELD_RECORD: _record, FIELD_MAKER: _maker,
+    FIELD_RECORD: _record, FIELD_MAKER: _maker, FIELD_ROOM: _room,
 }
 
 
@@ -215,7 +226,7 @@ def fits(field: Field, value: Any) -> bool:
 
 __all__ = [
     "FIELD_BOOLEAN", "FIELD_CHOICE", "FIELD_DATE", "FIELD_DATETIME", "FIELD_LONG_TEXT", "FIELD_MAKER", "FIELD_NUMBER",
-    "FIELD_RECORD", "FIELD_TEXT", "FIELD_TYPES", "LONG_TEXT_MAX", "MAKER_AGENT", "MAKER_BY", "MAKER_KEYS",
-    "MAKER_MODULE", "MAKER_PERSON", "TEXT_MAX", "WRITTEN_BY_MODULE", "Field", "Unfit", "fits", "stored_value",
-    "utc_text",
+    "FIELD_RECORD", "FIELD_ROOM", "FIELD_TEXT", "FIELD_TYPES", "LONG_TEXT_MAX", "MAKER_AGENT", "MAKER_BY",
+    "MAKER_KEYS", "MAKER_MODULE", "MAKER_PERSON", "TEXT_MAX", "WRITTEN_BY_MODULE", "Field", "Unfit", "fits",
+    "stored_value", "utc_text",
 ]

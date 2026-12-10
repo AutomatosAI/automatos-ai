@@ -33,8 +33,9 @@ ASKERS_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})  # who may pos
 class RosterEntry:
     """One shown member: a person (``kind`` ``user``) or an agent, with their name and room role.
 
-    For agents, ``status`` is the agent's current status (e.g. ``active``, ``paused``, ``inactive``) and
-    ``can_answer`` is whether the agent can currently answer a room ``@`` mention (active and not a CLI session).
+    For agents, ``status`` is the agent's current status (e.g. ``active``, ``paused``, ``inactive``),
+    ``can_answer`` is whether the agent can currently answer a room ``@`` mention (active and not a CLI session),
+    and ``purpose`` is what the agent is for (its ``job_title``, or else its ``description``; PRD-297 §5.2).
     """
 
     kind: str
@@ -44,6 +45,7 @@ class RosterEntry:
     added_at: Optional[datetime]
     status: Optional[str] = None
     can_answer: Optional[bool] = None
+    purpose: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -112,20 +114,38 @@ def agent_can_answer(status: Optional[str], configuration: Any) -> bool:
     return status == AGENT_ACTIVE and not agent_is_session(configuration)
 
 
-def _agent_info(db: Any, agent_ids: Iterable[int]) -> Dict[int, Tuple[Optional[str], Optional[str], bool]]:
-    """Each agent's display name, status, and whether it can currently answer in a room."""
+def _agent_purpose(job_title: Any, description: Any) -> Optional[str]:
+    """What an agent is for (PRD-297 §5.2): its job title if set, else its description, or None."""
+    title = job_title.strip() if isinstance(job_title, str) else ""
+    if title:
+        return title
+    desc = description.strip() if isinstance(description, str) else ""
+    return desc or None
+
+
+def _agent_info(
+    db: Any,
+    agent_ids: Iterable[int],
+) -> Dict[int, Tuple[Optional[str], Optional[str], bool, Optional[str]]]:
+    """Each agent's display name, status, answerability, and purpose (job title or description)."""
     agents = sorted({int(agent_id) for agent_id in agent_ids})
     if not agents:
         return {}
-    rows = db.query(Agent.id, Agent.name, Agent.status, Agent.configuration).filter(Agent.id.in_(agents)).all()
+    rows = (db.query(Agent.id, Agent.name, Agent.status, Agent.configuration, Agent.job_title, Agent.description)
+            .filter(Agent.id.in_(agents)).all())
     return {
-        row.id: (row.name, row.status, agent_can_answer(row.status, row.configuration))
+        row.id: (
+            row.name,
+            row.status,
+            agent_can_answer(row.status, row.configuration),
+            _agent_purpose(row.job_title, row.description),
+        )
         for row in rows
     }
 
 
 def entries_of(db: Any, rows: Sequence[ChatMember]) -> Tuple[RosterEntry, ...]:
-    """``rows`` as roster entries, with names (and each agent's status and answerability)."""
+    """``rows`` as roster entries, with names (and each agent's status, answerability, and purpose)."""
     user_names, _ = names_of(db, [r.user_id for r in rows if r.user_id is not None], ())
     agent_info = _agent_info(db, [r.agent_id for r in rows if r.agent_id is not None])
     return tuple(_entry(row, user_names, agent_info) for row in rows)
@@ -134,14 +154,14 @@ def entries_of(db: Any, rows: Sequence[ChatMember]) -> Tuple[RosterEntry, ...]:
 def _entry(
     row: ChatMember,
     user_names: Mapping[int, str],
-    agent_info: Mapping[int, Tuple[Optional[str], Optional[str], bool]],
+    agent_info: Mapping[int, Tuple[Optional[str], Optional[str], bool, Optional[str]]],
 ) -> RosterEntry:
     if row.user_id is not None:
         return RosterEntry(MENTION_USER, row.user_id, user_names.get(row.user_id) or UNNAMED_PERSON, row.role,
                            row.created_at)
-    name, status, can_answer = agent_info.get(row.agent_id, (None, None, False))
+    name, status, can_answer, purpose = agent_info.get(row.agent_id, (None, None, False, None))
     return RosterEntry(MENTION_AGENT, row.agent_id, name or UNNAMED_AGENT, row.role,
-                       row.created_at, status=status, can_answer=can_answer)
+                       row.created_at, status=status, can_answer=can_answer, purpose=purpose)
 
 
 def asker_may_post(roster: Roster, asker_id: int) -> bool:

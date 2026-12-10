@@ -143,21 +143,42 @@ def kind_label(db: Session, kind: Any) -> str:
     return found.label if found is not None else split[1]
 
 
-def _stored_kind(db: Session, module_id: str, name: str) -> Optional[RoomKind]:
-    """The kind ``name`` of the module's stored package, whether or not the module is on anywhere; None when the
-    install holds no package for it, its manifest no longer reads (logged), or it has no such kind."""
+def kind_heading(db: Session, kind: Any) -> Optional[Tuple[str, Optional[str]]]:
+    """For a module's room kind (PRD-297 §5.2, US-102): ``(kind label, module display name or None)`` for a room
+    turn's opening lines. None for core's plain kinds (``channel``, ``standup``) or anything that is not a module's
+    kind. Never returns an id."""
+    if kind in CORE_KIND_LABELS:
+        return None
+    split = split_kind(kind)
+    if split is None:
+        return None
+    module_id, name = split
+    found, module_name = _stored_kind_with_module(db, module_id, name)
+    return (found.label if found is not None else name, module_name)
+
+
+def _stored_kind_with_module(db: Session, module_id: str, name: str) -> Tuple[Optional[RoomKind], Optional[str]]:
+    """The kind ``name`` and the module's display name from its stored package, whether or not the module is on."""
     from services.module_host.packages import manifest_of, package_of
 
     package = package_of(db, module_id)
     if package is None:
-        return None
+        return None, None
     try:
         manifest = manifest_of(package)
     except ManifestRefused as refused:
         logger.warning("[rooms] the manifest of %s no longer reads (%s): its room kinds show their own names",
                        module_id, refused.message)
-        return None
-    return next((item for item in stored_room_kinds(db, package, manifest) if item.name == name), None)
+        return None, None
+    found = next((item for item in stored_room_kinds(db, package, manifest) if item.name == name), None)
+    return found, manifest.name or None
+
+
+def _stored_kind(db: Session, module_id: str, name: str) -> Optional[RoomKind]:
+    """The kind ``name`` of the module's stored package, whether or not the module is on anywhere; None when the
+    install holds no package for it, its manifest no longer reads (logged), or it has no such kind."""
+    found, _module_name = _stored_kind_with_module(db, module_id, name)
+    return found
 
 
 def kind_agents(db: Session, workspace_id: Any, kind: RoomKind) -> KindAgents:
@@ -223,5 +244,6 @@ def _why_not(db: Session, workspace: uuid.UUID, name: str, agent: Any) -> Any:
 
 __all__ = [
     "CORE_KIND_LABELS", "KindAgent", "KindAgents", "KindRefused", "LeftOut", "MODULE_OFF", "NOT_HERE", "NO_SUCH_KIND",
-    "is_core_kind", "kind_agents", "kind_label", "kind_labels", "kind_of", "kinds_on", "offered_kinds",
+    "is_core_kind", "kind_agents", "kind_heading", "kind_label", "kind_labels", "kind_of", "kinds_on",
+    "offered_kinds",
 ]

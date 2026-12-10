@@ -1,13 +1,14 @@
-"""PRD-290 §5.3 (US-104, D6): which agents write a module's records through the record tools.
+"""PRD-290 §5.3 (US-104, D6) and PRD-297 §5.1 (US-101): which agents write a module's records through the record tools.
 
 The reads (``platform_list_module_records``, ``platform_get_module_record``) are any agent's, as the person who
-asked. The writes (``platform_create_module_record``, ``platform_change_module_record``) are two kinds of agent's:
+asked. The writes (``platform_create_module_record``, ``platform_change_module_record``) are for agents that work
+with the module (``services.module_host.agent_modules.agent_works_with``):
 
-* **the module's own agents**: an agent of this workspace the module brought when it was switched on, that is a
-  workspace copy whose ``cloned_from_id`` is one of the module's source rows (``owner_type`` ``module``,
-  ``owner_id`` the module's id). It is read by ``module_paused.module_of``, the link switching a module off and on
-  pauses and resumes its copies by;
-* **Auto**: the workspace's own Auto row (``orchestrator_auto_agent.is_workspace_auto``).
+* **the module's own agents**: a workspace copy whose ``cloned_from_id`` is one of the module's source rows
+  (``module_paused.module_of``);
+* **Auto**: the workspace's own Auto row (``orchestrator_auto_agent.is_workspace_auto``);
+* **any agent set to work with the module** (PRD-297 US-101): listed in ``agent.configuration.modules`` by a person
+  with ``agents:update``.
 
 The agent is the one the server names for the call (``record_tool_agent``), read in the call's workspace: an agent
 of another workspace, or a call that names none, is no writer. A write by any other agent is refused before the
@@ -25,13 +26,14 @@ from sqlalchemy.orm import Session
 
 from core.models.core import Agent
 from modules.tools.discovery.record_tool_agent import AGENT_PARAM
-from services.module_host.module_paused import module_of
+from services.module_host.agent_modules import agent_works_with
 from services.module_host.records.access import FORBIDDEN
 from services.module_host.records.reach import RecordsProblem
-from services.orchestrator_auto_agent import is_workspace_auto
 
-NOT_A_WRITER = ("Only {module}'s own agents and Auto can change its records. Ask one of them, or change it on the "
-                "module's page.")
+NOT_A_WRITER = (
+    "This agent does not work with {module}, so it can't change its records; a workspace manager can add "
+    "{module} on the agent's page, under Tools."
+)
 
 
 def calling_agent(db: Session, workspace_id: Any, params: Mapping[str, Any]) -> Optional[Any]:
@@ -41,16 +43,14 @@ def calling_agent(db: Session, workspace_id: Any, params: Mapping[str, Any]) -> 
     if not isinstance(agent_id, int) or isinstance(agent_id, bool):
         return None
     return (db.query(Agent.id, Agent.name, Agent.workspace_id, Agent.is_system_agent, Agent.slug,
-                     Agent.cloned_from_id)
+                     Agent.cloned_from_id, Agent.configuration)
             .filter(Agent.id == agent_id, Agent.workspace_id == workspace_id)
             .first())
 
 
 def writes_records_of(db: Session, agent: Optional[Any], module_id: str) -> bool:
     """Whether ``agent`` (a row ``calling_agent`` read, or None) may write the records of ``module_id``."""
-    if agent is None:
-        return False
-    return is_workspace_auto(agent) or module_of(db, agent, Agent) == module_id
+    return agent_works_with(db, agent, module_id)
 
 
 def require_record_writer(db: Session, workspace_id: Any, params: Mapping[str, Any], module_id: str) -> Any:

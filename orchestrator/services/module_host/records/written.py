@@ -25,12 +25,13 @@ from services.module_host.errors import shown
 from services.module_host.records.audit import Writer
 from services.module_host.records.declared import RecordType
 from services.module_host.records.fields import (
-    FIELD_MAKER, MAKER_AGENT, MAKER_BY, MAKER_MODULE, MAKER_PERSON, WRITTEN_BY_MODULE,
+    FIELD_MAKER, FIELD_ROOM, MAKER_AGENT, MAKER_BY, MAKER_MODULE, MAKER_PERSON, WRITTEN_BY_MODULE,
 )
 from services.module_host.records.refusals import REFUSED_DATA, RecordRefused
 
 MODULE_WRITES = "The field {name} is written by the module alone, so leave it out."
 CORE_FILLS = "The field {name} says who made the record: Automatos fills it, so leave it out."
+ROOM_CORE_FILLS = "The field {name} holds the room the record was made in: Automatos fills it, so leave it out."
 
 
 def maker_of(writer: Writer, module_id: str) -> Dict[str, Any]:
@@ -53,6 +54,8 @@ def check_named(record_type: RecordType, data: Any, writer: Writer) -> None:
             continue
         if field.type == FIELD_MAKER:
             raise RecordRefused(REFUSED_DATA, CORE_FILLS.format(name=shown(field.name)))
+        if field.type == FIELD_ROOM:
+            raise RecordRefused(REFUSED_DATA, ROOM_CORE_FILLS.format(name=shown(field.name)))
         if field.written_by == WRITTEN_BY_MODULE and writer.key_id is None:
             raise RecordRefused(REFUSED_DATA, MODULE_WRITES.format(name=shown(field.name)))
 
@@ -72,6 +75,9 @@ def create_data(record_type: RecordType, data: Any, writer: Writer, module_id: s
     for field in record_type.fields:
         if field.type == FIELD_MAKER:
             filled[field.name] = maker_of(writer, module_id)
+        elif field.type == FIELD_ROOM:
+            if writer.room_id is not None:
+                filled[field.name] = str(writer.room_id)
         elif field.default is not None and _left_out(filled, field.name):
             filled[field.name] = field.default
     return filled
@@ -92,4 +98,4 @@ def change_data(record_type: RecordType, stored: Mapping[str, Any], changes: Any
     return {**changes, **missing}
 
 
-__all__ = ["CORE_FILLS", "MODULE_WRITES", "change_data", "check_named", "create_data", "maker_of"]
+__all__ = ["CORE_FILLS", "MODULE_WRITES", "ROOM_CORE_FILLS", "change_data", "check_named", "create_data", "maker_of"]

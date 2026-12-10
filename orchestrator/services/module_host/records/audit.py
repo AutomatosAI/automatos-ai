@@ -43,13 +43,15 @@ ONE_WRITER = "A record is written by a person or by the module's key: exactly on
 @dataclass(frozen=True)
 class Writer:
     """Who is writing: a person (user_id) or the module by its key (key_id). Exactly one is set. ``agent_id`` and
-    ``agent_name`` name the agent that wrote for the person, through its record tools (PRD-290 US-104)."""
+    ``agent_name`` name the agent that wrote for the person, through its record tools (PRD-290 US-104). ``room_id``
+    is the room the record was made in when created during a room turn (PRD-297 US-103)."""
 
     workspace_id: Any
     user_id: Optional[int] = None
     key_id: Optional[str] = None
     agent_id: Optional[int] = None
     agent_name: Optional[str] = None
+    room_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         if (self.user_id is None) == (self.key_id is None):

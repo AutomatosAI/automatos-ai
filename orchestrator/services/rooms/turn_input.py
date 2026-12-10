@@ -61,6 +61,7 @@ from core.models.core import Message
 from core.models.rooms import MENTION_AGENT
 from services.page_context import PAGE_CONTEXT_PART
 from services.rooms.field import store_configured
+from services.rooms.kinds import kind_heading
 from services.rooms.roster import UNNAMED_AGENT, UNNAMED_PERSON, Roster, names_of
 from services.rooms.views import parts_text
 
@@ -73,11 +74,14 @@ EMPTY = "(no text)"
 MARK_BYTES = 6
 NAME_LIMIT = 40
 TITLE_LIMIT = 80
+PURPOSE_LIMIT = 120
 # A bracket, an angle bracket or a quote could close a speaker's label, the block's tag or a quoted value.
 NEUTRALISED = str.maketrans({"[": "(", "]": ")", "<": "(", ">": ")", '"': "'", "`": "'"})
 OFF_THE_LINE = ("Zl", "Zp")  # line and paragraph separators; every C* category (controls, format) as well
 CONTINUED = "    "  # opens each later line of a message in the block, where a speaker line never starts
 ROOM_HEADER = ("Room: {title}", "Members: {members}")
+KIND_HEADER = "Kind: {label}"
+KIND_WITH_MODULE = "Kind: {label} (from {module})"
 ROOM_NOTE = (
     "You are an agent in a room, a conversation several people and agents share. Everyone in it reads your "
     "reply, so write it for all of them.{summary}{field}\n"
@@ -278,12 +282,20 @@ def conversation(rows: Iterable[Any], agent_id: int, names: Tuple[Mapping[int, s
     return [*entries, _block(pending, mark)] if pending else entries
 
 
+def _member_text(entry: Any) -> str:
+    """One member's entry in the room header: quoted name, kind/role, and for an agent what it is for (PRD-297)."""
+    if entry.kind != MENTION_AGENT:
+        return f"{quoted(entry.name, NAME_LIMIT, UNNAMED_PERSON)} ({PERSON}, room {entry.role})"
+    purpose = (entry.purpose or "").strip() if isinstance(getattr(entry, "purpose", None), str) else ""
+    if purpose:
+        return (f"{quoted(entry.name, NAME_LIMIT, UNNAMED_AGENT)} "
+                f"({AGENT}, room {entry.role}) — {quoted(purpose, PURPOSE_LIMIT)}")
+    return f"{quoted(entry.name, NAME_LIMIT, UNNAMED_AGENT)} ({AGENT}, room {entry.role})"
+
+
 def members_line(roster: Roster) -> str:
-    """Every member by quoted name, person or agent, and room role."""
-    shown = [f"{quoted(entry.name, NAME_LIMIT, UNNAMED_AGENT)} ({AGENT}, room {entry.role})"
-             if entry.kind == MENTION_AGENT else
-             f"{quoted(entry.name, NAME_LIMIT, UNNAMED_PERSON)} ({PERSON}, room {entry.role})"
-             for entry in roster.entries]
+    """Every member by quoted name, person or agent, room role, and (for agents) what each is for."""
+    shown = [_member_text(entry) for entry in roster.entries]
     return "; ".join(shown) or "none listed"
 
 
@@ -292,10 +304,24 @@ def _asker_role(roster: Roster, asker_id: int) -> str:
     return f"{PERSON}, room {entry.role}" if entry is not None else PERSON
 
 
-def room_header(room: Any, roster: Roster) -> Tuple[str, ...]:
-    """The lines that open the room's first block: its quoted title and its members."""
+def _kind_line(kind_info: Tuple[str, Optional[str]]) -> str:
+    label, module_name = kind_info
+    quoted_label = quoted(label, TITLE_LIMIT)
+    if module_name:
+        return KIND_WITH_MODULE.format(label=quoted_label, module=quoted(module_name, TITLE_LIMIT))
+    return KIND_HEADER.format(label=quoted_label)
+
+
+def room_header(room: Any, roster: Roster,
+                kind_info: Optional[Tuple[str, Optional[str]]] = None) -> Tuple[str, ...]:
+    """The lines that open the room's first block: its quoted title, its module kind (when not a plain room),
+    and its members (PRD-297 §5.2)."""
     title, members = ROOM_HEADER
-    return (title.format(title=quoted(room.title, TITLE_LIMIT)), members.format(members=members_line(roster)))
+    lines = [title.format(title=quoted(room.title, TITLE_LIMIT))]
+    if kind_info is not None:
+        lines.append(_kind_line(kind_info))
+    lines.append(members.format(members=members_line(roster)))
+    return tuple(lines)
 
 
 def _with_ask_tools(note: str) -> str:
@@ -360,12 +386,13 @@ def room_turn_messages(db: Any, room: Any, agent_id: int, asked: Asked, roster: 
     asker_name = names[0].get(asked.asker_id) or UNNAMED_PERSON
     other = names[1].get(asked.message.author_agent_id) if asked.message.author_agent_id is not None else None
     can_ask = others_to_ask(db, room, roster, agent_id)
-    return [*conversation(earlier, agent_id, names, turn_mark, room_header(room, roster)),
+    kind_info = kind_heading(db, getattr(room, "room_kind", None))
+    return [*conversation(earlier, agent_id, names, turn_mark, room_header(room, roster, kind_info)),
             request(roster, asked, asker_name, turn_mark, other or UNNAMED_AGENT, can_ask, with_field)]
 
 
 __all__ = ["ANSWERED", "ANSWERED_NOTE", "ASKED", "ASKED_NOTE", "ASK_ORIGIN", "ASK_TOOLS_LINE", "Asked", "CONTINUED",
-           "FIELD_NOTE", "MENTIONED", "NAME_LIMIT", "NOT_ANSWERED", "REMOVED", "ROOM_NOTE", "SUMMARY_NOTE",
-           "TITLE_LIMIT", "agent_label", "asked_agent", "conversation", "framed", "in_the_block", "members_line",
-           "new_mark", "others_to_ask", "quoted", "request", "room_header", "room_rows", "room_turn_messages", "said",
-           "window_size"]
+           "FIELD_NOTE", "KIND_HEADER", "KIND_WITH_MODULE", "MENTIONED", "NAME_LIMIT", "NOT_ANSWERED",
+           "PURPOSE_LIMIT", "REMOVED", "ROOM_NOTE", "SUMMARY_NOTE", "TITLE_LIMIT", "agent_label", "asked_agent",
+           "conversation", "framed", "in_the_block", "members_line", "new_mark", "others_to_ask", "quoted",
+           "request", "room_header", "room_rows", "room_turn_messages", "said", "window_size"]

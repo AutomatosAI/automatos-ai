@@ -1,6 +1,6 @@
 # PRD-297: Any agent can work with a module — a module's tools, a room kind's crew, and work handed on from a room
 
-**Status:** Draft for review, 9 Dec 2026. Nothing is built. Decisions D1 and D2 (§8) are the owner's, of 9 Dec 2026. D3 to D9 each carry a recommendation, and the recommendation stands unless the owner changes it. Reviewed by Dave on 9 Dec 2026: his four points are in §5.4, §5.6, §5.7 and §10.
+**Status:** Agreed, 9 Dec 2026. Wave 1 (`US-101` to `US-103`) is implemented; Waves 2–5 are not built yet. Decisions D1 and D2 (§8) are the owner's, of 9 Dec 2026. D3 to D9 each carry a recommendation, and the recommendation stands unless the owner changes it. Reviewed by Dave on 9 Dec 2026: his four points are in §5.4, §5.6, §5.7 and §10.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 990ee35db`, read on 9 Dec 2026. 297 is the next free number (no open pull request, remote branch or local worktree holds it).
 **Labels:** **[T]** read in code at `990ee35db`; **[I]** intended, to be confirmed during build; **[?]** open for decision.

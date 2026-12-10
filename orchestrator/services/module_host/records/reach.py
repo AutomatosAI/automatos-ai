@@ -27,6 +27,7 @@ from services.module_host.records.access import (
 )
 from services.module_host.records.declared import EMPTY, Action, Declared, RecordType, declared_for
 from services.module_host.records.maker_names import with_names
+from services.module_host.records.room_names import with_rooms
 from services.module_host.records.store import get_record, served
 from services.module_host.states import ModuleState, state_of
 
@@ -170,16 +171,19 @@ def shown_record(target: Target, record_type: RecordType, record: ModuleRecord) 
 
 
 def shown_records(db: Session, target: Target, record_type: RecordType,
-                  records: Sequence[ModuleRecord]) -> List[Dict[str, Any]]:
-    """Each record as ``shown_record`` shows it, each ``maker`` value it serves with the names it points at, read
-    once for them all (``maker_names.with_names``, PRD-290 US-204)."""
+                  records: Sequence[ModuleRecord], *,
+                  viewer_user_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Each record as ``shown_record`` shows it, each ``maker`` value with its resolved names (PRD-290 US-204),
+    and each ``room`` value resolved for ``viewer_user_id`` (PRD-297 US-103)."""
     answers = [shown_record(target, record_type, record) for record in records]
-    return with_names(db, target.workspace_id, record_type, answers)
+    named = with_names(db, target.workspace_id, record_type, answers)
+    return with_rooms(db, target.workspace_id, record_type, named, viewer_user_id=viewer_user_id)
 
 
-def shown_one(db: Session, target: Target, record_type: RecordType, record: ModuleRecord) -> Dict[str, Any]:
+def shown_one(db: Session, target: Target, record_type: RecordType, record: ModuleRecord, *,
+              viewer_user_id: Optional[int] = None) -> Dict[str, Any]:
     """One record as ``shown_records`` shows it."""
-    return shown_records(db, target, record_type, (record,))[0]
+    return shown_records(db, target, record_type, (record,), viewer_user_id=viewer_user_id)[0]
 
 
 __all__ = [
