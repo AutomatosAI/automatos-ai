@@ -6,15 +6,15 @@ commits what it did: they are the job's own steps.
 * ``claim_due``: the rows that are due (``next_run_at`` now or earlier), oldest first, at most ``FEEDS_PER_TICK``,
   and at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of any one workspace (its oldest), locked ``FOR UPDATE SKIP LOCKED``.
   A workspace that is paused or deleted (``workspaces.paused_at``, ``deleted_at``) has none claimed. The cap per
-  workspace keeps one workspace's many due feeds from filling every tick while another's wait; the
-  runs of a tick are still one after another, so many slow apps at once still delay the rest. Each one's ``next_run_at`` is moved on by its feed's interval, then the
-  transaction commits, and only then are they run: two ticks that overlap, or two workers, never run one feed
-  twice for one due time. A row whose definition is not the shown version's any more (or whose dashboard shows
-  nothing) is brought in line (``feed_rows.follow_shown``) and not run. A row whose stored definition no longer
-  passes its check (a setting changed since it was saved) is kept, with its data, and looked at again after
-  ``EVERY_DEFAULT_SECONDS``: the dashboard shows it ``failed`` with the sentence meanwhile, and it runs again once
-  the definition passes. The claimed feeds come back one
-  workspace's after another's, in the order their first feed was due.
+  workspace keeps one workspace's many due feeds from filling every tick while another's wait; the runs of a tick
+  are still one after another, so many slow apps at once still delay the rest. Each one's ``next_run_at`` is moved
+  on by its feed's interval, then the transaction commits, and only then are they run: two ticks that overlap, or
+  two workers, never run one feed twice for one due time. A row whose definition is not the shown version's any
+  more (or whose dashboard shows nothing) is brought in line (``feed_rows.follow_shown``) and not run. A row whose
+  stored definition no longer passes its check (a setting changed since it was saved) is kept, with its data, and
+  looked at again after ``EVERY_DEFAULT_SECONDS``: the dashboard shows it ``failed`` with the sentence meanwhile,
+  and it runs again once the definition passes. The claimed feeds come back one workspace's after another's, in
+  the order their first feed was due.
 * ``background_ok``: whether the workspace may spend in the background (``credits.routing.background_allowed``).
 * ``pause``: a workspace where it may not: its claimed feeds are ``unavailable`` with a sentence, their data kept.
 * ``settle``: the outcome of a run stored on its row: ``ok`` or ``partial`` store the data, the time, the duration,
@@ -159,4 +159,5 @@ def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> b
     return True
 
 
-__all__ = ["FEEDS_PER_TICK", "FEEDS_PER_WORKSPACE_PER_TICK", "PAUSED", "Claimed", "background_ok", "by_workspace", "claim_due", "pause", "settle"]
+__all__ = ["FEEDS_PER_TICK", "FEEDS_PER_WORKSPACE_PER_TICK", "PAUSED", "Claimed", "background_ok", "by_workspace",
+           "claim_due", "pause", "settle"]
