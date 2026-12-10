@@ -44,7 +44,10 @@ export interface GrantsReadOptions {
 export function useApprovalGrants(status?: string, kind?: string, { enabled = true, roomId }: GrantsReadOptions = {}) {
   return useQuery<ApprovalGrantsResponse>({
     queryKey: approvalGrantsQueryKeys.list(status, kind, roomId),
-    queryFn: () => apiClient.listApprovalGrants(status, kind, roomId),
+    queryFn: () =>
+      roomId !== undefined
+        ? apiClient.listApprovalGrants(status, kind, roomId)
+        : apiClient.listApprovalGrants(status, kind),
     // Pending approvals are time-sensitive; keep them fresh without hammering.
     refetchInterval: 30_000,
     enabled,
