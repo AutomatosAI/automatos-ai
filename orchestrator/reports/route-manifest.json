@@ -1,5 +1,5 @@
 {
-  "route_count": 1149,
+  "route_count": 1153,
   "routes": [
     {
       "method": "GET",
@@ -1154,6 +1154,14 @@
       "path": "/api/dashboards/catalogue"
     },
     {
+      "method": "POST",
+      "path": "/api/dashboards/feeds/try"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/sources"
+    },
+    {
       "method": "DELETE",
       "path": "/api/dashboards/{dashboard_id}"
     },
@@ -1168,6 +1176,14 @@
     {
       "method": "GET",
       "path": "/api/dashboards/{dashboard_id}/compare"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/data"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/refresh"
     },
     {
       "method": "PUT",

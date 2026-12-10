@@ -4,7 +4,15 @@
 * ``POST /api/dashboards`` (body ``{title, document, described_as?, audience?, note?}``): makes one with its first
   version (``workspace:manage``).
 * ``GET /api/dashboards/catalogue``: core's A2UI catalog document and the catalogue in words (``members:read``).
-* ``GET …/{dashboard_id}``: the dashboard as this caller reads it (``members:read``, then its audience).
+* ``GET /api/dashboards/sources?app=``: what a dashboard can read; with ``app``, that app's read-only actions with
+  their input and output schemas (``workspace:manage``).
+* ``POST /api/dashboards/feeds/try`` (body ``{feed}``): one feed definition run once, storing nothing; at most
+  ``DASHBOARD_FEED_TRIES_PER_HOUR`` a workspace an hour (``workspace:manage``). It awaits a connected app, so it is
+  an ``async def`` whose database work runs off the event loop and is committed before the app is called.
+* ``GET …/{dashboard_id}``: the dashboard as this caller reads it, with ``messages``: its document with each feed's
+  state and data, read now as the caller (``members:read``, then its audience). ``GET …/{dashboard_id}/data``: the
+  same data alone, as one ``updateDataModel`` message.
+* ``POST …/{dashboard_id}/refresh``: its tool feeds run at the next tick; once a minute (``workspace:manage``).
 * ``PATCH …/{dashboard_id}`` (``{title?, audience?}``), ``DELETE …/{dashboard_id}``, ``PUT …/{dashboard_id}/version``
   (``{document, note?}``), ``GET …/versions``, ``GET …/compare?against=previous|waiting``, and
   ``POST …/versions/{version_id}/approve`` and ``/refuse`` (404 where changes need no approval): a manager's
@@ -16,18 +24,19 @@ one of another workspace, is the same 404 with the same sentence. Static paths a
 ``/{dashboard_id}``: routes match in the order they are declared.
 
 The checks are ``services/dashboards``'s, which Auto's tools call too. Plain ``def`` routes, run in FastAPI's
-threadpool; a change commits once and a ``PageProblem`` rolls it back.
+threadpool, but for the trial; a change commits once and a ``PageProblem`` rolls it back.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from api.dashboards_common import (
-    MANAGE, MEMBER, NO_KEY, answered, caller_of, committed, dashboards_enabled,
+    MANAGE, MEMBER, NO_KEY, answered, caller_of, committed, committing_work, dashboards_enabled,
 )
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
@@ -35,9 +44,12 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.a2ui_pages.catalogue import catalog_document, describe_catalogue
 from services.dashboards.history import compare_dashboard, dashboard_history
-from services.dashboards.reading import list_dashboards, read_dashboard
+from services.dashboards.live import dashboard_data, read_with_data, refresh_dashboard
+from services.dashboards.reading import list_dashboards
 from services.dashboards.records import NewDashboard, change_dashboard, delete_dashboard, make_dashboard
+from services.dashboards.trial import dashboard_sources, try_feed
 from services.dashboards.versions import decide_dashboard_version, save_dashboard_version
+from services.module_host.module_pages import PageProblem
 
 router = APIRouter(prefix="/api/dashboards", tags=["dashboards"], dependencies=[Depends(dashboards_enabled)])
 
@@ -66,6 +78,14 @@ class DashboardChangeBody(BaseModel):
 
     title: Optional[str] = None
     audience: Optional[str] = None
+
+
+class FeedTryBody(BaseModel):
+    """One feed definition to run once: ``{source, shape, every?}``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    feed: Any
 
 
 class DashboardVersionBody(BaseModel):
@@ -99,11 +119,44 @@ def get_dashboard_catalogue() -> Dict[str, Any]:
     return {"catalogue": catalog_document(), "words": describe_catalogue()}
 
 
+@router.get("/sources", dependencies=MANAGERS)
+def get_dashboard_sources(app: Optional[str] = Query(None), ctx: RequestContext = Depends(get_request_context_hybrid),
+                          db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """What a dashboard can read: core's reads, modules' record types and the connected apps; with ``app``, that
+    app's read-only actions."""
+    return answered(lambda: dashboard_sources(db, caller_of(db, ctx), app))
+
+
+@router.post("/feeds/try", dependencies=MANAGERS)
+async def post_feed_try(body: FeedTryBody, ctx: RequestContext = Depends(get_request_context_hybrid),
+                        db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Run one feed definition once and store nothing: its state, its shaped data and the outline of the answer."""
+    caller = await asyncio.to_thread(caller_of, db, ctx)
+    try:
+        return await try_feed(caller, body.feed, db_work=committing_work(db), ctx=ctx)
+    except PageProblem as problem:
+        raise HTTPException(status_code=problem.status, detail=problem.message) from None
+
+
 @router.get(DASHBOARD_PATH, dependencies=MEMBERS)
 def get_dashboard(dashboard_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
                   db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """The dashboard as this caller reads it."""
-    return answered(lambda: read_dashboard(db, caller_of(db, ctx), dashboard_id))
+    """The dashboard as this caller reads it, with its feeds' data as A2UI messages."""
+    return answered(lambda: read_with_data(db, ctx, caller_of(db, ctx), dashboard_id))
+
+
+@router.get(f"{DASHBOARD_PATH}/data", dependencies=MEMBERS)
+def get_dashboard_data(dashboard_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+                       db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """The dashboard's feeds' data alone, as one ``updateDataModel`` message."""
+    return answered(lambda: dashboard_data(db, ctx, caller_of(db, ctx), dashboard_id))
+
+
+@router.post(f"{DASHBOARD_PATH}/refresh", dependencies=MANAGERS)
+def post_dashboard_refresh(dashboard_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+                           db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Make the dashboard's tool feeds due now, so the next tick runs them; once a minute."""
+    return committed(db, lambda: refresh_dashboard(db, caller_of(db, ctx), dashboard_id))
 
 
 @router.patch(DASHBOARD_PATH, dependencies=MANAGERS)

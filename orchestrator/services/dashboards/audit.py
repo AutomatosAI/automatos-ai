@@ -5,12 +5,16 @@ versions the act touched and their status after it, and what else changed by nam
 can hold the feeds' definitions, and an audit row is read by people who may not open the dashboard.
 
 The acts of this wave: made, version saved, version waiting, approved, refused, title or audience changed,
-deleted. A refresh asked and a feed tried come with the runtime.
+deleted, refresh asked (on the dashboard) and feed tried (on no dashboard: its details name the source, the app
+and the action, never a parameter's value or the answer). ``acts_since`` counts an act's rows in the last seconds,
+by the database's clock: the once-a-minute refresh and the hourly limit of trials are read from them.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Mapping
+from datetime import timedelta
+from typing import Any, Dict, Iterable, Mapping, Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from core.models.dashboards import Dashboard
@@ -28,8 +32,10 @@ VERSION_APPROVED = "dashboard:version_approved"
 VERSION_REFUSED = "dashboard:version_refused"
 DASHBOARD_CHANGED = "dashboard:changed"
 DASHBOARD_DELETED = "dashboard:deleted"
+REFRESH_ASKED = "dashboard:refresh_asked"
+FEED_TRIED = "dashboard:feed_tried"
 DASHBOARD_ACTIONS = (DASHBOARD_MADE, VERSION_SAVED, VERSION_WAITING, VERSION_APPROVED, VERSION_REFUSED,
-                     DASHBOARD_CHANGED, DASHBOARD_DELETED)
+                     DASHBOARD_CHANGED, DASHBOARD_DELETED, REFRESH_ASKED, FEED_TRIED)
 
 
 def versions_named(rows: Iterable[PageDocument]) -> Dict[str, Any]:
@@ -44,7 +50,25 @@ def audit(db: Session, caller: PageCaller, dashboard: Dashboard, action: str, de
                     resource_name=dashboard.title, details=dict(details)))
 
 
+def audit_workspace(db: Session, caller: PageCaller, action: str, details: Mapping[str, Any]) -> None:
+    """Add an act's audit row that belongs to no one dashboard (a feed tried) to the caller's transaction."""
+    db.add(AuditLog(workspace_id=caller.workspace_id, user_id=caller.user_id, actor_type=ACTOR_PERSON,
+                    action=action, resource_type=AUDIT_RESOURCE, details=dict(details)))
+
+
+def acts_since(db: Session, workspace_id: Any, action: str, seconds: int, resource_id: Optional[str] = None) -> int:
+    """How many audit rows of ``action`` the workspace has (of ``resource_id`` when given) in the last
+    ``seconds``, by the database's clock."""
+    rows = db.query(func.count(AuditLog.id)).filter(
+        AuditLog.workspace_id == workspace_id, AuditLog.action == action,
+        AuditLog.created_at >= func.now() - timedelta(seconds=seconds))
+    if resource_id is not None:
+        rows = rows.filter(AuditLog.resource_id == resource_id)
+    return int(rows.scalar() or 0)
+
+
 __all__ = [
-    "AUDIT_RESOURCE", "DASHBOARD_ACTIONS", "DASHBOARD_CHANGED", "DASHBOARD_DELETED", "DASHBOARD_MADE",
-    "VERSION_APPROVED", "VERSION_REFUSED", "VERSION_SAVED", "VERSION_WAITING", "audit", "versions_named",
+    "AUDIT_RESOURCE", "DASHBOARD_ACTIONS", "DASHBOARD_CHANGED", "DASHBOARD_DELETED", "DASHBOARD_MADE", "FEED_TRIED",
+    "REFRESH_ASKED", "VERSION_APPROVED", "VERSION_REFUSED", "VERSION_SAVED", "VERSION_WAITING", "acts_since",
+    "audit", "audit_workspace", "versions_named",
 ]

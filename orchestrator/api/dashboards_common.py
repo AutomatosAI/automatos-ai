@@ -8,10 +8,14 @@
 * ``caller_of``: the caller as the dashboard services take them (``PageCaller``: workspace, ``users.id``, role).
 * ``answered`` and ``committed``: a read's answer, and a change committed once; a ``PageProblem`` is the answer's
   status with its sentence, and a change is rolled back then (``api/module_pages.py``'s pattern).
+* ``committing_work``: for a route that awaits a third party (``async def``): each piece of its database work runs
+  off the event loop on the request's session and is committed after it (rolled back when it raises), so no
+  transaction is held open across the call.
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict
+import asyncio
+from typing import Any, Awaitable, Callable, Dict
 
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -58,6 +62,26 @@ def answered(ask: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
         raise HTTPException(status_code=problem.status, detail=problem.message) from None
 
 
+def _committed_call(db: Session, work: Callable[..., Any], *args: Any) -> Any:
+    """``work(db, *args)``, then a commit; a rollback, and the error raised again, when it fails."""
+    try:
+        answer = work(db, *args)
+    except Exception:
+        db.rollback()
+        raise
+    db.commit()
+    return answer
+
+
+def committing_work(db: Session) -> Callable[..., Awaitable[Any]]:
+    """``await work(fn, *args)``: ``fn(db, *args)`` off the event loop on the request's session, committed after."""
+
+    async def work(fn: Callable[..., Any], *args: Any) -> Any:
+        return await asyncio.to_thread(_committed_call, db, fn, *args)
+
+    return work
+
+
 def committed(db: Session, change: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
     """A change, committed once; a ``PageProblem`` rolls it back and is its status and sentence."""
     try:
@@ -70,6 +94,6 @@ def committed(db: Session, change: Callable[[], Dict[str, Any]]) -> Dict[str, An
 
 
 __all__ = [
-    "MANAGE", "MEMBER", "NO_KEY", "SERVER_KEY_REFUSED", "answered", "caller_of", "committed", "dashboards_enabled",
-    "refuse_server_key",
+    "MANAGE", "MEMBER", "NO_KEY", "SERVER_KEY_REFUSED", "answered", "caller_of", "committed", "committing_work",
+    "dashboards_enabled", "refuse_server_key",
 ]
