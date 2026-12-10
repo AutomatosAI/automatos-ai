@@ -31,6 +31,9 @@ function preview(room: RoomSummary): string {
 
 export function RoomListItem({ room, active, unread, onOpen }: RoomListItemProps) {
   const when = room.lastMessage?.createdAt ?? room.updatedAt
+  const unreadCount = active ? 0 : Math.max(0, room.unreadCount ?? 0)
+  const hasUnread = !active && (unreadCount > 0 || unread)
+  const unreadBadge = unreadCount > 99 ? '99+' : String(unreadCount)
   return (
     <li>
       <button
@@ -45,8 +48,17 @@ export function RoomListItem({ room, active, unread, onOpen }: RoomListItemProps
         <Hash aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
-            <span className={cn('truncate text-sm', unread ? 'font-semibold text-foreground' : 'font-medium')}>{room.title}</span>
-            {unread && <span aria-label="Unread" role="img" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />}
+            <span className={cn('truncate text-sm', hasUnread ? 'font-semibold text-foreground' : 'font-medium')}>{room.title}</span>
+            {unreadCount > 0 ? (
+              <span
+                aria-label={`${unreadCount} unread`}
+                className="inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground"
+              >
+                {unreadBadge}
+              </span>
+            ) : hasUnread ? (
+              <span aria-label="Unread" role="img" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+            ) : null}
             {room.myMuted === true && (
               <BellOff aria-label={MUTED_MARK} role="img" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             )}

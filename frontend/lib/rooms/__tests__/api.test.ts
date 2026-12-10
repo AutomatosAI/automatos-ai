@@ -18,7 +18,9 @@ import {
   listAgentAsks,
   listAgentReplies,
   listAgentRooms,
+  markRoomRead,
   openRoomFromTicket,
+  roomReadPath,
   ticketRoomPath,
   type AgentRepliesPage,
 } from '../api'
@@ -120,5 +122,14 @@ describe('openRoomFromTicket (PRD-297 US-501)', () => {
     expect(ticketRoomPath(42)).toBe('/api/v1/tasks/42/room')
     await openRoomFromTicket(42, { roomKind: 'acme.cases/triage' })
     expect(post).toHaveBeenCalledWith('/api/v1/tasks/42/room', { roomKind: 'acme.cases/triage' })
+  })
+})
+
+describe('markRoomRead (Issue #1806)', () => {
+  it('posts to /api/rooms/{id}/read', async () => {
+    post.mockResolvedValue({ roomId: 'r1', lastReadAt: '2026-12-10T15:00:00+00:00' })
+    expect(roomReadPath('r1')).toBe('/api/rooms/r1/read')
+    await expect(markRoomRead('r1')).resolves.toEqual({ roomId: 'r1', lastReadAt: '2026-12-10T15:00:00+00:00' })
+    expect(post).toHaveBeenCalledWith('/api/rooms/r1/read')
   })
 })

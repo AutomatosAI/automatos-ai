@@ -15,8 +15,9 @@ event handed over is then delivered on the test's own session.
   quiet hours, rooms switched off.
 * Once: a person mentioned twice gets one push; two phones get one each; a second delivery of the same
   mention (a retry) sends nothing more; without Redis nothing is sent.
-* No bell row: a mention writes no ``notifications`` row, and the notification dispatcher refuses a
-  ``room_mention`` raised through it (no bell row, no channel), while the announcer's path still pushes.
+* Bell row (Issue #1806): a mention writes one in-app ``notifications`` row per mentioned active,
+  unmuted room member (not the author), linked to the room (``link_type='room'``), while the notification
+  dispatcher still refuses a ``room_mention`` raised through it (no bell row, no external channel).
 * What the lock screen shows: under the workspace's redaction switch (``push.redact_questions``) the
   generic line under the rooms label, naming neither the author nor the room, for a person's or an
   agent's mention; a person with no display name is ``UNNAMED_PERSON``, never their username (which can
@@ -391,13 +392,15 @@ def test_without_redis_nothing_is_sent(world, rig, monkeypatch):
     assert rig.sender.sent == []
 
 
-def test_a_mention_writes_no_bell_row(world, rig):
+def test_a_mention_writes_one_bell_row_for_unmuted_member(world, rig):
     _phone(world, "vic")
 
     _mention_and_push(world, rig, "vic")
 
     assert len(rig.sender.sent) == 1
-    assert count(world.db, "SELECT count(*) FROM notifications WHERE event_type = :e", e=ROOM_MENTION) == 0
+    assert count(world.db, "SELECT count(*) FROM notifications WHERE event_type = :e AND user_id = :u "
+                           "AND link_type = 'room' AND link_id = :r",
+                 e=ROOM_MENTION, u=world.vic.pk, r=str(world.room.id)) == 1
 
 
 def test_the_dispatcher_refuses_a_mention_and_the_announcers_path_still_pushes(world, rig, monkeypatch):
@@ -419,7 +422,8 @@ def test_the_dispatcher_refuses_a_mention_and_the_announcers_path_still_pushes(w
     _mention_and_push(world, rig, "vic")
 
     assert _to(rig) == [token]
-    assert count(world.db, "SELECT count(*) FROM notifications WHERE event_type = :e", e=ROOM_MENTION) == 0
+    assert count(world.db, "SELECT count(*) FROM notifications WHERE event_type = :e AND user_id = :u",
+                 e=ROOM_MENTION, u=world.vic.pk) == 1
 
 
 # --------------------------------------------------------------------------- what the lock screen shows

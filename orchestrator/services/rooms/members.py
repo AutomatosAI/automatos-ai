@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, List, Optional
 
+from sqlalchemy import func, update
 from sqlalchemy.exc import IntegrityError
 
 from core.models.rooms import (
@@ -96,6 +97,21 @@ def set_muted(db: Any, member: ChatMember, muted: bool) -> bool:
     return bool(member.muted)
 
 
+def mark_read(db: Any, member: ChatMember) -> datetime:
+    """Advance one active membership's ``last_read_at`` watermark monotonically to at least now.
+    Flushed, not committed."""
+    now_expr = func.clock_timestamp()
+    watermark = func.greatest(func.coalesce(ChatMember.last_read_at, now_expr), now_expr)
+    read_at = db.execute(
+        update(ChatMember)
+        .where(ChatMember.id == member.id)
+        .values(last_read_at=watermark)
+        .returning(ChatMember.last_read_at)
+    ).scalar_one()
+    member.last_read_at = read_at
+    return read_at
+
+
 def _why(refused: IntegrityError) -> str:
     """An active member's second row breaks a unique index; anything else, a foreign key."""
     said = str(getattr(refused, "orig", refused))
@@ -128,6 +144,7 @@ __all__ = [
     "is_active_agent",
     "is_active_person",
     "mark_left",
+    "mark_read",
     "person_membership",
     "set_muted",
 ]

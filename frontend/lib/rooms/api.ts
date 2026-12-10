@@ -32,6 +32,10 @@ export function roomMessagesPath(roomId: string): string {
   return `${roomPath(roomId)}/messages`
 }
 
+export function roomReadPath(roomId: string): string {
+  return `${roomPath(roomId)}/read`
+}
+
 /** The person's rooms, most recent activity first. */
 export async function listRooms(): Promise<readonly RoomSummary[]> {
   const answer = await apiClient.get<{ rooms: RoomSummary[] }>(ROOMS_PATH)
@@ -145,6 +149,11 @@ export function muteRoom(roomId: string): Promise<{ muted: boolean }> {
 /** Unmute the room for this person; idempotent. */
 export function unmuteRoom(roomId: string): Promise<{ muted: boolean }> {
   return apiClient.delete<{ muted: boolean }>(`${roomPath(roomId)}/mute`)
+}
+
+/** Issue #1806: advance the caller's read watermark for this room (`POST /api/rooms/{id}/read`). */
+export function markRoomRead(roomId: string): Promise<{ roomId: string; lastReadAt: string | null }> {
+  return apiClient.post<{ roomId: string; lastReadAt: string | null }>(roomReadPath(roomId))
 }
 
 /** Messages holding the words, newest first, over the person's rooms only. */
