@@ -1,0 +1,233 @@
+"""PRD-300 §5.5 (US-109): a feed's definition, checked for its structure alone. Pure: no database.
+
+A feed is ``{source, shape, every?}`` under a key. The source says where it reads:
+
+* ``automatos``: ``{kind, read, params?}``, one of core's named reads, its parameters an object of text values;
+* ``module``: ``{kind, module, type, where?}``, the records of a module's type, ``where`` an object of filters;
+* ``tool``: ``{kind, app, action, params?}``, a connected app's action. The app and the action are stored in upper
+  case, as Composio names them; a parameter may be a time word (Shapes' ``checked_params``).
+
+``shape`` goes through Shapes' ``checked_shape``. ``every`` (seconds) is a tool feed's alone: from
+``config.DASHBOARD_FEED_MIN_SECONDS`` to ``EVERY_MAX_SECONDS``, ``EVERY_DEFAULT_SECONDS`` when left out.
+
+Whether the workspace may have the feed (the app connected, the action a read, the module on, the read one of
+core's) is ``allowed.py``'s, with the database. A feed's ``digest`` is the sha256 of its checked definition's
+canonical JSON, so the same definition, whatever the order of its keys, always has the same one.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+
+from config import config
+from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.shapes.check import checked_shape
+from services.dashboards.shapes.errors import ShapeRefused
+from services.dashboards.shapes.times import checked_params
+from services.marketplace_bundles.canonical import revision_of
+from services.marketplace_bundles.errors import BundleError
+from services.module_host.errors import shown
+from services.module_host.ids import is_module_id
+from services.module_host.records.declared import NAME_PATTERN
+
+KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL = "automatos", "module", "tool"
+KINDS = (KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL)
+EVERY_DEFAULT_SECONDS = 3600
+EVERY_MAX_SECONDS = 86400
+
+# §5.5: a feed's key is a lower-case letter, then up to 31 lower-case letters, digits or underscores.
+KEY_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
+DEFINITION_KEYS = frozenset({"source", "shape", "every"})
+REQUIRED_KEYS = ("source", "shape")
+SOURCE_KEYS: Mapping[str, frozenset] = {
+    KIND_AUTOMATOS: frozenset({"kind", "read", "params"}),
+    KIND_MODULE: frozenset({"kind", "module", "type", "where"}),
+    KIND_TOOL: frozenset({"kind", "app", "action", "params"}),
+}
+READ_NAME_MAX = 64
+READ_PARAM_MAX = 64
+TYPE_NAME = re.compile(NAME_PATTERN)
+# Composio's names: letters, digits and underscores. An app's name is at most 100 characters and an action's at
+# most 255, as the action cache's columns hold them.
+APP_NAME = re.compile(r"[A-Za-z0-9_]{1,100}")
+ACTION_NAME = re.compile(r"[A-Za-z0-9_]{1,255}")
+
+NOT_A_KEY = ("A feed's key {key} is not a key: use a lower-case letter, then up to 31 lower-case letters, digits "
+             "or underscores.")
+NOT_AN_OBJECT = "The feed '{key}' is not an object: write it as {{\"source\": ..., \"shape\": ...}}."
+FEEDS_NOT_AN_OBJECT = "The feeds are not an object: write them as {\"<key>\": {\"source\": ..., \"shape\": ...}}."
+UNKNOWN_KEY = "The feed '{key}' has the key {name}, which a feed does not have: use source, shape and every."
+MISSING_KEY = "The feed '{key}' has no {name}: every feed has a source and a shape."
+SOURCE_NOT_AN_OBJECT = "The source of the feed '{key}' is not an object."
+UNKNOWN_KIND = "The source of the feed '{key}' has the kind {kind}: use automatos, module or tool."
+UNKNOWN_SOURCE_KEY = "The source of the feed '{key}' has the key {name}, which a {kind} source does not have."
+MISSING_SOURCE_KEY = "The source of the feed '{key}' has no {name}, which a {kind} source needs."
+BAD_READ = "The feed '{key}' names the read {value}: name one of core's reads, as the sources list gives them."
+BAD_READ_PARAMS = "The parameters of the feed '{key}' are not an object of text values, as core's reads take."
+BAD_MODULE = "The feed '{key}' names the module {value}, which is not a module id (<namespace>.<slug>)."
+BAD_TYPE = "The feed '{key}' names the record type {value}, which is not a record type's name."
+BAD_WHERE = "The where of the feed '{key}' is not an object of fields and the values they must have."
+BAD_APP = "The feed '{key}' names the app {value}, which is not an app's name as the sources list gives it."
+BAD_ACTION = "The feed '{key}' names the action {value}, which is not an action's name as the sources list gives it."
+EVERY_NOT_TOOL = ("The feed '{key}' has an every, and only a tool feed has one: core's numbers and a module's "
+                  "records are read when the page is opened.")
+BAD_EVERY = "The every of the feed '{key}' is not a whole number of seconds from {low} to {high}."
+NOT_JSON = "The feed '{key}' holds a value that cannot be written as JSON."
+
+
+@dataclass(frozen=True)
+class Feed:
+    """A checked feed: its key, its kind, its source and shape as plain data, its interval (a tool feed's alone)
+    and the digest of its definition (a changed definition has another)."""
+
+    key: str
+    kind: str
+    source: Mapping[str, Any]
+    shape: Mapping[str, Any]
+    every: Optional[int]
+    digest: str
+
+
+def where_of(key: str) -> str:
+    """How a sentence names the feed: ``the feed 'orders_week'``."""
+    return f"the feed '{key}'"
+
+
+def _refused(template: str, key: str, **values: Any) -> FeedRefused:
+    return FeedRefused(template.format(key=key, **values))
+
+
+def _given(source: Mapping[str, Any], name: str) -> Any:
+    """The source's ``name``, or an empty object when it leaves it out or gives null."""
+    value = source.get(name)
+    return {} if value is None else value
+
+
+def _check_keys(key: str, value: Mapping[str, Any]) -> None:
+    for name in value:
+        if name not in DEFINITION_KEYS:
+            raise _refused(UNKNOWN_KEY, key, name=shown(name))
+    for name in REQUIRED_KEYS:
+        if name not in value:
+            raise _refused(MISSING_KEY, key, name=name)
+
+
+def _check_source_keys(key: str, source: Mapping[str, Any], kind: str, required: Tuple[str, ...]) -> None:
+    allowed = SOURCE_KEYS[kind]
+    for name in source:
+        if name not in allowed:
+            raise _refused(UNKNOWN_SOURCE_KEY, key, name=shown(name), kind=kind)
+    for name in required:
+        if name not in source:
+            raise _refused(MISSING_SOURCE_KEY, key, name=name, kind=kind)
+
+
+def _automatos_source(key: str, source: Mapping[str, Any]) -> Dict[str, Any]:
+    _check_source_keys(key, source, KIND_AUTOMATOS, ("read",))
+    read = source["read"]
+    if not isinstance(read, str) or not read or len(read) > READ_NAME_MAX:
+        raise _refused(BAD_READ, key, value=shown(read))
+    params = _given(source, "params")
+    if not isinstance(params, dict) or not all(
+            isinstance(name, str) and isinstance(item, str) and len(item) <= READ_PARAM_MAX
+            for name, item in params.items()):
+        raise _refused(BAD_READ_PARAMS, key)
+    return {"kind": KIND_AUTOMATOS, "read": read, "params": dict(params)}
+
+
+def _module_source(key: str, source: Mapping[str, Any]) -> Dict[str, Any]:
+    _check_source_keys(key, source, KIND_MODULE, ("module", "type"))
+    if not is_module_id(source["module"]):
+        raise _refused(BAD_MODULE, key, value=shown(source["module"]))
+    type_name = source["type"]
+    if not isinstance(type_name, str) or TYPE_NAME.fullmatch(type_name) is None:
+        raise _refused(BAD_TYPE, key, value=shown(type_name))
+    where = _given(source, "where")
+    if not isinstance(where, dict) or not all(isinstance(name, str) for name in where):
+        raise _refused(BAD_WHERE, key)
+    return {"kind": KIND_MODULE, "module": source["module"], "type": type_name, "where": dict(where)}
+
+
+def _tool_source(key: str, source: Mapping[str, Any]) -> Dict[str, Any]:
+    _check_source_keys(key, source, KIND_TOOL, ("app", "action"))
+    app, action = source["app"], source["action"]
+    if not isinstance(app, str) or APP_NAME.fullmatch(app) is None:
+        raise _refused(BAD_APP, key, value=shown(app))
+    if not isinstance(action, str) or ACTION_NAME.fullmatch(action) is None:
+        raise _refused(BAD_ACTION, key, value=shown(action))
+    try:
+        params = checked_params(source.get("params"), where=where_of(key))
+    except ShapeRefused as refused:
+        raise FeedRefused(refused.message) from None
+    return {"kind": KIND_TOOL, "app": app.upper(), "action": action.upper(), "params": params}
+
+
+_SOURCES: Mapping[str, Callable[[str, Mapping[str, Any]], Dict[str, Any]]] = {
+    KIND_AUTOMATOS: _automatos_source,
+    KIND_MODULE: _module_source,
+    KIND_TOOL: _tool_source,
+}
+
+
+def _checked_source(key: str, source: Any) -> Dict[str, Any]:
+    if not isinstance(source, dict):
+        raise _refused(SOURCE_NOT_AN_OBJECT, key)
+    kind = source.get("kind")
+    if kind not in KINDS:
+        raise _refused(UNKNOWN_KIND, key, kind=shown(kind))
+    return _SOURCES[kind](key, source)
+
+
+def _checked_every(key: str, kind: str, value: Mapping[str, Any]) -> Optional[int]:
+    if kind != KIND_TOOL:
+        if "every" in value:
+            raise _refused(EVERY_NOT_TOOL, key)
+        return None
+    every = value.get("every", EVERY_DEFAULT_SECONDS)
+    low = int(config.DASHBOARD_FEED_MIN_SECONDS)
+    if isinstance(every, bool) or not isinstance(every, int) or not low <= every <= EVERY_MAX_SECONDS:
+        raise _refused(BAD_EVERY, key, low=low, high=EVERY_MAX_SECONDS)
+    return every
+
+
+def _digest(key: str, definition: Mapping[str, Any]) -> str:
+    try:
+        return revision_of(definition)
+    except BundleError:
+        raise _refused(NOT_JSON, key) from None
+
+
+def checked_feed(key: str, definition: Any) -> Feed:
+    """``definition`` under ``key`` as a ``Feed``: its structure only (the source's kind and keys, the shape, the
+    interval). ``FeedRefused`` with a sentence that names the key. Never changes ``definition``."""
+    if not isinstance(key, str) or KEY_PATTERN.fullmatch(key) is None:
+        raise FeedRefused(NOT_A_KEY.format(key=shown(key)))
+    if not isinstance(definition, dict):
+        raise _refused(NOT_AN_OBJECT, key)
+    _check_keys(key, definition)
+    source = _checked_source(key, definition["source"])
+    try:
+        shape = checked_shape(definition["shape"], where=where_of(key))
+    except ShapeRefused as refused:
+        raise FeedRefused(refused.message) from None
+    every = _checked_every(key, source["kind"], definition)
+    plain: Dict[str, Any] = {"source": source, "shape": shape}
+    if every is not None:
+        plain["every"] = every
+    return Feed(key=key, kind=source["kind"], source=source, shape=shape, every=every,
+                digest=_digest(key, plain))
+
+
+def checked_feeds(definitions: Mapping[str, Any]) -> Tuple[Feed, ...]:
+    """Each definition of a page's feeds checked by ``checked_feed``, in the order the page writes their keys.
+    ``FeedRefused`` for the first that is not good."""
+    if not isinstance(definitions, Mapping):
+        raise FeedRefused(FEEDS_NOT_AN_OBJECT)
+    return tuple(checked_feed(key, definition) for key, definition in definitions.items())
+
+
+__all__ = [
+    "EVERY_DEFAULT_SECONDS", "EVERY_MAX_SECONDS", "KINDS", "KIND_AUTOMATOS", "KIND_MODULE", "KIND_TOOL", "Feed",
+    "checked_feed", "checked_feeds", "where_of",
+]
