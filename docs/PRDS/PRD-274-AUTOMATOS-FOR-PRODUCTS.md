@@ -308,7 +308,7 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
   is valid, so it is never listed together with another field's.
 - Signed completion callbacks with the run id: an https `callback_url`, checked against private addresses when the
   run is asked for and before every send, an HMAC-SHA256 signature with the workspace's rotatable signing secret,
-  and three attempts (#1462).
+  and five attempts (#1462).
 - `Idempotency-Key` on `/execute`: a repeat answers with the run it started, the same key on a different request
   is a 409, and a race files one ticket (#1463).
 - `Idempotency-Key` on a server key's chat turn (`POST /api/chat`): a repeat of a turn that answered gets its saved
@@ -597,7 +597,10 @@ Flagged in their PRs, for Gerard to confirm:
 37. **A run's answers name its agent by public id as well as by integer.** The execute answer (the first and a
     replay), the `agent_run.finished` callback body and the run's read (`GET /api/v1/tasks/{task_id}`, the
     `task_url`) carry `agent_public_id` beside the integer `agent_id` (`assigned_agent_id` in the run's read): the
-    agent's public id as text, or null when the agent carries none or, in the callback, was deleted since. A
+    agent's public id as text, or null when the agent carries none or, in the callback, was deleted since. The
+    board's list carries it too, as the read does; the board's create and edit answers (`POST /api/v1/tasks` and
+    `PATCH /api/v1/tasks/{task_id}`, which answer the ticket's own columns, not the board's view of it) are unchanged
+    and still give `assigned_agent_id` only. A
     product's server holds agents by public id only (the workspace answer gives no integer), so without it the
     product could not match the agent these answers name. Additive: every existing field keeps its meaning. (Not:
     turning `agent_id` into the public id, which would break any caller that reads the integer.)
