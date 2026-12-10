@@ -575,14 +575,14 @@ class UnifiedToolExecutor:
             )
 
     def _widget_gate(self, tool_name: str, parameters: Any, trace: str) -> Optional[Dict[str, Any]]:
-        """The refusal for a widget turn calling what its key's scopes do not
-        grant (core.security.widget_scopes), or for a lean agent's turn calling
-        what its tool groups do not (``_lean_gate``); None when the call may run."""
-        lean_refusal = self._lean_gate(tool_name, parameters, trace)
-        if lean_refusal is not None:
-            return lean_refusal
+        """The refusal for a key's turn calling what its scopes do not grant (a widget's, core.security.widget_scopes;
+        a server key's, PRD-299, core.security.server_key_scopes) or a lean turn what its groups do not; else None."""
+        from core.security.server_key_scopes import server_key_refusal
         from core.security.surface import widget_scopes, widget_turn
-
+        refusal = self._lean_gate(tool_name, parameters, trace) or server_key_refusal(
+            tool_name, lambda: self._resolve_effective_call(tool_name, parameters)[0], trace)
+        if refusal is not None:
+            return refusal
         if not widget_turn():
             return None
         from core.security.widget_scopes import WIDGET_REFUSAL, widget_may_call
