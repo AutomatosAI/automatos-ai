@@ -1,0 +1,149 @@
+"""PRD-300 §5.4 (US-107): a dashboard is made, changed and deleted. A workspace manager's acts.
+
+* **Make** (``make_dashboard``): the dashboard's row and its first version, in one transaction. The version
+  passes every check of ``checks`` first, so a refused document makes nothing. It is shown at once, or waits where
+  the edition asks for approval (then only managers see the dashboard listed until it is approved).
+* **Change** (``change_dashboard``): its title or its audience.
+* **Delete** (``delete_dashboard``): the dashboard, every version of it (``page_documents`` has no column that
+  points at ``dashboards``, so its rows are deleted by workspace, owner kind and owner id) and its stored feed
+  values, in the same transaction.
+
+Each writes its one audit row (``audit``) in the same transaction, raises ``PageProblem`` with a status and a
+sentence, and never commits.
+"""
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from typing import Any, Dict, Optional
+
+from sqlalchemy.orm import Session
+
+from core.models.dashboards import AUDIENCE_MANAGERS, AUDIENCES, DASHBOARD_TITLE_MAX, Dashboard, DashboardFeedValue
+from core.models.module_host import PAGE_OWNER_DASHBOARD, PageDocument
+from services.dashboards.access import check_author_known, check_manager, managed_dashboard, now, touch
+from services.dashboards.answers import dashboard_answer
+from services.dashboards.audit import (
+    DASHBOARD_CHANGED, DASHBOARD_DELETED, DASHBOARD_MADE, audit, versions_named,
+)
+from services.dashboards.checks import checked_version
+from services.dashboards.versions import store_version
+from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
+
+DESCRIBED_AS_MAX = 2000  # the sentence a dashboard was made from: as long as a page's Text may be
+TITLE_KEY, AUDIENCE_KEY = "title", "audience"
+
+BAD_TITLE = "A dashboard's title is text of 1 to " + str(DASHBOARD_TITLE_MAX) + " characters."
+BAD_AUDIENCE = "A dashboard's audience is 'managers' or 'workspace'."
+BAD_DESCRIBED_AS = ("The sentence a dashboard was made from is text of at most " + str(DESCRIBED_AS_MAX)
+                    + " characters.")
+NOTHING_TO_CHANGE = "Give a new title or a new audience for the dashboard."
+
+
+@dataclass(frozen=True)
+class NewDashboard:
+    """What a dashboard is made from: its title, its first document, and optionally the sentence it was made
+    from, its audience (managers when left out), a note for its first version, and whether Auto made it."""
+
+    title: Any
+    document: Any
+    described_as: Any = None
+    audience: Any = None
+    note: Optional[str] = None
+    made_by_auto: bool = False
+
+
+def checked_title(value: Any) -> str:
+    """A title: text of 1 to ``DASHBOARD_TITLE_MAX`` characters once its outer spaces are taken off; else 422."""
+    title = value.strip() if isinstance(value, str) else ""
+    if not title or len(title) > DASHBOARD_TITLE_MAX:
+        raise PageProblem(UNFIT, BAD_TITLE)
+    return title
+
+
+def checked_audience(value: Any) -> str:
+    """An audience: ``managers`` (when left out) or ``workspace``; else 422."""
+    if value is None:
+        return AUDIENCE_MANAGERS
+    if value not in AUDIENCES:
+        raise PageProblem(UNFIT, BAD_AUDIENCE)
+    return value
+
+
+def checked_described_as(value: Any) -> Optional[str]:
+    """The sentence a dashboard was made from, or None: text of at most ``DESCRIBED_AS_MAX``; else 422."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > DESCRIBED_AS_MAX:
+        raise PageProblem(UNFIT, BAD_DESCRIBED_AS)
+    return value.strip() or None
+
+
+def make_dashboard(db: Session, caller: PageCaller, new: NewDashboard) -> Dict[str, Any]:
+    """Make a dashboard and its first version, a manager's act (403 otherwise). Answers it as
+    ``reading.read_dashboard`` does."""
+    check_manager(caller)
+    check_author_known(caller)
+    title, audience = checked_title(new.title), checked_audience(new.audience)
+    described_as = checked_described_as(new.described_as)
+    dashboard_id = uuid.uuid4()
+    checked = checked_version(db, caller.workspace_id, dashboard_id, new.document, new.note)
+    made = now()
+    dashboard = Dashboard(id=dashboard_id, workspace_id=caller.workspace_id, title=title, described_as=described_as,
+                          audience=audience, made_by_auto=bool(new.made_by_auto), created_by=caller.user_id,
+                          updated_by=caller.user_id, created_at=made, updated_at=made)
+    db.add(dashboard)
+    db.flush()
+    rows = store_version(db, caller, dashboard, checked, new.note)
+    audit(db, caller, dashboard, DASHBOARD_MADE,
+          {"audience": audience, "made_by_auto": dashboard.made_by_auto, **versions_named(rows)})
+    return dashboard_answer(db, caller, dashboard)
+
+
+def change_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, title: Any = None,
+                     audience: Any = None) -> Dict[str, Any]:
+    """Change the dashboard's title, its audience, or both, a manager's act. Answers it as
+    ``reading.read_dashboard`` does."""
+    dashboard = managed_dashboard(db, caller, dashboard_id)
+    check_author_known(caller)
+    if title is None and audience is None:
+        raise PageProblem(UNFIT, NOTHING_TO_CHANGE)
+    changed: Dict[str, Any] = {}
+    if title is not None:
+        changed[TITLE_KEY] = checked_title(title)
+    if audience is not None:
+        changed[AUDIENCE_KEY] = checked_audience(audience)
+    for name, value in changed.items():
+        setattr(dashboard, name, value)
+    touch(dashboard, caller)
+    audit(db, caller, dashboard, DASHBOARD_CHANGED,
+          {"changed": sorted(changed), "audience": dashboard.audience})
+    return dashboard_answer(db, caller, dashboard)
+
+
+def delete_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict[str, Any]:
+    """Delete the dashboard, all its versions and its stored feed values, a manager's act. Answers
+    ``{"deleted": <its id>, "versions": <how many versions went>}``."""
+    dashboard = managed_dashboard(db, caller, dashboard_id)
+    check_author_known(caller)
+    versions = (db.query(PageDocument)
+                .filter(PageDocument.workspace_id == dashboard.workspace_id,
+                        PageDocument.owner_kind == PAGE_OWNER_DASHBOARD,
+                        PageDocument.owner_id == str(dashboard.id))
+                .delete(synchronize_session=False))
+    (db.query(DashboardFeedValue)
+     .filter(DashboardFeedValue.workspace_id == dashboard.workspace_id,
+             DashboardFeedValue.dashboard_id == dashboard.id)
+     .delete(synchronize_session=False))
+    audit(db, caller, dashboard, DASHBOARD_DELETED, {"versions_deleted": versions})
+    deleted = str(dashboard.id)
+    db.delete(dashboard)
+    db.flush()
+    return {"deleted": deleted, "versions": versions}
+
+
+__all__ = [
+    "BAD_AUDIENCE", "BAD_DESCRIBED_AS", "BAD_TITLE", "DESCRIBED_AS_MAX", "NOTHING_TO_CHANGE", "NewDashboard",
+    "change_dashboard", "checked_audience", "checked_described_as", "checked_title", "delete_dashboard",
+    "make_dashboard",
+]
