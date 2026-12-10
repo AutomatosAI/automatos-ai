@@ -6,10 +6,17 @@ do not open still goes to the executor, whose gate refuses it as it refuses any 
 (``SERVER_KEY_REFUSAL``). Any other name, an admin, super-admin or excluded action's among them, is
 answered with this route's own sentence and runs nothing.
 
+What a key sends is bounded here, before anything runs: a call's arguments are at most
+``MAX_ARGUMENTS_CHARS`` of JSON (every action a key may call today is a read, whose arguments are an id, a
+name, a filter or a query), and run_action's ``action`` has the shape of an action's name, so nothing else
+reaches the executor, its log lines or the tool log.
+
 The key's scopes are kept as the key stores them; only the executor's gate reads them.
 """
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
@@ -23,7 +30,12 @@ KEY_INSTRUCTIONS = (
 UNKNOWN_TOOL = "There is no tool by that name on this server."
 ARGUMENTS_NOT_AN_OBJECT = "A tool's arguments must be an object."
 ACTION_NOT_NAMED = "run_action needs the name of the action to run, in action."
+ACTION_NOT_A_NAME = "run_action's action must be an action's name, as find_action gives it."
 PARAMS_NOT_AN_OBJECT = "run_action's params must be an object."
+MAX_ARGUMENTS_CHARS = 8000
+ARGUMENTS_TOO_LONG = f"A call's arguments may be at most {MAX_ARGUMENTS_CHARS} characters of JSON."
+# Every action's name is lower snake case (the longest is 36 characters today).
+ACTION_NAME = re.compile(r"[a-z][a-z0-9_]{0,99}")
 
 
 class KeyCallRefused(Exception):
@@ -74,15 +86,24 @@ class KeyCaller:
         given = {} if arguments is None else arguments
         if not isinstance(given, dict):
             raise KeyCallRefused(ARGUMENTS_NOT_AN_OBJECT)
+        if _json_chars(given) > MAX_ARGUMENTS_CHARS:
+            raise KeyCallRefused(ARGUMENTS_TOO_LONG)
         if tool.name != RUN_ACTION:
             return dict(given)
         action = given.get("action")
         params = {} if given.get("params") is None else given.get("params")
         if not isinstance(action, str) or not action.strip():
             raise KeyCallRefused(ACTION_NOT_NAMED)
+        if not ACTION_NAME.fullmatch(action.strip()):
+            raise KeyCallRefused(ACTION_NOT_A_NAME)
         if not isinstance(params, dict):
             raise KeyCallRefused(PARAMS_NOT_AN_OBJECT)
         return {"action": action.strip(), "params": dict(params)}
+
+
+def _json_chars(arguments: Dict[str, Any]) -> int:
+    """How long a call's arguments are, written as compact JSON."""
+    return len(json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), default=str))
 
 
 def key_caller(ctx: Any, list_all: bool = False) -> KeyCaller:
@@ -111,5 +132,5 @@ def stored_scopes(db: Any, api_key_id: Any, workspace_id: Any) -> Tuple[str, ...
     return tuple(scope for scope in ((row[0] if row else None) or ()) if isinstance(scope, str))
 
 
-__all__ = ["FIND_ACTION", "KEY_INSTRUCTIONS", "KeyCallRefused", "KeyCaller", "KeyTool", "UNKNOWN_TOOL",
-           "key_caller", "stored_scopes"]
+__all__ = ["ACTION_NOT_A_NAME", "ARGUMENTS_TOO_LONG", "FIND_ACTION", "KEY_INSTRUCTIONS", "KeyCallRefused",
+           "KeyCaller", "KeyTool", "MAX_ARGUMENTS_CHARS", "UNKNOWN_TOOL", "key_caller", "stored_scopes"]

@@ -17,6 +17,11 @@ A tool call now first takes one of ``SESSION_TOOL_CONCURRENCY`` slots, so a
 burst queues HERE, holding no connection, and at most that many calls use the
 pool at once. Auth and the call counter are short and run before the slot, off
 the loop (``api/session_tools.py``).
+
+PRD-299: POST /api/v1/mcp has slots of its own (``MCP_SERVER_CONCURRENCY``), and many keys
+share them. One key holds ``key_slot_count()`` of them at most, so the calls one key has
+running leave the other keys' calls a slot; the rest of its burst waits on the key's own
+share, holding none of the route's.
 """
 from __future__ import annotations
 
@@ -34,9 +39,15 @@ from config import config
 _SLOTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, asyncio.Semaphore]]" = (
     weakref.WeakKeyDictionary()
 )
+# A key's own semaphore on each loop, kept only while one of its calls waits on or holds it
+# (weak values), so the table never grows with the keys that have called.
+_KEY_SLOTS: (
+    "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, weakref.WeakValueDictionary[str, asyncio.Semaphore]]"
+) = weakref.WeakKeyDictionary()
 MIN_SLOTS = 1
 SESSION_SETTING = "SESSION_TOOL_CONCURRENCY"
 MCP_SERVER_SETTING = "MCP_SERVER_CONCURRENCY"
+KEY_SHARE = 2  # one key holds at most one in this many of the route's slots
 
 
 def slot_count(setting: str = SESSION_SETTING) -> int:
@@ -64,8 +75,27 @@ async def session_tool_slot() -> AsyncIterator[None]:
         yield
 
 
+def key_slot_count() -> int:
+    """How many of the route's slots one key may hold at once, never fewer than one."""
+    return max(MIN_SLOTS, slot_count(MCP_SERVER_SETTING) // KEY_SHARE)
+
+
+def _key_semaphore(holder: str) -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    held = _KEY_SLOTS.get(loop)
+    if held is None:
+        held = weakref.WeakValueDictionary()
+        _KEY_SLOTS[loop] = held
+    slots = held.get(holder)
+    if slots is None:
+        slots = asyncio.Semaphore(key_slot_count())
+        held[holder] = slots
+    return slots
+
+
 @contextlib.asynccontextmanager
-async def mcp_server_slot() -> AsyncIterator[None]:
-    """Hold one of ``MCP_SERVER_CONCURRENCY`` slots for the length of a call on POST /api/v1/mcp."""
-    async with _semaphore(MCP_SERVER_SETTING):
+async def mcp_server_slot(holder: str) -> AsyncIterator[None]:
+    """Hold one of ``MCP_SERVER_CONCURRENCY`` slots for the length of a call on POST /api/v1/mcp.
+    ``holder`` (the key) takes one of its own share first, so a call it has waiting holds no slot."""
+    async with _key_semaphore(holder), _semaphore(MCP_SERVER_SETTING):
         yield

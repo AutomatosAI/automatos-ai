@@ -1,8 +1,8 @@
 """PRD-299 US-102, US-104: how a server key's call on POST /api/v1/mcp runs.
 
 This is the one place a server key's turn is entered (``turn_surface(SERVER_KEY, scopes)``, the key's
-scopes as stored). Every call takes one of ``MCP_SERVER_CONCURRENCY`` slots first
-(``services/session_tool_slots.py``), then, on the key's turn:
+scopes as stored). Every call takes one of ``MCP_SERVER_CONCURRENCY`` slots first, of which one key
+holds a share at most (``services/session_tool_slots.py``), then, on the key's turn:
 
 - an offered action called as its own tool, and ``run_action``, run through the tool executor's
   ``platform_execute`` dispatcher (``UnifiedToolExecutor.execute_tool``), as an agent's call does:
@@ -19,6 +19,11 @@ names no user and records nothing as directed by a person; it names the key and 
 or measure the agents' calls leave it out: they read production rows
 (``core/services/edge_builder_logs.py``, ``services/harness_metrics.py``). The key is named on the
 call's trace too (``mcp:sdk:<key id>:<action>``), in the backend log.
+
+A key's read may only read. An action the registry labels ``read`` runs as a check-in's call does
+(``core/read_only_call.py``): the records a read keeps of its own as it reads (a spreadsheet's copy in
+the workspace's files, a document's last-accessed stamp) are skipped, so a key holding a read scope
+leaves nothing behind but its row in the tool log.
 """
 from __future__ import annotations
 
@@ -28,7 +33,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator
 
 from services.mcp_server.caller import KeyCaller, KeyTool
-from services.mcp_server.catalogue import FIND_ACTION, RUN_ACTION
+from services.mcp_server.catalogue import FIND_ACTION, READ_LEVEL, RUN_ACTION
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +57,7 @@ async def run_tool(tool: KeyTool, arguments: Dict[str, Any], caller: KeyCaller) 
     """One tools/call (``services/session_tools_rpc.py``'s ``call``), in a slot, on the key's turn."""
     from services.session_tool_slots import mcp_server_slot
 
-    async with mcp_server_slot():
+    async with mcp_server_slot(caller.principal):
         with on_the_keys_turn(caller):
             if tool.name == FIND_ACTION:
                 return await _find(arguments, caller)
@@ -68,16 +73,34 @@ async def _execute(action: str, params: Dict[str, Any], caller: KeyCaller) -> Di
 
     db = SessionLocal()
     try:
-        return await UnifiedToolExecutor(db).execute_tool(
-            tool_name=PLATFORM_DISPATCHER,
-            parameters={"action": action, "params": params},
-            agent_id=NO_AGENT,
-            workspace_id=caller.workspace_id,
-            trace_id=TRACE.format(principal=caller.principal, name=action),
-            caller_context=_log_context(caller, action),
-        )
+        with _as_a_read_unless_it_writes(action):
+            return await UnifiedToolExecutor(db).execute_tool(
+                tool_name=PLATFORM_DISPATCHER,
+                parameters={"action": action, "params": params},
+                agent_id=NO_AGENT,
+                workspace_id=caller.workspace_id,
+                trace_id=TRACE.format(principal=caller.principal, name=action),
+                caller_context=_log_context(caller, action),
+            )
     finally:
-        await asyncio.to_thread(db.close)
+        # Shielded: a request cancelled here still gives its connection back.
+        await asyncio.shield(asyncio.to_thread(db.close))
+
+
+@contextmanager
+def _as_a_read_unless_it_writes(action: str) -> Iterator[None]:
+    """The block may only read (``core.read_only_call.reading_only``), unless the registry labels
+    ``action`` as something other than a read. A name the registry does not hold runs nothing, and is
+    held to reading all the same."""
+    from core.read_only_call import reading_only
+    from modules.tools.discovery.action_registry import get_action_registry
+
+    definition = get_action_registry().get(action)
+    if definition is not None and definition.permission_level != READ_LEVEL:
+        yield
+        return
+    with reading_only():
+        yield
 
 
 def _log_context(caller: KeyCaller, action: str) -> Dict[str, str]:

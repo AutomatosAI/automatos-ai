@@ -15,10 +15,13 @@ which the transport allows a server that has none. It answers ``initialize``, no
   cannot multiply the limit.
 - **What it may call.** ``?tools=all`` lists every action the key may call in place of only the
   promoted ones (``services/mcp_server/catalogue.py``).
+- **How much it reads.** The body is counted as it arrives, after the key has passed: past
+  ``MAX_BODY_BYTES`` it is 413, whether its length was declared or it was sent chunked.
 """
 from __future__ import annotations
 
 import itertools
+import json
 import logging
 from typing import Any, Callable, Optional
 
@@ -30,6 +33,7 @@ from config import config
 from core.auth.dependencies import RequestContext
 from core.auth.scopes import MCP_CONNECT
 from core.auth.server_key_gate import KEY_SCOPE_MARKER_ATTR, server_key_only
+from core.security.body_limit import PAYLOAD_TOO_LARGE, TOO_LARGE
 from services import session_tools_rpc
 from services.mcp_server import LIST_ALL, key_caller, run_tool
 
@@ -41,6 +45,7 @@ SERVER_VERSION = "1.0"
 LIST_QUERY = "tools"
 NOT_FOUND = "Not Found"
 INVALID_JSON = "invalid JSON"
+MAX_BODY_BYTES = 1024 * 1024  # a megabyte: far more than one message, or a batch of the wire's twenty, carries
 _KEY_GATE = server_key_only(MCP_CONNECT)
 
 
@@ -80,8 +85,8 @@ def _charge_each_call_after_the_first(ctx: RequestContext) -> Callable[[str], An
 async def mcp_server(request: Request, ctx: RequestContext = Depends(_key_on_the_route)) -> Response:
     """The MCP endpoint for a server key. JSON-RPC in, JSON-RPC out; 202 for notifications alone."""
     try:
-        payload = await request.json()
-    except ValueError:  # a malformed body is a protocol error, not a 500
+        payload = json.loads(await _body(request))
+    except (ValueError, RecursionError):  # malformed, or nested past reading: a protocol error, not a 500
         logger.info("[mcp-server] %s sent a body that is not JSON", ctx.user.id)
         return _json({"jsonrpc": "2.0", "id": None,
                       "error": {"code": session_tools_rpc.PARSE_ERROR, "message": INVALID_JSON}})
@@ -94,6 +99,17 @@ async def mcp_server(request: Request, ctx: RequestContext = Depends(_key_on_the
     if reply is None:
         return Response(status_code=status.HTTP_202_ACCEPTED)
     return _json(reply)
+
+
+async def _body(request: Request) -> bytes:
+    """The request's body, counted as it arrives: past ``MAX_BODY_BYTES`` it is 413 and read no further.
+    The app-wide limit (main.py) reads a declared length only, and a body sent chunked declares none."""
+    received = bytearray()
+    async for chunk in request.stream():
+        received.extend(chunk)
+        if len(received) > MAX_BODY_BYTES:
+            raise HTTPException(status_code=PAYLOAD_TOO_LARGE, detail=TOO_LARGE)
+    return bytes(received)
 
 
 def _json(body: Any) -> Response:

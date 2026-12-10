@@ -9,7 +9,10 @@
   may call nothing is listed nothing. Each tool's hints match its registry entry. Admin, super-admin and
   excluded actions are never listed, found or run.
 - **US-104.** A key's call runs on the key's turn, made by no agent and for no person: its log row names
-  no user and records nothing as directed by a person, and it is never kept as a tool outcome Auto recalls.
+  no user and records nothing as directed by a person, and it is never kept as a tool outcome Auto recalls
+  or as a tool gap. A read may only read (core/read_only_call.py).
+- **Bounds.** A body past the route's cap is 413, counted as it arrives; a call's arguments and run_action's
+  action name are bounded before anything runs; one key holds a share of the route's slots at most.
 
 The patterns are tests/test_prd245_session_tools.py (the wire), tests/test_afp_w5b_product_workspaces.py
 (a TestClient on one router with real keys) and tests/test_prd299_w1_server_key_surface.py (probes in the
@@ -420,8 +423,8 @@ def test_the_routes_calls_take_slots_of_their_own_through_the_session_tools_mech
     monkeypatch.setattr(config, "SESSION_TOOL_CONCURRENCY", 1)
     running, peak = [0], [0]
 
-    async def one_call(release):
-        async with slots.mcp_server_slot():
+    async def one_call(holder, release):
+        async with slots.mcp_server_slot(holder):
             running[0] += 1
             peak[0] = max(peak[0], running[0])
             await release.wait()
@@ -429,7 +432,7 @@ def test_the_routes_calls_take_slots_of_their_own_through_the_session_tools_mech
 
     async def burst():
         release = asyncio.Event()
-        calls = [asyncio.create_task(one_call(release)) for _ in range(5)]
+        calls = [asyncio.create_task(one_call(f"sdk:key-{n}", release)) for n in range(5)]
         await asyncio.sleep(0.01)
         async with slots.session_tool_slot():  # a session's call still finds its own slot
             session_ran = True
@@ -440,3 +443,205 @@ def test_the_routes_calls_take_slots_of_their_own_through_the_session_tools_mech
     assert asyncio.run(burst()) is True
     assert peak[0] == 2 == slots.slot_count(slots.MCP_SERVER_SETTING)
     assert slots.slot_count() == 1
+
+
+def test_one_key_holds_at_most_its_share_of_the_routes_slots(monkeypatch):
+    """One key's burst holds half the route's slots at most, so another key's call runs beside it. A key's
+    own semaphore is kept only while one of its calls waits on or holds it."""
+    import gc
+
+    from config import config
+    from services import session_tool_slots as slots
+
+    monkeypatch.setattr(config, "MCP_SERVER_CONCURRENCY", 4)
+    entered = {"sdk:a": 0, "sdk:b": 0}
+
+    async def one_call(holder, release):
+        async with slots.mcp_server_slot(holder):
+            entered[holder] += 1
+            await release.wait()
+
+    async def burst():
+        release = asyncio.Event()
+        calls = [asyncio.create_task(one_call("sdk:a", release)) for _ in range(6)]
+        calls.append(asyncio.create_task(one_call("sdk:b", release)))
+        await asyncio.sleep(0.01)
+        beside = dict(entered)
+        release.set()
+        await asyncio.gather(*calls)
+        del calls
+        gc.collect()
+        return beside, len(slots._KEY_SLOTS[asyncio.get_running_loop()])
+
+    assert slots.key_slot_count() == 2
+    assert asyncio.run(burst()) == ({"sdk:a": 2, "sdk:b": 1}, 0)
+    assert entered == {"sdk:a": 6, "sdk:b": 1}
+
+
+# ── What a key sends is bounded before anything runs ────────────────────────
+
+def _json_headers(key):
+    return {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+
+
+def test_a_body_past_the_cap_is_413_whether_or_not_its_length_is_declared(client, board_key):
+    from api.mcp_server import MAX_BODY_BYTES
+
+    headers = _json_headers(board_key["key"])
+    over = b"[" + b" " * MAX_BODY_BYTES + b"]"
+    declared = client.post(ROUTE, content=over, headers=headers)
+    chunked = client.post(ROUTE, content=iter([over[:1], over[1:]]), headers=headers)
+    assert (declared.status_code, chunked.status_code) == (413, 413)
+    assert "content-length" not in chunked.request.headers
+    ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode()
+    within = client.post(ROUTE, content=b" " * (MAX_BODY_BYTES - len(ping)) + ping, headers=headers)
+    assert within.json() == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
+def test_a_body_nested_past_reading_is_a_parse_error(client, board_key):
+    deep = b"[" * 200_000 + b"]" * 200_000
+    reply = client.post(ROUTE, content=deep, headers=_json_headers(board_key["key"]))
+    assert reply.status_code == 200
+    assert reply.json() == {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "invalid JSON"}}
+
+
+def test_run_action_takes_only_a_name_shaped_like_an_actions(client, board_key):
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+    from services.mcp_server.caller import ACTION_NOT_A_NAME
+
+    not_names = ("platform_list_tasks\n[tool-trace forged] ok", "Platform_List_Tasks", "platform list tasks",
+                 "platform_list_tasks;--", "p" * 101, "1task")
+    with patch.object(UnifiedToolExecutor, "execute_tool", new=AsyncMock(return_value={"success": True})) as ran:
+        for name in not_names:
+            reply = call_tool(client, board_key["key"], "run_action", {"action": name})
+            assert (reply["isError"], tool_text(reply)) == (True, ACTION_NOT_A_NAME), name
+        ran.assert_not_awaited()
+        call_tool(client, board_key["key"], "run_action", {"action": "  platform_list_tasks  "})
+    assert ran.await_args.kwargs["parameters"] == {"action": "platform_list_tasks", "params": {}}
+    assert ran.await_args.kwargs["trace_id"] == f"mcp:sdk:{board_key['id']}:platform_list_tasks"
+
+
+def test_a_calls_arguments_past_the_bound_are_refused_before_anything_runs(client, board_key):
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+    from services.mcp_server.caller import ARGUMENTS_TOO_LONG, MAX_ARGUMENTS_CHARS
+
+    long_text = "x" * MAX_ARGUMENTS_CHARS
+    calls = (("platform_list_tasks", {"search": long_text}),
+             ("run_action", {"action": "platform_list_tasks", "params": {"search": long_text}}),
+             ("find_action", {"query": long_text}))
+    with patch.object(UnifiedToolExecutor, "execute_tool", new=AsyncMock(return_value={"success": True})) as ran:
+        for name, arguments in calls:
+            reply = call_tool(client, board_key["key"], name, arguments)
+            assert (reply["isError"], tool_text(reply)) == (True, ARGUMENTS_TOO_LONG), name
+    ran.assert_not_awaited()
+
+
+def test_a_key_that_may_call_nothing_has_nothing_searched_for_it(new_session, workspace, client, monkeypatch):
+    from modules.tools.discovery import action_semantic_index
+
+    asked = []
+
+    class _Ranker:
+        async def rank_actions(self, **kwargs):
+            asked.append(kwargs)
+            return []
+
+    monkeypatch.setattr(action_semantic_index, "get_action_semantic_index", lambda: _Ranker())
+    key = mint_server_key(new_session, workspace, ("mcp:connect",))
+    found = json.loads(tool_text(call_tool(client, key["key"], "find_action", {"query": "list the board"})))
+    assert found["matches"] == [] and found["catalog_size"] == 0 and asked == []
+
+
+# ── US-104: a key's read leaves nothing behind but its row in the tool log ──
+
+def test_a_keys_read_runs_as_a_call_that_may_only_read(client, board_key):
+    from core.read_only_call import only_reading
+    from modules.tools.discovery.action_registry import get_action_registry
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+    from services.mcp_server import runner
+
+    seen = []
+
+    async def recorded(self, **kwargs):
+        seen.append(only_reading())
+        return {"success": True, "result": "ok"}
+
+    with patch.object(UnifiedToolExecutor, "execute_tool", new=recorded):
+        call_tool(client, board_key["key"], "platform_list_tasks")
+        call_tool(client, board_key["key"], "run_action", {"action": "platform_get_task", "params": {"task_id": 1}})
+    assert seen == [True, True] and only_reading() is False
+    registry = get_action_registry()
+    a_write = next(action.name for action in registry.get_all() if action.permission_level != "read")
+    with runner._as_a_read_unless_it_writes(a_write):
+        assert only_reading() is False
+    with runner._as_a_read_unless_it_writes("platform_prd299_no_such_action"):
+        assert only_reading() is True
+    assert {registry.get(name).permission_level for name in OFFERED} == {"read"}
+
+
+def test_a_keys_call_leaves_no_tool_gap_even_when_it_is_refused(client, board_key, monkeypatch):
+    """The executor keeps a search for tools as a gap (a model hunting for a capability it was not given). A
+    key's call, refused or not, keeps none; any other turn's is kept as before."""
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.execution import telemetry
+
+    gaps = []
+
+    async def write(**kwargs):
+        gaps.append(kwargs["query"])
+
+    monkeypatch.setattr(telemetry, "write_tool_gap", write)
+    reply = call_tool(client, board_key["key"], "run_action",
+                      {"action": "platform_find_tools", "params": {"query": "what the caller typed"}})
+    assert (reply["isError"], tool_text(reply)) == (True, SERVER_KEY_REFUSAL) and gaps == []
+
+    async def on_and_off_the_turn():
+        with turn_surface(SERVER_KEY, BOARD):
+            telemetry.fire_tool_gap(query="a key's", workspace_id=None, gap_source="find_tools")
+        telemetry.fire_tool_gap(query="an agent's", workspace_id=None, gap_source="find_tools")
+        await asyncio.sleep(0.01)
+
+    asyncio.run(on_and_off_the_turn())
+    assert gaps == ["an agent's"]
+
+
+def test_a_call_cancelled_as_it_ends_still_gives_its_connection_back(monkeypatch):
+    """The session's close is shielded: cancelled again while the close still waits for a worker thread, the
+    call ends cancelled and the session is closed all the same."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+    from services.mcp_server import runner
+    from services.mcp_server.caller import KeyCaller
+
+    closed, worker_free = threading.Event(), threading.Event()
+
+    class _Session:
+        def close(self):
+            closed.set()
+
+    async def never_ends(self, **kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("core.database.database.SessionLocal", _Session)
+    monkeypatch.setattr(UnifiedToolExecutor, "__init__", lambda self, db: None)
+    monkeypatch.setattr(UnifiedToolExecutor, "execute_tool", never_ends)
+    caller = KeyCaller(workspace_id=None, scopes=BOARD, principal="sdk:test")
+
+    async def cancelled_twice():
+        pool = ThreadPoolExecutor(max_workers=1)
+        asyncio.get_running_loop().set_default_executor(pool)
+        pool.submit(worker_free.wait)  # the one worker is taken, so the close waits its turn
+        call = asyncio.create_task(runner._execute("platform_list_tasks", {}, caller))
+        await asyncio.sleep(0.01)
+        call.cancel()  # lands in the call
+        await asyncio.sleep(0.01)
+        call.cancel()  # lands on the close, still waiting for the worker
+        await asyncio.sleep(0.01)
+        worker_free.set()
+        await asyncio.to_thread(closed.wait, 2)
+        return call.cancelled()
+
+    assert asyncio.run(cancelled_twice()) is True
+    assert closed.is_set()

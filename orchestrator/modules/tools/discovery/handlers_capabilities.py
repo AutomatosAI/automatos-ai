@@ -157,6 +157,8 @@ async def find_among(params: Dict[str, Any], names: FrozenSet[str], hidden: Any)
     from modules.tools.discovery.action_registry import get_action_registry
 
     eligible = [a for a in _discoverable(hidden) if a.name in names]
+    if not eligible:  # nothing this caller may call: nothing is ranked, so no query is embedded for it
+        return {"success": True, "query": query, "ranker": "keyword", "matches": [], "catalog_size": 0}
     return await _search(query, params, eligible, hidden, pool=len(get_action_registry().get_all()))
 
 
