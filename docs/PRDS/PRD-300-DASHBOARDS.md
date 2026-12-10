@@ -1,6 +1,6 @@
 # PRD-300: Dashboards you describe — pages in A2UI 1.0, and tiles fed by the tools a workspace has connected
 
-**Status:** Draft for review, 10 Dec 2026. Nothing is built. Decisions G1 to G5 (§8) are the owner's, given on 10 Dec 2026. Decisions D1 to D14 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Status:** Draft for review, 10 Dec 2026. Nothing is built. Decisions G1 to G5 (§8) are the owner's, given on 10 Dec 2026. Decisions D1 to D15 each carry a recommendation, and the recommendation stands unless the owner changes it.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 9e2a4ed4f`, read on 10 Dec 2026. Also read: the A2UI project (`a2ui-project/a2ui`, Apache-2.0) at its tag `python/a2ui-core/v0.9.0` and at `bc32224`: the 1.0 specification, the basic catalog and the Python and TypeScript libraries.
 **Labels:** **[T]** read in code at `9e2a4ed4f`; **[A]** read in the A2UI repository; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -156,8 +156,8 @@ A page is stored as one `createSurface` message that carries its components:
 One gate, in this order. A refusal is a sentence that names the thing that is wrong, as today.
 
 1. The document is at most 64 KiB and is one message with `version` `"1.0"` and `createSurface`, with only the keys §5.1 lists.
-2. **It is valid A2UI 1.0 on core's catalogue.** Core asks `a2ui-core`: the catalogue loads as a 1.0 catalog, and the message passes a fresh `MessageProcessor` (each component against its schema, one `root`, every child there, no loop, nothing left over).
-3. Ids follow core's own pattern, and there are at most 40 components.
+2. **Core's own rules, from the catalogue's table.** Every component is one the catalogue lists, with only its own properties, each within its caps. Ids follow core's pattern, each once, at most 40 components. One `root`, every child there, each other component the child of exactly one container, no loop, nothing left over.
+3. **It is valid A2UI 1.0 on core's catalogue.** Core asks `a2ui-core`: the catalogue loads as a 1.0 catalog, and the message passes a fresh `MessageProcessor`. Core's own rules come first, so the sentence a person reads is core's; the library is the proof that what core accepts is A2UI 1.0.
 4. **What it names exists.** On a dashboard: every binding points under `/feeds/<key>/` for a feed the document declares, every `feed` names one, every feed definition is good (§5.5), and no record component is used. On a module's page: the types, fields, actions and pages are the module's (today's rules, unchanged).
 
 ### 5.4 A dashboard
@@ -167,8 +167,9 @@ One gate, in this order. A refusal is a sentence that names the thing that is wr
 - **Who makes and changes one:** a workspace manager (`workspace:manage`), as a module's page. No new permission key.
 - **Who opens one:** a manager always. Anyone else in the workspace (`members:read`) when its audience is `workspace`. A dashboard a caller may not open answers 404.
 - **Approval.** Where the edition says page changes need approval (`page_changes_need_approval`), a saved version waits until another manager approves it. Until then everyone sees what was shown before, and the waiting version's tool feeds do not run. The person who saved it cannot approve it.
+- **A dashboard whose first version still waits** has nothing to show, so only managers see it listed.
 - **A server key is refused on every dashboard route.** A dashboard is made and read by a person.
-- **Audit rows:** made, version saved, version waiting, approved, refused, audience changed, deleted, refresh asked.
+- **Audit rows:** made, version saved, version waiting, approved, refused, title or audience changed, deleted, refresh asked, feed tried. The hourly limit on trial runs counts the last of these.
 
 ### 5.5 Feeds
 
@@ -210,7 +211,8 @@ A shape turns an answer into the small data a tile binds to. It is a closed list
 - One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS`. It runs the tool feeds of shown versions that are due, one workspace at a time.
 - **Before each run:** the switch is on, the edition lets core call Composio (`composio_disabled_reason`), the workspace may spend in the background (`background_allowed`), and the read rule of §5.5 still holds.
 - **The run:** the executor with `agent_id=0` and `skip_validation=True`, inside `DASHBOARD_FEED_TIMEOUT_SECONDS`. Then the shape, then the stored row.
-- **Table `dashboard_feed_values`:** `dashboard_id`, `feed_key`, `definition_digest`, `status`, `data`, `error`, `fetched_at`, `duration_ms`, `failures`, `next_run_at`. One row for each feed. A changed definition has a new digest, so a tile never shows the old definition's figure.
+- **A feed is claimed before it runs:** its next run time is moved on first, in its own short transaction, so two ticks that overlap never run it twice.
+- **Table `dashboard_feed_values`:** `dashboard_id`, `feed_key`, `workspace_id`, `definition_digest`, `status`, `data`, `error`, `fetched_at`, `duration_ms`, `failures`, `next_run_at`. One row for each tool feed of a shown version. A changed definition has a new digest, so a tile never shows the old definition's figure.
 - **A failure** keeps the last good data, sets the state `failed` with a sentence a person can read, and tries again at the next interval. The provider's own error text goes to the server log only.
 - **Limits:** at most `DASHBOARD_TOOL_FEEDS_PER_WORKSPACE` tool feeds across a workspace's shown dashboards. Saving a version that goes past it is refused.
 
@@ -223,7 +225,7 @@ A shape turns an answer into the small data a tile binds to. It is a closed list
  "fetched_at": "2026-12-10T21:02:00Z", "every": 3600, "error": null, "data": {"value": 186, "previous": 172, "change": 14}}
 ```
 
-`status` is `ok`, `pending` (no answer yet), `partial`, `stale` (older than three intervals), `failed`, `not_connected`, `unavailable` (the install does not allow the source) or `not_yours`.
+`status` is `ok`, `pending` (no answer yet), `partial`, `stale` (older than three intervals), `failed`, `not_connected`, `unavailable` (the install does not allow the source, or the workspace's background work is paused) or `not_yours`.
 
 `GET /api/dashboards/{id}/data` answers only `updateDataModel` messages, for a refresh. The answers are A2UI 1.0 messages as they are, so any A2UI 1.0 renderer with core's catalogue can draw them.
 
@@ -383,6 +385,7 @@ No permission key is added or changed. No money is spent: a Composio call is not
 | D12 | Refresh on demand | A manager, at most once a minute for a dashboard |
 | D13 | Components | `Stat`, `Chart` and `Table` now. A list, a progress figure and a titled section wait for the design handoff |
 | D14 | `Columns` | 2 to 4 children. A module's page that has 2 or 3 stays valid |
+| D15 | Moving a workspace to another install | Its dashboards stay behind, as a module's pages do: their tool feeds run on this install's connections |
 
 ---
 
