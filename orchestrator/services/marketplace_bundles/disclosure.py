@@ -46,10 +46,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.models.core import Agent, Skill, WorkflowTemplate, agent_skills
-from core.playbook_review_gate import MAX_LOOPS, SEND_BACK_TO, gate_of
 from core.models.marketplace_cloud import CLOUD_ITEM_KEYS, MarketplaceCloudItem
 from core.models.marketplace_packages import MarketplacePackage
 from core.models.marketplace_plugins import AgentAssignedPlugin, MarketplacePlugin, PluginSecurityScan
+from core.playbook_review_gate import MAX_LOOPS, SEND_BACK_TO, gate_of
 from modules.tools.discovery.cascade_installer import check_oauth_requirements
 from services.marketplace_bundles.resolve import (
     AGENT_ITEM, MARKETPLACE_OWNER, PLAYBOOK_ITEM, PLUGIN, PLUGIN_APPROVED, SKILL, model_held,
@@ -262,7 +262,8 @@ def playbook_disclosure(db: Session, key: str) -> Dict[str, Any]:
 def step_of(step: Mapping[str, Any]) -> Dict[str, Any]:
     """A stored step: its order, its helper's name (an agent found here, or the one it needs), whether that
     helper is still needed, and its prompt; and, only when it runs a review gate (PRD-298), ``reviewGate``
-    {sendBackTo, maxLoops} as the run reads it (``gate_of``), so a person sees it can send work back."""
+    {sendBackTo, maxLoops} as the run reads it (``gate_of``), so a person sees it can send work back. A gate
+    that names no step (a row stored out of the format) sends nothing back, so it is not shown."""
     helper = step.get("agent_name")
     prompt = step.get("prompt_template")
     gate = gate_of(dict(step))
@@ -272,7 +273,7 @@ def step_of(step: Mapping[str, Any]) -> Dict[str, Any]:
         "needsHelper": bool(step.get("needs_helper")),
         "prompt": prompt if isinstance(prompt, str) else None,
     }
-    if gate is None:
+    if gate is None or gate[SEND_BACK_TO] is None:
         return shown
     return {**shown, REVIEW_GATE: {SEND_BACK_TO_SHOWN: gate[SEND_BACK_TO], MAX_LOOPS_SHOWN: gate[MAX_LOOPS]}}
 

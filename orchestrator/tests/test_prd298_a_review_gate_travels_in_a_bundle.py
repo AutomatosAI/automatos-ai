@@ -17,7 +17,7 @@ bounds) and, optionally, ``max_loops`` (a whole number from 1 to 5). Proven here
   not run before it is refused with the model check's reason and writes nothing (on Postgres, rolled back);
 * the install preview (``disclosure.step_of``) shows a step's gate as the run reads it, ``reviewGate``
   {sendBackTo, maxLoops} (2 loops when the gate names none), and no ``reviewGate`` key on a step that runs none
-  (no gate, a null one, or a document step).
+  (no gate, a null one, one that names no step, or a document step).
 """
 from __future__ import annotations
 
@@ -241,6 +241,15 @@ def test_the_install_preview_shows_the_runs_default_loops():
     {},
     {"review_gate": None},
     {"type": "generate_document", "review_gate": {"send_back_to": 1, "max_loops": 3}},
-], ids=["no gate", "a null gate", "a document step"])
+    {"review_gate": {"max_loops": 2}},
+    {"review_gate": {"send_back_to": "1"}},
+], ids=["no gate", "a null gate", "a document step", "a gate naming no step", "a gate naming text"])
 def test_the_install_preview_shows_no_gate_for_a_step_that_runs_none(extra):
     assert "reviewGate" not in step_of(_review_step(extra))
+
+
+@pytest.mark.parametrize("stored, shown", [(9, 5), (0, 1), ("x", 2)], ids=["over the cap", "under one", "not a number"])
+def test_the_install_preview_shows_the_loops_a_run_would_allow(stored, shown):
+    gate = step_of(_review_step({"review_gate": {"send_back_to": 1, "max_loops": stored}}))["reviewGate"]
+    assert (core_gate.MIN_LOOPS, core_gate.MAX_LOOPS_CAP, core_gate.DEFAULT_MAX_LOOPS) == (1, 5, 2)
+    assert gate == {"sendBackTo": 1, "maxLoops": shown}
