@@ -2614,6 +2614,9 @@ class Config:
     ROOM_SCHEDULE_MIN_INTERVAL_MINUTES: int = int(os.getenv("ROOM_SCHEDULE_MIN_INTERVAL_MINUTES", "15"))
     # The most board tickets one agent's turn in a room files (PRD-289 §5.3); past it a filing is refused, never queued.
     ROOM_TICKETS_PER_TURN: int = int(os.getenv("ROOM_TICKETS_PER_TURN", "5"))
+    # PRD-297 §5.7, §5.9 (US-401): max tickets handed to agents from one room turn and max open at once from one room.
+    ROOM_MAX_TICKETS_PER_TURN: int = int(os.getenv("ROOM_MAX_TICKETS_PER_TURN", "5"))
+    ROOM_MAX_OPEN_TICKETS: int = int(os.getenv("ROOM_MAX_OPEN_TICKETS", "20"))
     # Agents ask agents in a room (PRD-289 Wave 2, §5.5). The asks deep one person's message may go (each ask
     # of an asked agent adds one); the agent turns one person's message may cause (each ask one, each late
     # reply that wakes its asker one more); the most seconds an asker waits for a reply inside its own turn;

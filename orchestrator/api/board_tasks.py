@@ -1492,6 +1492,9 @@ def _board_task_blocked_pending_approval(
                 f"Awaiting human approval (grant #{grant_id}): {outcome.reason}"
             )
             db.commit()
+            from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+            notify_room_of_ticket_state(db, task, state="approval_pending", detail=outcome.reason)
             logger.info(
                 "[BoardTasks] task %s blocked pending approval grant #%s",
                 task_id, grant_id,
@@ -1735,6 +1738,9 @@ async def finalize_board_task_run(
         )[:500]
         task.completed_at = datetime.now(timezone.utc)
         db.commit()
+        from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+        notify_room_of_ticket_state(db, task, state="failed", detail=task.error_message)
         await _dispatch_task_failed(db, workspace_id, task)
         # Surface failures the same way successes are surfaced. The result text is
         # blanked (the error is on the task); the session facts stay so a failed
@@ -1755,6 +1761,9 @@ async def finalize_board_task_run(
             event="task_cancelled",
         )
         db.commit()
+        from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+        notify_room_of_ticket_state(db, task, state="cancelled")
         # PRD-238 S5: "supervised — I'll report back when it's done" must hold
         # for EVERY ending. A cancelled session only fired a board event; its
         # watch stayed `watching` forever and the chat never heard. Fail-soft,
@@ -1782,6 +1791,9 @@ async def finalize_board_task_run(
     # across a suspension here either.
     if await park_if_the_result_asks(db, task=task, workspace_id=workspace_id, agent_id=agent_id,
                                      output=str(llm_text or ""), exec_result=exec_result):
+        from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+        notify_room_of_ticket_state(db, task, state="approval_pending", detail=getattr(task, "blocked_reason", None))
         return task.status
     if file_check is not None:
         task.result = f"{task.result or ''}\n\n{file_check.note}".strip()
@@ -1824,6 +1836,9 @@ async def finalize_board_task_run(
     # report. Before, the same interruption lost the result too: the ticket stayed
     # in_progress and the boot reaper failed it.
     db.commit()
+    from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+    notify_room_of_ticket_state(db, task, state=status)
     # PRD-128: dispatch task_complete only on terminal 'done'
     if status == "done":
         await _dispatch_task_complete(db, workspace_id, task)
@@ -1890,6 +1905,7 @@ def _launch_task_execution(
     review_mode: str = "auto",
     attachment_ids: Optional[list] = None,  # PRD-127
     run_id: Optional[str] = None,  # F209: the run this launch is; finalize writes only for it
+    caller_context: Optional[Dict[str, Any]] = None,  # PRD-297 US-401: person who confirmed room ticket
 ):
     """Launch agent execution for a board task as a background coroutine."""
 
@@ -1933,18 +1949,25 @@ def _launch_task_execution(
 
             from modules.agents.factory.agent_factory import AgentFactory
             from services.draft_guides import guides_for_draft
+            from services.rooms.ticket_handoff import task_caller_context
 
             # F201: a draft for a customer is written from the workspace's guides.
             run_prompt = await guides_for_draft(db, workspace_id, agent_id, prompt)
+            resolved_caller = caller_context
+            if resolved_caller is None:
+                resolved_caller = task_caller_context(db, db.get(BoardTask, task_id))
+            run_context: Dict[str, Any] = {
+                "source": "board_task",
+                "task_id": task_id,
+                "workspace_id": workspace_id,
+            }
+            if resolved_caller:
+                run_context["caller_context"] = resolved_caller
             factory = AgentFactory(db_session=db)
             exec_result = await factory.execute_with_prompt(
                 agent=agent_id,
                 prompt=run_prompt,
-                context={
-                    "source": "board_task",
-                    "task_id": task_id,
-                    "workspace_id": workspace_id,
-                },
+                context=run_context,
                 use_memory=False,
                 attachment_ids=attachment_ids,  # PRD-127
             )
@@ -1989,6 +2012,9 @@ def _launch_task_execution(
                     task.error_message = plain_failure(e)[:500]
                     task.completed_at = datetime.now(timezone.utc)
                     db.commit()
+                    from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+                    notify_room_of_ticket_state(db, task, state="failed", detail=task.error_message)
                     await _dispatch_task_failed(db, workspace_id, task)
                     # Surface failures the same way successes are surfaced.
                     await _auto_create_task_report(

@@ -347,7 +347,9 @@ def attach_ask_grant(
         if grant is None or not isinstance(getattr(grant, "id", None), int):
             return ask
         from modules.tools.execution.stale_cards import with_already_waiting
+        from services.rooms.ticket_handoff import notify_room_of_tool_approval
 
+        notify_room_of_tool_approval(db, caller_context, action)
         enriched = enrich_ask_with_grant(ask, grant, risk_class=_risk_class_for(action, permission_level))
         return with_already_waiting(enriched, grant, caller_context)  # N17-3: a card an earlier turn raised
     except Exception:  # pragma: no cover - issue/enrich already guard; belt & braces

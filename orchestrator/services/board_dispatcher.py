@@ -678,6 +678,8 @@ def _claim_and_sweep(session_factory, cfg, worker_id: str) -> List[dict]:
                 prompt = f"{prompt}\n\n{redo}"
                 t.review_feedback = None
             prompt = card_prompt_with_brand_rules(prompt, t)  # brand kit at generation (night 9b)
+            from services.rooms.ticket_handoff import task_caller_context
+
             out.append(
                 {
                     "task_id": t.id,
@@ -688,6 +690,7 @@ def _claim_and_sweep(session_factory, cfg, worker_id: str) -> List[dict]:
                     "attachment_ids": t.attachment_ids or [],
                     "run_id": (getattr(t, "runtime_ref", None) or {}).get(RUN_ID_KEY),
                     "trace_links": links_of(getattr(t, "planning_data", None)),  # PRD-256 O4
+                    "caller_context": task_caller_context(db, t),  # PRD-297 US-401
                 }
             )
         db.commit()  # persist consumed review_feedback
@@ -713,6 +716,7 @@ def _launch_one(task: dict) -> None:
             review_mode=task["review_mode"],
             attachment_ids=task["attachment_ids"],
             run_id=task.get("run_id"),
+            caller_context=task.get("caller_context"),
         )
 
 

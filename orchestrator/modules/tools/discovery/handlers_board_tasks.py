@@ -213,6 +213,13 @@ async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     if refused:
         return refused
     planning_data = planning_data_of(params)
+    from services.rooms.ticket_handoff import prepare_room_handoff_filing, stage_room_handoff_consent
+
+    planning_data, handoff_refusal = prepare_room_handoff_filing(
+        db, workspace_id, params, assigned_agent_id, planning_data,
+    )
+    if handoff_refusal:
+        return {"success": False, "error": handoff_refusal}
     initial_status = initial_board_status(params.get("status"), assigned_agent_id, planning_data)
     task = new_chat_ticket(
         workspace_id, params, title=title, description=description, assigned_agent_id=assigned_agent_id,
@@ -226,6 +233,7 @@ async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     # or the Inbox is not claimable, needs none, and commits as before.
     if _is_dispatch_claimable(task):
         _consent_for_chat_filed(db, workspace_id, task, params)
+        stage_room_handoff_consent(db, workspace_id, task)
     db.commit()
     db.refresh(task)
 

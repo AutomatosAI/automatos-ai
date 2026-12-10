@@ -57,7 +57,9 @@ TASK_PARAM = "task_id"
 STATUS_PARAM = "status"
 PARENT_PARAM = "parent_task_id"
 TAGS_PARAM = "tags"
-CREATE_WORK_PARAMS = ("agent_id", "assigned_agent_name", "approval_action", "planning_data")
+CREATE_FORBIDDEN_PARAMS = ("approval_action", "planning_data")
+CREATE_ASSIGN_PARAMS = ("agent_id", "assigned_agent_name")
+CREATE_WORK_PARAMS = (*CREATE_ASSIGN_PARAMS, *CREATE_FORBIDDEN_PARAMS)
 UPDATE_WORK_PARAMS = ("agent_id", "agent_name", "status", "send_back")
 CONTENT_PARAMS = ("title", "description", "note", "review_mode", TAGS_PARAM)
 # The tag of an escalation's card (services/escalation_service.py), which the platform reads as its own mark.
@@ -151,9 +153,16 @@ async def _asked(check: Check, executor: Any, task_ref: Any, turn: RoomTurn) -> 
 
 
 async def _filing_refused(executor: Any, params: Dict[str, Any], turn: RoomTurn) -> bool:
-    if any_given(params, CREATE_WORK_PARAMS) or not plain_tags(params.get(TAGS_PARAM)):
+    from services.rooms.ticket_handoff import has_assignee_param, valid_assignee_shape
+
+    if any_given(params, CREATE_FORBIDDEN_PARAMS) or not plain_tags(params.get(TAGS_PARAM)):
         return True
-    if is_given(params, STATUS_PARAM) and params[STATUS_PARAM] != OPEN_STATUS:
+    if has_assignee_param(params):
+        if turn.later or not valid_assignee_shape(params):
+            return True
+        if is_given(params, STATUS_PARAM) and params[STATUS_PARAM] not in (OPEN_STATUS, "assigned"):
+            return True
+    elif is_given(params, STATUS_PARAM) and params[STATUS_PARAM] != OPEN_STATUS:
         return True
     if not is_given(params, PARENT_PARAM):
         return False

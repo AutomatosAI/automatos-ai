@@ -1400,6 +1400,13 @@ class AgentFactory:
                             **(_field_caller_context or {}),
                             "board_task_id": context.get("task_id"),
                         }
+                    # PRD-297 US-401: carry the confirming person's server-built caller_context
+                    # through board-task runs so every tool runs with that person's permissions.
+                    if context and isinstance(context.get("caller_context"), dict):
+                        _field_caller_context = {
+                            **(_field_caller_context or {}),
+                            **context["caller_context"],
+                        }
 
                     async def _agent_tool_cb(name, args, call_id, ws_id):
                         # PRD-201 S5: the Anthropic memory tool is client-executed —
