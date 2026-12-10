@@ -516,7 +516,7 @@ def test_a_server_key_turn_sees_a_playbook_and_its_runs_as_their_status(db_sessi
                                    error_message=f"stopped at {PRIVATE}", current_step=1, attempt_count=1,
                                    triggered_by="prd299", started_at=datetime.now(timezone.utc)))
     db_session.flush()
-    with _server_key():
+    with _server_key(_without("playbooks:read")):
         listed = asyncio.run(playbooks.list_playbooks(db_session, ws, {}))
         one = asyncio.run(playbooks.get_playbook(db_session, ws, {"playbook_id": playbook.id}))
         run = asyncio.run(playbooks.get_playbook_execution(db_session, ws, {"execution_id": "exec-prd299-offer"}))

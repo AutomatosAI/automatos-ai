@@ -351,7 +351,15 @@ OFFERED_AGENTS = (
     "platform_list_agents",
     "platform_recommend_agent",
 )
-OFFERED_PLAYBOOKS = ()
+OFFERED_PLAYBOOKS = (
+    # US-103: the workspace's Playbooks as the owner reads them (their steps, inputs and timers) and their
+    # runs' results, never a question a run put to the owner (modules/tools/discovery/playbook_run_key_view.py).
+    # A run's card number, and finding a run by it, are the board's: only with tasks:read as well.
+    # platform_get_playbook_execution reads a step's whole output from the step's stored log when asked.
+    "platform_get_playbook",
+    "platform_get_playbook_execution",
+    "platform_list_playbooks",
+)
 OFFERED_MISSIONS = ()
 OFFERED_DOCUMENTS = ()
 OFFERED_DELIVERABLES = ()

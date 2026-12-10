@@ -50,16 +50,32 @@ def says_the_run_card(handler: Handler) -> Handler:
 
 def names_the_run_cards(handler: Handler) -> Handler:
     """Looking a playbook run up names its card by number. It never makes one."""
-    return _numbering(handler, functools.partial(_run_numbers, make=False))
+    return _numbering(handler, functools.partial(_run_numbers, make=False), reads=True)
 
 
-def _numbering(handler: Handler, add: Numbering) -> Handler:
+def _unnumbered() -> bool:
+    """A key's turn is given no number (F155): a widget's, and a server key's that writes."""
+    from core.security.surface import keyed_turn
+
+    return keyed_turn()
+
+
+def _unnumbered_read() -> bool:
+    """A read's numbers are the board's: a key's turn is given none, unless its server key holds tasks:read
+    (PRD-299 US-103, as services.ticket_refs numbers a ticket for it)."""
+    from core.auth.scopes import TASKS_READ
+    from core.security.surface import visitor_view
+
+    return visitor_view(TASKS_READ)
+
+
+def _numbering(handler: Handler, add: Numbering, reads: bool = False) -> Handler:
+    unnumbered = _unnumbered_read if reads else _unnumbered
+
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import keyed_turn
-
         result = await handler(db, workspace_id, params)
-        if keyed_turn() or not (isinstance(result, dict) and result.get("success")):
+        if unnumbered() or not (isinstance(result, dict) and result.get("success")):
             return result
         try:
             return add(db, workspace_id, result)
