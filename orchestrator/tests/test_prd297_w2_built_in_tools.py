@@ -204,6 +204,7 @@ def mod(db, ws):
 def _agent(db, ws, name: str, *, configuration=None, is_auto: bool = False) -> Agent:
     row = Agent(
         name=name,
+        slug=f"auto-{ws}" if is_auto else None,
         agent_type="orchestrator" if is_auto else "custom",
         owner_type="workspace",
         owner_id=str(ws),
@@ -227,7 +228,7 @@ def test_offered_only_while_on_and_to_agents_working_with_module(db, ws, mod, mo
         return ctx.records.list(INCIDENT)
 
     def _write_it(ctx, params):
-        return ctx.records.create(INCIDENT, {"summary": params["title"], "status": "open"})
+        return ctx.records.create(INCIDENT, {"summary": params["title"], "severity": "high", "status": "open"})
 
     pkg = _install_fake_package(
         monkeypatch,
@@ -264,7 +265,7 @@ def test_offered_only_while_on_and_to_agents_working_with_module(db, ws, mod, mo
 def test_runs_with_askers_permission_keys_marks_module_data_and_gates_external_writes(db, ws, mod, monkeypatch) -> None:
     """Built-in tool runs with the asker's permission keys, marks output as module_data, and gates external writes."""
     def _open_case(ctx, params):
-        return ctx.records.create(INCIDENT, {"summary": params["title"], "status": "open"})
+        return ctx.records.create(INCIDENT, {"summary": params["title"], "severity": "high", "status": "open"})
 
     def _list_cases(ctx, _params):
         return ctx.records.list(INCIDENT)
@@ -385,7 +386,7 @@ def test_wait_for_field_holds_no_transaction_caps_at_limit_and_returns_record_id
     monkeypatch.setattr(config, "MODULE_RECORD_WAIT_MAX_SECONDS", 5)
 
     async def _ask_and_wait(ctx, params):
-        rec = ctx.records.create(INCIDENT, {"summary": params["title"], "status": "open"})
+        rec = ctx.records.create(INCIDENT, {"summary": params["title"], "severity": "high", "status": "open"})
         return await ctx.records.wait_for_field(
             INCIDENT, rec["id"], "status", while_value="open", wait_seconds=600, poll_seconds=2.0,
         )
@@ -457,7 +458,7 @@ def test_wait_for_field_holds_no_transaction_caps_at_limit_and_returns_record_id
             db.commit()
 
     async def _create_track_and_wait(ctx, params):
-        rec = ctx.records.create(INCIDENT, {"summary": params["title"], "status": "open"})
+        rec = ctx.records.create(INCIDENT, {"summary": params["title"], "severity": "high", "status": "open"})
         created_ids.append(rec["id"])
         return await ctx.records.wait_for_field(
             INCIDENT, rec["id"], "status", while_value="open", wait_seconds=30, poll_seconds=2.0,

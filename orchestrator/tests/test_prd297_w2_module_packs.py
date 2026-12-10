@@ -114,6 +114,7 @@ def ws(db):
 def _agent(db, ws, name: str, *, configuration=None, is_auto: bool = False) -> Agent:
     row = Agent(
         name=name,
+        slug=f"auto-{ws}" if is_auto else None,
         agent_type="orchestrator" if is_auto else "custom",
         owner_type="workspace",
         owner_id=str(ws),
