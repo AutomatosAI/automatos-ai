@@ -1,0 +1,302 @@
+# PRD-299: Automatos over MCP — a server key drives a workspace from an outside AI client
+
+**Status:** Draft for review, 10 Dec 2026. Nothing is built. Decisions D1 to D3 (§8) are the owner's, of 10 Dec 2026. D4 to D13 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Owner:** Gerard · **Reviewer:** Dave
+**Grounded on:** `automatos-ai` `main @ 9e2a4ed4f`, read on 10 Dec 2026. 299 is the next free number: 298 is held by open pull request #1853, and no open pull request, remote branch or worktree holds 299.
+**Labels:** **[T]** read in code at `9e2a4ed4f`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
+**Relates to:** `PRD-245` (the session tools bridge, the MCP server a ticket's session uses), `PRD-274` (server keys and their scopes), `PRD-64` (platform actions and their dispatcher), `PRD-295` (MCP out: agents calling other people's servers), `PRD-193` (the confirmation gate and approval grants).
+**Type:** Extension. The protocol code, the key model, the platform actions and their gates all exist. This PRD joins them behind one new route and adds the two lists that keep the result complete.
+
+---
+
+## 1. Introduction
+
+A person who plans and writes in an AI client (Claude Code, Cursor, an editor's assistant) has to leave it to reach their workspace: its board, its agents, its Playbooks, its documents. The work is in Automatos and the person is somewhere else.
+
+Automatos already speaks the protocol those clients use. It does so for one caller only: a ticket's own coding session, on the local edition. It already has keys with scopes for callers that are not people. And it already has a catalogue of 227 operations with names, descriptions and schemas written for a model to read, because Auto and every agent use them.
+
+This PRD opens that catalogue to a server key over MCP. The owner chose the wide version (D1): every operation is offered, or it is on a list that says why not, and CI holds the list.
+
+---
+
+## 2. What exists today
+
+| | What is there | Where |
+|---|---|---|
+| An MCP server | `POST /api/v1/session-tools/mcp`. One caller: a ticket's own session, with a token made for that ticket. Behind `CLI_RUNTIME_ENABLED`, which the boot gate refuses outside the local edition | `api/session_tools.py` **[T]** |
+| The protocol | `initialize`, notifications, `tools/list`, `tools/call`, `ping`, in 268 lines. A tool's failure is a result, not a protocol error. It is written against a session's context | `services/session_tools_rpc.py` **[T]** |
+| What a session is offered | Eleven fixed tools, each with its scope forced to the ticket. The list never varies, so a client's prompt cache holds | `services/session_tools.py` **[T]** |
+| How a session's call runs | Through the executor every agent's call uses, by the `platform_execute` dispatcher. The policy gate, registry validation, admin gating and tool telemetry apply. There is no second path | `services/session_tools.py`, `modules/tools/execution/unified_executor.py` **[T]** |
+| Platform actions | 227 definitions, counted by text in `discovery/actions_*.py`: 120 read, 98 write, 9 destructive. 16 ask for confirmation, 26 are for admins, 8 for the super admin, 64 are promoted. 41 categories. Each has a name, a description, a parameter schema and a permission level. Every agent is offered them | `modules/tools/discovery/action_registry.py` **[T]** |
+| The gates an action clears | A registered definition, then the super admin gate, the admin gate and the confirmation gate, failing closed | `PlatformActionExecutor.clear`, `discovery/platform_executor.py` **[T]** |
+| Who counts as an admin there | The driving person, if they are an owner or admin. Also any caller when the workspace is on full autonomy, and an agent's inherited standing when the call carries no caller context | `_caller_is_admin`, same file **[T]** |
+| Server keys | `ak_srv_` keys with a list of scopes, requests and tokens a minute, allowed addresses, a model list and a service user of their own. 20 scopes exist. A route accepts a key only where it names a scope: 24 places in `api/` do | `core/auth/server_key_gate.py`, `core/auth/scopes.py`, `core/models/sdk_api_keys.py`, `services/key_limits.py` **[T]** |
+| A key's chat | With a lean agent of its own workspace, named by public id. Auto, mission, plan and spoken modes are a person's | `api/chat_server_key.py` **[T]** |
+| Approvals | Six routes under `/api/v1/approval-grants`: list, view, answer, grant, deny, revoke. Each is guarded by a member's permission; none names a key scope | `api/approval_grants.py` **[T]** |
+| MCP out | Agents call other people's MCP servers through a client of our own, with a page under Tools | `modules/tools/mcp_out/`, `/api/mcp-connectors` **[T]** |
+| Routes | 1,137 in the committed manifest: 562 GET, 385 POST, 70 PUT, 31 PATCH, 88 DELETE and one with no method. CI already holds the frontend to it | `orchestrator/reports/route-manifest.json`, `frontend/scripts/check-route-contract.js` **[T]** |
+| MCP libraries | The API's dependencies name none, and no code in `orchestrator/` or `services/` imports one. Both MCP halves that exist are our own code. The workspace worker's lock file carries `mcp` only because `claude-agent-sdk` asks for it | `orchestrator/requirements.in`, `services/workspace-worker/requirements.lock` **[T]** |
+| The key screen | Lists the scopes a key can be given from a file of its own | `frontend/components/settings/api-keys/api-key-types.ts` **[T]** |
+
+---
+
+## 3. What stops an owner today
+
+1. **No door for an outside client.** The one MCP route answers a ticket's session and nothing else, and it does not exist on the hosted edition.
+2. **A key reaches 24 places.** It can file a ticket, run an agent, start a Playbook, chat with a lean agent, and read and write documents and memory. It cannot list agents, read a Playbook's run, see the board's summary or do most of what Studio does.
+3. **The catalogue is closed to keys.** The 227 platform actions run for Auto and for agents. Nothing runs one for a key.
+4. **Nothing says what is missing.** No list records which operations an outside caller can reach, which it cannot, and why.
+
+---
+
+## 4. Goals and non-goals
+
+### Goals
+
+- An owner gives an AI client a server key and works their workspace from that client.
+- Every platform action is either offered over MCP or listed with the reason it is not. CI fails when a new one has no entry.
+- Every route is either covered by an offered action or listed with a reason. The count of routes still undecided can only fall, and the PRD ends when it is zero.
+- A key is offered only what its scopes allow. A tool it lacks is not in its list and cannot be called.
+- A key's call is never a person's. It is never an admin's, never an instruction that counts as approval, and it never decides an approval.
+- It works on all three editions.
+
+### Non-goals
+
+- **Auto over MCP.** A key chats with a lean agent only (D2). Auto stays a signed-in person's.
+- **A key that decides an approval.** A key lists them (D3).
+- **Sign-in for clients that cannot hold a key.** That is OAuth, it touches sign-in, and it needs the owner's word. This PRD is keys only (D5).
+- **A command line.** It can share this PRD's scopes and client library. It is not specified here.
+- **App tools.** `composio_execute`, tool packs and MCP-out tools are not offered to a key (D12). A client has connectors of its own.
+- **MCP resources, prompts, sampling and elicitation.** Tools only.
+- **A server-sent stream.** Each call is one request and one JSON answer.
+- **Automatos Go.** It draws none of this.
+
+---
+
+## 5. Design
+
+### 5.1 The route (Wave 1)
+
+`POST /api/v1/mcp`. Streamable HTTP, POST only, a JSON answer, no session id and no stream **[I]**.
+
+- **The protocol code is PRD-245's.** `services/session_tools_rpc.py` is changed to take a caller rather than a session's context, and both routes use it. The session route's behaviour does not change, and its tests are the proof.
+- **No new dependency (D11).** The adapters that exist turn routes into tools, and the tools here are not routes (D4). A general MCP library would be a third implementation of a protocol this repository already speaks twice.
+- **One setting, off by default (D10):** `MCP_SERVER_ENABLED`. Off, the route answers 404, as the session route does when its flag is off.
+- **Limits.** The key's own requests and tokens a minute apply, as on every keyed route. A bound on calls running at once applies as well, as `SESSION_TOOL_CONCURRENCY` does for sessions **[I]**. A key's allowed addresses are honoured.
+
+### 5.2 Who may call (Wave 1)
+
+A server key that lists the scope `mcp:connect` (D6). A publishable key is refused, as on every keyed route. A person's session token is refused: this is not a second way into Studio.
+
+No key that exists today lists `mcp:connect`, so no key gains anything when this ships.
+
+**Scopes follow the catalogue (D7).** An action's scope is its category and whether it reads or writes: `<category>:read` for a read, `<category>:write` for anything else. Where a scope of that name exists (`documents:read`, `agents:read`, `missions:read`, `playbooks:read`, `tasks:read`, `tasks:write`, `memory:read`, `memory:write`, `documents:write`) it is the same scope. The scope list is built from the registry's categories, and a test fails when a category has no scopes.
+
+A key with `mcp:connect` and nothing else is offered nothing.
+
+### 5.3 What a client is offered (Wave 1)
+
+The tools are the platform actions (D4), under the names the registry gives them (D13).
+
+`tools/list` answers:
+
+- the **promoted** actions the key's scopes allow, each as a tool of its own;
+- `find_action`: search the catalogue by words, and get back the names and schemas the key may use;
+- `run_action`: run one by name, through the PRD-64 dispatcher.
+
+That is how Auto is offered the same catalogue, and for the same reason: listing every schema on every turn is expensive. PRD-295 measured about 13,000 schema tokens for a wide tool list against about 1,000 to 1,500 for a short one. A key may be set to list everything it is allowed instead (D8).
+
+- **The list is stable.** For one key with one set of scopes the tools, their order and their text do not vary between calls, as PRD-245 requires for the prompt cache.
+- **Hints come from the registry.** A read action is marked read-only, a destructive one destructive. A test checks every offered tool carries its hint, so none is set by hand.
+- **Not offered, ever:** an action for admins or for the super admin (D9), and anything on the exclusion list (§5.7).
+
+### 5.4 How a call runs (Waves 1 and 2)
+
+Through `UnifiedToolExecutor.execute_tool` and the `platform_execute` dispatcher, as a session's call does. No second path.
+
+A key's call is marked as a key's, the way a widget's turn is marked (`core/security/surface.py`). That mark sets four rules **[I]**:
+
+1. **Never an admin's.** The admin gate refuses, including when the workspace is on full autonomy. That dial is an owner's grant to their own agents. It is not a grant to a key.
+2. **Never an instruction that counts as approval.** A key's call carries no conversation and no driving person.
+3. **The dial never skips a confirmation for a key.**
+4. **It is recorded as the key's.** The key's service user is the actor. A ticket it files carries `created_by_type = api_key`, as PRD-274 does today.
+
+**What a key reads.** A key has no person, so it reads only what no team limits and nothing private to a person. PRD-274 set that rule for documents (`services/document_key_access.py`) and memory. Each category opened in this PRD states the rule for its own data and has a test for it. This is where the work of "wide" is: not in offering a tool, but in proving what it returns to a caller with no person.
+
+**A failure is a result.** A refused or failed call answers as tool output the model can read, with `isError`, as PRD-245 does.
+
+### 5.5 Actions that ask a person (Wave 2)
+
+16 actions ask for confirmation and 9 are destructive. For a key, none of them runs on the call.
+
+- The call raises the approval the action would raise on any lane nobody is instructing, and answers "waiting on a person", naming the approval.
+- A person decides in Studio, as today.
+- When it is granted, the call runs as the grant's resume already runs it.
+- The key reads the outcome with two read tools, `list_approvals` and `get_approval`, under the scope `approvals:read`. It sees its workspace's pending approvals: what was asked, by what, and the state.
+- No tool grants, denies, answers or revokes (D3). The six approval routes stay a member's.
+
+### 5.6 Chat with an agent (Wave 2)
+
+One tool, `chat_with_agent`, under the existing scope `agents:chat`. It is PRD-274's keyed chat turn and keeps every rule of it: a lean agent of the key's workspace, named by public id, with the key's model list and the key's own service user. Auto, mission, plan and spoken modes are refused (D2).
+
+The answer is the turn's final text **[I]**. How long a turn takes against a client's time limit is not measured (§10).
+
+### 5.7 The two lists that make it wide (Waves 1, 3 and 4)
+
+**The action list.** A committed file names every registered action as offered, with its scope, or excluded, with a reason. A test compares it with the registry in both directions: a new action with no entry fails, and an entry for an action that is gone fails.
+
+**The route list.** A committed file of rules maps the routes of `route-manifest.json` to the action that covers each, or to a reason. A test checks every route in the manifest matches a rule, and that every action a rule names exists and is offered.
+
+The reasons are a closed list:
+
+| Reason | What it covers |
+|---|---|
+| `a-person-only` | Auto, mission, plan and spoken modes; deciding an approval; sign-in and step-up |
+| `platform-admin` | Admin and super admin operations |
+| `keys-and-secrets` | Minting or reading keys, credentials and model keys |
+| `money` | Billing, plans and quotas |
+| `inbound` | Webhooks and other callbacks from outside |
+| `public-or-widget` | Routes a browser or a publishable key calls |
+| `plumbing` | Health, system, session tools, CLI hosts |
+| `streams` | Server-sent and socket routes |
+| `device` | Pairing and push tokens |
+| `apps` | Composio, tool packs and MCP-out tools (D12) |
+| `pending` | Not yet decided |
+
+`pending` is allowed only in a baseline file whose count can only fall, as `frontend/scripts/route-contract-baseline.json` works for the route contract. Wave 1 sets the baseline. The PRD is finished when it is empty.
+
+**A route no action covers** is closed by writing the action. That action is then Auto's and every agent's as well, so closing the list also widens what they can do.
+
+### 5.8 Studio (Wave 2)
+
+The key screen gains "Connect an AI client":
+
+- make a key with `mcp:connect`, and choose its scopes by category, with a "read everything" choice and a "read and write" choice;
+- the address to give the client, and the lines to paste for the clients that take a key in a header **[I]**;
+- which actions that key is offered, from the action list.
+
+The screen's scope list comes from the API rather than from a file of its own, so the two cannot drift.
+
+### 5.9 Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `MCP_SERVER_ENABLED` | off | Off, `POST /api/v1/mcp` answers 404 |
+| `MCP_SERVER_CONCURRENCY` **[I]** | 6 | Calls running at once, as `SESSION_TOOL_CONCURRENCY` |
+
+---
+
+## 6. Waves and user stories
+
+Each wave is one or two pull requests, and each can ship alone behind the setting.
+
+### Wave 1 — The route, the reads and the lists
+
+- **US-101 · M.** As an owner, I give a client a server key with `mcp:connect` and it connects.
+  - [ ] `initialize`, `tools/list`, `tools/call` and `ping` answer on `POST /api/v1/mcp`.
+  - [ ] A key without `mcp:connect`, a publishable key and a person's token are each refused.
+  - [ ] With the setting off, the route answers 404.
+  - [ ] The session route's tests pass unchanged.
+- **US-102 · M.** As an owner, my key is offered only what its scopes allow.
+  - [ ] `tools/list` holds the promoted actions the scopes allow, `find_action` and `run_action`, in a fixed order.
+  - [ ] `run_action` on an action outside the key's scopes is refused in one sentence.
+  - [ ] No admin or super admin action is listed, found or run.
+- **US-103 · L.** As an owner, my key reads the board, agents, Playbooks, Missions, documents, Deliverables and memory.
+  - [ ] Each category's read actions run through the executor with the key's mark.
+  - [ ] Each returns nothing a team limits and nothing private to a person, with a test for each category.
+- **US-104 · S.** As a maintainer, I am sure a key is never an admin.
+  - [ ] A key's call is refused at the admin gate with full autonomy on, and with no caller context.
+  - [ ] A key's call is never recorded as directed by a person.
+- **US-105 · M.** As a maintainer, CI tells me when an action or a route has no decision.
+  - [ ] The action list matches the registry in both directions.
+  - [ ] Every route in the manifest matches a rule.
+  - [ ] The `pending` baseline is committed, and a change that raises its count fails.
+
+### Wave 2 — Writes, approvals, chat and the screen
+
+- **US-201 · L.** As an owner, my key writes in the categories of wave 1.
+  - [ ] Each write action runs with its `<category>:write` scope and is recorded as the key's.
+- **US-202 · M.** As an owner, an action that asks a person waits for one.
+  - [ ] A confirming or destructive action raises its approval and answers "waiting on a person".
+  - [ ] Granted, it runs once. Denied, it does not run.
+  - [ ] `list_approvals` and `get_approval` read under `approvals:read`. No tool decides.
+- **US-203 · S.** As an owner, my client chats with a lean agent.
+  - [ ] `chat_with_agent` keeps every rule of the keyed chat turn. Auto is refused.
+- **US-204 · M.** As an owner, I set this up from the key screen.
+  - [ ] I make the key, choose scopes by category and copy what the client needs.
+  - [ ] The screen shows which actions the key is offered.
+
+### Wave 3 — Every category
+
+- **US-301 · L.** As an owner, my key reaches the rest of the catalogue.
+  - [ ] Every remaining category is opened, reads then writes, each with its rule for a caller with no person and a test.
+  - [ ] The action list has no `pending` entry.
+
+### Wave 4 — Every route
+
+- **US-401 · L.** As an owner, what Studio can do, my key can do, or the list says why not.
+  - [ ] Each route no action covers gets an action, or a reason from the closed list.
+  - [ ] The route list has no `pending` entry, and the baseline file is removed.
+
+### Wave 5 — Said and measured
+
+- **US-501 · S.** As someone setting this up, I can follow a page.
+  - [ ] A docs page covers the key, the scopes, the address and one worked client.
+- **US-502 · S.** As a maintainer, I know what the list costs.
+  - [ ] The schema tokens of the default list and of the full list are measured, by PRD-295's method, and written into the docs page.
+
+---
+
+## 7. Changes that need the maintainer's yes
+
+- **Authentication and permissions.** A server key reaches platform actions for the first time. New scopes are added. The security review is before wave 1 merges, and it reads §5.4's four rules against the executor.
+- **A new setting,** `MCP_SERVER_ENABLED`, off by default. Its name goes in `orchestrator/reports/config-surface.json`.
+- **A new route,** `POST /api/v1/mcp`, added to `orchestrator/reports/route-manifest.json`. The route list of §5.7 gives it the reason `plumbing`.
+- **A shared file changes.** `services/session_tools_rpc.py` is PRD-245's, and wave 1 changes its signature.
+- **No new dependency, no new table and no migration** are planned. If a wave finds it needs one, it stops and asks.
+
+---
+
+## 8. Decisions
+
+| # | Decision | Decided, or recommended |
+|---|---|---|
+| D1 | Narrow or wide | **Decided by the owner, 10 Dec 2026: wide.** Every operation is offered or is listed with a reason, and a test holds it |
+| D2 | Whether a key reaches Auto | **Decided by the owner, 10 Dec 2026: a lean agent only.** Auto stays a signed-in person's |
+| D3 | Whether a key decides an approval | **Decided by the owner, 10 Dec 2026: it lists them and never decides one** |
+| D4 | What a tool is | A platform action, not a route. 227 actions already have names, schemas, permission levels and gates written for a model. 1,137 routes have none of that. Routes are covered through actions (§5.7) |
+| D5 | Keys or sign-in | Keys only here. OAuth touches sign-in and waits for the owner's word |
+| D6 | Which keys may connect | Only a key that lists `mcp:connect`. No key that exists gains anything |
+| D7 | The shape of the scopes | The registry's categories, read and write. One vocabulary with the scopes that exist |
+| D8 | What is listed by default | Promoted actions, `find_action` and `run_action`. A key may be set to list everything |
+| D9 | Admin and super admin actions | Not offered to a key. They need a person who is an admin, and a key is not a person |
+| D10 | On or off | Off by default behind one setting. Turning it on by default is the owner's call, after wave 4 |
+| D11 | A library or our own code | Our own. PRD-245's handler already answers these methods |
+| D12 | App tools | Not offered. A key with no agent would inherit every app the workspace has connected, which `services/session_tools.py` already guards against for sessions |
+| D13 | A tool's name | The registry's name, unchanged. One vocabulary for Auto, agents, sessions and keys |
+
+---
+
+## 9. How we will know it worked
+
+- A client holding a key lists its tools, reads the board, files a ticket and reads the result, with Studio closed.
+- A key with one read scope is offered that category's reads and nothing else.
+- A destructive call by a key waits. It runs after a person grants it, and never before.
+- No audit row shows a key's call as an admin's or as directed by a person.
+- A pull request that adds a platform action or a route with no entry in the lists fails CI.
+- The `pending` count is zero, and the baseline file is gone.
+- The session route behaves as it did.
+
+---
+
+## 10. Not checked
+
+- **How many routes no action covers.** Wave 1's baseline is the first measurement. Until then the size of wave 4 is not known.
+- **Whether every action runs with no agent.** A session's call always has its ticket's agent. A key's has none. The hierarchy check and the attribution code in `platform_executor.py` were not read for that case.
+- **Which handlers read caller context a key lacks.** Each category's wave has to look. A handler written for an owner's chat turn may assume a driving person.
+- **How an approval is raised with no ticket and no chat.** The lanes that raise one today each have one of the two.
+- **Whether a parameter schema passes as it is.** The registry holds function-calling schemas. MCP asks for JSON Schema. For an object with properties these look the same, and none was tested against a client.
+- **Which clients take a key in a header.** Not tested here. Clients that take OAuth only are outside this PRD.
+- **How long a lean chat turn takes** against a client's limit on one tool call.
+- **The token cost of our own lists.** PRD-295's numbers are for another server. US-502 measures ours.
+- **The count of 227** is by text match in `discovery/actions_*.py`. A module's built-in tools (PRD-297) register elsewhere and were not counted.
