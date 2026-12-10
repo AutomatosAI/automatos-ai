@@ -209,7 +209,7 @@ A shape turns an answer into the small data a tile binds to. It is a closed list
 
 ### 5.7 The timer
 
-- One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS`. It runs the tool feeds of shown versions that are due, one workspace at a time.
+- One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS`. It runs the tool feeds of shown versions that are due, one workspace at a time. A tick claims at most 20 feeds, and at most 10 of one workspace (its oldest due), so one workspace's many feeds never fill every tick while another's wait.
 - **Before each run:** the switch is on, the edition lets core call Composio (`composio_disabled_reason`), the workspace may spend in the background (`background_allowed`), and the read rule of §5.5 still holds.
 - **The run:** the executor with `agent_id=0` and `skip_validation=True`, inside `DASHBOARD_FEED_TIMEOUT_SECONDS`. Then the shape, then the stored row.
 - **A feed is claimed before it runs:** its next run time is moved on first, in its own short transaction, so two ticks that overlap never run it twice.
@@ -406,6 +406,7 @@ No permission key is added or changed. No money is spent: a Composio call is not
 - **The React library and core's `zod`.** `@a2ui/react` 0.17.0 takes React 18 and asks for `zod` 3; the frontend has `zod` 4. Wave 2 settles it.
 - **Whether each of core's named reads can be called outside its route** as §5.5 intends.
 - **How well the name and the mark tell a read from a change.** Both are the provider's words, and the provider gives its marks on a best-effort basis. Whether the action cache rows of a real install hold the marks was not confirmed before this pull request; a row with none is judged by its name alone. Manager-only authoring and, where the edition asks, a second manager's approval remain the other checks.
+- **How long one tick takes.** A tick runs its claimed feeds one after another, so many slow apps at once (each up to `DASHBOARD_FEED_TIMEOUT_SECONDS`) still delay the feeds after them, in that workspace and in others; the cap of 10 feeds of one workspace in a tick only bounds one workspace's share. The timeout stops the wait, not the call: a call the provider's SDK does not give up keeps its worker thread until the SDK returns.
 - **The app stores' rule on a screen drawn from a document.** It follows the phone skin's own reasoning and was not checked against the stores' text.
 
 ---

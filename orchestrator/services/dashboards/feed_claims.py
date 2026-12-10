@@ -4,7 +4,9 @@ The timer (``feed_scheduler.run_tick``) runs each of these off the event loop, o
 commits what it did: they are the job's own steps.
 
 * ``claim_due``: the rows that are due (``next_run_at`` now or earlier), oldest first, at most ``FEEDS_PER_TICK``,
-  locked ``FOR UPDATE SKIP LOCKED``. Each one's ``next_run_at`` is moved on by its feed's interval, then the
+  and at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of any one workspace (its oldest), locked ``FOR UPDATE SKIP LOCKED``.
+  The cap per workspace keeps one workspace's many due feeds from filling every tick while another's wait; the
+  runs of a tick are still one after another, so many slow apps at once still delay the rest. Each one's ``next_run_at`` is moved on by its feed's interval, then the
   transaction commits, and only then are they run: two ticks that overlap, or two workers, never run one feed
   twice for one due time. A row whose definition is not the shown version's any more (or whose dashboard shows
   nothing) is brought in line (``feed_rows.follow_shown``) and not run. The claimed feeds come back one
@@ -21,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Sequence, Tuple
 
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
 from core.models.dashboards import FEED_ERROR_MAX, DashboardFeedValue
@@ -32,6 +35,9 @@ from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
 from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
 
 FEEDS_PER_TICK = 20
+# The most feeds of one workspace a tick claims. 10 a minute serves 50 tool feeds (the default
+# DASHBOARD_TOOL_FEEDS_PER_WORKSPACE) at the shortest interval (300 s), and leaves half a tick to other workspaces.
+FEEDS_PER_WORKSPACE_PER_TICK = 10
 GOOD_STATUSES = (STATUS_OK, STATUS_PARTIAL)
 PAUSED = ("Background work is paused for this workspace, so this feed is not refreshed now. It shows the data it "
           "had, and runs again once background work is allowed.")
@@ -47,12 +53,24 @@ class Claimed:
 
 
 def _due_rows(db: Session, now: datetime, limit: int) -> List[DashboardFeedValue]:
-    """The due rows, oldest first, locked; a row another tick holds is skipped."""
+    """The due rows, oldest first, at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of each workspace (its oldest), locked;
+    a row another tick holds is skipped. The places are counted in a subquery, since a locking query may not hold
+    a window function, and only ``dashboard_feed_values`` is locked."""
+    oldest_first = (DashboardFeedValue.next_run_at, DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key)
+    due = (DashboardFeedValue.next_run_at.isnot(None), DashboardFeedValue.next_run_at <= now)
+    ranked = (db.query(DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key,
+                       func.row_number().over(partition_by=DashboardFeedValue.workspace_id,
+                                              order_by=oldest_first).label("place"))
+              .filter(*due)
+              .subquery())
+    # ``due`` is asked again of the locked row itself, so a row another tick claimed meanwhile is not claimed twice.
     return (db.query(DashboardFeedValue)
-            .filter(DashboardFeedValue.next_run_at.isnot(None), DashboardFeedValue.next_run_at <= now)
-            .order_by(DashboardFeedValue.next_run_at, DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key)
+            .join(ranked, and_(DashboardFeedValue.dashboard_id == ranked.c.dashboard_id,
+                               DashboardFeedValue.feed_key == ranked.c.feed_key))
+            .filter(*due, ranked.c.place <= FEEDS_PER_WORKSPACE_PER_TICK)
+            .order_by(*oldest_first)
             .limit(limit)
-            .with_for_update(skip_locked=True)
+            .with_for_update(skip_locked=True, of=DashboardFeedValue)
             .all())
 
 
@@ -131,4 +149,4 @@ def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> b
     return True
 
 
-__all__ = ["FEEDS_PER_TICK", "PAUSED", "Claimed", "background_ok", "by_workspace", "claim_due", "pause", "settle"]
+__all__ = ["FEEDS_PER_TICK", "FEEDS_PER_WORKSPACE_PER_TICK", "PAUSED", "Claimed", "background_ok", "by_workspace", "claim_due", "pause", "settle"]

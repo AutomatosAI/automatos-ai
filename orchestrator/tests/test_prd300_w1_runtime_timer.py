@@ -2,8 +2,9 @@
 
 * A tick runs only the feeds that are due, of shown versions: a feed due later is not run, and a row whose
   definition is not the shown version's is brought in line (pending, due at once) and not run.
-* A tick claims at most ``FEEDS_PER_TICK`` feeds, the oldest first, and moves each one's next run on by its
-  interval before any runs: claiming twice at the same moment claims nothing the second time.
+* A tick claims at most ``FEEDS_PER_TICK`` feeds, the oldest first, and at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of
+  one workspace (its oldest), so another workspace's due feed is claimed in the same tick; it moves each one's next
+  run on by its interval before any runs: claiming twice at the same moment claims nothing the second time.
 * A workspace where background work is paused is not run: its feeds say so, and keep their data.
 * With ``DASHBOARDS_ENABLED`` off a tick, and the job's handler, do nothing.
 * The kind ``dashboards.feeds`` is registered (one at a time, a backlog run once), every worker loads it, its
@@ -97,7 +98,8 @@ def test_a_row_whose_definition_is_not_the_shown_versions_is_brought_in_line_and
     assert row.next_run_at == MOMENT
 
 
-def test_a_tick_claims_at_most_its_cap_oldest_first(db, owner, shop):
+def test_a_tick_claims_at_most_its_cap_oldest_first(db, owner, shop, monkeypatch):
+    monkeypatch.setattr(feed_claims, "FEEDS_PER_WORKSPACE_PER_TICK", 2 * ELEVEN)  # one workspace's cap out of the way
     feeds = {f"orders_{n}": r.orders_feed(*shop) for n in range(ELEVEN)}
     first = r.dashboard_id_of(r.make(db, owner, feeds))
     second = r.dashboard_id_of(r.make(db, owner, feeds))
@@ -113,6 +115,44 @@ def test_a_tick_claims_at_most_its_cap_oldest_first(db, owner, shop):
     left = [row for row in r.rows(db, second).values() if row.next_run_at <= MOMENT]
     assert len(left) == 2 * ELEVEN - feed_claims.FEEDS_PER_TICK
 
+
+def _many_due(db, owner, shop, minutes_ago):
+    """Two dashboards of ELEVEN tool feeds each in ``owner``'s workspace, all due ``minutes_ago``."""
+    feeds = {f"orders_{n}": r.orders_feed(*shop) for n in range(ELEVEN)}
+    made = [r.dashboard_id_of(r.make(db, owner, feeds)) for _ in range(2)]
+    for dashboard_id in made:
+        for row in r.rows(db, dashboard_id).values():
+            row.next_run_at = MOMENT - timedelta(minutes=minutes_ago)
+    db.commit()
+    return made
+
+
+def test_a_tick_claims_at_most_its_cap_of_one_workspace_so_another_workspaces_feed_runs_too(db, owner, shop):
+    crowded = _many_due(db, owner, shop, minutes_ago=30)
+    other_ws = h.workspace(db)
+    other_owner = r.caller_of(other_ws, h.member(db, other_ws, "owner")[1])
+    other = _due(db, other_owner, r.shop(db, other_ws))
+
+    claimed = feed_claims.claim_due(db, MOMENT)
+
+    by_workspace = [str(item.workspace_id) for item in claimed]
+    assert by_workspace.count(str(owner.workspace_id)) == feed_claims.FEEDS_PER_WORKSPACE_PER_TICK == 10
+    assert [(str(item.dashboard_id), item.feed.key) for item in claimed if str(item.workspace_id) == str(other_ws)
+            ] == [(other, "orders")]
+    left = [row for dashboard_id in crowded for row in r.rows(db, dashboard_id).values() if row.next_run_at <= MOMENT]
+    assert len(left) == 2 * ELEVEN - feed_claims.FEEDS_PER_WORKSPACE_PER_TICK
+
+
+def test_the_feeds_a_workspace_claims_in_a_tick_are_its_oldest(db, owner, shop):
+    older, newer = _many_due(db, owner, shop, minutes_ago=30)
+    for row in r.rows(db, older).values():
+        row.next_run_at = MOMENT - timedelta(minutes=40)
+    db.commit()
+
+    claimed = feed_claims.claim_due(db, MOMENT)
+
+    assert {str(item.dashboard_id) for item in claimed} == {older}
+    assert len(claimed) == feed_claims.FEEDS_PER_WORKSPACE_PER_TICK
 
 def test_a_claimed_feed_is_not_claimed_again_and_its_next_run_moves_on_by_its_interval(db, owner, shop):
     dashboard_id = _due(db, owner, shop, every=900)

@@ -197,7 +197,7 @@ The provider's own error text goes to the server log only. A person reads core's
 
 ## The timer
 
-One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS` (`feed_scheduler.py`). It runs the tool feeds of shown versions that are due, at most 20 a tick, one workspace after another.
+One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS` (`feed_scheduler.py`). It runs the tool feeds of shown versions that are due, at most 20 a tick and at most 10 of one workspace (its oldest due), one workspace after another. The feeds of a tick run in turn, so many slow apps at once still delay the ones after them.
 
 - **A feed is claimed before it runs:** its next run time is moved on by its interval in a short transaction of its own (`FOR UPDATE SKIP LOCKED`), so two ticks that overlap never run it twice.
 - **Before each run:** the switch is on, the edition lets core call Composio, the workspace may spend in the background, and every check of [Feeds](#feeds) still holds.

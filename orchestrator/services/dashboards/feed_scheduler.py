@@ -5,8 +5,8 @@ on the platform schedule queues a ``dashboards.feeds`` job, one at a time (``con
 missed ticks runs once (catch-up ``latest``), not once for each. A worker runs it (``run_tick``):
 
 1. with ``DASHBOARDS_ENABLED`` off it does nothing;
-2. the due feeds are claimed (``feed_claims.claim_due``): at most ``FEEDS_PER_TICK``, oldest first, each moved on
-   by its interval and committed before any runs;
+2. the due feeds are claimed (``feed_claims.claim_due``): at most ``FEEDS_PER_TICK``, oldest first, and at most
+   ``FEEDS_PER_WORKSPACE_PER_TICK`` of one workspace, each moved on by its interval and committed before any runs;
 3. one workspace after another: where background work is not allowed (``background_ok``), its feeds are not run
    and say so (``pause``); otherwise each runs once (``feed_run.run_tool_feed``) and its outcome is stored
    (``settle``).
