@@ -822,10 +822,10 @@ async def _store_mission_memory_safe(
     memory (a widget turn stores none, F154); later missions would recall it.
     """
     try:
-        from core.security.surface import widget_born
+        from core.security.surface import key_born
 
         run = db.get(OrchestrationRun, run_id)
-        if run is not None and widget_born(run.config):
+        if run is not None and key_born(run.config):
             return
         from core.services.mission_memory_service import MissionMemoryService
         await MissionMemoryService(db=db).store_mission_summary(
@@ -876,13 +876,13 @@ async def _park_if_the_step_asked(
     output = result.get("result")
     if result.get("status") != "success" or not isinstance(output, str):
         return
-    from core.security.surface import widget_born
+    from core.security.surface import key_born
     from services.clarification_ladder import escalate_clarification, pending_ask_id
     from services.orchestrator_answers import ClarificationSubject
     from services.playbook_owner_ask import owner_question
 
     try:
-        if pending_ask_id(task) is not None or widget_born(run.config):
+        if pending_ask_id(task) is not None or key_born(run.config):
             return
         ask = owner_question(output, result, f"{task.title or ''}\n{task.description or ''}")
         if ask is None:
@@ -946,9 +946,9 @@ class CoordinatorService:
         workspace's shared memory (planners and heartbeat agents recall it
         workspace-wide), and a widget turn stores none (F154).
         """
-        from core.security.surface import widget_born
+        from core.security.surface import key_born
 
-        if widget_born(run.config):
+        if key_born(run.config):
             return None
         field = self._get_field()
         if not field:
@@ -2548,11 +2548,11 @@ class CoordinatorService:
         under the widget key's restrictions, and never on a Claude Code
         session, which those restrictions cannot reach. F245: it stops when
         the mission is cancelled."""
-        from core.security.surface import widget_born
+        from core.security.surface import key_born
         from modules.coordination.mission_cancel import until_mission_cancelled
 
         if p.get("cli_agent"):
-            if widget_born(p.get("origin")):
+            if key_born(p.get("origin")):
                 return _refuse_widget_session_task()
             work = self._run_cli_ticket(
                 p["task"], p["prompt"], p["agent_id"], p.get("workspace_id"), p.get("run_id"),
@@ -2705,9 +2705,9 @@ class CoordinatorService:
         # record_task_completion transitions to FAILED only when retries are
         # exhausted; re-queued retries stay in QUEUED and should not fire here.
         try:
-            from core.security.surface import widget_born
+            from core.security.surface import key_born
 
-            if task.state == TaskState.FAILED.value and not widget_born(run.config):
+            if task.state == TaskState.FAILED.value and not key_born(run.config):
                 from core.services.mission_memory_service import MissionMemoryService
                 await MissionMemoryService(db=db).store_task_failure(task=task)
         except Exception:

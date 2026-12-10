@@ -74,12 +74,24 @@ def test_a_key_turn_follows_a_stand_in_for_the_widget_mark(monkeypatch):
     assert surface.keyed_turn() is True
 
 
-def test_the_origin_stamp_stays_the_widgets():
-    from core.security.surface import ORIGIN_SURFACE, WIDGET, stamp_origin, turn_surface, widget_born
+def test_work_a_server_key_starts_is_stamped_as_the_keys_never_the_callers():
+    """Work it starts that runs later carries its mark (tests/test_prd299_w1_server_key_born_work.py)."""
+    from core.security.surface import (
+        ORIGIN_SCOPES,
+        ORIGIN_SURFACE,
+        SERVER_KEY,
+        WIDGET,
+        key_born,
+        stamp_origin,
+        turn_surface,
+        widget_born,
+    )
 
     with _server_key():
-        stamped = stamp_origin({"goal": "g", ORIGIN_SURFACE: WIDGET})
-    assert stamped == {"goal": "g"} and not widget_born(stamped)
+        stamped = stamp_origin({"goal": "g", ORIGIN_SURFACE: WIDGET, "origin_team": "franchise-b"})
+    assert stamped == {"goal": "g", ORIGIN_SURFACE: SERVER_KEY, ORIGIN_SCOPES: sorted(EVERY_SCOPE)}
+    assert key_born(stamped) and not widget_born(stamped)
+    assert stamp_origin({ORIGIN_SURFACE: SERVER_KEY, ORIGIN_SCOPES: ["tasks:write"]}) == {}
     with turn_surface(WIDGET, ("chat",)):
         assert stamp_origin({})[ORIGIN_SURFACE] == WIDGET
 
@@ -354,7 +366,8 @@ def test_a_server_key_turn_records_no_person_and_sets_no_owners_setting():
     config = {"goal": "g", "auto_approve": True, "cost_ceiling": 5.0}
     with _server_key():
         assert person_for_mission(None, {"user_id": "user_owner"}) is None
-        assert _creator_config(config) == {"goal": "g"}
+        assert _creator_config(config) == {"goal": "g", "origin_surface": "server_key",
+                                           "origin_scopes": sorted(EVERY_SCOPE)}
     assert person_for_mission(None, {"user_id": "user_owner"}) == "user_owner"
     assert _creator_config(config) == config
 
