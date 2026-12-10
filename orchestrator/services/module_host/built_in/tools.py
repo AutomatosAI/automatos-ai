@@ -509,7 +509,12 @@ def _resolve_caller(
     from modules.tools.discovery.handlers_module_pages import role_of_user
 
     raw_user = params.get("_driving_user_id")
-    user_id = int(raw_user) if isinstance(raw_user, int) and not isinstance(raw_user, bool) else None
+    if isinstance(raw_user, int) and not isinstance(raw_user, bool):
+        user_id: Optional[int] = int(raw_user)
+    elif isinstance(raw_user, str) and raw_user.strip().isdigit():
+        user_id = int(raw_user.strip())
+    else:
+        user_id = None
     super_admin = params.get("_driving_super_admin") is True
     if user_id is None and not super_admin:
         if not (in_a_later_room_run() and tool.permission == READ_PERMISSION):
@@ -567,6 +572,7 @@ def precheck_built_in_tool(
     caller_context: Optional[Mapping[str, Any]],
 ) -> Optional[Dict[str, Any]]:
     """Run module-on, read-only, agent-works-with, and asker checks BEFORE confirmation gates (PRD-297)."""
+    from core.security.driving_user import driving_user_id
     from modules.tools.discovery.record_tool_agent import AGENT_PARAM, context_agent
     from modules.tools.execution.owner_reasons import refused
 
@@ -575,8 +581,9 @@ def precheck_built_in_tool(
         return None
     ctx_map = caller_context if isinstance(caller_context, Mapping) else {}
     params: Dict[str, Any] = {}
-    if ctx_map.get("driving_user_id") is not None:
-        params["_driving_user_id"] = ctx_map["driving_user_id"]
+    uid = driving_user_id(caller_context)
+    if uid is not None:
+        params["_driving_user_id"] = uid
     if ctx_map.get("system_role") == "super_admin":
         params["_driving_super_admin"] = True
     agent_id = context_agent(caller_context)

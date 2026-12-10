@@ -548,6 +548,11 @@ def test_later_run_execute_tool_allows_read_built_in_and_precheck_blocks_before_
     assert refused_plain.get("requires_confirmation") is not True
     assert mod.id in refused_plain["error"]
 
+    # Production caller_context threads driving_user_id as str(user_id); precheck must accept it.
+    assert built_in_tools.precheck_built_in_tool(
+        db, ws, read_full, {"driving_user_id": str(owner_pk), "calling_agent_id": granted.id},
+    ) is None
+
 
 def test_upgrade_built_in_chains_imports_without_circular_import() -> None:
     """Startup script ``scripts.upgrade_built_in_chains`` imports cleanly in a fresh Python process."""
