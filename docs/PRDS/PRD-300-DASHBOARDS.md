@@ -1,6 +1,6 @@
 # PRD-300: Dashboards you describe — pages in A2UI 1.0, and tiles fed by the tools a workspace has connected
 
-**Status:** Wave 1 (the server side: stories US-101 to US-114) is built in the pull request that adds this file, off by default (`DASHBOARDS_ENABLED`). None of it was run before that pull request's CI. The screens and the move of a module's pages to A2UI are Wave 2. Where the build differs from the design below, §11 says how and why. Decisions G1 to G5 (§8) are the owner's, given on 10 Dec 2026. Decisions D1 to D15 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Status:** Wave 1 (the server side: stories US-101 to US-114) is merged, off by default (`DASHBOARDS_ENABLED`). Wave 2 is specified below (§5.13, §5.14, stories US-201 to US-221) and is built in two pull requests: the screens, then the move of a module's pages to A2UI. Where the build differs from the design below, §11 says how and why. Decisions G1 to G5 (§8) are the owner's, given on 10 Dec 2026. Decisions D1 to D15 each carry a recommendation, and the recommendation stands unless the owner changes it.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 9e2a4ed4f`, read on 10 Dec 2026. Also read: the A2UI project (`a2ui-project/a2ui`, Apache-2.0) at its tag `python/a2ui-core/v0.9.0` and at `bc32224`: the 1.0 specification, the basic catalog and the Python and TypeScript libraries.
 **Labels:** **[T]** read in code at `9e2a4ed4f`; **[A]** read in the A2UI repository; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -285,6 +285,57 @@ All under `/api/dashboards`. All answer 404 while `DASHBOARDS_ENABLED` is off.
   - a module package that still ships `automatos-page/v1` is converted when it is read, until the modules are released again, with a date after which it is refused;
   - `services/described_pages/` and the old format are deleted.
 
+### 5.13 What the screens need from the server (Wave 2)
+
+Everything here is behind `DASHBOARDS_ENABLED` like the rest, and keeps §5.10's order on every route: the switch, no server key, the workspace permission.
+
+**Answers that gain a field**
+
+- **Names.** A dashboard's record gains `created_by_name` and `updated_by_name`, and a version in the history gains `saved_by_name`: the person's display name in the workspace, or null. An id of a person is never answered.
+- **`can_approve`** on each item of the list and on a dashboard read: true when a version waits, changes need approval, and the caller is a manager who did not save it.
+- **A feed's state gains three facts:**
+  - `took_ms`: how long a tool feed's last run took, or null;
+  - `tried_at`: when a tool feed last ran, whether or not the run worked (a new column on `dashboard_feed_values`), or null;
+  - `describe`: `{asks: [<sentence>, …], shows: <sentence>}`, written by core from the feed's definition: its parameters with a time word in words, and its shape. Every screen, and later the phone, then says the same thing about a tile.
+- **`refreshed_at`** on a dashboard read and on `/data`: the latest `fetched_at` of its tool feeds, or null when it has none.
+- **Refresh** answers `{dashboard, feeds, next_tick_seconds}`. Inside a minute it is refused with 429, a `Retry-After` header and the seconds in its sentence.
+- **`POST /api/dashboards` takes `made_by_auto`**, a boolean, false when left out: what the person's client says of a draft Auto composed. It is a label on the record and grants nothing.
+
+**New routes**
+
+| Route | Does | Who |
+|---|---|---|
+| `POST /api/dashboards/draft` | `{document, dashboard_id?}`: checks a document that is not saved and answers it with its feeds' data, storing nothing | `workspace:manage` |
+| `GET /api/dashboards/starters` | The starting points a first visit offers | `workspace:manage` |
+| `GET /api/dashboards/{id}/versions/{version_id}` | One version of the history, with its document | `workspace:manage` |
+| `POST /api/dashboards/{id}/versions/{version_id}/restore` | `{note?}`: saves a new version that holds an older version's document | `workspace:manage` |
+
+- **A draft** goes through the checks a save runs (§5.3, the feeds' structure, and whether the workspace may have each feed), not the note and not the workspace's limit of tool feeds. Then each feed is read once. A tool feed runs through the trial path: it counts as a trial, writes the trial's audit row, and past `DASHBOARD_FEED_TRIES_PER_HOUR` answers the state `unavailable` with a sentence while the draft still answers. The other two kinds are read as the caller. The answer is `{document, messages}` as a read gives them. With `dashboard_id` the surface id is that dashboard's; without it, a fixed draft id.
+- **Starting points** are a closed table in code. Each is `{key, title, described_as, apps: [{app, label, connected}], ready, document}`. One is about the agents' work and reads only core's numbers: it carries a `document`, held to the checks by a test. The others name the apps they need and carry no document: the browser hands `described_as` to Auto. `ready` is true when every app a starting point needs is connected.
+- **Going back** is for a version whose status is `replaced`. It saves through the same act as any save: the same checks, the same approval, and an audit row that names the version it came from. A version of any other status answers 409 with a sentence.
+
+**Opened.** A dashboard read (`GET /api/dashboards/{id}`, never `/data`) writes an audit row "opened" for the person, at most one for each person, dashboard and UTC day. §9's measure needs it.
+
+**Auto hands over a draft.** A fifth tool, `platform_draft_dashboard` `{document, title, described_as?, dashboard_id?}`:
+
+- runs a draft's checks, stores nothing and runs no feed;
+- answers a refusal as a sentence, so Auto corrects the document and tries again;
+- puts `{"dashboard_draft": {title, described_as, document, dashboard_id}}` on the turn's `tool-data` frame, so the screen draws the draft and the person sees its figures. Auto does not.
+
+Auto's rules change with it: compose, try each feed, hand over a draft. `platform_save_dashboard` is for when the person says to save, and for a surface that cannot show a draft. The draft tool is a manager's, is refused on a how-to question, and is refused in a room as the save tool is.
+
+**The menu and the page.** A menu entry `dashboards` ("Dashboards", `/dashboards`), placed after the Command Center's entry, served only while the switch is on. `/dashboards` joins the host-owned routes of the theme contract, in both lists. The page manifest gains the page key `dashboards`, so Auto knows the person is on that page.
+
+### 5.14 The renderer in Studio (Wave 2)
+
+- **The A2UI project's React renderer draws a page:** `@a2ui/react` and `@a2ui/web_core`, both 0.17.0 and pinned exactly (G6). The web app's `zod` moves from 4 to `^3.25.76`, the version both ask for, so core's catalogue and the libraries share one copy. No source file imported `zod` before this.
+- **Core's catalogue in TypeScript** (`frontend/lib/a2ui/`): one component API for each component of §5.2, its schema built from the library's own common schemas, and one React implementation for each; then one catalog with core's catalog id, protocol `1.0` and no functions.
+- **One file holds the two catalogues together.** `orchestrator/contracts/a2ui-pages-catalogue.json` lists each component with its properties, which are required and which bind. A backend test holds the file to the catalogue's table, and a frontend test holds the TypeScript catalogue to the file.
+- **Drawing.** The `createSurface` message a read answers, with its `dataModel`, goes to the library's message processor, which holds core's catalogue. `/data`'s `updateDataModel` message refreshes it. The browser adds nothing to a message and sends nothing back: a dashboard has no action.
+- **A tile's frame is core's own.** It reads the feed's state at `/feeds/<key>` for the source line, the time and the state in words. The components draw with the app's tokens, so an installed theme restyles every dashboard.
+- **A message the library refuses draws one sentence,** never part of a page.
+- **Drawn in the browser only.** The library's host elements need a DOM, so the surface is not rendered on the server.
+
 ---
 
 ## 6. Waves and user stories
@@ -335,7 +386,70 @@ Done when: `docs/dashboards/_index.md` says what a dashboard document is, the ca
 
 ### Wave 2 — The screens, and module pages on A2UI
 
-After the design handoff. The renderer in Studio, the Dashboards page and its menu entry, the tiles, describing and changing a dashboard, history and approval, and how a tile is made. The move of module pages (§5.12). Not specified here.
+Two pull requests. The first holds US-201 to US-219: what the screens need from the server, then the screens, which are built from the design handoff. The second holds US-220 and US-221: the move of a module's pages (§5.12).
+
+**US-201 Names, who may approve, and a feed's facts.**
+Done when: the record, the list, the history and a feed's state answer the fields of §5.13; `tried_at` is a column added by one migration that is safe to run twice; `describe` has a test for each shape and for a time word; refresh answers the seconds, and its refusal carries `Retry-After`.
+
+**US-202 A draft.**
+Done when: `POST /api/dashboards/draft` refuses what a save refuses, with the same sentences; answers `messages` with a state for every feed; stores no row; counts each tool feed as a trial; and past the hourly limit answers `unavailable` for that feed, not a refusal of the draft.
+
+**US-203 Starting points.**
+Done when: the route answers the table; the one about the agents' work carries a document that a test holds to the page check and the feeds' check; an app that is not connected makes its starting point not `ready`.
+
+**US-204 One version, and going back.**
+Done when: a manager reads one version's document; going back to a `replaced` version saves a new version through the checks and, where the edition asks, waits; any other status answers 409; the audit row names the version it came from.
+
+**US-205 Opened.**
+Done when: a read writes one "opened" row for a person, a dashboard and a day, a second read that day writes none, and `/data` never writes one.
+
+**US-206 Auto hands over a draft.**
+Done when: `platform_draft_dashboard` is registered in the three-file pattern with its utterances; a document a save would refuse is refused with the same sentence; a good one stores nothing and puts the draft on the `tool-data` frame; Auto's rules say draft first; the tool is a manager's, refused on a how-to question and in a room.
+
+**US-207 The menu entry, the route and the page key.**
+Done when: the menu serves `dashboards` only while the switch is on; a theme package that claims `/dashboards` is refused, and the two lists of host-owned routes are equal; the page manifest and its generated file hold `dashboards`.
+
+**US-208 Core's catalogue in the browser.**
+Done when: the two libraries are in `package.json` and the lock at 0.17.0, with `zod` at `^3.25.76`; the TypeScript catalogue has every component of §5.2 that a dashboard may hold; the contract file is held to both catalogues by its two tests; a test draws the worked example of the docs page from its stored message and reads a figure in a tile.
+
+**US-209 The data layer.**
+Done when: `api-client` has a method for every route of §5.10 and §5.13, each in the route manifest; every answer is read by a parser that refuses what it does not know; the hooks keep their keys by workspace and put a write's answer in the cache; the workspace answer's `dashboards` reaches the provider; formats, relative times, the tile states and the edits of a document are pure functions with tests.
+
+**US-210 Tiles.**
+Done when: `Stat`, `Chart` in its four kinds, `Table`, `Heading`, `Text`, `Columns` and `Stack` draw as the handoff shows; a tile's frame shows its label, its source line and each state of §5.8 in words, in both forms where the handoff draws two; a state never rests on colour alone; columns of four fall to two and to one.
+
+**US-211 The Dashboards page.**
+Done when: a manager sees the description box and the workspace's dashboards; a first visit offers the starting points, and only the one about the agents when nothing is connected; a person who is not a manager sees only what is shared, with no way to make or change one; with the switch off the page is not found.
+
+**US-212 A dashboard, open.**
+Done when: the bar shows the title, who made it, the sentence it was described with, who can see it and when it was refreshed; a manager changes who can see it, asks for a refresh (and cannot ask again inside a minute) and deletes it after a confirmation; the page reads `/data` on a timer while it is open; a person who is not a manager gets no action.
+
+**US-213 Describing, and the draft.**
+Done when: a sentence goes to Auto as a chat turn from the page; the page shows what Auto is doing; the draft on the `tool-data` frame is drawn with real figures from `POST /api/dashboards/draft`; "Save this dashboard" makes it (marked as made by Auto) and "Discard" drops it with nothing stored; what Auto left out is said in one note; a starting point with a document opens as a draft, and one without hands its sentence to Auto; a draft that arrives in a chat elsewhere is offered as a card that opens it.
+
+**US-214 Changing by saying.**
+Done when: with a dashboard open, a sentence about the dashboard or about one selected tile goes to Auto with the dashboard's id; the draft that comes back is shown against the dashboard; saving it saves a version.
+
+**US-215 Changing by hand.**
+Done when: the editor, in the family of the page editor, moves and removes parts, adds a heading, a paragraph and a row, and changes a tile's label, chart kind, table length, good direction and refresh time; a tile's source is not editable there; "Save this version" with its note saves, and the two outcomes (shown, or waiting) are said.
+
+**US-216 How a tile is made.**
+Done when: the sheet shows the source, what it asks for, what it shows, how often it refreshes, when and how long the last run took, who can see it and who made and changed the dashboard, for each of the three kinds of source, with the line that no AI model reads the figure.
+
+**US-217 History, compare, approval and going back.**
+Done when: history lists the versions with who saved each, the note and the state in words; two versions compare under "What changed"; the author of a waiting change and another manager each see their own notice, and only the other can approve; a version shown before can be shown again after a confirmation.
+
+**US-218 The components page.**
+Done when: `/dashboards/components` shows every component a dashboard may hold with sample content, and each tile state on a `Stat` and a `Chart`.
+
+**US-219 The docs.**
+Done when: `docs/dashboards/_index.md` describes the screens, the draft, the new routes and fields, the fifth tool and the renderer, and no longer says that no screen draws a dashboard.
+
+**US-220 A module's pages are A2UI on the server.**
+Done when: one migration converts every stored version of a module's page with §5.12's converter and is safe to run twice; a module package that ships `automatos-page/v1` is converted when it is read until the date in `MODULE_PAGES_V1_UNTIL`, and refused at install after it; the page routes answer A2UI messages; Auto's two page tools read and write A2UI; `services/described_pages/` is deleted, with the version store moved to where both kinds of page use it.
+
+**US-221 A module's pages are drawn by the same renderer.**
+Done when: the six record components have React implementations in core's catalogue; a module's page draws from its stored message; the page editor edits the A2UI document; the old format's browser code is deleted; every test of a module's page holds on the new format.
 
 ### Wave 3 — The phone
 
@@ -350,7 +464,12 @@ A native renderer and a chart component in Automatos Go, and the discovery capab
 | 1 | A new Python requirement, `a2ui-core==0.9.0`. It brings one package the lock does not have, `babel`; the lock already holds `jsonschema`, `pydantic`, `referencing` and `regex` at versions it accepts | Follows from G2 |
 | 2 | Two new tables. No existing row is changed | For this review |
 | 3 | A new kind of automatic call to a third party: a tool feed runs a connected app's read action with no agent and no person at that moment | For this review |
-| 4 | Wave 2 only: a migration that rewrites stored page versions into the new format | Not in Wave 1 |
+| 4 | Wave 2, second pull request: a migration that rewrites stored page versions into the new format | Follows from G8 |
+| 5 | Wave 2: two new browser dependencies, `@a2ui/react` and `@a2ui/web_core` 0.17.0 (Apache-2.0, 0.x releases, pinned exactly). They bring the Lit library, a signals library and a Markdown library. The web app's `zod` moves from 4 to `^3.25.76` | Follows from G6 |
+| 6 | Wave 2: one new column, `dashboard_feed_values.tried_at` | For this review |
+| 7 | Wave 2: an audit row each time a person opens a dashboard, at most one a day for each person and dashboard | For this review |
+| 8 | Wave 2: `/dashboards` joins the host-owned routes of the theme contract | For this review |
+| 9 | Wave 2: a fifth tool for Auto, `platform_draft_dashboard`, which stores nothing and runs no feed | For this review |
 
 No permission key is added or changed. No money is spent: a Composio call is not metered in core, and the job runs only where background work is allowed.
 
@@ -367,6 +486,9 @@ No permission key is added or changed. No money is spent: a Composio call is not
 | G3 | Dashboards is a new menu entry beside the Command Center. The Command Center Summary stays as it is |
 | G4 | The screens are built from a design handoff |
 | G5 | The parts with no screen are built first |
+| G6 | Studio draws a page with the A2UI project's React renderer, `@a2ui/react`, not with a renderer of core's own |
+| G7 | Describing a dashboard gives a draft first: the person sees it with real figures, and nothing is stored and no timer runs until they save it |
+| G8 | A module's pages move to A2UI in a pull request of their own, after the screens |
 
 ### Recommendations
 
@@ -387,6 +509,11 @@ No permission key is added or changed. No money is spent: a Composio call is not
 | D13 | Components | `Stat`, `Chart` and `Table` now. A list, a progress figure and a titled section wait for the design handoff |
 | D14 | `Columns` | 2 to 4 children. A module's page that has 2 or 3 stays valid |
 | D15 | Moving a workspace to another install | Its dashboards stay behind, as a module's pages do: their tool feeds run on this install's connections |
+| D16 | Who says a dashboard was made by Auto | The person's client, on the save of a draft (`made_by_auto`). It is a label and grants nothing. The other way is a proof the server signs when Auto hands the draft over |
+| D17 | Starting points | A closed table in code. The one about the agents' work is a ready document; the others are a sentence handed to Auto, so no action name of an app is written into core |
+| D18 | The "opened" record | An audit row, at most one a day for each person and dashboard |
+| D19 | How long a package in the old page format is still read | Until `MODULE_PAGES_V1_UNTIL`, 31 Mar 2027 unless the setting says otherwise **[?]** |
+| D20 | Going back | Only to a version that was shown before. It saves a new version, so the history keeps every step |
 
 ---
 
@@ -403,7 +530,7 @@ No permission key is added or changed. No money is spent: a Composio call is not
 
 - **How complete the stored output schemas are.** No action's `response_schema` was sampled. A trial shows Auto only the keys that schema names, so Auto can compose a tool feed only for an action whose stored output schema names its fields; for any other action Auto sees types and counts alone. A person trying a feed through the route sees the data.
 - **`a2ui-core` was read, not run.** CI is its first run against core's catalogue. Its default protocol version is 0.9, so the catalogue and every message state 1.0.
-- **The React library and core's `zod`.** `@a2ui/react` 0.17.0 takes React 18 and asks for `zod` 3; the frontend has `zod` 4. Wave 2 settles it.
+- **The React library was read, not run.** `@a2ui/react` 0.17.0 takes React 18 and asks for `zod` 3, so the web app's `zod` moves back from 4 (§5.14). Its type check and CI's tests are its first run in this app. Four of its last seven minor releases had a breaking change, so it is pinned exactly.
 - **Whether each of core's named reads can be called outside its route** as §5.5 intends.
 - **How well the name and the mark tell a read from a change.** Both are the provider's words, and the provider gives its marks on a best-effort basis. Whether the action cache rows of a real install hold the marks was not confirmed before this pull request; a row with none is judged by its name alone. Manager-only authoring and, where the edition asks, a second manager's approval remain the other checks.
 - **How long one tick takes.** A tick runs its claimed feeds one after another, so many slow apps at once (each up to `DASHBOARD_FEED_TIMEOUT_SECONDS`) still delay the feeds after them, in that workspace and in others; the cap of 10 feeds of one workspace in a tick only bounds one workspace's share. The timeout stops the wait, not the call: a call the provider's SDK does not give up keeps its worker thread until the SDK returns.
