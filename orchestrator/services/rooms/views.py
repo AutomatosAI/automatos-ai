@@ -97,15 +97,16 @@ def _counts(people: int, agents: int) -> Dict[str, int]:
 
 
 def room_view(room: Any, roster: Roster, my_role: Optional[str], my_muted: bool = False, *,
-              kind_label: str) -> Dict[str, Any]:
+              kind_label: str, linked_task: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """A room with its members, as the caller sees it (``my_role`` None for a manager who is no member);
-    ``kind_label`` is its kind's label."""
+    ``kind_label`` is its kind's label; ``linked_task`` is the ticket it was opened from, if any."""
     return {
         "id": str(room.id), "title": room.title, "roomKind": room.room_kind, "roomKindLabel": kind_label,
         "createdAt": utc_iso(room.created_at), "updatedAt": utc_iso(room.updated_at), "myRole": my_role,
         "myMuted": bool(my_muted),
         "members": [member_view(entry) for entry in roster.entries],
         **_counts(len(roster.people), len(roster.agents)),
+        "linked_task": linked_task,
     }
 
 

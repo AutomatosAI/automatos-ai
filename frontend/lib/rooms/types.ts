@@ -94,10 +94,19 @@ interface RoomBase {
   readonly agentCount: number
 }
 
+/** PRD-297 Wave 5 (US-501): the ticket this room was opened from, if any. */
+export interface LinkedTask {
+  readonly id: number
+  readonly number: string | null
+  readonly title: string
+}
+
 /** `GET /api/rooms/{id}`. `turnInFlight` (as `GET /api/chat/{id}` has it) is optional until the turns lane lands. */
 export interface Room extends RoomBase {
   readonly members: readonly RoomMember[]
   readonly turnInFlight?: boolean
+  /** PRD-297 Wave 5 (US-501): the ticket this room was opened from, or null. */
+  readonly linked_task?: LinkedTask | null
 }
 
 export interface RoomLastMessage {
@@ -215,6 +224,19 @@ export interface RoomLeftOut {
 /** `POST /api/rooms`: the room, and the agents its kind named that were left out. */
 export interface CreatedRoom extends Room {
   readonly leftOut?: readonly RoomLeftOut[]
+}
+
+/** `POST /api/v1/tasks/{task_id}/room` (PRD-297 Wave 5, US-501). */
+export interface OpenTicketRoomInput {
+  readonly roomKind: string
+  readonly title?: string
+  readonly agentIds?: readonly number[]
+  readonly includeAuto?: boolean
+}
+
+/** `POST /api/v1/tasks/{task_id}/room` response. */
+export interface OpenedTicketRoom extends CreatedRoom {
+  readonly alreadyLinked?: boolean
 }
 
 export interface CreateRoomInput {

@@ -239,7 +239,10 @@ Each wave is one or two pull requests, and each can ship alone.
 
 ### Wave 5 — A room from a ticket
 
-- **US-501 · S.** As a person reading a ticket, I can open a room for it, of a kind I choose.
+- [x] **US-501 · S.** As a person reading a ticket, I can open a room for it, of a kind I choose.
+  - [x] **Open a room** on a ticket lets a signed-in person with `rooms:create` choose any offered kind (or plain room), previews its crew, and creates the room with that kind's crew.
+  - [x] The ticket's title and description are posted as that person's first message, quoted as data, not instructions.
+  - [x] The ticket (`linked_room`) and room (`linked_task`) each link to the other; repeated clicks by a member are idempotent and non-human callers / server keys are refused (D8).
 
 ---
 

@@ -1,5 +1,5 @@
 {
-  "route_count": 1133,
+  "route_count": 1134,
   "routes": [
     {
       "method": "GET",
@@ -3812,6 +3812,10 @@
     {
       "method": "POST",
       "path": "/api/v1/tasks/{task_id}/reject"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tasks/{task_id}/room"
     },
     {
       "method": "POST",

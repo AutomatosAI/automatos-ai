@@ -120,4 +120,20 @@ describe('RoomView', () => {
     const options = screen.getAllByRole('option').map((option) => option.textContent ?? '')
     expect(options).toEqual(['AutoAgent'])
   })
+
+  it('shows a subtle clickable link back to the linked ticket in the header when linked_task is present (PRD-297 US-501)', () => {
+    state.room = room('owner', {
+      linked_task: { id: 42, number: '#0042', title: 'Webhook retry failure' },
+    })
+    show()
+    const link = screen.getByTestId('linked-task-link')
+    expect(link).toHaveAttribute('href', '/command-center/board?task_id=42')
+    expect(link).toHaveTextContent('#0042')
+    expect(link).toHaveTextContent('Webhook retry failure')
+
+    cleanup()
+    state.room = room('owner', { linked_task: null })
+    show()
+    expect(screen.queryByTestId('linked-task-link')).toBeNull()
+  })
 })
