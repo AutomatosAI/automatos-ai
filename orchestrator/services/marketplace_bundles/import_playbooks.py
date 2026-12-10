@@ -24,8 +24,9 @@ approved marketplace agent: ``{slug}`` a seeded one, ``{item}`` the Cloud agent 
 doesn't (``{name}`` never does) leaves its step with no agent, ``needs_helper`` and ``agent_name`` its name
 (F223's shape, ``cascade_installer._unpin_foreign_helpers``), and is recorded in the mapping's
 ``unresolved`` as a helper (an ``{item}`` one with its agent's externalId); the Playbook is still
-written. The row is checked with the model's own three validators (the seed's ``_validate``) before
-anything is written.
+written. A step keeps every key of its bundle step, its review gate (PRD-298) among them. The row is checked
+with the model's own three validators (the seed's ``_validate``) before anything is written; the steps' check
+refuses a review gate that could not work (``core/playbook_review_gate.review_gate_problem``).
 
 Never touched: a row without a mapping (seeded, operator-made or submitted here) and a workspace's copy of a
 Cloud row. A REFUSED Playbook writes nothing: its mapping naming a row that is no longer a marketplace

@@ -7,7 +7,11 @@ keys can ever cross. A key an object spec does not mark optional is required. An
 absent rather than null, except where its spec allows null (a step's ``agent`` and ``pass_to``).
 A package member's ``type`` says which member spec it follows. A Playbook's agent step names an
 agent of the bundle and carries its prompt_template; its document step names none (validate.py
-checks both).
+checks both). A step may carry a review gate (PRD-298): ``review_gate``, an object of
+``send_back_to`` (an earlier step's order) and, optionally, ``max_loops``. Only its shape is
+checked here; the local import's model check (WorkflowTemplate.validate_steps) refuses a gate that
+could not work, such as one naming no earlier agent step. An install from before the key refuses a
+bundle whose step carries one ('unknown-key').
 
 A module's manifest (PRD-288 §9.1) is a bundle of type 'module' on the same envelope. Only its shape is
 checked here; the module host checks its meaning (services/module_host/manifest.py). The Marketplace
@@ -85,13 +89,22 @@ TEMPLATE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
 REF_NAME_MAX = 255
 
 # A Playbook. STEP_KEYS are the keys a stored step carries (core.py PLAYBOOK_STEP_FIELDS, the
-# document step's, seed_socials_package.py) less agent_id, which names a row of the submitter's
-# workspace: a bundle's step names its agent by a local id of the bundle's `agents` instead.
+# document step's, seed_socials_package.py, and PRD-298's review gate) less agent_id, which names a
+# row of the submitter's workspace: a bundle's step names its agent by a local id of the bundle's
+# `agents` instead.
 LOCAL_ID_PATTERN = r"^a[0-9]{1,3}$"
 AGENTS_MAX = 50
 STEPS_MAX = 50
+# A step's review gate (PRD-298 §4.1). Its names and loop bounds are core/playbook_review_gate.py's, which this
+# package cannot import (standard library only); a test holds the two equal. send_back_to is an earlier step's
+# order, so it has an order's bounds; max_loops is optional (core reads 2 when it is left out).
+REVIEW_GATE_KEY = "review_gate"
+REVIEW_GATE_SEND_BACK_TO = "send_back_to"
+REVIEW_GATE_MAX_LOOPS = "max_loops"
+REVIEW_LOOPS_MIN = 1
+REVIEW_LOOPS_MAX = 5
 STEP_KEYS = ("step_id", "order", "type", "prompt_template", "output_key", "error_handling", "pass_to",
-             "config", "name", "title", "optional", "until", "instructions")
+             "config", "name", "title", "optional", "until", "instructions", REVIEW_GATE_KEY)
 DOCUMENT_STEP_TYPE = "generate_document"  # core.py PLAYBOOK_DOCUMENT_STEP: renders a template, runs no agent
 STEP_TYPES = ("agent", DOCUMENT_STEP_TYPE)
 STEP_ERROR_HANDLING = ("stop", "skip", "retry", "fallback")
@@ -342,6 +355,11 @@ AGENT_SPEC = obj({
     "plugins": listing(PLUGIN_SLUG, PLUGINS_MAX),
 })
 
+REVIEW_GATE_SPEC = obj({
+    REVIEW_GATE_SEND_BACK_TO: number(STEP_ORDER_MAX, integer=True),
+    REVIEW_GATE_MAX_LOOPS: number(REVIEW_LOOPS_MAX, min_value=REVIEW_LOOPS_MIN, integer=True),
+}, optional=(REVIEW_GATE_MAX_LOOPS,))
+
 STEP_SPEC = obj({
     "step_id": STEP_TOKEN,
     "order": number(STEP_ORDER_MAX, integer=True),
@@ -357,6 +375,7 @@ STEP_SPEC = obj({
     "optional": flag(),
     "until": text(STEP_UNTIL_MAX),
     "instructions": text(PROMPT_TEMPLATE_MAX),
+    REVIEW_GATE_KEY: REVIEW_GATE_SPEC,
 }, optional=tuple(key for key in STEP_KEYS if key not in ("step_id", "order")))
 
 IO_FIELD_SPEC = obj({
