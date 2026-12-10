@@ -193,6 +193,27 @@ def _chat_assignee(db: Session, workspace_id: UUID,
     return assigned_agent_id, None
 
 
+def _resolved_planning_data(
+    db: Session, workspace_id: UUID, params: Dict[str, Any], assigned_agent_id: Optional[int],
+) -> Tuple[Any, Optional[Dict[str, Any]]]:
+    from services.rooms.ticket_handoff import prepare_room_handoff_filing
+
+    planning_data, refusal = prepare_room_handoff_filing(
+        db, workspace_id, params, assigned_agent_id, planning_data_of(params),
+    )
+    return (None, {"success": False, "error": refusal}) if refusal else (planning_data, None)
+
+
+def _stage_dispatch_consent(db: Session, workspace_id: UUID, task: Any, params: Dict[str, Any]) -> None:
+    """Stage operator and room-handoff board consents when the newly created ticket is claimable."""
+    if not _is_dispatch_claimable(task):
+        return
+    from services.rooms.ticket_handoff import stage_room_handoff_consent
+
+    _consent_for_chat_filed(db, workspace_id, task, params)
+    stage_room_handoff_consent(db, workspace_id, task)
+
+
 @checks_the_new_card  # F241/F265 (7b): never a copy of a card; no status orders in its brief
 @by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers
 @auto_approves_only_what_it_runs  # auto_approve runs only publish_blog; others wait for the owner
@@ -202,8 +223,7 @@ def _chat_assignee(db: Session, workspace_id: UUID,
 async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create a board task (called by agents via platform_create_task). Its pieces are in
     ``board_task_filing``; an assigned card's consent commits with the card itself."""
-    title = params.get("title")
-    description = params.get("description")
+    title, description = params.get("title"), params.get("description")
     if not title or not description:
         return {"success": False, "error": "title and description are required"}
     review_mode, refused = review_mode_or_refusal(params)
@@ -212,14 +232,9 @@ async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     assigned_agent_id, refused = _chat_assignee(db, workspace_id, params)
     if refused:
         return refused
-    planning_data = planning_data_of(params)
-    from services.rooms.ticket_handoff import prepare_room_handoff_filing, stage_room_handoff_consent
-
-    planning_data, handoff_refusal = prepare_room_handoff_filing(
-        db, workspace_id, params, assigned_agent_id, planning_data,
-    )
-    if handoff_refusal:
-        return {"success": False, "error": handoff_refusal}
+    planning_data, refused = _resolved_planning_data(db, workspace_id, params, assigned_agent_id)
+    if refused:
+        return refused
     initial_status = initial_board_status(params.get("status"), assigned_agent_id, planning_data)
     task = new_chat_ticket(
         workspace_id, params, title=title, description=description, assigned_agent_id=assigned_agent_id,
@@ -228,12 +243,7 @@ async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     )
     db.add(task)
     db.flush()  # the id the consent carries
-    # PRD-234 D16: an assigned card's consent is staged here, so the card and its grant
-    # commit together and the dispatcher never claims the card first. A card for Review
-    # or the Inbox is not claimable, needs none, and commits as before.
-    if _is_dispatch_claimable(task):
-        _consent_for_chat_filed(db, workspace_id, task, params)
-        stage_room_handoff_consent(db, workspace_id, task)
+    _stage_dispatch_consent(db, workspace_id, task, params)
     db.commit()
     db.refresh(task)
 

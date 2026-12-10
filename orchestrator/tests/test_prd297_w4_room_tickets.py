@@ -28,7 +28,7 @@ from api.board_tasks import finalize_board_task_run
 from config import config
 from core.models.approval_grants import ApprovalGrant
 from core.models.core import Agent, BoardTask, Chat, Message, User
-from core.models.rooms import CHAT_KIND_ROOM, RoomMember
+from core.models.rooms import CHAT_KIND_ROOM, ChatMember
 from core.security.room_turn import RoomTurn, room_turn
 from core.services.approval_grants import decide_grant
 from modules.tools.discovery.platform_executor import PlatformActionExecutor
@@ -78,13 +78,13 @@ def _room(db, ws, creator_pk: int, *, members_users: list[int], members_agents: 
     db.add(room)
     db.flush()
     for uid in members_users:
-        db.add(RoomMember(
-            room_id=room.id, workspace_id=ws, member_type="user", user_id=uid,
+        db.add(ChatMember(
+            chat_id=room.id, workspace_id=ws, user_id=uid,
             role="owner" if uid == creator_pk else "member", added_by_user_id=creator_pk,
         ))
     for aid in members_agents:
-        db.add(RoomMember(
-            room_id=room.id, workspace_id=ws, member_type="agent", agent_id=aid,
+        db.add(ChatMember(
+            chat_id=room.id, workspace_id=ws, agent_id=aid,
             role="member", added_by_user_id=creator_pk,
         ))
     db.commit()
@@ -309,7 +309,7 @@ def test_room_hears_back_when_run_ends_or_pauses_and_posts_nothing_if_agent_remo
     assert len(msgs2) == 2 and "waiting for approval" in msgs2[1].parts[0]["text"]
 
     # 3. Remove agent from room before second ticket ends -> ticket still closes 'done', nothing posted!
-    db.query(RoomMember).filter(RoomMember.room_id == room.id, RoomMember.agent_id == worker.id).delete()
+    db.query(ChatMember).filter(ChatMember.chat_id == room.id, ChatMember.agent_id == worker.id).delete()
     db.commit()
     task2 = BoardTask(
         workspace_id=ws, title="Second fix", description="After removal", status="in_progress",
