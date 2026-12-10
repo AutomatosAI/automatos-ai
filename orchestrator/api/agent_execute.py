@@ -47,7 +47,8 @@ from services.run_callbacks import URL_MAX, CallbackUrlRefused, check_callback_u
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
 API_SOURCE_TYPE = "api"
-# A longer input is refused as Pydantic refuses a string over its max_length: the same type, message and 422.
+# A longer input is a 422 whose error carries the type, message, location and context FastAPI gives a body field
+# over its max_length; not every respect is the same (_checked_input says which).
 INPUT_TOO_LONG = "string_too_long"
 INPUT_TOO_LONG_MESSAGE = "String should have at most {max_length} characters"
 INPUT_LOCATION = ("body", "input")
@@ -66,6 +67,7 @@ class AgentRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # The model holds the ceiling; the route holds the install's setting, which is never above it (_checked_input).
+    # So the published schema's maxLength is the ceiling, 100,000, not the install's cap.
     input: str = Field(min_length=1, max_length=INPUT_MAX_CEILING, description=(
         "What the agent should do; at most the install's agent_runs.input_max_chars characters (20,000 unless "
         "set otherwise)."))
@@ -147,9 +149,13 @@ def _answer(task: Any, agent_name: str, callback_url: Optional[str]) -> Dict[str
 
 
 def _checked_input(text: str) -> None:
-    """Refuses an input longer than the install's setting (``core.agent_run_input``) with the 422 FastAPI gives
-    a body field over its ``max_length``: the same error type, message, location and context. Read here, in the
-    route's threadpool, not in the model: the setting may read the database, which never happens on the loop."""
+    """Refuses an input longer than the install's setting (``core.agent_run_input``) with a 422 whose one error has
+    the type, message, location, input and context FastAPI gives a body field over its ``max_length``, and no
+    ``url`` key: FastAPI drops Pydantic's (``errors(include_url=False)``), so its own has none either. It is not
+    FastAPI's error in two respects: the published schema's ``maxLength`` is the ceiling, not this cap, and it is
+    raised in the route, once the body is otherwise valid, so it is never listed with another field's error.
+    Read here, in the route's threadpool, not in the model: the setting may read the database, which never
+    happens on the loop."""
     cap = input_max_chars()
     if len(text) <= cap:
         return

@@ -5,7 +5,8 @@ answers at once with the ticket's id. It replaced a route that made up an execut
 nothing; the copy at ``/api/system/agent/{id}/execute`` is gone. Real database.
 
 The longest input it takes is the install's setting ``agent_runs.input_max_chars`` (20,000 unless set, held
-from 1,000 to 100,000); a longer one is the 422 FastAPI gives a body field over its ``max_length``.
+from 1,000 to 100,000); a longer one is a 422 with the error type, message, location and context FastAPI
+gives a body field over its ``max_length``.
 """
 from __future__ import annotations
 
@@ -145,7 +146,7 @@ def _too_long(seeded, new_session, length):
     return refused.value.errors()
 
 
-def test_by_default_the_cap_is_20000_characters_with_the_same_422_as_before(seeded, new_session):
+def test_by_default_the_cap_is_20000_characters_and_its_422_names_it(seeded, new_session):
     ws, agent_id, _ = seeded
     assert input_max_chars() == INPUT_MAX_DEFAULT == 20_000
     [error] = _too_long(seeded, new_session, 20_001)

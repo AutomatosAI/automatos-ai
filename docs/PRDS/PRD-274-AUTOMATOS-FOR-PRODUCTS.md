@@ -301,7 +301,10 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
   answered as an unknown integer id is, and a retry by public id under an `Idempotency-Key` replays the run. Its `input` is at most `agent_runs.input_max_chars`
   characters, a setting of the install (Settings → Limits, Advanced; environment twin `AGENT_RUN_INPUT_MAX_CHARS`):
   20,000 unless set, held from 1,000 to 100,000 (`orchestrator/core/agent_run_input.py` says why). A longer input
-  is the same 422 as before, naming the setting's number; it is never cut.
+  is a 422 with the error type, message, location and context FastAPI gives a body field over its `max_length`,
+  naming the setting's number; it is never cut. Two things differ from FastAPI's own: the published schema shows
+  the ceiling (100,000) as `maxLength`, not the install's cap, and the error is raised once the rest of the body
+  is valid, so it is never listed together with another field's.
 - Signed completion callbacks with the run id: an https `callback_url`, checked against private addresses when the
   run is asked for and before every send, an HMAC-SHA256 signature with the workspace's rotatable signing secret,
   and three attempts (#1462).
