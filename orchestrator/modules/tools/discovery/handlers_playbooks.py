@@ -474,25 +474,21 @@ async def update_playbook_step(db: Session, workspace_id: UUID, params: Dict[str
         step["prompt_template"] = new_prompt
         changes.append(said)
 
-    for field in ("agent_id", "order", "error_handling", "output_key"):
+    for field in ("agent_id", "error_handling", "output_key"):
         if field in params and params[field] is not None:
             step[field] = params[field]
             changes.append(f"{field} updated")
-    from modules.tools.discovery.playbook_step_gates import step_with_gate, steps_problem
+    from modules.tools.discovery.playbook_step_gates import step_with_gate, steps_with_edit
 
     step, gate_change = step_with_gate(step, params)  # PRD-298: null removes it
     changes += [gate_change] if gate_change else []
-
-    if not changes:
+    # order moves the step in run order; each gate stays on its step; refused: a gate this edit set or broke
+    steps, at, changes, refusal = steps_with_edit(steps, step_index, step, params.get("order"), changes)
+    if refusal or not changes:
         from modules.tools.discovery.action_registry import nothing_changed
 
         return {"success": False, "playbook_id": playbook.id,
-                "error": nothing_changed("platform_update_playbook_step", "playbook_id", "step_index")}
-
-    steps[step_index] = step
-    refusal = steps_problem(steps)  # a gate this edit set, or one it broke
-    if refusal:
-        return {"success": False, "playbook_id": playbook.id, "error": refusal}
+                "error": refusal or nothing_changed("platform_update_playbook_step", "playbook_id", "step_index")}
     playbook.steps = steps
     flag_modified(playbook, "steps")
     db.flush()
@@ -502,7 +498,7 @@ async def update_playbook_step(db: Session, workspace_id: UUID, params: Dict[str
     return {
         "success": True,
         "playbook_id": playbook.id,
-        "step_index": step_index,
+        "step_index": at,
         "changes": changes,
         "message": f"Step {step_index} of '{playbook.name}' updated: {', '.join(changes)}." + next_run_note(db, playbook.id),
     }
