@@ -387,7 +387,13 @@ OFFERED_DELIVERABLES = (
     "platform_get_deliverable",
     "platform_list_deliverables",
 )
-OFFERED_MEMORY = ()
+OFFERED_MEMORY = (
+    # US-103: the workspace's own tier, less what an audience limits and what is private to a person, as
+    # GET /api/memory gives a key (modules/tools/discovery/memory_key_reads.py). platform_get_memory_stats
+    # stays out: it samples every tier, agents' and private facts included, and no keyed route gives counts.
+    "platform_browse_memories",
+    "platform_search_memory",
+)
 
 # Each category's tuple under the one scope that opens it. A tuple holds only actions SCOPE_OF gives that
 # scope (orchestrator/tests/test_prd299_w1_action_list.py), so opening a category never widens another.
