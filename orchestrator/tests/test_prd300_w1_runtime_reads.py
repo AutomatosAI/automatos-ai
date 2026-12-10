@@ -28,6 +28,7 @@ from services.a2ui_pages.document import dashboard_surface_id
 from services.a2ui_pages.library import check_with_library
 from services.dashboards import view_reads
 from services.dashboards.feed_states import feed_states
+from services.dashboards.feeds.reads import NAMED_READS
 from services.dashboards.shown import feeds_by_key, shown_document
 from services.module_host.records.audit import Writer
 from services.module_host.records.declared import declared_for
@@ -100,6 +101,35 @@ def test_a_viewer_gets_a_members_read_and_not_yours_for_a_managers_read(db, ws, 
     managed = _states(_read(db, owner[0], dashboard_id))
     assert (managed["cost"]["status"], managed["cost"]["data"]) == ("ok", {"value": 12.5})
     assert list(managed["board"]) == STATE_KEYS and managed["board"]["every"] is None
+
+
+ROUTE_OF_READ = {
+    "activity.stats": (activity, "get_activity_stats"), "board.stats": (activity, "get_board_stats"),
+    "needs_you": (activity, "get_needs_you"), "schedule": (activity, "get_activity_schedule"),
+    "agent_reports": (activity, "get_agent_reports"), "cost.tracker": (kpi_api, "get_cost_tracker"),
+    "agent.performance": (kpi_api, "get_agent_performance"), "playbook.metrics": (kpi_api, "get_playbook_metrics"),
+}
+
+
+def test_the_reads_listed_here_are_every_named_read():
+    assert sorted(ROUTE_OF_READ) == sorted(NAMED_READS)
+
+
+@pytest.mark.parametrize("name", sorted(ROUTE_OF_READ))
+def test_each_named_read_for_a_viewer_who_may_and_one_who_may_not(db, ws, owner, viewer, monkeypatch, name):
+    module, function = ROUTE_OF_READ[name]
+    monkeypatch.setattr(module, function, lambda **_kw: {"figure": 7})
+    feed = {"source": {"kind": "automatos", "read": name}, "shape": {"kind": "value", "field": "/figure"}}
+    dashboard_id = r.dashboard_id_of(r.make(db, r.caller_of(ws, owner[1]), {"figure": feed}))
+
+    managed = _states(_read(db, owner[0], dashboard_id))["figure"]
+    seen = _states(_read(db, viewer[0], dashboard_id))["figure"]
+
+    assert (managed["status"], managed["data"]) == ("ok", {"value": 7})
+    if NAMED_READS[name].managers_only:
+        assert (seen["status"], seen["data"], seen["error"]) == ("not_yours", None, view_reads.NOT_YOURS_READ)
+    else:
+        assert (seen["status"], seen["data"]) == ("ok", {"value": 7})
 
 
 def test_one_failing_feed_leaves_the_others_ok(db, ws, owner, monkeypatch):
