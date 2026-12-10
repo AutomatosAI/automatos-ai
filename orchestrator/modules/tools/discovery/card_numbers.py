@@ -21,7 +21,7 @@ from __future__ import annotations
 import functools
 import logging
 import re
-from typing import Any, Awaitable, Callable, Dict, Iterable, List
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -50,7 +50,9 @@ def says_the_run_card(handler: Handler) -> Handler:
 
 def names_the_run_cards(handler: Handler) -> Handler:
     """Looking a playbook run up names its card by number. It never makes one."""
-    return _numbering(handler, functools.partial(_run_numbers, make=False), reads=True)
+    from core.auth.scopes import PLAYBOOKS_READ
+
+    return _numbering(handler, functools.partial(_run_numbers, make=False), reads=PLAYBOOKS_READ)
 
 
 def _unnumbered() -> bool:
@@ -60,17 +62,18 @@ def _unnumbered() -> bool:
     return keyed_turn()
 
 
-def _unnumbered_read() -> bool:
-    """A read's numbers are the board's: a key's turn is given none, unless its server key holds tasks:read
-    (PRD-299 US-103, as services.ticket_refs numbers a ticket for it)."""
+def _unnumbered_read(reads: str) -> bool:
+    """A read's numbers are the board's: a key's turn is given none, unless its server key holds the read's
+    own scope (``reads``) and tasks:read (PRD-299 US-103, as services.ticket_refs numbers a ticket for it).
+    A key without ``reads`` is shown the visitor's view, which stays as a widget is shown it."""
     from core.auth.scopes import TASKS_READ
     from core.security.surface import visitor_view
 
-    return visitor_view(TASKS_READ)
+    return visitor_view(reads) or visitor_view(TASKS_READ)
 
 
-def _numbering(handler: Handler, add: Numbering, reads: bool = False) -> Handler:
-    unnumbered = _unnumbered_read if reads else _unnumbered
+def _numbering(handler: Handler, add: Numbering, reads: Optional[str] = None) -> Handler:
+    unnumbered = functools.partial(_unnumbered_read, reads) if reads else _unnumbered
 
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
