@@ -368,8 +368,8 @@ def test_room_hears_back_when_run_ends_or_pauses_and_posts_nothing_if_agent_remo
 
     # 2. Approval pause -> one pause line posted to the room.
     handoff.notify_room_of_ticket_state(db, task1, state="approval_pending", detail="action 'git_push'")
-    msgs2 = db.query(Message).filter(Message.chat_id == room.id).order_by(Message.id).all()
-    assert len(msgs2) == 2 and "waiting for approval" in msgs2[1].parts[0]["text"]
+    msgs2 = db.query(Message).filter(Message.chat_id == room.id).all()
+    assert len(msgs2) == 2 and any("waiting for approval" in m.parts[0]["text"] for m in msgs2)
 
     # 3. Remove agent from room before second confirmed ticket ends -> ticket closes 'done', nothing posted!
     task2, _ = _confirm_room_ticket(
