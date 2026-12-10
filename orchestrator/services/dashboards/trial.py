@@ -4,7 +4,9 @@
 ``GET /api/dashboards/sources`` and Auto's sources tool (a manager's: what a feed can read, ``feeds.sources``).
 
 1. ``admit_trial`` (on the database, through ``db_work``): a manager only (403); the workspace's trials in the last
-   hour under ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` (429, counted from the "feed tried" audit rows); the
+   hour under ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` (429, counted from the "feed tried" audit rows, under the
+   workspace's trial lock, ``locks.hold_workspace``, held until the audit row is committed, so two trials at once
+   never both pass the last place); the
    definition checked as a save checks it (``checked_feed``, then ``feed_problem``: 422 with the sentence); then
    the audit row "feed tried", naming the source (the app and the action, the read, or the module and the type),
    never a parameter's value or the answer. The caller's ``db_work`` commits it before anything runs.
@@ -35,6 +37,7 @@ from services.dashboards.feeds.allowed import feed_problem
 from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, Feed, checked_feed
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.sources import list_sources
+from services.dashboards.locks import TRIALS_LOCK_NAMESPACE, hold_workspace
 from services.dashboards.view_reads import automatos_outcome, module_outcome, outline_only
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
@@ -65,6 +68,7 @@ def tried_details(feed: Feed) -> Dict[str, Any]:
 def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
     """The checks before a trial runs, then its audit row (module docstring, step 1). Does not commit."""
     check_manager(caller)
+    hold_workspace(db, TRIALS_LOCK_NAMESPACE, caller.workspace_id)
     limit = int(config.DASHBOARD_FEED_TRIES_PER_HOUR)
     if acts_since(db, caller.workspace_id, FEED_TRIED, TRIES_WINDOW_SECONDS) >= limit:
         raise PageProblem(TOO_MANY_REQUESTS, TOO_MANY_TRIES.format(limit=limit))

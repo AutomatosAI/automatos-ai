@@ -29,6 +29,7 @@ from services.dashboards.access import DASHBOARD_PAGE
 from services.dashboards.feeds.allowed import check_allowed
 from services.dashboards.feeds.definition import KIND_TOOL, Feed, checked_feeds
 from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.locks import TOOL_FEEDS_LOCK_NAMESPACE, hold_workspace
 from services.module_host.module_pages import NOTE_MAX, UNFIT, PageProblem
 
 DOCUMENT_WHERE = "the document"
@@ -80,10 +81,12 @@ def shown_tool_feeds_elsewhere(db: Session, workspace_id: Any, dashboard_id: Any
 
 def check_tool_feed_limit(db: Session, workspace_id: Any, dashboard_id: Any, feeds: Sequence[Feed]) -> None:
     """422, with the numbers, when this version's tool feeds and the other dashboards' shown ones together pass
-    ``config.DASHBOARD_TOOL_FEEDS_PER_WORKSPACE``."""
+    ``config.DASHBOARD_TOOL_FEEDS_PER_WORKSPACE``. Counted under the workspace's tool-feed lock
+    (``locks.hold_workspace``), held until the save's transaction ends, so two saves at once never both pass it."""
     this = tool_feeds_in(feeds)
     if this == 0:
         return
+    hold_workspace(db, TOOL_FEEDS_LOCK_NAMESPACE, workspace_id)
     others = shown_tool_feeds_elsewhere(db, workspace_id, dashboard_id)
     limit = int(config.DASHBOARD_TOOL_FEEDS_PER_WORKSPACE)
     if this + others > limit:
