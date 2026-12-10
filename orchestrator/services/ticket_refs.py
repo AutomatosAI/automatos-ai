@@ -150,10 +150,12 @@ def _not_found_by_number(result: Any, params: Dict[str, Any]) -> Any:
 def _with_numbers(db: Session, workspace_id: Any, result: Any) -> Any:
     """``result`` with each ticket's number beside its id (a new dict). Never on a
     public widget turn (F155): a visitor sees a ticket's status, and a number
-    would say how many tickets the business has."""
-    from core.security.surface import keyed_turn
+    would say how many tickets the business has. PRD-299 US-103: a server key
+    holding tasks:read reads each number, as GET /api/v1/tasks gives it."""
+    from core.auth.scopes import TASKS_READ
+    from core.security.surface import visitor_view
 
-    if not isinstance(result, dict) or keyed_turn():
+    if not isinstance(result, dict) or visitor_view(TASKS_READ):
         return result
     ids = _ticket_ids(result)
     if not ids:

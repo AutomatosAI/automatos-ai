@@ -8,8 +8,9 @@ has exactly one entry here:
   (write, internal_write, external_write and destructive alike);
 - ``EXCLUDED``: an action a key is never offered, with its reason from the closed list ``REASONS``.
 
-``OFFERED`` is the actions a key may call today. It is empty: this list decides, and offers nothing. A later
-change opens categories one at a time, and only from ``SCOPE_OF``.
+``OFFERED`` is the actions a key may call today: the union of one tuple per category, opened one category at
+a time and only from ``SCOPE_OF``. The board's reads (``tasks:read``) are open; the other categories' tuples
+are empty.
 
 orchestrator/tests/test_prd299_w1_action_list.py holds this list equal to the registry in both directions, so
 a new action with no entry fails CI, and so does an entry for an action that is gone. A built-in module's
@@ -327,5 +328,31 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_harness_trigger": PLUMBING,  # schedules the background HARNESS job now
 })
 
-# The actions a key may call today: none. A later change opens categories one at a time.
-OFFERED: FrozenSet[str] = frozenset()
+# The actions a key may call today, one tuple per category (PRD-299 US-102). A category opens by filling its
+# tuple from SCOPE_OF; each name keeps the scope SCOPE_OF gives it (core.security.server_key_scopes.ACTION_SCOPES).
+OFFERED_TASKS = (
+    # US-103: the board, as GET /api/v1/tasks and GET /api/v1/tasks/{id} give it to a key.
+    # platform_wait_for_task stays in SCOPE_OF: it holds the call (and one of the route's slots) for up to
+    # a minute and a half, past what a client waits for one call, and its "still running" answer promises a
+    # report that only an agent's chat receives. A key reads the ticket again with platform_get_task.
+    "platform_board_snapshot",
+    "platform_board_summary",
+    "platform_get_task",
+    "platform_list_tasks",
+)
+OFFERED_AGENTS = ()
+OFFERED_PLAYBOOKS = ()
+OFFERED_MISSIONS = ()
+OFFERED_DOCUMENTS = ()
+OFFERED_DELIVERABLES = ()
+OFFERED_MEMORY = ()
+
+OFFERED: FrozenSet[str] = frozenset(
+    OFFERED_TASKS
+    + OFFERED_AGENTS
+    + OFFERED_PLAYBOOKS
+    + OFFERED_MISSIONS
+    + OFFERED_DOCUMENTS
+    + OFFERED_DELIVERABLES
+    + OFFERED_MEMORY
+)

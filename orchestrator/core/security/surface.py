@@ -27,7 +27,10 @@ may call at all (core.security.server_key_scopes). widget_team() and
 widget_agent_lock() answer None on it. Work it starts that runs later carries
 its origin as a widget turn's does (stamp_origin), runs under the server key's
 mark and scopes again (origin_surface), and is treated as work a key started
-wherever widget-born work is (key_born).
+wherever widget-born work is (key_born). A handler shows a key's turn what it
+shows a visitor (visitor_view), except a server key's turn whose key holds the
+category's read scope (key_reads): that turn reads what the key's REST routes
+give it, and still nothing a team limits or a person keeps.
 """
 from __future__ import annotations
 
@@ -81,6 +84,18 @@ def keyed_turn() -> bool:
     made for nobody. It reads the two predicates by name, so a test that stands
     in for one of them stands in for this as well."""
     return widget_turn() or server_key_turn()
+
+
+def key_reads(scope: str) -> bool:
+    """The current turn is a server key's whose key holds ``scope`` (PRD-299 US-103): its key was given
+    that category's reads, as the key's REST routes give them."""
+    return server_key_turn() and scope in server_key_scopes()
+
+
+def visitor_view(scope: str) -> bool:
+    """A handler answers this turn with what it shows a visitor: a key's turn (a widget's, or a server
+    key's), unless it is a server key's whose key holds ``scope``, the category's read scope."""
+    return keyed_turn() and not key_reads(scope)
 
 
 def reads_only_the_shared() -> bool:

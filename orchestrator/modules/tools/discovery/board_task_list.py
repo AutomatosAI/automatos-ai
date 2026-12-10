@@ -26,7 +26,7 @@ from uuid import UUID
 from sqlalchemy import String, and_, cast, column, exists, or_, table
 from sqlalchemy.orm import Session
 
-from modules.tools.discovery.handlers_board_tasks import _widget_turn, task_visitor_view
+from modules.tools.discovery.handlers_board_tasks import _visitor_view, _widget_turn, task_visitor_view
 from services.deliverable_tags import CARD_SOURCE_TYPE
 from services.named_work import search_patterns
 from services.ticket_refs import by_ticket_number
@@ -192,7 +192,7 @@ async def list_board_tasks(db: Session, workspace_id: UUID, params: Dict[str, An
 
     total = int(query.count())
     tasks = query.order_by(BoardTask.created_at.desc(), BoardTask.id.desc()).offset(offset).limit(limit).all()
-    if _widget_turn():
+    if _visitor_view():  # PRD-299 US-103: a server key holding tasks:read reads the owner's rows
         return _envelope([task_visitor_view(t) for t in tasks], total, offset, limit)
     agents = agent_names(db, tasks)
     return _envelope([_owner_row(t, agents) for t in tasks], total, offset, limit)

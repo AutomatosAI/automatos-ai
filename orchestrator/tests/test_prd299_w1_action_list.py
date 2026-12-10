@@ -4,7 +4,7 @@
 allow it (``SCOPE_OF``) or the reason a key is never offered it (``EXCLUDED``). These tests hold that list
 equal to the REAL catalogue in both directions: a new action with no entry fails, and so does an entry for
 an action that is gone. They also hold the scope rule (D7), keep admin and super admin actions out (D9),
-and keep ``OFFERED`` empty until a later change opens a category.
+and hold ``OFFERED`` to the categories opened so far: the board's reads, each a read.
 
 Loads the catalogue as tests/test_prd143_manifest_parity.py does: a fresh ``ActionRegistry`` filled by
 ``register_all_actions``, never the singleton, so no probe another test registers can reach it. Nothing here
@@ -19,6 +19,7 @@ import pytest
 from core.security.server_key_actions import (
     EXCLUDED,
     OFFERED,
+    OFFERED_TASKS,
     READ_SUFFIX,
     REASONS,
     SCOPE_OF,
@@ -32,7 +33,7 @@ READ_LEVEL = "read"
 # The actions a key may one day be offered and is not offered yet (SCOPE_OF minus OFFERED). This number may
 # only fall: a later change that opens a category moves its actions into OFFERED. A rise means an action was
 # added to SCOPE_OF, which is a decision for review, never a drift.
-NOT_YET_OFFERED = 182
+NOT_YET_OFFERED = 178  # 182, less the four board reads PRD-299 US-103 opens
 
 
 @pytest.fixture(scope="module")
@@ -94,10 +95,20 @@ def test_every_reason_is_from_the_closed_list():
     assert not unknown, f"reasons outside the closed list {sorted(REASONS)}: {unknown}"
 
 
-def test_offered_is_scoped_and_empty_in_wave_1():
-    """Nothing is offered yet; what is offered later comes only from SCOPE_OF."""
+def test_offered_is_scoped_and_only_the_board_is_open_in_wave_1():
+    """What is offered comes only from SCOPE_OF; in wave 1 that is the board's reads alone (US-103)."""
     assert OFFERED <= set(SCOPE_OF), f"offered actions with no scope: {sorted(OFFERED - set(SCOPE_OF))}"
-    assert OFFERED == frozenset(), f"an action is offered before its category is opened: {sorted(OFFERED)}"
+    assert OFFERED == frozenset(OFFERED_TASKS) == frozenset(
+        {"platform_board_snapshot", "platform_board_summary", "platform_get_task", "platform_list_tasks"})
+    assert {SCOPE_OF[name] for name in OFFERED} == {"tasks:read"}
+    assert "platform_wait_for_task" in SCOPE_OF and "platform_wait_for_task" not in OFFERED
+
+
+def test_every_offered_action_is_a_read(actions):
+    """Wave 1 offers no write: every offered action's permission level is read."""
+    levels = {name: actions[name].permission_level for name in OFFERED}
+    assert set(levels.values()) <= {READ_LEVEL}, f"an offered action is not a read: {levels}"
+    assert all(SCOPE_OF[name].endswith(READ_SUFFIX) for name in OFFERED)
 
 
 def test_the_count_not_yet_offered_is_pinned():
