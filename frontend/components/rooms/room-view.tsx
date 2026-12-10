@@ -6,12 +6,13 @@
  * What the person may do comes from their workspace role and their room role (lib/rooms/permissions.ts); on the
  * local edition no person is ever offered (D10).
  */
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { Hash } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { useOpenRoom } from '@/hooks/use-open-room'
 import { useProfile } from '@/hooks/use-profile'
+import { roomApprovalScope, useRoomApprovals } from '@/hooks/use-room-approvals'
 import { isLocal } from '@/lib/auth-edition'
 import { cardsOfChat, useChatApprovalsStore } from '@/lib/chat-controller/approvals'
 import { isGone, roomErrorMessage } from '@/lib/rooms/errors'
@@ -50,20 +51,20 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
     () => toMessageViews(withPending({ saved: messages.messages, own: send.own, turns: send.turns, me, myName }), me),
     [messages.messages, send.own, send.turns, me, myName],
   )
-  const approvalScope = `room:${roomId}`
+  const approvalScope = roomApprovalScope(roomId)
   const filedApprovals = useChatApprovalsStore((state) => state.filed)
   const setApprovalStatus = useChatApprovalsStore((state) => state.setStatus)
   const openApprovals = useMemo(
     () => cardsOfChat(filedApprovals, approvalScope).filter((card) => card.status !== 'closed'),
     [filedApprovals, approvalScope],
   )
-  // On room leave, close already-answered cards so remounting the room never resurrects live Approve/Deny buttons.
-  useEffect(() => () => {
-    const store = useChatApprovalsStore.getState()
-    for (const card of cardsOfChat(store.filed, approvalScope)) {
-      if (card.status === 'answered') store.setStatus(approvalScope, card.key, 'closed')
-    }
-  }, [approvalScope])
+  const abilities = room ? roomAbilities({ workspaceRole, myRole: room.myRole, onePerson: isLocal }) : null
+  const latestMessageId = messages.messages[messages.messages.length - 1]?.id ?? ''
+  useRoomApprovals(roomId, {
+    enabled: Boolean(abilities?.canMentionAgents),
+    sending: send.sending,
+    refreshToken: `${latestMessageId}:${send.sending ? '1' : '0'}`,
+  })
   const { reloadLatest } = messages
   const handleApprovalDecided = useCallback((key: string) => {
     setApprovalStatus(approvalScope, key, 'answered')
@@ -74,14 +75,13 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
   }, [approvalScope, setApprovalStatus])
 
   if (detail.isInitialLoading) return <LoadingState variant="page" label="Opening the room" />
-  if (detail.error || !room) {
+  if (detail.error || !room || !abilities) {
     if (isGone(detail.error)) {
       return <EmptyState icon={Hash} title={ROOM_GONE_TITLE} description={ROOM_GONE_TEXT} action={<Button variant="outline" onClick={onGone}>Back to the rooms</Button>} />
     }
     return <ErrorState title="The room failed to load" description={roomErrorMessage(detail.error, ROOM_FAILED)} onRetry={() => void detail.refetch()} />
   }
 
-  const abilities = roomAbilities({ workspaceRole, myRole: room.myRole, onePerson: isLocal })
   const answering = room.turnInFlight === true && !send.sending
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={room.title}>

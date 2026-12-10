@@ -47,7 +47,8 @@ from typing import Iterator, Optional
 class RoomTurn:
     """A turn in room ``room_id`` of ``workspace_id``, asked for by the person ``asker_id``, answered by
     ``agent_id``; ``later`` when it is work set from a live turn that runs afterwards, not the live turn;
-    ``message_id`` the message the turn answers, when it answers one."""
+    ``message_id`` the message the turn answers, when it answers one; ``followup_depth`` counts
+    post-approval automatic follow-up turns so they stay strictly bounded."""
 
     room_id: str
     workspace_id: str
@@ -55,6 +56,7 @@ class RoomTurn:
     agent_id: Optional[int] = None
     later: bool = False
     message_id: Optional[str] = None
+    followup_depth: int = 0
 
 
 # What a later run answers where a call would wait for a person's yes: nobody is there to give it.

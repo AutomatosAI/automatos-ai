@@ -3240,11 +3240,13 @@ class ApiClient {
   }
 
   // ===== PRD-196 S1/S2 governance: approval grants (ws-admin gated) =====
-  async listApprovalGrants(status?: string, kind?: string): Promise<ApprovalGrantsResponse> {
+  async listApprovalGrants(status?: string, kind?: string, roomId?: string): Promise<ApprovalGrantsResponse> {
     // PRD-225: the Questions tab reuses this route with kind=question.
+    // Issue #1805: Rooms pass room_id to hydrate pending room approval cards across reloads.
     const params = new URLSearchParams()
     if (status) params.set('status', status)
     if (kind) params.set('kind', kind)
+    if (roomId) params.set('room_id', roomId)
     const qs = params.toString()
     return this.request<ApprovalGrantsResponse>(
       `/api/v1/approval-grants${qs ? `?${qs}` : ''}`,

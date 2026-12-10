@@ -20,10 +20,12 @@ import {
   type ApprovalCard,
   type ApprovalStatus,
   approvalsInPart,
+  clearRoomToolCards,
   type FiledApproval,
   fileApprovals,
   isWaiting,
   looseApprovals,
+  reconcileApprovals,
   withStatus,
 } from '@/lib/chat/approvals'
 import type { ChatMessage } from '@/types'
@@ -41,6 +43,10 @@ interface ChatApprovalsStore {
   readonly setStatus: (chatId: string, key: string, status: ApprovalStatus) => void
   /** The backend named the new chat: its cards (filed under `from`, '') go with the name. */
   readonly rename: (from: string, to: string) => void
+  /** Reconcile a chat's waiting tool cards against the server's open pending grants (Issue #1805). */
+  readonly reconcile: (chatId: string, pending: readonly ApprovalCard[], replyId: string, filedAt: Date) => void
+  /** Clear answered and stale waiting tool cards for a room on switch/unmount. */
+  readonly clearRoom: (chatId: string) => void
 }
 
 const NO_APPROVALS: readonly FiledApproval[] = []
@@ -86,6 +92,16 @@ export const useChatApprovalsStore = create<ChatApprovalsStore>((set, get) => ({
   rename: (from, to) =>
     set((state) => {
       const next = renamed(state.filed, from, to)
+      return next === state.filed ? state : { filed: next }
+    }),
+  reconcile: (chatId, pending, replyId, filedAt) =>
+    set((state) => {
+      const next = inChat(state.filed, chatId, (cards) => reconcileApprovals(cards, pending, replyId, filedAt))
+      return next === state.filed ? state : { filed: next }
+    }),
+  clearRoom: (chatId) =>
+    set((state) => {
+      const next = inChat(state.filed, chatId, clearRoomToolCards)
       return next === state.filed ? state : { filed: next }
     }),
 }))

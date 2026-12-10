@@ -43,6 +43,7 @@ HANDLER_MODULES = (
     "services.workspace_move.jobs",  # workspace_move.export_sweep (Wave 2c)
     "services.product_purge",  # products.purge_closed (PRD-274 Wave 5c)
     "services.rooms.ask_jobs",  # room_ask.deliver (an ask delivered, its asker woken), room_ask.expire (PRD-289 W2)
+    "services.rooms.approval_followup",  # room_approval.followup (post-approval agent wake-up, #1805)
     "services.prompt_route_jobs",  # prompt_route.check, prompt_route.verdict (PRD-294 US-301, US-302)
     "core.services.prompt_test_runner",  # prompt_test.run (a stored prompt's Test, PRD-294 US-203)
     "services.harness_prompt_jobs",  # harness_prompt.tick, .draft, .propose (HARNESS and stored prompts, PRD-294 §4.7)

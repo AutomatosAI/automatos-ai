@@ -29,19 +29,25 @@ export interface ApprovalGrantResponse {
 
 export const approvalGrantsQueryKeys = {
   all: ['approval-grants'] as const,
-  list: (status?: string, kind?: string) =>
-    ['approval-grants', 'list', status ?? 'all', kind ?? 'all'] as const,
+  list: (status?: string, kind?: string, roomId?: string) =>
+    roomId
+      ? (['approval-grants', 'list', status ?? 'all', kind ?? 'all', roomId] as const)
+      : (['approval-grants', 'list', status ?? 'all', kind ?? 'all'] as const),
 }
 
 /** `enabled: false` skips the read (e.g. for a workspace role the server refuses). */
 export interface GrantsReadOptions {
   readonly enabled?: boolean
+  readonly roomId?: string
 }
 
-export function useApprovalGrants(status?: string, kind?: string, { enabled = true }: GrantsReadOptions = {}) {
+export function useApprovalGrants(status?: string, kind?: string, { enabled = true, roomId }: GrantsReadOptions = {}) {
   return useQuery<ApprovalGrantsResponse>({
-    queryKey: approvalGrantsQueryKeys.list(status, kind),
-    queryFn: () => apiClient.listApprovalGrants(status, kind),
+    queryKey: approvalGrantsQueryKeys.list(status, kind, roomId),
+    queryFn: () =>
+      roomId !== undefined
+        ? apiClient.listApprovalGrants(status, kind, roomId)
+        : apiClient.listApprovalGrants(status, kind),
     // Pending approvals are time-sensitive; keep them fresh without hammering.
     refetchInterval: 30_000,
     enabled,
