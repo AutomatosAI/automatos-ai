@@ -45,8 +45,15 @@ CARD_PROBE = "platform_prd299_card_probe"
 NO_GRANT = ("mcp:connect",)
 # Every key scope this wave could meet, and the one the route asks for.
 EVERY_SCOPE = ("mcp:connect", "agents:read", "tasks:read", "tasks:write", "documents:read", "documents:write",
-               "missions:read", "playbooks:read", "memory:read", "memory:write")
-WITHOUT_TASKS_READ = tuple(scope for scope in EVERY_SCOPE if scope != "tasks:read")
+               "missions:read", "playbooks:read", "memory:read", "memory:write", "deliverables:read")
+
+
+def _without(*scopes):
+    """EVERY_SCOPE less ``scopes``: a key that holds everything but a category's read scope."""
+    return tuple(scope for scope in EVERY_SCOPE if scope not in scopes)
+
+
+WITHOUT_TASKS_READ = _without("tasks:read")
 PRIVATE = "£42k"
 ORCHESTRATOR = Path(__file__).resolve().parents[1]
 

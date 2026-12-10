@@ -4,7 +4,7 @@
 allow it (``SCOPE_OF``) or the reason a key is never offered it (``EXCLUDED``). These tests hold that list
 equal to the REAL catalogue in both directions: a new action with no entry fails, and so does an entry for
 an action that is gone. They also hold the scope rule (D7), keep admin and super admin actions out (D9),
-and hold ``OFFERED`` to the categories opened so far: the board's reads, each a read.
+and hold ``OFFERED`` to reads, each category's tuple to the actions its own scope opens.
 
 Loads the catalogue as tests/test_prd143_manifest_parity.py does: a fresh ``ActionRegistry`` filled by
 ``register_all_actions``, never the singleton, so no probe another test registers can reach it. Nothing here
@@ -19,6 +19,7 @@ import pytest
 from core.security.server_key_actions import (
     EXCLUDED,
     OFFERED,
+    OFFERED_BY_SCOPE,
     OFFERED_TASKS,
     READ_SUFFIX,
     REASONS,
@@ -95,12 +96,22 @@ def test_every_reason_is_from_the_closed_list():
     assert not unknown, f"reasons outside the closed list {sorted(REASONS)}: {unknown}"
 
 
-def test_offered_is_scoped_and_only_the_board_is_open_in_wave_1():
-    """What is offered comes only from SCOPE_OF; in wave 1 that is the board's reads alone (US-103)."""
+def test_each_categorys_offered_tuple_holds_only_the_actions_its_scope_opens():
+    """What is offered comes only from SCOPE_OF, and each category's tuple holds only the actions its one
+    scope opens, sorted and with no repeats: opening a category never widens another."""
     assert OFFERED <= set(SCOPE_OF), f"offered actions with no scope: {sorted(OFFERED - set(SCOPE_OF))}"
-    assert OFFERED == frozenset(OFFERED_TASKS) == frozenset(
-        {"platform_board_snapshot", "platform_board_summary", "platform_get_task", "platform_list_tasks"})
-    assert {SCOPE_OF[name] for name in OFFERED} == {"tasks:read"}
+    assert frozenset(name for names in OFFERED_BY_SCOPE.values() for name in names) == OFFERED
+    for scope, names in OFFERED_BY_SCOPE.items():
+        assert scope.endswith(READ_SUFFIX), f"{scope}: wave 1 opens reads alone"
+        assert list(names) == sorted(set(names)), f"{scope}: its tuple is not sorted, or repeats a name"
+        strangers = sorted(name for name in names if SCOPE_OF.get(name) != scope)
+        assert not strangers, f"{scope}: offered actions SCOPE_OF gives another scope, or none: {strangers}"
+
+
+def test_the_board_offers_its_reads_and_not_the_wait():
+    """US-103: the four board reads; platform_wait_for_task keeps its scope and is not offered."""
+    assert OFFERED_TASKS == (
+        "platform_board_snapshot", "platform_board_summary", "platform_get_task", "platform_list_tasks")
     assert "platform_wait_for_task" in SCOPE_OF and "platform_wait_for_task" not in OFFERED
 
 

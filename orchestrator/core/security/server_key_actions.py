@@ -8,9 +8,8 @@ has exactly one entry here:
   (write, internal_write, external_write and destructive alike);
 - ``EXCLUDED``: an action a key is never offered, with its reason from the closed list ``REASONS``.
 
-``OFFERED`` is the actions a key may call today: the union of one tuple per category, opened one category at
-a time and only from ``SCOPE_OF``. The board's reads (``tasks:read``) are open; the other categories' tuples
-are empty.
+``OFFERED`` is the actions a key may call today: the union of one tuple per category
+(``OFFERED_BY_SCOPE``), opened one category at a time and only from ``SCOPE_OF``.
 
 orchestrator/tests/test_prd299_w1_action_list.py holds this list equal to the registry in both directions, so
 a new action with no entry fails CI, and so does an entry for an action that is gone. A built-in module's
@@ -22,7 +21,7 @@ Pure data: this file imports nothing from the app, as ``core.security.widget_sco
 from __future__ import annotations
 
 from types import MappingProxyType
-from typing import FrozenSet, Mapping
+from typing import FrozenSet, Mapping, Tuple
 
 # The closed list of reasons (PRD-299 section 5.7). The route list adds its own reasons for routes.
 A_PERSON_ONLY = "a-person-only"
@@ -347,12 +346,16 @@ OFFERED_DOCUMENTS = ()
 OFFERED_DELIVERABLES = ()
 OFFERED_MEMORY = ()
 
-OFFERED: FrozenSet[str] = frozenset(
-    OFFERED_TASKS
-    + OFFERED_AGENTS
-    + OFFERED_PLAYBOOKS
-    + OFFERED_MISSIONS
-    + OFFERED_DOCUMENTS
-    + OFFERED_DELIVERABLES
-    + OFFERED_MEMORY
-)
+# Each category's tuple under the one scope that opens it. A tuple holds only actions SCOPE_OF gives that
+# scope (orchestrator/tests/test_prd299_w1_action_list.py), so opening a category never widens another.
+OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
+    "tasks:read": OFFERED_TASKS,
+    "agents:read": OFFERED_AGENTS,
+    "playbooks:read": OFFERED_PLAYBOOKS,
+    "missions:read": OFFERED_MISSIONS,
+    "documents:read": OFFERED_DOCUMENTS,
+    "deliverables:read": OFFERED_DELIVERABLES,
+    "memory:read": OFFERED_MEMORY,
+})
+
+OFFERED: FrozenSet[str] = frozenset(name for names in OFFERED_BY_SCOPE.values() for name in names)
