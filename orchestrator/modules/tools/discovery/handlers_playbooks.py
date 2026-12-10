@@ -4,6 +4,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
+from core.playbook_review_gate import stored_answer
 from modules.tools.discovery.card_numbers import names_the_run_cards, says_the_run_card
 from modules.tools.discovery.playbook_run_results import gives_the_runs_results
 from modules.tools.discovery.playbook_schedule_check import checks_the_schedule
@@ -900,7 +901,7 @@ async def get_playbook_execution(db: Session, workspace_id: UUID, params: Dict[s
         step_summaries = []
         for i, step in enumerate(execution.step_results or []):
             if isinstance(step, dict):
-                output = str(step.get("output", step.get("result", "")))[:200]
+                output = str(stored_answer(step) or step.get("result", ""))[:200]
                 step_summaries.append({
                     "step": i,
                     "status": step.get("status", "unknown"),

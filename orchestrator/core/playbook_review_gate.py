@@ -75,6 +75,10 @@ NO_TARGET = "no_target"
 REVIEW_KEY = "review"
 REVIEW_ROUND_KEY = "review_round"
 RECORD_KEYS = (REVIEW_ROUND_KEY, REVIEW_KEY)
+# Where a stored step result keeps the step's answer, in the order read: a compact
+# result keeps its first characters as ``output_preview``; a result stored as the
+# run built it (a skipped step's) keeps ``output``.
+STORED_ANSWER_KEYS = ("output_preview", "output")
 
 _SEPARATORS = re.compile(r"[\s\-]+")
 _EMPTY_FENCE = re.compile(r"```[A-Za-z0-9_-]*\s*```")
@@ -513,3 +517,13 @@ def result_shown(step_results: Any, is_step: Callable[[Any], bool]) -> Optional[
     a review gate ran steps again, else the first with that order, as before."""
     shown = latest_per_step(step_results) if isinstance(step_results, list) else []
     return next((r for r in shown if isinstance(r, dict) and is_step(r.get("order"))), None)
+
+
+def stored_answer(step_result: Any) -> str:
+    """The answer a stored step result carries, as text: its ``output_preview``,
+    else its ``output``, else "". A run stores compact results, which keep only
+    the preview; a reader that asked for ``output`` found nothing for every
+    completed step."""
+    if not isinstance(step_result, dict):
+        return ""
+    return next((str(step_result[key]) for key in STORED_ANSWER_KEYS if step_result.get(key)), "")
