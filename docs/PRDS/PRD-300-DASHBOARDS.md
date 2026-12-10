@@ -183,7 +183,8 @@ A feed is `{source, shape, every?}` under a key (a lower-case letter, then up to
 
 - **Core's named reads** are a closed list in code: `activity.stats`, `board.stats`, `needs_you`, `schedule`, `agent_reports`, `cost.tracker`, `agent.performance`, `playbook.metrics`. Each calls what its route calls and asks for the permission its route asks for **[I]**.
 - **Only a tool feed is stored.** The other two are read with the viewer's own access each time, so nothing one person may not see is kept for another.
-- **A tool feed must only read.** No stored flag says so, so core reads the action's name: it must hold a read word (`READ_WORDS`), and no word of an act that leaves the workspace or changes something (the D7 lists, and a list of change verbs: create, update, delete, remove, add, set, cancel, archive, move, merge, close, write, upload, invite, approve and their like). The action must also be off the Composio deny list, belong to an app the workspace has connected, be in the action cache, and take the given parameters by its cached input schema. All of this is checked when a version is saved and again before every run.
+- **A tool feed must only read.** No stored flag says so, so core reads the action's name, word by word. It must hold a read word (get, list, fetch, search, find, retrieve, read, lookup, count) and no verb that changes or sends something (a closed list: create, update, delete, remove, replace, upsert, send, insert, write, modify, edit, patch, cancel, archive, merge, upload, invite, approve, publish, purchase, buy, pay, add, set). A name that says both, such as `GET_OR_CREATE`, is refused. A noun does not refuse a name: `LIST_ORDERS` and `LIST_CHARGES` read. The lists core's send rules use (`send_words.py`) hold such nouns on purpose, so this rule has its own list of verbs.
+- **The action must also** be off the Composio deny list, belong to an app the workspace has connected, be in the action cache, and take the given parameters by its cached input schema. All of this, and the read rule, is checked when a version is saved and again before every run.
 - **A parameter may be a time word:** `{"time": "now" | "start_of_day" | "start_of_week" | "start_of_month", "offset_days"?: n, "as"?: "iso" | "date" | "unix"}`, resolved at each run. A week starts on Monday. Times are UTC **[I]**.
 - **`every`** is 300 to 86,400 seconds, 3,600 when left out. Only a tool feed has one.
 
@@ -376,7 +377,7 @@ No permission key is added or changed. No money is spent: a Composio call is not
 | D3 | Checking | Google's `a2ui-core`, pinned to one version. The renderer in Studio and the one on the phone are chosen in their own waves |
 | D4 | When module pages move | In Wave 2, with the browser, as one change. Wave 1 builds and proves the converter. The other way is to move them in Wave 1 on today's renderer |
 | D5 | Who makes a dashboard | A workspace manager. The audience is managers, or everyone in the workspace |
-| D6 | Read-only | By the action's name and the deny list, at save and at every run (§5.5) |
+| D6 | Read-only | By the action's name (a read word, and none of a closed list of verbs that change or send) and the deny list, at save and at every run (§5.5) |
 | D7 | Values and models | No value from a connected app reaches a model. Auto sees structure only |
 | D8 | What is stored | Only a tool feed's shaped data. Core's numbers and module records are read at view time as the viewer |
 | D9 | Which tools a feed can run **[?]** | Composio actions in Wave 1. MCP servers and partner packs have no way to run without an agent today, so a feed over them is its own step. On an install where Composio is off, a tool feed answers `unavailable` until then |
