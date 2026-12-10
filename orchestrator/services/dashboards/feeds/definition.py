@@ -61,8 +61,9 @@ UNKNOWN_KEY = "The feed '{key}' has the key {name}, which a feed does not have: 
 MISSING_KEY = "The feed '{key}' has no {name}: every feed has a source and a shape."
 SOURCE_NOT_AN_OBJECT = "The source of the feed '{key}' is not an object."
 UNKNOWN_KIND = "The source of the feed '{key}' has the kind {kind}: use automatos, module or tool."
-UNKNOWN_SOURCE_KEY = "The source of the feed '{key}' has the key {name}, which a {kind} source does not have."
-MISSING_SOURCE_KEY = "The source of the feed '{key}' has no {name}, which a {kind} source needs."
+UNKNOWN_SOURCE_KEY = ("The source of the feed '{key}' has the key {name}, which a source of the kind {kind} does not "
+                      "have.")
+MISSING_SOURCE_KEY = "The source of the feed '{key}' has no {name}, which a source of the kind {kind} needs."
 BAD_READ = "The feed '{key}' names the read {value}: name one of core's reads, as the sources list gives them."
 BAD_READ_PARAMS = "The parameters of the feed '{key}' are not an object of text values, as core's reads take."
 BAD_MODULE = "The feed '{key}' names the module {value}, which is not a module id (<namespace>.<slug>)."
@@ -157,7 +158,7 @@ def _tool_source(key: str, source: Mapping[str, Any]) -> Dict[str, Any]:
     if not isinstance(action, str) or ACTION_NAME.fullmatch(action) is None:
         raise _refused(BAD_ACTION, key, value=shown(action))
     try:
-        params = checked_params(source.get("params"), where=where_of(key))
+        params = checked_params(_given(source, "params"), where=where_of(key))
     except ShapeRefused as refused:
         raise FeedRefused(refused.message) from None
     return {"kind": KIND_TOOL, "app": app.upper(), "action": action.upper(), "params": params}
