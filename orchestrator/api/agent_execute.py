@@ -22,6 +22,8 @@ the key's workspace's, and its ticket says a key filed it.
 ``agent_id`` is the agent's integer id or its public id (``agents.public_id``, a UUID: the id a product's
 workspace answer names its agents by). A public id is resolved within the caller's workspace
 (``core.utils.agent_resolver``); one no agent of that workspace carries gets an unknown integer's answer.
+Whichever id the path names, the answer (a replay's too) names the agent both ways: ``agent_id``, the integer, and
+``agent_public_id``, its public id as text or null when the agent carries none (PRD-274 decision 37).
 
 A plain ``def``: FastAPI runs it in its threadpool, off the event loop.
 """
@@ -121,6 +123,7 @@ def execute_agent(agent_id: Union[int, UUID], body: AgentRunRequest, response: R
     """Files the run as a ticket assigned to the agent and answers with its id; the board runs it.
     A repeat of a request with the same ``Idempotency-Key`` answers with the run it started."""
     from api.board_task_create import file_ticket, new_ticket_columns
+    from core.utils.agent_resolver import public_id_text
 
     _checked_input(body.input)
     key = _checked_key(idempotency_key)
@@ -140,12 +143,16 @@ def execute_agent(agent_id: Union[int, UUID], body: AgentRunRequest, response: R
         if earlier is None:
             raise
         return _replayed(db, earlier, agent_pk, body, response)
-    return _answer(task, agent.name, body.callback_url)
+    return _answer(task, agent.name, public_id_text(agent.public_id), body.callback_url)
 
 
-def _answer(task: Any, agent_name: str, callback_url: Optional[str]) -> Dict[str, Any]:
-    return {"task_id": task.id, "agent_id": task.assigned_agent_id, "agent_name": agent_name, "status": task.status,
-            "task_url": TASK_ROUTE.format(task_id=task.id), "callback_url": callback_url}
+def _answer(task: Any, agent_name: Optional[str], agent_public_id: Optional[str],
+            callback_url: Optional[str]) -> Dict[str, Any]:
+    """The run's answer. ``agent_id`` is the agent's integer id; ``agent_public_id`` its public id as text, the
+    id a product names it by, or None when the agent carries none (PRD-274 decision 37)."""
+    return {"task_id": task.id, "agent_id": task.assigned_agent_id, "agent_public_id": agent_public_id,
+            "agent_name": agent_name, "status": task.status, "task_url": TASK_ROUTE.format(task_id=task.id),
+            "callback_url": callback_url}
 
 
 def _checked_input(text: str) -> None:
@@ -191,6 +198,7 @@ def _replayed(db: Session, task: Any, agent_id: Optional[int], body: AgentRunReq
     is the resolved integer id, so a retry by public id matches the run it started; None matches no run."""
     from core.models import Agent
     from core.models.run_callbacks import RunCallback
+    from core.utils.agent_resolver import public_id_of_agent
 
     callback = db.query(RunCallback.url).filter(RunCallback.task_id == task.id).scalar()
     if (task.assigned_agent_id, task.raw_prompt, callback) != (agent_id, body.input, body.callback_url):
@@ -199,7 +207,8 @@ def _replayed(db: Session, task: Any, agent_id: Optional[int], body: AgentRunReq
     response.status_code = status.HTTP_200_OK
     response.headers[REPLAYED_HEADER] = "true"
     agent_name = db.query(Agent.name).filter(Agent.id == task.assigned_agent_id).scalar()
-    return {**_answer(task, agent_name, callback), "replayed": True}
+    public_id = public_id_of_agent(db, task.assigned_agent_id, task.workspace_id)
+    return {**_answer(task, agent_name, public_id, callback), "replayed": True}
 
 
 def _callback(workspace_id: Any, url: Optional[str]) -> Optional[Callable[[Session, Any], None]]:
