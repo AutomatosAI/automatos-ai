@@ -321,6 +321,35 @@ def _still_working_with(
     ]
 
 
+def _upsert_crew_row(
+    db: Session,
+    workspace: Any,
+    kind: Any,
+    existing: Optional[WorkspaceRoomKindCrew],
+    clean_ids: Sequence[int],
+    effective_auto: bool,
+    actor_user_id: Optional[int],
+) -> None:
+    if existing is None:
+        db.add(
+            WorkspaceRoomKindCrew(
+                workspace_id=workspace,
+                room_kind=kind.kind,
+                agent_ids=list(clean_ids),
+                include_auto=effective_auto,
+                suggested_agents=list(kind.agents),
+                suggested_auto=bool(kind.auto),
+                updated_by=actor_user_id,
+            )
+        )
+        return
+    existing.agent_ids = list(clean_ids)
+    existing.include_auto = effective_auto
+    existing.suggested_agents = list(kind.agents)
+    existing.suggested_auto = bool(kind.auto)
+    existing.updated_by = actor_user_id
+
+
 def set_kind_crew(
     db: Session,
     workspace_id: Any,
@@ -353,26 +382,7 @@ def set_kind_crew(
 
     granted_agent_ids = _apply_module_grants(kind.module_id, to_grant)
     revoked_agent_ids = _apply_module_revokes(db, workspace, kind.module_id, revoke_module_agent_ids, chosen_id_set)
-
-    if existing is None:
-        db.add(
-            WorkspaceRoomKindCrew(
-                workspace_id=workspace,
-                room_kind=kind.kind,
-                agent_ids=list(clean_ids),
-                include_auto=effective_auto,
-                suggested_agents=list(kind.agents),
-                suggested_auto=bool(kind.auto),
-                updated_by=actor_user_id,
-            )
-        )
-    else:
-        existing.agent_ids = list(clean_ids)
-        existing.include_auto = effective_auto
-        existing.suggested_agents = list(kind.agents)
-        existing.suggested_auto = bool(kind.auto)
-        existing.updated_by = actor_user_id
-
+    _upsert_crew_row(db, workspace, kind, existing, clean_ids, effective_auto, actor_user_id)
     db.commit()
 
     removed_ids = [aid for aid in prev_ids if aid not in chosen_id_set]
