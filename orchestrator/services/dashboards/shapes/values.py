@@ -22,6 +22,7 @@ Number = Union[int, float]
 
 DECIMALS = 6
 TEXT_MAX_CHARS = 500
+NUL = "\x00"  # a NUL character: Postgres JSONB cannot store one
 # Longer text is not read as a number or a date: it is not one, and a very long run of digits is slow to convert.
 NUMBER_TEXT_MAX_CHARS = 64
 DATE_TEXT_MAX_CHARS = 64
@@ -102,9 +103,10 @@ def as_utc(moment: datetime) -> datetime:
 
 
 def key_text(value: Any) -> Optional[str]:
-    """``value`` as a group's key (module docstring), cut at ``TEXT_MAX_CHARS``; None when it has none."""
+    """``value`` as a group's key (module docstring), cut at ``TEXT_MAX_CHARS``, without NUL characters (which
+    the stored JSON cannot hold); None when it has none."""
     if isinstance(value, str):
-        return value[:TEXT_MAX_CHARS]
+        return value.replace(NUL, "")[:TEXT_MAX_CHARS]
     if isinstance(value, bool):
         return TRUE_TEXT if value else FALSE_TEXT
     if isinstance(value, int):
@@ -115,10 +117,11 @@ def key_text(value: Any) -> Optional[str]:
 
 
 def cell_of(value: Any) -> Any:
-    """``value`` as a table's cell: text cut at ``TEXT_MAX_CHARS``, a number, a boolean, or nothing for anything
-    else (an object, a list, a float that is not finite)."""
+    """``value`` as a table's cell: text cut at ``TEXT_MAX_CHARS`` and without NUL characters (which the stored
+    JSON cannot hold), a number, a boolean, or nothing for anything else (an object, a list, a float that is not
+    finite)."""
     if isinstance(value, str):
-        return value[:TEXT_MAX_CHARS]
+        return value.replace(NUL, "")[:TEXT_MAX_CHARS]
     if isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):

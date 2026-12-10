@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 import pytest
 
 from services.dashboards.shapes.apply import SHAPED_MAX_BYTES, apply_shape, rows_of
+from services.dashboards.shapes.values import cell_of, key_text
 from services.dashboards.shapes.errors import ShapeRefused
 
 NOW = datetime(2026, 12, 10, 15, 30, tzinfo=timezone.utc)
@@ -415,3 +416,11 @@ def test_nothing_given_is_changed():
     apply_shape(shape, answer, now=NOW)
 
     assert answer == ANSWER and shape == shape_before
+
+
+def test_a_nul_character_from_an_app_never_reaches_a_cell_or_a_key():
+    # Postgres JSONB cannot store a NUL, so a stored feed with one would fail to save.
+    assert cell_of("Acme\x00 Ltd") == "Acme Ltd" and key_text("Acme\x00 Ltd") == "Acme Ltd"
+    shape = {"kind": "table", "rows": "/rows", "columns": [{"key": "name", "field": "/name"}], "limit": 5}
+    data = apply_shape(shape, {"rows": [{"name": "a\x00b"}]}, now=NOW)
+    assert data == {"rows": [{"name": "ab"}], "total": 1}
