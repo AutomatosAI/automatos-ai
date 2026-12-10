@@ -101,7 +101,6 @@ STEPS_MAX = 50
 REVIEW_GATE_KEY = "review_gate"
 REVIEW_GATE_SEND_BACK_TO = "send_back_to"
 REVIEW_GATE_MAX_LOOPS = "max_loops"
-REVIEW_GATE_KEYS = (REVIEW_GATE_SEND_BACK_TO, REVIEW_GATE_MAX_LOOPS)
 REVIEW_LOOPS_MIN = 1
 REVIEW_LOOPS_MAX = 5
 STEP_KEYS = ("step_id", "order", "type", "prompt_template", "output_key", "error_handling", "pass_to",

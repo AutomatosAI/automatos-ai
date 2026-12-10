@@ -231,6 +231,7 @@ One thing spends money: a gate makes a run repeat steps. The repeat is bounded b
 | D10 | No setting, no flag, no migration. The gate is opt-in per step. | Author |
 | D11 | The executor adds the verdict instruction to the gate step's prompt. | Author |
 | D12 | On a gate step a readable verdict outranks the owner-question wording checks; an explicit ask still wins. | Author |
+| D13 | A step's gate travels in a Marketplace bundle, as an optional step key; the bundle schema number stays 1 (section 6). | Owner, 10 Dec 2026 |
 
 ---
 

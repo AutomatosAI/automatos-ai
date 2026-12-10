@@ -104,7 +104,7 @@ def test_the_formats_gate_names_and_bounds_are_cores():
     assert schema.REVIEW_GATE_KEY == core_gate.REVIEW_GATE_KEY and schema.REVIEW_GATE_KEY in schema.STEP_KEYS
     assert (schema.REVIEW_GATE_SEND_BACK_TO, schema.REVIEW_GATE_MAX_LOOPS) == (core_gate.SEND_BACK_TO,
                                                                                 core_gate.MAX_LOOPS)
-    assert frozenset(schema.REVIEW_GATE_KEYS) == frozenset(spec["fields"]) == core_gate.GATE_FIELDS
+    assert frozenset(spec["fields"]) == core_gate.GATE_FIELDS
     assert spec["required"] == frozenset({core_gate.SEND_BACK_TO})
     assert (schema.REVIEW_LOOPS_MIN, schema.REVIEW_LOOPS_MAX) == (core_gate.MIN_LOOPS, core_gate.MAX_LOOPS_CAP)
     assert (loops["min"], loops["max"], loops["integer"]) == (core_gate.MIN_LOOPS, core_gate.MAX_LOOPS_CAP, True)
