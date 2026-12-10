@@ -90,8 +90,9 @@ def _configuration_with_runtime(configuration) -> dict:
     what makes the card able to say so, and the owner able to change it.
     """
     from core.cli_runtime import CONFIG_RUNTIME_KEY, RUNTIME_API, RUNTIME_KINDS
+    from services.module_host.agent_modules import without_workspace_modules
 
-    config = dict(configuration or {})
+    config = dict(without_workspace_modules(configuration) or {})
     raw = config.get(CONFIG_RUNTIME_KEY)
     kind = raw.strip().lower() if isinstance(raw, str) else ""
     config[CONFIG_RUNTIME_KEY] = kind if kind in RUNTIME_KINDS else RUNTIME_API
@@ -135,18 +136,12 @@ def clone_agent_to_workspace(
     from core.models.core import Agent
     from services.agent_install_model import installed_agent
     from services.agent_quota import require_agent_room
-    from services.module_host.agent_modules import without_workspace_modules
 
     require_agent_room(db, workspace_id)
     # The copy's model: the template's where this workspace can choose it, else its fallback or the
     # workspace's default; a session template becomes ordinary where session mode is off (US-404).
-    # Strip workspace-specific module grants so an installed agent starts without unchecked grants (PRD-297 §5.1).
-    given = installed_agent(
-        db,
-        workspace_id,
-        marketplace_agent,
-        _configuration_with_runtime(without_workspace_modules(marketplace_agent.configuration)),
-    )
+    given = installed_agent(db, workspace_id, marketplace_agent,
+                            _configuration_with_runtime(marketplace_agent.configuration))
 
     # Name collision check
     name_exists = db.query(Agent).filter(
