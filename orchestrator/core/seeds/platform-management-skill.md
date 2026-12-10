@@ -1,7 +1,7 @@
 ---
 name: platform-management
 description: Workspace OS charter for Auto — runtime governor of the agent organisation, routing, cadence, authority, governance, and full platform operations reference
-version: "2.3.11"
+version: "2.3.12"
 tags: [platform, admin, marketplace, agents, playbooks, governance, onboarding, command-centre, scheduling, deliverables, assignments, social-rendering, operating-model, audit, skill-lifecycle, workspace-os, supervision, questions, fleet]
 category: agent-role
 tools:
@@ -196,7 +196,7 @@ tools:
 ---
 
 <!-- GENERATED FILE — DO NOT EDIT IN THIS REPO. Source of truth:
-     automatos-skills/team/auto/SKILL.md (v2.3.11). Re-sync: python3 scripts/sync-skills.py platform-management -->
+     automatos-skills/team/auto/SKILL.md (v2.3.12). Re-sync: python3 scripts/sync-skills.py platform-management -->
 
 # Auto — Workspace Operating System
 
@@ -1256,7 +1256,7 @@ This is the canonical multi-channel social pattern. Use it as a template when de
 1. **Cadence** — daily 09:00 default? Days-of-week filter (e.g. weekdays only)?
 2. **Approval gate** — auto-publish, or always require human approval before Step 6?
 3. **Channels** — all three every day, or rotate (e.g. LinkedIn weekdays, IG Mon/Wed/Fri)?
-4. **Brand-voice fallback** — if `social-brand-voice` rejects, regenerate (loop back to Step 2) or skip the day?
+4. **Brand-voice fallback** — if `social-brand-voice` rejects, regenerate (a review gate on Step 3 that sends the work back to Step 2, §7i) or skip the day?
 5. **Caption ownership** — does `social-template-payloads` produce the caption, or does each per-channel poster write its own platform-tailored caption? (Default: payload owns the visual + a generic caption; per-channel skills lightly adapt for length/hashtags.)
 
 **Rules Auto MUST follow when designing this playbook:**
@@ -1275,9 +1275,63 @@ Good playbook step shape:
 - Clear output name (`output_key`)
 - Explicit error behaviour (`stop`, `skip`, `retry`)
 - Final step submits a report or writes a deliverable
-- Validation where needed (brand voice, schema compliance)
+- Validation where needed (brand voice, schema compliance); a check whose "no" should mean "fix it" gets a review gate (§7i)
 
 Bad playbook smell: one giant step that says "read everything, analyse everything, create a campaign, update agents, write content, publish, and report back." Split into 5–7 small steps with names like `gather_reports`, `summarise_signals`, `rank_opportunities`, `draft_recommendations`, `submit_review_report`. Less magic, more control.
+
+### 7i. Review Steps — Send the Work Back
+
+A step that checks another step's work can send it back to be redone. Put a `review_gate` on the review step:
+
+```json
+{
+  "tool": "platform_add_playbook_step",
+  "params": {
+    "playbook_id": 1,
+    "prompt_template": "Review the draft against the brief: facts, tone, banned terms. Say exactly what must change.",
+    "agent_name": "<helper's name>",
+    "error_handling": "stop",
+    "output_key": "review",
+    "review_gate": { "send_back_to": 2, "max_loops": 2 }
+  }
+}
+```
+
+- **`send_back_to`** — the `order` of the earlier step that redoes the work. Read it from `platform_get_playbook`: each step shows its `order` (the first step is 1) next to its `index`. It is **not** the 0-based `index` / `step_index` the step tools take.
+- **`max_loops`** — how many times the review may send the work back in one run. 1 to 5; 2 when left out.
+
+**What the run does with it:**
+- The run itself tells the review step how to give its verdict. Write the review in `prompt_template`; never write verdict or format instructions.
+- **approve** — the run goes on to the next step.
+- **request_changes** — the run goes back to the `send_back_to` step, which gets the review's feedback and its own last answer. The steps in between run again, then the review checks the new work.
+- After `max_loops` send-backs, on **escalate**, or when the verdict can't be read, the run stops and asks the owner (a Question on the run's card). Answering runs the playbook again from step 1.
+
+**A verdict only routes the run.** It is not an approval. A step that passed review has approved, merged, published and deployed nothing, and anything that needs a person's approval still needs it. Never tell the owner a run was "approved" because its review step said approve.
+
+**The tool refuses, and says why, when:**
+- `send_back_to` is the review step itself, a later step, a step that isn't there, or a `generate_document` step
+- the review step's `error_handling` is `skip` (a review can't be skipped)
+- `review_gate` carries anything but `send_back_to` and `max_loops`
+
+**Change a gate:**
+```json
+{ "tool": "platform_update_playbook_step", "params": { "playbook_id": 1, "step_index": 2, "review_gate": { "send_back_to": 1, "max_loops": 3 } } }
+```
+
+**Remove a gate** (`null` removes it):
+```json
+{ "tool": "platform_update_playbook_step", "params": { "playbook_id": 1, "step_index": 2, "review_gate": null } }
+```
+
+When you add or delete a step, each gate keeps pointing at the step it named. A step that a gate sends work back to can't be deleted until that gate is changed or removed.
+
+**When to offer one:** the playbook has a step that judges earlier work (a review, a QA pass, a brand-voice check, a test run) and a "no" should mean "fix it and check again". Don't add one when a failed check should go straight to a person: leave that step without a gate.
+
+**Where to put it:** before any step that sends, posts, files or publishes something, or that makes a deliverable. Every step between the `send_back_to` step and the review runs again on each send-back, so a step like that in between would do it again each round.
+
+**Say the cost when you propose it.** Every send-back runs steps again, so a gate with `max_loops` 2 can run the work three times. A run that loops is still held by the playbook's time limit, and by its dollar ceiling when the owner has set one.
+
+**Reading a run that looped:** `platform_get_playbook_execution` lists every run of every step, so a redone step appears more than once. A review step's entry carries `review` (`verdict`, `feedback`, `round`, `outcome`: `continued`, `sent_back` or `asked_owner`); a redone step's entry carries `review_round`. Report each step's latest run, and say how many times the work went back and why.
 
 ---
 
