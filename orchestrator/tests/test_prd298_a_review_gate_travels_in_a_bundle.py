@@ -14,7 +14,10 @@ bounds) and, optionally, ``max_loops`` (a whole number from 1 to 5). Proven here
   carries a stored gate unchanged, never writes ``review_gate`` for a step that has none (or a null one), and
   the bundle it makes passes the validator;
 * the import (``import_playbooks``) stores the gate on its step, and a bundle whose gate names a step that does
-  not run before it is refused with the model check's reason and writes nothing (on Postgres, rolled back).
+  not run before it is refused with the model check's reason and writes nothing (on Postgres, rolled back);
+* the install preview (``disclosure.step_of``) shows a step's gate as the run reads it, ``reviewGate``
+  {sendBackTo, maxLoops} (2 loops when the gate names none), and no ``reviewGate`` key on a step that runs none
+  (no gate, a null one, or a document step).
 """
 from __future__ import annotations
 
@@ -30,6 +33,7 @@ from core import playbook_review_gate as core_gate
 from core.models.core import WorkflowTemplate
 from services.marketplace_bundles import schema
 from services.marketplace_bundles.canonical import revision_of
+from services.marketplace_bundles.disclosure import step_of
 from services.marketplace_bundles.export_playbooks import playbook_body
 from services.marketplace_bundles.import_playbooks import (
     playbook_fields, resolved_parts, template_id_of, upsert_playbook, validation_problem,
@@ -207,3 +211,36 @@ def test_a_gate_naming_no_earlier_step_is_refused_and_writes_nothing(db, caplog)
     assert held.count() == 0
     refusals = [record.getMessage() for record in caplog.records if record.name == IMPORT_LOGGER]
     assert any("review_gate" in message and "names this step or a later one" in message for message in refusals)
+
+
+# --------------------------------------------------------------------------- the install preview
+
+
+def _review_step(extra: Dict[str, Any]) -> Dict[str, Any]:
+    """A stored review step with ``extra`` added (its gate, a type, or nothing)."""
+    return {"step_id": "review", "order": 2, "agent_name": "Test Reviewer", "prompt_template": "Review the draft.",
+            **extra}
+
+
+def test_the_install_preview_shows_a_steps_gate():
+    step = _review_step({"review_gate": {"send_back_to": 1, "max_loops": 3}})
+    assert step_of(step) == {
+        "order": 2, "helper": "Test Reviewer", "needsHelper": False, "prompt": "Review the draft.",
+        "reviewGate": {"sendBackTo": 1, "maxLoops": 3},
+    }
+    assert step["review_gate"] == {"send_back_to": 1, "max_loops": 3}  # the stored step is untouched
+
+
+def test_the_install_preview_shows_the_runs_default_loops():
+    shown = step_of(_review_step({"review_gate": {"send_back_to": 1}}))
+    assert core_gate.DEFAULT_MAX_LOOPS == 2
+    assert shown["reviewGate"] == {"sendBackTo": 1, "maxLoops": 2}
+
+
+@pytest.mark.parametrize("extra", [
+    {},
+    {"review_gate": None},
+    {"type": "generate_document", "review_gate": {"send_back_to": 1, "max_loops": 3}},
+], ids=["no gate", "a null gate", "a document step"])
+def test_the_install_preview_shows_no_gate_for_a_step_that_runs_none(extra):
+    assert "reviewGate" not in step_of(_review_step(extra))

@@ -63,6 +63,11 @@ export interface PlaybookStep {
   helper: string | null
   needsHelper: boolean
   prompt: string | null
+  /**
+   * PRD-298: present only on a step that runs a review gate. It can send the work back to the step of order
+   * `sendBackTo` to be redone, at most `maxLoops` times (1-5, as the run reads it), then the run asks the owner.
+   */
+  reviewGate?: { sendBackTo: number; maxLoops: number }
 }
 
 export interface PlaybookDisclosure extends DisclosureHeader {

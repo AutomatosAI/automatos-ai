@@ -17,7 +17,9 @@ and its kind's part:
   know needs one); ``skills`` [{name, here}] and ``plugins`` [{slug, here}]: the row's own, then the ones
   the mapping records as not found here;
 * playbook: ``steps`` [{order, helper, needsHelper, prompt}] as stored (a helper not found is named, with
-  needsHelper), ``agents`` (the agents its install adds, by name) and ``apps``;
+  needsHelper), plus ``reviewGate`` {sendBackTo, maxLoops} on a step that runs a review gate (PRD-298, read by
+  ``core.playbook_review_gate.gate_of``: no key on a step without one), ``agents`` (the agents its install adds,
+  by name) and ``apps``;
 * package: ``members`` [{type, name, here}] (``here``: its local reference still answers what
   ``install_package`` installs), ``connects`` [{app, optional, note}] (its setup's required connections), and
   its agent members' prompts (``agents`` [{name, prompt}]) and Playbook members' sizes (``playbooks``
@@ -44,6 +46,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.models.core import Agent, Skill, WorkflowTemplate, agent_skills
+from core.playbook_review_gate import MAX_LOOPS, SEND_BACK_TO, gate_of
 from core.models.marketplace_cloud import CLOUD_ITEM_KEYS, MarketplaceCloudItem
 from core.models.marketplace_packages import MarketplacePackage
 from core.models.marketplace_plugins import AgentAssignedPlugin, MarketplacePlugin, PluginSecurityScan
@@ -60,6 +63,8 @@ PACKAGE_ITEM, PLUGIN_ITEM = "package", "plugin"
 # A package member's types (marketplace_packages.MEMBER_TYPES) besides an agent and a Playbook.
 SKILL_MEMBER, PLUGIN_MEMBER, LLM_MEMBER, TOOL_MEMBER = "skill", "plugin", "llm", "tool"
 CUSTOM_PROMPT, PERSONA_PROMPT = "custom", "persona"
+# A Playbook step's review gate as the disclosure names it (PRD-298), and its two fields.
+REVIEW_GATE, SEND_BACK_TO_SHOWN, MAX_LOOPS_SHOWN = "reviewGate", "sendBackTo", "maxLoops"
 INT_KEY_MAX = 2_147_483_647  # an INTEGER id: a larger key names no row
 INT_KEY_DIGITS = 10
 # A Cloud package's slug passed the bundle format's pattern, so a key off it names no Cloud package.
@@ -256,15 +261,20 @@ def playbook_disclosure(db: Session, key: str) -> Dict[str, Any]:
 
 def step_of(step: Mapping[str, Any]) -> Dict[str, Any]:
     """A stored step: its order, its helper's name (an agent found here, or the one it needs), whether that
-    helper is still needed, and its prompt."""
+    helper is still needed, and its prompt; and, only when it runs a review gate (PRD-298), ``reviewGate``
+    {sendBackTo, maxLoops} as the run reads it (``gate_of``), so a person sees it can send work back."""
     helper = step.get("agent_name")
     prompt = step.get("prompt_template")
-    return {
+    gate = gate_of(dict(step))
+    shown = {
         "order": step.get("order"),
         "helper": helper if isinstance(helper, str) else None,
         "needsHelper": bool(step.get("needs_helper")),
         "prompt": prompt if isinstance(prompt, str) else None,
     }
+    if gate is None:
+        return shown
+    return {**shown, REVIEW_GATE: {SEND_BACK_TO_SHOWN: gate[SEND_BACK_TO], MAX_LOOPS_SHOWN: gate[MAX_LOOPS]}}
 
 
 # --------------------------------------------------------------------------- a package
