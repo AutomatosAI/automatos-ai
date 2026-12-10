@@ -169,6 +169,39 @@ admin. The product's key calls find-or-create by external id, lists its workspac
 `purge_test_workspace.py`'s guarded purge as a service). Sub-tenant workspaces carry `settings.product_id` and are
 invisible to other products. Shopify becomes the first product record; its provisioner keeps its hooks.
 
+The product's own routes (`orchestrator/api/products.py`), each called with the product's key
+(`Authorization: Bearer ak_prod_…`), never a workspace's key or a person's session:
+
+- `POST /api/products/{product_id}/workspaces` finds or creates a customer's workspace by `external_id`: 201
+  when created, 200 when found. Both answers carry `workspace_id`, `name`, `external_id`, `api_key` (once),
+  `key_minted`, `agents_installed`, `is_new`, and `agents`: the roster's agents as they are in that workspace,
+  each as `{"id": "<public id>", "name": "…", "slug": "…"}`, oldest first: the workspace's agents that carry one of
+  the product's roster slugs (a slug is unique in a workspace). The id is the agent's public id (`agents.public_id`);
+  the slug is the roster's own name for the agent, the same in every workspace the product makes. A row without a
+  public id is left out of the answer and logged. Both routes a key starts an agent on take that public id:
+  `POST /api/agents/{id}/execute` (which takes the integer id as well) and the chat turn's `agentId`.
+- `GET /api/products/{product_id}/workspaces` lists the product's workspaces; `DELETE …/{workspace_id}` closes
+  one, and `POST …/{workspace_id}/restore` opens it again within its grace (decision 25).
+- `GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret` answers
+  `{"secret": "whsec_…"}`: the secret that workspace's run callbacks are signed with (§8-8), made on first use and
+  the same on every read until it is rotated. The secret is shared by design (decision 36): a workspace has one
+  signing secret, and the product that made the workspace reads it here with its own key. A member of that
+  workspace with `workspace:manage` (owner or admin) reads the same secret at `GET /api/v1/callbacks/signing-secret`
+  and can rotate it (`POST …/signing-secret/rotate`); a rotation leaves the product's stored copy stale until the
+  product reads it again. A product-made workspace is created with no member and no owner, but nothing stops one
+  being added later (decision 36 lists how). Since the product holds the secret, it can sign a callback as the
+  workspace: a callback receiver the product must not be able to sign for should not rely on a product-made
+  workspace's secret. A workspace
+  that is another product's, or closed, answers 404 with the body of an unknown one. Each read is written to the
+  owner workspace's audit log (`product.workspace_signing_secret_read`, with the caller's address and user agent),
+  never the secret itself, and that row is committed before the secret is answered: when it can't be written the
+  answer is 503 and carries no secret. The answer is sent with `Cache-Control: no-store`.
+
+Only the product's own key reaches these routes: it is checked against the product's stored hash
+(`services/products.product_for_key`), which no workspace key, public key or session token can match, and none of
+them rides the shared auth dependency (held by `tests/test_p2w2_authz_boundary_sweep.py`). The app-wide per-address
+request limit applies to them, as to any route outside the server-key lane. 404 while `PRODUCTS_ENABLED` is off.
+
 ### 5.2 Headless access: scoped server keys on named routes
 
 **Who else:** any SaaS embedding Automatos, partner backends, machine customers, client integrations.
@@ -263,7 +296,15 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
 ### Wave 1: headless access (built)
 
 - A real `POST /api/agents/{id}/execute`: the run is a board ticket assigned to the agent, answered at once with
-  its id (#1461), in place of the fixed response (§8-8).
+  its id (#1461), in place of the fixed response (§8-8). `{id}` is the agent's integer id or its public id
+  (`agents.public_id`), resolved within the caller's workspace; a public id of another workspace, or of none, is
+  answered as an unknown integer id is, and a retry by public id under an `Idempotency-Key` replays the run. Its `input` is at most `agent_runs.input_max_chars`
+  characters, a setting of the install (Settings → Limits, Advanced; environment twin `AGENT_RUN_INPUT_MAX_CHARS`):
+  20,000 unless set, held from 1,000 to 100,000 (`orchestrator/core/agent_run_input.py` says why). A longer input
+  is a 422 with the error type, message, location and context FastAPI gives a body field over its `max_length`,
+  naming the setting's number; it is never cut. Two things differ from FastAPI's own: the published schema shows
+  the ceiling (100,000) as `maxLength`, not the install's cap, and the error is raised once the rest of the body
+  is valid, so it is never listed together with another field's.
 - Signed completion callbacks with the run id: an https `callback_url`, checked against private addresses when the
   run is asked for and before every send, an HMAC-SHA256 signature with the workspace's rotatable signing secret,
   and three attempts (#1462).
@@ -534,6 +575,24 @@ Flagged in their PRs, for Gerard to confirm:
     pile up. Shopify's record sets it off: its re-provision is its key recovery.
 34. **A product's workspace sees only whether its work is paused**, never its owner's plan or balance (#1512).
     When the owner runs out of credits, all of the product's workspaces pause together.
+
+### Decided 10 Dec 2026 (Gerard)
+
+36. **A product-made workspace's callback signing secret is shared, by design.** A workspace has one signing secret.
+    The product that made the workspace reads it with its own key
+    (`GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret`, a permissions change
+    approved as such). A member of the workspace with `workspace:manage` (owner or admin) reads the same secret
+    through the member route and can rotate it; a rotation makes the product's stored copy stale until the product
+    reads it again. So anyone holding it can sign a callback as the workspace, the product included, and a callback
+    receiver the product must not be able to sign for should not rely on a product-made workspace's secret. The
+    member routes are unchanged.
+    *Members today:* a product-made workspace is created with no membership row and no owner
+    (`services/product_workspaces.py`), and the product's routes add none. Nothing refuses one later, and no path
+    that adds a membership checks `settings.product_id`: a platform super-admin may name any workspace and passes
+    its permission checks, so can invite a person to it (`POST /api/workspaces/{id}/team/invite`, the invitee
+    joining on accepting) or give it to a person waiting for a workspace (`POST /api/workspaces/{id}/team/waiting/
+    {user_id}`); an install's sign-in hook may set a membership in any workspace; and a member made admin may invite
+    others.
 
 ### Made while building, 16 Nov 2026 (approved by Gerard)
 

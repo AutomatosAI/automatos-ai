@@ -1,6 +1,6 @@
 # PRD-298: Playbooks — a review step can send the work back, a bounded number of times, then a person decides
 
-**Status:** Built and merged, 10 Dec 2026: Wave 1 (backend) in #1855, Wave 2 (Studio) in #1853, Wave 3 (Auto's guide) in the skills repository and in core's seeded copy. Not yet run against a real model or looked at in a browser. Open: gates in Marketplace bundles (§6) and D7. D1 and D2 in §7 are the owner's, given on 10 Dec 2026. D3 to D12 are the author's and stand unless the owner changes them. D7 is flagged for review.
+**Status:** Built and merged, 10 Dec 2026: Wave 1 (backend) in #1855, Wave 2 (Studio) in #1853, Wave 3 (Auto's guide) in the skills repository and in core's seeded copy. A step's gate travels in a Marketplace bundle and shows in the install preview (§6, D13), in the pull request that adds this sentence. Not yet run against a real model or looked at in a browser. Open: D7. D1, D2 and D13 in §7 are the owner's, given on 10 Dec 2026. D3 to D12 are the author's and stand unless the owner changes them. D7 is flagged for review.
 
 ---
 
@@ -211,7 +211,7 @@ None of the kinds AGENTS.md lists: no migration, no change to sign-in, permissio
 
 One thing spends money: a gate makes a run repeat steps. The repeat is bounded by `max_loops` on every run, by the total timeout on every run, and by the dollar ceiling where the Playbook sets one. A Playbook gets a gate only when someone adds it.
 
-**Open, for the maintainer: gates do not travel in Marketplace bundles.** A Playbook exported as a bundle keeps only the bundle format's step keys (`services/marketplace_bundles/schema.py` `STEP_KEYS`, `export_playbooks.py` `_step`), and `review_gate` is not one of them. So a Playbook with a gate that is published and then installed from a bundle arrives without the gate: its review step runs as an ordinary step and the run carries on whatever the review says. Carrying the gate means adding a key to the bundle format, which every install that reads bundles must accept, so it is not done here. Until it is decided, a gate works in the workspace that set it. Whether other ways of copying a Playbook keep the key was not checked.
+**Decided by the maintainer on 10 Dec 2026: gates travel in Marketplace bundles.** The bundle format takes `review_gate` as an optional step key (`services/marketplace_bundles/schema.py` `STEP_KEYS`, `REVIEW_GATE_SPEC`): an object of `send_back_to`, a whole number with the bounds of a step's `order`, and optionally `max_loops`, a whole number from 1 to 5. The bundle schema stays 1. The export (`export_playbooks.py` `_step`) carries a step's gate unchanged and leaves the key out of a step that has none. The format checks only the gate's shape; the import stores the gate on its step, and the model's own check (`WorkflowTemplate.validate_steps`, which calls `review_gate_problem`) refuses a Playbook whose gate could not work, so nothing of it is written. An install that has not updated refuses a bundle whose step carries a gate (`unknown-key`) and takes every other bundle as before. Inside one install, submitting a Playbook to the Marketplace and installing it from there copy its steps whole (`services/package_installer.py` `_clone_recipe_to_workspace`, `api/workflow_recipes.py` `_clone_recipe_row` and `_submit_recipe_clone`), and the install's agent remap rewrites only a step's agent keys (`modules/tools/discovery/cascade_installer.py` `_remap_recipe_steps`, `_unpin_foreign_helpers`), so only the bundle export trimmed the key. Before a person adds a Playbook from Automatos Cloud, the install preview shows each gated step's gate, the step it sends the work back to and at most how many times (`services/marketplace_bundles/disclosure.py` `step_of`, read through `gate_of`).
 
 ---
 
@@ -231,6 +231,7 @@ One thing spends money: a gate makes a run repeat steps. The repeat is bounded b
 | D10 | No setting, no flag, no migration. The gate is opt-in per step. | Author |
 | D11 | The executor adds the verdict instruction to the gate step's prompt. | Author |
 | D12 | On a gate step a readable verdict outranks the owner-question wording checks; an explicit ask still wins. | Author |
+| D13 | A step's gate travels in a Marketplace bundle, as an optional step key; the bundle schema number stays 1 (section 6). | Owner, 10 Dec 2026 |
 
 ---
 

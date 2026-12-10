@@ -64,6 +64,7 @@ INPUT_TREES = ("core/seeds", "core/services/prompt_contracts", "core/settings_re
                "modules/documents/templates")
 # ...these files: the loader, its fixture, and the orchestrator modules the seeders import...
 INPUT_FILES = (
+    "core/agent_run_input.py",  # the range of agent_runs.input_max_chars, read by the settings register
     "core/builtin_skills.py",
     "core/cli_runtime.py",
     "core/database/credential_types_seed.json",

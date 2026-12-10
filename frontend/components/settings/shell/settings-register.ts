@@ -34,6 +34,7 @@ export function settingAnchor(category: string, key: string): string {
 
 export const SETTINGS_REGISTER: readonly RegisterSetting[] = Object.freeze([
   { category: "agent_heartbeat", key: "max_tool_iterations", section: "auto", label: "Tool turns per heartbeat", advanced: true },
+  { category: "agent_runs", key: "input_max_chars", section: "limits", label: "Longest input for one agent run", advanced: true },
   { category: "api_rate_limiting", key: "requests_per_minute", section: "limits", label: "Requests a minute", advanced: false },
   { category: "api_rate_limiting", key: "server_key_requests_per_minute", section: "limits", label: "Requests a minute for one server key", advanced: false },
   { category: "chatbot", key: "action_retry_budget", section: "auto", label: "Retries after an unknown action", advanced: true },

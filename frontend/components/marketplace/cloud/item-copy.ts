@@ -73,6 +73,11 @@ export function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
 }
 
+/** A review step's gate (PRD-298): "Reviews the work: can send it back to step 2, up to 3 times". */
+export function reviewGateLine(sendBackTo: number, maxLoops: number): string {
+  return `Reviews the work: can send it back to step ${sendBackTo}, up to ${plural(maxLoops, 'time', 'times')}`
+}
+
 /** A plugin's reports (disclosure-plugin.tsx). */
 export const NO_REPORT = 'No report kept'
 

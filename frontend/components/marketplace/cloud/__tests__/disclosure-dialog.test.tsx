@@ -3,7 +3,7 @@
  * do and use, read before "Add to my workspace".
  *
  * - each kind's sections from a mocked disclosure answer (agent, Playbook, package, plugin), with what
- *   didn't resolve as "Needs …" lines;
+ *   didn't resolve as "Needs …" lines, and a Playbook step's review gate (PRD-298) on the step that runs one;
  * - a prompt holding markup renders as text: no element is made from it;
  * - Add calls onAdd once per press (and stays pressed while its install is pending), Close calls onClose and
  *   is the same button while it reads and once the disclosure shows (a press on it is never lost); a loading
@@ -182,6 +182,19 @@ describe('each kind’s sections', () => {
     expect(within(adds).getByText('Ledger Helper')).toBeInTheDocument()
     expect(within(adds).getByText('Closer')).toBeInTheDocument()
     expect(within(sections).getByText('Needs the helper agent Closer')).toBeInTheDocument()
+  })
+
+  it('a step with a review gate says it can send the work back; a step without one does not', async () => {
+    const [gather, close] = PLAYBOOK.steps
+    const gated = [gather, { ...close, reviewGate: { sendBackTo: 1, maxLoops: 3 } },
+      { order: 3, helper: 'Ledger Helper', needsHelper: false, prompt: 'Check it.', reviewGate: { sendBackTo: 2, maxLoops: 1 } }]
+    const { sections } = await shown({ ...PLAYBOOK, steps: gated }, 12)
+
+    const steps = within(within(sections).getByRole('region', { name: 'Steps' })).getAllByRole('listitem')
+    expect(steps).toHaveLength(3)
+    expect(within(steps[0]).queryByText(/^Reviews the work/)).not.toBeInTheDocument()
+    expect(within(steps[1]).getByText('Reviews the work: can send it back to step 1, up to 3 times')).toBeInTheDocument()
+    expect(within(steps[2]).getByText('Reviews the work: can send it back to step 2, up to 1 time')).toBeInTheDocument()
   })
 
   it('a step that names no agent runs none: no "needs a helper"', async () => {

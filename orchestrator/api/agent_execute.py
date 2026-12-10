@@ -19,18 +19,25 @@ A signed-in member whose role grants ``agents:execute`` may call it, and so may 
 server key listing ``agents:execute`` (``core.auth.server_key_gate``, PRD-274 §5.2); the run is then
 the key's workspace's, and its ticket says a key filed it.
 
+``agent_id`` is the agent's integer id or its public id (``agents.public_id``, a UUID: the id a product's
+workspace answer names its agents by). A public id is resolved within the caller's workspace
+(``core.utils.agent_resolver``); one no agent of that workspace carries gets an unknown integer's answer.
+
 A plain ``def``: FastAPI runs it in its threadpool, off the event loop.
 """
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Callable, Dict, Optional
+from typing import Annotated, Any, Callable, Dict, Optional, Union
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core.agent_run_input import INPUT_MAX_CEILING, input_max_chars
 from core.auth.dependencies import RequestContext
 from core.auth.scopes import AGENTS_EXECUTE
 from core.auth.server_key_gate import require_workspace_permission_or_server_key
@@ -40,7 +47,11 @@ from services.run_callbacks import URL_MAX, CallbackUrlRefused, check_callback_u
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
 API_SOURCE_TYPE = "api"
-INPUT_MAX = 20_000
+# A longer input is a 422 whose error carries the type, message, location and context FastAPI gives a body field
+# over its max_length; not every respect is the same (_checked_input says which).
+INPUT_TOO_LONG = "string_too_long"
+INPUT_TOO_LONG_MESSAGE = "String should have at most {max_length} characters"
+INPUT_LOCATION = ("body", "input")
 TITLE_MAX = 200
 TITLE_FROM_INPUT = 100
 TASK_ROUTE = "/api/v1/tasks/{task_id}"
@@ -55,7 +66,11 @@ class AgentRunRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    input: str = Field(min_length=1, max_length=INPUT_MAX, description="What the agent should do.")
+    # The model holds the ceiling; the route holds the install's setting, which is never above it (_checked_input).
+    # So the published schema's maxLength is the ceiling, 100,000, not the install's cap.
+    input: str = Field(min_length=1, max_length=INPUT_MAX_CEILING, description=(
+        "What the agent should do; at most the install's agent_runs.input_max_chars characters (20,000 unless "
+        "set otherwise)."))
     title: Optional[str] = Field(default=None, min_length=1, max_length=TITLE_MAX,
                                  description="The ticket's title; the input's first line when left out.")
     callback_url: Optional[str] = Field(default=None, min_length=1, max_length=URL_MAX, description=(
@@ -69,10 +84,27 @@ def _title(body: AgentRunRequest) -> str:
     return first_line[:TITLE_FROM_INPUT] or "Run"
 
 
-def _runnable_agent(db: Session, workspace_id: Any, agent_id: int) -> Any:
+def _agent_pk(db: Session, workspace_id: Any, agent_ref: Union[int, UUID]) -> Optional[int]:
+    """The integer id the path names. An integer is taken as it is, as before; a public id is resolved within the
+    caller's workspace, and one no agent of it carries is None, which no agent's id equals: the route then answers
+    as it does an unknown integer (404, or 409 under an earlier run's ``Idempotency-Key``)."""
+    from core.utils.agent_resolver import resolve_agent_id
+
+    if isinstance(agent_ref, int):
+        return agent_ref
+    try:
+        return resolve_agent_id(db, agent_ref, workspace_id)
+    except HTTPException as missing:
+        if missing.status_code != status.HTTP_404_NOT_FOUND:
+            raise
+        return None
+
+
+def _runnable_agent(db: Session, workspace_id: Any, agent_id: Optional[int]) -> Any:
     from core.models import Agent
 
-    agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first()
+    agent = None if agent_id is None else (
+        db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first())
     if agent is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
     if agent.status != "active":
@@ -81,7 +113,7 @@ def _runnable_agent(db: Session, workspace_id: Any, agent_id: int) -> Any:
 
 
 @router.post("/{agent_id}/execute", status_code=status.HTTP_202_ACCEPTED)
-def execute_agent(agent_id: int, body: AgentRunRequest, response: Response,
+def execute_agent(agent_id: Union[int, UUID], body: AgentRunRequest, response: Response,
                   idempotency_key: Annotated[Optional[str], Header(alias=IDEMPOTENCY_HEADER)] = None,
                   ctx: RequestContext = Depends(require_workspace_permission_or_server_key(
                       "agents:execute", AGENTS_EXECUTE)),
@@ -90,11 +122,13 @@ def execute_agent(agent_id: int, body: AgentRunRequest, response: Response,
     A repeat of a request with the same ``Idempotency-Key`` answers with the run it started."""
     from api.board_task_create import file_ticket, new_ticket_columns
 
+    _checked_input(body.input)
     key = _checked_key(idempotency_key)
+    agent_pk = _agent_pk(db, ctx.workspace_id, agent_id)
     earlier = _earlier_run(db, ctx.workspace_id, key)
     if earlier is not None:
-        return _replayed(db, earlier, agent_id, body, response)
-    agent = _runnable_agent(db, ctx.workspace_id, agent_id)
+        return _replayed(db, earlier, agent_pk, body, response)
+    agent = _runnable_agent(db, ctx.workspace_id, agent_pk)
     attach = _callback(ctx.workspace_id, body.callback_url)
     columns = new_ticket_columns(db, ctx.workspace_id, {
         "title": _title(body), "raw_prompt": body.input, "assigned_agent_id": agent.id})
@@ -105,13 +139,30 @@ def execute_agent(agent_id: int, body: AgentRunRequest, response: Response,
         earlier = _earlier_run(db, ctx.workspace_id, key)
         if earlier is None:
             raise
-        return _replayed(db, earlier, agent_id, body, response)
+        return _replayed(db, earlier, agent_pk, body, response)
     return _answer(task, agent.name, body.callback_url)
 
 
 def _answer(task: Any, agent_name: str, callback_url: Optional[str]) -> Dict[str, Any]:
     return {"task_id": task.id, "agent_id": task.assigned_agent_id, "agent_name": agent_name, "status": task.status,
             "task_url": TASK_ROUTE.format(task_id=task.id), "callback_url": callback_url}
+
+
+def _checked_input(text: str) -> None:
+    """Refuses an input longer than the install's setting (``core.agent_run_input``) with a 422 whose one error has
+    the type, message, location, input and context FastAPI gives a body field over its ``max_length``, and no
+    ``url`` key: FastAPI drops Pydantic's (``errors(include_url=False)``), so its own has none either. It is not
+    FastAPI's error in two respects: the published schema's ``maxLength`` is the ceiling, not this cap, and it is
+    raised in the route, once the body is otherwise valid, so it is never listed with another field's error.
+    Read here, in the route's threadpool, not in the model: the setting may read the database, which never
+    happens on the loop."""
+    cap = input_max_chars()
+    if len(text) <= cap:
+        return
+    raise RequestValidationError([{
+        "type": INPUT_TOO_LONG, "loc": INPUT_LOCATION, "msg": INPUT_TOO_LONG_MESSAGE.format(max_length=cap),
+        "input": text, "ctx": {"max_length": cap},
+    }])
 
 
 def _checked_key(raw: Optional[str]) -> Optional[str]:
@@ -134,8 +185,10 @@ def _earlier_run(db: Session, workspace_id: Any, key: Optional[str]) -> Any:
                     BoardTask.source_id == key).first())
 
 
-def _replayed(db: Session, task: Any, agent_id: int, body: AgentRunRequest, response: Response) -> Dict[str, Any]:
-    """The run an earlier request with this key started; a different request under the key is a 409."""
+def _replayed(db: Session, task: Any, agent_id: Optional[int], body: AgentRunRequest,
+              response: Response) -> Dict[str, Any]:
+    """The run an earlier request with this key started; a different request under the key is a 409. ``agent_id``
+    is the resolved integer id, so a retry by public id matches the run it started; None matches no run."""
     from core.models import Agent
     from core.models.run_callbacks import RunCallback
 

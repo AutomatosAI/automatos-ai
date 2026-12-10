@@ -1,5 +1,5 @@
 {
-  "route_count": 1137,
+  "route_count": 1138,
   "routes": [
     {
       "method": "GET",
@@ -2472,6 +2472,10 @@
     {
       "method": "DELETE",
       "path": "/api/products/{product_id}/workspaces/{workspace_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret"
     },
     {
       "method": "POST",

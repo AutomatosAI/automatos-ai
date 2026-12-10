@@ -17,6 +17,21 @@
       "section": "auto"
     },
     {
+      "advanced": true,
+      "category": "agent_runs",
+      "changed_by": "operator",
+      "default": "20000",
+      "env": "AGENT_RUN_INPUT_MAX_CHARS",
+      "help": "The most characters one agent run started through the API may take as its input; a longer input is refused, never cut.",
+      "key": "input_max_chars",
+      "label": "Longest input for one agent run",
+      "readers": [
+        "orchestrator/core/agent_run_input.py"
+      ],
+      "secret": false,
+      "section": "limits"
+    },
+    {
       "advanced": false,
       "category": "api_rate_limiting",
       "changed_by": "operator",
