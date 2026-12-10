@@ -2771,7 +2771,6 @@
     position: relative; text-align: left;
     transition: border-color 140ms ease, box-shadow 140ms ease;
   }
-  :is(.studio, .cc-page) button.pb-card { width: 100%; cursor: pointer; color: inherit; }
   :is(.studio, .cc-page) .pb-card:hover {
     border-color: var(--border-2);
     box-shadow: 0 4px 14px rgba(60,40,10,.06);
@@ -2819,6 +2818,53 @@
     font-family: var(--font-geist-mono, monospace); font-size: 8.5px;
     letter-spacing: 0.10em; text-transform: uppercase;
     color: hsl(var(--olive)); font-weight: 700;
+  }
+  /* The card's body is one button (it opens the Run dialog), laid out as the
+     card was; the actions footer sits beside it, since a button may not hold buttons. */
+  :is(.studio, .cc-page) .pb-card .pb-open {
+    display: flex; flex-direction: column; gap: 10px;
+    width: 100%; text-align: left;
+    padding: 0; border: 0; background: transparent;
+    color: inherit; font: inherit; cursor: pointer;
+  }
+  :is(.studio, .cc-page) .pb-card .pb-open:focus-visible {
+    outline: 2px solid var(--fg); outline-offset: 4px; border-radius: 6px;
+  }
+  /* Playbook actions — the card's footer and the list row's last column */
+  :is(.studio, .cc-page) .pb-actions {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 6px 8px;
+  }
+  :is(.studio, .cc-page) .pb-card .pb-actions {
+    border-top: 1px solid hsl(var(--border)); padding-top: 10px;
+  }
+  :is(.studio, .cc-page) .pb-act-end {
+    display: inline-flex; align-items: center; gap: 4px;
+    margin-left: auto; flex-wrap: wrap;
+  }
+  :is(.studio, .cc-page) .pb-act-text {
+    padding: 0 2px; border: 0; border-radius: 4px; background: transparent;
+    font: inherit; font-size: 12px; font-weight: 500; color: var(--fg-2);
+    cursor: pointer;
+  }
+  :is(.studio, .cc-page) .pb-act-text:hover { color: var(--fg); text-decoration: underline; }
+  :is(.studio, .cc-page) .pb-act-icon {
+    width: 26px; height: 26px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid transparent; background: transparent;
+    color: var(--fg-2); cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+  }
+  :is(.studio, .cc-page) .pb-act-icon:hover {
+    background: var(--bg-2); border-color: var(--border-2); color: var(--fg);
+  }
+  :is(.studio, .cc-page) .pb-act-icon--danger { color: hsl(var(--destructive)); }
+  :is(.studio, .cc-page) .pb-act-icon--danger:hover {
+    color: hsl(var(--destructive)); border-color: hsl(var(--destructive) / 0.45);
+  }
+  :is(.studio, .cc-page) .pb-actions .pb-act-run { height: 26px; font-size: 11.5px; padding: 0 12px; }
+  :is(.studio, .cc-page) :is(.pb-act-text, .pb-act-icon, .pb-act-run):focus-visible {
+    outline: 2px solid var(--fg); outline-offset: 2px;
   }
 
   /* Marketplace strip */

@@ -2,6 +2,8 @@
 
 import { Clock, Hand, Zap as TriggerZap, BookMarked } from 'lucide-react'
 
+import { PlaybookActions, runCountOf, type PlaybookActionHandlers } from './playbook-actions'
+
 export interface PlaybookLike {
   id?: string | number
   template_id?: string
@@ -26,11 +28,15 @@ export interface PlaybookLike {
     trigger_config?: { event?: string; webhook_id?: string } | null
   } | null
   trigger_type?: string | null
+  /** A platform Playbook: it can be run and viewed, never edited or deleted. */
+  is_system?: boolean
 }
 
 interface PlaybookCardProps {
   playbook: PlaybookLike
   onRun: (p: PlaybookLike) => void
+  /** The footer's buttons: Details, the latest run, Edit, Delete and Run. */
+  actions: PlaybookActionHandlers
 }
 
 type TriggerKind = 'cron' | 'trigger' | 'manual'
@@ -65,11 +71,16 @@ function describeTrigger(p: PlaybookLike): { label: string; kind: TriggerKind } 
   return { label: 'manual', kind: 'manual' }
 }
 
-export function PlaybookCard({ playbook, onRun }: PlaybookCardProps) {
+/**
+ * One Playbook in the Studio library's grid. Clicking the card opens its Run
+ * dialog; the footer holds the rest of its actions. The card is a container,
+ * not a button, because a button may not hold the footer's buttons.
+ */
+export function PlaybookCard({ playbook, onRun, actions }: PlaybookCardProps) {
   const trig = describeTrigger(playbook)
   const TrigIcon = trig.kind === 'cron' ? Clock : trig.kind === 'trigger' ? TriggerZap : Hand
 
-  const runs = playbook.use_count ?? playbook.execution_count ?? 0
+  const runs = runCountOf(playbook)
   // Only show success when there's data behind it. The backend defaults
   // success_rate to 0.0, so an unrun playbook always reads "0%" — that's
   // noise, not signal. Require at least one run.
@@ -79,67 +90,66 @@ export function PlaybookCard({ playbook, onRun }: PlaybookCardProps) {
   const featured = !!playbook.is_featured
 
   return (
-    <button
-      type="button"
-      className={`pb-card ${featured ? 'featured' : ''}`}
-      onClick={() => onRun(playbook)}
-    >
-      <div className="head">
-        <span className="ic">
-          <BookMarked style={{ width: 16, height: 16, strokeWidth: 1.7 }} />
-        </span>
-        <span className="nm">{playbook.name || 'Untitled playbook'}</span>
-      </div>
-      {featured && <span className="badge-feat">★ Featured</span>}
-      {playbook.description && <div className="desc">{playbook.description}</div>}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span className="trigger">
-          <TrigIcon style={{ width: 10, height: 10 }} />
-          {trig.label}
-        </span>
-        {playbook.category && (
-          <span
-            style={{
-              marginLeft: 'auto',
-              fontFamily: 'var(--font-geist-mono, monospace)',
-              fontSize: 9.5,
-              color: 'var(--fg-3)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.06em',
-            }}
-          >
-            {playbook.category}
+    <div className={`pb-card ${featured ? 'featured' : ''}`}>
+      <button type="button" className="pb-open" onClick={() => onRun(playbook)}>
+        <div className="head">
+          <span className="ic">
+            <BookMarked style={{ width: 16, height: 16, strokeWidth: 1.7 }} />
           </span>
-        )}
-      </div>
-      <div className="stats">
-        <div>
-          <span className="l">Steps</span>
-          <span className="v">{steps}</span>
+          <span className="nm">{playbook.name || 'Untitled playbook'}</span>
         </div>
-        <div>
-          <span className="l">Runs</span>
-          <span className="v">{runs}</span>
-        </div>
-        {showSuccess && (
-          <div style={{ marginLeft: 'auto', alignItems: 'flex-end' }}>
-            <span className="l">Success</span>
+        {featured && <span className="badge-feat">★ Featured</span>}
+        {playbook.description && <div className="desc">{playbook.description}</div>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="trigger">
+            <TrigIcon style={{ width: 10, height: 10 }} />
+            {trig.label}
+          </span>
+          {playbook.category && (
             <span
-              className="v"
               style={{
-                color:
-                  success >= 99
-                    ? 'hsl(82 50% 22%)'
-                    : success >= 95
-                    ? 'hsl(38 78% 27%)'
-                    : 'hsl(var(--accent))',
+                marginLeft: 'auto',
+                fontFamily: 'var(--font-geist-mono, monospace)',
+                fontSize: 9.5,
+                color: 'var(--fg-3)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.06em',
               }}
             >
-              {Math.round(success)}%
+              {playbook.category}
             </span>
+          )}
+        </div>
+        <div className="stats">
+          <div>
+            <span className="l">Steps</span>
+            <span className="v">{steps}</span>
           </div>
-        )}
-      </div>
-    </button>
+          <div>
+            <span className="l">Runs</span>
+            <span className="v">{runs}</span>
+          </div>
+          {showSuccess && (
+            <div style={{ marginLeft: 'auto', alignItems: 'flex-end' }}>
+              <span className="l">Success</span>
+              <span
+                className="v"
+                style={{
+                  color:
+                    success >= 99
+                      ? 'hsl(82 50% 22%)'
+                      : success >= 95
+                      ? 'hsl(38 78% 27%)'
+                      : 'hsl(var(--accent))',
+                }}
+              >
+                {Math.round(success)}%
+              </span>
+            </div>
+          )}
+        </div>
+      </button>
+      <PlaybookActions playbook={playbook} handlers={actions} />
+    </div>
   )
 }
