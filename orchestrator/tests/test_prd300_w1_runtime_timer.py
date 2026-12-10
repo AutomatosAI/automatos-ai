@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from config import config
+from core.models.workspaces import Workspace
 from services.dashboards import feed_claims
 from services.dashboards import feed_scheduler as timer
 from tests import helpers_prd288_w1_modules as h
@@ -153,6 +154,16 @@ def test_the_feeds_a_workspace_claims_in_a_tick_are_its_oldest(db, owner, shop):
 
     assert {str(item.dashboard_id) for item in claimed} == {older}
     assert len(claimed) == feed_claims.FEEDS_PER_WORKSPACE_PER_TICK
+
+@pytest.mark.parametrize("column", ["paused_at", "deleted_at"])
+def test_a_paused_or_deleted_workspaces_due_feed_is_not_claimed(db, ws, owner, shop, column):
+    dashboard_id = _due(db, owner, shop)
+    db.query(Workspace).filter(Workspace.id == ws).update({column: MOMENT.replace(tzinfo=None)},
+                                                         synchronize_session=False)
+    db.commit()
+
+    assert feed_claims.claim_due(db, MOMENT) == ()
+    assert r.rows(db, dashboard_id)["orders"].next_run_at <= MOMENT
 
 def test_a_claimed_feed_is_not_claimed_again_and_its_next_run_moves_on_by_its_interval(db, owner, shop):
     dashboard_id = _due(db, owner, shop, every=900)

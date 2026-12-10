@@ -5,7 +5,8 @@ commits what it did: they are the job's own steps.
 
 * ``claim_due``: the rows that are due (``next_run_at`` now or earlier), oldest first, at most ``FEEDS_PER_TICK``,
   and at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of any one workspace (its oldest), locked ``FOR UPDATE SKIP LOCKED``.
-  The cap per workspace keeps one workspace's many due feeds from filling every tick while another's wait; the
+  A workspace that is paused or deleted (``workspaces.paused_at``, ``deleted_at``) has none claimed. The cap per
+  workspace keeps one workspace's many due feeds from filling every tick while another's wait; the
   runs of a tick are still one after another, so many slow apps at once still delay the rest. Each one's ``next_run_at`` is moved on by its feed's interval, then the
   transaction commits, and only then are they run: two ticks that overlap, or two workers, never run one feed
   twice for one due time. A row whose definition is not the shown version's any more (or whose dashboard shows
@@ -27,6 +28,7 @@ from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
 from core.models.dashboards import FEED_ERROR_MAX, DashboardFeedValue
+from core.models.workspaces import Workspace
 from services.credits.routing import background_allowed
 from services.dashboards.feed_rows import follow_shown
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, FeedOutcome
@@ -61,7 +63,8 @@ def _due_rows(db: Session, now: datetime, limit: int) -> List[DashboardFeedValue
     ranked = (db.query(DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key,
                        func.row_number().over(partition_by=DashboardFeedValue.workspace_id,
                                               order_by=oldest_first).label("place"))
-              .filter(*due)
+              .join(Workspace, Workspace.id == DashboardFeedValue.workspace_id)
+              .filter(*due, Workspace.paused_at.is_(None), Workspace.deleted_at.is_(None))
               .subquery())
     # ``due`` is asked again of the locked row itself, so a row another tick claimed meanwhile is not claimed twice.
     return (db.query(DashboardFeedValue)
