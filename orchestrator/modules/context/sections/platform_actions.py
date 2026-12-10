@@ -57,6 +57,20 @@ def _visible_chains(chains: list, registry: Any, hidden: Optional[Iterable[str]]
     return [(primary, score, actions) for primary, score, actions in chains if all(shown(a) for a in actions)]
 
 
+def _a_keys_actions() -> Iterable[str]:
+    """The actions the current key's turn may call: a server key's by its scopes (PRD-299), a
+    widget's by its key's (F155)."""
+    from core.security.surface import server_key_scopes, server_key_turn, widget_scopes
+
+    if server_key_turn():
+        from core.security.server_key_scopes import allowed_actions
+
+        return allowed_actions(server_key_scopes())
+    from core.security.widget_scopes import allowed_tools
+
+    return allowed_tools(widget_scopes())
+
+
 class PlatformActionsSection(BaseSection):
     """Markdown catalog of available platform_execute actions.
 
@@ -287,13 +301,15 @@ class PlatformActionsSection(BaseSection):
     )
 
     def _build_widget(self, exclude_names: Optional[list] = None, hidden: Optional[Iterable[str]] = None) -> str:
-        """F155: a widget turn's catalog — only the actions its key's scopes
-        grant (core.security.widget_scopes), the same set the executor allows."""
-        from core.security.surface import widget_scopes
-        from core.security.widget_scopes import allowed_tools
+        """F155, PRD-299: a key's turn's catalog — only the actions its key's scopes grant (a
+        widget's, core.security.widget_scopes; a server key's, core.security.server_key_scopes),
+        the same set the executor allows. A server key that is granted none is told of none."""
+        from core.security.surface import server_key_turn
         from modules.tools.discovery.action_registry import get_action_registry
 
-        granted = sorted(name for name in allowed_tools(widget_scopes()) if name.startswith("platform_"))
+        granted = sorted(name for name in _a_keys_actions() if name.startswith("platform_"))
+        if server_key_turn() and not granted:
+            return ""
         catalog = get_action_registry().build_filtered_prompt_summary(
             granted,
             exclude_admin=True,
