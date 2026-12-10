@@ -44,6 +44,7 @@
     {"match": "/api/widgets/**", "reason": "public-or-widget"},
     {"match": "/api/public/**", "reason": "public-or-widget"},
     {"match": "/api/v1/session-tools/**", "reason": "plumbing"},
+    {"match": "/api/v1/mcp", "reason": "plumbing"},
     {"match": "/api/v1/cli-hosts", "reason": "plumbing"},
     {"match": "/api/v1/cli-hosts/**", "reason": "plumbing"},
     {"match": "/", "reason": "plumbing"},

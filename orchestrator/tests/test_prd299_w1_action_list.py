@@ -125,3 +125,13 @@ def test_every_offered_action_is_a_read(actions):
 def test_the_count_not_yet_offered_is_pinned():
     """The actions not yet offered may only fall (see NOT_YET_OFFERED)."""
     assert len(set(SCOPE_OF) - OFFERED) == NOT_YET_OFFERED
+
+
+def test_every_action_a_route_rule_names_is_offered_to_a_key():
+    """Section 5.7: a route counts as covered only by an action a key can call. A rule that named an action no
+    key is offered would count its route as covered while no key could reach it."""
+    from scripts import mcp_route_parity as parity
+
+    named = sorted({rule.action for rule in parity.load_rules() if rule.action is not None})
+    assert named, "the route list maps at least the single-record reads to actions"
+    assert [name for name in named if name not in OFFERED] == []
