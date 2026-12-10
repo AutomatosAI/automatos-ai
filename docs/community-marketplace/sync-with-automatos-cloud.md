@@ -242,8 +242,10 @@ doesn't define, at any depth, refuses the bundle, so only these cross:
 - **An agent:** its type, its prompt and whether it uses it, its persona by slug (only a shared persona), its model's
   id and provider, its skills by name and plugin, the Composio apps it uses, and its plugins by slug.
 - **A Playbook:** its steps (each step's own fields and its prompt template; a document step's title, format,
-  template and data), the agents its steps name (as a seeded agent's slug, another catalogue item, or a name only),
-  its inputs and outputs, its run settings and its apps.
+  template and data; a review step's gate, `review_gate`: the earlier step it sends the work back to and at most how
+  many times), the agents its steps name (as a seeded agent's slug, another catalogue item, or a name only), its
+  inputs and outputs, its run settings and its apps. An install from before review gates refuses a Playbook whose
+  step carries one, and takes every other item as before.
 - **A package:** its slug, vertical tags, matching signals, members (each named by a seeded agent's slug or a
   seeded Playbook's template id, another catalogue item, a skill's name, a plugin's slug, a model's id or an app)
   and its setup: questions, connections, guide steps and report templates.
