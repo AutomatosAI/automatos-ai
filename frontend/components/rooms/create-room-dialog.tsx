@@ -81,17 +81,21 @@ function useCreateRoomState(open: boolean, kinds: readonly RoomKindOption[]) {
     setTitle(''); setKind(FIRST_KIND); setPicked([]); setRoomCrew([]); setCrewEdited(false); setError(null)
   }, [open])
 
-  useEffect(() => {
-    if (!open) return
-    setRoomCrew(hasCrewPreview && selectedKind?.crew ? selectedKind.crew : [])
+  const changeKind = (nextKind: string) => {
+    setKind(nextKind)
+    const option = kinds.find((item) => item.name === nextKind)
+    const preview = Boolean(option && option.module !== null && option.crew !== undefined)
+    setRoomCrew(preview && option?.crew ? option.crew : [])
     setCrewEdited(false)
-    if (hasCrewPreview) {
-      setPicked((held) => held.filter((key) => !key.startsWith('agent:')))
-    }
-  }, [open, kind, hasCrewPreview, selectedKind?.crew])
+  }
+
+  useEffect(() => {
+    if (!open || crewEdited) return
+    setRoomCrew(hasCrewPreview && selectedKind?.crew ? selectedKind.crew : [])
+  }, [open, hasCrewPreview, selectedKind?.crew, crewEdited])
 
   return {
-    title, setTitle, kind, setKind, picked, setPicked, roomCrew, setRoomCrew,
+    title, setTitle, kind, setKind: changeKind, picked, setPicked, roomCrew, setRoomCrew,
     crewEdited, setCrewEdited, saving, setSaving, error, setError, selectedKind, hasCrewPreview,
   }
 }

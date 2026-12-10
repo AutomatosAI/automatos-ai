@@ -14,7 +14,7 @@ export const roomsQueryKeys = {
   room: (roomId: string) => ['rooms', 'room', roomId] as const,
   search: (words: string) => ['rooms', 'search', words] as const,
   people: (workspaceId: string) => ['rooms', 'people', workspaceId] as const,
-  agents: ['rooms', 'agents'] as const,
+  agents: (workspaceId: string) => ['rooms', 'agents', workspaceId] as const,
   kinds: (workspaceId: string) => ['rooms', 'kinds', workspaceId] as const,
   crew: (workspaceId: string, moduleId: string, kindName: string) =>
     ['rooms', 'crew', workspaceId, moduleId, kindName] as const,

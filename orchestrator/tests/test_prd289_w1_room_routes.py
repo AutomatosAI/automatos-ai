@@ -326,3 +326,39 @@ def test_search_treats_wildcards_as_text_and_needs_words(world):
 
     assert as_(world, "ed").get("/api/rooms/search", params={"q": "%"}).json()["results"] == []
     assert as_(world, "ed").get("/api/rooms/search", params={"q": "   "}).status_code == 422
+
+
+def test_search_and_previews_filter_strictly_to_text_parts(world):
+    from services.rooms.views import parts_text, preview
+
+    mixed = [
+        {"type": "reasoning", "reasoning": "secret chain", "text": "hidden reasoning token"},
+        {"type": "narration", "narration": "running tool", "text": "hidden narration token"},
+        {"type": "receipts", "receipts": [{"tool": "x"}], "text": "hidden receipt token"},
+        {"type": "removed", "text": "hidden removed token"},
+        {"type": "text", "text": "Visible answer"},
+    ]
+    assert parts_text(mixed) == "Visible answer"
+    assert preview(mixed) == "Visible answer"
+
+    non_text_only = save_room_message(
+        world.db, world.room,
+        [{"type": "reasoning", "text": "non_text_needle"}, {"type": "narration", "text": "non_text_needle"}],
+        author_agent_id=world.scout,
+    )
+    mixed_msg = save_room_message(world.db, world.room, mixed, author_agent_id=world.scout)
+    settle(world.db)
+
+    # Search must never match non-text parts even when they carry a "text" key.
+    assert as_(world, "ed").get("/api/rooms/search", params={"q": "non_text_needle"}).json()["results"] == []
+    assert as_(world, "ed").get("/api/rooms/search", params={"q": "hidden reasoning"}).json()["results"] == []
+    assert as_(world, "ed").get("/api/rooms/search", params={"q": "hidden narration"}).json()["results"] == []
+    assert as_(world, "ed").get("/api/rooms/search", params={"q": "hidden receipt"}).json()["results"] == []
+
+    # Matching text part returns only text-part content in snippet and room list preview.
+    found = as_(world, "ed").get("/api/rooms/search", params={"q": "Visible answer"}).json()["results"]
+    assert [(r["messageId"], r["text"]) for r in found] == [(str(mixed_msg.id), "Visible answer")]
+    rooms = as_(world, "ed").get("/api/rooms").json()["rooms"]
+    this_room = next(r for r in rooms if r["id"] == str(world.room.id))
+    assert this_room["lastMessage"]["text"] == "Visible answer"
+    assert non_text_only.id != mixed_msg.id
