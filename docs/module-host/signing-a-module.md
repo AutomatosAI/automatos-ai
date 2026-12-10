@@ -4,9 +4,17 @@
 <summary>Relevant source files</summary>
 
 - [.github/workflows/sign-module.yml](../../.github/workflows/sign-module.yml)
+- [.github/workflows/sign-release.yml](../../.github/workflows/sign-release.yml)
 - [orchestrator/scripts/sign_module.py](../../orchestrator/scripts/sign_module.py)
+- [orchestrator/scripts/sign_release.py](../../orchestrator/scripts/sign_release.py)
+- [orchestrator/scripts/release_request.py](../../orchestrator/scripts/release_request.py)
+- [orchestrator/scripts/release_proof.py](../../orchestrator/scripts/release_proof.py)
+- [orchestrator/scripts/release_registry.py](../../orchestrator/scripts/release_registry.py)
+- [orchestrator/scripts/release_changes.py](../../orchestrator/scripts/release_changes.py)
+- [orchestrator/scripts/release_summary.py](../../orchestrator/scripts/release_summary.py)
 - [orchestrator/scripts/module_signer.py](../../orchestrator/scripts/module_signer.py)
 - [orchestrator/scripts/module-signer-requirements.txt](../../orchestrator/scripts/module-signer-requirements.txt)
+- [orchestrator/scripts/release-proof-requirements.txt](../../orchestrator/scripts/release-proof-requirements.txt)
 - [orchestrator/services/module_host/signed_bytes.py](../../orchestrator/services/module_host/signed_bytes.py)
 - [orchestrator/services/module_host/signature.py](../../orchestrator/services/module_host/signature.py)
 - [orchestrator/services/themes/signature_verify.py](../../orchestrator/services/themes/signature_verify.py)
@@ -14,7 +22,10 @@
 
 </details>
 
-A module in the `automatos` namespace is taken only with Automatos's signature ([The signature](_index.md#the-signature)). The **Sign a module** workflow makes that signature. It is run by hand, and a person approves each run before the key is used.
+A module in the `automatos` namespace is taken only with Automatos's signature ([The signature](_index.md#the-signature)). Two workflows make that signature, with the same key, and a person approves each run before the key is used:
+
+- **Sign a release's modules** (`sign-release.yml`) is the usual path. A module release asks for it once its checks have passed, and it signs every module of the release in one run, after one approval. See [Signing a release's modules](#signing-a-releases-modules).
+- **Sign a module** (`sign-module.yml`) is run by hand, for one module. It is for a one-off, and it is described first below.
 
 ## What the workflow does
 
@@ -117,3 +128,72 @@ The `module-signature` artifact holds two files.
 - **`signed.json`** holds `{"id", "version", "digest"}`: what was signed.
 
 A manifest changed after signing needs a new signature: its digest changes, and core refuses the old one. Only whitespace and key order do not count, because the digest is taken over the canonical bytes.
+
+## Signing a release's modules
+
+**This workflow has never run.** Nothing below has been seen working against GitHub, the registry or the key: it is what the workflow file and its scripts do, held by tests that run in CI.
+
+### Who asks
+
+A module release asks. The one repository allowed to ask and the one workflow in it are values in the workflow file (`RELEASE_REPOSITORY` and `RELEASE_WORKFLOW`); today they are `AutomatosAI/automatos-enterprise` and its `.github/workflows/module-release.yml`. The release runs its checks at its tag (`module-vX.Y.Z`), then starts **Sign a release's modules** on `main` with three inputs:
+
+- **`request_id`**: 32 lower-case hex characters. The run is named `Sign a release's modules (<request_id>)`, so the release can find its run.
+- **`request`**: JSON text of exactly this shape, with 1 to 20 modules:
+
+  ```json
+  {"form": "automatos-module-signing-request/v1", "id": "<the request_id>",
+   "release": {"repository": "<owner>/<name>", "tag": "module-vX.Y.Z", "commit": "<40 lower-case hex>", "run": "<the run's id>"},
+   "modules": [{"manifest": "<the text of one module.json>"}]}
+  ```
+
+- **`proof`**: a GitHub Actions OIDC token the release's own job asked for, with the audience `automatos-module-signing:` followed by the sha256 hex of the request text's UTF-8 bytes, exactly as sent. The token is bound to that exact text: a request changed by one byte needs a new token.
+
+### What the proof shows, and what it does not
+
+The first job checks the proof before it reads the request: it must be signed with RS256 by a key in GitHub's OIDC key set, issued by `https://token.actions.githubusercontent.com`, not expired, and its audience must be the value above. Then its claims must say the asker is the release it claims to be:
+
+| Claim | Must be |
+|---|---|
+| `repository` | the allowed repository, and the request's `release.repository` |
+| `ref` and `ref_type` | `refs/tags/<tag>` and `tag` |
+| `sha` | the request's `release.commit` |
+| `event_name` | `push` |
+| `run_id` | the request's `release.run` |
+| `workflow_ref` | `<repository>/<allowed workflow>@refs/tags/<tag>` |
+
+So the proof shows that the request came from that repository's release workflow, at that tag and commit, in that run, and that it asked for exactly that text. **It does not show that the commit is on that repository's `main` branch, and it does not show what the release's checks did.** The release's checks run from the workflow file at that commit, so a commit that is not on `main` may have run other checks, or none. The approver stands for both: the summary links the commit, whose page on GitHub names the branches that hold it, and the approver checks that `main` is one of them and reads what changed.
+
+The proof is a live token until it expires, and this repository's logs are public. A step's `env` is printed in the log, so the first job reads the proof from the run's event file and no `env` ever holds it.
+
+A GitHub token lives for minutes, so the first job checks it with only PyJWT and cryptography installed (each pinned and hash-checked, `release-proof-requirements.txt` beside the signer's file), before it installs the orchestrator's locks.
+
+### What the approver reads
+
+The first job then reads every manifest with core's own check, as **Sign a module** does, and refuses the whole request, with one sentence, if any module is not a module's manifest, is outside the `automatos` namespace, is at another version than the tag's, or appears twice. For each module it then looks for the last version Automatos signed:
+
+- It reads the module's package from the registry the release publishes to (`ghcr.io/automatosai/module-packages/<module id>`, the workflow's `PACKAGE_REGISTRY` and `PACKAGE_REPOSITORY_PREFIX`), choosing the highest plain version below the one asked for that the registry lists. It reads the registry's list of versions once, and not a second page of it: when a module has more versions than one page holds, the comparison may be with an older version, or with nothing.
+- It trusts that package only when core's own check verifies its signature for the manifest it carries.
+- When none can be read or trusted, the summary says so in one sentence and treats everything the module asks for as new. That never stops the run.
+
+The summary, which the approver reads before approving the `module-signing` deployment, shows:
+
+1. who asked: the repository, the tag, links to the commit and to the release's run, who started this run, the request's id, what the proof shows and does not show, and the check to make on the commit's page;
+2. one table over all modules: id, version, digest, the earlier version it was compared with, and whether it **asks for more than before**;
+3. for each module, **Asks for more than before**: new scopes, new permission keys, new parts, new or changed charts and images, and a changed publisher. Or the sentence that it asks for nothing new;
+4. the rest of what changed: scopes, permission keys and parts removed, changed needs (core range, hard and optional modules), a changed name, and files added, removed and changed, by path. A changed file is named, not shown: for a module compared with an earlier version, the summary links what changed in the release's repository between the two releases' tags. The list ends with every place the manifest differs from the earlier one, whatever the field, because the signature covers the whole manifest;
+5. collapsed: what the module asks for, the whole manifest, and the exact text the signature signs.
+
+Everything that comes from the request or the registry is shown inside code spans or code blocks, so no Markdown or HTML in it is rendered. A page longer than GitHub shows for one step stops the run before anyone is asked to approve. If any of it is not what you meant to sign, reject the deployment: nothing is signed.
+
+### What comes back
+
+The second job signs every module's text or none, in one step, the only one that reads `MODULE_SIGNING_KEY`, with the same care as **Sign a module**: only the signer and its requirements file are checked out, only cryptography is installed, and the signer runs with `python -I`. It applies to each text the checks it applies to one, and refuses the whole batch if any fails. The third job checks every answer with core's own check and, only when every module passes, uploads the artifact **`module-signatures`**:
+
+```text
+<module id>/signature.json
+<module id>/signed.json
+```
+
+for each module of the request. Each pair is byte for byte what **Sign a module** returns for that manifest (see [What it returns](#what-it-returns)). If any module fails the check, nothing is uploaded.
+
+**This repository is public.** A run's inputs, its summaries and its artifacts are public too.

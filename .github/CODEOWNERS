@@ -23,6 +23,14 @@
 /orchestrator/services/themes/data/signing-keys.json @AutomatosAI
 /orchestrator/services/module_host/signed_bytes.py @AutomatosAI
 /orchestrator/services/themes/signature_verify.py @AutomatosAI
+# Signing a release's modules: the request, the proof, the registry reader, the comparison and the summary.
+/orchestrator/scripts/sign_release.py    @AutomatosAI
+/orchestrator/scripts/release_request.py @AutomatosAI
+/orchestrator/scripts/release_proof.py   @AutomatosAI
+/orchestrator/scripts/release-proof-requirements.txt @AutomatosAI
+/orchestrator/scripts/release_registry.py @AutomatosAI
+/orchestrator/scripts/release_changes.py @AutomatosAI
+/orchestrator/scripts/release_summary.py @AutomatosAI
 /.github/                                @AutomatosAI
 /AGENTS.md                               @AutomatosAI
 /SECURITY.md                             @AutomatosAI
