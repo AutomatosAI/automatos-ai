@@ -63,6 +63,10 @@ ASKED_STATUS = "asked"
 # A failed result's own code (the tool-result convention, modules/tools/README.md
 # "Result shape"), cut to tool_execution_logs.error_code's String(100).
 ERROR_CODE_MAX_CHARS = 100
+# PRD-299 US-104: the caller_context keys a server key's call over MCP carries (services/mcp_server/runner.py),
+# and the name the row keeps the key under (router_decision->>'server_key').
+SERVER_KEY_CONTEXT = "server_key"
+SERVER_KEY_ACTION_CONTEXT = "server_key_action"
 
 
 def _coerce_user_id(db: Session, raw: Any) -> Optional[int]:
@@ -199,16 +203,25 @@ def _log_entry(
         error_message=result.get("error") if status == ERROR_STATUS else None,
         error_code=_error_code_of(result, status),
         execution_time_ms=execution_time_ms,
-        router_decision=_build_router_decision(
+        router_decision=_for_a_server_key(ctx, _build_router_decision(
             ctx,
             autonomous=result.get("autonomous") is True,
             approved_via_grant_id=result.get("approved_via_grant_id"),
             human_directed=result.get("human_directed") is True,
-        ),
+        )),
         intent_cluster_id=ctx.get("intent_cluster_id"),
         routing_source=ctx.get("routing_source"),
         telemetry_source=ctx.get("telemetry_source", "production"),
     )
+
+
+def _for_a_server_key(ctx: Dict[str, Any], decision: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """PRD-299 US-104: a server key's call over MCP is recorded as the key's: which key made it and the
+    action it ran (the row's own action_name is the dispatcher's). Any other call's ``decision``, unchanged."""
+    key = ctx.get(SERVER_KEY_CONTEXT)
+    if not key:
+        return decision
+    return {**(decision or {}), SERVER_KEY_CONTEXT: str(key), "action": str(ctx.get(SERVER_KEY_ACTION_CONTEXT) or "")}
 
 
 def _app_name_of(action_name: str) -> str:

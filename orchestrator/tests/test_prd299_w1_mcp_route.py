@@ -257,6 +257,45 @@ def test_an_offered_admin_or_super_admin_action_is_still_never_listed_found_or_r
     probes.assert_not_awaited()
 
 
+def test_a_category_the_workspace_is_not_shown_is_neither_listed_nor_found(client, board_key, monkeypatch):
+    """PRD-251B: what a workspace is not shown (Socials while off, an app not connected, the modules' tools
+    with no module on) is left out of a key's list and search, as it is left out of Auto's catalogue."""
+    from modules.tools.discovery import action_semantic_index, hidden_categories
+
+    monkeypatch.setattr(action_semantic_index, "get_action_semantic_index",
+                        lambda: (_ for _ in ()).throw(RuntimeError("no ranker here")))
+    shown = [tool["name"] for tool in list_tools(client, board_key["key"], list_all=True)]
+    assert "platform_list_tasks" in shown
+    monkeypatch.setattr(hidden_categories, "hidden_categories_for_workspace",
+                        lambda workspace_id, db=None: ("tasks",))
+    assert list_tools(client, board_key["key"], list_all=True) == []
+    found = json.loads(tool_text(call_tool(client, board_key["key"], "find_action", {"query": "list tasks"})))
+    assert found["matches"] == []
+
+
+def test_find_action_reads_the_whole_ranking_before_it_cuts_to_what_the_key_may_call(client, board_key,
+                                                                                    monkeypatch):
+    """A key's actions are a small part of the catalogue: one of them ranked behind thirty the key may not
+    call is still found, and the answer is cut to the limit asked for."""
+    from modules.tools.discovery import action_semantic_index
+
+    others = sorted(set(SCOPE_OF) - OFFERED)[:30]
+    asked = {}
+
+    class _Ranker:
+        async def rank_actions(self, *, query, top_k, **_):
+            asked["top_k"] = top_k
+            ranking = [(name, 0.9) for name in others]
+            return (ranking + [("platform_list_tasks", 0.4), ("platform_get_task", 0.3)])[:top_k]
+
+    monkeypatch.setattr(action_semantic_index, "get_action_semantic_index", lambda: _Ranker())
+    reply = call_tool(client, board_key["key"], "find_action", {"query": "zzqx", "limit": 1})
+    found = json.loads(tool_text(reply))
+    assert found["ranker"] == "semantic" and [row["action"] for row in found["matches"]] == ["platform_list_tasks"]
+    assert found["matches"][0]["call_with"].startswith("run_action(action='platform_list_tasks'")
+    assert asked["top_k"] > len(others) + 2
+
+
 # ── US-102: a call outside the key's scopes, an unknown tool, a failure ────
 
 def test_an_offered_action_the_keys_scopes_do_not_open_is_refused_by_the_executor(new_session, workspace,
@@ -309,13 +348,34 @@ def test_a_keys_call_runs_on_its_turn_for_no_agent_and_no_person(client, board_k
         call_tool(client, board_key["key"], "platform_list_tasks", {"status": "done"})
     assert seen["tool_name"] == "platform_execute"
     assert seen["parameters"] == {"action": "platform_list_tasks", "params": {"status": "done"}}
-    assert (seen["agent_id"], seen["caller_context"]) == (0, None)
-    assert seen["trace_id"] == f"mcp:sdk:{board_key['id']}:platform_list_tasks"
+    key = f"sdk:{board_key['id']}"
+    assert seen["agent_id"] == 0 and seen["trace_id"] == f"mcp:{key}:platform_list_tasks"
+    # All its caller context holds is what the tool log keeps: no user, no conversation, no words.
+    assert seen["caller_context"] == {"telemetry_source": "server_key", "server_key": key,
+                                      "server_key_action": "platform_list_tasks"}
     assert seen["turn"] == (True, frozenset(BOARD)) and driving_user_id(seen["caller_context"]) is None
     row = telemetry._log_entry(None, lambda **columns: columns, tool_name="platform_execute",
                                parameters=seen["parameters"], agent_id=0, workspace_id=None,
-                               result={"success": True}, execution_time_ms=1, ctx={})
-    assert (row["user_id"], row["agent_id"], row["router_decision"]) == (None, None, None)
+                               result={"success": True}, execution_time_ms=1, ctx=seen["caller_context"])
+    assert (row["user_id"], row["agent_id"], row["user_query"]) == (None, None, None)
+    assert row["router_decision"] == {"server_key": key, "action": "platform_list_tasks"}
+    assert row["telemetry_source"] == "server_key"
+
+
+def test_a_keys_row_is_left_out_of_what_learns_from_or_measures_the_agents_calls():
+    """The nightly graph builder and the HARNESS figures read production rows; a key's has a source of its
+    own, which fits the column."""
+    from core.models.composio_cache import ToolExecutionLog
+    from core.services.edge_builder_logs import READ_SOURCES
+    from modules.tools.execution import telemetry
+    from services.harness_metrics import PRODUCTION_TELEMETRY
+    from services.mcp_server.runner import KEY_CALL_SOURCE
+
+    assert KEY_CALL_SOURCE not in READ_SOURCES and KEY_CALL_SOURCE != PRODUCTION_TELEMETRY
+    assert len(KEY_CALL_SOURCE) <= ToolExecutionLog.telemetry_source.type.length
+    # Every other call's decision is as it was: nothing names a key that no key made.
+    assert telemetry._for_a_server_key({}, None) is None
+    assert telemetry._for_a_server_key({"conversation_id": "c1"}, {"turn_id": "t1"}) == {"turn_id": "t1"}
 
 
 def test_a_keys_call_is_never_kept_as_a_lesson_for_the_workspaces_agents(monkeypatch):

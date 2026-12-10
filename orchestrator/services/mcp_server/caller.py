@@ -39,12 +39,14 @@ class KeyTool:
 
 @dataclass(frozen=True)
 class KeyCaller:
-    """One request's server key: its workspace, its scopes as stored and its principal (``sdk:<id>``)."""
+    """One request's server key: its workspace, its scopes as stored, its principal (``sdk:<id>``) and
+    the action categories its workspace is not shown (``hidden``, PRD-251B)."""
 
     workspace_id: UUID
     scopes: Tuple[str, ...]
     principal: str
     list_all: bool = False
+    hidden: Tuple[str, ...] = ()
     instructions: str = KEY_INSTRUCTIONS
     refusals: Tuple[type, ...] = (KeyCallRefused,)
 
@@ -56,7 +58,7 @@ class KeyCaller:
         return f"server key {self.principal}"
 
     def tool_definitions(self) -> List[Dict[str, Any]]:
-        return tools_for(self.scopes, self.list_all)
+        return tools_for(self.scopes, self.list_all, self.hidden)
 
     def offered_tool(self, name: str) -> Optional[KeyTool]:
         from core.security.server_key_actions import OFFERED
@@ -84,23 +86,28 @@ class KeyCaller:
 
 
 def key_caller(ctx: Any, list_all: bool = False) -> KeyCaller:
-    """The caller for a request the server-key gate let through (``core.auth.server_key_gate``), with
-    its key's scopes read from the key's row (threadpool: a database read)."""
-    return KeyCaller(workspace_id=ctx.workspace_id, scopes=stored_scopes(ctx.api_key_id, ctx.workspace_id),
-                     principal=str(ctx.user.id), list_all=list_all)
-
-
-def stored_scopes(api_key_id: Any, workspace_id: Any) -> Tuple[str, ...]:
-    """The key's scopes as its row holds them, in its own workspace; none for a key that is not there."""
+    """The caller for a request the server-key gate let through (``core.auth.server_key_gate``): its key's
+    scopes from the key's row, and the categories its workspace is not shown (threadpool: database reads,
+    on one session of its own)."""
     from core.database.database import SessionLocal
-    from core.models.sdk_api_keys import SdkApiKey
+    from modules.tools.discovery.hidden_categories import hidden_categories_for_workspace
 
     db = SessionLocal()
     try:
-        row = (db.query(SdkApiKey.permissions)
-               .filter(SdkApiKey.id == UUID(str(api_key_id)), SdkApiKey.workspace_id == workspace_id).first())
+        scopes = stored_scopes(db, ctx.api_key_id, ctx.workspace_id)
+        hidden = tuple(hidden_categories_for_workspace(ctx.workspace_id, db))
     finally:
         db.close()
+    return KeyCaller(workspace_id=ctx.workspace_id, scopes=scopes, principal=str(ctx.user.id),
+                     list_all=list_all, hidden=hidden)
+
+
+def stored_scopes(db: Any, api_key_id: Any, workspace_id: Any) -> Tuple[str, ...]:
+    """The key's scopes as its row holds them, in its own workspace; none for a key that is not there."""
+    from core.models.sdk_api_keys import SdkApiKey
+
+    row = (db.query(SdkApiKey.permissions)
+           .filter(SdkApiKey.id == UUID(str(api_key_id)), SdkApiKey.workspace_id == workspace_id).first())
     return tuple(scope for scope in ((row[0] if row else None) or ()) if isinstance(scope, str))
 
 

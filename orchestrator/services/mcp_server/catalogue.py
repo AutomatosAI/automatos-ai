@@ -1,7 +1,9 @@
 """PRD-299 US-102: the tools POST /api/v1/mcp lists for a server key.
 
 What a key may call is the offered actions its scopes open (``core.security.server_key_scopes.
-allowed_actions``), less any the registry cannot run here, and never an admin or super-admin action.
+allowed_actions``), less any the registry cannot run here, and never an admin or super-admin action. A
+category its workspace is not shown (PRD-251B: Socials while it is off, an integration not connected, the
+modules' tools while no module is on) is not listed or found either, as Auto's own catalogue leaves it out.
 The list, in this fixed order:
 
 1. the promoted actions among them, each its own tool, by name;
@@ -12,7 +14,8 @@ A key that may call nothing is listed nothing, the route's own two tools include
 
 Each action's tool carries its registry name, description and parameters (``inputSchema``), and its
 registry level as hints: ``readOnlyHint`` for a read, ``destructiveHint`` for a destructive action. The
-list holds no time, no count and nothing per request, so the same key is answered the same bytes.
+list holds no time, no count and nothing per request, so the same key is answered the same bytes while
+its scopes and its workspace's switches stand.
 """
 from __future__ import annotations
 
@@ -42,16 +45,18 @@ def _registry() -> Any:
     return get_action_registry()
 
 
-def callable_actions(scopes: Iterable[str]) -> List[Any]:
+def callable_actions(scopes: Iterable[str], hidden: Iterable[str] = ()) -> List[Any]:
     """The registry's definitions of what these key scopes may call here, by name: offered, opened by a
-    scope, available on this server, and never admin or super-admin."""
+    scope, in no category the workspace is not shown (``hidden``), available on this server, and never
+    admin or super-admin."""
     from core.security.server_key_scopes import allowed_actions
     from modules.tools.discovery.action_registry import action_is_available
+    from modules.tools.discovery.hidden_categories import without_hidden
 
     registry = _registry()
     found = (registry.get(name) for name in sorted(allowed_actions(scopes)))
-    return [action for action in found
-            if action is not None and action_is_available(action)
+    return [action for action in without_hidden((action for action in found if action is not None), hidden)
+            if action_is_available(action)
             and not getattr(action, "admin_only", False) and not getattr(action, "super_admin_only", False)]
 
 
@@ -100,9 +105,10 @@ def _route_tools(actions: List[Any]) -> List[Dict[str, Any]]:
     return [find, run]
 
 
-def tools_for(scopes: Iterable[str], list_all: bool = False) -> List[Dict[str, Any]]:
-    """The tools/list answer's tools for a key with these scopes, in the fixed order."""
-    actions = callable_actions(scopes)
+def tools_for(scopes: Iterable[str], list_all: bool = False, hidden: Iterable[str] = ()) -> List[Dict[str, Any]]:
+    """The tools/list answer's tools for a key with these scopes, in the fixed order, in a workspace not
+    shown the ``hidden`` categories."""
+    actions = callable_actions(scopes, hidden)
     if not actions:
         return []
     shown = actions if list_all else [action for action in actions if getattr(action, "promoted", False)]

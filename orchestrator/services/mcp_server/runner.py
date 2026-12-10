@@ -12,9 +12,13 @@ scopes as stored). Every call takes one of ``MCP_SERVER_CONCURRENCY`` slots firs
   (``handlers_capabilities.find_among``), never ``platform_find_tools`` itself.
 
 US-104: a key's call is the key's. It is made by no agent (``agent_id`` 0, so no actor is stamped on
-the action) and for no person (no caller context: no user, no driving user, no conversation), so its
-log row names no user and records nothing as directed by a person. The key is named on the call's
-trace (``mcp:sdk:<key id>:<action>``) in the backend log.
+the action) and for no person: its caller context holds no user, no driving user, no conversation and
+no words, only what the tool log keeps of it (``_log_context``). Its row in ``tool_execution_logs``
+names no user and records nothing as directed by a person; it names the key and the action it ran
+(``router_decision``), under a source of its own (``KEY_CALL_SOURCE``), so the reads that learn from
+or measure the agents' calls leave it out: they read production rows
+(``core/services/edge_builder_logs.py``, ``services/harness_metrics.py``). The key is named on the
+call's trace too (``mcp:sdk:<key id>:<action>``), in the backend log.
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ logger = logging.getLogger(__name__)
 PLATFORM_DISPATCHER = "platform_execute"
 NO_AGENT = 0
 TRACE = "mcp:{principal}:{name}"
+KEY_CALL_SOURCE = "server_key"  # tool_execution_logs.telemetry_source of a key's call
 FIND_NOTE = "Call a match as its own tool, or with run_action and its name. Nothing relevant? Rephrase the query."
 
 
@@ -69,20 +74,28 @@ async def _execute(action: str, params: Dict[str, Any], caller: KeyCaller) -> Di
             agent_id=NO_AGENT,
             workspace_id=caller.workspace_id,
             trace_id=TRACE.format(principal=caller.principal, name=action),
-            caller_context=None,
+            caller_context=_log_context(caller, action),
         )
     finally:
         await asyncio.to_thread(db.close)
 
 
+def _log_context(caller: KeyCaller, action: str) -> Dict[str, str]:
+    """What the tool log keeps of a key's call, and all its caller context holds: the source of its own,
+    the key and the action. No person is in it."""
+    from modules.tools.execution.telemetry import SERVER_KEY_ACTION_CONTEXT, SERVER_KEY_CONTEXT
+
+    return {"telemetry_source": KEY_CALL_SOURCE, SERVER_KEY_CONTEXT: caller.principal,
+            SERVER_KEY_ACTION_CONTEXT: action}
+
+
 async def _find(arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
-    """find_action: the catalogue search over what the key's scopes open, its rows told to call
-    run_action, not the agents' dispatcher."""
+    """find_action: the catalogue search over what the key's scopes open, less the categories its
+    workspace is not shown, its rows told to call run_action, not the agents' dispatcher."""
     from core.security.server_key_scopes import allowed_actions
     from modules.tools.discovery.handlers_capabilities import find_among
 
-    hidden = await asyncio.to_thread(_hidden_categories, caller.workspace_id)
-    found = await find_among(arguments, allowed_actions(caller.scopes), hidden)
+    found = await find_among(arguments, allowed_actions(caller.scopes), caller.hidden)
     if not found.get("success"):
         return found
     matches = [{**row, "call_with": f"{RUN_ACTION}(action='{row['action']}', params={{...}})"}
@@ -90,16 +103,4 @@ async def _find(arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
     return {**found, "matches": matches, "note": FIND_NOTE}
 
 
-def _hidden_categories(workspace_id: Any) -> Any:
-    """The categories the workspace is not shown (PRD-251B), on a session of its own (threadpool)."""
-    from core.database.database import SessionLocal
-    from modules.tools.discovery.hidden_categories import hidden_categories_for_workspace
-
-    db = SessionLocal()
-    try:
-        return hidden_categories_for_workspace(workspace_id, db)
-    finally:
-        db.close()
-
-
-__all__ = ["NO_AGENT", "PLATFORM_DISPATCHER", "on_the_keys_turn", "run_tool"]
+__all__ = ["KEY_CALL_SOURCE", "NO_AGENT", "PLATFORM_DISPATCHER", "on_the_keys_turn", "run_tool"]
