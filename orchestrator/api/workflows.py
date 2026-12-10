@@ -325,8 +325,12 @@ def _get_active_workflows_recipe_run(db: Session, exec_rec: RecipeExecution) -> 
     recipe = db.query(WorkflowRecipe).filter(WorkflowRecipe.id == exec_rec.recipe_id).first()
     recipe_name = recipe.name if recipe else f"Recipe #{exec_rec.recipe_id}"
 
+    from core.playbook_review_gate import latest_per_step
+
     step_results = exec_rec.step_results or []
-    total_steps = len(step_results) if step_results else 0
+    # PRD-298: a step a review gate ran again counts once
+    counted = latest_per_step(step_results) if isinstance(step_results, list) else step_results
+    total_steps = len(counted) if counted else 0
     current_step = exec_rec.current_step or 0
 
     # Calculate duration

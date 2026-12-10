@@ -1149,7 +1149,7 @@ def get_step_full_logs(
         # Check if step result has a log_url
         step_results = execution.step_results or []
         log_url = None
-        for sr in step_results:
+        for sr in reversed(step_results):  # PRD-298: a step a review gate ran again: its latest run
             if isinstance(sr, dict) and sr.get("order") == step_order:
                 log_url = sr.get("log_url")
                 break

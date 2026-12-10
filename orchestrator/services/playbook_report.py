@@ -10,6 +10,7 @@ the words every report kind uses.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from typing import Any, Dict, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
@@ -28,12 +29,13 @@ def _report_status(success: bool, step_results: List[dict]) -> str:
     return "warning" if any(s.get("status") in FAILED_STATUSES for s in step_results) else "ok"
 
 
-def _step_line(step: Mapping[str, Any], tokens: Optional[int]) -> str:
-    """One step: its number, agent, status, tokens (from llm_usage) and duration."""
+def _step_line(step: Mapping[str, Any], tokens: Optional[int], runs: int = 1) -> str:
+    """One step: its number, agent, status, tokens (from llm_usage) and duration.
+    PRD-298: a step a review gate ran again has a line per run, and its tokens are its runs' total."""
     order = step.get("order") or step.get("step_order") or "?"
     name = step.get("name") or step.get("agent_name") or "(unnamed)"
     duration = step.get("duration_ms")
-    spent = f"{tokens} tokens" if tokens else "tokens not recorded"
+    spent = (f"{tokens} tokens" + (f" across its {runs} runs" if runs > 1 else "")) if tokens else "tokens not recorded"
     took = f"{duration} ms" if duration is not None else "n/a"
     return f"- **Step {order}: {name}** — {step.get('status', '?')} · {spent} · {took}"
 
@@ -63,7 +65,8 @@ def playbook_report_content(
              f"**Status:** {'completed' if success else 'failed'}", ""]
     lines += metrics_lines(metrics, model_label="Primary model")
     lines += [f"- Steps: {len(step_results)}", "", "## Steps"]
-    lines += [_step_line(step, per_step.get(step.get("order"))) for step in step_results]
+    runs = Counter(step.get("order") for step in step_results)
+    lines += [_step_line(step, per_step.get(step.get("order")), runs[step.get("order")]) for step in step_results]
     if metrics.get("models_used"):
         lines += ["", "## Models Used"] + [f"- {model}" for model in metrics["models_used"]]
     return "\n".join(lines + _final_output_lines(final_output))

@@ -1,0 +1,171 @@
+"""PRD-298 US-112 — Auto sets, shows and keeps a step's review gate.
+
+``platform_add_playbook_step`` and ``platform_update_playbook_step`` take
+``review_gate`` and check it by the same rules as a save through the API; null on
+update removes it. A step Auto adds or deletes moves the steps after it, so each
+gate is re-pointed at the step it named, and a step a gate sends work back to is
+not deleted while that gate names it. ``platform_get_playbook`` shows each step's
+order (what ``send_back_to`` names) and its gate. Auto builds steps with a
+``step_number`` and no ``order``, as these Playbooks are.
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace as NS
+from uuid import UUID, uuid4
+
+import pytest
+
+WRITE, REVIEW, PLAN = "Write the change.", "Review the change.", "Plan the change."
+
+
+def _step(n, prompt, **extra):
+    return {"step_id": f"s{n}", "step_number": n, "prompt_template": prompt, "agent_id": None,
+            "error_handling": "stop", "output_key": None, **extra}
+
+
+@pytest.fixture
+def shop(db_session, seed_workspace):
+    from core.models.core import WorkflowTemplate
+
+    ws = UUID(seed_workspace())
+
+    def playbook(steps):
+        made = WorkflowTemplate(template_id=f"prd298-{uuid4().hex[:8]}", name=f"Change {uuid4().hex[:6]}",
+                                workspace_id=ws, description="Write and review a change",
+                                template_definition={"steps": list(steps)}, steps=list(steps), created_by="prd298")
+        db_session.add(made)
+        db_session.flush()
+        return made
+
+    return NS(db=db_session, ws=ws, playbook=playbook)
+
+
+def _call(shop, handler, **params):
+    from modules.tools.discovery import handlers_playbooks
+
+    return asyncio.run(getattr(handlers_playbooks, handler)(shop.db, shop.ws, params))
+
+
+def _reviewed(shop, send_back_to=1):
+    return shop.playbook([_step(1, WRITE), _step(2, REVIEW, review_gate={"send_back_to": send_back_to})])
+
+
+# ── add ─────────────────────────────────────────────────────────────────────
+
+def test_a_step_added_with_a_gate_keeps_it(shop):
+    playbook = shop.playbook([_step(1, WRITE)])
+
+    reply = _call(shop, "add_playbook_step", playbook_id=playbook.id, prompt_template=REVIEW,
+                  review_gate={"send_back_to": 1, "max_loops": 3})
+
+    assert reply["success"] is True
+    assert playbook.steps[1]["review_gate"] == {"send_back_to": 1, "max_loops": 3}
+    assert [s["step_number"] for s in playbook.steps] == [1, 2]
+
+
+def test_a_gate_that_names_its_own_step_is_refused_and_nothing_is_added(shop):
+    playbook = shop.playbook([_step(1, WRITE)])
+
+    reply = _call(shop, "add_playbook_step", playbook_id=playbook.id, prompt_template=REVIEW,
+                  review_gate={"send_back_to": 2})
+
+    assert reply == {"success": False, "error": ("Step 2's review_gate: send_back_to 2 names this step or a "
+                                                 "later one; it must name an earlier step. No step was added.")}
+    assert [s["prompt_template"] for s in playbook.steps] == [WRITE]
+
+
+def test_a_step_put_first_moves_the_gate_with_the_step_it_named(shop):
+    playbook = _reviewed(shop)
+    before = playbook.steps
+
+    reply = _call(shop, "add_playbook_step", playbook_id=playbook.id, prompt_template=PLAN, order=0)
+
+    assert reply["success"] is True
+    assert [s["prompt_template"] for s in playbook.steps] == [PLAN, WRITE, REVIEW]
+    assert playbook.steps[2]["review_gate"] == {"send_back_to": 2}       # still the write step, now step 2
+    assert before[1]["review_gate"] == {"send_back_to": 1}               # the stored dicts are never edited
+
+
+# ── delete ──────────────────────────────────────────────────────────────────
+
+def test_the_step_a_gate_sends_back_to_is_not_deleted(shop):
+    playbook = _reviewed(shop)
+
+    reply = _call(shop, "delete_playbook_step", playbook_id=playbook.id, step_index=0)
+
+    assert reply["success"] is False
+    assert reply["error"] == ("The review gate on step 2 sends work back to this step, so it was not removed. "
+                              "Change that gate's send_back_to, or remove the gate (review_gate: null), first.")
+    assert [s["prompt_template"] for s in playbook.steps] == [WRITE, REVIEW]
+
+
+def test_a_step_deleted_before_the_gate_moves_the_gate_with_its_step(shop):
+    playbook = shop.playbook([_step(1, PLAN), _step(2, WRITE),
+                              _step(3, REVIEW, review_gate={"send_back_to": 2, "max_loops": 4})])
+
+    reply = _call(shop, "delete_playbook_step", playbook_id=playbook.id, step_index=0)
+
+    assert reply["success"] is True
+    assert [s["prompt_template"] for s in playbook.steps] == [WRITE, REVIEW]
+    assert playbook.steps[1]["review_gate"] == {"send_back_to": 1, "max_loops": 4}
+
+
+# ── update ──────────────────────────────────────────────────────────────────
+
+def test_update_sets_a_gate(shop):
+    playbook = shop.playbook([_step(1, WRITE), _step(2, REVIEW)])
+
+    reply = _call(shop, "update_playbook_step", playbook_id=playbook.id, step_index=1,
+                  review_gate={"send_back_to": 1})
+
+    assert reply["success"] is True and reply["changes"] == ["review_gate set"]
+    assert playbook.steps[1]["review_gate"] == {"send_back_to": 1}
+
+
+def test_update_with_null_removes_the_gate(shop):
+    playbook = _reviewed(shop)
+
+    reply = _call(shop, "update_playbook_step", playbook_id=playbook.id, step_index=1, review_gate=None)
+
+    assert reply["success"] is True and reply["changes"] == ["review_gate removed"]
+    assert "review_gate" not in playbook.steps[1]
+
+
+@pytest.mark.parametrize("params, said", [
+    ({"review_gate": {"send_back_to": 1, "max_loops": 9}}, "max_loops must be a whole number from 1 to 5"),
+    ({"error_handling": "skip"}, "a review step cannot be skipped: its error_handling must be stop"),
+    ({"review_gate": {"send_back_to": 7}}, "send_back_to 7 names no step of this Playbook"),
+])
+def test_an_update_that_breaks_a_gate_is_refused_and_nothing_changes(shop, params, said):
+    playbook = _reviewed(shop)
+
+    reply = _call(shop, "update_playbook_step", playbook_id=playbook.id, step_index=1, **params)
+
+    assert reply["success"] is False
+    assert reply["error"] == f"Step 2's review_gate: {said}. Nothing changed."
+    assert playbook.steps[1]["review_gate"] == {"send_back_to": 1}
+    assert playbook.steps[1]["error_handling"] == "stop"
+
+
+# ── read ────────────────────────────────────────────────────────────────────
+
+def test_get_playbook_shows_each_steps_order_and_gate(shop):
+    playbook = _reviewed(shop)
+
+    steps = _call(shop, "get_playbook", playbook_id=playbook.id)["playbook"]["steps"]
+
+    assert [(s["index"], s["order"]) for s in steps] == [(0, 1), (1, 2)]
+    assert "review_gate" not in steps[0]
+    assert steps[1]["review_gate"] == {"send_back_to": 1}
+
+
+def test_both_step_tools_offer_review_gate():
+    from modules.tools.discovery.action_registry import get_action_registry
+
+    added = get_action_registry().get("platform_add_playbook_step").parameters["properties"]["review_gate"]
+    updated = get_action_registry().get("platform_update_playbook_step").parameters["properties"]["review_gate"]
+
+    assert added["type"] == "object" and updated["type"] == ["object", "null"]
+    assert set(added["properties"]) == set(updated["properties"]) == {"send_back_to", "max_loops"}
+    assert "null" in updated["description"]
