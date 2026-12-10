@@ -4,7 +4,8 @@
 by the product's own id for that customer (``external_id``): the workspace carries ``settings.product_id``, starts
 with the product's roster, and gets a key of the product's type and scopes (``services/product_workspaces``). It
 answers 201 with a new workspace and 200 with one found. ``api_key`` is the workspace's new key, once; it is null
-when the product reuses keys and the workspace already has an active one.
+when the product reuses keys and the workspace already has an active one. ``agents`` names the roster's agents as
+they are in that workspace (``[{"id": <public id>, "name": ...}]``), on both answers.
 
 Its workspaces, by id (``services/product_lifecycle``, decision 25):
 

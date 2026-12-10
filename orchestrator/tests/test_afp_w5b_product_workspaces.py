@@ -3,6 +3,7 @@
 ``POST /api/products/{id}/workspaces`` with the product's key: a new workspace (201) carries the product and the
 customer's external id, starts with the product's roster and gets a key of the product's type and scopes; found
 again (200), it is the same workspace, seeded once, and gets a new key only when the product doesn't reuse keys.
+Both answers name the roster's agents as they are in the workspace, by public id and name.
 A product never reaches another's workspace, a closed workspace isn't reopened (409), a public key needs its
 origins (422, nothing written), and two requests creating one workspace at once end with one.
 """
@@ -148,12 +149,43 @@ def test_a_new_workspace_carries_the_product_its_roster_and_a_key(new_session, w
                 w=body["workspace_id"]) == [(world.agent,)]
 
 
+def _roster_in(new_session, workspace_id):
+    """The workspace's agents as the answer names them: public id and name, oldest first."""
+    rows = _row(new_session, "SELECT public_id, name FROM agents WHERE workspace_id = CAST(:w AS uuid) ORDER BY id",
+                w=workspace_id)
+    return [{"id": str(public_id), "name": name} for public_id, name in rows]
+
+
+def test_a_new_workspace_names_its_roster_agents_by_public_id(new_session, world):
+    body = _find(_client(new_session), world.product()).json()
+    assert body["agents"] == _roster_in(new_session, body["workspace_id"])
+    [agent] = body["agents"]
+    assert agent["name"] == "Front desk" and str(uuid.UUID(agent["id"])) == agent["id"]
+
+
 def test_found_again_it_is_the_same_workspace_seeded_once_and_keeps_its_key(new_session, world):
     client, product = _client(new_session), world.product()
     first = _find(client, product).json()
     again = _find(client, product)
     assert again.status_code == 200
     assert again.json() == {**first, "api_key": None, "key_minted": False, "agents_installed": 0, "is_new": False}
+    assert again.json()["agents"] == first["agents"] and len(first["agents"]) == 1
+
+
+def test_found_again_the_answer_names_the_roster_as_it_is_now(new_session, world):
+    client, product = _client(new_session), world.product()
+    first = _find(client, product).json()
+    s = new_session()
+    s.execute(text("UPDATE agents SET name = 'Front desk (renamed)' WHERE workspace_id = CAST(:w AS uuid)"),
+              {"w": first["workspace_id"]})
+    s.execute(text("INSERT INTO agents (name, agent_type, owner_type, workspace_id, slug) "
+                   "VALUES ('Own helper', 'custom', 'workspace', CAST(:w AS uuid), :slug)"),
+              {"w": first["workspace_id"], "slug": f"w5b-own-{uuid.uuid4().hex[:8]}"})
+    s.commit()
+    s.close()
+    again = _find(client, product)
+    assert again.status_code == 200
+    assert again.json()["agents"] == [{"id": first["agents"][0]["id"], "name": "Front desk (renamed)"}]
 
 
 def test_a_product_that_doesnt_reuse_keys_gets_a_new_one_on_every_find(new_session, world):

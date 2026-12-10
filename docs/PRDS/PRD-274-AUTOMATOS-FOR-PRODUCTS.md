@@ -169,6 +169,17 @@ admin. The product's key calls find-or-create by external id, lists its workspac
 `purge_test_workspace.py`'s guarded purge as a service). Sub-tenant workspaces carry `settings.product_id` and are
 invisible to other products. Shopify becomes the first product record; its provisioner keeps its hooks.
 
+The product's own routes (`orchestrator/api/products.py`), each called with the product's key
+(`Authorization: Bearer ak_prod_…`), never a workspace's key or a person's session:
+
+- `POST /api/products/{product_id}/workspaces` finds or creates a customer's workspace by `external_id`: 201
+  when created, 200 when found. Both answers carry `workspace_id`, `name`, `external_id`, `api_key` (once),
+  `key_minted`, `agents_installed`, `is_new`, and `agents`: the roster's agents as they are in that workspace,
+  each as `{"id": "<public id>", "name": "…"}`, oldest first. The id is the agent's public id, the one a key
+  names an agent by.
+- `GET /api/products/{product_id}/workspaces` lists the product's workspaces; `DELETE …/{workspace_id}` closes
+  one, and `POST …/{workspace_id}/restore` opens it again within its grace (decision 25).
+
 ### 5.2 Headless access: scoped server keys on named routes
 
 **Who else:** any SaaS embedding Automatos, partner backends, machine customers, client integrations.
