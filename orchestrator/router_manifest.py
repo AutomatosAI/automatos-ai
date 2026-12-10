@@ -193,6 +193,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-288 W3 -- a module's described pages and a workspace's own versions of them
     # (/api/modules/{module_id}/pages/{page_id}...), §11.6.
     RouterSpec("api.module_pages"),
+    # PRD-300 W1 -- a workspace's dashboards, their versions and approval (/api/dashboards...), §5.10;
+    # every route 404 while DASHBOARDS_ENABLED is off, a server key refused, members read, managers change.
+    RouterSpec("api.dashboards"),
     RouterSpec("api.menu"),  # PRD-288 US-105 -- GET /api/menu: the one menu, any member
     RouterSpec("api.settings_overview"),  # PRD-293 US-213, US-208 -- GET /api/settings/{edition,attention}: any member
     # PRD-287 US-204 -- a workspace's named Azure OpenAI deployments: list, name, change, remove

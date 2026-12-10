@@ -1,5 +1,5 @@
 {
-  "route_count": 1138,
+  "route_count": 1149,
   "routes": [
     {
       "method": "GET",
@@ -1140,6 +1140,50 @@
     {
       "method": "POST",
       "path": "/api/credentials/{credential_id}/test"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/catalogue"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/dashboards/{dashboard_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/dashboards/{dashboard_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/compare"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/dashboards/{dashboard_id}/version"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/versions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/versions/{version_id}/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/versions/{version_id}/refuse"
     },
     {
       "method": "GET",
