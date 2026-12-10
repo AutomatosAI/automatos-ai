@@ -288,6 +288,7 @@ def _prepare(db: Any, task_id: int, run_id: Optional[str], delivery_id: str) -> 
     from api.board_tasks import ticket_cost
     from core.models.core import BoardTask
     from core.models.run_callbacks import DELIVERED, RunCallback
+    from core.utils.agent_resolver import public_id_of_agent
     from services.board_dispatcher import RUN_ID_KEY
 
     callback = db.query(RunCallback).filter(RunCallback.task_id == task_id, RunCallback.status != DELIVERED).first()
@@ -295,18 +296,24 @@ def _prepare(db: Any, task_id: int, run_id: Optional[str], delivery_id: str) -> 
     if callback is None or task is None:
         return None
     payload = run_payload(task, run_id or (task.runtime_ref or {}).get(RUN_ID_KEY), ticket_cost(db, task_id),
-                          delivery_id)
+                          delivery_id, public_id_of_agent(db, task.assigned_agent_id, task.workspace_id))
     body = json.dumps(payload, separators=(",", ":"), default=str).encode()
     return Delivery(url=callback.url, secret=signing_secret(db, task.workspace_id), body=body, delivery_id=delivery_id)
 
 
-def run_payload(task: Any, run_id: Optional[str], cost: Dict[str, Any], delivery_id: str) -> Dict[str, Any]:
-    """What the callback says about the run."""
+def run_payload(task: Any, run_id: Optional[str], cost: Dict[str, Any], delivery_id: str,
+                agent_public_id: Optional[str]) -> Dict[str, Any]:
+    """What the callback says about the run. ``agent_id`` is the agent's integer id and ``agent_public_id`` its
+    public id as text, the id a product names it by: null when the agent is gone or carries none (PRD-274
+    decision 37). Each attempt builds the body afresh (``_prepare``); an agent's public id is set once, so it reads
+    the same on every attempt of a delivery unless the agent is deleted between attempts, and then ``agent_id``
+    is null as well (``board_tasks.assigned_agent_id`` is set null with it)."""
     def iso(moment: Optional[datetime]) -> Optional[str]:
         return moment.isoformat() if moment else None
 
     return {"event": EVENT, "delivery_id": delivery_id, "task_id": task.id, "run_id": run_id,
-            "agent_id": task.assigned_agent_id, "workspace_id": str(task.workspace_id), "status": task.status,
+            "agent_id": task.assigned_agent_id, "agent_public_id": agent_public_id,
+            "workspace_id": str(task.workspace_id), "status": task.status,
             "result": (task.result or "")[:RESULT_MAX] or None, "error": task.error_message,
             "started_at": iso(task.started_at), "completed_at": iso(task.completed_at), "cost": cost}
 

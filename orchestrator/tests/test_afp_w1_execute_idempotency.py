@@ -3,7 +3,8 @@
 The key files one ticket per workspace. Repeating the request answers 200 with the run it started
 (``Idempotent-Replayed: true``); the same key on a different request is a 409; two requests racing
 on one key still file one ticket. A retry naming the agent by its public id replays the run too, and a
-public id not of the workspace is answered as an unknown integer id is. Real database.
+public id not of the workspace is answered as an unknown integer id is. Every answer, a replay's too, names the
+agent by its integer id and by its public id (null for an agent without one). Real database.
 """
 from __future__ import annotations
 
@@ -163,6 +164,61 @@ def test_a_retry_by_public_id_replays_the_run_whichever_id_named_the_agent(seede
     by_integer, _ = _execute(new_session, ws, agent_id, "by-public-id")
     assert first["agent_id"] == agent_id and again["replayed"] is True and response.status_code == 200
     assert again["task_id"] == by_integer["task_id"] == first["task_id"] and _tickets(new_session, ws) == 1
+
+
+def test_every_answer_names_the_agent_by_its_public_id_beside_the_integer(seeded, new_session):
+    """PRD-274 decision 37: the first answer and a replay, whichever id the path named, carry both ids."""
+    (ws, agent_id), _ = seeded
+    public_id = _public_id(new_session, agent_id)
+    answers = [_execute(new_session, ws, ref, "both-ids")[0] for ref in (agent_id, agent_id, public_id)]
+    answers.append(_execute(new_session, ws, public_id, "first-by-public-id")[0])
+    answers.append(_execute(new_session, ws, agent_id, "first-by-public-id")[0])
+    assert [answer.get("replayed", False) for answer in answers] == [False, True, True, False, True]
+    for answer in answers:
+        assert (answer["agent_id"], answer["agent_public_id"]) == (agent_id, str(public_id))
+
+
+def test_an_agent_without_a_public_id_is_answered_with_null(seeded, new_session):
+    """A row with no public id (raw SQL gives none: the model's default is Python-side) answers null, first and
+    on a replay; nothing raises."""
+    (ws, agent_id), _ = seeded
+    s = new_session()
+    s.execute(text("UPDATE agents SET public_id = NULL WHERE id = :a"), {"a": agent_id})
+    s.commit()
+    s.close()
+    first, _ = _execute(new_session, ws, agent_id, "no-public-id")
+    again, response = _execute(new_session, ws, agent_id, "no-public-id")
+    assert (first["agent_id"], first["agent_public_id"], "replayed" in first) == (agent_id, None, False)
+    assert (again["agent_id"], again["agent_public_id"], again["replayed"]) == (agent_id, None, True)
+    assert response.status_code == 200 and _tickets(new_session, ws) == 1
+
+
+def _run_read(new_session, ws, task_id):
+    """The run as ``task_url`` (``GET /api/v1/tasks/{task_id}``) serves it: the ticket through the board's view."""
+    from core.models.core import BoardTask
+    from services.board_task_view import enrich_with_agents
+
+    s = new_session()
+    try:
+        [read] = enrich_with_agents([s.get(BoardTask, task_id)], s, uuid.UUID(ws))
+    finally:
+        s.close()
+    return read
+
+
+@pytest.mark.parametrize("has_public_id", [True, False])
+def test_the_run_read_names_the_agent_as_the_execute_answer_does(seeded, new_session, has_public_id):
+    (ws, agent_id), _ = seeded
+    if not has_public_id:
+        s = new_session()
+        s.execute(text("UPDATE agents SET public_id = NULL WHERE id = :a"), {"a": agent_id})
+        s.commit()
+        s.close()
+    answer, _ = _execute(new_session, ws, agent_id, None)
+    read = _run_read(new_session, ws, answer["task_id"])
+    assert (read["assigned_agent_id"], read["agent"]["id"]) == (agent_id, agent_id)
+    assert read["agent_public_id"] == answer["agent_public_id"]
+    assert (read["agent_public_id"] is not None) is has_public_id
 
 
 @pytest.mark.parametrize("whose", ["unknown", "another workspace's"])
