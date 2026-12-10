@@ -23,32 +23,49 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import weakref
-from typing import AsyncIterator
+from typing import AsyncIterator, Dict
 
 from config import config
 
 # A semaphore belongs to the loop it first waits on; each loop (a test's
-# ``asyncio.run``) gets its own, sized when that loop first asks.
-_SLOTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+# ``asyncio.run``) gets its own, sized when that loop first asks. Each setting
+# that sizes a pool (``SESSION_TOOL_CONCURRENCY``, PRD-299's ``MCP_SERVER_CONCURRENCY``)
+# has a pool of its own on that loop, so one surface's burst never takes the other's slots.
+_SLOTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, asyncio.Semaphore]]" = (
+    weakref.WeakKeyDictionary()
+)
 MIN_SLOTS = 1
+SESSION_SETTING = "SESSION_TOOL_CONCURRENCY"
+MCP_SERVER_SETTING = "MCP_SERVER_CONCURRENCY"
 
 
-def slot_count() -> int:
-    """The configured number of slots, never fewer than one."""
-    return max(MIN_SLOTS, int(getattr(config, "SESSION_TOOL_CONCURRENCY", MIN_SLOTS) or MIN_SLOTS))
+def slot_count(setting: str = SESSION_SETTING) -> int:
+    """The number of slots ``setting`` configures, never fewer than one."""
+    return max(MIN_SLOTS, int(getattr(config, setting, MIN_SLOTS) or MIN_SLOTS))
 
 
-def _semaphore() -> asyncio.Semaphore:
+def _semaphore(setting: str) -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
-    slots = _SLOTS.get(loop)
+    pools = _SLOTS.get(loop)
+    if pools is None:
+        pools = {}
+        _SLOTS[loop] = pools
+    slots = pools.get(setting)
     if slots is None:
-        slots = asyncio.Semaphore(slot_count())
-        _SLOTS[loop] = slots
+        slots = asyncio.Semaphore(slot_count(setting))
+        pools[setting] = slots
     return slots
 
 
 @contextlib.asynccontextmanager
 async def session_tool_slot() -> AsyncIterator[None]:
     """Hold one slot for the length of a session tool call."""
-    async with _semaphore():
+    async with _semaphore(SESSION_SETTING):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def mcp_server_slot() -> AsyncIterator[None]:
+    """Hold one of ``MCP_SERVER_CONCURRENCY`` slots for the length of a call on POST /api/v1/mcp."""
+    async with _semaphore(MCP_SERVER_SETTING):
         yield
