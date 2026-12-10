@@ -80,6 +80,18 @@ MAX_OUTPUT_CHARS = 12000
 EXCERPT_CHARS = 600
 
 
+def _review_of(step_result: Dict[str, Any]) -> Dict[str, Any]:
+    """PRD-298: a review step's verdict and outcome, and a redone step's round,
+    for the step record, so a repeated order reads as a send-back."""
+    review = step_result.get("review")
+    shown: Dict[str, Any] = {}
+    if isinstance(review, dict):
+        shown["review"] = {"verdict": review.get("verdict"), "outcome": review.get("outcome")}
+    if "review_round" in step_result:
+        shown["review_round"] = step_result["review_round"]
+    return shown
+
+
 # ---------------------------------------------------------------------------
 # Result dataclasses
 # ---------------------------------------------------------------------------
@@ -433,6 +445,7 @@ class RunVerdictService:
                     "status": sr.get("status"),
                     "error": (str(sr.get("error"))[:200] if sr.get("error") else None),
                     "retries": sr.get("retries", 0),
+                    **_review_of(sr),  # PRD-298: a send-back, not a duplicate step
                 }
                 for sr in step_results
                 if isinstance(sr, dict)

@@ -18,6 +18,8 @@ from tests.helpers_prd298_review_gate import (
 FIX = "Add the missing test for the empty basket."
 SENT_BACK = "## The review sent this work back"
 ASKS_A_VERDICT = "## Your verdict"
+PREVIOUS = "### Your previous answer"
+REVIEWED_BEFORE = "## You reviewed this work before"
 
 
 def test_request_changes_once_then_approve_runs_build_and_review_twice_and_completes(monkeypatch):
@@ -37,7 +39,7 @@ def test_the_redone_steps_prompt_carries_the_feedback_and_the_round(monkeypatch)
 
     redo = run.prompts[2]
     assert redo.startswith(BUILD)
-    assert f"{SENT_BACK} (round 1 of at most 3)" in redo and redo.endswith(FIX)
+    assert f"{SENT_BACK} (round 1 of at most 3)" in redo and f"{FIX}\n\n{PREVIOUS}" in redo
     assert SENT_BACK not in run.prompts[0] and FIX not in run.prompts[0]
     assert SENT_BACK not in run.prompts[1] and SENT_BACK not in run.prompts[3]
 
@@ -112,3 +114,47 @@ def test_two_gates_each_count_their_own_rounds(monkeypatch):
     assert [(r["outcome"], r["round"]) for r in reviews] == [
         ("sent_back", 1), ("continued", 2), ("sent_back", 1), ("continued", 2)]
     assert "Shorter headline." in run.prompts[6] and FIX not in run.prompts[6]
+
+
+def test_the_redone_step_is_given_its_own_previous_answer(monkeypatch):
+    draft = "Paragraph 1: the plan. Paragraph 2: the costs, which leave out delivery."
+    run = run_gated(monkeypatch, steps=build_then_review(), outcomes=[
+        said(draft), said(verdict("request_changes", "Fix paragraph 2.")), said("Fixed."), said(verdict("approve"))])
+
+    assert run.prompts[2].endswith(f"{PREVIOUS}\n{draft}")
+    assert PREVIOUS not in run.prompts[0] and PREVIOUS not in run.prompts[1]
+
+
+def test_a_long_previous_answer_is_cut(monkeypatch):
+    from core.playbook_review_gate import PREVIOUS_ANSWER_MAX_CHARS
+
+    long_draft = "x" * (PREVIOUS_ANSWER_MAX_CHARS + 50)
+    run = run_gated(monkeypatch, steps=build_then_review(), outcomes=[
+        said(long_draft), said(verdict("request_changes", FIX)), said("Fixed."), said(verdict("approve"))])
+
+    assert run.prompts[2].endswith(f"[Cut at {PREVIOUS_ANSWER_MAX_CHARS:,} characters.]")
+    assert long_draft not in run.prompts[2]
+
+
+def test_a_review_that_sent_the_work_back_is_told_what_it_asked_for(monkeypatch):
+    run = run_gated(monkeypatch, steps=build_then_review(), outcomes=[
+        said("Built it."), said(verdict("request_changes", FIX)), said("Built it again."), said(verdict("approve"))])
+
+    second_review = run.prompts[3]
+    assert f"{REVIEWED_BEFORE}\nThis is review 2 of this work at this step." in second_review
+    assert f"Last time you asked for these changes:\n\n{FIX}\n\nCheck that they were made" in second_review
+    assert second_review.index(REVIEWED_BEFORE) < second_review.index(ASKS_A_VERDICT)
+    assert REVIEWED_BEFORE not in run.prompts[1]            # a first review
+
+
+def test_a_review_whose_last_verdict_was_approve_is_not_told_it_reviewed_before(monkeypatch):
+    """Review A approves; review B sends the work back to before A, so A reviews again after its approve."""
+    review_b = "Review the release."
+    steps = [step(1, BUILD), step(2, REVIEW, review_gate=gate(1)), step(3, review_b, review_gate=gate(1))]
+    run = run_gated(monkeypatch, steps=steps, outcomes=[
+        said("Built it."), said(verdict("approve")), said(verdict("request_changes", FIX)),
+        said("Built it again."), said(verdict("approve")), said(verdict("approve"))])
+
+    assert run.templates == [BUILD, REVIEW, review_b, BUILD, REVIEW, review_b]
+    assert REVIEWED_BEFORE not in run.prompts[4]            # review A: its last verdict was approve
+    assert REVIEWED_BEFORE in run.prompts[5]                # review B: its last review sent the work back

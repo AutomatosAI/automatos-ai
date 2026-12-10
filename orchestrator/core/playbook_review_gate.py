@@ -49,6 +49,8 @@ SKIP = "skip"
 FEEDBACK_MAX_CHARS = 4000
 RECORDED_FEEDBACK_MAX_CHARS = 1000
 QUESTION_FEEDBACK_MAX_CHARS = 600
+# How much of its own last answer a sent-back step is given to redo.
+PREVIOUS_ANSWER_MAX_CHARS = 6000
 # The verdict ends the answer: only this much of its end is searched.
 VERDICT_SCAN_CHARS = 20000
 
@@ -326,13 +328,27 @@ def verdict_instruction(gate: Dict[str, Any]) -> str:
     )
 
 
-def feedback_block(feedback: str, round_no: int, max_loops: int, gate_order: Any) -> str:
-    """What the sent-back step's prompt ends with: the send-back, its round, the feedback."""
-    return (
+def feedback_block(feedback: str, round_no: int, max_loops: int, gate_order: Any, previous: str = "") -> str:
+    """What the sent-back step's prompt ends with: the send-back, its round, the
+    feedback, then the step's own previous answer (the work the feedback is about)."""
+    block = (
         f"## The review sent this work back (round {round_no} of at most {max_loops})\n"
         f"The review at step {gate_order} asked for changes. Redo the work so that it meets every point "
         "below; the review then checks it again.\n\n"
         f"{_capped(feedback, FEEDBACK_MAX_CHARS) or '(The review gave no feedback.)'}"
+    )
+    answer = _capped(previous, PREVIOUS_ANSWER_MAX_CHARS)
+    return f"{block}\n\n### Your previous answer\n{answer}" if answer else block
+
+
+def review_again_block(review_no: int, asked: str) -> str:
+    """What a gate step's prompt carries, before the verdict instruction, when its
+    last review in this run sent the work back: what it asked for then."""
+    return (
+        f"## You reviewed this work before\n"
+        f"This is review {review_no} of this work at this step. Last time you asked for these changes:\n\n"
+        f"{_capped(asked, FEEDBACK_MAX_CHARS) or '(You gave no feedback.)'}\n\n"
+        "Check that they were made, then review the work as it is now."
     )
 
 
@@ -401,6 +417,8 @@ class GatedRun:
         self._reviews: Dict[int, int] = {}               # gate place -> reviews so far
         self._redo: Dict[int, Tuple[int, int]] = {}      # gate place -> (target place, round) while redone
         self._feedback: Dict[int, str] = {}              # target place -> its next prompt's feedback block
+        self._answers: Dict[int, str] = {}               # place -> the step's latest answer
+        self._asked: Dict[int, str] = {}                 # gate place -> changes its last review asked for
 
     def __iter__(self) -> Iterator[Tuple[int, Dict[str, Any]]]:
         while self._next < len(self._steps):
@@ -431,9 +449,11 @@ class GatedRun:
 
     def take_prompt_tail(self, place: int, step: Dict[str, Any]) -> str:
         """What the step's prompt ends with: the review's feedback when a gate sent
-        the work back to it (once), and the verdict instruction on a gate step."""
+        the work back to it (once); on a gate step, what its last review asked for
+        when that review sent the work back, then the verdict instruction."""
         gate = gate_of(step)
-        parts = [self._feedback.pop(place, ""), verdict_instruction(gate) if gate else ""]
+        again = review_again_block(self._reviews.get(place, 0) + 1, self._asked[place]) if place in self._asked else ""
+        parts = [self._feedback.pop(place, ""), again, verdict_instruction(gate) if gate else ""]
         tail = "\n\n".join(part for part in parts if part)
         return f"\n\n{tail}" if tail else ""
 
@@ -441,19 +461,23 @@ class GatedRun:
                step_result: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[GateDecision]]:
         """After a step completed: ``(its result with its review, the decision)``,
         or ``(step_result, None)`` when the step has no gate. A send-back counts
-        the round and moves the cursor to the target."""
+        the round and moves the cursor to the target. Every step's answer is kept,
+        for a send-back to give the redone step its previous answer."""
+        self._answers[place] = str(step_result.get("output") or "")
         gate = gate_of(step)
         if gate is None:
             return step_result, None
         self._redo.pop(place, None)
+        self._asked.pop(place, None)
         verdict, used = parse_verdict(step_result.get("output")), self._sent_back.get(place, 0)
         target = _target_place(self._steps, place, gate[SEND_BACK_TO])
         outcome, reason = decide(verdict.verdict, used, gate[MAX_LOOPS], target is not None)
         self._reviews[place] = self._reviews.get(place, 0) + 1
         gate_order = step_result.get("order")
         if outcome == SENT_BACK:
+            self._asked[place] = verdict.feedback
             self._send_back(place, target, used + 1, feedback_block(verdict.feedback, used + 1, gate[MAX_LOOPS],
-                                                                    gate_order))
+                                                                    gate_order, self._answers.get(target, "")))
         record = review_record(verdict, outcome, self._reviews[place], gate[MAX_LOOPS],
                                gate[SEND_BACK_TO] if outcome == SENT_BACK else None)
         question = owner_question_text(reason, gate_order, verdict, used) if reason else None
@@ -470,12 +494,22 @@ class GatedRun:
 # Reading a run's results
 # ---------------------------------------------------------------------------
 
-def latest_per_step(step_results: List[Any]) -> List[Any]:
+def latest_per_step(step_results: Any) -> Any:
     """One result per step: the results as they are for a run where no step ran
-    twice; else each step's latest result, in the order the steps first ran."""
+    twice (anything that is not a list is given back as it is); else each step's
+    latest result, in the order the steps first ran."""
+    if not isinstance(step_results, list):
+        return step_results
     if not any(isinstance(r, dict) and REVIEW_ROUND_KEY in r for r in step_results):
         return list(step_results)
     latest: Dict[Any, Any] = {}
     for result in step_results:  # a key keeps its first place and takes its latest value
         latest[result.get("order") if isinstance(result, dict) else id(result)] = result
     return list(latest.values())
+
+
+def result_shown(step_results: Any, is_step: Callable[[Any], bool]) -> Optional[Dict[str, Any]]:
+    """The result a reader shows for one step, ``is_step(order)``: its latest when
+    a review gate ran steps again, else the first with that order, as before."""
+    shown = latest_per_step(step_results) if isinstance(step_results, list) else []
+    return next((r for r in shown if isinstance(r, dict) and is_step(r.get("order"))), None)

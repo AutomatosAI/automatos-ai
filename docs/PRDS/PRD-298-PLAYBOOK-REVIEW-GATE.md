@@ -164,7 +164,9 @@ Nothing else about the record changes. The dollar ceiling already sums `step_res
 
 ### 4.8 Authoring and reading
 
-**Auto.** `platform_add_playbook_step` and `platform_update_playbook_step` take `review_gate`, checked as in §4.2; passing `null` on update removes it. `platform_get_playbook` shows a step's gate.
+**Auto.** `platform_add_playbook_step` and `platform_update_playbook_step` take `review_gate`, checked as in §4.2; passing `null` on update removes it. `platform_get_playbook` shows each step's order and its gate.
+
+A step Auto adds has no `order`, and a run sorts a missing order as 0, so on a Playbook saved from Studio or the API (whose steps carry an `order`) it would run first wherever it was put. So when Auto adds or deletes a step on a Playbook whose steps carry an `order` and are already in run order, every step's `order` is rewritten as its place from 1. A Playbook Auto built (no `order` on any step) keeps having none, and a list the run would reorder keeps its orders as they are. A new step's `send_back_to` names the step by the order `platform_get_playbook` showed before the add, and is re-pointed to that step's order after it; existing gates follow their steps the same way, and a step a gate sends back to is not deleted until that gate changes.
 
 **Studio (Wave 2).**
 - The step builder has a "Review gate" control on every agent step after the first: on or off, which earlier step to send the work back to, and how many times.
@@ -209,6 +211,8 @@ None of the kinds AGENTS.md lists: no migration, no change to sign-in, permissio
 
 One thing spends money: a gate makes a run repeat steps. The repeat is bounded by `max_loops` on every run, by the total timeout on every run, and by the dollar ceiling where the Playbook sets one. A Playbook gets a gate only when someone adds it.
 
+**Open, for the maintainer: gates do not travel in Marketplace bundles.** A Playbook exported as a bundle keeps only the bundle format's step keys (`services/marketplace_bundles/schema.py` `STEP_KEYS`, `export_playbooks.py` `_step`), and `review_gate` is not one of them. So a Playbook with a gate that is published and then installed from a bundle arrives without the gate: its review step runs as an ordinary step and the run carries on whatever the review says. Carrying the gate means adding a key to the bundle format, which every install that reads bundles must accept, so it is not done here. Until it is decided, a gate works in the workspace that set it. Whether other ways of copying a Playbook keep the key was not checked.
+
 ---
 
 ## 7. Decisions
@@ -245,6 +249,13 @@ The first check is a small batch of real tickets through build then review with 
 ## 9. Not checked
 
 - The session lane's internals (`services/cli_ticket_lane.py`) were not re-read; §2 relies on its call site.
-- Whether the Playbook report, the learning service and the agent performance counters read `step_results` in a way that repeated orders would skew. Wave 1 checked each reader. Changed: the step-log route and Auto's run read (`playbook_run_results`) take a step's latest result; the Command Center step progress and `api/workflows.py`'s step total count one result per step; the Playbook report says when a step's tokens span several runs. Left as they are, since each run of a step is a real run: the run detail route (the whole list), the step-outcome waits, `watch_decider`, `run_verdict`, the memory and quality services, the activity totals and agent filter, and the harness metrics query. The learning service numbers results by their place in the list, so a looped run's later results get later numbers.
+- Whether the Playbook report, the learning service and the agent performance counters read `step_results` in a way that repeated orders would skew. Wave 1 checked each reader. Where a reader counts steps, numbers them by place or shows one result per step, it now reads each step's latest result (`latest_per_step`, which leaves a run with no repeated step exactly as it was):
+  - the step-log route and Auto's run read (`playbook_run_results` `step_output`) show the step's latest result through one helper, `result_shown`; with no repeats, the first result with that order, as before;
+  - the Command Center step progress and `api/workflows.py`'s step total;
+  - the Playbook report: one line per step with its tokens "across its K runs", "Steps: 2 (4 step runs)", and a summary that counts steps;
+  - the budget stop's words name each completed step once, and a step that already ran "did not run again";
+  - `playbook_quality_service` `_assess_completeness`, `playbook_memory_service`'s run fact and agent mapping, and both loops of `playbook_learning_service`.
+
+  `run_verdict`'s step record keeps every run and adds a review's verdict and outcome and a redo's `review_round`, so the judge sees a send-back. Left as they are, since each run of a step is a real run: the run detail route (the whole list), the step-outcome waits, `watch_decider`, the quality service's other measures (ratios over runs), the activity totals and agent filter, and the harness metrics query. In the learning service's performance metrics, the fallback duration (when the run has no start and end times) now sums each step's latest run only.
 - The frontend forms were listed, not read line by line.
 - Nothing was run. Every claim about behaviour in §2 is from reading the code.

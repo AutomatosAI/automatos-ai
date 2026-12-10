@@ -113,7 +113,7 @@ What a run does with it:
 
 1. The run adds an instruction to the end of the review step's prompt: end the answer with one JSON object, `{"verdict": "...", "feedback": "..."}`. The prompt you write needs no format instructions.
 2. `approve`: the run goes on to the next step.
-3. `request_changes`: the run goes back to the `send_back_to` step. That step's prompt ends with the review's feedback and the round (`round 1 of at most 2`), and the run carries on from there, so the steps between run again and the review checks the new work.
+3. `request_changes`: the run goes back to the `send_back_to` step. That step's prompt ends with the review's feedback, the round (`round 1 of at most 2`) and the step's own previous answer (cut at 6,000 characters), so it revises its work instead of starting again blind. The run carries on from there, so the steps between run again and the review checks the new work. When the review runs again, its prompt says which review this is and repeats the changes it asked for last time, so it checks those were made before it reviews the work as it is now.
 4. `escalate`, a verdict that cannot be read, or `request_changes` after `max_loops` send-backs: the run stops and asks the owner, the same way a step that needs the owner does; the question says why and quotes the review's last feedback. A verdict that cannot be read is never taken as approve.
 
 The verdict only routes the run. It approves, merges or deploys nothing, and it changes no permission.
@@ -124,7 +124,7 @@ Rules, checked when the Playbook is saved (through the API or by Auto's step too
 - A review step's `error_handling` is `stop`: a review cannot be skipped.
 - The gate takes only `send_back_to` and `max_loops`.
 
-Auto sets a gate with `platform_add_playbook_step` or `platform_update_playbook_step` (`review_gate: null` removes it); `platform_get_playbook` shows each step's `order` and gate. When Auto adds or deletes a step, each gate follows the step it named, and a step that a gate sends work back to is not deleted until that gate changes.
+Auto sets a gate with `platform_add_playbook_step` or `platform_update_playbook_step` (`review_gate: null` removes it); `platform_get_playbook` shows each step's `order` and gate. When Auto adds or deletes a step, each gate follows the step it named, and a step that a gate sends work back to is not deleted until that gate changes. On a Playbook whose steps carry an `order` and are in run order (one saved from Studio or the API), an add or delete by Auto rewrites every step's `order` as its place from 1, so the new step runs where it was put; a new gate's `send_back_to` is read against the orders `platform_get_playbook` showed before the add. A Playbook Auto built, with no `order` on its steps, keeps having none.
 
 The run record. Every run of a step adds one entry to `step_results`, so a step that was redone appears more than once. A review step's entry carries `review` (`verdict`, `feedback`, `round`, `max_loops`, `sent_back_to`, `outcome`); a step that runs again because of a send-back carries `review_round`. The dollar ceiling counts every run of every step, and a run that loops stops at the ceiling like any other. A Playbook with no gate runs exactly as before.
 

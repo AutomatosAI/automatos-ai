@@ -20,7 +20,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
-from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS
+from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS, result_shown
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +63,7 @@ def step_output(step_results: List[Mapping[str, Any]], order: Any) -> Dict[str, 
     from services.playbook_run_result import read_step_log, saved_values
 
     # PRD-298: a step a review gate ran again answers with its latest run.
-    stored = next((s for s in reversed(step_results) if isinstance(s, Mapping) and str(s.get("order")) == str(order)),
-                  None)
+    stored = result_shown(step_results, lambda step: str(step) == str(order))
     if stored is None:
         return {"step": order, "error": f"This run has no step {order}."}
     if not stored.get("log_url"):

@@ -38,7 +38,7 @@ from core.database.tls import create_app_engine as create_engine
 from core.utils.background_tasks import on_the_event_loop
 from core.models import Agent
 from core.models.core import PLAYBOOK_DOCUMENT_STEP, RecipeExecution, WorkflowTemplate as WorkflowRecipe
-from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS, GatedRun, answer_for_owner_check, error_handling_of
+from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS, GatedRun, answer_for_owner_check, error_handling_of, latest_per_step
 from core.security.surface import origin_surface, widget_scopes, widget_turn
 from core.security.widget_scopes import widget_tool_surface
 from core.services.playbook_scratchpad import answer_for_next_step
@@ -1406,7 +1406,7 @@ async def _execute_recipe_inner(
                 stop = _budget_stop(
                     f"Out of time after step {gated.finished(idx)} of {total_steps} "
                     f"({_span(elapsed)}; budget {_span(total_timeout_sec)})",
-                    idx + 1, step_results, step_result,
+                    idx + 1, step_results, step_result, gated.runs_of(idx) > 1,
                 )
                 await _fail_execution(db, recipe_execution_id, stop[0] if stop else msg,
                                       step_results=step_results, review_card=stop[1] if stop else None)
@@ -1439,7 +1439,7 @@ async def _execute_recipe_inner(
                     stop = _budget_stop(
                         f"Budget ceiling ${ceiling_usd:.2f} reached after step {gated.finished(idx)} of "
                         f"{total_steps} (${used_usd:.4f} spent)",
-                        idx + 1, step_results, step_result,
+                        idx + 1, step_results, step_result, gated.runs_of(idx) > 1,
                     )
                     await _fail_execution(db, recipe_execution_id, stop[0] if stop else msg,
                                           step_results=step_results, review_card=stop[1] if stop else None)
@@ -2314,27 +2314,30 @@ def _budget_stop(
     next_step: int,
     step_results: List[dict],
     last_step: Dict[str, Any],
+    ran_before: bool = False,
 ) -> Optional[Tuple[str, str]]:
     """F123: a run out of budget after finished work fails honestly. Returns
     (error_message, card_result): the reason first, then every completed step,
     then the last one's output. None when no step completed: today's failure
-    stands, with no work to show."""
-    done = [s for s in step_results if s.get("status") == "completed"]
-    if not done:
+    stands, with no work to show. PRD-298: in a run a review gate looped, each
+    step is named once, and a next step that already ran "did not run again"."""
+    ran = [s for s in step_results if s.get("status") == "completed"]
+    if not ran:
         return None
+    done = [s for s in latest_per_step(step_results) if s.get("status") == "completed"] or ran
     orders = [s.get("order") for s in done]
     if len(orders) == 1:
         finished = f"Step {orders[0]} completed; its output is below."
     else:
         finished = f"Steps {_step_numbers(orders)} completed; the last one's output is below."
-    message = f"{reason}. Step {next_step} never started. {finished}"
+    message = f"{reason}. Step {next_step} {'did not run again' if ran_before else 'never started'}. {finished}"
     lines = [message, "", "Completed steps:"]
     for s in done:
         line = (f"- Step {s.get('order')} ({s.get('agent_name')}): completed in "
                 f"{_span((s.get('duration_ms') or 0) / 1000)}, {s.get('tokens_used') or 0:,} tokens")
         lines.append(f"{line}, log {s['log_url']}" if s.get("log_url") else line)
-    lines += ["", f"Step {done[-1].get('order')}'s output:", _final_output(step_results, last_step) or ""]
-    return message, _card_text("\n".join(lines), done[-1].get("log_url"))
+    lines += ["", f"Step {ran[-1].get('order')}'s output:", _final_output(step_results, last_step) or ""]
+    return message, _card_text("\n".join(lines), ran[-1].get("log_url"))
 
 
 def _persist_step_results(db: Session, execution: RecipeExecution, step_results: List[dict]):

@@ -39,6 +39,22 @@ def test_a_looping_run_stops_at_the_dollar_ceiling(monkeypatch):
     assert len(run.execution.step_results) == 4
 
 
+def test_a_looped_budget_stop_names_each_step_once_and_says_the_next_did_not_run_again(monkeypatch):
+    """Not "Step 1 never started" (it ran twice), nor "Steps 1, 2, 1 and 2 completed"."""
+    one = _one_step_usd()
+    ceiling = one * 4.5
+    outcomes = ([said("Built v1.", tokens=BIG)] + _changes(1) + [said("Built v2.", tokens=BIG)] + _changes(2)
+                + [said("Built v3.", tokens=BIG)])
+    run = run_gated(monkeypatch, steps=build_then_review(max_loops=5), outcomes=outcomes,
+                    exec_config={"cost_ceiling": ceiling})
+
+    spent = rex._tokens_to_usd(4 * BIG, None)
+    assert run.execution.error_message == (
+        f"Budget ceiling ${ceiling:.2f} reached after step 2 of 2 (${spent:.4f} spent). "
+        "Step 1 did not run again. Steps 1–2 completed; the last one's output is below.")
+    assert run.card.result.count("- Step 1 (") == 1 and run.card.result.count("- Step 2 (") == 1
+
+
 def test_the_next_step_is_estimated_at_the_average_per_step_run(monkeypatch):
     """Before the second review 3 step runs cost 3 units: the estimate is 1 (3 / 3 runs), not 3 (3 / place 1)."""
     ceiling = _one_step_usd() * 4.5

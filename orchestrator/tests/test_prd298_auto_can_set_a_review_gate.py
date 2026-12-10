@@ -169,3 +169,54 @@ def test_both_step_tools_offer_review_gate():
     assert added["type"] == "object" and updated["type"] == ["object", "null"]
     assert set(added["properties"]) == set(updated["properties"]) == {"send_back_to", "max_loops"}
     assert "null" in updated["description"]
+
+
+# ── a Playbook saved from Studio or the API: its steps carry an order ─────────
+
+def _ordered(*orders):
+    return [{**_step(n + 1, f"Step at {order}."), "order": order} for n, order in enumerate(orders)]
+
+
+def test_a_review_step_added_to_a_playbook_with_orders_runs_where_it_was_put(shop):
+    playbook = shop.playbook(_ordered(1, 2))
+
+    reply = _call(shop, "add_playbook_step", playbook_id=playbook.id, prompt_template=REVIEW, order=1,
+                  review_gate={"send_back_to": 1})
+
+    assert reply["success"] is True
+    steps = playbook.steps
+    assert [s["order"] for s in steps] == [1, 2, 3] and [s["step_number"] for s in steps] == [1, 2, 3]
+    assert steps[1]["prompt_template"] == REVIEW and steps[1]["review_gate"] == {"send_back_to": 1}
+    assert sorted(steps, key=lambda s: s.get("order", 0)) == steps          # the run's own sort keeps it there
+
+
+def test_a_new_gate_names_its_step_by_the_order_the_caller_saw(shop):
+    playbook = shop.playbook(_ordered(10, 20))
+
+    reply = _call(shop, "add_playbook_step", playbook_id=playbook.id, prompt_template=REVIEW, order=1,
+                  review_gate={"send_back_to": 10, "max_loops": 3})
+
+    assert reply["success"] is True
+    assert [s["order"] for s in playbook.steps] == [1, 2, 3]
+    assert playbook.steps[1]["review_gate"] == {"send_back_to": 1, "max_loops": 3}
+
+
+def test_a_playbook_auto_built_still_has_no_orders_after_an_add(shop):
+    playbook = shop.playbook([_step(1, WRITE)])
+
+    _call(shop, "add_playbook_step", playbook_id=playbook.id, prompt_template=REVIEW,
+          review_gate={"send_back_to": 1})
+
+    assert all("order" not in s for s in playbook.steps)
+
+
+def test_a_delete_in_a_playbook_with_orders_renumbers_them_and_the_gates_follow(shop):
+    steps = _ordered(1, 2, 3)
+    steps[2] = {**steps[2], "review_gate": {"send_back_to": 2}}
+    playbook = shop.playbook(steps)
+
+    reply = _call(shop, "delete_playbook_step", playbook_id=playbook.id, step_index=0)
+
+    assert reply["success"] is True
+    assert [s["order"] for s in playbook.steps] == [1, 2]
+    assert playbook.steps[1]["review_gate"] == {"send_back_to": 1}

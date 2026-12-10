@@ -1148,11 +1148,10 @@ def get_step_full_logs(
 
         # Check if step result has a log_url
         step_results = execution.step_results or []
-        log_url = None
-        for sr in reversed(step_results):  # PRD-298: a step a review gate ran again: its latest run
-            if isinstance(sr, dict) and sr.get("order") == step_order:
-                log_url = sr.get("log_url")
-                break
+        from core.playbook_review_gate import result_shown
+
+        shown = result_shown(step_results, lambda order: order == step_order)  # PRD-298: a looped step's latest
+        log_url = shown.get("log_url") if shown else None
 
         if not log_url:
             raise HTTPException(
