@@ -1,0 +1,405 @@
+# PRD-300: Dashboards you describe — pages in A2UI 1.0, and tiles fed by the tools a workspace has connected
+
+**Status:** Draft for review, 10 Dec 2026. Nothing is built. Decisions G1 to G5 (§8) are the owner's, given on 10 Dec 2026. Decisions D1 to D14 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Owner:** Gerard · **Reviewer:** Dave
+**Grounded on:** `automatos-ai` `main @ 9e2a4ed4f`, read on 10 Dec 2026. Also read: the A2UI project (`a2ui-project/a2ui`, Apache-2.0) at its tag `python/a2ui-core/v0.9.0` and at `bc32224`: the 1.0 specification, the basic catalog and the Python and TypeScript libraries.
+**Labels:** **[T]** read in code at `9e2a4ed4f`; **[A]** read in the A2UI repository; **[I]** intended, to be confirmed during build; **[?]** open for decision.
+**Relates to:** `PRD-288` (the module host: described pages, this PRD answers its D33), `PRD-286` (tools in one place), `PRD-292` (Command Center), `PRD-295` (in-boundary connectors). Product card: IDEA-030 "Dashboards you describe".
+**Type:** Extension, with one new part. Page documents, their versions, compare, approval, Auto's page tools, the scheduler and the tool executor all exist. Feeds are new.
+
+---
+
+## 1. Introduction
+
+A workspace sees itself through the screens core ships. The Command Center's Summary is nine widgets fixed in code, and a module's pages show that module's records. The apps a workspace has connected have no screen at all: an agent can reach a shop's orders, but a person who wants this week's orders asks in chat each time.
+
+This PRD adds dashboards. A person says what they want to see. Auto composes a page from a fixed catalogue of components. Feeds fill it: core's own numbers, a module's records, and read-only actions of the connected apps, run on a timer. No model runs when a dashboard is opened, and no value from a connected app reaches a model.
+
+A dashboard is a page document, as a module's described page is. The owner has decided that page documents use A2UI 1.0, Google's open format for agent-composed interfaces (G2). So this PRD also sets how core stores, checks and serves A2UI, and how the pages modules already ship move to it.
+
+Wave 1 is the server side, switched off by default. The screens follow a design round (G4).
+
+---
+
+## 2. What exists today
+
+| Area | Today | Where |
+|---|---|---|
+| A page as a document | A module ships pages in `automatos-page/v1`: a flat list of 1 to 40 components, one `root`, children by id | `orchestrator/services/described_pages/catalogue.py:25-59` **[T]** |
+| The catalogue | `automatos-catalogue/v1`, ten components. Every data component reads the page's own module's records | `catalogue.py:137-187` **[T]** |
+| The check | Shape, tree and meaning, each refusal a sentence | `described_pages/shape.py`, `tree.py`, `meaning.py`, `document.py` **[T]** |
+| Stored versions | `page_documents`: `owner_kind`, `owner_id`, `page_id`, `document`, `status`. The only owner kind in code is `module`. No column points at a module | `core/models/module_host.py:129-152` **[T]** |
+| A workspace's own version | Save, compare, back to default; another manager approves where the edition asks | `services/module_host/module_pages.py`, `core/editions.py:224` **[T]** |
+| Auto and pages | Two tools: read a page (with the catalogue in words), change a page (a manager, after a confirmation) | `modules/tools/discovery/actions_module_pages.py`, `handlers_module_pages.py` **[T]** |
+| Drawing a page | A hand-written parser and one React component per catalogue entry, on shared components and theme tokens | `frontend/lib/described-pages/`, `frontend/components/described-pages/` **[T]** |
+| The Command Center Summary | Nine widgets fixed in code; the layout is kept in the browser | `frontend/components/activity/widgets/command-centre-dashboard.tsx:62-77` **[T]** |
+| Core's own numbers | Routes under `/api/activity/*` (any member) and `/api/kpi/*` (owner or admin) | `api/activity.py`, `api/kpi_api.py:37-42` **[T]** |
+| What a connected action returns | `composio_actions_cache.response_schema` holds each action's output schema. No route returns it | `core/models/composio_cache.py:86-116`, `api/tools.py:385` **[T]** |
+| Running an action with no model | `ComposioToolExecutor.execute(action, params, agent_id, workspace_id, app_name, skip_validation)`. The platform's own callers pass `agent_id=0` and `skip_validation=True` | `core/composio/tool_executor.py:390`, `services/socials_results.py:100-110` **[T]** |
+| Whether an action only reads | No stored flag. A word list reads the action's name | `modules/tools/execution/composio_action.py`, `modules/tools/discovery/send_words.py` **[T]** |
+| Timed work | A job kind with a handler, an interval trigger, a leader and a queue | `core/jobs/registry.py:54`, `core/jobs/schedules.py:72, 154`, `services/model_catalog_scheduler.py` **[T]** |
+| A2UI | Not used anywhere in core | `orchestrator/requirements.in`, `frontend/package.json` **[T]** |
+
+What A2UI 1.0 gives **[A]**:
+
+- A page is a **surface**. A `createSurface` message may carry the surface's whole component list and its data in one message (new in 1.0). Components are a flat list with ids, one `root`, children by id: the shape core's pages already have.
+- **Data is separate from layout.** A property may be a literal or a binding, `{"@path": "/feeds/orders/data/value"}`. An `updateDataModel` message changes the data and leaves the layout alone.
+- **A catalogue is the host's.** It is a JSON Schema document with a `catalogId`. The agent may place only what the catalogue lists. 1.0 has no theme: the host styles everything.
+- The basic catalog has no number tile, chart or table.
+- The Python library `a2ui-core` loads a catalogue and checks messages against it. Its only requirements are `babel`, `jsonschema`, `pydantic`, `referencing` and `regex`. The specification is 1.0 and stable; the libraries are still 0.x and release about weekly.
+
+---
+
+## 3. What is missing
+
+| # | Fact | Where |
+|---|---|---|
+| M1 | Every page belongs to a module. A workspace cannot have a page of its own | `module_pages.py:258-268` **[T]** |
+| M2 | The catalogue has no component for a figure, a chart or a table of anything but module records | `catalogue.py:137-187` **[T]** |
+| M3 | Nothing runs a connected action on a timer and keeps the answer for a page. `tool_execution_logs` keeps no output | `modules/tools/execution/telemetry.py:180-205` **[T]** |
+| M4 | No route says what a connected action returns | §2 **[T]** |
+| M5 | Auto can change an existing module page. It cannot make a page | `actions_module_pages.py` **[T]** |
+| M6 | Pages are stored in a format only core reads | §2 **[T]** |
+
+---
+
+## 4. Goals and non-goals
+
+### Goals
+
+- **Page documents are A2UI 1.0.** Stored, checked and served as A2UI messages, on a catalogue core owns.
+- **A workspace has dashboards of its own,** with versions, compare and approval as a module's pages have.
+- **Feeds fill the tiles** from three kinds of source: core's own numbers, a module's records, and read-only actions of connected apps.
+- **Auto composes a dashboard** from a sentence, and can place only what the catalogue lists.
+- **No model runs at view time, and no value from a connected app reaches a model.**
+- **Off by default.** Nothing changes for an install that does not switch it on.
+
+### Non-goals (this PRD)
+
+- A tile that changes anything. Dashboards only show.
+- Pages for a workspace's own customers.
+- A dashboard written as code, or any script, expression or HTML in a document.
+
+---
+
+## 5. Design
+
+### 5.1 A page document is one A2UI 1.0 message
+
+A page is stored as one `createSurface` message that carries its components:
+
+```json
+{"version": "1.0",
+ "createSurface": {
+   "surfaceId": "dashboard_6f1c0d2ab4e84c57a0d39b2f5e7a1c44",
+   "catalogId": "https://automatos.app/a2ui/catalogs/pages/v1/catalog.json",
+   "components": [
+     {"id": "root", "component": "Stack", "children": ["title", "figures", "by_day"]},
+     {"id": "title", "component": "Heading", "text": "Shop this week"},
+     {"id": "figures", "component": "Columns", "children": ["orders", "tasks"]},
+     {"id": "orders", "component": "Stat", "label": "Orders this week", "feed": "orders_week",
+      "value": {"@path": "/feeds/orders_week/data/value"},
+      "change": {"@path": "/feeds/orders_week/data/change"}, "changeLabel": "on last week", "good": "up"},
+     {"id": "tasks", "component": "Stat", "label": "Tasks on the board", "feed": "board",
+      "value": {"@path": "/feeds/board/data/value"}},
+     {"id": "by_day", "component": "Chart", "label": "Orders by day", "kind": "bar", "feed": "orders_by_day",
+      "series": [{"label": "Orders", "points": {"@path": "/feeds/orders_by_day/data/points"}}]}
+   ],
+   "metadata": {"extensions": {"app_automatos_feeds": {
+     "orders_week": {"source": {"kind": "tool", "app": "SHOPIFY", "action": "SHOPIFY_LIST_ORDERS",
+                                "params": {"created_at_min": {"time": "start_of_week", "offset_days": -7}}},
+                     "every": 3600,
+                     "shape": {"kind": "count", "rows": "/orders",
+                               "compare": {"field": "/created_at", "bucket": "week"}}},
+     "orders_by_day": {"source": {"kind": "tool", "app": "SHOPIFY", "action": "SHOPIFY_LIST_ORDERS",
+                                  "params": {"created_at_min": {"time": "start_of_day", "offset_days": -13}}},
+                       "every": 3600,
+                       "shape": {"kind": "series", "rows": "/orders",
+                                 "x": {"field": "/created_at", "bucket": "day"}, "y": {"agg": "count"}}},
+     "board": {"source": {"kind": "automatos", "read": "board.stats", "params": {"period": "7d"}},
+               "shape": {"kind": "value", "field": "/total_tasks"}}
+   }}}
+ }}
+```
+
+- **The stored document holds layout and feed definitions, never data.** A stored document has no `dataModel`. Data is added when the page is read (§5.8).
+- **Core sets `surfaceId`.** A caller's value is replaced, so a document cannot name another page's surface.
+- **`catalogId` is core's catalogue.** A document naming any other is refused. A component's `@catalogId` is refused: one catalogue per page.
+- **Feed definitions travel in the surface's extensions,** under `app_automatos_feeds`. A2UI reserves `metadata.extensions` for a host's own data, and a renderer must ignore a key it does not know **[A]**. So a document is still one valid A2UI message, and a feed's definition is versioned, compared and approved with the layout it feeds.
+- **A module's page keeps its `locked` flag** in the same place: `app_automatos_page: {"locked": true}`.
+- No `theme` (1.0 forbids it), no `sendDataModel`, no function call.
+
+### 5.2 The catalogue
+
+`https://automatos.app/a2ui/catalogs/pages/v1/catalog.json` is an identifier, not an address anyone fetches. Core owns the catalogue and builds the A2UI catalog document from one table in code, as the words and the check come from one table today (`catalogue.py`).
+
+| Component | Properties | What it draws |
+|---|---|---|
+| `Stack` | `children` (1 to 20) | Its children, top to bottom |
+| `Columns` | `children` (2 to 4) | Its children side by side, equal widths; one under another on a narrow screen |
+| `Heading` | `text` (1 to 120) | A heading |
+| `Text` | `text` (1 to 2,000) | A paragraph |
+| `Stat` | `label`, `value`; optional `change`, `changeLabel`, `good` (`up`, `down` or `none`), `format`, `feed` | One figure and its label, and the change against the period before |
+| `Chart` | `label`, `kind` (`bar`, `line`, `area` or `parts`), `series` (1 to 5 of `{label, points}`); optional `format`, `feed` | A chart. `points` is a list of `{x, y}` |
+| `Table` | `label`, `columns` (1 to 8 of `{key, label, format?}`), `rows`; optional `limit` (1 to 50), `feed` | Rows and columns, with how many rows there are in all |
+| `Tiles`, `RecordList`, `Record`, `RecordForm`, `Timeline`, `Button` | As `automatos-catalogue/v1` has them | A module's records. Only on a module's page |
+
+- **`text`, `value`, `change`, `points` and `rows` take a literal or a binding** (`{"@path": …}`). Nothing else binds.
+- **`format`** is `{style, currency?, digits?, compact?}`, where `style` is `number`, `currency`, `percent` or `duration`. Formatting is the component's own work.
+- **`feed`** names the feed whose state the tile's frame shows: its source, when it was refreshed, and a failure in words.
+- **The catalogue has no functions.** A2UI lets a catalogue list functions a document may call. Core's lists none, so a document that calls one is refused, and the rule that nothing is run in a page still holds.
+- **Ids** are a lower-case letter, then up to 31 lower-case letters, digits or underscores. A2UI does not allow a hyphen in an id **[A]**.
+- **A `Button`'s `action`** is A2UI's own `Action`: an event with a name from a closed list (`record_action`, `open_page`, `open_room`, `open_ticket`) and the names it needs in its context.
+
+### 5.3 The check
+
+One gate, in this order. A refusal is a sentence that names the thing that is wrong, as today.
+
+1. The document is at most 64 KiB and is one message with `version` `"1.0"` and `createSurface`, with only the keys §5.1 lists.
+2. **It is valid A2UI 1.0 on core's catalogue.** Core asks `a2ui-core`: the catalogue loads as a 1.0 catalog, and the message passes a fresh `MessageProcessor` (each component against its schema, one `root`, every child there, no loop, nothing left over).
+3. Ids follow core's own pattern, and there are at most 40 components.
+4. **What it names exists.** On a dashboard: every binding points under `/feeds/<key>/` for a feed the document declares, every `feed` names one, every feed definition is good (§5.5), and no record component is used. On a module's page: the types, fields, actions and pages are the module's (today's rules, unchanged).
+
+### 5.4 A dashboard
+
+- **Table `dashboards`:** `id`, `workspace_id`, `title` (1 to 120), `described_as` (the sentence it was made from, optional), `audience` (`managers` or `workspace`), `made_by_auto`, `created_by`, `updated_by`, `created_at`, `updated_at`.
+- **Its versions are rows of `page_documents`** with `owner_kind` `dashboard`, `owner_id` the dashboard's id and `page_id` `main`. No change to that table. Every save is a new row; the last one is shown and the earlier ones are kept.
+- **Who makes and changes one:** a workspace manager (`workspace:manage`), as a module's page. No new permission key.
+- **Who opens one:** a manager always. Anyone else in the workspace (`members:read`) when its audience is `workspace`. A dashboard a caller may not open answers 404.
+- **Approval.** Where the edition says page changes need approval (`page_changes_need_approval`), a saved version waits until another manager approves it. Until then everyone sees what was shown before, and the waiting version's tool feeds do not run. The person who saved it cannot approve it.
+- **A server key is refused on every dashboard route.** A dashboard is made and read by a person.
+- **Audit rows:** made, version saved, version waiting, approved, refused, audience changed, deleted, refresh asked.
+
+### 5.5 Feeds
+
+A feed is `{source, shape, every?}` under a key (a lower-case letter, then up to 31 lower-case letters, digits or underscores). A dashboard has at most 12.
+
+| Source kind | Definition | When it is read | As whom |
+|---|---|---|---|
+| `automatos` | `{kind, read, params?}`: one of core's named reads | When the page is opened | The viewer. A viewer without the read's permission gets the state `not_yours` |
+| `module` | `{kind, module, type, where?}`: the records of a module's type | When the page is opened | The viewer, by the module's own record rules |
+| `tool` | `{kind, app, action, params?}`: an action of a connected app | On a timer, every `every` seconds; the answer is stored | The workspace's connection |
+
+- **Core's named reads** are a closed list in code: `activity.stats`, `board.stats`, `needs_you`, `schedule`, `agent_reports`, `cost.tracker`, `agent.performance`, `playbook.metrics`. Each calls what its route calls and asks for the permission its route asks for **[I]**.
+- **Only a tool feed is stored.** The other two are read with the viewer's own access each time, so nothing one person may not see is kept for another.
+- **A tool feed must only read.** No stored flag says so, so core reads the action's name: it must hold a read word (`READ_WORDS`), and no word of an act that leaves the workspace or changes something (the D7 lists, and a list of change verbs: create, update, delete, remove, add, set, cancel, archive, move, merge, close, write, upload, invite, approve and their like). The action must also be off the Composio deny list, belong to an app the workspace has connected, be in the action cache, and take the given parameters by its cached input schema. All of this is checked when a version is saved and again before every run.
+- **A parameter may be a time word:** `{"time": "now" | "start_of_day" | "start_of_week" | "start_of_month", "offset_days"?: n, "as"?: "iso" | "date" | "unix"}`, resolved at each run. A week starts on Monday. Times are UTC **[I]**.
+- **`every`** is 300 to 86,400 seconds, 3,600 when left out. Only a tool feed has one.
+
+### 5.6 Shapes
+
+A shape turns an answer into the small data a tile binds to. It is a closed list, with no expression. `rows` is a JSON Pointer to a list in the answer; `field` is a JSON Pointer inside one row.
+
+| Shape | Gives |
+|---|---|
+| `value` `{field}` | `{value}`: one value of the answer |
+| `count` `{rows, where?, compare?}` | `{value}`: how many rows |
+| `sum`, `avg`, `min`, `max` `{rows, field, where?, compare?}` | `{value}` |
+| `series` `{rows, x: {field, bucket?}, y: {agg, field?}, where?}` | `{points: [{x, y}]}`, in order of `x`. `bucket` is `hour`, `day`, `week` or `month` |
+| `top` `{rows, by, y: {agg, field?}, limit, where?}` | `{rows: [{key, value}]}`, largest first |
+| `table` `{rows, columns: [{key, field}], sort?, limit, where?}` | `{rows: [...], total}` |
+
+- **`where`** is up to five tests of a field: `is` a value, or `after` or `before` a time word.
+- **`compare`** `{field, bucket}` splits the rows into the current bucket and the one before, and gives `{value, previous, change}`.
+- A number written as text (`"12.50"`) counts as a number. A date is ISO 8601 text or seconds since 1970.
+- **Only the shaped data is stored,** at most 64 KiB. The answer itself is never stored.
+- **One call for each run, and no paging** (D10). When an answer looks cut off (its row count equals a limit parameter, or it carries a next-page marker), the feed's state is `partial` and the tile says so.
+
+### 5.7 The timer
+
+- One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS`. It runs the tool feeds of shown versions that are due, one workspace at a time.
+- **Before each run:** the switch is on, the edition lets core call Composio (`composio_disabled_reason`), the workspace may spend in the background (`background_allowed`), and the read rule of §5.5 still holds.
+- **The run:** the executor with `agent_id=0` and `skip_validation=True`, inside `DASHBOARD_FEED_TIMEOUT_SECONDS`. Then the shape, then the stored row.
+- **Table `dashboard_feed_values`:** `dashboard_id`, `feed_key`, `definition_digest`, `status`, `data`, `error`, `fetched_at`, `duration_ms`, `failures`, `next_run_at`. One row for each feed. A changed definition has a new digest, so a tile never shows the old definition's figure.
+- **A failure** keeps the last good data, sets the state `failed` with a sentence a person can read, and tries again at the next interval. The provider's own error text goes to the server log only.
+- **Limits:** at most `DASHBOARD_TOOL_FEEDS_PER_WORKSPACE` tool feeds across a workspace's shown dashboards. Saving a version that goes past it is refused.
+
+### 5.8 Reading a dashboard
+
+`GET /api/dashboards/{id}` answers the dashboard's record and `messages`: a list holding the stored `createSurface` with a `dataModel` added, `{"feeds": {<key>: state}}`. A feed's state is:
+
+```json
+{"status": "ok", "source": {"kind": "tool", "app": "Shopify", "name": "List orders"},
+ "fetched_at": "2026-12-10T21:02:00Z", "every": 3600, "error": null, "data": {"value": 186, "previous": 172, "change": 14}}
+```
+
+`status` is `ok`, `pending` (no answer yet), `partial`, `stale` (older than three intervals), `failed`, `not_connected`, `unavailable` (the install does not allow the source) or `not_yours`.
+
+`GET /api/dashboards/{id}/data` answers only `updateDataModel` messages, for a refresh. The answers are A2UI 1.0 messages as they are, so any A2UI 1.0 renderer with core's catalogue can draw them.
+
+### 5.9 Auto composes
+
+Four platform tools, in the three-file pattern:
+
+| Tool | Does | Who |
+|---|---|---|
+| `platform_list_dashboard_sources` | Core's named reads, the record types of modules, and the connected apps. With `app`: that app's read actions, each with its input and output schema | A manager |
+| `platform_try_dashboard_feed` | Runs one feed definition once and answers the **outline** of what came back and of the shaped data: keys, types and lengths, no values | A manager |
+| `platform_read_dashboard` | The dashboards the person may open, or one dashboard's document with the catalogue, the rules and a worked example | The person driving Auto |
+| `platform_save_dashboard` | Makes a dashboard or saves a version, through the same checks as the routes | A manager, after a confirmation; never on a question |
+
+- **Auto never sees a value from a connected app** (D7). The trial answers structure only. The person sees the figures on the draft.
+- A refusal comes back as a sentence, and Auto corrects the document: A2UI's own prompt, generate, validate loop.
+- At most `DASHBOARD_FEED_TRIES_PER_HOUR` trials for each workspace.
+
+### 5.10 Routes
+
+All under `/api/dashboards`. All answer 404 while `DASHBOARDS_ENABLED` is off.
+
+| Route | Does | Who |
+|---|---|---|
+| `GET /api/dashboards` | The dashboards the caller may open | `members:read` |
+| `POST /api/dashboards` | Makes one from `{title, document, described_as?, audience?, note?}` | `workspace:manage` |
+| `GET /api/dashboards/{id}`, `GET …/data` | §5.8 | `members:read`, by audience |
+| `PUT /api/dashboards/{id}/version` | Saves a version from `{document, note?}` | `workspace:manage` |
+| `PATCH /api/dashboards/{id}` | Title and audience | `workspace:manage` |
+| `DELETE /api/dashboards/{id}` | Deletes it, its versions and its stored feed data | `workspace:manage` |
+| `GET …/versions`, `GET …/compare?against=previous\|waiting` | History, and two versions side by side | `workspace:manage` |
+| `POST …/versions/{version_id}/approve`, `/refuse` | Answers a version that waits | `workspace:manage`, not its author |
+| `POST …/refresh` | Runs its tool feeds now, at most once a minute | `workspace:manage` |
+| `GET /api/dashboards/sources` | What a dashboard can read (M4) | `workspace:manage` |
+| `POST /api/dashboards/feeds/try` | One trial run; answers the shaped data to the person | `workspace:manage` |
+| `GET /api/dashboards/catalogue` | The A2UI catalogue document | `members:read` |
+
+### 5.11 Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `DASHBOARDS_ENABLED` | off | Dashboards exist. Off: every route answers 404 and the job does nothing |
+| `DASHBOARD_FEEDS_TICK_SECONDS` | 60 | How often the job looks for feeds that are due |
+| `DASHBOARD_FEED_MIN_SECONDS` | 300 | The shortest `every` a feed may ask for |
+| `DASHBOARD_FEED_TIMEOUT_SECONDS` | 30 | The longest one run may take |
+| `DASHBOARD_TOOL_FEEDS_PER_WORKSPACE` | 50 | The most tool feeds a workspace's shown dashboards may hold |
+| `DASHBOARD_FEED_TRIES_PER_HOUR` | 60 | The most trial runs a workspace may make in an hour |
+
+`GET /api/workspaces/current` gains `dashboards` (true when the switch is on), as it has `rooms`.
+
+### 5.12 Module pages move to A2UI (Wave 2)
+
+- Wave 1 builds the converter from `automatos-page/v1` to §5.1's form, and proves it on a page of every component. Ids swap hyphens for underscores, and a `Button`'s `action` or `open` becomes an A2UI `Action`. Everything else keeps its name.
+- The move itself is one change across the server and the browser (D4), because the browser reads the document. It lands in Wave 2:
+  - stored versions are converted by a migration;
+  - a module package that still ships `automatos-page/v1` is converted when it is read, until the modules are released again, with a date after which it is refused;
+  - `services/described_pages/` and the old format are deleted.
+
+---
+
+## 6. Waves and user stories
+
+### Wave 1 — The server side, off by default
+
+**US-101 The catalogue is an A2UI 1.0 catalog.**
+Done when: the catalog document is built from one table; a test loads it with `a2ui-core` as a 1.0 catalog; every component of §5.2 is in it with its caps; it lists no functions.
+
+**US-102 A page document is checked as A2UI 1.0.**
+Done when: §5.3's steps 1 to 3 hold; tests refuse a wrong version, a foreign catalogue, a `dataModel`, a `theme`, a function call, an unknown component, an unknown property, a missing `root`, a loop, an orphan and a hyphen in an id, each with its sentence; a good document comes back with core's `surfaceId`.
+
+**US-103 A page in the old format converts.**
+Done when: a v1 page holding each of the ten components converts to a document US-102 accepts; ids, the four `Button` forms and `locked` are covered by tests.
+
+**US-104 Shapes.**
+Done when: each shape of §5.6 is a pure function with tests for its ordinary case, an empty answer, a missing field, text that holds a number, `where`, `compare`, a bucket of each size and the 64 KiB cap; a shape with an unknown key is refused; an outline holds no value.
+
+**US-105 Time words and the cut-off mark.**
+Done when: each time word resolves for a fixed clock in each `as`; a parameter object that is not a time word is left alone; the cut-off test is true for a row count that equals a limit parameter and for each next-page marker.
+
+**US-106 The switch.**
+Done when: `DASHBOARDS_ENABLED` is in `config.py` and the config surface; with it off every route answers 404; the workspace answer has `dashboards`.
+
+**US-107 A dashboard is made, listed, read, changed and deleted.**
+Done when: the two tables exist by one migration that is safe to run twice; the routes of §5.10 for these acts work for a manager; a viewer reads a `workspace` dashboard and gets 404 for a `managers` one; another workspace's dashboard answers 404; a server key is refused; each act writes its audit row.
+
+**US-108 Versions, compare and approval.**
+Done when: a save adds a row and shows it; history lists them; compare names what changed; where the edition asks, a save waits, its author cannot approve it, another manager can, and a refusal drops it.
+
+**US-109 A feed is checked when a version is saved.**
+Done when: a definition with an unknown source kind, an unknown read, an action that is not connected, denied, not in the cache, not a read by its name, or with parameters its schema refuses is refused with a sentence; a binding to an undeclared feed is refused; the workspace limit is kept.
+
+**US-110 Core's numbers and module records at view time.**
+Done when: each named read answers through its route's own code with the viewer's access; a viewer without the permission gets `not_yours`; a `module` feed counts and lists with the viewer's record access.
+
+**US-111 Tool feeds on a timer.**
+Done when: the job runs only due feeds of shown versions; each gate of §5.7 stops a run and sets its state; a good run stores shaped data and the next run time; a failure keeps the last data; a waiting version's feeds do not run; a changed definition starts from `pending`.
+
+**US-112 Sources and a trial run.**
+Done when: `GET /api/dashboards/sources` answers the three kinds, and an app's read actions with both schemas; a trial runs through the same gates, stores nothing, and keeps the hourly limit.
+
+**US-113 Auto's four tools.**
+Done when: each is registered in the three-file pattern; the save tool asks for a confirmation, is a manager's, and is refused on a question; the trial tool's answer holds no value from the answer; the catalogue Auto is given is the A2UI catalog document with the rules and one example that US-102 accepts.
+
+**US-114 The docs page.**
+Done when: `docs/dashboards/_index.md` says what a dashboard document is, the catalogue, feeds, shapes, the routes and the settings, and `docs/module-host/_index.md` says pages move to A2UI in Wave 2.
+
+### Wave 2 — The screens, and module pages on A2UI
+
+After the design handoff. The renderer in Studio, the Dashboards page and its menu entry, the tiles, describing and changing a dashboard, history and approval, and how a tile is made. The move of module pages (§5.12). Not specified here.
+
+### Wave 3 — The phone
+
+A native renderer and a chart component in Automatos Go, and the discovery capability. Not specified here.
+
+---
+
+## 7. Changes that need the maintainer's yes
+
+| # | Change | State |
+|---|---|---|
+| 1 | A new Python requirement, `a2ui-core==0.9.0`. It brings one package the lock does not have, `babel`; the lock already holds `jsonschema`, `pydantic`, `referencing` and `regex` at versions it accepts | Follows from G2 |
+| 2 | Two new tables. No existing row is changed | For this review |
+| 3 | A new kind of automatic call to a third party: a tool feed runs a connected app's read action with no agent and no person at that moment | For this review |
+| 4 | Wave 2 only: a migration that rewrites stored page versions into the new format | Not in Wave 1 |
+
+No permission key is added or changed. No money is spent: a Composio call is not metered in core, and the job runs only where background work is allowed.
+
+---
+
+## 8. Decisions
+
+### Given by the owner, 10 Dec 2026
+
+| # | Decision |
+|---|---|
+| G1 | Wave 1 is dashboards in Studio with tool feeds: saved dashboards, `Stat`, `Chart` and `Table`, fed by core's numbers, module records and connected apps, composed by Auto, off by default, no phone work |
+| G2 | Page documents are A2UI 1.0, with Google's messages and libraries. This answers `PRD-288` D33 |
+| G3 | Dashboards is a new menu entry beside the Command Center. The Command Center Summary stays as it is |
+| G4 | The screens are built from a design handoff |
+| G5 | The parts with no screen are built first |
+
+### Recommendations
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | The stored form | One `createSurface` message with its components and no data (§5.1) |
+| D2 | The catalogue | Core's own, built from one table. The four layout names stay; `Stat`, `Chart` and `Table` are added; no functions |
+| D3 | Checking | Google's `a2ui-core`, pinned to one version. The renderer in Studio and the one on the phone are chosen in their own waves |
+| D4 | When module pages move | In Wave 2, with the browser, as one change. Wave 1 builds and proves the converter. The other way is to move them in Wave 1 on today's renderer |
+| D5 | Who makes a dashboard | A workspace manager. The audience is managers, or everyone in the workspace |
+| D6 | Read-only | By the action's name and the deny list, at save and at every run (§5.5) |
+| D7 | Values and models | No value from a connected app reaches a model. Auto sees structure only |
+| D8 | What is stored | Only a tool feed's shaped data. Core's numbers and module records are read at view time as the viewer |
+| D9 | Which tools a feed can run **[?]** | Composio actions in Wave 1. MCP servers and partner packs have no way to run without an agent today, so a feed over them is its own step. On an install where Composio is off, a tool feed answers `unavailable` until then |
+| D10 | Paging **[?]** | One call for each run. A likely cut-off answer is marked `partial` |
+| D11 | Audit | A row for each act on a dashboard. A run's facts are kept on the feed's row. A row for every run comes with D9 |
+| D12 | Refresh on demand | A manager, at most once a minute for a dashboard |
+| D13 | Components | `Stat`, `Chart` and `Table` now. A list, a progress figure and a titled section wait for the design handoff |
+| D14 | `Columns` | 2 to 4 children. A module's page that has 2 or 3 stays valid |
+
+---
+
+## 9. How we will know it worked
+
+- A dashboard made through the API with one feed of each kind reads back as A2UI 1.0 messages that `a2ui-core` accepts, with a figure in each tile's data.
+- Every refusal in §5.3 and §5.5 has a test and a sentence.
+- With the switch off, no route answers and the job does nothing.
+- Auto, given the catalogue and one example, saves a dashboard that passes the check on its first or second try. This is measured on the models Auto uses after Wave 1 is merged, with prompts kept outside the repository.
+
+---
+
+## 10. Not checked
+
+- **How complete the stored output schemas are.** No action's `response_schema` was sampled. A trial run reads the real answer, so a feed does not depend on the schema, but Auto's first guess does.
+- **`a2ui-core` was read, not run.** CI is its first run against core's catalogue. Its default protocol version is 0.9, so the catalogue and every message state 1.0.
+- **The React library and core's `zod`.** `@a2ui/react` 0.17.0 takes React 18 and asks for `zod` 3; the frontend has `zod` 4. Wave 2 settles it.
+- **Whether each of core's named reads can be called outside its route** as §5.5 intends.
+- **How well a name tells a read from a change.** An action named like a read that changes something would pass. Manager-only authoring and, where the edition asks, a second manager's approval are the other two checks.
+- **The app stores' rule on a screen drawn from a document.** It follows the phone skin's own reasoning and was not checked against the stores' text.
