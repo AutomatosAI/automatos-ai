@@ -27,10 +27,12 @@ import re
 from typing import Annotated, Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core.agent_run_input import INPUT_MAX_CEILING, input_max_chars
 from core.auth.dependencies import RequestContext
 from core.auth.scopes import AGENTS_EXECUTE
 from core.auth.server_key_gate import require_workspace_permission_or_server_key
@@ -40,7 +42,10 @@ from services.run_callbacks import URL_MAX, CallbackUrlRefused, check_callback_u
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
 API_SOURCE_TYPE = "api"
-INPUT_MAX = 20_000
+# A longer input is refused as Pydantic refuses a string over its max_length: the same type, message and 422.
+INPUT_TOO_LONG = "string_too_long"
+INPUT_TOO_LONG_MESSAGE = "String should have at most {max_length} characters"
+INPUT_LOCATION = ("body", "input")
 TITLE_MAX = 200
 TITLE_FROM_INPUT = 100
 TASK_ROUTE = "/api/v1/tasks/{task_id}"
@@ -55,7 +60,10 @@ class AgentRunRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    input: str = Field(min_length=1, max_length=INPUT_MAX, description="What the agent should do.")
+    # The model holds the ceiling; the route holds the install's setting, which is never above it (_checked_input).
+    input: str = Field(min_length=1, max_length=INPUT_MAX_CEILING, description=(
+        "What the agent should do; at most the install's agent_runs.input_max_chars characters (20,000 unless "
+        "set otherwise)."))
     title: Optional[str] = Field(default=None, min_length=1, max_length=TITLE_MAX,
                                  description="The ticket's title; the input's first line when left out.")
     callback_url: Optional[str] = Field(default=None, min_length=1, max_length=URL_MAX, description=(
@@ -90,6 +98,7 @@ def execute_agent(agent_id: int, body: AgentRunRequest, response: Response,
     A repeat of a request with the same ``Idempotency-Key`` answers with the run it started."""
     from api.board_task_create import file_ticket, new_ticket_columns
 
+    _checked_input(body.input)
     key = _checked_key(idempotency_key)
     earlier = _earlier_run(db, ctx.workspace_id, key)
     if earlier is not None:
@@ -112,6 +121,19 @@ def execute_agent(agent_id: int, body: AgentRunRequest, response: Response,
 def _answer(task: Any, agent_name: str, callback_url: Optional[str]) -> Dict[str, Any]:
     return {"task_id": task.id, "agent_id": task.assigned_agent_id, "agent_name": agent_name, "status": task.status,
             "task_url": TASK_ROUTE.format(task_id=task.id), "callback_url": callback_url}
+
+
+def _checked_input(text: str) -> None:
+    """Refuses an input longer than the install's setting (``core.agent_run_input``) with the 422 FastAPI gives
+    a body field over its ``max_length``: the same error type, message, location and context. Read here, in the
+    route's threadpool, not in the model: the setting may read the database, which never happens on the loop."""
+    cap = input_max_chars()
+    if len(text) <= cap:
+        return
+    raise RequestValidationError([{
+        "type": INPUT_TOO_LONG, "loc": INPUT_LOCATION, "msg": INPUT_TOO_LONG_MESSAGE.format(max_length=cap),
+        "input": text, "ctx": {"max_length": cap},
+    }])
 
 
 def _checked_key(raw: Optional[str]) -> Optional[str]:

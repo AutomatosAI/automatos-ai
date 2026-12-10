@@ -72,7 +72,7 @@ The persona routes (`/api/agents/{agent_id}/persona`) are in `orchestrator/api/p
 | GET | `/api/agents/{agent_id}/performance` | The agent's performance figures (see below). |
 | GET | `/api/agents/{agent_id}/mission-history` | The missions the agent took part in. |
 | POST | `/api/agents/{agent_id}/test-capabilities` | Runs capability tests on the agent. |
-| POST | `/api/agents/{agent_id}/execute` | Starts the agent's run from a product's own server (a server key with `agents:execute`). The run is a board task assigned to the agent; it answers 202. |
+| POST | `/api/agents/{agent_id}/execute` | Starts the agent's run from a product's own server (a server key with `agents:execute`). The run is a board task assigned to the agent; it answers 202. Its `input` is at most the install's `agent_runs.input_max_chars` characters (20,000 unless set; Settings → Limits, Advanced); a longer one is a 422. |
 | GET | `/api/agents/stats` | Counts of the workspace's agents: total, active, inactive and by type. |
 | GET | `/api/agents/types` | The agent types. |
 | GET | `/api/agents/org-chart` | The org chart: one node per agent and an edge for each `reports_to_id`. |

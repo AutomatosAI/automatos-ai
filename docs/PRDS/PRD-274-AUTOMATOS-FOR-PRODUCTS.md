@@ -285,7 +285,10 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
 ### Wave 1: headless access (built)
 
 - A real `POST /api/agents/{id}/execute`: the run is a board ticket assigned to the agent, answered at once with
-  its id (#1461), in place of the fixed response (§8-8).
+  its id (#1461), in place of the fixed response (§8-8). Its `input` is at most `agent_runs.input_max_chars`
+  characters, a setting of the install (Settings → Limits, Advanced; environment twin `AGENT_RUN_INPUT_MAX_CHARS`):
+  20,000 unless set, held from 1,000 to 100,000 (`orchestrator/core/agent_run_input.py` says why). A longer input
+  is the same 422 as before, naming the setting's number; it is never cut.
 - Signed completion callbacks with the run id: an https `callback_url`, checked against private addresses when the
   run is asked for and before every send, an HMAC-SHA256 signature with the workspace's rotatable signing secret,
   and three attempts (#1462).

@@ -1,10 +1,14 @@
 """PRD-293 §4.8 and D25: the Limits section, the operator's ceilings for the whole install.
 
 Three rows on its screen: requests a minute, requests a minute for one server key, and the daily
-spend limit. The other spend and tool-turn ceilings sit in its folded Advanced card (D30).
+spend limit. The other spend and tool-turn ceilings sit in its folded Advanced card (D30), with the longest
+input one agent run takes (PRD-274 §8-8, ``core/agent_run_input.py``).
 """
 from __future__ import annotations
 
+from core.agent_run_input import (
+    INPUT_MAX_CATEGORY, INPUT_MAX_CEILING, INPUT_MAX_DEFAULT, INPUT_MAX_ENV, INPUT_MAX_FLOOR, INPUT_MAX_KEY,
+)
 from core.auth.request_limits import MIN_REQUESTS_PER_MINUTE
 from core.settings_register.entry import OPERATOR, SettingEntry, seed_fields
 
@@ -107,9 +111,23 @@ _PLAYBOOK_STEP_TURNS = SettingEntry(
     ),
 )
 
+_RUN_INPUT_MAX = SettingEntry(
+    category=INPUT_MAX_CATEGORY, key=INPUT_MAX_KEY, section=SECTION, label="Longest input for one agent run",
+    changed_by=OPERATOR, readers=("orchestrator/core/agent_run_input.py",), default=str(INPUT_MAX_DEFAULT),
+    env=INPUT_MAX_ENV, advanced=True,
+    help="The most characters one agent run started through the API may take as its input; a longer input is "
+         "refused, never cut.",
+    seed=seed_fields(
+        "number",
+        "The longest input, in characters, that POST /api/agents/{id}/execute takes for one run; a longer "
+        "one is refused (422), never cut. From 1,000 to 100,000; a change applies without a restart.",
+        rules={"min": INPUT_MAX_FLOOR, "max": INPUT_MAX_CEILING},
+    ),
+)
+
 LIMIT_ENTRIES: tuple[SettingEntry, ...] = (
     _REQUESTS_PER_MINUTE, _SERVER_KEY_REQUESTS_PER_MINUTE, _SPEND_CEILING,
-    _MISSION_BUDGET_ALERT, _TURN_COST_CEILING, _PLAYBOOK_STEP_TURNS,
+    _MISSION_BUDGET_ALERT, _TURN_COST_CEILING, _PLAYBOOK_STEP_TURNS, _RUN_INPUT_MAX,
 )
 
 __all__ = ["LIMIT_ENTRIES"]

@@ -18,7 +18,8 @@ These rows changed on purpose, and only these:
 
 ``proactive.mode`` is new (US-413), seeded empty so ``PROACTIVE_MODE_DEFAULT`` still decides. So are the
 settings their readers read with no row (US-413, ``READ_WITHOUT_A_ROW``), each seeded with the value its
-reader used with none, so no install changes what it does.
+reader used with none, so no install changes what it does. ``agent_runs.input_max_chars`` is new (PRD-274
+§8-8), seeded with 20,000, the cap ``POST /api/agents/{id}/execute`` had in code.
 
 PURE: no database.
 """
@@ -319,6 +320,7 @@ ADDED = {
     ("api_rate_limiting", "requests_per_minute"),
     ("api_rate_limiting", "server_key_requests_per_minute"),
     ("proactive", "mode"),
+    ("agent_runs", "input_max_chars"),  # PRD-274 §8-8: the cap on a run's input, a setting since it left the code
     *READ_WITHOUT_A_ROW,
 }
 

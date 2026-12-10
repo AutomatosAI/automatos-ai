@@ -916,6 +916,10 @@ class Config:
     # PRD-274 W1: requests a minute any server key may make on the routes named for it
     # (services/key_limits.py); a key's own rate_limit_requests can only lower it.
     SERVER_KEY_REQUESTS_PER_MINUTE: int = int(os.getenv("SERVER_KEY_REQUESTS_PER_MINUTE", "600"))
+    # PRD-274 §8-8: the longest input POST /api/agents/{id}/execute takes, in characters. The environment twin of
+    # agent_runs.input_max_chars (Settings → Limits, which wins when set there); held from 1,000 to 100,000
+    # (core/agent_run_input.py).
+    AGENT_RUN_INPUT_MAX_CHARS: int = int(os.getenv("AGENT_RUN_INPUT_MAX_CHARS", "20000"))
     # PRD-276: the roles this process takes (api, worker, scheduler; all three by default, as the local
     # edition runs them), and the durable job queue's worker settings (core/jobs). The scheduler only
     # queues scheduled work (credit metering among it, Wave 2b): some process in the deployment must
