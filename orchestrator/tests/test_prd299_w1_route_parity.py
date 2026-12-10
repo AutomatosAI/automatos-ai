@@ -20,6 +20,11 @@ from scripts import mcp_route_parity as parity
 ROUTES = parity.load_routes()
 RULES = parity.load_rules()
 
+# The routes with no decision yet, at the count the baseline holds. This number may only fall: lower it
+# in the change that gives routes a rule or takes them out of the manifest. A rise means a route was put
+# in the baseline in place of a rule, which the PRD does not allow.
+PENDING = 901
+
 
 def _rules(*entries: dict) -> list:
     """Rules built the way the file builds them, for the matcher's own cases."""
@@ -64,6 +69,15 @@ def test_the_baseline_is_sorted_and_has_no_repeats():
 
 def test_the_committed_baseline_is_what_the_script_would_write():
     assert json.loads(parity.BASELINE_PATH.read_text(encoding="utf-8")) == parity.baseline_document(RULES, ROUTES)
+
+
+def test_the_pending_count_only_falls():
+    count = len(parity.load_baseline())
+    assert count <= PENDING, (
+        f"The baseline holds {count} routes and it held {PENDING}. A new route is never added to the baseline: "
+        "give it a rule in orchestrator/contracts/mcp-route-parity.json (PRD-299 section 5.7)."
+    )
+    assert count == PENDING, f"The baseline fell to {count}. Lower PENDING in this file from {PENDING} to {count}."
 
 
 def _split(label: str) -> tuple:
