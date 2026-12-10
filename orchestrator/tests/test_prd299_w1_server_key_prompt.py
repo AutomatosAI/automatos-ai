@@ -138,10 +138,16 @@ def test_a_server_key_turn_is_not_told_the_owners_platform_skill():
 def test_a_server_key_turns_catalog_lists_nothing_it_may_not_call():
     from modules.context.sections.platform_actions import PlatformActionsSection
 
+    from core.security.server_key_scopes import allowed_actions
+
+    def named(text):
+        return set(re.findall(r"`(platform_[a-z_]+)`", text)) - {"platform_execute"}
+
     ctx = SectionContext(agent=NS(id=7), workspace_id=str(uuid4()), context_mode="chatbot")
     keyed, owner = _both(lambda: asyncio.run(PlatformActionsSection().render(ctx)))
-    assert keyed == ""  # no action is offered to a server key yet, so none is listed
-    assert set(re.findall(r"`(platform_[a-z_]+)`", owner)) - {"platform_execute"}
+    assert named(keyed) <= allowed_actions(SCOPES)  # never the widget's tools, never the owner's catalogue
+    assert bool(keyed) == bool(allowed_actions(SCOPES))  # and a key that is granted none is told of none
+    assert named(owner) - allowed_actions(SCOPES)
 
 
 def test_a_server_key_turn_is_not_given_the_owners_standing_rules(monkeypatch):
