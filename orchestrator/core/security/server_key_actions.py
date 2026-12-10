@@ -373,9 +373,10 @@ OFFERED_DOCUMENTS = (
     # rule GET /api/documents and POST /api/documents/search hold a key to), the templates and the brand kit.
     # platform_render_preview stays in SCOPE_OF: it draws a page in a child process and writes the picture into
     # a ticket session's folder, and a key's call has no session, so it refuses and draws nothing.
+    # platform_grep_documents stays in SCOPE_OF for now: a key finds a document's text with
+    # platform_search_documents and reads it with platform_read_document.
     "platform_get_brand_kit",
     "platform_get_template_schema",
-    "platform_grep_documents",
     "platform_list_documents",
     "platform_list_templates",
     "platform_read_document",

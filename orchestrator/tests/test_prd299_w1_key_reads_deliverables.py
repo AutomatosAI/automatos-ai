@@ -135,6 +135,16 @@ def test_a_key_reads_a_deliverables_text_and_no_link(outputs):
     assert via_run["deliverable"]["summary"] == f"Offer at {PRIVATE}" and "content" not in via_run["deliverable"]
 
 
+def test_a_deliverables_source_is_named_by_kind_and_a_cards_id_only_with_tasks_read(new_session, outputs):
+    alone = _call(outputs, "platform_list_deliverables")["deliverables"][0]
+    assert alone["source_type"] == "task" and "source_id" not in alone
+    read = _call(outputs, "platform_get_deliverable", {"deliverable_id": outputs.made})["deliverable"]
+    assert read["source_type"] == "task" and "source_id" not in read
+    both = mint_server_key(new_session, outputs.ws, BOARD_AND_FILES)["key"]
+    with_board = _call(outputs, "platform_list_deliverables", key=both)["deliverables"][0]
+    assert str(with_board["source_id"]) == str(outputs.card)
+
+
 def test_another_workspaces_deliverable_is_never_read(outputs):
     other = call_tool(outputs.client, outputs.key, "platform_get_deliverable",
                       {"deliverable_id": outputs.elsewhere, "include_content": True})

@@ -161,6 +161,7 @@ def test_the_fleet_names_a_tickets_work_only_with_tasks_read_and_never_names_a_q
     s.close()
     without_board = _run(team, "platform_fleet_status")
     assert "Recruiter — working — queue 0" in without_board["text"] and PRIVATE not in str(without_board)
+    assert " tok / $" not in str(fleet) and " tok / $" not in str(without_board)  # cost is not the agents category's
     board_key = mint_server_key(team["new_session"], team["ws"], AGENTS_AND_BOARD)["key"]
     with_board = _call(team, "platform_fleet_status", key=board_key)
     assert f"Recruiter — working: Offer letter at {PRIVATE} — queue 0" in with_board["text"]
@@ -194,3 +195,26 @@ def test_a_widget_turn_with_agents_read_keeps_the_visitors_view(new_session, tea
     visitor = {"name", "description", "status"}
     assert [set(row) for row in listed["agents"]] == [visitor, visitor] and set(one["agent"]) == visitor
     assert PRIVATE not in str((listed, one))
+
+
+def test_the_fleet_gives_cost_only_with_the_cost_scope_and_never_names_a_host():
+    """An agent's cost is read under the scope the cost actions open; a CLI host, a person's computer, is read
+    by number and whether it is online. Any other turn reads the state as it is."""
+    from core.security.server_key_actions import SCOPE_OF
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.discovery.fleet_key_view import COST_ACTION, fleet_as_a_key_reads_it
+
+    cost = {"tokens": 1200, "usd": 0.42}
+    state = {"agents": [{"name": "Recruiter", "current": None, "blocked": {"count": 0, "open_asks": []},
+                         "cost_24h": cost}],
+             "hosts": [{"id": "h-1", "name": "Priyas-MacBook", "online": True, "capabilities": {"cli": "claude"}},
+                       {"id": "h-2", "name": "kitchen-pc", "online": False}]}
+    with turn_surface(SERVER_KEY, AGENTS):
+        seen = fleet_as_a_key_reads_it(state)
+        assert "hosts" not in fleet_as_a_key_reads_it({"agents": []})
+    assert "cost_24h" not in seen["agents"][0] and "0.42" not in str(seen)
+    assert seen["hosts"] == [{"name": "1", "online": True}, {"name": "2", "online": False}]
+    with turn_surface(SERVER_KEY, AGENTS + (SCOPE_OF[COST_ACTION],)):
+        with_cost = fleet_as_a_key_reads_it(state)
+    assert with_cost["agents"][0]["cost_24h"] == cost and "Priyas" not in str(with_cost)
+    assert fleet_as_a_key_reads_it(state) == state

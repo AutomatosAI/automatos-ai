@@ -41,6 +41,8 @@ def chat_search_terms(query: str) -> List[str]:
 MEMORY_CHARS = 150
 AGENTS_SEARCHED = 5
 AGENT_MEMORIES = 5
+# How many memories one browse reads, as GET /api/memory caps a page.
+BROWSE_DEFAULT, BROWSE_MAX = 20, 200
 
 
 def _bounded(raw: Any, default: int, top: int) -> int:
@@ -154,7 +156,7 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
 
         service = get_unified_memory_service()
         ws_id = str(workspace_id)
-        limit = params.get("limit", 20)
+        limit = max(1, _bounded(params.get("limit"), BROWSE_DEFAULT, BROWSE_MAX))
         query = params.get("query")
 
         if query:

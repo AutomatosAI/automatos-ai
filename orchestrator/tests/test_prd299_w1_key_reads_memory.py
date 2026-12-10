@@ -65,11 +65,13 @@ class _Memories:
     def __init__(self, tiers):
         self.tiers = tiers
         self.reads = []
+        self.limits = []
         self.rule_reads = []
         self._durable = self
 
     async def search_long_term(self, workspace_id, query, agent_id=None, limit=10):
         self.reads.append((str(workspace_id), agent_id))
+        self.limits.append(limit)
         return [dict(row) for row in self.tiers.get((str(workspace_id), agent_id), [])]
 
     async def get_all_memories(self, workspace_id, agent_id=None, limit=20):
@@ -158,6 +160,14 @@ def test_a_key_browses_only_its_workspaces_shared_memories(memory):
     searched = _call(memory, "run_action", {"action": "platform_browse_memories", "params": {"query": "shop"}})
     assert [row["content"] for row in searched["memories"]] == [PLAIN, LEGACY] and _never_shown(searched)
     assert set(memory.store.reads) == {(memory.ws, None)}
+
+
+def test_a_browse_asks_the_store_for_a_page_at_most(memory):
+    from modules.tools.discovery.handlers_search import BROWSE_DEFAULT, BROWSE_MAX
+
+    _call(memory, "platform_browse_memories", {"limit": 10_000_000})
+    _call(memory, "platform_browse_memories")
+    assert memory.store.limits == [BROWSE_MAX, BROWSE_DEFAULT] == [200, 20]
 
 
 def test_a_keys_turn_reads_no_persons_standing_rules(new_session, memory):

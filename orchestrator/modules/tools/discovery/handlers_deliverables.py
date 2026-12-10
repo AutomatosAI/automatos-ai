@@ -37,10 +37,18 @@ def excluded_origins(value: Any) -> Optional[str]:
 def _without_links(row: Dict[str, Any]) -> Dict[str, Any]:
     """``row`` as a server key's turn reads it (PRD-299 US-103): its id, metadata and, asked for, its text, never
     a link to its file. A Deliverable's link is an app route behind a member's sign-in today; a key cannot open
-    one, and whatever a later source stores as a link is never handed to a key."""
-    from core.security.surface import server_key_turn
+    one, and whatever a later source stores as a link is never handed to a key. What made it is named by kind
+    (``source_type``); the source's own id is another category's, so only a card's is given, to a key that also
+    holds tasks:read."""
+    from core.auth.scopes import TASKS_READ
+    from core.security.surface import key_reads, server_key_turn
+    from services.deliverable_tags import CARD_SOURCE_TYPE
 
-    return {key: value for key, value in row.items() if key != "preview_url"} if server_key_turn() else row
+    if not server_key_turn():
+        return row
+    a_card_it_reads = row.get("source_type") == CARD_SOURCE_TYPE and key_reads(TASKS_READ)
+    left_out = ("preview_url",) if a_card_it_reads else ("preview_url", "source_id")
+    return {key: value for key, value in row.items() if key not in left_out}
 
 
 def _compact_row(row: Dict[str, Any]) -> Dict[str, Any]:

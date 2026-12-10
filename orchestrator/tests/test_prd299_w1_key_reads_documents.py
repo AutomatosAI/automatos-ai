@@ -8,7 +8,8 @@ workspace. Through POST /api/v1/mcp:
   another workspace's;
 - platform_read_document reads a shared document's text, and answers a limited, a personal or another
   workspace's document as one it cannot read, by id or by name;
-- platform_grep_documents and platform_search_documents quote only a shared document's text;
+- platform_search_documents quotes only a shared document's text;
+- platform_grep_documents is not offered yet;
 - a search's past-work scope (the board's finished tickets) needs tasks:read as well;
 - platform_list_templates, platform_get_template_schema and platform_get_brand_kit read the workspace's
   own templates and kit;
@@ -53,9 +54,9 @@ CARD_ANSWER = "Done card answer: the café terms are 30 days."
 TEMPLATE_SAMPLE = "Harbour Lights sample client"
 TAGLINE = "Roasted on the quay since 2019"
 TABLES = ("tool_execution_logs", "board_tasks", "document_templates", "documents", "sdk_api_keys")
-OFFERED_HERE = ("platform_get_brand_kit", "platform_get_template_schema", "platform_grep_documents",
-                "platform_list_documents", "platform_list_templates", "platform_read_document",
-                "platform_search_documents")
+OFFERED_HERE = ("platform_get_brand_kit", "platform_get_template_schema", "platform_list_documents",
+                "platform_list_templates", "platform_read_document", "platform_search_documents")
+NOT_OFFERED_HERE = ("platform_grep_documents", "platform_render_preview")
 
 
 @pytest.fixture(scope="module")
@@ -171,15 +172,6 @@ def test_a_key_reads_a_shared_documents_text_and_never_a_limited_or_personal_one
     assert by_name["isError"] is True and PERSONAL_TEXT not in tool_text(by_name)
 
 
-def test_a_keys_grep_quotes_only_the_shared_documents(library):
-    found = _call(library, "platform_grep_documents", {"pattern": "opening hours"})
-    assert [match["document_id"] for match in found["matches"]] == [library.ids["shared"]]
-    for secret in (TEAM_TEXT, PERSONAL_TEXT, THEIR_TEXT):
-        assert secret not in str(found)
-    only = _run(library, "platform_grep_documents", {"pattern": "opening", "document_id": library.ids["personal"]})
-    assert only["matches"] == []
-
-
 def _vector_search(monkeypatch, library):
     """The vector store and the embedding stood in for: every passage of both workspaces comes back, and the
     candidates go through the step every real search's candidates meet at, as it is."""
@@ -240,12 +232,17 @@ def test_a_key_reads_the_workspaces_templates_and_brand_kit(library):
     assert (kit["name"], kit["tagline"]) == ("Harbour Lights", TAGLINE)
 
 
-def test_drawing_a_preview_is_not_offered(library):
-    by_name = call_tool(library.client, library.key, "platform_render_preview", {"template_id": library.template})
-    assert (by_name["isError"], tool_text(by_name)) == (True, UNKNOWN_TOOL)
-    via_run = call_tool(library.client, library.key, "run_action",
-                        {"action": "platform_render_preview", "params": {"template_id": library.template}})
-    assert (via_run["isError"], tool_text(via_run)) == (True, SERVER_KEY_REFUSAL)
+def test_a_grep_and_drawing_a_preview_are_not_offered(library):
+    listed = {tool["name"] for tool in list_tools(library.client, library.key, list_all=True)}
+    assert set(OFFERED_HERE) <= listed and listed.isdisjoint(NOT_OFFERED_HERE)
+    for name in NOT_OFFERED_HERE:
+        params = {"template_id": library.template, "pattern": "opening hours"}
+        by_name = call_tool(library.client, library.key, name, params)
+        assert (by_name["isError"], tool_text(by_name)) == (True, UNKNOWN_TOOL), name
+        via_run = call_tool(library.client, library.key, "run_action", {"action": name, "params": params})
+        assert (via_run["isError"], tool_text(via_run)) == (True, SERVER_KEY_REFUSAL), name
+        for secret in (SHARED_TEXT, TEAM_TEXT, PERSONAL_TEXT, THEIR_TEXT):
+            assert secret not in tool_text(by_name) and secret not in tool_text(via_run)
 
 
 def test_a_key_without_documents_read_is_listed_none_and_refused_each(new_session, library):

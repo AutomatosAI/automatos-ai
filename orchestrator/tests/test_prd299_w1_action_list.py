@@ -34,7 +34,7 @@ READ_LEVEL = "read"
 # The actions a key may one day be offered and is not offered yet (SCOPE_OF minus OFFERED). This number may
 # only fall: a later change that opens a category moves its actions into OFFERED. A rise means an action was
 # added to SCOPE_OF, which is a decision for review, never a drift.
-NOT_YET_OFFERED = 157  # 182, less the 25 reads PRD-299 US-103 opens across seven categories
+NOT_YET_OFFERED = 158  # 182, less the 24 reads PRD-299 US-103 opens across seven categories
 
 
 @pytest.fixture(scope="module")
