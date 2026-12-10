@@ -16,6 +16,8 @@ const api = vi.hoisted(() => ({
   getModule: vi.fn(),
   switchModuleOn: vi.fn(),
   switchModuleOff: vi.fn(),
+  rotateModuleKey: vi.fn(),
+  revokePreviousModuleKey: vi.fn(),
   requestModuleInstall: vi.fn(),
   getModuleRecordTypes: vi.fn(),
   deleteModuleRecords: vi.fn(),
@@ -47,6 +49,7 @@ import {
   NO_MODULES,
   READ_ONLY_WORKS,
   REQUEST_INSTALL,
+  ROTATE_KEY,
   SCOPES_CHANGED,
   STATE_LABELS,
   SWITCH_OFF,
@@ -105,7 +108,7 @@ const ONE_ACTION: ReadonlyArray<[ModuleState, string[]]> = [
   ['not_allowed', [ASK_FOR_IT]],
   ['not_present', [REQUEST_INSTALL]],
   ['off', [SWITCH_ON]],
-  ['on', [SWITCH_OFF]],
+  ['on', [ROTATE_KEY, SWITCH_OFF]],
   ['read_only', []],
 ]
 
@@ -175,7 +178,7 @@ describe('a module opened in place (?open=<id>)', () => {
 
     expect(within(row).getByText(DESCRIPTION)).toBeInTheDocument()
     expect(within(row).getByRole('link', { name: 'Modules' })).toHaveAttribute('href', '/settings/modules')
-    expect(buttonsIn(row)).toEqual([SWITCH_OFF])
+    expect(buttonsIn(row)).toEqual([ROTATE_KEY, SWITCH_OFF])
     expect(screen.getByTestId('module-facts')).toHaveTextContent('Automatos')
     expect(screen.getByTestId('module-facts')).toHaveTextContent('prefix-in-the-test')
     expect(screen.queryByTestId('modules-ready')).toBeNull()

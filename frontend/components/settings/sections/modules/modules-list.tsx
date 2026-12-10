@@ -18,7 +18,7 @@ const LIST_CLASS = 'm-0 flex list-none flex-col divide-y divide-border/60 p-0'
 export interface ModulesListProps {
   readonly rows: readonly ModuleRow[]
   readonly readOnly: boolean
-  readonly onKeyMinted: (secret: string) => void
+  readonly onKeyMinted: (secret: string, rotated?: boolean) => void
 }
 
 function EmptyCard() {

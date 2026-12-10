@@ -26,13 +26,15 @@ import { toast } from 'sonner'
 
 import { useWorkspace } from '@/components/workspace-provider'
 import { apiClient } from '@/lib/api-client'
-import { DEFAULT_REPLACED, MODULE_ADDED, SWITCHED_OFF } from '@/lib/modules/labels'
+import { DEFAULT_REPLACED, MODULE_ADDED, PREVIOUS_KEY_REVOKED, SWITCHED_OFF } from '@/lib/modules/labels'
 import type { ModulesCatalog } from '@/lib/modules/rows'
 import type {
   ModuleInstallRequestResult,
   ModulePackageBody,
   ModulePackageResult,
   ModuleReplaceDefaultResult,
+  ModuleRevokePreviousKeyResult,
+  ModuleRotateKeyResult,
   ModuleRow,
   ModuleSwitchOffResult,
   ModuleSwitchOnResult,
@@ -161,6 +163,20 @@ export function useSwitchModuleOn() {
 /** Switch a module off and revoke its key; nothing else is deleted (manage). */
 export function useSwitchModuleOff() {
   return useModuleWrite<string, ModuleSwitchOffResult>((moduleId) => apiClient.switchModuleOff(moduleId), SWITCHED_OFF)
+}
+
+/** Rotate an enabled module's service key without switching it off (manage + a fresh sign-in check). */
+export function useRotateModuleKey() {
+  const rotate = useStepUp((moduleId: string) => apiClient.rotateModuleKey(moduleId))
+  return useModuleWrite<string, ModuleRotateKeyResult>((moduleId) => rotate(moduleId), null)
+}
+
+/** Revoke a module's previous overlap key(s) while keeping its newest service key active (manage). */
+export function useRevokePreviousModuleKey() {
+  return useModuleWrite<string, ModuleRevokePreviousKeyResult>(
+    (moduleId) => apiClient.revokePreviousModuleKey(moduleId),
+    PREVIOUS_KEY_REVOKED,
+  )
 }
 
 /** File one Task for the operator, or get back the one already open (manage). */

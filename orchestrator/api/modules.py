@@ -48,6 +48,7 @@ from core.database.database import get_db
 from services.module_host.agent_modules import max_modules_per_agent
 from services.module_host.ids import is_module_id
 from services.module_host.install_request import InstallRequestRefused, request_install
+from services.module_host.key_rotation import KeyRotationRefused, revoke_previous_keys, rotate_key
 from services.module_host.module_defaults import DefaultRefused
 from services.module_host.packages import Actor, package_of
 from services.module_host.replacing import replace_with_default
@@ -142,6 +143,35 @@ def switch_module_off(module_id: str, ctx: RequestContext = Depends(get_request_
     except SwitchRefused as refused:
         raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
     return {"module": module_row(db, ctx, after)}
+
+
+@router.post("/{module_id}/key/rotate",
+             dependencies=[Depends(require_workspace_permission(MANAGE)), Depends(STEP_UP)])
+def rotate_module_key(module_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+                      db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Rotate the module's service key without switching it off, keeping the previous key active for overlap."""
+    state = module_state_or_404(db, ctx, module_id)
+    try:
+        rotated = rotate_key(db, _actor(db, ctx), state.package)
+    except PackageGone:
+        raise HTTPException(status_code=NOT_FOUND, detail=UNKNOWN_MODULE) from None
+    except KeyRotationRefused as refused:
+        raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
+    return {"module": module_row(db, ctx, rotated.state), "key": rotated.key.as_answer()}
+
+
+@router.post("/{module_id}/key/revoke-previous", dependencies=[Depends(require_workspace_permission(MANAGE))])
+def revoke_previous_module_key(module_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+                               db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Revoke the module's previous overlap key(s) while keeping its newest active service key."""
+    state = module_state_or_404(db, ctx, module_id)
+    try:
+        revoked = revoke_previous_keys(db, _actor(db, ctx), state.package)
+    except PackageGone:
+        raise HTTPException(status_code=NOT_FOUND, detail=UNKNOWN_MODULE) from None
+    except KeyRotationRefused as refused:
+        raise HTTPException(status_code=CONFLICT, detail=refused.message) from None
+    return {"module": module_row(db, ctx, revoked.state), "revoked_count": revoked.revoked_count}
 
 
 @router.post("/{module_id}/install-request", dependencies=[Depends(require_workspace_permission(MANAGE))])

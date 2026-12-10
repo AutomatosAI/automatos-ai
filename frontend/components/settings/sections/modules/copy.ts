@@ -81,6 +81,7 @@ export const VERSION_LABEL = 'Version'
 export const REVIEW_LABEL = 'Package'
 export const REVIEWED = 'Reviewed'
 export const KEY_LABEL = 'Its key'
+export const PREVIOUS_KEY_LABEL = 'Previous key'
 export const NO_KEY = 'None'
 
 // ===== Its records =====

@@ -23,7 +23,8 @@ host gives tags of that form, and ``module-install`` (``INSTALL_TAG``, an instal
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from datetime import datetime
+from typing import Any, Collection, Dict, List, Optional
 from uuid import uuid4
 
 from sqlalchemy.orm import Session
@@ -62,18 +63,48 @@ def is_host_tag(tag: Any) -> bool:
     return isinstance(tag, str) and (tag.startswith(MODULE_TAG_PREFIX) or tag == INSTALL_TAG)
 
 
-def add_module_key(db: Session, workspace_id: Any, manifest: Manifest) -> Optional[MintedKey]:
+def add_module_key(db: Session, workspace_id: Any, manifest: Manifest, *,
+                   created_at: Optional[datetime] = None) -> Optional[MintedKey]:
     """Add the module's key to ``db``'s transaction (the caller commits); None when it lists no scopes."""
     if not manifest.scopes:
         return None
     material = new_key_material(MODULE_KEY_TYPE)
     key_id = uuid4()
-    db.add(SdkApiKey(
-        id=key_id, workspace_id=workspace_id, name=MODULE_KEY_NAME.format(module_id=manifest.id),
-        key_prefix=material.key_prefix, key_hash=material.key_hash, key_type=MODULE_KEY_TYPE,
-        permissions=list(manifest.scopes), module_id=manifest.id,
-    ))
+    fields: Dict[str, Any] = {
+        "id": key_id,
+        "workspace_id": workspace_id,
+        "name": MODULE_KEY_NAME.format(module_id=manifest.id),
+        "key_prefix": material.key_prefix,
+        "key_hash": material.key_hash,
+        "key_type": MODULE_KEY_TYPE,
+        "permissions": list(manifest.scopes),
+        "module_id": manifest.id,
+    }
+    if created_at is not None:
+        fields["created_at"] = created_at
+    db.add(SdkApiKey(**fields))
     return MintedKey(id=str(key_id), prefix=material.key_prefix, secret=material.raw_key)
+
+
+def active_module_keys(db: Session, workspace_id: Any, module_id: str) -> List[SdkApiKey]:
+    """Every active key of ``module_id`` in ``workspace_id``, newest first."""
+    return (db.query(SdkApiKey)
+            .filter(SdkApiKey.workspace_id == workspace_id, SdkApiKey.module_id == module_id,
+                    SdkApiKey.is_active.is_(True))
+            .order_by(SdkApiKey.created_at.desc(), SdkApiKey.id.desc())
+            .all())
+
+
+def revoke_keys_except(db: Session, workspace_id: Any, module_id: str, keep_ids: Collection[Any]) -> int:
+    """Revoke every active key of ``module_id`` in ``workspace_id`` except those in ``keep_ids``; how many."""
+    query = db.query(SdkApiKey).filter(
+        SdkApiKey.workspace_id == workspace_id,
+        SdkApiKey.module_id == module_id,
+        SdkApiKey.is_active.is_(True),
+    )
+    if keep_ids:
+        query = query.filter(~SdkApiKey.id.in_(list(keep_ids)))
+    return query.update({SdkApiKey.is_active: False}, synchronize_session=False)
 
 
 def revoke_module_keys(db: Session, workspace_id: Any, module_id: str) -> int:
@@ -93,6 +124,6 @@ def revoke_keys_everywhere(db: Session, module_id: str) -> int:
 
 
 __all__ = [
-    "INSTALL_TAG", "MODULE_KEY_NAME", "MODULE_KEY_TYPE", "MODULE_TAG_PREFIX", "MintedKey", "add_module_key",
-    "is_host_tag", "module_tag", "revoke_keys_everywhere", "revoke_module_keys",
+    "INSTALL_TAG", "MODULE_KEY_NAME", "MODULE_KEY_TYPE", "MODULE_TAG_PREFIX", "MintedKey", "active_module_keys",
+    "add_module_key", "is_host_tag", "module_tag", "revoke_keys_everywhere", "revoke_keys_except", "revoke_module_keys",
 ]

@@ -33,6 +33,8 @@ export const ASK_FOR_IT = 'Ask for it'
 export const REQUEST_INSTALL = 'Request install'
 export const SWITCH_ON = 'Switch on'
 export const SWITCH_OFF = 'Switch off'
+export const ROTATE_KEY = 'Rotate key'
+export const REVOKE_PREVIOUS_KEY = 'Revoke previous key'
 
 export const NOT_REVIEWED = 'Not reviewed'
 export const NO_MODULES = 'This install has no modules yet'
@@ -66,6 +68,14 @@ export const SWITCH_ON_PERMISSIONS = 'Permission keys'
 export const SWITCH_ON_PARTS = 'Parts'
 export const KEY_CREATED_TITLE = 'Module key created'
 export const KEY_CREATED_NOTE = 'This key is for the module’s own service. It will not be shown again.'
+export const KEY_ROTATED_TITLE = 'Module key rotated'
+export const KEY_ROTATED_NOTE =
+  'Copy the new key now — it will not be shown again. The previous key stays active until you revoke it.'
+export const ROTATE_KEY_CONFIRM = 'Rotate key'
+export const REVOKE_PREVIOUS_KEY_CONFIRM = 'Revoke previous key'
+export const PREVIOUS_KEY_REVOKED = 'Previous key revoked.'
+export const PREVIOUS_KEY_STILL_ACTIVE = 'Still active until revoked.'
+export const ROTATE_KEY_SCOPES_NOTE = 'The new key will hold the module’s current scopes.'
 export const SWITCHED_ON = 'Module switched on.'
 // PRD-290 §5.2 — what switching on adds, shown first.
 export const SWITCH_ON_BRINGS_LEAD = 'Switching it on adds to this workspace:'
@@ -159,6 +169,34 @@ export const ROLE_HAS_NO_ACCESS = 'Your role in this workspace doesn’t give yo
 /** The manifest names the page, but this build ships no screen for it. */
 export const PAGE_NOT_IN_BUILD = 'This page is not part of this build of Automatos.'
 export const LOADING_PAGE = 'Loading page…'
+
+/** True when this module uses a service key (either has an active key or declares server-key scopes). */
+export function hasServiceKey(row: Pick<ModuleRow, 'key' | 'scopes'>): boolean {
+  return row.key !== null || row.scopes.length > 0
+}
+
+/** Confirmation sentence before rotating an enabled module's service key. */
+export function rotateKeySentence(row: Pick<ModuleRow, 'key'>): string {
+  if (row.key) {
+    return `A new service key will be created and shown once. The current key (${row.key.prefix}) stays active until you revoke it so running services keep working while you update your secret store.`
+  }
+  return 'A new service key will be created and shown once without switching the module off.'
+}
+
+/** Warning when rotating again while a previous overlap key is still active. */
+export function rotateReplacesPreviousSentence(previousPrefix: string): string {
+  return `Rotating again immediately revokes the earlier previous key (${previousPrefix}).`
+}
+
+/** Confirmation sentence before revoking a module's previous overlap key. */
+export function revokePreviousKeySentence(previousPrefix: string, currentPrefix: string): string {
+  return `The previous key (${previousPrefix}) will stop working immediately. The current key (${currentPrefix}) keeps working.`
+}
+
+/** Inline overlap status shown next to the previous key prefix. */
+export function previousKeyActiveLine(previousPrefix: string): string {
+  return `Previous key ${previousPrefix} is still active.`
+}
 
 /** What switching off stops: the menu entry always, the key when the module has one. */
 export function switchOffSentence(row: Pick<ModuleRow, 'key' | 'scopes'>): string {

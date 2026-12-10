@@ -111,17 +111,27 @@ def _newer_defaults(db: Session, state: ModuleState, brought: Any) -> List[Dict[
 
 
 def module_key(db: Session, state: ModuleState) -> Optional[Dict[str, Any]]:
-    """The module's active key in the workspace while it is on: ``{id, prefix, scopes_match}``, or None."""
+    """The module's active key in the workspace while it is on: ``{id, prefix, scopes_match}``, or None.
+    During a rotation overlap window, ``previous`` carries ``{id, prefix}`` for the previous active key."""
     if not state.on.value:
         return None
-    key = (db.query(SdkApiKey)
-           .filter(SdkApiKey.workspace_id == state.workspace_id, SdkApiKey.module_id == state.module_id,
-                   SdkApiKey.is_active.is_(True))
-           .order_by(SdkApiKey.created_at.desc()).first())
-    if key is None:
+    keys = (db.query(SdkApiKey)
+            .filter(SdkApiKey.workspace_id == state.workspace_id, SdkApiKey.module_id == state.module_id,
+                    SdkApiKey.is_active.is_(True))
+            .order_by(SdkApiKey.created_at.desc(), SdkApiKey.id.desc())
+            .limit(2).all())
+    if not keys:
         return None
-    return {"id": str(key.id), "prefix": key.key_prefix,
-            "scopes_match": set(key.permissions or ()) == set(state.manifest.scopes)}
+    current = keys[0]
+    answer: Dict[str, Any] = {
+        "id": str(current.id),
+        "prefix": current.key_prefix,
+        "scopes_match": set(current.permissions or ()) == set(state.manifest.scopes),
+    }
+    if len(keys) > 1:
+        previous = keys[1]
+        answer["previous"] = {"id": str(previous.id), "prefix": previous.key_prefix}
+    return answer
 
 
 def install_request(db: Session, state: ModuleState) -> Optional[Dict[str, Any]]:

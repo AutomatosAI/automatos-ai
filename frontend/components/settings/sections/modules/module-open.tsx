@@ -35,7 +35,7 @@ import { ModuleStateWord } from './module-state-word'
 export interface ModuleOpenProps {
   readonly row: ModuleRow
   readonly readOnly: boolean
-  readonly onKeyMinted: (secret: string) => void
+  readonly onKeyMinted: (secret: string, rotated?: boolean) => void
 }
 
 function ModuleHead({ row, readOnly, onKeyMinted }: ModuleOpenProps) {
