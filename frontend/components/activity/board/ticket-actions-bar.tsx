@@ -78,23 +78,37 @@ export function TicketActionsBar({ task }: { task: BoardTask }) {
 export function TicketRoomControl({ task }: { task: BoardTask }) {
   const workspaceCtx = useWorkspaceOptional()
   const [open, setOpen] = useState(false)
+  const roomsOn = workspaceCtx?.workspace?.rooms === true
+  if (!roomsOn) return null
 
-  if (task.linked_room) {
+  if (task.linked_room?.id) {
+    const label = task.linked_room.title || 'Linked room'
     return (
       <Link
         href={roomHref(task.linked_room.id) as any}
         className="inline-flex h-8 max-w-[240px] items-center gap-1.5 rounded-md border border-border px-3 text-xs text-foreground hover:bg-secondary/60"
-        title={task.linked_room.title}
+        title={label}
         data-testid="linked-room-link"
       >
         <Hash className="w-3.5 h-3.5 shrink-0" />
-        <span className="truncate">{task.linked_room.title}</span>
+        <span className="truncate">{label}</span>
       </Link>
     )
   }
 
-  const roomsOn = workspaceCtx?.workspace?.rooms === true
-  const canOpen = roomsOn && mayCreateRooms(workspaceCtx?.workspace?.role)
+  if (task.linked_room?.exists) {
+    return (
+      <span
+        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border/60 px-3 text-xs text-muted-foreground"
+        data-testid="linked-room-private"
+      >
+        <Hash className="w-3.5 h-3.5 shrink-0" />
+        This ticket has a room you’re not in
+      </span>
+    )
+  }
+
+  const canOpen = mayCreateRooms(workspaceCtx?.workspace?.role)
   if (!canOpen) return null
 
   return (

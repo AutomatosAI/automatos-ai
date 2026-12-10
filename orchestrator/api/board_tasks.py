@@ -327,9 +327,19 @@ def list_tasks(
     else:
         tasks = query.order_by(BoardTask.created_at.desc()).offset(offset).limit(limit).all()
     return {
-        "tasks": enrich_with_agents(tasks, db, ctx.workspace_id),
+        "tasks": enrich_with_agents(tasks, db, ctx.workspace_id, viewer_user_id=_viewer_user_id_for_tasks(db, ctx)),
         "total": total,
     }
+
+
+def _viewer_user_id_for_tasks(db: Session, ctx: RequestContext) -> Optional[int]:
+    """Resolve the person id for room-membership visibility on task views; None for server/SDK keys."""
+    from core.auth.principal import resolve_user_pk
+    from core.auth.server_key_gate import is_server_key
+
+    if is_server_key(ctx):
+        return None
+    return resolve_user_pk(db, ctx)
 
 
 # F225: the board windows only these; every other ticket is open and always shown.
@@ -410,7 +420,7 @@ def get_task(
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    enriched = enrich_with_agents([task], db, ctx.workspace_id)
+    enriched = enrich_with_agents([task], db, ctx.workspace_id, viewer_user_id=_viewer_user_id_for_tasks(db, ctx))
     detail = dict(enriched[0])
     detail["cost"] = ticket_cost(db, task.id)
     return detail

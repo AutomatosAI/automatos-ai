@@ -37,6 +37,6 @@ export function useLiveTask(task: BoardTask | null) {
     step_progress: data.step_progress ?? task.step_progress,
     runtime_ref: data.runtime_ref ?? task.runtime_ref,
     pull_request: pullRequestOf(data.pull_request) ?? task.pull_request,
-    linked_room: data.linked_room ?? task.linked_room,
+    linked_room: 'linked_room' in data ? data.linked_room : task.linked_room,
   } as BoardTask
 }

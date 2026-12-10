@@ -1,27 +1,12 @@
-"""Ticket PR fields: a ``runtime_ref`` key written by its own statement survives every whole-document write.
+"""Server-owned ``BoardTask.runtime_ref`` keys (``pull_request`` and ``linked_room_id``) that survive
+whole-document ORM writes.
 
 ``BoardTask.runtime_ref`` has many writers that rebuild the whole document from a copy read
-earlier in their request and assign it back: the CLI host's event flush
-(``cli_host_service._absorb_events``), its result (``apply_result``), a claim (``_claim_ref``
-builds a fresh document and carries only its own record), the board's run stamps. A key that a
-single ``jsonb_set`` wrote in the meantime is lost the moment one of them commits.
-
-``pull_request`` (``services/ticket_pull_request.py``) has exactly one writer, a ``jsonb_set``
-of that key run inside a row lock, so the row always holds its latest value. Just before any ORM
-UPDATE that writes ``runtime_ref``, this listener takes the row lock that UPDATE is about to
-take, reads the stored value, and puts it back into the document being written; when the row
-holds none (the owner took it off: ``ticket_pull_request.clear_pull_request``), a stale copy's is
-dropped, so nothing an ORM writer read earlier can put it back. Under the lock nothing can write
-the key in between: a writer that came first is read here, and one that comes later waits for
-this commit and writes on top of it. No ORM writer ever adds the key itself.
-
-The lock is the UPDATE's own (``FOR NO KEY UPDATE``: an UPDATE that changes no key column takes
-that one, which a child ticket's foreign-key check does not wait on), taken one statement earlier
-in the same transaction, so it adds no new wait and no new lock order. Raw SQL never reaches the
-listener, and no raw statement rewrites the whole document: each one sets, merges or removes a
-single key (``jsonb_set``, ``|| jsonb_build_object``, ``- key``). Postgres only: another dialect (a unit test on
-SQLite) is left alone. The session's notes are NOT kept this way: ORM writers append to them too
-(``session_folder_reach.notes_with_unreadable_folder``), so the stored list cannot simply win.
+earlier in their request and assign it back. Both ``pull_request`` (``services/ticket_pull_request.py``)
+and ``linked_room_id`` (``services/rooms/ticket_rooms.py``, PRD-297 W5) are written by single-key JSONB
+statements, so just before any ORM UPDATE that writes ``runtime_ref``, this listener takes one
+``FOR NO KEY UPDATE`` row lock, reads both stored keys in a single statement, and puts them back into
+the document being written (or drops stale copies when cleared). Postgres only; other dialects untouched.
 """
 from __future__ import annotations
 
@@ -39,7 +24,8 @@ KEPT_KEYS = (PULL_REQUEST_KEY, LINKED_ROOM_KEY)
 POSTGRES = "postgresql"
 
 _STORED_UNDER_LOCK = text(
-    "SELECT runtime_ref -> CAST(:key AS text) FROM board_tasks WHERE id = :task_id FOR NO KEY UPDATE"
+    "SELECT runtime_ref -> 'pull_request', runtime_ref -> 'linked_room_id' "
+    "FROM board_tasks WHERE id = :task_id FOR NO KEY UPDATE"
 )
 
 
@@ -60,10 +46,10 @@ def _keep_stored_keys(mapper: Any, connection: Any, task: BoardTask) -> None:
         return
     if not inspect(task).attrs.runtime_ref.history.has_changes():
         return
-    stored = {
-        key: connection.execute(_STORED_UNDER_LOCK, {"key": key, "task_id": task.id}).scalar()
-        for key in KEPT_KEYS
-    }
+    row = connection.execute(_STORED_UNDER_LOCK, {"task_id": task.id}).first()
+    if row is None:
+        return
+    stored = {PULL_REQUEST_KEY: row[0], LINKED_ROOM_KEY: row[1]}
     kept = with_stored_keys(task.runtime_ref, stored)
     if kept is not task.runtime_ref:
         task.runtime_ref = kept

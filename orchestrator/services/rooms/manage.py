@@ -194,13 +194,16 @@ def delete_room(db: Any, room: Any, *, actor_id: Optional[int]) -> None:
     (``services.rooms.field``, first: when the field's store does not take its delete the room is kept,
     ``RoomFieldNotDeleted``), and the work set from it that would run later cancelled
     (``services.rooms.schedules``, ``services.rooms.watches``); committed together."""
+    from services.board_events import notify_board_event
     from services.rooms.ticket_rooms import clear_task_link_on_room_delete
 
     delete_with_the_room(db, room.id)
     notify_room_event(db, workspace_id=room.workspace_id, chat_id=room.id)
     cancel_the_rooms_tasks(db, room)
     cancel_the_rooms_watches(db, room)
-    clear_task_link_on_room_delete(db, room)
+    cleared_task_id = clear_task_link_on_room_delete(db, room)
+    if cleared_task_id is not None:
+        notify_board_event(db, workspace_id=room.workspace_id, task_id=cleared_task_id, status="updated", event="task_updated")
     db.query(Chat).filter(Chat.id == room.id, Chat.kind == CHAT_KIND_ROOM).delete(synchronize_session=False)
     commit_audited(db, room, actor_user_id=actor_id, action=ROOM_DELETED, details={"roomKind": room.room_kind})
 

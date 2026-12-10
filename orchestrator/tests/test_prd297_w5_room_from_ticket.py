@@ -289,6 +289,7 @@ def test_open_plain_room_from_ticket_posts_quoted_data_and_links_both_sides(db, 
         "title": created["title"],
         "room_kind": "channel",
         "room_kind_label": "Channel",
+        "member": True,
     }
     assert task_get.json()["linked_room"] == expected_link
 
@@ -412,3 +413,71 @@ def test_permissions_rooms_enabled_workspace_scope_and_d8_human_only(db, ws, own
     # ROOMS_ENABLED=False -> 404.
     monkeypatch.setattr(config, "ROOMS_ENABLED", False)
     assert _client(db, owner).post(f"/api/v1/tasks/{task.id}/room", json={"roomKind": "channel"}).status_code == 404
+
+
+def test_linked_room_is_hidden_from_non_members_and_sdk_keys_and_race_loses_cleanly(
+    db, ws, owner, monkeypatch
+) -> None:
+    """GET /api/v1/tasks never discloses room title/id/kind to non-members or SDK keys; lost claim cleans up."""
+    from core.models.core import Chat
+    from core.models.rooms import CHAT_KIND_ROOM
+    from services.rooms import ticket_rooms
+
+    task = _ticket(db, ws, title="Private escalation", description="Sensitive.", seq=23)
+    owner_api = _client(db, owner)
+    editor, _ = h.member(db, ws, "editor")
+    viewer, _ = h.member(db, ws, "viewer")
+    editor_api = _client(db, editor)
+    viewer_api = _client(db, viewer)
+
+    opened = owner_api.post(
+        f"/api/v1/tasks/{task.id}/room",
+        json={"roomKind": "channel", "title": "Private: reorg of team B"},
+    )
+    assert opened.status_code == 201, opened.text
+    room_id = opened.json()["id"]
+
+    # Member (owner) sees full linked_room with title & id.
+    owner_task = owner_api.get(f"/api/v1/tasks/{task.id}").json()
+    assert owner_task["linked_room"]["id"] == room_id
+    assert owner_task["linked_room"]["title"] == "Private: reorg of team B"
+    assert owner_task["linked_room"]["member"] is True
+
+    # Non-member editor & viewer see only {exists: True, member: False} — NO id, NO title, NO runtime_ref.linked_room_id.
+    for other_api in (editor_api, viewer_api):
+        detail = other_api.get(f"/api/v1/tasks/{task.id}").json()
+        assert detail["linked_room"] == {"exists": True, "member": False}
+        assert LINKED_ROOM_KEY not in (detail.get("runtime_ref") or {})
+        assert "Private: reorg of team B" not in str(detail)
+        assert room_id not in str(detail)
+
+    # SDK / server key sees linked_room=None and no runtime_ref.linked_room_id.
+    key_ctx = h.server_key(ws)
+    key_detail = _client(db, key_ctx).get(f"/api/v1/tasks/{task.id}").json()
+    assert key_detail["linked_room"] is None
+    assert LINKED_ROOM_KEY not in (key_detail.get("runtime_ref") or {})
+    assert room_id not in str(key_detail)
+
+    # Simulate a lost concurrency race on a second ticket: _claim_task_linked_room fails after another link won.
+    task2 = _ticket(db, ws, title="Race test", description="Body.", seq=24)
+    winner = owner_api.post(f"/api/v1/tasks/{task2.id}/room", json={"roomKind": "channel"})
+    assert winner.status_code == 201
+    winner_id = winner.json()["id"]
+    rooms_before = db.query(Chat).filter(Chat.workspace_id == ws, Chat.kind == CHAT_KIND_ROOM).count()
+
+    # Force _existing_linked_room to miss on first check (simulating concurrent arrival before commit),
+    # while conditional UPDATE sees linked_room_id is already set -> duplicate room deleted, winner returned!
+    calls = {"n": 0}
+    real_existing = ticket_rooms._existing_linked_room
+
+    def _stale_first_check(session, workspace, t, creator_id):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None
+        return real_existing(session, workspace, t, creator_id)
+
+    monkeypatch.setattr(ticket_rooms, "_existing_linked_room", _stale_first_check)
+    raced = owner_api.post(f"/api/v1/tasks/{task2.id}/room", json={"roomKind": "channel"})
+    assert raced.status_code == 200, raced.text
+    assert raced.json()["id"] == winner_id and raced.json()["alreadyLinked"] is True
+    assert db.query(Chat).filter(Chat.workspace_id == ws, Chat.kind == CHAT_KIND_ROOM).count() == rooms_before

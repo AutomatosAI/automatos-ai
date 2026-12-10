@@ -63,6 +63,7 @@ export function OpenTicketRoomDialog({ task, open, onOpenChange, workspaceId, on
       const room = await openRoomFromTicket(task.id, { roomKind: kind })
       const notAdded = leftOutSentence(room.leftOut)
       if (notAdded) toast.warning(notAdded)
+      if (room.alreadyLinked) toast.info('Opened the room already linked to this ticket.')
       queryClient.setQueryData(roomsQueryKeys.room(room.id), room)
       void queryClient.invalidateQueries({ queryKey: roomsQueryKeys.list })
       void queryClient.invalidateQueries({ queryKey: boardQueryKeys.all })
