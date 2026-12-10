@@ -25,7 +25,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from core.security.server_key_actions import EXCLUDED, OFFERED, SCOPE_OF
+from core.security.server_key_actions import EXCLUDED, OFFERED, OFFERED_TASKS, SCOPE_OF
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from services.mcp_server.caller import KEY_INSTRUCTIONS, UNKNOWN_TOOL
 from tests.helpers_prd299 import (
@@ -152,7 +152,7 @@ def test_tools_list_is_the_promoted_actions_then_the_routes_own_and_the_same_byt
         "platform_board_snapshot", "platform_board_summary", "platform_get_task", "platform_list_tasks",
         "find_action", "run_action"]
     run = every[-1]
-    assert run["inputSchema"]["properties"]["action"]["enum"] == sorted(OFFERED)
+    assert run["inputSchema"]["properties"]["action"]["enum"] == sorted(OFFERED_TASKS)
     assert run["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
 
 
