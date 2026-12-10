@@ -171,10 +171,16 @@ export function useRotateModuleKey() {
   return useModuleWrite<string, ModuleRotateKeyResult>((moduleId) => rotate(moduleId), null)
 }
 
-/** Revoke a module's previous overlap key(s) while keeping its newest service key active (manage). */
+export interface RevokePreviousModuleKey {
+  readonly moduleId: string
+  /** The previous key id shown in the row, so a stale page refuses with 409 instead of revoking a newer key. */
+  readonly previousKeyId: string
+}
+
+/** Revoke a module's previous overlap key while keeping its newest service key active (manage). */
 export function useRevokePreviousModuleKey() {
-  return useModuleWrite<string, ModuleRevokePreviousKeyResult>(
-    (moduleId) => apiClient.revokePreviousModuleKey(moduleId),
+  return useModuleWrite<RevokePreviousModuleKey, ModuleRevokePreviousKeyResult>(
+    ({ moduleId, previousKeyId }) => apiClient.revokePreviousModuleKey(moduleId, previousKeyId),
     PREVIOUS_KEY_REVOKED,
   )
 }

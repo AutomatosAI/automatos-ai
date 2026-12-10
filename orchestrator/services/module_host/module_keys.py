@@ -23,10 +23,11 @@ host gives tags of that form, and ``module-install`` (``INSTALL_TAG``, an instal
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Collection, Dict, List, Optional
 from uuid import uuid4
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from core.models.sdk_api_keys import SdkApiKey
@@ -86,25 +87,34 @@ def add_module_key(db: Session, workspace_id: Any, manifest: Manifest, *,
     return MintedKey(id=str(key_id), prefix=material.key_prefix, secret=material.raw_key)
 
 
-def active_module_keys(db: Session, workspace_id: Any, module_id: str) -> List[SdkApiKey]:
-    """Every active key of ``module_id`` in ``workspace_id``, newest first."""
+def active_module_keys(db: Session, workspace_id: Any, module_id: str, *,
+                       now: Optional[datetime] = None) -> List[SdkApiKey]:
+    """Every active, non-expired key of ``module_id`` in ``workspace_id``, newest first."""
+    cutoff = now or datetime.now(timezone.utc)
     return (db.query(SdkApiKey)
-            .filter(SdkApiKey.workspace_id == workspace_id, SdkApiKey.module_id == module_id,
-                    SdkApiKey.is_active.is_(True))
+            .filter(
+                SdkApiKey.workspace_id == workspace_id,
+                SdkApiKey.module_id == module_id,
+                SdkApiKey.is_active.is_(True),
+                or_(SdkApiKey.expires_at.is_(None), SdkApiKey.expires_at > cutoff),
+            )
             .order_by(SdkApiKey.created_at.desc(), SdkApiKey.id.desc())
             .all())
 
 
-def revoke_keys_except(db: Session, workspace_id: Any, module_id: str, keep_ids: Collection[Any]) -> int:
-    """Revoke every active key of ``module_id`` in ``workspace_id`` except those in ``keep_ids``; how many."""
-    query = db.query(SdkApiKey).filter(
-        SdkApiKey.workspace_id == workspace_id,
-        SdkApiKey.module_id == module_id,
-        SdkApiKey.is_active.is_(True),
-    )
-    if keep_ids:
-        query = query.filter(~SdkApiKey.id.in_(list(keep_ids)))
-    return query.update({SdkApiKey.is_active: False}, synchronize_session=False)
+def revoke_keys_by_ids(db: Session, workspace_id: Any, module_id: str, key_ids: Collection[Any]) -> int:
+    """Revoke the listed active keys of ``module_id`` in ``workspace_id`` in ``db``'s transaction; how many."""
+    ids = list(key_ids)
+    if not ids:
+        return 0
+    return (db.query(SdkApiKey)
+            .filter(
+                SdkApiKey.workspace_id == workspace_id,
+                SdkApiKey.module_id == module_id,
+                SdkApiKey.is_active.is_(True),
+                SdkApiKey.id.in_(ids),
+            )
+            .update({SdkApiKey.is_active: False}, synchronize_session=False))
 
 
 def revoke_module_keys(db: Session, workspace_id: Any, module_id: str) -> int:
@@ -125,5 +135,5 @@ def revoke_keys_everywhere(db: Session, module_id: str) -> int:
 
 __all__ = [
     "INSTALL_TAG", "MODULE_KEY_NAME", "MODULE_KEY_TYPE", "MODULE_TAG_PREFIX", "MintedKey", "active_module_keys",
-    "add_module_key", "is_host_tag", "module_tag", "revoke_keys_everywhere", "revoke_keys_except", "revoke_module_keys",
+    "add_module_key", "is_host_tag", "module_tag", "revoke_keys_by_ids", "revoke_keys_everywhere", "revoke_module_keys",
 ]

@@ -62,6 +62,8 @@ export interface ModulePart {
 export interface ModulePreviousKeyState {
   readonly id: string
   readonly prefix: string
+  /** ISO-8601 UTC timestamp when the overlap key expires automatically; null when unbounded. */
+  readonly expires_at?: string | null
 }
 
 /** The module's key while it is on and has one; only a workspace manager is told. */
@@ -70,7 +72,7 @@ export interface ModuleKeyState {
   readonly prefix: string
   /** False after an upgrade changed the manifest's scopes: the key is never widened. */
   readonly scopes_match: boolean
-  /** Present during a rotation overlap window until the previous key is explicitly revoked. */
+  /** Present during a rotation overlap window until the previous key expires or is revoked. */
   readonly previous?: ModulePreviousKeyState | null
 }
 

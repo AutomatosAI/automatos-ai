@@ -33,8 +33,9 @@ threadpool, off the event loop.
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Body, Depends, HTTPException, Path
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -109,6 +110,12 @@ class SwitchOnBody(BaseModel):
     scopes: List[str]
 
 
+class RevokePreviousKeyBody(BaseModel):
+    """Optional previous key id from the caller's view for optimistic concurrency (409 when stale)."""
+
+    previous_key_id: Optional[UUID] = None
+
+
 def _actor(db: Session, ctx: RequestContext) -> Actor:
     return Actor(workspace_id=ctx.workspace_id, user_id=resolve_user_pk(db, ctx))
 
@@ -161,12 +168,16 @@ def rotate_module_key(module_id: str, ctx: RequestContext = Depends(get_request_
 
 
 @router.post("/{module_id}/key/revoke-previous", dependencies=[Depends(require_workspace_permission(MANAGE))])
-def revoke_previous_module_key(module_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+def revoke_previous_module_key(module_id: str, body: Optional[RevokePreviousKeyBody] = Body(default=None),
+                               ctx: RequestContext = Depends(get_request_context_hybrid),
                                db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Revoke the module's previous overlap key(s) while keeping its newest active service key."""
     state = module_state_or_404(db, ctx, module_id)
     try:
-        revoked = revoke_previous_keys(db, _actor(db, ctx), state.package)
+        revoked = revoke_previous_keys(
+            db, _actor(db, ctx), state.package,
+            expected_previous_key_id=body.previous_key_id if body is not None else None,
+        )
     except PackageGone:
         raise HTTPException(status_code=NOT_FOUND, detail=UNKNOWN_MODULE) from None
     except KeyRotationRefused as refused:

@@ -65,7 +65,7 @@ export function RotateKey({ row, onKeyMinted }: RotateKeyProps) {
           </DialogHeader>
           {row.key?.previous && (
             <p className="text-sm text-muted-foreground" data-testid="module-rotate-replaces-previous">
-              {rotateReplacesPreviousSentence(row.key.previous.prefix)}
+              {rotateReplacesPreviousSentence(row.key.prefix)}
             </p>
           )}
           {scopesChanged(row) && (

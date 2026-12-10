@@ -34,7 +34,7 @@ export function RevokePreviousKey({ row }: { readonly row: ModuleRow }) {
     if (sending.current) return
     sending.current = true
     try {
-      await revokePrevious.mutateAsync(row.id)
+      await revokePrevious.mutateAsync({ moduleId: row.id, previousKeyId: previous.id })
       setOpen(false)
     } catch (error) {
       if (isStaleModuleRefusal(error)) setOpen(false)
@@ -52,7 +52,9 @@ export function RevokePreviousKey({ row }: { readonly row: ModuleRow }) {
         <DialogContent className="sm:max-w-sm" data-testid="module-revoke-previous-key-dialog">
           <DialogHeader>
             <DialogTitle>Revoke previous key for {row.name}?</DialogTitle>
-            <DialogDescription>{revokePreviousKeySentence(previous.prefix, row.key.prefix)}</DialogDescription>
+            <DialogDescription>
+              {revokePreviousKeySentence(previous.prefix, row.key.prefix, previous.expires_at)}
+            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)} disabled={revokePrevious.isLoading}>

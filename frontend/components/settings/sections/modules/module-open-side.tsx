@@ -7,7 +7,7 @@
  */
 import { RevokePreviousKey } from '@/components/settings/modules/revoke-previous-key'
 import { SideCard } from '@/components/settings/parts/section-frame'
-import { NOT_REVIEWED, PREVIOUS_KEY_STILL_ACTIVE } from '@/lib/modules/labels'
+import { NOT_REVIEWED, previousKeyStatusLine } from '@/lib/modules/labels'
 import type { ModuleRow } from '@/lib/modules/types'
 
 import {
@@ -49,7 +49,9 @@ export function ModuleOpenSide({ row, readOnly }: ModuleOpenSideProps) {
           {!readOnly && row.key?.previous && (
             <div className="flex flex-col gap-1.5" data-testid="module-previous-key">
               <Fact label={PREVIOUS_KEY_LABEL} value={row.key.previous.prefix} />
-              <p className="m-0 text-[12px] text-muted-foreground">{PREVIOUS_KEY_STILL_ACTIVE}</p>
+              <p className="m-0 text-[12px] text-muted-foreground">
+                {previousKeyStatusLine(row.key.previous.expires_at)}
+              </p>
               <div className="pt-0.5">
                 <RevokePreviousKey row={row} />
               </div>

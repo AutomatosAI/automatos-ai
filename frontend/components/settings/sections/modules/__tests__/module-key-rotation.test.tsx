@@ -49,6 +49,7 @@ import {
   ROTATE_KEY,
   ROTATE_KEY_CONFIRM,
   SWITCH_OFF,
+  rotateKeySentence,
 } from '@/lib/modules/labels'
 import type { ModuleRow } from '@/lib/modules/types'
 import { MODULE_ID, ROWS_BY_STATE, moduleRow } from '@/lib/modules/__tests__/module-row-fixture'
@@ -57,6 +58,7 @@ import { openSearch, renderModules } from './modules-fixtures'
 
 const ROW_TEST_ID = `module-${MODULE_ID}`
 const NO_RECORD_TYPES = { module: MODULE_ID, types: [], actions: [], writable: true, reason: null, exported_at: null }
+const OVERLAP_EXPIRES_AT = '2026-12-11T15:00:00Z'
 
 const OVERLAP_ROW: ModuleRow = moduleRow({
   ...ROWS_BY_STATE.on,
@@ -64,7 +66,7 @@ const OVERLAP_ROW: ModuleRow = moduleRow({
     id: 'key-2',
     prefix: 'ak_srv_newkey',
     scopes_match: true,
-    previous: { id: 'key-1', prefix: 'ak_srv_oldkey' },
+    previous: { id: 'key-1', prefix: 'ak_srv_oldkey', expires_at: OVERLAP_EXPIRES_AT },
   },
 })
 
@@ -138,10 +140,33 @@ describe('Rotate key flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(screen.queryByDisplayValue(SECRET)).toBeNull())
 
-    // After reload, previous key prefix and Revoke previous key are shown
+    // After reload, previous key prefix, expiry hint, and Revoke previous key are shown
     const previousBanner = await screen.findByTestId('module-previous-key')
     expect(previousBanner).toHaveTextContent('ak_srv_oldkey')
+    expect(previousBanner).toHaveTextContent(/expires/i)
     expect(within(previousBanner).getByRole('button', { name: REVOKE_PREVIOUS_KEY })).toBeInTheDocument()
+  })
+
+  it('explains pending-key replacement and live-key preservation when rotating during overlap', async () => {
+    const { element } = await renderSection(OVERLAP_ROW)
+    fireEvent.click(within(element).getByRole('button', { name: ROTATE_KEY }))
+    const dialog = await screen.findByTestId('module-rotate-key-dialog')
+    expect(dialog).toHaveTextContent(/replacing the pending key \(ak_srv_newkey\)/i)
+    expect(dialog).toHaveTextContent(/live previous key \(ak_srv_oldkey\) stays active/i)
+    expect(within(dialog).getByTestId('module-rotate-replaces-previous')).toHaveTextContent(
+      /already use ak_srv_newkey, revoke the previous key first/i,
+    )
+  })
+
+  it('does not claim running services keep working when scopes_match is false', () => {
+    const mismatched = moduleRow({
+      ...ROWS_BY_STATE.on,
+      key: { id: 'key-1', prefix: 'ak_srv_old', scopes_match: false },
+    })
+    const text = rotateKeySentence(mismatched)
+    expect(text).toContain('ak_srv_old')
+    expect(text).toContain('already refused')
+    expect(text).not.toContain('so running services keep working')
   })
 
   it('shows server refusal as toast and closes dialog on 409', async () => {
@@ -173,16 +198,34 @@ describe('Previous overlap key & Revoke previous key', () => {
     expect(facts).toHaveTextContent('ak_srv_newkey')
     const prevBlock = within(facts).getByTestId('module-previous-key')
     expect(prevBlock).toHaveTextContent('ak_srv_oldkey')
+    expect(prevBlock).toHaveTextContent(/expires automatically/i)
 
     fireEvent.click(within(prevBlock).getByRole('button', { name: REVOKE_PREVIOUS_KEY }))
     const dialog = await screen.findByTestId('module-revoke-previous-key-dialog')
     expect(within(dialog).getByText(/ak_srv_oldkey/)).toBeInTheDocument()
     expect(within(dialog).getByText(/ak_srv_newkey/)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent(/expiring automatically/i)
 
     fireEvent.click(within(dialog).getByRole('button', { name: REVOKE_PREVIOUS_KEY_CONFIRM }))
-    await waitFor(() => expect(api.revokePreviousModuleKey).toHaveBeenCalledWith(MODULE_ID))
+    await waitFor(() => expect(api.revokePreviousModuleKey).toHaveBeenCalledWith(MODULE_ID, 'key-1'))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(PREVIOUS_KEY_REVOKED))
     await waitFor(() => expect(screen.queryByTestId('module-previous-key')).toBeNull())
     expect(screen.getByTestId(ROW_TEST_ID)).toBeInTheDocument()
+  })
+
+  it('closes dialog, shows toast, and reloads modules when revoke-previous returns 409 (stale page)', async () => {
+    const staleMsg = 'The previous key for automatos.example has changed since this page loaded.'
+    api.revokePreviousModuleKey.mockRejectedValue(refusal(409, staleMsg))
+    await renderSection(OVERLAP_ROW, { open: true })
+
+    const prevBlock = within(screen.getByTestId('module-facts')).getByTestId('module-previous-key')
+    fireEvent.click(within(prevBlock).getByRole('button', { name: REVOKE_PREVIOUS_KEY }))
+    const dialog = await screen.findByTestId('module-revoke-previous-key-dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: REVOKE_PREVIOUS_KEY_CONFIRM }))
+
+    await waitFor(() => expect(api.revokePreviousModuleKey).toHaveBeenCalledWith(MODULE_ID, 'key-1'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(staleMsg))
+    await waitFor(() => expect(screen.queryByTestId('module-revoke-previous-key-dialog')).toBeNull())
+    expect(api.getModules).toHaveBeenCalledTimes(2)
   })
 })

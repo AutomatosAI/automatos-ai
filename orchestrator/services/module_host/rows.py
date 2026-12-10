@@ -35,13 +35,13 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core.models.core import BoardTask
-from core.models.sdk_api_keys import SdkApiKey
 from core.models.tool_assignments import WorkspaceToolConfig
 from services.module_host.brings import previews
 from services.module_host.brings_store import brought_or_nothing
 from services.module_host.ids import page_href, page_path
 from services.module_host.manifest import Part
 from services.module_host.module_defaults import newer_defaults
+from services.module_host.module_keys import active_module_keys
 from services.module_host.partner_packs import MODULE_ID_KEY, PARTNER_PACK_SOCKET
 from services.module_host.states import ModuleState
 from services.module_host.visible import Viewer, is_visible, viewer_of
@@ -112,14 +112,10 @@ def _newer_defaults(db: Session, state: ModuleState, brought: Any) -> List[Dict[
 
 def module_key(db: Session, state: ModuleState) -> Optional[Dict[str, Any]]:
     """The module's active key in the workspace while it is on: ``{id, prefix, scopes_match}``, or None.
-    During a rotation overlap window, ``previous`` carries ``{id, prefix}`` for the previous active key."""
+    During a rotation overlap window, ``previous`` carries ``{id, prefix, expires_at}`` for the previous active key."""
     if not state.on.value:
         return None
-    keys = (db.query(SdkApiKey)
-            .filter(SdkApiKey.workspace_id == state.workspace_id, SdkApiKey.module_id == state.module_id,
-                    SdkApiKey.is_active.is_(True))
-            .order_by(SdkApiKey.created_at.desc(), SdkApiKey.id.desc())
-            .limit(2).all())
+    keys = active_module_keys(db, state.workspace_id, state.module_id)
     if not keys:
         return None
     current = keys[0]
@@ -130,7 +126,11 @@ def module_key(db: Session, state: ModuleState) -> Optional[Dict[str, Any]]:
     }
     if len(keys) > 1:
         previous = keys[1]
-        answer["previous"] = {"id": str(previous.id), "prefix": previous.key_prefix}
+        answer["previous"] = {
+            "id": str(previous.id),
+            "prefix": previous.key_prefix,
+            "expires_at": previous.expires_at.isoformat() if previous.expires_at else None,
+        }
     return answer
 
 

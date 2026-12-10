@@ -148,7 +148,7 @@ describe('the list: each state shows its word and its one action (§4.5)', () =>
     expect(within(row).getByTestId('module-line')).toHaveTextContent('Automatos')
   })
 
-  it('a row says the scopes changed, and to switch off and on again, when the key no longer matches', async () => {
+  it('a row says the scopes changed, and to rotate its key, when the key no longer matches', async () => {
     serve(moduleRow({ ...ROWS_BY_STATE.on, key: { id: 'key-1', prefix: 'prefix-in-the-test', scopes_match: false } }))
     const { row } = await renderSection()
     expect(within(row).getByTestId('module-line')).toHaveTextContent(SCOPES_CHANGED)

@@ -42,7 +42,7 @@ export const NO_MODULES_HINT = 'A module adds its own pages and tools to Automat
 export const MEMBERS_SEE_ONLY = 'A workspace owner or admin switches modules on and off.'
 export const READ_ONLY_WORKS = 'Its pages can still be read. Its key can no longer write.'
 export const SCOPES_CHANGED =
-  'This module’s access changed in a newer version. Switch it off and on again to give its key the new access.'
+  'This module’s access changed in a newer version. Rotate its key to give it the new access without downtime.'
 export const CORE_VERSION_UNKNOWN =
   'This build of Automatos has no release number, so the version this module needs could not be checked.'
 
@@ -70,7 +70,7 @@ export const KEY_CREATED_TITLE = 'Module key created'
 export const KEY_CREATED_NOTE = 'This key is for the module’s own service. It will not be shown again.'
 export const KEY_ROTATED_TITLE = 'Module key rotated'
 export const KEY_ROTATED_NOTE =
-  'Copy the new key now — it will not be shown again. The previous key stays active until you revoke it.'
+  'Copy the new key now — it will not be shown again. The previous key stays active for 24 hours unless you revoke it sooner.'
 export const ROTATE_KEY_CONFIRM = 'Rotate key'
 export const REVOKE_PREVIOUS_KEY_CONFIRM = 'Revoke previous key'
 export const PREVIOUS_KEY_REVOKED = 'Previous key revoked.'
@@ -175,27 +175,62 @@ export function hasServiceKey(row: Pick<ModuleRow, 'key' | 'scopes'>): boolean {
   return row.key !== null || row.scopes.length > 0
 }
 
-/** Confirmation sentence before rotating an enabled module's service key. */
-export function rotateKeySentence(row: Pick<ModuleRow, 'key'>): string {
-  if (row.key) {
-    return `A new service key will be created and shown once. The current key (${row.key.prefix}) stays active until you revoke it so running services keep working while you update your secret store.`
-  }
-  return 'A new service key will be created and shown once without switching the module off.'
+function formatOverlapExpiry(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const moment = new Date(iso)
+  if (Number.isNaN(moment.getTime())) return null
+  return moment.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-/** Warning when rotating again while a previous overlap key is still active. */
-export function rotateReplacesPreviousSentence(previousPrefix: string): string {
-  return `Rotating again immediately revokes the earlier previous key (${previousPrefix}).`
+/** Confirmation sentence before rotating an enabled module's service key. */
+export function rotateKeySentence(row: Pick<ModuleRow, 'key'>): string {
+  if (!row.key) {
+    return 'A new service key will be created and shown once without switching the module off.'
+  }
+  if (row.key.previous) {
+    if (row.key.scopes_match === false) {
+      return `A new service key with the module’s current scopes will be created and shown once, replacing the pending key (${row.key.prefix}). The previous key (${row.key.previous.prefix}) remains active until it expires or is revoked.`
+    }
+    return `A new service key will be created and shown once, replacing the pending key (${row.key.prefix}). The live previous key (${row.key.previous.prefix}) stays active so running services keep working.`
+  }
+  if (row.key.scopes_match === false) {
+    return `A new service key with the module’s current scopes will be created and shown once. The current key (${row.key.prefix}) stays active for 24 hours unless revoked sooner, though requests using scopes that were removed are already refused.`
+  }
+  return `A new service key will be created and shown once. The current key (${row.key.prefix}) stays active for 24 hours (or until you revoke it) so running services keep working while you update your secret store.`
+}
+
+/** Guidance when rotating again while a previous overlap key is still active. */
+export function rotateReplacesPreviousSentence(currentPrefix: string): string {
+  return `If your services already use ${currentPrefix}, revoke the previous key first before rotating again.`
 }
 
 /** Confirmation sentence before revoking a module's previous overlap key. */
-export function revokePreviousKeySentence(previousPrefix: string, currentPrefix: string): string {
+export function revokePreviousKeySentence(
+  previousPrefix: string,
+  currentPrefix: string,
+  expiresAt?: string | null,
+): string {
+  const formatted = formatOverlapExpiry(expiresAt)
+  if (formatted) {
+    return `The previous key (${previousPrefix}) will stop working immediately instead of expiring automatically on ${formatted}. The current key (${currentPrefix}) keeps working.`
+  }
   return `The previous key (${previousPrefix}) will stop working immediately. The current key (${currentPrefix}) keeps working.`
 }
 
-/** Inline overlap status shown next to the previous key prefix. */
-export function previousKeyActiveLine(previousPrefix: string): string {
-  return `Previous key ${previousPrefix} is still active.`
+/** Inline overlap status shown next to the previous key prefix in the list view. */
+export function previousKeyActiveLine(previousPrefix: string, expiresAt?: string | null): string {
+  const formatted = formatOverlapExpiry(expiresAt)
+  return formatted
+    ? `Previous key ${previousPrefix} expires ${formatted} (or revoke immediately).`
+    : `Previous key ${previousPrefix} is still active.`
+}
+
+/** Overlap status line shown in the opened module's Facts card. */
+export function previousKeyStatusLine(expiresAt?: string | null): string {
+  const formatted = formatOverlapExpiry(expiresAt)
+  return formatted
+    ? `Expires automatically ${formatted}, or revoke it immediately.`
+    : PREVIOUS_KEY_STILL_ACTIVE
 }
 
 /** What switching off stops: the menu entry always, the key when the module has one. */

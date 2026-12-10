@@ -4122,11 +4122,20 @@ class ApiClient {
     })
   }
 
-  /** POST /api/modules/{id}/key/revoke-previous: revoke the previous overlap key(s), keeping the newest active (manage). */
-  async revokePreviousModuleKey(moduleId: string): Promise<ModuleRevokePreviousKeyResult> {
+  /**
+   * POST /api/modules/{id}/key/revoke-previous: revoke the previous overlap key(s), keeping the newest active (manage).
+   * Sends `previous_key_id` when supplied so a stale page refuses with 409 instead of revoking a different key.
+   */
+  async revokePreviousModuleKey(
+    moduleId: string,
+    previousKeyId?: string,
+  ): Promise<ModuleRevokePreviousKeyResult> {
     return this.request<ModuleRevokePreviousKeyResult>(
       `/api/modules/${encodeURIComponent(moduleId)}/key/revoke-previous`,
-      { method: 'POST' },
+      {
+        method: 'POST',
+        ...(previousKeyId ? { body: JSON.stringify({ previous_key_id: previousKeyId }) } : {}),
+      },
     )
   }
 

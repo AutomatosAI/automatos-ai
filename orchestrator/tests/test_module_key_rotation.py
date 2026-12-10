@@ -10,11 +10,15 @@ Covers:
   once, keeps the previous key active for overlap, keeps the module ``on``, shows ``module.key.previous``,
   and writes a ``module:key_rotated`` audit row without leaking the secret. Both keys validate and pass
   ``module_key_gate``.
-* Rotating again during overlap keeps only the single immediately-preceding key and revokes older stale
-  keys so at most two keys are active at once.
+* Rotating again during overlap keeps the live key (K1) active with its original bounded expiry and
+  replaces the pending key (K2) with a fresh key (K3), so a lost one-time secret can be recovered with
+  zero downtime.
+* Bounded overlap expiry: ``rotate_key`` sets ``expires_at = now + OVERLAP_TTL`` (24h) on the previous key
+  without extending an earlier expiry; expired previous keys vanish from ``module.key.previous``,
+  ``active_module_keys``, and ``ApiKeyService.validate_api_key``.
 * Revoking previous: ``POST /key/revoke-previous`` revokes the previous key(s), keeps the newest key active,
-  clears ``module.key.previous``, writes ``module:previous_key_revoked`` audit row, and returns 409 when no
-  previous key exists.
+  clears ``module.key.previous``, writes ``module:previous_key_revoked`` audit row, returns 409 when no
+  previous key exists, and returns 409 when ``previous_key_id`` is stale (2-admin race).
 * Switching off during overlap revokes both current and previous keys.
 * Refusals (409): off, not_allowed, not_present, read_only, and modules with no service key (no scopes).
 * Atomicity: audit failure rolls back key minting; PackageGone under lock returns 404.
@@ -24,8 +28,10 @@ from __future__ import annotations
 
 import inspect
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
@@ -44,7 +50,7 @@ from core.services.api_key_service import ApiKeyService
 from core.workspaces.audit import AuditLog
 from services.module_host import entitlement, key_rotation, states
 from services.module_host.entitlement import Answer, ProviderRegistry
-from services.module_host.module_keys import MODULE_KEY_TYPE
+from services.module_host.module_keys import MODULE_KEY_TYPE, active_module_keys
 from services.module_host.packages import Actor, PackageRequest, add_package, remove_package
 from tests import helpers_prd288_w1_modules as h
 
@@ -109,7 +115,9 @@ def _rotate(client, mid):
     return client.post(f"{MODULES}/{mid}/key/rotate")
 
 
-def _revoke_previous(client, mid):
+def _revoke_previous(client, mid, previous_key_id=None):
+    if previous_key_id is not None:
+        return client.post(f"{MODULES}/{mid}/key/revoke-previous", json={"previous_key_id": str(previous_key_id)})
     return client.post(f"{MODULES}/{mid}/key/revoke-previous")
 
 
@@ -212,21 +220,27 @@ def test_rotate_mints_new_key_keeps_previous_active_and_module_on(db, ws, client
     assert new_key["secret"].startswith(new_key["prefix"])
     assert new_key["prefix"].startswith("ak_srv_")
 
-    # Module stays on, primary key is new_key, previous overlap key is first
+    # Module stays on, primary key is new_key, previous overlap key is first with ~24h expires_at
     row = body["module"]
     assert row["state"] == states.ON and row["on"]["value"] is True
+    previous = row["key"]["previous"]
+    assert previous["id"] == first["id"] and previous["prefix"] == first["prefix"]
+    assert previous["expires_at"] is not None
+    expires_at = datetime.fromisoformat(previous["expires_at"])
+    remaining = expires_at - datetime.now(timezone.utc)
+    assert timedelta(hours=23, minutes=55) < remaining <= key_rotation.OVERLAP_TTL + timedelta(seconds=5)
     assert row["key"] == {
         "id": new_key["id"],
         "prefix": new_key["prefix"],
         "scopes_match": True,
-        "previous": {"id": first["id"], "prefix": first["prefix"]},
+        "previous": {"id": first["id"], "prefix": first["prefix"], "expires_at": previous["expires_at"]},
     }
 
-    # Both keys authenticate and pass module_key_gate during overlap
+    # Both keys authenticate and pass module_key_gate during overlap; new key has no expiry
     new_record = ApiKeyService.validate_api_key(db, new_key["secret"])
     old_record = ApiKeyService.validate_api_key(db, first["secret"])
-    assert new_record is not None and str(new_record.id) == new_key["id"]
-    assert old_record is not None and str(old_record.id) == first["id"]
+    assert new_record is not None and str(new_record.id) == new_key["id"] and new_record.expires_at is None
+    assert old_record is not None and str(old_record.id) == first["id"] and old_record.expires_at is not None
     assert new_record.key_type == MODULE_KEY_TYPE and list(new_record.permissions) == list(h.SCOPES)
     assert module_key_gate.module_key_gate(db, _fake_get_request(), new_record) == mid
     assert module_key_gate.module_key_gate(db, _fake_get_request(), old_record) == mid
@@ -235,6 +249,7 @@ def test_rotate_mints_new_key_keeps_previous_active_and_module_on(db, ws, client
     (audit,) = _audit(db, ws, mid, key_rotation.KEY_ROTATED)
     assert audit.details["key_id"] == new_key["id"]
     assert audit.details["previous_key_id"] == first["id"]
+    assert audit.details["previous_key_expires_at"] == previous["expires_at"]
     assert audit.details["stale_keys_revoked"] == 0
     assert new_key["secret"] not in str(audit.details)
     assert first["secret"] not in str(audit.details)
@@ -245,7 +260,7 @@ def test_revoke_previous_invalidates_old_key_and_keeps_new_key_working(db, ws, o
     first = _on(owner, mid).json()["key"]
     second = _rotate(owner, mid).json()["key"]
 
-    revoked = _revoke_previous(owner, mid)
+    revoked = _revoke_previous(owner, mid, previous_key_id=first["id"])
     assert revoked.status_code == 200
     body = revoked.json()
     assert body["revoked_count"] == 1
@@ -268,27 +283,107 @@ def test_revoke_previous_invalidates_old_key_and_keeps_new_key_working(db, ws, o
 
 
 def test_rotating_twice_without_revoking_keeps_at_most_two_active_keys(db, ws, owner):
+    """on (K1) -> rotate (K2) -> rotate (K3) keeps live K1 and new K3 valid while revoking pending K2,
+    and does not extend K1's overlap expiry."""
     mid = _seed(db, ws).module_id
     first = _on(owner, mid).json()["key"]
-    second = _rotate(owner, mid).json()["key"]
-    third_resp = _rotate(owner, mid)
+    second_resp = _rotate(owner, mid)
+    second = second_resp.json()["key"]
+    initial_expiry = second_resp.json()["module"]["key"]["previous"]["expires_at"]
+    assert initial_expiry is not None
 
+    # Shorten K1's expiry slightly so we also prove a second rotate never extends it.
+    k1_row = db.get(SdkApiKey, UUID(first["id"]))
+    earlier_expiry = datetime.now(timezone.utc) + timedelta(hours=12)
+    k1_row.expires_at = earlier_expiry
+    db.commit()
+
+    third_resp = _rotate(owner, mid)
     assert third_resp.status_code == 200
     third = third_resp.json()["key"]
+    third_prev = third_resp.json()["module"]["key"]["previous"]
     assert third_resp.json()["module"]["key"] == {
         "id": third["id"],
         "prefix": third["prefix"],
         "scopes_match": True,
-        "previous": {"id": second["id"], "prefix": second["prefix"]},
+        "previous": {"id": first["id"], "prefix": first["prefix"], "expires_at": third_prev["expires_at"]},
     }
-    assert [str(k.id) for k in _keys(db, ws, mid, active=True)] == [third["id"], second["id"]]
-    assert ApiKeyService.validate_api_key(db, first["secret"]) is None
-    assert ApiKeyService.validate_api_key(db, second["secret"]) is not None
+    assert datetime.fromisoformat(third_prev["expires_at"]) == earlier_expiry
+    assert [str(k.id) for k in _keys(db, ws, mid, active=True)] == [third["id"], first["id"]]
+    assert ApiKeyService.validate_api_key(db, first["secret"]) is not None
+    assert ApiKeyService.validate_api_key(db, second["secret"]) is None
     assert ApiKeyService.validate_api_key(db, third["secret"]) is not None
 
     audits = _audit(db, ws, mid, key_rotation.KEY_ROTATED)
     assert len(audits) == 2
     assert sorted(a.details["stale_keys_revoked"] for a in audits) == [0, 1]
+
+
+def test_expired_previous_key_disappears_and_cannot_authenticate(db, ws, owner):
+    mid = _seed(db, ws).module_id
+    first = _on(owner, mid).json()["key"]
+    second = _rotate(owner, mid).json()["key"]
+
+    # Expire K1 in the database.
+    k1_row = db.get(SdkApiKey, UUID(first["id"]))
+    k1_row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+    db.commit()
+
+    assert ApiKeyService.validate_api_key(db, first["secret"]) is None
+    assert ApiKeyService.validate_api_key(db, second["secret"]) is not None
+    assert [str(k.id) for k in active_module_keys(db, ws, mid)] == [second["id"]]
+
+    row = owner.get(f"{MODULES}/{mid}").json()
+    assert row["key"] == {"id": second["id"], "prefix": second["prefix"], "scopes_match": True}
+    assert "previous" not in row["key"]
+
+    revoke_refused = _revoke_previous(owner, mid, previous_key_id=first["id"])
+    assert revoke_refused.status_code == 409
+    assert revoke_refused.json()["detail"] == key_rotation.NO_PREVIOUS_KEY.format(module=mid)
+
+    # Rotating again now treats K2 as the live previous key with its own 24h overlap window.
+    third_resp = _rotate(owner, mid)
+    assert third_resp.status_code == 200
+    assert third_resp.json()["module"]["key"]["previous"]["id"] == second["id"]
+
+
+def test_revoke_previous_rejects_stale_previous_key_id_with_409(db, ws, owner, client_for):
+    """2-admin stale-tab race: Admin A sees K1, Admin B revokes K1 and rotates K2 -> K3,
+    then Admin A's stale revoke(K1) returns 409 and leaves K2 active."""
+    mid = _seed(db, ws).module_id
+    admin_b = client_for(h.member(db, ws, "admin")[0])
+    k1 = _on(owner, mid).json()["key"]
+    k2 = _rotate(owner, mid).json()["key"]
+
+    # Admin A's tab observed previous = k1["id"]. Meanwhile Admin B finishes rollout and rotates again.
+    assert _revoke_previous(admin_b, mid, previous_key_id=k1["id"]).status_code == 200
+
+    # If Admin A clicks revoke right after Admin B revoked K1 (no overlap left), 409 and K2 stays valid.
+    stale_after_revoke = _revoke_previous(owner, mid, previous_key_id=k1["id"])
+    assert stale_after_revoke.status_code == 409
+    assert ApiKeyService.validate_api_key(db, k2["secret"]) is not None
+
+    # Admin B rotates K2 -> K3 (now K2 is the previous key).
+    k3 = _rotate(admin_b, mid).json()["key"]
+
+    # Admin A's stale tab still sends K1's id: refused with 409, and K2 is NOT revoked.
+    stale_after_rotate = _revoke_previous(owner, mid, previous_key_id=k1["id"])
+    assert stale_after_rotate.status_code == 409
+    assert stale_after_rotate.json()["detail"] == key_rotation.STALE_PREVIOUS_KEY.format(module=mid)
+    assert ApiKeyService.validate_api_key(db, k2["secret"]) is not None
+    assert ApiKeyService.validate_api_key(db, k3["secret"]) is not None
+
+    # Sending the matching previous_key_id (K2) succeeds.
+    fresh_revoke = _revoke_previous(owner, mid, previous_key_id=k2["id"])
+    assert fresh_revoke.status_code == 200
+    assert ApiKeyService.validate_api_key(db, k2["secret"]) is None
+    assert ApiKeyService.validate_api_key(db, k3["secret"]) is not None
+
+
+def test_scopes_changed_gate_message_points_to_key_rotation():
+    message = module_key_gate.SCOPES_CHANGED.lower()
+    assert "rotate" in message
+    assert "off and on" not in message
 
 
 def test_switch_off_during_overlap_revokes_both_current_and_previous_keys(db, ws, owner):
