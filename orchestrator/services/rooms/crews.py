@@ -20,6 +20,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -35,6 +36,7 @@ from services.module_host.agent_modules import (
 from services.module_host.module_paused import agent_pause_refusal, module_of
 from services.module_host.room_kinds import RoomKind, full_kind
 from services.orchestrator_auto_agent import is_workspace_auto
+from services.rooms.audit import ROOM_CREW_RESET, ROOM_CREW_SET, commit_crew_audited
 from services.rooms.eligibility import JoinRefused, check_agent
 from services.rooms.kinds import (
     AUTO_NAME,
@@ -166,7 +168,7 @@ def kind_crew_preview(
     crew = _crew_member_views(db, workspace, kind, found, include_grant_flags=False)
     is_custom = row is not None
     auto_flag = bool(row.include_auto) if row is not None else kind.auto
-    agent_count = len(row.agent_ids or ()) if row is not None else len(kind.agents)
+    agent_count = sum(1 for member in crew if not member["is_auto"])
     return {
         "auto": auto_flag,
         "agents": agent_count,
@@ -228,30 +230,44 @@ def _validate_chosen_agents(
     workspace: uuid.UUID,
     clean_ids: Sequence[int],
     include_auto: bool,
-) -> List[Agent]:
-    """Validate crew size and every chosen agent's workspace membership, pause state, and room eligibility."""
+    *,
+    previous_ids: frozenset[int] = frozenset(),
+) -> Tuple[List[int], List[Agent]]:
+    """Validate crew size and chosen agents; drop previously saved stale ids so saves are never trapped."""
     limit = int(config.ROOM_MAX_AGENT_MEMBERS)
-    total = len(clean_ids) + (1 if include_auto else 0)
-    if total > limit:
-        raise CrewRefused(CREW_TOO_LARGE.format(limit=limit))
     if not clean_ids:
-        return []
+        if include_auto and 1 > limit:
+            raise CrewRefused(CREW_TOO_LARGE.format(limit=limit))
+        return [], []
     rows = db.query(Agent).filter(Agent.id.in_(list(clean_ids)), Agent.workspace_id == workspace).all()
     by_id = {int(row.id): row for row in rows}
+    valid_ids: List[int] = []
     chosen: List[Agent] = []
     for aid in clean_ids:
         agent = by_id.get(aid)
-        if agent is None:
-            raise CrewRefused(AGENT_NOT_IN_WORKSPACE)
-        paused = agent_pause_refusal(db, agent)
-        if paused is not None:
-            raise CrewRefused(paused)
-        try:
-            check_agent(db, workspace, aid)
-        except JoinRefused as refused:
-            raise CrewRefused(str(refused)) from None
+        refusal = _eligibility_error(db, workspace, aid, agent)
+        if refusal is not None:
+            if aid in previous_ids:
+                continue
+            raise CrewRefused(refusal)
+        valid_ids.append(aid)
         chosen.append(agent)
-    return chosen
+    if len(valid_ids) + (1 if include_auto else 0) > limit:
+        raise CrewRefused(CREW_TOO_LARGE.format(limit=limit))
+    return valid_ids, chosen
+
+
+def _eligibility_error(db: Session, workspace: uuid.UUID, aid: int, agent: Optional[Agent]) -> Optional[str]:
+    if agent is None:
+        return AGENT_NOT_IN_WORKSPACE
+    paused = agent_pause_refusal(db, agent)
+    if paused is not None:
+        return paused
+    try:
+        check_agent(db, workspace, aid)
+    except JoinRefused as refused:
+        return str(refused)
+    return None
 
 
 def _agents_needing_grant(db: Session, module_id: str, chosen: Sequence[Agent]) -> List[Agent]:
@@ -284,10 +300,10 @@ def _apply_module_revokes(
     workspace: uuid.UUID,
     module_id: str,
     revoke_ids: Sequence[int],
-    keep_ids: set[int],
+    removable_ids: set[int],
 ) -> List[int]:
-    """Remove ``module_id`` from ``configuration.modules`` for requested removed agents."""
-    targets = [aid for aid in dict.fromkeys(int(x) for x in revoke_ids) if aid not in keep_ids]
+    """Remove ``module_id`` from ``configuration.modules`` only for agents removed from this crew."""
+    targets = [aid for aid in dict.fromkeys(int(x) for x in revoke_ids) if aid in removable_ids]
     if not targets:
         return []
     revoked: List[int] = []
@@ -363,29 +379,42 @@ def set_kind_crew(
 ) -> Dict[str, Any]:
     """Save the workspace's crew for ``<module_id>/<kind_name>`` and apply PRD-297 D4 module grants.
 
-    Everything — crew upsert, D4 module grants on newly added agents, and optional module revocations on removed
-    agents — commits atomically in one transaction. Raises ``KindRefused`` or ``CrewRefused`` without writing.
+    Everything — crew upsert, D4 module grants on newly added agents, optional revocations on removed
+    agents, and the audit row — commits atomically in one transaction.
     """
     workspace = _workspace_uuid(workspace_id)
     kind = kind_of(db, workspace, full_kind(module_id, kind_name))
-    clean_ids, effective_auto = _normalize_agent_ids(db, workspace, agent_ids, include_auto)
-    chosen = _validate_chosen_agents(db, workspace, clean_ids, effective_auto)
-    to_grant = _agents_needing_grant(db, kind.module_id, chosen)
-
     existing = crew_row(db, workspace, kind.kind)
     prev_ids = (
         [int(aid) for aid in (existing.agent_ids or ())]
         if existing is not None
         else _suggested_copy_ids(db, workspace, kind)
     )
-    chosen_id_set = set(clean_ids)
+    clean_ids, effective_auto = _normalize_agent_ids(db, workspace, agent_ids, include_auto)
+    valid_ids, chosen = _validate_chosen_agents(
+        db, workspace, clean_ids, effective_auto, previous_ids=frozenset(prev_ids),
+    )
+    to_grant = _agents_needing_grant(db, kind.module_id, chosen)
 
-    granted_agent_ids = _apply_module_grants(kind.module_id, to_grant)
-    revoked_agent_ids = _apply_module_revokes(db, workspace, kind.module_id, revoke_module_agent_ids, chosen_id_set)
-    _upsert_crew_row(db, workspace, kind, existing, clean_ids, effective_auto, actor_user_id)
-    db.commit()
-
+    chosen_id_set = set(valid_ids)
     removed_ids = [aid for aid in prev_ids if aid not in chosen_id_set]
+    granted_agent_ids = _apply_module_grants(kind.module_id, to_grant)
+    revoked_agent_ids = _apply_module_revokes(
+        db, workspace, kind.module_id, revoke_module_agent_ids, set(removed_ids),
+    )
+    _upsert_crew_row(db, workspace, kind, existing, valid_ids, effective_auto, actor_user_id)
+    try:
+        commit_crew_audited(
+            db, workspace_id=workspace, room_kind=kind.kind, label=kind.label, actor_user_id=actor_user_id,
+            action=ROOM_CREW_SET, details={
+                "room_kind": kind.kind, "agent_ids": valid_ids, "include_auto": effective_auto,
+                "granted_agent_ids": granted_agent_ids, "revoked_agent_ids": revoked_agent_ids,
+            },
+        )
+    except IntegrityError:
+        db.rollback()
+        raise CrewRefused("That room kind's crew was just updated by someone else. Try again.") from None
+
     detail = get_kind_crew(db, workspace, module_id, kind_name)
     return {
         **detail,
@@ -395,14 +424,24 @@ def set_kind_crew(
     }
 
 
-def reset_kind_crew(db: Session, workspace_id: Any, module_id: str, kind_name: str) -> Dict[str, Any]:
+def reset_kind_crew(
+    db: Session,
+    workspace_id: Any,
+    module_id: str,
+    kind_name: str,
+    *,
+    actor_user_id: Optional[int] = None,
+) -> Dict[str, Any]:
     """Delete the workspace's saved crew for ``<module_id>/<kind_name>`` so it adopts the module's suggestion."""
     workspace = _workspace_uuid(workspace_id)
     kind = kind_of(db, workspace, full_kind(module_id, kind_name))
     existing = crew_row(db, workspace, kind.kind)
     if existing is not None:
         db.delete(existing)
-        db.commit()
+        commit_crew_audited(
+            db, workspace_id=workspace, room_kind=kind.kind, label=kind.label, actor_user_id=actor_user_id,
+            action=ROOM_CREW_RESET, details={"room_kind": kind.kind},
+        )
     return get_kind_crew(db, workspace, module_id, kind_name)
 
 

@@ -21,6 +21,9 @@ ROOM_MEMBER_REMOVED = "room:member_removed"
 ROOM_MEMBER_LEFT = "room:member_left"
 ROOM_RENAMED = "room:renamed"
 ROOM_DELETED = "room:deleted"
+ROOM_CREW_SET = "room:crew_set"
+ROOM_CREW_RESET = "room:crew_reset"
+ROOM_CREW_RESOURCE = "room_kind_crew"
 # Work set from a room that runs later (services.rooms.schedules): never its prompt's text.
 ROOM_SCHEDULE_SET = "room:schedule_set"
 ROOM_SCHEDULE_CANCELLED = "room:schedule_cancelled"
@@ -76,6 +79,30 @@ def audited_unsaved(db: Any, room: Any, *, actor_type: str, action: str, details
         raise RoomNotSaved(NOT_SAVED)
 
 
+def commit_crew_audited(
+    db: Any,
+    *,
+    workspace_id: Any,
+    room_kind: str,
+    label: str,
+    actor_user_id: Optional[int],
+    action: str,
+    details: Mapping[str, Any],
+) -> None:
+    """Write a room-kind crew change's audit row and commit atomically; ``RoomNotSaved`` on failure."""
+    entry = AuditService(db).log(
+        workspace_id=str(workspace_id),
+        user_id=actor_user_id,
+        action=action,
+        resource_type=ROOM_CREW_RESOURCE,
+        resource_id=room_kind,
+        resource_name=label,
+        details=dict(details),
+    )
+    if entry is None:
+        raise RoomNotSaved(NOT_SAVED)
+
+
 __all__ = [
     "ACTOR_AGENT",
     "ACTOR_SYSTEM",
@@ -84,7 +111,11 @@ __all__ = [
     "ROOM_AGENT_REPLIED",
     "ROOM_ASK_REFUSED",
     "ROOM_ASK_TIMED_OUT",
+    "ROOM_CREW_RESET",
+    "ROOM_CREW_RESOURCE",
+    "ROOM_CREW_SET",
     "audited_unsaved",
+    "commit_crew_audited",
     "ROOM_CREATED",
     "ROOM_DELETED",
     "ROOM_MEMBER_ADDED",

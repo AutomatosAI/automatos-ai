@@ -57,7 +57,14 @@ def make_room(
                                                 room_kind=room_kind, members=members))
     kind = kind_of(db, workspace_id, room_kind)
     if agent_ids is not None:
-        found = resolve_agent_ids(db, workspace_id, agent_ids, include_auto=bool(include_auto))
+        if include_auto is None:
+            from services.rooms.crews import crew_row
+
+            saved = crew_row(db, workspace_id, kind.kind)
+            effective_auto = bool(saved.include_auto) if saved is not None else bool(kind.auto)
+        else:
+            effective_auto = bool(include_auto)
+        found = resolve_agent_ids(db, workspace_id, agent_ids, include_auto=effective_auto)
     elif include_auto is not None:
         found = kind_agents(db, workspace_id, kind, include_auto_override=include_auto)
     else:

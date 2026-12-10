@@ -21,6 +21,7 @@ from api.rooms_models import SetRoomKindCrewRequest
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from services.rooms.audit import RoomNotSaved
 from services.rooms.crews import CrewRefused, get_kind_crew, reset_kind_crew, set_kind_crew
 from services.rooms.kinds import KindRefused
 
@@ -66,7 +67,7 @@ def update_room_kind_crew(
             revoke_module_agent_ids=body.revoke_module_agent_ids,
             actor_user_id=actor_id,
         )
-    except (KindRefused, CrewRefused) as refused:
+    except (KindRefused, CrewRefused, RoomNotSaved) as refused:
         raise refusal(refused) from None
 
 
@@ -78,8 +79,8 @@ def delete_room_kind_crew(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Reset the workspace's crew for ``<module_id>/<kind_name>`` back to the module's suggestion."""
-    the_person(db, ctx)
+    actor_id = the_person(db, ctx)
     try:
-        return reset_kind_crew(db, ctx.workspace_id, module_id, kind_name)
-    except KindRefused as refused:
+        return reset_kind_crew(db, ctx.workspace_id, module_id, kind_name, actor_user_id=actor_id)
+    except (KindRefused, RoomNotSaved) as refused:
         raise refusal(refused) from None

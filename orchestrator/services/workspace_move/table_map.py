@@ -141,6 +141,8 @@ _NOT_MOVED = (
     not_moved("approval_grants", "Approvals are decisions made on this install (§5.3)."),
     not_moved("workspace_modules", "Which modules the workspace switched on here (PRD-288). A module is this install's: "
               "the new install may not have it, and switching it on there mints that install's own key."),
+    not_moved("workspace_room_kind_crews", "Which agents a workspace puts in a module's room kind (PRD-297). A crew "
+              "belongs to a module that is on in this install, and its agent_ids are this install's agent ids."),
     not_moved("module_records", "Records a module keeps here (PRD-288 D45). A workspace move leaves them behind, as it "
               "leaves which modules are on: the new install may not have the module. Export them from Settings first."),
     not_moved("page_documents", "The workspace's own versions of a module's pages (PRD-288 D45). A workspace move "

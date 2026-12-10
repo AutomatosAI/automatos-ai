@@ -31,7 +31,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.core import Agent
 from core.models.rooms import WorkspaceRoomKindCrew
-from services.module_host import entitlement, packages, switching
+from services.module_host import entitlement, switching
 from services.module_host.agent_modules import CONFIG_KEY, agent_works_with, modules_named
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.packages import Actor
@@ -264,14 +264,7 @@ def test_newer_package_leaves_custom_crew_unchanged_and_flags_suggestion_changed
     ])
     upgraded = r.with_rooms_text(crew_mod, updated_doc)
     upgraded.manifest["version"] = "0.2.0"
-    packages.put_package(
-        db,
-        Actor(workspace_id=ws, user_id=None),
-        upgraded.id,
-        upgraded.manifest,
-        upgraded.files,
-        None,
-    )
+    b.add(db, ws, upgraded, files=upgraded.files, manifest=upgraded.manifest)
     db.commit()
 
     # Workspace's custom crew is untouched, and suggestion_changed is flagged on both endpoints.
@@ -363,19 +356,20 @@ def test_paused_removed_and_over_limit_agents_in_saved_crew_reported_in_left_out
     ).status_code == 200
 
     # Pause Beta and delete Gamma after the crew was saved; limit room to 1 agent so Auto is over limit.
-    db.execute(text("UPDATE agents SET status = 'paused' WHERE id = :id"), {"id": a2.id})
-    db.execute(text("DELETE FROM agents WHERE id = :id"), {"id": a3.id})
+    a1_id, a2_id, a3_id = a1.id, a2.id, a3.id
+    db.execute(text("UPDATE agents SET status = 'paused' WHERE id = :id"), {"id": a2_id})
+    db.execute(text("DELETE FROM agents WHERE id = :id"), {"id": a3_id})
     db.commit()
     monkeypatch.setattr(config, "ROOM_MAX_AGENT_MEMBERS", 1)
 
     made = api.post("/api/rooms", json={"title": "Degraded crew", "roomKind": f"{crew_mod.id}/review"})
     assert made.status_code == 201, made.text
     room = made.json()
-    assert _room_agents(room) == {"Alpha": a1.id}
+    assert _room_agents(room) == {"Alpha": a1_id}
 
     left = {item["name"]: item["reason"] for item in room["leftOut"]}
     assert "Beta" in left
-    assert f"Agent #{a3.id}" in left and left[f"Agent #{a3.id}"] == AGENT_REMOVED
+    assert f"Agent #{a3_id}" in left and left[f"Agent #{a3_id}"] == AGENT_REMOVED
     assert left["Auto"] == ROOM_FULL.format(limit=1, what="agents")
 
 
@@ -433,3 +427,51 @@ def test_permission_gates_and_rooms_enabled_flag(db, ws, crew_mod, owner, monkey
     assert _client(db, owner).get(url).status_code == 404
     assert _client(db, owner).put(url, json=payload).status_code == 404
     assert _client(db, owner).delete(url).status_code == 404
+
+
+def test_stale_saved_agent_does_not_trap_resave_and_revoke_is_limited_to_removed_crew(
+    db, ws, crew_mod, auto, owner
+) -> None:
+    """Stale saved agents drop cleanly on re-save; revokes only affect agents removed from this crew."""
+    from core.workspaces.audit import AuditLog
+    from services.rooms.audit import ROOM_CREW_RESET, ROOM_CREW_SET
+
+    api = _client(db, owner)
+    alpha = _custom_agent(db, ws, "Alpha")
+    beta = _custom_agent(db, ws, "Beta")
+    bystander = _custom_agent(db, ws, "Bystander", configuration={"modules": [crew_mod.id]})
+
+    url = _crew_url(crew_mod.id, "review")
+    first = api.put(url, json={"agent_ids": [alpha.id, beta.id], "include_auto": True})
+    assert first.status_code == 200, first.text
+
+    # Deactivate Beta after saving; manager can still re-save with the GET's agent_ids (stale Beta dropped).
+    db.execute(text("UPDATE agents SET status = 'inactive' WHERE id = :id"), {"id": beta.id})
+    db.commit()
+    resaved = api.put(
+        url,
+        json={
+            "agent_ids": [alpha.id, beta.id],
+            "include_auto": False,
+            "revoke_module_agent_ids": [bystander.id],
+        },
+    )
+    assert resaved.status_code == 200, resaved.text
+    assert resaved.json()["agent_ids"] == [alpha.id]
+    assert resaved.json()["revoked_agent_ids"] == []
+    db.refresh(bystander)
+    assert agent_works_with(db, bystander, crew_mod.id) is True
+
+    # POST /api/rooms with agentIds and omitted includeAuto defaults to the kind's crew include_auto (False).
+    assert api.put(url, json={"agent_ids": [alpha.id], "include_auto": True}).status_code == 200
+    made = api.post("/api/rooms", json={"title": "Keep Auto default", "roomKind": f"{crew_mod.id}/review", "agentIds": [alpha.id]})
+    assert made.status_code == 201, made.text
+    assert set(_room_agents(made.json())) == {"Alpha", "Auto"}
+
+    # Reset writes audit row too.
+    assert api.delete(url).status_code == 200
+    actions = [
+        row.action
+        for row in db.query(AuditLog).filter(AuditLog.workspace_id == str(ws), AuditLog.resource_id == f"{crew_mod.id}/review").all()
+    ]
+    assert ROOM_CREW_SET in actions and ROOM_CREW_RESET in actions
