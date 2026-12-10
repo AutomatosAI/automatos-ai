@@ -1,0 +1,134 @@
+"""PRD-300 §5.7 (US-111): the timer's work on the database, each step its own short transaction.
+
+The timer (``feed_scheduler.run_tick``) runs each of these off the event loop, on a session of its own, and each
+commits what it did: they are the job's own steps.
+
+* ``claim_due``: the rows that are due (``next_run_at`` now or earlier), oldest first, at most ``FEEDS_PER_TICK``,
+  locked ``FOR UPDATE SKIP LOCKED``. Each one's ``next_run_at`` is moved on by its feed's interval, then the
+  transaction commits, and only then are they run: two ticks that overlap, or two workers, never run one feed
+  twice for one due time. A row whose definition is not the shown version's any more (or whose dashboard shows
+  nothing) is brought in line (``feed_rows.follow_shown``) and not run. The claimed feeds come back one
+  workspace's after another's, in the order their first feed was due.
+* ``background_ok``: whether the workspace may spend in the background (``credits.routing.background_allowed``).
+* ``pause``: a workspace where it may not: its claimed feeds are ``unavailable`` with a sentence, their data kept.
+* ``settle``: the outcome of a run stored on its row: ``ok`` or ``partial`` store the data, the time, the duration,
+  failures 0; anything else keeps the last data, stores the state and the sentence, and adds one to failures. A
+  row whose definition changed while it ran is left alone.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Sequence, Tuple
+
+from sqlalchemy.orm import Session
+
+from core.models.dashboards import FEED_ERROR_MAX, DashboardFeedValue
+from services.credits.routing import background_allowed
+from services.dashboards.feed_rows import follow_shown
+from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, FeedOutcome
+from services.dashboards.feeds.definition import Feed
+from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
+from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
+
+FEEDS_PER_TICK = 20
+GOOD_STATUSES = (STATUS_OK, STATUS_PARTIAL)
+PAUSED = ("Background work is paused for this workspace, so this feed is not refreshed now. It shows the data it "
+          "had, and runs again once background work is allowed.")
+
+
+@dataclass(frozen=True)
+class Claimed:
+    """A feed claimed for one run: its dashboard, its workspace and its checked definition."""
+
+    dashboard_id: Any
+    workspace_id: Any
+    feed: Feed
+
+
+def _due_rows(db: Session, now: datetime, limit: int) -> List[DashboardFeedValue]:
+    """The due rows, oldest first, locked; a row another tick holds is skipped."""
+    return (db.query(DashboardFeedValue)
+            .filter(DashboardFeedValue.next_run_at.isnot(None), DashboardFeedValue.next_run_at <= now)
+            .order_by(DashboardFeedValue.next_run_at, DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .all())
+
+
+def by_workspace(claimed: Sequence[Claimed]) -> Tuple[Claimed, ...]:
+    """``claimed`` one workspace's after another's, workspaces in the order their first feed comes."""
+    groups: Dict[Any, List[Claimed]] = {}
+    for item in claimed:
+        groups.setdefault(item.workspace_id, []).append(item)
+    return tuple(item for items in groups.values() for item in items)
+
+
+def claim_due(db: Session, now: datetime, limit: int = FEEDS_PER_TICK) -> Tuple[Claimed, ...]:
+    """Claim the feeds due at ``now`` (module docstring), and commit."""
+    rows = _due_rows(db, now, limit)
+    documents = shown_documents(db, {row.dashboard_id for row in rows})
+    shown_feeds = {key: feeds_by_key(document) for key, document in documents.items()}
+    claimed: List[Claimed] = []
+    out_of_line: Dict[Tuple[Any, Any], Tuple[Feed, ...]] = {}
+    for row in rows:
+        feeds = shown_feeds.get((row.workspace_id, str(row.dashboard_id)), {})
+        feed = feeds.get(row.feed_key)
+        if not isinstance(feed, Feed) or feed.digest != row.definition_digest:
+            out_of_line[(row.workspace_id, row.dashboard_id)] = checked_only(feeds)
+            continue
+        row.next_run_at = now + timedelta(seconds=int(feed.every))
+        claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed))
+    db.flush()
+    for (workspace_id, dashboard_id), feeds in out_of_line.items():
+        follow_shown(db, workspace_id, dashboard_id, feeds, now)
+    db.commit()
+    return by_workspace(claimed)
+
+
+def background_ok(db: Session, workspace_id: Any) -> bool:
+    """Whether the workspace may spend in the background now."""
+    return bool(background_allowed(db, workspace_id))
+
+
+def _row_of(db: Session, item: Claimed) -> Any:
+    """The claimed feed's row, locked, when it is still for the same definition; else None."""
+    row = (db.query(DashboardFeedValue)
+           .filter(DashboardFeedValue.workspace_id == item.workspace_id,
+                   DashboardFeedValue.dashboard_id == item.dashboard_id,
+                   DashboardFeedValue.feed_key == item.feed.key)
+           .with_for_update()
+           .first())
+    return row if row is not None and row.definition_digest == item.feed.digest else None
+
+
+def pause(db: Session, items: Sequence[Claimed]) -> int:
+    """Mark each claimed feed ``unavailable`` because background work is paused, its data kept; commit. Answers
+    how many rows were marked."""
+    marked = 0
+    for item in items:
+        row = _row_of(db, item)
+        if row is not None:
+            row.status, row.error = STATUS_UNAVAILABLE, PAUSED
+            marked += 1
+    db.commit()
+    return marked
+
+
+def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> bool:
+    """Store a run's outcome on its row (module docstring) and commit; False when the row was left alone."""
+    row = _row_of(db, item)
+    if row is None:
+        db.commit()
+        return False
+    if outcome.status in GOOD_STATUSES:
+        row.data, row.fetched_at, row.error, row.failures = outcome.data, now, None, 0
+    else:
+        row.error = (outcome.error or "")[:FEED_ERROR_MAX] or None
+        row.failures = int(row.failures or 0) + 1
+    row.status, row.duration_ms = outcome.status, outcome.took_ms
+    db.commit()
+    return True
+
+
+__all__ = ["FEEDS_PER_TICK", "PAUSED", "Claimed", "background_ok", "by_workspace", "claim_due", "pause", "settle"]
