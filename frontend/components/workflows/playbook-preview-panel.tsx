@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { useAgents } from '@/hooks/use-agent-api'
 import type { PlaybookFormValues } from './create-playbook-modal'
+import { ReviewGateLine } from './review-gate/review-gate-line'
 
 interface Agent {
   id: number
@@ -65,6 +66,12 @@ function calculateComplexity(
   if (score <= 50) return { score, label: 'Moderate', color: 'text-[hsl(var(--warning))]' }
   if (score <= 75) return { score, label: 'Complex', color: 'text-primary' }
   return { score, label: 'Advanced', color: 'text-[hsl(var(--destructive))]' }
+}
+
+/** "→N" for a step that passes its output to step N. */
+function routeLabel(steps: PlaybookFormValues['steps'], passTo?: string): string {
+  const target = steps.find((s) => s.step_id === passTo)
+  return target ? `→${target.order}` : ''
 }
 
 export function PlaybookPreviewPanel() {
@@ -197,13 +204,11 @@ export function PlaybookPreviewPanel() {
                     {hasCustomRoute && (
                       <div className="text-[10px] text-[hsl(var(--agent))] flex-shrink-0 flex items-center gap-0.5">
                         <GitBranch className="w-2.5 h-2.5" />
-                        {(() => {
-                          const target = steps.find((s) => s.step_id === step.pass_to)
-                          return target ? `→${target.order}` : ''
-                        })()}
+                        {routeLabel(steps, step.pass_to)}
                       </div>
                     )}
                   </div>
+                  <ReviewGateLine gate={step.review_gate} className="text-[10px] pl-7 pt-0.5" />
 
                   {/* Arrow between steps */}
                   {!isLast && (
