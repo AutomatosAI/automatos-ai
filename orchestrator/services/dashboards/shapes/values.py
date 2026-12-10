@@ -1,0 +1,150 @@
+"""PRD-300 §5.6: what counts as a number, a date, a key and a cell when a shape reads an answer.
+
+* **A number** is an int or a float, or text that holds one (``"12.50"`` is 12.5). A boolean is not a number, and
+  NaN and infinity are not numbers. A result is rounded to at most ``DECIMALS`` decimal places.
+* **A date** is ISO 8601 text (a date alone is midnight; no zone means UTC), or a number of seconds since 1970 (one
+  above ``MILLISECONDS_ABOVE`` is milliseconds). Text that holds only a number is not read as a date: an answer's
+  ``"2026"`` is a year written as text, not 2,026 seconds after 1970. Everything is compared in UTC.
+* **A key** (a group of ``series`` without a bucket, or of ``top``) is the value as text: text as it is, a whole
+  number without a point, ``true`` or ``false``. An object, a list or nothing has no key.
+* **A cell** of a ``table`` is text (cut at ``TEXT_MAX_CHARS``), a number, a boolean or nothing.
+
+Every function here is pure and never raises: a value that is not what is asked for is simply ``None``.
+"""
+from __future__ import annotations
+
+import math
+import re
+from datetime import datetime, timezone
+from typing import Any, Optional, Union
+
+Number = Union[int, float]
+
+DECIMALS = 6
+TEXT_MAX_CHARS = 500
+# Longer text is not read as a number or a date: it is not one, and a very long run of digits is slow to convert.
+NUMBER_TEXT_MAX_CHARS = 64
+DATE_TEXT_MAX_CHARS = 64
+MILLISECONDS_ABOVE = 100_000_000_000
+MILLISECONDS_PER_SECOND = 1000
+NUMBER_TEXT = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+WHOLE_NUMBER_TEXT = re.compile(r"[+-]?\d+")
+TRUE_TEXT, FALSE_TEXT = "true", "false"
+
+TEXT, NUMBER, BOOLEAN, NOTHING, OBJECT, LIST, OTHER = (
+    "text", "number", "boolean", "nothing", "object", "list", "other")
+
+
+def number_of(value: Any) -> Optional[Number]:
+    """``value`` as a number, or None when it is not one (module docstring)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        return _number_in_text(value.strip())
+    return None
+
+
+def _number_in_text(text: str) -> Optional[Number]:
+    """The number ``text`` holds, or None: digits with an optional sign, point and exponent, nothing else."""
+    if len(text) > NUMBER_TEXT_MAX_CHARS or NUMBER_TEXT.fullmatch(text) is None:
+        return None
+    if WHOLE_NUMBER_TEXT.fullmatch(text) is not None:
+        return int(text)
+    number = float(text)
+    return number if math.isfinite(number) else None
+
+
+def rounded(number: Optional[Number]) -> Optional[Number]:
+    """A result as a shape gives it: an int as it is, a float at most ``DECIMALS`` places (never -0.0), and
+    nothing for nothing or for a float that is not finite (a sum can overflow)."""
+    if number is None or isinstance(number, int):
+        return number
+    if not math.isfinite(number):
+        return None
+    return round(number, DECIMALS) + 0.0
+
+
+def date_of(value: Any) -> Optional[datetime]:
+    """``value`` as a moment in UTC, or None when it is not a date (module docstring)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return _date_of_number(value)
+    if isinstance(value, str) and len(value) <= DATE_TEXT_MAX_CHARS:
+        try:
+            moment = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        return as_utc(moment)
+    return None
+
+
+def _date_of_number(number: Number) -> Optional[datetime]:
+    """Seconds since 1970 (milliseconds above ``MILLISECONDS_ABOVE``) as a moment in UTC, or None out of range."""
+    if isinstance(number, float) and not math.isfinite(number):
+        return None
+    seconds = number / MILLISECONDS_PER_SECOND if number > MILLISECONDS_ABOVE else number
+    try:
+        return datetime.fromtimestamp(seconds, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def as_utc(moment: datetime) -> datetime:
+    """``moment`` in UTC: a moment with no zone is taken to be in UTC already."""
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def key_text(value: Any) -> Optional[str]:
+    """``value`` as a group's key (module docstring), cut at ``TEXT_MAX_CHARS``; None when it has none."""
+    if isinstance(value, str):
+        return value[:TEXT_MAX_CHARS]
+    if isinstance(value, bool):
+        return TRUE_TEXT if value else FALSE_TEXT
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return str(int(value)) if value.is_integer() else repr(value)
+    return None
+
+
+def cell_of(value: Any) -> Any:
+    """``value`` as a table's cell: text cut at ``TEXT_MAX_CHARS``, a number, a boolean, or nothing for anything
+    else (an object, a list, a float that is not finite)."""
+    if isinstance(value, str):
+        return value[:TEXT_MAX_CHARS]
+    if isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return rounded(value)
+    return None
+
+
+def type_name(value: Any) -> str:
+    """The plain name of ``value``'s JSON type: text, number, boolean, nothing, object or list (other for a value
+    JSON does not have)."""
+    if value is None:
+        return NOTHING
+    if isinstance(value, bool):
+        return BOOLEAN
+    if isinstance(value, (int, float)):
+        return NUMBER
+    if isinstance(value, str):
+        return TEXT
+    if isinstance(value, dict):
+        return OBJECT
+    if isinstance(value, (list, tuple)):
+        return LIST
+    return OTHER
+
+
+__all__ = [
+    "BOOLEAN", "DECIMALS", "LIST", "NOTHING", "NUMBER", "Number", "OBJECT", "OTHER", "TEXT", "TEXT_MAX_CHARS",
+    "as_utc", "cell_of", "date_of", "key_text", "number_of", "rounded", "type_name",
+]
