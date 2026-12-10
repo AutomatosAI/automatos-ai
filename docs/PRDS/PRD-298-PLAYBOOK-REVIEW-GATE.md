@@ -1,6 +1,6 @@
 # PRD-298: Playbooks — a review step can send the work back, a bounded number of times, then a person decides
 
-**Status:** Built and merged, 10 Dec 2026: Wave 1 (backend) in #1855, Wave 2 (Studio) in #1853, Wave 3 (Auto's guide) in the skills repository and in core's seeded copy. Not yet run against a real model or looked at in a browser. Open: gates in Marketplace bundles (§6) and D7. D1 and D2 in §7 are the owner's, given on 10 Dec 2026. D3 to D12 are the author's and stand unless the owner changes them. D7 is flagged for review.
+**Status:** Built and merged, 10 Dec 2026: Wave 1 (backend) in #1855, Wave 2 (Studio) in #1853, Wave 3 (Auto's guide) in the skills repository and in core's seeded copy. A step's gate travels in a Marketplace bundle and shows in the install preview (§6, D13), in the pull request that adds this sentence. Not yet run against a real model or looked at in a browser. Open: D7. D1, D2 and D13 in §7 are the owner's, given on 10 Dec 2026. D3 to D12 are the author's and stand unless the owner changes them. D7 is flagged for review.
 
 ---
 
