@@ -28,7 +28,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -39,10 +39,8 @@ from core.security.room_turn import current_room_turn, in_a_later_room_run
 from modules.tools.discovery.action_registry import (
     ActionDefinition, VALID_PERMISSION_LEVELS, get_action_registry,
 )
-from services.module_host.agent_modules import agent_works_with
 from services.module_host.built_in.errors import BuiltInRefused
 from services.module_host.built_in.tables import table_prefix
-from services.module_host.packages import package_of
 from services.module_host.records import reach
 from services.module_host.records.access import CONFLICT, FORBIDDEN, Caller, is_on_here
 from services.module_host.records.audit import Writer
@@ -50,7 +48,9 @@ from services.module_host.records.reach import RecordsProblem
 from services.module_host.records.store import (
     RecordRefused, change_record, create_record, list_records, parse_query, run_action,
 )
-from services.module_host.states import ModuleState, state_of
+
+if TYPE_CHECKING:
+    from services.module_host.states import ModuleState
 
 logger = logging.getLogger(__name__)
 
@@ -470,6 +470,9 @@ class ModuleToolContext:
 
 
 def _module_state_here(db: Session, workspace_id: Any, module_id: str) -> Optional[ModuleState]:
+    from services.module_host.packages import package_of
+    from services.module_host.states import state_of
+
     package = package_of(db, module_id)
     if package is None:
         return None
@@ -510,6 +513,7 @@ def _prepare_context(
 ) -> Tuple[Optional[ModuleToolContext], Optional[str]]:
     """Verify module on, agent works with module, and asking person; build ``ModuleToolContext``."""
     from modules.tools.discovery.module_record_writers import calling_agent
+    from services.module_host.agent_modules import agent_works_with
 
     state = _module_state_here(db, workspace_id, tool.module_id)
     if state is None or not (state.present.value and state.allowed.value and state.on.value):
@@ -614,6 +618,7 @@ def _schema_name(schema: Any) -> Optional[str]:
 
 def _tools_for_agent(db: Any, workspace_id: Any, agent: Any, *, read_only: bool = False) -> List[BuiltInTool]:
     """Every built-in tool currently offered to ``agent`` in ``workspace_id``."""
+    from services.module_host.agent_modules import agent_works_with
     from services.module_host.built_in.registry import REGISTRY
 
     if not REGISTRY.has_tools() or db is None or agent is None or workspace_id is None:

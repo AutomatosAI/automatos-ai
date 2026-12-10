@@ -547,3 +547,20 @@ def test_later_run_execute_tool_allows_read_built_in_and_precheck_blocks_before_
     assert refused_plain["success"] is False
     assert refused_plain.get("requires_confirmation") is not True
     assert mod.id in refused_plain["error"]
+
+
+def test_upgrade_built_in_chains_imports_without_circular_import() -> None:
+    """Startup script ``scripts.upgrade_built_in_chains`` imports cleanly in a fresh Python process."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    orch_dir = Path(__file__).resolve().parents[1]
+    res = subprocess.run(
+        [sys.executable, "-c", "import services.module_host.built_in.loader"],
+        cwd=str(orch_dir),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
