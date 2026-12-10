@@ -58,6 +58,14 @@ def server_key_refusal(tool_name: str, resolve: Callable[[], Any], trace: str) -
     return {"success": False, "permission_denied": True, "error": SERVER_KEY_REFUSAL, "tool": tool_name}
 
 
+def key_turn_refusal() -> str:
+    """What a key's turn is told when a call is refused: a widget's (F155) or a server key's."""
+    from core.security.surface import widget_turn
+    from core.security.widget_scopes import WIDGET_REFUSAL
+
+    return WIDGET_REFUSAL if widget_turn() else SERVER_KEY_REFUSAL
+
+
 def _resolved(tool_name: str, resolve: Callable[[], Any]) -> Optional[str]:
     """The action ``resolve`` names, or None when it cannot say."""
     try:
@@ -68,4 +76,5 @@ def _resolved(tool_name: str, resolve: Callable[[], Any]) -> Optional[str]:
     return name if isinstance(name, str) and name else None
 
 
-__all__ = ["ACTION_SCOPES", "SERVER_KEY_REFUSAL", "allowed_actions", "server_key_may_call", "server_key_refusal"]
+__all__ = ["ACTION_SCOPES", "SERVER_KEY_REFUSAL", "allowed_actions", "key_turn_refusal", "server_key_may_call",
+           "server_key_refusal"]

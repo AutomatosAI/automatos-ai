@@ -1413,14 +1413,11 @@ class AgentFactory:
                         # run it against the durable store with the /memories
                         # traversal guard, never through the platform tool registry.
                         # F155, PRD-299: so the executor's key gate never sees it; on a
-                        # key's turn, a widget's or a server key's, it is refused (the
-                        # store is the owner's).
+                        # key's turn it is refused (the store is the owner's).
                         if name == "memory" and keyed_turn():
-                            from core.security.server_key_scopes import SERVER_KEY_REFUSAL
-                            from core.security.widget_scopes import WIDGET_REFUSAL
+                            from core.security.server_key_scopes import key_turn_refusal
 
-                            refusal = WIDGET_REFUSAL if widget_turn() else SERVER_KEY_REFUSAL
-                            return {"success": False, "llm_context": json.dumps({"error": refusal})}
+                            return {"success": False, "llm_context": json.dumps({"error": key_turn_refusal()})}
                         if name == "memory":
                             from modules.memory.memory_tool import (
                                 DurableMemoryStoreBackend,
