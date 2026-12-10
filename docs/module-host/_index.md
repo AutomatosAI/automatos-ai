@@ -127,7 +127,7 @@ The signature travels beside the manifest:
 
 It is an Ed25519 signature over the canonical JSON of `{form, id, version, digest}`, where the digest is the sha256 of the manifest's canonical bytes. The digest covers every file, because the manifest lists each file's sha256.
 
-Automatos signs a module with the **Sign a module** workflow: see [Signing a module](signing-a-module.md).
+Automatos signs a module with one of two workflows: **Sign a release's modules**, which a module release asks to run and which signs every module of the release in one approved run, or **Sign a module**, run by hand for a one-off. See [Signing a module](signing-a-module.md).
 
 A signing key that is revoked after a package was added stops counting. The module's row then says "Not reviewed", and a module in the `automatos` namespace is no longer present: it is hidden and its key is refused.
 

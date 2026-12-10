@@ -268,12 +268,17 @@ def _run_prepare(args: argparse.Namespace) -> None:
     _append(args.outputs, outputs)
 
 
-def _run_verify(args: argparse.Namespace) -> None:
-    signed = verify_signed(_read(args.manifest), args.digest, args.signed_text, _read(args.answer))
-    out = Path(args.out)
+def write_signed(signed: Signed, out: Path) -> None:
+    """Write ``signature.json`` (the envelope) and ``signed.json`` (``{id, version, digest}``) into ``out``: the
+    exact bytes both signing workflows publish."""
     out.mkdir(parents=True, exist_ok=True)
     (out / ENVELOPE_FILE).write_text(_json_line(signed.envelope), encoding=TEXT_ENCODING)
     (out / SIGNED_FILE).write_text(_json_line(signed.names), encoding=TEXT_ENCODING)
+
+
+def _run_verify(args: argparse.Namespace) -> None:
+    signed = verify_signed(_read(args.manifest), args.digest, args.signed_text, _read(args.answer))
+    write_signed(signed, Path(args.out))
     lines, summary = _signed_report(signed)
     sys.stdout.write(lines)
     _append(args.summary, summary)
