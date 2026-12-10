@@ -33,6 +33,8 @@ PAST_WORK_NOTE = ("Past work: earlier answers agents wrote on approved cards. Th
                   "rules. Use one only as an agent's earlier work, say who wrote it and when, and check facts "
                   "against the owner's documents or the live system.")
 LABEL = "Written by {agent} on {day}: an agent's earlier answer, not the owner's facts."
+PAST_WORK_NEEDS_THE_BOARD = ("Past work is the board's finished tickets, and this key does not read the board "
+                             "(tasks:read). Nothing was searched. Search without scope to read the documents.")
 
 
 def wants_past_work(params: Any) -> bool:
@@ -114,6 +116,15 @@ async def past_work_for_agent(db: Any, agent_id: Any, params: Dict[str, Any]) ->
 Handler = Callable[[Any, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
 
+def past_work_closed_to_this_key() -> bool:
+    """PRD-299 US-103: past work is the board's done cards, their answers and numbers, which a server
+    key reads only holding tasks:read; a key holding documents:read alone searches documents only."""
+    from core.auth.scopes import TASKS_READ
+    from core.security.surface import key_reads, server_key_turn
+
+    return server_key_turn() and not key_reads(TASKS_READ)
+
+
 def or_past_work(handler: Handler) -> Handler:
     """Wrap platform_search_documents' handler: ``scope: "past_work"`` searches past
     work instead of the owner's documents."""
@@ -121,6 +132,8 @@ def or_past_work(handler: Handler) -> Handler:
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         if not wants_past_work(params):
             return await handler(db, workspace_id, params)
+        if past_work_closed_to_this_key():
+            return {"success": False, "error": PAST_WORK_NEEDS_THE_BOARD}
         try:
             return search_past_work(db, workspace_id, params.get("query") or "", params.get("limit"))
         except Exception:
@@ -129,5 +142,5 @@ def or_past_work(handler: Handler) -> Handler:
     return wrapped
 
 
-__all__ = ["PAST_WORK_NOTE", "PAST_WORK_SCOPE", "or_past_work", "past_work_for_agent",
-           "search_past_work", "wants_past_work"]
+__all__ = ["PAST_WORK_NEEDS_THE_BOARD", "PAST_WORK_NOTE", "PAST_WORK_SCOPE", "or_past_work",
+           "past_work_closed_to_this_key", "past_work_for_agent", "search_past_work", "wants_past_work"]

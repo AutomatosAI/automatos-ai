@@ -368,7 +368,19 @@ OFFERED_MISSIONS = (
     "platform_get_mission",
     "platform_list_missions",
 )
-OFFERED_DOCUMENTS = ()
+OFFERED_DOCUMENTS = (
+    # US-103: the knowledge documents no team limits and no person keeps (services/document_key_access.py, the
+    # rule GET /api/documents and POST /api/documents/search hold a key to), the templates and the brand kit.
+    # platform_render_preview stays in SCOPE_OF: it draws a page in a child process and writes the picture into
+    # a ticket session's folder, and a key's call has no session, so it refuses and draws nothing.
+    "platform_get_brand_kit",
+    "platform_get_template_schema",
+    "platform_grep_documents",
+    "platform_list_documents",
+    "platform_list_templates",
+    "platform_read_document",
+    "platform_search_documents",
+)
 OFFERED_DELIVERABLES = ()
 OFFERED_MEMORY = ()
 
