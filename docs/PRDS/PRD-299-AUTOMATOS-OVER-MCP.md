@@ -32,7 +32,7 @@ This PRD opens that catalogue to a server key over MCP. The owner chose the wide
 | The gates an action clears | A registered definition, then the super admin gate, the admin gate and the confirmation gate, failing closed | `PlatformActionExecutor.clear`, `discovery/platform_executor.py` **[T]** |
 | A turn made by nobody | A public widget visitor's turn carries a mark for its whole length, and so does work it starts that runs later. About 100 places read the mark. They decide who the turn is made for (nobody: never an admin, never autonomous, never the person whose instruction approves a card), what a handler shows a visitor, what the prompt holds, and what later work may do. A widget key's scopes map to the actions it may call, and the executor refuses anything else on the resolved action, before the policy gate (corrected: the first draft named the file and not what it already does) | `core/security/surface.py`, `core/security/widget_scopes.py`, `UnifiedToolExecutor._widget_gate` **[T]** |
 | Who counts as an admin there | The driving person, if they are an owner or admin. Also any caller when the workspace is on full autonomy, and an agent's inherited standing when the call carries no caller context | `_caller_is_admin`, same file **[T]** |
-| Server keys | `ak_srv_` keys with a list of scopes, requests and tokens a minute, allowed addresses, a model list and a service user of their own. 20 scopes exist. A route accepts a key only where it names a scope: 24 places in `api/` do | `core/auth/server_key_gate.py`, `core/auth/scopes.py`, `core/models/sdk_api_keys.py`, `services/key_limits.py` **[T]** |
+| Server keys | `ak_srv_` keys with a list of scopes, requests and tokens a minute, a model list and a service user of their own (corrected: the first draft listed allowed addresses too. The column exists, no route enforces it, and minting refuses a value: `api/api_keys.py`). 20 scopes exist. A route accepts a key only where it names a scope: 24 places in `api/` do | `core/auth/server_key_gate.py`, `core/auth/scopes.py`, `core/models/sdk_api_keys.py`, `services/key_limits.py` **[T]** |
 | A key's chat | With a lean agent of its own workspace, named by public id. Auto, mission, plan and spoken modes are a person's | `api/chat_server_key.py` **[T]** |
 | Approvals | Six routes under `/api/v1/approval-grants`: list, view, answer, grant, deny, revoke. Each is guarded by a member's permission; none names a key scope | `api/approval_grants.py` **[T]** |
 | MCP out | Agents call other people's MCP servers through a client of our own, with a page under Tools | `modules/tools/mcp_out/`, `/api/mcp-connectors` **[T]** |
@@ -79,16 +79,18 @@ This PRD opens that catalogue to a server key over MCP. The owner chose the wide
 
 ### 5.1 The route (Wave 1)
 
-`POST /api/v1/mcp`. Streamable HTTP, POST only, a JSON answer, no session id and no stream **[I]**.
+`POST /api/v1/mcp`. Streamable HTTP, POST only, a JSON answer, no session id and no stream. A client's GET for a stream is answered 405, which the transport allows a server that has none.
 
-- **The protocol code is PRD-245's.** `services/session_tools_rpc.py` is changed to take a caller rather than a session's context, and both routes use it. The session route's behaviour does not change, and its tests are the proof.
+- **The protocol code is PRD-245's.** `services/session_tools_rpc.py` takes a caller rather than a session's context, and both routes use it. The session route's behaviour does not change, and its tests are the proof.
+- **The protocol version.** `initialize` answers the version the client asked for when it is one of the five the wire speaks (`2025-11-25` back to `2024-10-07`), and `2025-11-25` otherwise.
 - **No new dependency (D11).** The adapters that exist turn routes into tools, and the tools here are not routes (D4). A general MCP library would be a third implementation of a protocol this repository already speaks twice.
 - **One setting, off by default (D10):** `MCP_SERVER_ENABLED`. Off, the route answers 404, as the session route does when its flag is off.
-- **Limits.** The key's own requests and tokens a minute apply, as on every keyed route. A bound on calls running at once applies as well, as `SESSION_TOOL_CONCURRENCY` does for sessions **[I]**. A key's allowed addresses are honoured.
+- **Limits.** The key's own requests and tokens a minute apply, as on every keyed route. Each `tools/call` after a request's first is counted against the requests a minute again, so a batch cannot multiply the limit. A bound on calls running at once applies as well (`MCP_SERVER_CONCURRENCY`), as `SESSION_TOOL_CONCURRENCY` does for sessions.
+- **No list of allowed addresses (corrected).** The first draft said a key's allowed addresses are honoured. A key has none to honour: minting refuses a list, because no keyed route enforces one (`api/api_keys.py`).
 
 ### 5.2 Who may call (Wave 1)
 
-A server key that lists the scope `mcp:connect` (D6). A publishable key is refused, as on every keyed route. A person's session token is refused: this is not a second way into Studio.
+A server key that lists the scope `mcp:connect` (D6). A publishable key is refused, as on every keyed route. A person's session token is refused: this is not a second way into Studio (`core/auth/server_key_gate.server_key_only`). A request with no token is answered 401, and any other token 403.
 
 No key that exists today lists `mcp:connect`, so no key gains anything when this ships.
 
@@ -115,9 +117,11 @@ The tools are the platform actions (D4), under the names the registry gives them
 
 `find_action` and `run_action` are the search and the dispatcher Auto already has (§2), narrowed to the key's scopes, as the widget's dispatcher is narrowed to its key's (`core/security/widget_scopes.narrowed_dispatcher`). Auto's own `platform_find_tools` is not offered: it does not know a key's scopes.
 
-That is how Auto is offered the same catalogue, and for the same reason: listing every schema on every turn is expensive. PRD-295 measured about 13,000 schema tokens for a wide tool list against about 1,000 to 1,500 for a short one. A key may be set to list everything it is allowed instead (D8).
+That is how Auto is offered the same catalogue, and for the same reason: listing every schema on every turn is expensive. PRD-295 measured about 13,000 schema tokens for a wide tool list against about 1,000 to 1,500 for a short one. A client that wants every action its key may call listed instead adds `?tools=all` to the address (D8). The choice is made in the address, so it is per client and the key does not change.
 
 - **The list is stable.** For one key with one set of scopes the tools, their order and their text do not vary between calls, as PRD-245 requires for the prompt cache.
+- **What the workspace is not shown is left out.** A category the workspace's own agents are not shown (Socials while it is off, an app that is not connected, the modules' tools while no module is on: `modules/tools/discovery/hidden_categories.py`) is neither listed nor found for its key.
+- **The search reads the whole ranking.** `find_action` ranks the whole catalogue and then keeps what the key may call, so a match is not lost behind actions the key cannot use.
 - **Hints come from the registry.** A read action is marked read-only, a destructive one destructive. A test checks every offered tool carries its hint, so none is set by hand.
 - **Not offered, ever:** an action for admins or for the super admin (D9), and anything on the exclusion list (§5.7).
 
@@ -125,12 +129,12 @@ That is how Auto is offered the same catalogue, and for the same reason: listing
 
 Through `UnifiedToolExecutor.execute_tool` and the `platform_execute` dispatcher, as a session's call does. No second path.
 
-A key's call is marked as a key's, the way a widget's turn is marked (`core/security/surface.py`: `SERVER_KEY`, beside `WIDGET`). That mark sets four rules. Rules 1 to 3 are built and tested in the floor below **[T]**; rule 4 comes with the route **[I]**:
+A key's call is marked as a key's, the way a widget's turn is marked (`core/security/surface.py`: `SERVER_KEY`, beside `WIDGET`). That mark sets four rules. Rules 1 to 3 are built and tested in the floor below; rule 4 is built with the route:
 
 1. **Never an admin's.** The admin gate refuses, including when the workspace is on full autonomy. That dial is an owner's grant to their own agents. It is not a grant to a key.
 2. **Never an instruction that counts as approval.** A key's call carries no conversation and no driving person.
 3. **The dial never skips a confirmation for a key.**
-4. **It is recorded as the key's.** The key's service user is the actor. A ticket it files carries `created_by_type = api_key`, as PRD-274 does today.
+4. **It is recorded as the key's.** A call's row in the tool log (`tool_execution_logs`) names the key and the action it ran, under a source of its own (`server_key`). It names no person and no agent, and the reads that learn from the agents' calls or measure them leave it out (`modules/tools/execution/telemetry.py`, `services/mcp_server/runner.py`). No column and no migration was needed. A ticket a key files carries `created_by_type = api_key`, as PRD-274 does today; filing one over this route is wave 2.
 
 **The floor (built first, before the route).** Until a category is opened on purpose, a server key's turn is treated at least as strictly as a public widget visitor's. `keyed_turn()` is true for both, and the readers of the widget's mark were sorted one by one:
 
@@ -211,7 +215,7 @@ The screen's scope list comes from the API rather than from a file of its own, s
 | Setting | Default | What it does |
 |---|---|---|
 | `MCP_SERVER_ENABLED` | off | Off, `POST /api/v1/mcp` answers 404 |
-| `MCP_SERVER_CONCURRENCY` **[I]** | 6 | Calls running at once, as `SESSION_TOOL_CONCURRENCY` |
+| `MCP_SERVER_CONCURRENCY` | 6 | Calls running at once, as `SESSION_TOOL_CONCURRENCY` |
 
 ---
 
@@ -297,7 +301,7 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
 | D5 | Keys or sign-in | Keys only here. OAuth touches sign-in and waits for the owner's word |
 | D6 | Which keys may connect | Only a key that lists `mcp:connect`. No key that exists gains anything |
 | D7 | The shape of the scopes | The registry's categories, read and write. One vocabulary with the scopes that exist |
-| D8 | What is listed by default | Promoted actions, `find_action` and `run_action`. A key may be set to list everything |
+| D8 | What is listed by default | Promoted actions, `find_action` and `run_action`. A client lists everything its key may call by adding `?tools=all` to the address |
 | D9 | Admin and super admin actions | Not offered to a key. They need a person who is an admin, and a key is not a person |
 | D10 | On or off | Off by default behind one setting. Turning it on by default is the owner's call, after wave 4 |
 | D11 | A library or our own code | Our own. PRD-245's handler already answers these methods |
