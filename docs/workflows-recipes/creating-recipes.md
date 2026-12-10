@@ -97,6 +97,41 @@ Sources: `frontend/components/workflows/playbook-step-builder.tsx`
 
 ---
 
+## Review Steps: Sending the Work Back (PRD-298)
+
+A Playbook step can review earlier work and send it back. The step carries a `review_gate`:
+
+```json
+{"order": 3, "agent_id": 12, "prompt_template": "Review the draft against the brief.",
+ "error_handling": "stop", "review_gate": {"send_back_to": 1, "max_loops": 2}}
+```
+
+- `send_back_to` is the `order` of an earlier agent step: the one that redoes the work.
+- `max_loops` is how many times the review may send the work back in one run: 1 to 5, default 2.
+
+What a run does with it:
+
+1. The run adds an instruction to the end of the review step's prompt: end the answer with one JSON object, `{"verdict": "...", "feedback": "..."}`. The prompt you write needs no format instructions.
+2. `approve`: the run goes on to the next step.
+3. `request_changes`: the run goes back to the `send_back_to` step. That step's prompt ends with the review's feedback and the round (`round 1 of at most 2`), and the run carries on from there, so the steps between run again and the review checks the new work.
+4. `escalate`, a verdict that cannot be read, or `request_changes` after `max_loops` send-backs: the run stops and asks the owner, the same way a step that needs the owner does; the question says why and quotes the review's last feedback. A verdict that cannot be read is never taken as approve.
+
+The verdict only routes the run. It approves, merges or deploys nothing, and it changes no permission.
+
+Rules, checked when the Playbook is saved (through the API or by Auto's step tools); a Playbook that breaks one is refused with the step named:
+
+- `send_back_to` names an earlier step, never the review step itself or a later one, and never a `generate_document` step.
+- A review step's `error_handling` is `stop`: a review cannot be skipped.
+- The gate takes only `send_back_to` and `max_loops`.
+
+Auto sets a gate with `platform_add_playbook_step` or `platform_update_playbook_step` (`review_gate: null` removes it); `platform_get_playbook` shows each step's `order` and gate. When Auto adds or deletes a step, each gate follows the step it named, and a step that a gate sends work back to is not deleted until that gate changes.
+
+The run record. Every run of a step adds one entry to `step_results`, so a step that was redone appears more than once. A review step's entry carries `review` (`verdict`, `feedback`, `round`, `max_loops`, `sent_back_to`, `outcome`); a step that runs again because of a send-back carries `review_round`. The dollar ceiling counts every run of every step, and a run that loops stops at the ceiling like any other. A Playbook with no gate runs exactly as before.
+
+Sources: `orchestrator/core/playbook_review_gate.py`, `orchestrator/api/recipe_executor.py`, `orchestrator/modules/tools/discovery/playbook_step_gates.py`
+
+---
+
 ## Preview Panel & Complexity Engine
 
 `PlaybookPreviewPanel` watches the form’s `name`, `description`, `steps`, `execution_config`, and `schedule_config` values. It fetches agents with `useAgents`, filters them to active agents, and maps the agents referenced by steps so the preview can display the selected step assignments. [frontend/components/workflows/playbook-preview-panel.tsx:70-97]()

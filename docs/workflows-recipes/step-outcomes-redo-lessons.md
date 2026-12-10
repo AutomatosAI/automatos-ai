@@ -233,6 +233,10 @@ The intended separation is important: agent lessons come from the agent’s own 
 
 Sources: `[orchestrator/services/step_lessons.py:12-19]()`, `[orchestrator/services/step_lessons.py:43-51]()`, `[orchestrator/services/ticket_redo.py:36-52]()`
 
+### 4.1. A review step's send-back within a run (PRD-298)
+
+The redo in section 2 is a person sending a card back. Inside one Playbook run, a step with a `review_gate` can send the work back too: its verdict `request_changes` takes the run back to the named earlier step, whose prompt then ends with the review's feedback and the round, and the run carries on from there. After `max_loops` send-backs, on `escalate`, or when the verdict cannot be read, the run stops and asks the owner. That feedback is kept in the run's `step_results` (the review step's `review` entry); it is not written to the card as an owner correction. See "Review Steps: Sending the Work Back" in [creating-recipes.md](creating-recipes.md). [orchestrator/core/playbook_review_gate.py]()
+
 ---
 
 ## 5. Task Reconciliation & Stall Detection
