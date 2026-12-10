@@ -484,6 +484,25 @@ def _turn_room_id(workspace_id: Any) -> Optional[str]:
     return str(turn.room_id)
 
 
+def _resolve_caller(
+    db: Session,
+    workspace_id: UUID,
+    params: Mapping[str, Any],
+    tool: BuiltInTool,
+) -> Tuple[Optional[int], bool, Optional[str], Optional[str]]:
+    """Extract server-injected asking user and role, or return an error sentence."""
+    from modules.tools.discovery.handlers_module_pages import role_of_user
+
+    raw_user = params.get("_driving_user_id")
+    user_id = int(raw_user) if isinstance(raw_user, int) and not isinstance(raw_user, bool) else None
+    super_admin = params.get("_driving_super_admin") is True
+    if user_id is None and not super_admin:
+        if not (in_a_later_room_run() and tool.permission == READ_PERMISSION):
+            return None, False, None, NO_ASKER
+        return None, False, None, None
+    return user_id, super_admin, role_of_user(db, workspace_id, user_id, super_admin), None
+
+
 def _prepare_context(
     db: Session,
     workspace_id: UUID,
@@ -491,7 +510,6 @@ def _prepare_context(
     tool: BuiltInTool,
 ) -> Tuple[Optional[ModuleToolContext], Optional[str]]:
     """Verify module on, agent works with module, and asking person; build ``ModuleToolContext``."""
-    from modules.tools.discovery.handlers_module_pages import role_of_user
     from modules.tools.discovery.module_record_writers import calling_agent
 
     state = _module_state_here(db, workspace_id, tool.module_id)
@@ -504,41 +522,21 @@ def _prepare_context(
     if not agent_works_with(db, agent, tool.module_id):
         return None, AGENT_NOT_WORKING_WITH.format(module=tool.module_id)
 
-    raw_user = params.get("_driving_user_id")
-    user_id = int(raw_user) if isinstance(raw_user, int) and not isinstance(raw_user, bool) else None
-    super_admin = params.get("_driving_super_admin") is True
-    if user_id is None and not super_admin:
-        if not (in_a_later_room_run() and tool.permission == READ_PERMISSION):
-            return None, NO_ASKER
-        role = None
-    else:
-        role = role_of_user(db, workspace_id, user_id, super_admin)
+    user_id, super_admin, role, caller_error = _resolve_caller(db, workspace_id, params, tool)
+    if caller_error is not None:
+        return None, caller_error
 
     caller = Caller(role=role)
     room_id = _turn_room_id(workspace_id)
+    agent_id = agent.id if agent is not None else None
+    agent_name = agent.name if agent is not None else None
     records = ModuleRecordsReach(
-        db=db,
-        workspace_id=workspace_id,
-        module_id=tool.module_id,
-        caller=caller,
-        user_id=user_id,
-        super_admin=super_admin,
-        agent_id=agent.id if agent is not None else None,
-        agent_name=agent.name if agent is not None else None,
-        room_id=room_id,
+        db=db, workspace_id=workspace_id, module_id=tool.module_id, caller=caller,
+        user_id=user_id, super_admin=super_admin, agent_id=agent_id, agent_name=agent_name, room_id=room_id,
     )
     return ModuleToolContext(
-        workspace_id=workspace_id,
-        module_id=tool.module_id,
-        user_id=user_id,
-        super_admin=super_admin,
-        role=role,
-        caller=caller,
-        agent_id=agent.id if agent is not None else None,
-        agent_name=agent.name if agent is not None else None,
-        room_id=room_id,
-        records=records,
-        db=db,
+        workspace_id=workspace_id, module_id=tool.module_id, user_id=user_id, super_admin=super_admin,
+        role=role, caller=caller, agent_id=agent_id, agent_name=agent_name, room_id=room_id, records=records, db=db,
     ), None
 
 
