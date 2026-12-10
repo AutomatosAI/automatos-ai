@@ -36,7 +36,7 @@ from core.auth.server_key_gate import is_server_key
 from core.auth.workspace_permission import workspace_permission_granted
 from core.models.core import Chat
 from core.models.rooms import CHAT_KIND_ROOM, MEMBER_ROLE_OWNER, ChatMember
-from core.security.surface import widget_turn
+from core.security.surface import keyed_turn
 from services.rooms.members import person_membership
 
 CHAT_NOT_FOUND = "Chat not found"
@@ -149,7 +149,7 @@ def _persons_id(db: Any, ctx: Any) -> Optional[int]:
     """The caller's ``users.id`` (as ``api.chat.get_user_id`` resolves it), or None for a caller that is
     no person: a server key, a widget key or a widget turn, a caller with no principal. Never the chat
     default user ``get_user_id`` falls back to."""
-    if ctx is None or is_server_key(ctx) or widget_turn() or getattr(ctx, "user", None) is None:
+    if ctx is None or is_server_key(ctx) or keyed_turn() or getattr(ctx, "user", None) is None:
         return None
     return resolve_user_pk(db, ctx)
 

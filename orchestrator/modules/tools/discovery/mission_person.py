@@ -20,9 +20,9 @@ def person_for_mission(db, caller_context: Optional[Dict[str, Any]]) -> Optional
     string in ``created_by`` is already an agent id wherever no person drove the
     action. A widget turn is made for nobody (F155); an unreadable user is nobody."""
     from core.security.driving_user import driving_user_id
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():
+    if keyed_turn():
         return None
     ctx = caller_context if isinstance(caller_context, dict) else {}
     if ctx.get("user_id"):

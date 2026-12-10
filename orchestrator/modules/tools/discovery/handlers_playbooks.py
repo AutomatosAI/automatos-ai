@@ -34,9 +34,9 @@ def next_run_note(db, playbook_id) -> str:
 
 
 def _widget_turn() -> bool:
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    return widget_turn()
+    return keyed_turn()
 
 
 def _playbook_visitor_view(playbook: Any) -> Dict[str, Any]:

@@ -132,9 +132,9 @@ def _auto_approve_held(db: Session, workspace_id: UUID, config: Dict[str, Any]) 
     """Why the call's auto_approve does not count (the reply's note), or ""."""
     if not config.get("auto_approve"):
         return ""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():
+    if keyed_turn():
         return WIDGET_AUTO_APPROVE_HELD_NOTE
     if _owner_approves_every_mission(db, workspace_id):
         return AUTO_APPROVE_HELD_NOTE
@@ -300,7 +300,7 @@ def _mission_visitor_view(run: Any, task_count: int, tasks_done: Optional[int] =
 @says_the_mission_cards  # F241: each mission's card, by number
 async def list_missions(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """List missions in the workspace."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
     from core.models.orchestration import OrchestrationRun
 
     query = db.query(OrchestrationRun).filter(
@@ -314,7 +314,7 @@ async def list_missions(db: Session, workspace_id: UUID, params: Dict[str, Any])
     limit = min(int(params.get("limit", 10)), 50)
     runs = query.order_by(OrchestrationRun.created_at.desc()).limit(limit).all()
 
-    if widget_turn():
+    if keyed_turn():
         missions = [_mission_visitor_view(r, len((r.plan or {}).get("tasks", []))) for r in runs]
         return {"success": True, "missions": missions, "total": len(missions)}
 
@@ -363,9 +363,9 @@ async def get_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
         OrchestrationTask.run_id == run.id,
     ).order_by(OrchestrationTask.sequence_number).all()
 
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():
+    if keyed_turn():
         done = sum(1 for t in tasks if t.state in _DONE_TASK_STATES)
         return {"success": True, "mission": _mission_visitor_view(run, len(tasks), done)}
 
@@ -449,9 +449,9 @@ def _widget_cannot_change() -> Optional[Dict[str, Any]]:
     """F155: approving, resuming, rejecting, pausing, cancelling, replanning or
     editing a mission is the owner's decision, never a public widget visitor's.
     Refused before the run is looked up."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():
+    if keyed_turn():
         return {"success": False, "error": WIDGET_CANNOT_CHANGE}
     return None
 

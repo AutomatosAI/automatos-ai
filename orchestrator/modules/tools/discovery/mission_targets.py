@@ -30,14 +30,14 @@ def mission_targets(db: Session, workspace_id: Any, params: Any,
     """``(found, missing)`` for a mission tool's ``mission_id`` in this workspace; nothing
     for a call that names no mission, a tool that takes none, or a public widget turn
     (whose call reaches the tool as sent, F155)."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
     from modules.tools.discovery.mission_refs import does_of, is_uuid
 
     said = params.get(PARAM) if isinstance(params, dict) else None
     if said in (None, ""):
         return [], []
     does = does_of(action or "")
-    if does is None or widget_turn():
+    if does is None or keyed_turn():
         return [], []
     if is_uuid(said):
         return _by_its_id(db, workspace_id, said)

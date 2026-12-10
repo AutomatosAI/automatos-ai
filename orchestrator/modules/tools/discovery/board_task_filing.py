@@ -85,11 +85,11 @@ def auto_approve_on_create(
     # Auto-approve: execute the approval action immediately, skip human review.
     # F155: a public widget visitor's call is never an approval; PRD-289: neither is a call in a room.
     from core.security.room_turn import in_a_room_turn
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
     held_reason: Optional[str] = None
     if params.get("auto_approve"):
-        if widget_turn():
+        if keyed_turn():
             held_reason = "not applied: a call from the public widget is no approval"
         elif in_a_room_turn():
             held_reason = "not applied: a call in a room is no approval"

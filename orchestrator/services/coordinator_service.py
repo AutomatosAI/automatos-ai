@@ -517,11 +517,11 @@ def _creator_config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     stamped, so its approval and tasks run under the widget key's restrictions
     even later on the tick), and a widget turn sets none of the owner's
     settings (WIDGET_HELD_MISSION_CONFIG)."""
-    from core.security.surface import stamp_origin, widget_turn
+    from core.security.surface import keyed_turn, stamp_origin
 
     kept = stamp_origin({key: value for key, value in (config or {}).items()
                          if key not in SERVER_OWNED_MISSION_CONFIG})
-    if widget_turn():
+    if keyed_turn():
         kept = {key: value for key, value in kept.items() if key not in WIDGET_HELD_MISSION_CONFIG}
     return kept
 
