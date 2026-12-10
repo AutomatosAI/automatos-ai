@@ -45,6 +45,7 @@ ROOM_DOC = {
             "title": "title",
             "fields": [
                 {"name": "title", "label": "Title", "type": "text", "required": True},
+                {"name": "status", "label": "Status", "type": "choice", "choices": ["open", "closed"], "default": "open"},
                 {"name": "room", "label": "Room", "type": "room"},
             ],
         }
