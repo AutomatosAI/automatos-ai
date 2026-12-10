@@ -22,11 +22,14 @@ core's own and is kept. No exception leaves ``run_tool_feed``: anything unexpect
 
 Database work runs through ``db_work`` (``await db_work(fn, *args)`` runs ``fn(db, *args)`` off the event loop),
 so the caller chooses the session. The executor runs each call on a session of its own (``OwnSessionExecutor``)
-unless the caller gives another: a test gives a fake one.
+unless the caller gives another: a test gives a fake one. It is the Composio executor with one difference
+(``feed_executor_type``): it remembers no entity of the answer, so nothing of a feed's answer is kept outside its
+shaped data.
 """
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import time
 from dataclasses import dataclass
@@ -88,19 +91,36 @@ class ToolCall:
     known: FrozenSet[str] = frozenset()
 
 
+@functools.lru_cache(maxsize=1)
+def feed_executor_type() -> type:
+    """``ComposioToolExecutor`` for a feed: the same ``execute`` (the gate, the deny list, the connection), except
+    that it keeps nothing of an answer. The executor's own ``_extract_and_store_entities`` copies names, addresses
+    and ids from a successful answer into the workspace's short-lived tool context; a feed's answer is never kept
+    (§5.6), so this one remembers nothing. Made on first use, as the executor is imported only when a run calls."""
+    from core.composio.tool_executor import ComposioToolExecutor
+
+    class FeedToolExecutor(ComposioToolExecutor):
+        """The Composio executor of a dashboard feed: remembers no entity of an answer."""
+
+        def _extract_and_store_entities(self, *args: Any, **kwargs: Any) -> None:
+            """A feed's answer is never kept outside its shaped data (PRD-300 §5.6): nothing is stored."""
+            return None
+
+    return FeedToolExecutor
+
+
 class OwnSessionExecutor:
-    """The Composio executor on a session of its own for each call, closed when the call ends, so no request's
-    or tick's session is held across a call to a third party."""
+    """The feed's Composio executor (``feed_executor_type``) on a session of its own for each call, closed when
+    the call ends, so no request's or tick's session is held across a call to a third party."""
 
     async def execute(self, action: str, params: Dict[str, Any], agent_id: int, workspace_id: Any,
                       app_name: Optional[str] = None, skip_validation: bool = False) -> Dict[str, Any]:
-        """``ComposioToolExecutor.execute`` on a new session."""
-        from core.composio.tool_executor import ComposioToolExecutor
+        """``ComposioToolExecutor.execute`` on a new session, keeping nothing of the answer."""
         from core.database.database import SessionLocal
 
         db = SessionLocal()
         try:
-            return await ComposioToolExecutor(db).execute(action, params, agent_id, workspace_id,
+            return await feed_executor_type()(db).execute(action, params, agent_id, workspace_id,
                                                           app_name=app_name, skip_validation=skip_validation)
         finally:
             db.close()
@@ -196,5 +216,5 @@ async def run_tool_feed(feed: Feed, workspace_id: Any, *, db_work: DbWork, execu
 
 __all__ = [
     "DbWork", "ENVELOPE_KEYS", "FeedOutcome", "NO_ANSWER", "OwnSessionExecutor", "RUN_FAILED", "STATUS_OK", "STATUS_PARTIAL",
-    "TIMED_OUT", "ToolCall", "default_executor", "known_keys", "refusal_of", "run_tool_feed", "shaped_outcome", "tool_call_of",
+    "TIMED_OUT", "ToolCall", "default_executor", "feed_executor_type", "known_keys", "refusal_of", "run_tool_feed", "shaped_outcome", "tool_call_of",
 ]
