@@ -257,7 +257,7 @@ def test_offered_only_while_on_and_to_agents_working_with_module(db, ws, mod, mo
     assert _names(built_in_tools.with_built_in_module_tools(base, db, plain.id, ws)) == ["search_knowledge"]
 
     # Switch the module off -> offered to no agent.
-    switch_off(db, ws, mod.id, Actor(workspace_id=ws, user_id=None))
+    switch_off(db, Actor(workspace_id=ws, user_id=None), mod.package)
     assert _names(built_in_tools.with_built_in_module_tools(base, db, granted.id, ws)) == ["search_knowledge"]
     assert _names(built_in_tools.with_built_in_module_tools(base, db, auto.id, ws)) == ["search_knowledge"]
 
@@ -489,3 +489,61 @@ def test_wait_for_field_holds_no_transaction_caps_at_limit_and_returns_record_id
     assert data2["record_id"] == created_ids[0]
     assert data2["record"]["data"]["status"] == "closed"
     assert all(not turn_tx and not any(poll_txs) for turn_tx, poll_txs in held_during_pause)
+
+
+def test_later_run_execute_tool_allows_read_built_in_and_precheck_blocks_before_confirmation(
+    db, ws, mod, monkeypatch
+) -> None:
+    """Later-run execute_tool allows read built-in tools; ungranted external_write refuses before confirmation."""
+    from modules.tools.discovery.later_run_tools import known_to_only_read, reads_only_in_a_later_run
+
+    def _read(_ctx, _params):
+        return {"ok": True}
+
+    def _ext_write(_ctx, _params):
+        return {"sent": True}
+
+    pkg = _install_fake_package(
+        monkeypatch,
+        "fake_prd297_later_precheck",
+        mod.id,
+        lambda host: (
+            host.add_tool("status", description="Read status.", parameters=PARAMS, handler=_read, permission="read"),
+            host.add_tool(
+                "notify", description="Notify externally.", parameters=PARAMS,
+                handler=_ext_write, permission="external_write", requires_confirmation=True,
+            ),
+        ),
+    )
+    loader.load_built_in_modules((pkg,))
+    read_full = built_in_tools.built_in_tool_name(mod.id, "status")
+    ext_full = built_in_tools.built_in_tool_name(mod.id, "notify")
+
+    assert known_to_only_read(read_full) is True
+    assert known_to_only_read(ext_full) is True
+
+    _, owner_pk = h.member(db, ws, "owner")
+    granted = _agent(db, ws, "Granted", configuration={"modules": [mod.id]})
+    plain = _agent(db, ws, "Plain")
+    executor = PlatformActionExecutor(db, ws)
+
+    class _FakeUnified:
+        @reads_only_in_a_later_run
+        async def execute_tool(self, tool_name: str, tool_args: dict, caller_context: dict):
+            return await executor.execute(tool_name, tool_args, caller_context=caller_context)
+
+    unified = _FakeUnified()
+    later = RoomTurn(room_id=str(uuid.uuid4()), workspace_id=str(ws), asker_id=None, agent_id=granted.id, later=True)
+    with room_turn(later):
+        ok = asyncio.run(unified.execute_tool(read_full, {}, {"calling_agent_id": granted.id}))
+        blocked = asyncio.run(unified.execute_tool(ext_full, {}, {"calling_agent_id": granted.id}))
+    assert ok["success"] is True and ok[built_in_tools.MODULE_DATA_KEY] == {"ok": True}
+    assert blocked["success"] is False
+
+    # Ungranted agent calling external_write gets an immediate refusal (NOT requires_confirmation).
+    refused_plain = asyncio.run(executor.execute(
+        ext_full, {"title": "Hi"}, caller_context={"driving_user_id": owner_pk, "calling_agent_id": plain.id},
+    ))
+    assert refused_plain["success"] is False
+    assert refused_plain.get("requires_confirmation") is not True
+    assert mod.id in refused_plain["error"]

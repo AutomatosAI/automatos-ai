@@ -160,7 +160,7 @@ def _module_with_pack_on(db, ws):
     pack_text = json.dumps(PACK_DOC)
     module_id = h.module_id()
     parts = [
-        {"socket": "partner-pack", "form": "data", "files": [{"path": "packs/modhub.json", "sha256": h.sha(pack_text)}]}
+        {"socket": "partner-pack", "form": "data", "files": [{"path": "packs/modhub.json", "sha256": h.sha256(pack_text)}]}
     ]
     raw = h.manifest(module_id, parts=parts, scopes=())
     pkg = add_package(
@@ -168,7 +168,7 @@ def _module_with_pack_on(db, ws):
         PackageRequest(module_id=module_id, manifest=raw, files={"packs/modhub.json": pack_text}),
         Actor(workspace_id=ws, user_id=None),
     )
-    switch_on(db, ws, module_id, (), Actor(workspace_id=ws, user_id=None))
+    switch_on(db, Actor(workspace_id=ws, user_id=None), pkg, ())
     return pkg
 
 
@@ -235,8 +235,12 @@ def test_module_pack_offered_to_agents_working_with_module_and_waits_for_credent
         resolved = runner.resolve(db, ws, agent.id, TOOL_FULL)
         assert resolved is not None and resolved.credential_id == cred_id
 
+    # PUT must NOT overwrite a module-owned pack (must use PATCH /credential instead).
+    with pytest.raises(store.PackError, match=mod_id):
+        store.install_pack(db, ws, parse_pack(PACK_DOC), cred_id, agent_ids=[])
+
     # Switching the module off stops offering & resolving the pack.
-    switch_off(db, ws, mod_id, Actor(workspace_id=ws, user_id=None))
+    switch_off(db, Actor(workspace_id=ws, user_id=None), pkg)
     assert _names(offer.with_partner_tools(base, db, worker_a.id, ws)) == ["search_knowledge"]
     assert runner.resolve(db, ws, worker_a.id, TOOL_FULL) is None
 

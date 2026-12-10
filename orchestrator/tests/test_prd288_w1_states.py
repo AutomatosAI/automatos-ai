@@ -33,7 +33,7 @@ from tests import helpers_prd288_w1_modules as h
 
 ROW_KEYS = ["id", "name", "description", "icon", "version", "publisher", "reviewed", "href", "state", "present",
             "allowed", "on", "read_only", "visible", "core_version", "needs", "parts", "permissions", "scopes",
-            "key", "install_request", "contact", "brings", "newer_defaults"]
+            "key", "install_request", "contact", "brings", "newer_defaults", "packs_waiting_credential"]
 
 
 @pytest.fixture
@@ -160,6 +160,7 @@ def test_the_row_is_the_shape_section_9_3_shows(db, ws):
         "permissions": [f"{mid}:read", f"{mid}:manage"], "scopes": ["tasks:write"],
         "key": None, "install_request": None, "contact": None,
         "brings": [], "newer_defaults": [],  # PRD-290 §5.2: a module made of records and screens brings nothing
+        "packs_waiting_credential": [],  # PRD-297 US-202: module packs waiting for a credential
     }
 
 

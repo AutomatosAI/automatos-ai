@@ -426,7 +426,6 @@ class ModuleRecordsReach:
         shown = await run_in_threadpool(self._read_for_wait, bind, type_name, record_id, field)
         leave = _text_of(shown["data"].get(field)) if while_value is None else _text_of(while_value)
         started = time.monotonic()
-        initial = shown
         while _text_of(shown["data"].get(field)) == leave:
             left = budget - (time.monotonic() - started)
             if left <= 0:
@@ -442,7 +441,7 @@ class ModuleRecordsReach:
             shown = await run_in_threadpool(self._read_for_wait, bind, type_name, record_id, field)
         waited = int(time.monotonic() - started)
         return {
-            "changed": shown is not initial,
+            "changed": True,
             "timed_out": False,
             "record_id": str(shown["id"]),
             "record": shown,
@@ -544,8 +543,36 @@ def _public_params(params: Mapping[str, Any]) -> Dict[str, Any]:
     return {key: value for key, value in params.items() if not str(key).startswith("_")}
 
 
+def precheck_built_in_tool(
+    db: Session,
+    workspace_id: UUID,
+    action_name: str,
+    caller_context: Optional[Mapping[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Run module-on, read-only, agent-works-with, and asker checks BEFORE confirmation gates (PRD-297)."""
+    from modules.tools.discovery.record_tool_agent import AGENT_PARAM, context_agent
+    from modules.tools.execution.owner_reasons import refused
+
+    tool = built_in_tool_for(action_name)
+    if tool is None:
+        return None
+    ctx_map = caller_context if isinstance(caller_context, Mapping) else {}
+    params: Dict[str, Any] = {}
+    if ctx_map.get("driving_user_id") is not None:
+        params["_driving_user_id"] = ctx_map["driving_user_id"]
+    if ctx_map.get("system_role") == "super_admin":
+        params["_driving_super_admin"] = True
+    agent_id = context_agent(caller_context)
+    if agent_id is not None:
+        params[AGENT_PARAM] = agent_id
+    _ctx, error = _prepare_context(db, workspace_id, params, tool)
+    return refused(error, error) if error is not None else None
+
+
 def built_in_tool_handler(action_name: str) -> Optional[Callable[..., Any]]:
     """The async PlatformActionExecutor handler for a built-in module tool, or None."""
+    from modules.tools.execution.owner_reasons import PLATFORM_FAILED, refused
+
     tool = built_in_tool_for(action_name)
     if tool is None:
         return None
@@ -553,7 +580,8 @@ def built_in_tool_handler(action_name: str) -> Optional[Callable[..., Any]]:
     async def _run(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
         ctx, error = await run_in_threadpool(_prepare_context, db, workspace_id, params, tool)
         if error is not None or ctx is None:
-            return {"success": False, "error": error or TOOL_FAILED}
+            reason = error or TOOL_FAILED
+            return refused(reason, reason)
         public = _public_params(params)
         try:
             if inspect.iscoroutinefunction(tool.handler):
@@ -561,10 +589,10 @@ def built_in_tool_handler(action_name: str) -> Optional[Callable[..., Any]]:
             else:
                 raw = await run_in_threadpool(tool.handler, ctx, public)
         except (RecordsProblem, RecordRefused) as problem:
-            return {"success": False, "error": problem.message}
+            return refused(problem.message, problem.message)
         except Exception:  # noqa: BLE001 — logged; never leak internals to the model
             logger.exception("[module-tools] %s failed", tool.full_name)
-            return {"success": False, "error": TOOL_FAILED}
+            return refused(TOOL_FAILED, PLATFORM_FAILED)
         return {
             "success": True,
             "module_id": tool.module_id,
@@ -750,6 +778,7 @@ __all__ = [
     "is_tool_of",
     "max_tools_per_module",
     "offers_built_in_module_tools",
+    "precheck_built_in_tool",
     "register_in_action_registry",
     "unregister_from_action_registry",
     "with_built_in_module_tools",

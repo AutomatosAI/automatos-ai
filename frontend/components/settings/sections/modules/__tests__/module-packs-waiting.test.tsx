@@ -2,10 +2,12 @@
  * PRD-297 Wave 2 (US-202) — Settings → Modules shows when a module's tool pack is waiting for a
  * workspace credential, both on the list row and inside the opened module's State card.
  */
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
+  get: vi.fn(),
+  patch: vi.fn(),
   getModules: vi.fn(),
   getModule: vi.fn(),
   switchModuleOn: vi.fn(),
@@ -40,6 +42,8 @@ describe('Module tool pack waiting for a credential (PRD-297 US-202)', () => {
     nav.search = ''
     vi.clearAllMocks()
     api.getModuleRecordTypes.mockResolvedValue({ types: [] })
+    api.get.mockResolvedValue({ connections: [{ id: 42, name: 'Prod Hub Key' }] })
+    api.patch.mockResolvedValue({ name: 'modhub', credential_id: 42 })
   })
 
   it('shows the waiting-for-credential line on the list row and in the opened module state card', async () => {
@@ -65,6 +69,15 @@ describe('Module tool pack waiting for a credential (PRD-297 US-202)', () => {
     renderModules()
     await waitFor(() => {
       expect(screen.getByTestId('module-packs-waiting-credential')).toHaveTextContent(expected)
+    })
+
+    // Manager can attach a credential right from the opened module card via PATCH /api/partner-packs/{name}/credential.
+    const select = await screen.findByLabelText('Credential for Module Hub')
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Prod Hub Key' })).toBeInTheDocument())
+    fireEvent.change(select, { target: { value: '42' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Attach credential' }))
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/api/partner-packs/modhub/credential', { credential_id: 42 })
     })
   })
 

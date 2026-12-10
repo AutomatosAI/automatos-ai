@@ -98,7 +98,7 @@ def lean_grant_for(db: Any, agent_id: Any) -> Optional[List[str]]:
     return [
         *granted_names(agent),
         *partner_tool_names(db, agent, read_only=read_only),
-        *built_in_module_tool_names(db, agent),
+        *built_in_module_tool_names(db, agent, read_only=read_only),
     ]
 
 

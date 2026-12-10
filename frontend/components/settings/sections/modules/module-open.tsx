@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 
 import { BACK_TO_LIST, NEWER_DEFAULTS_LINE, NEWER_DEFAULTS_TITLE, STATE_CARD_LINE, STATE_CARD_TITLE } from './copy'
 import { ModuleNotes } from './module-notes'
+import { ModulePackCredentials } from './module-pack-credentials'
 import { ModuleStateWord } from './module-state-word'
 
 export interface ModuleOpenProps {
@@ -53,11 +54,13 @@ function ModuleHead({ row, readOnly, onKeyMinted }: ModuleOpenProps) {
 
 export function ModuleOpen({ row, readOnly, onKeyMinted }: ModuleOpenProps) {
   const newer = row.newer_defaults ?? []
+  const waitingPacks = row.packs_waiting_credential ?? []
   return (
     <div className="flex flex-col gap-4" data-testid={`module-${row.id}`}>
       <ModuleHead row={row} readOnly={readOnly} onKeyMinted={onKeyMinted} />
       <SettingsCard alwaysOpen title={STATE_CARD_TITLE} description={STATE_CARD_LINE} testId="module-state-card">
         <ModuleNotes row={row} />
+        {!readOnly && waitingPacks.length > 0 && <ModulePackCredentials packs={waitingPacks} />}
       </SettingsCard>
       {!readOnly && newer.length > 0 && (
         <SettingsCard alwaysOpen title={NEWER_DEFAULTS_TITLE} description={NEWER_DEFAULTS_LINE} testId="module-newer-card">

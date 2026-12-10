@@ -827,6 +827,12 @@ class PlatformActionExecutor:
         handler = self._handlers.get(action_name) or built_in_tool_handler(action_name)
         if not handler:
             return refused(f"Unknown platform action: {action_name}", NO_SUCH_ACTION)  # F449
+        if action_name not in self._handlers:
+            from services.module_host.built_in.tools import precheck_built_in_tool
+
+            pre = await run_in_threadpool(precheck_built_in_tool, self.db, self.workspace_id, action_name, caller_context)
+            if pre is not None:
+                return pre
 
         # F179: the gates a call clears are one method, so the workspace tools
         # clear the same ones. F105: its reads and the grant it consults or issues are

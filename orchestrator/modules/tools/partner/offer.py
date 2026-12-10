@@ -24,7 +24,7 @@ import re
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from modules.tools.partner.pack import PACK_NAME, PartnerPack, full_tool_name, is_read_only_tool, tool_schema
-from modules.tools.partner.store import installed_packs, may_use, same_workspace
+from modules.tools.partner.store import installed_module_packs, installed_packs, may_use, same_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,7 @@ def module_state_for_pack(db: Any, workspace_id: Any, module_id: str, agent: Any
     if package is None:
         return None
     state = state_of(db, workspace_id, package)
-    if not (state.present.value and state.allowed.value and state.on.value):
+    if state is None or not (state.present.value and state.allowed.value and state.on.value):
         return None
     return state
 
@@ -145,7 +145,7 @@ def _module_pack_schemas(
     touching agent or module-host tables."""
     if workspace_id is None or agent_or_id is None:
         return []
-    module_packs = [p for p in installed_packs(db, workspace_id) if getattr(p, "module_id", None)]
+    module_packs = installed_module_packs(db, workspace_id)
     if not module_packs:
         return []
     agent = agent_or_id if hasattr(agent_or_id, "workspace_id") else _agent_row(db, agent_or_id, workspace_id)

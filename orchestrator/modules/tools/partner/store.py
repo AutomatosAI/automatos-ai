@@ -136,6 +136,22 @@ def installed_packs(db: Any, workspace_id: Any, names: Optional[Iterable[str]] =
     return [pack for pack in found if pack is not None]
 
 
+def installed_module_packs(db: Any, workspace_id: Any) -> List[InstalledPack]:
+    """Enabled packs owned by a module (``configuration->>'module_id' IS NOT NULL``) in ``workspace_id``."""
+    from core.models.tool_assignments import WorkspaceToolConfig
+
+    rows = (
+        _rows(db, workspace_id)
+        .filter(
+            WorkspaceToolConfig.enabled.is_(True),
+            WorkspaceToolConfig.configuration.op("->>")(MODULE_ID_KEY).isnot(None),
+        )
+        .order_by(WorkspaceToolConfig.tool_id, WorkspaceToolConfig.id)
+        .all()
+    )
+    return [pack for row in rows if (pack := _installed(row)) is not None and pack.module_id]
+
+
 def _check_credential(db: Any, workspace_id: Any, credential_id: int, pack: Optional[PartnerPack] = None) -> None:
     from core.models.credentials import Credential, CredentialType
 
@@ -182,19 +198,21 @@ def install_pack(db: Any, workspace_id: Any, pack: PartnerPack, credential_id: i
     tool_id = tool_id_for(pack.name)
     row = _rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id).first()
     existing_module_id = (row.configuration or {}).get("module_id") if row is not None and isinstance(row.configuration, dict) else None
+    if existing_module_id:
+        raise PackError(
+            f"Pack '{pack.name}' belongs to module '{existing_module_id}' and cannot be replaced here. "
+            f"Use PATCH /api/partner-packs/{pack.name}/credential to attach or change its credential."
+        )
     if row is None:
         row = WorkspaceToolConfig(workspace_id=_uuid(workspace_id), tool_id=tool_id, display_name=pack.title)
         db.add(row)
     row.display_name, row.enabled, row.credential_id = pack.title, True, int(credential_id)
-    new_cfg: Dict[str, Any] = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(agents)}
-    if existing_module_id:
-        new_cfg["module_id"] = existing_module_id
-    row.configuration = new_cfg
+    row.configuration = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(agents)}
     row.cached_metadata = {"version": pack.version, "tools": [tool.name for tool in pack.tools]}
     db.commit()
     logger.info("[partner-tools] pack %s %s installed in workspace %s for %d agent(s)", pack.name, pack.version,
                 workspace_id, len(agents))
-    return InstalledPack(pack, int(credential_id), agents, module_id=existing_module_id)
+    return InstalledPack(pack, int(credential_id), agents)
 
 
 def set_pack_credential(db: Any, workspace_id: Any, name: str, credential_id: int) -> Optional[InstalledPack]:
