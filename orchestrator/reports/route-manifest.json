@@ -1,5 +1,5 @@
 {
-  "route_count": 1134,
+  "route_count": 1136,
   "routes": [
     {
       "method": "GET",
@@ -2208,6 +2208,14 @@
     {
       "method": "POST",
       "path": "/api/modules/{module_id}/install-request"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/key/revoke-previous"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/key/rotate"
     },
     {
       "method": "POST",

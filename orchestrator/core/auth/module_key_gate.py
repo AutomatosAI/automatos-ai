@@ -12,7 +12,7 @@ only through ``core.auth.hybrid._resolve_sdk_key_context``: the board's ``requir
 * refused (403) when the key holds a scope its module's manifest no longer lists: a package replaced
   since the key was minted narrowed the scopes, and a key never holds more than its manifest lists. A
   key that holds fewer than the manifest now lists keeps working with what it has: a minted key is never
-  widened. Switching the module off and on again mints a key with the manifest's scopes;
+  widened. Rotating the module's key (or switching it off and on again) mints a key with the manifest's scopes;
 * while the module is read-only, GET, HEAD and OPTIONS pass and every other method is refused (403,
   with the reason);
 * a write that passes leaves one ``audit_logs`` row in the key's workspace before the route runs:
@@ -51,7 +51,7 @@ NOT_ON = "This key belongs to the module {module}, which is switched off in this
 READ_ONLY = "The module {module} is read-only in this workspace: its key may read, and not write. {reason}"
 NOT_RECORDED = "This module's request could not be recorded, so it was not carried out. Try again shortly."
 SCOPES_CHANGED = ("This key belongs to the module {module}, whose scopes have changed since the key was made. "
-                  "Switch the module off and on again in this workspace to get a key with its current scopes.")
+                  "Rotate the module's key in this workspace to get a key with its current scopes.")
 WIDGET_PLANE = "This key belongs to the module {module}; a module's key can't call the widget routes."
 
 
