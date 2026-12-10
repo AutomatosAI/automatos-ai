@@ -138,7 +138,7 @@ def _agent_info(
             row.name,
             row.status,
             agent_can_answer(row.status, row.configuration),
-            _agent_purpose(row.job_title, row.description),
+            _agent_purpose(getattr(row, "job_title", None), getattr(row, "description", None)),
         )
         for row in rows
     }

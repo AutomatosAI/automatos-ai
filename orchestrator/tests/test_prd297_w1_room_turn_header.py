@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import types
 
+from config import config
 from core.models.core import Agent
 from core.models.rooms import MENTION_AGENT, MENTION_USER
 from services.rooms.messages import save_room_message
@@ -62,11 +63,12 @@ def test_room_header_omits_kind_for_plain_room_and_includes_kind_and_module_for_
     )
 
 
-def test_turn_input_includes_module_kind_and_agent_purpose_with_no_ids(world) -> None:
+def test_turn_input_includes_module_kind_and_agent_purpose_with_no_ids(world, monkeypatch) -> None:
     """End-to-end DB check: module room kind + job_title/description precedence + zero ids leaked."""
+    monkeypatch.setattr(config, "AUTOMATOS_VERSION", "dev")
     crew = rk.crew_with_rooms()
     crew.manifest = {**crew.manifest, "name": "War Room"}
-    b.add(world.db, world.ws, crew)
+    b.add(world.db, world.home, crew)
 
     world.room.room_kind = f"{crew.id}/review"
     scout_row = world.db.query(Agent).filter(Agent.id == world.scout).one()
@@ -92,6 +94,6 @@ def test_turn_input_includes_module_kind_and_agent_purpose_with_no_ids(world) ->
     # No ids appear anywhere in the turn input.
     all_text = "\n".join(part.get("text", "") for entry in entries for part in entry["parts"])
     assert str(world.room.id) not in all_text
-    assert str(world.ws) not in all_text
+    assert str(world.home) not in all_text
     assert crew.id not in all_text
     assert str(asked.id) not in all_text

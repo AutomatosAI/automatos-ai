@@ -17,6 +17,8 @@ import uuid
 import pytest
 
 from config import config
+from core.models.core import Chat
+from core.models.rooms import CHAT_KIND_ROOM, MEMBER_ROLE_OWNER, ROOM_KIND_CHANNEL
 from core.security.room_turn import RoomTurn, room_turn
 from modules.tools.discovery import handlers_module_records as tools
 from services.described_pages.meaning import check_meaning
@@ -27,14 +29,12 @@ from services.module_host.page_opens import page_opens
 from services.module_host.records import declared as declared_module
 from services.module_host.records.fields import FIELD_ROOM, Unfit, fits, stored_value
 from services.module_host.records.written import ROOM_CORE_FILLS
+from services.rooms import members
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd288_w3_page_versions as p
 from tests import helpers_prd288_w3_records as rec
 from tests import helpers_prd288_w3_records_http as rh
 from tests import helpers_prd290_w1_brings as b
-from tests.helpers_prd289_rooms import db_session, rooms_on, world  # noqa: F401
-
-FIXTURES = (db_session, rooms_on, world)
 
 ROOM_DOC = {
     "format": "automatos-records/v1",
@@ -142,53 +142,74 @@ def test_described_page_open_room_button_accepts_room_field() -> None:
 # ── DB + room turn + page_opens + member vs non-member visibility ─────────────
 
 
-def test_room_field_filled_in_room_turn_empty_outside_and_scoped_by_membership(world, monkeypatch) -> None:
+def test_room_field_filled_in_room_turn_empty_outside_and_scoped_by_membership(test_engine, monkeypatch) -> None:
     """Core fills ``room`` in a room turn, leaves it empty outside, refuses caller input, and gates title & button."""
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "AUTOMATOS_VERSION", "dev")
+    monkeypatch.setattr(config, "ROOMS_ENABLED", True)
     monkeypatch.setattr(entitlement, "REGISTRY", ProviderRegistry())
 
-    db, ws = world.db, world.ws
-    mid = p.install_on(db, ws, world.ed.pk, records=ROOM_DOC, listed=p.list_page(("title",)), one=ONE_PAGE)
-    auto = b.auto(db, ws)
-    ed_client = rh.client(db, world.ed.ctx)
-    outsider_ctx, _outsider_pk = h.member(db, ws, "member")
-    outsider_client = rh.client(db, outsider_ctx)
-
-    # 1. Creating via HTTP route outside a room leaves room absent, and naming room is refused (422).
-    refused = ed_client.post(rh.url(mid, "/incident"), json={"data": {"title": "Forged", "room": str(world.room.id)}})
-    assert refused.status_code == 422
-    assert refused.json()["detail"] == ROOM_CORE_FILLS.format(name='"room"')
-
-    outside = ed_client.post(rh.url(mid, "/incident"), json={"data": {"title": "Outside incident"}})
-    assert outside.status_code == 201, outside.text
-    assert "room" not in outside.json()["data"]
-
-    # 2. Creating via record tool inside a room turn fills the room field automatically.
-    turn = RoomTurn(room_id=str(world.room.id), workspace_id=str(ws), asker_id=world.ed.pk, agent_id=auto.id)
-    said = {"_driving_user_id": world.ed.pk, "_turn_id": f"turn-{uuid.uuid4().hex}", "_agent_id": auto.id}
-    with room_turn(turn):
-        created = asyncio.run(
-            tools.create_module_record(db, ws, {**said, "module_id": mid, "type": "incident", "data": {"title": "In room"}})
+    db, finish = h.savepoint_session(test_engine)
+    try:
+        ws = h.workspace(db)
+        owner_ctx, owner_pk = h.member(db, ws, "owner")
+        outsider_ctx, _outsider_pk = h.member(db, ws, "viewer")
+        room = Chat(
+            user_id=owner_pk,
+            workspace_id=ws,
+            title="Launch",
+            kind=CHAT_KIND_ROOM,
+            room_kind=ROOM_KIND_CHANNEL,
         )
-    assert created["success"] is True, created
-    record_id = created[tools.RECORD_DATA_KEY]["id"]
-    assert created[tools.RECORD_DATA_KEY]["data"]["room"] == {"member": True, "title": "Launch"}
+        db.add(room)
+        db.flush()
+        members.add_member(db, room, user_id=owner_pk, role=MEMBER_ROLE_OWNER, added_by_user_id=owner_pk)
+        db.commit()
 
-    # Changing a record naming the room field is refused.
-    patch_refused = ed_client.patch(rh.url(mid, f"/incident/{record_id}"), json={"data": {"room": None}})
-    assert patch_refused.status_code == 422
-    assert patch_refused.json()["detail"] == ROOM_CORE_FILLS.format(name='"room"')
+        mid = p.install_on(db, ws, owner_pk, records=ROOM_DOC, listed=p.list_page(("title",)), one=ONE_PAGE)
+        auto = b.auto(db, ws)
+        db.commit()
+        owner_client = rh.client(db, owner_ctx)
+        outsider_client = rh.client(db, outsider_ctx)
 
-    # 3. Member vs non-member reads over HTTP: member sees title; non-member sees only that there is a room.
-    member_read = ed_client.get(rh.url(mid, f"/incident/{record_id}")).json()
-    assert member_read["data"]["room"] == {"member": True, "title": "Launch"}
+        # 1. Creating via HTTP route outside a room leaves room absent, and naming room is refused (422).
+        refused = owner_client.post(rh.url(mid, "/incident"), json={"data": {"title": "Forged", "room": str(room.id)}})
+        assert refused.status_code == 422
+        assert refused.json()["detail"] == ROOM_CORE_FILLS.format(name='"room"')
 
-    outsider_read = outsider_client.get(rh.url(mid, f"/incident/{record_id}")).json()
-    assert outsider_read["data"]["room"] == {"member": False, "title": None}
-    assert str(world.room.id) not in str(outsider_read)
-    assert "Launch" not in str(outsider_read)
+        outside = owner_client.post(rh.url(mid, "/incident"), json={"data": {"title": "Outside incident"}})
+        assert outside.status_code == 201, outside.text
+        assert "room" not in outside.json()["data"]
 
-    # 4. Page button opens the room for a member, and is omitted for a non-member.
-    assert page_opens(db, world.ed.ctx, mid, p.ONE_PAGE, record_id) == {"to-room": {"room": str(world.room.id)}}
-    assert page_opens(db, outsider_ctx, mid, p.ONE_PAGE, record_id) == {}
+        # 2. Creating via record tool inside a room turn fills the room field automatically.
+        turn = RoomTurn(room_id=str(room.id), workspace_id=str(ws), asker_id=owner_pk, agent_id=auto.id)
+        said = {"_driving_user_id": owner_pk, "_turn_id": f"turn-{uuid.uuid4().hex}", "_agent_id": auto.id}
+        with room_turn(turn):
+            created = asyncio.run(
+                tools.create_module_record(
+                    db, ws, {**said, "module_id": mid, "type": "incident", "data": {"title": "In room"}}
+                )
+            )
+        assert created["success"] is True, created
+        record_id = created[tools.RECORD_DATA_KEY]["id"]
+        assert created[tools.RECORD_DATA_KEY]["data"]["room"] == {"member": True, "title": "Launch"}
+
+        # Changing a record naming the room field is refused.
+        patch_refused = owner_client.patch(rh.url(mid, f"/incident/{record_id}"), json={"data": {"room": None}})
+        assert patch_refused.status_code == 422
+        assert patch_refused.json()["detail"] == ROOM_CORE_FILLS.format(name='"room"')
+
+        # 3. Member vs non-member reads over HTTP: member sees title; non-member sees only that there is a room.
+        member_read = owner_client.get(rh.url(mid, f"/incident/{record_id}")).json()
+        assert member_read["data"]["room"] == {"member": True, "title": "Launch"}
+
+        outsider_read = outsider_client.get(rh.url(mid, f"/incident/{record_id}")).json()
+        assert outsider_read["data"]["room"] == {"member": False, "title": None}
+        assert str(room.id) not in str(outsider_read)
+        assert "Launch" not in str(outsider_read)
+
+        # 4. Page button opens the room for a member, and is omitted for a non-member.
+        assert page_opens(db, owner_ctx, mid, p.ONE_PAGE, record_id) == {"to-room": {"room": str(room.id)}}
+        assert page_opens(db, outsider_ctx, mid, p.ONE_PAGE, record_id) == {}
+    finally:
+        finish()

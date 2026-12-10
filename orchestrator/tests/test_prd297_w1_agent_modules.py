@@ -160,7 +160,10 @@ def test_off_module_cannot_be_chosen_and_stops_granted_agent_writes(db, ws, mod)
     agent = _workspace_agent(db, ws, "Specialist")
 
     # Cannot choose an unknown/off module on create or update.
-    bad_create = api.post("/api/agents/", json={"name": "New Agent", "configuration": {CONFIG_KEY: ["acme.missing"]}})
+    bad_create = api.post(
+        "/api/agents/",
+        json={"name": "New Agent", "agent_type": "custom", "configuration": {CONFIG_KEY: ["acme.missing"]}},
+    )
     assert bad_create.status_code == 400 and "acme.missing" in str(bad_create.json())
 
     # Grant while on, then switch module off.
