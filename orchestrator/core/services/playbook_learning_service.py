@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from core.database.database import get_db
 from core.models.core import RecipeExecution, WorkflowTemplate
-from core.playbook_review_gate import latest_per_step
+from core.playbook_review_gate import latest_per_step, stored_answer
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +129,7 @@ class PlaybookLearningService:
                 })
 
             # Pattern: Empty output
-            step_output = step_result.get("output")
+            step_output = stored_answer(step_result)
             if step_status == "completed" and not step_output:
                 patterns.append({
                     "type": "empty_output",

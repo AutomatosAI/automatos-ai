@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from core.database.database import get_db
 from core.models.core import RecipeExecution, WorkflowTemplate
-from core.playbook_review_gate import latest_per_step
+from core.playbook_review_gate import latest_per_step, stored_answer
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ class PlaybookQualityService:
         # Score: did steps produce output?
         steps_with_output = sum(
             1 for sr in step_results
-            if isinstance(sr, dict) and sr.get("output")
+            if isinstance(sr, dict) and stored_answer(sr)
         )
         output_score = steps_with_output / total_expected if total_expected > 0 else 0.0
 
@@ -337,7 +337,7 @@ class PlaybookQualityService:
         # Score: step utilization (did all steps contribute?)
         useful_steps = sum(
             1 for sr in step_results
-            if isinstance(sr, dict) and sr.get("status") == "completed" and sr.get("output")
+            if isinstance(sr, dict) and sr.get("status") == "completed" and stored_answer(sr)
         )
         utilization_score = useful_steps / total_steps if total_steps > 0 else 0.0
 
