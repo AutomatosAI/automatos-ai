@@ -184,10 +184,18 @@ The product's own routes (`orchestrator/api/products.py`), each called with the 
   one, and `POST …/{workspace_id}/restore` opens it again within its grace (decision 25).
 - `GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret` answers
   `{"secret": "whsec_…"}`: the secret that workspace's run callbacks are signed with (§8-8), made on first use and
-  the same on every read until it is rotated. A workspace a product made has no member to read it at
-  `GET /api/v1/callbacks/signing-secret`, so without this route its callbacks could not be checked. A workspace
+  the same on every read until it is rotated. The secret is shared by design (decision 36): a workspace has one
+  signing secret, and the product that made the workspace reads it here with its own key. A member of that
+  workspace with `workspace:manage` (owner or admin) reads the same secret at `GET /api/v1/callbacks/signing-secret`
+  and can rotate it (`POST …/signing-secret/rotate`); a rotation leaves the product's stored copy stale until the
+  product reads it again. A product-made workspace is created with no member and no owner, but nothing stops one
+  being added later (decision 36 lists how). Since the product holds the secret, it can sign a callback as the
+  workspace: a callback receiver the product must not be able to sign for should not rely on a product-made
+  workspace's secret. A workspace
   that is another product's, or closed, answers 404 with the body of an unknown one. Each read is written to the
-  owner workspace's audit log (`product.workspace_signing_secret_read`), never the secret itself.
+  owner workspace's audit log (`product.workspace_signing_secret_read`, with the caller's address and user agent),
+  never the secret itself, and that row is committed before the secret is answered: when it can't be written the
+  answer is 503 and carries no secret. The answer is sent with `Cache-Control: no-store`.
 
 Only the product's own key reaches these routes: it is checked against the product's stored hash
 (`services/products.product_for_key`), which no workspace key, public key or session token can match, and none of
@@ -564,6 +572,24 @@ Flagged in their PRs, for Gerard to confirm:
     pile up. Shopify's record sets it off: its re-provision is its key recovery.
 34. **A product's workspace sees only whether its work is paused**, never its owner's plan or balance (#1512).
     When the owner runs out of credits, all of the product's workspaces pause together.
+
+### Decided 10 Dec 2026 (Gerard)
+
+36. **A product-made workspace's callback signing secret is shared, by design.** A workspace has one signing secret.
+    The product that made the workspace reads it with its own key
+    (`GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret`, a permissions change
+    approved as such). A member of the workspace with `workspace:manage` (owner or admin) reads the same secret
+    through the member route and can rotate it; a rotation makes the product's stored copy stale until the product
+    reads it again. So anyone holding it can sign a callback as the workspace, the product included, and a callback
+    receiver the product must not be able to sign for should not rely on a product-made workspace's secret. The
+    member routes are unchanged.
+    *Members today:* a product-made workspace is created with no membership row and no owner
+    (`services/product_workspaces.py`), and the product's routes add none. Nothing refuses one later, and no path
+    that adds a membership checks `settings.product_id`: a platform super-admin may name any workspace and passes
+    its permission checks, so can invite a person to it (`POST /api/workspaces/{id}/team/invite`, the invitee
+    joining on accepting) or give it to a person waiting for a workspace (`POST /api/workspaces/{id}/team/waiting/
+    {user_id}`); an install's sign-in hook may set a membership in any workspace; and a member made admin may invite
+    others.
 
 ### Made while building, 16 Nov 2026 (approved by Gerard)
 
