@@ -100,7 +100,7 @@ function WorkingNotesBlock({ lines, streaming }: { lines: readonly string[]; str
 export function MessageBody({ view }: { view: RoomMessageView }) {
   const showSpinner = !view.text && view.pending && !view.reasoning && view.narration.length === 0
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 space-y-2">
       {view.reasoning && (
         <ReasoningBlock text={view.reasoning} streaming={view.pending} answerStarted={Boolean(view.text)} />
       )}
@@ -119,7 +119,7 @@ export function MessageBody({ view }: { view: RoomMessageView }) {
           {WRITING}
         </p>
       ) : view.text ? (
-        <div className="space-y-2 break-words text-sm [overflow-wrap:anywhere]">
+        <div className="min-w-0 space-y-2 break-words text-sm [overflow-wrap:anywhere]">
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={chatMarkdownComponents}>
             {view.text}
           </ReactMarkdown>
@@ -136,7 +136,7 @@ export function RoomMessageItem({ view }: { view: RoomMessageView }) {
   const kind = view.authorKind ?? 'former'
   const name = view.authorName ?? ''
   return (
-    <li className={cn('flex gap-3 rounded-xl px-2 py-2', view.pending && 'opacity-80')} aria-busy={view.pending || undefined}>
+    <li className={cn('flex min-w-0 gap-3 rounded-xl px-2 py-2', view.pending && 'opacity-80')} aria-busy={view.pending || undefined}>
       <AuthorMark kind={kind} name={name} />
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-baseline gap-x-2">

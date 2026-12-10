@@ -84,7 +84,7 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
   const abilities = roomAbilities({ workspaceRole, myRole: room.myRole, onePerson: isLocal })
   const answering = room.turnInFlight === true && !send.sending
   return (
-    <section className="flex h-full min-h-0 flex-col" aria-label={room.title}>
+    <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={room.title}>
       <RoomHeader room={room} abilities={abilities} me={me} workspaceId={workspaceId} onBack={onBack} onChanged={changed} onGone={onGone} />
       {!messages.loaded && messages.error && (
         <ErrorState title="Messages failed to load" description={messages.error} onRetry={() => void messages.reloadLatest()} />

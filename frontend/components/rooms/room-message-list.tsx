@@ -107,7 +107,7 @@ export function RoomMessageList({
 
   return (
     <div
-      className="min-h-0 flex-1 overflow-y-auto px-2 py-3 md:px-4"
+      className="min-h-0 min-w-0 flex-1 overflow-y-auto px-2 py-3 md:px-4"
       aria-live="polite"
       aria-relevant="additions"
       onScroll={(event) => {
