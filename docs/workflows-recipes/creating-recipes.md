@@ -118,6 +118,8 @@ What a run does with it:
 
 The verdict only routes the run. It approves, merges or deploys nothing, and it changes no permission.
 
+Where to put a review. Every step between the `send_back_to` step and the review runs again on each send-back. Put the review before any step that sends, posts, files or publishes something, or that makes a deliverable: a step like that between the two would do it again each round.
+
 Rules, checked when the Playbook is saved (through the API or by Auto's step tools); a Playbook that breaks one is refused with the step named:
 
 - `send_back_to` names an earlier step, never the review step itself or a later one, and never a `generate_document` step.

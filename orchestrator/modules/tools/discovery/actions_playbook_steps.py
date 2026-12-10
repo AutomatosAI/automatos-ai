@@ -19,7 +19,7 @@ REVIEW_GATE_DESCRIPTION = (
     "after that, or on escalate or an unreadable verdict, the run stops and asks the owner. "
     '{"send_back_to": <order>, "max_loops": <1-5, default 2>}. send_back_to is the ORDER of the earlier '
     "agent step that redoes the work, as platform_get_playbook shows it in each step's 'order' (step 1 is "
-    "the first step), never a 0-based index. A review step's error_handling must be stop. The verdict "
+    "the first step), never a 0-based index. A review step's error_handling cannot be skip. The verdict "
     "only routes the run: it approves, merges or deploys nothing."
 )
 REVIEW_GATE_PROPERTIES = {
