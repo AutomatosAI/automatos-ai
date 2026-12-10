@@ -15,6 +15,10 @@ and scopes (``workspace_key``). It differs where a product must:
   (``api/admin_products``, which locks it for update) waits, and then counts the new workspace and refuses.
 
 A public key needs the origins it may be used from (``allowed_domains``), checked before anything is written.
+
+The answer names the roster's agents as they are in the workspace (``agents``: each one's public id,
+name and slug), on a find as on a create, so the product's server can name an agent to its key without a
+second call: ``POST /api/agents/{agent_id}/execute`` and the chat turn's ``agentId`` both take the public id.
 """
 from __future__ import annotations
 
@@ -32,6 +36,7 @@ from core.models.workspaces import Workspace
 logger = logging.getLogger(__name__)
 
 SOURCE = "product"
+ROSTER_OWNER_TYPE = "workspace"  # a roster clone's owner_type (integrations/provisioning._seed_roster)
 _THEIRS = text("settings->>'product_id' = :product AND settings->>'source_external_id' = :external_id")
 
 
@@ -108,9 +113,35 @@ def _found_or_made(db: Any, product: Product, external_id: str, name: str,
     return workspace, True
 
 
+def roster_agents(db: Any, workspace_id: Any, roster: Roster) -> List[Dict[str, str]]:
+    """The workspace's agents that carry one of the roster's slugs, oldest first: each one's public id (the
+    id a key names an agent by, ``agents.public_id``), name and slug. A slug is unique in a workspace
+    (``uq_agent_workspace_slug``), so there is at most one agent per roster slug. An agent without a roster
+    slug is left out, whoever made it; one with a roster slug is in, however it got there. The filter is
+    the slug and not ``cloned_from_id``, because that column is cleared when the marketplace original is
+    removed (``ondelete='SET NULL'``) and the roster agent, still there and runnable, would drop out.
+    A row without a public id has no id a key can name, so it is left out and one warning counts them."""
+    from core.models.core import Agent
+
+    slugs = set(roster.agent_slugs) | ({roster.ops_manager_slug} if roster.ops_manager_slug else set())
+    if not slugs:
+        return []
+    rows = (db.query(Agent.public_id, Agent.name, Agent.slug)
+            .filter(Agent.workspace_id == workspace_id, Agent.owner_type == ROSTER_OWNER_TYPE,
+                    Agent.slug.in_(sorted(slugs)))
+            .order_by(Agent.id).all())
+    named = [{"id": str(public_id), "name": agent_name, "slug": slug}
+             for public_id, agent_name, slug in rows if public_id is not None]
+    if len(named) < len(rows):
+        logger.warning("[products] workspace %s: %d roster agent(s) without a public id left out of the answer",
+                       workspace_id, len(rows) - len(named))
+    return named
+
+
 def find_or_create(db: Any, product: Product, *, external_id: str, name: str, metadata: Dict[str, Any],
                    allowed_domains: List[str]) -> Dict[str, Any]:
     """The product's workspace for ``external_id``, found or created, with its roster and a key. Commits.
+    Answers with the roster's agents as they are in the workspace (``roster_agents``), found or new.
     Raises ``WorkspaceRequestInvalid`` (nothing written), ``WorkspaceClosed`` and ``ProductGone``."""
     from integrations.provisioning import seed_roster_once, workspace_key
 
@@ -127,4 +158,5 @@ def find_or_create(db: Any, product: Product, *, external_id: str, name: str, me
     db.commit()
     return {"workspace_id": str(workspace.id), "name": workspace.name, "external_id": external_id,
             "api_key": key["key"] if key else None, "key_minted": key is not None,
-            "agents_installed": installed, "is_new": is_new}
+            "agents_installed": installed, "agents": roster_agents(db, workspace.id, provisioner),
+            "is_new": is_new}
