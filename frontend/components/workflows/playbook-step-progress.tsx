@@ -67,8 +67,9 @@ export function PlaybookStepProgress({
   executionId,
 }: PlaybookStepProgressProps) {
   const [expandedSteps, setExpandedSteps] = React.useState<Set<number>>(new Set())
-  const [fullLogs, setFullLogs] = React.useState<Record<number, any>>({})
-  const [loadingLogs, setLoadingLogs] = React.useState<Set<number>>(new Set())
+  // Keyed by the attempt a row shows (stepLogKey): a step sent back by a review runs again, and its row must not keep the earlier run's logs
+  const [fullLogs, setFullLogs] = React.useState<Record<string, any>>({})
+  const [loadingLogs, setLoadingLogs] = React.useState<Set<string>>(new Set())
 
   const toggleStep = (order: number) => {
     setExpandedSteps(prev => {
@@ -79,18 +80,18 @@ export function PlaybookStepProgress({
     })
   }
 
-  const loadFullLogs = async (stepOrder: number) => {
-    if (!recipeId || !executionId || fullLogs[stepOrder] || loadingLogs.has(stepOrder)) return
-    setLoadingLogs(prev => new Set(prev).add(stepOrder))
+  const loadFullLogs = async (stepOrder: number, logKey: string) => {
+    if (!recipeId || !executionId || fullLogs[logKey] || loadingLogs.has(logKey)) return
+    setLoadingLogs(prev => new Set(prev).add(logKey))
     try {
       const data: any = await apiClient.getRecipeStepFullLogs(recipeId, executionId, stepOrder)
-      setFullLogs(prev => ({ ...prev, [stepOrder]: data?.log_data || data }))
+      setFullLogs(prev => ({ ...prev, [logKey]: data?.log_data || data }))
     } catch (err) {
       console.error(`Failed to load full logs for step ${stepOrder}:`, err)
     } finally {
       setLoadingLogs(prev => {
         const next = new Set(prev)
-        next.delete(stepOrder)
+        next.delete(logKey)
         return next
       })
     }
@@ -265,7 +266,7 @@ export function PlaybookStepProgress({
                         <ReviewRoundFeedback rounds={step.rounds} />
 
                         {/* Tool calls summary (compact from DB) */}
-                        {step.result.tool_calls_summary && step.result.tool_calls_summary.length > 0 && !fullLogs[step.order] && (
+                        {step.result.tool_calls_summary && step.result.tool_calls_summary.length > 0 && !fullLogs[step.logKey] && (
                           <div className="space-y-1">
                             <span className="text-[10px] uppercase text-muted-foreground font-medium">Tool Calls</span>
                             <div className="flex flex-wrap gap-1">
@@ -280,12 +281,12 @@ export function PlaybookStepProgress({
 
                         {/* Detailed tool calls (from DB step_results or full logs) */}
                         {(() => {
-                          const toolCalls = fullLogs[step.order]?.tool_calls || step.result.tool_calls
+                          const toolCalls = fullLogs[step.logKey]?.tool_calls || step.result.tool_calls
                           if (!toolCalls || toolCalls.length === 0) return null
                           return (
                             <div className="space-y-1">
                               <span className="text-[10px] uppercase text-muted-foreground font-medium">
-                                {fullLogs[step.order] ? 'Full Tool Calls' : 'Tool Calls'}
+                                {fullLogs[step.logKey] ? 'Full Tool Calls' : 'Tool Calls'}
                               </span>
                               {toolCalls.map((tc: any, tcIdx: number) => (
                                 <div key={tcIdx} className="bg-white/5 rounded-lg p-2 text-xs">
@@ -312,7 +313,7 @@ export function PlaybookStepProgress({
 
                         {/* Output — full from S3 or preview from DB */}
                         {(() => {
-                          const fullOutput = fullLogs[step.order]?.agent_output
+                          const fullOutput = fullLogs[step.logKey]?.agent_output
                           const output = fullOutput || step.result.output || step.result.output_preview
                           if (!output) return null
                           return (
@@ -331,23 +332,23 @@ export function PlaybookStepProgress({
                         })()}
 
                         {/* Load full logs button — only when S3 log_url exists and not yet loaded */}
-                        {step.result.log_url && !fullLogs[step.order] && recipeId && executionId && (
+                        {step.result.log_url && !fullLogs[step.logKey] && recipeId && executionId && (
                           <Button
                             variant="ghost"
                             size="sm"
                             className="text-xs text-primary/80 hover:text-primary gap-1.5 h-7"
-                            disabled={loadingLogs.has(step.order)}
+                            disabled={loadingLogs.has(step.logKey)}
                             onClick={(e) => {
                               e.stopPropagation()
-                              loadFullLogs(step.order)
+                              loadFullLogs(step.order, step.logKey)
                             }}
                           >
-                            {loadingLogs.has(step.order) ? (
+                            {loadingLogs.has(step.logKey) ? (
                               <Loader2 className="w-3 h-3 animate-spin" />
                             ) : (
                               <Download className="w-3 h-3" />
                             )}
-                            {loadingLogs.has(step.order) ? 'Loading...' : 'Load full logs'}
+                            {loadingLogs.has(step.logKey) ? 'Loading...' : 'Load full logs'}
                           </Button>
                         )}
 

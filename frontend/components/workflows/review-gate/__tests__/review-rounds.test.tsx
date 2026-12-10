@@ -52,6 +52,14 @@ describe("a gate step's expanded row", () => {
     expect(screen.getByText('No readable verdict')).toBeInTheDocument()
     expect(screen.getAllByText('the run stopped and asked you')).toHaveLength(2)
   })
+  it('names no step on a round that did not send the work back (the record has sent_back_to: null)', () => {
+    const carriedOn: StepReview = { ...approve, sent_back_to: null }
+    const askedOwner: StepReview = { ...escalate, sent_back_to: null }
+    render(<ReviewRoundFeedback rounds={[carriedOn, askedOwner]} />)
+    expect(screen.getByText('the run carried on')).toBeInTheDocument()
+    expect(screen.getByText('the run stopped and asked you')).toBeInTheDocument()
+    expect(screen.queryByText(/step null|sent back/)).toBeNull()
+  })
   it('shows nothing when the step has no review', () => {
     const { container } = render(<ReviewRoundFeedback rounds={[]} />)
     expect(container).toBeEmptyDOMElement()

@@ -32,6 +32,8 @@ export interface PlaybookStepRow {
   runs: number
   /** Each review round, in run order: a gate step only. */
   rounds: StepReview[]
+  /** The key of the attempt this row shows, for anything cached per run of the step (its full logs). */
+  logKey: string
 }
 
 export interface PlaybookStepRowInputs {
@@ -40,6 +42,14 @@ export interface PlaybookStepRowInputs {
   stepResults: readonly PlaybookStepResult[]
   currentStep: number
   status: PlaybookRunStatus
+}
+
+/**
+ * The key of one attempt of a step: its order and how many times it has run. When a review sends
+ * the work back, the step's row moves to a new key, so logs loaded for the earlier run are not shown.
+ */
+export function stepLogKey(order: number, runs: number): string {
+  return `${order}:${runs}`
 }
 
 /** A step with no result yet: done if the run is past it, running if it is the current one. */
@@ -66,6 +76,7 @@ export function buildStepRows({ totalSteps, steps, stepResults, currentStep, sta
       result,
       runs: stepRuns?.runs ?? 0,
       rounds: stepRuns?.rounds ?? [],
+      logKey: stepLogKey(order, stepRuns?.runs ?? 0),
     }
   })
 }

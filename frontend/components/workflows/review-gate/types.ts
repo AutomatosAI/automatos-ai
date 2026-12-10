@@ -25,7 +25,8 @@ export interface StepReview {
   feedback?: string
   round: number
   max_loops: number
-  sent_back_to: number
+  /** The step the work went back to; null unless `outcome` is `sent_back`. */
+  sent_back_to: number | null
   outcome: ReviewOutcome
 }
 
@@ -33,7 +34,7 @@ export interface StepReview {
 export interface ReviewedStepResult {
   /** On a gate step's result. */
   review?: StepReview
-  /** On a step that ran again because a gate sent the work back. */
+  /** On a step that ran again because a gate sent the work back (a gate step reviewing again carries both). */
   review_round?: number
 }
 

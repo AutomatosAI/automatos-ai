@@ -9,6 +9,12 @@ import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import type { ReviewOutcome, ReviewVerdict, StepReview } from './types'
 
+const OUTCOME_TEXT: Record<ReviewOutcome, string> = {
+  continued: 'the run carried on',
+  sent_back: 'sent back',
+  asked_owner: 'the run stopped and asked you',
+}
+
 const VERDICT_LABELS: Record<ReviewVerdict, string> = {
   approve: 'Approved',
   request_changes: 'Asked for changes',
@@ -23,13 +29,10 @@ const VERDICT_TONES: Record<ReviewVerdict, string> = {
   unreadable: 'bg-destructive/10 text-destructive border-destructive/30',
 }
 
+/** What the round did. Only a send-back names a step: the record's `sent_back_to` is null otherwise. */
 function outcomeText(review: StepReview): string {
-  const outcomes: Record<ReviewOutcome, string> = {
-    continued: 'the run carried on',
-    sent_back: `sent back to step ${review.sent_back_to}`,
-    asked_owner: 'the run stopped and asked you',
-  }
-  return outcomes[review.outcome] ?? ''
+  if (review.outcome === 'sent_back' && review.sent_back_to != null) return `sent back to step ${review.sent_back_to}`
+  return OUTCOME_TEXT[review.outcome] ?? ''
 }
 
 function VerdictBadge({ verdict }: { verdict: ReviewVerdict }) {

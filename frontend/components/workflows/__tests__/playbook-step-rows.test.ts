@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { PlaybookStepResult } from '../playbook-step-progress'
-import { buildStepRows, progressPercent } from '../playbook-step-rows'
+import { buildStepRows, progressPercent, stepLogKey } from '../playbook-step-rows'
 import type { StepReview } from '../review-gate/types'
 
 function result(order: number, extra: Partial<PlaybookStepResult> = {}): PlaybookStepResult {
@@ -67,6 +67,28 @@ describe('a run whose review sent the work back', () => {
   it('counts every result with no numeric order, as before', () => {
     const old = [{ ...result(1), order: undefined }, { ...result(2), order: undefined }] as unknown as PlaybookStepResult[]
     expect(progressPercent(old, 3, 'running')).toBe(67)
+  })
+  it('a gate step reviewing again carries review and review_round: both runs count, both rounds show', () => {
+    const again: StepReview = { ...approve, sent_back_to: null }
+    const reviewedTwice = [
+      result(1), result(2, { review: changes }), result(1, { review_round: 1 }), result(2, { review: again, review_round: 1 }),
+    ]
+    const rows = buildStepRows({ totalSteps: 2, steps, stepResults: reviewedTwice, currentStep: 2, status: 'completed' })
+    expect(rows[1]).toMatchObject({ runs: 2, rounds: [changes, again] })
+    expect(rows[1].result?.review).toEqual(again)
+  })
+  it("moves a row's log key when its step runs again, so logs loaded for the earlier run are not shown", () => {
+    expect(stepLogKey(1, 1)).toBe('1:1')
+    expect(stepLogKey(1, 2)).not.toBe(stepLogKey(1, 1))
+    expect(stepLogKey(12, 1)).not.toBe(stepLogKey(1, 21))
+    const once = buildStepRows({ totalSteps: 2, steps, stepResults: [result(1)], currentStep: 2, status: 'running' })
+    const twice = buildStepRows({
+      totalSteps: 2, steps, stepResults: [result(1), result(2, { review: changes }), result(1, { review_round: 1 })],
+      currentStep: 2, status: 'running',
+    })
+    expect(once[0].logKey).toBe(stepLogKey(1, 1))
+    expect(twice[0].logKey).toBe(stepLogKey(1, 2))
+    expect(once[1].logKey).toBe(stepLogKey(2, 0))
   })
   it('counts a step by its latest result', () => {
     const redoFailed = [result(1), result(2, { review: changes }), result(1, { status: 'failed', review_round: 1 })]
