@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, NamedTuple, Optional
 from modules.tools.discovery.agent_binding import bound_to_the_agent, names_the_agent_alone
 from modules.tools.discovery.cloud_install_asks import cloud_install_asks
 from modules.tools.discovery.owner_only import asks_its_person, is_owner_only, platform_ask
+from services.rooms.ticket_handoff import is_room_handoff_context, room_ticket_asks
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +58,9 @@ def asks_at_the_confirmation_gate(clear: Callable[..., Any]) -> Callable[..., An
             return cleared
         call = _Call(self.db, self.workspace_id, action_name, params, caller_context)
         try:
-            passed = _the_gate(call, cleared, card_subject) if _the_gate_asks(cleared) else cleared
-            return cloud_install_asks(call, passed)  # PRD-270 US-270-14g: a Cloud item's install asks first
+            passed = _the_gate(call, cleared, card_subject) if _the_gate_asks(cleared, caller_context) else cleared
+            passed = cloud_install_asks(call, passed)  # PRD-270 US-270-14g: a Cloud item's install asks first
+            return room_ticket_asks(call, passed)  # PRD-297 US-401: handing a ticket to a room agent asks first
         except Exception:
             logger.exception("[PlatformExecutor] confirmation gate failed for %s — requiring confirmation",
                              action_name)
@@ -66,14 +68,16 @@ def asks_at_the_confirmation_gate(clear: Callable[..., Any]) -> Callable[..., An
     return wrapped
 
 
-def _the_gate_asks(cleared: Any) -> bool:
+def _the_gate_asks(cleared: Any, caller_context: Optional[Dict[str, Any]] = None) -> bool:
     """The call must be confirmed: neither the dial nor the instructing admin's turn skips the card."""
     from modules.tools.discovery.platform_executor import _dial_skips_the_card
 
     action_def = cleared.action_def
-    return bool(action_def and action_def.requires_confirmation
-                and not _dial_skips_the_card(action_def, cleared.full_autonomy)
-                and not cleared.human_directed)
+    dial_skips = (
+        not is_room_handoff_context(caller_context)
+        and _dial_skips_the_card(action_def, cleared.full_autonomy)
+    )
+    return bool(action_def and action_def.requires_confirmation and not dial_skips and not cleared.human_directed)
 
 
 def _the_gate(call: _Call, cleared: Any, card_subject: str) -> Any:

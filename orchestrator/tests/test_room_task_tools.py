@@ -353,8 +353,8 @@ def test_update_with_status_is_refused_as_not_started_here_before_card_or_handle
 
 
 @pytest.mark.parametrize("action, params", [
-    (CREATE, {"title": "Run this", "description": "Now", "agent_id": 7}),
-    (CREATE, {"title": "Run this", "description": "Now", "assigned_agent_name": "Scout"}),
+    # PRD-297 Wave 4: platform_create_task with a valid room-member agent now goes through room_ticket_asks
+    # (tested in test_prd297_w4_room_tickets.py); UPDATE assign/move/status/send_back stay refused whole.
     (UPDATE, {"task_id": 42, "agent_id": 7}),
     (UPDATE, {"task_id": 42, "agent_name": "Scout"}),
     (UPDATE, {"task_id": 42, "status": "in_progress"}),

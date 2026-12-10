@@ -604,9 +604,14 @@ class PlatformActionExecutor:
         context, only the plane's opt-in inheritance applies.
         """
         from core.security.surface import widget_turn
+        from services.rooms.ticket_handoff import is_room_handoff_context
 
         if widget_turn() or in_a_room_turn():  # F155: a widget's visitor never is; PRD-289: in a room, the asker
             return not widget_turn() and asker_is_an_admin(self.db, self.workspace_id, caller_context)
+        if is_room_handoff_context(caller_context):
+            from core.security.driving_user import driver_is_workspace_admin
+
+            return driver_is_workspace_admin(self.db, self.workspace_id, caller_context)
         if full_autonomy:
             return True
         if caller_context is None:
@@ -882,6 +887,7 @@ class PlatformActionExecutor:
             return misconfigured
 
         params = await run_in_threadpool(self._server_params, action_name, params, caller_context, full_autonomy)
+        params = _with_room_handoff_grant(action_name, params, caller_context, cleared.approved_via_grant_id)
         return await self._run_handler(action_name, params, cleared, handler)
 
     def _hierarchy_denial(
@@ -1234,6 +1240,24 @@ def _hierarchy_refusal(
                 )
             ).strip()
         ),
+    }
+
+
+def _with_room_handoff_grant(
+    action_name: str, params: Dict[str, Any], caller_context: Optional[Dict[str, Any]], grant_id: Optional[int],
+) -> Dict[str, Any]:
+    """Strip and inject server-only room-handoff grant markers on ``platform_create_task`` (PRD-297 US-401)."""
+    from services.rooms.ticket_handoff import CREATE_ACTION, GRANT_PARAM, SUPER_ADMIN_PARAM
+
+    if not isinstance(params, dict):
+        return params
+    cleaned = {k: v for k, v in params.items() if k not in (GRANT_PARAM, SUPER_ADMIN_PARAM)}
+    if action_name != CREATE_ACTION or not in_a_room_turn() or grant_id is None:
+        return cleaned
+    return {
+        **cleaned,
+        GRANT_PARAM: grant_id,
+        SUPER_ADMIN_PARAM: _caller_is_super_admin(caller_context),
     }
 
 

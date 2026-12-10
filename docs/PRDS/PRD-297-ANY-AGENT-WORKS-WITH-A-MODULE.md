@@ -232,10 +232,10 @@ Each wave is one or two pull requests, and each can ship alone.
 ### Wave 4 — Work handed on
 
 - **US-401 · M.** As a person in a room, I can confirm a ticket for an agent that the lead proposes, and I am told in the room when its run ends.
-  - [ ] Without the card nothing is assigned. A person who may not create a ticket for an agent is refused.
-  - [ ] A ticket is handed only to an agent that is a member of the room.
-  - [ ] The run reads and writes as that person may, and as nobody else may.
-  - [ ] The limits hold, and nothing is handed on from a run set for later.
+  - [x] Without the card nothing is assigned. A person who may not create a ticket for an agent is refused.
+  - [x] A ticket is handed only to an agent that is a member of the room.
+  - [x] The run reads and writes as that person may, and as nobody else may.
+  - [x] The limits hold, and nothing is handed on from a run set for later.
 
 ### Wave 5 — A room from a ticket
 
