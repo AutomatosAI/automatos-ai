@@ -15,6 +15,10 @@ Its workspaces, by id (``services/product_lifecycle``, decision 25):
   and is purged after ``PRODUCT_CLOSE_GRACE_DAYS`` (7) unless it is restored. Closing it again changes nothing.
 - ``POST /api/products/{product_id}/workspaces/{workspace_id}/restore``: opens it again within the grace (409
   when it isn't closed, 410 when its grace has passed).
+- ``GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret``: ``{"secret": "whsec_…"}``,
+  the secret the workspace's run callbacks are signed with (``services/product_signing_secret``), made on first
+  use; a workspace a product made has no member to read it at ``GET /api/v1/callbacks/signing-secret``. 404, with the body of
+  an unknown workspace, when the workspace is closed. Each read is in the owner workspace's audit log.
 
 The caller is the product's server, with ``Authorization: Bearer <the product's key>`` (``core/models/products``),
 not a signed-in person, so these routes take no workspace context. A wrong key, or a product that doesn't exist,
@@ -111,6 +115,20 @@ def list_workspaces(include_closed: bool = Query(False), limit: int = Query(100,
 
     rows = list_theirs(db, product, include_closed=include_closed, limit=limit, offset=offset)
     return {"workspaces": rows, "limit": limit, "offset": offset}
+
+
+@router.get("/{product_id}/workspaces/{workspace_id}/callback-signing-secret")
+def read_callback_signing_secret(workspace_id: UUID, product: Product = Depends(the_product),
+                                 db: Session = Depends(get_db)) -> Dict[str, str]:
+    """The secret the workspace's run callbacks are signed with (made on first use), for the product's server to
+    check them by; 404, as for an unknown workspace, when the workspace is another's or closed."""
+    from services.product_lifecycle import NotTheirs
+    from services.product_signing_secret import signing_secret_of
+
+    try:
+        return {"secret": signing_secret_of(db, product, workspace_id)}
+    except NotTheirs as exc:
+        raise HTTPException(status_code=404, detail=NOT_THEIRS) from exc
 
 
 @router.delete("/{product_id}/workspaces/{workspace_id}", status_code=202)

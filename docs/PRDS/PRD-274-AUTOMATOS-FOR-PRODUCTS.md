@@ -179,6 +179,17 @@ The product's own routes (`orchestrator/api/products.py`), each called with the 
   names an agent by.
 - `GET /api/products/{product_id}/workspaces` lists the product's workspaces; `DELETE …/{workspace_id}` closes
   one, and `POST …/{workspace_id}/restore` opens it again within its grace (decision 25).
+- `GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret` answers
+  `{"secret": "whsec_…"}`: the secret that workspace's run callbacks are signed with (§8-8), made on first use and
+  the same on every read until it is rotated. A workspace a product made has no member to read it at
+  `GET /api/v1/callbacks/signing-secret`, so without this route its callbacks could not be checked. A workspace
+  that is another product's, or closed, answers 404 with the body of an unknown one. Each read is written to the
+  owner workspace's audit log (`product.workspace_signing_secret_read`), never the secret itself.
+
+Only the product's own key reaches these routes: it is checked against the product's stored hash
+(`services/products.product_for_key`), which no workspace key, public key or session token can match, and none of
+them rides the shared auth dependency (held by `tests/test_p2w2_authz_boundary_sweep.py`). The app-wide per-address
+request limit applies to them, as to any route outside the server-key lane. 404 while `PRODUCTS_ENABLED` is off.
 
 ### 5.2 Headless access: scoped server keys on named routes
 

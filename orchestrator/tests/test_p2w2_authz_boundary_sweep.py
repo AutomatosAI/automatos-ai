@@ -178,6 +178,17 @@ OWN_AUTH_ROUTES = {
     ("POST", "/api/v1/session-tools/mcp"),
 }
 
+# PRD-274 §5.1: the product's own routes that only read. The sweep above classifies mutating routes only,
+# so these are held by their own test below: each is served by api/products.py, on the product's key
+# (``the_product``), and never rides the shared hybrid dependency, so no session, workspace key or
+# public key reaches it. The callback signing secret is one of them.
+PRODUCT_KEY_READ_ROUTES = {
+    ("GET", "/api/products/{product_id}/workspaces"),
+    ("GET", "/api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret"),
+}
+PRODUCT_ROUTES_PREFIX = "/api/products/"
+PRODUCT_ROUTES_MODULE = "api.products"
+
 # (f) Admin-gated in the handler body — the 8 admin-flavoured routers keep
 # their in-handler `caller_is_admin` gates (super-admin-inclusive since S1).
 # Structurally enforced below via the endpoint source.
@@ -560,6 +571,19 @@ def test_classification_sets_have_no_zombie_entries(app_records):
     }.items():
         zombies = set(entries) - app_mut
         assert not zombies, f"{name} lists routes the app does not serve: {sorted(zombies)}"
+
+
+def test_every_product_route_is_on_the_products_key_and_off_the_hybrid_lane(app_records):
+    """PRD-274 §5.1: every route under /api/products/ is classified (own-auth when it changes something,
+    PRODUCT_KEY_READ_ROUTES when it only reads), is served by api/products.py, and never rides the shared
+    hybrid dependency."""
+    served = {(r["method"], r["path"]): r for r in app_records if r["path"].startswith(PRODUCT_ROUTES_PREFIX)}
+    assert PRODUCT_KEY_READ_ROUTES <= set(served), sorted(PRODUCT_KEY_READ_ROUTES - set(served))
+    unclassified = sorted(set(served) - OWN_AUTH_ROUTES - PRODUCT_KEY_READ_ROUTES)
+    assert not unclassified, f"product routes in no classification: {unclassified}"
+    wrong = sorted(key for key, rec in served.items()
+                   if rec["hybrid"] or rec["module"] != PRODUCT_ROUTES_MODULE)
+    assert not wrong, f"product routes off the product's key: {wrong}"
 
 
 def test_obs_tier_mutating_routes_stay_super_admin_locked(app_records):
