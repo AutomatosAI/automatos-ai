@@ -34,11 +34,9 @@ def next_run_note(db, playbook_id) -> str:
 
 
 def _seen_as_a_visitor() -> bool:
-    """A key's turn reads a playbook as a visitor, unless its server key holds playbooks:read (PRD-299 US-103)."""
-    from core.auth.scopes import PLAYBOOKS_READ
-    from core.security.surface import visitor_view
+    from modules.tools.discovery.playbook_run_key_view import seen_as_a_visitor
 
-    return visitor_view(PLAYBOOKS_READ)
+    return seen_as_a_visitor()
 
 
 def _playbook_visitor_view(playbook: Any) -> Dict[str, Any]:

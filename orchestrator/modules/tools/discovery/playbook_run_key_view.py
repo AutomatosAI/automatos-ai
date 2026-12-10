@@ -73,6 +73,14 @@ def _run_seen(run: Mapping[str, Any], asked: Optional[str]) -> Dict[str, Any]:
     return seen
 
 
+def seen_as_a_visitor() -> bool:
+    """A key's turn reads a Playbook as a visitor, unless its server key holds playbooks:read (PRD-299 US-103)."""
+    from core.auth.scopes import PLAYBOOKS_READ
+    from core.security.surface import visitor_view
+
+    return visitor_view(PLAYBOOKS_READ)
+
+
 def run_as_a_key_reads_it(db: Session, workspace_id: Any, result: Any) -> Any:
     """``result`` (platform_get_playbook_execution's answer) as a server key's turn reads it (see the
     module); any other turn's, as it is."""
@@ -91,4 +99,5 @@ def run_as_a_key_reads_it(db: Session, workspace_id: Any, result: Any) -> Any:
     return out
 
 
-__all__ = ["ASKED_THE_OWNER", "DISMISSED_BY_THE_OWNER", "WAITS_FOR_THE_OWNER", "run_as_a_key_reads_it"]
+__all__ = ["ASKED_THE_OWNER", "DISMISSED_BY_THE_OWNER", "WAITS_FOR_THE_OWNER", "run_as_a_key_reads_it",
+           "seen_as_a_visitor"]

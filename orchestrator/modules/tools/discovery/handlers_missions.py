@@ -404,22 +404,19 @@ async def get_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
             "error": t.failure_detail,
         })
 
-    if _a_keys_read():  # PRD-299 US-103: its plan, steps and results; nothing a person keeps
-        return {"success": True, "mission": mission_seen(run, tasks, task_details)}
-    return {
-        "success": True,
-        "mission": {
-            "id": run.id,
-            "goal": run.goal,
-            "state": run.state,
-            "config": run.config,
-            "plan": run.plan,
-            "created_by": run.created_by,
-            "created_at": str(run.created_at) if run.created_at else None,
-            "completed_at": str(run.completed_at) if run.completed_at else None,
-            "tasks": task_details,
-        },
+    # PRD-299 US-103: a key holding missions:read reads its plan, steps and results; nothing a person keeps
+    mission = mission_seen(run, tasks, task_details) if _a_keys_read() else {
+        "id": run.id,
+        "goal": run.goal,
+        "state": run.state,
+        "config": run.config,
+        "plan": run.plan,
+        "created_by": run.created_by,
+        "created_at": str(run.created_at) if run.created_at else None,
+        "completed_at": str(run.completed_at) if run.completed_at else None,
+        "tasks": task_details,
     }
+    return {"success": True, "mission": mission}
 
 
 # ---------------------------------------------------------------------------
