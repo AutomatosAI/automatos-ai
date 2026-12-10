@@ -25,8 +25,10 @@ REVIEW_GATE_DESCRIPTION = (
 # platform_update_playbook_step's order: it moves the step (handlers: playbook_step_gates.steps_with_moved).
 MOVE_STEP_ORDER_DESCRIPTION = (
     "Moves the step: its new 0-based place in the order the steps run (0 puts it first; a place past the "
-    "end puts it last). The other steps keep their order around it and are renumbered, and each review gate "
-    "stays on its step. Not a step's order: review_gate's send_back_to is that. The reply's step_index is "
+    "end puts it last). The other steps keep their sequence around it and every step is numbered again by "
+    "its place, so the orders platform_get_playbook shows change; each review gate stays on its step and "
+    "keeps naming the same step. A review_gate set in the same call names its step by the orders shown "
+    "before the move. Not a step's order: review_gate's send_back_to is that. The reply's step_index is "
     "the step's index after the move."
 )
 REVIEW_GATE_PROPERTIES = {

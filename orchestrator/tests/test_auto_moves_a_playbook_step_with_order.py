@@ -189,6 +189,26 @@ def test_a_move_that_runs_a_gate_before_its_target_is_refused_and_nothing_change
     assert playbook.steps is stored and playbook.steps == snapshot           # the prompt edit is not kept either
 
 
+@pytest.mark.parametrize("orders, step_index, order, gate, said", [
+    ([10, 20, 30], 2, 1, {"send_back_to": 1}, "Step 30's review_gate: send_back_to 1 names no step of this Playbook."),
+    ([1, 2, 3], 1, 2, {"send_back_to": 2},
+     "Step 2's review_gate: send_back_to 2 names this step or a later one; it must name an earlier step."),
+    ([1, 2, 3], 2, 1, {"send_back_to": True},
+     "Step 3's review_gate: send_back_to must be a whole number: the order of the earlier step that redoes the work."),
+], ids=["no-step", "itself", "not-a-number"])
+def test_a_gate_set_with_a_move_that_names_no_other_step_is_refused_as_it_is_without_the_move(
+        shop, orders, step_index, order, gate, said):
+    # The move renumbers the steps, so the order named could then belong to a step the caller never
+    # named: 1 would be PLAN's (no-step), 2 would be REVIEW's (itself), True reads as order 1.
+    playbook = shop.playbook(_ordered(PLAN, WRITE, REVIEW, orders=orders))
+    stored, snapshot = playbook.steps, copy.deepcopy(playbook.steps)
+    refused = {"success": False, "playbook_id": playbook.id, "error": f"{said} Nothing changed."}
+
+    assert _move(shop, playbook, step_index, order, review_gate=gate) == refused
+    assert _move(shop, playbook, step_index, None, review_gate=gate) == refused   # the same edit with no move
+    assert playbook.steps is stored and playbook.steps == snapshot
+
+
 # ── nothing to move, and bad places ─────────────────────────────────────────
 
 @pytest.mark.parametrize("step_index, order", [(1, 1), (2, 2), (2, 7)], ids=["middle", "last", "past-the-end"])
@@ -214,6 +234,16 @@ def test_a_negative_order_is_refused_and_nothing_changes(shop):
     assert reply["error"] == ("order is the step's new 0-based place in the order the steps run (0 puts it first): "
                               "a whole number from 0. Nothing changed.")
     assert playbook.steps == snapshot
+
+
+def test_steps_a_run_could_not_sort_are_not_moved():
+    from modules.tools.discovery.playbook_step_gates import steps_with_moved
+
+    steps = _ordered(PLAN, WRITE, SHIP, orders=[1, "two", 3])
+
+    assert steps_with_moved(steps, 0, 2) == (steps, None, (
+        "The steps could not be put in the order a run takes them (every step must be an object, and every order "
+        "a whole number), so the step was not moved. Nothing changed."))
 
 
 # ── with other edits, and the stored steps ──────────────────────────────────
@@ -251,3 +281,4 @@ def test_the_update_tools_order_says_it_is_a_0_based_place_not_a_steps_order():
 
     assert "0-based place in the order the steps run" in said
     assert "Not a step's order: review_gate's send_back_to is that." in said
+    assert "A review_gate set in the same call names its step by the orders shown before the move." in said

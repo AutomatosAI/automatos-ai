@@ -87,6 +87,31 @@ def test_a_step_put_first_moves_the_gate_with_the_step_it_named(shop):
     assert before[1]["review_gate"] == {"send_back_to": 1}               # the stored dicts are never edited
 
 
+def test_a_new_gate_naming_an_order_no_step_showed_is_refused_though_the_add_renumbers_a_step_to_it(shop):
+    # Orders 1 and 3 (a step was deleted in Studio). The add numbers the steps 1, 2, 3, and 2 would
+    # then be the write step, which the caller never named.
+    playbook = shop.playbook([_step(1, PLAN, order=1), _step(2, WRITE, order=3)])
+
+    reply = _call(shop, "add_playbook_step", playbook_id=playbook.id, prompt_template=REVIEW,
+                  review_gate={"send_back_to": 2})
+
+    assert reply == {"success": False, "error": (
+        "review_gate: send_back_to 2 names no step that runs before the new step, by the orders "
+        "platform_get_playbook shows. No step was added.")}
+    assert [(s["prompt_template"], s["order"]) for s in playbook.steps] == [(PLAN, 1), (WRITE, 3)]
+
+
+def test_a_new_gate_naming_a_shown_order_follows_that_step_through_the_renumbering(shop):
+    playbook = shop.playbook([_step(1, PLAN, order=1), _step(2, WRITE, order=3)])
+
+    reply = _call(shop, "add_playbook_step", playbook_id=playbook.id, prompt_template=REVIEW,
+                  review_gate={"send_back_to": 3})
+
+    assert reply["success"] is True
+    assert [(s["prompt_template"], s["order"]) for s in playbook.steps] == [(PLAN, 1), (WRITE, 2), (REVIEW, 3)]
+    assert playbook.steps[2]["review_gate"] == {"send_back_to": 2}       # the write step, now order 2
+
+
 # ── delete ──────────────────────────────────────────────────────────────────
 
 def test_the_step_a_gate_sends_back_to_is_not_deleted(shop):

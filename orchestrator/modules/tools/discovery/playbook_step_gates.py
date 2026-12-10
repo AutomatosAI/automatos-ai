@@ -39,8 +39,10 @@ Steps = List[Any]
 
 ORDER_IS_A_PLACE = ("order is the step's new 0-based place in the order the steps run (0 puts it first): "
                     "a whole number from 0. Nothing changed.")
-RUN_ORDER_UNKNOWN = ("The steps' orders could not be put in the order a run takes them (each must be a whole "
-                     "number), so the step was not moved. Nothing changed.")
+RUN_ORDER_UNKNOWN = ("The steps could not be put in the order a run takes them (every step must be an object, and "
+                     "every order a whole number), so the step was not moved. Nothing changed.")
+NEW_GATE_NAMES_NO_STEP = ("review_gate: send_back_to {target} names no step that runs before the new step, by the "
+                          "orders platform_get_playbook shows. No step was added.")
 
 
 def _writes_orders(steps: Steps) -> bool:
@@ -81,6 +83,18 @@ def _new_gate_pointed(before: Steps, after: Steps, at: int) -> Steps:
     return pointed
 
 
+def _new_gate_names_nothing(before: Steps, step: Dict[str, Any], at: int) -> Optional[str]:
+    """Why an add is refused though its gate would save: ``send_back_to`` names no
+    step put before the new one, by the orders the caller saw before the add. The
+    add renumbers the steps, and that order could then belong to a step the caller
+    never named (orders 1 and 3, a gate naming 2). Read after
+    ``review_gate_problem``, so the gate is an object naming a whole number."""
+    gate = step.get(REVIEW_GATE_KEY)
+    if not isinstance(gate, dict) or gate.get(SEND_BACK_TO) in shown_orders(before)[:at]:
+        return None
+    return NEW_GATE_NAMES_NO_STEP.format(target=gate.get(SEND_BACK_TO))
+
+
 def gate_given(params: Dict[str, Any]) -> Dict[str, Any]:
     """``{review_gate: ...}`` for a new step when the call gave one; else {}."""
     gate = params.get(REVIEW_GATE_KEY)
@@ -96,7 +110,10 @@ def steps_with_added(steps: Steps, step: Dict[str, Any], position: int) -> Tuple
     renumbered = _numbered(placed, with_orders=_writes_orders(steps))
     added = _new_gate_pointed(steps, gates_following_their_steps(steps, renumbered, lambda n: n if n < at else n + 1), at)
     problem = review_gate_problem(added)
-    return (list(steps), f"{problem} No step was added.") if problem else (added, None)
+    if problem:
+        return list(steps), f"{problem} No step was added."
+    unseen = _new_gate_names_nothing(steps, step, at)
+    return (list(steps), unseen) if unseen else (added, None)
 
 
 def steps_without(steps: Steps, index: int) -> Tuple[Steps, Optional[str]]:
@@ -143,9 +160,14 @@ def shown_orders(steps: Steps) -> List[Any]:
         return [n + 1 for n in range(len(steps))]
 
 
+def _is_whole(value: Any) -> bool:
+    """Whether ``value`` is a whole number (a bool is not one)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _is_place(place: Any) -> bool:
     """Whether ``place`` can be a 0-based place: a whole number from 0."""
-    return isinstance(place, int) and not isinstance(place, bool) and place >= 0
+    return _is_whole(place) and place >= 0
 
 
 def _run_places(steps: Steps) -> Optional[List[int]]:
@@ -162,13 +184,27 @@ def _named_place(steps: Steps, place: int, moving: int, sequence: List[int]) -> 
     """Where in ``steps`` the step the gate at ``place`` sends work back to is, as a
     run finds it. The moving step's gate may have been set in the same call, naming
     a step by the order the caller saw before the move: when no step with that
-    order runs before it, it names the first other step with that order."""
+    order runs before it, it names the first other step with that order. None when
+    it names no step, or is not a whole number (``True`` would match order 1)."""
     target = steps[place][REVIEW_GATE_KEY].get(SEND_BACK_TO)
+    if not _is_whole(target):
+        return None
     found = _target_place(steps, place, target)
     if found is not None or place != moving:
         return found
     orders = run_orders(steps)
     return next((i for i in sequence if i != place and orders[i] == target), None)
+
+
+def _moving_gate_names_nothing(steps: Steps, moving: int, sequence: List[int]) -> Optional[str]:
+    """Why a move is refused before it is tried: the moving step's gate names no
+    other step by the orders the caller saw (no step, the step itself, or not a
+    whole number). The move renumbers the steps, and that order could then belong
+    to a step the caller never named. The reason is the one the same edit gets
+    without a move."""
+    if not isinstance(steps[moving].get(REVIEW_GATE_KEY), dict):
+        return None
+    return None if _named_place(steps, moving, moving, sequence) is not None else steps_problem(steps)
 
 
 def _gate_left_behind(steps: Steps, moving: int, sequence: List[int], new_place: Dict[int, int]) -> Optional[str]:
@@ -217,7 +253,8 @@ def steps_with_moved(steps: Steps, index: int, place: Any) -> Tuple[Steps, Optio
     place from 1; when none did (a Playbook Auto built), none is. Every step's
     ``step_number`` is its place from 1. Every gate stays on its step and keeps
     naming the step it named; a move that would run a gate before that step is
-    refused. New lists and dicts: ``steps`` is never edited.
+    refused, and so is one whose own gate names no other step by the orders seen
+    before the move. New lists and dicts: ``steps`` is never edited.
     """
     if not _is_place(place):
         return list(steps), None, ORDER_IS_A_PLACE
@@ -229,7 +266,8 @@ def steps_with_moved(steps: Steps, index: int, place: Any) -> Tuple[Steps, Optio
     if placed == sequence:
         return list(steps), None, None
     new_place = {i: n for n, i in enumerate(placed)}
-    problem = _gate_left_behind(steps, index, sequence, new_place)
+    problem = (_moving_gate_names_nothing(steps, index, sequence)
+               or _gate_left_behind(steps, index, sequence, new_place))
     if problem:
         return list(steps), None, problem
     moved = _numbered([steps[i] for i in placed], with_orders=any("order" in step for step in steps))
