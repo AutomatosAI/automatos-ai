@@ -89,6 +89,7 @@ from api.admin_credits import router as admin_credits_router  # PRD-265 US-007: 
 from api.admin_products import router as admin_products_router  # PRD-274 W5a: products (admin)
 from api.products import router as products_router  # PRD-274 W5b: a product's own routes, with its key
 from api.rooms import ROOM_HEADERS, router as rooms_router  # PRD-289 W1: rooms, chats with people and agents in them; ROOM_HEADERS, the headers a browser reads
+from api.room_crews import router as room_crews_router  # PRD-297 W3: a room kind's crew per workspace
 from api.rooms_members import router as rooms_members_router  # PRD-289 W1: a room's members, rename, delete
 from api.billing import router as billing_router  # PRD-265 US-008: balance, status, ledger
 from api.billing_manage import router as billing_manage_router  # PRD-265 W2: card, invoices, plan changes in-app
@@ -1175,6 +1176,7 @@ app.include_router(admin_workspaces_router)  # Admin workspace lifecycle
 app.include_router(admin_credits_router)  # PRD-265 US-007: admin credit grants
 app.include_router(admin_products_router)  # PRD-274 W5a: products, created and kept by an admin
 app.include_router(products_router)  # PRD-274 W5b: a product finds or creates its customers' workspaces
+app.include_router(room_crews_router)  # PRD-297 W3: /api/rooms/kinds/{module_id}/{kind_name}/crew
 app.include_router(rooms_router)  # PRD-289 W1: /api/rooms (404 while ROOMS_ENABLED is off)
 app.include_router(rooms_members_router)  # PRD-289 W1: /api/rooms/{room_id} members, leave, rename, delete
 app.include_router(billing_router)  # PRD-265 US-008: balance, status, ledger

@@ -1,5 +1,5 @@
 {
-  "route_count": 1130,
+  "route_count": 1133,
   "routes": [
     {
       "method": "GET",
@@ -2568,6 +2568,18 @@
     {
       "method": "GET",
       "path": "/api/rooms/kinds"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/rooms/kinds/{module_id}/{kind_name}/crew"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/kinds/{module_id}/{kind_name}/crew"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/rooms/kinds/{module_id}/{kind_name}/crew"
     },
     {
       "method": "GET",

@@ -114,13 +114,16 @@ def agent_can_answer(status: Optional[str], configuration: Any) -> bool:
     return status == AGENT_ACTIVE and not agent_is_session(configuration)
 
 
-def _agent_purpose(job_title: Any, description: Any) -> Optional[str]:
+def agent_purpose(job_title: Any, description: Any) -> Optional[str]:
     """What an agent is for (PRD-297 §5.2): its job title if set, else its description, or None."""
     title = job_title.strip() if isinstance(job_title, str) else ""
     if title:
         return title
     desc = description.strip() if isinstance(description, str) else ""
     return desc or None
+
+
+_agent_purpose = agent_purpose
 
 
 def _agent_info(
@@ -187,6 +190,7 @@ __all__ = [
     "active_people",
     "agent_can_answer",
     "agent_is_session",
+    "agent_purpose",
     "asker_may_post",
     "entries_of",
     "names_of",

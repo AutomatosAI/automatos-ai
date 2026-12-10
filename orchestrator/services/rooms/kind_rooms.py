@@ -16,13 +16,13 @@ A person makes the room: the route refuses any caller that is no person, and not
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, List, Sequence, Set, Tuple
+from typing import Any, List, Optional, Sequence, Set, Tuple
 
 from config import config
 from core.models.core import Chat
 from core.models.rooms import MEMBER_ROLE_MEMBER, MENTION_AGENT
 from services.rooms import manage
-from services.rooms.kinds import KindAgent, LeftOut, is_core_kind, kind_agents, kind_of
+from services.rooms.kinds import KindAgent, LeftOut, is_core_kind, kind_agents, kind_of, resolve_agent_ids
 
 ROOM_FULL = "The room holds at most {limit} {what}."
 
@@ -35,15 +35,40 @@ class MadeRoom:
     left_out: Tuple[LeftOut, ...] = ()
 
 
-def make_room(db: Any, *, workspace_id: Any, creator_id: int, title: str, room_kind: str,
-              members: Sequence[manage.NewMember]) -> MadeRoom:
+def make_room(
+    db: Any,
+    *,
+    workspace_id: Any,
+    creator_id: int,
+    title: str,
+    room_kind: str,
+    members: Sequence[manage.NewMember],
+    agent_ids: Optional[Sequence[int]] = None,
+    include_auto: Optional[bool] = None,
+) -> MadeRoom:
     """The room, made and committed (module docstring). ``KindRefused`` for a module's kind that cannot be made now;
-    ``JoinRefused`` / ``MemberRefused`` / ``RoomNotSaved`` as ``manage.create_room``; nothing is written then."""
+    ``JoinRefused`` / ``MemberRefused`` / ``RoomNotSaved`` as ``manage.create_room``; nothing is written then.
+
+    When ``agent_ids`` (or ``include_auto``) is provided for a module kind (PRD-297 §5.6, US-302), those agents
+    override the kind's saved/suggested crew for this room alone without mutating ``workspace_room_kind_crews``.
+    """
     if is_core_kind(room_kind):
         return MadeRoom(room=manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
                                                 room_kind=room_kind, members=members))
     kind = kind_of(db, workspace_id, room_kind)
-    found = kind_agents(db, workspace_id, kind)
+    if agent_ids is not None:
+        if include_auto is None:
+            from services.rooms.crews import crew_row
+
+            saved = crew_row(db, workspace_id, kind.kind)
+            effective_auto = bool(saved.include_auto) if saved is not None else bool(kind.auto)
+        else:
+            effective_auto = bool(include_auto)
+        found = resolve_agent_ids(db, workspace_id, agent_ids, include_auto=effective_auto)
+    elif include_auto is not None:
+        found = kind_agents(db, workspace_id, kind, include_auto_override=include_auto)
+    else:
+        found = kind_agents(db, workspace_id, kind)
     joining, full = _within_limits(found.agents, members, creator_id)
     added = [manage.NewMember(kind=MENTION_AGENT, id=agent.id, role=MEMBER_ROLE_MEMBER) for agent in joining]
     room = manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,

@@ -11,10 +11,13 @@ import type {
   MemberType,
   NewRoomMember,
   Room,
+  RoomKindCrewDetail,
   RoomKindOption,
   RoomMessagesPage,
   RoomSearchResult,
   RoomSummary,
+  UpdateRoomKindCrewInput,
+  UpdateRoomKindCrewResult,
 } from './types'
 
 export const ROOMS_PATH = '/api/rooms'
@@ -55,13 +58,44 @@ export function getRoomMessages(roomId: string, before: string | null = null): P
 }
 
 export function createRoom(input: CreateRoomInput): Promise<CreatedRoom> {
-  return apiClient.post<CreatedRoom>(ROOMS_PATH, { title: input.title, roomKind: input.roomKind, members: input.members })
+  const body: Record<string, unknown> = {
+    title: input.title,
+    roomKind: input.roomKind,
+    members: input.members,
+  }
+  if (input.agentIds !== undefined) body.agentIds = input.agentIds
+  if (input.includeAuto !== undefined) body.includeAuto = input.includeAuto
+  return apiClient.post<CreatedRoom>(ROOMS_PATH, body)
 }
 
-/** PRD-290 §5.4 — the kinds a room can be made of here: core's, then those of the modules on in the workspace. */
+/** PRD-290 §5.4 / PRD-297 §5.6 — the kinds a room can be made of here: core's, then those of the modules on in the workspace. */
 export async function listRoomKinds(): Promise<readonly RoomKindOption[]> {
   const answer = await apiClient.get<{ kinds: RoomKindOption[] }>(`${ROOMS_PATH}/kinds`)
   return answer?.kinds ?? []
+}
+
+/** PRD-297 §5.6 — path for reading, saving, or resetting a room kind's workspace crew. */
+export function roomKindCrewPath(moduleId: string, kindName: string): string {
+  return `${ROOMS_PATH}/kinds/${encodeURIComponent(moduleId)}/${encodeURIComponent(kindName)}/crew`
+}
+
+/** PRD-297 US-301 — read the workspace's crew and module suggestion for one room kind. */
+export function getRoomKindCrew(moduleId: string, kindName: string): Promise<RoomKindCrewDetail> {
+  return apiClient.get<RoomKindCrewDetail>(roomKindCrewPath(moduleId, kindName))
+}
+
+/** PRD-297 US-301 (D2/D4) — save the workspace's crew for one room kind (grants module access in the same step). */
+export function updateRoomKindCrew(
+  moduleId: string,
+  kindName: string,
+  input: UpdateRoomKindCrewInput,
+): Promise<UpdateRoomKindCrewResult> {
+  return apiClient.put<UpdateRoomKindCrewResult>(roomKindCrewPath(moduleId, kindName), input)
+}
+
+/** PRD-297 US-301 — reset the workspace's crew for one room kind back to the module's suggestion. */
+export function resetRoomKindCrew(moduleId: string, kindName: string): Promise<RoomKindCrewDetail> {
+  return apiClient.delete<RoomKindCrewDetail>(roomKindCrewPath(moduleId, kindName))
 }
 
 export function renameRoom(roomId: string, title: string): Promise<Room> {

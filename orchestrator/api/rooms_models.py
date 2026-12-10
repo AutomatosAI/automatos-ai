@@ -77,6 +77,15 @@ class NewMemberRequest(MemberRef):
     role: str = MEMBER_ROLE_MEMBER
 
 
+def _check_positive_ids(values: Optional[List[int]]) -> Optional[List[int]]:
+    if values is None:
+        return None
+    for value in values:
+        if isinstance(value, bool) or value <= 0 or value > ID_MAX:
+            raise ValueError(f"Each agent id must be between 1 and {ID_MAX}.")
+    return values
+
+
 class CreateRoomRequest(BaseModel):
     """``POST /api/rooms``."""
 
@@ -85,6 +94,10 @@ class CreateRoomRequest(BaseModel):
     title: str = Field(..., max_length=TITLE_MAX)
     room_kind: str = Field(ROOM_KIND_CHANNEL, validation_alias=AliasChoices("roomKind", "room_kind"))
     members: List[NewMemberRequest] = Field(default_factory=list, max_length=MEMBERS_IN_ONE_REQUEST_MAX)
+    agent_ids: Optional[List[int]] = Field(
+        None, validation_alias=AliasChoices("agentIds", "agent_ids"), max_length=MEMBERS_IN_ONE_REQUEST_MAX
+    )
+    include_auto: Optional[bool] = Field(None, validation_alias=AliasChoices("includeAuto", "include_auto"))
 
     @field_validator("title")
     @classmethod
@@ -97,6 +110,32 @@ class CreateRoomRequest(BaseModel):
         if value not in CORE_ROOM_KINDS and split_kind(value) is None:
             raise ValueError(UNKNOWN_ROOM_KIND)
         return value
+
+    @field_validator("agent_ids")
+    @classmethod
+    def _valid_agent_ids(cls, value: Optional[List[int]]) -> Optional[List[int]]:
+        return _check_positive_ids(value)
+
+
+class SetRoomKindCrewRequest(BaseModel):
+    """``PUT /api/rooms/kinds/{module_id}/{kind_name}/crew`` (PRD-297 Wave 3, US-301)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_ids: List[int] = Field(
+        default_factory=list, validation_alias=AliasChoices("agentIds", "agent_ids"), max_length=MEMBERS_IN_ONE_REQUEST_MAX
+    )
+    include_auto: bool = Field(True, validation_alias=AliasChoices("includeAuto", "include_auto"))
+    revoke_module_agent_ids: List[int] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("revokeModuleAgentIds", "revoke_module_agent_ids"),
+        max_length=MEMBERS_IN_ONE_REQUEST_MAX,
+    )
+
+    @field_validator("agent_ids", "revoke_module_agent_ids")
+    @classmethod
+    def _valid_ids(cls, value: List[int]) -> List[int]:
+        return _check_positive_ids(value) or []
 
 
 class AddMemberRequest(NewMemberRequest):
@@ -194,5 +233,6 @@ __all__ = [
     "PostMessageRequest",
     "RenameRoomRequest",
     "RoomTextPart",
+    "SetRoomKindCrewRequest",
     "TITLE_MAX",
 ]

@@ -22,11 +22,11 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
-from core.models.rooms import CORE_ROOM_KINDS, ROOM_KIND_CHANNEL, ROOM_KIND_STANDUP
+from core.models.rooms import CORE_ROOM_KINDS, ROOM_KIND_CHANNEL, ROOM_KIND_STANDUP, WorkspaceRoomKindCrew
 from services.module_host.errors import ManifestRefused
 from services.module_host.room_kinds import KIND_SEPARATOR, RoomKind, split_kind, stored_room_kinds
 from services.rooms.eligibility import JoinRefused, check_agent
@@ -41,7 +41,9 @@ MODULE_OFF = ("Rooms of the kind {kind} come from the module {module}, which is 
               "workspace manager can switch it on in Settings > Modules.")
 NO_SUCH_KIND = "The module {module} has no room kind {name}."
 NOT_HERE = "This workspace has no copy of that agent. Switch its module on again to bring it."
+AGENT_REMOVED = "That agent is no longer in this workspace."
 AUTO_NOT_HERE = "Auto is not set up in this workspace yet."
+_UNSET: Any = object()
 
 
 class KindRefused(ValueError):
@@ -98,10 +100,23 @@ def kinds_on(db: Session, workspace_id: Any) -> Tuple[RoomKind, ...]:
 
 
 def offered_kinds(db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
-    """Core's kinds, then the kinds of the modules on in the workspace, as the Rooms page offers them."""
+    """Core's kinds, then the kinds of the modules on in the workspace, as the Rooms page offers them.
+
+    Each module kind includes its effective ``crew`` (``[{id, name, purpose, is_auto}]``), ``is_custom_crew``, and
+    ``suggestion_changed`` (PRD-297 §5.6, US-301/US-302).
+    """
+    from services.rooms.crews import crew_rows_for_workspace, kind_crew_preview
+
     core = [{"name": kind, "label": CORE_KIND_LABELS[kind], "module": None, "auto": False, "agents": 0}
             for kind in CORE_ROOM_KINDS]
-    return core + [kind.view() for kind in kinds_on(db, workspace_id)]
+    module_kinds = kinds_on(db, workspace_id)
+    if not module_kinds:
+        return core
+    rows = crew_rows_for_workspace(db, workspace_id)
+    return core + [
+        {**kind.view(), **kind_crew_preview(db, workspace_id, kind, row=rows.get(kind.kind))}
+        for kind in module_kinds
+    ]
 
 
 def kind_of(db: Session, workspace_id: Any, kind: str) -> RoomKind:
@@ -181,18 +196,72 @@ def _stored_kind(db: Session, module_id: str, name: str) -> Optional[RoomKind]:
     return found
 
 
-def kind_agents(db: Session, workspace_id: Any, kind: RoomKind) -> KindAgents:
-    """The agents ``kind`` adds in the workspace (module docstring), and those it leaves out with the reason."""
+def resolve_agent_ids(
+    db: Session,
+    workspace_id: Any,
+    agent_ids: Sequence[int],
+    *,
+    include_auto: bool = False,
+) -> KindAgents:
+    """Resolve explicit workspace ``agent_ids`` (plus optional Auto) through the same eligibility and pause checks."""
+    from core.models.core import Agent
+
+    workspace = _workspace_uuid(workspace_id)
+    unique_ids = list(dict.fromkeys(int(aid) for aid in agent_ids))
+    rows = (
+        db.query(Agent).filter(Agent.id.in_(unique_ids), Agent.workspace_id == workspace).all()
+        if unique_ids
+        else []
+    )
+    by_id = {int(row.id): row for row in rows}
+    candidates: List[Tuple[str, Any]] = []
+    seen_ids = set()
+    for aid in unique_ids:
+        agent = by_id.get(aid)
+        if agent is not None:
+            seen_ids.add(int(agent.id))
+            candidates.append((agent.name, agent))
+        else:
+            candidates.append((f"Agent #{aid}", None))
+    if include_auto:
+        auto = _auto(db, workspace)
+        if auto is None or int(auto.id) not in seen_ids:
+            candidates.append((AUTO_NAME, auto))
+    return _sorted(db, workspace, candidates, missing_reason=AGENT_REMOVED)
+
+
+def kind_agents(
+    db: Session,
+    workspace_id: Any,
+    kind: RoomKind,
+    *,
+    crew_row: Any = _UNSET,
+    include_auto_override: Optional[bool] = None,
+) -> KindAgents:
+    """The agents ``kind`` adds in the workspace (PRD-297 §5.6: workspace crew if set, else suggested crew),
+    and those left out with the reason."""
     from services.marketplace_bundles.module_items import source_agents
 
     workspace = _workspace_uuid(workspace_id)
+    saved = (
+        db.query(WorkspaceRoomKindCrew)
+        .filter(WorkspaceRoomKindCrew.workspace_id == workspace, WorkspaceRoomKindCrew.room_kind == kind.kind)
+        .first()
+        if crew_row is _UNSET
+        else crew_row
+    )
+    if saved is not None:
+        use_auto = bool(saved.include_auto) if include_auto_override is None else bool(include_auto_override)
+        return resolve_agent_ids(db, workspace, saved.agent_ids or (), include_auto=use_auto)
+
     sources = source_agents(db, kind.module_id)
     candidates: List[Tuple[str, Any]] = []
     for external_id in kind.agents:
         source = sources.get(external_id)
         copy = _workspace_copy(db, workspace, source) if source is not None else None
         candidates.append((source.name if source is not None else external_id, copy))
-    if kind.auto:
+    use_auto = kind.auto if include_auto_override is None else bool(include_auto_override)
+    if use_auto:
         candidates.append((AUTO_NAME, _auto(db, workspace)))
     return _sorted(db, workspace, candidates)
 
@@ -213,12 +282,18 @@ def _auto(db: Session, workspace: uuid.UUID) -> Any:
     return auto_row(db, workspace)
 
 
-def _sorted(db: Session, workspace: uuid.UUID, candidates: List[Tuple[str, Any]]) -> KindAgents:
+def _sorted(
+    db: Session,
+    workspace: uuid.UUID,
+    candidates: List[Tuple[str, Any]],
+    *,
+    missing_reason: str = NOT_HERE,
+) -> KindAgents:
     """Each candidate that may join, and each one left out with the reason."""
     agents: List[KindAgent] = []
     left_out: List[LeftOut] = []
     for name, agent in candidates:
-        reason = _why_not(db, workspace, name, agent)
+        reason = _why_not(db, workspace, name, agent, missing_reason=missing_reason)
         if reason is None:
             agents.append(KindAgent(id=int(agent.id), name=agent.name))
         else:
@@ -226,12 +301,19 @@ def _sorted(db: Session, workspace: uuid.UUID, candidates: List[Tuple[str, Any]]
     return KindAgents(agents=tuple(agents), left_out=tuple(left_out))
 
 
-def _why_not(db: Session, workspace: uuid.UUID, name: str, agent: Any) -> Any:
+def _why_not(
+    db: Session,
+    workspace: uuid.UUID,
+    name: str,
+    agent: Any,
+    *,
+    missing_reason: str = NOT_HERE,
+) -> Any:
     """Why ``agent`` may not join a room of the workspace; None when it may."""
     from services.module_host.module_paused import agent_pause_refusal
 
     if agent is None:
-        return AUTO_NOT_HERE if name == AUTO_NAME else NOT_HERE
+        return AUTO_NOT_HERE if name == AUTO_NAME else missing_reason
     paused = agent_pause_refusal(db, agent)
     if paused is not None:
         return paused
@@ -243,7 +325,7 @@ def _why_not(db: Session, workspace: uuid.UUID, name: str, agent: Any) -> Any:
 
 
 __all__ = [
-    "CORE_KIND_LABELS", "KindAgent", "KindAgents", "KindRefused", "LeftOut", "MODULE_OFF", "NOT_HERE", "NO_SUCH_KIND",
-    "is_core_kind", "kind_agents", "kind_heading", "kind_label", "kind_labels", "kind_of", "kinds_on",
-    "offered_kinds",
+    "AGENT_REMOVED", "AUTO_NAME", "CORE_KIND_LABELS", "KindAgent", "KindAgents", "KindRefused", "LeftOut",
+    "MODULE_OFF", "NOT_HERE", "NO_SUCH_KIND", "is_core_kind", "kind_agents", "kind_heading", "kind_label",
+    "kind_labels", "kind_of", "kinds_on", "offered_kinds", "resolve_agent_ids",
 ]

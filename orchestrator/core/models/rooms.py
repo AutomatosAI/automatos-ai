@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import declared_attr
 
@@ -167,6 +167,39 @@ class ChatMember(Base):
     )
 
 
+# workspace_room_kind_crews (PRD-297 Wave 3, §5.6, US-301)
+CREW_WORKSPACE_KIND_UQ = "uq_workspace_room_kind_crews_ws_kind"
+CREW_WORKSPACE_INDEX = "ix_workspace_room_kind_crews_workspace"
+
+
+class WorkspaceRoomKindCrew(Base):
+    """A workspace's chosen crew for one module room kind (PRD-297 §5.6, US-301).
+
+    One row per ``(workspace_id, room_kind)``. When absent, a new room of the kind gets the module's suggested crew.
+    ``suggested_agents`` and ``suggested_auto`` snapshot what the module suggested when the workspace saved its crew,
+    so a newer package can flag that the suggestion changed without overwriting the workspace's choice.
+    """
+
+    __tablename__ = "workspace_room_kind_crews"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    room_kind = Column(String(ROOM_KIND_MAX), nullable=False)
+    agent_ids = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    include_auto = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    suggested_agents = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    suggested_auto = Column(Boolean, nullable=True)
+    updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "room_kind", name=CREW_WORKSPACE_KIND_UQ),
+        Index(CREW_WORKSPACE_INDEX, "workspace_id"),
+        {"extend_existing": True},
+    )
+
+
 __all__ = [
     "ACTIVE_AGENT_INDEX",
     "ACTIVE_PERSON_INDEX",
@@ -181,6 +214,8 @@ __all__ = [
     "CHAT_KIND_ROOM",
     "CHAT_KIND_USER",
     "CORE_ROOM_KINDS",
+    "CREW_WORKSPACE_INDEX",
+    "CREW_WORKSPACE_KIND_UQ",
     "ChatMember",
     "MEMBER_AGENT_INDEX",
     "MEMBER_ROLES",
@@ -203,6 +238,7 @@ __all__ = [
     "ROOM_MEMBERS_INDEX",
     "RoomChatColumns",
     "RoomMessageColumns",
+    "WorkspaceRoomKindCrew",
     "room_chat_table_args",
     "room_message_table_args",
 ]
