@@ -17,6 +17,14 @@ that runs later, outside the turn (a mission's tasks on the coordinator tick,
 a playbook's steps), carries the turn's origin on its config (stamp_origin)
 and runs under it again (origin_surface); a retry or rerun of that work
 carries it on (origin_of).
+
+PRD-299: a server key's turn is the second surface a key makes (SERVER_KEY).
+It is made for nobody as a widget turn is: every gate that answers who a turn
+is made for, and what standing it has, reads keyed_turn(), so a server key's
+turn is never an admin, a super admin, autonomous or the person whose
+instruction approves a card. It carries its key's scopes, which decide what it
+may call at all (core.security.server_key_scopes). widget_team() and
+widget_agent_lock() answer None on it, and the origin stamp stays the widget's.
 """
 from __future__ import annotations
 
@@ -25,6 +33,7 @@ from contextvars import ContextVar
 from typing import Any, Dict, FrozenSet, Iterable, Iterator, Mapping, NamedTuple, Optional
 
 WIDGET = "widget"
+SERVER_KEY = "server_key"
 ORIGIN_SURFACE = "origin_surface"
 ORIGIN_SCOPES = "origin_scopes"
 ORIGIN_TEAM = "origin_team"
@@ -53,6 +62,24 @@ def widget_scopes() -> FrozenSet[str]:
     return turn.scopes if turn.surface == WIDGET else frozenset()
 
 
+def server_key_turn() -> bool:
+    """The current turn is a server key's (PRD-299)."""
+    return _surface_var.get().surface == SERVER_KEY
+
+
+def server_key_scopes() -> FrozenSet[str]:
+    """The server key's scopes on a server key's turn; empty on any other turn."""
+    turn = _surface_var.get()
+    return turn.scopes if turn.surface == SERVER_KEY else frozenset()
+
+
+def keyed_turn() -> bool:
+    """The current turn is a key's, a widget visitor's or a server key's, and so
+    made for nobody. It reads the two predicates by name, so a test that stands
+    in for one of them stands in for this as well."""
+    return widget_turn() or server_key_turn()
+
+
 def widget_team() -> Optional[str]:
     """The widget key's team lock on a widget turn; None on any other turn or
     for a key without one."""
@@ -71,7 +98,8 @@ def widget_agent_lock() -> Optional[int]:
 def turn_surface(surface: Optional[str], scopes: Iterable[str] = (), team: Optional[str] = None,
                  agent_lock: Optional[int] = None) -> Iterator[None]:
     """Mark every tool call made inside the block with ``surface`` and, on a
-    widget turn, its key's ``scopes``, team lock and agent lock."""
+    key's turn, its key's ``scopes``; on a widget turn also its team lock and
+    agent lock."""
     from core.team_access import normalize_team
 
     lock = normalize_team(team) if team and team.strip() else None
