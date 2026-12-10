@@ -119,6 +119,8 @@ ADMIN_ONLY = {
     "platform_change_module_page",
     # PRD-287 US-501: the key card, as REST (POST /api/keys is workspace:manage).
     "platform_show_key_card",
+    # PRD-300 US-113: making or saving a dashboard, as the dashboard routes (workspace:manage).
+    "platform_save_dashboard",
 }
 
 

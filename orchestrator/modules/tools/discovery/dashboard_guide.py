@@ -1,0 +1,130 @@
+"""PRD-300 §5.9 (US-113): what Auto is given to compose a dashboard, beside the catalogue: the rules of feeds and
+shapes in sentences, and one worked example.
+
+``WORKED_EXAMPLE`` is a complete dashboard document: a ``Stat``, a ``Chart`` and a ``Table``, fed by one tool feed
+(a shop's orders, run on a timer) and one automatos feed (core's board, read when the page is opened). The ``Stat``
+and the ``Table`` read the same tool feed: a ``table`` shape gives the rows and how many there are in all.
+``tests/test_prd300_w1_auto_dashboard_tools.py`` holds it to ``checked_page(kind=DASHBOARD)`` and
+``checked_feeds``, so the example Auto learns from can never go stale. Its app and action are generic names, as
+the sources list gives a connected app's: an example, never a real connection.
+
+``feed_rules()`` reads ``config.DASHBOARD_FEED_MIN_SECONDS`` when it is called, so a changed setting is what Auto
+reads. Every word list in it comes from the code that applies it.
+"""
+from __future__ import annotations
+
+import copy
+from types import MappingProxyType
+from typing import Any, Dict, List, Mapping
+
+from config import config
+from services.a2ui_pages.catalogue import A2UI_VERSION, CATALOG_ID, FEEDS_EXTENSION, FEEDS_MAX, FEEDS_ROOT
+from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS
+from services.dashboards.feeds.read_rule import CHANGE_VERBS, READ_WORDS
+from services.dashboards.shapes.buckets import BUCKETS
+from services.dashboards.shapes.check import SHAPE_KINDS
+from services.dashboards.shapes.check_parts import AGGREGATES, LIMIT_MAX, LIMIT_MIN
+from services.dashboards.shapes.check_where import WHERE_MAX
+from services.dashboards.shapes.times import TIME_FORMATS, TIME_WORDS
+
+EXAMPLE_APP = "SHOP"
+EXAMPLE_ACTION = "SHOP_LIST_ORDERS"
+
+_ORDERS_FEED: Mapping[str, Any] = MappingProxyType({
+    "source": {"kind": "tool", "app": EXAMPLE_APP, "action": EXAMPLE_ACTION,
+               "params": {"created_at_min": {"time": "start_of_week"}}},
+    "every": EVERY_DEFAULT_SECONDS,
+    "shape": {"kind": "table", "rows": "/orders",
+              "columns": [{"key": "number", "field": "/number"}, {"key": "total", "field": "/total_price"},
+                          {"key": "placed", "field": "/created_at"}],
+              "sort": {"by": "placed", "order": "desc"}, "limit": 10},
+})
+_TASKS_FEED: Mapping[str, Any] = MappingProxyType({
+    "source": {"kind": "automatos", "read": "board.stats", "params": {"period": "7d"}},
+    "shape": {"kind": "series", "rows": "/columns", "x": {"field": "/status"}, "y": {"agg": "sum", "field": "/count"}},
+})
+_COMPONENTS = (
+    {"id": "root", "component": "Stack", "children": ["title", "intro", "figures", "latest"]},
+    {"id": "title", "component": "Heading", "text": "Orders and tasks this week"},
+    {"id": "intro", "component": "Text",
+     "text": "Orders come from the shop's connected app every hour. Tasks are read from the board when the page "
+             "is opened."},
+    {"id": "figures", "component": "Columns", "children": ["orders_count", "tasks_chart"]},
+    {"id": "orders_count", "component": "Stat", "label": "Orders since Monday",
+     "value": {"@path": "/feeds/orders/data/total"}, "format": {"style": "number", "digits": 0}, "feed": "orders"},
+    {"id": "tasks_chart", "component": "Chart", "label": "Tasks by status", "kind": "bar",
+     "series": [{"label": "Tasks", "points": {"@path": "/feeds/tasks/data/points"}}], "feed": "tasks"},
+    {"id": "latest", "component": "Table", "label": "Latest orders",
+     "columns": [{"key": "number", "label": "Order"},
+                 {"key": "total", "label": "Total", "format": {"style": "currency", "currency": "EUR", "digits": 2}},
+                 {"key": "placed", "label": "Placed"}],
+     "rows": {"@path": "/feeds/orders/data/rows"}, "limit": 10, "feed": "orders"},
+)
+
+
+def worked_example() -> Dict[str, Any]:
+    """The worked example (module docstring): one A2UI createSurface message with its feeds. A new dict on every
+    call, so nothing a caller does to it changes the next one."""
+    return {"version": A2UI_VERSION, "createSurface": {
+        "catalogId": CATALOG_ID,
+        "components": copy.deepcopy(list(_COMPONENTS)),
+        "metadata": {"extensions": {FEEDS_EXTENSION: {"orders": copy.deepcopy(dict(_ORDERS_FEED)),
+                                                      "tasks": copy.deepcopy(dict(_TASKS_FEED))}}},
+    }}
+
+
+def _words(values: Any) -> str:
+    """The values of a word list, in order for a set, as one comma-separated text."""
+    return ", ".join(sorted(values) if isinstance(values, (set, frozenset)) else values)
+
+
+def _source_rules() -> List[str]:
+    """The sentences on feeds and their sources."""
+    return [
+        f"Feeds fill the tiles. A dashboard declares its feeds in metadata.extensions.{FEEDS_EXTENSION}: at most "
+        f"{FEEDS_MAX}, each {{source, shape, every?}} under a key (a lower-case letter, then up to 31 lower-case "
+        "letters, digits or underscores).",
+        "A source is one of three kinds. {\"kind\": \"automatos\", \"read\", \"params\"?}: one of core's named reads, "
+        "its params text values from the read's own list. {\"kind\": \"module\", \"module\", \"type\", \"where\"?}: "
+        "the records of a module's record type. {\"kind\": \"tool\", \"app\", \"action\", \"params\"?}: a read "
+        "action of a connected app. Name only what platform_list_dashboard_sources lists.",
+        "Core's reads and a module's records are read when the page is opened, as the person who opens it. A tool "
+        f"feed runs on a timer: every is its interval in seconds, {int(config.DASHBOARD_FEED_MIN_SECONDS)} to "
+        f"{EVERY_MAX_SECONDS}, {EVERY_DEFAULT_SECONDS} when left out. Only a tool feed has every.",
+        f"A tool feed's action only reads: its name holds a read word ({_words(READ_WORDS)}) and none of these: "
+        f"{_words(CHANGE_VERBS)}. Its params fit the action's input schema.",
+        f"A parameter may be a time word: {{\"time\": one of {_words(TIME_WORDS)}, \"offset_days\"?: a whole "
+        f"number, \"as\"?: one of {_words(TIME_FORMATS)}}}. It is worked out at each run, in UTC; a week starts on "
+        "Monday.",
+    ]
+
+
+def _shape_rules() -> List[str]:
+    """The sentences on shapes and on binding a tile to a feed's data."""
+    return [
+        f"A shape turns the answer into the small data a tile binds to. Its kind is one of {_words(SHAPE_KINDS)}. "
+        "rows is a JSON Pointer to a list in the answer; field, by and x.field are JSON Pointers inside one row.",
+        "value {field} gives {value}. count {rows, where?, compare?} gives {value}. sum, avg, min and max {rows, "
+        "field, where?, compare?} give {value}. With compare {field, bucket}, they give {value, previous, change}: "
+        "this bucket against the one before.",
+        f"series {{rows, x: {{field, bucket?}}, y: {{agg, field?}}, where?}} gives {{points: [{{x, y}}]}}. top "
+        f"{{rows, by, y: {{agg, field?}}, limit, where?}} gives {{rows: [{{key, value}}]}}, largest first. table "
+        f"{{rows, columns: [{{key, field}}], sort?: {{by: a column's key, order: asc or desc}}, limit, where?}} "
+        f"gives {{rows, total}}. A bucket is one of {_words(BUCKETS)}; an agg one of {_words(AGGREGATES)} (every agg "
+        f"but count needs a field); a limit is {LIMIT_MIN} to {LIMIT_MAX}.",
+        f"where is a list of at most {WHERE_MAX} tests, each {{field, and one of: is a value, after a time word, "
+        "before a time word}}.",
+        f"A tile binds to its feed's shaped data under /{FEEDS_ROOT}/<key>/data/: a Stat's value to .../data/value "
+        "(or .../data/total of a table), its change to .../data/change, a Chart series' points to .../data/points, "
+        "a Table's rows to .../data/rows. Set the tile's feed to the same key.",
+        "Try each feed with platform_try_dashboard_feed before saving: it answers the outline of what came back and "
+        "of the shaped data, never a value. Change the shape until the shaped data has what the tile binds to.",
+    ]
+
+
+def feed_rules() -> List[str]:
+    """The rules of feeds and shapes, in sentences, for Auto (module docstring). A new list on every call."""
+    return _source_rules() + _shape_rules()
+
+
+__all__ = ["EXAMPLE_ACTION", "EXAMPLE_APP", "feed_rules", "worked_example"]
