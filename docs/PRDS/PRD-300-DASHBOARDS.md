@@ -1,6 +1,6 @@
 # PRD-300: Dashboards you describe — pages in A2UI 1.0, and tiles fed by the tools a workspace has connected
 
-**Status:** Draft for review, 10 Dec 2026. Nothing is built. Decisions G1 to G5 (§8) are the owner's, given on 10 Dec 2026. Decisions D1 to D15 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Status:** Wave 1 (the server side: stories US-101 to US-114) is built in the pull request that adds this file, off by default (`DASHBOARDS_ENABLED`). None of it was run before that pull request's CI. The screens and the move of a module's pages to A2UI are Wave 2. Where the build differs from the design below, §11 says how and why. Decisions G1 to G5 (§8) are the owner's, given on 10 Dec 2026. Decisions D1 to D15 each carry a recommendation, and the recommendation stands unless the owner changes it.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 9e2a4ed4f`, read on 10 Dec 2026. Also read: the A2UI project (`a2ui-project/a2ui`, Apache-2.0) at its tag `python/a2ui-core/v0.9.0` and at `bc32224`: the 1.0 specification, the basic catalog and the Python and TypeScript libraries.
 **Labels:** **[T]** read in code at `9e2a4ed4f`; **[A]** read in the A2UI repository; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -407,3 +407,21 @@ No permission key is added or changed. No money is spent: a Composio call is not
 - **Whether each of core's named reads can be called outside its route** as §5.5 intends.
 - **How well a name tells a read from a change.** An action named like a read that changes something would pass. Manager-only authoring and, where the edition asks, a second manager's approval are the other two checks.
 - **The app stores' rule on a screen drawn from a document.** It follows the phone skin's own reasoning and was not checked against the stores' text.
+
+---
+
+## 11. Built differently
+
+Where Wave 1 was built otherwise than the design above, and the build stands. Each line says what and why.
+
+- **A container's `children` is an array of `ComponentId` references, not A2UI's `ChildList`.** The Format builder chose it because `ChildList` also admits a template, and a stored page lists its children by id. It stands for Wave 1. A2UI's guide for catalog authors says a list of children uses `ChildList`; the A2UI Python library recognises an array of `ComponentId` references as a child list as well (`catalog/reference_map.py`, "An array of ComponentId (or ChildList) refs declared directly"), so its integrity checks run. A page document is the same either way, so the catalog can change to `ChildList` later without touching a stored page. It is looked at again when the renderer for Studio is chosen.
+- **An outline hides keys that look like data.** An object with a key that is not a field name's form becomes a count and the outline of one value (the Shapes builder's `KEY_FORM` rule). It stands: it is what keeps a name or an address used as a key away from a model.
+- **`agent_reports` takes no parameters** as a named read: it always reads the most recent reports across the workspace, since its route's `agent_ids` is free text and a read's parameters are closed lists. It stands.
+- **Making a dashboard writes one audit row, "made",** naming its first version and whether it waits, not a second "version saved" row (§5.4): one act, one row.
+- **`described_as` is at most 2,000 characters** (§5.4 gives no cap): as long as a page's `Text` may be.
+- **Through the service, a change of a dashboard the caller may not change answers 404**, the same as one they may not open, so nobody learns a dashboard exists by trying to change it. Through the routes, the permission check answers 403 first for an editor or a viewer, as a module's page does. Auto's tools reach the service directly, so they see the 404.
+- **A trial whose definition fails its checks is refused (422) and is not counted** against `DASHBOARD_FEED_TRIES_PER_HOUR`; only a trial that runs writes the "feed tried" row. The count is read before the row is written, so two trials at the same moment can pass the limit by one.
+- **Auto's trial does not run an `automatos` feed** (§5.9). A core read runs as the person reading, through their request, and a tool call from a chat has none: the trial answers the outline the read declares, and the read runs as the viewer when the dashboard is opened. A tool feed and a module feed run as designed.
+- **`platform_read_dashboard` gives the catalogue, the rules and the worked example with the list as well as with one dashboard,** so Auto has them before it makes its first dashboard. The worked example's `Stat` and `Table` read one tool feed (a `table` shape gives the rows and how many there are in all); the `Chart` reads the `automatos` feed.
+- **`platform_try_dashboard_feed` is labelled a write**, not a read: it calls a connected app and writes an audit row, so the lanes that run only reads never run it.
+

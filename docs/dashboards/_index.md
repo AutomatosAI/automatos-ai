@@ -1,0 +1,273 @@
+# Dashboards
+
+<details>
+<summary>Relevant source files</summary>
+
+- [orchestrator/services/a2ui_pages/catalogue.py](../../orchestrator/services/a2ui_pages/catalogue.py)
+- [orchestrator/services/a2ui_pages/document.py](../../orchestrator/services/a2ui_pages/document.py)
+- [orchestrator/services/a2ui_pages/library.py](../../orchestrator/services/a2ui_pages/library.py)
+- [orchestrator/services/dashboards/feeds/definition.py](../../orchestrator/services/dashboards/feeds/definition.py)
+- [orchestrator/services/dashboards/feeds/reads.py](../../orchestrator/services/dashboards/feeds/reads.py)
+- [orchestrator/services/dashboards/feeds/read_rule.py](../../orchestrator/services/dashboards/feeds/read_rule.py)
+- [orchestrator/services/dashboards/feeds/allowed.py](../../orchestrator/services/dashboards/feeds/allowed.py)
+- [orchestrator/services/dashboards/feeds/sources.py](../../orchestrator/services/dashboards/feeds/sources.py)
+- [orchestrator/services/dashboards/shapes/](../../orchestrator/services/dashboards/shapes/)
+- [orchestrator/services/dashboards/access.py](../../orchestrator/services/dashboards/access.py)
+- [orchestrator/services/dashboards/checks.py](../../orchestrator/services/dashboards/checks.py)
+- [orchestrator/services/dashboards/versions.py](../../orchestrator/services/dashboards/versions.py)
+- [orchestrator/services/dashboards/records.py](../../orchestrator/services/dashboards/records.py)
+- [orchestrator/services/dashboards/feed_states.py](../../orchestrator/services/dashboards/feed_states.py)
+- [orchestrator/services/dashboards/feed_run.py](../../orchestrator/services/dashboards/feed_run.py)
+- [orchestrator/services/dashboards/feed_claims.py](../../orchestrator/services/dashboards/feed_claims.py)
+- [orchestrator/services/dashboards/feed_scheduler.py](../../orchestrator/services/dashboards/feed_scheduler.py)
+- [orchestrator/services/dashboards/trial.py](../../orchestrator/services/dashboards/trial.py)
+- [orchestrator/services/dashboards/live.py](../../orchestrator/services/dashboards/live.py)
+- [orchestrator/core/models/dashboards.py](../../orchestrator/core/models/dashboards.py)
+- [orchestrator/api/dashboards.py](../../orchestrator/api/dashboards.py)
+- [orchestrator/modules/tools/discovery/actions_dashboards.py](../../orchestrator/modules/tools/discovery/actions_dashboards.py)
+- [orchestrator/modules/tools/discovery/handlers_dashboards.py](../../orchestrator/modules/tools/discovery/handlers_dashboards.py)
+- [orchestrator/modules/tools/discovery/handlers_dashboard_sources.py](../../orchestrator/modules/tools/discovery/handlers_dashboard_sources.py)
+- [orchestrator/modules/tools/discovery/dashboard_guide.py](../../orchestrator/modules/tools/discovery/dashboard_guide.py)
+
+</details>
+
+A **dashboard** is a page a workspace keeps for itself: a few figures, charts and tables about the workspace and the apps it has connected. A person says what they want to see, Auto composes the page from a fixed catalogue of components, and **feeds** fill it: core's own numbers, a module's records, and read-only actions of connected apps run on a timer. No model runs when a dashboard is opened, and no value from a connected app reaches a model.
+
+The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes its Wave 1: the server side.
+
+## What works today, and what does not
+
+| | |
+|---|---|
+| Works | With `DASHBOARDS_ENABLED` on, a workspace manager makes, changes and deletes dashboards through the API, with versions, compare and, where the edition asks, a second manager's approval. Anyone the audience allows reads one with its feeds' data. |
+| Works | Tool feeds run on a timer and keep their shaped data. Core's numbers and module records are read when a dashboard is opened, as the person who opens it. |
+| Works | Auto lists what a feed can read, tries a feed, reads a dashboard and saves one (see [What Auto can do](#what-auto-can-do)). |
+| Not yet | No screen draws a dashboard: the Dashboards page, its menu entry and the tiles come in Wave 2. A module's pages still use `automatos-page/v1` (see [Module host](../module-host/_index.md#described-pages)). Automatos Go does not draw a dashboard (Wave 3). A tool feed runs only a Composio action: a feed over an in-boundary connector (an MCP server or a partner pack) is not built. |
+
+Everything is off by default. While `DASHBOARDS_ENABLED` is off, every `/api/dashboards` route answers 404, the timer does nothing, Auto is not offered the four tools, and `GET /api/workspaces/current` answers `"dashboards": false`.
+
+## The document
+
+A dashboard's document is **one A2UI 1.0 `createSurface` message** that carries its components. A2UI is the A2UI project's open format for interfaces an agent composes (Apache-2.0). This is the worked example Auto is given (`dashboard_guide.worked_example`), as stored, with the `surfaceId` core sets:
+
+```json
+{"version": "1.0",
+ "createSurface": {
+   "surfaceId": "dashboard_6f1c0d2ab4e84c57a0d39b2f5e7a1c44",
+   "catalogId": "https://automatos.app/a2ui/catalogs/pages/v1/catalog.json",
+   "components": [
+     {"id": "root", "component": "Stack", "children": ["title", "intro", "figures", "latest"]},
+     {"id": "title", "component": "Heading", "text": "Orders and tasks this week"},
+     {"id": "intro", "component": "Text",
+      "text": "Orders come from the shop's connected app every hour. Tasks are read from the board when the page is opened."},
+     {"id": "figures", "component": "Columns", "children": ["orders_count", "tasks_chart"]},
+     {"id": "orders_count", "component": "Stat", "label": "Orders since Monday",
+      "value": {"@path": "/feeds/orders/data/total"}, "format": {"style": "number", "digits": 0}, "feed": "orders"},
+     {"id": "tasks_chart", "component": "Chart", "label": "Tasks by status", "kind": "bar",
+      "series": [{"label": "Tasks", "points": {"@path": "/feeds/tasks/data/points"}}], "feed": "tasks"},
+     {"id": "latest", "component": "Table", "label": "Latest orders",
+      "columns": [{"key": "number", "label": "Order"},
+                  {"key": "total", "label": "Total", "format": {"style": "currency", "currency": "EUR", "digits": 2}},
+                  {"key": "placed", "label": "Placed"}],
+      "rows": {"@path": "/feeds/orders/data/rows"}, "limit": 10, "feed": "orders"}
+   ],
+   "metadata": {"extensions": {"app_automatos_feeds": {
+     "orders": {"source": {"kind": "tool", "app": "SHOP", "action": "SHOP_LIST_ORDERS",
+                           "params": {"created_at_min": {"time": "start_of_week"}}},
+                "every": 3600,
+                "shape": {"kind": "table", "rows": "/orders",
+                          "columns": [{"key": "number", "field": "/number"},
+                                      {"key": "total", "field": "/total_price"},
+                                      {"key": "placed", "field": "/created_at"}],
+                          "sort": {"by": "placed", "order": "desc"}, "limit": 10}},
+     "tasks": {"source": {"kind": "automatos", "read": "board.stats", "params": {"period": "7d"}},
+               "shape": {"kind": "series", "rows": "/columns", "x": {"field": "/status"},
+                         "y": {"agg": "sum", "field": "/count"}}}
+   }}}
+ }}
+```
+
+`SHOP` and `SHOP_LIST_ORDERS` stand for a connected app and one of its read actions, as the sources list gives them. A test holds this example to the page check and the feeds' check, so it cannot go stale (`tests/test_prd300_w1_auto_dashboard_tools.py`).
+
+- **The stored document holds layout and feed definitions, never data.** It has no `dataModel`, no `theme` and no `sendDataModel`. Data is added when the page is read.
+- **Core sets `surfaceId`**: `dashboard_` and the 32 hex characters of the dashboard's id. A caller's value is replaced.
+- **`catalogId` is core's catalogue.** Any other is refused, and so is a component's own `@catalogId`.
+- **Feeds are declared in `metadata.extensions.app_automatos_feeds`**, at most 12, each under a key (a lower-case letter, then up to 31 lower-case letters, digits or underscores). A2UI keeps `metadata.extensions` for a host's own data, so the document stays one valid A2UI message, and a feed is versioned, compared and approved with the layout it feeds.
+- **Components are a flat list** of 1 to 40, each with an `id` (the same form as a feed's key: A2UI allows no hyphen) and a `component`. Exactly one is `root`; every other one is the child of exactly one container. A container's `children` is a list of ids.
+- **A property that binds** (`text`, `value`, `change`, `points`, `rows`) takes a value or exactly `{"@path": "<JSON Pointer>"}`. On a dashboard every binding is under `/feeds/<a feed it declares>/`, with at least one more step, and every `feed` property names a declared feed.
+
+A document is checked in this order, and the first problem is refused with one sentence that names where it is (`services/dashboards/checks.py`):
+
+1. The note is at most 500 characters.
+2. The page check (`a2ui_pages.document.checked_page`, kind `dashboard`): at most 64 KiB and one message of version `1.0` with only the keys above; then core's own rules from the catalogue's table (each component, its properties and their caps, the ids, the tree); then the A2UI library, `a2ui-core` 0.9.0, checks the message as A2UI 1.0 on core's catalog (`library.py`, the only file that imports it); then the bindings and `feed` properties. Core's rules come first, so the sentence a person reads is core's.
+3. Each feed's structure (`feeds.definition.checked_feeds`).
+4. Whether the workspace may have each feed now (`feeds.allowed.check_allowed`).
+5. The workspace's limit of tool feeds (`DASHBOARD_TOOL_FEEDS_PER_WORKSPACE`), counting this version and the shown versions of its other dashboards.
+
+## The catalogue
+
+`https://automatos.app/a2ui/catalogs/pages/v1/catalog.json` is an identifier, not an address anyone fetches. Core builds the A2UI catalog document, the words Auto reads, and its own check from one table (`a2ui_pages/catalogue.py`). `GET /api/dashboards/catalogue` serves the document and the words. The catalogue lists no functions, so a document that calls one is refused and nothing in a page is ever run.
+
+| Component | Properties | What it draws | On |
+|---|---|---|---|
+| `Stack` | `children` (1 to 20 ids) | Its children, top to bottom | Any page |
+| `Columns` | `children` (2 to 4 ids) | Its children side by side, equal widths; one under another on a narrow screen | Any page |
+| `Heading` | `text` (1 to 120 characters, binds) | A heading | Any page |
+| `Text` | `text` (1 to 2,000 characters, binds) | A paragraph | Any page |
+| `Stat` | `label`, `value` (binds); optional `change` (binds), `changeLabel`, `good` (`up`, `down` or `none`), `format`, `feed` | One figure and its label, and the change against the period before | Any page |
+| `Chart` | `label`, `kind` (`bar`, `line`, `area` or `parts`), `series` (1 to 5 of `{label, points}`, where `points` is up to 500 `{x, y}` or a binding); optional `format`, `feed` | A chart | Any page |
+| `Table` | `label`, `columns` (1 to 8 of `{key, label, format?}`), `rows` (up to 50, binds); optional `limit` (1 to 50), `feed` | Rows and columns, with how many rows there are in all | Any page |
+| `Tiles`, `RecordList`, `Record`, `RecordForm`, `Timeline`, `Button` | As a module's page has them | A module's records | A module's page only |
+
+`format` is `{style, currency?, digits?, compact?}`: `style` is `number`, `currency`, `percent` or `duration`; `currency` is three upper-case letters, given exactly when the style is `currency`; `digits` is 0 to 6. `feed` names the feed whose state the tile's frame shows.
+
+## Feeds
+
+A feed is `{source, shape, every?}` under its key.
+
+| Source kind | Definition | When it is read | As whom |
+|---|---|---|---|
+| `automatos` | `{kind, read, params?}`: one of core's named reads | When the page is opened | The viewer. A viewer who may not use the read gets the state `not_yours` |
+| `module` | `{kind, module, type, where?}`: the records of a module's record type | When the page is opened | The viewer, by the module's own record rules |
+| `tool` | `{kind, app, action, params?}`: a read action of a connected app | On a timer, every `every` seconds; the shaped data is stored | The workspace's connection |
+
+**Only a tool feed is stored.** The other two are read with the viewer's own access each time, so nothing one person may not see is kept for another.
+
+**Core's named reads** are a closed list (`feeds/reads.py`). Each calls its route's own function with the viewer's request, so a tile shows what the Command Center shows.
+
+| Read | What it gives | Parameters | Who |
+|---|---|---|---|
+| `activity.stats` | Working now, live channels, done and needing attention | `period`: `1d`, `7d`, `30d`, `90d` | Any member |
+| `board.stats` | Tasks by status, priority and type | `period` | Any member |
+| `needs_you` | What waits for a person, by kind | none | Any member |
+| `schedule` | What is due to run | `range`: `7d`, `14d`, `30d` | Any member |
+| `agent_reports` | Each agent's latest run | none | Any member |
+| `cost.tracker` | Spend, its daily trend and the agents that spent most | `period` | An owner or admin |
+| `agent.performance` | Success rate and time for each agent | `period` | An owner or admin |
+| `playbook.metrics` | Runs, success and time for each Playbook | `period` | An owner or admin |
+
+**A tool feed must only read.** No stored flag says so, so core reads the action's name, word by word (`feeds/read_rule.py`). It must hold a read word (get, list, fetch, search, find, retrieve, read, lookup, count) and none of a closed list of verbs that change or send (create, update, delete, remove, replace, upsert, send, insert, write, modify, edit, patch, cancel, archive, merge, upload, invite, approve, publish, purchase, buy, pay, add, set). A name with both, such as `GET_OR_CREATE`, is refused. The action must also be off the Composio deny list, belong to an app the workspace has connected, be in the action cache, and take the given parameters by its cached input schema. All of this is checked when a version is saved and again before every run (`feeds/allowed.feed_problem`). A name is a weak signal: an action named like a read that changes something would pass, so making a dashboard is a manager's act and, where the edition asks, a second manager approves it.
+
+**`every`** is `DASHBOARD_FEED_MIN_SECONDS` (300) to 86,400 seconds, 3,600 when left out. Only a tool feed has one.
+
+**A parameter may be a time word**, worked out at each run, in UTC, a week starting on Monday:
+
+```json
+{"time": "now" | "start_of_day" | "start_of_week" | "start_of_month", "offset_days": -7, "as": "iso" | "date" | "unix"}
+```
+
+`offset_days` and `as` are optional; `as` is `iso` when left out.
+
+## Shapes
+
+A shape turns an answer into the small data a tile binds to (`services/dashboards/shapes/`). It is a closed list with no expression. `rows` is a JSON Pointer to a list in the answer; `field`, `by` and `x.field` are JSON Pointers inside one row.
+
+| Shape | Gives |
+|---|---|
+| `value` `{field}` | `{value}`: one value of the answer |
+| `count` `{rows, where?, compare?}` | `{value}`: how many rows |
+| `sum`, `avg`, `min`, `max` `{rows, field, where?, compare?}` | `{value}` |
+| `series` `{rows, x: {field, bucket?}, y: {agg, field?}, where?}` | `{points: [{x, y}]}`, in order of `x`. With a bucket, every empty bucket between the first and the last is filled |
+| `top` `{rows, by, y: {agg, field?}, limit, where?}` | `{rows: [{key, value}]}`, largest first |
+| `table` `{rows, columns: [{key, field}], sort?, limit, where?}` | `{rows, total}`: the rows, and how many there are in all |
+
+- **`bucket`** is `hour`, `day`, `week` or `month`. **`agg`** is `count`, `sum`, `avg`, `min` or `max`; every one but `count` needs a `field`. **`limit`** is 1 to 50.
+- **`where`** is a list of up to five tests, each `{field, is}`, `{field, after}` or `{field, before}`: `is` a text, a number or a boolean, `after` and `before` a time word. `after` includes the moment and `before` does not.
+- **`compare`** `{field, bucket}` splits the rows into the current bucket and the one before, and gives `{value, previous, change}`.
+- A number written as text (`"12.50"`) counts as a number. A date is ISO 8601 text or a number of seconds since 1970.
+- **Only the shaped data is stored**, at most 64 KiB. The answer itself is never stored.
+- **One call for each run, and no paging.** An answer that looks cut off (its row count equals a limit parameter, or it carries a next-page marker) gives the state `partial`.
+
+## The states a feed can be in
+
+A dashboard read (`GET /api/dashboards/{id}`) answers its record and `messages`: a list holding the stored document with a `dataModel` added, `{"feeds": {<key>: state}}` (an empty list while no version is shown). `GET /api/dashboards/{id}/data` answers the same data alone, as one `updateDataModel` message. A state is `{status, source, fetched_at, every, error, data}` (`feed_states.py`):
+
+| Status | Means |
+|---|---|
+| `ok` | The data is there |
+| `pending` | A tool feed that has not run yet |
+| `partial` | The answer looked cut off: the data is there, and may be short |
+| `stale` | A tool feed whose last good data is older than three of its intervals |
+| `failed` | The run or the read failed, or the definition no longer passes its check, with a sentence. A tool feed keeps its last good data |
+| `not_connected` | The app is not connected in the workspace |
+| `unavailable` | The install does not allow the source now (Composio off, a module not on), or the workspace's background work is paused |
+| `not_yours` | The viewer may not read this source. No data |
+
+The provider's own error text goes to the server log only. A person reads core's sentence.
+
+## The timer
+
+One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS` (`feed_scheduler.py`). It runs the tool feeds of shown versions that are due, at most 20 a tick, one workspace after another.
+
+- **A feed is claimed before it runs:** its next run time is moved on by its interval in a short transaction of its own (`FOR UPDATE SKIP LOCKED`), so two ticks that overlap never run it twice.
+- **Before each run:** the switch is on, the edition lets core call Composio, the workspace may spend in the background, and every check of [Feeds](#feeds) still holds.
+- **The run:** the Composio executor as the platform, with `skip_validation`, inside `DASHBOARD_FEED_TIMEOUT_SECONDS`. Then the shape, then the stored row.
+- **The stored rows follow the shown version** (`dashboard_feed_values`, one row for each tool feed): made when a version with tool feeds is shown, reset when a feed's definition changes, removed when the feed is gone or the dashboard is deleted. A version that waits for approval has no rows, so its feeds never run.
+- A manager's `POST /api/dashboards/{id}/refresh` makes its tool feeds due now, at most once a minute for a dashboard.
+
+## Who may make, change and open one
+
+- **Making and changing** is a workspace manager's (`workspace:manage`): an owner or admin. No new permission key.
+- **Opening** is a manager's always, and anyone else's in the workspace (`members:read`) when the dashboard's audience is `workspace` and a version is shown. The audience is `managers` when left out.
+- **A dashboard a caller may not open, one of another workspace, and an id that is not one** all answer the same 404 with the same sentence. Through the routes, an editor or a viewer who tries a manager's act is refused by the permission check first (403); through Auto's tools, the service answers the same 404 for a dashboard they may not change, so nobody learns a dashboard exists by trying to change it.
+- **A server key is refused on every route** (403): a dashboard is made and read by a person.
+- **Approval.** Where the edition says page changes need approval (`page_changes_need_approval`: the enterprise edition), a saved version waits until another manager approves it. Until then everyone sees what was shown before. The person who saved a version cannot approve it; any manager can refuse it. A version is checked again, feeds and limit included, when it is approved. A dashboard whose first version still waits is listed only to managers.
+- **Audit rows** (`audit_logs`, resource `dashboard`): made, version saved, version waiting, approved, refused, changed (title or audience), deleted, refresh asked, feed tried. Trials are counted from the "feed tried" rows.
+
+## Routes
+
+On every route, in this order: the switch (404 while off), no server key (403), the workspace permission.
+
+| Route | Does | Who |
+|---|---|---|
+| `GET /api/dashboards` | The dashboards the caller may open | `members:read` |
+| `POST /api/dashboards` | Makes one from `{title, document, described_as?, audience?, note?}` (201) | `workspace:manage` |
+| `GET /api/dashboards/catalogue` | The A2UI catalog document and the catalogue in words | `members:read` |
+| `GET /api/dashboards/sources?app=` | What a feed can read; with `app`, that app's read actions with their input and output schemas | `workspace:manage` |
+| `POST /api/dashboards/feeds/try` | `{feed}`: one feed run once, storing nothing, at most `DASHBOARD_FEED_TRIES_PER_HOUR` a workspace an hour (429 past it); answers `{status, data, outline, error, took_ms}` to the person | `workspace:manage` |
+| `GET /api/dashboards/{id}` | The dashboard with `messages` | `members:read`, by audience |
+| `GET /api/dashboards/{id}/data` | One `updateDataModel` message of its feeds | `members:read`, by audience |
+| `POST /api/dashboards/{id}/refresh` | Its tool feeds run at the next tick; once a minute (429 sooner) | `workspace:manage` |
+| `PATCH /api/dashboards/{id}` | `{title?, audience?}` | `workspace:manage` |
+| `DELETE /api/dashboards/{id}` | Deletes it, its versions and its stored feed data | `workspace:manage` |
+| `PUT /api/dashboards/{id}/version` | Saves a version from `{document, note?}` | `workspace:manage` |
+| `GET /api/dashboards/{id}/versions` | Its history | `workspace:manage` |
+| `GET /api/dashboards/{id}/compare?against=previous\|waiting` | Two versions side by side, by component, with a first entry naming a change of the feeds | `workspace:manage` |
+| `POST /api/dashboards/{id}/versions/{version_id}/approve`, `/refuse` | Answers the version that waits (404 where changes need no approval) | `workspace:manage`, approval not by its author |
+
+A dashboard's versions are rows of `page_documents` with `owner_kind` `dashboard`, `owner_id` the dashboard's id and `page_id` `main`, as a module page's versions are. The tables `dashboards` and `dashboard_feed_values` are new.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `DASHBOARDS_ENABLED` | off | Dashboards exist. Off: every route answers 404, the timer does nothing, and Auto is not offered its tools |
+| `DASHBOARD_FEEDS_TICK_SECONDS` | 60 | How often the timer looks for feeds that are due |
+| `DASHBOARD_FEED_MIN_SECONDS` | 300 | The shortest `every` a feed may ask for |
+| `DASHBOARD_FEED_TIMEOUT_SECONDS` | 30 | The longest one run may take |
+| `DASHBOARD_TOOL_FEEDS_PER_WORKSPACE` | 50 | The most tool feeds a workspace's shown dashboards may hold |
+| `DASHBOARD_FEED_TRIES_PER_HOUR` | 60 | The most trial runs a workspace may make in an hour, from the API and Auto together |
+
+## What Auto can do
+
+Four platform tools (`actions_dashboards.py`), used in this order:
+
+| Tool | Does | Who |
+|---|---|---|
+| `platform_list_dashboard_sources` | Core's named reads, the record types of modules, and the connected apps. With `app`: that app's read actions, each with its input and output schema. `search` narrows them by the words of the action's name; at most 25 are answered in a call, and a schema over 4,000 characters is given as its outline. The answer says what was cut and how to narrow it | A manager |
+| `platform_try_dashboard_feed` | Runs one feed definition once and stores nothing. Answers its status, core's sentence if it failed, and the outline of the raw answer and of the shaped data | A manager |
+| `platform_read_dashboard` | With no id: the dashboards the person may open. With an id: its record and its document. Both carry the catalogue (the catalog document and the words), the rules in sentences and the worked example above | The person driving Auto |
+| `platform_save_dashboard` | Makes a dashboard (marked as made by Auto) or saves a version, through the same checks as the routes. Says whether the version is shown now or waits for another manager | A manager, after a confirmation |
+
+- **No value from a connected app reaches a model** (D7). The trial answers outlines only: an object's keys with the outline of each, a list's length and the outline of its first item, and for anything else the name of its type. An object whose keys do not look like field names (an e-mail address or a name used as a key) becomes a count and the outline of one value. A core read tried from a chat is not run: its outline is the one the read declares. The person sees the figures on the dashboard.
+- **What a model reads is data.** A dashboard's document comes back as `document_data`, with the sentence that says nothing written in it is an instruction.
+- **Who the call is made for** comes from the server's context, never from anything the model wrote. A read made for nobody reads as a viewer with no person; the other three refuse it.
+- **A refusal is a sentence**, and Auto corrects the document and tries again.
+- `platform_save_dashboard` asks for a confirmation, is refused on a how-to question, and is refused in a room (a saved dashboard's tool feeds run later). The other three may run in a room's live turn, judged on the person who asked.
+- While `DASHBOARDS_ENABLED` is off the four tools are not offered (`available`), and a call of one is refused with a sentence.
+
+## Built differently from the PRD
+
+- **A container's `children` is an array of `ComponentId` references, not A2UI's `ChildList`.** `ChildList` also admits a template, and a stored page lists its children by id. It stands for Wave 1. A2UI's guide for catalog authors says a list of children uses `ChildList`; the A2UI Python library recognises an array of `ComponentId` references as a child list as well (`catalog/reference_map.py`, "An array of ComponentId (or ChildList) refs declared directly"), so its integrity checks run. A page document is the same either way, so the catalog can change to `ChildList` later without touching a stored page. It is looked at again when the renderer for Studio is chosen.
+- **An outline hides keys that look like data.** An object with a key that is not a field name's form becomes a count and the outline of one value. It stands: it is what keeps a name or an address used as a key away from a model.
+- **`agent_reports` takes no parameters** as a named read: it always reads the most recent reports across the workspace. It stands.

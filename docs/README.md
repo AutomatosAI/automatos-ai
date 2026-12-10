@@ -140,6 +140,7 @@ Last synced: 2026-11-04 19:42:39 UTC
   - [Updates and Rollback](theme-host/updates-and-rollback.md)
 - [Module Host](module-host/_index.md)
   - [Signing a Module](module-host/signing-a-module.md)
+- [Dashboards](dashboards/_index.md)
 - [Analytics & Monitoring](analytics-monitoring/_index.md)
   - [Analytics Architecture](analytics-monitoring/analytics-architecture.md)
   - [LLM Usage Tracking](analytics-monitoring/llm-usage-tracking.md)

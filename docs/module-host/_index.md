@@ -355,6 +355,8 @@ The key's scopes are the manifest's `scopes`. Two of them concern records:
 
 ## Described pages
 
+> **Page documents move to A2UI 1.0** ([PRD-300](../PRDS/PRD-300-DASHBOARDS.md)). Dashboards already use it (see [Dashboards](../dashboards/_index.md)). A module's pages follow in the next wave, with a converter from `automatos-page/v1` that is already built and tested. Until then they are stored, checked and served as this section describes.
+
 A module can ship pages as data. A `screens` part of form `data` lists its pages as a built-in part does, and each page names a document, one of the part's files:
 
 ```json
