@@ -1,0 +1,105 @@
+"""PRD-299 Wave 1 (US-105, section 5.7): the server key's action list and the registry never drift.
+
+``core.security.server_key_actions`` gives every registered platform action either the scope that will
+allow it (``SCOPE_OF``) or the reason a key is never offered it (``EXCLUDED``). These tests hold that list
+equal to the REAL catalogue in both directions: a new action with no entry fails, and so does an entry for
+an action that is gone. They also hold the scope rule (D7), keep admin and super admin actions out (D9),
+and keep ``OFFERED`` empty until a later change opens a category.
+
+Loads the catalogue as tests/test_prd143_manifest_parity.py does: a fresh ``ActionRegistry`` filled by
+``register_all_actions``, never the singleton, so no probe another test registers can reach it. Nothing here
+touches a database.
+"""
+from __future__ import annotations
+
+from typing import Dict
+
+import pytest
+
+from core.security.server_key_actions import (
+    EXCLUDED,
+    OFFERED,
+    READ_SUFFIX,
+    REASONS,
+    SCOPE_OF,
+    WRITE_SUFFIX,
+)
+from modules.tools.discovery.action_registry import ActionDefinition, ActionRegistry
+from modules.tools.discovery.platform_actions import register_all_actions
+
+READ_LEVEL = "read"
+
+# The actions a key may one day be offered and is not offered yet (SCOPE_OF minus OFFERED). This number may
+# only fall: a later change that opens a category moves its actions into OFFERED. A rise means an action was
+# added to SCOPE_OF, which is a decision for review, never a drift.
+NOT_YET_OFFERED = 182
+
+
+@pytest.fixture(scope="module")
+def actions() -> Dict[str, ActionDefinition]:
+    registry = ActionRegistry()
+    # Direct registration (not the singleton) so _ensure_initialized cannot trigger a second full init.
+    register_all_actions(registry)
+    registry._initialized = True
+    registered = {action.name: action for action in registry.get_all()}
+    assert registered, "the registry registered no actions: the catalogue did not load"
+    return registered
+
+
+def test_every_registered_action_has_an_entry(actions):
+    """A new action with no decision fails: give it a scope in SCOPE_OF or a reason in EXCLUDED."""
+    missing = sorted(set(actions) - set(SCOPE_OF) - set(EXCLUDED))
+    assert not missing, (
+        f"registered actions with no entry in core/security/server_key_actions.py: {missing}. "
+        "Give each a scope in SCOPE_OF or a reason in EXCLUDED."
+    )
+
+
+def test_every_entry_names_a_registered_action(actions):
+    """An entry for an action that is gone fails: remove it."""
+    gone = sorted((set(SCOPE_OF) | set(EXCLUDED)) - set(actions))
+    assert not gone, f"entries for actions the registry no longer holds: {gone}"
+
+
+def test_no_action_is_both_scoped_and_excluded():
+    both = sorted(set(SCOPE_OF) & set(EXCLUDED))
+    assert not both, f"actions both in SCOPE_OF and EXCLUDED: {both}"
+
+
+def test_each_scope_is_the_actions_own_category_and_level(actions):
+    """D7: '<category>:read' for a read, '<category>:write' for anything else."""
+    wrong = {}
+    for name, scope in SCOPE_OF.items():
+        action = actions.get(name)
+        if action is None:
+            continue  # reported by test_every_entry_names_a_registered_action
+        suffix = READ_SUFFIX if action.permission_level == READ_LEVEL else WRITE_SUFFIX
+        expected = f"{action.category}{suffix}"
+        if scope != expected:
+            wrong[name] = (scope, expected)
+    assert not wrong, f"scopes that are not the action's category and level (given, expected): {wrong}"
+
+
+def test_no_admin_or_super_admin_action_has_a_scope(actions):
+    """D9: a key is not a person, so an admin or super admin action is never offered to one."""
+    gated = sorted(
+        name for name in SCOPE_OF
+        if name in actions and (actions[name].admin_only or actions[name].super_admin_only)
+    )
+    assert not gated, f"admin or super admin actions in SCOPE_OF: {gated}"
+
+
+def test_every_reason_is_from_the_closed_list():
+    unknown = {name: reason for name, reason in EXCLUDED.items() if reason not in REASONS}
+    assert not unknown, f"reasons outside the closed list {sorted(REASONS)}: {unknown}"
+
+
+def test_offered_is_scoped_and_empty_in_wave_1():
+    """Nothing is offered yet; what is offered later comes only from SCOPE_OF."""
+    assert OFFERED <= set(SCOPE_OF), f"offered actions with no scope: {sorted(OFFERED - set(SCOPE_OF))}"
+    assert OFFERED == frozenset(), f"an action is offered before its category is opened: {sorted(OFFERED)}"
+
+
+def test_the_count_not_yet_offered_is_pinned():
+    """The actions not yet offered may only fall (see NOT_YET_OFFERED)."""
+    assert len(set(SCOPE_OF) - OFFERED) == NOT_YET_OFFERED
