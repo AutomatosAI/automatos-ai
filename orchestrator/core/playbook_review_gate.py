@@ -24,7 +24,9 @@ The record. Every run of a step appends one result to ``step_results``. A gate
 step's result carries ``review`` (``round`` is the gate's review number in the
 run, from 1); a step that runs again because a gate sent the work back carries
 ``review_round``, the send-back's number (from 1). Work redone in send-back
-round k is reviewed by review k + 1.
+round k is reviewed by review k + 1. ``latest_per_step``, ``result_shown`` and
+``stored_answer`` read those stored results for the services that score, learn
+from, remember and show a run.
 """
 from __future__ import annotations
 

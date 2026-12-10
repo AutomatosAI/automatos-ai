@@ -57,6 +57,8 @@ def test_the_stored_answer_is_read_from_a_compact_or_a_raw_result():
     assert stored_answer(_stored(1, "x" * 250)) == "x" * 200 + "..."      # the preview, as stored
     assert stored_answer({"status": "skipped", "output": "Step 2 has no prompt"}) == "Step 2 has no prompt"
     assert stored_answer({"output_preview": ANSWER, "output": "the whole answer"}) == ANSWER
+    assert stored_answer({"output_preview": None, "output": "the whole answer"}) == "the whole answer"
+    assert stored_answer({"output": ["a", 1]}) == "['a', 1]"                # always text
     assert stored_answer(_stored(1, EMPTY)) == EMPTY
     assert stored_answer({}) == EMPTY and stored_answer(None) == EMPTY
 
