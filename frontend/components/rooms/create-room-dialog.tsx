@@ -92,7 +92,7 @@ function useCreateRoomState(open: boolean, kinds: readonly RoomKindOption[]) {
   useEffect(() => {
     if (!open || crewEdited) return
     setRoomCrew(hasCrewPreview && selectedKind?.crew ? selectedKind.crew : [])
-  }, [open, kind, hasCrewPreview, selectedKind?.crew, crewEdited])
+  }, [open, hasCrewPreview, selectedKind?.crew, crewEdited])
 
   return {
     title, setTitle, kind, setKind: changeKind, picked, setPicked, roomCrew, setRoomCrew,

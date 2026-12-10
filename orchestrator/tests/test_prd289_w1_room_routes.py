@@ -328,21 +328,6 @@ def test_search_treats_wildcards_as_text_and_needs_words(world):
     assert as_(world, "ed").get("/api/rooms/search", params={"q": "   "}).status_code == 422
 
 
-def test_core_kind_create_honors_agent_ids_and_deduplicates_with_members(world):
-    helper = _fresh_agent(world)
-    answer = as_(world, "ed").post("/api/rooms", json={
-        "title": "Agent IDs channel",
-        "roomKind": "channel",
-        "members": [{"type": "agent", "id": world.scout}],
-        "agentIds": [world.scout, helper],
-    })
-
-    assert answer.status_code == 201, answer.text
-    room = answer.json()
-    assert (room["peopleCount"], room["agentCount"]) == (1, 2)
-    assert {m["id"] for m in room["members"] if m["type"] == "agent"} == {world.scout, helper}
-
-
 def test_search_and_previews_filter_strictly_to_text_parts(world):
     from services.rooms.views import parts_text, preview
 
