@@ -271,7 +271,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd296_w2_sandbox_sessions_20261206 — workspace_room_kind_crews table.
 # 2026-12-10 (Issue #1806): rooms_member_last_read_at_20261210 chains onto
 # prd297_w3_room_kind_crews_20261210 — chat_members.last_read_at (nullable TIMESTAMPTZ).
-EXPECTED_HEAD = "rooms_member_last_read_at_20261210"
+# 2026-12-10 (PRD-300 Wave 1): prd300_w1_dashboards_20261210 chains onto
+# rooms_member_last_read_at_20261210 — the tables of dashboards and of their stored feed values
+EXPECTED_HEAD = "prd300_w1_dashboards_20261210"
 
 
 def _literal(node: ast.AST):

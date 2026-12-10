@@ -1,0 +1,221 @@
+"""PRD-300 §5.7 (US-111, US-112): one run of one tool feed, for the timer and for a trial. Stores nothing.
+
+``run_tool_feed`` runs, in this order:
+
+1. ``feeds.allowed.feed_problem`` (Composio on, the app connected, the action a read, off the deny list, in the
+   action cache, its parameters fitting its cached input schema): a problem is the outcome, with its state and
+   sentence, and nothing is called;
+2. the Composio executor as the platform (``PLATFORM_AGENT_ID``, ``skip_validation=True``, the app's name), with
+   the parameters' time words resolved now (``shapes.times.resolved_params``), inside
+   ``asyncio.wait_for(..., config.DASHBOARD_FEED_TIMEOUT_SECONDS)``;
+3. the answer taken out of the executor's result (``output_of``, as ``services/socials_results.py`` reads it);
+4. ``rows_of``, ``looks_cut_off`` and ``apply_shape``: ``partial`` when the answer looks cut off, else ``ok``.
+
+The outcome is a status (``ok``, ``partial``, ``failed``, ``not_connected``, ``unavailable``), the shaped data or
+nothing, a sentence for a person or nothing, how long the run took, and on request the outline of the raw answer
+(``outline_of``: its structure, never a value). That outline shows only the keys core knows from outside the
+answer: the property names of the action's cached output schema (``response_schema``, ``schema_names``) and the
+names the executor wraps an answer in (``ENVELOPE_KEYS``). When the stored schema names nothing, no key is shown
+and the outcome says so (``keys_hidden``). **The provider's own error text never reaches a person or a
+model:** it is logged on the server, and the outcome carries core's own sentence. A ``ShapeRefused`` sentence is
+core's own and is kept. No exception leaves ``run_tool_feed``: anything unexpected is logged and is a failed run.
+
+Database work runs through ``db_work`` (``await db_work(fn, *args)`` runs ``fn(db, *args)`` off the event loop),
+so the caller chooses the session. The executor runs each call on a session of its own (``OwnSessionExecutor``)
+unless the caller gives another: a test gives a fake one. It is the Composio executor with one difference
+(``feed_executor_type``): it remembers no entity of the answer, so nothing of a feed's answer is kept outside its
+shaped data.
+"""
+from __future__ import annotations
+
+import asyncio
+import functools
+import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Awaitable, Callable, Dict, FrozenSet, Mapping, Optional
+
+from sqlalchemy.orm import Session
+
+from config import config
+from modules.socials.recipes.toolkit import PLATFORM_AGENT_ID, error_of, output_of
+from services.dashboards.feed_rows import utc_now
+from services.dashboards.feeds.allowed import feed_problem
+from services.dashboards.feeds.connected import app_labels, cached_action, label_of
+from services.dashboards.feeds.definition import Feed
+from services.dashboards.feeds.problem import STATUS_FAILED, FeedProblem
+from services.dashboards.shapes.apply import apply_shape, rows_of
+from services.dashboards.shapes.cutoff import looks_cut_off
+from services.dashboards.shapes.errors import ShapeRefused
+from services.dashboards.shapes.outline import outline_of, schema_names
+from services.dashboards.shapes.times import resolved_params
+
+logger = logging.getLogger(__name__)
+
+STATUS_OK, STATUS_PARTIAL = "ok", "partial"
+MILLISECONDS = 1000
+SUCCESS_KEY, DATA_KEY, SUCCESSFUL_KEY, ERROR_KEY = "success", "data", "successful", "error"
+# The names an answer can still be wrapped in after ``output_of`` (Composio's envelope, as the client keeps it).
+ENVELOPE_KEYS = frozenset({DATA_KEY, SUCCESSFUL_KEY, ERROR_KEY})
+
+NO_ANSWER = "{label} did not answer this time. The feed tries again at its next interval."
+TIMED_OUT = ("{label} took longer than {seconds} seconds to answer, so this run was stopped. The feed tries again "
+             "at its next interval.")
+RUN_FAILED = "The feed could not be run this time. It tries again at its next interval."
+
+DbWork = Callable[..., Awaitable[Any]]
+
+
+@dataclass(frozen=True)
+class FeedOutcome:
+    """What one run of a feed gave: its state, the shaped data or nothing, a sentence for a person or nothing,
+    how long it took, and (on request) the outline of the raw answer."""
+
+    status: str
+    data: Optional[Dict[str, Any]]
+    error: Optional[str]
+    took_ms: int
+    outline: Any = None
+    keys_hidden: bool = False
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """What a run needs from the database before it calls out: why it may not run (or None), the app's name as a
+    person reads it, and the keys an outline of its answer may show (``known``: empty when the action's stored
+    output schema names nothing)."""
+
+    problem: Optional[FeedProblem]
+    label: str
+    known: FrozenSet[str] = frozenset()
+
+
+@functools.lru_cache(maxsize=1)
+def feed_executor_type() -> type:
+    """``ComposioToolExecutor`` for a feed: the same ``execute`` (the gate, the deny list, the connection), except
+    that it keeps nothing of an answer. The executor's own ``_extract_and_store_entities`` copies names, addresses
+    and ids from a successful answer into the workspace's short-lived tool context; a feed's answer is never kept
+    (§5.6), so this one remembers nothing. Made on first use, as the executor is imported only when a run calls."""
+    from core.composio.tool_executor import ComposioToolExecutor
+
+    class FeedToolExecutor(ComposioToolExecutor):
+        """The Composio executor of a dashboard feed: remembers no entity of an answer."""
+
+        def _extract_and_store_entities(self, *args: Any, **kwargs: Any) -> None:
+            """A feed's answer is never kept outside its shaped data (PRD-300 §5.6): nothing is stored."""
+            return None
+
+    return FeedToolExecutor
+
+
+class OwnSessionExecutor:
+    """The feed's Composio executor (``feed_executor_type``) on a session of its own for each call, closed when
+    the call ends, so no request's or tick's session is held across a call to a third party."""
+
+    async def execute(self, action: str, params: Dict[str, Any], agent_id: int, workspace_id: Any,
+                      app_name: Optional[str] = None, skip_validation: bool = False) -> Dict[str, Any]:
+        """``ComposioToolExecutor.execute`` on a new session, keeping nothing of the answer."""
+        from core.database.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            return await feed_executor_type()(db).execute(action, params, agent_id, workspace_id,
+                                                          app_name=app_name, skip_validation=skip_validation)
+        finally:
+            db.close()
+
+
+def default_executor() -> Any:
+    """The executor a run uses when its caller gives none (the one seam a test replaces)."""
+    return OwnSessionExecutor()
+
+
+def took_since(started: float) -> int:
+    """Whole milliseconds since ``started`` (``time.monotonic``)."""
+    return int((time.monotonic() - started) * MILLISECONDS)
+
+
+def known_keys(response_schema: Any) -> FrozenSet[str]:
+    """The keys an outline of the action's answer may show: the property names of its cached output schema and the
+    envelope's names; none at all when the schema names nothing."""
+    named = schema_names(response_schema)
+    return named | ENVELOPE_KEYS if named else frozenset()
+
+
+def tool_call_of(db: Session, workspace_id: Any, feed: Feed) -> ToolCall:
+    """Why the tool feed may not run in the workspace now (or None), its app's name for a sentence, and the keys
+    an outline of its answer may show."""
+    app, action = feed.source["app"], feed.source["action"]
+    row = cached_action(db, app, action)
+    return ToolCall(problem=feed_problem(db, workspace_id, feed), label=label_of(app_labels(db, (app,)), app),
+                    known=known_keys(row.response_schema if row is not None else None))
+
+
+def refusal_of(result: Any) -> Optional[str]:
+    """The provider's own reason when the executor's result is a failure (for the server log only), else None."""
+    if not isinstance(result, Mapping):
+        return "the executor answered something that is not a result"
+    data = result.get(DATA_KEY) if isinstance(result.get(DATA_KEY), Mapping) else {}
+    if not result.get(SUCCESS_KEY) or data.get(SUCCESSFUL_KEY) is False:
+        return error_of({ERROR_KEY: result.get(ERROR_KEY) or data.get(ERROR_KEY)})
+    return None
+
+
+def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: datetime, started: float,
+                   known: Optional[FrozenSet[str]]) -> FeedOutcome:
+    """The shape applied to the answer: ``partial`` when it looks cut off, ``ok`` otherwise, ``failed`` with the
+    shape's own sentence when the answer does not fit. With ``known`` (None: no outline is asked for), the
+    outline of the answer showing only those keys."""
+    outline = outline_of(answer, known) if known is not None else None
+    hidden = known is not None and not known
+    try:
+        rows = rows_of(feed.shape, answer)
+        data = apply_shape(feed.shape, answer, now=now)
+    except ShapeRefused as refused:
+        return FeedOutcome(STATUS_FAILED, None, refused.message, took_since(started), outline, hidden)
+    status = STATUS_PARTIAL if looks_cut_off(answer, rows, params) else STATUS_OK
+    return FeedOutcome(status, data, None, took_since(started), outline, hidden)
+
+
+async def _called(feed: Feed, workspace_id: Any, call: ToolCall, executor: Any, now: datetime, started: float,
+                  with_outline: bool) -> FeedOutcome:
+    """Call the action as the platform, within the timeout, and shape what it answers."""
+    app, action, label = feed.source["app"], feed.source["action"], call.label
+    params = resolved_params(feed.source.get("params") or {}, now)
+    seconds = int(config.DASHBOARD_FEED_TIMEOUT_SECONDS)
+    try:
+        result = await asyncio.wait_for(
+            executor.execute(action, params, agent_id=PLATFORM_AGENT_ID, workspace_id=workspace_id,
+                             app_name=app, skip_validation=True),
+            timeout=seconds)
+    except asyncio.TimeoutError:
+        logger.warning("[dashboards] %s %s for the feed %s took over %ds", app, action, feed.key, seconds)
+        return FeedOutcome(STATUS_FAILED, None, TIMED_OUT.format(label=label, seconds=seconds), took_since(started))
+    refusal = refusal_of(result)
+    if refusal is not None:
+        logger.warning("[dashboards] %s %s for the feed %s failed: %s", app, action, feed.key, refusal)
+        return FeedOutcome(STATUS_FAILED, None, NO_ANSWER.format(label=label), took_since(started))
+    return shaped_outcome(feed, output_of(result), params, now, started, call.known if with_outline else None)
+
+
+async def run_tool_feed(feed: Feed, workspace_id: Any, *, db_work: DbWork, executor: Optional[Any] = None,
+                        now: Optional[datetime] = None, with_outline: bool = False) -> FeedOutcome:
+    """Run a tool feed once in ``workspace_id`` and store nothing (module docstring). Never raises."""
+    started = time.monotonic()
+    try:
+        call = await db_work(tool_call_of, workspace_id, feed)
+        if call.problem is not None:
+            return FeedOutcome(call.problem.status, None, call.problem.message, took_since(started))
+        return await _called(feed, workspace_id, call, executor or default_executor(), now or utc_now(), started,
+                             with_outline)
+    except Exception:  # anything unexpected is a failed run, logged; the provider's text never reaches a person
+        logger.exception("[dashboards] the feed %s of workspace %s could not be run", feed.key, workspace_id)
+        return FeedOutcome(STATUS_FAILED, None, RUN_FAILED, took_since(started))
+
+
+__all__ = [
+    "DbWork", "ENVELOPE_KEYS", "FeedOutcome", "NO_ANSWER", "OwnSessionExecutor", "RUN_FAILED", "STATUS_OK",
+    "STATUS_PARTIAL", "TIMED_OUT", "ToolCall", "default_executor", "feed_executor_type", "known_keys", "refusal_of",
+    "run_tool_feed", "shaped_outcome", "tool_call_of",
+]

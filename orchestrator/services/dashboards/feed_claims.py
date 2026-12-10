@@ -1,0 +1,163 @@
+"""PRD-300 §5.7 (US-111): the timer's work on the database, each step its own short transaction.
+
+The timer (``feed_scheduler.run_tick``) runs each of these off the event loop, on a session of its own, and each
+commits what it did: they are the job's own steps.
+
+* ``claim_due``: the rows that are due (``next_run_at`` now or earlier), oldest first, at most ``FEEDS_PER_TICK``,
+  and at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of any one workspace (its oldest), locked ``FOR UPDATE SKIP LOCKED``.
+  A workspace that is paused or deleted (``workspaces.paused_at``, ``deleted_at``) has none claimed. The cap per
+  workspace keeps one workspace's many due feeds from filling every tick while another's wait; the runs of a tick
+  are still one after another, so many slow apps at once still delay the rest. Each one's ``next_run_at`` is moved
+  on by its feed's interval, then the transaction commits, and only then are they run: two ticks that overlap, or
+  two workers, never run one feed twice for one due time. A row whose definition is not the shown version's any
+  more (or whose dashboard shows nothing) is brought in line (``feed_rows.follow_shown``) and not run. A row whose
+  stored definition no longer passes its check (a setting changed since it was saved) is kept, with its data, and
+  looked at again after ``EVERY_DEFAULT_SECONDS``: the dashboard shows it ``failed`` with the sentence meanwhile,
+  and it runs again once the definition passes. The claimed feeds come back one workspace's after another's, in
+  the order their first feed was due.
+* ``background_ok``: whether the workspace may spend in the background (``credits.routing.background_allowed``).
+* ``pause``: a workspace where it may not: its claimed feeds are ``unavailable`` with a sentence, their data kept.
+* ``settle``: the outcome of a run stored on its row: ``ok`` or ``partial`` store the data, the time, the duration,
+  failures 0; anything else keeps the last data, stores the state and the sentence, and adds one to failures. A
+  row whose definition changed while it ran is left alone.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Sequence, Tuple
+
+from sqlalchemy import and_, func
+from sqlalchemy.orm import Session
+
+from core.models.dashboards import FEED_ERROR_MAX, DashboardFeedValue
+from core.models.workspaces import Workspace
+from services.credits.routing import background_allowed
+from services.dashboards.feed_rows import follow_shown
+from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, FeedOutcome
+from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, Feed
+from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
+from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
+
+FEEDS_PER_TICK = 20
+# The most feeds of one workspace a tick claims. 10 a minute serves 50 tool feeds (the default
+# DASHBOARD_TOOL_FEEDS_PER_WORKSPACE) at the shortest interval (300 s), and leaves half a tick to other workspaces.
+FEEDS_PER_WORKSPACE_PER_TICK = 10
+GOOD_STATUSES = (STATUS_OK, STATUS_PARTIAL)
+PAUSED = ("Background work is paused for this workspace, so this feed is not refreshed now. It shows the data it "
+          "had, and runs again once background work is allowed.")
+
+
+@dataclass(frozen=True)
+class Claimed:
+    """A feed claimed for one run: its dashboard, its workspace and its checked definition."""
+
+    dashboard_id: Any
+    workspace_id: Any
+    feed: Feed
+
+
+def _due_rows(db: Session, now: datetime, limit: int) -> List[DashboardFeedValue]:
+    """The due rows, oldest first, at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of each workspace (its oldest), locked;
+    a row another tick holds is skipped. The places are counted in a subquery, since a locking query may not hold
+    a window function, and only ``dashboard_feed_values`` is locked."""
+    oldest_first = (DashboardFeedValue.next_run_at, DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key)
+    due = (DashboardFeedValue.next_run_at.isnot(None), DashboardFeedValue.next_run_at <= now)
+    ranked = (db.query(DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key,
+                       func.row_number().over(partition_by=DashboardFeedValue.workspace_id,
+                                              order_by=oldest_first).label("place"))
+              .join(Workspace, Workspace.id == DashboardFeedValue.workspace_id)
+              .filter(*due, Workspace.paused_at.is_(None), Workspace.deleted_at.is_(None))
+              .subquery())
+    # ``due`` is asked again of the locked row itself, so a row another tick claimed meanwhile is not claimed twice.
+    return (db.query(DashboardFeedValue)
+            .join(ranked, and_(DashboardFeedValue.dashboard_id == ranked.c.dashboard_id,
+                               DashboardFeedValue.feed_key == ranked.c.feed_key))
+            .filter(*due, ranked.c.place <= FEEDS_PER_WORKSPACE_PER_TICK)
+            .order_by(*oldest_first)
+            .limit(limit)
+            .with_for_update(skip_locked=True, of=DashboardFeedValue)
+            .all())
+
+
+def by_workspace(claimed: Sequence[Claimed]) -> Tuple[Claimed, ...]:
+    """``claimed`` one workspace's after another's, workspaces in the order their first feed comes."""
+    groups: Dict[Any, List[Claimed]] = {}
+    for item in claimed:
+        groups.setdefault(item.workspace_id, []).append(item)
+    return tuple(item for items in groups.values() for item in items)
+
+
+def claim_due(db: Session, now: datetime, limit: int = FEEDS_PER_TICK) -> Tuple[Claimed, ...]:
+    """Claim the feeds due at ``now`` (module docstring), and commit."""
+    rows = _due_rows(db, now, limit)
+    documents = shown_documents(db, {row.dashboard_id for row in rows})
+    shown_feeds = {key: feeds_by_key(document) for key, document in documents.items()}
+    claimed: List[Claimed] = []
+    out_of_line: Dict[Tuple[Any, Any], Dict[str, Any]] = {}
+    for row in rows:
+        feeds = shown_feeds.get((row.workspace_id, str(row.dashboard_id)), {})
+        feed = feeds.get(row.feed_key)
+        if isinstance(feed, str):  # its stored definition no longer passes its check: kept, looked at again later
+            row.next_run_at = now + timedelta(seconds=EVERY_DEFAULT_SECONDS)
+            continue
+        if feed is None or feed.digest != row.definition_digest:
+            out_of_line[(row.workspace_id, row.dashboard_id)] = feeds
+            continue
+        row.next_run_at = now + timedelta(seconds=int(feed.every))
+        claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed))
+    db.flush()
+    for (workspace_id, dashboard_id), feeds in out_of_line.items():
+        refused = [key for key, feed in feeds.items() if isinstance(feed, str)]
+        follow_shown(db, workspace_id, dashboard_id, checked_only(feeds), now, keep=refused)
+    db.commit()
+    return by_workspace(claimed)
+
+
+def background_ok(db: Session, workspace_id: Any) -> bool:
+    """Whether the workspace may spend in the background now."""
+    return bool(background_allowed(db, workspace_id))
+
+
+def _row_of(db: Session, item: Claimed) -> Any:
+    """The claimed feed's row, locked, when it is still for the same definition; else None."""
+    row = (db.query(DashboardFeedValue)
+           .filter(DashboardFeedValue.workspace_id == item.workspace_id,
+                   DashboardFeedValue.dashboard_id == item.dashboard_id,
+                   DashboardFeedValue.feed_key == item.feed.key)
+           .with_for_update()
+           .first())
+    return row if row is not None and row.definition_digest == item.feed.digest else None
+
+
+def pause(db: Session, items: Sequence[Claimed]) -> int:
+    """Mark each claimed feed ``unavailable`` because background work is paused, its data kept; commit. Answers
+    how many rows were marked."""
+    marked = 0
+    for item in items:
+        row = _row_of(db, item)
+        if row is not None:
+            row.status, row.error = STATUS_UNAVAILABLE, PAUSED
+            marked += 1
+    db.commit()
+    return marked
+
+
+def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> bool:
+    """Store a run's outcome on its row (module docstring) and commit; False when the row was left alone."""
+    row = _row_of(db, item)
+    if row is None:
+        db.commit()
+        return False
+    if outcome.status in GOOD_STATUSES:
+        row.data, row.fetched_at, row.error, row.failures = outcome.data, now, None, 0
+    else:
+        row.error = (outcome.error or "")[:FEED_ERROR_MAX] or None
+        row.failures = int(row.failures or 0) + 1
+    row.status, row.duration_ms = outcome.status, outcome.took_ms
+    db.commit()
+    return True
+
+
+__all__ = ["FEEDS_PER_TICK", "FEEDS_PER_WORKSPACE_PER_TICK", "PAUSED", "Claimed", "background_ok", "by_workspace",
+           "claim_due", "pause", "settle"]

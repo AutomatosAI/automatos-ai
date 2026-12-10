@@ -136,6 +136,10 @@ ALLOW_LIST: Set[str] = {
     # the agent and bounded per turn; no agent, ticket or member to scope.
     "platform_create_module_record",
     "platform_change_module_record",
+    # PRD-300 US-113: runs one read-only feed once and stores nothing but its audit row; the dashboards service
+    # refuses anyone but a workspace owner or admin (access.check_manager), the read rule and the deny list hold,
+    # and trials are capped an hour; no agent, ticket or member to scope.
+    "platform_try_dashboard_feed",
     # F151: the workspace's own watches.
     "platform_create_watch",
     "platform_cancel_watch",

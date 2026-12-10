@@ -1,0 +1,149 @@
+"""PRD-300 §5.6: applying a shape to an answer, to give the small data a tile binds to.
+
+``apply_shape`` checks the shape again (so it holds for any caller), finds the rows (``rows_of``), keeps those that
+pass ``where`` (``filters.py``) and gives the kind's data:
+
+==================================  ======================================================================
+kind                                shaped data
+==================================  ======================================================================
+value                               ``{"value"}``: the value at ``field`` (text, a number, a boolean or nothing)
+count, sum, avg, min, max           ``{"value"}`` (``aggregate.py``), or with ``compare``
+                                    ``{"value", "previous", "change"}``
+series                              ``{"points": [{"x", "y"}]}`` (``groups.py``)
+top                                 ``{"rows": [{"key", "value"}]}`` (``groups.py``)
+table                               ``{"rows": [...], "total"}`` (``table.py``)
+==================================  ======================================================================
+
+The shaped data, as canonical JSON (sorted keys, no spaces, UTF-8), is at most ``SHAPED_MAX_BYTES``. Nothing here
+raises anything but ``ShapeRefused``, and nothing it is given is changed. ``now`` is the caller's: nothing here
+reads a clock.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional
+
+from services.dashboards.shapes import aggregate as aggregate_keys
+from services.dashboards.shapes import groups as group_keys
+from services.dashboards.shapes import table as table_keys
+from services.dashboards.shapes.aggregate import aggregate, compared
+from services.dashboards.shapes.check import (
+    BY, COLUMNS, COMPARE, FIELD, KIND, LIMIT, NUMBER_KINDS, ROWS, SERIES, SORT, TOP, VALUE, WHERE, X, Y,
+    checked_shape,
+)
+from services.dashboards.shapes.errors import ShapeRefused, shown
+from services.dashboards.shapes.filters import passing_rows
+from services.dashboards.shapes.groups import series_points, top_rows
+from services.dashboards.shapes.pointers import MISSING, read_pointer
+from services.dashboards.shapes.table import table_data
+from services.dashboards.shapes.values import NOTHING, OBJECT, OTHER, TEXT, as_utc, cell_of, type_name
+
+SHAPED_MAX_BYTES = 64 * 1024
+SHAPE_WHERE = "the shape"
+COUNT = "count"
+
+NO_LIST = ("The answer has {found} at {pointer}, where the shape's \"rows\" looks for the list of rows: point "
+           "\"rows\" at a list in the answer.")
+VALUE_NOT_ONE = ("The answer has {found} at {pointer}: a value shape shows one text, number, true or false, so "
+                 "point its \"field\" at one.")
+TOO_LARGE = (f"The shaped data is over {SHAPED_MAX_BYTES // 1024} KiB: lower the shape's \"limit\" or narrow the "
+             "feed with \"where\" or the action's own parameters.")
+NOT_JSON = "The shaped data holds a value that JSON cannot carry: point the shape at plain text and numbers."
+NOTHING_THERE = "nothing"
+TYPE_WORDS = {OBJECT: "an object", TEXT: "text", NOTHING: "nothing (null)", OTHER: "a value of another kind"}
+
+
+def rows_of(shape: Mapping[str, Any], answer: Any) -> Optional[List[Any]]:
+    """The list the shape reads from the answer (its ``rows`` pointer), as a new list of the same rows, or None for
+    the "value" shape. ``ShapeRefused`` naming the pointer when it finds no list."""
+    if shape[KIND] == VALUE:
+        return None
+    found = read_pointer(answer, shape[ROWS])
+    if not isinstance(found, list):
+        described = NOTHING_THERE if found is MISSING else _a(type_name(found))
+        raise ShapeRefused(NO_LIST.format(found=described, pointer=_pointer_named(shape[ROWS])))
+    return list(found)
+
+
+def apply_shape(shape: Mapping[str, Any], answer: Any, *, now: datetime) -> Dict[str, Any]:
+    """The shaped data of PRD §5.6 for a checked shape: {"value"}, {"value", "previous", "change"}, {"points"},
+    {"rows"} or {"rows", "total"}. ``ShapeRefused`` when the answer does not fit, or the data is over
+    ``SHAPED_MAX_BYTES``."""
+    checked = checked_shape(shape, where=SHAPE_WHERE)
+    data = _shaped(checked, answer, as_utc(now))
+    _check_size(data)
+    return data
+
+
+def _shaped(shape: Mapping[str, Any], answer: Any, now: datetime) -> Dict[str, Any]:
+    """The kind's data, before the size check."""
+    kind = shape[KIND]
+    if kind == VALUE:
+        return _value_data(answer, shape[FIELD])
+    rows = passing_rows(rows_of(shape, answer) or [], shape.get(WHERE, ()), now)
+    if kind in NUMBER_KINDS:
+        field = None if kind == COUNT else shape[FIELD]
+        if COMPARE in shape:
+            return compared(rows, kind, field, shape[COMPARE], now)
+        return {VALUE: aggregate(rows, kind, field)}
+    if kind == SERIES:
+        return series_points(rows, shape[X], shape[Y])
+    if kind == TOP:
+        return top_rows(rows, shape[BY], shape[Y], shape[LIMIT])
+    return table_data(rows, shape[COLUMNS], shape.get(SORT), shape[LIMIT])
+
+
+def _value_data(answer: Any, field: str) -> Dict[str, Any]:
+    """``{"value": ...}``: the value at ``field``; nothing when there is none; refused for an object or a list."""
+    found = read_pointer(answer, field)
+    if isinstance(found, (dict, list)):
+        raise ShapeRefused(VALUE_NOT_ONE.format(found=_a(type_name(found)), pointer=_pointer_named(field)))
+    if found is MISSING:
+        return {VALUE: None}
+    if isinstance(found, str):
+        return {VALUE: found}
+    return {VALUE: cell_of(found)}
+
+
+def _check_size(data: Mapping[str, Any]) -> None:
+    """The shaped data, as canonical JSON, is at most ``SHAPED_MAX_BYTES``."""
+    try:
+        text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        size = len(text.encode("utf-8"))
+    except (TypeError, ValueError) as error:
+        raise ShapeRefused(NOT_JSON) from error
+    if size > SHAPED_MAX_BYTES:
+        raise ShapeRefused(TOO_LARGE)
+
+
+def _a(name: str) -> str:
+    """A type's name as a sentence says it: "an object", "a list", "a number", "nothing" (never the value)."""
+    return TYPE_WORDS.get(name, f"a {name}")
+
+
+def _pointer_named(pointer: str) -> str:
+    """How a sentence names a pointer: the empty one is the whole answer."""
+    return shown(pointer) if pointer else "the top of the answer (the empty pointer)"
+
+
+# Every key the shapes write into shaped data themselves (the table above); a table's column keys come from its shape.
+SHAPED_DATA_KEYS = frozenset({
+    aggregate_keys.VALUE, aggregate_keys.PREVIOUS, aggregate_keys.CHANGE, group_keys.POINTS, group_keys.X,
+    group_keys.Y, group_keys.ROWS, group_keys.KEY, group_keys.VALUE, table_keys.ROWS, table_keys.TOTAL,
+})
+
+
+def shaped_keys(shape: Any) -> FrozenSet[str]:
+    """Every key the shaped data of ``shape`` can hold: the keys the shapes write (``SHAPED_DATA_KEYS``) and a
+    table's column keys, which its definition gives. Core knows them from the shape, never from the answer, so an
+    outline of shaped data may show them (``outline.outline_of``). Anything that is not a shape gives the fixed
+    keys alone."""
+    columns = shape.get(COLUMNS) if isinstance(shape, Mapping) else None
+    if not isinstance(columns, list):
+        return SHAPED_DATA_KEYS
+    named = {column.get(table_keys.KEY) for column in columns if isinstance(column, Mapping)}
+    return SHAPED_DATA_KEYS | {key for key in named if isinstance(key, str)}
+
+
+__all__ = ["SHAPED_DATA_KEYS", "SHAPED_MAX_BYTES", "apply_shape", "rows_of", "shaped_keys"]
