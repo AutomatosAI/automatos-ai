@@ -580,43 +580,78 @@ def test_a_server_key_turn_cannot_change_a_mission(monkeypatch):
     called.assert_called_once()
 
 
-# ── guard: nothing in production enters a server key's turn yet ─────────────
+# ── guard: only the route's own module enters a server key's turn ─────────
 
-def _enters_a_server_key_turn(source: str, server_key: str) -> bool:
-    """Whether ``source`` calls turn_surface with SERVER_KEY (by name or by its value) as the surface."""
+# The one production module that may enter a server key's turn (PRD-299: the MCP route's runner).
+ENTERS_THE_TURN = "services/mcp_server/runner.py"
+MARK_NAMES = {"SERVER_KEY", "_surface_var"}
+SURFACE_MODULE = "core.security.surface"
+
+
+def _turn_surface_with_the_literal(node: ast.AST, server_key: str) -> bool:
+    """A call of turn_surface with the server key's value written out anywhere in its arguments."""
+    if not isinstance(node, ast.Call):
+        return False
+    name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+    if name != "turn_surface":
+        return False
+    parts = node.args + [kw.value for kw in node.keywords]
+    return any(isinstance(inner, ast.Constant) and inner.value == server_key
+               for arg in parts for inner in ast.walk(arg))
+
+
+def _touches_the_mark(source: str, server_key: str) -> bool:
+    """Whether ``source`` names the surface's SERVER_KEY (imported, or as an attribute), touches its
+    ``_surface_var``, or passes the server key's value to turn_surface. Coarse on purpose: an attribute
+    named SERVER_KEY on anything counts. Reading the mark (server_key_turn(), keyed_turn(), ...) does not."""
     for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, ast.Call):
-            continue
-        name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-        if name != "turn_surface":
-            continue
-        surface = node.args[:1] + [kw.value for kw in node.keywords if kw.arg == "surface"]
-        for part in (inner for arg in surface for inner in ast.walk(arg)):
-            if getattr(part, "id", None) == "SERVER_KEY" or getattr(part, "attr", None) == "SERVER_KEY" \
-                    or (isinstance(part, ast.Constant) and part.value == server_key):
-                return True
+        if isinstance(node, ast.ImportFrom) and node.module == SURFACE_MODULE \
+                and any(alias.name in MARK_NAMES for alias in node.names):
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in MARK_NAMES:
+            return True
+        if isinstance(node, ast.Name) and node.id == "_surface_var":
+            return True
+        if _turn_surface_with_the_literal(node, server_key):
+            return True
     return False
 
 
-def test_the_guard_sees_a_module_that_enters_a_server_key_turn():
+def test_the_guard_sees_each_way_a_module_could_enter_a_server_key_turn():
     from core.security.surface import SERVER_KEY
 
-    assert _enters_a_server_key_turn("with turn_surface(SERVER_KEY, scopes):\n    pass\n", SERVER_KEY)
-    assert _enters_a_server_key_turn("with surface.turn_surface(surface=surface.SERVER_KEY):\n    pass\n", SERVER_KEY)
-    assert _enters_a_server_key_turn(f"with turn_surface('{SERVER_KEY}'):\n    pass\n", SERVER_KEY)
-    assert not _enters_a_server_key_turn("with turn_surface(WIDGET if on else None, scopes):\n    pass\n", SERVER_KEY)
+    entering = (
+        "from core.security.surface import SERVER_KEY\n",
+        "from core.security.surface import SERVER_KEY as KEY\n",
+        "from core.security.surface import _surface_var\n",
+        "from core.security import surface\nwith surface.turn_surface(surface=surface.SERVER_KEY):\n    pass\n",
+        f"with turn_surface('{SERVER_KEY}', scopes):\n    pass\n",
+        f"with turn_surface(surface=('server' + '_key') or '{SERVER_KEY}'):\n    pass\n",
+        "surface._surface_var.set(None)\n",
+    )
+    assert all(_touches_the_mark(source, SERVER_KEY) for source in entering)
+    reading = (
+        "from core.security.surface import server_key_turn, keyed_turn, server_key_scopes\n"
+        "if server_key_turn() and keyed_turn():\n    pass\n",
+        "with turn_surface(WIDGET if on else None, scopes):\n    pass\n",
+        "SERVER_KEY = 'A server key cannot reach this.'\nraise Refused(SERVER_KEY)\n",
+    )
+    assert not any(_touches_the_mark(source, SERVER_KEY) for source in reading)
 
 
-def test_no_production_module_enters_a_server_key_turn_yet():
-    """The MCP route (PRD-299 wave 1's route change) is the first that may; this list is where it is seen."""
+def test_only_the_routes_own_module_enters_a_server_key_turn():
+    """Outside core/security and the tests, only the MCP route's runner may name SERVER_KEY, pass the
+    server key's value to turn_surface, or touch the mark's context variable."""
     from core.security.surface import SERVER_KEY
 
     skipped = {"tests", ".venv", "venv", "site-packages", "node_modules", "__pycache__"}
-    entering = []
+    touching = []
     for path in sorted(ORCHESTRATOR.rglob("*.py")):
-        if skipped & set(path.relative_to(ORCHESTRATOR).parts):
+        relative = path.relative_to(ORCHESTRATOR)
+        if skipped & set(relative.parts) or relative.parts[:2] == ("core", "security"):
             continue
         source = path.read_text(encoding="utf-8")
-        if "turn_surface" in source and _enters_a_server_key_turn(source, SERVER_KEY):
-            entering.append(str(path.relative_to(ORCHESTRATOR)))
-    assert entering == []
+        if any(word in source for word in ("SERVER_KEY", "_surface_var", SERVER_KEY)) \
+                and _touches_the_mark(source, SERVER_KEY):
+            touching.append(relative.as_posix())
+    assert touching == [ENTERS_THE_TURN]
