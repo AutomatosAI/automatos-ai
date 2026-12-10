@@ -13,6 +13,8 @@
     {"match": "POST /api/v1/approval-grants/{grant_id}/deny", "reason": "a-person-only"},
     {"match": "POST /api/v1/approval-grants/{grant_id}/answer", "reason": "a-person-only"},
     {"match": "POST /api/v1/approval-grants/{grant_id}/revoke", "reason": "a-person-only"},
+    {"match": "/api/dashboards", "reason": "a-person-only"},
+    {"match": "/api/dashboards/**", "reason": "a-person-only"},
     {"match": "/api/v1/billing/**", "reason": "money"},
     {"match": "POST /api/v1/billing/webhooks/stripe", "reason": "inbound"},
     {"match": "/api/webhooks/**", "reason": "inbound"},
