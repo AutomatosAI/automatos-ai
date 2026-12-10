@@ -992,11 +992,11 @@ def _body_limit_for(path: str) -> int:
     return MAX_UPLOAD_SIZE if any(path.startswith(p) for p in UPLOAD_PATHS) else MAX_BODY_SIZE
 
 
-# PRD-261 W-C1 (M4): on the capped upload paths the body is counted as it arrives, so a chunked
-# upload past the cap is 413 and one with no length or chunking is 411, before FastAPI parses the
-# form (which happens before any auth dependency runs). Every other path passes through untouched.
+# PRD-261 W-C1 (M4): on the capped upload paths the body is counted as it arrives (413 past the cap,
+# 411 with no length or chunking) before FastAPI parses it. A chunked body on any other path is
+# counted too, against the limit limit_request_body holds a declared Content-Length to on that path.
 from core.security.body_limit import CappedBodyMiddleware
-app.add_middleware(CappedBodyMiddleware, limits=PATH_BODY_LIMITS)
+app.add_middleware(CappedBodyMiddleware, limits=PATH_BODY_LIMITS, chunked_limit_for=_body_limit_for)
 
 
 @app.middleware("http")
