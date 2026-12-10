@@ -9,7 +9,7 @@
   may call nothing is listed nothing. Each tool's hints match its registry entry. Admin, super-admin and
   excluded actions are never listed, found or run.
 - **US-104.** A key's call runs on the key's turn, made by no agent and for no person: its log row names
-  no user and records nothing as directed by a person.
+  no user and records nothing as directed by a person, and it is never kept as a tool outcome Auto recalls.
 
 The patterns are tests/test_prd245_session_tools.py (the wire), tests/test_afp_w5b_product_workspaces.py
 (a TestClient on one router with real keys) and tests/test_prd299_w1_server_key_surface.py (probes in the
@@ -17,6 +17,7 @@ live registry, the executor's gate).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -315,3 +316,35 @@ def test_a_keys_call_runs_on_its_turn_for_no_agent_and_no_person(client, board_k
                                parameters=seen["parameters"], agent_id=0, workspace_id=None,
                                result={"success": True}, execution_time_ms=1, ctx={})
     assert (row["user_id"], row["agent_id"], row["router_decision"]) == (None, None, None)
+
+
+def test_a_keys_call_is_never_kept_as_a_lesson_for_the_workspaces_agents(monkeypatch):
+    """The executor keeps a failed or notable call as a tool_outcome memory Auto recalls; a key's is not kept."""
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.memory import tool_outcome_capture as capture
+
+    written = []
+
+    async def write(record, **kwargs):
+        written.append(record)
+
+    monkeypatch.setattr(capture, "write_tool_outcome", write)
+    monkeypatch.setattr(capture, "should_dedupe", lambda outcome_hash: False)
+    failed = {"success": False, "error": "Task 99 not found"}
+
+    def capture_one():
+        return capture.capture_tool_outcome(tool_name="platform_execute", parameters={"action": "platform_get_task"},
+                                            result=failed, workspace_id="11111111-1111-1111-1111-111111111111",
+                                            agent_id=0)
+
+    async def on_and_off_the_turn():
+        with turn_surface(SERVER_KEY, BOARD):
+            keyed = capture_one()
+        unkeyed = capture_one()
+        if unkeyed is not None:
+            await unkeyed
+        return keyed, unkeyed
+
+    keyed, unkeyed = asyncio.run(on_and_off_the_turn())
+    assert keyed is None and unkeyed is not None
+    assert [record["metadata"]["action"] for record in written] == ["platform_get_task"]

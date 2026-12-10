@@ -199,6 +199,14 @@ async def write_tool_outcome(
         return False
 
 
+def _on_a_server_key_turn() -> bool:
+    """PRD-299 US-104: a server key's call over MCP is the key's, never a lesson for the workspace's agents:
+    what it read or was refused is not kept as a tool outcome Auto later recalls."""
+    from core.security.surface import server_key_turn
+
+    return server_key_turn()
+
+
 def capture_tool_outcome(
     *,
     tool_name: str,
@@ -215,7 +223,7 @@ def capture_tool_outcome(
     try:
         # PRD-274: a server key's own turn keeps no memory, nor does a turn in a room (PRD-289 §5.6). It answers
         # before the dedupe, so a hash it never wrote is never marked as seen and a later turn's is still written.
-        if not workspace_id or stores_no_memory():
+        if not workspace_id or stores_no_memory() or _on_a_server_key_turn():
             return None
         record = build_tool_outcome(
             tool_name=tool_name,
