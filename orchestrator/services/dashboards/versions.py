@@ -13,9 +13,10 @@ dashboard has no default.
   recorded author is refused or saved again, never approved. Approved, it is checked again, feeds and limit
   included, then shown.
 
-A version becomes shown in exactly two places: ``store_version`` when it does not wait, and ``_approve``. Each
-function raises ``PageProblem`` with a status and a sentence, never commits, and adds its audit row to the same
-transaction.
+A version becomes shown in exactly two places: ``store_version`` when it does not wait, and ``_approve``. Both
+bring the dashboard's stored feed rows in line with the shown version's tool feeds (``feed_rows.follow_shown``),
+so a version that waits never has rows and its feeds never run. Each function raises ``PageProblem`` with a
+status and a sentence, never commits, and adds its audit row to the same transaction.
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ from services.dashboards.audit import (
     VERSION_APPROVED, VERSION_REFUSED, VERSION_SAVED, VERSION_WAITING, audit, versions_named,
 )
 from services.dashboards.checks import CheckedVersion, checked_version
+from services.dashboards.feed_rows import follow_shown
 from services.described_pages import store
 from services.module_host.module_pages import CONFLICT, FORBIDDEN, NOT_FOUND, PageCaller, PageProblem
 
@@ -61,6 +63,8 @@ def store_version(db: Session, caller: PageCaller, dashboard: Dashboard, checked
                             note=note or None, created_by=caller.user_id)
     except store.PageRaced:
         raise PageProblem(CONFLICT, RACED) from None
+    if not waits:
+        follow_shown(db, dashboard.workspace_id, dashboard.id, checked.feeds)
     return retired + (row,)
 
 
@@ -96,14 +100,16 @@ def _waiting_to_decide(db: Session, caller: PageCaller, dashboard: Dashboard, ve
 
 
 def _approve(db: Session, caller: PageCaller, dashboard: Dashboard, rows: store.LiveRows) -> Tuple[PageDocument, ...]:
-    """Show the waiting version, checked again (its feeds and the limit too), and replace the shown one."""
-    checked_version(db, caller.workspace_id, dashboard.id, rows.waiting.document)
+    """Show the waiting version, checked again (its feeds and the limit too), and replace the shown one; its tool
+    feeds' rows follow it."""
+    checked = checked_version(db, caller.workspace_id, dashboard.id, rows.waiting.document)
     try:
         replaced = () if rows.shown is None else (
             store.retire(db, rows.shown, PAGE_REPLACED, decided_by=caller.user_id),)
         shown = store.promote(db, key_of(dashboard), rows.waiting, decided_by=caller.user_id)
     except store.PageRaced:
         raise PageProblem(CONFLICT, RACED) from None
+    follow_shown(db, dashboard.workspace_id, dashboard.id, checked.feeds)
     touch(dashboard, caller)
     return replaced + (shown,)
 
