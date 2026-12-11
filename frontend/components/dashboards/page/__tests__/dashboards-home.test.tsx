@@ -2,14 +2,15 @@
  * PRD-300 US-211 — the Dashboards page's content. A manager sees the workspace's dashboards as cards that open them,
  * with "Waiting for approval" and its two lines on one never shown yet and "A change is waiting for approval" on a
  * shown one with a waiting version, and a quiet link to the components page. Anyone else sees the same cards with
- * no chip and no control; with nothing shared, the empty state's two lines. A manager with no dashboards yet sees
- * only the title and the line under it. `apiClient` and the workspace are mocked as the neighbouring tests do.
+ * no chip and no control; with nothing shared, the empty state's two lines. A manager with no dashboards yet sees the
+ * description box and the starting points in place of the list (the draft screens are tested in ../../draft).
+ * `apiClient` and the workspace are mocked as the neighbouring tests do.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 
-const api = vi.hoisted(() => ({ listDashboards: vi.fn() }))
+const api = vi.hoisted(() => ({ listDashboards: vi.fn(), getDashboardStarters: vi.fn(), getDashboardSources: vi.fn() }))
 const workspaceState = vi.hoisted(() => ({
   workspace: { id: 'ws-1', name: 'Acme', role: 'admin' as string, dashboards: true },
 }))
@@ -41,7 +42,9 @@ import {
   NEVER_APPROVED_LINE,
   NOTHING_SHARED,
   NOTHING_SHARED_LINE,
+  START_FROM_CONNECTED,
   WAITING_FOR_APPROVAL,
+  WHAT_TO_SEE,
   everyoneIn,
   managerLede,
   memberLede,
@@ -63,6 +66,8 @@ const PRIVATE = item({ id: 'd-private', title: 'Spend', audience: 'managers' })
 
 function renderHome(list: readonly DashboardListItem[]) {
   api.listDashboards.mockResolvedValue(list)
+  api.getDashboardStarters.mockResolvedValue([])
+  api.getDashboardSources.mockResolvedValue({ apps: [{ app: 'SHOP', label: 'Shop', read_actions: 2 }] })
   return renderWithQuery(<DashboardsHome />)
 }
 
@@ -76,6 +81,8 @@ function card(title: string): HTMLElement {
 afterEach(() => {
   cleanup()
   api.listDashboards.mockReset()
+  api.getDashboardStarters.mockReset()
+  api.getDashboardSources.mockReset()
   workspaceState.workspace.role = 'admin'
 })
 
@@ -122,10 +129,10 @@ describe('a manager’s Dashboards page', () => {
     expect(screen.getByRole('link', { name: COMPONENTS_LINK })).toHaveAttribute('href', '/dashboards/components')
   })
 
-  it('shows only the title and the line under it when there are no dashboards yet', async () => {
+  it('shows the description box, and the starting points in place of the list, when there are no dashboards yet', async () => {
     renderHome([])
-    await waitFor(() => expect(api.listDashboards).toHaveBeenCalled())
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(await screen.findByRole('heading', { name: START_FROM_CONNECTED })).toBeInTheDocument()
+    expect(screen.getByLabelText(WHAT_TO_SEE)).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: DASHBOARDS })).toBeInTheDocument()
     expect(screen.getByTestId('lede')).toHaveTextContent(managerLede('Acme'))
     expect(screen.queryByRole('heading', { name: workspaceDashboards('Acme') })).toBeNull()
@@ -135,6 +142,7 @@ describe('a manager’s Dashboards page', () => {
 
   it('says the list failed to load and offers Retry', async () => {
     api.listDashboards.mockRejectedValue(Object.assign(new Error('Not allowed.'), { status: 403 }))
+    api.getDashboardSources.mockResolvedValue({ apps: [] })
     renderWithQuery(<DashboardsHome />)
     expect(await screen.findByRole('alert')).toHaveTextContent('Not allowed.')
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()

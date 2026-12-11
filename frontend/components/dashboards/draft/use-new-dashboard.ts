@@ -18,15 +18,16 @@ import { useRouter } from 'next/navigation'
 
 import { useWorkspace } from '@/components/workspace-provider'
 import { useMakeDashboard } from '@/hooks/use-dashboard-edit'
-import { useDraftStore, useHeldDraft, type HeldDraft } from '@/lib/dashboards/draft-store'
+import { useHeldDraft, type HeldDraft } from '@/lib/dashboards/draft-store'
 import type { DescribeOutcome } from '@/lib/dashboards/describe'
 import { NOTHING_ADDED, NO_DRAFT_MADE } from '@/lib/dashboards/labels'
-import type { DashboardDraft, DraftAnswer, Starter } from '@/lib/dashboards/types'
+import type { DraftAnswer, Starter } from '@/lib/dashboards/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
 import { dashboardHref } from '../page/hrefs'
 import { madeSentence } from './outcomes'
 import { useSavedOutcomeStore } from './saved-outcome'
+import { useHolding } from './use-holding'
 import { useDescribeTurn, type DescribeTurn, type TurnEnd } from './use-describe-turn'
 
 export interface Note {
@@ -56,16 +57,6 @@ export function noteOf(end: TurnEnd, hadDraft: boolean): Note | null {
   if (outcome.kind === 'no_draft') return { words: words === '' ? outcome.sentence : words, after: hadDraft ? NOTHING_ADDED : NO_DRAFT_MADE }
   if (outcome.kind === 'unreadable') return { words: outcome.sentence }
   return null
-}
-
-function useHolding(workspaceId: string | undefined) {
-  const hold = useDraftStore((state) => state.hold)
-  const clear = useDraftStore((state) => state.clear)
-  const put = (draft: DashboardDraft, chatId: string | null) => {
-    if (workspaceId !== undefined) hold({ workspaceId, draft, chatId })
-  }
-  const restore = (before: HeldDraft | null) => (before === null ? clear() : hold(before))
-  return { put, restore, clear }
 }
 
 function useSave(workspace: string, held: HeldDraft | null, drop: () => void) {

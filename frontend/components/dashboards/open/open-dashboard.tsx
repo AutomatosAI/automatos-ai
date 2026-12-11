@@ -7,8 +7,9 @@
  *
  * An id the server answers 404 for is the app's normal not-found, the same as any unknown address, so nobody learns
  * that a dashboard they may not open exists. A manager may open a dashboard whose first version still waits: nothing
- * is shown yet, and the page says so. Between the bar and the tiles is where the notices of a waiting change and the
- * box "What should change?" are mounted.
+ * is shown yet, and the page says so. For a manager, the tiles are drawn inside "changing by saying"
+ * (../draft/change-by-saying.tsx: the box "What should change?" under the bar, the panel a tile's "Change" opens, and
+ * an unsaved change drawn in place of the shown version); the notices of a waiting change go between the bar and it.
  */
 import { useMemo, useState } from 'react'
 import { notFound, useRouter } from 'next/navigation'
@@ -27,6 +28,7 @@ import { statusOf } from '@/lib/dashboards/requests'
 import type { DashboardAnswer } from '@/lib/dashboards/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
+import { ChangeBySaying } from '../draft/change-by-saying'
 import { DASHBOARDS_HREF } from '../page/hrefs'
 import { AudienceDialog } from './audience-dialog'
 import { DashboardBar } from './dashboard-bar'
@@ -77,6 +79,12 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
     [manager, control.refreshing, control.ask, canAsk],
   )
   const facts = howMadeId === null ? null : howMadeFacts(answer.messages, data.data, howMadeId)
+  const shownWith = (value: TileContextValue) =>
+    shownMessage === undefined ? (
+      <NothingShown />
+    ) : (
+      <DashboardSurface messages={answer.messages} data={data.data?.messages[0] ?? null} tile={value} />
+    )
 
   return (
     <div className="flex w-full max-w-[1240px] flex-col gap-4" data-testid="open-dashboard">
@@ -94,10 +102,10 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
           onDelete={() => setDialog('delete')}
         />
       </div>
-      {shownMessage === undefined ? (
-        <NothingShown />
+      {manager ? (
+        <ChangeBySaying answer={answer} data={data.data} tile={tile} renderShown={shownWith} />
       ) : (
-        <DashboardSurface messages={answer.messages} data={data.data?.messages[0] ?? null} tile={tile} />
+        shownWith(tile)
       )}
       {facts !== null && (
         <HowMadeSheet

@@ -2,7 +2,8 @@
  * PRD-300 US-212 — a dashboard, open. A manager gets the bar with its words and controls: who can see it (saved at
  * once, the cache following, the outcome said), Refresh (asked once, then not pressable for the seconds the server
  * allows, the tiles saying "Refreshing"), and Delete after its confirmation, back to the list with its cache
- * corrected. Anyone else gets the words and no control. A tile's menu holds "How this is made" alone, which opens the
+ * corrected. Anyone else gets the words and no control. A tile's menu holds "How this is made" (and, for a manager,
+ * "Change", which opens the panel for changing it by saying: tested beside the draft screens), which opens the
  * sheet for that tile. An id the server answers 404 for is the app's not-found. `apiClient` and the workspace are
  * mocked as the neighbouring tests do; Tiles' surface is a stand-in that draws one tile's real menu.
  */
@@ -129,11 +130,10 @@ describe('a dashboard, open, for a manager', () => {
     expect(screen.getByTestId('surface-refreshing')).toHaveTextContent('at rest')
   })
 
-  it('gives a tile’s menu How this is made alone, which opens the sheet for that tile', async () => {
+  it('gives a tile’s menu How this is made and Change, and How this is made opens the sheet for that tile', async () => {
     renderOpen()
     const menu = await openMenu(tileMenu(TILE_LABEL))
-    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE])
-    expect(within(menu).queryByRole('menuitem', { name: CHANGE })).toBeNull()
+    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE, CHANGE])
     expect(within(menu).queryByRole('menuitem', { name: REMOVE })).toBeNull()
     fireEvent.click(within(menu).getByRole('menuitem', { name: HOW_THIS_IS_MADE }))
     const sheet = await screen.findByRole('dialog', { name: 'the sheet' })
