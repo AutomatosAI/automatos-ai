@@ -151,7 +151,8 @@ def test_a_key_reads_the_state_and_the_kind_of_asker_and_no_person(desk):
     assert (agents["status"], agents["asked_by"]) == ("denied", "agent")
     assert every[desk.ids["lapsed"]]["status"] == "expired"
     text = json.dumps(every)
-    assert "4242" not in text and "user:7" not in text and PERSONS_FILE not in text and "acme backend" not in text
+    assert "driving_user_id" not in text and "caller_context" not in text and "user:7" not in text
+    assert PERSONS_FILE not in text and "acme backend" not in text
 
 
 def test_the_words_are_read_with_the_categorys_read_scope_and_never_another_keys_name(desk):

@@ -207,7 +207,6 @@ def issue_tool_grant(
     try:
         from core.models.approval_grants import SUBJECT_TOOL_CALL
         from core.services.approval_grants import create_grant
-        from modules.tools.execution import key_asks
         from modules.tools.execution.stale_cards import the_pending_card
 
         subject_id = tool_call_subject_id(workspace_id, action, params)
@@ -219,7 +218,7 @@ def issue_tool_grant(
 
         risk_class = _risk_class_for(action, permission_level)
         lane = _lane_for(caller_context)
-        asker = key_asks.the_asking_key(db, workspace_id)  # PRD-299 US-202: a server key's ask names the key
+        said, asked = _the_keys_words(db, workspace_id)  # PRD-299 US-202: a server key's ask names the key
 
         grant = create_grant(
             db,
@@ -230,13 +229,13 @@ def issue_tool_grant(
             risk_tier=risk_class,
             agent_id=_agent_id_of(params),
             reason=(
-                f"{key_asks.said_by(asker)}Confirmation required before running {action}{subject}: "
+                f"{said}Confirmation required before running {action}{subject}: "
                 f"{(description or 'gated platform action')[:200]}"
             ),
             question_md=question_md,
             # Flushed with the row (N17-3): a card read before the turn commits keeps its chat and lane.
             details={**_grant_details(action, params, description, caller_context or {}, lane),
-                     **key_asks.asked_by(asker)},
+                     **asked},
         )
 
         # PRD-193 S5: an ask that fires with nobody watching must not be
@@ -252,6 +251,15 @@ def issue_tool_grant(
             action, exc_info=True,
         )
         return None
+
+
+def _the_keys_words(db: Any, workspace_id: Any) -> tuple:
+    """PRD-299 US-202: on a server key's turn, the words its card's reason opens with (the key's name) and what
+    the grant's details record of the asking key; ("", {}) on any other turn."""
+    from modules.tools.execution import key_asks
+
+    asker = key_asks.the_asking_key(db, workspace_id)
+    return key_asks.said_by(asker), key_asks.asked_by(asker)
 
 
 def _agent_id_of(params: Any) -> Optional[int]:
