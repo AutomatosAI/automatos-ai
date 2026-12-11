@@ -271,7 +271,7 @@ def test_a_submission_the_keys_rule_refuses_asks_nobody(shop, which):
     params, scopes = {"playbook_id": shop.shared}, SHARE
     expected = {"no_read": said.READS_IT_TOO, "icon": said.NO_ICON, "system": said.PLAYBOOK_NOT_FOUND,
                 "theirs": said.PLAYBOOK_NOT_FOUND, "category": said.CATEGORY_TOO_LONG,
-                "taken": f"A marketplace recipe with name 'Market menu {shop.tag}' already exists"}[which]
+                "taken": f"A Marketplace Playbook named 'Market menu {shop.tag}' already exists"}[which]
     if which == "no_read":
         scopes = WRITE
     elif which == "icon":
@@ -286,7 +286,7 @@ def test_a_submission_the_keys_rule_refuses_asks_nobody(shop, which):
 def test_the_granted_submission_waits_for_review_and_is_the_keys(shop):
     answer = on_a_keys_turn(shop.new_session, shop.ws, submit_marketplace_playbook, {"playbook_id": shop.shared},
                             SHARE, shop.principal)
-    assert answer["status"] == "waiting_for_review"
+    assert (answer["status"], answer["message"]) == ("waiting_for_review", "Playbook submitted for Marketplace approval")
     listed = row(shop.new_session, LISTED, p=shop.shared)
     assert (listed["id"], listed["is_approved"], listed["created_by"]) == (answer["listing_id"], False, shop.principal)
     assert (listed["original_creator_id"], listed["created_by_user_id"], listed["schedule_config"]) == (None, None, None)
@@ -306,6 +306,13 @@ def test_the_submit_route_copies_no_timer_or_trigger(shop):
         s.close()
     assert (answer["success"], answer["auto_approved"]) == (True, False)
     assert row(shop.new_session, LISTED, p=shop.shared)["schedule_config"] is None
+
+
+def test_the_sentences_a_caller_reads_say_playbook_never_recipe():
+    from services import playbook_marketplace as words
+
+    for sentence in (words.NAME_TAKEN, words.NOT_TRACKED, words.PUBLISHED, words.FOR_REVIEW):
+        assert "recipe" not in sentence.lower() and "Playbook" in sentence, sentence
 
 
 # --------------------------------------------------------------------------- scopes
