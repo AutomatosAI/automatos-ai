@@ -24,7 +24,8 @@ def register_autonomy_actions(registry: ActionRegistry) -> None:
         description=(
             "Read this workspace's autonomy level — 'standard' (Auto asks before "
             "writes that require confirmation and can't run admin-only tools) or "
-            "'full' (Auto runs as admin and executes without asking). Use to answer "
+            "'full' (Auto runs as admin and executes without asking), and whether Auto's "
+            "proactive check-ins are on, with their caps. Use to answer "
             "'what's my autonomy level?' or before proposing to change it."
         ),
         category="settings",
