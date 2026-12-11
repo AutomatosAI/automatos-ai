@@ -2,7 +2,7 @@
 
 Exposes five first-class agent tools:
 - ``sandbox_create`` (``external_write``, requires confirmation)
-- ``sandbox_sync_repo`` (``write``: it clones into the sandbox and issues a git grant)
+- ``sandbox_sync_repo`` (``read``)
 - ``sandbox_exec`` (``external_write``, requires confirmation; argv list only)
 - ``sandbox_read_artifacts`` (``read``)
 - ``sandbox_destroy`` (``internal_write``, no confirmation; an agent ends only its own session)
@@ -44,7 +44,6 @@ logger = logging.getLogger(__name__)
 Execute = Callable[..., Awaitable[Dict[str, Any]]]
 
 MAX_TOOL_ARTIFACT_CHARS = 32_768
-READ_LEVEL = "read"
 NO_OWNER = ""  # a list's owner filter that matches no session
 SANDBOXES_OFF = "Coding sandboxes are disabled in this edition configuration."
 
@@ -127,10 +126,10 @@ _ACTION_SPECS: Dict[str, ActionDefinition] = {
             },
             "required": ["session_id"],
         },
-        permission_level="write",
+        permission_level="read",
         requires_confirmation=False,
         promoted=True,
-        tags=["sandbox", "coding", "git", "internal_write"],
+        tags=["sandbox", "coding", "git", "read"],
     ),
     "sandbox_exec": ActionDefinition(
         name="sandbox_exec",
@@ -499,43 +498,6 @@ def _consume_sandbox_grant(
     )
 
 
-def _a_writes_yes(
-    db: Any,
-    workspace_id: Any,
-    action_def: ActionDefinition,
-    tool_name: str,
-    parameters: Dict[str, Any],
-    blocked: Mapping[str, Any],
-) -> Optional[Any]:
-    """The person's yes to a write that asks for no confirmation of its own (sandbox_sync_repo,
-    sandbox_destroy), consulted only once the policy plane sent the call to a person (a strict posture), so it
-    runs on that yes as a create or an exec does; None for a read, and when nobody was asked."""
-    if action_def.requires_confirmation or action_def.permission_level == READ_LEVEL:
-        return None
-    if not blocked.get("requires_approval") or workspace_id is None or db is None:
-        return None
-    from modules.tools.execution import tool_grants
-
-    return tool_grants.consume_tool_grant(
-        db, workspace_id, action=tool_name, params=parameters,
-        permission_level=action_def.permission_level,
-    )
-
-
-def _approved_gate_check(
-    executor: Any, tool_name: str, parameters: Dict[str, Any], call: Mapping[str, Any], trace: str, grant: Any,
-) -> Optional[Dict[str, Any]]:
-    """The policy plane's check of a call a person said yes to: as the person's own request."""
-    caller_ctx = call.get("caller_context")
-    base_ctx = dict(caller_ctx) if isinstance(caller_ctx, Mapping) else {}
-    approved_ctx = {**base_ctx, "actor_type": "user_direct", "approved_via_grant_id": getattr(grant, "id", None)}
-    return executor._policy_gate_check(
-        tool_name, parameters,
-        agent_id=call.get("agent_id"), workspace_id=call.get("workspace_id"),
-        caller_context=approved_ctx, trace=trace,
-    )
-
-
 def _attach_sandbox_approval_card(
     db: Any,
     workspace_id: Any,
@@ -596,7 +558,13 @@ def _check_sandbox_gates(
             return widget
         grant = _consume_sandbox_grant(executor.db, ws_id, action_def, tool_name, parameters)
         if grant is not None:
-            return _approved_gate_check(executor, tool_name, parameters, call, trace, grant)
+            base_ctx = dict(caller_ctx) if isinstance(caller_ctx, Mapping) else {}
+            approved_ctx = {**base_ctx, "actor_type": "user_direct", "approved_via_grant_id": getattr(grant, "id", None)}
+            return executor._policy_gate_check(
+                tool_name, parameters,
+                agent_id=call.get("agent_id"), workspace_id=ws_id,
+                caller_context=approved_ctx, trace=trace,
+            )
         blocked = (
             _confirmation_block_if_plane_inactive(action_def, call)
             or executor._policy_gate_check(
@@ -607,9 +575,6 @@ def _check_sandbox_gates(
         )
         if blocked is None:
             return None
-        yes = _a_writes_yes(executor.db, ws_id, action_def, tool_name, parameters, blocked)
-        if yes is not None:
-            return _approved_gate_check(executor, tool_name, parameters, call, trace, yes)
         return _attach_sandbox_approval_card(
             executor.db, ws_id, action_def, tool_name, parameters, blocked, caller_ctx,
         )

@@ -211,11 +211,9 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         f"Ask to draw a page to a picture on the workspace's volume. {EVERY_CALL_WAITS}", True),
     CODING_SANDBOX_READ: ScopeWords(
         "Coding sandbox: Read",
-        f"Ask to list the coding sandboxes this key started or read one's files. {EVERY_CALL_WAITS}", False),
+        f"Ask to list the coding sandboxes, read one's files or fetch its repository. {EVERY_CALL_WAITS}", False),
     CODING_SANDBOX_WRITE: ScopeWords(
-        "Coding sandbox: Write",
-        f"Ask to start a coding sandbox, fetch its repository into it, run code in one or remove one. "
-        f"{EVERY_CALL_WAITS}",
+        "Coding sandbox: Write", f"Ask to start a coding sandbox, run code in one or remove one. {EVERY_CALL_WAITS}",
         True),
 })
 

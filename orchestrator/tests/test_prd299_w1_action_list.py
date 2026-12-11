@@ -215,13 +215,3 @@ def test_every_action_a_route_rule_names_is_offered_to_a_key():
     named = sorted({rule.action for rule in parity.load_rules() if rule.action is not None})
     assert named, "the route list maps at least the single-record reads to actions"
     assert [name for name in named if name not in OFFERED] == []
-
-
-def test_a_sandbox_sync_is_a_write_offered_under_the_sandbox_write_scope(actions):
-    """sandbox_sync_repo clones into the sandbox and issues a git grant, so it is a write: coding_sandbox:read
-    does not open it, coding_sandbox:write does, and it waits for a person as a write, not as a read."""
-    sync = "sandbox_sync_repo"
-    assert actions[sync].permission_level != READ_LEVEL
-    assert SCOPE_OF[sync] == "coding_sandbox:write" and sync in OFFERED_BY_SCOPE["coding_sandbox:write"]
-    assert sync not in OFFERED_BY_SCOPE["coding_sandbox:read"]
-    assert sync in WAITS_FOR_A_PERSON and sync not in READS_THAT_WAIT

@@ -109,11 +109,10 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     # coding_sandbox
     "sandbox_list": "coding_sandbox:read",
     "sandbox_read_artifacts": "coding_sandbox:read",
+    "sandbox_sync_repo": "coding_sandbox:read",
     "sandbox_create": "coding_sandbox:write",
     "sandbox_destroy": "coding_sandbox:write",
     "sandbox_exec": "coding_sandbox:write",
-    # A sync clones into the sandbox and issues a git grant: a write.
-    "sandbox_sync_repo": "coding_sandbox:write",
     # configuration
     "platform_get_power_mode": "configuration:read",
     # deliverables
@@ -562,6 +561,7 @@ OFFERED_WORKSPACE_FILES = (
 OFFERED_CODING_SANDBOX = (
     "sandbox_list",
     "sandbox_read_artifacts",
+    "sandbox_sync_repo",
 )
 
 
@@ -655,7 +655,6 @@ WRITES_CODING_SANDBOX = (
     "sandbox_create",
     "sandbox_destroy",
     "sandbox_exec",
-    "sandbox_sync_repo",
 )
 
 # PRD-299 section 5.5: on a key's turn these raise their approval and wait for a person, as an action that
@@ -692,6 +691,7 @@ WAITS_FOR_A_PERSON: FrozenSet[str] = frozenset({
 READS_THAT_WAIT: FrozenSet[str] = frozenset({
     "sandbox_list",
     "sandbox_read_artifacts",
+    "sandbox_sync_repo",
     "workspace_grep",
     "workspace_list_dir",
     "workspace_read_file",

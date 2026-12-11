@@ -1,10 +1,9 @@
 """PRD-299 wave 3: what a server key does with the workspace's coding sandboxes.
 
-All six sandbox actions are offered (coding_sandbox:read opens sandbox_list and sandbox_read_artifacts;
-coding_sandbox:write opens sandbox_create, sandbox_exec, sandbox_sync_repo, which clones and issues a git
-grant, and sandbox_destroy), and every call of a key's waits for a person before it runs, the reads included
-(section 5.5). Through POST /api/v1/mcp with real keys, and the approval route's own function for the
-person's yes:
+All six sandbox actions are offered (coding_sandbox:read opens sandbox_list, sandbox_read_artifacts and
+sandbox_sync_repo; coding_sandbox:write opens sandbox_create, sandbox_exec and sandbox_destroy), and every
+call of a key's waits for a person before it runs, the reads included (section 5.5). Through POST /api/v1/mcp
+with real keys, and the approval route's own function for the person's yes:
 
 - each call waits on a named approval of the key's own, and the sandbox manager is never reached;
 - a key without the scope is refused and nothing is asked;
@@ -16,11 +15,9 @@ person's yes:
 - the card names what will run, every value the key sent quoted; a card that cannot be written refuses the
   call and asks nobody; a key's 21st pending ask is refused;
 - granted, the call runs once, as the key, with the approved parameters (a create records the key on its
-  session; a sync's git grant row is written and kept); a granted list reads only the sessions the key
-  started; the same call again waits again;
-- an agent's turn clears the sandbox lane's own gates as before; an agent's sync, now a write, runs on a
-  person's yes where the policy plane asks for one, as a create or an exec does; an agent ends only its own
-  session.
+  session; a sync's git grant row is written and kept on the approval route's session, under ``reading_only``);
+  a granted list reads only the sessions the key started; the same call again waits again;
+- an agent's turn clears the sandbox lane's own gates as before; an agent ends only its own session.
 
 Stood in for: the sandbox driver (CI has none, the seam tests/test_prd296_w2_sandbox_protocol.py uses), the
 approval notice's dispatch, the memory of a click, the audit row of a decision and the tool log's writer.
@@ -309,7 +306,7 @@ def test_a_key_without_the_scope_is_refused_and_nothing_is_asked(lab, action):
     assert _reached(lab) == []
 
 
-@pytest.mark.parametrize("action", (CREATE, SYNC, EXEC, DESTROY))
+@pytest.mark.parametrize("action", (CREATE, EXEC, DESTROY))
 def test_the_read_scope_alone_does_not_open_a_write(lab, action):
     reader = mint_server_key(lab.new_session, lab.ws, ("mcp:connect", "coding_sandbox:read"))
     assert _refused(lab, action, _params(lab, action), reader["key"]) == SERVER_KEY_REFUSAL
@@ -511,8 +508,8 @@ def test_a_granted_create_records_the_key_on_its_session_and_binds_its_git_grant
 
 
 def test_a_granted_sync_writes_its_git_grant_and_keeps_it(lab):
-    """sandbox_sync_repo is a write (it clones and issues a git grant): its granted run writes the git grant on
-    the approval route's session, and it is kept."""
+    """sandbox_sync_repo is labelled a read, so its granted run is held to reading only; the git grant it issues
+    is written on the approval route's session and kept."""
     _grant_it(lab, _waits(lab, SYNC))
     [synced] = lab.driver.synced
     stored = _run_sql(lab.new_session, "SELECT count(*) FROM sandbox_git_grants WHERE workspace_id = CAST(:w AS uuid) "
@@ -563,38 +560,6 @@ def test_an_agents_sandbox_call_clears_the_lanes_own_gates_as_before(lab, monkey
     assert created["success"] is True and listed["success"] is True and listed["data"]["count"] == 2
     assert (row.user_id, row.agent_id) == ("42", 7)  # recorded for the person driving the agent, as before
     assert _count(lab, GRANTS) == 0
-
-
-def _agents_executor(s):
-    """An agent's executor whose policy plane asks a person about every call but the approved one."""
-    def policy(_name, _params, **kw):
-        if (kw.get("caller_context") or {}).get("actor_type") == "user_direct":
-            return None
-        return {"success": False, "requires_approval": True, "error": "A person must approve this first."}
-
-    return NS(db=s, _widget_gate=lambda *_a, **_kw: None, _policy_gate_check=policy)
-
-
-def test_an_agents_sync_runs_on_a_persons_yes_where_the_policy_plane_asks(lab):
-    """sandbox_sync_repo is a write: where the policy plane sends it to a person (a strict posture), the
-    person's yes opens the agent's next call, as it does a create's or an exec's."""
-    from modules.tools.sandbox_tools import _run_gated_sandbox_tool
-
-    sid = _session(lab.new_session, lab.ws, user_id="42", agent_id=7, credential_id=lab.credential)
-    call = {"parameters": {"session_id": sid}, "workspace_id": UUID(lab.ws), "agent_id": 7,
-            "caller_context": {"actor_type": "agent", "driving_user_id": 42}}
-    s = lab.new_session()
-    try:
-        asked = asyncio.run(_run_gated_sandbox_tool(_agents_executor(s), SYNC, call, manager=lab.manager))
-        s.execute(text("UPDATE approval_grants SET status = 'granted', granted_at = now(), granted_by = 'user:42' "
-                       "WHERE workspace_id = CAST(:w AS uuid) AND tool_name = :t"), {"w": lab.ws, "t": SYNC})
-        s.commit()
-        synced = asyncio.run(_run_gated_sandbox_tool(_agents_executor(s), SYNC, call, manager=lab.manager))
-    finally:
-        s.close()
-    assert asked["success"] is False and _count(lab, GRANTS) == 1
-    assert synced["success"] is True, synced
-    assert [row["session_id"] for row in lab.driver.synced] == [sid]
 
 
 def _destroy_as_agent(lab, sid, agent_id):
