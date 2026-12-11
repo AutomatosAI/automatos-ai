@@ -413,7 +413,7 @@ class DocumentGenerationService:
                 data, self.db, workspace_id, brand_kit)
             paths = collect_variable_paths(block_doc)
             resolved = VariableResolver(self.db).resolve(workspace_id, user_id, paths, extra_data=data)
-            rendered = render_document_docx(block_doc, resolved.values, brand_kit, data=data)
+            rendered = render_document_docx(block_doc, resolved.values, brand_kit, data=data, workspace_id=workspace_id)
             # P2-09 S3: capture the render-honesty lists for the finalisation
             # gate in generate() — same unknown/unresolved split as the HTML path.
             unknown = list(resolved.unknown)
@@ -473,7 +473,7 @@ class DocumentGenerationService:
         if not data.get("columns"):
             raise ValueError("XLSX generation requires 'columns' in data.")
         output_path = self._output_path(workspace_id, title, "xlsx")
-        write_xlsx(output_path, title, data, brand_assets(self.db, workspace_id))
+        write_xlsx(output_path, title, data, brand_assets(self.db, workspace_id), workspace_id=workspace_id)
         return self._build_result(output_path, "xlsx", title, workspace_id)
 
     # ------------------------------------------------------------------
