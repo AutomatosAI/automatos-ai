@@ -11,6 +11,7 @@ from uuid import UUID
 
 from .shown_reads import shows_a_read_file
 from .worker_read_paths import reads_in_the_workers_form
+from .workspace_key_cards import KEY_CARD_SUBJECTS
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +266,8 @@ def _public_url_card(params: Dict[str, Any]) -> str:
     return f" on {path!r}, published at {public_image_url('<new id>')} for anyone with the link"
 
 
-_CARD_SUBJECTS = {"workspace_get_public_url": _public_url_card}
+# PRD-299 Wave 3: the other seven ask only on a server key's turn, and their cards name what the call does.
+_CARD_SUBJECTS = {"workspace_get_public_url": _public_url_card, **KEY_CARD_SUBJECTS}
 
 
 def clear_declared_gates(
@@ -281,12 +283,17 @@ def clear_declared_gates(
     platform actions' own (PlatformActionExecutor.clear): super admin, admin and
     confirmation. None when it declares none, as the file tools do, so they run
     as before without touching the database; otherwise the refusal or card to
-    return, or how the call cleared (for ``marked``)."""
+    return, or how the call cleared (for ``marked``). PRD-299 Wave 3: on a server
+    key's turn a tool that waits for a person (``key_asks.a_key_must_ask``: every
+    workspace tool) meets the same gate, so it is asked about, opened only by the
+    resume of its granted card, and runs once; every other turn is unchanged."""
     from modules.tools.discovery import get_action_registry
+    from modules.tools.execution.key_asks import a_key_must_ask
 
     action_def = get_action_registry().get(tool_name)
     declared = action_def is not None and (
         action_def.requires_confirmation or action_def.admin_only or action_def.super_admin_only
+        or a_key_must_ask(action_def)
     )
     if not declared or not workspace_id:
         return None
@@ -356,22 +363,32 @@ async def execute_gated_workspace_action(
 ) -> Dict[str, Any]:
     """F179 (B): how every workspace tool is dispatched, by its own name or a file
     tool's (exec_file_ops): it clears the gates its definition declares, then runs.
-    PRD-289 §5.6: in a room's turn none runs (``room_reads.kept_off_the_workspace``)."""
+    PRD-289 §5.6: in a room's turn none runs (``room_reads.kept_off_the_workspace``).
+    PRD-299 Wave 3: on a server key's turn the call meets its rule first, and runs as
+    the key's (``workspace_key_turn``); every other turn is unchanged."""
     from modules.tools.discovery.room_reads import kept_off_the_workspace
+    from modules.tools.execution.workspace_key_turn import (as_the_key_reads, as_the_key_runs,
+                                                            refused_before_the_gate)
 
     in_a_room = kept_off_the_workspace(tool_name)
     if in_a_room is not None:
         return in_a_room
+    db = getattr(executor, "db", None)
+    refused = await refused_before_the_gate(db, workspace_id, tool_name, parameters)
+    if refused is not None:  # PRD-299: the key's own rule refuses it, so nobody is asked about it
+        return refused
+    run_agent, run_context = as_the_key_runs(agent_id, caller_context)
 
     async def run() -> Dict[str, Any]:
-        return await execute_workspace_action(
+        result = await execute_workspace_action(
             executor, tool_name, parameters,
             workspace_id=workspace_id, trace_id=trace_id,
-            agent_id=agent_id, caller_context=caller_context,
+            agent_id=run_agent, caller_context=run_context,
         )
+        return as_the_key_reads(tool_name, result)
 
     cleared = clear_declared_gates(
-        getattr(executor, "db", None), tool_name, parameters,
+        db, tool_name, parameters,
         workspace_id=workspace_id, agent_id=agent_id, caller_context=caller_context,
     )
     if cleared is None:
@@ -383,7 +400,7 @@ async def execute_gated_workspace_action(
     result = await run()
     from modules.tools.execution.tool_grants import give_back_unused
 
-    give_back_unused(getattr(executor, "db", None), cleared.approved_via_grant_id, result)
+    give_back_unused(db, cleared.approved_via_grant_id, result)
     return marked(result, cleared)
 
 
