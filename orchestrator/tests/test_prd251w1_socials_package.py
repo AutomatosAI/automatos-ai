@@ -313,9 +313,9 @@ def test_the_setup_manifest_carries_the_questions_connects_guide_steps_and_repor
 
 
 def _search(monkeypatch, signals: dict) -> dict:
-    instances = [MarketplacePackage(**dict(pkg)) for pkg in PACKAGES]
-    monkeypatch.setattr("services.marketplace_packages.list_packages", lambda db: instances)
+    monkeypatch.setattr("services.marketplace_packages.list_packages", lambda db: [MarketplacePackage(**dict(pkg)) for pkg in PACKAGES])
     monkeypatch.setattr(hp, "_load_workspace", lambda db, workspace_id: None)
+    monkeypatch.setattr("services.marketplace_packages.socials_package_hidden", lambda db, workspace_id: False)  # Socials on
     return asyncio.run(hp.search_packages(SimpleNamespace(), "ws-1", signals))
 
 

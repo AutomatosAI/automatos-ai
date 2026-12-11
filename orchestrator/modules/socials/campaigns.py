@@ -191,19 +191,21 @@ def with_posts(db: Any, campaign: SocialCampaign) -> Dict[str, Any]:
 
 
 def add_post(campaign: SocialCampaign, post: SocialPost) -> SocialPost:
-    """Put ``post`` in ``campaign`` (from another campaign, it moves). Membership is
-    not content: the hash and any approval stay as they are."""
+    """Put ``post`` in ``campaign`` (from another campaign or a plan, it moves, and a plan's
+    slot stays behind: ``slot_key`` is cleared). Membership is not content: the hash and
+    any approval stay as they are."""
     if post.workspace_id != campaign.workspace_id:
         raise service.PostNotFound()
-    post.campaign_id = campaign.id
+    post.campaign_id, post.slot_key = campaign.id, None
     return post
 
 
 def remove_post(campaign: SocialCampaign, post: SocialPost) -> SocialPost:
-    """Take ``post`` out of ``campaign``; a post the campaign does not hold is not found."""
+    """Take ``post`` out of ``campaign``, with any plan slot it held (``slot_key``), as deleting
+    a plan leaves its posts; a post the campaign does not hold is not found."""
     if post.campaign_id != campaign.id:
         raise service.PostNotFound()
-    post.campaign_id = None
+    post.campaign_id, post.slot_key = None, None
     return post
 
 

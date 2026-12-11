@@ -124,8 +124,22 @@ NO_PACKAGE_NEXT = (
 )
 
 
+def _without_hidden_socials(db: Any, workspace_id: UUID, matches: List[Any]) -> List[Any]:
+    """``matches`` less the Socials package while Socials is off for the workspace: the Packages tab's rule
+    (``visible_packages``). The workspace is read only when the Socials package matched."""
+    from modules.socials.settings import SOCIALS_PACKAGE_SLUG
+    from services.marketplace_packages import socials_package_hidden
+
+    if not any(m.package.slug == SOCIALS_PACKAGE_SLUG for m in matches):
+        return matches
+    if not socials_package_hidden(db, workspace_id):
+        return matches
+    return [m for m in matches if m.package.slug != SOCIALS_PACKAGE_SLUG]
+
+
 async def search_packages(db: Any, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """platform_search_packages — rank marketplace packages against business signals."""
+    """platform_search_packages — rank marketplace packages against business signals; the Socials package
+    is left out while Socials is off for the workspace, as on the Packages tab."""
     from services.marketplace_packages import list_packages, match_by_signals
 
     signals = {
@@ -134,7 +148,7 @@ async def search_packages(db: Any, workspace_id: UUID, params: Dict[str, Any]) -
         "text": params.get("text") or params.get("query") or "",
         "vertical_tags": params.get("vertical_tags") or [],
     }
-    matches = match_by_signals(signals, list_packages(db))
+    matches = _without_hidden_socials(db, workspace_id, match_by_signals(signals, list_packages(db)))
     if matches:
         _record_offer_if_onboarding(db, workspace_id, matches[0].package.slug)
     result = {

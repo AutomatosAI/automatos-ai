@@ -22,8 +22,8 @@ holds the same rule again on the run after the yes (``held_to_the_keys_rule``):
 - the plan the call names is one of the workspace's (else not found, nobody asked), and Socials is on;
 - what a person chooses is refused by name (W2): ``approval_mode`` (how a plan's posts are approved), sent with
   any value or null, and the four research switches ``sources.knowledge``, ``deliverables``, ``website`` and
-  ``github`` (what research may read). A key's ``sources`` keep the plan's stored switches, notes and never-say
-  list under what it sends;
+  ``github`` (what research may read). The plan store keeps the plan's stored switches, notes and never-say
+  list under the ``sources`` a change sends, on every turn (``plan_store._apply``);
 - a null for ``sources``, ``make``, ``research``, ``cadence`` or ``late_policy`` is refused by name
   (``NOT_NULL_FIELDS``): the save would put the stored settings back to their defaults, or could not save them;
 - a new plan or a change is checked as its save will check it, so an invalid one is refused and nobody is asked;
@@ -156,19 +156,6 @@ def save_problem(db: Any, workspace_id: Any, fields: Mapping[str, Any], plan: An
     return None
 
 
-def _with_the_plans_sources(plan: Any, fields: Dict[str, Any]) -> Dict[str, Any]:
-    """A key's change (a new dict) whose ``sources`` keep what the plan has under what the key sends."""
-    from modules.socials import plans
-
-    if not isinstance(fields.get(SOURCES), Mapping):
-        return fields
-    try:
-        stored = plans.validate_sources(getattr(plan, SOURCES, None))
-    except plans.InvalidPlan:
-        stored = plans.validate_sources(None)
-    return {**fields, SOURCES: {**stored, **fields[SOURCES]}}
-
-
 def _create(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Judged:
     fields = plan_fields(params)
     said = _what_a_person_chooses(fields) or _nulled(fields)
@@ -188,10 +175,9 @@ def _update(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Judged:
     said = said or (None if fields else NOTHING_TO_CHANGE)
     if said:
         return failed(said), params
-    fields = _with_the_plans_sources(plan, fields)
     checked, problem = checked_body(db, workspace_id, fields)
     problem = problem or save_problem(db, workspace_id, checked, plan)
-    return (failed(problem) if problem else None), {**params, **fields}
+    return (failed(problem) if problem else None), params
 
 
 def _status(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Judged:
