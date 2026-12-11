@@ -211,3 +211,46 @@ actions:
     source: authored
   - text: turn off bring your own key for all providers
     source: authored
+  platform_get_theme_settings:
+  - text: "can members pick their own theme?"
+    source: example
+  - text: "who may install themes here?"
+    source: example
+  - text: "which theme is the workspace default?"
+    source: example
+  - text: "show the theme settings"
+    source: authored
+  - text: "are private theme uploads allowed?"
+    source: authored
+  - text: "can members choose their own theme?"
+    source: authored
+  - text: "who can install themes?"
+    source: authored
+  - text: "does the Marketplace offer themes?"
+    source: authored
+  - text: "what is the workspace's default theme install?"
+    source: authored
+  - text: "which version of the default theme is pinned?"
+    source: authored
+  - text: "read the workspace theme settings"
+    source: authored
+  - text: "are members allowed to change the theme?"
+    source: authored
+  - text: "what is the theme policy here?"
+    source: authored
+  - text: "can I upload my own theme?"
+    source: authored
+  - text: "what theme settings apply to this workspace?"
+    source: authored
+  - text: "who is allowed to install a theme?"
+    source: authored
+  - text: "is the theme Marketplace switched on for us?"
+    source: authored
+  - text: "show the pinned version of each installed theme"
+    source: authored
+  - text: "what is the default theme for the workspace?"
+    source: authored
+  - text: "tell me how themes are set up in this workspace"
+    source: authored
+  - text: "check the theme settings"
+    source: authored

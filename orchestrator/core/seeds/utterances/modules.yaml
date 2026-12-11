@@ -212,3 +212,83 @@ actions:
     source: authored
   - text: run the module's action on this record
     source: authored
+  platform_get_module:
+  - text: is the war room module on?
+    source: example
+  - text: what does that module bring?
+    source: example
+  - text: tell me about module acme.crm
+    source: example
+  - text: show me module acme.crm
+    source: authored
+  - text: is the crm module on?
+    source: authored
+  - text: why is that module off?
+    source: authored
+  - text: what does the war room module need?
+    source: authored
+  - text: what permissions does that module ask for?
+    source: authored
+  - text: tell me about the module
+    source: authored
+  - text: what pages does that module add?
+    source: authored
+  - text: which scopes does the module want?
+    source: authored
+  - text: what would switching that module on add?
+    source: authored
+  - text: read the module record for acme.crm
+    source: authored
+  - text: is that module allowed in this workspace?
+    source: authored
+  - text: what parts does the module have?
+    source: authored
+  - text: show one module's details
+    source: authored
+  - text: what are the requirements of the war room module?
+    source: authored
+  - text: state of module acme.helpdesk in our workspace
+    source: authored
+  - text: is the module present in this install?
+    source: authored
+  - text: details of that module please
+    source: authored
+  platform_list_modules:
+  - text: which modules does this install have?
+    source: example
+  - text: why is that module off?
+    source: example
+  - text: list the modules
+    source: example
+  - text: what modules do we have?
+    source: authored
+  - text: which modules are on?
+    source: authored
+  - text: show every module this install knows
+    source: authored
+  - text: which modules are off and why?
+    source: authored
+  - text: what can I switch on in Studio?
+    source: authored
+  - text: list modules with their state
+    source: authored
+  - text: show me the available modules
+    source: authored
+  - text: which modules need something we don't have?
+    source: authored
+  - text: what modules are allowed here?
+    source: authored
+  - text: give me the module list with permissions
+    source: authored
+  - text: are there any modules I could turn on?
+    source: authored
+  - text: show all modules and what they add
+    source: authored
+  - text: what modules does this workspace have?
+    source: authored
+  - text: list installed modules and their cards
+    source: authored
+  - text: which modules are present but not allowed?
+    source: authored
+  - text: modules overview
+    source: authored

@@ -799,3 +799,44 @@ actions:
     source: authored
   - text: "summarise the failures by reason"
     source: authored
+  platform_get_agent_usage:
+  - text: "how much has the writer agent cost?"
+    source: example
+  - text: "what is agent 7's success rate?"
+    source: example
+  - text: "how much has agent 4 cost?"
+    source: authored
+  - text: "usage for agent 7"
+    source: authored
+  - text: "what does the Support agent cost us?"
+    source: authored
+  - text: "how many tokens has the monitor agent used?"
+    source: authored
+  - text: "show the performance of the research agent"
+    source: authored
+  - text: "what is the success rate of agent 3?"
+    source: authored
+  - text: "average response time for agent 12"
+    source: authored
+  - text: "how many model requests has the writer agent made?"
+    source: authored
+  - text: "when did agent 5 last use a model?"
+    source: authored
+  - text: "cost and usage of one agent"
+    source: authored
+  - text: "how is the Sales agent performing?"
+    source: authored
+  - text: "total tokens used by agent 9"
+    source: authored
+  - text: "agent 2 usage stats please"
+    source: authored
+  - text: "what is the average tokens per request for agent 6?"
+    source: authored
+  - text: "how many tasks has agent 8 completed?"
+    source: authored
+  - text: "is agent 4 expensive to run?"
+    source: authored
+  - text: "show me what the billing agent costs and how well it does"
+    source: authored
+  - text: "check agent 10's cost and success rate"
+    source: authored

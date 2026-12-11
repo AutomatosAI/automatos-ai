@@ -145,3 +145,118 @@ actions:
     source: authored
   - text: mark the onboarding flow completed for this workspace
     source: authored
+  platform_plan_intake_build:
+  - text: launch the onboarding build for profile <id>
+    source: example
+  - text: build from the business profile
+    source: example
+  - text: launch the onboarding build
+    source: authored
+  - text: start the build for this profile
+    source: authored
+  - text: kick off the build for profile 12
+    source: authored
+  - text: turn the business profile into a Mission
+    source: authored
+  - text: create the onboarding Mission from the profile
+    source: authored
+  - text: the profile looks right, go ahead and build
+    source: authored
+  - text: plan the build for our company profile
+    source: authored
+  - text: start building our workspace from the intake profile
+    source: authored
+  - text: set up the team from the business profile
+    source: authored
+  - text: launch the build for the profile we just finished
+    source: authored
+  - text: go from profile to Mission
+    source: authored
+  - text: make the onboarding plan from the profile
+    source: authored
+  - text: begin the onboarding build
+    source: authored
+  - text: use the finished profile to build a Mission with the default team
+    source: authored
+  - text: the profile is done, start the build
+    source: authored
+  - text: run the onboarding build for profile 7
+    source: authored
+  platform_scrape_intake_pages:
+  - text: read the about and services pages the scan found
+    source: example
+  - text: scrape these pages of the mapped site
+    source: example
+  - text: read the pages the scan found
+    source: authored
+  - text: scrape the about page
+    source: authored
+  - text: read the services page of the site
+    source: authored
+  - text: crawl the pages we picked from the map
+    source: authored
+  - text: go through the pages from the site scan
+    source: authored
+  - text: read the contact and pricing pages for profile 4
+    source: authored
+  - text: pull in these pages of the mapped site
+    source: authored
+  - text: scrape the pages and build the profile
+    source: authored
+  - text: read the pages we chose from the business site
+    source: authored
+  - text: take the about, team and services pages and read them
+    source: authored
+  - text: fetch the selected pages into our documents
+    source: authored
+  - text: read those pages into the Knowledge Graph
+    source: authored
+  - text: start reading the pages the scan mapped
+    source: authored
+  - text: scrape the site pages for the business profile
+    source: authored
+  - text: crawl the product pages the scan listed
+    source: authored
+  - text: read pages from the scanned site
+    source: authored
+  - text: go ahead and read the chosen pages
+    source: authored
+  platform_update_intake_profile:
+  - text: correct the company name on intake profile <id>
+    source: example
+  - text: add the sectors the business serves
+    source: example
+  - text: fix the company name on the business profile
+    source: authored
+  - text: change the company name to Northwind Studio
+    source: authored
+  - text: add retail to the sectors
+    source: authored
+  - text: update the brands in the profile
+    source: authored
+  - text: the profile's goals are wrong, change them
+    source: authored
+  - text: add our standards to the business profile
+    source: authored
+  - text: set the voice notes to friendly and plain
+    source: authored
+  - text: correct the sectors the business serves
+    source: authored
+  - text: edit intake profile 4, the name is wrong
+    source: authored
+  - text: update the profile's goals to grow online sales
+    source: authored
+  - text: add a brand to the intake profile
+    source: authored
+  - text: change the voice notes on the profile
+    source: authored
+  - text: the scan got our standards wrong, fix them
+    source: authored
+  - text: update the business profile with the right sectors
+    source: authored
+  - text: edit the profile the scan built
+    source: authored
+  - text: correct the company name in the profile
+    source: authored
+  - text: set the profile's brands to Alpha and Beta
+    source: authored
