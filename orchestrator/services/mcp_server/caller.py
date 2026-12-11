@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
@@ -69,6 +69,9 @@ class KeyCaller:
     hidden: Tuple[str, ...] = ()
     instructions: str = KEY_INSTRUCTIONS
     refusals: Tuple[type, ...] = (KeyCallRefused,)
+    # The request context the server-key gate built for this request: a scoped tool that runs a REST route's
+    # own function for the key (route_tools: chat_with_agent) runs it as the gate made the key's caller.
+    request_context: Any = field(default=None, compare=False, repr=False)
 
     @property
     def context(self) -> "KeyCaller":
@@ -168,7 +171,7 @@ def key_caller(ctx: Any, list_all: bool = False) -> KeyCaller:
     finally:
         db.close()
     return KeyCaller(workspace_id=ctx.workspace_id, scopes=scopes, principal=str(ctx.user.id),
-                     list_all=list_all, hidden=hidden)
+                     list_all=list_all, hidden=hidden, request_context=ctx)
 
 
 def stored_scopes(db: Any, api_key_id: Any, workspace_id: Any) -> Tuple[str, ...]:

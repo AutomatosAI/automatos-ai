@@ -37,7 +37,9 @@ class RouteTool:
 
 def scoped_route_tools() -> Tuple[RouteTool, ...]:
     """Every scoped tool of the route, in the order it is listed."""
-    return ()
+    from services.mcp_server.chat import CHAT_WITH_AGENT
+
+    return (CHAT_WITH_AGENT,)
 
 
 def route_tool(name: str) -> Optional[RouteTool]:
