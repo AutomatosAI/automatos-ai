@@ -744,14 +744,13 @@ def execute_validated_sql(
 @router.get("/cache/stats")
 async def get_cache_statistics(
     ctx: RequestContext = Depends(get_request_context_hybrid),
-    tenant_id: int = 1
 ):
     """
-    Get cache statistics for monitoring.
+    The caller's workspace's cache statistics, under the key the schema cache counts them by.
     """
     _, cache, _ = get_services()
 
-    stats = cache.get_cache_stats(tenant_id)
+    stats = cache.get_cache_stats(str(ctx.workspace_id))
 
     return stats
 
