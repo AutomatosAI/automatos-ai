@@ -1,0 +1,300 @@
+/**
+ * PRD-300 Wave 2 (US-209) — every sentence a person reads about dashboards, once. The words are the design
+ * brief's, word for word; a sentence the page family already has is imported from it (re-exported here, so a
+ * screen imports every dashboard sentence from this one file). A sentence with a name in it is a function.
+ * Plain words, British spelling, no exclamation marks. Never "widget", "feed", "query", "document" or "component".
+ */
+import type { ChartKind, DashboardComponentName, GoodDirection } from '@/lib/a2ui/limits'
+import type { VersionStatus } from './types'
+
+export {
+  APPROVE,
+  CANCEL,
+  CLOSE,
+  COMPARE,
+  COMPARE_FAILED,
+  COMPARE_LOADING,
+  COMPARE_NOTHING,
+  COMPARE_TITLE,
+  MOVE_DOWN,
+  MOVE_UP,
+  NOTE_LABEL,
+  NOTE_MAX_LENGTH,
+  NOTE_PREFIX,
+  REFUSE,
+  REMOVE,
+  SAVE_VERSION,
+  WAITING_BY_YOU,
+  ADD_HEADING,
+  ADD_TEXT,
+  NEW_HEADING_TEXT,
+  NEW_TEXT_TEXT,
+  joinWords,
+} from '@/lib/described-pages/edit/labels'
+
+// ===== Names and the menu =====
+export const DASHBOARDS = 'Dashboards'
+export const MADE_BY_AUTO = 'Made by Auto'
+export const LIVE = 'live'
+export const AUTOMATOS_SOURCE = 'Automatos'
+export const SOURCE_SEPARATOR = ' · '
+
+// ===== Who can see it =====
+export const MANAGERS_ONLY = 'Managers only'
+export const MANAGERS_ONLY_LINE = 'Only owners and admins can open it.'
+export function everyoneIn(workspace: string): string {
+  return `Everyone in ${workspace}`
+}
+export function everyoneInLine(workspace: string): string {
+  return `Everyone in ${workspace} can open it. Only owners and admins can change it.`
+}
+export const WHO_CAN_SEE = 'Who can see it'
+
+// ===== The Dashboards page =====
+export const WHAT_TO_SEE = 'What do you want to see?'
+export const WHAT_SHOULD_CHANGE = 'What should change?'
+export const START_FROM_CONNECTED = 'Start from what is connected'
+export const CONNECT_AN_APP = 'Connect an app to see its numbers here'
+export const OPEN_TOOLS = 'Open Tools'
+export const NOTHING_SHARED = 'No dashboards have been shared with everyone yet.'
+export const CHANGE_WAITING = 'A change is waiting for approval'
+export const WAITING_FOR_APPROVAL = 'Waiting for approval'
+export const LOADING_DASHBOARDS = 'Loading dashboards…'
+export const LOADING_DASHBOARD = 'Loading the dashboard…'
+/** A starting point whose app is not connected: "Support queue. Connect Zendesk to add it." */
+export function starterClosed(title: string, apps: readonly string[]): string {
+  return `${title}. Connect ${apps.join(' and ')} to add it.`
+}
+
+// ===== Describing, and the draft =====
+export const DRAFT_BAND = 'Draft. Nothing is saved yet.'
+export const SAVE_DASHBOARD = 'Save this dashboard'
+export const DISCARD = 'Discard'
+export const SAVED = 'Saved.'
+export const SAVED_WAITING = 'Saved. Another manager must approve this version before other people see it.'
+export const AUTO_WORKING = 'Auto is working on it'
+/** What Auto is doing now: "Trying Shopify · List orders". */
+export function trying(what: string): string {
+  return `Trying ${what}`
+}
+export const DESCRIBE_FAILED = 'Auto could not be reached. Try again.'
+export const DESCRIBE_STOPPED = 'Stopped. Nothing is saved.'
+export const DRAFT_UNREADABLE = "Auto's draft could not be read. Ask Auto again."
+export const NO_DRAFT = 'Auto answered without a dashboard. Say a little more about what you want to see.'
+export const QUICK_WEEKLY = 'Weekly'
+export const QUICK_MONTHLY = 'Monthly'
+export const QUICK_AS_TABLE = 'As a table'
+export const QUICK_REMOVE = 'Remove'
+
+// ===== A dashboard, open =====
+export const REFRESH = 'Refresh'
+export const REFRESHING = 'Refreshing'
+export const REFRESHED_JUST_NOW = 'Refreshed just now'
+export const CHANGE_THIS_DASHBOARD = 'Change this dashboard'
+export const HISTORY = 'History'
+export const DELETE = 'Delete'
+export const DELETED_WITH_IT = 'Its versions and stored figures are deleted with it.'
+export const HOW_THIS_IS_MADE = 'How this is made'
+export const CHANGE = 'Change'
+/** "Refreshed 2 min ago". */
+export function refreshedAgo(when: string): string {
+  return `Refreshed ${when}`
+}
+/** "Refreshes hourly", "Refreshes every 5 minutes". */
+export function refreshes(every: string): string {
+  return `Refreshes ${every}`
+}
+/** A tile's source line: "Shopify · List orders · refreshed 2 min ago", "Automatos · Board · live". */
+export function sourceLine(parts: readonly string[]): string {
+  return parts.join(SOURCE_SEPARATOR)
+}
+export function refreshedLower(when: string): string {
+  return `refreshed ${when}`
+}
+export function deleteTitle(title: string): string {
+  return `Delete ${title}?`
+}
+/** A refresh asked again inside a minute (429): how long to wait. */
+export function refreshAgainIn(seconds: number): string {
+  return seconds === 1 ? 'You can refresh again in 1 second.' : `You can refresh again in ${seconds} seconds.`
+}
+
+// ===== A tile's states (design brief, Part 1) =====
+export const WAITING_FIRST_FIGURES = 'Waiting for the first figures.'
+export const NOTHING_TO_SHOW = 'There is nothing to show yet.'
+export function partialLine(app: string | null): string {
+  return `This may not be everything: ${app ?? 'the source'} returned the first part only.`
+}
+export function lastRefreshed(when: string): string {
+  return `Last refreshed ${when}`
+}
+export const FAILED_LINE = 'These figures could not be loaded.'
+export function lastTried(when: string): string {
+  return `Last tried ${when}.`
+}
+export function connectToSee(app: string): string {
+  return `Connect ${app} to see this.`
+}
+export function connectApp(app: string): string {
+  return `Connect ${app}`
+}
+export function askToConnect(app: string): string {
+  return `Ask an owner or admin to connect ${app}`
+}
+export const NOT_AVAILABLE_HERE = 'This install does not show figures from connected apps.'
+export const BACKGROUND_PAUSED = 'Background work is paused for this workspace.'
+export const NOT_YOURS = 'You cannot see this figure. Ask an owner or admin.'
+export const ASK_AN_ADMIN = 'Ask an owner or admin.'
+
+// ===== How a tile is made (Part 6) =====
+export const SHEET_SOURCE = 'Source'
+export const SHEET_ASKS_FOR = 'Asks for'
+export const SHEET_SHOWS = 'Shows'
+export const SHEET_REFRESHES = 'Refreshes'
+export const SHEET_WHO = 'Who can see it'
+export const SHEET_MADE_BY = 'Made by'
+export const SHEET_EVERYONE_WHO_CAN_SEE = 'Everyone who can see this dashboard.'
+export const READ_AS_YOU_OPEN = 'Read as you open the page, with your own access.'
+export function lastRefreshedIn(when: string, seconds: string): string {
+  return `Last refreshed ${when}, in ${seconds} seconds.`
+}
+export function noModelReads(source: string): string {
+  return `This figure comes straight from ${source}. No AI model reads it.`
+}
+export function madeBy(who: string, when: string, describedAs: string | null): string {
+  return describedAs === null ? `${who} on ${when}.` : `${who} on ${when}, from "${describedAs}"`
+}
+export function changedBy(who: string, when: string): string {
+  return `Changed by ${who} on ${when}.`
+}
+export const SOMEONE = 'Someone'
+
+// ===== Changing by hand (Part 5) =====
+export const EDITOR_TITLE = 'Change this dashboard'
+export const EDITOR_HINT = 'Nothing is saved until you save this version. What a tile shows is changed by saying it to Auto.'
+export const ADD_TO_DASHBOARD = 'Add to this dashboard'
+export function addRow(tiles: number): string {
+  return `A row of ${['', 'one', 'two', 'three', 'four'][tiles] ?? tiles}`
+}
+export const LABEL_FIELD = 'Label'
+export const CHART_KIND_FIELD = 'Kind of chart'
+export const TABLE_LIMIT_FIELD = 'Rows shown'
+export const GOOD_FIELD = 'Which way is good'
+export const EVERY_FIELD = 'How often it refreshes'
+export const NEW_TILE_LABEL = 'New tile'
+export const CHART_KIND_WORDS: Readonly<Record<ChartKind, string>> = {
+  bar: 'Bars',
+  line: 'A line',
+  area: 'An area',
+  parts: 'Parts of a whole',
+}
+export const GOOD_WORDS: Readonly<Record<GoodDirection, string>> = {
+  up: 'More is good',
+  down: 'Fewer is good',
+  none: 'Neither',
+}
+export const PART_WORDS: Readonly<Record<DashboardComponentName, string>> = {
+  Stack: 'The dashboard',
+  Columns: 'A row',
+  Heading: 'A heading',
+  Text: 'A paragraph of text',
+  Stat: 'A figure',
+  Chart: 'A chart',
+  Table: 'A table',
+}
+export const SHOWN_NOW_OUTCOME = 'Saved. Everyone who can see this dashboard sees this version now.'
+
+// ===== What an edit refuses (./edit.ts) =====
+export const NOT_ON_DASHBOARD = 'That part is not on this dashboard.'
+export const CANNOT_MOVE_ROOT = 'The dashboard itself cannot be moved.'
+export const CANNOT_REMOVE_ROOT = 'The dashboard itself cannot be removed.'
+export const ALREADY_FIRST = 'That part is already first.'
+export const ALREADY_LAST = 'That part is already last.'
+export const TOO_MANY_PARTS = 'A dashboard can hold at most 40 parts.'
+export const NO_ROOM_AT_TOP = 'There is no room for another part at the top of this dashboard: it holds at most 20.'
+export const ROW_NEEDS_TWO = 'A row holds two to four tiles, so this one stays. Remove the row instead.'
+export const ROW_SIZE = 'A row holds two, three or four tiles.'
+export const NOT_A_TILE = 'Only a figure, a chart or a table has this setting.'
+export const NOT_A_CHART = 'Only a chart has a kind.'
+export const NOT_A_TABLE = 'Only a table has a number of rows to show.'
+export const NOT_A_FIGURE = 'Only a figure has a direction that is good.'
+export const LABEL_LENGTH = 'A label has 1 to 60 characters.'
+export const TABLE_LIMIT_RANGE = 'A table shows 1 to 50 rows.'
+export const NOT_A_SOURCE = 'That tile has no source of its own.'
+export const EVERY_ONLY_APPS = 'Only a source from a connected app refreshes on a timer.'
+export const EVERY_RANGE = 'A source refreshes between every 5 minutes and once a day.'
+export const NO_NEW_ID = 'There is no free name left for a new part.'
+
+// ===== History (Part 7) =====
+export const VERSION_STATUS_WORDS: Readonly<Record<VersionStatus, string>> = {
+  shown: 'Shown now',
+  replaced: 'Shown before',
+  waiting: 'Waiting',
+  refused: 'Refused',
+  withdrawn: 'Withdrawn',
+}
+export const SHOW_VERSION_AGAIN = 'Show this version again'
+export const SAVED_AS_NEW_VERSION = 'It is saved as a new version.'
+export function showVersionAgainTitle(when: string): string {
+  return `Show the version of ${when} again?`
+}
+export const SHOW_TWO_VERSIONS = 'Show the two versions'
+export const HIDE_TWO_VERSIONS = 'Hide the two versions'
+export const WAITING_FOR_YOU = 'A change to this dashboard is waiting for your approval.'
+export const NEEDS_APPROVAL_NOTICE =
+  'Another manager must approve this version before other people see it. Until then everyone sees the dashboard as it is now.'
+export const FEEDS_CHANGED = 'Where the figures come from'
+
+// ===== Answers the browser could not read (./parse.ts) =====
+export const UNREADABLE_LIST = 'The dashboards could not be read. Try again.'
+export const UNREADABLE_DASHBOARD = 'This dashboard could not be read. Try again.'
+export const UNREADABLE_FIGURES = 'The latest figures could not be read. Try again.'
+export const UNREADABLE_HISTORY = "This dashboard's history could not be read. Try again."
+export const UNREADABLE_VERSION = 'This version could not be read. Try again.'
+export const UNREADABLE_COMPARISON = 'This comparison could not be read. Try again.'
+export const UNREADABLE_REFRESH = 'The answer to the refresh could not be read. Look at the dashboard again.'
+export const UNREADABLE_DELETED = 'The answer to deleting the dashboard could not be read. Look at the list again.'
+export const UNREADABLE_STARTERS = 'The starting points could not be read. Try again.'
+export const UNREADABLE_DRAFT = 'The draft could not be read. Try again.'
+export const UNREADABLE_CATALOGUE = 'The list of parts a dashboard can hold could not be read. Try again.'
+export const UNREADABLE_SOURCES = 'What a dashboard can read could not be read. Try again.'
+export const UNREADABLE_TRIAL = 'The answer to the trial could not be read. Try again.'
+
+// ===== Drawing a page (components/a2ui/page-surface.tsx) =====
+export const SURFACE_REFUSED = 'This dashboard cannot be shown: this version of Automatos cannot draw how it is laid out.'
+export const FIGURES_REFUSED = 'This dashboard cannot be shown: its latest figures could not be read. Try again.'
+
+// ===== Times (./format.ts) =====
+export const JUST_NOW = 'just now'
+export function minutesAgo(minutes: number): string {
+  return `${minutes} min ago`
+}
+export function hoursAgo(hours: number): string {
+  return hours === 1 ? '1 hour ago' : `${hours} hours ago`
+}
+export function daysAgo(days: number): string {
+  return days === 1 ? '1 day ago' : `${days} days ago`
+}
+export function todayAt(time: string): string {
+  return `today at ${time}`
+}
+export function yesterdayAt(time: string): string {
+  return `yesterday at ${time}`
+}
+export function onDayAt(day: string, time: string): string {
+  return `on ${day} at ${time}`
+}
+export const HOURLY = 'hourly'
+export const DAILY = 'daily'
+export function everyMinutes(minutes: number): string {
+  return minutes === 1 ? 'every minute' : `every ${minutes} minutes`
+}
+export function everyHours(hours: number): string {
+  return `every ${hours} hours`
+}
+export function everyDays(days: number): string {
+  return `every ${days} days`
+}
+export function everySeconds(seconds: number): string {
+  return `every ${seconds} seconds`
+}
