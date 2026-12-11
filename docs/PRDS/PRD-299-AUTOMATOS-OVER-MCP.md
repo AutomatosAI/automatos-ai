@@ -129,6 +129,7 @@ That is how Auto is offered the same catalogue, and for the same reason: listing
 - **The list is stable.** For one key with one set of scopes the tools, their order and their text do not vary between calls, as PRD-245 requires for the prompt cache.
 - **What the workspace is not shown is left out.** A category the workspace's own agents are not shown (Socials while it is off, an app that is not connected, the modules' tools while no module is on: `modules/tools/discovery/hidden_categories.py`) is neither listed nor found for its key.
 - **The search reads the whole ranking.** `find_action` ranks the whole catalogue and then keeps what the key may call, so a match is not lost behind actions the key cannot use.
+- **The search answers a match's parameters whole.** Each match carries the schema `?tools=all` lists for the action (a parameter's allowed values, an array's items, an object's fields), not the short form of Auto's own search (each parameter's type and description). Most of what a key may call is not in its tool list, so this answer is where its client reads how to call it.
 - **Hints come from the registry.** A read action is marked read-only, a destructive one destructive. A test checks every offered tool carries its hint, so none is set by hand.
 - **Not offered, ever:** an action for admins or for the super admin (D9), and anything on the exclusion list (§5.7).
 

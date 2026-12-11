@@ -119,6 +119,8 @@ A tool that fails answers a result that says so, not a protocol error, and a ref
 
 Every action the key may call is reachable through `find_action` and `run_action`, whether it is listed or not.
 `run_action` takes the action's name as `find_action` gives it; its schema does not list the names.
+`find_action` answers each match's parameters whole: the schema `?tools=all` lists for that action, with a
+parameter's allowed values and an array's items.
 A category the workspace itself is not shown (Socials while it is off, for example) is neither listed nor found.
 
 **A call that waits for a person.** What deletes, publishes, installs, spends with nobody asking, or sets work

@@ -9,7 +9,8 @@ holds a share at most (``services/session_tool_slots.py``), then, on the key's t
   its gate refuses on the resolved action what the key's scopes do not open
   (``SERVER_KEY_REFUSAL``), and every other rule of the executor holds. There is no second path;
 - ``find_action`` runs ``platform_find_tools``' own search over what the key's scopes open
-  (``handlers_capabilities.find_among``), never ``platform_find_tools`` itself;
+  (``handlers_capabilities.find_among``), never ``platform_find_tools`` itself, and answers each match's
+  parameters whole (``_for_the_key``);
 - one of the route's scoped tools (``route_tools``, PRD-299 Wave 2) runs its own function, and only for
   a key whose scopes hold the tool's scope: any other key is refused in the executor's words.
 
@@ -42,7 +43,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator
 
 from services.mcp_server.caller import KeyCaller, KeyTool
-from services.mcp_server.catalogue import FIND_ACTION, READ_LEVEL, RUN_ACTION
+from services.mcp_server.catalogue import FIND_ACTION, READ_LEVEL, RUN_ACTION, action_tool
 
 logger = logging.getLogger(__name__)
 
@@ -183,16 +184,26 @@ def _log_context(caller: KeyCaller, action: str) -> Dict[str, str]:
 
 async def _find(arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
     """find_action: the catalogue search over what the key's scopes open, less the categories its
-    workspace is not shown, its rows told to call run_action, not the agents' dispatcher."""
+    workspace is not shown, each row as a key is answered it (``_for_the_key``)."""
     from core.security.server_key_scopes import allowed_actions
     from modules.tools.discovery.handlers_capabilities import find_among
 
     found = await find_among(arguments, allowed_actions(caller.scopes), caller.hidden)
     if not found.get("success"):
         return found
-    matches = [{**row, "call_with": f"{RUN_ACTION}(action='{row['action']}', params={{...}})"}
-               for row in found.get("matches") or []]
-    return {**found, "matches": matches, "note": FIND_NOTE}
+    return {**found, "matches": [_for_the_key(row) for row in found.get("matches") or []], "note": FIND_NOTE}
+
+
+def _for_the_key(row: Dict[str, Any]) -> Dict[str, Any]:
+    """One match as a key is answered it: told to call run_action, not the agents' dispatcher, and its
+    parameters the schema ``?tools=all`` lists for the action. The search's own rows hold a short form
+    (each parameter's type and description). Most of what a key may call is not in its tool list, so this
+    answer is where its client reads a parameter's allowed values, an array's items and an object's fields."""
+    from modules.tools.discovery.action_registry import get_action_registry
+
+    action = get_action_registry().get(row["action"])
+    whole = {"params": action_tool(action)["inputSchema"]} if action is not None and "params" in row else {}
+    return {**row, **whole, "call_with": f"{RUN_ACTION}(action='{row['action']}', params={{...}})"}
 
 
 __all__ = ["KEY_CALL_SOURCE", "NO_AGENT", "PLATFORM_DISPATCHER", "on_the_keys_turn", "resume_for_key", "run_tool"]
