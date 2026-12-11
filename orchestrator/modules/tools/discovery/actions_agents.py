@@ -141,8 +141,11 @@ def register_agents_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_list_agents",
         description=(
-            "List all agents in the current workspace with names, types, status, and descriptions. "
-            "Use when asked about available agents or for an overview. "
+            "List all agents in the current workspace with names, types, status, and descriptions, "
+            "whether each one's model lets it run (and the fix), and whether the owner limits the workspace "
+            "to chosen models (model_limit_on). Use when asked about available agents or for an overview; "
+            "model_state 'cannot_run' lists only the agents whose model stops them, 'by_fallback' those a "
+            "fallback provider serves. "
             "For details about ONE specific agent, use platform_get_agent instead."
         ),
         category="agents",
@@ -153,6 +156,12 @@ def register_agents_actions(registry: ActionRegistry) -> None:
                     "type": "string",
                     "enum": ["active", "inactive", "all"],
                     "description": "Filter agents by status. Defaults to 'all'.",
+                },
+                "model_state": {  # PRD-299 wave 4: GET /api/models/agents/cannot-run
+                    "type": "string",
+                    "enum": ["any", "cannot_run", "by_fallback"],
+                    "description": "Keep only agents whose model cannot run ('cannot_run') or that run by the "
+                                   "fallback ('by_fallback'). Defaults to 'any'.",
                 },
             },
             "required": [],
@@ -175,6 +184,7 @@ def register_agents_actions(registry: ActionRegistry) -> None:
             "('full' or 'lean') and memory_profile (its own memory profile; null = the workspace's). "
             "Use when asked about a specific agent's setup. "
             "For listing ALL agents, use platform_list_agents instead. "
+            "include ['persona'] adds its persona and own prompt; include ['plugins'] its Marketplace plugins. "
             "Provide agent_name or agent_id."
         ),
         category="agents",
@@ -188,6 +198,12 @@ def register_agents_actions(registry: ActionRegistry) -> None:
                 "agent_id": {
                     "type": "integer",
                     "description": "ID of the agent to look up (alternative to name).",
+                },
+                "include": {  # PRD-299 wave 4: GET /api/agents/{id}/persona and /plugins
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["persona", "plugins"]},
+                    "description": "What to add: 'persona' (its persona and own prompt), 'plugins' (its "
+                                   "Marketplace plugins). None by default.",
                 },
             },
             "required": [],
