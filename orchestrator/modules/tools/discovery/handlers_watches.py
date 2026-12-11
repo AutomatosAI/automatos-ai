@@ -18,6 +18,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.room_watches import cancelled_from_its_room, watched_from_its_room
+from modules.tools.discovery.watch_key_view import listed_for_a_key, read_for_a_key
+from modules.tools.discovery.watch_key_writes import cancelled_by_its_key, set_by_a_key
 from services.rooms.later_work_changes import kept_watches
 from services.rooms.listed import watches_kept
 
@@ -202,6 +204,7 @@ def _resolve_target(
 # ---------------------------------------------------------------------------
 
 
+@set_by_a_key  # PRD-299: a key's Watch only reports, is recorded as the key's, and its target is work it reads
 @watched_from_its_room  # PRD-289 §5.11: in a room's live turn, a report-only Watch on a ticket, as the room allows
 async def create_watch(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_create_watch."""
@@ -308,6 +311,7 @@ async def create_watch(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     }
 
 
+@listed_for_a_key  # PRD-299: a key reads the work's own words only with that work's read scope
 async def list_watches(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_list_watches."""
     from services.watch_service import WatchService
@@ -338,6 +342,7 @@ async def list_watches(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     }
 
 
+@read_for_a_key  # PRD-299: as list_watches, and an event's summary likewise
 async def get_watch(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_get_watch."""
     from core.models.watches import WatchEvent
@@ -378,6 +383,7 @@ async def get_watch(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
     }
 
 
+@cancelled_by_its_key  # PRD-299: a key cancels only a Watch it set
 @cancelled_from_its_room  # PRD-289 §5.11: in a room's live turn, only a Watch set in this room
 async def cancel_watch(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_cancel_watch."""
