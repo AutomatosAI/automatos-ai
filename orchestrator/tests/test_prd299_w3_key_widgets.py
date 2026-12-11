@@ -148,9 +148,8 @@ def test_any_other_turn_reads_the_widget_settings_as_before(shopfront):
 def test_a_key_sets_a_visitor_setting_on_the_call_in_its_own_workspace(shopfront):
     reply = _set(shopfront, "cart_idle", NEW_CART_IDLE)
     assert reply["isError"] is False, tool_text(reply)
-    answer = tool_json(reply)
-    assert (answer["success"], answer["key"], answer["config"], answer["previous"]) == (
-        True, "cart_idle", NEW_CART_IDLE, CART_IDLE)
+    answer = tool_json(reply)  # the route says a success by isError: its answer carries no "success"
+    assert (answer["key"], answer["config"], answer["previous"]) == ("cart_idle", NEW_CART_IDLE, CART_IDLE)
     assert _stored(shopfront) == {**STORED, "cart_idle": NEW_CART_IDLE}
     assert _stored(shopfront, shopfront["other"]) == STORED and _grants(shopfront) == 0
 
@@ -159,7 +158,7 @@ def test_a_key_sets_the_product_page_opener_in_the_widgets_shape(shopfront):
     opener = {**PROACTIVE, "enabled": True, "triggers": [{"type": "scroll_depth", "percent": 50}],
               "greeting_source": "canned", "canned_fallback": "Looking for a size?", "agent_timeout_ms": 1500,
               "popup_style": "slide_in_card", "dismissal_persistence": "day"}
-    assert tool_json(_set(shopfront, "widget_proactive", opener))["success"] is True
+    assert _set(shopfront, "widget_proactive", opener)["isError"] is False
     assert _stored(shopfront)["widget_proactive"] == opener
 
 
@@ -268,7 +267,7 @@ def test_a_keys_change_is_written_to_the_site_the_widget_is_served_from(shopfron
     _add_site(shopfront, SITE_STORED)
     _add_site(shopfront, SITE_STORED, ws=shopfront["other"])
     answer = tool_json(_set(shopfront, "cart_idle", NEW_CART_IDLE))
-    assert (answer["success"], answer["config"], answer["previous"]) == (True, NEW_CART_IDLE, SITE_CART_IDLE)
+    assert (answer["config"], answer["previous"]) == (NEW_CART_IDLE, SITE_CART_IDLE)
     assert _served(shopfront)["cart_idle"] == NEW_CART_IDLE
     assert _read(shopfront)["cart_idle"] == NEW_CART_IDLE
     assert _site_settings(shopfront) == {**SITE_STORED, "cart_idle": NEW_CART_IDLE}
@@ -278,7 +277,7 @@ def test_a_keys_change_is_written_to_the_site_the_widget_is_served_from(shopfron
 
 def test_a_site_with_no_settings_leaves_a_keys_change_on_the_workspace_as_before(shopfront):
     _add_site(shopfront, {})
-    assert tool_json(_set(shopfront, "cart_idle", NEW_CART_IDLE))["success"] is True
+    assert _set(shopfront, "cart_idle", NEW_CART_IDLE)["isError"] is False
     assert _stored(shopfront) == {**STORED, "cart_idle": NEW_CART_IDLE}
     assert _site_settings(shopfront) == {}
     assert _served(shopfront)["cart_idle"] == NEW_CART_IDLE == _read(shopfront)["cart_idle"]
@@ -288,7 +287,7 @@ def test_a_keys_change_keeps_the_stored_blocks_other_fields(shopfront):
     stored_block = {**PROACTIVE, "launcher_label": "Ask us", "dismissal_persistence": "day"}
     _store(shopfront["new_session"], shopfront["ws"], {**STORED, "widget_proactive": stored_block})
     answer = tool_json(_set(shopfront, "widget_proactive", {"enabled": True}))
-    assert answer["success"] is True and answer["previous"] == stored_block
+    assert answer["previous"] == stored_block
     assert _stored(shopfront)["widget_proactive"] == {**stored_block, "enabled": True}
     assert _stored(shopfront)["widget_proactive"]["respect_consent"] is True
 
@@ -296,5 +295,5 @@ def test_a_keys_change_keeps_the_stored_blocks_other_fields(shopfront):
 def test_a_key_never_leaves_the_openers_block_without_its_consent_check(shopfront):
     without = {name: value for name, value in PROACTIVE.items() if name != "respect_consent"}
     _store(shopfront["new_session"], shopfront["ws"], {**STORED, "widget_proactive": without})
-    assert tool_json(_set(shopfront, "widget_proactive", {"enabled": True}))["success"] is True
+    assert _set(shopfront, "widget_proactive", {"enabled": True})["isError"] is False
     assert _stored(shopfront)["widget_proactive"] == {**without, "enabled": True, "respect_consent": True}
