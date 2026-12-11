@@ -126,6 +126,7 @@ async def publish_blog_post(db: Session, workspace_id: UUID, params: Dict[str, A
 PUBLISHED = "published"
 DEFAULT_LIST_LIMIT = 10
 MAX_LIST_LIMIT = 50
+MIN_LIST_LIMIT = 1
 LIMIT_REFUSED = "limit must be a whole number"
 POST_ID_REFUSED = "post_id must be a UUID"
 POST_NOT_FOUND = "Post not found"
@@ -133,7 +134,8 @@ POST_NOT_FOUND = "Post not found"
 
 def _list_limit(raw: Any) -> Optional[int]:
     """The page size a list call asks for, at most ``MAX_LIST_LIMIT``; None when
-    ``raw`` is not a whole number (a number, or text that reads as one)."""
+    ``raw`` is not a whole number (a number, or text that reads as one) of at
+    least ``MIN_LIST_LIMIT``."""
     if raw is None:
         return DEFAULT_LIST_LIMIT
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
@@ -142,7 +144,9 @@ def _list_limit(raw: Any) -> Optional[int]:
         value = float(raw)
     except (ValueError, OverflowError):
         return None
-    return min(int(value), MAX_LIST_LIMIT) if value.is_integer() else None
+    if not value.is_integer() or value < MIN_LIST_LIMIT:
+        return None
+    return min(int(value), MAX_LIST_LIMIT)
 
 
 def _post_uuid(raw: Any) -> Optional[UUID]:

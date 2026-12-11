@@ -4,7 +4,8 @@
 widget turn. On a visitor's turn the list answers published posts whatever status
 the call names, and a post that is not published answers exactly as a post that
 does not exist. Every other turn reads as before. A limit that is not a whole
-number and a post id that is not a UUID are refused with a plain answer.
+number of at least one and a post id that is not a UUID are refused with a plain
+answer.
 """
 from __future__ import annotations
 
@@ -66,11 +67,11 @@ def test_a_visitors_chat_reads_a_post_that_is_not_published_as_one_that_does_not
     assert read({"slug": rows["draft"].slug})["content"] == "The draft body."
 
 
-def test_a_limit_that_is_not_a_whole_number_is_refused(db_session, seed_workspace):
+def test_a_limit_that_is_not_a_whole_number_of_at_least_one_is_refused(db_session, seed_workspace):
     workspace_id = UUID(seed_workspace())
     _posts(db_session, workspace_id)
 
-    for limit in ("ten", 2.5, [5], True):
+    for limit in ("ten", 2.5, [5], True, 0, -1, "-5"):
         reply = asyncio.run(list_blog_posts(db_session, workspace_id, {"limit": limit}))
         assert reply == {"success": False, "error": "limit must be a whole number"}
     reply = asyncio.run(list_blog_posts(db_session, workspace_id, {"limit": "5"}))
