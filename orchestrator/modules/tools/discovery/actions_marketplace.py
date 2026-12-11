@@ -90,7 +90,8 @@ def register_marketplace_actions(registry: ActionRegistry) -> None:
             "Browse global skills catalog for skills to ADD. "
             "Use when discovering or searching for new skills to install. "
             "For skills already enabled, use platform_list_workspace_skills instead. "
-            "Returns name, description, category, token cost, and install status."
+            "Filter by search, category, source and tags; page with limit and offset (total counts every match). "
+            "Returns name, description, category, tags, version, source, its files, token cost, and install status."
         ),
         category="marketplace",
         parameters={
@@ -104,9 +105,26 @@ def register_marketplace_actions(registry: ActionRegistry) -> None:
                     "type": "string",
                     "description": "Category to filter by (e.g., 'cognitive', 'technical').",
                 },
+                "source": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "description": "Only skills from this source, matched exactly (a skill's skill_source).",
+                },
+                "tags": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {"type": "string", "maxLength": 64},
+                    "description": "Only skills carrying every one of these tags.",
+                },
                 "limit": {
                     "type": "integer",
-                    "description": "Max results to return. Defaults to 20.",
+                    "description": "Max results to return. Defaults to 20, at most 50.",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000,
+                    "description": "How many skills to skip, for the next page. Defaults to 0.",
                 },
             },
             "required": [],
