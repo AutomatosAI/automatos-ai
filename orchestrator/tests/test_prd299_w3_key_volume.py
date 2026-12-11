@@ -14,14 +14,18 @@ the approval route's own function for the person's yes. For each of the eight:
   waits again;
 - the card names what the call does.
 
-And, without the database: the rule's other refusals; a room's turn reaches no volume tool; a widget's turn
-and an agent's run the file tools as before, through no gate; a key's search drops matches in files the
-worker keeps to itself.
+And, without the database: the rule's other refusals (a web address goes through core's outbound address
+check, whose name lookup is stood in for at its resolver seam, ``web_access._getaddrinfo``: no test here
+reaches the network); a room's turn reaches no volume tool; a widget's turn and an agent's run the file tools
+as before, through no gate; a key's search drops matches in files the worker keeps to itself; a key's granted
+run never gives its yes back, while every other turn's does as before.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import socket
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -48,6 +52,10 @@ PUBLIC_URL, EXEC, GIT, HTML_TO_PNG = ("workspace_get_public_url", "workspace_exe
                                       "workspace_html_to_png")
 VIEWPORT = {"w": 1080, "h": 1350}
 RENDER_READY = "[data-render-ready='true']"
+PLAN = "# Plan"
+# What the stand-in resolver answers for a name; a name not here is not found. An address is its own answer.
+NAMES = {"github.com": "140.82.112.3", "example.com": "93.184.216.34", "localhost": "127.0.0.1",
+         "orchestrator": "172.18.0.5", "gitea": "172.18.0.9", "intranet.example.com": "10.1.2.3"}
 
 # action -> (its scope, a call of it, the worker request the call makes: method, endpoint, query, body)
 CALLS = {
@@ -85,8 +93,9 @@ CARDS = {
     READ_FILE: "read the file 'notes/plan.md'",
     LIST_DIR: "list the folder 'notes'",
     GREP: "search for 'launch' under 'notes', up to 50 matches",
-    WRITE_FILE: "write the file 'notes/plan.md' (6 bytes, 6 characters; a file already there is replaced), "
-                "beginning '# Plan'",
+    WRITE_FILE: (f"write the file 'notes/plan.md' (6 bytes, 6 characters, SHA-256 "
+                 f"{hashlib.sha256(PLAN.encode()).hexdigest()}; a file already there is replaced), the whole text "
+                 f"'{PLAN}'"),
     PUBLIC_URL: "on 'renders/card.png', published at",
     EXEC: "run the command 'pytest tests' in 'repos/app', stopped after 120 seconds",
     GIT: "git 'status' with no arguments in 'repos/app'",
@@ -104,6 +113,23 @@ REFUSED = {
     HTML_TO_PNG: ({"url": "http://169.254.169.254/latest", "viewport": VIEWPORT, "output_path": "renders/x.png"},
                   rules.LOCAL_ADDRESS.format(name="url")),
 }
+
+
+def _resolve(host, port, proto=None):
+    """The name lookup core's outbound check makes, stood in for: no network is reached."""
+    try:
+        address = socket.inet_ntoa(socket.inet_aton(host))  # every IPv4 form an address can take
+    except OSError:
+        address = host.strip("[]") if ":" in host else NAMES.get(host)
+    if address is None:
+        raise socket.gaierror(f"{host} is not known here")
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    return [(family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))]
+
+
+@pytest.fixture(autouse=True)
+def no_lookups(monkeypatch):
+    monkeypatch.setattr("core.security.web_access._getaddrinfo", _resolve)
 
 
 @pytest.fixture(scope="module")
@@ -258,14 +284,18 @@ def test_the_card_names_what_the_call_does(volume, action):
     assert grant.details["asked_by"]["key"] == key.principal and grant.details["params"] == params
 
 
-def test_a_written_files_card_shows_its_size_and_says_where_its_text_was_cut(volume):
-    from modules.tools.execution.workspace_key_cards import CONTENT_SHOWN_CHARS, CUT
+def test_a_long_written_files_card_shows_its_start_its_end_its_hash_and_says_the_middle_is_not_shown(volume):
+    from modules.tools.execution.workspace_key_cards import CONTENT_SHOWN_CHARS
 
-    content = "x" * (CONTENT_SHOWN_CHARS + 100)
+    head, middle, tail = "a" * CONTENT_SHOWN_CHARS, "m" * 100, "z" * CONTENT_SHOWN_CHARS
+    content = head + middle + tail
     grant = _grant(volume, _waits(volume, _key(volume, FILES_WRITE), WRITE_FILE,
                                   {"path": "notes/long.md", "content": content}))
-    assert f"({len(content):,} bytes, {len(content):,} characters;" in grant.reason
-    assert f"beginning {'x' * CONTENT_SHOWN_CHARS!r}{CUT.format(total=len(content))}" in grant.reason
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    assert f"({len(content):,} bytes, {len(content):,} characters, SHA-256 {digest};" in grant.reason
+    assert (f"beginning {head!r} and ending {tail!r}; the {len(middle):,} characters between them are not shown"
+            in grant.reason)
+    assert "m" * len(middle) not in grant.reason
 
 
 @pytest.mark.parametrize("action", ACTIONS)
@@ -318,7 +348,7 @@ RULE_REFUSALS = [
     (EXEC, {"command": "x" * (rules.MAX_COMMAND_CHARS + 1)},
      rules.TOO_LONG.format(name="command", limit=rules.MAX_COMMAND_CHARS)),
     (EXEC, {"command": "ls `pwd`"}, rules.ONE_LINE.format(name="command")),
-    (EXEC, {"command": "cat $(echo notes)"}, rules.SUBSTITUTION),
+    (EXEC, {"command": "cat $(echo notes)"}, rules.SHELL_EXPANSION),
     (EXEC, {"command": "curl file:///etc/hostname"}, rules.NO_FILE_ADDRESSES.format(name="command")),
     (EXEC, {"command": "cat ../other/notes.md"}, rules.CLIMBS_OUT.format(name="command")),
     (EXEC, {"command": "cat .ssh/id_ed25519"}, rules.HIDDEN.format(name="command")),
@@ -328,7 +358,9 @@ RULE_REFUSALS = [
     (GIT, {"operation": "clone"}, rules.CLONE_ADDRESS),
     (GIT, {"operation": "clone", "args": "http://git.example.com/a.git"}, rules.CLONE_ADDRESS),
     (GIT, {"operation": "clone", "args": "https://user:pw@git.example.com/a.git"}, rules.CLONE_ADDRESS),
-    (GIT, {"operation": "clone", "args": "https://gitea/a.git"}, rules.CLONE_ADDRESS),
+    (GIT, {"operation": "clone", "args": "https://gitea/a.git"}, rules.LOCAL_ADDRESS.format(name="args")),
+    (GIT, {"operation": "clone", "args": "https://intranet.example.com/a.git"}, rules.LOCAL_ADDRESS.format(name="args")),
+    (GIT, {"operation": "clone", "args": "https://unknown.example.org/a.git"}, rules.LOCAL_ADDRESS.format(name="args")),
     (GIT, {"operation": "diff", "args": "-- ../other"}, rules.CLIMBS_OUT.format(name="args")),
     (HTML_TO_PNG, {"url": "pages/card.md", "viewport": VIEWPORT, "output_path": "r.png"}, rules.NOT_A_PAGE),
     (HTML_TO_PNG, {"url": f"file:///workspaces/{uuid4()}/card.html", "viewport": VIEWPORT, "output_path": "r.png"},
@@ -338,6 +370,14 @@ RULE_REFUSALS = [
     (HTML_TO_PNG, {"url": "http://localhost:8000/", "viewport": VIEWPORT, "output_path": "r.png"},
      rules.LOCAL_ADDRESS.format(name="url")),
     (HTML_TO_PNG, {"url": "http://orchestrator/api", "viewport": VIEWPORT, "output_path": "r.png"},
+     rules.LOCAL_ADDRESS.format(name="url")),
+    (HTML_TO_PNG, {"url": "http://127.1/", "viewport": VIEWPORT, "output_path": "r.png"},
+     rules.LOCAL_ADDRESS.format(name="url")),
+    (HTML_TO_PNG, {"url": "http://0x7f.1/", "viewport": VIEWPORT, "output_path": "r.png"},
+     rules.LOCAL_ADDRESS.format(name="url")),
+    (HTML_TO_PNG, {"url": "http://intranet.example.com/card.html", "viewport": VIEWPORT, "output_path": "r.png"},
+     rules.LOCAL_ADDRESS.format(name="url")),
+    (HTML_TO_PNG, {"url": "http://[::1]:3000/", "viewport": VIEWPORT, "output_path": "r.png"},
      rules.LOCAL_ADDRESS.format(name="url")),
     (HTML_TO_PNG, {"url": "ftp://example.com/a.html", "viewport": VIEWPORT, "output_path": "r.png"},
      rules.WEB_ADDRESS.format(name="url", schemes="http or https")),
@@ -371,6 +411,36 @@ def test_the_keys_rule_refuses_in_one_plain_sentence(action, params, said):
 @pytest.mark.parametrize("action,params", RULE_PASSES + [(a, CALLS[a][1]) for a in ACTIONS])
 def test_the_keys_rule_lets_a_call_it_can_run_go_on_to_be_asked_about(action, params):
     assert asyncio.run(rules.key_rule(None, WS, action, params)) is None
+
+
+@pytest.mark.parametrize("character", sorted(rules.SHELL_EXPANSION_CHARACTERS))
+def test_a_command_holding_a_character_the_shell_expands_is_refused(character):
+    said = rules.ONE_LINE.format(name="command") if character == "`" else rules.SHELL_EXPANSION
+    refused = asyncio.run(rules.key_rule(None, WS, EXEC, {"command": f"cat notes/plan{character}md"}))
+    assert refused == {"success": False, "error": said}
+
+
+@pytest.mark.parametrize("option", rules.GIT_REFUSED_OPTIONS)
+def test_git_arguments_passing_a_refused_option_are_refused(option):
+    for args in (f"--oneline {option} value", f"{option}=value", f"{option}value"):
+        refused = asyncio.run(rules.key_rule(None, WS, GIT, {"operation": "log", "args": args}))
+        assert refused == {"success": False, "error": rules.GIT_OPTION}, args
+
+
+def test_a_refused_git_option_is_read_as_the_shell_reads_it_through_quotes():
+    for args in ("--upl''oad-pack=x", '"--output"=notes/x', "-\\c core.pager=less"):
+        refused = asyncio.run(rules.key_rule(None, WS, GIT, {"operation": "fetch", "args": args}))
+        assert refused == {"success": False, "error": rules.GIT_OPTION}, args
+
+
+def test_an_address_check_that_fails_refuses_plainly(monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("resolver at 10.0.0.7 unreadable")
+
+    monkeypatch.setattr(rules, "resolve_outbound_async", broken)
+    params = {"url": "https://example.com/card", "viewport": VIEWPORT, "output_path": "r.png"}
+    assert asyncio.run(rules.key_rule(None, WS, HTML_TO_PNG, params)) == {"success": False,
+                                                                          "error": rules.RULE_UNREAD}
 
 
 def test_a_read_the_install_serves_from_another_workspaces_folder_is_refused(monkeypatch):
@@ -467,3 +537,39 @@ def test_on_a_keys_turn_parameters_that_are_no_object_are_refused_before_any_gat
         refused = asyncio.run(refused_before_the_gate(None, WS, READ_FILE, ["notes/plan.md"]))
     assert refused == {"success": False, "error": rules.NOT_AN_OBJECT, "tool": READ_FILE}
     assert asyncio.run(refused_before_the_gate(None, WS, READ_FILE, ["notes/plan.md"])) is None
+
+
+
+# ── a person's yes after the run ────────────────────────────────────────────
+
+FAILED_RUN = {"success": False, "exit_code": 3, "stderr": "boom", "error": "the command exited 3: boom"}
+
+
+def _a_granted_run_that_failed(stand_in, monkeypatch, surface):
+    """The lane after a person's yes (approval 9) to a command that ran and exited 3; the stand-in for
+    ``tool_grants.give_back_unused``, to read what was given back."""
+    from core.security.surface import turn_surface
+    from modules.tools.discovery.platform_executor import Cleared
+    from modules.tools.execution import tool_grants
+
+    given_back = MagicMock(return_value=True)
+    monkeypatch.setattr(tool_grants, "give_back_unused", given_back)
+    monkeypatch.setattr(stand_in.exec_workspace, "clear_declared_gates",
+                        MagicMock(return_value=Cleared(None, False, 9, False)))
+    stand_in.run.return_value = FAILED_RUN
+    with turn_surface(surface, (EXEC_WRITE,), key=A_KEY):
+        answer = _lane(EXEC, {"command": "make deploy"})
+    assert (answer["success"], answer["approved_via_grant_id"]) == (False, 9)
+    return given_back
+
+
+def test_a_keys_granted_run_never_gives_its_yes_back_whatever_it_answered(stand_in, monkeypatch):
+    from core.security.surface import SERVER_KEY
+
+    given_back = _a_granted_run_that_failed(stand_in, monkeypatch, SERVER_KEY)
+    given_back.assert_not_called()
+
+
+def test_every_other_turns_granted_run_that_did_nothing_gives_its_yes_back_as_before(stand_in, monkeypatch):
+    given_back = _a_granted_run_that_failed(stand_in, monkeypatch, None)
+    given_back.assert_called_once_with(None, 9, FAILED_RUN)

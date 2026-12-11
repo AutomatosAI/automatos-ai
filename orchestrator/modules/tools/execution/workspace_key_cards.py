@@ -3,21 +3,25 @@ decides it.
 
 Every call a key makes on the volume waits for a person, and a card that hides what it approves is worthless.
 So each card names what the call does: the command and where it runs, the git operation and its arguments,
-the search and where, the folder or file read, the file written with its size and how it begins, the page
-drawn and where the picture goes. ``workspace_get_public_url``'s card is ``exec_workspace``'s own.
+the search and where, the folder or file read, the file written, the page drawn and where the picture goes.
+``workspace_get_public_url``'s card is ``exec_workspace``'s own.
 
-Each value is shown whole up to ``CARD_TEXT_CHARS``, which is at least every bound a key's call is held to
-(``workspace_key_rules``), so on a key's card only a written file's text is ever cut: its first
-``CONTENT_SHOWN_CHARS`` characters are shown, and the card says it was cut and how long the whole is.
+Each value is shown quoted and whole up to ``CARD_TEXT_CHARS``, which is at least every bound a key's call is
+held to (``workspace_key_rules``). A written file's text is the one value that may be longer: its card gives
+its size in bytes and characters and its SHA-256, and shows the whole text when it is at most twice
+``CONTENT_SHOWN_CHARS`` long; otherwise its first and its last ``CONTENT_SHOWN_CHARS`` characters, and says in
+plain words how many characters between them are not shown. What a key may write is not capped by the card.
 
 Stdlib only at import: ``exec_workspace`` loads this beside it.
 """
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Callable, Dict, Mapping
 
 CARD_TEXT_CHARS = 1000
-CONTENT_SHOWN_CHARS = 300
+CONTENT_SHOWN_CHARS = 300  # of a written file's text, shown from its start and from its end
+TEXT_ENCODING = "utf-8"
 CUT = " (cut here: {total:,} characters in all)"
 DEFAULT_EXEC_TIMEOUT_S = 120  # the handler's own default (exec_workspace)
 DEFAULT_GREP_RESULTS = 50  # the handler's own default
@@ -69,12 +73,23 @@ def _read_file_card(params: Dict[str, Any]) -> str:
     return f": read the file {_quoted(params.get('path'))}"
 
 
+def _shown_text(text: str) -> str:
+    """A written file's text on its card: whole when short, else its start and its end, saying how much of
+    the middle is not shown."""
+    if len(text) <= 2 * CONTENT_SHOWN_CHARS:
+        return f"the whole text {text!r}"
+    hidden = len(text) - 2 * CONTENT_SHOWN_CHARS
+    return (f"beginning {text[:CONTENT_SHOWN_CHARS]!r} and ending {text[-CONTENT_SHOWN_CHARS:]!r}; the"
+            f" {hidden:,} characters between them are not shown")
+
+
 def _write_file_card(params: Dict[str, Any]) -> str:
     content = params.get("content")
     text = content if isinstance(content, str) else ""
-    size = len(text.encode("utf-8", "replace"))
-    return (f": write the file {_quoted(params.get('path'))} ({size:,} bytes, {len(text):,} characters; a file"
-            f" already there is replaced), beginning {_quoted(text, CONTENT_SHOWN_CHARS)}")
+    body = text.encode(TEXT_ENCODING, "replace")
+    digest = hashlib.sha256(body).hexdigest()
+    return (f": write the file {_quoted(params.get('path'))} ({len(body):,} bytes, {len(text):,} characters,"
+            f" SHA-256 {digest}; a file already there is replaced), {_shown_text(text)}")
 
 
 def _output(params: Mapping[str, Any]) -> str:
