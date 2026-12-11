@@ -314,6 +314,17 @@ def test_off_a_keys_turn_a_plan_past_twenty_steps_is_refused(desk):
     assert missions_in(desk.new_session, desk.ws) == []
 
 
+def test_on_a_persons_chat_the_import_is_owner_only_and_its_card_says_the_plan(desk):
+    from modules.tools.discovery import owner_only
+    from modules.tools.discovery.card_question import READERS
+
+    assert owner_only.is_owner_only(IMPORT, {"goal": GOAL, "plan": PLAN})
+    assert owner_only.VERBS[IMPORT] == "start a mission from a plan"
+    lines = READERS[IMPORT](None, UUID(desk.ws), IMPORT, {"goal": GOAL, "plan": PLAN})
+    assert lines == [f"- goal: {GOAL}", "- steps:", "  1. Find the premises", "  2. Hire the bakers",
+                     "- plan: waits for approval like any new Mission"]
+
+
 def test_a_key_holding_missions_read_alone_is_refused_both(desk):
     key = mint_server_key(desk.new_session, desk.ws, READS)["key"]
     run = _finished(desk)

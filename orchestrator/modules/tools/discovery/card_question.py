@@ -23,6 +23,8 @@ subject and the change (``owner_only._ask`` stores it on the grant and in the ch
 - P256-FIX-N14-7: a skill made: its name, what it does and its instructions' first line.
 - P256-FIX-N17-11: a blog post: whether it goes live, its excerpt, category, tags, first line and
   length; a social post sent for approval: the post, its channels, caption and time, the note.
+- PRD-299 Wave 4: a Mission from a plan, a Mission saved as a Playbook, a scheduled task resumed
+  (``card_question_mission_moves``).
 
 The question is what the owner reads before the click; the click still runs the exact
 call it was asked about (the grant's params hash). A question that cannot be read in
@@ -36,6 +38,7 @@ from typing import Any, Callable, Dict, List
 from modules.tools.discovery import card_question_agents as agents
 from modules.tools.discovery import card_question_apps as apps
 from modules.tools.discovery import card_question_intake_blog as intake_blog
+from modules.tools.discovery import card_question_mission_moves as mission_moves
 from modules.tools.discovery import card_question_plans as plans
 from modules.tools.discovery import card_question_publish as publish
 from modules.tools.discovery import card_question_playbooks as playbooks
@@ -177,6 +180,11 @@ READERS: Dict[str, Lines] = {
     # PRD-299 Wave 4: the onboarding build (its profile) and a blog post's status (its title, from and to).
     "platform_plan_intake_build": intake_blog.plan_build_lines,
     "platform_set_blog_post_status": intake_blog.post_status_lines,
+    # PRD-299 Wave 4: a Mission from a plan (its goal and steps), a Mission saved as a Playbook (the Mission and
+    # the Playbook's name), a scheduled task resumed (its schedule, its agent, its status from and to).
+    "platform_import_mission_plan": mission_moves.import_plan_lines,
+    "platform_save_mission_as_playbook": mission_moves.save_as_playbook_lines,
+    "platform_update_scheduled_task_status": mission_moves.resume_lines,
 }
 
 

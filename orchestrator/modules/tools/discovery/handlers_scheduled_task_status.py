@@ -6,8 +6,9 @@ for a task that is no room's (``ScheduledTaskService.update_task_status``). ``ca
 as a task that is not there (``room_schedules.NOT_FOUND``; the service's UPDATE skips a follow-up). A room's turn
 never reaches it (``room_reads`` refuses the action there). Every caller is held to the state rule: a pause
 needs an active task and a resume a paused one, so a task a person cancelled is never turned back on here
-(``state_refusal``; the REST routes keep their own behaviour). A server key's call is held to its rule first
-(``scheduled_task_status_key_writes``).
+(``state_refusal``; the REST routes keep their own behaviour). On a person's chat turn a resume waits for
+their click, as ``platform_schedule_task`` does, and a pause does not (``owner_only.RESUMES``). A server key's
+call is held to its rule first (``scheduled_task_status_key_writes``).
 """
 from __future__ import annotations
 

@@ -180,6 +180,21 @@ def test_the_words_a_user_reads_say_playbook(floor):
     assert refused == {"success": False, "error": NO_TASKS} and NO_TASKS.endswith("into a Playbook")
 
 
+def test_on_a_persons_chat_the_save_is_owner_only_and_its_card_names_the_mission(floor):
+    from modules.tools.discovery import owner_only
+    from modules.tools.discovery.card_question import READERS
+
+    assert owner_only.is_owner_only(SAVE, {"mission_id": floor.done, "name": "Chef"})
+    assert owner_only.VERBS[SAVE] == "save a mission as a playbook"
+    s = floor.new_session()
+    try:
+        lines = READERS[SAVE](s, UUID(floor.ws), SAVE, {"mission_id": floor.done, "name": "Chef", "tags": ["hiring"]})
+    finally:
+        s.close()
+    assert lines[0].startswith("- mission: 'Hire the new head chef 101'") and "0101" in lines[0]
+    assert lines[1:] == ["- playbook: Chef", "- tags: hiring"]
+
+
 def test_the_rest_route_answers_as_before(floor, monkeypatch):
     from api.missions import SaveAsRoutineRequest, save_as_routine
 

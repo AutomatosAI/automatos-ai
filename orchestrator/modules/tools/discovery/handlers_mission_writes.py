@@ -18,7 +18,8 @@
   the goal and each step's title, description, role, order, dependencies, checks, complexity and definition of
   done, as a plan agreed in a chat says them. The Mission still waits for a person's approval.
 
-Neither changes a Mission on a public widget's turn (``handlers_missions._widget_cannot_change``).
+Neither changes a Mission on a public widget's turn (``handlers_missions._widget_cannot_change``). On a person's
+chat turn the import waits for their click, as ``platform_create_mission`` does (``owner_only``).
 """
 from __future__ import annotations
 
