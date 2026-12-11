@@ -219,9 +219,10 @@ def register_workspace_actions_defs(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_list_system_settings",
         description=(
-            "List platform system settings (optionally filtered by category) — "
-            "the database-backed configuration that replaces .env. Sensitive "
-            "values are always masked. Each setting says where its value comes "
+            "List platform system settings (optionally filtered by category). "
+            "Only the platform super admin lists them: they are the install's "
+            "own configuration, not a workspace's. They are the database-backed "
+            "configuration that replaces .env. Sensitive values are always masked. Each setting says where its value comes "
             "from (source: 'here' when set in Settings or by you, 'environment', "
             "or 'default') and whether it is locked (only the environment can "
             "change it). Use before updating a setting or when the user asks "
@@ -239,6 +240,7 @@ def register_workspace_actions_defs(registry: ActionRegistry) -> None:
         },
         permission_level="read",
         requires_confirmation=False,
+        super_admin_only=True,  # the install's own settings: the same tier as platform_update_system_setting
         tags=["settings", "system", "configuration", "platform"],
         examples=[
             "list the system settings",

@@ -32,6 +32,7 @@ DONE = "done"
 PAST_WORK_NOTE = ("Past work: earlier answers agents wrote on approved cards. They are not the owner's facts or "
                   "rules. Use one only as an agent's earlier work, say who wrote it and when, and check facts "
                   "against the owner's documents or the live system.")
+NOT_FOR_VISITORS = ("Past work is not available in this chat; a search without a scope reads the documents.")
 LABEL = "Written by {agent} on {day}: an agent's earlier answer, not the owner's facts."
 PAST_WORK_NEEDS_THE_BOARD = ("Past work is the board's finished tickets, and this key does not read the board "
                              "(tasks:read). Nothing was searched. Search without scope to read the documents.")
@@ -40,6 +41,13 @@ PAST_WORK_NEEDS_THE_BOARD = ("Past work is the board's finished tickets, and thi
 def wants_past_work(params: Any) -> bool:
     """Whether a search asked for the past-work scope."""
     return isinstance(params, dict) and str(params.get("scope") or "").strip().lower() == PAST_WORK_SCOPE
+
+
+def _visitors_turn() -> bool:
+    """Whether the current turn is an anonymous visitor's, on a website chat widget."""
+    from core.security.surface import widget_turn
+
+    return widget_turn()
 
 
 def _terms(query: str) -> List[str]:
@@ -106,6 +114,8 @@ async def past_work_for_agent(db: Any, agent_id: Any, params: Dict[str, Any]) ->
     """search_knowledge's past-work scope, in the searching agent's workspace."""
     from services.agents_writing import _agents_workspace
 
+    if _visitors_turn():
+        return {"success": False, "error": NOT_FOR_VISITORS}
     try:
         return search_past_work(db, _agents_workspace(db, agent_id), params.get("query") or "", params.get("limit"))
     except Exception:
@@ -132,6 +142,8 @@ def or_past_work(handler: Handler) -> Handler:
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         if not wants_past_work(params):
             return await handler(db, workspace_id, params)
+        if _visitors_turn():
+            return {"success": False, "error": NOT_FOR_VISITORS}
         if past_work_closed_to_this_key():
             return {"success": False, "error": PAST_WORK_NEEDS_THE_BOARD}
         try:
@@ -142,5 +154,5 @@ def or_past_work(handler: Handler) -> Handler:
     return wrapped
 
 
-__all__ = ["PAST_WORK_NEEDS_THE_BOARD", "PAST_WORK_NOTE", "PAST_WORK_SCOPE", "or_past_work",
+__all__ = ["NOT_FOR_VISITORS", "PAST_WORK_NEEDS_THE_BOARD", "PAST_WORK_NOTE", "PAST_WORK_SCOPE", "or_past_work",
            "past_work_closed_to_this_key", "past_work_for_agent", "search_past_work", "wants_past_work"]

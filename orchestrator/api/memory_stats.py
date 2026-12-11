@@ -23,6 +23,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.super_admin import require_super_admin
 from api.memory_standing_rules import lists_the_viewers_rules
 from core.security.memory_audience import one_audience_only, shared_audience
+from services.memory_reader import caller_reads
 
 logger = logging.getLogger(__name__)
 
@@ -295,9 +296,8 @@ async def get_recent_memories(
     if service:
         try:
             agent_ids = _get_agent_ids(ctx.workspace_id, db)
-            scoped_items = await _fetch_all_scoped_memories(
-                service, str(ctx.workspace_id), agent_ids, limit=limit,
-            )
+            scoped_items = await _fetch_all_scoped_memories(service, str(ctx.workspace_id), agent_ids, limit=limit)
+            may_read = await caller_reads(db, ctx)  # PRD-206 Q7: a private memory is its owner's to read
 
             all_items: List[Dict[str, Any]] = [
                 {
@@ -311,10 +311,10 @@ async def get_recent_memories(
                     "created_at": m.get("created_at"),
                     "source": "mem0",
                 }
-                for tier, m in scoped_items
+                for tier, m in scoped_items if may_read(m)
             ]
 
-            if all_items:
+            if scoped_items:  # the store answered: its readable rows, even when that is none
                 # Sort by created_at descending
                 all_items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
                 return all_items[:limit]
@@ -375,10 +375,8 @@ async def _browse_l3_memories(
         return []
     agent_ids = _get_agent_ids(ctx.workspace_id, db)
     logger.info("[browse] L3 scan workspace=%s", ctx.workspace_id)
-    scoped_items = await _fetch_all_scoped_memories(
-        service, str(ctx.workspace_id), agent_ids,
-        limit=limit, query=query,
-    )
+    scoped_items = await _fetch_all_scoped_memories(service, str(ctx.workspace_id), agent_ids, limit=limit, query=query)
+    may_read = await caller_reads(db, ctx)  # PRD-206 Q7: a private memory is its owner's to read
     return [
         {
             "id": str(m.get("id", "")),
@@ -391,7 +389,7 @@ async def _browse_l3_memories(
             "layer": "l3",
             "content_type": None,
         }
-        for scope_tier, m in scoped_items
+        for scope_tier, m in scoped_items if may_read(m)
     ]
 
 

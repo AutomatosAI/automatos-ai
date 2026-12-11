@@ -100,43 +100,6 @@ actions:
     source: authored
   - text: check whether Auto is running supervised
     source: authored
-  platform_list_system_settings:
-  - text: list the system settings
-    source: example
-  - text: show the llm configuration settings
-    source: example
-  - text: what platform settings exist?
-    source: example
-  - text: show me the platform configuration
-    source: authored
-  - text: what config values are set in the database?
-    source: authored
-  - text: browse the system settings
-    source: authored
-  - text: list settings under the email category
-    source: authored
-  - text: what are the current llm settings?
-    source: authored
-  - text: pull up all platform config
-    source: authored
-  - text: display the database backed configuration
-    source: authored
-  - text: show every system setting we have
-    source: authored
-  - text: what's configured at the platform level?
-    source: authored
-  - text: give me the settings for the storage category
-    source: authored
-  - text: let me see how the platform is configured
-    source: authored
-  - text: what system settings exist for notifications?
-    source: authored
-  - text: list the config keys and their values
-    source: authored
-  - text: show masked values for all settings
-    source: authored
-  - text: what platform-wide config is in place?
-    source: authored
   platform_show_key_card:
   - text: add my OpenAI key
     source: example

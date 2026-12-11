@@ -422,10 +422,12 @@ def write_tool_gap(
                 pass
 
 
-def _on_a_server_key_turn() -> bool:
-    from core.security.surface import server_key_turn
+def _on_a_keyed_turn() -> bool:
+    """Whether the turn is a website widget visitor's or a server key's call over MCP. Imported here, not
+    at module level."""
+    from core.security.surface import keyed_turn
 
-    return server_key_turn()
+    return keyed_turn()
 
 
 def fire_tool_gap(
@@ -443,12 +445,14 @@ def fire_tool_gap(
     running loop; owns its own session; silently skips off-loop. Never fails the
     turn that recorded the gap.
 
-    PRD-299 US-104: nothing is written on a server key's turn. A gap is a model
-    hunting for a capability it was not given; a key's call over MCP is no model's
-    turn, and the words an outside caller sent with a call are not kept as the
-    workspace's gap.
+    Nothing is written on a website widget visitor's turn or on a server key's turn
+    (PRD-299 US-104). A gap is a model hunting for a capability it was not given; a
+    key's call over MCP is no model's turn, and the words an outside caller sent with
+    a call are not kept as the workspace's gap. It is checked here, before the write
+    is scheduled, because the turn's mark is a context variable the write would not
+    carry.
     """
-    if _on_a_server_key_turn():
+    if _on_a_keyed_turn():
         return
     try:
         loop = asyncio.get_running_loop()
