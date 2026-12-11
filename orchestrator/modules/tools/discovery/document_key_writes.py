@@ -14,6 +14,10 @@ turn:
   document the key reads, and a name a document the key can't read already holds is refused
   (``UPLOAD_CLASH``), as ``POST /api/documents/upload`` refuses it for a key. The document names the key
   (``sdk:<key id>``) as its uploader in ``created_by`` and no user in ``created_by_user_id``;
+- an upload's file name is at most ``FILENAME_MAX`` characters, the documents table's column: a longer one is
+  refused before anything is written;
+- when a store fails, a key is answered a fixed sentence (``what_a_key_is_told``) and the detail goes to the
+  log: the upload's failure, and the delete's notes on a stored file or search entries it could not remove;
 - the ingestion an upload or a reprocess starts (chunks, embeddings, and the Knowledge Graph's rebuild it
   schedules) is the workspace's own: it is started under ``as_the_workspaces_own``.
 
@@ -49,6 +53,11 @@ BEING_PROCESSED = ("Document {id} is being processed now. Reprocess it once that
 NO_SOURCE = "Document {id} has no stored source to rebuild from: upload it again. Nothing was changed."
 REPROCESS_FAILED = "Reprocessing document {id} failed; it is marked failed. Try again, or upload it again."
 REPROCESSED = "Document '{name}' reprocessed: its chunks and embeddings were made again from its source."
+FILENAME_MAX = 255  # documents.filename and documents.original_filename are String(255)
+FILENAME_TOO_LONG = f"A document's filename is at most {FILENAME_MAX} characters. Nothing was uploaded."
+UPLOAD_FAILED = "The document could not be uploaded just now. Try again later."
+FILE_CLEANUP_FAILED = "The stored file could not be removed"
+VECTOR_CLEANUP_FAILED = "The document's search entries could not be removed"
 
 
 def key_narrowed(query: Any) -> Any:
@@ -89,16 +98,24 @@ def _the_keys_context(workspace_id: UUID) -> Any:
 
 
 def key_upload_refusal(db: Session, workspace_id: UUID, filename: str, file_type: str) -> Optional[Dict[str, Any]]:
-    """On a server key's turn, the refusal of an upload that would write where a document the key can't read
-    already is (``services.document_key_access.clashes_with_unreachable``); None otherwise, and on any other
-    turn."""
+    """On a server key's turn, the refusal of an upload whose file name is longer than the documents table
+    holds, or that would write where a document the key can't read already is
+    (``services.document_key_access.clashes_with_unreachable``); None otherwise, and on any other turn."""
     if not server_key_turn():
         return None
+    if len(filename) > FILENAME_MAX:
+        return {"success": False, "error": FILENAME_TOO_LONG}
     from services.document_key_access import UPLOAD_CLASH, clashes_with_unreachable
 
     if clashes_with_unreachable(db, _the_keys_context(workspace_id), filename, file_type):
         return {"success": False, "error": UPLOAD_CLASH}
     return None
+
+
+def what_a_key_is_told(detail: str, fixed: str) -> str:
+    """What a failed document call answers: on a server key's turn the fixed sentence ``fixed`` (the caller
+    logs the detail); on any other turn ``detail``, as before."""
+    return fixed if server_key_turn() else detail
 
 
 async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -166,4 +183,6 @@ async def _rebuilt(db: Session, workspace_id: UUID, document: Any, previous_stat
     }
 
 
-__all__ = ["document_in_reach", "key_narrowed", "key_upload_refusal", "reprocess_document", "uploader"]
+__all__ = ["FILENAME_MAX", "FILENAME_TOO_LONG", "FILE_CLEANUP_FAILED", "UPLOAD_FAILED", "VECTOR_CLEANUP_FAILED",
+           "document_in_reach", "key_narrowed", "key_upload_refusal", "reprocess_document", "uploader",
+           "what_a_key_is_told"]

@@ -11,6 +11,8 @@ and is never changed. Through POST /api/v1/mcp:
 - platform_reprocess_document rebuilds a document the key reads in place, and not one being processed now,
   even by a call that read it before another claimed it;
 - the ingestion either starts is the workspace's own: the launcher runs with no mark;
+- a file name longer than the documents table holds is refused before a file or a row is written; a failed
+  upload or a delete's failed clean-up answers a key a fixed sentence, and any other turn as before;
 - platform_create_template and platform_update_template save as the key's, and refuse an image read from the
   workspace's files; another workspace's template is not found;
 - a key holding documents:read alone is refused each write.
@@ -229,6 +231,49 @@ def test_another_workspaces_document_of_the_same_name_is_not_changed(new_session
     assert _document_row(new_session, stage.ids["theirs"]) == before
 
 
+STORE_DETAIL = "insert into documents failed at db-7.internal"
+
+
+def _documents_in(new_session, ws):
+    s = new_session()
+    try:
+        return s.execute(text("SELECT count(*) FROM documents WHERE workspace_id = CAST(:w AS uuid)"),
+                         {"w": ws}).scalar()
+    finally:
+        s.close()
+
+
+def test_a_file_name_longer_than_the_table_holds_is_refused_before_anything_is_written(new_session, stage,
+                                                                                     tmp_path):
+    from modules.tools.discovery.document_key_writes import FILENAME_MAX, FILENAME_TOO_LONG
+
+    name = "n" * (FILENAME_MAX + 42) + ".md"
+    said = _refused(stage, "platform_upload_document", {"filename": name, "content": NEW_TEXT})
+    assert FILENAME_TOO_LONG in said
+    assert list(tmp_path.iterdir()) == [] and _documents_in(new_session, stage.ws) == 3
+    assert stage.ingestion.processed == []
+
+
+def test_a_failed_upload_answers_a_key_a_fixed_sentence_and_any_other_turn_as_before(new_session, stage,
+                                                                                    monkeypatch):
+    import services.document_versions as versions
+    from modules.tools.discovery.document_key_writes import UPLOAD_FAILED
+    from modules.tools.discovery.handlers_documents import upload_document
+
+    def fails(*args, **kwargs):
+        raise RuntimeError(STORE_DETAIL)
+
+    monkeypatch.setattr(versions, "replaceable_document", fails)
+    said = _refused(stage, "platform_upload_document", {"filename": "hours.md", "content": NEW_TEXT})
+    assert UPLOAD_FAILED in said and STORE_DETAIL not in said
+    s = new_session()
+    try:
+        theirs = asyncio.run(upload_document(s, uuid.UUID(stage.ws), {"filename": "hours.md", "content": NEW_TEXT}))
+    finally:
+        s.close()
+    assert theirs == {"success": False, "error": STORE_DETAIL}
+
+
 # ── reprocess ───────────────────────────────────────────────────────────────
 
 def _stand_in_for_the_rebuild(monkeypatch, new_session):
@@ -357,6 +402,38 @@ def test_on_a_keys_turn_the_delete_finds_no_document_it_cannot_read(new_session,
         answer = _on_the_keys_turn(new_session, _delete, stage.ws, stage.ids[name])
         assert answer == {"success": False, "error": "Document not found"}
         assert _document_row(new_session, stage.ids[name]) is not None
+
+
+def _cleanup_fails(monkeypatch, new_session, ident):
+    """The document's source is in object storage, and the store and the search index each raise."""
+    import core.storage
+    from modules.search.vector_store.backends import s3_vectors_backend
+
+    def fails(*args, **kwargs):
+        raise RuntimeError(STORE_DETAIL)
+
+    monkeypatch.setattr(core.storage, "get_s3_client", fails, raising=False)
+    monkeypatch.setattr(s3_vectors_backend, "S3VectorsBackend", fails)
+    s = new_session()
+    s.execute(text("UPDATE documents SET file_path = 's3://docs/pricing.md' WHERE id = :id"), {"id": ident})
+    s.commit()
+    s.close()
+
+
+def test_a_keys_delete_names_no_failure_detail_and_any_other_turn_as_before(new_session, stage, monkeypatch):
+    from modules.tools.discovery.document_key_writes import FILE_CLEANUP_FAILED, VECTOR_CLEANUP_FAILED
+
+    for name in ("shared", "team"):
+        _cleanup_fails(monkeypatch, new_session, stage.ids[name])
+    answer = _on_the_keys_turn(new_session, _delete, stage.ws, stage.ids["shared"])
+    assert answer["cleanup"] == [FILE_CLEANUP_FAILED, VECTOR_CLEANUP_FAILED, "Database record deleted"]
+    s = new_session()
+    try:
+        theirs = _delete(s, stage.ws, stage.ids["team"])
+    finally:
+        s.close()
+    assert theirs["cleanup"] == [f"S3 cleanup failed: {STORE_DETAIL}", f"Vector cleanup failed: {STORE_DETAIL}",
+                                 "Database record deleted"]
 
 
 def test_the_delete_asks_about_no_document_a_key_cannot_read(new_session, stage):

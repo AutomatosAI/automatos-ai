@@ -21,7 +21,9 @@ A key holding ``memory:write`` stores and deletes the workspace's memory as ``PO
   not exist, and is left as it is.
 
 On a key's turn a memory's text is at most ``MEMORY_TEXT_MAX`` characters, the bound ``POST /api/memory`` sets
-for the same key. Every other turn stores as before, and a widget's turn reaches neither tool
+for the same key. When the memory service fails, a key is answered a fixed sentence (``what_a_key_is_told``:
+``MEMORY_NOT_SAVED`` for a store, ``MEMORY_UNAVAILABLE`` for a browse or a delete) and the detail goes to the
+log. Every other turn stores as before, and a widget's turn reaches neither tool
 (``core.security.widget_scopes``).
 """
 from __future__ import annotations
@@ -50,6 +52,8 @@ NOT_VERIFIED = ("A key's memory is never recorded as checked by the platform or 
                 "source_type out, or use claude_reports, current_status or inference.")
 MEMORY_ID_REQUIRED = "memory_id is required"
 MEMORY_UNREAD = "Memory could not be read just now, so nothing was asked or deleted. Try again later."
+MEMORY_NOT_SAVED = "Memory NOT saved: the memory service could not store it just now. Try again later."
+MEMORY_UNAVAILABLE = "Memory is unavailable just now. Try again later."
 PRIVATE_SCOPE = "private"
 VERIFIED_SOURCE = "platform_verified"
 
@@ -102,6 +106,12 @@ def stores_as_the_key(handler: Handler) -> Handler:
     return wrapped
 
 
+def what_a_key_is_told(detail: str, fixed: str) -> str:
+    """What a failed memory call answers: on a server key's turn the fixed sentence ``fixed`` (the caller logs
+    the detail); on any other turn ``detail``, as before."""
+    return fixed if _server_key_turn() else detail
+
+
 def written_by_the_key() -> Dict[str, str]:
     """The metadata that records a server key's turn's write as the key's (``written_by: sdk:<key id>``, as
     ``POST /api/memory`` records it); empty on every other turn."""
@@ -147,7 +157,7 @@ async def forget_refusal_before_the_ask(workspace_id: Any, params: Dict[str, Any
         return MEMORY_UNREAD
 
 
-__all__ = ["EVIDENCE_TOO_LONG", "EVIDENCE_URI_MAX", "MEMORY_ID_REQUIRED", "MEMORY_TEXT_MAX", "MEMORY_UNREAD",
-           "NOT_VERIFIED", "NO_IMPORTANCE", "NO_PIN", "SHARED_ONLY",
+__all__ = ["EVIDENCE_TOO_LONG", "EVIDENCE_URI_MAX", "MEMORY_ID_REQUIRED", "MEMORY_NOT_SAVED", "MEMORY_TEXT_MAX",
+           "MEMORY_UNAVAILABLE", "MEMORY_UNREAD", "NOT_VERIFIED", "NO_IMPORTANCE", "NO_PIN", "SHARED_ONLY",
            "TOO_LONG", "a_key_may_forget", "beyond_the_bound", "forget_refusal_before_the_ask", "key_store_refusal",
-           "stores_as_the_key", "written_by_the_key"]
+           "stores_as_the_key", "what_a_key_is_told", "written_by_the_key"]

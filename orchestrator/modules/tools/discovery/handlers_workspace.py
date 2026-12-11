@@ -17,7 +17,7 @@ from modules.tools.discovery.memory_off import (
     memory_off_answer,
     off_when_nothing_is_found,
 )
-from modules.tools.discovery.memory_key_writes import stores_as_the_key
+from modules.tools.discovery.memory_key_writes import MEMORY_NOT_SAVED, stores_as_the_key, what_a_key_is_told
 from modules.tools.discovery.memory_owner import DRIVER, owned_by_the_driver
 from modules.tools.discovery.memory_source import defaults_the_source_type
 from modules.tools.discovery.memory_write import memory_metadata, memory_params_refusal, owner_turns, rule_answer
@@ -323,7 +323,8 @@ async def store_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         }
     except Exception as e:
         logger.warning(f"[PlatformExecutor] Memory store failed: {e}", exc_info=True)
-        return {"success": False, "error": f"Memory NOT saved — memory service error: {e}. Tell the owner it was not stored."}
+        said = f"Memory NOT saved — memory service error: {e}. Tell the owner it was not stored."
+        return {"success": False, "error": what_a_key_is_told(said, MEMORY_NOT_SAVED)}  # PRD-299: no detail to a key
 
 
 @owned_by_the_driver  # PRD-256 FX-015: on the local edition the driving person is the viewer

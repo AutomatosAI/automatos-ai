@@ -7,11 +7,15 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 from core.security.surface import as_the_workspaces_own
 from modules.tools.discovery.document_key_writes import (  # PRD-299 Wave 2: a server key's document writes
+    FILE_CLEANUP_FAILED,
+    UPLOAD_FAILED,
+    VECTOR_CLEANUP_FAILED,
     document_in_reach,
     key_narrowed,
     key_upload_refusal,
     reprocess_document,  # noqa: F401 -- the executor's handler, rebuilt in place (#835)
     uploader,
+    what_a_key_is_told,
 )
 from modules.tools.discovery.read_document_lookup import reads_exactly_the_named_document
 from modules.tools.discovery.search_passages_log import passages_logged
@@ -210,7 +214,7 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             cleanup_notes.append("S3 file deleted")
         except Exception as e:
             logger.warning("[PlatformExecutor] S3 cleanup failed for doc %d: %s", doc.id, e)
-            cleanup_notes.append(f"S3 cleanup failed: {e}")
+            cleanup_notes.append(what_a_key_is_told(f"S3 cleanup failed: {e}", FILE_CLEANUP_FAILED))
 
     # Phase 2: Vector embedding cleanup (non-fatal)
     try:
@@ -220,7 +224,7 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         cleanup_notes.append(f"Vector embeddings deleted ({deleted} removed)")
     except Exception as e:
         logger.warning("[PlatformExecutor] Vector cleanup failed for doc %d: %s", doc.id, e)
-        cleanup_notes.append(f"Vector cleanup failed: {e}")
+        cleanup_notes.append(what_a_key_is_told(f"Vector cleanup failed: {e}", VECTOR_CLEANUP_FAILED))
 
     # Phase 3: DB record (cascades to document_chunks via FK). Committed here: a call on a session of
     # its own (a server key's, services/mcp_server/runner.py) has no later commit to carry it.
@@ -380,7 +384,7 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
     except Exception as exc:
         db.rollback()
         logger.error("[PlatformExecutor] upload_document failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": what_a_key_is_told(str(exc), UPLOAD_FAILED)}  # PRD-299: no detail to a key
 
 
 # PRD-157 S2: document-reading tools (read_document, grep_documents) ---------

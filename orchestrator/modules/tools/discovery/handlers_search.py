@@ -10,6 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.memory_key_reads import readable_by_a_key, reads_as_a_key  # PRD-299 US-103
+from modules.tools.discovery.memory_key_writes import MEMORY_UNAVAILABLE, what_a_key_is_told
 from modules.tools.discovery.memory_off import durable_memory_off_answer, off_when_nothing_is_found
 from modules.tools.discovery.memory_owner import DRIVER  # the server-injected users.id of who drives the turn
 from modules.tools.discovery.room_reads import seen_in_a_room  # PRD-289 §5.6
@@ -201,7 +202,8 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
         }
     except Exception as e:
         logger.exception("[PlatformExecutor] browse_memories failed")
-        return {"success": False, "error": f"Memory service unavailable: {str(e)[:200]}"}
+        said = f"Memory service unavailable: {str(e)[:200]}"
+        return {"success": False, "error": what_a_key_is_told(said, MEMORY_UNAVAILABLE)}  # PRD-299: no detail to a key
 
 
 async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -225,4 +227,5 @@ async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return await forget(str(memory_id), workspace_id, subject_of(params.get("_driving_user_id")))
     except Exception as e:
         logger.error("[PlatformExecutor] delete_memory failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Memory service unavailable: {str(e)[:200]}"}
+        said = f"Memory service unavailable: {str(e)[:200]}"
+        return {"success": False, "error": what_a_key_is_told(said, MEMORY_UNAVAILABLE)}  # PRD-299: no detail to a key
