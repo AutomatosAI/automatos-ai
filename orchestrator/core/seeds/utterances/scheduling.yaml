@@ -200,3 +200,44 @@ actions:
     source: authored
   - text: set a one-shot task for 3pm today to send the summary
     source: authored
+  platform_update_scheduled_task_status:
+  - text: pause scheduled task 5
+    source: example
+  - text: resume the paused weekly report task
+    source: example
+  - text: pause a scheduled task
+    source: authored
+  - text: resume scheduled task 5
+    source: authored
+  - text: stop the nightly backup task from firing for now
+    source: authored
+  - text: turn the weekly report task back on
+    source: authored
+  - text: pause the task that runs every hour
+    source: authored
+  - text: put scheduled task 12 on hold
+    source: authored
+  - text: resume the paused task
+    source: authored
+  - text: unpause the daily summary
+    source: authored
+  - text: can you pause my recurring task until Monday?
+    source: authored
+  - text: set scheduled task 3 to paused
+    source: authored
+  - text: reactivate the scheduled task
+    source: authored
+  - text: hold off the morning digest task
+    source: authored
+  - text: stop the sweep task temporarily, I'll resume it later
+    source: authored
+  - text: make the paused scheduled task fire again
+    source: authored
+  - text: pause the reminder task
+    source: authored
+  - text: switch task 7 to active
+    source: authored
+  - text: please pause the monthly invoice task
+    source: authored
+  - text: let the paused task run on its schedule again
+    source: authored

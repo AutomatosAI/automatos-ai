@@ -350,3 +350,819 @@ actions:
     source: authored
   - text: have we already done a post on missions?
     source: authored
+  platform_create_social_campaign:
+  - text: make a Socials campaign for the spring launch
+    source: example
+  - text: start a campaign called Opening week
+    source: example
+  - text: create a new Socials campaign
+    source: authored
+  - text: set up a campaign for our summer sale posts
+    source: authored
+  - text: I want a campaign to group the posts for the product launch
+    source: authored
+  - text: new campaign called Back to school, approve each post one by one
+    source: authored
+  - text: make a campaign named Holiday push and let me approve its posts as a series
+    source: authored
+  - text: can you start a Socials campaign for the webinar?
+    source: authored
+  - text: add a campaign for the autumn promo
+    source: authored
+  - text: create an empty campaign I can fill with posts later
+    source: authored
+  - text: campaign please, name it Customer stories
+    source: authored
+  - text: "start a campaign called Q1 kickoff with per_post approval"
+    source: authored
+  - text: I need a named set of social posts, call it Spring menu
+    source: authored
+  - text: make a new campaign with series approval for the anniversary week
+    source: authored
+  - text: open a Socials campaign for the charity run
+    source: authored
+  - text: group our launch posts under a new campaign called Big reveal
+    source: authored
+  - text: set up a campaign named Weekly tips
+    source: authored
+  - text: could you create a campaign for the new course?
+    source: authored
+  - text: new socials campaign, approval mode series
+    source: authored
+  - text: make me a campaign so I can bundle the event posts
+    source: authored
+  platform_create_social_plan:
+  - text: save this Socials plan
+    source: example
+  - text: create a social media plan for the launch month
+    source: example
+  - text: create a Socials plan for next month
+    source: authored
+  - text: set up a posting plan that runs from 1 March to 31 March in Europe/Lisbon
+    source: authored
+  - text: I want a social plan with two posts a week on LinkedIn
+    source: authored
+  - text: make a plan for the product launch, posting Tuesdays and Thursdays at 9am
+    source: authored
+  - text: build a Socials plan with a cadence of daily short videos
+    source: authored
+  - text: "new plan: goal is more sign-ups, audience is small shop owners"
+    source: authored
+  - text: start an active Socials plan called Spring content
+    source: authored
+  - text: can you set up a content plan that makes draft posts on its own?
+    source: authored
+  - text: create a plan for April with Instagram on Fridays at noon
+    source: authored
+  - text: I need a Socials plan with a never-say list in its sources
+    source: authored
+  - text: please create a social plan that researches topics every Monday
+    source: authored
+  - text: set up a plan named Autumn push, ends on 30 November
+    source: authored
+  - text: make a plan so Auto drafts our posts every weekday morning
+    source: authored
+  - text: new Socials plan, skip a post if it is late
+    source: authored
+  - text: "create a plan with a weekly batch of posts and per_post approval"
+    source: authored
+  - text: plan our social posts for the whole quarter
+    source: authored
+  - text: make a Socials plan for the conference week, timezone Europe/London
+    source: authored
+  - text: create a plan that posts a carousel on Wednesdays and a video on Saturdays
+    source: authored
+  platform_delete_social_plan:
+  - text: delete the old Socials plan
+    source: example
+  - text: delete the Socials plan
+    source: authored
+  - text: remove the Spring content plan for good
+    source: authored
+  - text: get rid of that social plan and its content bank
+    source: authored
+  - text: I don't need the launch plan any more, delete it
+    source: authored
+  - text: delete Socials plan number 3
+    source: authored
+  - text: throw away the old posting plan
+    source: authored
+  - text: please remove the paused plan and its topics
+    source: authored
+  - text: can you delete the plan called Autumn push?
+    source: authored
+  - text: erase the Socials plan, keep the posts it made
+    source: authored
+  - text: drop that plan completely
+    source: authored
+  - text: delete the finished social plan
+    source: authored
+  - text: I want the whole plan and its bank gone
+    source: authored
+  - text: remove the test plan I made yesterday
+    source: authored
+  - text: delete the plan with id 12
+    source: authored
+  - text: clear out the old content plan
+    source: authored
+  - text: kill the Socials plan for the conference
+    source: authored
+  - text: delete this plan, I'll make a new one
+    source: authored
+  - text: wipe the plan called Holiday push
+    source: authored
+  platform_delete_social_post:
+  - text: delete that draft social post
+    source: example
+  - text: remove the duplicate Socials post
+    source: example
+  - text: delete the social post
+    source: authored
+  - text: remove that Socials post
+    source: authored
+  - text: get rid of the draft post about the sale
+    source: authored
+  - text: delete post 4f2a, it has not gone out
+    source: authored
+  - text: I don't want that post any more, delete it
+    source: authored
+  - text: remove the tweet draft from Socials
+    source: authored
+  - text: please delete the scheduled post and cancel its publish
+    source: authored
+  - text: throw away the duplicate caption post
+    source: authored
+  - text: delete this draft, it was a mistake
+    source: authored
+  - text: can you remove the LinkedIn draft I made earlier?
+    source: authored
+  - text: erase the unpublished carousel
+    source: authored
+  - text: delete the video post that is still a draft
+    source: authored
+  - text: remove the post and its files from Deliverables
+    source: authored
+  - text: cancel and delete the post set for tomorrow
+    source: authored
+  - text: delete the draft the plan made for Friday
+    source: authored
+  - text: take that post off the Socials list for good
+    source: authored
+  - text: delete the Socials post with the id starting 9c1
+    source: authored
+  - text: scrap that draft post
+    source: authored
+  platform_delete_social_topic:
+  - text: remove that topic from the content bank
+    source: example
+  - text: delete a topic from the content bank
+    source: authored
+  - text: remove the countdown topic from the plan's bank
+    source: authored
+  - text: take that idea out of the Socials content bank
+    source: authored
+  - text: delete the topic called Behind the scenes
+    source: authored
+  - text: I don't want that topic in the bank, remove it
+    source: authored
+  - text: drop the pricing topic from the launch plan
+    source: authored
+  - text: remove an unused topic from the bank
+    source: authored
+  - text: delete topic 7 from the plan
+    source: authored
+  - text: get rid of the duplicate topic in the bank
+    source: authored
+  - text: please delete that content bank idea
+    source: authored
+  - text: remove the holiday topic from the Spring plan
+    source: authored
+  - text: delete this topic, we won't post about it
+    source: authored
+  - text: clear that topic out of the bank
+    source: authored
+  - text: can you remove the topic about the old logo?
+    source: authored
+  - text: delete one topic from the plan's content bank
+    source: authored
+  - text: remove the off-brand topic
+    source: authored
+  - text: take the weather topic out of the bank
+    source: authored
+  - text: delete the topic with the stale facts
+    source: authored
+  platform_get_social_campaign:
+  - text: show the launch campaign and its posts
+    source: example
+  - text: what is in that Socials campaign?
+    source: example
+  - text: show me the Socials campaign
+    source: authored
+  - text: open the Spring menu campaign
+    source: authored
+  - text: what posts are in the Holiday push campaign?
+    source: authored
+  - text: read the launch campaign
+    source: authored
+  - text: details of campaign 3
+    source: authored
+  - text: which posts in that campaign still need approval?
+    source: authored
+  - text: show the campaign and what each post still needs
+    source: authored
+  - text: what is the status of the posts in Big reveal?
+    source: authored
+  - text: let me see the Customer stories campaign
+    source: authored
+  - text: list the posts inside the campaign, oldest first
+    source: authored
+  - text: how many posts does the webinar campaign have and what state are they in?
+    source: authored
+  - text: look at that campaign
+    source: authored
+  - text: open campaign Q1 kickoff
+    source: authored
+  - text: what's left to do in the autumn promo campaign?
+    source: authored
+  - text: pull up the posts of the charity run campaign
+    source: authored
+  - text: check the campaign called Weekly tips
+    source: authored
+  - text: view one campaign with all its posts
+    source: authored
+  - text: what is still missing on the posts of this campaign?
+    source: authored
+  platform_get_social_plan_insights:
+  - text: how is the Socials plan doing?
+    source: example
+  - text: what does the social plan need?
+    source: example
+  - text: how is the Socials plan doing
+    source: authored
+  - text: what does the plan need right now?
+    source: authored
+  - text: any suggestions for improving the social plan?
+    source: authored
+  - text: is the content bank running low?
+    source: authored
+  - text: give me the plan's health check
+    source: authored
+  - text: what should I change in the Spring content plan?
+    source: authored
+  - text: are there proposals for a better posting time?
+    source: authored
+  - text: which format works best for the plan?
+    source: authored
+  - text: show the plan insights
+    source: authored
+  - text: is a channel not connected for the plan?
+    source: authored
+  - text: what does the last four weeks of posts suggest?
+    source: authored
+  - text: what needs fixing on the launch plan first?
+    source: authored
+  - text: tell me what the plan's results say
+    source: authored
+  - text: should the plan post more video?
+    source: authored
+  - text: check the Socials plan for problems
+    source: authored
+  - text: any better day to post according to the results?
+    source: authored
+  - text: what is the most pressing issue with the plan?
+    source: authored
+  - text: read the insights for plan 2
+    source: authored
+  platform_list_social_campaigns:
+  - text: list our social campaigns
+    source: example
+  - text: which Socials campaigns do we have?
+    source: example
+  - text: list the campaigns
+    source: authored
+  - text: show all Socials campaigns
+    source: authored
+  - text: what campaigns do we have?
+    source: authored
+  - text: campaigns please
+    source: authored
+  - text: show me the newest social campaign first
+    source: authored
+  - text: how many posts are in each campaign?
+    source: authored
+  - text: which campaigns are approved as a series?
+    source: authored
+  - text: list campaigns and their approval modes
+    source: authored
+  - text: what social campaigns exist in this workspace?
+    source: authored
+  - text: give me an overview of our campaigns
+    source: authored
+  - text: do we have a campaign for the launch?
+    source: authored
+  - text: see every campaign we have set up
+    source: authored
+  - text: show the campaigns with their post counts
+    source: authored
+  - text: "which campaigns use per_post approval?"
+    source: authored
+  - text: I want to see all campaigns
+    source: authored
+  - text: list the Socials campaigns, newest first
+    source: authored
+  - text: what campaigns are running at the moment?
+    source: authored
+  - text: find the campaign id for Holiday push
+    source: authored
+  platform_list_social_music:
+  - text: which music can a social video use?
+    source: example
+  - text: list the Socials music library
+    source: example
+  - text: list the music tracks
+    source: authored
+  - text: what songs can I use in a social video?
+    source: authored
+  - text: show the music library
+    source: authored
+  - text: which tracks need credit?
+    source: authored
+  - text: give me the available music for posts
+    source: authored
+  - text: I want a different track for the video, what is there?
+    source: authored
+  - text: show me the track ids and titles
+    source: authored
+  - text: what music options do we have for Socials?
+    source: authored
+  - text: any upbeat tracks in the library?
+    source: authored
+  - text: which tracks are short enough for a 15 second clip?
+    source: authored
+  - text: list the music with artist and style
+    source: authored
+  - text: find a calm track for the video
+    source: authored
+  - text: what background music can Auto use?
+    source: authored
+  - text: show tracks that do not ask for credit
+    source: authored
+  - text: what is in the Socials music library?
+    source: authored
+  - text: get the list of music we can put on a video
+    source: authored
+  - text: which music styles are there?
+    source: authored
+  - text: I need a track id to use in a post
+    source: authored
+  platform_list_social_plans:
+  - text: list our Socials plans
+    source: example
+  - text: which social media plans do we have?
+    source: example
+  - text: list the Socials plans
+    source: authored
+  - text: show all our plans
+    source: authored
+  - text: which plans are active?
+    source: authored
+  - text: what is the id of the Spring plan?
+    source: authored
+  - text: list plans, newest first
+    source: authored
+  - text: do we have a paused social plan?
+    source: authored
+  - text: show every plan with its goal and dates
+    source: authored
+  - text: how many topics are left unused in each plan?
+    source: authored
+  - text: plans please
+    source: authored
+  - text: what plans have ended?
+    source: authored
+  - text: find the plan I made for the launch
+    source: authored
+  - text: give me the plan ids
+    source: authored
+  - text: what posting plans are set up?
+    source: authored
+  - text: show the content bank counts for each plan
+    source: authored
+  - text: which plan has the most topics left?
+    source: authored
+  - text: I need to find a plan's id
+    source: authored
+  - text: see all the social plans we have
+    source: authored
+  - text: what cadence does each plan use?
+    source: authored
+  platform_list_social_voice_examples:
+  - text: how does the owner like social copy written?
+    source: example
+  - text: show the Socials voice examples
+    source: example
+  - text: show the voice examples
+    source: authored
+  - text: how do we like our captions written?
+    source: authored
+  - text: what copy got approved instead of the drafts?
+    source: authored
+  - text: list the approved wording examples
+    source: authored
+  - text: let me see how drafts were changed before approval
+    source: authored
+  - text: what tone gets approved on our posts?
+    source: authored
+  - text: read the Socials voice examples before writing copy
+    source: authored
+  - text: show me the before and after copy pairs
+    source: authored
+  - text: what edits did the owner make to drafted posts?
+    source: authored
+  - text: what is our house style for posts, from approved copy?
+    source: authored
+  - text: list the voice examples newest first
+    source: authored
+  - text: how should the posts sound, based on past approvals?
+    source: authored
+  - text: give me the approved versus drafted examples
+    source: authored
+  - text: check the voice examples
+    source: authored
+  - text: what wording do we usually approve?
+    source: authored
+  - text: show examples of copy that was changed
+    source: authored
+  - text: pull up the voice notes for social copy
+    source: authored
+  - text: which phrases get approved?
+    source: authored
+  platform_move_social_plan_slot:
+  - text: move Friday's slot to Saturday morning
+    source: example
+  - text: skip next Monday's post
+    source: example
+  - text: move a planned slot to another time
+    source: authored
+  - text: shift Thursday's post slot to Friday at 10am
+    source: authored
+  - text: skip the slot on the 14th
+    source: authored
+  - text: put the slot back where it was
+    source: authored
+  - text: move the slot to next Tuesday at nine
+    source: authored
+  - text: can you push Monday's slot to the afternoon?
+    source: authored
+  - text: skip this week's Wednesday post
+    source: authored
+  - text: reschedule one slot of the plan to Saturday
+    source: authored
+  - text: don't make a post for Friday's slot, skip it
+    source: authored
+  - text: move that slot a day later
+    source: authored
+  - text: put the moved slot back to its original time
+    source: authored
+  - text: skip next week's video slot
+    source: authored
+  - text: change the time of one planned slot
+    source: authored
+  - text: bring Tuesday's slot forward to Monday evening
+    source: authored
+  - text: skip the slot with key 2025-03-14 in the plan
+    source: authored
+  - text: move the slot two days later without changing the cadence
+    source: authored
+  - text: move the Sunday slot to Monday
+    source: authored
+  - text: undo the slot move
+    source: authored
+  platform_run_social_plan_research:
+  - text: research the Socials plan again
+    source: example
+  - text: find new topics for the content bank
+    source: example
+  - text: run research for the Socials plan
+    source: authored
+  - text: research new topics now
+    source: authored
+  - text: fill the content bank with fresh ideas
+    source: authored
+  - text: find more topics for the Spring plan
+    source: authored
+  - text: run the content bank research
+    source: authored
+  - text: the bank is low, research some topics
+    source: authored
+  - text: start the research Playbook for plan 2
+    source: authored
+  - text: get new post ideas for the launch plan
+    source: authored
+  - text: research topics for the plan right away
+    source: authored
+  - text: do the plan's weekly research now instead of waiting
+    source: authored
+  - text: add new topics to the plan's bank
+    source: authored
+  - text: can you look for new things to post about?
+    source: authored
+  - text: kick off research on the social plan
+    source: authored
+  - text: refresh the content bank
+    source: authored
+  - text: find topics for our plan
+    source: authored
+  - text: run research again for the Autumn plan
+    source: authored
+  - text: I need more ideas in the bank, research now
+    source: authored
+  - text: trigger the research run for the plan
+    source: authored
+  platform_search_social_sources:
+  - text: find a source for the revenue figure in the post
+    source: example
+  - text: which report can this social claim cite?
+    source: example
+  - text: find a source for this claim
+    source: authored
+  - text: what can I cite for the growth figure?
+    source: authored
+  - text: search Deliverables for the sales report
+    source: authored
+  - text: which document backs up this number?
+    source: authored
+  - text: find a metric for our sign-ups
+    source: authored
+  - text: look for a source to cite in the post
+    source: authored
+  - text: is there a report I can cite for the 40 percent?
+    source: authored
+  - text: search sources about the spring survey
+    source: authored
+  - text: what metric has the latest revenue figure?
+    source: authored
+  - text: find a web address I can use as the source
+    source: authored
+  - text: look up documents that mention the launch
+    source: authored
+  - text: search only reports for the quarterly numbers
+    source: authored
+  - text: find sources I can attach to a post fact
+    source: authored
+  - text: what can I link as the source for this stat?
+    source: authored
+  - text: search metrics named conversions
+    source: authored
+  - text: which Deliverable has the customer count?
+    source: authored
+  - text: give me citable sources about onboarding
+    source: authored
+  - text: show up to five reports about retention
+    source: authored
+  platform_set_social_plan_status:
+  - text: pause the Socials plan
+    source: example
+  - text: resume the social media plan
+    source: example
+  - text: end the launch plan
+    source: example
+  - text: pause the plan
+    source: authored
+  - text: resume the Spring content plan
+    source: authored
+  - text: end the Autumn push plan for good
+    source: authored
+  - text: stop making posts for the plan until I say so
+    source: authored
+  - text: put plan 2 on hold
+    source: authored
+  - text: start the paused plan again
+    source: authored
+  - text: the campaign is over, end the plan
+    source: authored
+  - text: make the Socials plan active again
+    source: authored
+  - text: pause posting and research on the launch plan
+    source: authored
+  - text: turn the plan back on
+    source: authored
+  - text: close the plan, no more posts
+    source: authored
+  - text: hold the social plan for a week
+    source: authored
+  - text: can you pause that plan for the holidays?
+    source: authored
+  - text: set the plan status to ended
+    source: authored
+  - text: unpause the plan
+    source: authored
+  - text: please end the old plan
+    source: authored
+  - text: set plan status to paused
+    source: authored
+  - text: reactivate the plan
+    source: authored
+  platform_set_social_post_campaign:
+  - text: add that post to the launch campaign
+    source: example
+  - text: take the post out of its campaign
+    source: example
+  - text: put this post in the launch campaign
+    source: authored
+  - text: move the post to the Holiday push campaign
+    source: authored
+  - text: add post 4f2a to a campaign
+    source: authored
+  - text: remove that post from the campaign
+    source: authored
+  - text: move the draft from Spring menu to Big reveal
+    source: authored
+  - text: add this tweet to the Weekly tips campaign
+    source: authored
+  - text: can you file the post under the webinar campaign?
+    source: authored
+  - text: detach the post from its campaign
+    source: authored
+  - text: group this post with the others in Customer stories
+    source: authored
+  - text: set the post's campaign to none
+    source: authored
+  - text: move the carousel into the autumn promo campaign
+    source: authored
+  - text: this post belongs in the Q1 kickoff campaign
+    source: authored
+  - text: unlink the post from the campaign
+    source: authored
+  - text: add the video post to campaign 3
+    source: authored
+  - text: switch this post to another campaign
+    source: authored
+  - text: include the draft in the charity run campaign
+    source: authored
+  - text: drop the post out of the campaign
+    source: authored
+  platform_set_social_post_photo:
+  - text: use our shop photo in the post's picture spot
+    source: example
+  - text: put that Deliverable image in the post
+    source: example
+  - text: put a photo in the post's picture spot
+    source: authored
+  - text: use the image Deliverable in the post
+    source: authored
+  - text: fill the hero photo spot with our team picture
+    source: authored
+  - text: set the post's photo to the picture from Deliverables
+    source: authored
+  - text: add the storefront photo to that post
+    source: authored
+  - text: place the image in the template's photo slot
+    source: authored
+  - text: use Deliverable 31 as the photo on the post
+    source: authored
+  - text: swap the post's picture for our new product shot
+    source: authored
+  - text: put the shop photo over the template background
+    source: authored
+  - text: the post needs a photo, use the one we uploaded
+    source: authored
+  - text: set the photo spot called hero to our logo image
+    source: authored
+  - text: use that picture in the carousel post
+    source: authored
+  - text: add the product image to the draft
+    source: authored
+  - text: fill the photo slot of post 9c1 with the event photo
+    source: authored
+  - text: can you drop a Deliverable image into the post?
+    source: authored
+  - text: use our office photo behind the words
+    source: authored
+  - text: choose the image Deliverable for the post's picture spot
+    source: authored
+  - text: put the picture I made earlier in the post
+    source: authored
+  platform_update_social_campaign:
+  - text: rename the campaign to Summer launch
+    source: example
+  - text: let the launch campaign be approved as a series
+    source: example
+  - text: rename the campaign
+    source: authored
+  - text: change the campaign name to Winter sale
+    source: authored
+  - text: switch the launch campaign to series approval
+    source: authored
+  - text: make the campaign approve post by post again
+    source: authored
+  - text: call the Holiday push campaign Year end
+    source: authored
+  - text: "set campaign 3 to per_post approval"
+    source: authored
+  - text: let a person approve all the posts in that campaign at once
+    source: authored
+  - text: change the approval mode of the campaign
+    source: authored
+  - text: "new name for the Spring menu campaign: Fresh menu"
+    source: authored
+  - text: rename Big reveal to Grand opening
+    source: authored
+  - text: update the Weekly tips campaign to series mode
+    source: authored
+  - text: I want the campaign approved as a series
+    source: authored
+  - text: retitle the webinar campaign
+    source: authored
+  - text: go back to approving each post separately in the campaign
+    source: authored
+  - text: edit the campaign name
+    source: authored
+  - text: change campaign 5 to series
+    source: authored
+  - text: fix the typo in the campaign's name
+    source: authored
+  - text: "set the Customer stories campaign to per_post"
+    source: authored
+  platform_update_social_plan:
+  - text: post on Fridays at nine instead
+    source: example
+  - text: apply that proposal to the Socials plan
+    source: example
+  - text: change the Socials plan
+    source: authored
+  - text: rename the plan to Spring content
+    source: authored
+  - text: move the plan's end date to 30 June
+    source: authored
+  - text: change the plan's goal to more newsletter sign-ups
+    source: authored
+  - text: update the audience of the plan to young parents
+    source: authored
+  - text: switch the plan's timezone to Europe/London
+    source: authored
+  - text: post on Tuesdays and Thursdays instead
+    source: authored
+  - text: change the posting time to 8am
+    source: authored
+  - text: set the plan's approval mode to series
+    source: authored
+  - text: skip late posts instead of posting them next slot
+    source: authored
+  - text: add a never-say word to the plan's sources
+    source: authored
+  - text: make the plan's weekly research run on Sundays
+    source: authored
+  - text: extend the Autumn push plan by two weeks
+    source: authored
+  - text: update plan 2 with a new cadence
+    source: authored
+  - text: add Instagram to the plan's channels
+    source: authored
+  - text: move the plan's start date to next Monday
+    source: authored
+  - text: apply the suggested change from the insights
+    source: authored
+  - text: change when the plan makes its posts to a weekly batch
+    source: authored
+  platform_update_social_topic:
+  - text: pin the countdown topic to the launch day
+    source: example
+  - text: fix that topic's angle
+    source: example
+  - text: change a topic in the content bank
+    source: authored
+  - text: rename the topic to Launch countdown
+    source: authored
+  - text: fix the angle of that topic
+    source: authored
+  - text: pin the topic to 12 March
+    source: authored
+  - text: unpin the topic
+    source: authored
+  - text: add a fact with its source to the topic
+    source: authored
+  - text: change the formats of the topic to video only
+    source: authored
+  - text: update the title of topic 4 in the plan
+    source: authored
+  - text: edit the topic's angle to focus on customers
+    source: authored
+  - text: set the topic to be posted on the launch day
+    source: authored
+  - text: the topic needs a better angle, update it
+    source: authored
+  - text: add a new fact to the pricing topic
+    source: authored
+  - text: remove the pin from the holiday topic
+    source: authored
+  - text: change the topic's formats to carousel and text
+    source: authored
+  - text: reword the topic title
+    source: authored
+  - text: update a bank topic for the Spring plan
+    source: authored
+  - text: pin the behind the scenes topic to next Friday
+    source: authored
+  - text: correct the facts on that topic
+    source: authored

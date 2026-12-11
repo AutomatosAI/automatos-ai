@@ -693,3 +693,522 @@ actions:
     source: authored
   - text: answer the ask Bo sent you
     source: authored
+  platform_create_persona:
+  - text: "make a persona called Plain Speaker for support agents"
+    source: example
+  - text: "create a persona"
+    source: authored
+  - text: "make a new persona called Calm Guide"
+    source: authored
+  - text: "add a persona named Plain Speaker with a friendly voice"
+    source: authored
+  - text: "I need a new persona for our support agents"
+    source: authored
+  - text: "set up a persona called Formal Writer, category support"
+    source: authored
+  - text: "new persona: Quick Helper, temperature 0.4"
+    source: authored
+  - text: "can you create a persona with this system prompt: always answer in short sentences"
+    source: authored
+  - text: "make me a persona that sounds warm and patient"
+    source: authored
+  - text: "add a persona to the workspace named Sales Voice"
+    source: authored
+  - text: "create a persona called Editor with the description \"tightens copy\""
+    source: authored
+  - text: "write a new persona for the onboarding agents, voice calm and clear"
+    source: authored
+  - text: "I want to define a new persona, name it Night Owl"
+    source: authored
+  - text: "make a persona for the billing team, suggested temperature 0.2"
+    source: authored
+  - text: "please create a new persona, just a name for now, Coach"
+    source: authored
+  - text: "build a persona called Friendly Expert in the training category"
+    source: authored
+  - text: "new persona please, name Brief Bot, voice terse and direct"
+    source: authored
+  - text: "add another persona to our list called Storyteller"
+    source: authored
+  - text: "can you make a persona, I will give it to an agent later"
+    source: authored
+  platform_delete_persona:
+  - text: "delete the old Sales Voice persona"
+    source: example
+  - text: "delete a persona"
+    source: authored
+  - text: "remove the Sales Voice persona"
+    source: authored
+  - text: "delete persona 3f2b8c1e-5a47-4d1e-9b6a-2c8d7e4f1a90"
+    source: authored
+  - text: "get rid of the old Plain Speaker persona"
+    source: authored
+  - text: "I do not need the Night Owl persona any more, delete it"
+    source: authored
+  - text: "please delete the Editor persona from the workspace"
+    source: authored
+  - text: "drop a persona we no longer use"
+    source: authored
+  - text: "remove one of our own personas"
+    source: authored
+  - text: "delete the persona called Calm Guide"
+    source: authored
+  - text: "can you delete that persona, nobody uses it"
+    source: authored
+  - text: "take the Formal Writer persona out of the workspace"
+    source: authored
+  - text: "delete our Quick Helper persona"
+    source: authored
+  - text: "trash the persona named Coach"
+    source: authored
+  - text: "I want to remove a persona, agents can go back to having none"
+    source: authored
+  - text: "delete persona with id 9d1c2e7a-1b3f-4c55-8e0a-7f6b5a4c3d21"
+    source: authored
+  - text: "erase the Storyteller persona"
+    source: authored
+  - text: "kill the Friendly Expert persona"
+    source: authored
+  - text: "remove that persona for good"
+    source: authored
+  platform_get_agent_heartbeat_history:
+  - text: "what did the monitor agent's heartbeat find?"
+    source: example
+  - text: "show agent 4's last heartbeat runs"
+    source: example
+  - text: "show the heartbeat history for the monitor agent"
+    source: authored
+  - text: "heartbeat history of agent 4"
+    source: authored
+  - text: "what did the Support agent's heartbeat do last time?"
+    source: authored
+  - text: "why did agent 7's heartbeat fail?"
+    source: authored
+  - text: "list the latest heartbeat runs for agent 2"
+    source: authored
+  - text: "show me the last 5 heartbeat runs of the writer agent"
+    source: authored
+  - text: "did the monitor agent's last heartbeat find anything?"
+    source: authored
+  - text: "heartbeat runs for agent 9, newest first"
+    source: authored
+  - text: "how much did agent 4's heartbeat cost in tokens?"
+    source: authored
+  - text: "what actions did the Support agent's heartbeat take?"
+    source: authored
+  - text: "check the recent heartbeat runs for agent 12"
+    source: authored
+  - text: "what error did the last heartbeat of the research agent hit?"
+    source: authored
+  - text: "past heartbeat runs of the Sales agent"
+    source: authored
+  - text: "how many checks did agent 3's heartbeat make last run?"
+    source: authored
+  - text: "which of agent 6's heartbeat runs failed?"
+    source: authored
+  - text: "when did agent 4's heartbeat last run and what came of it"
+    source: authored
+  - text: "look at the heartbeat log for the monitor agent"
+    source: authored
+  - text: "give me the last 10 heartbeat runs of agent 8"
+    source: authored
+  platform_get_agent_org_chart:
+  - text: "who reports to whom?"
+    source: example
+  - text: "show the org chart"
+    source: example
+  - text: "how are the agents organised?"
+    source: example
+  - text: "org chart"
+    source: authored
+  - text: "show the agent org chart"
+    source: authored
+  - text: "who does the Support agent report to?"
+    source: authored
+  - text: "draw the org chart of my agents"
+    source: authored
+  - text: "which agents have no manager?"
+    source: authored
+  - text: "who reports to the system agent?"
+    source: authored
+  - text: "how many agents report to each agent?"
+    source: authored
+  - text: "give me the reporting lines between agents"
+    source: authored
+  - text: "show me the agent hierarchy"
+    source: authored
+  - text: "what does the agent org structure look like?"
+    source: authored
+  - text: "who is the boss of agent 4?"
+    source: authored
+  - text: "show agents with their job titles and teams"
+    source: authored
+  - text: "who manages whom in this workspace?"
+    source: authored
+  - text: "get the org chart with teams and managers"
+    source: authored
+  - text: "reporting structure of our agents please"
+    source: authored
+  - text: "which agents sit under the Research agent?"
+    source: authored
+  - text: "I want to see who reports to whom among the agents"
+    source: authored
+  - text: "show the hierarchy of agents and their managers"
+    source: authored
+  platform_get_persona:
+  - text: "show me the Editor persona's prompt"
+    source: example
+  - text: "show the Plain Speaker persona"
+    source: authored
+  - text: "get persona 3f2b8c1e-5a47-4d1e-9b6a-2c8d7e4f1a90"
+    source: authored
+  - text: "what is the system prompt of the Calm Guide persona?"
+    source: authored
+  - text: "open the Sales Voice persona"
+    source: authored
+  - text: "show me everything about the Night Owl persona"
+    source: authored
+  - text: "read the Formal Writer persona in full"
+    source: authored
+  - text: "what voice does the Coach persona use?"
+    source: authored
+  - text: "details of persona Storyteller"
+    source: authored
+  - text: "look at the Editor persona before I give it to an agent"
+    source: authored
+  - text: "what temperature does the Quick Helper persona suggest?"
+    source: authored
+  - text: "show the full prompt for a persona"
+    source: authored
+  - text: "give me the persona with id 9d1c2e7a-1b3f-4c55-8e0a-7f6b5a4c3d21"
+    source: authored
+  - text: "what is in the Friendly Expert persona?"
+    source: authored
+  - text: "which category and tags does the Brief Bot persona have?"
+    source: authored
+  - text: "is the Plain Speaker persona global or ours?"
+    source: authored
+  - text: "display one persona whole"
+    source: authored
+  - text: "let me read the Support Tone persona"
+    source: authored
+  - text: "pull up the persona called Calm Guide"
+    source: authored
+  platform_list_agent_heartbeats:
+  - text: "which agents have a heartbeat?"
+    source: example
+  - text: "when does each heartbeat run next?"
+    source: example
+  - text: "list the agent heartbeats"
+    source: authored
+  - text: "which agents run on their own?"
+    source: authored
+  - text: "show all heartbeats"
+    source: authored
+  - text: "when do the heartbeats run next?"
+    source: authored
+  - text: "which heartbeats are switched on?"
+    source: authored
+  - text: "how often does each agent's heartbeat run?"
+    source: authored
+  - text: "what is each heartbeat set to check?"
+    source: authored
+  - text: "which agents act on what their heartbeat finds?"
+    source: authored
+  - text: "show the active hours of each agent heartbeat"
+    source: authored
+  - text: "when did each agent's heartbeat last run?"
+    source: authored
+  - text: "are any heartbeats turned off?"
+    source: authored
+  - text: "give me the heartbeat schedule for all agents"
+    source: authored
+  - text: "which agents have a routine configured?"
+    source: authored
+  - text: "list heartbeats with their next run time"
+    source: authored
+  - text: "what are the heartbeat intervals across the workspace?"
+    source: authored
+  - text: "show me every agent that has a heartbeat"
+    source: authored
+  - text: "what heartbeats do we have running?"
+    source: authored
+  - text: "overview of the agent heartbeats"
+    source: authored
+  platform_list_heartbeat_results:
+  - text: "how did each agent's last heartbeat go?"
+    source: example
+  - text: "did SENTINEL's last routine run fail?"
+    source: example
+  - text: "latest heartbeat results"
+    source: authored
+  - text: "what did the heartbeats find?"
+    source: authored
+  - text: "show the last heartbeat result of each agent"
+    source: authored
+  - text: "which agents' last routine run failed?"
+    source: authored
+  - text: "did the monitor agent's last routine complete?"
+    source: authored
+  - text: "give me a one-line summary of each agent's last heartbeat"
+    source: authored
+  - text: "which heartbeat runs failed recently?"
+    source: authored
+  - text: "what did SENTINEL's routine find last time?"
+    source: authored
+  - text: "results of the most recent heartbeat for agents 3 and 5"
+    source: authored
+  - text: "show the latest routine run per agent"
+    source: authored
+  - text: "any failed heartbeats today?"
+    source: authored
+  - text: "summarise what the agents' heartbeats reported"
+    source: authored
+  - text: "last heartbeat outcome for the Support agent"
+    source: authored
+  - text: "how did the heartbeats do overnight?"
+    source: authored
+  - text: "list the most recent routine results"
+    source: authored
+  - text: "check whether the latest agent routines completed"
+    source: authored
+  - text: "what came out of the most recent heartbeat runs?"
+    source: authored
+  - text: "show recent heartbeat outcomes for all agents"
+    source: authored
+  platform_list_personas:
+  - text: "which personas can I give my agents?"
+    source: example
+  - text: "list the workspace's own personas"
+    source: example
+  - text: "list the personas"
+    source: authored
+  - text: "show me all personas"
+    source: authored
+  - text: "what personas exist?"
+    source: authored
+  - text: "which personas are global?"
+    source: authored
+  - text: "list personas in the support category"
+    source: authored
+  - text: "show only the workspace's personas"
+    source: authored
+  - text: "what personas can I give to the Support agent?"
+    source: authored
+  - text: "show the platform's personas"
+    source: authored
+  - text: "list the personas with their voices"
+    source: authored
+  - text: "personas please"
+    source: authored
+  - text: "how many personas do we have?"
+    source: authored
+  - text: "I want to pick a persona for an agent, what is on offer?"
+    source: authored
+  - text: "list personas by category"
+    source: authored
+  - text: "show the first 20 personas"
+    source: authored
+  - text: "which personas did we make ourselves?"
+    source: authored
+  - text: "list global personas only"
+    source: authored
+  - text: "what are the available personas and their ids?"
+    source: authored
+  - text: "give me a list of the personas with suggested temperatures"
+    source: authored
+  platform_run_agent_heartbeat:
+  - text: "run the monitor agent's heartbeat now"
+    source: example
+  - text: "trigger agent 4's heartbeat"
+    source: example
+  - text: "run the heartbeat of agent 4"
+    source: authored
+  - text: "run the Support agent's heartbeat now"
+    source: authored
+  - text: "fire the heartbeat for the writer agent"
+    source: authored
+  - text: "trigger a heartbeat on agent 7"
+    source: authored
+  - text: "kick off the monitor agent's routine"
+    source: authored
+  - text: "make agent 2 do its heartbeat right now"
+    source: authored
+  - text: "run a heartbeat outside active hours for the research agent"
+    source: authored
+  - text: "can you run the heartbeat for the Sales agent"
+    source: authored
+  - text: "start agent 9's heartbeat check now"
+    source: authored
+  - text: "do a heartbeat run on agent 5"
+    source: authored
+  - text: "run SENTINEL's heartbeat"
+    source: authored
+  - text: "I want the monitor agent to check in now, run its heartbeat"
+    source: authored
+  - text: "execute the heartbeat of agent 12"
+    source: authored
+  - text: "trigger the routine for the Support agent"
+    source: authored
+  - text: "run agent 3's heartbeat and tell me what it finds"
+    source: authored
+  - text: "give the writer agent a heartbeat run right now"
+    source: authored
+  - text: "please run that agent's heartbeat now"
+    source: authored
+  platform_set_agent_model_config:
+  - text: "run agent 4 on gpt-4.1-mini with temperature 0.3"
+    source: example
+  - text: "change the model of agent 4 to gpt-4.1-mini"
+    source: authored
+  - text: "set agent 7's temperature to 0.5"
+    source: authored
+  - text: "switch the Support agent to a different model"
+    source: authored
+  - text: "run the writer agent on claude-sonnet with max tokens 4000"
+    source: authored
+  - text: "set top_p to 0.9 for agent 3"
+    source: authored
+  - text: "change agent 2's model settings"
+    source: authored
+  - text: "make the research agent use a lower temperature"
+    source: authored
+  - text: "set the max tokens of agent 9 to 2000"
+    source: authored
+  - text: "put the monitor agent on gpt-4.1 with temperature 0.2"
+    source: authored
+  - text: "update the model config for agent 5"
+    source: authored
+  - text: "which model should agent 4 run on? set it to gpt-4.1-mini"
+    source: authored
+  - text: "set agent 6's frequency penalty to 0.3"
+    source: authored
+  - text: "change the model the Sales agent uses"
+    source: authored
+  - text: "set agent 8 to temperature 0 so it is predictable"
+    source: authored
+  - text: "give agent 11 a bigger answer limit, 8000 tokens"
+    source: authored
+  - text: "move agent 4 to another provider and model"
+    source: authored
+  - text: "tune the sampling settings of the Support agent"
+    source: authored
+  - text: "make agent 10 run on a cheaper model"
+    source: authored
+  platform_set_agent_persona:
+  - text: "give the Support agent the Plain Speaker persona"
+    source: example
+  - text: "clear agent 7's persona"
+    source: example
+  - text: "give agent 4 the Calm Guide persona"
+    source: authored
+  - text: "set the persona of the Support agent to Plain Speaker"
+    source: authored
+  - text: "remove the persona from agent 7"
+    source: authored
+  - text: "clear the writer agent's persona"
+    source: authored
+  - text: "set a custom persona prompt for agent 3"
+    source: authored
+  - text: "make agent 2 speak with its own prompt instead of a persona"
+    source: authored
+  - text: "assign the Editor persona to the monitor agent"
+    source: authored
+  - text: "change agent 9's persona to Sales Voice"
+    source: authored
+  - text: "put the Night Owl persona on the research agent"
+    source: authored
+  - text: "give the Sales agent a persona"
+    source: authored
+  - text: "stop agent 5 using a persona"
+    source: authored
+  - text: "use persona 3f2b8c1e-5a47-4d1e-9b6a-2c8d7e4f1a90 for agent 6"
+    source: authored
+  - text: "set agent 8's persona prompt to \"answer briefly and kindly\""
+    source: authored
+  - text: "switch the Support agent to the Formal Writer persona"
+    source: authored
+  - text: "no persona for agent 12 please"
+    source: authored
+  - text: "which persona should the billing agent use? give it Coach"
+    source: authored
+  - text: "apply the Storyteller persona to agent 10"
+    source: authored
+  platform_set_agent_plugins:
+  - text: "give agent 3 just the GitHub and Linear plugins"
+    source: example
+  - text: "take every plugin off agent 9"
+    source: example
+  - text: "set agent 3's plugins to GitHub only"
+    source: authored
+  - text: "replace the plugins on the Support agent"
+    source: authored
+  - text: "remove all plugins from agent 5"
+    source: authored
+  - text: "give agent 2 these plugins: Linear and GitHub"
+    source: authored
+  - text: "swap the plugin list of the writer agent"
+    source: authored
+  - text: "set the plugins for agent 7 in this order"
+    source: authored
+  - text: "leave agent 4 with just one plugin"
+    source: authored
+  - text: "clear every plugin off the research agent"
+    source: authored
+  - text: "make the monitor agent hold only the testing plugin"
+    source: authored
+  - text: "change which plugins agent 8 has"
+    source: authored
+  - text: "reset agent 6's plugins to a new list"
+    source: authored
+  - text: "give the Sales agent exactly two plugins"
+    source: authored
+  - text: "replace agent 11's marketplace plugins"
+    source: authored
+  - text: "agent 9 should have no plugins at all"
+    source: authored
+  - text: "put plugins on agent 1 and drop the others"
+    source: authored
+  - text: "update the full plugin list for the Support agent"
+    source: authored
+  - text: "take all plugins away from agent 12"
+    source: authored
+  platform_update_persona:
+  - text: "make our Plain Speaker persona warmer"
+    source: example
+  - text: "update the Plain Speaker persona"
+    source: authored
+  - text: "rename the Calm Guide persona to Steady Guide"
+    source: authored
+  - text: "change the system prompt of the Editor persona"
+    source: authored
+  - text: "make the Sales Voice persona friendlier"
+    source: authored
+  - text: "edit persona 3f2b8c1e-5a47-4d1e-9b6a-2c8d7e4f1a90"
+    source: authored
+  - text: "change the voice of the Night Owl persona to softer"
+    source: authored
+  - text: "update the description of our Coach persona"
+    source: authored
+  - text: "move the Formal Writer persona to the support category"
+    source: authored
+  - text: "set the suggested temperature of Quick Helper to 0.3"
+    source: authored
+  - text: "make our Storyteller persona less wordy"
+    source: authored
+  - text: "rewrite the prompt for the Brief Bot persona"
+    source: authored
+  - text: "tweak the Friendly Expert persona so it explains more"
+    source: authored
+  - text: "edit one of our personas"
+    source: authored
+  - text: "change what the Plain Speaker persona is for"
+    source: authored
+  - text: "make our Support Tone persona sound more formal"
+    source: authored
+  - text: "update persona 9d1c2e7a-1b3f-4c55-8e0a-7f6b5a4c3d21 with a new name"
+    source: authored
+  - text: "adjust the Editor persona's voice description"
+    source: authored
+  - text: "change the words of a persona every agent uses"
+    source: authored

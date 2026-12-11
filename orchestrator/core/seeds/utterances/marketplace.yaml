@@ -379,3 +379,512 @@ actions:
     source: authored
   - text: yes add that agent
     source: authored
+  platform_browse_marketplace_items:
+  - text: what's featured in the marketplace?
+    source: example
+  - text: browse marketplace playbooks
+    source: example
+  - text: list marketplace listings for sales
+    source: example
+  - text: what's on the marketplace right now
+    source: authored
+  - text: browse the marketplace
+    source: authored
+  - text: show me everything listed in the marketplace
+    source: authored
+  - text: list the marketplace agents and playbooks
+    source: authored
+  - text: what agents can I find in the marketplace?
+    source: authored
+  - text: show only the marketplace agents
+    source: authored
+  - text: search the marketplace for support
+    source: authored
+  - text: any featured listings on the marketplace?
+    source: authored
+  - text: list marketplace listings in the sales category
+    source: authored
+  - text: what are the most installed marketplace listings?
+    source: authored
+  - text: show me the newest marketplace listings
+    source: authored
+  - text: find marketplace listings about invoices
+    source: authored
+  - text: give me the next page of marketplace listings
+    source: authored
+  - text: how many listings does the marketplace have?
+    source: authored
+  - text: show featured marketplace playbooks only
+    source: authored
+  - text: marketplace listings for marketing please
+    source: authored
+  - text: what can I get from the marketplace?
+    source: authored
+  platform_browse_marketplace_playbooks:
+  - text: is there a playbook for weekly reporting?
+    source: example
+  - text: show me marketplace playbooks
+    source: example
+  - text: list the playbooks I can install from the marketplace
+    source: authored
+  - text: which marketplace playbooks are available?
+    source: authored
+  - text: find a playbook in the marketplace for onboarding
+    source: authored
+  - text: any playbooks in the marketplace for customer support?
+    source: authored
+  - text: show me featured marketplace playbooks
+    source: authored
+  - text: what playbooks haven't we installed yet?
+    source: authored
+  - text: search the marketplace for a playbook about invoices
+    source: authored
+  - text: browse playbooks to install
+    source: authored
+  - text: show marketplace playbooks including the ones we already have
+    source: authored
+  - text: is there a ready-made playbook for lead follow-up?
+    source: authored
+  - text: what are the popular playbooks in the marketplace?
+    source: authored
+  - text: playbooks in the marketplace for sales
+    source: authored
+  - text: anything in the marketplace that automates reporting?
+    source: authored
+  - text: show me playbooks from Automatos Cloud
+    source: authored
+  - text: look through the marketplace for playbooks
+    source: authored
+  - text: give me twelve marketplace playbooks
+    source: authored
+  - text: which playbooks are worth installing?
+    source: authored
+  platform_browse_widget_marketplace:
+  - text: what widgets are in the marketplace?
+    source: example
+  - text: show the featured widgets
+    source: example
+  - text: find a free chat widget
+    source: example
+  - text: which widgets are rated best?
+    source: example
+  - text: browse the widget marketplace
+    source: authored
+  - text: search the widget marketplace for a calendar
+    source: authored
+  - text: show me the newest widgets in the marketplace
+    source: authored
+  - text: list the free widgets
+    source: authored
+  - text: which widgets are most popular?
+    source: authored
+  - text: find widgets for charts
+    source: authored
+  - text: what widgets cost a subscription?
+    source: authored
+  - text: show one-time purchase widgets
+    source: authored
+  - text: widgets in the marketplace sorted by rating
+    source: authored
+  - text: list the second page of marketplace widgets
+    source: authored
+  - text: any widgets about sales dashboards?
+    source: authored
+  - text: what widgets can I add to my workspace?
+    source: authored
+  - text: look up widgets in the analytics category
+    source: authored
+  - text: top rated widgets please
+    source: authored
+  - text: which widgets are new this week?
+    source: authored
+  - text: show me widgets I could install
+    source: authored
+  platform_get_marketplace_item:
+  - text: show me that marketplace agent in full
+    source: example
+  - text: what does this marketplace playbook need?
+    source: example
+  - text: show me the marketplace listing for item 17
+    source: authored
+  - text: open that marketplace agent
+    source: authored
+  - text: give me the full details of this marketplace listing
+    source: authored
+  - text: what skills does the marketplace agent come with?
+    source: authored
+  - text: which apps does that marketplace agent use?
+    source: authored
+  - text: what does that marketplace agent depend on?
+    source: authored
+  - text: read marketplace playbook 8 in full
+    source: authored
+  - text: which tools does this marketplace playbook require?
+    source: authored
+  - text: what agents does the marketplace playbook recommend?
+    source: authored
+  - text: tell me more about this marketplace listing
+    source: authored
+  - text: open the listing for the sales agent in the marketplace
+    source: authored
+  - text: show the whole marketplace listing, not the summary
+    source: authored
+  - text: details of marketplace item 5, type agent
+    source: authored
+  - text: I want to see everything about that listing before I install it
+    source: authored
+  - text: what comes with this marketplace playbook?
+    source: authored
+  - text: read the marketplace playbook with id 12
+    source: authored
+  - text: look at that marketplace agent more closely
+    source: authored
+  platform_get_marketplace_plugin:
+  - text: show me the code review plugin in full
+    source: example
+  - text: what skills does that plugin hold?
+    source: example
+  - text: show me the plugin with slug code-review
+    source: authored
+  - text: open the marketplace plugin in full
+    source: authored
+  - text: what commands does that plugin hold?
+    source: authored
+  - text: what agents come with this plugin?
+    source: authored
+  - text: which models does the plugin recommend?
+    source: authored
+  - text: what licence does that plugin have?
+    source: authored
+  - text: is that plugin switched on for us?
+    source: authored
+  - text: read the long description of the code review plugin
+    source: authored
+  - text: show the manifest of marketplace plugin 9
+    source: authored
+  - text: give me the plugin's files too
+    source: authored
+  - text: tell me about the marketplace plugin before I enable it
+    source: authored
+  - text: show the full details for plugin id 4
+    source: authored
+  - text: how many installs does that plugin have?
+    source: authored
+  - text: what is inside the docs plugin?
+    source: authored
+  - text: read the marketplace plugin whole with its content
+    source: authored
+  - text: look at the plugin, skills and all
+    source: authored
+  - text: open plugin code-review including its files
+    source: authored
+  platform_get_marketplace_widget:
+  - text: tell me about this widget
+    source: example
+  - text: what do reviewers say about that widget?
+    source: example
+  - text: what permissions does the widget ask for?
+    source: example
+  - text: open widget 23 from the marketplace
+    source: authored
+  - text: show me the readme of that widget
+    source: authored
+  - text: what's the changelog for this widget?
+    source: authored
+  - text: show the screenshots of the marketplace widget
+    source: authored
+  - text: how big is that widget's bundle?
+    source: authored
+  - text: which plan does that widget need?
+    source: authored
+  - text: show me the reviews for that widget
+    source: authored
+  - text: what's the latest feedback on this widget?
+    source: authored
+  - text: give me the second page of reviews
+    source: authored
+  - text: is this widget a verified purchase item?
+    source: authored
+  - text: read the full description of the widget
+    source: authored
+  - text: what access does that widget want?
+    source: authored
+  - text: how is that widget rated by users?
+    source: authored
+  - text: more details on the widget I just found
+    source: authored
+  - text: what does the widget changelog say?
+    source: authored
+  - text: get the whole widget entry with reviews
+    source: authored
+  - text: tell me everything about marketplace widget 5
+    source: authored
+  platform_install_marketplace_playbook:
+  - text: install the weekly report playbook from the marketplace
+    source: example
+  - text: install marketplace playbook 14
+    source: authored
+  - text: add the lead follow-up playbook from the marketplace
+    source: authored
+  - text: get that playbook from the marketplace into our workspace
+    source: authored
+  - text: install this marketplace playbook
+    source: authored
+  - text: copy the marketplace playbook into the workspace
+    source: authored
+  - text: I want the invoice playbook from the marketplace
+    source: authored
+  - text: put the support triage playbook in our workspace
+    source: authored
+  - text: install the playbook we just browsed
+    source: authored
+  - text: take the featured playbook from the marketplace
+    source: authored
+  - text: download the onboarding playbook from the marketplace
+    source: authored
+  - text: can you install that playbook for me?
+    source: authored
+  - text: add a marketplace playbook so we can edit our own copy
+    source: authored
+  - text: install playbook 3 from the marketplace
+    source: authored
+  - text: set up the reporting playbook from the marketplace
+    source: authored
+  - text: bring that marketplace playbook in with its agents
+    source: authored
+  - text: use the marketplace playbook for sales follow-up
+    source: authored
+  - text: please install the playbook with id 21
+    source: authored
+  platform_list_marketplace_categories:
+  - text: what plugin categories are there?
+    source: example
+  - text: list the widget categories
+    source: example
+  - text: list the marketplace categories
+    source: authored
+  - text: what categories do marketplace plugins have?
+    source: authored
+  - text: show the widget categories
+    source: authored
+  - text: which categories exist in the marketplace?
+    source: authored
+  - text: how many widgets are in each category?
+    source: authored
+  - text: give me the plugin category slugs
+    source: authored
+  - text: what kinds of widgets are in the marketplace?
+    source: authored
+  - text: list categories for plugins
+    source: authored
+  - text: show widget categories with their counts
+    source: authored
+  - text: what plugin categories can I browse?
+    source: authored
+  - text: category list for the widget marketplace
+    source: authored
+  - text: which widget categories have the most widgets?
+    source: authored
+  - text: show me how the plugin marketplace is organised
+    source: authored
+  - text: what are the slugs for the plugin categories?
+    source: authored
+  - text: list marketplace categories of kind widgets
+    source: authored
+  - text: tell me the categories before I search the marketplace
+    source: authored
+  - text: plugin categories please
+    source: authored
+  platform_list_marketplace_packages:
+  - text: list the marketplace packages
+    source: example
+  - text: show me the ecommerce package
+    source: example
+  - text: what marketplace packages are there?
+    source: authored
+  - text: show the starter teams in the marketplace
+    source: authored
+  - text: list the packages
+    source: authored
+  - text: which packages are showcased?
+    source: authored
+  - text: open the package with slug ecommerce
+    source: authored
+  - text: what's in the ecommerce package?
+    source: authored
+  - text: show me the setup guide for the marketing package
+    source: authored
+  - text: who are the members of that package?
+    source: authored
+  - text: list only the showcased marketplace packages
+    source: authored
+  - text: what starter teams can I get?
+    source: authored
+  - text: show the packages tab
+    source: authored
+  - text: read the support package in full
+    source: authored
+  - text: what do the curated packages contain?
+    source: authored
+  - text: list packages by name
+    source: authored
+  - text: which marketplace package has a sales team?
+    source: authored
+  - text: tell me about the starter package for agencies
+    source: authored
+  - text: show me one package whole
+    source: authored
+  platform_list_marketplace_updates:
+  - text: are there updates for our cloud agents?
+    source: example
+  - text: which marketplace items have a newer version?
+    source: example
+  - text: are there any marketplace updates?
+    source: authored
+  - text: which of our cloud items have a newer version?
+    source: authored
+  - text: check for updates on the agents we installed
+    source: authored
+  - text: do we have outdated cloud playbooks?
+    source: authored
+  - text: any updated plugins from Automatos Cloud?
+    source: authored
+  - text: what has changed in the marketplace since we installed?
+    source: authored
+  - text: list items with a newer cloud version
+    source: authored
+  - text: is a newer version of our copied agents available?
+    source: authored
+  - text: show marketplace updates for this workspace
+    source: authored
+  - text: which installed playbooks are behind?
+    source: authored
+  - text: anything new for the plugins we enabled?
+    source: authored
+  - text: do I need to update anything from the marketplace?
+    source: authored
+  - text: check the marketplace for newer versions
+    source: authored
+  - text: what updates are waiting for us?
+    source: authored
+  - text: list the cloud updates
+    source: authored
+  - text: show me what's out of date from the marketplace
+    source: authored
+  - text: has any cloud agent we copied been updated?
+    source: authored
+  platform_submit_marketplace_agent:
+  - text: submit our support agent to the marketplace
+    source: example
+  - text: share this agent on the marketplace
+    source: example
+  - text: submit the Support agent to the marketplace
+    source: authored
+  - text: put our sales agent up on the marketplace
+    source: authored
+  - text: publish this agent to the marketplace
+    source: authored
+  - text: send agent 12 to marketplace review
+    source: authored
+  - text: list our research agent in the marketplace
+    source: authored
+  - text: share one of our agents with other workspaces
+    source: authored
+  - text: I want other people to use our agent, submit it
+    source: authored
+  - text: submit the agent under the sales category
+    source: authored
+  - text: add an icon and submit our agent to the marketplace
+    source: authored
+  - text: send the Plain Speaker agent to the marketplace review queue
+    source: authored
+  - text: can you submit this agent for the marketplace?
+    source: authored
+  - text: offer our onboarding agent on the marketplace
+    source: authored
+  - text: put agent 7 forward for the marketplace
+    source: authored
+  - text: submit our agent to the marketplace with a rocket icon
+    source: authored
+  - text: make this agent available on the marketplace
+    source: authored
+  - text: share the Support agent publicly
+    source: authored
+  - text: request marketplace review for our agent
+    source: authored
+  platform_submit_marketplace_playbook:
+  - text: share our onboarding playbook on the marketplace
+    source: example
+  - text: submit our weekly report playbook to the marketplace
+    source: authored
+  - text: put this playbook up on the marketplace
+    source: authored
+  - text: share playbook 9 on the marketplace
+    source: authored
+  - text: send our lead follow-up playbook for marketplace review
+    source: authored
+  - text: publish a playbook to the marketplace
+    source: authored
+  - text: I'd like other workspaces to use our playbook, submit it
+    source: authored
+  - text: submit this playbook under the sales category
+    source: authored
+  - text: list our invoice playbook in the marketplace
+    source: authored
+  - text: offer the support triage playbook on the marketplace
+    source: authored
+  - text: share one of our playbooks with everyone
+    source: authored
+  - text: submit the playbook with an icon
+    source: authored
+  - text: send this playbook to the marketplace
+    source: authored
+  - text: can you submit our playbook to the marketplace?
+    source: authored
+  - text: make our reporting playbook available for other workspaces
+    source: authored
+  - text: request review of our playbook for the marketplace
+    source: authored
+  - text: put playbook 4 forward as a marketplace listing
+    source: authored
+  - text: share it on the marketplace
+    source: authored
+  platform_uninstall_skill:
+  - text: uninstall the summarization skill
+    source: example
+  - text: switch skill 42 off for this workspace
+    source: example
+  - text: uninstall skill 17
+    source: authored
+  - text: switch off the marketplace skill for this workspace
+    source: authored
+  - text: remove the summarization skill from the workspace
+    source: authored
+  - text: turn off the translation skill
+    source: authored
+  - text: stop using the code review skill
+    source: authored
+  - text: uninstall that skill
+    source: authored
+  - text: we don't want the research skill anymore, switch it off
+    source: authored
+  - text: disable skill 8 for the workspace
+    source: authored
+  - text: take the marketplace skill off our agents
+    source: authored
+  - text: switch off the skill I installed yesterday
+    source: authored
+  - text: uninstall the writing skill from the marketplace
+    source: authored
+  - text: can you turn that marketplace skill off?
+    source: authored
+  - text: remove skill 23 from our workspace
+    source: authored
+  - text: deactivate the data cleanup skill we installed
+    source: authored
+  - text: get rid of the marketplace skill for every agent
+    source: authored
+  - text: please switch skill 5 off
+    source: authored
+  - text: uninstall the skill I picked from the marketplace
+    source: authored

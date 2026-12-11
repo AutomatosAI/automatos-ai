@@ -300,3 +300,192 @@ actions:
     source: authored
   - text: search the graph for what feeds our revenue metrics
     source: authored
+  platform_build_knowledge_graph:
+  - text: "rebuild the knowledge graph"
+    source: example
+  - text: "refresh the knowledge graph from our documents"
+    source: example
+  - text: "build the knowledge graph"
+    source: authored
+  - text: "rebuild the graph from my documents"
+    source: authored
+  - text: "refresh the knowledge graph"
+    source: authored
+  - text: "update the Knowledge Graph with the latest documents"
+    source: authored
+  - text: "regenerate the knowledge graph"
+    source: authored
+  - text: "start a knowledge graph build"
+    source: authored
+  - text: "re-run the graph build"
+    source: authored
+  - text: "make the knowledge graph again from our docs"
+    source: authored
+  - text: "the graph is out of date, rebuild it"
+    source: authored
+  - text: "build a Knowledge Graph for this workspace"
+    source: authored
+  - text: "kick off a graph rebuild now"
+    source: authored
+  - text: "please rebuild our graph"
+    source: authored
+  - text: "create the knowledge graph from the sources"
+    source: authored
+  - text: "redo the knowledge graph"
+    source: authored
+  - text: "I added new documents, rebuild the graph"
+    source: authored
+  - text: "run the graph build and tell me when it is done"
+    source: authored
+  - text: "start rebuilding the Knowledge Graph"
+    source: authored
+  platform_delete_knowledge_graph:
+  - text: "delete the knowledge graph"
+    source: example
+  - text: "delete the Knowledge Graph for good"
+    source: authored
+  - text: "remove the whole Knowledge Graph"
+    source: authored
+  - text: "clear out the knowledge graph"
+    source: authored
+  - text: "wipe the graph, keep the documents"
+    source: authored
+  - text: "get rid of our Knowledge Graph"
+    source: authored
+  - text: "I want the graph removed"
+    source: authored
+  - text: "delete the graph and its communities"
+    source: authored
+  - text: "drop the knowledge graph from the workspace"
+    source: authored
+  - text: "please delete the Knowledge Graph"
+    source: authored
+  - text: "remove the graph, I will rebuild it later"
+    source: authored
+  - text: "throw away the knowledge graph"
+    source: authored
+  - text: "delete the graph summary and picture too"
+    source: authored
+  - text: "erase the Knowledge Graph"
+    source: authored
+  - text: "remove our graph completely"
+    source: authored
+  - text: "tear down the knowledge graph"
+    source: authored
+  - text: "the graph is wrong, delete it"
+    source: authored
+  - text: "delete the workspace graph"
+    source: authored
+  platform_graph_search_nodes:
+  - text: "find the concepts about pricing in the knowledge graph"
+    source: example
+  - text: "which graph nodes mention Harbour Blend?"
+    source: example
+  - text: "find concepts about pricing in the knowledge graph"
+    source: authored
+  - text: "search the graph for refunds"
+    source: authored
+  - text: "which nodes mention Harbour Blend?"
+    source: authored
+  - text: "find the concept called onboarding"
+    source: authored
+  - text: "look up graph nodes matching billing"
+    source: authored
+  - text: "search the Knowledge Graph for a concept named Support"
+    source: authored
+  - text: "what concepts start with invoice?"
+    source: authored
+  - text: "find nodes with \"contract\" in the label"
+    source: authored
+  - text: "show me the concept id for returns"
+    source: authored
+  - text: "search graph nodes for shipping, limit 10"
+    source: authored
+  - text: "is there a concept for delivery in the graph?"
+    source: authored
+  - text: "get the node id of the pricing concept"
+    source: authored
+  - text: "list graph concepts that contain the word policy"
+    source: authored
+  - text: "find the community id of the refunds concept"
+    source: authored
+  - text: "which concepts in the graph match onboarding?"
+    source: authored
+  - text: "search the graph nodes for customers"
+    source: authored
+  - text: "look for a node called Wholesale in the graph"
+    source: authored
+  platform_import_knowledge_graph:
+  - text: "import this graphify graph into the knowledge graph"
+    source: example
+  - text: "load a graphify graph file into the workspace"
+    source: authored
+  - text: "import a node_link_data graph"
+    source: authored
+  - text: "merge this graph into the existing knowledge graph"
+    source: authored
+  - text: "replace the knowledge graph with this imported one"
+    source: authored
+  - text: "add these nodes and links to the graph"
+    source: authored
+  - text: "I have a graph.json from graphify, import it"
+    source: authored
+  - text: "import my graph and merge it with what we have"
+    source: authored
+  - text: "upload this graph into the Knowledge Graph"
+    source: authored
+  - text: "bring a graphify export into the workspace graph"
+    source: authored
+  - text: "import the graph, replacing the current one"
+    source: authored
+  - text: "here is a graph with nodes and links, put it in the knowledge graph"
+    source: authored
+  - text: "add this graphify output to our Knowledge Graph without replacing it"
+    source: authored
+  - text: "load nodes and links into the graph and recluster"
+    source: authored
+  - text: "import graph data into the workspace"
+    source: authored
+  - text: "take this graph.json and import it as the knowledge graph"
+    source: authored
+  - text: "merge an outside graph into ours"
+    source: authored
+  - text: "use this graphify graph as the workspace graph"
+    source: authored
+  platform_label_graph_community:
+  - text: "rename graph community 3 to 'Wholesale customers'"
+    source: example
+  - text: "rename graph community 3 to Wholesale customers"
+    source: authored
+  - text: "label community 5 as Returns"
+    source: authored
+  - text: "change the title of community 2 in the graph"
+    source: authored
+  - text: "call knowledge graph community 7 Onboarding"
+    source: authored
+  - text: "rename a graph community"
+    source: authored
+  - text: "set the summary of community 4 to a new text"
+    source: authored
+  - text: "give community 1 a better name"
+    source: authored
+  - text: "relabel graph community 6 as Pricing and plans"
+    source: authored
+  - text: "update the label for community 9 in the knowledge graph"
+    source: authored
+  - text: "retitle community 3 and rewrite its summary"
+    source: authored
+  - text: "name the group of concepts in community 8 Shipping"
+    source: authored
+  - text: "change the name of knowledge graph community 12"
+    source: authored
+  - text: "set community 5's title to \"Support tickets\""
+    source: authored
+  - text: "rename community 2 to Partners and keep the label after rebuilds"
+    source: authored
+  - text: "give community 10 the summary \"All about refunds and credits\""
+    source: authored
+  - text: "fix the label of community 4, it is called something odd"
+    source: authored
+  - text: "edit the community title in the graph"
+    source: authored
