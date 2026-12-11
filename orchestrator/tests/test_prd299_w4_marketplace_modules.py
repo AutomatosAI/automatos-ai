@@ -127,8 +127,8 @@ def test_a_key_lists_the_modules_with_their_states_as_a_caller_with_no_role(host
     answer = tool_json(reply)
     assert answer["agent_max_modules"] == max_modules_per_agent()
     row = _row(answer, host.mid)
-    assert (row["state"], row["on"]["value"], row["present"]["value"], row["allowed"]["value"]) == ("on", True,
-                                                                                                    True, True)
+    assert (row["state"], row["on"]["value"], row["present"]["value"], row["allowed"]["value"]) == (
+        "on", True, True, True)
     assert (row["visible"], row["key"], row["newer_defaults"], row["contact"]) == (False, None, [], None)
     assert row["install_request"] == OPEN_REQUEST
     assert row["permissions"] == [f"{host.mid}:read", f"{host.mid}:manage"] and row["href"]
