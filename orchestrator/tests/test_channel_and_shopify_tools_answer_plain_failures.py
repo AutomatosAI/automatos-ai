@@ -106,9 +106,31 @@ def test_a_channel_manager_that_cannot_be_reached_is_logged_and_the_list_still_a
 
 def test_a_catalogue_sync_that_fails_answers_a_plain_sentence(monkeypatch):
     async def _fails(workspace_id, db):
-        raise HTTPException(status_code=502, detail=DATABASE_TEXT)
+        raise RuntimeError(DATABASE_TEXT)
 
     monkeypatch.setattr(handlers_shopify, "_product_sync_impl", _fails)
+    out = asyncio.run(handlers_shopify.shopify_sync_catalog(object(), WS, {}))
+
+    assert out == {"success": False, "error": handlers_shopify.SYNC_NOT_RUN}
+
+
+def test_a_catalogue_sync_the_sync_code_refuses_answers_its_own_reason(monkeypatch):
+    for status, detail in ((403, "This action is blocked in Automatos: example reason"),
+                           (400, "No Composio entity for workspace"), (503, "Composio not configured")):
+        async def _refuses(workspace_id, db, status=status, detail=detail):
+            raise HTTPException(status_code=status, detail=detail)
+
+        monkeypatch.setattr(handlers_shopify, "_product_sync_impl", _refuses)
+        out = asyncio.run(handlers_shopify.shopify_sync_catalog(object(), WS, {}))
+
+        assert out == {"success": False, "error": detail}, status
+
+
+def test_a_catalogue_sync_refusal_without_a_text_reason_answers_a_plain_sentence(monkeypatch):
+    async def _refuses(workspace_id, db):
+        raise HTTPException(status_code=500, detail={"code": "example"})
+
+    monkeypatch.setattr(handlers_shopify, "_product_sync_impl", _refuses)
     out = asyncio.run(handlers_shopify.shopify_sync_catalog(object(), WS, {}))
 
     assert out == {"success": False, "error": handlers_shopify.SYNC_NOT_RUN}
