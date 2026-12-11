@@ -176,6 +176,13 @@ describe('what changed', () => {
 
   const group = (dialog: HTMLElement, name: string) => within(dialog).getByRole('listitem', { name })
 
+  /** The dialog's own footer, where Close sits beside "Show the two versions" (the dialog's corner button is named Close too). */
+  function footerOf(dialog: HTMLElement): HTMLElement {
+    const footer = within(dialog).getByRole('button', { name: SHOW_TWO_VERSIONS }).parentElement
+    if (footer === null) throw new Error('the dialog has no footer')
+    return footer
+  }
+
   it('names both versions and says the changes under their groups', async () => {
     const dialog = await compareWaiting([
       { component: 'heading_1', change: 'added', props: [] },
@@ -193,7 +200,7 @@ describe('what changed', () => {
   it('says "Nothing." under every group when nothing changed, and closes', async () => {
     const dialog = await compareWaiting([])
     await waitFor(() => expect(within(dialog).getAllByText(NOTHING_IN_GROUP)).toHaveLength(4))
-    fireEvent.click(within(dialog).getByRole('button', { name: CLOSE }))
+    fireEvent.click(within(footerOf(dialog)).getByRole('button', { name: CLOSE }))
     await waitFor(() => expect(screen.queryByTestId('compare-dialog')).toBeNull())
   })
 

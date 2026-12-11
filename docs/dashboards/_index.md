@@ -322,13 +322,13 @@ A manager also gets the box "What do you want to see?". Build (or Enter) sends t
 
 On a manager's first visit, with no dashboard yet, the starting points (`GET /api/dashboards/starters`) stand where the list would be. One press opens a starting point's document as a draft, or hands its sentence to Auto, and saves nothing. A starting point that needs an app that is not connected says so and offers "Connect" with the app's name, which opens that app's page in Tools. With nothing connected, only the starting points that need no app are offered.
 
-A dashboard Auto drafts in an ordinary chat comes as a card under the reply, "Dashboard draft", with "Open the draft". It is drawn for a manager only, and holds no figure.
+A dashboard Auto drafts in an ordinary chat comes as a card under the reply, "Dashboard draft", with "Open the draft". It is drawn for a manager only, and only while the workspace is the one the chat made it in; it holds no figure.
 
 `/dashboards/components` shows every component a dashboard may hold, with sample content and each state a tile can be in, for a person who makes themes. Like `/dashboards`, it is the app's normal not-found while the workspace has dashboards off.
 
 ### The draft
 
-A draft is held in the browser, for the workspace, until it is saved or discarded: it survives moving between the app's pages, and closing or reloading the tab while one is held asks first. It is never stored on the server. Its figures come from `POST /api/dashboards/draft`, so each of its tool feeds counts as a trial. Saving a new one makes the dashboard (`POST /api/dashboards`, marked as made by Auto when Auto drafted it); saving a change to an open one saves a version (`PUT /api/dashboards/{id}/version`) with an optional note. Either way the screen says whether the version is shown now or waits for another manager, and a refusal is the server's sentence, with the draft kept.
+A draft is held in the browser, for the workspace, until it is saved or discarded: it survives moving between the app's pages, and closing or reloading the tab while one is held asks first. Discarding or saving one while Auto is still working on it stops Auto's turn. It is never stored on the server. Its figures come from `POST /api/dashboards/draft`, so each of its tool feeds counts as a trial. Saving a new one makes the dashboard (`POST /api/dashboards`, marked as made by Auto when Auto drafted it); saving a change to an open one saves a version (`PUT /api/dashboards/{id}/version`) with an optional note. Either way the screen says whether the version is shown now or waits for another manager, and a refusal is the server's sentence, with the draft kept.
 
 ### An open dashboard
 

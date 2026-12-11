@@ -3,7 +3,8 @@
  * - a draft as Auto hands it over, and the draft route's answer read by Data's parser, whose figures carry a total
  *   (`FIGURE`) no request to Auto may hold;
  * - `holdTurn`: a stand-in for `describeDashboard` (the turn's seam) that keeps the request and the handlers, lets the
- *   test play what Auto does, ends when told, and ends as stopped when the screen aborts it;
+ *   test play what Auto does, ends when told, and ends as stopped when the screen aborts it; `settled` waits for a
+ *   stopped turn's own ending;
  * - a stand-in for Tiles' surface that draws what the page gives it (the figure it was handed, the parts marked
  *   changed, the selected one) and two tiles' real menus (a figure in a row, and the table on its own).
  */
@@ -94,6 +95,18 @@ export function holdTurn(mock: Mock<DescribeFn>): HeldTurn {
       await act(async () => current(outcome))
     },
   }
+}
+
+/**
+ * Waits until every promise already settling has run its callbacks. A turn the screen stopped (Stop, Discard, or the
+ * unmount at a test's end) ends a few promise steps after its abort, and its ending may put back the draft held before
+ * it: a test's clean-up awaits this after unmounting and before clearing the store, so no turn writes behind the
+ * clear into the next test.
+ */
+export async function settled(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  })
 }
 
 /** Every figure the draft route's answer holds, as text: none may be in what goes to Auto. */
