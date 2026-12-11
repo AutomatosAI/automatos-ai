@@ -605,8 +605,8 @@ async def submit_social_post(db: Session, workspace_id: UUID, params: Dict[str, 
 
 async def get_social_post(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """One post of the workspace, as GET /api/socials/posts/{id} returns it, read for an agent
-    (``social_post_results.read_view``, P256-FIX-SOC-4): its receipts first, its history trimmed."""
-    from modules.tools.discovery.social_post_results import read_view
+    (``social_post_results.read_view``, P256-FIX-SOC-4); a server key's as ``social_post_key_view`` gives it."""
+    from modules.tools.discovery.social_post_key_view import read_for_this_turn
 
     _, refusal = _open(db, workspace_id)
     if refusal:
@@ -615,7 +615,7 @@ async def get_social_post(db: Session, workspace_id: UUID, params: Dict[str, Any
         post = _post(db, workspace_id, params.get("post_id"))
     except _Refused as exc:
         return _refused(str(exc))
-    return {"success": True, "post": read_view(post.to_dict())}
+    return {"success": True, "post": read_for_this_turn(post.to_dict())}
 
 
 def _statuses(value: Any) -> Optional[List[str]]:
@@ -647,6 +647,7 @@ async def list_social_posts(db: Session, workspace_id: UUID, params: Dict[str, A
     """The workspace's posts, newest first, in the statuses or the queue asked for: how many match,
     then each as a compact row saying what it still needs (F379, ``social_post_list``)."""
     from modules.socials import service
+    from modules.tools.discovery.social_post_key_view import posts_for_this_turn
     from modules.tools.discovery.social_post_list import listed, queue_of
 
     _, refusal = _open(db, workspace_id)
@@ -661,7 +662,7 @@ async def list_social_posts(db: Session, workspace_id: UUID, params: Dict[str, A
     except _Refused as exc:
         return _refused(str(exc))
     posts = service.list_posts(db, workspace_id, statuses=statuses or queued)
-    return listed([post.to_dict() for post in posts], keep, limit)
+    return listed(posts_for_this_turn(post.to_dict() for post in posts), keep, limit)
 
 
 # ---- PRD-251B (B8, US-B204): a plan's content bank, for the research playbook ----
