@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 _BLOCKING_SEVERITIES = {"critical"}
 _WARNING_SEVERITIES = {"high"}
+_LIKE_ESCAPE = "\\"
+SCANNER_UNAVAILABLE = "The skill's content could not be checked, so it was not saved. Try again in a moment."
 
 
 # ---------------------------------------------------------------------------
@@ -47,12 +49,15 @@ def _findings_to_payload(findings: list) -> List[Dict[str, Any]]:
 
 
 def _scan(content: str, filename: str, acknowledge_warnings: bool) -> Dict[str, Any]:
-    """Run the security scanner. Returns a dict with status: ok | blocked | warnings."""
+    """Run the security scanner. Returns a dict with status: ok | blocked | warnings.
+
+    The scanner ships with every edition, so a scanner that cannot be loaded is a
+    fault: the content is refused, unchecked content is never saved."""
     try:
         from core.services.plugin_security_scanner import quick_scan
-    except Exception as e:
-        logger.warning("[skills] Scanner unavailable, allowing save: %s", e)
-        return {"status": "ok", "findings": []}
+    except Exception:
+        logger.exception("[skills] Scanner unavailable, refusing the save")
+        return {"status": "blocked", "findings": [], "error": SCANNER_UNAVAILABLE}
 
     findings = quick_scan(content, filename=filename)
     blocking = [f for f in findings if f.severity in _BLOCKING_SEVERITIES]
@@ -148,6 +153,24 @@ def _invalidate_skill_cache(skill_name: str, db: Session) -> None:
         pass
 
 
+def _like_literal(text: str) -> str:
+    """``text`` as a LIKE pattern that matches itself only: ``%`` and ``_`` are not wildcards."""
+    escaped = text.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
+    return escaped.replace("%", _LIKE_ESCAPE + "%").replace("_", _LIKE_ESCAPE + "_")
+
+
+def _skill_named(query, skill_name: str):
+    """The visible skill called ``skill_name``: an exact name (any case) first, then a name
+    that contains it. Either way the workspace's own skill comes before a shared one, then
+    the oldest row, so the same name always reads the same skill."""
+    from core.models.core import Skill
+
+    order = (Skill.workspace_id.isnot(None).desc(), Skill.id)
+    exact = query.filter(Skill.name.ilike(_like_literal(skill_name), escape=_LIKE_ESCAPE))
+    return exact.order_by(*order).first() or query.filter(
+        Skill.name.ilike(f"%{skill_name}%")).order_by(*order).first()
+
+
 # ---------------------------------------------------------------------------
 # Handlers
 # ---------------------------------------------------------------------------
@@ -164,17 +187,12 @@ async def get_skill_content(db: Session, workspace_id: UUID, params: Dict[str, A
         return {"success": False, "error": "Provide skill_id or skill_name"}
 
     query = db.query(Skill).filter(Skill.is_active == True)
-    if skill_id:
-        query = query.filter(Skill.id == skill_id)
-    else:
-        query = query.filter(Skill.name.ilike(f"%{skill_name}%"))
-
     # Restrict to skills this workspace can see: own forks + marketplace
     query = query.filter(
         (Skill.workspace_id.is_(None)) | (Skill.workspace_id == workspace_id)
     )
 
-    skill = query.first()
+    skill = query.filter(Skill.id == skill_id).first() if skill_id else _skill_named(query, str(skill_name))
     if not skill:
         return {"success": False, "error": "Skill not found or not accessible to this workspace"}
 
@@ -235,7 +253,7 @@ async def create_workspace_skill(db: Session, workspace_id: UUID, params: Dict[s
             "success": False,
             "status": scan_result["status"],
             "findings": scan_result["findings"],
-            "error": (
+            "error": scan_result.get("error") or (
                 "Skill contains critical security issues — fix the flagged patterns and try again."
                 if scan_result["status"] == "blocked" else
                 "Skill contains high-severity findings — review and resubmit with acknowledge_warnings=true."
@@ -343,7 +361,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
             "success": False,
             "status": scan_result["status"],
             "findings": scan_result["findings"],
-            "error": (
+            "error": scan_result.get("error") or (
                 "Skill contains critical security issues — fix the flagged patterns and try again."
                 if scan_result["status"] == "blocked" else
                 "Skill contains high-severity findings — review and resubmit with acknowledge_warnings=true."
