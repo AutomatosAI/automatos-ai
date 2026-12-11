@@ -13,6 +13,7 @@ from modules.tools.discovery.mission_key_writes import (
     CANCEL, CREATE, PAUSE, REPLAN, RESUME, UPDATE, a_keys_mission_write, a_person_approves,
 )
 from modules.tools.discovery.mission_approval_rule import names_the_approval_policy
+from modules.tools.discovery.mission_cost_view import with_its_cost
 from modules.tools.discovery.mission_refs import DECIDES, READS, RUNS, takes_card_numbers
 from modules.tools.discovery.mission_step_verdicts import APPROVES, REJECTS, decided_on_the_step, with_the_check_said
 from modules.tools.discovery.plan_edits import reads_the_plan_edits
@@ -360,6 +361,7 @@ async def list_missions(db: Session, workspace_id: UUID, params: Dict[str, Any])
 
 
 @takes_card_numbers(READS)  # F241 (7b): a card's number is its mission
+@with_its_cost  # PRD-299 wave 4: include_cost adds the cost route's numbers (mission_cost_view)
 @reads_the_mission_cards  # F241: each mission's card, by number
 async def get_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Get full details of a specific mission."""
