@@ -20,6 +20,7 @@ from modules.tools.discovery.timer_off import switches_the_timer
 from modules.tools.discovery import playbook_key_writes as key
 from modules.tools.discovery.playbook_run_launch import new_run, run_started
 from core.security.surface import as_the_workspaces_own
+from modules.tools.discovery.playbook_list import list_playbooks  # noqa: F401 — PRD-299 W4: moved, with its filters
 
 logger = logging.getLogger(__name__)
 
@@ -54,40 +55,6 @@ def _execution_visitor_view(execution: Any) -> Dict[str, Any]:
             "current_step": execution.current_step,
             "started_at": execution.started_at.isoformat() if execution.started_at else None,
             "completed_at": execution.completed_at.isoformat() if execution.completed_at else None}
-
-
-@adds_each_timer  # F290 (night 8): each playbook's timer, and its step count
-async def list_playbooks(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    from core.models.core import WorkflowTemplate
-
-    query = db.query(WorkflowTemplate).filter(
-        WorkflowTemplate.workspace_id == workspace_id
-    )
-
-    status_filter = params.get("status_filter", "all")
-    if status_filter != "all" and hasattr(WorkflowTemplate, "status"):
-        query = query.filter(WorkflowTemplate.status == status_filter)
-
-    playbooks = query.order_by(WorkflowTemplate.id).all()
-    if _seen_as_a_visitor():
-        return {"success": True, "playbooks": [_playbook_visitor_view(r) for r in playbooks],
-                "count": len(playbooks)}
-
-    return {
-        "success": True,
-        "playbooks": [
-            {
-                "id": r.id,
-                "name": r.name,
-                "template_id": r.template_id,
-                "description": (r.description or "")[:200],
-                "tags": r.tags or [],
-                "created_at": r.created_at.isoformat() if hasattr(r, "created_at") and r.created_at else None,
-            }
-            for r in playbooks
-        ],
-        "count": len(playbooks),
-    }
 
 
 @adds_each_timer  # F290 (night 8): Auto said #101 had no timer while it was on
