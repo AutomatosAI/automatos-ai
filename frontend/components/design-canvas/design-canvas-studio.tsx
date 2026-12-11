@@ -652,7 +652,7 @@ export function DesignCanvasStudio() {
         </section>
 
         {/* Right Pane: Auto Canvas Chat */}
-        <aside className="flex w-96 shrink-0 flex-col border-l border-border bg-background">
+        <aside className="flex w-80 shrink-0 flex-col border-l border-border bg-background xl:w-96">
           <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
             <div>
               <h2 className="text-xs font-semibold">Auto Canvas Chat</h2>
@@ -735,13 +735,13 @@ export function DesignCanvasStudio() {
             </div>
           )}
 
-          {/* Chat composer */}
+          {/* Chat composer — pr-16 leaves clearance for Studio's floating Auto launcher */}
           <form
             onSubmit={(e) => {
               e.preventDefault()
               void sendMessage()
             }}
-            className="flex items-end gap-2 border-t border-border p-3"
+            className="flex items-end gap-2 border-t border-border p-3 pr-16"
           >
             <textarea
               aria-label="Tell Auto how to change the canvas"

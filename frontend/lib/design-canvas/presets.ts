@@ -72,7 +72,7 @@ function App() {
         )}
       </header>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: 20 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
         <aside style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {incidents.map((item) => {
             const selected = item.id === active.id;
