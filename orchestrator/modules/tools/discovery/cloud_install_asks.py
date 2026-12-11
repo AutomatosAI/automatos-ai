@@ -1,6 +1,6 @@
 """PRD-270 W2 US-270-14g (§5.6, §5.8, K17, K28-1): Auto's chat install of an Automatos Cloud item asks first.
 
-Auto installs Marketplace items with three platform actions. When one names a row a Sync with Automatos Cloud
+Auto installs Marketplace items with four platform actions (a Playbook's since PRD-299 Wave 4). When one names a row a Sync with Automatos Cloud
 wrote (``chat_disclosure.cloud_target``), the call runs only on a single-use grant that said yes to this exact
 call (``tool_grants.consume_tool_grant(..., single_use=True)``) after its card showed the item as it is now.
 Otherwise it returns the existing ask: a pending tool_call grant (``tool_grants.attach_ask_grant``) whose
@@ -28,11 +28,13 @@ from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
 
-# The actions Auto installs a Marketplace item with (actions_packages.py, actions_marketplace.py).
+# The actions Auto installs a Marketplace item with (actions_packages.py, actions_marketplace.py,
+# actions_playbook_marketplace.py).
 AGENT_INSTALL = "platform_install_marketplace_agent"
 PACKAGE_INSTALL = "platform_install_package"
 PLUGIN_INSTALL = "platform_install_plugin"
-CLOUD_INSTALLS = frozenset({AGENT_INSTALL, PACKAGE_INSTALL, PLUGIN_INSTALL})
+PLAYBOOK_INSTALL = "platform_install_marketplace_playbook"
+CLOUD_INSTALLS = frozenset({AGENT_INSTALL, PACKAGE_INSTALL, PLUGIN_INSTALL, PLAYBOOK_INSTALL})
 
 ASKS = ("Waiting for approval to {act}. Nothing was installed: its approval card shows what it will use, and "
         "Approve installs it.")
@@ -124,4 +126,5 @@ def _could_not_check(call: Any) -> Dict[str, Any]:
             "permission_level": UNKNOWN_LEVEL, "message": COULD_NOT_CHECK, "params": call.params}
 
 
-__all__ = ["AGENT_INSTALL", "CLOUD_INSTALLS", "PACKAGE_INSTALL", "PLUGIN_INSTALL", "cloud_install_asks"]
+__all__ = ["AGENT_INSTALL", "CLOUD_INSTALLS", "PACKAGE_INSTALL", "PLAYBOOK_INSTALL", "PLUGIN_INSTALL",
+           "cloud_install_asks"]
