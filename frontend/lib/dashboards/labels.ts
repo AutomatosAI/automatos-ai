@@ -81,6 +81,18 @@ export const DESCRIBE_FAILED = 'Auto could not be reached. Try again.'
 export const DESCRIBE_STOPPED = 'Stopped. Nothing is saved.'
 export const DRAFT_UNREADABLE = "Auto's draft could not be read. Ask Auto again."
 export const NO_DRAFT = 'Auto answered without a dashboard. Say a little more about what you want to see.'
+/** What the page says to Auto for a new dashboard (./describe.ts): the person's sentence, as a request. */
+export function askForDashboard(sentence: string): string {
+  return `Draft a dashboard: ${sentence}`
+}
+/** What the page says to Auto for a change to an open dashboard, naming it by its title and id. */
+export function askToChangeDashboard(title: string, id: string, sentence: string): string {
+  return `Change the dashboard "${title}" (${id}): ${sentence}`
+}
+/** What the page says to Auto for a change to one tile of an open dashboard. */
+export function askToChangeTile(title: string, id: string, label: string, sentence: string): string {
+  return `On the dashboard "${title}" (${id}), change the tile "${label}": ${sentence}`
+}
 export const QUICK_WEEKLY = 'Weekly'
 export const QUICK_MONTHLY = 'Monthly'
 export const QUICK_AS_TABLE = 'As a table'
