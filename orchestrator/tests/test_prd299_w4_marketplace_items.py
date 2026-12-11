@@ -1,0 +1,165 @@
+"""PRD-299 wave 4 (marketplace-a): a server key browses the Marketplace's listings and reads one whole.
+
+Through POST /api/v1/mcp with real keys, the real handlers and the real database:
+
+- platform_browse_marketplace_items (marketplace:read) lists the approved agent and Playbook listings, never a
+  pending one, most installed first; ``total`` counts every approved match, and ``limit``/``offset`` page it;
+  ``featured`` and ``type`` narrow it as GET /api/marketplace/featured and /items do;
+- a key reads a listing without its creator's name or email, and without a session runtime's working directory;
+  off a key's turn the handler gives the creator, as the REST list gives it to a member;
+- platform_get_marketplace_item reads one approved listing whole by its id and type; a pending listing, a
+  Playbook's id named as an agent, an id that is no whole number and a call naming no type are refused in their
+  own sentences;
+- a bound passed is refused before any query; a key without marketplace:read is refused each action.
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace as NS
+from uuid import UUID
+
+import pytest
+
+from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+from modules.tools.discovery import marketplace_items_key_view as view
+from tests.helpers_prd299 import call_tool, make_workspace, mint_server_key, route_client, tool_json, tool_text
+from tests.helpers_prd299_w4_marketplace import agent_listing, new_tag, person, playbook_listing, sweep
+
+READ = ("mcp:connect", "marketplace:read")
+OTHER = ("mcp:connect", "analytics:read")
+BROWSE, GET = "platform_browse_marketplace_items", "platform_get_marketplace_item"
+FOLDER = "/home/olive/projects/front-desk"
+
+
+@pytest.fixture(scope="module")
+def engine():  # conftest's new_session binds to it
+    from sqlalchemy import create_engine
+
+    from core.database.database import get_database_url
+
+    eng = create_engine(get_database_url(), pool_pre_ping=True)
+    yield eng
+    eng.dispose()
+
+
+def _seed(new_session, tag):
+    s = new_session()
+    maker = person(s, tag, "Olive Maker")
+    ids = {
+        "agent": agent_listing(s, tag, "desk", installs=30, creator=maker, featured=True,
+                               configuration={"runtime": "cli", "provider": "claude", "working_directory": FOLDER}),
+        "plain": agent_listing(s, tag, "porter", installs=10, age_days=2),
+        "pending": agent_listing(s, tag, "draft", approved=False, installs=99),
+        "playbook": playbook_listing(s, tag, "morning", installs=20, creator=maker),
+        "playbook_pending": playbook_listing(s, tag, "draft", approved=False, installs=99),
+    }
+    s.commit()
+    s.close()
+    return ids, maker
+
+
+@pytest.fixture
+def shop(new_session, monkeypatch):
+    tag = new_tag()
+    ws = make_workspace(new_session, "prd299-w4-items")
+    ids, maker = _seed(new_session, tag)
+    keys = {scopes: mint_server_key(new_session, ws, scopes)["key"] for scopes in (READ, OTHER)}
+    yield NS(ws=ws, tag=tag, ids=ids, maker=maker, keys=keys, new_session=new_session,
+             client=route_client(monkeypatch))
+    sweep(new_session, (ws,), tag)
+
+
+def _run(shop, action, params, scopes=READ):
+    return call_tool(shop.client, shop.keys[scopes], "run_action", {"action": action, "params": params})
+
+
+def _done(shop, action, params):
+    reply = _run(shop, action, params)
+    assert reply["isError"] is False, tool_text(reply)
+    return tool_json(reply)
+
+
+def _refused(shop, action, params, scopes=READ):
+    reply = _run(shop, action, params, scopes)
+    assert reply["isError"] is True, tool_text(reply)
+    return tool_text(reply)
+
+
+def test_a_key_lists_approved_agents_and_playbooks_most_installed_first(shop):
+    answer = _done(shop, BROWSE, {"search": shop.tag})
+    listed = [(row["type"], row["id"]) for row in answer["items"]]
+    assert listed == [("agent", shop.ids["agent"]), ("recipe", shop.ids["playbook"]), ("agent", shop.ids["plain"])]
+    assert answer["total"] == 3 and answer["count"] == 3
+    playbook = answer["items"][1]
+    assert playbook["steps"] == [{"step_number": 1, "prompt_template": "Check the bookings."}]
+    assert playbook["required_tools"] == ["calendar"]
+
+
+def test_a_key_reads_no_creator_and_no_working_directory(shop):
+    answer = _done(shop, BROWSE, {"search": shop.tag, "type": "agent", "featured": True})
+    (row,) = answer["items"]
+    assert row["id"] == shop.ids["agent"] and "creator_name" not in row
+    assert row["configuration"] == {"runtime": "cli", "provider": "claude"}
+    assert "Olive Maker" not in str(answer) and "example.invalid" not in str(answer) and FOLDER not in str(answer)
+
+
+def test_off_a_keys_turn_the_listing_names_its_creator_as_the_rest_list_does(shop):
+    from modules.tools.discovery.handlers_marketplace_items import browse_marketplace_items
+
+    s = shop.new_session()
+    try:
+        answer = asyncio.run(browse_marketplace_items(s, UUID(shop.ws), {"search": shop.tag, "type": "playbook"}))
+    finally:
+        s.close()
+    (row,) = answer["items"]
+    assert row["creator_name"].startswith("olive-maker-") and row["type"] == "recipe"
+
+
+def test_paging_keeps_the_total_of_every_approved_match(shop):
+    answer = _done(shop, BROWSE, {"search": shop.tag, "limit": 1, "offset": 1})
+    assert [row["id"] for row in answer["items"]] == [shop.ids["playbook"]]
+    assert (answer["count"], answer["total"], answer["limit"], answer["offset"]) == (1, 3, 1, 1)
+
+
+@pytest.mark.parametrize("params, said", [
+    ({"limit": 101}, view.NOT_A_WHOLE_NUMBER.format(field="limit", least=1, most=view.MAX_LIMIT)),
+    ({"offset": 10_001}, view.NOT_A_WHOLE_NUMBER.format(field="offset", least=0, most=view.MAX_OFFSET)),
+    ({"search": "x" * 201}, view.TOO_LONG.format(field="search", most=view.MAX_SEARCH)),
+    ({"type": "skill"}, view.UNKNOWN_TYPE),
+    ({"featured": "yes"}, view.NOT_TRUE_OR_FALSE),
+])
+def test_a_bound_passed_is_refused_before_any_query(shop, params, said):
+    assert _refused(shop, BROWSE, params) == said
+
+
+def test_a_key_reads_one_approved_listing_whole(shop):
+    agent = _done(shop, GET, {"item_id": shop.ids["agent"], "type": "agent"})["item"]
+    assert (agent["id"], agent["type"], agent["agent_type"]) == (shop.ids["agent"], "agent", "custom")
+    assert "creator_name" not in agent and FOLDER not in str(agent)
+    assert agent["configuration"] == {"runtime": "cli", "provider": "claude"}
+    assert agent["skills"] == [] and "dependencies" in agent
+    playbook = _done(shop, GET, {"item_id": shop.ids["playbook"], "type": "playbook"})["item"]
+    assert (playbook["type"], playbook["required_tools"]) == ("recipe", ["calendar"])
+
+
+def test_a_listing_that_is_not_approved_or_not_of_that_type_is_not_found(shop):
+    for params in ({"item_id": shop.ids["pending"], "type": "agent"},
+                   {"item_id": shop.ids["playbook_pending"], "type": "playbook"},
+                   {"item_id": 2_147_480_000, "type": "agent"}):
+        assert _refused(shop, GET, params) == view.LISTING_NOT_FOUND
+
+
+@pytest.mark.parametrize("params, said", [
+    ({"item_id": "7", "type": "agent"}, view.ITEM_ID_REQUIRED),
+    ({"item_id": True, "type": "agent"}, view.ITEM_ID_REQUIRED),
+    ({"item_id": 0, "type": "agent"}, view.ITEM_ID_REQUIRED),
+    ({"item_id": 7, "type": None}, view.TYPE_REQUIRED),
+    ({"item_id": 7, "type": "skill"}, view.UNKNOWN_TYPE),
+])
+def test_a_call_for_one_listing_is_checked_before_any_query(shop, params, said):
+    assert _refused(shop, GET, params) == said
+
+
+def test_a_key_without_marketplace_read_is_refused_each(shop):
+    for action, params in ((BROWSE, {}), (GET, {"item_id": shop.ids["agent"], "type": "agent"})):
+        assert _refused(shop, action, params, scopes=OTHER) == SERVER_KEY_REFUSAL

@@ -31,24 +31,22 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from core import editions
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from services.marketplace_bundles.disclosure import NotACloudItem, disclosure
 from services.marketplace_bundles.local_reads import cloud_items
-from services.marketplace_bundles.updates import updates
+from services.marketplace_bundles.updates import HOSTED_NO_CLOUD_ITEMS, cloud_items_held, updates
 
 router = APIRouter(prefix="/api/marketplace/cloud-sync", tags=["Marketplace"])
 
 NOT_FOUND = 404
-HOSTED_NO_CLOUD_ITEMS = "The hosted edition is Automatos Cloud: it holds no items brought from Automatos Cloud to show."
 NOT_A_CLOUD_ITEM = "That isn't an item this install brought from Automatos Cloud."
 
 
 def require_local_edition() -> None:
     """404 in the hosted edition, before the caller is looked at: every other install may hold Cloud items."""
-    if editions.current().hosts_automatos_cloud:
+    if not cloud_items_held():
         raise HTTPException(status_code=NOT_FOUND, detail=HOSTED_NO_CLOUD_ITEMS)
 
 
@@ -89,4 +87,4 @@ def get_cloud_updates(
     return updates(db, ctx.workspace_id)
 
 
-__all__ = ["require_local_edition", "router"]
+__all__ = ["HOSTED_NO_CLOUD_ITEMS", "require_local_edition", "router"]

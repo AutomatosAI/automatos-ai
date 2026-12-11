@@ -1,7 +1,7 @@
 """Marketplace discovery & workspace inventory handlers for PlatformActionExecutor (PRD-71)."""
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -160,41 +160,79 @@ async def browse_marketplace_agents(db: Session, workspace_id: UUID, params: Dic
     }
 
 
-async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Browse/search global marketplace skills (workspace_id IS NULL)."""
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+SKILL_SOURCE_MAX, SKILL_TAGS_MAX, SKILL_TAG_MAX, SKILL_OFFSET_MAX = 100, 10, 64, 10_000
+SKILL_SOURCE_REFUSED = "source is text of at most 100 characters."
+SKILL_TAGS_REFUSED = "tags is a list of at most 10 tags, each text of at most 64 characters."
+SKILL_OFFSET_REFUSED = "offset is a whole number from 0 to 10000."
 
-    query = db.query(Skill).filter(
-        Skill.workspace_id.is_(None),
-        Skill.is_active == True,
-    )
+
+def _skill_browse_refusal(params: Dict[str, Any]) -> Optional[str]:
+    """Why a skills browse is refused before any query (a bound passed); None when it may run."""
+    source, tags, offset = params.get("source"), params.get("tags"), params.get("offset")
+    if source is not None and (not isinstance(source, str) or len(source) > SKILL_SOURCE_MAX):
+        return SKILL_SOURCE_REFUSED
+    if tags is not None and (not isinstance(tags, list) or len(tags) > SKILL_TAGS_MAX or not all(
+            isinstance(tag, str) and len(tag) <= SKILL_TAG_MAX for tag in tags)):
+        return SKILL_TAGS_REFUSED
+    if offset is not None and (isinstance(offset, bool) or not isinstance(offset, int)
+                               or not 0 <= offset <= SKILL_OFFSET_MAX):
+        return SKILL_OFFSET_REFUSED
+    return None
+
+
+def _skills_matching(query: Any, params: Dict[str, Any]) -> Any:
+    """The skills query narrowed by the call's search, category, source and tags."""
+    from core.models.core import Skill
 
     search = (params.get("search") or "").strip()
     if search:
         like = f"%{search}%"
-        query = query.filter(
-            Skill.name.ilike(like) | Skill.description.ilike(like)
-        )
+        query = query.filter(Skill.name.ilike(like) | Skill.description.ilike(like))
+    if params.get("category"):
+        query = query.filter(Skill.category == params["category"])
+    if params.get("source"):
+        query = query.filter(Skill.skill_source == params["source"])
+    for tag in params.get("tags") or []:
+        query = query.filter(Skill.tags.contains([tag]))
+    return query
 
-    category = params.get("category")
-    if category:
-        query = query.filter(Skill.category == category)
 
-    limit = min(params.get("limit", 20), 50)
-    skills = query.order_by(Skill.name).limit(limit).all()
+def _enabled_skill_ids(db: Session, workspace_id: UUID) -> set:
+    """The skills this workspace switched on; none (logged) when they cannot be read."""
+    from core.models.marketplace_plugins import WorkspaceEnabledSkill
 
-    # Cross-reference enabled skills for this workspace
-    enabled_ids = set()
     try:
         rows = (
             db.query(WorkspaceEnabledSkill.skill_id)
             .filter(WorkspaceEnabledSkill.workspace_id == workspace_id)
             .all()
         )
-        enabled_ids = {r.skill_id for r in rows}
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 — logged; the skills are listed without the switch
+        logger.exception("[marketplace] enabled skills could not be read for workspace %s", workspace_id)
+        return set()
+    return {r.skill_id for r in rows}
+
+
+def _files_of(skill: Any) -> List[Dict[str, Any]]:
+    """A skill's files without their summaries (``services.skill_records``): path, type, size, tokens, level."""
+    from services.skill_records import skill_files
+
+    return [{key: value for key, value in listed.items() if key != "content_summary"} for listed in skill_files(skill)]
+
+
+async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Browse/search global marketplace skills (workspace_id IS NULL), as GET /api/v1/skills lists them to a
+    member who is no platform admin, ordered by name."""
+    from core.models.core import Skill
+
+    refusal = _skill_browse_refusal(params)
+    if refusal:
+        return {"success": False, "error": refusal}
+    query = _skills_matching(db.query(Skill).filter(Skill.workspace_id.is_(None), Skill.is_active == True), params)
+    total = query.count()
+    limit = min(params.get("limit", 20), 50)
+    skills = query.order_by(Skill.name).offset(params.get("offset") or 0).limit(limit).all()
+    enabled_ids = _enabled_skill_ids(db, workspace_id)
 
     return {
         "success": True,
@@ -205,12 +243,17 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
                 "description": (s.description or "")[:200],
                 "category": s.category,
                 "skill_type": s.skill_type,
+                "tags": s.tags or [],
+                "skill_version": s.skill_version,
+                "skill_source": s.skill_source,
+                "files": _files_of(s),
                 "estimated_tokens": len(s.prompt_template or "") // 4,
                 "is_enabled": s.id in enabled_ids,
             }
             for s in skills
         ],
         "count": len(skills),
+        "total": total,
     }
 
 

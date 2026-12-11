@@ -10,6 +10,8 @@ installation read the same way whoever asks:
 - ``visible_widget``: one widget by its id, published, or unpublished for whom ``may_see_unpublished`` allows;
 - ``list_reviews``: one page of a widget's published reviews, newest first, with the total;
 - ``installed_widgets``: the workspace's live installations, newest first, each with its widget's summary.
+- ``widget_categories``: each category of the published widgets with how many hold it (draft and suspended widgets
+  are not counted), read for ``GET /api/widget-marketplace/categories`` and ``platform_list_marketplace_categories``.
 
 Rows are plain dicts with the fields the routes' response models name (dates as ``datetime``). Every read here only
 reads.
@@ -18,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, or_
+from sqlalchemy import desc, or_, text
 from sqlalchemy.orm import Session
 
 from core.models.marketplace_widget import MarketplaceWidget
@@ -30,6 +32,13 @@ FEATURED_COUNT = 8
 SORTS = ("popular", "newest", "rating")
 PRICING_TYPES = ("free", "one_time", "subscription")
 _ORDER = {"newest": MarketplaceWidget.published_at, "rating": MarketplaceWidget.rating_average}
+_CATEGORIES = text("""
+    SELECT cat, COUNT(*) AS cnt
+    FROM marketplace_widgets, unnest(categories) AS cat
+    WHERE status = :published
+    GROUP BY cat
+    ORDER BY cnt DESC, cat
+""")
 
 Row = Dict[str, Any]
 
@@ -138,5 +147,12 @@ def _installation_row(installation: WidgetInstallation, widget: Optional[Marketp
     }
 
 
+def widget_categories(db: Any) -> List[Row]:
+    """Each category of the published widgets with how many hold it, the most held first, then by name."""
+    rows = db.execute(_CATEGORIES, {"published": PUBLISHED}).fetchall()
+    return [{"name": row[0], "count": row[1]} for row in rows]
+
+
 __all__ = ["FEATURED_COUNT", "PRICING_TYPES", "PUBLISHED", "SORTS", "browse_widgets", "featured_widgets",
-           "installed_widgets", "list_reviews", "review_row", "visible_widget", "widget_detail", "widget_summary"]
+           "installed_widgets", "list_reviews", "review_row", "visible_widget", "widget_categories", "widget_detail",
+           "widget_summary"]

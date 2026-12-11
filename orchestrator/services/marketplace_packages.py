@@ -162,6 +162,31 @@ def get_by_slug(db: Any, slug: str) -> Optional[Any]:
     )
 
 
+def socials_package_hidden(db: Any, workspace_id: Any) -> bool:
+    """PRD-251B US-B106 (B3, off means invisible): the Socials package is shown only while
+    Socials is on for the workspace. The seeder is unchanged, so turning Socials on later
+    needs no boot: the next request lists it."""
+    from core.models.workspaces import Workspace
+    from modules.socials.settings import socials_actions_hidden
+
+    return socials_actions_hidden(db.get(Workspace, workspace_id))
+
+
+def visible_packages(db: Any, workspace_id: Any, packages: Iterable[Any]) -> list[Any]:
+    """``packages`` less the Socials package while it is hidden for the workspace (the Packages tab's rule,
+    for ``GET /api/marketplace/packages`` and ``platform_list_marketplace_packages`` alike)."""
+    from modules.socials.settings import SOCIALS_PACKAGE_SLUG
+
+    if not socials_package_hidden(db, workspace_id):
+        return list(packages)
+    return [package for package in packages if package.slug != SOCIALS_PACKAGE_SLUG]
+
+
+def packages_in_tab_order(packages: Iterable[Any]) -> list[Any]:
+    """``packages`` showcased first, then by name: the Packages tab's stable default order."""
+    return sorted(packages, key=lambda package: (not bool(package.showcase), (package.name or "").lower()))
+
+
 def match_packages(db: Any, signals: Any) -> list[PackageMatch]:
     """DB-backed convenience: load all packages, then rank by signals."""
     return match_by_signals(signals, list_packages(db))
