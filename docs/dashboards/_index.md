@@ -344,7 +344,7 @@ A dashboard is drawn by the A2UI project's React renderer, `@a2ui/react` 0.17.0 
 
 ## The menu, the page and its route
 
-- Core's menu holds **Dashboards** (`id` `dashboards`, `href` `/dashboards`) straight after Command Centre while `DASHBOARDS_ENABLED` is on, in every edition (`services/core_menu/entries.py`); off, it is not served.
+- Core's menu holds **Dashboards** (`id` `dashboards`, `href` `/dashboards`) straight after Command Center while `DASHBOARDS_ENABLED` is on, in every edition (`services/core_menu/entries.py`); off, it is not served.
 - `/dashboards` is a host-owned route (`services/themes/contract.py`): a theme cannot replace it.
 - The page manifest has the key `dashboards` at `/dashboards`, listing the five tools (`contracts/page-manifest.json`).
 

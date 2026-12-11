@@ -22,7 +22,7 @@ describe('PRD-300 — the Dashboards entry', () => {
     expect(menuIcon('gauge')).not.toBe(Box)
   })
 
-  it('reads the served entry as it is, straight after Command Centre', () => {
+  it('reads the served entry as it is, straight after Command Center', () => {
     const menu = parseMenuDocument(WITH_DASHBOARDS)
     expect(menu).not.toBeNull()
     const ids = menu?.sections[0].entries.map((entry) => entry.id)

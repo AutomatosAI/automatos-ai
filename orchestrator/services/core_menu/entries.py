@@ -36,7 +36,7 @@ PRD-293 US-304 (§4.4): Settings, at the foot, is served to every member: each h
 You group of its sections. It carries no ``children``: its section list is drawn inside the page,
 where each section has its own gate, and it is active on ``/settings`` and every address under it.
 
-PRD-300 Wave 2 (US-207) adds Dashboards directly after Command Centre, served only while the install has
+PRD-300 Wave 2 (US-207) adds Dashboards directly after Command Center, served only while the install has
 dashboards switched on (``NEED_DASHBOARDS``: ``config.DASHBOARDS_ENABLED``), in every edition: while they are
 off, every ``/api/dashboards`` route answers 404.
 """

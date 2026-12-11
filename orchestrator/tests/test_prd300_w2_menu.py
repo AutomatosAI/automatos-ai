@@ -1,7 +1,7 @@
 """PRD-300 Wave 2 (US-207): Dashboards in core's menu, a host-owned route and a page key.
 
 * While the install has dashboards switched on (``config.DASHBOARDS_ENABLED``), the served menu holds Dashboards
-  directly after Command Centre, in every edition and for every caller, with the §9.4 fields written out here.
+  directly after Command Center, in every edition and for every caller, with the §9.4 fields written out here.
 * While they are off, the menu does not hold it, in every edition: the document is core's menu as it was, so no
   shell, theme or phone is offered a page whose routes answer 404.
 * ``match`` makes Dashboards the active entry on ``/dashboards`` and below it, and on no other path.
