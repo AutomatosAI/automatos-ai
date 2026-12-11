@@ -6,6 +6,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.activity_key_view import feed_as_a_key_reads
+
 logger = logging.getLogger(__name__)
 
 
@@ -16,6 +18,7 @@ def _reader(params: Dict[str, Any]) -> Optional[int]:
     return reader if isinstance(reader, int) and not isinstance(reader, bool) else None
 
 
+@feed_as_a_key_reads  # PRD-299 US-301: a key reads the kinds its scopes open, a chat by its title
 async def get_activity_feed(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Unified activity feed -- chats, recipe runs, routines.
 
