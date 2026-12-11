@@ -222,7 +222,9 @@ def register_brand_kit_get_action(registry: ActionRegistry) -> None:
             "logo's rules and uploaded variants, the country, the currency and the date style. Branded "
             "documents and Socials posts render with it. Also returns suggestions: values the "
             "workspace already knows (its business profile and name) to fill empty fields "
-            "with. Read it before drafting on-brand copy or changing the kit."
+            "with, and style_references: the style references (note and liked or avoided), "
+            "the style profile read from them and whether liked images go to AI tools. "
+            "Read it before drafting on-brand copy or changing the kit."
         ),
         category="documents",
         parameters={"type": "object", "properties": {}, "required": []},
