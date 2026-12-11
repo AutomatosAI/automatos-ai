@@ -1649,7 +1649,7 @@ Reading memory back: trust `platform_verified` first. Say "I think" or "from wha
 ```json
 { "tool": "platform_get_workspace_info" }
 ```
-Returns workspace name, member count, creation date, config summary.
+Returns the workspace name, plan, whether it is personal, its agent and document counts, and its creation date.
 
 ### 13b. System Health
 
