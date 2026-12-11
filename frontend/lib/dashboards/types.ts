@@ -24,14 +24,16 @@ export interface PageComponent {
   readonly [property: string]: unknown
 }
 
-/** A `createSurface` message's body. Keys this reader does not need are kept as sent: the library checks them. */
+/**
+ * A `createSurface` message's body: the keys a page message may have (§5.1). The components' properties, the data
+ * model and the metadata are kept as sent: the library checks them.
+ */
 export interface PageSurfaceBody {
   readonly surfaceId: string
   readonly catalogId: string
   readonly components: readonly PageComponent[]
   readonly dataModel?: Readonly<Record<string, unknown>>
   readonly metadata?: Readonly<Record<string, unknown>>
-  readonly [key: string]: unknown
 }
 
 /** A page document, or a read's message: one A2UI 1.0 `createSurface` message carrying its components. */
