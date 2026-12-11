@@ -17,7 +17,10 @@ studio's block format. Both tools save through the studio's own rules:
   and an update keeps the template's own.
 * **The caller's workspace only.** Another workspace's template answers "not found".
 * **A server key's template** (PRD-299 Wave 2, ``documents:write``) is made and tagged as the key's
-  (``created_by`` and ``made-by:`` name its ``sdk:<key id>``), and shows no image read from the
+  (``created_by`` and ``made-by:`` name its ``sdk:<key id>``). A template a key changes keeps its
+  ``made-by:`` tag and gains one ``changed-by:<sdk:key id>`` tag, once per key however often it changes it;
+  a ``changed-by:`` tag a key sends, on a create or an update, is dropped, and the template's own are kept.
+  A key's template shows no image read from the
   workspace's files. The Word renderer reads an image from storage whenever its ``src`` is not a web address
   or inline data (``blocks/docx_renderer._safe_image_bytes``), whatever ``source`` the block declares, and a
   key reads no workspace file. So a key's image block is the brand's logo, or its ``src`` begins ``http://``,
@@ -40,6 +43,8 @@ from core.security.surface import server_key_principal
 logger = logging.getLogger(__name__)
 
 MADE_BY_PREFIX = "made-by:"
+CHANGED_BY_PREFIX = "changed-by:"  # PRD-299: a server key that changed a template someone else made
+SERVER_TAG_PREFIXES = (MADE_BY_PREFIX, CHANGED_BY_PREFIX)
 AGENT_CREATOR = "agent"
 DEFAULT_CATEGORY = "general"
 COPY_SUFFIX = " (copy)"
@@ -310,7 +315,7 @@ async def create_template(db: Session, workspace_id: UUID, params: Dict[str, Any
     try:
         fields = create_fields(db, workspace_id, params)
         _name_free(db, workspace_id, fields["name"])
-        tags = list(dict.fromkeys([*fields.get("tags", []), maker_tag(db, workspace_id, params)]))
+        tags = list(dict.fromkeys([*_unmarked(fields.get("tags", [])), maker_tag(db, workspace_id, params)]))
         template = _saved(db, fields["name"], lambda: DocumentTemplateService(db).create_template(
             workspace_id=workspace_id,
             name=fields["name"],
@@ -338,10 +343,35 @@ def update_fields(template: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         raise Refused(NOTHING_TO_CHANGE)
     if "blocks" in updates:
         updates["blocks"] = _validated(template.format, updates["blocks"])
-    if "tags" in updates:
-        made_by = [t for t in (template.tags or []) if str(t).casefold().startswith(MADE_BY_PREFIX)]
-        updates["tags"] = list(dict.fromkeys([*updates["tags"], *made_by]))
-    return updates
+    tags = _updated_tags(template, updates.get("tags"))
+    return updates if tags is None else {**updates, "tags": tags}
+
+
+def _unmarked(tags: List[str]) -> List[str]:
+    """A new template's tags: on a server key's turn without a ``changed-by:`` tag, which only the server
+    writes; any other turn's as they are."""
+    if not server_key_principal():
+        return tags
+    return [tag for tag in tags if not tag.casefold().startswith(CHANGED_BY_PREFIX)]
+
+
+def _updated_tags(template: Any, sent: Optional[List[str]]) -> Optional[List[str]]:
+    """The template's tags after an update; None when they stay as they are. The caller's (``sent``, None when
+    it sends none) with the template's own ``made-by:`` tag kept. On a server key's turn the template's
+    ``changed-by:`` tags are kept too, a ``changed-by:`` tag the key sends is dropped, and one naming the key
+    is added once, whether or not the call sends tags."""
+    current = [str(tag) for tag in template.tags or []]
+    key = server_key_principal()
+    if not key:
+        if sent is None:
+            return None
+        return list(dict.fromkeys([*sent, *(t for t in current if t.casefold().startswith(MADE_BY_PREFIX))]))
+    if sent is None:
+        base = current
+    else:
+        own = [t for t in current if t.casefold().startswith(SERVER_TAG_PREFIXES)]
+        base = [*(t for t in sent if not t.casefold().startswith(CHANGED_BY_PREFIX)), *own]
+    return list(dict.fromkeys([*base, f"{CHANGED_BY_PREFIX}{key}"]))
 
 
 async def update_template(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -363,4 +393,4 @@ async def update_template(db: Session, workspace_id: UUID, params: Dict[str, Any
     return _summary(saved, UPDATED_NOTE)
 
 
-__all__ = ["MADE_BY_PREFIX", "create_fields", "create_template", "maker_tag", "update_fields", "update_template"]
+__all__ = ["CHANGED_BY_PREFIX", "MADE_BY_PREFIX", "create_fields", "create_template", "maker_tag", "update_fields", "update_template"]

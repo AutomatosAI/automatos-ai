@@ -14,7 +14,8 @@ and is never changed. Through POST /api/v1/mcp:
 - a file name longer than the documents table holds is refused before a file or a row is written; a failed
   upload or a delete's failed clean-up answers a key a fixed sentence, and any other turn as before;
 - platform_create_template and platform_update_template save as the key's, and refuse an image read from the
-  workspace's files; another workspace's template is not found;
+  workspace's files; another workspace's template is not found; a template a key changes keeps its maker's
+  tag and gains one ``changed-by:`` tag naming the key, which no key can write itself;
 - a key holding documents:read alone is refused each write.
 
 platform_delete_document asks for confirmation, which a person gives (the approvals builder's flow). Its
@@ -507,6 +508,33 @@ def test_a_key_changes_its_workspaces_template_and_never_another_workspaces(new_
     before = _template_row(new_session, stage.ids["their_quote"])
     said = _refused(stage, "platform_update_template", {"template_id": str(stage.ids["their_quote"]), "name": "Mine"})
     assert "No template" in said and _template_row(new_session, stage.ids["their_quote"]) == before
+
+
+def test_a_template_a_key_changes_is_marked_changed_by_the_key_once_and_keeps_its_maker(new_session, stage):
+    from modules.tools.discovery.handlers_template_writes import update_template
+
+    quote, mark = str(stage.ids["quote"]), f"changed-by:{stage.principal}"
+    s = new_session()
+    s.execute(text("UPDATE document_templates SET tags = :t WHERE id = CAST(:id AS uuid)"),
+              {"t": ["sales", "made-by:brand-designer"], "id": quote})
+    s.commit()
+    s.close()
+    _call(stage, "platform_update_template", {"template_id": quote, "description": "Prices for 2027"})
+    assert _template_row(new_session, quote)["tags"] == ["sales", "made-by:brand-designer", mark]
+    _call(stage, "platform_update_template", {"template_id": quote, "tags": ["pricing", "changed-by:owner"]})
+    assert _template_row(new_session, quote)["tags"] == ["pricing", "made-by:brand-designer", mark]
+    s = new_session()
+    try:  # any other turn's update changes the tags as before: no mark is added
+        asyncio.run(update_template(s, uuid.UUID(stage.ws), {"template_id": quote, "description": "Agent's"}))
+    finally:
+        s.close()
+    assert _template_row(new_session, quote)["tags"] == ["pricing", "made-by:brand-designer", mark]
+
+
+def test_a_key_cannot_mark_its_new_template_as_changed_by_anyone(new_session, stage):
+    made = _call(stage, "platform_create_template", {"name": "Key Price List", "format": "pdf", "blocks": BLOCKS,
+                                                     "tags": ["prices", "changed-by:owner"]})
+    assert _template_row(new_session, made["template_id"])["tags"] == ["prices", f"made-by:{stage.principal}"]
 
 
 # ── a widget's turn, as before ──────────────────────────────────────────────
