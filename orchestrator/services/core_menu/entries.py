@@ -35,6 +35,10 @@ the product name is still open (PRD-289 D13), so renaming it in the menu is that
 PRD-293 US-304 (§4.4): Settings, at the foot, is served to every member: each has at least the
 You group of its sections. It carries no ``children``: its section list is drawn inside the page,
 where each section has its own gate, and it is active on ``/settings`` and every address under it.
+
+PRD-300 Wave 2 (US-207) adds Dashboards directly after Command Centre, served only while the install has
+dashboards switched on (``NEED_DASHBOARDS``: ``config.DASHBOARDS_ENABLED``), in every edition: while they are
+off, every ``/api/dashboards`` route answers 404.
 """
 from __future__ import annotations
 
@@ -48,10 +52,16 @@ NEED_SEVERAL_PEOPLE = "several_people"          # an edition several people shar
 NEED_ALL_WORKSPACES_ADMIN = "all_workspaces_admin"  # the edition's Workspace Admin console
 NEED_SYSTEM_ADMIN = "system_admin"              # caller_is_admin(ctx.user)
 NEED_ROOMS = "rooms"                            # the install has rooms switched on (config.ROOMS_ENABLED)
+NEED_DASHBOARDS = "dashboards"                  # dashboards switched on (config.DASHBOARDS_ENABLED)
 
 # PRD-289: the Rooms entry's name in the menu (the web page's heading is frontend/lib/rooms/constants.ts).
 ROOMS_LABEL = "Rooms"
 ROOMS_HREF = "/rooms"
+
+# PRD-300: the Dashboards entry.
+DASHBOARDS_ID = "dashboards"
+DASHBOARDS_LABEL = "Dashboards"
+DASHBOARDS_HREF = "/dashboards"
 
 # The exposure ``nav`` keys a plan may hide an entry by (services/plan_tiers._nav_exposure).
 PLAN_KEY_TEAM = "team"
@@ -155,6 +165,8 @@ OPERATIONS = MenuSection("operations", "OPERATIONS", (
               "hash", "nav_rooms", (ROOMS_HREF,), needs=frozenset({NEED_ROOMS})),
     MenuEntry(CMD_ID, "Command Centre", "Command Centre", "Your AI workforce at a glance", CMD_HREF,
               "layout-dashboard", "nav_activity", (CMD_HREF, "/activity"), children=CMD_CHILDREN),
+    MenuEntry(DASHBOARDS_ID, DASHBOARDS_LABEL, DASHBOARDS_LABEL, "Live figures from your apps and agents",
+              DASHBOARDS_HREF, "gauge", "nav_dashboards", (DASHBOARDS_HREF,), needs=frozenset({NEED_DASHBOARDS})),
     MenuEntry("assign", "Assignments", "Assignments", "Plan, schedule & orchestrate", "/assignments",
               "clipboard-list", "nav_assignments", ("/assignments", "/missions/", "/playbooks")),
     MenuEntry("deliv", "Deliverables", "Deliverables", "Files, code & agent output", "/deliverables",
