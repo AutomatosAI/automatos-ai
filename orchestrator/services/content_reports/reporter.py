@@ -91,7 +91,7 @@ def consent_held(db: Any, workspace_id: Any, reporter: Reporter, seen: str) -> b
     """Whether the consent record ``consent_seen`` found is still there with no erase begun.
 
     The record is read ``FOR SHARE``. The erase marks its start by updating that row
-    (``api.end_user_memory._mark_erasing``), so it waits until this transaction ends, and a mark made
+    (``services.end_user_memory.mark_erasing``), so it waits until this transaction ends, and a mark made
     first is seen once it commits. It must be the SAME record: an erase and a fresh consent that both
     finished meanwhile leave a new record, and the excerpt read before them is of a message the erase
     deleted. The service calls this right before it writes the audit row, in the transaction that
