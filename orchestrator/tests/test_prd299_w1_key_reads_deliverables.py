@@ -14,9 +14,14 @@ asks; no row of v_workspace_outputs is limited to a team or kept by a person. Th
 Both actions of the category are offered, so no action of it answers as one left out.
 
 The patterns are tests/test_prd299_w1_key_reads_tasks.py (the route, real keys, real handlers) and
-tests/test_board_dispatch.py (how a card's Deliverable is seeded). Only the workspace worker, which does not
-exist in CI, is stood in for, at services.deliverable_service.WorkspaceClient, where
-tests/test_prd251_video_deliverable.py stands in for it.
+tests/test_board_dispatch.py (how a card's Deliverable is seeded). Two things are stood in for:
+
+- the workspace worker, which does not exist in CI, at services.deliverable_service.WorkspaceClient, where
+  tests/test_prd251_video_deliverable.py stands in for it;
+- the v_workspace_outputs view, which is migration-managed, so CI's create_all database has none: every
+  connection the module's engine opens makes a TEMP view over the deliverables table (as
+  tests/test_prd268w3_calibration_routes.py does), and the route's own sessions are opened on that engine,
+  so each read of a call finds it. The view is gone with the engine; no other test sees it.
 """
 from __future__ import annotations
 
@@ -25,7 +30,8 @@ from types import SimpleNamespace as NS
 from uuid import UUID
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import sessionmaker
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from tests.helpers_prd299 import (
@@ -47,17 +53,41 @@ OFFER_TEXT = f"Dear chef, the offer is {PRIVATE} a year."
 FILE_PATH = "sessions/7/offer.md"
 TABLES = ("tool_execution_logs", "deliverables", "board_tasks", "sdk_api_keys")
 OFFERED_HERE = ("platform_get_deliverable", "platform_list_deliverables")
+# The columns services/deliverable_service.py reads, from the one source these tests seed.
+OUTPUTS_VIEW = """
+CREATE OR REPLACE TEMP VIEW v_workspace_outputs AS
+SELECT d.id, d.workspace_id, d.source_type, d.source_id, d.agent_id, d.agent_name, d.artifact_type, d.title,
+       d.summary, d.storage_type, d.file_path, d.file_name, d.file_type, d.file_size_bytes, d.preview_url,
+       d.preview_type, d.extra, d.status, d.deleted_at, d.created_at, d.updated_at
+FROM deliverables d
+"""
+
+
+def _outputs_view_on(dbapi_connection, _record):
+    """The TEMP view on each new connection, committed (a rollback would take it back)."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute(OUTPUTS_VIEW)
+    finally:
+        cursor.close()
+    dbapi_connection.commit()
 
 
 @pytest.fixture(scope="module")
 def engine():  # conftest's new_session binds to it
-    from sqlalchemy import create_engine
-
     from core.database.database import get_database_url
 
     eng = create_engine(get_database_url(), pool_pre_ping=True)
+    event.listen(eng, "connect", _outputs_view_on)
     yield eng
     eng.dispose()
+
+
+@pytest.fixture
+def route_sessions(engine, monkeypatch):
+    """The route's own sessions (the caller's and each call's), opened on the module's engine."""
+    monkeypatch.setattr("core.database.database.SessionLocal",
+                        sessionmaker(autocommit=False, autoflush=False, bind=engine))
 
 
 def _seed(new_session, ws, title="Offer letter"):
@@ -97,7 +127,7 @@ def worker(monkeypatch):
 
 
 @pytest.fixture
-def outputs(new_session, monkeypatch, worker):
+def outputs(new_session, monkeypatch, worker, route_sessions):
     ws, other = make_workspace(new_session, "prd299-deliverables"), make_workspace(new_session, "prd299-deliv-other")
     card, made = _seed(new_session, ws)
     _, elsewhere = _seed(new_session, other, title="Elsewhere")
