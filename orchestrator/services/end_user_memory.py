@@ -109,12 +109,13 @@ def _unavailable(code_name: str) -> EndUserRefused:
 
 
 async def list_facts(db: Any, workspace_id: Any, end_user_id: str, limit: int, for_a_key: bool) -> List[Dict[str, Any]]:
-    """The end user's own facts, as ``readable`` leaves them."""
+    """The end user's own facts, as ``readable`` leaves them. Read through the store's own ``get_all``, which
+    raises when the store cannot be read (``UNAVAILABLE``), where the service's wrapper would answer none."""
     await run_in_threadpool(known, db, workspace_id, end_user_id)
     service = memory_service()
     try:
-        rows = await service.get_all_memories_scoped(user_id=namespace(workspace_id, end_user_id), limit=limit,
-                                                     workspace_id=str(workspace_id))
+        rows = await service._durable.get_all(user_id=namespace(workspace_id, end_user_id), limit=limit,
+                                              workspace_id=str(workspace_id))
     except Exception as exc:
         logger.exception("[end_user_memory] list failed for workspace %s", workspace_id)
         raise _unavailable("MEMORY_UNAVAILABLE") from exc

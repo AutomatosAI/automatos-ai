@@ -150,14 +150,10 @@ def test_a_key_without_memory_read_is_refused_each_read(world, new_session):
 
 @pytest.fixture
 def resume_memory(world, monkeypatch):
-    async def scoped(user_id, limit=100, workspace_id=None):
-        return await world.store.get_all_memories_scoped(user_id, limit, workspace_id)
-
-    async def workspace_tier(workspace_id, agent_id=None, limit=100):
-        return [dict(fact("ws-decision", "Refunds go out on Fridays.", type="decision")),
-                dict(fact("ws-limited", "Margins for finance.", type="decision", audience=["finance"]))]
-
-    service = NS(is_durable_configured=True, get_all_memories_scoped=scoped, get_all_memories=workspace_tier)
+    world.store.facts[f"mem:{world.ws}"] = [
+        fact("ws-decision", "Refunds go out on Fridays.", type="decision"),
+        fact("ws-limited", "Margins for finance.", type="decision", audience=["finance"])]
+    service = NS(is_durable_configured=True, _durable=world.store)
     monkeypatch.setattr("modules.memory.unified_memory_service.get_unified_memory_service", lambda: service)
     world.store.facts[f"mem:{world.ws}:end_user:shopper-7"].append(
         fact("their-decision", "Switched to the yearly plan.", type="decision", end_user_id="shopper-7"))
@@ -177,6 +173,15 @@ def test_a_keys_resume_gives_their_conversations_and_what_a_key_reads(resume_mem
     assert {d["text"] for d in answer["recent_decisions"]} == {"Switched to the yearly plan.",
                                                                "Refunds go out on Fridays."}
     assert "kept out" not in tool_text(reply) and "Margins" not in tool_text(reply)
+
+
+def test_a_resume_whose_store_fails_answers_one_fixed_sentence(resume_memory):
+    from api.widget_memory import _MESSAGES, MEMORY_UNAVAILABLE
+
+    world = resume_memory
+    world.store.fails = True
+    reply = call_tool(world.client, world.key, RESUME, {"end_user_id": "shopper-7"})
+    assert (reply["isError"], tool_text(reply)) == (True, _MESSAGES[MEMORY_UNAVAILABLE])
 
 
 def test_a_resume_of_an_end_user_being_erased_names_the_erase(resume_memory, new_session):

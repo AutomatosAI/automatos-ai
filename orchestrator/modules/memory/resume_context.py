@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from modules.memory.injection_filter import visible_to_viewer
 
@@ -180,36 +180,36 @@ class MemoryUnreadable(Exception):
     """The durable store could not be read for an end user's resume (the cause is chained and logged)."""
 
 
-async def _read_typed_memories(workspace_id: str) -> List[Dict[str, Any]]:
-    """The workspace's memories, up to the scan limit; none when durable memory is not configured. Raises
-    when the store cannot be read."""
-    from modules.memory.unified_memory_service import get_unified_memory_service
-
-    service = get_unified_memory_service()
-    if not service.is_durable_configured:
-        return []
-    return await service.get_all_memories(workspace_id=workspace_id, limit=MEMORY_SCAN_LIMIT) or []
-
-
 async def _load_typed_memories(workspace_id: str) -> List[Dict[str, Any]]:
     try:
-        return await _read_typed_memories(workspace_id)
+        from modules.memory.unified_memory_service import get_unified_memory_service
+
+        service = get_unified_memory_service()
+        if not service.is_durable_configured:
+            return []
+        return await service.get_all_memories(
+            workspace_id=workspace_id, limit=MEMORY_SCAN_LIMIT
+        ) or []
     except Exception:
         logger.warning("[Resume] typed-memory load failed", exc_info=True)
         return []
 
 
-async def _read_namespace_memories(workspace_id: str, namespace: str) -> List[Dict[str, Any]]:
-    """Every memory of one namespace of the workspace (an end user's), up to the scan limit; none when
-    durable memory is not configured. Raises when the store cannot be read."""
-    from modules.memory.unified_memory_service import get_unified_memory_service
+async def _read_end_user_memories(workspace_id: str, end_user_id: str) -> Tuple[List[Dict], List[Dict]]:
+    """The end user's memories and the workspace's, each up to the scan limit; none when durable memory is
+    not configured. Read through the store's own ``get_all``, which raises when the store cannot be read
+    (the service's ``get_all_memories*`` log that and answer none)."""
+    from modules.memory.unified_memory_service import MemoryNamespace, get_unified_memory_service
 
     service = get_unified_memory_service()
     if not service.is_durable_configured:
-        return []
-    return await service.get_all_memories_scoped(
-        user_id=namespace, limit=MEMORY_SCAN_LIMIT, workspace_id=workspace_id
-    ) or []
+        return [], []
+    names = MemoryNamespace(workspace_id)
+    theirs = await service._durable.get_all(user_id=names.end_user(end_user_id), limit=MEMORY_SCAN_LIMIT,
+                                            workspace_id=workspace_id)
+    workspace = await service._durable.get_all(user_id=names.workspace(), limit=MEMORY_SCAN_LIMIT,
+                                               workspace_id=workspace_id)
+    return theirs or [], workspace or []
 
 
 async def build_end_user_resume_payload(
@@ -227,12 +227,9 @@ async def build_end_user_resume_payload(
     never another end user's. ``readable`` narrows the workspace's and ``readable_theirs`` the end user's
     own (what the caller may read); their own private facts are left to the viewer rule, which shows them.
     A store that cannot be read raises ``MemoryUnreadable``, so an empty answer means there is nothing to resume."""
-    from modules.memory.unified_memory_service import MemoryNamespace
-
     threads = await asyncio.to_thread(_load_end_user_threads, db, workspace_id, end_user_id, limit_threads)
     try:
-        theirs = await _read_namespace_memories(workspace_id, MemoryNamespace(workspace_id).end_user(end_user_id))
-        workspace = await _read_typed_memories(workspace_id)
+        theirs, workspace = await _read_end_user_memories(workspace_id, end_user_id)
     except Exception as exc:
         logger.exception("[Resume] an end user's memories could not be read in workspace %s", workspace_id)
         raise MemoryUnreadable() from exc
