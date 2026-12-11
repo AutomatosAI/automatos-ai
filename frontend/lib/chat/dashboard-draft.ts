@@ -20,6 +20,6 @@ export function liveDashboardDraftFromToolData(part: unknown): DashboardDraft | 
 
 /** `messages` with the draft on the reply being streamed (the last assistant message). Never mutates. */
 export function withDashboardDraftOnTheReply(messages: ChatMessage[], draft: DashboardDraft): ChatMessage[] {
-  const at = messages.findLastIndex((m) => m.role === 'assistant')
-  return at < 0 ? messages : messages.map((m, i) => (i === at ? { ...m, dashboardDraft: draft } : m))
+  const at = messages.map((message) => message.role).lastIndexOf('assistant')
+  return at < 0 ? messages : messages.map((message, index) => (index === at ? { ...message, dashboardDraft: draft } : message))
 }
