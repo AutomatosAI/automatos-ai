@@ -1,7 +1,8 @@
 """The governance tools check ids and rule sets before they touch the database.
 
-- get_blueprint, validate_agent and check_budget refuse an id of the wrong form in a plain sentence
-  and run no query; a read that fails rolls the session back and answers a fixed sentence.
+- get_blueprint, update_blueprint, validate_agent and check_budget refuse an id of the wrong form in
+  a plain sentence and run no query; a read or a write that fails rolls the session back and
+  answers a fixed sentence.
 - create_blueprint and update_blueprint store rules only as an object of known keys, each holding
   a value of the kind the blueprint check reads; anything else is refused by name, before any write.
 No database: a session stand-in records what the handler asked of it.
@@ -12,8 +13,10 @@ import asyncio
 from uuid import uuid4
 
 from modules.tools.discovery.handlers_governance import (
+    CREATE_FAILED,
     GET_FAILED,
     LIST_FAILED,
+    UPDATE_FAILED,
     check_budget_handler,
     create_blueprint,
     get_blueprint,
@@ -136,3 +139,31 @@ def test_update_blueprint_refuses_bad_rules_before_it_reads_the_blueprint():
     out = _run(update_blueprint(db, _WS, {"blueprint_id": str(uuid4()), "rules": {"enforce_mode": "loud"}}))
     assert out == {"success": False, "error": "rules.enforce_mode must be one of: advisory, strict."}
     assert db.queries == 0
+
+
+class _CommitFails(_Session):
+    """A session whose commit fails, as a write that loses its connection does."""
+
+    def commit(self):
+        raise RuntimeError("server closed the connection unexpectedly")
+
+
+def test_update_blueprint_refuses_an_id_that_is_not_a_uuid_without_a_query():
+    db = _Session()
+    out = _run(update_blueprint(db, _WS, {"blueprint_id": "not-a-uuid", "name": "renamed"}))
+    assert out == {"success": False, "error": "blueprint_id must be a UUID."}
+    assert db.queries == 0
+
+
+def test_a_failed_blueprint_create_rolls_back_and_answers_a_fixed_sentence():
+    db = _CommitFails()
+    out = _run(create_blueprint(db, _WS, {"name": "standard", "rules": {"min_tools": 1}}))
+    assert out == {"success": False, "error": CREATE_FAILED}
+    assert db.rolled_back is True
+
+
+def test_a_failed_blueprint_update_rolls_back_and_answers_a_fixed_sentence():
+    db = _Session(fail=True)
+    out = _run(update_blueprint(db, _WS, {"blueprint_id": str(uuid4()), "name": "renamed"}))
+    assert out == {"success": False, "error": UPDATE_FAILED}
+    assert db.rolled_back is True

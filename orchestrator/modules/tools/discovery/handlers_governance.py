@@ -14,6 +14,8 @@ LIST_FAILED = "The blueprints could not be listed. Try again."
 GET_FAILED = "The blueprint could not be read. Try again."
 VALIDATE_FAILED = "The agent could not be checked against the blueprint. Try again."
 BUDGET_FAILED = "The mission budget could not be checked. Try again."
+CREATE_FAILED = "The blueprint could not be created. Try again."
+UPDATE_FAILED = "The blueprint could not be updated. Try again."
 
 
 def _parse_uuid(value: Any) -> Optional[UUID]:
@@ -153,20 +155,27 @@ async def create_blueprint(db: Session, workspace_id: UUID, params: Dict[str, An
     except Exception as e:
         db.rollback()
         logger.error("create_blueprint failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": CREATE_FAILED}
+
+
+def _update_refusal(params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The refusal for an update with no blueprint id, an id that is not a UUID, or bad rules."""
+    if not params.get("blueprint_id"):
+        return {"success": False, "error": "blueprint_id is required"}
+    if _parse_uuid(params["blueprint_id"]) is None:
+        return {"success": False, "error": "blueprint_id must be a UUID."}
+    return rules_refusal(params)
 
 
 async def update_blueprint(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update an existing blueprint."""
     from core.models.blueprints import AgentBlueprint
 
-    try:
-        bp_id = params.get("blueprint_id")
-        if not bp_id:
-            return {"success": False, "error": "blueprint_id is required"}
-        if (refusal := rules_refusal(params)) is not None:
-            return refusal
+    if (refusal := _update_refusal(params)) is not None:
+        return refusal
+    bp_id = _parse_uuid(params["blueprint_id"])
 
+    try:
         bp = (
             db.query(AgentBlueprint)
             .filter(
@@ -210,7 +219,7 @@ async def update_blueprint(db: Session, workspace_id: UUID, params: Dict[str, An
     except Exception as e:
         db.rollback()
         logger.error("update_blueprint failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": UPDATE_FAILED}
 
 
 async def validate_agent_handler(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
