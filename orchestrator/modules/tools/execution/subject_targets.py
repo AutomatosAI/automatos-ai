@@ -76,6 +76,7 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
     from modules.tools.discovery.mission_targets import mission_targets
 
     found, missing = mission_targets(db, workspace_id, params, action)  # FX-009: a mission, as its tool reads it
+    found = [*found, *_named_on_a_keys_card(action, params)]  # PRD-299 W3: a key's outside call names its subject
     targets = {**_TARGETS, **_ACTION_TARGETS.get(action or "", {})}
     for param, (table, label, noun) in targets.items():
         raw = params.get(param)
@@ -102,6 +103,16 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
             name = str(row[0])[:NAME_CHARS] if row[0] is not None else None
             found.append(Target(param, ident, noun, name, _ticket_called(db, workspace_id, table, ident)))
     return found, missing
+
+
+def _named_on_a_keys_card(action: Optional[str], params: Dict[str, Any]) -> List[Target]:
+    """PRD-299 Wave 3: on a server key's turn, what the card for a key's call that reaches outside the install
+    names, when its parameters name no row (a repository and a code project, a business site). Each category's
+    own module says it; empty on every other turn and for every other action."""
+    from modules.tools.discovery.codegraph_key_writes import card_targets as code_graph_card
+    from modules.tools.discovery.intake_key_writes import card_targets as site_scan_card
+
+    return [*code_graph_card(action or "", params), *site_scan_card(action or "", params)]
 
 
 def names_a_ticket(action: Optional[str], param: str) -> bool:

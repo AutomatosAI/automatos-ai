@@ -18,6 +18,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.codegraph_key_view import projects_without_their_address
+from modules.tools.discovery.codegraph_key_writes import AUTO_REINDEX, INDEX, REINDEX, held_to_the_keys_rule
 
 logger = logging.getLogger(__name__)
 
@@ -247,6 +248,7 @@ async def _github_token() -> Optional[str]:
         return None
 
 
+@held_to_the_keys_rule(INDEX)  # PRD-299: a server key's call meets its rule again; no stored address
 async def codegraph_index(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -285,6 +287,7 @@ async def codegraph_index(
 # ------------------------------------------------------------------
 
 
+@held_to_the_keys_rule(REINDEX)  # PRD-299: a server key's call meets its rule again; no stored address
 async def codegraph_reindex(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -321,6 +324,7 @@ async def codegraph_reindex(
 # ------------------------------------------------------------------
 
 
+@held_to_the_keys_rule(AUTO_REINDEX)  # PRD-299: a server key's call meets its rule again; no stored address
 async def codegraph_set_auto_reindex(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
