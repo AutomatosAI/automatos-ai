@@ -132,7 +132,7 @@ describe("a part's settings", () => {
   })
 
   it('refuses a setting the part does not have, and a value past its cap', () => {
-    expect(setLabel(WORKED_DOCUMENT, 'title', 'x').refused).toBe('Only a figure, a chart or a table has this setting.')
+    expect(setLabel(WORKED_DOCUMENT, 'title', 'x').refused).toBe('Only a figure, a chart, a table or a list has this setting.')
     expect(setLabel(WORKED_DOCUMENT, 'orders_count', 'x'.repeat(61)).refused).toBe('A label has 1 to 60 characters.')
     expect(setChartKind(WORKED_DOCUMENT, 'latest', 'bar').refused).toBe('Only a chart has a kind.')
     expect(setTableLimit(WORKED_DOCUMENT, 'latest', 51).refused).toBe('A table shows 1 to 50 rows.')

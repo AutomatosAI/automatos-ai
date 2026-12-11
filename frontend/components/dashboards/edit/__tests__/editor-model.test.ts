@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { WORKED_DOCUMENT, WORKED_FEEDS, dataMessage } from '@/lib/dashboards/__tests__/fixtures'
+import { GROUPED_DOCUMENT } from '@/lib/dashboards/__tests__/section-fixtures'
 import { componentOf } from '@/lib/dashboards/document'
 import { addRow, moveDown, setFeedEvery, setLabel } from '@/lib/dashboards/edit'
 import type { PageMessage } from '@/lib/dashboards/types'
@@ -46,6 +47,32 @@ describe('editorRows', () => {
     const grown = addRow(WORKED_DOCUMENT, 4).message
     const rows = editorRows(grown).filter((row) => row.component.component === 'Columns')
     expect(rows.map((row) => [row.name, row.kind])).toEqual([['Row 1', 'a row of two'], ['Row 2', 'a row of four']])
+  })
+})
+
+describe('editorRows with sections', () => {
+  it('lists a section’s parts under it, a row in a section deeper still, each knowing its section', () => {
+    const rows = editorRows(GROUPED_DOCUMENT)
+    expect(rows.map((row) => [row.component.id, row.depth, row.section, row.name, row.kind])).toEqual([
+      ['title', 0, null, 'Orders and tasks', 'Heading'],
+      ['orders', 0, null, 'Orders', 'Section'],
+      ['figures', 1, 'orders', 'Row 1', 'a row of two'],
+      ['orders_count', 2, 'orders', 'Orders since Monday', 'Stat'],
+      ['month', 2, 'orders', 'Orders this month', 'Progress'],
+      ['latest_list', 1, 'orders', 'Latest orders', 'List'],
+      ['note', 0, null, 'Read every morning.', 'Text'],
+      ['week', 0, null, 'This week', 'Section'],
+      ['tasks_chart', 1, 'week', 'Tasks by status', 'Chart'],
+    ])
+  })
+
+  it('offers Move up and Move down into and out of a section, but not out of one that would be left empty', () => {
+    const moves = Object.fromEntries(editorRows(GROUPED_DOCUMENT).map((row) => [row.component.id, [row.canMoveUp, row.canMoveDown]]))
+    expect(moves.figures).toEqual([true, true])
+    expect(moves.latest_list).toEqual([true, true])
+    expect(moves.note).toEqual([true, true])
+    expect(moves.tasks_chart).toEqual([false, false])
+    expect(moves.week).toEqual([true, false])
   })
 })
 
