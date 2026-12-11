@@ -304,7 +304,7 @@ def test_find_action_reads_the_whole_ranking_before_it_cuts_to_what_the_key_may_
     assert asked["top_k"] > len(others) + 2
 
 
-def test_find_action_answers_each_match_its_parameters_whole(client, board_key, monkeypatch):
+def test_find_action_answers_each_match_its_parameters_whole(client, new_session, workspace, monkeypatch):
     """Most of what a key may call is not in its tool list, so find_action is where its client reads an
     action's parameters: the schema ``?tools=all`` lists for it, with a parameter's allowed values and an
     array's items, not the short form of the search's own rows (types and descriptions)."""
@@ -315,16 +315,17 @@ def test_find_action_answers_each_match_its_parameters_whole(client, board_key, 
             return [("platform_update_task_status", 0.9), ("platform_list_tasks", 0.8)]
 
     monkeypatch.setattr(action_semantic_index, "get_action_semantic_index", lambda: _Ranker())
-    listed = {tool["name"]: tool["inputSchema"] for tool in list_tools(client, board_key["key"], list_all=True)}
-    assert "platform_update_task_status" not in [tool["name"] for tool in list_tools(client, board_key["key"])]
-    found = json.loads(tool_text(call_tool(client, board_key["key"], "find_action", {"query": "zzqx"})))
+    key = mint_server_key(new_session, workspace, BOARD + ("tasks:write",))["key"]
+    listed = {tool["name"]: tool["inputSchema"] for tool in list_tools(client, key, list_all=True)}
+    assert "platform_update_task_status" not in [tool["name"] for tool in list_tools(client, key)]
+    found = json.loads(tool_text(call_tool(client, key, "find_action", {"query": "zzqx"})))
     assert [row["action"] for row in found["matches"]] == ["platform_update_task_status", "platform_list_tasks"]
     for row in found["matches"]:
         assert row["params"] == listed[row["action"]], row["action"]
     moved = found["matches"][0]["params"]["properties"]
     assert moved["status"]["enum"] and moved["task_ids"]["items"]
     assert found["matches"][1]["params"]["properties"]["priority"]["enum"]
-    bare = call_tool(client, board_key["key"], "find_action", {"query": "zzqx", "include_params": False})
+    bare = call_tool(client, key, "find_action", {"query": "zzqx", "include_params": False})
     assert all("params" not in row for row in json.loads(tool_text(bare))["matches"])
 
 
