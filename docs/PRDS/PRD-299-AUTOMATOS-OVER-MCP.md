@@ -1,6 +1,6 @@
 # PRD-299: Automatos over MCP — a server key drives a workspace from an outside AI client
 
-**Status:** Accepted, 10 Dec 2026. Wave 1 is built: the floor a server key's turn runs on (§5.4), the route (`POST /api/v1/mcp`, off by default), the reads of seven categories (24 actions, §5.4) and the two lists (§5.7). Wave 2's writes, approvals and chat are built (31 writes in six of those categories, §5.4; the approvals a key's call waits on, §5.5; `chat_with_agent`, §5.6); and so is its key screen (§5.8). The first part of wave 3 is built: 52 more reads, 51 of them in 15 new scopes and one more under `documents:read` (§5.4). The first half of wave 3's second part is built: 28 more actions in five groups, the workspace's volume (8), the coding sandboxes (6), outside calls (7), people (5) and reaching the owner (2), 13 of them reads and 15 writes, 19 of which wait for a person on a key's call; 14 more actions are listed instead of offered (§5.4, §5.5, §5.7). The second half of wave 3's second part is built on its branch and not merged, and none of its tests has run yet (CI is their first run): the other 29 actions in four groups, content (8), the catalogue (9), the workspace's own rules (7) and timers and settings (5), 5 of them reads and 24 writes, in 10 new scopes and four that widen; 12 of them wait for a person on every call a key makes and 2 more only when the call says so (§5.4, §5.5). With it every action that carries a scope is offered: 164 are offered, 81 are never offered and none is left not yet offered (§5.7). No real client has connected (§10). Waves 4 and 5 are not started. Decisions D1 to D3 (§8) are the owner's, of 10 Dec 2026. D4 to D14 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Status:** Accepted, 10 Dec 2026. Wave 1 is built: the floor a server key's turn runs on (§5.4), the route (`POST /api/v1/mcp`, off by default), the reads of seven categories (24 actions, §5.4) and the two lists (§5.7). Wave 2's writes, approvals and chat are built (31 writes in six of those categories, §5.4; the approvals a key's call waits on, §5.5; `chat_with_agent`, §5.6); and so is its key screen (§5.8). The first part of wave 3 is built: 52 more reads, 51 of them in 15 new scopes and one more under `documents:read` (§5.4). The first half of wave 3's second part is built: 28 more actions in five groups, the workspace's volume (8), the coding sandboxes (6), outside calls (7), people (5) and reaching the owner (2), 13 of them reads and 15 writes, 19 of which wait for a person on a key's call; 14 more actions are listed instead of offered (§5.4, §5.5, §5.7). The second half of wave 3's second part is built on its branch and not merged, and none of its tests has run yet (CI is their first run): the other 29 actions in four groups, content (8), the catalogue (9), the workspace's own rules (7) and timers and settings (5), 5 of them reads and 24 writes, in 10 new scopes and four that widen; 12 of them wait for a person on every call a key makes and 2 more only when the call says so (§5.4, §5.5). With it every action that carries a scope is offered: 164 are offered, 81 are never offered and none is left not yet offered (§5.7). Wave 4 is built on its branch and not merged, and none of its tests has run yet (CI is their first run): 103 more actions, one for each route that had none, 50 of them reads and 53 writes, in 31 scopes, four of them new (`graph:write`, `deliverables:write`, `modules:read` and `routing:read`); 25 wait for a person on every call a key makes and 8 more only when the call says so (§5.4, §5.5). With it every route of the manifest has an offered action or a reason, the `pending` baseline is removed, and 267 actions are offered and 81 never offered (§5.7). No real client has connected (§10). Wave 5 is not started. Decisions D1 to D3 (§8) are the owner's, of 10 Dec 2026. D4 to D14 each carry a recommendation, and the recommendation stands unless the owner changes it.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 9e2a4ed4f`, read on 10 Dec 2026. 299 is the next free number: 298 is held by open pull request #1853, and no open pull request, remote branch or worktree holds 299.
 **Labels:** **[T]** read in code at `9e2a4ed4f`; **[I]** intended, to be confirmed during build; **[?]** open for decision. Lines marked "corrected" were read again at `main @ 002c0dca1` while wave 1 was built, on 10 Dec 2026.
@@ -129,7 +129,7 @@ That is how Auto is offered the same catalogue, and for the same reason: listing
 - **Hints come from the registry.** A read action is marked read-only, a destructive one destructive. A test checks every offered tool carries its hint, so none is set by hand.
 - **Not offered, ever:** an action for admins or for the super admin (D9), and anything on the exclusion list (§5.7).
 
-### 5.4 How a call runs (Waves 1 to 3)
+### 5.4 How a call runs (Waves 1 to 4)
 
 Through `UnifiedToolExecutor.execute_tool` and the `platform_execute` dispatcher, as a session's call does. No second path.
 
@@ -313,6 +313,49 @@ Two of these categories' reads are not offered, and each keeps its scope for lat
 - **What keeps a key's Watch from acting** is its report-only policy and its action budget of 0. Its notices ring the workspace's bell, as a Watch nobody made does. A `run_and_report` or `watch_change` Watch still has its work's output scored (§10).
 - **Since the earlier parts.** `platform_assign_plugin_to_agent`, held back in wave 2, is offered and waits. `platform_check_budget` and `platform_get_widget_config`, held in the first part, are offered with the answers above, so `widgets:read` is given to a key. `platform_browse_marketplace_agents` is opened with `platform_install_marketplace_agent`, as the first part said. No action that carries a scope is left: every one is offered (§5.7).
 
+**What wave 4 adds (as built).** One action for each route no action covered (§5.7): 103 actions in 31 scopes, 50 reads and 53 writes. Each keeps the rules above for a caller with no person (R1 to R5, W1 to W3), and each is Auto's and every agent's as well.
+
+| Scope | Count | Actions |
+|---|---|---|
+| `documents:write` | 5 | `platform_add_deliverable_to_knowledge` (waits), `platform_delete_template` (waits), `platform_generate_document` (waits when its call says), `platform_remove_deliverable_from_knowledge` (waits), `platform_reprocess_all_documents` (waits) |
+| `agents:read` | 6 | `platform_get_agent_heartbeat_history`, `platform_get_agent_org_chart`, `platform_get_persona`, `platform_list_agent_heartbeats`, `platform_list_heartbeat_results`, `platform_list_personas` |
+| `missions:read` | 5 | `platform_get_agent_mission_history`, `platform_get_archived_mission`, `platform_get_mission_stats`, `platform_list_archived_missions`, `platform_list_mission_events` |
+| `playbooks:read` | 1 | `platform_get_playbook_stats` |
+| `tasks:write` | 1 | `platform_delete_task` (waits) |
+| `memory:read` | 3 | `platform_browse_end_user_memories`, `platform_list_memory_profiles`, `platform_resume_end_user` |
+| `memory:write` | 4 | `platform_delete_end_user_memory` (waits), `platform_erase_end_user` (waits), `platform_record_end_user_consent`, `platform_store_end_user_memory` |
+| `agents:write` | 7 | `platform_create_persona`, `platform_delete_persona` (waits), `platform_run_agent_heartbeat` (waits), `platform_set_agent_model_config`, `platform_set_agent_persona`, `platform_set_agent_plugins` (waits when its call says), `platform_update_persona` |
+| `playbooks:write` | 4 | `platform_analyze_playbook_execution`, `platform_cancel_playbook_execution`, `platform_rerun_playbook_execution`, `platform_save_mission_as_playbook` |
+| `missions:write` | 2 | `platform_delete_mission` (waits), `platform_import_mission_plan` |
+| `analytics:read` | 6 | `platform_get_agent_usage`, `platform_get_cost_projections`, `platform_get_cost_recommendations`, `platform_get_llm_summary`, `platform_get_model_comparison`, `platform_get_rag_feedback_stats` |
+| `graph:read` | 1 | `platform_graph_search_nodes` |
+| `settings:read` | 1 | `platform_get_theme_settings` |
+| `workspace:read` | 2 | `platform_get_readiness`, `platform_list_workspace_widgets` |
+| `socials:read` | 7 | `platform_get_social_campaign`, `platform_get_social_plan_insights`, `platform_list_social_campaigns`, `platform_list_social_music`, `platform_list_social_plans`, `platform_list_social_voice_examples`, `platform_search_social_sources` |
+| `marketplace:read` | 9 | `platform_browse_marketplace_items`, `platform_browse_marketplace_playbooks`, `platform_browse_widget_marketplace`, `platform_get_marketplace_item`, `platform_get_marketplace_plugin`, `platform_get_marketplace_widget`, `platform_list_marketplace_categories`, `platform_list_marketplace_packages`, `platform_list_marketplace_updates` |
+| `skills:read` | 2 | `platform_get_skill`, `platform_recommend_skills` |
+| `onboarding:write` | 3 | `platform_plan_intake_build`, `platform_scrape_intake_pages` (waits), `platform_update_intake_profile` |
+| `codegraph:write` | 1 | `platform_codegraph_delete_project` (waits) |
+| `team:read` | 1 | `platform_list_teams` |
+| `agent_reports:read` | 1 | `platform_get_report_stats` |
+| `blog:write` | 1 | `platform_set_blog_post_status` (waits when its call says) |
+| `socials:write` | 13 | `platform_create_social_campaign`, `platform_create_social_plan` (waits), `platform_delete_social_plan` (waits), `platform_delete_social_post` (waits), `platform_delete_social_topic` (waits), `platform_move_social_plan_slot`, `platform_run_social_plan_research` (waits), `platform_set_social_plan_status` (waits when its call says), `platform_set_social_post_campaign`, `platform_set_social_post_photo`, `platform_update_social_campaign`, `platform_update_social_plan` (waits when its call says), `platform_update_social_topic` |
+| `marketplace:write` | 4 | `platform_install_marketplace_playbook` (waits), `platform_submit_marketplace_agent` (waits), `platform_submit_marketplace_playbook` (waits), `platform_uninstall_skill` (waits) |
+| `scheduling:write` | 1 | `platform_update_scheduled_task_status` (waits when its call says) |
+| `widgets:read` | 2 | `platform_get_site`, `platform_list_sites` |
+| `widgets:write` | 2 | `platform_create_site` (waits when its call says), `platform_update_site` (waits when its call says) |
+| `graph:write` | 4 | `platform_build_knowledge_graph` (waits), `platform_delete_knowledge_graph` (waits), `platform_import_knowledge_graph` (waits), `platform_label_graph_community` |
+| `deliverables:write` | 1 | `platform_delete_deliverable` (waits) |
+| `modules:read` | 2 | `platform_get_module`, `platform_list_modules` |
+| `routing:read` | 1 | `platform_list_routing_rules` |
+
+- **Four new scopes.** `graph:write`: a community of the Knowledge Graph renamed on the call; a rebuild, an import and a delete each wait. `deliverables:write`: a Deliverable's delete, which waits, and never a blog post or an agent's report. `modules:read`: the modules the install knows and one module's state in the workspace, with no record of a module and no key. `routing:read`: the workspace's active routing rules. Each has its words on the key screen (§5.8).
+- **A route and its action share one function.** Where a route held its work inline, the work moved to a service both call, so one rule decides both. A route's answer changes only where the pull request lists it.
+- **A rule for a key in each category's own module.** A field that widens what later work may do, or that spends, is refused by name (W2); what a key makes is recorded as the key's (W1); and a read gives a stored blob by its documented names only (R5).
+- **An end user's store.** Six actions read and write what the workspace keeps about its own customers (`memory:read`, `memory:write`). What an end user wrote reaches a key inside the outside-text mark. A fact's delete and an end user's erase wait for a person.
+- **`platform_get_llm_usage` takes a period.** It reads `period` (`1h`, `24h`, `7d`, `30d` or `90d`); `days` is refused by name, in a sentence that says to use `period`. The five new analytics reads join the analytics plan family (`config.TOOL_FAMILIES`), so a plan whose analytics are off does not carry them.
+- **The old Playbook routes.** The four `/api/workflow-templates` routes are covered by the Playbook actions already offered; no second action is written for them.
+
 **A failure is a result.** A refused or failed call answers as tool output the model can read, with `isError`, as PRD-245 does.
 
 ### 5.5 Actions that ask a person (Wave 2)
@@ -346,6 +389,13 @@ Two of these categories' reads are not offered, and each keeps its scope for lat
 - **10 more names on `WAITS_FOR_A_PERSON`.** What installs or widens what an agent may run (`platform_install_marketplace_agent`, `platform_install_plugin`, `platform_install_skill`, `platform_assign_plugin_to_agent`, `platform_run_skill_script`), what deletes (`platform_delete_workspace_skill`), what is paid per call (`platform_generate_cover_image`), what sets the workspace's own rules (`platform_create_blueprint`, `platform_update_blueprint`) and what runs on a timer (`platform_schedule_task`) (D21). With `platform_cancel_scheduled_task` and `platform_update_auto_reporting_prefs`, which already ask for confirmation in the registry, 12 of the second half's 29 actions wait for a person on every call a key makes. The list now holds 27 names, 6 of them the reads of `READS_THAT_WAIT`. Each waiting action has its rule in `key_pre_ask` (`RULE_HOMES`), a call its rule refuses asks nobody, and the handler holds the same rule again on the run after the yes.
 - **Two wait only when the call says so.** `platform_publish_blog_post` waits when it puts the post live (`publish_immediately` true, or the text `true`); `platform_update_blog_post` waits when the workspace's post is not a draft (published, scheduled or archived). A draft runs on the call. The list is `WAITS_WHEN_ITS_CALL_SAYS` in `core/security/server_key_actions.py`, beside `WAITS_FOR_A_PERSON`; each one's category module judges the call (`modules/tools/execution/key_waits.py`), and a call that cannot be judged waits. The confirmation gate asks there after its own rule, so such a call raises its approval, is opened only by its resume and runs once, as every waiting call of a key's does. The rule of each holds on every call, a draft's too.
 - **What each card shows.** An install names the stored thing, never the key's words: the plugin by its name and slug, the Marketplace listing by its name and id, the Marketplace skill by its stored name and id. An agent's plugin names the plugin beside the agent. A skill's deletion names the skill and says how many of the workspace's agents hold it and lose it ("no agent holds it" when none does). A script run names the skill, the script and its arguments; a script name or arguments longer than the card shows in full (80 characters each) is refused before anyone is asked, so the person sees everything that would run. A blueprint's card names a new blueprint by the name the call gives it and a change by the stored blueprint's name and id, says a rename's new name, and gives the tags it will require ("required tags: none" when a new one sets none). A card that cannot name what the call acts on is not raised: the call is refused, and nobody is asked. On any other turn these cards are as before (`catalogue_key_cards.py`, `governance_key_writes.py`).
+
+**What wave 4 adds (as built).**
+
+- **25 of its 103 actions wait for a person on every call a key makes.** 19 already ask for confirmation in the registry: what deletes (a Mission, a ticket, a Deliverable, a template, a persona, a code project, the Knowledge Graph, a Socials plan, post or topic, an end user's fact, an end user), what a Marketplace review then reads (`platform_submit_marketplace_agent`, `platform_submit_marketplace_playbook`), a skill's uninstall, and what changes what the knowledge search reads (a Deliverable added to it or taken out, every document processed again, an import into the Knowledge Graph). 6 more are on `WAITS_FOR_A_PERSON`, which now holds 33 names: `platform_build_knowledge_graph`, `platform_run_social_plan_research` and `platform_scrape_intake_pages` spend with nobody asking, `platform_create_social_plan` sets work running on a timer, `platform_run_agent_heartbeat` runs an agent, and `platform_install_marketplace_playbook` installs.
+- **8 more wait only when the call says so** (`WAITS_WHEN_ITS_CALL_SAYS`, now 10 names; each judged in its category's module, and a call that cannot be judged waits): `platform_set_blog_post_status` when it changes the post's status; `platform_update_social_plan` when it changes when or what the plan makes; `platform_set_social_plan_status` unless it pauses; `platform_update_scheduled_task_status` unless it pauses; `platform_create_site` when the workspace has no Site yet (the new one becomes its default); `platform_update_site` when it renames the default Site; `platform_set_agent_plugins` when it gives the agent a plugin it does not hold; and `platform_generate_document` when it makes a social image or video, which spends render seconds.
+- **Each has its rule before the ask** (`key_pre_ask.RULE_HOMES`, 33 more), so a call the key's rule refuses asks nobody; and each card names the stored thing the call acts on (`modules/tools/discovery/route_action_cards.py`).
+- **A card that carries an end user's fact is read back only with `memory:read`.** The card of `platform_delete_end_user_memory` shows the fact's opening words to the person deciding. The key that asked reads those words back through `get_approval` only when it also holds `memory:read`; otherwise the subject reads as one fixed sentence, as a member's removal does without `team:read`.
 
 ### 5.6 Chat with an agent (Wave 2)
 
@@ -386,15 +436,15 @@ The reasons are a closed list:
 | `past-a-keys-reads` | The answer is drawn from more than a key may read, and no rule holds it to the key's share |
 | `file-bytes` | A route that sends or takes a file's bytes (a document's download, a raw file of the workspace's volume, a binary upload). A call over MCP carries text, so these stay on REST |
 | `superseded` | The old `/api/workflows` routes. Missions and Playbooks do that work now, so no action is written for them |
-| `pending` | Not yet decided |
+| `not-working` | A route that fails for every caller today (the four `/api/patterns` routes and the two `/api/context/rag/config` routes). No action is written for a route that cannot answer |
 
-`a-modules-own-key`, `another-action` and `past-a-keys-reads` were added in wave 3, for the 14 actions it listed instead of offering (§5.4). `file-bytes` and `superseded` were added in wave 4 and are reasons for routes only: the action list does not use them.
+`a-modules-own-key`, `another-action` and `past-a-keys-reads` were added in wave 3, for the 14 actions it listed instead of offering (§5.4). `file-bytes`, `superseded` and `not-working` were added in wave 4 and are reasons for routes only: the action list does not use them. There is no `pending`: a route with no rule fails the check.
 
-**The route list in wave 4 (the rules, as built).** `orchestrator/contracts/mcp-route-parity.json` holds 803 rules over the 1,155 routes of the manifest. 826 routes have a reason: 272 `platform-admin`, 167 `a-person-only`, 111 `plumbing`, 66 `apps`, 45 `past-a-keys-reads`, 35 `keys-and-secrets`, 29 `public-or-widget`, 23 `superseded`, 21 `inbound`, 17 `money`, 12 `device`, 10 `a-modules-own-key`, 10 `another-action`, 5 `streams` and 3 `file-bytes`. 151 routes are covered by one of 112 offered actions. 178 routes are still `pending` in the baseline (it held 901): each needs an action written, which is the rest of wave 4.
+**The route list in wave 4 (as built).** `orchestrator/contracts/mcp-route-parity.json` holds 981 rules over the 1,155 routes of the manifest, and every route has one winning rule. 851 routes have a reason: 273 `platform-admin`, 170 `a-person-only`, 112 `plumbing`, 67 `apps`, 48 `past-a-keys-reads`, 35 `keys-and-secrets`, 29 `public-or-widget`, 23 `superseded`, 21 `inbound`, 17 `money`, 13 `another-action`, 12 `device`, 10 `a-modules-own-key`, 10 `file-bytes`, 6 `not-working` and 5 `streams`. 304 routes are covered by one of 221 offered actions. No route is `pending`: the baseline file (`contracts/mcp-route-parity-baseline.json`) is removed, with the code that read it, and `scripts/mcp_route_parity.py` fails on any route no rule matches.
 
-**Where the action list lives (wave 3, as built).** The actions a key is offered are `SCOPE_OF` and `OFFERED_BY_SCOPE` in `core/security/server_key_actions.py`. The actions it is never offered, each with its reason, are `EXCLUDED` in `core/security/server_key_excluded.py`, with the closed list of reasons the action list uses (`REASONS`); wave 3's second half moved them there from `server_key_actions.py`. The two modules name 245 actions, each in one and not the other: 164 offered and 81 never offered (28 `platform-admin`, 24 `a-person-only`, 12 `plumbing`, 5 `apps`, 5 `a-modules-own-key`, 3 `another-action`, 2 `past-a-keys-reads`, 1 `keys-and-secrets` and 1 `money`). No action is left that carries a scope and is not yet offered: the count, pinned in `orchestrator/tests/test_prd299_w1_action_list.py` (`NOT_YET_OFFERED`), is 0.
+**Where the action list lives (wave 3, as built).** The actions a key is offered are `SCOPE_OF` and `OFFERED_BY_SCOPE` in `core/security/server_key_actions.py`. The actions it is never offered, each with its reason, are `EXCLUDED` in `core/security/server_key_excluded.py`, with the closed list of reasons the action list uses (`REASONS`); wave 3's second half moved them there from `server_key_actions.py`. Wave 4's 103 are in `core/security/server_key_route_actions.py`, which `server_key_actions.py` joins to its own. Together the modules name 348 actions, each offered or never offered and not both: 267 offered and 81 never offered (28 `platform-admin`, 24 `a-person-only`, 12 `plumbing`, 5 `apps`, 5 `a-modules-own-key`, 3 `another-action`, 2 `past-a-keys-reads`, 1 `keys-and-secrets` and 1 `money`). No action is left that carries a scope and is not yet offered: the count, pinned in `orchestrator/tests/test_prd299_w1_action_list.py` (`NOT_YET_OFFERED`), is 0.
 
-`pending` is allowed only in a baseline file whose count can only fall, as `frontend/scripts/route-contract-baseline.json` works for the route contract. Wave 1 sets the baseline. The PRD is finished when it is empty.
+`pending` was allowed only in a baseline file whose count could only fall. Wave 1 set the baseline at 901 routes; wave 4 emptied it and removed it.
 
 **A route no action covers** is closed by writing the action. That action is then Auto's and every agent's as well, so closing the list also widens what they can do.
 
@@ -452,7 +502,7 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
 - **US-105 · M.** As a maintainer, CI tells me when an action or a route has no decision.
   - [x] The action list matches the registry in both directions. `orchestrator/tests/test_prd299_w1_action_list.py`.
   - [x] Every route in the manifest matches a rule or is in the `pending` baseline. `orchestrator/tests/test_prd299_w1_route_parity.py`.
-  - [x] The `pending` baseline is committed (901 routes), and a change that raises its count fails. The same file.
+  - [x] The `pending` baseline is committed (901 routes), and a change that raises its count fails. The same file. (Wave 4 removed the baseline: the same file now fails on any route with no rule.)
 
 ### Wave 2 — Writes, approvals, chat and the screen
 
@@ -481,8 +531,8 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
 ### Wave 4 — Every route
 
 - **US-401 · L.** As an owner, what Studio can do, my key can do, or the list says why not.
-  - [ ] Each route no action covers gets an action, or a reason from the closed list.
-  - [ ] The route list has no `pending` entry, and the baseline file is removed.
+  - [x] Each route no action covers gets an action, or a reason from the closed list: 103 actions written in fifteen parts (agents, Missions, Playbooks, knowledge, the Marketplace, memory, Sites and the workspace, and Socials), and the rest given a reason (§5.4, §5.7). Tests: `orchestrator/tests/test_prd299_w4_*.py`, with the lists in `test_prd299_w1_action_list.py`, `test_prd299_w2_key_pre_ask.py` and `test_prd289_w1_room_action_classes.py`. They first run in CI.
+  - [x] The route list has no `pending` entry, and the baseline file is removed. `orchestrator/tests/test_prd299_w1_route_parity.py` (`test_every_route_has_one_winning_rule`).
 
 ### Wave 5 — Said and measured
 
@@ -545,7 +595,8 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
 
 ## 10. Not checked
 
-- **How many routes no action covers.** Wave 1's baseline is the first measurement. Until then the size of wave 4 is not known.
+- **How many routes no action covers.** Measured: wave 1's baseline held 901, and wave 4 left none (§5.7).
+- **Wave 4's actions have run nowhere but CI.** Each has tests against its own handler and a real key; none has been called by a real client or on an install with real data.
 - **Whether every action runs with no agent.** A session's call always has its ticket's agent. A key's has none. The hierarchy check and the attribution code in `platform_executor.py` were not read for that case.
 - **Which handlers read caller context a key lacks.** Each category's wave has to look. A handler written for an owner's chat turn may assume a driving person.
 - **How an approval is raised with no ticket and no chat.** The lanes that raise one today each have one of the two.
