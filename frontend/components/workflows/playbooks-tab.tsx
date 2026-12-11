@@ -33,23 +33,18 @@ import { Input } from '@/components/ui/input'
 import { PremiumIcon, EmptyState } from '@/components/shared'
 import { ViewToggle } from '@/components/shared/view-toggle'
 import { useViewMode } from '@/hooks/use-view-mode'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
 import {
   useWorkflowPlaybooks,
-  useDeletePlaybook,
   useRecordPlaybookUsage,
   useExecutePlaybook,
-  useSubmitPlaybookToMarketplace,
-  usePlaybookSuggestions,
   usePlaybookExecutions
 } from '@/hooks/use-playbook-api'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { useAgents } from '@/hooks/use-agent-api'
-import { formStepsFromApi } from '@/hooks/use-playbook-form'
 import { toast } from 'sonner'
-import { CreatePlaybookModal } from './create-playbook-modal'
-import { ViewPlaybookModal } from './view-playbook-modal'
+import { PlaybookDialogs } from './playbook-dialogs'
+import { usePlaybookDialogState } from './playbook-dialog-state'
 import { PlaybookSuggestionsPanel } from './playbook-suggestions-panel'
 import { PlaybookRunDots } from './playbook-run-dots'
 
@@ -120,14 +115,9 @@ export function PlaybooksTab({
 }: PlaybooksTabProps) {
   const [viewModeLocal] = useViewMode('wf-recipes')
   const viewMode = viewModeProp || viewModeLocal
-  const [showCreateModal, setShowCreateModal] = useState(false)
-  const [showViewModal, setShowViewModal] = useState(false)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
-  const [selectedPlaybook, setSelectedPlaybook] = useState<any>(null)
-  const [sharingPlaybookId, setSharingPlaybookId] = useState<string | null>(null)
   const [cookingPlaybookId, setCookingPlaybookId] = useState<string | null>(null)
-  const [editPlaybookData, setEditPlaybookData] = useState<any>(null)
-  const [editPlaybookId, setEditPlaybookId] = useState<string | null>(null)
+  const dialog = usePlaybookDialogState()
+  const openCreate = dialog.create
   const { data: iconMappings = {} } = useSystemIcons()
   const { data: agents = [] } = useAgents()
 
@@ -143,11 +133,9 @@ export function PlaybooksTab({
   // Sync external create modal open state
   useEffect(() => {
     if (externalCreateOpen) {
-      setEditPlaybookData(null)
-      setEditPlaybookId(null)
-      setShowCreateModal(true)
+      openCreate()
     }
-  }, [externalCreateOpen])
+  }, [externalCreateOpen, openCreate])
 
   // Fetch playbooks with filtering
   const { data: playbooksData, isLoading, error, refetch } = useWorkflowPlaybooks({
@@ -155,37 +143,11 @@ export function PlaybooksTab({
     limit: 100
   })
 
-  const deleteMutation = useDeletePlaybook()
   const recordUsageMutation = useRecordPlaybookUsage()
   const executePlaybookMutation = useExecutePlaybook()
-  const submitToMarketplaceMutation = useSubmitPlaybookToMarketplace()
   const cookingRef = useRef(false)
 
-  // Fetch suggestions for the selected playbook when viewing
-  const { data: selectedPlaybookSuggestions } = usePlaybookSuggestions(
-    showViewModal ? selectedPlaybook?.template_id || selectedPlaybook?.recipe_id : undefined
-  )
-
-  // Fetch recent executions for the selected playbook when viewing
-  const selectedPlaybookId = showViewModal ? selectedPlaybook?.template_id || selectedPlaybook?.recipe_id : undefined
-  const { data: selectedPlaybookExecutions, isLoading: executionsLoading } = usePlaybookExecutions(
-    selectedPlaybookId,
-    { limit: 5 }
-  )
-
   const playbooks = (playbooksData as any)?.items || []
-
-  const handleDeletePlaybook = async () => {
-    if (!selectedPlaybook) return
-    try {
-      await deleteMutation.mutateAsync(selectedPlaybook.template_id || selectedPlaybook.id)
-      setShowDeleteDialog(false)
-      setSelectedPlaybook(null)
-      refetch()
-    } catch (error) {
-      console.error('Error deleting playbook:', error)
-    }
-  }
 
   const handleRunPlaybook = async (playbook: any) => {
     if (cookingRef.current) return
@@ -216,77 +178,18 @@ export function PlaybooksTab({
     }
   }
 
-  const handleViewClick = (playbook: any) => {
-    setSelectedPlaybook(playbook)
-    setShowViewModal(true)
-  }
-
-  const handleEditClick = (playbook: any) => {
-    const backendConfig = playbook.execution_config || {}
-    const backendSchedule = playbook.schedule_config || {}
-
-    const formSteps = formStepsFromApi(playbook.steps)
-
-    const initialData = {
-      name: playbook.name || '',
-      description: playbook.description || '',
-      inputs: typeof playbook.inputs === 'string' ? playbook.inputs : JSON.stringify(playbook.inputs || {}, null, 2),
-      outputs: typeof playbook.outputs === 'string' ? playbook.outputs : JSON.stringify(playbook.outputs || {}, null, 2),
-      steps: formSteps,
-      execution_config: {
-        mode: backendConfig.mode || 'sequential',
-        max_retries: backendConfig.max_retries ?? 3,
-        timeout_per_step: (backendConfig.per_step_timeout ?? 120) * 1000,
-        total_timeout: (backendConfig.total_timeout ?? 600) * 1000,
-        auto_learning: backendConfig.auto_learning ?? backendConfig.auto_learn ?? true,
-        parallel_limit: backendConfig.parallel_limit ?? 5,
-        memory_isolation: backendConfig.memory_isolation || 'shared',
-      },
-      schedule_config: {
-        type: backendSchedule.type || 'manual',
-        cron_expression: backendSchedule.cron_expression || '',
-        trigger_config: backendSchedule.trigger_config || {},
-        webhook_id: backendSchedule.webhook_id,
-      },
-    }
-
-    setEditPlaybookData(initialData)
-    setEditPlaybookId(playbook.template_id || playbook.id?.toString())
-    setShowCreateModal(true)
-  }
-
-  const handleDeleteClick = (playbook: any) => {
-    setSelectedPlaybook(playbook)
-    setShowDeleteDialog(true)
-  }
-
-  const handleShareToMarketplace = async (playbook: any) => {
-    setSharingPlaybookId(playbook.template_id || playbook.id?.toString())
-    try {
-      const result: any = await submitToMarketplaceMutation.mutateAsync({
-        recipe_id: playbook.template_id,
-        category: playbook.category,
-        icon: playbook.icon
-      })
-
-      if (result.auto_approved) {
-        toast('Published to Marketplace', { description: 'Your playbook is now live in the marketplace!' })
-      } else {
-        toast('Submitted for Approval', { description: 'Your playbook has been submitted and is awaiting approval.' })
-      }
-      refetch()
-    } catch (error: any) {
-      toast.error('Submission Failed', { description: error?.message || 'Failed to submit playbook to marketplace' })
-    } finally {
-      setSharingPlaybookId(null)
-    }
-  }
-
-  const closeCreateModal = () => {
-    setShowCreateModal(false)
-    setEditPlaybookData(null)
-    setEditPlaybookId(null)
-    onCreateModalClosed?.()
+  const handleViewExecution = (playbook: any, executionId: string) => {
+    onExecuteRecipe?.(0, {
+      recipeExecutionId: executionId,
+      recipeId: playbook.template_id,
+      recipeSteps: (playbook.steps || []).map((s: any) => ({
+        step_id: s.step_id,
+        order: s.order,
+        prompt_template: s.prompt_template || '',
+        agent_id: s.agent_id ?? 0,
+      })),
+      recipeName: playbook.name,
+    })
   }
 
   if (isLoading) {
@@ -335,7 +238,7 @@ export function PlaybooksTab({
                 key={playbook.id}
                 data-testid="workflow-card"
                 className="glass-card card-glow hover:border-primary/20 transition-all cursor-pointer"
-                onClick={() => handleViewClick(playbook)}
+                onClick={() => dialog.view(playbook)}
               >
                 <CardContent className="p-3">
                   <div className="flex items-center gap-3">
@@ -362,7 +265,7 @@ export function PlaybooksTab({
                         <PlaybookRunDots
                           recipeId={playbook.template_id || String(playbook.id || '')}
                           compact
-                          onClick={() => handleViewClick(playbook)}
+                          onClick={() => dialog.view(playbook)}
                         />
                       </div>
                     </div>
@@ -398,7 +301,6 @@ export function PlaybooksTab({
             const qualityPct = qualityScore != null ? Math.round(qualityScore * 100) : null
             const tools = playbook.required_tools || []
             const isRunning = cookingPlaybookId === (playbook.template_id || playbook.id?.toString())
-            const isSharing = sharingPlaybookId === (playbook.template_id || playbook.id?.toString())
 
             return (
               <motion.div
@@ -445,7 +347,7 @@ export function PlaybooksTab({
                         <Badge
                           variant="outline"
                           className="text-[10px] h-5 bg-primary/10 text-primary border-primary/20 cursor-pointer hover:bg-primary/20"
-                          onClick={(e) => { e.stopPropagation(); handleViewClick(playbook) }}
+                          onClick={(e) => { e.stopPropagation(); dialog.view(playbook) }}
                         >
                           <Lightbulb className="w-2.5 h-2.5 mr-0.5" />
                           {playbook.learning_data.latest_suggestions.length}
@@ -497,7 +399,7 @@ export function PlaybooksTab({
                     <PlaybookRunDots
                       recipeId={playbook.template_id || String(playbook.id || '')}
                       useCount={playbook.use_count}
-                      onClick={() => handleViewClick(playbook)}
+                      onClick={() => dialog.view(playbook)}
                     />
 
                     {/* Agent avatars */}
@@ -557,7 +459,7 @@ export function PlaybooksTab({
                     {/* Action buttons */}
                     <Separator />
                     <div className="flex items-center justify-between">
-                      <Button variant="ghost" size="sm" onClick={() => handleViewClick(playbook)}
+                      <Button variant="ghost" size="sm" onClick={() => dialog.view(playbook)}
                         className="text-muted-foreground hover:text-foreground p-0 h-auto">
                         Details
                       </Button>
@@ -565,12 +467,12 @@ export function PlaybooksTab({
                         <LatestRunLink recipeId={playbook.template_id || String(playbook.id || '')} />
                         {!playbook.is_system && (
                           <>
-                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => handleEditClick(playbook)} title="Edit">
+                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => dialog.edit(playbook)} title="Edit">
                               <Edit className="w-3.5 h-3.5" />
                             </Button>
                             <Button
                               variant="ghost" size="sm" className="h-8 w-8 p-0 text-[hsl(var(--destructive))] hover:text-[hsl(var(--destructive))]/80"
-                              onClick={() => handleDeleteClick(playbook)}
+                              onClick={() => dialog.remove(playbook)}
                               title="Delete"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -601,89 +503,13 @@ export function PlaybooksTab({
         </div>
       )}
 
-      {/* Create/Edit Playbook Modal (4-step wizard) */}
-
-      <CreatePlaybookModal
-        open={showCreateModal}
-        onClose={closeCreateModal}
-        onSave={() => {
-          closeCreateModal()
-          refetch()
-        }}
-        initialData={editPlaybookData}
-        recipeId={editPlaybookId || undefined}
+      <PlaybookDialogs
+        dialog={dialog}
+        onRun={handleRunPlaybook}
+        onViewExecution={handleViewExecution}
+        onChanged={refetch}
+        onCreateClosed={onCreateModalClosed}
       />
-
-      {/* View Playbook Modal */}
-      <ViewPlaybookModal
-        open={showViewModal}
-        onClose={() => {
-          setShowViewModal(false)
-          setSelectedPlaybook(null)
-        }}
-        recipe={selectedPlaybook}
-        suggestions={selectedPlaybookSuggestions}
-        executions={(selectedPlaybookExecutions as any)?.items || (selectedPlaybookExecutions as any) || []}
-        executionsLoading={executionsLoading}
-        onEdit={() => {
-          setShowViewModal(false)
-          handleEditClick(selectedPlaybook)
-        }}
-        onExecute={() => {
-          setShowViewModal(false)
-          handleRunPlaybook(selectedPlaybook)
-        }}
-        onShare={!selectedPlaybook?.is_system && !selectedPlaybook?.is_marketplace_item
-          ? () => handleShareToMarketplace(selectedPlaybook)
-          : undefined
-        }
-        onViewExecution={(executionId) => {
-          if (!selectedPlaybook) return
-          setShowViewModal(false)
-          onExecuteRecipe?.(0, {
-            recipeExecutionId: executionId,
-            recipeId: selectedPlaybook.template_id,
-            recipeSteps: (selectedPlaybook.steps || []).map((s: any) => ({
-              step_id: s.step_id,
-              order: s.order,
-              prompt_template: s.prompt_template || '',
-              agent_id: s.agent_id ?? 0,
-            })),
-            recipeName: selectedPlaybook.name,
-          })
-        }}
-      />
-
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Playbook?</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete &quot;{selectedPlaybook?.name}&quot;? This action cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="flex justify-end gap-4 mt-6">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setShowDeleteDialog(false)
-                setSelectedPlaybook(null)
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDeletePlaybook}
-              disabled={deleteMutation.isLoading}
-            >
-              {deleteMutation.isLoading ? 'Deleting...' : 'Delete Playbook'}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

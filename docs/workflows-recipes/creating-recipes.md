@@ -42,7 +42,7 @@ The Assignments interface provides a Playbooks view alongside a Missions view. `
 
 The featured Playbook card opens a playbook modal when clicked or activated with Enter or Space. The `AssignmentsPlaybooksGrid` component renders filter chips for `all`, `mine`, `workspace`, and `imported`, then delegates its playbook grid to `PlaybooksTab`. The supplied grid code stores the selected chip in `activeFilter`; it does not pass that value to `PlaybooksTab`. [frontend/components/assignments/assignments-page.tsx:44-85](), [frontend/components/assignments/assignments-playbooks-grid.tsx:11-24](), [frontend/components/assignments/assignments-playbooks-grid.tsx:49-81]()
 
-The `PlaybooksTab` component fetches playbooks with `useWorkflowPlaybooks`, using an optional search term and a limit of 100. It also initializes mutations for deletion, usage recording, execution, and marketplace submission. An externally controlled create request opens its create modal and clears any current edit data. [frontend/components/workflows/playbooks-tab.tsx:111-160]()
+The `PlaybooksTab` component fetches playbooks with `useWorkflowPlaybooks`, using an optional search term and a limit of 100. It also initializes mutations for usage recording and execution. The details, editor and delete-confirmation dialogs are `PlaybookDialogs`, driven by `usePlaybookDialogState`; deletion and marketplace submission live there. An externally controlled create request opens the editor empty. [frontend/components/workflows/playbooks-tab.tsx:107-148](), [frontend/components/workflows/playbook-dialogs.tsx](), [frontend/components/workflows/playbook-dialog-state.ts]()
 
 **Natural Language Space to Code Entity Space: Open Playbook Creation**
 
@@ -59,7 +59,9 @@ Sources: `frontend/components/assignments/assignments-page.tsx`, `frontend/compo
 
 ### Listing, viewing, and execution entry points
 
-`PlaybooksTab` maps fetched agents by numeric ID for use in playbook cards and loads playbook suggestions and recent executions when a playbook is selected for viewing. The list component’s `handleRunPlaybook` uses a ref to prevent overlapping runs and sets the selected playbook’s cooking state before its asynchronous work. [frontend/components/workflows/playbooks-tab.tsx:133-173](), [frontend/components/workflows/playbooks-tab.tsx:189-194]()
+`PlaybooksTab` maps fetched agents by numeric ID for use in playbook cards. `PlaybookDialogs` loads a Playbook's suggestions and its five most recent runs while its details are open. The list component’s `handleRunPlaybook` uses a ref to prevent overlapping runs and sets the selected playbook’s cooking state before its asynchronous work. [frontend/components/workflows/playbooks-tab.tsx:125-131](), [frontend/components/workflows/playbook-dialogs.tsx](), [frontend/components/workflows/playbooks-tab.tsx:152-157]()
+
+Under the Studio style, and under a theme, the library is `PlaybooksBody` in the Assignments hub. Each card and each list row carries the actions Classic's card has: Details, the latest run (shown once the Playbook has run), Edit and Delete (not on a system Playbook) and Run. Clicking a card's body opens the run dialog. The details, editor and delete dialogs are the same `PlaybookDialogs`, loaded when one first opens. The latest-run link asks for the run when it is clicked, not once per card as the page loads. [frontend/components/assignments/studio/playbooks-body.tsx](), [frontend/components/assignments/studio/playbook-actions.tsx](), [frontend/components/assignments/studio/playbook-card.tsx]()
 
 The view modal identifies marketplace recipes using `owner_type === 'marketplace'`. It considers a playbook incomplete when it has no steps, displays an incomplete-playbook warning, and disables the Run button in that state. Workspace recipes can show Edit and Run actions; marketplace recipes do not show those workspace actions. [frontend/components/workflows/view-playbook-modal.tsx:47-54](), [frontend/components/workflows/view-playbook-modal.tsx:81-119]()
 
@@ -75,7 +77,7 @@ graph TD
     IncompleteCheck --> RunButton["Run button enabled only when complete"]
 ```
 
-Sources: `frontend/components/workflows/playbooks-tab.tsx`, `frontend/components/workflows/view-playbook-modal.tsx`, `frontend/components/assignments/assignments-playbooks-grid.tsx`
+Sources: `frontend/components/workflows/playbooks-tab.tsx`, `frontend/components/workflows/playbook-dialogs.tsx`, `frontend/components/workflows/view-playbook-modal.tsx`, `frontend/components/assignments/assignments-playbooks-grid.tsx`, `frontend/components/assignments/studio/playbooks-body.tsx`
 
 ---
 
