@@ -4,7 +4,8 @@ Through POST /api/v1/mcp with real keys (``platform_delete_end_user_memory``, ``
 the handlers entered on a key's turn as the run after a person's yes enters them:
 
 - a key's delete waits for a person: one approval, its card naming the fact's text and its end user, and nothing
-  deleted; the rule refuses before anybody is asked an end user the key's workspace does not know, an id that is
+  deleted; a person's card reads the fact's text itself (only one their turn may read), and names the ids alone
+  when the store cannot be read; the rule refuses before anybody is asked an end user the key's workspace does not know, an id that is
   no fact's, a fact an audience limits, another end user's and the workspace's, and a store it cannot read;
 - the granted delete deletes the fact from their namespace only, and still refuses one an audience limits;
 - a key's erase waits for a person: one approval, its card naming the end user and how many of their
@@ -159,6 +160,36 @@ def test_a_person_holding_knowledge_delete_deletes_and_an_editor_is_refused(worl
     done = run_handler(world.new_session, delete_end_user_memory, world.ws,
                        {**params, "_driving_user_id": world.people["admin"]})
     assert done["deleted"] is True
+
+
+def _card_on_the_gates_thread(world, memory):
+    """The delete card's ``(name, called)`` for ``memory``, built where the gate builds it: in a route's
+    threadpool thread, with the event loop running."""
+    import anyio
+    from anyio import to_thread
+
+    from modules.tools.discovery.end_user_key_writes import card_targets
+
+    params = {"end_user_id": "shopper-7", "memory_id": fact_id(memory)}
+    s = world.new_session()
+    try:
+        async def on_the_loop():
+            return await to_thread.run_sync(card_targets, s, world.ws, params, DELETE)
+
+        (target,) = anyio.run(on_the_loop)
+    finally:
+        s.close()
+    return target.name, target.called
+
+
+def test_a_persons_delete_card_reads_the_fact_and_names_the_ids_alone_when_it_cannot(world):
+    called = "a memory of end user shopper-7"
+    assert _card_on_the_gates_thread(world, "evening") == ("Prefers evening delivery.", called)
+    assert _card_on_the_gates_thread(world, "their-own-private") == (None, called)  # private: never on a card
+    assert _card_on_the_gates_thread(world, "shopper-8s") == (None, called)  # not in their memory
+    world.store.fails = True
+    assert _card_on_the_gates_thread(world, "evening") == (None, called)
+    assert world.store.of("delete") == []
 
 
 # ── platform_erase_end_user ──────────────────────────────────────────────────

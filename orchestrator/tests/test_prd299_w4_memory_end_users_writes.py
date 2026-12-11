@@ -7,11 +7,13 @@ and the handlers entered directly for the turns that are not a key's own MCP cal
   the key; a refresh that says nothing keeps the retention; ``keep_until_erased`` keeps them until erased; both
   at once, consent false and an end user being erased are refused in sentences;
 - a key stores a fact only once their consent is on record, in their own namespace, recorded as the key's
-  (``written_by`` from the turn, never the call's), with the platform's own metadata names taken off; a pin, an
-  importance, a platform-verified provenance and an audience are each refused by name, and nothing is stored;
+  (``written_by`` from the turn, never the call's), with the platform's own metadata names taken off; a fact
+  private to a person, a pin, an importance, a platform-verified provenance and an audience are each refused by
+  name, and nothing is stored;
 - a key holding memory:read alone is refused both;
 - a person whose role holds knowledge:create stores and records (named as no key); a viewer is refused;
-- inside a key's own chat turn the store keeps nothing and says so, never success.
+- inside a key's own chat turn the store keeps nothing and says so, never success;
+- the bounds on a fact's text and on a retention are the ones the REST routes hold, imported, never copied.
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery.end_user_callers import NOT_PERMITTED
-from modules.tools.discovery.end_user_key_writes import NO_AUDIENCE
+from modules.tools.discovery.end_user_key_writes import NO_AUDIENCE, NOT_PRIVATE
 from modules.tools.discovery.end_user_params import (BAD_METADATA, BAD_TAGS, CONSENT_TRUE, NO_CONTENT,
                                                      RETENTION_OR_KEEP, store_refusal)
 from modules.tools.discovery.handlers_end_users import ACTION_SAYS, NOTHING_STORED_HERE
@@ -149,8 +151,9 @@ def test_a_store_without_consent_or_for_an_end_user_being_erased_names_the_conse
     assert "platform_record_end_user_consent" in ACTION_SAYS[NO_CONSENT] and world.store.calls == []
 
 
-def test_a_keys_pin_importance_verified_provenance_and_audience_are_refused_by_name(world):
-    cases = ((NO_PIN, {"pinned": True}), (NO_IMPORTANCE, {"importance": 0.9}),
+def test_a_keys_private_fact_pin_importance_verified_provenance_and_audience_are_refused_by_name(world):
+    cases = ((NOT_PRIVATE, {"scope": "private"}), (NOT_PRIVATE, {"scope": " private ", "type": "note"}),
+             (NO_PIN, {"pinned": True}), (NO_IMPORTANCE, {"importance": 0.9}),
              (NOT_VERIFIED, {"source_type": "platform_verified"}), (NO_AUDIENCE, {"audience": ["support"]}))
     for sentence, metadata in cases:
         reply = _run(world, world.key, STORE, {"end_user_id": "shopper-7", "content": "A fact.",
@@ -211,3 +214,15 @@ def test_the_record_names_the_key_by_its_id():
     assert (the_keys_id(), written_by()) == (None, None)
     with turn_surface(SERVER_KEY, WRITE, key=A_KEY):
         assert the_keys_id() == uuid.UUID(A_KEY.split(":", 1)[1]) and written_by() == A_KEY
+
+
+def test_the_bounds_on_a_facts_text_and_a_retention_are_the_rest_routes_own():
+    from api.widget_memory import MemoryCreate
+    from modules.tools.discovery import end_user_params, memory_key_writes
+    from services import end_user_memory
+
+    content_bound = next(rule.max_length for rule in MemoryCreate.model_fields["content"].metadata
+                         if hasattr(rule, "max_length"))
+    assert end_user_params.MEMORY_TEXT_MAX == content_bound
+    assert end_user_params.MEMORY_TEXT_MAX is memory_key_writes.MEMORY_TEXT_MAX  # one definition, imported
+    assert end_user_params.RETENTION_MAX_DAYS is end_user_memory.RETENTION_MAX_DAYS

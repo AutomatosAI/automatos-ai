@@ -11,6 +11,8 @@ seam (``core.security.web_access._getaddrinfo``), the pipeline's start stood in 
   leads to a private address) is answered with the rule's sentence and nobody is asked;
 - the granted run, entered on the key's turn, meets the rule again, records the pages, marks the profile scraping
   and starts its pipeline as the workspace's own later work;
+- while that read still runs, a second call starts nothing, on a key's turn (before anybody is asked and again on
+  the run) and on a person's;
 - off a key's turn the pages are held to the scan's map and count, and a key without the scope is refused.
 """
 from __future__ import annotations
@@ -182,6 +184,17 @@ def test_the_granted_read_starts_its_pipeline_as_the_workspaces_own(desk):
     [launched] = desk.launched
     assert launched["on_a_keys_turn"] is False and launched["workspace_id"] == desk.ws
     assert _stored(desk, desk.ours) == ("scraping", [ABOUT, MENU])
+
+
+def test_a_second_read_while_the_first_still_runs_starts_nothing(desk):
+    first = _handler(desk, {"profile_id": desk.ours, "pages": [ABOUT]}, scopes=WRITE)
+    assert first["success"] is True and len(desk.launched) == 1
+    again = {"profile_id": desk.ours, "pages": [MENU]}
+    assert refused(run(desk.client, desk.writer, SCRAPE, again)) == rules.STILL_SCRAPING
+    assert _handler(desk, again, scopes=WRITE) == {"success": False, "error": rules.STILL_SCRAPING}
+    assert _handler(desk, again) == {"success": False, "error": rules.STILL_SCRAPING}
+    assert grants(desk.new_session, desk.ws) == 0 and len(desk.launched) == 1
+    assert _stored(desk, desk.ours) == ("scraping", [ABOUT])
 
 
 def test_the_granted_read_meets_the_rule_again(desk):

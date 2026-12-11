@@ -6,7 +6,8 @@ outside crawler (Firecrawl, on the install's own account, so each page spends it
 workspace's documents and Knowledge Graph and turned into the business profile, in the background.
 
 On every turn the pages are held to the scan's map (``pages_refusal``): a profile of the workspace whose map found
-pages; at least one page and at most the install's pages-per-scan limit (``FIRECRAWL_MAX_PAGES_PER_SCAN``); each a
+pages and whose pages are not being read already (a second read would start a second pipeline over the same
+profile, spending the crawler's credits twice); at least one page and at most the install's pages-per-scan limit (``FIRECRAWL_MAX_PAGES_PER_SCAN``); each a
 text of at most ``PAGE_MAX_CHARS`` characters, named once, that the map found. With no crawler set up nothing is
 read.
 
@@ -52,6 +53,8 @@ OFF_THE_MAP = ("A page is not one the scan's map found for this profile. Name pa
                "as the scan found them). Nothing was read.")
 OFF_THE_SITE = "A server key reads only https pages of the profile's own site. Nothing was asked."
 NO_CRAWLER = "This install cannot read a site's pages: no crawler is set up. Nothing was read."
+STILL_SCRAPING = ("This profile's pages are still being read, so no second read was started. Follow it with "
+                  "platform_get_intake_status. Nothing was read.")
 RULE_UNREAD = "The pages could not be checked just now, so nothing was asked. Try again later."
 SITE_NOUN = "business site"
 SITE_CALLED = "business site, its chosen pages to be crawled and read into the workspace's knowledge"
@@ -84,9 +87,12 @@ def _pages_shape_refused(pages: Any) -> Optional[str]:
 def pages_refusal(profile: Any, pages: Any) -> Optional[str]:
     """Why reading ``pages`` of ``profile`` is refused on any turn, or None (see the module)."""
     from config import config
+    from modules.intake.wizard_steps import SCRAPING
 
     if profile is None:
         return PROFILE_NOT_FOUND
+    if profile.status == SCRAPING:
+        return STILL_SCRAPING
     mapped = profile.raw_map_urls if isinstance(profile.raw_map_urls, list) else []
     if not mapped:
         return NO_MAP
@@ -185,5 +191,5 @@ def held_to_the_keys_rule(handler: Handler) -> Handler:
 
 
 __all__ = ["NAMED_TWICE", "NOT_A_PAGE", "NO_CRAWLER", "NO_MAP", "OFF_THE_MAP", "OFF_THE_SITE", "PAGES_REQUIRED",
-           "PAGE_MAX_CHARS", "PROFILE_NOT_FOUND", "RULE_UNREAD", "TOO_MANY", "card_targets", "held_to_the_keys_rule",
+           "PAGE_MAX_CHARS", "PROFILE_NOT_FOUND", "RULE_UNREAD", "STILL_SCRAPING", "TOO_MANY", "card_targets", "held_to_the_keys_rule",
            "key_rule", "pages_refusal"]

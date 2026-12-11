@@ -2,7 +2,8 @@
 
 The end-user actions (``actions_end_users``) take the bounds the REST routes take
 (``api.end_user_memory``): an ``end_user_id`` of 1 to ``END_USER_ID_MAX`` letters, digits and ``. _ : @ -``;
-a fact of 1 to ``MEMORY_TEXT_MAX`` characters with at most ``TAGS_MAX`` tags; a list of at most
+a fact of 1 to ``MEMORY_TEXT_MAX`` characters (``memory_key_writes``' bound, the one ``MemoryCreate.content`` sets)
+with at most ``TAGS_MAX`` tags; a retention of 1 to ``RETENTION_MAX_DAYS`` days (the service's); a list of at most
 ``LIST_LIMIT_MAX`` facts and a search of at most ``SEARCH_LIMIT_MAX``. A value out of its bounds is refused
 with a sentence that says what it may be, never clamped. Over MCP a field sent as null is a field not sent
 (PRD-299 §5.4), so "kept until erased" is its own flag, ``keep_until_erased``.
@@ -16,6 +17,8 @@ import re
 from typing import Any, Dict, Optional, Tuple
 
 from core.models.end_users import END_USER_ID_MAX, END_USER_ID_PATTERN
+from modules.tools.discovery.memory_key_writes import MEMORY_TEXT_MAX
+from services.end_user_memory import RETENTION_MAX_DAYS
 
 END_USER_ID, QUERY, LIMIT, CONTENT, TAGS, METADATA = "end_user_id", "query", "limit", "content", "tags", "metadata"
 MEMORY_ID, CONSENT, RETENTION_DAYS, KEEP_UNTIL_ERASED = "memory_id", "consent", "retention_days", "keep_until_erased"
@@ -23,11 +26,9 @@ MEMORY_ID, CONSENT, RETENTION_DAYS, KEEP_UNTIL_ERASED = "memory_id", "consent", 
 QUERY_MAX = 1_000
 LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX = 50, 200
 SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX = 20, 100
-MEMORY_TEXT_MAX = 10_000  # the bound POST /api/memory/end-users/{id}/memories sets (MemoryCreate.content)
 TAGS_MAX, TAG_MAX = 20, 64
 METADATA_JSON_MAX = 4_000
 MEMORY_ID_MAX = 64
-RETENTION_MAX_DAYS = 3_650  # services.end_user_memory.RETENTION_MAX_DAYS
 
 _END_USER_ID = re.compile(END_USER_ID_PATTERN)
 
