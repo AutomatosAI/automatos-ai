@@ -106,8 +106,7 @@ export function useDashboardChanges(answer: DashboardAnswer): DashboardChanges {
     holding.clear()
   }
   const saved = (sentence: string) => {
-    turn.stop()
-    holding.clear()
+    discard()
     setOutcome(sentence)
   }
 
