@@ -25,7 +25,15 @@ is not a key's (W2), and is refused in a plain sentence, the card left as it was
   a way round the wait;
 - ``send_back``, and a new brief on a card its agent has worked on (the board's Reject and Re-brief),
   send the card back for a redo with the words recorded as the owner's correction: refused;
-- ``review_mode``: a key adds a person's review (``human``), and never takes one away.
+- ``review_mode``: a key adds a person's review (``human``), and never takes one away;
+- a tag only the module host gives (``module:<id>``, ``module-install``) is not a key's to set
+  (``key_ticket_fields``).
+
+An edit is checked whole before anything changes: these rules, then every field the edit and its move
+would refuse (``key_ticket_fields.edit_fields_refusal``). So an edit that also gives the card to an agent
+(``agent_refs.gives_the_card_on_update``, which gives the card first) gives it only when the rest of the
+call is one the tool takes. A refusal only the move itself can give (the board's own rules for a card,
+read when it moves) comes after the card was given, and its answer says the card was given.
 
 Every change is recorded as the key's where the board records who made it: its principal
 (``sdk:<key id>``, ``core.security.surface.server_key_principal``), on the card's notes, a stop and
@@ -225,13 +233,16 @@ def a_keys_move(move: Handler) -> Handler:
 
 def a_keys_edit(update: Handler) -> Handler:
     """Wrap platform_update_task (outside every wrapper of its own): on a server key's turn an edit that stands
-    for a person's decision is refused, and the key's note is written as the key's (see the module)."""
+    for a person's decision is refused, and so is a field the edit or its move would refuse
+    (``key_ticket_fields``), before the card is given to an agent or anything else changes; the key's note
+    is written as the key's (see the module)."""
     @functools.wraps(update)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         from core.security.surface import server_key_turn
 
         if not server_key_turn():
             return await update(db, workspace_id, params)
+        from modules.tools.discovery.key_ticket_fields import edit_fields_refusal
         from modules.tools.discovery.key_ticket_refs import cards_named
 
         named, key = cards_named(db, workspace_id, params), the_key()
@@ -239,7 +250,7 @@ def a_keys_edit(update: Handler) -> Handler:
             return _refused(named.refusal)
         if named.card is None:  # no task_id: the tool says it is required
             return await update(db, workspace_id, named.params)
-        refusal = edit_refusal(named.card, named.params, key)
+        refusal = edit_refusal(named.card, named.params, key) or edit_fields_refusal(named.card, named.params)
         if refusal:
             return _refused(refusal)
         return await _edited_with_the_keys_note(update, db, workspace_id, named.params, named.card.id, key)

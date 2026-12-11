@@ -38,6 +38,14 @@ from modules.tools.discovery.key_ticket_changes import (
     STOPPED,
     WAITS,
 )
+from modules.tools.discovery.key_ticket_fields import (
+    EMPTY_TITLE,
+    HOST_TAG,
+    NOT_A_TAG_LIST,
+    NOTHING_CHANGED,
+    NOTHING_FILED,
+    STOP_WITH_A_REASON,
+)
 from modules.tools.discovery.key_ticket_filing import DUE_BY_PRIORITY, NO_APPROVAL
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, tool_text
 
@@ -216,6 +224,55 @@ def test_auto_approve_and_a_due_date_are_refused_and_nothing_is_filed(board, new
     finally:
         s.close()
     assert filed == 0
+
+
+HOST_TAGS = [(["lead", "module:acme-crm"], "module:acme-crm"), (["module-install"], "module-install"),
+             ([" Module:other "], " Module:other "), ("module:acme-crm", "module:acme-crm")]
+
+
+@pytest.mark.parametrize("tags,tag", HOST_TAGS)
+def test_a_key_sets_no_tag_only_the_module_host_gives(board, new_session, tags, tag):
+    reply = _run(board, "platform_create_task", {"title": "Tagged by the key", "tags": tags})
+    assert reply["isError"] is True and HOST_TAG.format(tag=tag, outcome=NOTHING_FILED) in tool_text(reply)
+    before = dict(_row(new_session, board["ws"], 41))
+    edited = _run(board, "platform_update_task", {"task_id": "#0041", "tags": tags if isinstance(tags, list) else [tags]})
+    assert edited["isError"] is True and HOST_TAG.format(tag=tag, outcome=NOTHING_CHANGED) in tool_text(edited)
+    assert dict(_row(new_session, board["ws"], 41)) == before
+    s = new_session()
+    try:
+        assert s.execute(text("SELECT count(*) FROM board_tasks WHERE workspace_id = CAST(:w AS uuid) "
+                              "AND title = 'Tagged by the key'"), {"w": board["ws"]}).scalar() == 0
+    finally:
+        s.close()
+
+
+GIVEN_WITH = [
+    ({"title": ""}, EMPTY_TITLE),
+    ({"title": "   "}, EMPTY_TITLE),
+    ({"priority": "whenever"}, "Invalid priority: whenever."),
+    ({"review_mode": "sometimes"}, "Invalid review_mode: sometimes."),
+    ({"tags": "acme"}, NOT_A_TAG_LIST),
+    ({"tags": ["acme", "module:acme-crm"]}, HOST_TAG.format(tag="module:acme-crm", outcome=NOTHING_CHANGED)),
+    ({"status": "nowhere"}, "Invalid status: nowhere."),
+    ({"status": "blocked"}, STOP_WITH_A_REASON),
+]
+
+
+@pytest.mark.parametrize("fields,refusal", GIVEN_WITH)
+def test_an_edit_the_tool_refuses_gives_the_card_to_no_agent(board, new_session, monkeypatch, fields, refusal):
+    """An edit that also names an agent gives the card first: the edit's own fields are checked before that, so
+    a refused call leaves the card unassigned and wakes nothing."""
+    import api.board_tasks as board_tasks
+    import services.board_dispatcher as dispatcher
+
+    woken, launched = [], []
+    monkeypatch.setattr(dispatcher, "notify_task_available", _marks(woken))
+    monkeypatch.setattr(board_tasks, "_launch_task_execution", _marks(launched))
+    before = dict(_row(new_session, board["ws"], 48))
+    reply = _run(board, "platform_update_task", {"task_id": "#0048", "agent_id": board["agents"]["Writer"], **fields})
+    assert reply["isError"] is True and refusal in tool_text(reply)
+    assert dict(_row(new_session, board["ws"], 48)) == before
+    assert before["assigned_agent_id"] is None and (woken, launched) == ([], [])
 
 
 REFUSED = [

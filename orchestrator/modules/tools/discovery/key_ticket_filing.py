@@ -22,8 +22,10 @@ The tool's own fields map onto the body: an agent by id is the route's ``assigne
 agent by name the one active agent of that name; ``parent_task_id`` is a ticket of the key's own
 workspace, by its number; ``approval_action`` is the planning data the route reads. What the route
 does not take, and what stands for a person's consent (W2), is refused in a plain sentence and
-nothing is filed: ``auto_approve`` (a key's call approves nothing) and ``sla_deadline`` (the route
-sets the due time from the priority).
+nothing is filed: ``auto_approve`` (a key's call approves nothing), ``sla_deadline`` (the route
+sets the due time from the priority), and a tag only the module host gives (``module:<id>``,
+``module-install``, ``key_ticket_fields.host_tag_in``). A ticket a module's key files still carries its
+module's own tag: the route adds it.
 """
 from __future__ import annotations
 
@@ -73,11 +75,15 @@ def _the_routes_body(db: Session, workspace_id: Any,
                      params: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """The body ``POST /api/v1/tasks`` would be sent for this call, or why the call files nothing."""
     from api.board_tasks import board_review_mode
+    from modules.tools.discovery.key_ticket_fields import NOTHING_FILED, host_tag_refusal
 
     if params.get(AUTO_APPROVE):
         return None, NO_APPROVAL
     if params.get(SLA_DEADLINE) not in (None, ""):
         return None, DUE_BY_PRIORITY
+    reserved = host_tag_refusal(params.get("tags"), NOTHING_FILED)
+    if reserved:
+        return None, reserved
     agent_id, refusal = _agent_of(db, workspace_id, params)
     parent_id, unknown = _parent_of(db, workspace_id, params.get(PARENT))
     if refusal or unknown:
