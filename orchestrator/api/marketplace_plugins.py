@@ -287,11 +287,12 @@ async def get_plugin_detail(
     try:
         from core.models.marketplace_plugins import MarketplacePlugin
 
-        # Admins can view any plugin (pending, blocked, etc.) for review.
-        # Regular users only see approved plugins.
+        # Admins can view any plugin (pending, blocked, deactivated) for review.
+        # Regular users only see approved, active plugins, as the content route does.
         query = db.query(MarketplacePlugin).filter(MarketplacePlugin.id == plugin_id)
         if not _is_admin(ctx):
-            query = query.filter(MarketplacePlugin.approval_status == "approved")
+            query = query.filter(MarketplacePlugin.approval_status == "approved",
+                                 MarketplacePlugin.is_active.is_(True))
         plugin = query.first()
 
         if not plugin:
