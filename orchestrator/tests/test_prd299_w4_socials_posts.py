@@ -12,11 +12,13 @@ social_post_tool_key_rules.py, services/socials_library_photo.py, services/socia
 - platform_delete_social_post on a key's turn waits for a person: one approval whose card names the post, and the
   post is still there. A post that went out, one rendering, and another workspace's are refused before anybody is
   asked. On the run after the yes (the handler on the key's turn) the post is deleted and its publish job removed. A
-  call a person drives is held to the route's permission (documents:delete);
+  call a person drives is held to the route's permission (documents:delete): the executor hands the handler the
+  person a chat's turn is made for, never a driver the model wrote;
 - a key without socials:write is refused each.
 """
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace as NS
 from uuid import UUID
 
@@ -216,6 +218,32 @@ def test_a_call_a_person_drives_is_held_to_the_routes_permission(desk, monkeypat
     answer = on_an_agents_turn(desk.new_session, desk.ws, tools.delete_social_post,
                                {"post_id": desk.ids["draft"], "_driving_user_id": 42})
     assert answer["success"] is deleted
+    if not deleted:
+        assert answer["error"] == tools.NOT_YOURS_TO_DELETE
+    assert (post_row(desk.new_session, desk.ids["draft"]) is None) is deleted
+
+
+@pytest.mark.parametrize("role,deleted", [("editor", False), ("admin", True)])
+def test_the_executor_holds_a_persons_chat_turn_to_that_persons_role(desk, monkeypatch, role, deleted):
+    """The run after the person's yes on the card, through the executor's own path (``_run_cleared``): the
+    executor sets ``_driving_user_id`` from the chat's turn and drops the one the model wrote."""
+    from modules.tools.discovery.action_registry import get_action_registry
+    from modules.tools.discovery.driver_aware_actions import DRIVER_AWARE_ACTIONS
+    from modules.tools.discovery.platform_executor import Cleared, PlatformActionExecutor
+
+    person, written_by_the_model = 41, 42
+    monkeypatch.setattr("modules.tools.discovery.handlers_module_pages.role_of_user",
+                        lambda db, workspace_id, user_id, super_admin: role if user_id == person else "owner")
+    chat_turn = {"driving_user_id": str(person), "conversation_id": "chat-1"}
+    params = {"post_id": desk.ids["draft"], "_driving_user_id": written_by_the_model}
+    s = desk.new_session()
+    try:
+        executor = PlatformActionExecutor(s, UUID(desk.ws))
+        said_yes = Cleared(get_action_registry().get(DELETE), False, 7, False)
+        answer = asyncio.run(executor._run_cleared(DELETE, params, chat_turn, said_yes, executor._handlers[DELETE]))
+    finally:
+        s.close()
+    assert DELETE in DRIVER_AWARE_ACTIONS and answer["success"] is deleted, answer
     if not deleted:
         assert answer["error"] == tools.NOT_YOURS_TO_DELETE
     assert (post_row(desk.new_session, desk.ids["draft"]) is None) is deleted

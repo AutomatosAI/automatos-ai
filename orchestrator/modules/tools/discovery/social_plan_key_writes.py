@@ -5,9 +5,11 @@ changes that timed work waits for a person on a key's call (W3); everything else
 
 - ``platform_create_social_plan`` waits on every call (``WAITS_FOR_A_PERSON``): the new plan starts posting and
   researching on its timers, and its first save may install the research Playbook.
-- ``platform_update_social_plan`` waits when the call changes when or what the plan makes (``TIMER_FIELDS``:
-  cadence, make, research, the dates, the timezone, late_policy); a change of its name, goal, audience, notes or
-  never-say list runs on the call (``key_waits``, ``WAITS_WHEN_ITS_CALL_SAYS``).
+- ``platform_update_social_plan`` waits when the call names a field of when or what the plan makes
+  (``TIMER_FIELDS``: cadence, make, research, the dates, the timezone, late_policy), and when the workspace never
+  had research (its save would install the research Playbook and set its weekly timer: ``sets_up_research``); a
+  change of its name, goal, audience, notes or never-say list runs on the call otherwise (``key_waits``,
+  ``WAITS_WHEN_ITS_CALL_SAYS``).
 - ``platform_set_social_plan_status`` waits to resume a plan (its timers start again) and to end one (for good);
   a pause runs on the call: it stops work.
 - ``platform_run_social_plan_research`` waits on every call: it spends on the workspace's model with nobody
@@ -18,9 +20,12 @@ Before anybody is asked, the call is put to ``key_rule`` (``modules.tools.execut
 holds the same rule again on the run after the yes (``held_to_the_keys_rule``):
 
 - the plan the call names is one of the workspace's (else not found, nobody asked), and Socials is on;
-- what a person chooses is refused by name (W2): ``approval_mode`` (how a plan's posts are approved) and the four
-  research switches ``sources.knowledge``, ``deliverables``, ``website`` and ``github`` (what research may read).
-  A key's ``sources`` keep the plan's stored switches, notes and never-say list under what it sends;
+- what a person chooses is refused by name (W2): ``approval_mode`` (how a plan's posts are approved), sent with
+  any value or null, and the four research switches ``sources.knowledge``, ``deliverables``, ``website`` and
+  ``github`` (what research may read). A key's ``sources`` keep the plan's stored switches, notes and never-say
+  list under what it sends;
+- a null for ``sources``, ``make``, ``research``, ``cadence`` or ``late_policy`` is refused by name
+  (``NOT_NULL_FIELDS``): the save would put the stored settings back to their defaults, or could not save them;
 - a new plan or a change is checked as its save will check it, so an invalid one is refused and nobody is asked;
 - an ended plan does not change and is not researched; a status move the plan cannot make is refused in the
   plan store's own words.
@@ -54,11 +59,15 @@ RESEARCH_SWITCHES = ("knowledge", "deliverables", "website", "github")
 TIMER_FIELDS = ("cadence", "make", "research", "starts_on", "ends_on", "timezone", "late_policy")
 ENDED_STATUS, PAUSED_STATUS = "ended", "paused"  # modules/socials/plans.py ENDED, PAUSED
 NOT_FIELDS = (PLAN_ID,)
+# What a key may not send as null: the save would reset the stored settings to their defaults, or not save them.
+NOT_NULL_FIELDS = ("sources", "make", "research", "cadence", "late_policy")
 
 NO_APPROVAL_MODE = ("approval_mode is not something a server key sets: how a plan's posts are approved is a "
                     "person's choice in Studio. Nothing was saved.")
 NO_SWITCH = ("sources.{switch} is not something a server key sets: what research may read is a person's choice in "
              "Studio. Nothing was saved.")
+NO_NULL = ("{field} cannot be null: leave it out to keep what the plan has, or send what changes. Nothing was "
+           "saved.")
 ENDED = "An ended plan cannot change: it stays readable and makes nothing more. Nothing was saved."
 NOT_RESEARCHED = "An ended plan is not researched. Nothing was started."
 NOTHING_TO_CHANGE = "Nothing to change: send the plan's fields to change."
@@ -105,11 +114,18 @@ def checked_body(db: Any, workspace_id: Any, fields: Mapping[str, Any]) -> Tuple
 
 def _what_a_person_chooses(fields: Mapping[str, Any]) -> Optional[str]:
     """Why a key's create or update is refused by name (W2), or None."""
-    if fields.get(APPROVAL_MODE) is not None:
+    if APPROVAL_MODE in fields:
         return NO_APPROVAL_MODE
     sources = fields.get(SOURCES)
     switch = next((name for name in RESEARCH_SWITCHES if isinstance(sources, Mapping) and name in sources), None)
     return NO_SWITCH.format(switch=switch) if switch else None
+
+
+def _nulled(fields: Mapping[str, Any]) -> Optional[str]:
+    """Why a key's create or update that sends null for a stored setting is refused (``NOT_NULL_FIELDS``), or
+    None."""
+    field = next((name for name in NOT_NULL_FIELDS if name in fields and fields[name] is None), None)
+    return NO_NULL.format(field=field) if field else None
 
 
 def _merged(stored: Any, sent: Any) -> Any:
@@ -155,7 +171,7 @@ def _with_the_plans_sources(plan: Any, fields: Dict[str, Any]) -> Dict[str, Any]
 
 def _create(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Judged:
     fields = plan_fields(params)
-    said = _what_a_person_chooses(fields)
+    said = _what_a_person_chooses(fields) or _nulled(fields)
     if said:
         return failed(said), params
     checked, problem = checked_body(db, workspace_id, fields)
@@ -168,7 +184,7 @@ def _update(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Judged:
     if problem:
         return failed(problem), params
     fields = plan_fields(params)
-    said = _what_a_person_chooses(fields) or (ENDED if plan.status == ENDED_STATUS else None)
+    said = _what_a_person_chooses(fields) or _nulled(fields) or (ENDED if plan.status == ENDED_STATUS else None)
     said = said or (None if fields else NOTHING_TO_CHANGE)
     if said:
         return failed(said), params
@@ -228,11 +244,21 @@ async def key_rule(db: Any, workspace_id: Any, action: str, params: Dict[str, An
         return failed(COULD_NOT_CHECK)
 
 
+def sets_up_research(db: Any, workspace_id: Any) -> bool:
+    """Whether a plan's save in this workspace sets research up (``socials_research_setup.after_plan_save``: a
+    workspace that never had research gets the research Playbook and its weekly timer)."""
+    from services.socials_research_setup import research_installed_at
+
+    workspace, _ = opened(db, workspace_id)
+    return workspace is not None and research_installed_at(workspace.settings) is None
+
+
 def key_waits(db: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> bool:
     """Whether a key's call waits for a person (``key_waits.this_call_waits`` asks only on a key's turn): a change
-    of when or what the plan makes; a resume or an end. A call that cannot be judged waits."""
+    that names a field of when or what the plan makes, or whose save sets research up; a resume or an end. A call
+    that cannot be judged waits."""
     if action == UPDATE:
-        return any(params.get(field) is not None for field in TIMER_FIELDS)
+        return any(field in params for field in TIMER_FIELDS) or sets_up_research(db, workspace_id)
     if action == STATUS:
         return params.get("status") != PAUSED_STATUS
     return True
@@ -267,6 +293,7 @@ def card_targets(db: Any, workspace_id: Any, action: Optional[str], params: Any)
 
 
 __all__ = ["APPROVAL_MODE", "COULD_NOT_CHECK", "CREATE", "DELETE", "ENDED", "MOVE_SLOT", "NOTHING_TO_CHANGE",
-           "NOT_RESEARCHED", "NO_APPROVAL_MODE", "NO_SWITCH", "RESEARCH", "RESEARCH_SWITCHES", "STATUS",
-           "STATUS_UNKNOWN", "TIMER_FIELDS", "UPDATE", "card_targets", "checked_body", "held_to_the_keys_rule",
-           "invalid", "judged", "key_rule", "key_waits", "plan_fields", "save_problem", "the_keys_mark"]
+           "NOT_NULL_FIELDS", "NOT_RESEARCHED", "NO_APPROVAL_MODE", "NO_NULL", "NO_SWITCH", "RESEARCH",
+           "RESEARCH_SWITCHES", "STATUS", "STATUS_UNKNOWN", "TIMER_FIELDS", "UPDATE", "card_targets", "checked_body",
+           "held_to_the_keys_rule", "invalid", "judged", "key_rule", "key_waits", "plan_fields", "save_problem",
+           "sets_up_research", "the_keys_mark"]

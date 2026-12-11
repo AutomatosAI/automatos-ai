@@ -105,15 +105,17 @@ async def list_social_plans(db: Any, workspace_id: Any, params: Dict[str, Any]) 
 async def get_social_plan(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The plan as its research needs it: goal, audience, dates, cadence, sources, the bank's topics (each with its
     id, so a topic can be changed or deleted by id: ``social_plan_key_view.bank_row``) and the workspace's history
-    (PRD-251C C5): what it already posted, so nothing repeats."""
+    (PRD-251C C5): what it already posted, so nothing repeats. The plan is read as the list reads it
+    (``plan_for_this_turn``): a key's sources by their documented names."""
     from modules.documents.brand_style import style_prompt
     from modules.socials import history, topics
-    from modules.tools.discovery.social_plan_key_view import bank_row
+    from modules.tools.discovery.social_plan_key_view import bank_row, plan_for_this_turn
 
     workspace, plan, refusal = _opened_plan(db, workspace_id, params)
     if refusal is not None:
         return refusal
-    plan_view = {key: plan.to_dict()[key] for key in PLAN_KEYS}
+    read = plan_for_this_turn(plan.to_dict())
+    plan_view = {key: read[key] for key in PLAN_KEYS}
     # 19 Nov 2026: "facts" says which unused topics research must give facts (topics.give_facts).
     bank = [bank_row(topic) for topic in topics.list_topics(db, plan)]
     return {

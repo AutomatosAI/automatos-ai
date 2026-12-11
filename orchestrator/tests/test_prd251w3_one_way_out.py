@@ -158,23 +158,43 @@ def test_no_socials_agent_tool_publishes_schedules_or_approves():
     from api import socials as socials_api
     from modules.tools.discovery import handlers_socials
     from modules.tools.discovery.action_registry import get_action_registry
+    from modules.tools.discovery.platform_executor import PlatformActionExecutor
+    from tests.helpers_prd299_w4_socials_actions import WAVE_4_TOOLS, imported_modules, wave_4_modules
 
     tools = {a.name: a for a in get_action_registry().get_all() if a.category == "socials"}
+    wave_4 = {
+        "platform_list_social_plans", "platform_get_social_plan_insights",  # PRD-299 Wave 4: reads; send nothing out
+        "platform_create_social_plan", "platform_update_social_plan",  # PRD-299 Wave 4: a plan makes drafts only
+        "platform_set_social_plan_status",  # PRD-299 Wave 4: a plan paused, resumed or ended; sends nothing out
+        "platform_delete_social_plan",  # PRD-299 Wave 4: a plan and its bank deleted; sends nothing out
+        "platform_run_social_plan_research",  # PRD-299 Wave 4: research adds bank topics; sends nothing out
+        "platform_move_social_plan_slot",  # PRD-299 Wave 4: a plan's empty slot moved; sends nothing out
+        "platform_update_social_topic", "platform_delete_social_topic",  # PRD-299 Wave 4: the bank only
+        "platform_list_social_campaigns", "platform_get_social_campaign",  # PRD-299 Wave 4: reads; send nothing out
+        "platform_create_social_campaign", "platform_update_social_campaign",  # PRD-299 Wave 4: a named set of posts
+        "platform_set_social_post_campaign",  # PRD-299 Wave 4: a post in or out of a campaign; sends nothing out
+        "platform_list_social_music", "platform_list_social_voice_examples",  # PRD-299 Wave 4: reads; send nothing out
+        "platform_search_social_sources",  # PRD-299 Wave 4: a search for sources; sends nothing out
+        "platform_set_social_post_photo",  # PRD-299 Wave 4: a Library picture in a photo spot; sends nothing out
+        "platform_delete_social_post",  # PRD-299 Wave 4: a post that never went out deleted; sends nothing out
+    }
     assert set(tools) == {
         "platform_create_social_post", "platform_update_social_post", "platform_submit_social_post",
         "platform_get_social_post", "platform_list_social_posts",
         "platform_get_social_plan", "platform_add_social_topics",  # PRD-251B (US-B204): the bank only
         "platform_get_social_history",  # PRD-251C (US-C103): a read of what went out
         "platform_get_social_plan_slots",  # P256-FIX-SOC-5: a read of a plan's slots
-    }
+    } | wave_4
+    assert wave_4 == set(WAVE_4_TOOLS)
     for action in tools.values():
         assert not re.search(r"approv|schedul|publish", action.name, re.IGNORECASE)
-    # The handlers, and the flows they share with the routes, never reach the way out.
-    code = inspect.getsource(handlers_socials)
+    # The handlers, and the flows they share with the routes, never reach the way out; nor does the module of each
+    # PRD-299 Wave 4 action's handler.
+    modules = [handlers_socials, *wave_4_modules(PlatformActionExecutor(MagicMock(), None)._handlers)]
+    code = "".join(inspect.getsource(module) for module in modules)
     for flow in (socials_api.create_post, socials_api.edit_post, socials_api.submit_post, socials_api.render_post):
         code += inspect.getsource(flow)
-    imported = {node.module for node in ast.walk(ast.parse(inspect.getsource(handlers_socials)))
-                if isinstance(node, ast.ImportFrom) and node.module}
+    imported = set().union(*(imported_modules(module) for module in modules))
     assert not {m for m in imported if WAY_OUT.search(m)}
     names = {n.id for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Name)} | {
         n.attr for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Attribute)
