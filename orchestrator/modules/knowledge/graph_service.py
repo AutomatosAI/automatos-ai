@@ -56,6 +56,7 @@ from config import config
 from core.graph_storage import DbWorkspaceClient
 from core.llm.manager import get_system_setting
 from core.utils.background_tasks import on_the_event_loop
+from modules.knowledge.community_labels import with_hand_set_labels
 from modules.knowledge.graph_direction import edge_payload, oriented_pairs
 from modules.knowledge.graph_provenance import SOURCE_DOC_ATTR, prune_document_facts, stamp_source_document
 from modules.knowledge.leiden_partition import cluster  # graphify's, Leiden on graspologic-native
@@ -797,10 +798,8 @@ class GraphifyService:
         title: str,
         summary: Optional[str] = None,
     ) -> bool:
-        """Persist a user-edited community title/summary into communities.json
-        (PRD-165 S3 — labels are editable, and the ``edited`` flag stops the
-        next build's LLM titling from clobbering a hand-set label). Returns
-        False if the community or the communities file is missing."""
+        """Persist a hand-set title/summary into communities.json (PRD-165 S3); ``edited`` makes each rebuild carry it
+        over (community_labels). The caller checks the text (label_text_refusal). False if the community is missing."""
         ws = DbWorkspaceClient(str(workspace_id))
         result = await ws.read_file(_COMMUNITIES_JSON_PATH)
         if not result.get("success") or not result.get("content"):
@@ -1115,8 +1114,9 @@ class GraphifyService:
         graph_data = self._annotate_export_nodes(graph_data, communities)
         await self._write_json(ws, _GRAPH_JSON_PATH, graph_data)
 
-        # communities.json
-        community_data = self._format_communities(communities, community_reports)
+        # communities.json, with each label a person set carried over (community_labels)
+        community_data = await with_hand_set_labels(
+            ws, _COMMUNITIES_JSON_PATH, self._format_communities(communities, community_reports))
         await self._write_json(ws, _COMMUNITIES_JSON_PATH, community_data)
 
         # graph.html — use graphify's to_html (writes to temp file, then upload)
