@@ -419,8 +419,9 @@ WRITES_TASKS = (
     "platform_update_task",
     "platform_update_task_status",
 )
+# platform_assign_plugin_to_agent is held back: a plugin brings commands, hooks, agents and skills with scripts,
+# which widen what an agent may run (rule W2: never the owner's settings). It keeps its scope in SCOPE_OF.
 WRITES_AGENTS = (
-    "platform_assign_plugin_to_agent",
     "platform_assign_skill_to_agent",
     "platform_configure_agent_heartbeat",
     "platform_create_agent",

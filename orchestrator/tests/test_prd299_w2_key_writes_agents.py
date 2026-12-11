@@ -22,6 +22,7 @@ tests/test_prd299_w2_key_writes_agents_handlers.py.
 """
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 import pytest
@@ -33,6 +34,8 @@ from tests.helpers_prd299_agents import PERSONA, READ, WRITE, add_skill, agent_r
 NAMED = "SELECT count(*) FROM agents WHERE workspace_id = CAST(:w AS uuid) AND name = :n"
 SKILLS_OF = "SELECT count(*) FROM agent_skills WHERE agent_id = :a AND skill_id = :s"
 NO_SUCH_AGENT = 2_147_480_000
+PLUGIN = "platform_assign_plugin_to_agent"
+A_KEY = "sdk:00000000-0000-4000-8000-000000000299"
 
 
 @pytest.fixture(scope="module")
@@ -203,13 +206,29 @@ def test_a_skill_that_is_instructions_alone_is_a_keys_to_give_and_take_and_one_t
 
 
 def test_a_plugin_is_never_a_keys_to_give(kitchen):
+    """Held back: no key is offered it (not listed, no tool by its name, refused through run_action), and
+    its handler refuses on a key's turn all the same."""
+    from core.security.server_key_actions import OFFERED
+    from core.security.surface import SERVER_KEY, turn_surface
     from modules.tools.discovery.agent_key_writes import PLUGIN_HELD
+    from modules.tools.discovery.handlers_assignments import assign_plugin_to_agent
+    from services.mcp_server.caller import UNKNOWN_TOOL
+    from tests.helpers_prd299 import list_tools
 
-    baker = kitchen["ids"]["baker"]
-    said = _refused(kitchen, "platform_assign_plugin_to_agent", {"agent_id": baker, "plugin_slug": "kitchen-tools"})
-    assert said == PLUGIN_HELD
-    assert count(kitchen["new_session"], "SELECT count(*) FROM agent_assigned_plugins WHERE agent_id = :a",
-                 a=baker) == 0
+    new_session, baker = kitchen["new_session"], kitchen["ids"]["baker"]
+    arguments = {"agent_id": baker, "plugin_slug": "kitchen-tools"}
+    assert PLUGIN not in OFFERED
+    assert PLUGIN not in {tool["name"] for tool in list_tools(kitchen["client"], kitchen["key"], list_all=True)}
+    assert _refused(kitchen, PLUGIN, arguments) == UNKNOWN_TOOL
+    assert _refused(kitchen, "run_action", {"action": PLUGIN, "params": arguments}) == SERVER_KEY_REFUSAL
+    s = new_session()
+    try:
+        with turn_surface(SERVER_KEY, WRITE, key=A_KEY):
+            held = asyncio.run(assign_plugin_to_agent(s, UUID(kitchen["ws"]), arguments))
+    finally:
+        s.close()
+    assert (held["success"], held["error"]) == (False, PLUGIN_HELD)
+    assert count(new_session, "SELECT count(*) FROM agent_assigned_plugins WHERE agent_id = :a", a=baker) == 0
 
 
 def test_the_read_scope_alone_opens_no_write(kitchen):
