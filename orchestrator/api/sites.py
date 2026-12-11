@@ -40,6 +40,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.sites import SITE_TYPES
 from modules.policy.ai_disclosure import AIDisclosureRejected, touches_disclosure, validate_settings
+from modules.tools.discovery.site_key_writes import SITE_EXISTS  # the Sites action's sentence, one copy
 from services.callback import new_request_id
 from services.destinations.base import CallbackPayload
 from services.destinations.callback_checks import CallbackDestinationsRefused, check_callback_settings
@@ -59,10 +60,6 @@ from services.sites import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/sites", tags=["sites"])
-
-# A second Site of one type with one store id (``uq_sites_workspace_type_external``): the caller's to change.
-SITE_EXISTS = "A Site of this type with this store id is already in the workspace. Nothing was created."
-
 
 # ---------------------------------------------------------------------------
 # Request/response shapes — never expose ``secrets``
@@ -140,7 +137,7 @@ def create_site_route(
             settings=body.settings,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=SITE_EXISTS) from exc
@@ -177,7 +174,7 @@ def patch_site_meta_route(
             status=body.status,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if site is None:
         raise HTTPException(status_code=404, detail="Site not found")
     return public_site_dict(site)

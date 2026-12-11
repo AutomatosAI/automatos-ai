@@ -82,3 +82,11 @@ def test_a_failed_shopify_heal_rolls_the_session_back_and_the_list_still_answers
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"sites": []}
     assert session.rollbacks == 1
+
+
+def test_the_route_answers_the_sites_actions_own_sentence():
+    """One copy of the sentence: the route's 409 reads the one the Sites action answers."""
+    import api.sites as sites_mod
+    from modules.tools.discovery import site_key_writes
+
+    assert sites_mod.SITE_EXISTS is site_key_writes.SITE_EXISTS
