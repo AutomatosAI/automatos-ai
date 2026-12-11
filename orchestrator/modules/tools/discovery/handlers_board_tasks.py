@@ -15,6 +15,7 @@ from services import ticket_redo
 from modules.tools.discovery.card_files import with_its_files
 from services.ticket_refs import by_ticket_number
 from services.ticket_numbers import NOT_A_CARD_ID, card_id
+from modules.tools.discovery.ticket_id_reads import moved_ticket_or_refusal, ticket_id_or_refusal
 from modules.tools.discovery.ticket_changes import ASSIGN, EDIT, STATUS, guarded_and_recorded
 from modules.tools.discovery.ticket_cancel import stops_what_it_cancels
 from modules.tools.discovery.ticket_run_now import redo_keeps_the_correction
@@ -544,14 +545,12 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     from core.models.core import BoardTask
     from api.board_tasks import VALID_PRIORITIES, VALID_REVIEW_MODES, MAX_TASK_NOTE_CHARS, board_review_mode
 
-    task_id = params.get("task_id")
-    if not task_id:
-        return {"success": False, "error": "task_id is required"}
-    if card_id(task_id) is None:
-        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
+    task_id, refused = ticket_id_or_refusal(params)
+    if refused:
+        return refused
 
     task = db.query(BoardTask).filter(
-        BoardTask.id == card_id(task_id),
+        BoardTask.id == task_id,
         BoardTask.workspace_id == workspace_id,
     ).first()
     if not task:
@@ -635,13 +634,10 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
     if task_ids is not None and task_ids != []:
         return await _update_many_board_task_statuses(db, workspace_id, params, task_ids)
 
-    task_id = params.get("task_id")
+    task_id, refused = moved_ticket_or_refusal(params)
+    if refused:
+        return refused
     new_status = params.get("status")
-    if not task_id or not new_status:
-        return {"success": False, "error": "task_id (or task_ids) and status are required"}
-    if card_id(task_id) is None:
-        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
-    task_id = card_id(task_id)
 
     # PRD-227 US-001: agent-side vocabulary reaches parity with the HTTP path by
     # reusing its VALID_STATUSES set — so 'blocked'/'failed' are accepted and any
