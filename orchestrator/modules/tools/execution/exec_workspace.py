@@ -364,8 +364,9 @@ async def execute_gated_workspace_action(
     """F179 (B): how every workspace tool is dispatched, by its own name or a file
     tool's (exec_file_ops): it clears the gates its definition declares, then runs.
     PRD-289 §5.6: in a room's turn none runs (``room_reads.kept_off_the_workspace``).
-    PRD-299 Wave 3: on a server key's turn the call meets its rule first, and runs as
-    the key's (``workspace_key_turn``); every other turn is unchanged."""
+    PRD-299 Wave 3: on a server key's turn the call meets its rule first, runs as
+    the key's, and its yes is single use whatever the run answered
+    (``workspace_key_turn``); every other turn is unchanged."""
     from modules.tools.discovery.room_reads import kept_off_the_workspace
     from modules.tools.execution.workspace_key_turn import (as_the_key_reads, as_the_key_runs,
                                                             refused_before_the_gate)
@@ -398,9 +399,9 @@ async def execute_gated_workspace_action(
     if not isinstance(cleared, Cleared):
         return cleared
     result = await run()
-    from modules.tools.execution.tool_grants import give_back_unused
+    from modules.tools.execution.workspace_key_turn import give_back_unless_a_keys
 
-    give_back_unused(db, cleared.approved_via_grant_id, result)
+    give_back_unless_a_keys(db, cleared.approved_via_grant_id, result)
     return marked(result, cleared)
 
 

@@ -184,6 +184,13 @@ def _reserve_session_slot(
     return row
 
 
+def _owned_by_the_agent(row: SandboxSession, agent_id: Optional[int]) -> None:
+    """Raise when ``agent_id`` names an agent and the session is another agent's: an agent acts only on its
+    own sessions. No agent named (a person's route, the reaper) passes."""
+    if row.agent_id is not None and agent_id is not None and int(row.agent_id) != int(agent_id):
+        raise SandboxPolicyError("Sandbox session belongs to another agent.")
+
+
 def _load_active_session(
     db: Session,
     workspace_id: UUID,
@@ -202,8 +209,7 @@ def _load_active_session(
     )
     if row is None or row.status != STATUS_ACTIVE:
         raise SandboxError("Sandbox session is missing or no longer active.")
-    if row.agent_id is not None and agent_id is not None and int(row.agent_id) != int(agent_id):
-        raise SandboxPolicyError("Sandbox session belongs to another agent.")
+    _owned_by_the_agent(row, agent_id)
     if _as_utc(row.expires_at) <= datetime.now(timezone.utc):
         raise SandboxError("Sandbox session has expired.")
     return row
@@ -507,11 +513,15 @@ class SandboxManager:
         include_inactive: bool = False,
         statuses: Optional[Sequence[str]] = None,
         limit: int = 25,
+        user_id: Optional[str] = None,
     ) -> list[SandboxSession]:
-        """List sandbox sessions in a workspace (active/provisioning by default)."""
+        """List sandbox sessions in a workspace (active/provisioning by default); with ``user_id``, only the
+        sessions recorded for it (PRD-299: a server key lists only the sessions its own create recorded)."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         cap = max(1, min(int(limit), 100))
         q = db.query(SandboxSession).filter(SandboxSession.workspace_id == ws_uuid)
+        if user_id is not None:
+            q = q.filter(SandboxSession.user_id == user_id)
         if statuses is not None:
             q = q.filter(SandboxSession.status.in_(tuple(statuses)))
         elif not include_inactive:
@@ -527,8 +537,11 @@ class SandboxManager:
         workspace_id: Any,
         session_id: str,
         final_status: str = STATUS_DESTROYED,
+        agent_id: Optional[int] = None,
     ) -> bool:
-        """Idempotently destroy sandbox container/pod and immediately revoke ``gtok_*`` grants."""
+        """Idempotently destroy sandbox container/pod and immediately revoke ``gtok_*`` grants. With
+        ``agent_id`` (an agent's call), a session another agent made is refused as exec, read and sync refuse
+        it (``_owned_by_the_agent``), before anything is revoked or stopped."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         try:
             sid = UUID(str(session_id))
@@ -541,6 +554,7 @@ class SandboxManager:
         )
         if row is None:
             return False
+        _owned_by_the_agent(row, agent_id)
         revoke_session_grants(db, str(row.id))
         if row.status in (STATUS_DESTROYED, STATUS_EXPIRED):
             return False

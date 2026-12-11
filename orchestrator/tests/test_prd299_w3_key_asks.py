@@ -273,12 +273,15 @@ def test_an_agents_question_is_unchanged(board, new_session):
 
 
 def _answered(new_session, ws, words):
-    """A person answers the workspace's open question, as the answer route records it."""
+    """A person answers the workspace's open question, as the answer route records it
+    (``answer_pending_grant``: the answer and when, no granted_at)."""
+    from core.services.approval_grants import answer_pending_grant
+
     s = new_session()
     try:
-        s.execute(text("UPDATE approval_grants SET status = 'granted', answer_text = :t, answered_by = 'user:7', "
-                       "answered_at = now(), granted_at = now(), granted_by = 'user:7' "
-                       "WHERE workspace_id = CAST(:w AS uuid) AND kind = 'question'"), {"t": words, "w": ws})
+        grant_id = s.execute(text("SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid) "
+                                  "AND kind = 'question'"), {"w": ws}).scalar()
+        assert answer_pending_grant(s, grant_id, answer_text=words, answered_by="user:7")
         s.commit()
     finally:
         s.close()
@@ -300,6 +303,7 @@ def test_a_key_reads_its_own_question_and_then_the_answer_never_who_gave_it(boar
     one = _approvals(board, board.key, "get_approval", approval_id=listed["id"])["approval"]
     assert one["status"] == "approved" and one["answer"]["text"] == "Acme, on the usual terms"
     assert one["answer"]["answered_at"] and set(one["answer"]) == {"text", "answered_at"}
+    assert one["decided_at"] == one["answer"]["answered_at"]  # decided when it was answered
     assert "user:7" not in json.dumps(one)  # never who answered
     assert [row["id"] for row in _approvals(board, board.key, "list_approvals", status="approved")["approvals"]] == [
         listed["id"]]

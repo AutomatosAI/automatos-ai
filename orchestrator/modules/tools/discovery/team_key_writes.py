@@ -7,14 +7,16 @@ server key's turn:
 
 - **Nobody is asked about a call the handler would refuse** (``key_rule``, which
   ``modules.tools.execution.key_pre_ask`` puts the call to before any approval): the call names a member by
-  ``member_id`` (a whole number), the member is an active member of the key's workspace, and is not its owner.
+  ``member_id`` (a whole number: an int, never a bool, or a text of digits; ``7.9`` or ``"7.0"`` is refused,
+  never read as member 7), the member is an active member of the key's workspace, and the people service
+  (``core.auth.people.member_to_remove``, the Team page's rule) lets the membership end: never the owner's.
   A refusal is answered in the handler's own sentences, and a member of another workspace, or one who has
   already left, answers exactly as one that does not exist. The handler keeps the same rule for the run after
   the yes (``removes_as_the_key``), since the world may have changed.
 - **The card names the member** (``member_targets``): their name and role, never their email.
 - **The removal is recorded as the key's**: the audit row (``recorded_as_the_key``) names the key
   (``server_key_principal``: ``sdk:<key id>``) as who asked, with no person as its user, where every other
-  turn records the workspace's owner.
+  turn records the person the call is made for (the driving user the executor stamps), else the owner.
 - **What it changes is this workspace's member list.** ``DELETE /api/workspaces/{id}/team/members/{id}`` also
   takes the person out of the sign-in provider's organisation, from the signed-in caller's organisation; a key
   has no such caller, and no shared function does it for a workspace, so the granted run does not: its answer
@@ -40,13 +42,11 @@ Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 REMOVE_MEMBER = "platform_remove_member"
 MEMBER_PARAM = "member_id"
 MEMBER_NOUN = "member"
-OWNER_ROLE = "owner"
-# The handler's own sentences (handlers_members.remove_member), the rule's too.
+# The handler's own sentences (handlers_members.remove_member), the rule's too. The people service's refusal
+# (the owner's membership never ends) is answered in its own sentence (``removal_refusal``).
 MEMBER_ID_REQUIRED = "member_id is required"
 NOT_A_NUMBER = "member_id must be an integer, got {said!r}"
 MEMBER_NOT_FOUND = "Member not found in this workspace"
-OWNER_NOT_REMOVABLE = "Cannot remove the workspace owner"
-HANDLER_SENTENCES = frozenset({MEMBER_ID_REQUIRED, MEMBER_NOT_FOUND, OWNER_NOT_REMOVABLE})
 RULE_UNREAD = "The member could not be looked up just now, so nobody was asked. Try again later."
 REMOVE_FAILED = "The member could not be removed just now. Try again later."
 REMOVED_HERE = ("The member was removed from this workspace's member list. Their sign-in account and any "
@@ -72,13 +72,15 @@ def _workspace(workspace_id: Any) -> UUID:
 
 
 def member_number(said: Any) -> Optional[int]:
-    """The membership id ``said`` names: a whole number (or its digits); None for anything else."""
+    """The membership id ``said`` names: an int (never a bool) or a text of digits; None for anything else
+    (a fraction, or a whole number written as one, is never read as a member)."""
     if isinstance(said, bool):
         return None
-    try:
+    if isinstance(said, int):
+        return said
+    if isinstance(said, str) and said.isascii() and said.isdigit():
         return int(said)
-    except (TypeError, ValueError):
-        return None
+    return None
 
 
 def active_member(db: Session, workspace_id: Any, member_id: int) -> Any:
@@ -93,6 +95,21 @@ def active_member(db: Session, workspace_id: Any, member_id: int) -> Any:
     ).first()
 
 
+def removal_refusal(db: Session, workspace_id: Any, member_id: int) -> Optional[str]:
+    """Why the people service would not end the membership ``member_id`` (``core.auth.people``, the rule the
+    Team page's removal keeps: never the owner's, never another workspace's), in its sentence; None when it
+    may end."""
+    from core.auth import people
+
+    try:
+        people.member_to_remove(db, _workspace(workspace_id), member_id)
+    except people.MemberNotFound:
+        return MEMBER_NOT_FOUND
+    except people.MembershipRefused as refused:
+        return str(refused)
+    return None
+
+
 def member_refusal(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Optional[str]:
     """Why a key's removal is refused, in the handler's own sentences; None when it may go on."""
     said = params.get(MEMBER_PARAM)
@@ -101,10 +118,9 @@ def member_refusal(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Op
     number = member_number(said)
     if number is None:
         return NOT_A_NUMBER.format(said=said)
-    member = active_member(db, workspace_id, number)
-    if member is None:
+    if active_member(db, workspace_id, number) is None:
         return MEMBER_NOT_FOUND
-    return OWNER_NOT_REMOVABLE if member.role == OWNER_ROLE else None
+    return removal_refusal(db, workspace_id, number)
 
 
 async def key_rule(db: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -126,7 +142,14 @@ def answer_as_a_key_reads(answer: Dict[str, Any]) -> Dict[str, Any]:
     if answer.get("success"):
         return {"success": True, "member_id": answer.get(MEMBER_PARAM), "message": REMOVED_HERE}
     error = answer.get("error")
-    return _failed(error if error in HANDLER_SENTENCES else REMOVE_FAILED)
+    return _failed(error if error in handler_sentences() else REMOVE_FAILED)
+
+
+def handler_sentences() -> frozenset:
+    """The refusals the handler words itself, and so a key reads as they are."""
+    from core.auth.people import OWNER_NOT_REMOVABLE_MESSAGE
+
+    return frozenset({MEMBER_ID_REQUIRED, MEMBER_NOT_FOUND, OWNER_NOT_REMOVABLE_MESSAGE})
 
 
 def removes_as_the_key(handler: Handler) -> Handler:
@@ -194,7 +217,7 @@ def member_targets(db: Session, workspace_id: Any, params: Any, action: Optional
     return [Target(MEMBER_PARAM, member.id, MEMBER_NOUN, called or None)]
 
 
-__all__ = ["HANDLER_SENTENCES", "KEY_ACTOR", "MEMBER_ID_REQUIRED", "MEMBER_NOT_FOUND", "NOT_A_NUMBER",
-           "OWNER_NOT_REMOVABLE", "REMOVED_HERE", "REMOVE_FAILED", "RULE_UNREAD", "active_member",
-           "answer_as_a_key_reads", "key_rule", "member_number", "member_refusal", "member_targets",
-           "recorded_as_the_key", "removes_as_the_key"]
+__all__ = ["KEY_ACTOR", "MEMBER_ID_REQUIRED", "MEMBER_NOT_FOUND", "NOT_A_NUMBER", "REMOVED_HERE", "REMOVE_FAILED",
+           "RULE_UNREAD", "active_member", "answer_as_a_key_reads", "handler_sentences", "key_rule",
+           "member_number", "member_refusal", "member_targets", "recorded_as_the_key", "removal_refusal",
+           "removes_as_the_key"]

@@ -17,7 +17,10 @@ turn:
   they are not even read for a key without that scope (``reads_linked_files``); for one with it, each file is
   given without its path. The report's own file path is never given.
 - **A stored failure's text reads as one fixed sentence**: the workspace worker's answer when the report's
-  text could not be read (``CONTENT_UNREAD``), and a failed listing (``REPORTS_UNREAD``).
+  text could not be read (``CONTENT_UNREAD``), and a failed listing (``REPORTS_UNREAD``). A failed run's
+  summary reads as ``FAILED_TEXT`` (``summary_failed``): the platform builds a failed ticket's summary from
+  its stored error, and a heartbeat's from the first check that is not ``error``, which can be a failed
+  ``llm_error`` or ``exec_error``.
 
 Only the key's own workspace's reports are read (the handlers' queries hold it). Every other turn reads as
 before.
@@ -30,7 +33,7 @@ from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 from sqlalchemy.orm import Session
 
 from core.auth.scopes import AGENTS_READ, DELIVERABLES_READ
-from modules.tools.discovery.report_key_text import agent_unnamed, summary_without_cost, without_figures
+from modules.tools.discovery.report_key_text import FAILED_TEXT, agent_unnamed, summary_without_cost, without_figures
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
@@ -48,6 +51,13 @@ NAME_NEEDS_AGENTS = ("A key that does not hold agents:read names an agent by its
                      "Use agent_id.")
 REPORTS_UNREAD = "The reports could not be read just now. Try again later."
 CONTENT_UNREAD = "The report's text could not be read."
+# A report whose run failed (services.task_report, services.heartbeat_report, services.playbook_report and
+# the orchestrator's heartbeat in services.heartbeat_service all file a failed run as critical).
+FAILED_STATUS = "critical"
+# A heartbeat's report is filed as warning only for a tick that ended in error.
+HEARTBEAT_TRIGGER, HEARTBEAT_FAILED_STATUS = "heartbeat", "warning"
+# How the heartbeat service words a failed check, the words a heartbeat's summary can be built from.
+FAILED_SUMMARY_STARTS = ("LLM unavailable:", "Agent execution failed:")
 
 
 def _server_key_turn() -> bool:
@@ -77,11 +87,30 @@ def filter_refusal(params: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+def _trigger(record: Mapping[str, Any]) -> Any:
+    """What filed the report: a row's ``trigger``, or the report's metrics' one."""
+    metrics = record.get("metrics") if isinstance(record.get("metrics"), Mapping) else {}
+    return record.get("trigger") or metrics.get("trigger")
+
+
+def summary_failed(record: Mapping[str, Any]) -> bool:
+    """Whether a report's summary can be a failed run's stored words: the report says its run failed, it is
+    a heartbeat's filed for a tick that ended in error, or it opens as the heartbeat words a failed check."""
+    if record.get("status") == FAILED_STATUS:
+        return True
+    if str(record.get("summary") or "").startswith(FAILED_SUMMARY_STARTS):
+        return True
+    return _trigger(record) == HEARTBEAT_TRIGGER and record.get("status") == HEARTBEAT_FAILED_STATUS
+
+
 def _words_seen(record: Mapping[str, Any], field: str) -> Any:
-    """A report's title or summary as a key reads it: its agent unnamed without agents:read, no cost."""
+    """A report's title or summary as a key reads it: a failed run's summary as ``FAILED_TEXT``, its agent
+    unnamed without agents:read, no cost."""
     value = record.get(field)
     if not isinstance(value, str):
         return value
+    if field == "summary" and summary_failed(record):
+        return FAILED_TEXT
     if not _reads(AGENTS_READ):
         value = agent_unnamed(value, record.get(AGENT_NAME), record.get("agent_id"))
     return summary_without_cost(value) if field == "summary" else value
@@ -168,4 +197,4 @@ reads_the_latest_as_a_key = _read_as_a_key(latest_as_a_key_reads)
 __all__ = ["CONTENT_UNREAD", "FILE_FIELDS", "METRIC_FIELDS", "NAME_NEEDS_AGENTS", "NO_MODEL_FILTER",
            "REPORTS_UNREAD", "REPORT_FIELDS", "ROW_FIELDS", "browse_as_a_key_reads", "browses_as_a_key_reads",
            "filter_refusal", "latest_as_a_key_reads", "reads_linked_files", "reads_the_latest_as_a_key",
-           "report_as_a_key_reads"]
+           "report_as_a_key_reads", "summary_failed"]

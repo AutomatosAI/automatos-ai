@@ -19,7 +19,10 @@ the gate cleared it on a person's yes (``approved_via_grant_id``); anything else
 
 The card names what will run (``card_subject``): for a create the ticket, image, repository, branch prefix,
 whether a git connection that can push is bound, the egress and the time limit; for an exec the session and
-the whole command; for a sync, a read and a destroy the session (and the paths read).
+the whole command; for a sync, a read and a destroy the session (and the refs, or the paths read); for a list,
+that it lists the sessions this key started. Every value the key sent is shown quoted, as Python quotes it
+(``repr``) or as a shell would (``shlex.join``). A card that cannot be written refuses the call with a plain
+sentence (``CARD_UNWRITTEN``): nobody is asked about a call whose card does not say what will run.
 """
 from __future__ import annotations
 
@@ -34,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_EGRESS = "proxy_only"
 DEFAULT_BASE_REF = "main"
+CARD_UNWRITTEN = ("The approval card for this sandbox call could not be written, so nothing was asked. "
+                  "Try again later.")
 
 
 def _create_card(params: Mapping[str, Any]) -> str:
@@ -47,9 +52,10 @@ def _create_card(params: Mapping[str, Any]) -> str:
                else "a git connection that can only read is bound")
     else:
         git = "no git connection is bound"
-    return (f" for ticket {task}: a new coding sandbox from image {params.get('image_ref')!r}, "
-            f"repository {repo or 'none'}, branch prefix {validate_branch_prefix(task)}, {git}, "
-            f"egress {params.get('egress_mode') or DEFAULT_EGRESS}, "
+    where = repr(repo) if repo else "none"
+    return (f" for ticket {task!r}: a new coding sandbox from image {params.get('image_ref')!r}, "
+            f"repository {where}, branch prefix {validate_branch_prefix(task)!r}, {git}, "
+            f"egress {params.get('egress_mode') or DEFAULT_EGRESS!r}, "
             f"time limit {effective_ttl_seconds(params.get('ttl_seconds'))} seconds")
 
 
@@ -57,30 +63,30 @@ def _exec_card(params: Mapping[str, Any]) -> str:
     from services.sandbox.protocol import DEFAULT_EXEC_TIMEOUT_S, MAX_EXEC_TIMEOUT_S
 
     timeout = max(1, min(int(params.get("timeout_s") or DEFAULT_EXEC_TIMEOUT_S), MAX_EXEC_TIMEOUT_S))
-    where = f", in {params['cwd']}" if params.get("cwd") else ""
-    return (f" in sandbox session {params['session_id']}: the command {shlex.join(params['argv'])}{where}, "
+    where = f", in {params['cwd']!r}" if params.get("cwd") else ""
+    return (f" in sandbox session {params['session_id']!r}: the command {shlex.join(params['argv'])}{where}, "
             f"time limit {timeout} seconds")
 
 
 def _sync_card(params: Mapping[str, Any]) -> str:
-    branch = params.get("branch_name") or "its work branch"
-    depth = f", depth {params['depth']}" if params.get("depth") is not None else ""
-    return (f" in sandbox session {params['session_id']}: clone its repository from "
-            f"{params.get('base_ref') or DEFAULT_BASE_REF} onto {branch}{depth}")
+    branch = repr(params["branch_name"]) if params.get("branch_name") else "its work branch"
+    depth = f", depth {int(params['depth'])}" if params.get("depth") is not None else ""
+    return (f" in sandbox session {params['session_id']!r}: clone its repository from "
+            f"{params.get('base_ref') or DEFAULT_BASE_REF!r} onto {branch}{depth}")
 
 
 def _read_card(params: Mapping[str, Any]) -> str:
-    return f" from sandbox session {params['session_id']}: {', '.join(params['paths'])}"
+    return f" from sandbox session {params['session_id']!r}: {', '.join(repr(p) for p in params['paths'])}"
 
 
 def _destroy_card(params: Mapping[str, Any]) -> str:
-    return f" of sandbox session {params['session_id']}"
+    return f" of sandbox session {params['session_id']!r}"
 
 
 def _list_card(params: Mapping[str, Any]) -> str:
-    which = "every" if params.get("include_inactive") else "the active"
-    task = f" for task {params['task_id']}" if params.get("task_id") else ""
-    return f" of {which} sandbox sessions of this workspace{task}"
+    which = "every one" if params.get("include_inactive") else "the active ones"
+    task = f" for task {params['task_id']!r}" if params.get("task_id") else ""
+    return f" of the sandbox sessions this key started ({which}){task}"
 
 
 CARDS: Mapping[str, Callable[[Mapping[str, Any]], str]] = {
@@ -93,17 +99,18 @@ CARDS: Mapping[str, Callable[[Mapping[str, Any]], str]] = {
 }
 
 
-def card_subject(action: str, params: Mapping[str, Any]) -> str:
-    """What the card of a key's sandbox call says will run. The call passed its rule, so each parameter is as
-    its action reads it; a card that cannot be written says nothing, and the gate's own line names the call."""
+def card_subject(action: str, params: Mapping[str, Any]) -> Optional[str]:
+    """What the card of a key's sandbox call says will run, or None when it cannot be written (the call is
+    then refused, never asked about with a card that does not say what will run). The call passed its rule,
+    so each parameter is as its action reads it."""
     said = CARDS.get(action)
     if said is None:
         return ""
     try:
         return said(params)
-    except Exception:  # noqa: BLE001 — logged; the card falls back to the gate's own line
+    except Exception:  # noqa: BLE001 — logged; the call is refused with CARD_UNWRITTEN and nothing is asked
         logger.exception("[sandbox-key-gate] could not write the card of %s", action)
-        return ""
+        return None
 
 
 def _not_asked(action: str) -> Dict[str, Any]:
@@ -112,20 +119,21 @@ def _not_asked(action: str) -> Dict[str, Any]:
     return {"success": False, "error": CAP_UNREAD, "tool": action}
 
 
-def _clear(db: Any, workspace_id: Any, action: str, params: Dict[str, Any], caller_context: Any) -> Any:
+def _clear(db: Any, workspace_id: Any, action: str, params: Dict[str, Any], caller_context: Any,
+           card: str) -> Any:
     from modules.tools.discovery.platform_executor import PlatformActionExecutor
 
     ws = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
     context = caller_context if isinstance(caller_context, dict) else None
-    return PlatformActionExecutor(db=db, workspace_id=ws).clear(action, params, context,
-                                                               card_subject=card_subject(action, params))
+    return PlatformActionExecutor(db=db, workspace_id=ws).clear(action, params, context, card_subject=card)
 
 
 async def cleared_for_the_key(db: Any, workspace_id: Any, action: str, params: Dict[str, Any],
                               caller_context: Any) -> Optional[Dict[str, Any]]:
     """On a server key's turn, None when the sandbox call may run: its rule passed it and the platform's gate
     cleared it on a person's yes to exactly this call, on its resume. Otherwise the call's answer: the rule's
-    refusal, the gate's refusal or its ask (the approval it raised), and nothing has run."""
+    refusal, a card that could not be written, the gate's refusal or its ask (the approval it raised), and
+    nothing has run."""
     from modules.tools.execution.key_pre_ask import refused_before_the_ask
 
     refused = await refused_before_the_ask(db, workspace_id, action, params)
@@ -133,8 +141,11 @@ async def cleared_for_the_key(db: Any, workspace_id: Any, action: str, params: D
         return {**refused, "tool": action}
     if db is None or workspace_id is None:
         return _not_asked(action)
+    card = card_subject(action, params)
+    if card is None:
+        return {"success": False, "error": CARD_UNWRITTEN, "tool": action}
     # The gate's reads and the grant it consults or raises are synchronous database work: off the loop.
-    cleared = await run_in_threadpool(_clear, db, workspace_id, action, params, caller_context)
+    cleared = await run_in_threadpool(_clear, db, workspace_id, action, params, caller_context, card)
     if isinstance(cleared, dict):
         return cleared
     if getattr(cleared, "approved_via_grant_id", None) is None:
@@ -144,4 +155,4 @@ async def cleared_for_the_key(db: Any, workspace_id: Any, action: str, params: D
     return None
 
 
-__all__ = ["CARDS", "card_subject", "cleared_for_the_key"]
+__all__ = ["CARDS", "CARD_UNWRITTEN", "card_subject", "cleared_for_the_key"]

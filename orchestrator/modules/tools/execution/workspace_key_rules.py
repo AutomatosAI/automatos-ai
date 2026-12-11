@@ -2,11 +2,14 @@
 
 Every call a key makes on the volume waits for a person (``WAITS_FOR_A_PERSON``), the reads too. Before its
 approval is raised the call is put to the rule here (``key_pre_ask.RULE_HOMES``), so nobody is asked about a
-call that cannot run, and the lane puts it to the same rule again on the run after the yes. The rule is static:
-it reads the call's parameters and the install's settings, never the worker or the database, so it is cheap
-and reads nothing of any workspace.
+call that cannot run, and the lane puts it to the same rule again on the run after the yes. The rule reads the
+call's parameters and the install's settings, never the worker or the database, so it reads nothing of any
+workspace; a web address it names is put to core's outbound address check (``core.security.web_access``),
+which looks the name up, off the event loop and bounded.
 
-What a key's call may name, mirroring what the worker and ``core/workspace_client.py`` accept:
+The rule narrows what a key can ask for; it does not decide what is safe to run. A shell command or git's
+arguments can still say more than the rule reads, so the guard is the person's yes on the card, which shows
+the whole call. What a key's call may name, mirroring what the worker and ``core/workspace_client.py`` accept:
 
 - every parameter the handler requires is there, of the right type and within a bound (the bounds below);
 - a path is relative to the workspace root: never absolute (``/``, ``\\``, ``~`` or a drive), never stepping out
@@ -14,22 +17,27 @@ What a key's call may name, mirroring what the worker and ``core/workspace_clien
   ``workspace_manager.SENSITIVE_NAMES``), and for a read never one the install serves from another workspace's
   folder (``core/local_projects_mount.py``);
 - a command, and git's arguments, are one line and name only paths inside the workspace by the same rule; a
-  command runs no second command inside it (``$(``), git's arguments chain none (``GIT_SHELL_CHARACTERS``),
-  and a clone names an ``https`` address on the internet;
+  command holds none of the characters the shell expands (``SHELL_EXPANSION_CHARACTERS``: a variable, a
+  wildcard, a brace list, an escape or a command inside it), git's arguments chain no other command
+  (``GIT_SHELL_CHARACTERS``) and pass none of git's options that run a program, read or write outside the
+  workspace or change git's own settings (``GIT_REFUSED_OPTIONS``), and a clone names an ``https`` address
+  that core's outbound check lets this install reach;
 - ``workspace_get_public_url`` names an image the handler publishes (by its file type);
 - ``workspace_html_to_png`` draws a page of this workspace (``.html`` or ``.htm``, by its path or its
-  ``file://`` address) or a web page on the internet, never one on this install's own network.
+  ``file://`` address) or a web page that core's outbound check lets this install reach, never one on its own
+  network.
 
 Each refusal is one plain sentence. A rule that fails is logged and refuses (``RULE_UNREAD``).
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import re
 from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 from urllib.parse import unquote, urlparse
+
+from core.security.web_access import resolve_outbound_async
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +68,14 @@ GIT_OPERATIONS = frozenset({"clone", "status", "diff", "add", "commit", "push", 
                             "checkout", "stash", "show", "blame", "fetch"})
 CLONE = "clone"
 GIT_SHELL_CHARACTERS = frozenset(";&|<>$`\n\r\x00")
+# Git options a key's arguments never pass, as a word or the start of one: each runs a program, reads or writes
+# a file outside the workspace, or changes git's own settings.
+GIT_REFUSED_OPTIONS = ("-c", "--config", "--config-env", "--upload-pack", "--receive-pack", "--exec", "--output",
+                       "--no-index", "--git-dir", "--work-tree")
+# What the shell reads in a word before it runs a command: a variable, a wildcard, a brace list, an escape and a
+# command inside it.
+SHELL_EXPANSION_CHARACTERS = frozenset("$*?[\\{}`")
+SHELL_QUOTES = re.compile(r"['\"\\]")  # what the shell drops from a word as it reads it
 ONE_LINE_BREAKERS = ("\n", "\r", "`", "\x00")
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 PAGE_SUFFIXES = (".html", ".htm")
@@ -67,9 +83,7 @@ FILE_SCHEME = "file://"
 WEB_SCHEMES = ("http", "https")
 CLONE_SCHEMES = ("https",)
 WORKSPACE_MOUNT = "/workspaces/{workspace_id}/"
-LOCAL_HOSTS = frozenset({"localhost", "localhost.localdomain"})
-LOCAL_SUFFIXES = (".localhost", ".local", ".internal")
-COMMAND_SUBSTITUTION = "$("
+OUTBOUND_PURPOSE = "fetch"  # the purpose web access reads a page for (handlers_web)
 FILE_ADDRESS = "file:"
 _PARTS = re.compile(r"[\\/]")
 _TOKENS = re.compile(r"[\s;&|<>()'\"=,]+")
@@ -86,17 +100,21 @@ ONE_LINE = "The call's '{name}' must be one line, with no backticks or null char
 WHOLE_NUMBER = "The call's '{name}' must be a whole number from {low:,} to {high:,}."
 TRUE_OR_FALSE = "The call's '{name}' must be true or false."
 COMMAND_PATHS = "The call's '{name}' may name only paths inside the workspace, relative to its root."
-SUBSTITUTION = "A command may not run another command inside it with '$('."
+SHELL_EXPANSION = ("A command may not hold any of the characters $ * ? [ \\ { } or a backtick, which the shell "
+                   "would expand before it runs.")
 NO_FILE_ADDRESSES = "The call's '{name}' may not name a file:// address."
 GIT_OPERATION = "The call's 'operation' must be one of the git operations the workspace runs: {ops}."
 GIT_ONE_COMMAND = "The call's 'args' are git's own, with none of the characters ; & | < > $ that start another command."
+GIT_OPTION = ("The call's 'args' may not pass any of git's options " + ", ".join(GIT_REFUSED_OPTIONS)
+              + ", which run a program, reach outside the workspace or change git's settings.")
 CLONE_ADDRESS = "A clone names the repository's https address on the internet in 'args', with no user name or password."
 NOT_AN_IMAGE = "Only an image is made public: the call's 'path' must end in .png, .jpg, .jpeg, .gif or .webp."
 TOO_LARGE = "The file is too large to write in one call: a write's request is under {limit:,} bytes."
 VIEWPORT = "The call's 'viewport' must be an object with 'w' and 'h', each a whole number from 1 to {high:,}."
 NOT_A_PAGE = "The call's 'url' must be an .html or .htm page of this workspace, or a web page on the internet."
 NOT_THIS_WORKSPACE = "The call's 'url' may name a file:// page of this workspace only."
-LOCAL_ADDRESS = "The call's '{name}' must be an address on the internet, not one on this install's own network."
+LOCAL_ADDRESS = ("The call's '{name}' must be an address on the internet that this install may reach, not one on "
+                 "its own network.")
 WEB_ADDRESS = "The call's '{name}' must be an {schemes} address with a host and no user name or password."
 NOT_AN_OBJECT = "The call's parameters must be an object of named values."
 RULE_UNREAD = "This call could not be checked just now, so nothing was asked. Try again later."
@@ -205,29 +223,18 @@ def _words(text: str, name: str) -> Said:
     return None
 
 
-def _a_local_host(host: str) -> bool:
-    """Whether ``host`` is on this install's own network: a name with no dot (a service's name), a local
-    name, or an address that is not a public one."""
-    host = host.strip("[]").lower()
-    if host in LOCAL_HOSTS or host.endswith(LOCAL_SUFFIXES):
-        return True
-    try:
-        return not ipaddress.ip_address(host).is_global
-    except ValueError:
-        return "." not in host
-
-
 def _web_address(address: str, name: str, schemes: Iterable[str]) -> Said:
-    """An address on the internet, in one of ``schemes``, with a host and no credentials in it."""
+    """The form of an address on the internet: one of ``schemes``, a host and no credentials in it. Where it
+    points is core's outbound check's to say (``address_refusal``)."""
     allowed = tuple(schemes)
     try:
         parsed = urlparse(address)
     except ValueError:
         return WEB_ADDRESS.format(name=name, schemes=" or ".join(allowed))
-    plain =parsed.scheme in allowed and parsed.hostname and not (parsed.username or parsed.password)
+    plain = parsed.scheme in allowed and parsed.hostname and not (parsed.username or parsed.password)
     if not plain or any(ch.isspace() for ch in address):
         return WEB_ADDRESS.format(name=name, schemes=" or ".join(allowed))
-    return LOCAL_ADDRESS.format(name=name) if _a_local_host(parsed.hostname) else None
+    return None
 
 
 def _page_path(inner: str) -> Said:
@@ -266,8 +273,20 @@ def _body_size(params: Mapping[str, Any]) -> Said:
     return TOO_LARGE.format(limit=WORKER_BODY_LIMIT_BYTES) if size >= WORKER_BODY_LIMIT_BYTES else None
 
 
+def _a_refused_option(word: str) -> bool:
+    return word.startswith(GIT_REFUSED_OPTIONS)
+
+
+def _git_options(text: str) -> Said:
+    """None unless a word of git's arguments, read as the shell reads it (its quotes and escapes dropped),
+    is or starts with one of ``GIT_REFUSED_OPTIONS``."""
+    words = _TOKENS.split(SHELL_QUOTES.sub("", text))
+    return GIT_OPTION if any(_a_refused_option(word) for word in words if word) else None
+
+
 def _git_args(operation: Any, args: Any) -> Said:
-    """Git's arguments: a clone's https address; any other operation's words, chaining no other command."""
+    """Git's arguments: a clone's https address; any other operation's words, chaining no other command and
+    passing none of the refused options."""
     text = args.strip() if isinstance(args, str) else ""
     if operation == CLONE:
         return CLONE_ADDRESS if not text or _web_address(text, "args", CLONE_SCHEMES) else None
@@ -275,7 +294,7 @@ def _git_args(operation: Any, args: Any) -> Said:
         return None
     if GIT_SHELL_CHARACTERS & set(text):
         return GIT_ONE_COMMAND
-    return _words(text, "args")
+    return _git_options(text) or _words(text, "args")
 
 
 def _operation(value: Any) -> Said:
@@ -285,8 +304,8 @@ def _operation(value: Any) -> Said:
 
 
 def _command(command: str) -> Said:
-    if COMMAND_SUBSTITUTION in command:
-        return SUBSTITUTION
+    if SHELL_EXPANSION_CHARACTERS & set(command):
+        return SHELL_EXPANSION
     return _words(command, "command")
 
 
@@ -367,10 +386,39 @@ def refusal_of(workspace_id: Any, action: str, params: Any) -> Said:
         return RULE_UNREAD
 
 
+def _web_target(action: str, params: Mapping[str, Any]) -> Optional[tuple]:
+    """The web address a call that passed ``refusal_of`` reaches, with the parameter that names it: a clone's
+    repository, or a page drawn from the web; None for any other call."""
+    if action == GIT and params.get("operation") == CLONE:
+        return str(params.get("args") or "").strip(), "args"
+    if action == HTML_TO_PNG:
+        url = str(params.get("url") or "").strip()
+        scheme = url.split("://", 1)[0].lower() if "://" in url else ""
+        return (url, "url") if scheme in WEB_SCHEMES else None
+    return None
+
+
+async def address_refusal(action: str, params: Mapping[str, Any]) -> Said:
+    """The refusal of a web address this install may not reach, by core's outbound check (the one web access
+    uses: every address the name resolves to is checked, and the operator's deny list applies); None when it
+    may be reached, or the call names none. The check is the address's alone: the web access switch is not
+    read. Fails closed: a check that cannot be made refuses."""
+    target = _web_target(action, params)
+    if target is None:
+        return None
+    address, name = target
+    try:
+        checked = await resolve_outbound_async(address, purpose=OUTBOUND_PURPOSE, enforce_switch=False)
+    except Exception:  # noqa: BLE001 — logged, and the call is refused in a plain sentence
+        logger.exception("[workspace-key-rules] could not check the address of %s for a key; refused", action)
+        return RULE_UNREAD
+    return None if checked.ok else LOCAL_ADDRESS.format(name=name)
+
+
 async def key_rule(db: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """PRD-299 Wave 3: the rule of a server key's call on the workspace's volume (``key_pre_ask.RULE_HOMES``):
     None when it may go on to be asked about, or the refusal that is the call's answer. ``db`` is not read."""
-    said = refusal_of(workspace_id, action, params)
+    said = refusal_of(workspace_id, action, params) or await address_refusal(action, params)
     return {"success": False, "error": said} if said else None
 
 
@@ -386,6 +434,7 @@ def without_hidden_files(result: Any) -> Any:
     return {**result, "matches": kept, "total": len(kept)}
 
 
-__all__ = ["GIT_OPERATIONS", "HIDDEN_NAMES", "MAX_COMMAND_CHARS", "MAX_GIT_ARGS_CHARS", "MAX_PATH_CHARS",
-           "MAX_PATTERN_CHARS", "MAX_URL_CHARS", "RULES", "is_hidden_name", "key_rule", "names_a_hidden_file",
-           "refusal_of", "without_hidden_files"]
+__all__ = ["GIT_OPERATIONS", "GIT_REFUSED_OPTIONS", "HIDDEN_NAMES", "MAX_COMMAND_CHARS", "MAX_GIT_ARGS_CHARS",
+           "MAX_PATH_CHARS", "MAX_PATTERN_CHARS", "MAX_URL_CHARS", "RULES", "SHELL_EXPANSION_CHARACTERS",
+           "address_refusal", "is_hidden_name", "key_rule", "names_a_hidden_file", "refusal_of",
+           "without_hidden_files"]

@@ -376,7 +376,7 @@ _HIERARCHY_TARGETS: Dict[str, tuple[str, Optional[str]]] = {
 # (server-injected _driving_user_id / _driving_super_admin; see execute()).
 _DRIVER_AWARE_ACTIONS = (
     "platform_create_playbook", "platform_resume_context",   # FX-015: on local the person is the viewer
-    "platform_invite_member", "platform_show_key_card",   # PRD-287 US-501: a key card only for who may save a key
+    "platform_invite_member", "platform_remove_member", "platform_show_key_card",   # PRD-287 US-501: a key card only for who may save a key; PRD-299: who a removal is made for
     "platform_set_member_role", "platform_store_memory",   # FX-013: a memory a person said is platform_verified
     "platform_my_actions", "platform_browse_memories", "platform_delete_memory", "platform_search_chat_history",  # N14-3/4, N15-4: the asker's chats, clicks, rules
     "platform_get_task", "platform_search_memory", "platform_get_memory_stats",   # N17-6 (F445): the card's send-backs, on the owner's own turn only; PRD-206 Q7: a private memory too

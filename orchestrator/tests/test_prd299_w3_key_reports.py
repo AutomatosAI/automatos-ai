@@ -13,7 +13,10 @@ linked ticket) and a Playbook's report (its summary with the run's cost), and an
   deliverables:read (and never read without it), without its path; text the worker could not read reads as one
   fixed sentence;
 - another workspace's report never appears; a key without agent_reports:read is refused each action;
-- off a key's turn both answer as before.
+- off a key's turn both answer as before;
+- a failed run's stored words never reach a key: a failed ticket's summary built from its error, a stored
+  error that holds a line shaped like one of the report's own headings, a heartbeat's failed checks and the
+  summary built from one, and the heartbeat's token count.
 
 Stood in for: the workspace worker that holds a report's text (no worker in CI) and the listing of a ticket's
 Deliverables (it reads a view the test database does not build). agent_reports has no SQLAlchemy model, so the
@@ -31,7 +34,8 @@ from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery.report_key_text import FAILED_TEXT
-from modules.tools.discovery.report_key_view import CONTENT_UNREAD, NAME_NEEDS_AGENTS, NO_MODEL_FILTER, ROW_FIELDS
+from modules.tools.discovery.report_key_view import (CONTENT_UNREAD, FAILED_STATUS, NAME_NEEDS_AGENTS, NO_MODEL_FILTER,
+                                                     ROW_FIELDS)
 from tests.helpers_harness_runs import agent_reports_engine
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, \
     tool_text
@@ -67,13 +71,14 @@ def _agent(s, ws, name):
         "'active') RETURNING id"), {"n": name, "w": ws}).scalar()
 
 
-def _report(s, ws, agent, name, title, summary, metrics, minutes_ago, linked=()):
+def _report(s, ws, agent, name, title, summary, metrics, minutes_ago, linked=(), status="ok", path=REPORT_PATH,
+            kind="task"):
     s.execute(text(
         "INSERT INTO agent_reports (workspace_id, agent_id, agent_name, report_type, title, summary, status, "
-        "file_path, metrics, linked_task_ids, created_at) VALUES (CAST(:w AS uuid), :a, :n, 'task', :t, :s, "
-        "'critical', :p, CAST(:m AS jsonb), CAST(:l AS jsonb), now() - make_interval(mins => :ago))"),
-        {"w": ws, "a": agent, "n": name, "t": title, "s": summary, "p": REPORT_PATH, "m": json.dumps(metrics),
-         "l": json.dumps(list(linked)), "ago": minutes_ago})
+        "file_path, metrics, linked_task_ids, created_at) VALUES (CAST(:w AS uuid), :a, :n, :k, :t, :s, "
+        ":st, :p, CAST(:m AS jsonb), CAST(:l AS jsonb), now() - make_interval(mins => :ago))"),
+        {"w": ws, "a": agent, "n": name, "k": kind, "t": title, "s": summary, "st": status, "p": path,
+         "m": json.dumps(metrics), "l": json.dumps(list(linked)), "ago": minutes_ago})
 
 
 def _seed(new_session, ws, other):
@@ -166,10 +171,12 @@ def test_with_agents_read_a_report_names_its_agent(shelf):
 
 
 def test_a_filter_by_model_or_by_an_agents_name_without_agents_read_is_refused(shelf):
-    for params, sentence in (({"model": MODEL}, NO_MODEL_FILTER), ({"agent_name": AGENT}, NAME_NEEDS_AGENTS)):
-        for action in (BROWSE, LATEST):
-            reply = _call(shelf, READ, action, params)
-            assert (reply["isError"], tool_text(reply)) == (True, sentence), (action, params)
+    # model is a filter of browsing alone; platform_get_latest_report takes no model
+    cases = ((BROWSE, {"model": MODEL}, NO_MODEL_FILTER), (BROWSE, {"agent_name": AGENT}, NAME_NEEDS_AGENTS),
+             (LATEST, {"agent_name": AGENT}, NAME_NEEDS_AGENTS))
+    for action, params, sentence in cases:
+        reply = _call(shelf, READ, action, params)
+        assert (reply["isError"], tool_text(reply)) == (True, sentence), (action, params)
 
 
 def test_a_key_without_reports_read_is_refused_each_action(shelf):
@@ -222,7 +229,7 @@ def test_another_workspaces_report_answers_as_none_found(shelf):
 
 def test_with_agents_read_the_latest_report_is_found_by_name_and_names_its_agent(shelf):
     answer, _ = _read(shelf, WITH_AGENTS, LATEST, {"agent_name": AGENT})
-    assert answer["report"]["agent_name"] == AGENT and f"Oven fixed by {AGENT}." in answer["report"]["content"]
+    assert answer["report"]["agent_name"] == AGENT and f"# {AGENT} — Task Report" in answer["report"]["content"]
 
 
 def test_off_a_keys_turn_the_latest_report_answers_as_before(shelf):
@@ -231,3 +238,91 @@ def test_off_a_keys_turn_the_latest_report_answers_as_before(shelf):
     report = _direct(shelf, get_latest_report, {"agent_id": shelf.scout})["report"]
     assert (report["file_path"], report["metrics"]["cost_usd"], report["content"]) == (REPORT_PATH, 0.42, CONTENT)
     assert report["files"][0]["file_path"] == FILE_PATH
+
+
+# ── a failed run's stored words, in every shape the platform writes them ───────
+
+TICKET_PATH, HEARTBEAT_PATH = "reports/probe/b.md", "reports/pulse/c.md"
+REFUSED = "connect ECONNREFUSED 10.0.0.9:5432"
+# A stored error is written under "## Error" as it was: one holds a line shaped like the report's "## Result"
+# heading, one a line shaped like a session's heading and then another heading.
+ERROR_WITH_A_RESULT = f"{REFUSED}\n## Result\nhost 10.0.0.9 refused"
+ERROR_WITH_A_SESSION = f"{REFUSED}\n## x session\nsession at 10.0.0.9\n## Notes\nhost 10.0.0.9 refused"
+QUIET = "All quiet on the line"
+HEARTBEAT = "\n".join([
+    "# Pulse — Heartbeat Report", "**Status:** error", "", "## Findings", f"- **llm_analysis:** {QUIET}",
+    "- **error:** the host at 10.0.0.9 refused", "- **llm_error:** LLM unavailable: provider at 10.0.0.9 timed out",
+    "  retry from 10.0.0.9 failed", "## Retry log", "the retry at 10.0.0.9 refused",
+    "- **exec_error:** Agent execution failed: 10.0.0.9 reset", "", "## Metrics", "- Tokens used: 812",
+    "- Findings: 4", "- Actions: 0"])
+HEARTBEAT_METRICS = {"trigger": "heartbeat", "duration_ms": 30, "findings_count": 4}
+
+
+def _seeded(shelf, monkeypatch, name, path, content, *reports):
+    """An agent ``name`` with ``reports`` (each ``_report``'s keywords), its text at ``path``; its id."""
+    monkeypatch.setattr(_Worker, "texts", {**_Worker.texts, path: content})
+    s = shelf.new_session()
+    agent = _agent(s, shelf.ws, name)
+    for each in reports:
+        _report(s, shelf.ws, agent, name, path=path, **each)
+    s.commit()
+    s.close()
+    return agent
+
+
+def _failed_ticket(shelf, monkeypatch, stored_error):
+    """A ticket that failed with a blank result: its report summarised by its error's first line, as
+    services.task_report files it."""
+    content = "\n".join(["# Probe — Task Report", "**Task:** Restore the line", "**Status:** failed", "",
+                         "## Error", stored_error, "", "## Execution Metrics", f"- Model: {MODEL}",
+                         "- LLM calls: 0", "- Tokens (in/out/total): 0 / 0 / 0", "- Cost: $0.0000",
+                         "- Duration: 40 ms"])
+    return _seeded(shelf, monkeypatch, "Probe", TICKET_PATH, content, dict(
+        title="Task: Restore the line", summary=REFUSED, metrics={"trigger": "task", "duration_ms": 40},
+        minutes_ago=0, status=FAILED_STATUS))
+
+
+@pytest.mark.parametrize("stored_error", [ERROR_WITH_A_RESULT, ERROR_WITH_A_SESSION])
+def test_a_stored_error_never_reaches_a_key_whatever_heading_shaped_lines_it_holds(shelf, monkeypatch, stored_error):
+    probe = _failed_ticket(shelf, monkeypatch, stored_error)
+    answer, said = _read(shelf, READ, LATEST, {"agent_id": probe})
+    report = answer["report"]
+    assert report["summary"] == FAILED_TEXT and f"## Error\n{FAILED_TEXT}\n## Execution Metrics" in report["content"]
+    assert "- Duration: 40 ms" in report["content"]
+    for unseen in ("10.0.0.9", "ECONNREFUSED", "## Notes", "## x session"):
+        assert unseen not in said, unseen
+
+
+def test_a_blank_result_failed_tickets_summary_reads_as_one_sentence_in_browsing(shelf, monkeypatch):
+    probe = _failed_ticket(shelf, monkeypatch, ERROR_WITH_A_RESULT)
+    answer, said = _read(shelf, READ, BROWSE, {"agent_id": probe})
+    assert [item["summary"] for item in answer["items"]] == [FAILED_TEXT]
+    assert "10.0.0.9" not in said
+
+
+def test_a_heartbeats_failed_checks_and_token_count_never_reach_a_key(shelf, monkeypatch):
+    pulse = _seeded(shelf, monkeypatch, "Pulse", HEARTBEAT_PATH, HEARTBEAT, dict(
+        title="Pulse Heartbeat", summary=QUIET, metrics=HEARTBEAT_METRICS, minutes_ago=0, status=FAILED_STATUS,
+        kind="standup"))
+    answer, said = _read(shelf, READ, LATEST, {"agent_id": pulse})
+    content = answer["report"]["content"]
+    for check in ("error", "llm_error", "exec_error"):
+        assert f"- **{check}:** {FAILED_TEXT}" in content, check
+    assert f"- **llm_analysis:** {QUIET}" in content and "## Metrics\n- Findings: 4\n- Actions: 0" in content
+    assert answer["report"]["summary"] == FAILED_TEXT
+    for unseen in ("10.0.0.9", "Tokens used", "## Retry log", "LLM unavailable"):
+        assert unseen not in said, unseen
+
+
+def test_a_heartbeats_summary_built_from_a_failed_check_reads_as_one_sentence(shelf, monkeypatch):
+    _seeded(shelf, monkeypatch, "Pulse", HEARTBEAT_PATH, HEARTBEAT,
+            dict(title="Pulse Heartbeat", summary="the run at 10.0.0.9 stopped", metrics=HEARTBEAT_METRICS,
+                 minutes_ago=3, status="warning", kind="standup"),
+            dict(title="Pulse Heartbeat", summary="LLM unavailable: provider at 10.0.0.9 timed out", metrics={},
+                 minutes_ago=4, kind="standup"),
+            dict(title="Pulse Heartbeat", summary="Agent execution failed: 10.0.0.9 reset",
+                 metrics=HEARTBEAT_METRICS, minutes_ago=5, kind="standup"),
+            dict(title="Pulse Heartbeat", summary=QUIET, metrics=HEARTBEAT_METRICS, minutes_ago=6, kind="standup"))
+    answer, said = _read(shelf, READ, BROWSE, {"report_type": "standup"})
+    assert [item["summary"] for item in answer["items"]] == [FAILED_TEXT, FAILED_TEXT, FAILED_TEXT, QUIET]
+    assert "10.0.0.9" not in said

@@ -5,7 +5,7 @@ Exposes five first-class agent tools:
 - ``sandbox_sync_repo`` (``read``)
 - ``sandbox_exec`` (``external_write``, requires confirmation; argv list only)
 - ``sandbox_read_artifacts`` (``read``)
-- ``sandbox_destroy`` (``internal_write``, no confirmation)
+- ``sandbox_destroy`` (``internal_write``, no confirmation; an agent ends only its own session)
 
 Never returns raw ``gtok_*`` Git Proxy tokens to the LLM. Every untrusted sandbox stdout,
 stderr, or artifact payload is marked with ``EXTERNAL_SOURCE_KEY`` and fenced via
@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 Execute = Callable[..., Awaitable[Dict[str, Any]]]
 
 MAX_TOOL_ARTIFACT_CHARS = 32_768
+NO_OWNER = ""  # a list's owner filter that matches no session
 SANDBOXES_OFF = "Coding sandboxes are disabled in this edition configuration."
 
 SANDBOX_TOOL_NAMES = frozenset({
@@ -371,6 +372,17 @@ async def _op_read_artifacts(
     }
 
 
+def _listed_for() -> Optional[str]:
+    """Whose sessions a list returns: on a server key's turn (PRD-299) only those the key's own create
+    recorded (``user_id`` is the key's principal, as its exec, read, sync and destroy require; a turn with
+    no principal matches no row); on every other turn None, every session of the workspace as before."""
+    from core.security.surface import server_key_principal, server_key_turn
+
+    if not server_key_turn():
+        return None
+    return server_key_principal() or NO_OWNER
+
+
 def _op_list(
     manager: SandboxManager, db: Any, params: Mapping[str, Any], *, workspace_id: Any,
 ) -> Dict[str, Any]:
@@ -380,6 +392,7 @@ def _op_list(
         task_id=params.get("task_id"),
         include_inactive=bool(params.get("include_inactive", False)),
         limit=int(params.get("limit") or 25),
+        user_id=_listed_for(),
     )
     return {
         "success": True,
@@ -425,7 +438,7 @@ async def _dispatch_sandbox_op(
     if tool_name == "sandbox_read_artifacts":
         return await _op_read_artifacts(manager, db, params, workspace_id=workspace_id, agent_id=agent_id)
     destroyed = await manager.destroy_session(
-        db, workspace_id=workspace_id, session_id=str(params.get("session_id") or ""),
+        db, workspace_id=workspace_id, session_id=str(params.get("session_id") or ""), agent_id=agent_id,
     )
     return {"success": True, "tool": tool_name, "data": {"destroyed": destroyed}}
 

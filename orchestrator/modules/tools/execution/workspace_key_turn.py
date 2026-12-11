@@ -9,7 +9,9 @@ On a key's turn, and only there, the lane:
 - runs the granted call as the key's (``as_the_key_runs``): for no agent, and what it registers as a Deliverable
   (a written file, a drawn picture) has the key as its source: ``source_type`` is ``api_key``
   (``core.auth.server_key_gate.API_KEY_FILER``) and ``source_id`` the key's ``sdk:<key id>``, server-set;
-- answers a search without its matches in files the worker keeps to itself (``as_the_key_reads``).
+- answers a search without its matches in files the worker keeps to itself (``as_the_key_reads``);
+- never gives the person's yes back after its run (``give_back_unless_a_keys``): a key's yes is single use,
+  whatever the run answered (a command that exited non-zero may still have changed something).
 
 Every other turn (an agent's, a person's, a widget's, a room's) passes through each of these untouched.
 """
@@ -64,4 +66,16 @@ def as_the_key_reads(tool_name: str, result: Any) -> Any:
     return without_hidden_files(result)
 
 
-__all__ = ["as_the_key_reads", "as_the_key_runs", "refused_before_the_gate"]
+def give_back_unless_a_keys(db: Any, grant_id: Any, result: Any) -> bool:
+    """After a granted run: on a server key's turn the yes is kept as used (False, nothing given back); on
+    every other turn ``tool_grants.give_back_unused`` as before (a yes whose call did nothing is given back)."""
+    from core.security.surface import server_key_turn
+
+    if server_key_turn():
+        return False
+    from modules.tools.execution.tool_grants import give_back_unused
+
+    return give_back_unused(db, grant_id, result)
+
+
+__all__ = ["as_the_key_reads", "as_the_key_runs", "give_back_unless_a_keys", "refused_before_the_gate"]
