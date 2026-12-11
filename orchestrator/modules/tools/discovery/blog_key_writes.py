@@ -20,7 +20,8 @@ waits for a person (PRD section 5.5). On a server key's turn:
   are bounded, its topic keeps no claim that the owner said it, and a failure reads as one fixed sentence.
 
 A ``cover_image_url`` in a key's publish or change is one of this install's own image store addresses (what
-``platform_generate_cover_image`` answers), or it is refused by name.
+``platform_generate_cover_image`` answers) of an image the workspace holds, looked up
+(``held_by_the_workspace``), or it is refused by name.
 
 ``key_rule`` is each waiting action's rule before any ask (``key_pre_ask.RULE_HOMES``); the handler keeps
 the same rule for the run after the yes. ``key_waits`` is the gate's judge of a call that waits only when it
@@ -33,6 +34,7 @@ import logging
 from typing import Any, Awaitable, Callable, Dict, Optional
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -115,10 +117,35 @@ def an_image_of_this_install(url: Any) -> bool:
     return minted and _image_url(image_id) == url
 
 
-def _cover_refused(params: Dict[str, Any]) -> Optional[str]:
-    """A cover address a key may not set: any that is not this install's own image."""
+_HELD_AS_A_DELIVERABLE = text(
+    "SELECT 1 FROM deliverables WHERE workspace_id = CAST(:w AS uuid) AND deleted_at IS NULL "
+    "AND (extra->>'image_id' = :image_id OR preview_url = :path) LIMIT 1"
+)
+
+
+def held_by_the_workspace(db: Session, workspace_id: Any, url: str) -> bool:
+    """Whether the workspace holds the image ``url`` names, looked up: an image Deliverable of its own (what
+    ``platform_generate_cover_image`` registers without a post), or the cover of one of its own blog posts
+    (what it attaches with one). Another workspace's image is not held."""
+    from core.models.core import BlogPost
+    from core.services.image_store import generated_image_path
+
+    image_id = url.rsplit("/", 1)[-1]
+    ws = UUID(str(workspace_id))
+    found = db.execute(_HELD_AS_A_DELIVERABLE, {"w": str(ws), "image_id": image_id,
+                                                "path": generated_image_path(image_id)}).first()
+    if found is not None:
+        return True
+    cover = db.query(BlogPost.id).filter(BlogPost.workspace_id == ws, BlogPost.cover_image_url == url).first()
+    return cover is not None
+
+
+def _cover_refused(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Optional[str]:
+    """A cover address a key may not set: any that is not one of this install's images the workspace holds."""
     url = params.get(COVER_URL)
-    return NOT_OURS if url is not None and not an_image_of_this_install(url) else None
+    if url is None:
+        return None
+    return None if an_image_of_this_install(url) and held_by_the_workspace(db, workspace_id, url) else NOT_OURS
 
 
 def _content_refused(content: Any) -> Optional[str]:
@@ -130,7 +157,7 @@ def _content_refused(content: Any) -> Optional[str]:
 def _publish_refused(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Optional[str]:
     if not params.get("title") or not params.get("content"):
         return TITLE_AND_CONTENT
-    return _content_refused(params.get("content")) or _cover_refused(params)
+    return _content_refused(params.get("content")) or _cover_refused(db, workspace_id, params)
 
 
 def _update_refused(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Optional[str]:
@@ -140,7 +167,7 @@ def _update_refused(db: Session, workspace_id: Any, params: Dict[str, Any]) -> O
         return POST_NOT_FOUND
     if not any(params.get(field) is not None for field in UPDATABLE):
         return NO_FIELDS
-    return _content_refused(params.get("content")) or _cover_refused(params)
+    return _content_refused(params.get("content")) or _cover_refused(db, workspace_id, params)
 
 
 def _prompt_refused(prompt: Any) -> Optional[str]:
@@ -299,5 +326,5 @@ def made_by_the_key() -> Dict[str, str]:
 __all__ = ["CATEGORY_MAX_CHARS", "CATEGORY_TOO_LONG", "IMAGE_NOT_MADE", "MISSION_NOT_MADE", "NOT_OURS", "NO_FIELDS",
            "PLAN_WAITS", "POST_ID_REQUIRED", "POST_NOT_FOUND", "PROMPT_MAX_CHARS", "PROMPT_TOO_LONG", "RULE_UNREAD",
            "TITLE_AND_CONTENT", "TOPIC_MAX_CHARS", "TOPIC_REQUIRED", "TOPIC_TOO_LONG", "UNNAMED_AUTHOR",
-           "a_keys_blog_mission", "a_keys_blog_write", "an_image_of_this_install", "key_rule", "key_waits",
-           "made_by_the_key"]
+           "a_keys_blog_mission", "a_keys_blog_write", "an_image_of_this_install", "held_by_the_workspace", "key_rule",
+           "key_waits", "made_by_the_key"]

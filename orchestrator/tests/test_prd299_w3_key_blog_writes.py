@@ -6,8 +6,11 @@ Through POST /api/v1/mcp, with real keys (modules/tools/discovery/blog_key_write
 - platform_publish_blog_post saves a draft on the call, authored by the key by its name, with no approval;
   a publish that goes live waits (one approval, no post), and granted it publishes once, as the key;
 - platform_update_blog_post changes a draft on the call; a change to a published post waits (one approval,
-  the post as it was), and granted it changes the post once; another workspace's post answers as not found
-  and nobody is asked; a cover address that is not this install's own image is refused by name;
+  the post as it was), and granted it changes the post once; a change to a scheduled or an archived post
+  waits too; another workspace's post answers as not found and nobody is asked; a cover address that is not
+  an image of this install the workspace holds (looked up: its image Deliverable or one of its posts' covers)
+  is refused by name, another workspace's image included;
+- publish_immediately sent as the text 'true' waits like true, and as 'false' saves a draft on the call;
 - platform_generate_cover_image waits on every call and makes nothing else; a call its rule refuses (another
   workspace's post, an aspect it does not take, a prompt past its bound) is answered and nobody is asked; run
   on a key's turn it sets the post's cover, records an image Deliverable as the key's, and a failure reads as
@@ -24,6 +27,7 @@ and the audit row.
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -42,11 +46,12 @@ WRITE = ("mcp:connect", "blog:write")
 READ_ONLY = ("mcp:connect", "blog:read")
 PUBLISH, UPDATE = "platform_publish_blog_post", "platform_update_blog_post"
 COVER, CREATE = "platform_generate_cover_image", "platform_create_blog_post"
-TABLES = ("approval_grants", "tool_execution_logs", "blog_posts", "watches", "board_tasks", "orchestration_runs",
-          "sdk_api_keys")
+TABLES = ("approval_grants", "tool_execution_logs", "blog_posts", "deliverables", "watches", "board_tasks",
+          "orchestration_runs", "sdk_api_keys")
 KEY_NAME = "acme backend"  # helpers_prd299.mint_server_key's name
 BODY = "Our harbour blend is roasted on Thursday and rested for a week before it ships to the cafes. " * 8
 DRAFT, LIVE, THEIRS = "Winter roast", "Harbour blend", "Elsewhere spring menu"
+SCHEDULED, ARCHIVED = "Spring tasting", "Autumn menu"
 GRANTS = "SELECT count(*) FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)"
 POSTS = "SELECT count(*) FROM blog_posts WHERE workspace_id = CAST(:w AS uuid)"
 
@@ -117,7 +122,8 @@ def blog(new_session, monkeypatch):
     monkeypatch.setattr(blog_service, "WorkspaceClient", _worker())
     ws, other = make_workspace(new_session, "prd299-blog-writes"), make_workspace(new_session, "prd299-blog-other")
     ids = {DRAFT: _seed(new_session, ws, DRAFT, "draft"), LIVE: _seed(new_session, ws, LIVE, "published"),
-           THEIRS: _seed(new_session, other, THEIRS, "draft")}
+           SCHEDULED: _seed(new_session, ws, SCHEDULED, "scheduled"),
+           ARCHIVED: _seed(new_session, ws, ARCHIVED, "archived"), THEIRS: _seed(new_session, other, THEIRS, "draft")}
     key = mint_server_key(new_session, ws, WRITE)
     yield NS(ws=ws, other=other, ids=ids, key=key["key"], principal=f"sdk:{key['id']}", new_session=new_session,
              client=route_client(monkeypatch))
@@ -204,6 +210,26 @@ def _our_image():
     return _image_url(str(uuid4()))
 
 
+def _held_image(blog, ws):
+    """An image of this install held by ``ws`` as platform_generate_cover_image registers one with no post."""
+    from core.services.image_store import generated_image_path, image_key
+
+    url = _our_image()
+    image_id = url.rsplit("/", 1)[-1]
+    s = blog.new_session()
+    try:
+        s.execute(text(
+            "INSERT INTO deliverables (workspace_id, source_type, artifact_type, title, storage_type, file_path, "
+            "file_name, preview_url, extra) VALUES (CAST(:w AS uuid), 'agent_output', 'image', 'Beans', 's3', :path, :name, "
+            ":preview, CAST(:extra AS jsonb))"),
+            {"w": ws, "path": image_key(image_id, "image/png", ws), "name": f"{image_id}.png",
+             "preview": generated_image_path(image_id), "extra": json.dumps({"image_id": image_id})})
+        s.commit()
+    finally:
+        s.close()
+    return url
+
+
 # ── platform_publish_blog_post ──────────────────────────────────────────────
 
 def test_a_keys_draft_is_saved_on_the_call_authored_by_the_key_and_nobody_is_asked(blog):
@@ -232,6 +258,17 @@ def test_granted_the_publish_goes_live_once_as_the_key(blog):
     s.commit()
     s.close()
     assert len(_posts_titled(blog, "Spring opening")) == 1
+
+
+def test_publish_immediately_sent_as_the_text_true_waits_and_makes_no_post(blog):
+    _waits(blog, PUBLISH, {"title": "Spring opening", "content": BODY, "publish_immediately": "true"})
+    assert _posts_titled(blog, "Spring opening") == []
+
+
+def test_publish_immediately_sent_as_the_text_false_saves_a_draft_on_the_call(blog):
+    answer = _done(blog, PUBLISH, {"title": "Spring opening", "content": BODY, "publish_immediately": "false"})
+    assert answer["status"] == "draft" and _posts_titled(blog, "Spring opening") == [("draft", KEY_NAME, None)]
+    assert _count(blog, GRANTS) == 0
 
 
 def test_a_publish_that_puts_text_live_with_no_body_is_refused_and_nobody_is_asked(blog):
@@ -268,9 +305,36 @@ def test_a_cover_address_that_is_not_this_installs_own_image_is_refused_by_name(
         said = _refused(blog, PUBLISH, {"title": "Spring", "content": BODY, "cover_image_url": url})
         assert said == rules.NOT_OURS
     assert _post(blog, blog.ids[DRAFT]).cover_image_url is None
-    ours = _our_image()
+    ours = _held_image(blog, blog.ws)
     _done(blog, UPDATE, {"post_id": blog.ids[DRAFT], "cover_image_url": ours})
     assert _post(blog, blog.ids[DRAFT]).cover_image_url == ours
+
+
+def test_an_image_of_this_install_the_workspace_does_not_hold_is_refused_by_name(blog):
+    for url in (_our_image(), _held_image(blog, blog.other)):  # nobody's, and another workspace's
+        assert _refused(blog, UPDATE, {"post_id": blog.ids[DRAFT], "cover_image_url": url}) == rules.NOT_OURS
+        said = _refused(blog, PUBLISH, {"title": "Spring", "content": BODY, "cover_image_url": url})
+        assert said == rules.NOT_OURS
+    assert _post(blog, blog.ids[DRAFT]).cover_image_url is None and _posts_titled(blog, "Spring") == []
+
+
+def test_the_cover_of_one_of_the_workspaces_posts_is_an_image_it_holds(blog):
+    cover = _our_image()
+    s = blog.new_session()
+    try:
+        s.execute(text("UPDATE blog_posts SET cover_image_url = :c WHERE id = CAST(:p AS uuid)"),
+                  {"c": cover, "p": blog.ids[LIVE]})
+        s.commit()
+    finally:
+        s.close()
+    _done(blog, UPDATE, {"post_id": blog.ids[DRAFT], "cover_image_url": cover})
+    assert _post(blog, blog.ids[DRAFT]).cover_image_url == cover
+
+
+@pytest.mark.parametrize("title", (SCHEDULED, ARCHIVED))
+def test_a_change_to_a_scheduled_or_archived_post_waits_and_changes_nothing(blog, title):
+    _waits(blog, UPDATE, {"post_id": blog.ids[title], "title": f"{title}, rested"})
+    assert _post(blog, blog.ids[title]).title == title
 
 
 # ── platform_generate_cover_image ───────────────────────────────────────────
