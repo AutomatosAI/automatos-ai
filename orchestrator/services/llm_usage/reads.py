@@ -17,7 +17,7 @@ by another is two routes.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from sqlalchemy import case, desc, func
 from sqlalchemy.orm import Session
@@ -39,6 +39,8 @@ PERIOD_MAP = {
     "90d": timedelta(days=90),
 }
 DEFAULT_PERIOD = "7d"
+# What a route's ``period`` may be: the keys of ``PERIOD_MAP``. Anything else is answered 422, never defaulted.
+UsagePeriod = Literal["1h", "24h", "7d", "30d", "90d"]
 
 # The columns the usage is grouped by, per ``group_by`` (model when unknown).
 USAGE_GROUP_COLUMNS = {
@@ -52,6 +54,8 @@ USAGE_GROUP_COLUMNS = {
     "execution": (LLMUsage.execution_id,),
 }
 DEFAULT_GROUPING = "model"
+# What GET /api/analytics/llm/usage's ``group_by`` may be: the keys of ``USAGE_GROUP_COLUMNS``.
+UsageGrouping = Literal["model", "route", "provider", "agent", "tier", "is_byok", "request_type", "execution"]
 
 # The summary's top routes: the five that cost most (then carried most tokens).
 TOP_ROUTES_LIMIT = 5
@@ -377,6 +381,6 @@ def daily_cost_by_route(db: Session, workspace_id: Any, since: datetime) -> Dict
 
 
 __all__ = ["ACTIVITY_SYNC_REQUEST_TYPE", "DEFAULT_PERIOD", "PERIOD_MAP", "ROUTE_KEY_SEPARATOR", "TOP_ROUTES_LIMIT",
-           "USAGE_GROUP_COLUMNS", "agent_facts", "daily_cost_by_route", "is_a_call", "per_call_rows", "period_start",
-           "route_facts", "route_key", "usage_group", "usage_groups", "usage_key_and_facts", "usage_rows",
-           "usage_summary"]
+           "USAGE_GROUP_COLUMNS", "UsageGrouping", "UsagePeriod", "agent_facts", "daily_cost_by_route", "is_a_call",
+           "per_call_rows", "period_start", "route_facts", "route_key", "usage_group", "usage_groups",
+           "usage_key_and_facts", "usage_rows", "usage_summary"]

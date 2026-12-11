@@ -13,8 +13,8 @@ action give the same numbers for the same rows.
 
 import asyncio
 import logging
-from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
+from typing import List, Literal, Optional, Dict, Any, get_args
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -35,6 +35,8 @@ from config import config
 from services.llm_usage.reads import (
     ACTIVITY_SYNC_REQUEST_TYPE,
     PERIOD_MAP,
+    UsageGrouping,
+    UsagePeriod,
     daily_cost_by_route,
     per_call_rows,
     period_start,
@@ -55,6 +57,10 @@ logger = logging.getLogger(__name__)
 
 # The most models one comparison compares.
 MAX_COMPARED_MODELS = 4
+# GET /costs's ``breakdown``, each with the column it sums by; anything else is answered 422, never defaulted.
+COST_BREAKDOWN_COLUMNS = {"model": LLMUsage.model_id, "provider": LLMUsage.provider, "agent": LLMUsage.agent_id,
+                          "is_byok": LLMUsage.is_byok, "daily": func.date(LLMUsage.created_at)}
+CostBreakdownBy = Literal["model", "provider", "agent", "is_byok", "daily"]
 
 
 def _platform_calls(db: Session, since: datetime):
@@ -105,8 +111,8 @@ class CostBreakdown(BaseModel):
 
 @router.get("/usage", response_model=List[UsageGroup])
 def get_usage(
-    period: str = Query("7d", description="1h|24h|7d|30d|90d"),
-    group_by: str = Query("model", description="model|route|provider|agent|tier|is_byok|request_type|execution"),
+    period: UsagePeriod = Query("7d", description="1h|24h|7d|30d|90d"),
+    group_by: UsageGrouping = Query("model", description=" | ".join(get_args(UsageGrouping))),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -124,8 +130,8 @@ def get_usage(
 
 @router.get("/costs", response_model=List[CostBreakdown])
 def get_costs(
-    period: str = Query("7d"),
-    breakdown: str = Query("model", description="model|provider|agent|daily"),
+    period: UsagePeriod = Query("7d"),
+    breakdown: CostBreakdownBy = Query("model", description="model|provider|agent|is_byok|daily"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -134,17 +140,7 @@ def get_costs(
         raise HTTPException(400, "Workspace context required")
 
     since = period_start(period)
-
-    if breakdown == "daily":
-        group_col = func.date(LLMUsage.created_at)
-    else:
-        col_map = {
-            "model": LLMUsage.model_id,
-            "provider": LLMUsage.provider,
-            "agent": LLMUsage.agent_id,
-            "is_byok": LLMUsage.is_byok,
-        }
-        group_col = col_map.get(breakdown, LLMUsage.model_id)
+    group_col = COST_BREAKDOWN_COLUMNS[breakdown]
 
     rows = (
         per_call_rows(db, ctx.workspace_id, since)
@@ -174,7 +170,7 @@ def get_costs(
 
 @router.get("/summary", response_model=UsageSummary)
 def get_summary(
-    period: str = Query("7d"),
+    period: UsagePeriod = Query("7d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -200,7 +196,7 @@ def get_recommendations(
 
 @router.get("/costs/daily-by-model")
 def get_daily_costs_by_model(
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -221,7 +217,7 @@ def get_daily_costs_by_model(
 @router.get("/comparison", response_model=List[ModelComparisonItem])
 def get_model_comparison(
     model_ids: str = Query(..., description="Comma-separated model IDs (max 4)"),
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -242,14 +238,14 @@ def get_model_comparison(
 
 @router.get("/projections", response_model=CostProjectionResponse)
 def get_cost_projections(
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
     """Projected monthly costs based on current usage trajectory."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
-    return cost_projections(db, ctx.workspace_id, PERIOD_MAP.get(period, timedelta(days=30)))
+    return cost_projections(db, ctx.workspace_id, PERIOD_MAP[period])
 
 
 # ── OpenRouter helpers ────────────────────────────────────────────────
@@ -568,12 +564,12 @@ def _admin_costs_byok_split(db, since):
 
 @admin_router.get("/costs", response_model=AdminCostAnalyticsResponse)
 def get_admin_cost_analytics(
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
     """Platform-wide cost analytics across all workspaces (super-admin via the router-wide lock)."""
-    delta = PERIOD_MAP.get(period, timedelta(days=30))
+    delta = PERIOD_MAP[period]
     since = datetime.utcnow() - delta
 
     total_platform_cost, total_tokens, total_requests = _admin_costs_totals(db, since)
@@ -789,7 +785,7 @@ def _admin_dashboard_byok_rows(db, since):
 
 @admin_router.get("/dashboard")
 def get_admin_dashboard(
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -798,7 +794,7 @@ def get_admin_dashboard(
     platform-wide model usage, daily cost by provider, top models,
     and BYOK cost split.  All in a single call.
     """
-    delta = PERIOD_MAP.get(period, timedelta(days=30))
+    delta = PERIOD_MAP[period]
     since = datetime.utcnow() - delta
 
     total_cost, total_tokens, total_requests = _admin_dashboard_totals(db, since)
