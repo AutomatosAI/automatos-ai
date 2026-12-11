@@ -23,12 +23,17 @@ import logging
 from typing import Any, Dict
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 # Bound at module level so it is unit-patchable and the dependency is explicit.
 from api.shopify import _product_sync_impl
 
 logger = logging.getLogger(__name__)
+
+# What an unexpected failure answers: its detail goes to the log, never to the caller.
+SYNC_NOT_RUN = "The catalogue sync could not be run. Check that Shopify is connected, then try again."
+SYNC_STATUS_NOT_READ = "The catalogue sync status could not be read. Try again in a moment."
 
 
 async def shopify_sync_catalog(
@@ -52,9 +57,14 @@ async def shopify_sync_catalog(
             "object_count": data.get("object_count"),
             "duration_seconds": data.get("duration_seconds"),
         }
+    except HTTPException as he:
+        # The sync's own refusals (deny list, not connected, not configured) carry a
+        # fixed detail written by this code, so Auto can say why the sync did not run.
+        logger.warning("[shopify] shopify_sync_catalog refused (HTTP %s): %s", he.status_code, he.detail)
+        return {"success": False, "error": he.detail if isinstance(he.detail, str) else SYNC_NOT_RUN}
     except Exception as e:  # noqa: BLE001 — surface a clean tool error
         logger.error("[shopify] shopify_sync_catalog failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": SYNC_NOT_RUN}
 
 
 async def shopify_sync_status(
@@ -77,4 +87,4 @@ async def shopify_sync_status(
         return {"success": True, **state}
     except Exception as e:  # noqa: BLE001
         logger.error("[shopify] shopify_sync_status failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": SYNC_STATUS_NOT_READ}

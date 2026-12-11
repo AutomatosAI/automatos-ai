@@ -193,7 +193,7 @@ from modules.tools.discovery.handlers_connections import connect_app, disconnect
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
 from modules.tools.discovery.handlers_module_pages import change_module_page, read_module_page  # PRD-288 Wave 3
 from modules.tools.discovery.handlers_dashboards import (  # PRD-300 US-113
-    read_dashboard_tool, save_dashboard_tool, try_dashboard_feed_tool,
+    draft_dashboard_tool, read_dashboard_tool, save_dashboard_tool, try_dashboard_feed_tool,
 )
 from modules.tools.discovery.handlers_dashboard_sources import list_dashboard_sources_tool  # PRD-300 US-113
 from modules.tools.discovery.handlers_module_records import (  # PRD-290 US-104
@@ -381,8 +381,8 @@ _DRIVER_AWARE_ACTIONS = (
     "platform_my_actions", "platform_browse_memories", "platform_delete_memory", "platform_search_chat_history",  # N14-3/4, N15-4: the asker's chats, clicks, rules
     "platform_get_task", "platform_search_memory", "platform_get_memory_stats",   # N17-6 (F445): the card's send-backs, on the owner's own turn only; PRD-206 Q7: a private memory too
     "platform_read_module_page", "platform_change_module_page",   # PRD-288 W3 (D43): the page service judges the person
-    "platform_list_dashboard_sources", "platform_try_dashboard_feed",   # PRD-300 US-113: the dashboards service
-    "platform_read_dashboard", "platform_save_dashboard",               # judges the person, as the page service does
+    "platform_list_dashboard_sources", "platform_try_dashboard_feed", "platform_read_dashboard",  # PRD-300 US-113,
+    "platform_save_dashboard", "platform_draft_dashboard",   # US-206: the dashboards service judges the person
     "platform_list_module_records", "platform_get_module_record",   # PRD-290 US-104: records as the person who asked
     "platform_create_module_record", "platform_change_module_record", "platform_update_system_setting",  # PRD-293 US-109: who set it
     "platform_get_activity_feed", "platform_acknowledge_report",   # PRD-291 D27: the feed's chats are the asker's own and the visitor conversations; who acknowledged a report
@@ -443,9 +443,9 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
     A Clerk principal keeps the Clerk path, unchanged. On SaaS a turn with no Clerk
     id (a failed lookup, a row never linked to Clerk) keeps the ask, as before.
     """
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn() or no_instruction_is_approval():  # F155: a widget visitor's, PRD-289: a room's, is none
+    if keyed_turn() or no_instruction_is_approval():  # F155, PRD-299: a key's turn, PRD-289: a room's, is none
         return False
     ctx = caller_context if isinstance(caller_context, dict) else {}
     if not ctx.get("conversation_id"):
@@ -610,11 +610,11 @@ class PlatformActionExecutor:
         non-admin. Full autonomy is the owner's explicit grant. With no caller
         context, only the plane's opt-in inheritance applies.
         """
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
         from services.rooms.ticket_handoff import is_room_handoff_context
 
-        if widget_turn() or in_a_room_turn():  # F155: a widget's visitor never is; PRD-289: in a room, the asker
-            return not widget_turn() and asker_is_an_admin(self.db, self.workspace_id, caller_context)
+        if keyed_turn() or in_a_room_turn():  # F155, PRD-299: a key's turn never is; PRD-289: in a room, the asker
+            return not keyed_turn() and asker_is_an_admin(self.db, self.workspace_id, caller_context)
         if is_room_handoff_context(caller_context):
             from core.security.driving_user import driver_is_workspace_admin
 
@@ -1496,7 +1496,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_list_dashboard_sources": list_dashboard_sources_tool,
     "platform_try_dashboard_feed": try_dashboard_feed_tool,
     "platform_read_dashboard": read_dashboard_tool,
-    "platform_save_dashboard": save_dashboard_tool,
+    "platform_save_dashboard": save_dashboard_tool, "platform_draft_dashboard": draft_dashboard_tool,  # W2 US-206
     # PRD-290 US-104: an agent's record tools, as the person who asked
     "platform_list_module_records": list_module_records,
     "platform_get_module_record": get_module_record,

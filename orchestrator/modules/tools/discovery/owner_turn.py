@@ -101,11 +101,11 @@ class OwnerTurn:
 
 def owner_turn(db: Session, workspace_id: Any, caller_context: Any) -> Optional[OwnerTurn]:
     """The turn the call is made in, or None outside a chat a person drives."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
     from modules.tools.discovery.handlers_board_task_review import owner_words
 
     chat_id = _chat_id(caller_context)
-    if chat_id is None or widget_turn():
+    if chat_id is None or keyed_turn():
         return None
     words = owner_words(db, _as_uuid(workspace_id), chat_id)
     if not words or not words[0]:

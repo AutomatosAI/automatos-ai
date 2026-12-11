@@ -96,9 +96,9 @@ def gives_the_runs_results(handler: Handler) -> Handler:
     A widget turn's visitor view is left as it is (F155)."""
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
 
-        if widget_turn():
+        if keyed_turn():
             return await handler(db, workspace_id, params)
         run_id = _run_id_for_card(db, workspace_id, params.get("execution_id"))
         asked = {**params, "execution_id": run_id} if run_id else params

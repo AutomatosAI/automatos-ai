@@ -128,7 +128,9 @@ def _one_page_row_with(status: str) -> Index:
 
 
 class PageDocument(Base):
-    """One version a workspace saved of a module's described page: the whole document, kept with its history."""
+    """One version a workspace saved of a page, a module's described page or a dashboard: the whole document (one
+    A2UI 1.0 createSurface message since PRD-300 Wave 2; ``prd300_w2_module_pages_a2ui_20261211`` converted the
+    module pages' older rows), kept with its history (``services.page_documents.store``)."""
 
     __tablename__ = "page_documents"
 

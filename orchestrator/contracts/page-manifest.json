@@ -23,7 +23,7 @@
     {
       "key": "command-center",
       "route": "/command-center",
-      "title": "Command Centre",
+      "title": "Command Center",
       "purpose": "Your workspace pulse: what agents, missions, tasks and playbooks have been doing, what is running now, and what needs attention.",
       "entities": ["missions", "board_tasks", "watches", "routines", "playbook_executions"],
       "tabs": ["summary", "board", "calendar", "activity", "watchlist", "governance"],
@@ -40,6 +40,25 @@
         {"text": "Summarise today"},
         {"text": "What needs my attention?"},
         {"text": "What changed since yesterday?"}
+      ]
+    },
+    {
+      "key": "dashboards",
+      "route": "/dashboards",
+      "title": "Dashboards",
+      "purpose": "Pages of live figures from the workspace's apps, agents and board: open one, or ask Auto to draft, change or save one.",
+      "entities": ["dashboards", "dashboard_feed_values", "page_documents"],
+      "tabs": [],
+      "actions": [
+        "platform_read_dashboard",
+        "platform_list_dashboard_sources",
+        "platform_try_dashboard_feed",
+        "platform_draft_dashboard",
+        "platform_save_dashboard"
+      ],
+      "quick_prompts": [
+        {"text": "What dashboards do we have?"},
+        {"text": "Draft me a dashboard of this week's work", "admin_only": true}
       ]
     },
     {

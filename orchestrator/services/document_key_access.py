@@ -40,7 +40,7 @@ from sqlalchemy import and_, func, not_, or_
 
 from core.auth.server_key_gate import is_server_key
 from core.models import Document
-from core.security.room_turn import in_a_room_turn
+from core.security.surface import reads_only_the_shared
 
 # Who an upload names when the member path knows no person (unchanged from before).
 NO_UPLOADER = "system"
@@ -66,7 +66,7 @@ def reachable_clause() -> Any:
 
 def narrowed(ctx: Any = None) -> bool:
     """Whether reads are narrowed to the rule: a server key's, or any read in a room's turn (PRD-289)."""
-    return in_a_room_turn() or (ctx is not None and is_server_key(ctx))
+    return reads_only_the_shared() or (ctx is not None and is_server_key(ctx))
 
 
 def reachable_by(query: Any, ctx: Any) -> Any:

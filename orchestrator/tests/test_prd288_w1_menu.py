@@ -71,7 +71,7 @@ EVERYTHING = {
             _entry("chat", "Chat", "Chat", "Your AI workspace", "/chat",
                    "messages-square", "nav_chat", ["/chat"]),
             _with_children(
-                _entry("cmd", "Command Centre", "Command Centre", "Your AI workforce at a glance", "/command-center",
+                _entry("cmd", "Command Center", "Command Center", "Your AI workforce at a glance", "/command-center",
                        "layout-dashboard", "nav_activity", ["/command-center", "/activity"]),
                 _child("cmd/summary", "Summary", "/command-center"),
                 _child("cmd/board", "Board", "/command-center/board"),

@@ -42,8 +42,8 @@ MEMORY_CHARS = 150
 AGENTS_SEARCHED = 5
 AGENT_MEMORIES = 5
 # What a memory tool answers when the store fails: a fixed sentence; the store's own error goes to the log.
-MEMORY_SEARCH_FAILED = "The memory search could not be completed just now. Try again shortly."
-MEMORY_STORE_UNAVAILABLE = "The memory store could not be reached just now. Try again shortly."
+MEMORY_SEARCH_FAILED = "Memory search error: the memory service failed."
+MEMORY_STORE_UNAVAILABLE = "Memory service unavailable."
 
 
 def _bounded(raw: Any, default: int, top: int) -> int:

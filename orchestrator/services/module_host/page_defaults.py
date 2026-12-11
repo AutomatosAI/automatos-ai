@@ -1,14 +1,23 @@
-"""PRD-288 §11.5 and §11.6 (D40, D41) — the default document of each described page a module ships.
+"""PRD-288 §11.5 and §11.6 (D40, D41), on A2UI (PRD-300 §5.12, US-220) — the default document of each described page
+a module ships.
 
 A described page is a page of a data ``screens`` part; it names its ``document``, one of the part's files
 (``manifest_pages.py``). ``default_pages(manifest, files, declared)`` reads each such file as JSON and checks it as
-every page document is checked (``described_pages.document.checked_document``), against the module's declared types
-and actions (``declared``, §11.1) and the ids of ALL its pages, built-in and described, which ``open``, ``create`` and
-``then`` may name. Each page's default is kept with the sha256 of its canonical JSON (``digest_of``, which a
-workspace's version remembers, §11.6) and whether the page is locked (``locked_by``). Every problem is
+every module's page is checked (``page_format.checked_module_page``: an A2UI 1.0 ``createSurface`` on core's
+catalogue, then the meaning check against the module's declared types and actions, ``declared``, §11.1, and the ids
+of ALL its pages, built-in and described, which ``open``, ``create``, ``then`` and an ``open_page`` event may name).
+A file in the old format, ``automatos-page/v1``, is converted with the one converter first (``page_format.as_a2ui``)
+and then checked the same way. A file in A2UI whose package arrives now is at most 64 KiB; a stored package's file
+and a file in the old format are read with no cap of their own (``page_format.AS_STORED``: the package's size bounds
+them), so a page a workspace already has never stops showing. Each page's default is kept as the checked A2UI message (its surface id
+``module_surface_id``), with the sha256 of the canonical JSON of the FILE as the package ships it, in whatever format
+it ships it (``digest_of``, which a workspace's version remembers, §11.6: a version saved before the move is not out of
+date because of it) and whether the page is locked (``page_meaning.locked_by``). Every problem is
 ``ManifestRefused('page', sentence)`` naming the file: a file the package lacks, a file that is not JSON or not a
 JSON object, and each refusal of the page check, in its own words. Run when a package's files arrive
-(``content.check_content``), so a package whose pages do not read is never stored.
+(``content.check_content``, with ``arriving``), so a package whose pages do not read is never stored; then a page in
+the old format is refused after ``MODULE_PAGES_V1_UNTIL`` (``page_format.check_v1_still_taken``). A stored package is
+read without that date: a page it ships in the old format is converted whenever it is read.
 
 ``default_pages_for(package)`` gives the same from a stored package: ``{}`` until every file is stored. Its file
 texts are a deferred column, so each module's defaults are worked out once per stored manifest and kept in a small
@@ -27,13 +36,17 @@ from types import MappingProxyType
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from core.models.module_host import ModulePackage
-from services.described_pages.document import PageRefused, checked_document, digest_of, locked_by
+from services.a2ui_pages.catalogue import DOCUMENT_MAX_BYTES
+from services.a2ui_pages.document import PageRefused, digest_of
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import Manifest, Page
 from services.module_host.manifest_cache import parsed_manifest
+from services.module_host.page_format import (
+    AS_STORED, PAGE_CODE, as_a2ui, check_v1_still_taken, checked_module_page, is_page_v1, module_surface_id,
+)
+from services.module_host.page_meaning import locked_by
 from services.module_host.records.declared import Declared, declared_of
 
-PAGE_CODE = "page"
 # How many modules' defaults one process keeps; the least recently used goes first.
 DEFAULTS_CACHE_SIZE = 512
 
@@ -45,7 +58,8 @@ NOT_AN_OBJECT = "The page document {path} is JSON but not an object: a page docu
 
 @dataclass(frozen=True)
 class DefaultPage:
-    """A described page and the document the module ships for it: checked, its digest, and whether it is locked."""
+    """A described page and the document the module ships for it: ``document``, checked, as A2UI; ``digest``, the
+    digest of the file as shipped; and whether it is locked."""
 
     page: Page
     document: Mapping[str, Any]
@@ -53,28 +67,38 @@ class DefaultPage:
     locked: bool
 
 
-def described_pages(manifest: Manifest) -> Tuple[Page, ...]:
+def documented_pages(manifest: Manifest) -> Tuple[Page, ...]:
     """The manifest's described pages, in its order: those that name a document."""
     return tuple(page for page in manifest.pages if page.document is not None)
 
 
-def default_pages(manifest: Manifest, files: Mapping[str, str], declared: Declared) -> Dict[str, DefaultPage]:
+def default_pages(manifest: Manifest, files: Mapping[str, str], declared: Declared, *,
+                  arriving: bool = False) -> Dict[str, DefaultPage]:
     """Every described page of ``manifest``, by page id, its document read from ``files`` and checked against
-    ``declared`` and the ids of all the manifest's pages. ``{}`` for a module with none. Raises
-    ``ManifestRefused('page', sentence)`` naming the file."""
+    ``declared`` and the ids of all the manifest's pages. ``{}`` for a module with none. ``arriving`` when the
+    package's files arrive now (install or update): a page in the old format is then refused after
+    ``MODULE_PAGES_V1_UNTIL``. Raises ``ManifestRefused('page', sentence)`` naming the file."""
     page_ids = frozenset(page.id for page in manifest.pages)
-    return {page.id: _default_page(page, files, declared, page_ids) for page in described_pages(manifest)}
+    return {page.id: _default_page(manifest.id, page, files, declared, page_ids, arriving)
+            for page in documented_pages(manifest)}
 
 
-def _default_page(page: Page, files: Mapping[str, str], declared: Declared, page_ids: FrozenSet[str]) -> DefaultPage:
-    """One described page's default, read and checked."""
+def _default_page(module_id: str, page: Page, files: Mapping[str, str], declared: Declared,
+                  page_ids: FrozenSet[str], arriving: bool) -> DefaultPage:
+    """One described page's default, read, converted from the old format when it is in it, and checked."""
     path = shown(page.document)
     value = _read(files, page.document, path)
+    if arriving:
+        check_v1_still_taken(value, path)
+    surface_id = module_surface_id(module_id, page.id)
+    max_bytes = DOCUMENT_MAX_BYTES if arriving and not is_page_v1(value) else AS_STORED
     try:
-        document = checked_document(value, declared, page_ids, where=WHERE_FILE.format(path=path))
+        checked = checked_module_page(as_a2ui(value, surface_id), declared, page_ids, surface_id=surface_id,
+                                      where=WHERE_FILE.format(path=path), max_bytes=max_bytes)
     except PageRefused as refused:
         raise ManifestRefused(PAGE_CODE, refused.message) from refused
-    return DefaultPage(page=page, document=document, digest=digest_of(document), locked=locked_by(document, declared))
+    return DefaultPage(page=page, document=checked.document, digest=digest_of(value),
+                       locked=locked_by(checked.document, declared))
 
 
 def _read(files: Mapping[str, str], name: str, path: str) -> Dict[str, Any]:
@@ -153,7 +177,7 @@ def default_pages_for(package: ModulePackage) -> Dict[str, DefaultPage]:
 def _read_stored(package: ModulePackage, stored: Mapping[str, Any]) -> Mapping[str, DefaultPage]:
     """The package's defaults, read from its stored files; the files are loaded only when it has a described page."""
     manifest = parsed_manifest(package.module_id, stored)
-    if not described_pages(manifest):
+    if not documented_pages(manifest):
         return MappingProxyType({})
     files = dict(package.files or {})
     return MappingProxyType(default_pages(manifest, files, declared_of(manifest, files)))
@@ -166,5 +190,5 @@ def clear_cache() -> None:
 
 __all__ = [
     "DEFAULTS_CACHE_SIZE", "DefaultPage", "PAGE_CODE", "clear_cache", "default_pages", "default_pages_for",
-    "described_pages",
+    "documented_pages",
 ]

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from modules.tools.discovery.wait_for_me import keeps_wait_for_me, updates_wait_for_me
 from modules.tools.discovery.playbook_lookup import CHANGES, READS, RUNS, finds_the_playbook
+from modules.tools.discovery.playbook_delete_cleanup import clears_timer_and_triggers
 from modules.tools.discovery.timer_zones import keeps_the_owners_zone
 from modules.tools.discovery.playbook_input_names import checks_the_input_names
 from modules.tools.discovery.playbook_schedule_view import adds_each_timer
@@ -34,9 +35,9 @@ def next_run_note(db, playbook_id) -> str:
 
 
 def _widget_turn() -> bool:
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    return widget_turn()
+    return keyed_turn()
 
 
 def _playbook_visitor_view(playbook: Any) -> Dict[str, Any]:
@@ -398,10 +399,12 @@ async def add_playbook_step(db: Session, workspace_id: UUID, params: Dict[str, A
     if not playbook:
         return {"success": False, "error": "Playbook not found"}
 
-    from modules.tools.discovery.playbook_step_gates import gate_given, steps_with_added
+    from modules.tools.discovery.playbook_step_gates import gate_given, place_to_add, steps_with_added
 
     steps = list(playbook.steps or [])
-    order = params.get("order", len(steps))
+    order, refusal = place_to_add(params.get("order"), steps)  # a whole number from 0 to the end
+    if refusal:
+        return {"success": False, "error": refusal}
 
     step = {
         "step_id": uuid.uuid4().hex[:12],
@@ -838,12 +841,12 @@ async def execute_playbook(db: Session, workspace_id: UUID, params: Dict[str, An
             input_data=input_data,
         )
     except Exception as e:
-        logger.error("[PlatformExecutor] Failed to launch playbook task: %s", e)
+        logger.error("[PlatformExecutor] Failed to launch playbook task: %s", e, exc_info=True)
         # Mark execution as failed so it doesn't stay "pending" forever
         execution.status = "failed"
-        execution.error_message = f"Failed to enqueue: {str(e)[:500]}"
+        execution.error_message = "Failed to enqueue the run."
         db.commit()
-        return {"success": False, "error": f"Playbook triggered but failed to launch: {str(e)[:200]}"}
+        return {"success": False, "error": "Playbook triggered but failed to launch."}
 
     logger.info(
         "[PlatformExecutor] Triggered playbook '%s' (id=%d) -- execution_id=%s",
@@ -978,16 +981,8 @@ async def delete_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": False, "error": "System playbooks cannot be deleted"}
 
     playbook_info = {"id": playbook.id, "name": playbook.name}
-    cleanup_notes = []
-
-    # Trigger subscription cleanup (non-fatal)
-    try:
-        from api.workflow_recipes import _cleanup_trigger_subscriptions
-        _cleanup_trigger_subscriptions(playbook.id, db)
-        cleanup_notes.append("Trigger subscriptions deactivated")
-    except Exception as e:
-        logger.warning("[PlatformExecutor] Trigger cleanup failed for playbook %d: %s", playbook.id, e)
-        cleanup_notes.append(f"Trigger cleanup failed: {e}")
+    # The timer job, as the REST delete removes it, and the trigger subscriptions (non-fatal)
+    cleanup_notes = clears_timer_and_triggers(db, playbook.id)
 
     # Durable memory cleanup (non-fatal). The old HTTP cleanup deleted a
     # "playbook-{id}" namespace no writer ever used — this erases the real

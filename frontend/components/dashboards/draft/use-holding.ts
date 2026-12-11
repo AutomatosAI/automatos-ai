@@ -1,0 +1,37 @@
+'use client'
+
+/**
+ * PRD-300 §5.13 (US-213, US-214) — putting a draft in Data's store for this workspace, and putting back what the store
+ * held before a turn that was stopped (so a stopped turn keeps nothing, and a draft held elsewhere is not dropped).
+ *
+ * `mark` counts the drafts this screen dropped (discarded or saved). A turn takes it as it begins; a turn that ends
+ * after a drop changes nothing, so a discarded or saved draft is never put back.
+ */
+import { useRef } from 'react'
+
+import { useDraftStore, type HeldDraft } from '@/lib/dashboards/draft-store'
+import type { DashboardDraft } from '@/lib/dashboards/types'
+
+export interface Holding {
+  readonly put: (draft: DashboardDraft, chatId: string | null) => void
+  readonly restore: (before: HeldDraft | null) => void
+  /** Drops the draft held: discarded or saved. */
+  readonly clear: () => void
+  /** How many drafts this screen has dropped so far. */
+  readonly mark: () => number
+}
+
+export function useHolding(workspaceId: string | undefined): Holding {
+  const hold = useDraftStore((state) => state.hold)
+  const clearStore = useDraftStore((state) => state.clear)
+  const dropped = useRef(0)
+  const put = (draft: DashboardDraft, chatId: string | null) => {
+    if (workspaceId !== undefined) hold({ workspaceId, draft, chatId })
+  }
+  const restore = (before: HeldDraft | null) => (before === null ? clearStore() : hold(before))
+  const clear = () => {
+    dropped.current += 1
+    clearStore()
+  }
+  return { put, restore, clear, mark: () => dropped.current }
+}

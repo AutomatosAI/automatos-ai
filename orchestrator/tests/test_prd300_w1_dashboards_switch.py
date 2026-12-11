@@ -3,10 +3,10 @@
 * ``GET /api/workspaces/current`` says ``dashboards``: ``config.DASHBOARDS_ENABLED`` as it is, in every edition.
 * With the switch off, every ``/api/dashboards`` route answers 404 before anything else is read: no caller, no
   database, no body is looked at (the database here fails the test if it is touched).
-* Every route is a plain ``def`` but the trial run (``POST /feeds/try``), which awaits a feed and so is an
-  ``async def``; its dependencies are, in this order, the switch, the refusal of a server key and the workspace
-  permission PRD §5.10 names; ``/catalogue``, ``/sources`` and ``/feeds/try`` are declared before
-  ``/{dashboard_id}``.
+* Every route is a plain ``def`` but the trial run (``POST /feeds/try``) and the draft (``POST /draft``, Wave 2),
+  which await a feed and so are ``async def``; its dependencies are, in this order, the switch, the refusal of a
+  server key and the workspace permission PRD §5.10 names; ``/catalogue``, ``/sources``, ``/feeds/try``,
+  ``/draft`` and ``/starters`` are declared before ``/{dashboard_id}``.
 * The routes are in the committed route manifest, and the router is in the router manifest.
 
 No database: the switch is the routes' first dependency.
@@ -35,14 +35,20 @@ from router_manifest import MANIFEST_ROUTERS, RouterSpec
 MEMBER, MANAGE = "members:read", "workspace:manage"
 ONE = "/api/dashboards/{dashboard_id}"
 TRY = "/api/dashboards/feeds/try"
-AWAITING = {("POST", TRY)}
-STATIC_PATHS = ("/api/dashboards/catalogue", "/api/dashboards/sources", TRY)
+# PRD-300 W2 (US-202 to US-204): the draft (which awaits its feeds), the starting points, one version and going
+# back to it.
+DRAFT = "/api/dashboards/draft"
+STARTERS = "/api/dashboards/starters"
+AWAITING = {("POST", TRY), ("POST", DRAFT)}
+STATIC_PATHS = ("/api/dashboards/catalogue", "/api/dashboards/sources", TRY, DRAFT, STARTERS)
 ROUTES = (
     ("GET", "/api/dashboards", MEMBER),
     ("POST", "/api/dashboards", MANAGE),
     ("GET", "/api/dashboards/catalogue", MEMBER),
     ("GET", "/api/dashboards/sources", MANAGE),
     ("POST", TRY, MANAGE),
+    ("POST", DRAFT, MANAGE),
+    ("GET", STARTERS, MANAGE),
     ("GET", ONE, MEMBER),
     ("GET", ONE + "/data", MEMBER),
     ("POST", ONE + "/refresh", MANAGE),
@@ -53,6 +59,8 @@ ROUTES = (
     ("GET", ONE + "/compare", MANAGE),
     ("POST", ONE + "/versions/{version_id}/approve", MANAGE),
     ("POST", ONE + "/versions/{version_id}/refuse", MANAGE),
+    ("GET", ONE + "/versions/{version_id}", MANAGE),
+    ("POST", ONE + "/versions/{version_id}/restore", MANAGE),
 )
 MANIFEST = Path(__file__).resolve().parents[1] / "reports" / "route-manifest.json"
 SOME_ID = "6f1c0d2a-b4e8-4c57-a0d3-9b2f5e7a1c44"

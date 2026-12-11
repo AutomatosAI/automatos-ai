@@ -211,3 +211,43 @@ def test_the_graph_tools_read_the_rooms_view_in_a_room(world, library):
     from modules.tools.discovery.handlers_graph import ROOM_SCOPE, _resolve_agent_team
 
     assert _in_room(library, lambda: _resolve_agent_team(world.db, world.scout)) == ROOM_SCOPE
+
+
+ROOM_COMMUNITIES = [
+    {"community_id": 1, "members": ["pricing", "margins"], "title": "Pricing", "summary": "What we charge"},
+    {"community_id": 2, "members": ["margins", "finance-desk"], "title": "Margins", "summary": "What finance keeps"},
+]
+
+
+@pytest.fixture
+def communities_store(library, monkeypatch):
+    """The communities file and the graph the communities tool reads, without the graph store."""
+    import json
+
+    import core.graph_storage as graph_storage
+    from modules.tools.discovery import handlers_graph
+
+    class _Store:
+        def __init__(self, workspace_id):
+            pass
+
+        async def read_file(self, path):
+            return {"success": True, "content": json.dumps(ROOM_COMMUNITIES)}
+
+    async def _load(workspace_id):
+        return _graph(library.ids)
+
+    monkeypatch.setattr(graph_storage, "DbWorkspaceClient", _Store)
+    monkeypatch.setattr(handlers_graph, "_get_service", lambda: NS(load_graph=_load))
+    return handlers_graph
+
+
+def test_the_graph_communities_tool_names_in_a_room_only_what_the_rooms_view_holds(world, library, communities_store):
+    def read(params):
+        return asyncio.run(communities_store.handle_graph_communities(world.db, world.home, params))
+
+    listed = _in_room(library, lambda: read({"_agent_id": world.scout}))
+    assert [(c["community_id"], c["member_count"], c["title"]) for c in listed["communities"]] == [(1, 1, "Pricing")]
+    assert _in_room(library, lambda: read({"community_id": 1}))["community"]["members"] == ["pricing"]
+    assert _in_room(library, lambda: read({"community_id": 2})) == {"success": False, "error": "Community 2 not found."}
+    assert read({"community_id": 2})["community"]["members"] == ["margins", "finance-desk"]

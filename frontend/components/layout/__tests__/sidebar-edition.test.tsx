@@ -75,8 +75,8 @@ describe('the classic rail draws the served menu', () => {
   it("draws core's entries in the served order, and says Command Centre", async () => {
     const { container } = await renderSidebar(CORE_MENU)
     expect(railHrefs(container)).toEqual(withSubEntryHrefs(CORE_HREFS))
-    expect(screen.getByText('Command Centre')).toBeInTheDocument()
-    expect(screen.queryByText('Command Center')).toBeNull()
+    expect(screen.getByText('Command Center')).toBeInTheDocument()
+    expect(screen.queryByText('Command Centre')).toBeNull()
     expect(screen.getByText('Team Management')).toBeInTheDocument()
     expect(screen.getByText('Workspace Admin')).toBeInTheDocument()
   })

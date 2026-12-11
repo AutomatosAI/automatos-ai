@@ -2,7 +2,7 @@
  * PRD-288 Wave 3 (§11.6, §11.7) — every sentence the page editor, the comparison and the approval
  * notice show, once. Plain sentences, no jargon.
  */
-import type { ComponentName } from '../types'
+import { MODULE_PAGE_COMPONENT_NAMES, type ModulePageComponentName } from '@/lib/a2ui/limits'
 
 /** Where the page comes from (`data-testid="page-source"`). */
 export const SOURCE_WORKSPACE = "Your workspace's version"
@@ -77,11 +77,17 @@ export const TOO_MANY_COMPONENTS = 'A page can hold at most 40 parts.'
 export const NO_PLACE_TO_ADD = 'There is no room for another part at the top of this page.'
 
 /** The words for each catalogue component, in plain language. */
-export const COMPONENT_NAMES: Readonly<Record<ComponentName, string>> = {
+export const COMPONENT_NAMES: Readonly<Record<ModulePageComponentName, string>> = {
   Stack: 'The page layout',
   Columns: 'Side-by-side columns',
   Heading: 'A heading',
   Text: 'A paragraph of text',
+  Section: 'A section',
+  Stat: 'A figure',
+  Chart: 'A chart',
+  Table: 'A table',
+  List: 'A list',
+  Progress: 'A figure against its target',
   Tiles: 'The tiles',
   RecordList: 'The list',
   Record: 'One record',
@@ -138,6 +144,13 @@ export function capReached(what: string, max: number): string {
 }
 
 export const NOT_ON_PAGE = 'That part is not on this page.'
+export const CANNOT_MOVE_ROOT = 'The top of the page cannot be moved.'
+export const NOT_A_LIST = 'Only a list has columns, filters and a sort.'
+export const NOT_TILES = 'Only the tiles have tiles to change.'
+export const NO_SUCH_TILE = 'That tile is not there.'
+export const COLUMNS_RANGE = 'A list shows 1 to 8 columns.'
+export const FILTERS_RANGE = 'A list has at most 6 filters.'
+export const TILES_RANGE = 'The tiles hold 1 to 8 tiles.'
 
 /** Why a container's part cannot be removed: the catalogue keeps a minimum. */
 export function tooFewParts(containerName: string, min: number): string {
@@ -158,4 +171,10 @@ export function addTilesOption(typeLabel: string): string {
 
 export function partTitle(componentName: string, id: string): string {
   return `${componentName} (${id})`
+}
+
+/** The page's name for a part of the catalogue; the name itself for one this build does not know. */
+export function componentWords(name: string): string {
+  const known = MODULE_PAGE_COMPONENT_NAMES.find((candidate) => candidate === name)
+  return known === undefined ? name : COMPONENT_NAMES[known]
 }

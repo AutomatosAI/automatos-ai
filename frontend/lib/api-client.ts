@@ -52,7 +52,6 @@ import type {
   ModulePageAnswer,
   ModuleRecord as ModuleRecordData,
   PageComparison,
-  PageDocument,
   RecordsAnswer,
   RecordsExportPage,
   RecordsPage,
@@ -79,7 +78,29 @@ import {
   UNREADABLE_RECORD_PAGE,
   UNREADABLE_RECORDS,
 } from './described-pages/labels'
+import { withoutLock } from './described-pages/record-parts'
 import { pathSegment, readAnswer, recordsSearch, whereSearch } from './described-pages/requests'
+import * as dashboardAnswers from './dashboards/parse'
+import * as dashboardWords from './dashboards/labels'
+import type {
+  CatalogueAnswer,
+  DashboardAnswer,
+  DashboardChange,
+  DashboardComparison,
+  DashboardData,
+  DashboardListItem,
+  DashboardSettings,
+  DeletedAnswer,
+  DraftAnswer,
+  FeedTrial,
+  NewDashboard,
+  PageMessage,
+  RefreshAnswer,
+  SourcesAnswer,
+  Starter,
+  VersionDetail,
+  VersionRow,
+} from './dashboards/types'
 import { apiBaseUrl } from './api-base-url'
 import { reportUnauthorized } from './api-unauthorized'
 import { cloudInstallGate } from './marketplace/cloud-install-gate'
@@ -4270,9 +4291,9 @@ class ApiClient {
   }
 
   /** PUT /api/modules/{id}/pages/{page_id}/version: saves the workspace's version (manager). */
-  async saveModulePageVersion(moduleId: string, pageId: string, document: PageDocument, note?: string): Promise<ModulePageAnswer> {
-    // a workspace's version never carries `locked` (only a module's default does), so it is left out
-    const { locked: _locked, ...workspaceDocument } = document
+  async saveModulePageVersion(moduleId: string, pageId: string, document: PageMessage, note?: string): Promise<ModulePageAnswer> {
+    // a workspace's version never carries the lock (only a module's default does), so it is left out
+    const workspaceDocument = withoutLock(document)
     const body = note === undefined ? { document: workspaceDocument } : { document: workspaceDocument, note }
     const answer = await this.request<unknown>(
       `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}/version`,
@@ -4310,6 +4331,136 @@ class ApiClient {
       ? await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/pages/${page}/versions/${version}/approve`, { method: 'POST' })
       : await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/pages/${page}/versions/${version}/refuse`, { method: 'POST' })
     return readAnswer(answer, parsePageAnswer, DOCUMENT_REFUSED)
+  }
+
+  // ===== PRD-300: dashboards (§5.10, §5.13); every answer read by lib/dashboards/parse.ts =====
+  /** GET /api/dashboards: the dashboards this caller may open. */
+  async listDashboards(): Promise<readonly DashboardListItem[]> {
+    const answer = await this.request<unknown>('/api/dashboards')
+    return readAnswer(answer, dashboardAnswers.parseDashboardList, dashboardWords.UNREADABLE_LIST)
+  }
+
+  /** GET /api/dashboards/{id}: the dashboard, its read's message and its feeds' states. */
+  async getDashboard(id: string): Promise<DashboardAnswer> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}`)
+    return readAnswer(answer, dashboardAnswers.parseDashboardAnswer, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** GET /api/dashboards/{id}/data: the latest figures, as one `updateDataModel` message. */
+  async getDashboardData(id: string): Promise<DashboardData> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/data`)
+    return readAnswer(answer, dashboardAnswers.parseDashboardData, dashboardWords.UNREADABLE_FIGURES)
+  }
+
+  /** POST /api/dashboards: makes a dashboard and its first version (manager). */
+  async makeDashboard(body: NewDashboard): Promise<DashboardChange> {
+    const answer = await this.request<unknown>('/api/dashboards', { method: 'POST', body: JSON.stringify(body) })
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** PATCH /api/dashboards/{id}: its title or who can see it (manager). */
+  async changeDashboard(id: string, body: DashboardSettings): Promise<DashboardChange> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** DELETE /api/dashboards/{id}: the dashboard, its versions and its stored figures (manager). */
+  async deleteDashboard(id: string): Promise<DeletedAnswer> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}`, { method: 'DELETE' })
+    return readAnswer(answer, dashboardAnswers.parseDeleted, dashboardWords.UNREADABLE_DELETED)
+  }
+
+  /** PUT /api/dashboards/{id}/version: saves a version; it is shown, or waits where the edition asks. */
+  async saveDashboardVersion(id: string, document: PageMessage, note?: string): Promise<DashboardChange> {
+    const body = note === undefined ? { document } : { document, note }
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/version`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    })
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** GET /api/dashboards/{id}/versions: every version, newest first (manager). */
+  async listDashboardVersions(id: string): Promise<readonly VersionRow[]> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/versions`)
+    return readAnswer(answer, dashboardAnswers.parseVersions, dashboardWords.UNREADABLE_HISTORY)
+  }
+
+  /** GET /api/dashboards/{id}/versions/{version_id}: one version and its document (manager). */
+  async getDashboardVersion(id: string, versionId: string): Promise<VersionDetail> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/versions/${this.segment(versionId)}`)
+    return readAnswer(answer, dashboardAnswers.parseVersionDetail, dashboardWords.UNREADABLE_VERSION)
+  }
+
+  /** POST /api/dashboards/{id}/versions/{version_id}/restore: shows a version shown before again, as a new version. */
+  async restoreDashboardVersion(id: string, versionId: string, note?: string): Promise<DashboardChange> {
+    const answer = await this.request<unknown>(
+      `/api/dashboards/${this.segment(id)}/versions/${this.segment(versionId)}/restore`,
+      { method: 'POST', body: JSON.stringify(note === undefined ? {} : { note }) },
+    )
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** GET /api/dashboards/{id}/compare?against=previous|waiting: two versions side by side. */
+  async compareDashboard(id: string, against: 'previous' | 'waiting'): Promise<DashboardComparison> {
+    const answer = await this.request<unknown>(
+      `/api/dashboards/${this.segment(id)}/compare?against=${encodeURIComponent(against)}`,
+    )
+    return readAnswer(answer, dashboardAnswers.parseComparison, dashboardWords.UNREADABLE_COMPARISON)
+  }
+
+  /** POST …/versions/{version_id}/approve or /refuse: answers a version that waits (another manager). */
+  async decideDashboardVersion(id: string, versionId: string, decision: 'approve' | 'refuse'): Promise<DashboardChange> {
+    const [dashboard, version] = [this.segment(id), this.segment(versionId)]
+    const answer = decision === 'approve'
+      ? await this.request<unknown>(`/api/dashboards/${dashboard}/versions/${version}/approve`, { method: 'POST' })
+      : await this.request<unknown>(`/api/dashboards/${dashboard}/versions/${version}/refuse`, { method: 'POST' })
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** POST /api/dashboards/{id}/refresh: asks for new figures now; 429 with Retry-After inside a minute. */
+  async refreshDashboard(id: string): Promise<RefreshAnswer> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/refresh`, { method: 'POST' })
+    return readAnswer(answer, dashboardAnswers.parseRefresh, dashboardWords.UNREADABLE_REFRESH)
+  }
+
+  /** GET /api/dashboards/catalogue: core's catalog document, and the catalogue in words. */
+  async getDashboardCatalogue(): Promise<CatalogueAnswer> {
+    const answer = await this.request<unknown>('/api/dashboards/catalogue')
+    return readAnswer(answer, dashboardAnswers.parseCatalogue, dashboardWords.UNREADABLE_CATALOGUE)
+  }
+
+  /** GET /api/dashboards/sources[?app=]: what a feed can read; with `app`, that app's read-only actions (manager). */
+  async getDashboardSources(app?: string): Promise<SourcesAnswer> {
+    const answer = app === undefined
+      ? await this.request<unknown>('/api/dashboards/sources')
+      : await this.request<unknown>(`/api/dashboards/sources?app=${encodeURIComponent(app)}`)
+    return readAnswer(answer, dashboardAnswers.parseSources, dashboardWords.UNREADABLE_SOURCES)
+  }
+
+  /** POST /api/dashboards/feeds/try: runs one feed definition once and stores nothing (manager). */
+  async tryDashboardFeed(feed: Readonly<Record<string, unknown>>): Promise<FeedTrial> {
+    const answer = await this.request<unknown>('/api/dashboards/feeds/try', {
+      method: 'POST',
+      body: JSON.stringify({ feed }),
+    })
+    return readAnswer(answer, dashboardAnswers.parseTrial, dashboardWords.UNREADABLE_TRIAL)
+  }
+
+  /** POST /api/dashboards/draft: the figures of a document that is not saved; nothing is stored. */
+  async draftDashboard(document: PageMessage, dashboardId?: string): Promise<DraftAnswer> {
+    const body = dashboardId === undefined ? { document } : { document, dashboard_id: dashboardId }
+    const answer = await this.request<unknown>('/api/dashboards/draft', { method: 'POST', body: JSON.stringify(body) })
+    return readAnswer(answer, dashboardAnswers.parseDraftAnswer, dashboardWords.UNREADABLE_DRAFT)
+  }
+
+  /** GET /api/dashboards/starters: the starting points, and whether each one's apps are connected. */
+  async getDashboardStarters(): Promise<readonly Starter[]> {
+    const answer = await this.request<unknown>('/api/dashboards/starters')
+    return readAnswer(answer, dashboardAnswers.parseStarters, dashboardWords.UNREADABLE_STARTERS)
   }
 }
 

@@ -132,9 +132,9 @@ def _auto_approve_held(db: Session, workspace_id: UUID, config: Dict[str, Any]) 
     """Why the call's auto_approve does not count (the reply's note), or ""."""
     if not config.get("auto_approve"):
         return ""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():
+    if keyed_turn():
         return WIDGET_AUTO_APPROVE_HELD_NOTE
     if _owner_approves_every_mission(db, workspace_id):
         return AUTO_APPROVE_HELD_NOTE
@@ -276,7 +276,7 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:
         logger.error("[Missions] create_mission failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to create mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to create mission."}
 
 
 _DONE_TASK_STATES = ("completed", "verified")
@@ -302,7 +302,7 @@ def _mission_visitor_view(run: Any, task_count: int, tasks_done: Optional[int] =
 @says_the_mission_cards  # F241: each mission's card, by number
 async def list_missions(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """List missions in the workspace."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
     from core.models.orchestration import OrchestrationRun
 
     query = db.query(OrchestrationRun).filter(
@@ -316,7 +316,7 @@ async def list_missions(db: Session, workspace_id: UUID, params: Dict[str, Any])
     limit = min(int(params.get("limit", 10)), 50)
     runs = query.order_by(OrchestrationRun.created_at.desc()).limit(limit).all()
 
-    if widget_turn():
+    if keyed_turn():
         missions = [_mission_visitor_view(r, len((r.plan or {}).get("tasks", []))) for r in runs]
         return {"success": True, "missions": missions, "total": len(missions)}
 
@@ -365,9 +365,9 @@ async def get_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
         OrchestrationTask.run_id == run.id,
     ).order_by(OrchestrationTask.sequence_number).all()
 
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():
+    if keyed_turn():
         done = sum(1 for t in tasks if t.state in _DONE_TASK_STATES)
         return {"success": True, "mission": _mission_visitor_view(run, len(tasks), done)}
 
@@ -451,9 +451,9 @@ def _widget_cannot_change() -> Optional[Dict[str, Any]]:
     """F155: approving, resuming, rejecting, pausing, cancelling, replanning or
     editing a mission is the owner's decision, never a public widget visitor's.
     Refused before the run is looked up."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():
+    if keyed_turn():
         return {"success": False, "error": WIDGET_CANNOT_CHANGE}
     return None
 
@@ -506,7 +506,7 @@ async def approve_mission(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] approve failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to approve mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to approve mission."}
 
 
 @takes_card_numbers(DECIDES)  # F241 (7b): a card's number is its mission
@@ -537,7 +537,7 @@ async def reject_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] reject failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to reject mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to reject mission."}
 
 
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
@@ -560,7 +560,7 @@ async def pause_mission(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] pause failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to pause mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to pause mission."}
 
 
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
@@ -592,7 +592,7 @@ async def resume_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] resume failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to resume mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to resume mission."}
 
 
 @takes_card_numbers(DECIDES)  # F241 (7b): a card's number is its mission
@@ -615,7 +615,7 @@ async def cancel_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] cancel failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to cancel mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to cancel mission."}
 
 
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
@@ -640,7 +640,7 @@ async def replan_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] replan failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to replan mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to replan mission."}
 
 
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
@@ -668,4 +668,4 @@ async def update_mission_plan(db: Session, workspace_id: UUID, params: Dict[str,
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] update_mission_plan failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to update mission plan: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to update mission plan."}

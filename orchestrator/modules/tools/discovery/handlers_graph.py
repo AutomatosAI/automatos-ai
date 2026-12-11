@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.knowledge.graph_direction import describe_edge, direction_from
+from modules.tools.discovery.read_bounds import bounded_whole_number
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,17 @@ _IMPACT_RELATIONS: Set[str] = _DIRECTIONAL_RELATIONS | _BIDIRECTIONAL_RELATIONS 
 
 # PRD-289 §5.6: the scope a room's turn reads the graph in; no node is limited to it.
 ROOM_SCOPE = "\u0000a-room"
+
+# How far a walk goes and how much text it answers with: the default when none (or no number) is
+# asked, at most the maximum, at least one.
+QUERY_DEPTH_DEFAULT = 2
+IMPACT_DEPTH_DEFAULT = 3
+WALK_DEPTH_MAX = 6
+TOKEN_BUDGET_DEFAULT = 1500
+TOKEN_BUDGET_MAX = 8000
+
+# What a caller is told when a graph read fails; the detail goes to the log.
+GRAPH_READ_FAILED = "The Knowledge Graph could not be read just now. Try again shortly."
 
 # ------------------------------------------------------------------
 # Helpers
@@ -73,14 +85,20 @@ def _resolve_agent_team(db: Session, agent_id: Optional[int]) -> Optional[str]:
         agent = db.query(Agent.team).filter(Agent.id == agent_id).first()
         return retrieval_team(agent.team if agent else None)
     except Exception:
-        logger.debug("_resolve_agent_team: failed for agent_id=%s", agent_id)
-        return retrieval_team(None)
+        # A website visitor's key keeps its team lock; any other turn reads as a room's turn reads:
+        # nothing a team limits or a person keeps, never "no team limit".
+        logger.warning("_resolve_agent_team: failed for agent_id=%s; reading the visitor key's team or the "
+                       "room's view", agent_id, exc_info=True)
+        visitor_team = retrieval_team(None)
+        return visitor_team if visitor_team is not None else ROOM_SCOPE
 
 
 def _get_filtered_graph(graph, agent_team: Optional[str]):
-    """Apply PRD-124 team filtering to the graph."""
+    """Apply PRD-124 team filtering to the graph; ``ROOM_SCOPE`` reads the room's view (PRD-289 §5.6)."""
     from modules.knowledge.graph_service import team_filtered_view
-    return team_filtered_view(graph, agent_team)
+    from modules.knowledge.room_graph import room_view
+
+    return room_view(graph) if agent_team == ROOM_SCOPE else team_filtered_view(graph, agent_team)
 
 
 def _neighbor_entry(graph, node_id: Any, u: Any, v: Any, edge_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -151,8 +169,8 @@ async def handle_query_graph(
         return {"success": False, "error": "question is required"}
 
     mode = (params.get("mode") or "bfs").lower()
-    depth = int(params.get("depth", 2))
-    token_budget = int(params.get("token_budget", 1500))
+    depth = bounded_whole_number(params.get("depth"), QUERY_DEPTH_DEFAULT, WALK_DEPTH_MAX)
+    token_budget = bounded_whole_number(params.get("token_budget"), TOKEN_BUDGET_DEFAULT, TOKEN_BUDGET_MAX)
 
     try:
         svc = _get_service()
@@ -209,7 +227,7 @@ async def handle_query_graph(
 
     except Exception as e:
         logger.error("handle_query_graph failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
@@ -271,12 +289,21 @@ async def handle_graph_neighbors(
 
     except Exception as e:
         logger.error("handle_graph_neighbors failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
 # 3. handle_graph_communities
 # ------------------------------------------------------------------
+
+
+def _members_in_view(communities: List[Dict[str, Any]], view) -> List[Dict[str, Any]]:
+    """Each community as a new dict holding only the members ``view`` holds, and their count."""
+    seen = []
+    for community in communities:
+        members = [m for m in community.get("members", []) if m in view]
+        seen.append({**community, "members": members, "member_count": len(members)})
+    return seen
 
 
 async def handle_graph_communities(
@@ -322,21 +349,15 @@ async def handle_graph_communities(
             )
             return {"success": False, "error": "Corrupt communities data."}
 
-        # PRD-124: filter community members by team visibility. A graph a
-        # team-scoped call cannot read is an error, never the unfiltered list.
+        # PRD-124: a community's members are those in the view the other graph
+        # reads use (a team's, or a room's). A graph a scoped call cannot read
+        # is an error, never the unfiltered list.
         if agent_team is not None:
             svc = _get_service()
             graph = await svc.load_graph(str(workspace_id))
             if graph is None:
                 return {"success": False, "error": "The knowledge graph could not be read."}
-            from modules.knowledge.graph_service import node_is_visible
-            for c in communities:
-                members = c.get("members", [])
-                c["members"] = [
-                    m for m in members
-                    if node_is_visible(graph, m, agent_team)
-                ]
-                c["member_count"] = len(c["members"])
+            communities = _members_in_view(communities, _get_filtered_graph(graph, agent_team))
 
         # Filter to specific community if requested. F155: a community none of
         # whose members the caller's team can see is not found (its title and
@@ -377,7 +398,7 @@ async def handle_graph_communities(
 
     except Exception as e:
         logger.error("handle_graph_communities failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
@@ -430,7 +451,7 @@ async def handle_graph_impact(
     if not concept:
         return {"success": False, "error": "concept is required"}
 
-    max_depth = int(params.get("max_depth", 3))
+    max_depth = bounded_whole_number(params.get("max_depth"), IMPACT_DEPTH_DEFAULT, WALK_DEPTH_MAX)
 
     try:
         svc = _get_service()
@@ -472,7 +493,7 @@ async def handle_graph_impact(
 
     except Exception as e:
         logger.error("handle_graph_impact failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
@@ -526,7 +547,7 @@ async def handle_graph_stats(
 
     except Exception as e:
         logger.error("handle_graph_stats failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
@@ -587,4 +608,4 @@ async def handle_graph_path(
 
     except Exception as e:
         logger.error("handle_graph_path failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}

@@ -355,8 +355,6 @@ The key's scopes are the manifest's `scopes`. Two of them concern records:
 
 ## Described pages
 
-> **Page documents move to A2UI 1.0** ([PRD-300](../PRDS/PRD-300-DASHBOARDS.md)). Dashboards already use it (see [Dashboards](../dashboards/_index.md)). A module's pages follow in the next wave, with a converter from `automatos-page/v1` that is already built and tested. Until then they are stored, checked and served as this section describes.
-
 A module can ship pages as data. A `screens` part of form `data` lists its pages as a built-in part does, and each page names a document, one of the part's files:
 
 ```json
@@ -365,33 +363,42 @@ A module can ship pages as data. A `screens` part of form `data` lists its pages
  "pages": [{"id": "incidents", "path": "", "label": "Incidents", "menu": true, "document": "pages/incidents.json"}]}
 ```
 
+A page document is one [A2UI 1.0](https://a2ui.org) `createSurface` message on core's catalogue, the same form a dashboard has ([Dashboards](../dashboards/_index.md)):
+
 ```json
 {
-  "format": "automatos-page/v1",
-  "components": [
-    {"id": "root", "component": "Stack", "children": ["counts", "open"]},
-    {"id": "counts", "component": "Tiles", "tiles": [
-      {"label": "Open", "type": "incident", "where": {"status": "open"}},
-      {"label": "All", "type": "incident"}]},
-    {"id": "open", "component": "RecordList", "type": "incident",
-     "columns": ["summary", "status"], "filters": ["status"], "open": "incident", "create": "new-incident"}
-  ]
+  "version": "1.0",
+  "createSurface": {
+    "catalogId": "https://automatos.app/a2ui/catalogs/pages/v1/catalog.json",
+    "components": [
+      {"id": "root", "component": "Stack", "children": ["counts", "open"]},
+      {"id": "counts", "component": "Tiles", "tiles": [
+        {"label": "Open", "type": "incident", "where": {"status": "open"}},
+        {"label": "All", "type": "incident"}]},
+      {"id": "open", "component": "RecordList", "type": "incident",
+       "columns": ["summary", "status"], "filters": ["status"], "open": "incident", "create": "new-incident"}
+    ],
+    "metadata": {"extensions": {"app_automatos_page": {"locked": false}}}
+  }
 }
 ```
 
-- **A document is a flat list** of 1 to 40 components. Each has an `id` (a lower-case letter, then up to 31 lower-case letters, digits or hyphens, used once) and a `component` from the catalogue. A container names its `children` by id. Exactly one component has the id `root`, and every other one is a child of exactly one container: no loop, nothing left over.
+- **The message** has `version` `"1.0"` and `createSurface` only, and is at most 64 KiB. `createSurface` holds `catalogId`, `components` and, optionally, `metadata`. It never holds `dataModel`, `theme` or `sendDataModel`: a stored page is layout, never data.
+- **`surfaceId` is core's.** A module need not write one; core sets it whenever it reads, checks or serves the page, to `module_<namespace>_<slug>__<page id>`, each hyphen an underscore (the page `new-incident` of `acme.incidents` is `module_acme_incidents__new_incident`).
+- **The components are a flat list** of 1 to 40. Each has an `id` (a lower-case letter, then lower-case letters, digits or underscores, never a hyphen, used once) and a `component` from the catalogue. A container names its `children` by id, never by a template. Exactly one component has the id `root`, and every other one is a child of exactly one container: no loop, nothing left over.
+- **`metadata.extensions.app_automatos_page`** may say `{"locked": true}` or `{"locked": false}`, and nothing else. A module's page declares no feed and binds nothing: every value is written in the page.
 - **`document`** is the path of one of the part's files. Every file of the part is the document of exactly one page. Ids and paths follow the same rules as a built-in page's, once in the manifest across both kinds. A module may have both kinds, in different parts.
 - **The row, the menu and presence** treat a described page as a built-in one. A data part is present when its files are stored.
-- **`open`, `create` and `then`** name a page of the same module by its id. The record a page shows is named by `?record=<id>` on the page's own address.
+- **`open`, `create` and `then`, and a Button's `open_page`,** name a page of the same module by its id (page ids keep their hyphens). The record a page shows is named by `?record=<id>` on the page's own address.
 
 ### The catalogue
 
-The catalogue is `automatos-catalogue/v1`. Core owns it, and a page may use nothing else.
+The catalogue is `https://automatos.app/a2ui/catalogs/pages/v1/catalog.json`, served as an A2UI catalog document at `GET /api/dashboards/catalogue`. Core owns it, and a page may use nothing else. A module's page may use every component; `Tiles`, `RecordList`, `Record`, `RecordForm`, `Timeline` and `Button` are for a module's page only. `Stat`, `Chart` and `Table` take the values written in the page ([Dashboards](../dashboards/_index.md) lists their properties).
 
 | Component | Properties | What it draws |
 |---|---|---|
 | `Stack` | `children` (1 to 20) | Its children, top to bottom |
-| `Columns` | `children` (2 or 3) | Its children side by side; one under another on a narrow screen |
+| `Columns` | `children` (2 to 4) | Its children side by side; one under another on a narrow screen |
 | `Heading` | `text` (1 to 120 characters) | A heading |
 | `Text` | `text` (1 to 2,000) | A paragraph |
 | `Tiles` | `tiles` (1 to 8), each `{label, type, where?}` | One count for each tile: how many records of the type match |
@@ -399,19 +406,35 @@ The catalogue is `automatos-catalogue/v1`. Core owns it, and a page may use noth
 | `Record` | `type`, `fields` (1 to 40) | The fields of the record the address names |
 | `RecordForm` | `type`, `fields` (1 to 40), `then?` | A form. It makes a record when the address names none, and changes the one it names. After saving it opens the page `then` |
 | `Timeline` | `type`, `at`, `title`, `body?`, `of?` | The type's records as dated entries, newest first |
-| `Button` | `label`, and either `action` or `open` | Runs the action on the record the address names, after its sentence to confirm; or opens a page |
+| `Button` | `label`, `action` | Sends one event, `{"event": {"name": …, "context": {…}}}`: `record_action` with `{"action": <an action the module declares>}` runs it on the record the address names, after its sentence to confirm; `open_page` with `{"page": <page id>}` opens a page; `open_room` or `open_ticket` with `{"field": <a field of the record shown>}` opens the room or board ticket whose id that field holds |
 
 `where` maps a field of the type to the value it must equal. `of` names a `record` field of the type: only the records whose field is the record the address names are shown.
 
 ### What is refused
 
-- A property the catalogue entry does not list, at any depth. There are no expressions, no functions, no addresses outside the module and no HTML. Text is plain text.
-- A page that names a type, a field, an action or a page the module does not have; a filter on a field that is not `choice` or `boolean`; a `sort` on a field that cannot be ordered; a `where` value that does not fit its field.
-- These are checked when `PUT /api/modules/{module_id}/package` arrives with every file the manifest lists, and again whenever a workspace saves a version. The refusal says what broke. A package with no files yet is checked when they come.
+- A key the message, `createSurface` or a component does not take, at any depth, including `@catalogId`, `@accessibility` and `@checks`. There are no expressions, no function calls, no templates, no addresses outside the module and no HTML. Text is plain text.
+- A page that names a type, a field, an action or a page the module does not have; a filter on a field that is not `choice` or `boolean`; a `sort` on a field that cannot be ordered; a `where` value that does not fit its field; a filter, `where`, `sort`, `of` or timeline `at` on a sensitive field; a room or ticket Button on a page that shows no record, or naming a field of the wrong kind.
+- These are checked when `PUT /api/modules/{module_id}/package` arrives with every file the manifest lists, and again whenever a workspace saves a version. The refusal is one sentence that names the file (or "the document"), the component by its id and what broke. A package with no files yet is checked when they come.
+
+### The old form, `automatos-page/v1`
+
+Before PRD-300 a page document was `{"format": "automatos-page/v1", "components": [...], "locked"?}`. Pages in it never stop showing:
+
+- **A package that ships it** is taken when its files arrive until the end of the day `MODULE_PAGES_V1_UNTIL` (UTC; 2027-03-31 unless the install sets another). After that day, an install or an update with a page in the old form is refused with a sentence that names the file, the old form and the date, and says to release the module with its pages in A2UI. A package stored before the day is still read after it.
+- **When it is read,** core converts it with one converter: each component id has its hyphens made underscores (and so does each id in `children`); a page's own id keeps its hyphens; `"locked"` moves to `metadata.extensions.app_automatos_page`; a Button's `"action": "close"` becomes the event `record_action` with `{"action": "close"}`, `"open": "<page id>"` becomes `open_page` with `{"page": "<page id>"}`, and `"open": {"room": {"field": f}}` or `{"ticket": {"field": f}}` becomes `open_room` or `open_ticket` with `{"field": f}`. Everything else keeps its name and value.
+- **Its size.** The old form had no cap of its own, so a page in it, and any version or package page stored before, is read whatever its size. The 64 KiB cap holds for what is saved, or shipped in A2UI, from now on.
+- **The default's digest** is the digest of the file as the package ships it, in whichever form, so a version a workspace saved before the move is not out of date because of it.
+- **A workspace's versions** saved in the old form were converted in the database when this release was installed; one the conversion could not read is left as it was, and the page shows the default with `stale` saying why. A version is never saved in the old form: a save in it is refused with a sentence that says the page format is A2UI now.
 
 ### How the page is drawn
 
-The page at `/m/<namespace>/<slug>/<path>` reads `GET /api/modules/{module_id}/pages/{page_id}` and draws the document with one component for each catalogue entry, inside `MainLayout`, so inside whichever theme is active. It uses the shared components and theme tokens only, and adds no theme slot. The records it shows are read by the viewer's own keys. A document the browser cannot read is refused whole, with one plain sentence: half a page is never drawn. Nothing is read from the browser's own storage at page load.
+The page at `/m/<namespace>/<slug>/<path>` reads `GET /api/modules/{module_id}/pages/{page_id}` and draws its message with the same A2UI renderer as a dashboard, inside `MainLayout`, so inside whichever theme is active. It uses the shared components and theme tokens only, and adds no theme slot. The records it shows are read by the viewer's own keys. Nothing is read from the browser's own storage at page load.
+
+- **One catalogue in the browser.** A module's page draws with an instance of core's catalogue that holds all sixteen components (a dashboard's holds its ten). `Stack`, `Columns`, `Heading` and `Text` have one implementation each, shared with the dashboards; on a module's page they keep the look a module's page has always had. The six record components draw what they always drew. Each part is wrapped in an element marked `dp-<component id>`.
+- **In the browser only.** The renderer is loaded after the page's first render in the browser; until then the page shows its loading look. Nothing of the renderer runs on the server.
+- **Refused whole.** An answer the browser cannot read (a document in the old form, or on another catalogue) is refused with one plain sentence, and so is a message the renderer refuses (a component or a property the catalogue does not have): half a page is never drawn.
+- **A Button raises its event and the page acts on it.** `open_page` opens the module's page by its id, keeping the record the address names; `open_room` and `open_ticket` open what `GET …/pages/{page_id}/opens` says that button opens for this viewer and record, and a button it leaves out is not drawn; `record_action` asks first with the action's sentence, then runs it through `POST …/records/{type}/{record_id}/actions/{action}`. Every address is built from the module's own pages, the record id and the server's answer, never from text in the page. Any other event shows one plain sentence and does nothing.
+- **The editor edits the message.** "Change this page" works on a copy of the page's message: moving and removing a part are the dashboards' own edits; the columns, filters and sort of a list, the tiles of a `Tiles` and the words of a heading or a paragraph are changed in place. The version it saves is that message, without the lock.
 
 **Automatos Go does not draw described pages yet.** Discovery lists the capabilities `module_records` and `module_pages`, and the routes answer a phone's sign-in as they answer a browser's. Drawing the page natively is Go's own work.
 
@@ -421,7 +444,7 @@ The document a module ships is the page's **default**. A workspace may keep its 
 
 | Route | What it does |
 |---|---|
-| `GET /api/modules/{module_id}/pages/{page_id}` | The page as this caller sees it: its document, `source` (`default` or `workspace`), `locked`, `can_change`, `needs_approval`, `default_digest`, `newer_default`, `stale` and `waiting` |
+| `GET /api/modules/{module_id}/pages/{page_id}` | The page as this caller sees it: its document (one A2UI message), `source` (`default` or `workspace`), `locked`, `can_change`, `needs_approval`, `default_digest`, `newer_default`, `stale`, `waiting` and `catalogue` (the catalogue's id) |
 | `PUT /api/modules/{module_id}/pages/{page_id}/version` | Saves the workspace's version from `{document, note?}` |
 | `DELETE /api/modules/{module_id}/pages/{page_id}/version` | Back to the default, in one action. A version that was waiting goes too |
 | `GET /api/modules/{module_id}/pages/{page_id}/compare?against=default` | The workspace's version beside the default, with the changes by component id. `against=waiting` puts what is shown beside the version that waits |
@@ -431,10 +454,10 @@ The document a module ships is the page's **default**. A workspace may keep its 
 - **Who changes a page:** a workspace manager, while the module is on and not read-only and the page is not locked.
 - **By hand.** A manager sees "Change this page" on a page that can be changed: the columns and filters of a list, the tiles, the order of the page's parts, adding a part from the catalogue and removing one. Then save, compare with the default, or go back to the default.
 - **By asking Auto.** Auto has two tools: one reads a page (its document, the catalogue, and the module's types and actions), one saves a workspace's version. The second is for a workspace manager, asks before it saves, and runs the same checks as the route, so Auto can place only what is in the catalogue.
-- **A version is a page document and nothing else.** It has nowhere to put a record type, a permission key or an action. A request that tries is refused as a document with a key the format does not have.
+- **A version is a page document and nothing else:** one A2UI message, its surface id core's. It has nowhere to put a record type, a permission key or an action. A request that tries is refused as a document with a key the format does not have.
 - **Every save is a new row.** The last one is shown and the earlier ones are kept.
 - **An upgrade never overwrites a version.** Each version remembers the digest of the default it was made from. When the installed default's digest differs, `newer_default` is true: the page says so and offers the comparison. When a version no longer fits the module after an upgrade (it names a field the type lost), the default is shown, `stale` says why, and the version is kept.
-- **Locked pages.** A page is locked when its default document says `"locked": true`, or when it says nothing and shows a record type marked `evidence`. A module unlocks such a page only by saying `"locked": false`. A locked page has no workspace version: saving one is refused.
+- **Locked pages.** A page is locked when its default document says `{"locked": true}` in `metadata.extensions.app_automatos_page`, or when it says nothing and shows a record type marked `evidence`. A module unlocks such a page only by saying `{"locked": false}` there. A locked page has no workspace version: saving one is refused, and so is a version that says either.
 - **Approval on an enterprise install.** Where the edition says page changes need approval, a saved version waits. Until another manager approves it, everyone sees what was shown before. The person who saved it cannot approve it. Refusing drops it. There a page is changed only by a signed-in person: a call with no person behind it is refused. A version with no recorded author (the person's account was removed) can be refused or saved again, but not approved. The approver sees it beside what is shown now. The approval is answered on the page itself, not in the Command Center's approvals. On the other editions a saved version is shown at once and `needs_approval` is false.
 
 ## Settings
@@ -443,6 +466,7 @@ The document a module ships is the page's **default**. A workspace may keep its 
 |---|---|
 | `BUILT_IN_MODULES` | The built-in packages this install loads, separated by commas. Empty by default |
 | `MODULE_PACKAGE_MAX_BYTES` | The most a package may hold: its manifest and its files together |
+| `MODULE_PAGES_V1_UNTIL` | The last day (UTC, `YYYY-MM-DD`) a package whose files arrive may ship a page in the old form, `automatos-page/v1`. 2027-03-31 by default |
 | `MODULES_CONTACT` | The sentence shown under "Ask for it" |
 | `MODULES_ALLOWED` | The ids of modules the install allows although they have a service or built-in part, separated by commas. Empty by default. An entry that is not a module id is ignored, with one warning in the log |
 | `MODULE_RECORD_MAX_BYTES` | The most one record may hold, as JSON. 64 KiB by default |

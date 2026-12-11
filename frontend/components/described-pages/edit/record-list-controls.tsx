@@ -13,7 +13,7 @@ import {
   setSort,
   toggleColumn,
   toggleFilter,
-} from '@/lib/described-pages/edit/document-edits'
+} from '@/lib/described-pages/edit/page-edits'
 import {
   COLUMNS_HEADING,
   FILTERS_HEADING,

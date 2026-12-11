@@ -207,11 +207,15 @@ Every test carries one tag through the `tag` option, for example
   anything the app keeps on the device must load the page again and look at the shell.
 - `@modules` — `specs/module-page.spec.ts`: a module a workspace switched on has its section in
   the menu and its own page. `specs/described-page.spec.ts` (PRD-288 Wave 3): a module that keeps
-  records and ships three described pages (`support/module-records.ts`) is driven end to end: its list
+  records and ships four described pages (`support/module-records.ts`) is driven end to end: its list
   page opens from the menu, a record is made through the form page, the list and its status filter
   show it, the `close` action closes it, a full reload keeps the page styled, and the manager changes
-  the page's columns, saves the workspace's version and goes back to the module's default. Both change
-  the lane's one backend, so they run alone, with one worker, in Chromium.
+  the page's columns, saves the workspace's version and goes back to the module's default. Since
+  PRD-300 Wave 2 (US-221) a module's page is one A2UI message drawn by the dashboards' renderer: three
+  of the package's pages stay in the old page format (`automatos-page/v1`), which the server converts
+  when it reads them, so the spec proves an old package still draws; the fourth ships in A2UI form and
+  is opened once to see it draw. The version the manager saves is the A2UI message the editor holds.
+  Both specs change the lane's one backend, so they run alone, with one worker, in Chromium.
 - `@off` — a fresh browser on Studio, and a browser on either core style's cookie, loads none of the
   theme host, and the server sends a page a ThemeSlot page entry wraps (`/agents`, `/chat`,
   `/deliverables`) with one shell of its style, in no outlined boundary. CI traces caught `/agents` and `/chat` coming down twice before the change;

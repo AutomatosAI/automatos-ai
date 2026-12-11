@@ -16,7 +16,13 @@ setting the plan reads, so #0410 and #0454 ran start to finish unseen.
   the mission's check of every step (``check_each_step``), the one setting the mission
   reads, and the answer says so.
 - Edits wrapped as {"changes": {...}} or {"updates": {...}} are unwrapped, and an
-  agent named under assigned_agent_name, agent_name or agent is pinned by name.
+  agent named under assigned_agent_name, agent_name or agent is pinned by name. A
+  pinned_agent_id is read as agent_id, so it pins only an active agent of the workspace;
+  one sent as null clears the step's pin, a change like any other.
+- A step named by the temp_id the plan gave it is that step. An edit by the plan's own
+  task_index names no other step; an index past the steps the mission has is refused. A call
+  whose edits change no field is refused: nothing in it would change.
+- The check of every step is switched on only once the call's edits have landed.
 
 Night 9 (F308): #0027's step 2 took "85 and 95 words" and its card #1876 kept "100-150":
 an edit now reaches the step's card too, and a started mission's steps that haven't
@@ -45,12 +51,17 @@ WAIT_KEYS = ("add_approval_gate", "approval_gate", "approval_required", "require
              "wait_for_me", "review_required", "requires_review", "check", CHECK_EACH_STEP, "pause_after",
              "pause_before", "human_review", "needs_approval")
 FIELDS = ("agent_id", "agent_role", "title", "description")
+TEMP_ID = "temp_id"
+PINNED = "pinned_agent_id"   # the coordinator's own key for a pin, which it sets from agent_id
 FINISHED = ("completed", "failed", "cancelled")
 NO_SUCH_STEP = ("No step {said} in this mission, so nothing was changed. Its steps: {steps}. Name each step by its "
                 "number as the board shows it (e.g. {example}).")
 CHECKS_ON = ("Every step of this mission now waits in Review for the owner's check before the next one starts "
              "(check_each_step is on).")
 CHECKS_TOO_LATE = "This mission has finished, so there are no steps left to check; nothing was changed."
+NOTHING_TO_CHANGE = ("No edit in task_edits changes a field of a step, so nothing was changed. Give each edit the step "
+                     "and at least one of: agent_id, agent_role, title, description, or pinned_agent_id null "
+                     "to clear its pin.")
 
 
 def reads_the_plan_edits(handler: Handler) -> Handler:
@@ -63,23 +74,41 @@ def reads_the_plan_edits(handler: Handler) -> Handler:
         run = _run(db, workspace_id, params.get("mission_id"))
         if run is None:
             return await handler(db, workspace_id, params)
-        edits = [_unwrapped(edit) for edit in params.get("task_edits") or [] if isinstance(edit, dict)]
-        checks = _says_wait(params) or any(_says_wait(edit) for edit in edits)
-        edits = [edit for edit in edits if any(edit.get(field) not in (None, "") for field in FIELDS)]
+        asked = [_unwrapped(edit) for edit in params.get("task_edits") or [] if isinstance(edit, dict)]
+        checks = _says_wait(params) or any(_says_wait(edit) for edit in asked)
+        edits = [edit for edit in asked if _changes(edit)]
         steps = _steps(db, workspace_id, run)
-        named, unknown = _named(edits, steps)
-        if unknown:
-            return {"success": False, "error": _no_such_step(unknown, steps)}
-        if checks and str(run.state) in FINISHED:
-            return {"success": False, "error": CHECKS_TOO_LATE}
-        note = _check_each_step(db, run) if checks else None
-        if not named and note:
-            return {"success": True, "mission_id": str(run.id), "state": run.state, "message": note,
-                    "checks_each_step": True}
+        named, unknown = _named(edits, steps, _by_temp_id(run, steps))
+        refused = _refusal(unknown, steps, checks and str(run.state) in FINISHED, bool(asked and not edits and not checks))
+        if refused:
+            return {"success": False, "error": refused}
+        if not named and checks:
+            return _checks_on(db, run)
+        if not named:
+            return await handler(db, workspace_id, params)
         out = await edits_reach_the_steps(handler, db, workspace_id,  # F308: the step and its card, or why not
-                                          {**params, "task_edits": named} if named else params, run, named, steps)
-        return {**out, "check_note": note, "checks_each_step": True} if note and isinstance(out, dict) else out
+                                          {**params, "task_edits": named}, run, named, steps)
+        if not checks or not (isinstance(out, dict) and out.get("success")):
+            return out   # a refused edit leaves the check as it was
+        return {**out, "check_note": _check_each_step(db, run), "checks_each_step": True}
     return wrapped
+
+
+def _refusal(unknown: List[str], steps: List[Tuple[Any, Optional[str]]], too_late: bool,
+             changes_nothing: bool) -> Optional[str]:
+    """Why the call is refused before anything changes: an edit names no step, the mission has
+    finished and the call asks for checks, or no edit changes a field. None when it goes on."""
+    if unknown:
+        return _no_such_step(unknown, steps)
+    if too_late:
+        return CHECKS_TOO_LATE
+    return NOTHING_TO_CHANGE if changes_nothing else None
+
+
+def _checks_on(db: Session, run: Any) -> Dict[str, Any]:
+    """The answer to a call that only switches on the check of every step."""
+    return {"success": True, "mission_id": str(run.id), "state": run.state, "message": _check_each_step(db, run),
+            "checks_each_step": True}
 
 
 def _run(db: Session, workspace_id: Any, mission_id: Any) -> Any:
@@ -102,7 +131,23 @@ def _unwrapped(edit: Dict[str, Any]) -> Dict[str, Any]:
             flat = {**edit[key], **flat}
     named = next((flat[key] for key in AGENT_KEYS if flat.get(key)), None)
     flat = {k: v for k, v in flat.items() if k not in AGENT_KEYS}
-    return {**flat, "agent_role": named} if named and not flat.get("agent_role") else flat
+    return _pin_read_as_agent_id({**flat, "agent_role": named} if named and not flat.get("agent_role") else flat)
+
+
+def _pin_read_as_agent_id(edit: Dict[str, Any]) -> Dict[str, Any]:
+    """``edit`` with a pinned_agent_id it sent read as its agent_id (unless it gives one): the coordinator
+    then pins it only when it is an active agent of the workspace, and refuses it otherwise. A
+    pinned_agent_id sent as null stays: it clears the step's pin."""
+    pinned = edit.get(PINNED)
+    rest = {k: v for k, v in edit.items() if k != PINNED}
+    if PINNED in edit and pinned is None:
+        return {**rest, PINNED: None}   # the pin cleared, as the coordinator reads it
+    return {**rest, "agent_id": pinned} if pinned not in (None, "") and rest.get("agent_id") in (None, "") else rest
+
+
+def _changes(edit: Dict[str, Any]) -> Dict[str, Any]:
+    """What ``edit`` changes: each of FIELDS it gives, and a pin it clears (pinned_agent_id sent as null)."""
+    return {k: v for k, v in edit.items() if (k in FIELDS and v not in (None, "")) or (k == PINNED and v is None)}
 
 
 def _says_wait(edit: Dict[str, Any]) -> bool:
@@ -131,35 +176,60 @@ def _steps(db: Session, workspace_id: Any, run: Any) -> List[Tuple[Any, Optional
     return [(task, by_task.get(task.id)) for task in tasks]
 
 
-def _named(edits: List[Dict[str, Any]], steps: List[Tuple[Any, Optional[str]]]) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Each edit with the id of the step it names, and what named no step."""
+def _named(edits: List[Dict[str, Any]], steps: List[Tuple[Any, Optional[str]]],
+           temps: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Each edit with the id of the step it names, and what named no step. ``temps``: each
+    step by the temp_id the plan gave it."""
     named: List[Dict[str, Any]] = []
     unknown: List[str] = []
     for edit in edits:
         if _by_its_index(edit):   # the plan's own form, which the coordinator reads as it is
-            named.append(dict(edit))
+            if not steps or edit[TASK_INDEX] < len(steps):   # with no step read, the coordinator decides, as before
+                named.append(dict(edit))
+            else:
+                unknown.append(f"{TASK_INDEX} {edit[TASK_INDEX]}")
             continue
-        said = next((edit[key] for key in STEP_KEYS if edit.get(key) not in (None, "")), None)
-        task = _step_named(said, steps)
+        task, said = _step_of(edit, steps, temps)
         if task is None:
             unknown.append(repr(said) if said is not None else "(no step named)")
             continue
-        fields = {k: v for k, v in edit.items() if k in FIELDS and v not in (None, "")}
-        named.append({"task_id": str(task.id), **fields})
+        named.append({"task_id": str(task.id), **_changes(edit)})
     return named, unknown
 
 
 def _by_its_index(edit: Dict[str, Any]) -> bool:
-    """An edit naming its step by the plan's own ``task_index`` (0, 1, …), the form the
-    coordinator's update_mission_plan reads; passed on as it is."""
+    """An edit naming its step by the plan's own ``task_index`` (0, 1, …) and nothing else, the
+    form the coordinator's update_mission_plan reads; passed on as it is. One that also names a
+    step another way is read by that name, so a step id the mission doesn't have is refused."""
     index = edit.get(TASK_INDEX)
-    return isinstance(index, int) and not isinstance(index, bool) and index >= 0
+    by_name = any(edit.get(key) not in (None, "") for key in STEP_KEYS)
+    return isinstance(index, int) and not isinstance(index, bool) and index >= 0 and not by_name
+
+
+def _step_of(edit: Dict[str, Any], steps: List[Tuple[Any, Optional[str]]], temps: Dict[str, Any]) -> Tuple[Any, Any]:
+    """The step an edit names (None for none) and how it named it: by the plan's temp_id for it
+    (``temps``) when the edit names it so, else by ``_step_named``."""
+    key = next((key for key in STEP_KEYS if edit.get(key) not in (None, "")), None)
+    said = edit.get(key) if key else None
+    task = temps.get(str(said)) if key == TEMP_ID else None
+    return (task if task is not None else _step_named(said, steps)), said
+
+
+def _by_temp_id(run: Any, steps: List[Tuple[Any, Optional[str]]]) -> Dict[str, Any]:
+    """Each step by the temp_id its plan task carries, paired as the coordinator pairs them."""
+    from services.coordinator_service import _paired_rows
+
+    plan = run.plan if isinstance(run.plan, dict) else {}
+    plan_tasks = [task for task in plan.get("tasks") or [] if isinstance(task, dict)]
+    rows = _paired_rows([task for task, _ in steps], plan_tasks)
+    return {str(task.get(TEMP_ID)): rows[index] for index, task in enumerate(plan_tasks)
+            if index in rows and task.get(TEMP_ID) is not None}
 
 
 def _a_visitors_turn() -> bool:
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    return widget_turn()
+    return keyed_turn()
 
 
 def _step_named(said: Any, steps: List[Tuple[Any, Optional[str]]]) -> Any:

@@ -375,7 +375,7 @@ class Host:
             key = str(held.get("task_id"))
             if key not in self._announced_parked:
                 self._announced_parked.add(key)
-                log.info("task %s (%s) is waiting for the operator: %s — approve it in the Command Centre and it comes back",
+                log.info("task %s (%s) is waiting for the operator: %s — approve it in the Command Center and it comes back",
                          key, held.get("title"), held.get("reason"))
         paused = self._active_limits()
         for ticket in claimed["tasks"]:

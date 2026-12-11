@@ -24,6 +24,7 @@ from modules.tools.discovery.handlers_documents import delete_document, reproces
 LOCK = "franchise-a"
 NOT_FOUND = {"success": False, "error": "Document not found"}
 NO_SOURCE = {"success": False, "error": "The document's source file could not be read, so nothing was reprocessed."}
+STORED_SOURCE_UNREACHABLE = {"success": False, "error": "S3 file not accessible"}
 
 
 def _visitors_turn(team=LOCK):
@@ -120,7 +121,7 @@ def test_a_stored_source_that_cannot_be_read_is_told_in_a_fixed_sentence(db_sess
     doc = _document(db_session, workspace_id, "menu.txt", file_path="s3://example-bucket/docs/menu.txt")
 
     reply = asyncio.run(reprocess_document(db_session, workspace_id, {"document_id": doc.id}))
-    assert reply == NO_SOURCE
+    assert reply == STORED_SOURCE_UNREACHABLE
     rebuild.assert_not_awaited()
 
 
@@ -217,9 +218,7 @@ def test_a_failed_clean_up_step_says_a_fixed_sentence(db_session, seed_workspace
     doc = _document(db_session, workspace_id, "menu.txt", file_path="s3://example-bucket/docs/menu.txt")
 
     reply = asyncio.run(delete_document(db_session, workspace_id, {"document_id": doc.id}))
-    assert reply["cleanup"] == ["The stored file could not be deleted.",
-                                "The document's vector embeddings could not be deleted.",
-                                "Database record deleted"]
+    assert reply["cleanup"] == ["S3 cleanup failed", "Vector cleanup failed", "Database record deleted"]
 
 
 def test_a_visitors_delete_reaches_only_what_its_list_reaches(db_session, seed_workspace, monkeypatch):

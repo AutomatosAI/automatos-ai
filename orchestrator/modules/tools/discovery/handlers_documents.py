@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from modules.tools.discovery.document_upload_cleanup import removes_an_unkept_upload
 from modules.tools.discovery.read_document_lookup import reads_exactly_the_named_document
 from modules.tools.discovery.search_passages_log import passages_logged
 from modules.tools.execution.shown_reads import document_link, shows_the_owner
@@ -181,8 +182,8 @@ async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
 
 
 # What a delete's clean-up notes say when a step fails; the error itself is logged.
-S3_CLEANUP_FAILED = "The stored file could not be deleted."
-VECTOR_CLEANUP_FAILED = "The document's vector embeddings could not be deleted."
+S3_CLEANUP_FAILED = "S3 cleanup failed"
+VECTOR_CLEANUP_FAILED = "Vector cleanup failed"
 
 
 async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -273,8 +274,8 @@ async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, 
             s3 = get_s3_client()
             s3.head_object(Bucket=bucket, Key=key)
         except Exception:
-            logger.exception("[PlatformExecutor] Stored source of doc %d could not be read", doc.id)
-            return {"success": False, "error": REPROCESS_NO_SOURCE}
+            logger.warning("[PlatformExecutor] S3 file of doc %d not accessible", doc.id, exc_info=True)
+            return {"success": False, "error": REPROCESS_SOURCE_UNREACHABLE}
     elif file_path:
         import os
         if not os.path.exists(file_path):
@@ -287,6 +288,7 @@ async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, 
 
 
 REPROCESS_FAILED = "Reprocessing failed."
+REPROCESS_SOURCE_UNREACHABLE = "S3 file not accessible"
 REPROCESS_NO_SOURCE = "The document's source file could not be read, so nothing was reprocessed."
 
 
@@ -359,6 +361,7 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             ),
         }
 
+    file_path = None  # set once the text is written; removed again if no row keeps it
     try:
         import hashlib
         import uuid as _uuid
@@ -456,7 +459,8 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
     except Exception as exc:
         db.rollback()
         logger.error("[PlatformExecutor] upload_document failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        removes_an_unkept_upload(db, file_path)
+        return {"success": False, "error": "The document could not be uploaded."}
 
 
 # PRD-157 S2: document-reading tools (read_document, grep_documents) ---------
@@ -644,7 +648,7 @@ async def search_documents(db: Session, workspace_id: UUID, params: Dict[str, An
         )
     except Exception as e:  # noqa: BLE001
         logger.error("[documents] semantic search failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"document search failed: {e}"}
+        return {"success": False, "error": "document search failed"}
 
     # RAGService chunks carry `source_file` and `document_id`; the retrieval
     # SCORE lives in sources_map (a chunk's own `similarity` is the

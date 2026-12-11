@@ -131,12 +131,12 @@ class IdentitySection(BaseSection):
         user_name = ctx.kwargs.get("_user_name") or ctx.kwargs.get("user_name")
         orch_settings = self._orchestrator_settings(ctx)
 
-        # F155: a widget turn is not told Auto's owner-facing platform skill (what
-        # the owner can have built, installed and connected) or to learn into
-        # memory (a widget turn stores none, F154); it is told where it is.
-        from core.security.surface import widget_turn
+        # F155, PRD-299: a key's turn is not told Auto's owner-facing platform skill
+        # (what the owner can have built, installed and connected) or to learn into
+        # memory (a key's turn stores none, F154); a widget turn is told where it is.
+        from core.security.surface import keyed_turn, widget_turn
 
-        visitor = widget_turn()
+        visitor = keyed_turn()
         agent = ctx.agent
         persona_text = self._get_persona_text(agent)
         auto = is_workspace_auto(agent)
@@ -164,7 +164,7 @@ class IdentitySection(BaseSection):
 
         # Execution policy — always on for chatbot mode: the stored prompt's live text (PRD-294 §4.2)
         parts.append(execution_policy)
-        if visitor:
+        if widget_turn():
             # Last, so it is the most recent thing the identity says.
             parts.append(WIDGET_CHAT_NOTE)
 

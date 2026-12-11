@@ -8,10 +8,15 @@
 
 PURE: the register is the real one or a small one of the test's own (``resolver._entry_for``), the session a
 stand-in (``resolver._session_scope``) and the clock fixed (``resolver._clock``).
+
+The stand-in counts the reads of the test's own thread only. A process that has started the app keeps two
+timer threads that read settings (``core.auth.request_limit_sync``, ``core.monitoring.log_level_sync``); a
+tick of theirs during a test goes to the session it would have had without the stand-in.
 """
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
@@ -31,13 +36,21 @@ SPEND_USD = 10.0
 
 
 class _Attempts:
-    """A session scope that counts each read and fails it while ``down``; when up it answers one row set here."""
+    """A session scope that counts each read and fails it while ``down``; when up it answers one row set here.
 
-    def __init__(self) -> None:
+    Only the thread that made it is counted and answered: a read from any other thread gets ``elsewhere``,
+    the scope the resolver had before this one took its place.
+    """
+
+    def __init__(self, elsewhere) -> None:
         self.reads = 0
         self.down = True
+        self._thread = threading.get_ident()
+        self._elsewhere = elsewhere
 
     def __call__(self):
+        if threading.get_ident() != self._thread:
+            return self._elsewhere()
         self.reads += 1
         if self.down:
             return self._failing()
@@ -74,7 +87,7 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def attempts(monkeypatch, clock):
-    tries = _Attempts()
+    tries = _Attempts(elsewhere=resolver._session_scope)
     monkeypatch.setattr(resolver, "_session_scope", tries)
     monkeypatch.setattr(config, "SETTINGS_ENVIRONMENT_LOCK", False)
     resolver.forget()
@@ -110,6 +123,19 @@ def test_a_failed_read_is_remembered_and_logged_once(attempts, setting, clock, c
     clock[0] += resolver.FAILED_READ_SECONDS  # the window is over: the next read asks again
     assert _read(setting) == 75
     assert attempts.reads == 2 and len(_failure_lines(caplog)) == 2
+
+
+def test_a_read_from_another_thread_is_not_counted(attempts, setting):
+    """A timer thread's tick during a test reads through the scope the resolver had before the stand-in."""
+    seen = []
+    attempts._elsewhere = lambda: seen.append(threading.get_ident()) or nullcontext(_Row(None))
+
+    reader = threading.Thread(target=resolver.read_row, args=(setting, "per_minute"))
+    reader.start()
+    reader.join()
+
+    assert seen == [reader.ident] and attempts.reads == 0
+    assert _read(setting) == 75 and attempts.reads == 1  # the test's own read is counted, and fails as set
 
 
 def test_the_row_is_read_once_the_window_is_over(attempts, setting, clock):

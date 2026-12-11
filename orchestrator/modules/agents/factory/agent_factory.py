@@ -1264,7 +1264,7 @@ class AgentFactory:
             # F155: a task run under the widget mark (a widget-born mission's) is
             # offered only what the widget key's scopes allow and none of the
             # owner's connected apps, as the widget chat is.
-            from core.security.surface import widget_scopes, widget_turn
+            from core.security.surface import keyed_turn, widget_scopes, widget_turn
 
             on_widget = widget_turn()
             if on_widget:
@@ -1274,7 +1274,7 @@ class AgentFactory:
 
             # Composio hint injection (enriches composio_execute with action enum + hints)
             workspace_id = agent_runtime.workspace_id
-            composio_apps = [] if on_widget else [
+            composio_apps = [] if keyed_turn() else [  # PRD-299: nor on a server key's turn
                 t for t in (agent_runtime.tools or []) if t.get("provider") == "Composio"
             ]
             if composio_apps:
@@ -1412,12 +1412,12 @@ class AgentFactory:
                         # PRD-201 S5: the Anthropic memory tool is client-executed —
                         # run it against the durable store with the /memories
                         # traversal guard, never through the platform tool registry.
-                        # F155: so the executor's widget gate never sees it; under
-                        # the widget mark it is refused (the store is the owner's).
-                        if name == "memory" and widget_turn():
-                            from core.security.widget_scopes import WIDGET_REFUSAL
+                        # F155, PRD-299: so the executor's key gate never sees it; on a
+                        # key's turn it is refused (the store is the owner's).
+                        if name == "memory" and keyed_turn():
+                            from core.security.server_key_scopes import key_turn_refusal
 
-                            return {"success": False, "llm_context": json.dumps({"error": WIDGET_REFUSAL})}
+                            return {"success": False, "llm_context": json.dumps({"error": key_turn_refusal()})}
                         if name == "memory":
                             from modules.memory.memory_tool import (
                                 DurableMemoryStoreBackend,

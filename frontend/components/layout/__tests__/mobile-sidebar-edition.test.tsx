@@ -40,7 +40,7 @@ vi.mock('@/contexts/role-context', () => ({
 }))
 
 const SHORT_LABELS = [
-  'Chat', 'Command Centre', 'Assignments', 'Deliverables',
+  'Chat', 'Command Center', 'Assignments', 'Deliverables',
   'Agents', 'Tools', 'Knowledge', 'Marketplace',
   'Team', 'Analytics', 'Workspace Admin',
 ]
@@ -68,7 +68,7 @@ function rowLabels(container: HTMLElement): string[] {
 
 /** SHORT_LABELS with the sub-entries' labels under Command Centre (PRD-292 §4.3), Agents and Knowledge, as the menu now draws them. */
 const ROW_LABELS = SHORT_LABELS.flatMap((label) => {
-  if (label === 'Command Centre') return [label, ...CMD_CHILDREN.map((child) => child.label)]
+  if (label === 'Command Center') return [label, ...CMD_CHILDREN.map((child) => child.label)]
   if (label === 'Agents') return [label, ...AGENTS_CHILDREN.map((child) => child.label)]
   if (label === 'Knowledge') return [label, ...KB_CHILDREN.map((child) => child.label)]
   return [label]

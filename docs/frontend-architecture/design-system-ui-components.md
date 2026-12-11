@@ -143,7 +143,7 @@ The supplied content does not include `frontend/tailwind.config.ts`, so Tailwind
 | Surface and text | `--background`, `--foreground`, `--card`, and popover tokens define primary surfaces and their text colors. [frontend/app/globals.css:9-18]() |
 | Interactive emphasis | `--primary`, `--primary-foreground`, `--accent`, and `--accent-foreground` define action and accent colors. [frontend/app/globals.css:20-27]() |
 | Borders and focus | `--border`, `--input`, and `--ring` provide edge and focus-ring tokens. [frontend/app/globals.css:30-33]() |
-| Semantic status | `--success`, `--warning`, `--info`, `--running`, and `--agent` define status-related colors. [frontend/app/globals.css:57-66]() |
+| Semantic status | `--success`, `--warning`, `--warn-ink`, `--info`, `--running`, and `--agent` define status-related colors. [frontend/app/globals.css:57-66]() |
 | Charts and stages | `--chart-*` variables supply chart palette tokens; `--stage-*` variables define pipeline stage tokens in the light theme. [frontend/app/globals.css:68-84]() |
 | Studio overrides | `.studio` changes surface, primary, secondary, accent, border, and focus tokens for the Studio palette. [frontend/app/globals.css:163-197]() |
 

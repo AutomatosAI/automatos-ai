@@ -1,0 +1,376 @@
+{
+  "catalog_id": "https://automatos.app/a2ui/catalogs/pages/v1/catalog.json",
+  "components": [
+    {
+      "name": "Stack",
+      "on": "any",
+      "properties": [
+        {
+          "name": "children",
+          "required": true,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Columns",
+      "on": "any",
+      "properties": [
+        {
+          "name": "children",
+          "required": true,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Heading",
+      "on": "any",
+      "properties": [
+        {
+          "name": "text",
+          "required": true,
+          "binds": true
+        }
+      ]
+    },
+    {
+      "name": "Text",
+      "on": "any",
+      "properties": [
+        {
+          "name": "text",
+          "required": true,
+          "binds": true
+        }
+      ]
+    },
+    {
+      "name": "Section",
+      "on": "any",
+      "properties": [
+        {
+          "name": "title",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "children",
+          "required": true,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Stat",
+      "on": "any",
+      "properties": [
+        {
+          "name": "label",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "value",
+          "required": true,
+          "binds": true
+        },
+        {
+          "name": "change",
+          "required": false,
+          "binds": true
+        },
+        {
+          "name": "changeLabel",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "good",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "format",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "feed",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Chart",
+      "on": "any",
+      "properties": [
+        {
+          "name": "label",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "kind",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "series",
+          "required": true,
+          "binds": true
+        },
+        {
+          "name": "format",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "feed",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Table",
+      "on": "any",
+      "properties": [
+        {
+          "name": "label",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "columns",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "rows",
+          "required": true,
+          "binds": true
+        },
+        {
+          "name": "limit",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "feed",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "List",
+      "on": "any",
+      "properties": [
+        {
+          "name": "label",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "items",
+          "required": true,
+          "binds": true
+        },
+        {
+          "name": "limit",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "tones",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "feed",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Progress",
+      "on": "any",
+      "properties": [
+        {
+          "name": "label",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "value",
+          "required": true,
+          "binds": true
+        },
+        {
+          "name": "of",
+          "required": true,
+          "binds": true
+        },
+        {
+          "name": "unit",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "format",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "feed",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Tiles",
+      "on": "module",
+      "properties": [
+        {
+          "name": "tiles",
+          "required": true,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "RecordList",
+      "on": "module",
+      "properties": [
+        {
+          "name": "type",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "columns",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "filters",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "where",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "of",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "sort",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "open",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "create",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Record",
+      "on": "module",
+      "properties": [
+        {
+          "name": "type",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "fields",
+          "required": true,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "RecordForm",
+      "on": "module",
+      "properties": [
+        {
+          "name": "type",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "fields",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "then",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Timeline",
+      "on": "module",
+      "properties": [
+        {
+          "name": "type",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "at",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "title",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "body",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "of",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Button",
+      "on": "module",
+      "properties": [
+        {
+          "name": "label",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "action",
+          "required": true,
+          "binds": false
+        }
+      ]
+    }
+  ]
+}

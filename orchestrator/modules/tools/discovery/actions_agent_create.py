@@ -13,6 +13,8 @@ from typing import Any, Dict
 from .action_registry import ActionDefinition, ActionRegistry
 
 OMIT_MODEL_ID = "Omit it for the platform's default model (Settings → Models)."
+AGENT_TYPES = ("chatbot", "worker", "researcher", "coder")  # what agent_type may be
+DEFAULT_AGENT_TYPE = "chatbot"
 
 
 def _agent_properties(example_model: str) -> Dict[str, Any]:
@@ -24,7 +26,7 @@ def _agent_properties(example_model: str) -> Dict[str, Any]:
         },
         "agent_type": {
             "type": "string",
-            "enum": ["chatbot", "worker", "researcher", "coder"],
+            "enum": list(AGENT_TYPES),
             "description": "Type of agent to create. Defaults to 'chatbot'.",
         },
         "description": {

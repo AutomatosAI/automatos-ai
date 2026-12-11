@@ -65,13 +65,30 @@ def tried_details(feed: Feed) -> Dict[str, Any]:
     return {"kind": feed.kind, **{name: feed.source[name] for name in SOURCE_NAMES[feed.kind]}}
 
 
+def too_many_tries() -> str:
+    """The sentence for a workspace past its trials of the hour, with the limit in it."""
+    return TOO_MANY_TRIES.format(limit=int(config.DASHBOARD_FEED_TRIES_PER_HOUR))
+
+
+def trial_left(db: Session, caller: PageCaller) -> bool:
+    """Whether the workspace may try one more feed this hour, under its trial lock (held until the caller's
+    transaction ends, so two trials at once never both take the last place)."""
+    hold_workspace(db, TRIALS_LOCK_NAMESPACE, caller.workspace_id)
+    limit = int(config.DASHBOARD_FEED_TRIES_PER_HOUR)
+    return acts_since(db, caller.workspace_id, FEED_TRIED, TRIES_WINDOW_SECONDS) < limit
+
+
+def record_trial(db: Session, caller: PageCaller, feed: Feed) -> None:
+    """The trial's audit row "feed tried", naming the source and nothing it read. Does not commit."""
+    audit_workspace(db, caller, FEED_TRIED, tried_details(feed))
+    db.flush()
+
+
 def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
     """The checks before a trial runs, then its audit row (module docstring, step 1). Does not commit."""
     check_manager(caller)
-    hold_workspace(db, TRIALS_LOCK_NAMESPACE, caller.workspace_id)
-    limit = int(config.DASHBOARD_FEED_TRIES_PER_HOUR)
-    if acts_since(db, caller.workspace_id, FEED_TRIED, TRIES_WINDOW_SECONDS) >= limit:
-        raise PageProblem(TOO_MANY_REQUESTS, TOO_MANY_TRIES.format(limit=limit))
+    if not trial_left(db, caller):
+        raise PageProblem(TOO_MANY_REQUESTS, too_many_tries())
     try:
         feed = checked_feed(TRIAL_KEY, definition)
     except FeedRefused as refused:
@@ -79,8 +96,7 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
     problem = feed_problem(db, caller.workspace_id, feed)
     if problem is not None:
         raise PageProblem(UNFIT, problem.message)
-    audit_workspace(db, caller, FEED_TRIED, tried_details(feed))
-    db.flush()
+    record_trial(db, caller, feed)
     return feed
 
 
@@ -117,5 +133,6 @@ async def try_feed(caller: PageCaller, definition: Any, *, db_work: DbWork, ctx:
 
 
 __all__ = [
-    "TOO_MANY_TRIES", "TRIAL_KEY", "admit_trial", "answer_of", "dashboard_sources", "tried_details", "try_feed",
+    "TOO_MANY_TRIES", "TRIAL_KEY", "admit_trial", "answer_of", "dashboard_sources", "record_trial", "too_many_tries",
+    "trial_left", "tried_details", "try_feed",
 ]
