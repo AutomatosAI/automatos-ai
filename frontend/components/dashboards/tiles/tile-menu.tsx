@@ -2,11 +2,11 @@
 
 /**
  * PRD-300 §5.14 (US-210) — a tile's menu: "How this is made" for everyone; for a manager, "Ask Auto about this tile"
- * (the "Tell Auto" bar attaches the tile: it replaced "Change" on an open dashboard), "Change" (the editor's) and
- * "Remove", and no other item, ever. An item is there only when the page gave its handler; with none, there is no menu
- * button. The app's own dropdown: a keyboard opens it with Enter or Space, and Escape closes it.
+ * (the "Tell Auto" bar attaches the tile: it replaced "Change", whose work the frame's controls do once "Change this
+ * dashboard" is on) and "Remove", and no other item, ever. An item is there only when the page gave its handler; with
+ * none, there is no menu button. The app's own dropdown: a keyboard opens it with Enter or Space, and Escape closes it.
  */
-import { MessageSquarePlus, MoreHorizontal, Pencil, Tag, Trash2 } from 'lucide-react'
+import { MessageSquarePlus, MoreHorizontal, Tag, Trash2 } from 'lucide-react'
 
 import {
   DropdownMenu,
@@ -15,24 +15,23 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { ASK_AUTO_ABOUT_TILE, CHANGE, HOW_THIS_IS_MADE, REMOVE, tileMenu } from '@/lib/dashboards/labels'
+import { HOW_THIS_IS_MADE, REMOVE, tileMenu } from '@/lib/dashboards/labels'
+import { ASK_AUTO_ABOUT_TILE } from '@/lib/dashboards/labels-tell-auto'
 
 import { useTileContext, type TileContextValue } from './tile-context'
 
 interface MenuItems {
   readonly howMade?: () => void
   readonly askAuto?: () => void
-  readonly change?: () => void
   readonly remove?: () => void
 }
 
 /** The items a tile's menu holds for this page and viewer: each only with its handler, all but How this is made only for a manager. */
 export function menuItemsOf(tile: TileContextValue, componentId: string): MenuItems {
-  const { onHowMade, onAskAuto, onChangeTile, onRemoveTile, canManage } = tile
+  const { onHowMade, onAskAuto, onRemoveTile, canManage } = tile
   return {
     howMade: onHowMade === undefined ? undefined : () => onHowMade(componentId),
     askAuto: canManage && onAskAuto !== undefined ? () => onAskAuto(componentId) : undefined,
-    change: canManage && onChangeTile !== undefined ? () => onChangeTile(componentId) : undefined,
     remove: canManage && onRemoveTile !== undefined ? () => onRemoveTile(componentId) : undefined,
   }
 }
@@ -61,12 +60,6 @@ export function TileMenu({ componentId, label }: { componentId: string; label: s
           <DropdownMenuItem className={ITEM} onSelect={items.askAuto}>
             <MessageSquarePlus aria-hidden className="h-3.5 w-3.5" />
             {ASK_AUTO_ABOUT_TILE}
-          </DropdownMenuItem>
-        )}
-        {items.change && (
-          <DropdownMenuItem className={ITEM} onSelect={items.change}>
-            <Pencil aria-hidden className="h-3.5 w-3.5" />
-            {CHANGE}
           </DropdownMenuItem>
         )}
         {items.remove && items.howMade && <DropdownMenuSeparator />}

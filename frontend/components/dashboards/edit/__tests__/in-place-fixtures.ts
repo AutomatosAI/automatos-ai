@@ -7,7 +7,7 @@
 import { createEvent, fireEvent, screen, within } from '@testing-library/react'
 import { vi } from 'vitest'
 
-import { partHandle, partMore } from '@/lib/dashboards/labels'
+import { partHandle, partMore } from '@/lib/dashboards/labels-in-place'
 
 /** The box every element reports. */
 export const BOX = { left: 0, top: 0, width: 400, height: 200 }

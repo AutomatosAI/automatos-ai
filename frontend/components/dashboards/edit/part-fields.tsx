@@ -11,12 +11,12 @@
  * A figure against its target has no unit or format to change here, as a figure has none: they are said to Auto.
  *
  * A tile's source is not changed here. The editor says what the tile shows, in the server's words for it (the
- * source's name and what it shows), and that what a tile shows or where it comes from is said to Auto, with the
- * button that opens the panel for that tile. Every change is one of Data's edits; a refusal is said in "More".
+ * source's name and what it shows), and that what a tile shows or where it comes from is said to Auto: the frame's
+ * "Ask Auto" attaches the tile to the "Tell Auto" bar. Every change is one of Data's edits; a refusal is said in
+ * "More".
  */
 import { Info } from 'lucide-react'
 
-import { Button } from '@/components/ui/button'
 import { NativeSelect, type SelectOption } from '@/components/described-pages/edit/native-select'
 import { EVERY, GOOD_DIRECTIONS, LIST_LIMIT, TABLE_LIMIT, TEXT_MAX, type GoodDirection } from '@/lib/a2ui/limits'
 import { isTile } from '@/lib/dashboards/document'
@@ -28,8 +28,7 @@ import {
   GOOD_FIELD,
   GOOD_WORDS,
   LIST_LIMIT_FIELD,
-  SAY_IT_TO_AUTO,
-  SAY_IT_TO_AUTO_LINE,
+  ASK_AUTO_LINE,
   TABLE_LIMIT_FIELD,
   WHAT_IT_SHOWS,
   WORDS_FIELD,
@@ -41,7 +40,6 @@ import {
 import type { FeedState, PageComponent, PageMessage } from '@/lib/dashboards/types'
 import { isString } from '@/lib/described-pages/guards'
 
-import { BAR_BUTTON } from '../open/bar-button'
 import { sourceWhat } from '../tiles/source-line'
 import { AddPart } from './add-part'
 import { sharedSource } from './editor-model'
@@ -61,7 +59,6 @@ export interface PartFieldsProps {
   /** The latest state of the tile's source, for what it shows; none for a part with no source. */
   readonly state: FeedState | undefined
   readonly apply: (edit: Edit) => void
-  readonly onSayToAuto: (componentId: string) => void
 }
 
 function choicesWith(values: readonly number[], current: number, words: (value: number) => string): readonly SelectOption[] {
@@ -73,7 +70,7 @@ function goodOf(component: PageComponent): GoodDirection {
   return GOOD_DIRECTIONS.find((good) => good === component.good) ?? 'none'
 }
 
-function TileSettings({ message, component, state, apply }: Omit<PartFieldsProps, 'onSayToAuto'>) {
+function TileSettings({ message, component, state, apply }: PartFieldsProps) {
   const id = component.id
   const source = sharedSource(message, component, state)
   const limit = typeof component.limit === 'number' ? component.limit : TABLE_LIMIT.max
@@ -111,7 +108,7 @@ function TileSettings({ message, component, state, apply }: Omit<PartFieldsProps
   )
 }
 
-function WhatItShows({ component, state, onSayToAuto }: Pick<PartFieldsProps, 'component' | 'state' | 'onSayToAuto'>) {
+function WhatItShows({ state }: Pick<PartFieldsProps, 'state'>) {
   return (
     <div className="flex items-start gap-2.5 rounded-[10px] bg-secondary px-3 py-2.5 text-[13px]" data-testid="what-it-shows">
       <Info aria-hidden className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
@@ -122,11 +119,8 @@ function WhatItShows({ component, state, onSayToAuto }: Pick<PartFieldsProps, 'c
             <span className="font-mono text-[12px]">{sourceWhat(state.source)}</span>. {state.describe.shows}{' '}
           </>
         )}
-        {SAY_IT_TO_AUTO_LINE}
+        {ASK_AUTO_LINE}
       </p>
-      <Button type="button" size="sm" variant="outline" className={BAR_BUTTON} onClick={() => onSayToAuto(component.id)}>
-        {SAY_IT_TO_AUTO}
-      </Button>
     </div>
   )
 }
@@ -146,7 +140,7 @@ export function PartFields(props: PartFieldsProps) {
   return (
     <div className="flex flex-col gap-2.5" data-testid="part-fields">
       <TileSettings {...props} />
-      <WhatItShows component={component} state={props.state} onSayToAuto={props.onSayToAuto} />
+      <WhatItShows state={props.state} />
     </div>
   )
 }

@@ -18,8 +18,8 @@ export interface Attached {
   readonly setPicking: (picking: boolean) => void
 }
 
-export function useAttached(initial: string | null): Attached {
-  const [ids, setIds] = useState<readonly string[]>(initial === null ? [] : [initial])
+export function useAttached(): Attached {
+  const [ids, setIds] = useState<readonly string[]>([])
   const [picking, setPicking] = useState(false)
   const attach = useCallback((id: string) => {
     setIds((now) => (now.includes(id) ? now : [...now, id]))

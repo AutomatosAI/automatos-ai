@@ -5,7 +5,7 @@
  * with what Auto said and what became of it (kept, undone, stopped, no change, not sent, declined, failed). Choosing
  * one puts its sentence back in the field. The list clears on Save or Discard (the screen drops it).
  */
-import { EARLIER_LINE, EARLIER_TITLE } from '@/lib/dashboards/labels'
+import { EARLIER_LINE, EARLIER_TITLE } from '@/lib/dashboards/labels-tell-auto'
 
 import { DOCK_CARD } from './bar-look'
 import { fateWords, type Exchange } from './exchanges'

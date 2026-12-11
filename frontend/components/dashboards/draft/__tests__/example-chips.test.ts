@@ -6,8 +6,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
+import { DESCRIBE_EXAMPLE } from '@/lib/dashboards/labels'
 import {
-  DESCRIBE_EXAMPLE,
   IDEAS_FROM_APPS,
   IDEAS_FROM_DASHBOARD,
   KIND_IDEAS,
@@ -15,7 +15,7 @@ import {
   ideaFromApp,
   ideasForTile,
   newIdeaFromApp,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 
 import { appsRead, exampleChips, type ConnectedApp } from '../example-chips'
 

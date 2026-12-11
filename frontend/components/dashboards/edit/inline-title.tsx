@@ -12,7 +12,7 @@ import { useRef, useState, type KeyboardEvent } from 'react'
 import { Input } from '@/components/ui/input'
 import type { TitleSlot } from '@/components/dashboards/tiles/part-editing'
 import { componentOf } from '@/lib/dashboards/document'
-import { CHANGE_TITLE_HINT } from '@/lib/dashboards/labels'
+import { CHANGE_TITLE_HINT } from '@/lib/dashboards/labels-in-place'
 
 import { useInPlace } from './in-place-context'
 import { titleEditOf } from './in-place-model'

@@ -9,7 +9,7 @@
 import type { ReactNode } from 'react'
 
 import { Sheen } from '@/components/dashboards/tiles/tile-marks'
-import { MARK_CHANGING } from '@/lib/dashboards/labels'
+import { MARK_CHANGING } from '@/lib/dashboards/labels-tell-auto'
 
 export function WorkingSurface({ changing, children }: { changing: boolean; children: ReactNode }) {
   return (

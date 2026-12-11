@@ -48,38 +48,40 @@ import { WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
 import { describeText } from '@/lib/dashboards/describe'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import {
-  AS_IT_WAS,
-  AUTO_ANSWER,
   BEING_DRAFTED,
   BUILD,
   DESCRIBE_EXAMPLE,
-  DESCRIBE_THIS,
   DISCARD,
-  DISMISS,
   DRAFT,
   DRAFT_BAND,
-  IDEAS_FROM_APPS,
-  IDEAS_FROM_DASHBOARD,
-  KEEP,
   NOTHING_CONNECTED_LINE,
   NO_DRAFT,
   NO_DRAFT_MADE,
-  NO_TILES_YET,
   OPEN_TOOLS,
   SAVED_WAITING,
   SAVE_DASHBOARD,
   STOP,
+  WHAT_TO_SEE,
+  YOU_SEE_FIGURES,
+  connectedLine,
+  savedEveryone,
+} from '@/lib/dashboards/labels'
+import {
+  AS_IT_WAS,
+  AUTO_ANSWER,
+  DESCRIBE_THIS,
+  DISMISS,
+  IDEAS_FROM_APPS,
+  IDEAS_FROM_DASHBOARD,
+  KEEP,
+  NO_TILES_YET,
   STOPPED_NOTHING_CHANGED,
   TELL_AUTO,
   TELL_AUTO_NEXT,
   UNDO,
   UNTITLED_DASHBOARD,
-  WHAT_TO_SEE,
-  YOU_SEE_FIGURES,
-  connectedLine,
   newIdeaFromApp,
-  savedEveryone,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 
 import { NewDashboard } from '../new-dashboard'
 import { useSavedOutcomeStore } from '../saved-outcome'

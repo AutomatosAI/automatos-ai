@@ -3,7 +3,7 @@
 /**
  * PRD-300 D24 (editing in place) — what every part's edit frame is told by the editor, in one React context: the
  * copy being changed and how to change it, the last refusal, what is being dragged and where it would land, whose
- * "More" is open, and what Remove, Ask Auto and "Say it to Auto" do. The editor (./dashboard-editor.tsx) fills it;
+ * "More" is open, and what Remove and Ask Auto do. The editor (./dashboard-editor.tsx) fills it;
  * the frames (./part-frame.tsx) and the titles (./inline-title.tsx) read it, inside the surface: the renderer portals
  * each part into its host element, and a portal keeps React context.
  *
@@ -46,10 +46,8 @@ export interface InPlace {
   readonly openMore: (id: string | null) => void
   /** Removes a part; a section after asking. */
   readonly remove: (id: string) => void
-  /** "Ask Auto" on a part: the "Tell Auto" bar takes the part (a no-op until the bar is there). */
+  /** "Ask Auto" on a part: the "Tell Auto" bar attaches the part. */
   readonly onAskAuto: (partId: string) => void
-  /** "Say it to Auto" in a tile's "What it shows": the panel for that tile. */
-  readonly onSayToAuto: (componentId: string) => void
 }
 
 export const InPlaceContext = createContext<InPlace | null>(null)

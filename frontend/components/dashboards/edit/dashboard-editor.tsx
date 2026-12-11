@@ -16,11 +16,12 @@
  * change by hand reads no new source, so the draft route is not asked.
  *
  * Above the dashboard, a strip says it is being changed, with Cancel; under it, "Add to this dashboard". Cancel (and
- * Discard) drop the change after asking, when something was changed. "Say it to Auto" in a tile's "What it shows"
- * leaves the change on the page as an unsaved change (when there is one) and opens the panel for that tile. "Ask
- * Auto" on a part calls `onAskAuto` with the part's id: the "Tell Auto" bar takes it; until it is given, nothing.
+ * Discard) drop the change after asking, when something was changed. "Ask Auto" on a part calls `onAskAuto` with the
+ * part's id: the "Tell Auto" bar, which stays under the editor, attaches it. The editor says its change made by hand to
+ * `onHandChange` (null while nothing was changed, and once it closes): a sentence sent to the bar while editing keeps
+ * that change as the unsaved change and starts from it (../edit/managed-dashboard.tsx).
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { DashboardSurface } from '@/components/dashboards/tiles/dashboard-surface'
@@ -29,13 +30,13 @@ import { useUnloadGuard } from '@/components/shared/page/draft/leave-listeners'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useDraftStore, useHeldDraft } from '@/lib/dashboards/draft-store'
 import { removePart } from '@/lib/dashboards/edit'
-import { CANCEL, EDITING_HINT, EDITOR_HINT, EDITOR_TITLE } from '@/lib/dashboards/labels'
+import { CANCEL, EDITOR_HINT, EDITOR_TITLE } from '@/lib/dashboards/labels'
+import { EDITING_HINT } from '@/lib/dashboards/labels-in-place'
 import { dataOfAnswer } from '@/lib/dashboards/requests'
 import type { DashboardAnswer, DashboardData, PageMessage } from '@/lib/dashboards/types'
 import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import { UnsavedChangeView } from '../draft/unsaved-change'
-import { useHolding } from '../draft/use-holding'
 import { BAR_BUTTON } from '../open/bar-button'
 import { AddPart } from './add-part'
 import { DropChangeDialog } from './drop-change-dialog'
@@ -50,8 +51,6 @@ import { useInPlaceState } from './use-in-place'
 /** Where an add at the end of the dashboard is said to be refused: never a part's id, which has no colon. */
 const AT_THE_END = ':end'
 
-function askNobody(): void {}
-
 export interface DashboardEditorProps {
   readonly answer: DashboardAnswer
   readonly data: DashboardData | undefined
@@ -61,22 +60,24 @@ export interface DashboardEditorProps {
   readonly onClose: () => void
   /** A version was saved: `sentence` is the outcome to say. */
   readonly onSaved: (sentence: string) => void
-  /** Opens the panel for changing one tile by saying. */
-  readonly onSayToAuto: (componentId: string) => void
-  /** "Ask Auto" on a part: hands the part's id to the "Tell Auto" bar. Nothing happens when it is not given. */
-  readonly onAskAuto?: (partId: string) => void
+  /** "Ask Auto" on a part: hands the part's id to the "Tell Auto" bar. */
+  readonly onAskAuto: (partId: string) => void
+  /** The change made by hand, as it is now: null while nothing was changed, and once the editor closes. */
+  readonly onHandChange: (hand: PageMessage | null) => void
 }
 
-/** Holding the change: putting it in Data's store for this dashboard, and clearing it once saved. */
+/** The change held for this dashboard in Data's store, and clearing it once saved. */
 function useHeldChange(answer: DashboardAnswer) {
-  const workspaceId = useWorkspace().workspace?.id
-  const held = useHeldDraft(workspaceId)
+  const held = useHeldDraft(useWorkspace().workspace?.id)
   const here = held !== null && held.draft.dashboard_id === answer.dashboard.id ? held : null
-  const holding = useHolding(workspaceId)
   const clear = useDraftStore((state) => state.clear)
-  const { title, described_as, id } = answer.dashboard
-  const keep = (document: PageMessage) => holding.put({ title, described_as, document, dashboard_id: id }, here?.chatId ?? null)
-  return { here, keep, clear: () => (here === null ? undefined : clear()) }
+  return { here, clear: () => (here === null ? undefined : clear()) }
+}
+
+/** Says the change made by hand to `onHandChange` as it changes, and that there is none once the editor closes. */
+function useSayHand(hand: PageMessage | null, onHandChange: (hand: PageMessage | null) => void) {
+  useEffect(() => onHandChange(hand), [hand, onHandChange])
+  useEffect(() => () => onHandChange(null), [onHandChange])
 }
 
 /** Says the dashboard is being changed, how, and Cancel. */
@@ -107,17 +108,14 @@ function AddAtTheEnd({ editor }: { editor: DashboardEditorState }) {
 }
 
 export function DashboardEditor(props: DashboardEditorProps) {
-  const { answer, data, base, tile, onClose, onSaved, onSayToAuto, onAskAuto = askNobody } = props
+  const { answer, data, base, tile, onClose, onSaved, onAskAuto } = props
   const editor = useDashboardEditor(base)
   const held = useHeldChange(answer)
   const [asking, setAsking] = useState(false)
   useUnloadGuard(editor.changed)
+  useSayHand(editor.changed ? editor.working : null, props.onHandChange)
   const shown = useMemo(() => (answer.document === null ? null : flattenRows(answer.document).message), [answer.document])
-  const sayToAuto = (id: string) => {
-    if (editor.changed) held.keep(editor.working)
-    onSayToAuto(id)
-  }
-  const inPlace = useInPlaceState({ editor, feeds: data?.feeds ?? answer.feeds, onAskAuto, onSayToAuto: sayToAuto })
+  const inPlace = useInPlaceState({ editor, feeds: data?.feeds ?? answer.feeds, onAskAuto })
   const open = inPlace.value.more
   const editing = useMemo<TileContextValue>(() => ({ ...tile, selectedId: open }), [tile, open])
   const unsaved = held.here !== null || !sameDocument(editor.working, shown)

@@ -18,7 +18,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useIsTabletOrBelow } from '@/hooks/use-mobile'
 import { componentOf } from '@/lib/dashboards/document'
-import { EDITING_HINT, ITS_PLACE, MOVE_DOWN, MOVE_UP, partMore } from '@/lib/dashboards/labels'
+import { MOVE_DOWN, MOVE_UP } from '@/lib/dashboards/labels'
+import { EDITING_HINT, ITS_PLACE, partMore } from '@/lib/dashboards/labels-in-place'
 import { movePartDown, movePartUp } from '@/lib/dashboards/section-edit'
 
 import { BAR_BUTTON, BAR_ICON } from '../open/bar-button'
@@ -60,8 +61,7 @@ export function MoreBody({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-3.5" data-testid="part-more">
       <RefusedNote refused={editing.refused} at={id} testId="more-refused" />
-      <PartFields message={editing.message} component={component} state={key === null ? undefined : editing.feeds[key]}
-        apply={apply} onSayToAuto={editing.onSayToAuto} />
+      <PartFields message={editing.message} component={component} state={key === null ? undefined : editing.feeds[key]} apply={apply} />
       <Moves id={id} editing={editing} apply={apply} />
     </div>
   )

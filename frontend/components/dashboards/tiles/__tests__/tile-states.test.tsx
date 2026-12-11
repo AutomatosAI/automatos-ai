@@ -10,14 +10,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { relativeTime } from '@/lib/dashboards/format'
 import {
-  ADDED_NOT_SAVED,
-  ATTACHED_TO_AUTO,
   BACKGROUND_PAUSED,
   CHANGED_NOT_SAVED,
-  MARK_CHANGED,
-  MARK_CHANGING,
-  MARK_LEAVING,
-  MARK_NEW,
   NOTHING_TO_SHOW,
   NOT_AVAILABLE_HERE,
   NOT_YOURS,
@@ -29,6 +23,14 @@ import {
   lastRefreshed,
   partialLine,
 } from '@/lib/dashboards/labels'
+import {
+  ADDED_NOT_SAVED,
+  ATTACHED_TO_AUTO,
+  MARK_CHANGED,
+  MARK_CHANGING,
+  MARK_LEAVING,
+  MARK_NEW,
+} from '@/lib/dashboards/labels-tell-auto'
 
 import { AGO, before } from '../components-page/sample-parts'
 import { feedStatesSample, pageStateSample } from '../components-page/sample-states'

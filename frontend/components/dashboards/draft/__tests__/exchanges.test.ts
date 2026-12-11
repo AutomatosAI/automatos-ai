@@ -6,17 +6,14 @@
 import { describe, expect, it } from 'vitest'
 
 import { WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
+import { DESCRIBE_STOPPED, NOTHING_ADDED, NO_DRAFT, NO_DRAFT_MADE } from '@/lib/dashboards/labels'
 import {
   AUTO_UNREACHABLE,
-  DESCRIBE_STOPPED,
   FATE_WORDS,
-  NOTHING_ADDED,
-  NO_DRAFT,
-  NO_DRAFT_MADE,
   PROVIDER_DECLINED,
   STOPPED_NOTHING_CHANGED,
   keptTiles,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 
 import { cardOf, earlierOf, endOf, fateWords, keptOpen, openOf, patched, tileLabelOf, type Exchange } from '../exchanges'
 import type { TurnEnd } from '../use-describe-turn'
@@ -112,8 +109,9 @@ describe('the list', () => {
     expect(fateWords(exchange(1, { fate: 'failed', failure: 'turn' }))).toBe(FATE_WORDS.failed)
   })
 
-  it('names a tile by its label, or its id when it has none', () => {
+  it('names a tile by its label, a heading by its words, or a part by its id when it has none', () => {
     expect(tileLabelOf(WORKED_DOCUMENT, 'orders_count')).toBe('Orders since Monday')
+    expect(tileLabelOf(WORKED_DOCUMENT, 'title')).toBe('Orders and tasks this week')
     expect(tileLabelOf(WORKED_DOCUMENT, 'figures')).toBe('figures')
     expect(tileLabelOf(null, 'orders_count')).toBe('orders_count')
   })

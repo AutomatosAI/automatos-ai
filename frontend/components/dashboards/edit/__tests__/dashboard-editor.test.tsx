@@ -5,13 +5,19 @@
  * clicking it; a part is dragged to its place, before or after another; "More" holds the less common fields and Move up
  * and Move down. Each change makes a copy that the page draws with the shown figures and the changed parts marked,
  * unsaved, without asking the draft route. A refused edit says why and changes nothing. No control changes a tile's
- * source: "Say it to Auto" opens the panel for the tile. Saving with a note says the outcome (shown at once, or
- * waiting); Cancel drops the change after asking. A tile's menu "Remove", outside the editor, is an unsaved change
- * like one made by saying. `apiClient` and the workspace are mocked as the neighbouring tests do; the dashboard is
- * drawn by the real surface.
+ * source: More says what it shows and that Ask Auto changes it. Saving with a note says the outcome (shown at once, or
+ * waiting); Cancel drops the change after asking. A tile's menu, outside the editor, holds How this is made, Ask Auto
+ * about this tile and Remove (an unsaved change like one made by saying), and no Change.
+ *
+ * The editor and the "Tell Auto" bar are joined: the bar stays under the editor, the frame's Ask Auto attaches its
+ * part to it, and a sentence sent while editing leaves the editor keeping the change made by hand as the unsaved
+ * change, then starts from it (Undo goes back to it). `apiClient` and the workspace are mocked as the neighbouring
+ * tests do, and the turn at `describeDashboard`'s seam; the dashboard is drawn by the real surface.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+
+import type { DescribeFn } from '@/components/dashboards/draft/__tests__/draft-fixtures'
 
 const api = vi.hoisted(() => ({
   getDashboard: vi.fn(),
@@ -26,6 +32,7 @@ const workspaceState = vi.hoisted(() => ({
   workspace: { id: 'ws-1', name: 'Acme', role: 'owner' as string, dashboards: true },
 }))
 const screenSize = vi.hoisted(() => ({ narrow: false }))
+const describeTurn = vi.hoisted(() => vi.fn<DescribeFn>())
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/components/workspace-provider', () => ({
@@ -37,28 +44,32 @@ vi.mock('next/navigation', () => ({ notFound: vi.fn(), useRouter: () => ({ push:
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsTabletOrBelow: () => screenSize.narrow, useIsMobile: () => screenSize.narrow }))
 vi.mock('@/components/shared/page-header', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
+vi.mock('@/lib/dashboards/describe', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/dashboards/describe')>()),
+  describeDashboard: describeTurn,
+}))
 vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
   const { LiveSurface } = await import('@/components/dashboards/tiles/live-surface')
   return { DashboardSurface: LiveSurface }
 })
 
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
-import { draftAnswerOf, refusal, savedChange } from '@/components/dashboards/draft/__tests__/draft-fixtures'
+import { draftAnswerOf, holdTurn, refusal, savedChange, settled } from '@/components/dashboards/draft/__tests__/draft-fixtures'
 import { dataOf, readOf } from '@/components/dashboards/open/__tests__/open-fixtures'
-import { INERT_TILE } from '@/components/dashboards/tiles/tile-context'
-import { DASHBOARD_ID, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
+import { DASHBOARD_ID, RECORD, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
-import { setLabel } from '@/lib/dashboards/edit'
+import { setLabel, setTableLimit } from '@/lib/dashboards/edit'
 import {
+  ASK_AUTO_LINE,
   CANCEL,
   CHANGED_NOT_SAVED,
-  CHANGE_A_TILE,
   CHANGE_THIS_DASHBOARD,
   DRAFT,
   DROP_CHANGE,
   DROP_CHANGE_TITLE,
   EDITOR_TITLE,
   EVERY_FIELD,
+  HOW_THIS_IS_MADE,
   LABEL_FIELD,
   LABEL_LENGTH,
   MOVE_DOWN,
@@ -67,25 +78,34 @@ import {
   NOTE_LABEL,
   REMOVE,
   SAVE_VERSION,
-  SAY_IT_TO_AUTO,
   SHOWN_NOW_OUTCOME,
   TABLE_LIMIT_FIELD,
   WAITING_BY_YOU,
   WORDS_FIELD,
+  sharedBy,
+  tileMenu,
+} from '@/lib/dashboards/labels'
+import {
   partAskAuto,
   partHandle,
   partKinds,
   partMore,
   partRemove,
   partWidths,
-  sharedBy,
-  tileMenu,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-in-place'
+import {
+  ASK_AUTO_ABOUT_TILE,
+  ATTACH_A_TILE,
+  MARK_CHANGED,
+  TELL_AUTO,
+  TELL_AUTO_REGION,
+  UNDO,
+  detachTile,
+} from '@/lib/dashboards/labels-tell-auto'
 import type { PageMessage } from '@/lib/dashboards/types'
 import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import { OpenDashboard } from '../../open/open-dashboard'
-import { DashboardEditor } from '../dashboard-editor'
 import { AFTER, BEFORE, dragOver, dropOn, fixBoxes, frame, framed, measuredAt, more, openMore, retitle, startDrag } from './in-place-fixtures'
 
 const FETCHED_AT = '2026-12-10T21:02:00Z'
@@ -115,6 +135,18 @@ async function openEditor(): Promise<HTMLElement> {
 
 const chip = (group: string, words: string) => within(screen.getByRole('group', { name: group })).getByRole('button', { name: words })
 
+/** The bar's field. */
+function field(): HTMLTextAreaElement {
+  const box = screen.getByLabelText(TELL_AUTO)
+  if (!(box instanceof HTMLTextAreaElement)) throw new Error('the bar has no field')
+  return box
+}
+
+function say(sentence: string) {
+  fireEvent.change(field(), { target: { value: sentence } })
+  fireEvent.keyDown(field(), { key: 'Enter' })
+}
+
 async function expectMarked(label: string) {
   await waitFor(() => expect(within(screen.getByRole('region', { name: label })).getByText(CHANGED_NOT_SAVED)).toBeInTheDocument())
 }
@@ -140,11 +172,14 @@ beforeEach(() => {
   api.draftDashboard.mockImplementation(async (document: PageMessage) => draftAnswerOf(document))
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  // A test may end while a turn is open: the unmount stops it, and its ending runs before the store is cleared.
+  await settled()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   for (const mock of Object.values(api)) mock.mockReset()
+  describeTurn.mockReset()
   useDraftStore.getState().clear()
   workspaceState.workspace.role = 'owner'
   screenSize.narrow = false
@@ -280,7 +315,7 @@ describe('a part’s More', () => {
     expect(await screen.findByRole('region', { name: DRAFT })).toBeInTheDocument()
   })
 
-  it('has no control that changes a tile’s source: what it shows is said, and said to Auto', async () => {
+  it('has no control that changes a tile’s source: what it shows is said, and that Ask Auto changes it', async () => {
     await openEditor()
     const fields = await openMore(FIGURES)
     expect(within(fields).queryAllByRole('textbox')).toEqual([])
@@ -288,10 +323,8 @@ describe('a part’s More', () => {
     const shows = within(fields).getByTestId('what-it-shows')
     expect(shows).toHaveTextContent('Shop · List orders')
     expect(shows).toHaveTextContent('The orders, newest first.')
-    fireEvent.click(within(shows).getByRole('button', { name: SAY_IT_TO_AUTO }))
-    const panel = await screen.findByRole('complementary', { name: CHANGE_A_TILE })
-    expect(within(panel).getByRole('heading', { name: FIGURES })).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull()
+    expect(shows).toHaveTextContent(ASK_AUTO_LINE)
+    expect(within(shows).queryAllByRole('button')).toEqual([])
   })
 
   it('opens as a sheet from the bottom on a narrow screen', async () => {
@@ -303,21 +336,41 @@ describe('a part’s More', () => {
   })
 })
 
-describe('Ask Auto', () => {
-  it('hands the part’s id to onAskAuto, and does nothing when none is given', async () => {
-    const ask = vi.fn()
-    const answer = readOf()
-    renderWithQuery(
-      <DashboardEditor answer={answer} data={undefined} base={WORKED_DOCUMENT} tile={{ ...INERT_TILE, canManage: true }}
-        onClose={vi.fn()} onSaved={vi.fn()} onSayToAuto={vi.fn()} onAskAuto={ask} />,
-    )
-    fireEvent.click(await screen.findByRole('button', { name: partAskAuto(TABLE) }))
-    expect(ask).toHaveBeenCalledWith('latest')
-    cleanup()
+describe('the editor and the Tell Auto bar', () => {
+  it('keeps the bar under the editor; a frame’s Ask Auto attaches its part to it, and the editor stays', async () => {
     await openEditor()
-    fireEvent.click(screen.getByRole('button', { name: partAskAuto(TABLE) }))
+    expect(screen.getByRole('region', { name: TELL_AUTO_REGION })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: ATTACH_A_TILE })).toBeNull()
+    fireEvent.click(within(frame('latest')).getByRole('button', { name: partAskAuto(TABLE) }))
+    expect(await screen.findByTestId('attached-tiles')).toHaveTextContent(TABLE)
+    expect(screen.getByRole('button', { name: detachTile(TABLE) })).toBeInTheDocument()
+    await waitFor(() => expect(field()).toHaveFocus())
     expect(screen.getByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+  })
+
+  it('sends a sentence by leaving the editor, keeping the change made by hand, and starts from it', async () => {
+    const turn = holdTurn(describeTurn)
+    await openEditor()
+    retitle(FIGURES, 'Orders this week', LABEL_FIELD)
+    await expectMarked('Orders this week')
+    fireEvent.click(within(frame('latest')).getByRole('button', { name: partAskAuto(TABLE) }))
+    say('Show the top 5 only')
+    await waitFor(() => expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull())
+    const byHand = setLabel(flattenRows(WORKED_DOCUMENT).message, 'orders_count', 'Orders this week').message
+    expect(useDraftStore.getState().held?.draft.document).toEqual(byHand)
+    expect(turn.requests()[0].dashboard).toEqual({ id: DASHBOARD_ID, title: RECORD.title, tileLabels: [TABLE] })
+    expect(screen.queryByRole('button', { name: CHANGE_THIS_DASHBOARD })).toBeNull()
+
+    const answered = setTableLimit(byHand, 'latest', 5).message
+    const draft = { title: RECORD.title, described_as: RECORD.described_as, document: answered, dashboard_id: DASHBOARD_ID }
+    await turn.play((handlers) => handlers.onDraft(draft))
+    await turn.end({ kind: 'drafted', draft })
+    await waitFor(() => expect(within(screen.getByRole('region', { name: TABLE })).getByText(MARK_CHANGED)).toBeInTheDocument())
+    expect(screen.getByRole('region', { name: 'Orders this week' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: UNDO }))
+    await waitFor(() => expect(useDraftStore.getState().held?.draft.document).toEqual(byHand))
+    expect(field()).toHaveValue('Show the top 5 only')
   })
 })
 
@@ -382,6 +435,15 @@ describe('saving and cancelling', () => {
 })
 
 describe('a tile’s menu on the open dashboard', () => {
+  it('holds How this is made, Ask Auto about this tile and Remove, and no Change; Ask Auto attaches the tile', async () => {
+    renderOpen()
+    fireEvent.keyDown(await screen.findByRole('button', { name: tileMenu(TABLE) }), { key: 'Enter' })
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([HOW_THIS_IS_MADE, ASK_AUTO_ABOUT_TILE, REMOVE])
+    fireEvent.click(within(menu).getByRole('menuitem', { name: ASK_AUTO_ABOUT_TILE }))
+    expect(await screen.findByTestId('attached-tiles')).toHaveTextContent(TABLE)
+  })
+
   it('Remove takes the tile out as an unsaved change', async () => {
     renderOpen()
     fireEvent.keyDown(await screen.findByRole('button', { name: tileMenu(TABLE) }), { key: 'Enter' })

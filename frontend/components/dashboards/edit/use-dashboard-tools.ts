@@ -2,9 +2,14 @@
 
 /**
  * PRD-300 §5.13 (US-215, US-217) — what a manager's controls of an open dashboard open, as state: the editor (with
- * the document it starts from), the history, a comparison, the panel for one tile, and the one outcome the page says
- * (a version saved, approved, refused or shown again). The bar's "Change this dashboard" is there only while there
- * is something to change: the change held for this dashboard, else the shown version.
+ * the document it starts from), the history, a comparison, the "Tell Auto" bar (`tell`, ../draft/use-tell-auto.ts),
+ * and the one outcome the page says (a version saved, approved, refused or shown again).
+ *
+ * The bar's state lives here, beside the editor's, because the bar stays on the page while the dashboard is changed
+ * by hand: a tile asked about from its frame is attached to it, and a sentence sent leaves the editor first, keeping
+ * the change made by hand as the unsaved change. The bar's "Change this dashboard" is there only while there is
+ * something to change (the change held for this dashboard, else the shown version) and Auto is not working on a
+ * sentence; it keeps a change Auto answered and that was not kept yet, so editing starts from it.
  */
 import { useState } from 'react'
 
@@ -13,10 +18,12 @@ import type { CompareDashboardAgainst } from '@/hooks/use-dashboard-history'
 import { useHeldDraft } from '@/lib/dashboards/draft-store'
 import type { DashboardAnswer, PageMessage } from '@/lib/dashboards/types'
 
+import { useTellAuto, type TellAuto } from '../draft/use-tell-auto'
+
 export interface DashboardTools {
   /** The document the open editor started from, or null while it is closed. */
   readonly editing: PageMessage | null
-  /** Opens the editor; undefined while there is nothing to change. */
+  /** Opens the editor; undefined while there is nothing to change or Auto works on a sentence. */
   readonly startEditing: (() => void) | undefined
   readonly stopEditing: () => void
   readonly history: boolean
@@ -24,10 +31,8 @@ export interface DashboardTools {
   readonly comparing: CompareDashboardAgainst | null
   readonly compare: (against: CompareDashboardAgainst) => void
   readonly closeCompare: () => void
-  /** The tile whose panel opens when changing by saying is drawn again. */
-  readonly panelId: string | null
-  /** Closes the editor and opens the panel for the tile. */
-  readonly sayToAuto: (componentId: string) => void
+  /** The "Tell Auto" bar. */
+  readonly tell: TellAuto
   readonly outcome: string | null
   /** Says an outcome, closing the editor and the history. */
   readonly say: (sentence: string) => void
@@ -35,20 +40,20 @@ export interface DashboardTools {
 
 export function useDashboardTools(answer: DashboardAnswer): DashboardTools {
   const held = useHeldDraft(useWorkspace().workspace?.id)
+  const tell = useTellAuto(answer)
   const [editing, setEditing] = useState<PageMessage | null>(null)
   const [history, setHistory] = useState(false)
   const [comparing, setComparing] = useState<CompareDashboardAgainst | null>(null)
-  const [panelId, setPanelId] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<string | null>(null)
   const base = held !== null && held.draft.dashboard_id === answer.dashboard.id ? held.draft.document : answer.document
   return {
     editing,
     startEditing:
-      base === null
+      base === null || tell.sentences.turn.running
         ? undefined
         : () => {
+            tell.sentences.keep(false)
             setOutcome(null)
-            setPanelId(null)
             setEditing(base)
           },
     stopEditing: () => setEditing(null),
@@ -57,11 +62,7 @@ export function useDashboardTools(answer: DashboardAnswer): DashboardTools {
     comparing,
     compare: setComparing,
     closeCompare: () => setComparing(null),
-    panelId,
-    sayToAuto: (componentId) => {
-      setEditing(null)
-      setPanelId(componentId)
-    },
+    tell,
     outcome,
     say: (sentence) => {
       setEditing(null)

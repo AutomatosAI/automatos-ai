@@ -13,18 +13,17 @@ import { useEffect, type KeyboardEvent } from 'react'
 import { ArrowUp, History, Paperclip, Square, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { SEND, STOP } from '@/lib/dashboards/labels'
 import {
   ATTACH_A_TILE,
   PICK_A_TILE,
-  SEND,
   SEND_HINT,
-  STOP,
   STOP_HINT,
   TELL_AUTO,
   TELL_AUTO_NEXT,
   detachTile,
   earlierCount,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 import { cn } from '@/lib/utils'
 
 import { BAR_CONTROL, BAR_ICON_SIZE, QUIET_CONTROL, TILE_CHIP } from './bar-look'

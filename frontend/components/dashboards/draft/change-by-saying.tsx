@@ -4,7 +4,14 @@
  * PRD-300 §5.13 (US-214) and the "Tell Auto" bar (11 Dec) — an open dashboard, for a manager: changing it by saying.
  * The bar is pinned to the bottom of the dashboard (./tell-auto-dock.tsx); it replaced the box "What should change?"
  * and the panel a tile's "Change" opened. A tile's menu "Ask Auto about this tile", or "Attach a tile" and then a
- * click on a tile, attaches the tile to the next sentence.
+ * click on a tile, attaches the tile to the next sentence. The bar's state is `tell` (./use-tell-auto.ts), held with
+ * the page's other tools so that it outlives the editor.
+ *
+ * While the dashboard is changed by hand (`editing`), the editor is drawn in place of the dashboard and the bar stays
+ * where it is, the same bar: the frame's "Ask Auto" attaches its part. A sentence sent then leaves the editor first,
+ * keeping the change made by hand as the unsaved change, and starts from it; Auto's answer is drawn here, after the
+ * editor, with the bar's marks. The bar's band is the editor's while it is open, and "Attach a tile" is not offered:
+ * each part's frame has its own "Ask Auto".
  *
  * The change that comes back is drawn in place of the shown version with the figures the browser reads for it
  * (`POST /api/dashboards/draft` with the dashboard's id), each tile marked by what the sentence did (./bar-view.ts),
@@ -22,15 +29,14 @@ import { DraftingTiles } from '@/components/dashboards/tiles/drafting-tiles'
 import type { TileContextValue } from '@/components/dashboards/tiles/tile-context'
 import { useUnloadGuard } from '@/components/shared/page/draft/leave-listeners'
 import { isTile } from '@/lib/dashboards/document'
+import { DRAFT_BAND, SAVE_VERSION } from '@/lib/dashboards/labels'
 import {
   DISCARD_CHANGES_LINE,
   DISCARD_CHANGES_TITLE,
-  DRAFT_BAND,
   MANAGER_APPROVES,
-  SAVE_VERSION,
   keptChanges,
-} from '@/lib/dashboards/labels'
-import type { DashboardAnswer, DashboardData } from '@/lib/dashboards/types'
+} from '@/lib/dashboards/labels-tell-auto'
+import type { DashboardAnswer, DashboardData, PageMessage } from '@/lib/dashboards/types'
 
 import { barView, drawnMessages, type BarView } from './bar-view'
 import { DockBand } from './dock-band'
@@ -42,8 +48,15 @@ import { TellAutoDock } from './tell-auto-dock'
 import { SaveRow, useSaveVersion } from './unsaved-change'
 import { useConnectedSources } from './use-connected-apps'
 import { useDraftFigures, type DraftFigures } from './use-draft-figures'
-import { useTellAuto, type TellAuto } from './use-tell-auto'
+import type { TellAuto } from './use-tell-auto'
 import { WorkingSurface } from './working-surface'
+
+/** The dashboard being changed by hand: the editor, the change made by hand (null while there is none), and how to leave it. */
+export interface ChangingByHand {
+  readonly editor: ReactNode
+  readonly hand: PageMessage | null
+  readonly leave: () => void
+}
 
 export interface ChangeBySayingProps {
   readonly answer: DashboardAnswer
@@ -51,8 +64,10 @@ export interface ChangeBySayingProps {
   readonly data: DashboardData | undefined
   readonly tile: TileContextValue
   readonly renderShown: (tile: TileContextValue) => ReactNode
-  /** The tile attached to the bar as the view mounts (the editor's "Ask Auto"), or none. */
-  readonly askAboutId?: string | null
+  /** The bar's state. */
+  readonly tell: TellAuto
+  /** The dashboard is being changed by hand, or null. */
+  readonly editing?: ChangingByHand | null
 }
 
 /** What the tiles are told: the bar's marks and attachments, Ask Auto, Remove, and a tile to pick while attaching. */
@@ -113,12 +128,21 @@ function HeldSurface({ figures, tell, answer, view, value }: { figures: DraftFig
   return <DashboardSurface messages={messages} tile={value} />
 }
 
+/** Sends a sentence: while the dashboard is changed by hand, it leaves the editor first, keeping the change made by hand. */
+function sendOf(tell: TellAuto, editing: ChangingByHand | null) {
+  if (editing === null) return (sentence: string) => tell.send(sentence)
+  return (sentence: string) => {
+    editing.leave()
+    tell.send(sentence, editing.hand)
+  }
+}
+
 export function ChangeBySaying(props: ChangeBySayingProps) {
-  const { answer, tile, renderShown } = props
-  const tell = useTellAuto(answer, props.askAboutId ?? null)
+  const { answer, tile, renderShown, tell } = props
+  const editing = props.editing ?? null
   const { sentences, attached, held } = tell
   useUnloadGuard(held !== null)
-  const document = held?.draft.document ?? answer.document
+  const document = editing?.hand ?? held?.draft.document ?? answer.document
   const figures = useDraftFigures(held?.draft.document ?? null, answer.dashboard.id)
   const heldDocument = held?.draft.document ?? null
   const { open, card } = sentences
@@ -130,18 +154,22 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
       {tell.outcome !== null && <Said>{tell.outcome}</Said>}
       <HeldElsewhere here={answer.dashboard.id} />
       {tell.refused !== null && <Said alert>{tell.refused}</Said>}
-      <WorkingSurface changing={view.wholeChanging}>
-        {held === null ? renderShown(value) : <HeldSurface figures={figures} tell={tell} answer={answer} view={view} value={value} />}
-      </WorkingSurface>
+      {editing !== null ? (
+        editing.editor
+      ) : (
+        <WorkingSurface changing={view.wholeChanging}>
+          {held === null ? renderShown(value) : <HeldSurface figures={figures} tell={tell} answer={answer} view={view} value={value} />}
+        </WorkingSurface>
+      )}
       <TellAutoDock
         sentences={sentences}
         attached={attached}
         labelOf={(id) => tileLabelOf(document, id)}
         chips={exampleChips(document, attached.ids, apps)}
         legend={view.legend}
-        canAttach={document !== null && document.createSurface.components.some(isTile)}
-        onSend={tell.send}
-        above={<SaveDock answer={answer} tell={tell} figures={figures} kept={view.kept} />}
+        canAttach={editing === null && document !== null && document.createSurface.components.some(isTile)}
+        onSend={sendOf(tell, editing)}
+        above={editing === null && <SaveDock answer={answer} tell={tell} figures={figures} kept={view.kept} />}
       />
     </div>
   )

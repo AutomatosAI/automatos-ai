@@ -11,7 +11,7 @@
 import { useState, type ReactNode } from 'react'
 
 import type { TileMark } from '@/components/dashboards/tiles/tile-context'
-import { TELL_AUTO_REGION } from '@/lib/dashboards/labels'
+import { TELL_AUTO_REGION } from '@/lib/dashboards/labels-tell-auto'
 
 import { AnswerCard } from './answer-card'
 import { EXAMPLE_CHIP } from './bar-look'

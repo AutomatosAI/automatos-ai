@@ -18,11 +18,10 @@ import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import type { TileMark } from '@/components/dashboards/tiles/tile-context'
+import { AUTO, AUTO_WORKING } from '@/lib/dashboards/labels'
 import {
   AS_IT_WAS,
-  AUTO,
   AUTO_ANSWER,
-  AUTO_WORKING,
   DISMISS,
   EDIT_MY_SENTENCE,
   KEEP,
@@ -36,7 +35,7 @@ import {
   UNDO,
   YOU_SAID,
   tilesTouched,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 import { cn } from '@/lib/utils'
 
 import { BAR_CONTROL, DOCK_CARD } from './bar-look'

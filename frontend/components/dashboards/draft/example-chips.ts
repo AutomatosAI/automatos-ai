@@ -5,8 +5,8 @@
  * connected apps. The label says where they come from. Choosing one fills the field without sending. Pure.
  */
 import { componentOf, feedsOf, isTile, sourceKindOf } from '@/lib/dashboards/document'
+import { DESCRIBE_EXAMPLE } from '@/lib/dashboards/labels'
 import {
-  DESCRIBE_EXAMPLE,
   IDEAS_FROM_APPS,
   IDEAS_FROM_DASHBOARD,
   KIND_IDEAS,
@@ -14,7 +14,7 @@ import {
   ideaFromApp,
   ideasForTile,
   newIdeaFromApp,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 import type { PageMessage } from '@/lib/dashboards/types'
 import { isRecord, isString } from '@/lib/described-pages/guards'
 

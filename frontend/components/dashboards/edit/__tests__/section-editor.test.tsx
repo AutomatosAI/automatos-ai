@@ -67,10 +67,10 @@ import {
   TARGET_FROM_SOURCE,
   TARGET_NOT_A_NUMBER,
   TITLE_FIELD,
-  partRemove,
   removeSectionTitle,
   sectionGoesWith,
 } from '@/lib/dashboards/labels'
+import { partRemove } from '@/lib/dashboards/labels-in-place'
 import type { PageMessage } from '@/lib/dashboards/types'
 
 import { OpenDashboard } from '../../open/open-dashboard'

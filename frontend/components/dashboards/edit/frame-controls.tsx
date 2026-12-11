@@ -10,7 +10,7 @@
 import { GripVertical, Sparkles, X } from 'lucide-react'
 import type { DragEvent, RefObject } from 'react'
 
-import { partAskAuto, partHandle, partRemove } from '@/lib/dashboards/labels'
+import { partAskAuto, partHandle, partRemove } from '@/lib/dashboards/labels-in-place'
 import { cn } from '@/lib/utils'
 
 /** What a drag carries, for a browser that starts no drag without it. */

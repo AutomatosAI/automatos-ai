@@ -20,7 +20,6 @@ export interface InPlaceOptions {
   readonly editor: DashboardEditorState
   readonly feeds: FeedStates
   readonly onAskAuto: (partId: string) => void
-  readonly onSayToAuto: (componentId: string) => void
 }
 
 export interface InPlaceState {
@@ -61,7 +60,7 @@ function useDragging(editor: DashboardEditorState) {
   }
 }
 
-export function useInPlaceState({ editor, feeds, onAskAuto, onSayToAuto }: InPlaceOptions): InPlaceState {
+export function useInPlaceState({ editor, feeds, onAskAuto }: InPlaceOptions): InPlaceState {
   const drag = useDragging(editor)
   const [more, setMore] = useState<string | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
@@ -86,7 +85,6 @@ export function useInPlaceState({ editor, feeds, onAskAuto, onSayToAuto }: InPla
     openMore: setMore,
     remove,
     onAskAuto,
-    onSayToAuto,
   }
   return { value, removing, stopRemoving: () => setRemoving(null) }
 }

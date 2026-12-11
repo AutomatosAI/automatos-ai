@@ -44,13 +44,25 @@ import { describeText } from '@/lib/dashboards/describe'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import { removePart, setLabel } from '@/lib/dashboards/edit'
 import {
+  DISCARD,
+  DRAFT,
+  NEEDS_APPROVAL_NOTICE,
+  NOTE_LABEL,
+  NOTHING_ADDED,
+  NO_DRAFT,
+  SAVE_VERSION,
+  SEND,
+  SHOWN_NOW_OUTCOME,
+  STOP,
+  WAITING_BY_YOU,
+  tileMenu,
+} from '@/lib/dashboards/labels'
+import {
   AS_IT_WAS,
   ASK_AUTO_ABOUT_TILE,
   ATTACH_A_TILE,
   AUTO_ANSWER,
   AUTO_UNREACHABLE,
-  DISCARD,
-  DRAFT,
   EARLIER_TITLE,
   EDIT_MY_SENTENCE,
   FATE_WORDS,
@@ -59,35 +71,26 @@ import {
   KIND_IDEAS,
   MANAGER_APPROVES,
   MARK_CHANGED,
-  NEEDS_APPROVAL_NOTICE,
-  NOTE_LABEL,
-  NOTHING_ADDED,
-  NO_DRAFT,
   PROVIDER_DECLINED,
-  SAVE_VERSION,
-  SEND,
-  SHOWN_NOW_OUTCOME,
-  STOP,
   STOPPED_NOTHING_CHANGED,
   TELL_AUTO,
   TELL_AUTO_NEXT,
   TILE_IDEAS,
   TRY_AGAIN,
   UNDO,
-  WAITING_BY_YOU,
   detachTile,
   earlierCount,
   ideaFromApp,
   ideasForTile,
   keptChanges,
   keptTiles,
-  tileMenu,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 import { parseDashboardAnswer } from '@/lib/dashboards/parse'
 import type { DashboardAnswer, DashboardDraft, PageMessage } from '@/lib/dashboards/types'
 
 import { ChangeBySaying } from '../change-by-saying'
 import { useSavedOutcomeStore } from '../saved-outcome'
+import { useTellAuto } from '../use-tell-auto'
 import {
   FIGURE,
   FIGURE_WORDS,
@@ -118,10 +121,14 @@ function answerOf(overrides: Record<string, unknown> = {}): DashboardAnswer {
   return answer
 }
 
-function renderChanges(answer: DashboardAnswer = answerOf(), askAboutId: string | null = null) {
-  return renderWithQuery(
-    <ChangeBySaying answer={answer} data={undefined} tile={TILE} askAboutId={askAboutId} renderShown={(tile) => <StandInSurface messages={answer.messages} tile={tile} />} />,
-  )
+/** The view with the bar's state, as the page's tools hold it. */
+function Changes({ answer }: { answer: DashboardAnswer }) {
+  const tell = useTellAuto(answer)
+  return <ChangeBySaying answer={answer} data={undefined} tile={TILE} tell={tell} renderShown={(tile) => <StandInSurface messages={answer.messages} tile={tile} />} />
+}
+
+function renderChanges(answer: DashboardAnswer = answerOf()) {
+  return renderWithQuery(<Changes answer={answer} />)
 }
 
 function field(): HTMLTextAreaElement {
@@ -353,7 +360,9 @@ describe('attaching tiles', () => {
   })
 
   it('detaches a tile by its chip’s button, and the last one by Backspace at the start of the field', async () => {
-    renderChanges(answerOf(), TILE_ID)
+    renderChanges()
+    fireEvent.click(within(await openMenu(TILE_LABEL)).getByRole('menuitem', { name: ASK_AUTO_ABOUT_TILE }))
+    expect(await screen.findByTestId('attached-tiles')).toHaveTextContent(TILE_LABEL)
     fireEvent.click(screen.getByRole('button', { name: ATTACH_A_TILE }))
     fireEvent.click(screen.getByRole('region', { name: TABLE_LABEL }))
     fireEvent.click(screen.getByRole('button', { name: detachTile(TILE_LABEL) }))

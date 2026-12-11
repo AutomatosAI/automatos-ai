@@ -21,8 +21,8 @@ import {
   askForDashboard,
   askToChangeDashboard,
   askToChangeTile,
-  askToChangeTiles,
 } from './labels'
+import { askToChangeTiles } from './labels-tell-auto'
 import { parseDashboardDraft } from './parse'
 import type { DashboardDraft } from './types'
 

@@ -13,7 +13,7 @@ import {
   PROVIDER_DECLINED,
   STOPPED_NOTHING_CHANGED,
   keptTiles,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 import type { PageMessage } from '@/lib/dashboards/types'
 import { isString } from '@/lib/described-pages/guards'
 
@@ -99,8 +99,15 @@ export function fateWords(exchange: Exchange): string {
   return exchange.failure === 'refused' ? FATE_WORDS.refused : FATE_WORDS.failed
 }
 
-/** A tile's label on `document`, or its id when it has none. */
+/** The words a part is named by: a tile's label, a section's title, a heading's words. */
+const NAMING_KEYS = ['label', 'title', 'text'] as const
+
+/**
+ * A tile's label on `document`, or its id when it has none. A section or a heading, attached by its frame's "Ask
+ * Auto" while the dashboard is changed by hand, is named by its title or its words.
+ */
 export function tileLabelOf(document: PageMessage | null, id: string): string {
   const part = document === null ? undefined : componentOf(document, id)
-  return part !== undefined && isString(part.label) && part.label !== '' ? part.label : id
+  const words = NAMING_KEYS.map((key) => part?.[key]).find((value) => isString(value) && value !== '')
+  return isString(words) ? words : id
 }

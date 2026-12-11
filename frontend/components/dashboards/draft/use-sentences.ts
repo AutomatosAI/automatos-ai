@@ -15,6 +15,9 @@
  *   same, so "nothing changed" is true; the sentence stays in the field for "Try again".
  * - `drop` (Discard, or a save) stops a turn still running, drops the draft and clears the list. A turn that ends
  *   after a drop changes nothing.
+ * - `from`: the draft the screen has just put in the store (a change made by hand, kept as the unsaved change before
+ *   the sentence is sent). The sentence starts from it: Undo, Stop and a failure put it back, and the marks compare
+ *   with it. The store's change is not read back until the next render, so it is handed over here.
  */
 import { useRef, useState } from 'react'
 
@@ -36,8 +39,8 @@ export interface SentencesInput {
   readonly held: HeldDraft | null
   /** The document drawn when nothing is held here: the shown version, or null for a new dashboard. */
   readonly base: PageMessage | null
-  /** The request for a sentence, the tiles attached to it, and the chat it continues. */
-  readonly request: (sentence: string, tileIds: readonly string[], chatId: string | null) => DescribeRequest
+  /** The request for a sentence, the tiles attached to it, the chat it continues and the document it starts from. */
+  readonly request: (sentence: string, tileIds: readonly string[], chatId: string | null, document: PageMessage | null) => DescribeRequest
 }
 
 export interface Sentences {
@@ -48,7 +51,7 @@ export interface Sentences {
   readonly open: Exchange | null
   readonly card: Exchange | null
   /** Sends a sentence; ends with what became of it, or null when the draft was dropped while Auto worked. */
-  readonly send: (sentence: string, tileIds: readonly string[]) => Promise<Fate | null>
+  readonly send: (sentence: string, tileIds: readonly string[], from?: HeldDraft) => Promise<Fate | null>
   /** Keeps the open change; the focus goes to the field unless `focus` is false. */
   readonly keep: (focus?: boolean) => void
   readonly undo: () => void
@@ -85,17 +88,18 @@ export function useSentences(input: SentencesInput): Sentences {
   const nextId = useRef(1)
   const open = openOf(exchanges)
 
-  const send = async (sentence: string, tileIds: readonly string[]) => {
-    const started: Started = { id: nextId.current, sentence, before: input.stored, beforeDocument: input.held?.draft.document ?? input.base }
+  const send = async (sentence: string, tileIds: readonly string[], from?: HeldDraft) => {
+    const held = from ?? input.held
+    const started: Started = { id: nextId.current, sentence, before: from ?? input.stored, beforeDocument: held?.draft.document ?? input.base }
     nextId.current += 1
     setExchanges((list) => [...keptOpen(list), startedExchange(started, tileIds)])
     field.setText('')
     const since = holding.mark()
-    const end = await turn.start(input.request(sentence, tileIds, input.held?.chatId ?? chatId), holding.put)
+    const end = await turn.start(input.request(sentence, tileIds, held?.chatId ?? chatId, started.beforeDocument), holding.put)
     if (holding.mark() !== since) return null
     setChatId(end.chatId)
     // "Nothing was added" where there was something to add to: a draft held, or the shown version.
-    const settled = endOf(end, input.held !== null || input.base !== null)
+    const settled = endOf(end, held !== null || input.base !== null)
     if (settled.fate === 'stopped' || settled.fate === 'failed') {
       holding.restore(started.before)
       field.put(sentence)

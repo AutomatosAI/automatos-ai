@@ -14,16 +14,15 @@
  */
 import type { KeyboardEvent, MouseEvent } from 'react'
 
+import { CHANGED_NOT_SAVED, SELECTED } from '@/lib/dashboards/labels'
 import {
   ADDED_NOT_SAVED,
   ATTACHED_TO_AUTO,
-  CHANGED_NOT_SAVED,
   MARK_CHANGED,
   MARK_CHANGING,
   MARK_LEAVING,
   MARK_NEW,
-  SELECTED,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 import { cn } from '@/lib/utils'
 
 import type { TileContextValue, TileMark } from './tile-context'

@@ -26,17 +26,19 @@ import { useDashboards } from '@/hooks/use-dashboards'
 import {
   BUILD,
   DESCRIBE_EXAMPLE,
+  DRAFT_BAND,
+  SAVE_DASHBOARD,
+  WHAT_TO_SEE,
+  YOU_SEE_FIGURES,
+} from '@/lib/dashboards/labels'
+import {
   DESCRIBE_THIS,
   DESCRIBE_THIS_LINE,
   DISCARD_DRAFT_LINE,
   DISCARD_DRAFT_TITLE,
-  DRAFT_BAND,
   NO_TILES_YET,
-  SAVE_DASHBOARD,
   UNTITLED_DASHBOARD,
-  WHAT_TO_SEE,
-  YOU_SEE_FIGURES,
-} from '@/lib/dashboards/labels'
+} from '@/lib/dashboards/labels-tell-auto'
 import type { Starter } from '@/lib/dashboards/types'
 
 import { barView, drawnMessages, type BarView } from './bar-view'
@@ -102,7 +104,7 @@ function Describing({ flow }: { flow: NewDashboardState }) {
   const held = flow.held
   const document = held?.draft.document ?? null
   const figures = useDraftFigures(document)
-  const attached = useAttached(null)
+  const attached = useAttached()
   const apps = useConnectedSources().data ?? []
   useUnloadGuard(held !== null)
   const { open, card } = flow.sentences

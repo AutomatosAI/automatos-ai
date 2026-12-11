@@ -51,7 +51,6 @@ import { renderWithQuery } from '@/components/settings/modules/__tests__/modules
 import { dashboardKeys } from '@/hooks/use-dashboards'
 import { DASHBOARD_ID, RECORD } from '@/lib/dashboards/__tests__/fixtures'
 import {
-  ASK_AUTO_ABOUT_TILE,
   DELETE,
   DELETED_WITH_IT,
   DELETE_THIS_DASHBOARD,
@@ -66,7 +65,6 @@ import {
   REMOVE,
   SAVED_MANAGERS_ONLY,
   SAVE_WHO_CAN_SEE,
-  TELL_AUTO,
   WHO_CAN_SEE,
   dashboardDeleted,
   deleteTitle,
@@ -74,6 +72,7 @@ import {
   refreshAgainIn,
   tileMenu,
 } from '@/lib/dashboards/labels'
+import { ASK_AUTO_ABOUT_TILE, TELL_AUTO } from '@/lib/dashboards/labels-tell-auto'
 import type { DashboardListItem } from '@/lib/dashboards/types'
 
 import { OpenDashboard } from '../open-dashboard'

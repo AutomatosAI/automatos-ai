@@ -26,7 +26,6 @@ export type TileContextValue = {
   selectedId: string | null
   onRefresh?: () => void
   onHowMade?: (componentId: string) => void
-  onChangeTile?: (componentId: string) => void
   onRemoveTile?: (componentId: string) => void
   /** The "Tell Auto" bar: the tiles attached to the next sentence. */
   attachedIds?: ReadonlySet<string>
