@@ -39,7 +39,6 @@ from core.auth.scopes import (
     MEMORY_WRITE,
     MISSIONS_READ,
     MISSIONS_WRITE,
-    ONBOARDING_READ,
     PLAYBOOKS_EXECUTE,
     PLAYBOOKS_READ,
     PLAYBOOKS_WRITE,
@@ -53,7 +52,6 @@ from core.auth.scopes import (
     SOCIALS_READ,
     TASKS_READ,
     TASKS_WRITE,
-    WIDGETS_READ,
     WORKSPACE_READ,
 )
 
@@ -150,12 +148,10 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "Socials: Read", "Read the workspace's social posts, plans and what went out. Names no person.", False),
     MARKETPLACE_READ: ScopeWords(
         "Marketplace: Read", "Browse the marketplace's plugins, skills and packages.", False),
-    SKILLS_READ: ScopeWords("Skills: Read", "Read a skill's instructions.", False),
+    SKILLS_READ: ScopeWords(
+        "Skills: Read", "Read the instructions of a skill the workspace owns or switched on.", False),
     CHANNELS_READ: ScopeWords(
         "Channels: Read", "List the workspace's messaging channels and their state. No address and no secret.", False),
-    WIDGETS_READ: ScopeWords(
-        "Widgets: Read", "Read the widget settings every visitor's browser is given.", False),
-    ONBOARDING_READ: ScopeWords("Onboarding: Read", "Read how far a business site's scan has got, by its id.", False),
     SHOPIFY_READ: ScopeWords(
         "Shopify: Read", "Read the state and counts of the connected store's last product sync.", False),
 })

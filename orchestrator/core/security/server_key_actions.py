@@ -503,17 +503,13 @@ OFFERED_MARKETPLACE = (
     "platform_search_packages",
 )
 OFFERED_SKILLS = (
+    # A skill of the marketplace's catalogue the workspace switched on, or one the workspace owns.
+    # platform_load_skill stays in SCOPE_OF: it puts a skill's text into an agent's working context, and a key
+    # reads the same text with platform_get_skill_content.
     "platform_get_skill_content",
-    "platform_load_skill",
 )
 OFFERED_CHANNELS = (
     "platform_list_channels",
-)
-OFFERED_WIDGETS = (
-    "platform_get_widget_config",
-)
-OFFERED_ONBOARDING = (
-    "platform_get_intake_status",
 )
 OFFERED_SHOPIFY = (
     # The last sync's state, counts and times; a failed sync's stored error text is not given.
@@ -606,8 +602,6 @@ OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "marketplace:read": OFFERED_MARKETPLACE,
     "skills:read": OFFERED_SKILLS,
     "channels:read": OFFERED_CHANNELS,
-    "widgets:read": OFFERED_WIDGETS,
-    "onboarding:read": OFFERED_ONBOARDING,
     "shopify:read": OFFERED_SHOPIFY,
     "tasks:write": WRITES_TASKS,
     "agents:write": WRITES_AGENTS,

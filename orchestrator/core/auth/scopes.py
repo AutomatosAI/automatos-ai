@@ -92,8 +92,6 @@ SOCIALS_READ = "socials:read"
 MARKETPLACE_READ = "marketplace:read"
 SKILLS_READ = "skills:read"
 CHANNELS_READ = "channels:read"
-WIDGETS_READ = "widgets:read"
-ONBOARDING_READ = "onboarding:read"
 SHOPIFY_READ = "shopify:read"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
@@ -143,7 +141,5 @@ VALID_PERMISSIONS: List[str] = [
     MARKETPLACE_READ,
     SKILLS_READ,
     CHANNELS_READ,
-    WIDGETS_READ,
-    ONBOARDING_READ,
     SHOPIFY_READ,
 ]
