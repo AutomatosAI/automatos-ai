@@ -160,6 +160,8 @@ def test_a_ticket_filed_over_mcp_has_the_routes_columns(board, new_session, monk
     answer = _ok(board, "platform_create_task", {"title": "Call the supplier", "description": "Ask for the quote",
                                                  "priority": "high", "tags": ["acme"],
                                                  "assigned_agent_name": "Recruiter"})
+    # The answer is the ticket, by its number: its unset result column never stands in for the whole answer.
+    assert (answer["title"], answer["status"], "result" in answer) == ("Call the supplier", "assigned", False)
     seq = int(answer["number"].lstrip("#"))
     body = {"title": "Call the supplier", "description": "Ask for the quote", "priority": "high", "tags": ["acme"],
             "assigned_agent_id": board["agents"]["Recruiter"]}
@@ -214,7 +216,7 @@ def test_the_work_a_keys_change_starts_runs_with_no_mark(board, new_session, mon
 
 @pytest.mark.parametrize("params", [{"auto_approve": True}, {"sla_deadline": "2026-12-24T17:00:00Z"}])
 def test_auto_approve_and_a_due_date_are_refused_and_nothing_is_filed(board, new_session, params):
-    reply = _run(board, "platform_create_task", {"title": "Publish the post", **params})
+    reply = _run(board, "platform_create_task", {"title": "Publish the post", "description": "On Monday", **params})
     assert reply["isError"] is True
     assert (NO_APPROVAL if "auto_approve" in params else DUE_BY_PRIORITY) in tool_text(reply)
     s = new_session()
@@ -232,7 +234,7 @@ HOST_TAGS = [(["lead", "module:acme-crm"], "module:acme-crm"), (["module-install
 
 @pytest.mark.parametrize("tags,tag", HOST_TAGS)
 def test_a_key_sets_no_tag_only_the_module_host_gives(board, new_session, tags, tag):
-    reply = _run(board, "platform_create_task", {"title": "Tagged by the key", "tags": tags})
+    reply = _run(board, "platform_create_task", {"title": "Tagged by the key", "description": "A lead", "tags": tags})
     assert reply["isError"] is True and HOST_TAG.format(tag=tag, outcome=NOTHING_FILED) in tool_text(reply)
     before = dict(_row(new_session, board["ws"], 41))
     edited = _run(board, "platform_update_task", {"task_id": "#0041", "tags": tags if isinstance(tags, list) else [tags]})
@@ -360,7 +362,7 @@ def test_a_key_never_reopens_a_card_that_is_cancelled_or_closed(board, new_sessi
 
 
 READ_KEY_CALLS = [
-    ("platform_create_task", {"title": "Not filed"}),
+    ("platform_create_task", {"title": "Not filed", "description": "By a key that only reads"}),
     ("platform_assign_task", {"task_id": "#0048", "agent_name": "Writer"}),
     ("platform_update_task", {"task_id": "#0041", "title": "Not renamed"}),
     ("platform_update_task_status", {"task_id": "#0041", "status": "cancelled"}),
@@ -387,9 +389,11 @@ def test_another_workspaces_card_answers_as_not_found_and_is_untouched(board, ne
     for action, params in (("platform_update_task_status", {"task_id": ref, "status": "cancelled"}),
                            ("platform_update_task", {"task_id": ref, "title": "Taken"}),
                            ("platform_assign_task", {"task_id": ref, "agent_name": "Recruiter"}),
-                           ("platform_create_task", {"title": "Child", "parent_task_id": ref})):
+                           ("platform_create_task", {"title": "Child", "description": "Of another's card",
+                                                     "parent_task_id": ref})):
         reply = _run(board, action, params)
         assert reply["isError"] is True and "Elsewhere" not in tool_text(reply)
+        assert "Missing required" not in tool_text(reply), action  # refused for the card, not for the call's shape
     assert dict(_row(new_session, board["other"], ELSEWHERE)) == before
     s = new_session()
     try:

@@ -16,7 +16,8 @@ files over MCP comes out the same: the call's fields become the route's body, th
   refused (``new_ticket_columns``);
 - the dispatch it starts runs as the workspace's own (``as_the_workspaces_own``);
 - the answer is the route's: the ticket as the board lists it, with its number, and what the agent's
-  sessions cannot call.
+  sessions cannot call. One column is left out, ``result``: the wire reads a top-level ``result`` as the
+  whole answer (``services.session_tools_rpc.render_result``), and a ticket just filed has none.
 
 The tool's own fields map onto the body: an agent by id is the route's ``assigned_agent_id``, and an
 agent by name the one active agent of that name; ``parent_task_id`` is a ticket of the key's own
@@ -47,6 +48,8 @@ NO_APPROVAL = ("A key's call is no approval, so auto_approve is not taken: a car
 DUE_BY_PRIORITY = ("A key's ticket is due by its priority, as on POST /api/v1/tasks, so sla_deadline is not taken. "
                    "Nothing was filed.")
 NOT_THIS_KEY = "This key could not be read in its workspace, so nothing was filed."
+# The ticket's column the answer leaves out (see the module): the wire would read it as the whole answer.
+RESULT_COLUMN = "result"
 
 
 async def file_as_the_key(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -68,7 +71,8 @@ async def file_as_the_key(db: Session, workspace_id: Any, params: Dict[str, Any]
         return {"success": False, "error": str(refused.detail)}
     with as_the_workspaces_own():  # the dispatch it starts is the workspace's own (PRD-299 section 5.4)
         task = file_ticket(db, ctx, columns)
-    return {"success": True, "task_id": task.id, **created_ticket_answer(db, task), **card_assignment_warning(db, task)}
+    ticket = {name: value for name, value in created_ticket_answer(db, task).items() if name != RESULT_COLUMN}
+    return {"success": True, "task_id": task.id, **ticket, **card_assignment_warning(db, task)}
 
 
 def _the_routes_body(db: Session, workspace_id: Any,

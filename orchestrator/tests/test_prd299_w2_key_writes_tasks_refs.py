@@ -173,7 +173,8 @@ UNREADABLE = "\u00b2"  # a digit to str.isdigit, and no number int() reads
 
 def test_a_parent_no_number_reads_answers_as_no_card_and_nothing_is_filed(board, new_session):
     """The parent a key's new ticket names is read as every other card a key's call names."""
-    reply = _run(board, "platform_create_task", {"title": "A child", "parent_task_id": UNREADABLE})
+    reply = _run(board, "platform_create_task", {"title": "A child", "description": "Of no card",
+                                                 "parent_task_id": UNREADABLE})
     assert reply["isError"] is True and NOT_IN_THIS_WORKSPACE.format(ref=UNREADABLE) in tool_text(reply)
     s = new_session()
     try:
@@ -184,7 +185,9 @@ def test_a_parent_no_number_reads_answers_as_no_card_and_nothing_is_filed(board,
 
 
 def test_a_keys_new_ticket_names_its_parent_by_number(board, new_session):
-    _run(board, "platform_create_task", {"title": "A child", "parent_task_id": f"#{INBOX}"})
+    reply = _run(board, "platform_create_task", {"title": "A child", "description": "Of the Inbox card",
+                                                 "parent_task_id": f"#{INBOX}"})
+    assert reply["isError"] is False, tool_text(reply)
     s = new_session()
     try:
         parent = s.execute(text("SELECT parent_task_id FROM board_tasks WHERE workspace_id = CAST(:w AS uuid) "
