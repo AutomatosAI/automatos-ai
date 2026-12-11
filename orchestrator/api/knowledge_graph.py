@@ -27,6 +27,10 @@ router = APIRouter(prefix="/api/knowledge", tags=["🧠 Knowledge Graph"])
 # ============================================================================
 
 _MAX_GRAPH_IMPORT_SIZE = 50 * 1024 * 1024  # 50MB
+# What a failed import, build or delete answers; the detail is in the log.
+IMPORT_FAILED = "The graph could not be imported. Try again later."
+BUILD_FAILED = "The Knowledge Graph could not be built. Try again later."
+DELETE_INCOMPLETE = "The Knowledge Graph could not be deleted whole: part of it is still stored. Try again later."
 
 
 @router.post("/graph/import", dependencies=[Depends(require_workspace_permission("knowledge:create"))])
@@ -72,7 +76,7 @@ async def import_graph(
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         logger.exception("Graph import failed for workspace %s", ctx.workspace_id)
-        raise HTTPException(status_code=500, detail=f"Import failed: {exc}")
+        raise HTTPException(status_code=500, detail=IMPORT_FAILED) from exc
 
     return {
         "success": True,
@@ -86,9 +90,11 @@ async def delete_graph(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
     """Delete the workspace knowledge graph (all artefacts). An artefact that could not be deleted is logged
-    (graph_lifecycle.delete_workspace_graph, which platform_delete_knowledge_graph calls too)."""
+    (graph_lifecycle.delete_workspace_graph, which platform_delete_knowledge_graph calls too) and the call
+    answers 500 with one sentence, never success."""
     from modules.knowledge.graph_lifecycle import delete_workspace_graph
-    await delete_workspace_graph(ctx.workspace_id)
+    if await delete_workspace_graph(ctx.workspace_id):
+        raise HTTPException(status_code=500, detail=DELETE_INCOMPLETE)
     return {"success": True, "message": "Graph deleted"}
 
 
@@ -103,7 +109,7 @@ async def trigger_graph_build(
         meta = await service.build_graph(str(ctx.workspace_id))
     except Exception as exc:
         logger.exception("Graph build failed for workspace %s", ctx.workspace_id)
-        raise HTTPException(status_code=500, detail=f"Build failed: {exc}")
+        raise HTTPException(status_code=500, detail=BUILD_FAILED) from exc
 
     return {
         "success": True,
