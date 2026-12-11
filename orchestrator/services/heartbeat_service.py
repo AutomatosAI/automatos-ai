@@ -1099,8 +1099,8 @@ class HeartbeatService:
                         llm_text, is_error, error_detail = read_exec_outcome(exec_result)
                         if is_error:
                             logger.error("[Heartbeat] Agent run failed for agent=%s: %s", agent_id, error_detail)
-                            result["status"] = "error"
-                            result["findings"].append(failed_check("exec_error"))
+                            result["status"] = "error"  # the factory's answer is worded for the owner (F197)
+                            result["findings"].append({"check": "exec_error", "detail": error_detail})
                         else:
                             result["findings"].append(
                                 {"check": "llm_analysis", "detail": llm_text or str(exec_result)[:500]}

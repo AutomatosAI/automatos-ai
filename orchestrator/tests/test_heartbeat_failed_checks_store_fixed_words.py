@@ -1,8 +1,9 @@
-"""A heartbeat run that fails stores one fixed sentence for its failed check, never the error's own text.
+"""A heartbeat run that fails on an exception stores one fixed sentence for its check, never the exception's text.
 
 Members read a run's stored checks through the heartbeat routes (``services.heartbeat_history``), so an agent's
 tick and the orchestrator's store ``error``, ``exec_error`` and ``llm_error`` with the sentence for their kind
-(``services.heartbeat_outcome.FAILED_CHECK_SAYS``); the error itself goes to the server log only.
+(``services.heartbeat_outcome.FAILED_CHECK_SAYS``); the exception itself goes to the server log only. An agent
+run that answers a failure keeps the sentence the factory worded for the owner.
 
 PURE: the real ticks, with the session, the factory and the store, notify and report steps as stand-ins.
 """
@@ -19,6 +20,7 @@ from services.heartbeat_service import HeartbeatService
 
 WS = "11111111-1111-4111-8111-111111111111"
 RAW = "connection to 10.0.0.9:5432 refused for user automatos"
+FOR_THE_OWNER = "This workspace is out of credit, so the run did not start."  # as the factory words a failure
 AGENT = NS(configuration={}, name="Baker")
 
 
@@ -85,12 +87,17 @@ def _agent_tick(monkeypatch, *, session_fails=False, outcome=None):
     return result
 
 
-@pytest.mark.parametrize("outcome", [RuntimeError(RAW), {"status": "error", "error": RAW}])
-def test_an_agents_failed_run_stores_the_run_failed_sentence_as_a_failed_run(monkeypatch, outcome):
-    result = _agent_tick(monkeypatch, outcome=outcome)
+def test_an_agents_run_that_raised_stores_the_run_failed_sentence_as_a_failed_run(monkeypatch):
+    result = _agent_tick(monkeypatch, outcome=RuntimeError(RAW))
     assert result["status"] == "error"  # a factory that raised is a failed run too, never a success
     assert result["findings"] == [{"check": "exec_error", "detail": RUN_FAILED}]
     assert RAW not in repr(result)
+
+
+def test_an_agents_run_that_answers_a_failure_keeps_the_factorys_sentence(monkeypatch):
+    result = _agent_tick(monkeypatch, outcome={"status": "error", "error": FOR_THE_OWNER})
+    assert result["status"] == "error"
+    assert result["findings"] == [{"check": "exec_error", "detail": FOR_THE_OWNER}]
 
 
 def test_an_agents_tick_that_stops_on_an_error_stores_the_stopped_sentence(monkeypatch):

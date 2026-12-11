@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, Tuple
 
-# A failed check is stored with one fixed sentence for its kind, never the error's own text: members read the
-# stored checks through the heartbeat routes, and the error itself is in the server log.
+# A check that failed on an exception is stored with one fixed sentence for its kind, never the exception's
+# text: members read the stored checks through the heartbeat routes, and the exception is in the server log.
+# An agent run that answers a failure keeps the factory's own sentence, which is worded for the owner
+# (out of credit, the provider's status).
 TICK_STOPPED = "The heartbeat stopped on an error before it finished."
 RUN_FAILED = "The agent's run failed."
 MODEL_UNREACHED = "The model could not be reached, so a basic review ran instead."
