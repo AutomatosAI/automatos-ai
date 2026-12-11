@@ -4,7 +4,8 @@ Through POST /api/v1/mcp, with real keys, real handlers and the real database, b
 
 - settings:read: platform_get_autonomy_level answers the workspace's dial; platform_get_auto_reporting_prefs
   answers the setting's documented shape alone (core/services/auto_reporting.py), never a name stored beside
-  it, while every other caller reads the setting as before;
+  it, and each channel, frequency, time and time zone only when it is a value the platform documents (else
+  None), while every other caller reads the setting as before;
 - configuration:read: platform_get_power_mode answers the workspace's power mode;
 - discovery:read: platform_list_llms answers the models the workspace can call and never a key's stored value;
   platform_list_datasources counts only the documents a key can read (services/document_key_access.py) and
@@ -40,6 +41,7 @@ from tests.helpers_prd299_w3_workspace import (
     called,
     drop_all,
     seed_workspace,
+    store_reporting,
 )
 
 SCOPES = ("mcp:connect", "settings:read", "configuration:read", "discovery:read", "workspace:read")
@@ -55,6 +57,15 @@ KEYS_PREFS = {
     "enabled": True, "primary_channel": "slack", "fallback_channel": "in_app", "digest_frequency": "daily",
     "quiet_hours": {"enabled": True, "start": "21:00", "end": "07:00", "timezone": "Europe/Lisbon"},
     "routes": {"approval_pending": "telegram"},
+}
+# Values the platform does not document, each where the reporting setting's shape names a single value.
+UNDOCUMENTED_PREFS = {
+    "enabled": True, "primary_channel": ADDRESS, "fallback_channel": NOTE, "digest_frequency": "hourly",
+    "digest_time": NOTE, "quiet_hours": {"enabled": True, "start": "25:00", "end": "9pm", "timezone": "Kitchen/Pass"},
+}
+KEYS_UNDOCUMENTED_PREFS = {
+    "enabled": True, "primary_channel": None, "fallback_channel": None, "digest_frequency": None,
+    "digest_time": None, "quiet_hours": {"enabled": True, "start": None, "end": None, "timezone": None}, "routes": {},
 }
 KEYS_DOCUMENTS = {"total_files": 1, "total_chunks": 2, "by_type": [{"type": "md", "count": 1, "size_bytes": 100}]}
 
@@ -123,6 +134,31 @@ def test_any_other_caller_reads_the_reporting_setting_as_stored(new_session, pla
     assert prefs["webhook_url"] == ADDRESS and prefs["quiet_hours"]["note"] == NOTE
     assert prefs["routes"] == {"approval_pending": "telegram", "task_failed": ADDRESS, "mission_done": {"to": ADDRESS}}
     assert prefs["digest_time"] == {"at": "09:00", "to": ADDRESS} and prefs["primary_channel"] == "slack"
+
+
+def test_a_key_reads_a_reporting_value_the_platform_does_not_document_as_none(new_session, place):
+    store_reporting(new_session, place.ws, UNDOCUMENTED_PREFS)
+    for prefs in (_call(place, "platform_get_auto_reporting_prefs"), _run(place, "platform_get_auto_reporting_prefs")):
+        assert prefs["data"] == KEYS_UNDOCUMENTED_PREFS
+        for stored in (ADDRESS, NOTE, "hourly", "25:00", "9pm", "Kitchen/Pass"):
+            assert stored not in json.dumps(prefs), stored
+
+
+def test_a_key_reads_every_documented_reporting_value_as_stored(new_session, place):
+    stored = {"primary_channel": "webhook", "fallback_channel": None, "digest_frequency": "weekly",
+              "digest_time": "23:59", "quiet_hours": {"enabled": False, "start": "00:00", "end": "06:30",
+                                                       "timezone": "America/Sao_Paulo"}}
+    store_reporting(new_session, place.ws, stored)
+    prefs = _call(place, "platform_get_auto_reporting_prefs")["data"]
+    assert prefs == {"enabled": True, **stored, "routes": {}}
+
+
+def test_any_other_caller_reads_an_undocumented_reporting_value_as_stored(new_session, place):
+    from modules.tools.discovery.handlers_auto_reporting import get_auto_reporting_prefs
+
+    store_reporting(new_session, place.ws, UNDOCUMENTED_PREFS)
+    prefs = _as_any_other_caller(new_session, place.ws, get_auto_reporting_prefs)["data"]
+    assert {name: prefs[name] for name in UNDOCUMENTED_PREFS} == UNDOCUMENTED_PREFS
 
 
 def test_a_key_lists_the_models_and_never_a_stored_key(place):

@@ -5,7 +5,7 @@ answers from:
 
 - its settings: the autonomy dial, the power mode and the reporting setting (with names stored beside the
   documented shape in the key's own workspace: an address, a note, an address as a route, an object where a
-  single value goes);
+  single value goes); ``store_reporting`` stores another reporting setting in its place;
 - three processed documents (one shared, one a team limits, one a person keeps), one agent, one connected
   database, one enabled plugin, one enabled skill of its own and one stored model key.
 
@@ -124,6 +124,17 @@ def drop_all(new_session: Any, workspaces: Iterable[str], plugin_ids: Iterable[A
     s.close()
 
 
+def store_reporting(new_session: Any, ws: str, prefs: Dict[str, Any]) -> None:
+    """Store ``prefs`` as ``ws``'s reporting setting, in place of the one ``seed_workspace`` stored."""
+    s = new_session()
+    try:
+        s.execute(text("UPDATE workspaces SET settings = jsonb_set(settings, '{auto_reporting}', CAST(:p AS jsonb)) "
+                       "WHERE id = CAST(:w AS uuid)"), {"w": ws, "p": json.dumps(prefs)})
+        s.commit()
+    finally:
+        s.close()
+
+
 def called(reply: Dict[str, Any]) -> Any:
     """A tools/call that succeeded: its answer, read as JSON."""
     assert reply["isError"] is False, tool_text(reply)
@@ -131,4 +142,4 @@ def called(reply: Dict[str, Any]) -> Any:
 
 
 __all__ = ["ADDRESS", "DATABASE_NAME", "NOTE", "OTHER_NAME", "STORED_KEY", "THEIR_PLUGIN", "THEIR_SKILL",
-           "WORKSPACE_NAME", "called", "drop_all", "seed_workspace"]
+           "WORKSPACE_NAME", "called", "drop_all", "seed_workspace", "store_reporting"]
