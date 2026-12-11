@@ -9,8 +9,9 @@
   ``POST /api/marketplace/submit`` sends it, after a person's yes (the registry asks on every turn).
 
 Each calls the function its route calls (``services.marketplace_items``, ``services.marketplace_submit``). What a
-server key reads of a listing is ``marketplace_items_key_view``; the rule every submission meets is
-``marketplace_submit_key_rule``. A listing's ``metadata`` is given beside its other fields, and its dates as text.
+server key reads of a listing, and what every caller of the two reads does, is ``marketplace_items_key_view``; the
+rule every submission meets is ``marketplace_submit_key_rule``. A listing's ``metadata`` is given beside its other
+fields, and its dates as text.
 """
 from __future__ import annotations
 
@@ -39,13 +40,13 @@ def _fail(sentence: str) -> Dict[str, Any]:
 
 
 def _flat(listing: Mapping[str, Any]) -> Dict[str, Any]:
-    """A listing with its metadata beside its other fields and its dates as text, as this turn reads it."""
+    """A listing with its metadata beside its other fields and its dates as text, as every turn reads it."""
     row = {key: value for key, value in listing.items() if key not in LEFT_OUT}
     row.update(listing.get("metadata") or {})
     for field in DATES:
         stamp = row.get(field)
         row[field] = stamp.isoformat() if hasattr(stamp, "isoformat") else stamp
-    return view.listing_this_turn_reads(row)
+    return view.listing_on_every_turn(row)
 
 
 def _filters(params: Mapping[str, Any]) -> Dict[str, Any]:
@@ -70,7 +71,8 @@ async def browse_marketplace_items(db: Session, workspace_id: UUID, params: Dict
         logger.exception("[marketplace-items] listings could not be read for workspace %s", workspace_id)
         return _fail(view.LISTINGS_UNREAD)
     items = [_flat(card) for card in cards]
-    return {"success": True, "items": items, "count": len(items), "total": total, "limit": limit, "offset": offset}
+    answer = {"success": True, "items": items, "count": len(items), "total": total, "limit": limit, "offset": offset}
+    return view.answer_this_turn_reads(answer, "items", view.BROWSE_ACTION)
 
 
 def _session_gaps(listing: Dict[str, Any], agent: Any) -> Dict[str, Any]:
@@ -101,7 +103,7 @@ async def get_marketplace_item(db: Session, workspace_id: UUID, params: Dict[str
         return _fail(view.LISTINGS_UNREAD)
     if item_type == AGENT:
         listing = _session_gaps(listing, item)
-    return {"success": True, "item": _flat(listing)}
+    return view.answer_this_turn_reads({"success": True, "item": _flat(listing)}, "item", view.GET_ACTION)
 
 
 def _submit(db: Session, workspace_id: UUID, sent: Dict[str, Any], a_keys: bool) -> Dict[str, Any]:
