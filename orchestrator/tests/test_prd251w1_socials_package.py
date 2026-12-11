@@ -404,9 +404,8 @@ def test_a_template_id_is_unique_across_workspaces_not_only_within_one():
 
 
 def test_the_standalone_playbook_install_takes_its_template_id_the_same_way():
-    # The marketplace Playbooks tab installs one Playbook through its own route;
-    # its per-workspace counter collided on the second workspace (unique index).
-    # The route and the install action share one install (PRD-299 W4), which takes the id here.
+    # The marketplace Playbooks tab's route (and the action, PRD-299 W4) share one install; its
+    # per-workspace counter collided on the second workspace (unique index).
     source = (_ORCH / "services" / "playbook_marketplace.py").read_text(encoding="utf-8")
     assert 'free_template_id(db, listing.template_id.replace("marketplace-", ""), workspace_id)' in source
 
