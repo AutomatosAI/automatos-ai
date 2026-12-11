@@ -10,6 +10,9 @@ title, and:
 - a pinned_agent_id was handed to the coordinator, which stored it with no check;
 - "each step waits for my check" was switched on before the edits ran, and stayed on when
   they were refused.
+
+An edit that only clears a step's pin (pinned_agent_id sent as null) is a change: the coordinator
+clears the pin on a plan awaiting approval, and a started mission's step keeps its agent, saying so.
 """
 from __future__ import annotations
 
@@ -110,3 +113,40 @@ def test_the_coordinator_reads_an_edit_by_the_plans_task_index():
     new_plan, changed = apply_plan_task_edits(rows, plan, [{"task_index": 1, "title": "Email the cafés"}])
 
     assert changed == 1 and rows[1].title == "Email the cafés" and new_plan["tasks"][1]["title"] == "Email the cafés"
+
+
+def test_an_edit_that_only_clears_a_pin_reaches_the_coordinator(plan):
+    out, reached = _edit(plan, task_edits=[{"task_id": plan.numbers[0], "pinned_agent_id": None},
+                                           {"task_index": 1, "pinned_agent_id": None}])
+
+    assert out["success"] is True
+    assert reached[0]["task_edits"] == [{"task_id": str(plan.steps[0].id), "pinned_agent_id": None},
+                                        {"task_index": 1, "pinned_agent_id": None}]
+
+
+def test_the_coordinator_clears_a_pin_an_edit_sends_as_null():
+    from services.coordinator_service import apply_plan_task_edits
+
+    row = NS(id="id-1", sequence_number=1, agent_role="Writer", title="t", description="d",
+             input_context={"pinned_agent_id": 7})
+
+    _plan, changed = apply_plan_task_edits([row], {"tasks": [{"temp_id": "t1", "sequence_number": 1, "title": "t"}]},
+                                           [{"task_index": 0, "pinned_agent_id": None}])
+
+    assert changed == 1 and row.input_context == {}
+
+
+def test_a_started_missions_step_keeps_its_pin_and_says_so(db_session, seed_workspace):
+    from modules.tools.discovery.step_brief_edits import AGENT_KEPT
+    from services.ticket_numbers import ticket_number
+
+    ws = UUID(seed_workspace())
+    run, _card, steps = _mission(db_session, ws, state=RunState.RUNNING)    # step 1 pending, step 2 queued
+    _step, step_card = sorted(steps.values(), key=lambda pair: pair[0].sequence_number)[1]
+    started = NS(db=db_session, ws=ws, run=run)
+
+    out, reached = _edit(started, task_edits=[{"task_id": ticket_number(db_session, step_card),
+                                               "pinned_agent_id": None}])
+
+    assert out["success"] is False and reached == []
+    assert AGENT_KEPT.format(label="Step 2").removeprefix("Step 2") in out["error"]

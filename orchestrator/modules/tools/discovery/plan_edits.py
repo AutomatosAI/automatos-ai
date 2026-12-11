@@ -17,7 +17,8 @@ setting the plan reads, so #0410 and #0454 ran start to finish unseen.
   reads, and the answer says so.
 - Edits wrapped as {"changes": {...}} or {"updates": {...}} are unwrapped, and an
   agent named under assigned_agent_name, agent_name or agent is pinned by name. A
-  pinned_agent_id is read as agent_id, so it pins only an active agent of the workspace.
+  pinned_agent_id is read as agent_id, so it pins only an active agent of the workspace;
+  one sent as null clears the step's pin, a change like any other.
 - A step named by the temp_id the plan gave it is that step. An edit by the plan's own
   task_index names no other step; an index past the plan's steps is refused. A call
   whose edits change no field is refused: nothing in it would change.
@@ -59,7 +60,8 @@ CHECKS_ON = ("Every step of this mission now waits in Review for the owner's che
              "(check_each_step is on).")
 CHECKS_TOO_LATE = "This mission has finished, so there are no steps left to check; nothing was changed."
 NOTHING_TO_CHANGE = ("No edit in task_edits changes a field of a step, so nothing was changed. Give each edit the step "
-                     "and at least one of: agent_id, agent_role, title, description.")
+                     "and at least one of: agent_id, agent_role, title, description, or pinned_agent_id null "
+                     "to clear its pin.")
 
 
 def reads_the_plan_edits(handler: Handler) -> Handler:
@@ -74,7 +76,7 @@ def reads_the_plan_edits(handler: Handler) -> Handler:
             return await handler(db, workspace_id, params)
         asked = [_unwrapped(edit) for edit in params.get("task_edits") or [] if isinstance(edit, dict)]
         checks = _says_wait(params) or any(_says_wait(edit) for edit in asked)
-        edits = [edit for edit in asked if any(edit.get(field) not in (None, "") for field in FIELDS)]
+        edits = [edit for edit in asked if _changes(edit)]
         steps = _steps(db, workspace_id, run)
         named, unknown = _named(edits, steps, _by_temp_id(run, steps))
         refused = _refusal(unknown, steps, checks and str(run.state) in FINISHED, bool(asked and not edits and not checks))
@@ -134,10 +136,18 @@ def _unwrapped(edit: Dict[str, Any]) -> Dict[str, Any]:
 
 def _pin_read_as_agent_id(edit: Dict[str, Any]) -> Dict[str, Any]:
     """``edit`` with a pinned_agent_id it sent read as its agent_id (unless it gives one): the coordinator
-    then pins it only when it is an active agent of the workspace, and refuses it otherwise."""
+    then pins it only when it is an active agent of the workspace, and refuses it otherwise. A
+    pinned_agent_id sent as null stays: it clears the step's pin."""
     pinned = edit.get(PINNED)
     rest = {k: v for k, v in edit.items() if k != PINNED}
+    if PINNED in edit and pinned is None:
+        return {**rest, PINNED: None}   # the pin cleared, as the coordinator reads it
     return {**rest, "agent_id": pinned} if pinned not in (None, "") and rest.get("agent_id") in (None, "") else rest
+
+
+def _changes(edit: Dict[str, Any]) -> Dict[str, Any]:
+    """What ``edit`` changes: each of FIELDS it gives, and a pin it clears (pinned_agent_id sent as null)."""
+    return {k: v for k, v in edit.items() if (k in FIELDS and v not in (None, "")) or (k == PINNED and v is None)}
 
 
 def _says_wait(edit: Dict[str, Any]) -> bool:
@@ -183,8 +193,7 @@ def _named(edits: List[Dict[str, Any]], steps: List[Tuple[Any, Optional[str]]],
         if task is None:
             unknown.append(repr(said) if said is not None else "(no step named)")
             continue
-        fields = {k: v for k, v in edit.items() if k in FIELDS and v not in (None, "")}
-        named.append({"task_id": str(task.id), **fields})
+        named.append({"task_id": str(task.id), **_changes(edit)})
     return named, unknown
 
 
