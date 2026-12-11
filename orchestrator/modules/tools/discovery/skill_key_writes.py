@@ -6,11 +6,14 @@ brings tools or scripts.
 - ``platform_create_workspace_skill`` and ``platform_update_skill`` run on the key's call. The content scan
   runs as it does for anyone (critical findings block, high ones are reported), and a scan that cannot run
   refuses a key's write. ``acknowledge_warnings`` is refused by name: saving over the scan's warnings is a
-  person's call. A skill a key makes is recorded as the key's (``created_by`` = ``sdk:<key id>``). A key
-  changes only an active skill the workspace owns, and not one that brings tools or scripts of its own
-  (``agent_key_writes.brings_more_than_instructions``). A Marketplace skill is refused: changing one makes
-  the workspace a copy and moves every agent holding it to that copy, and a key forks nothing and moves no
-  agent.
+  person's call. A skill a key makes is recorded as the key's (``created_by`` = ``sdk:<key id>``), and its
+  name is none an active skill the workspace can use already has (its own, the Marketplace's or the
+  platform's), compared without case. A skill whose text a key writes records the key in its metadata
+  (``CHANGED_BY_KEY``); one it changes keeps its ``created_by``, and the answer says a server key changed it.
+  A person's later edit keeps that record. A key changes only an active skill the workspace owns, and not
+  one that brings tools or scripts of its own (``agent_key_writes.brings_more_than_instructions``). A
+  Marketplace skill is refused: changing one makes the workspace a copy and moves every agent holding it to
+  that copy, and a key forks nothing and moves no agent.
 - ``platform_delete_workspace_skill`` waits for a person. Its rule for a key (``key_rule``, asked before
   anybody is: ``modules.tools.execution.key_pre_ask``): ``skill_id`` names a skill the workspace owns, else
   it is not found and nobody is asked.
@@ -18,7 +21,8 @@ brings tools or scripts.
   for it, named by its whole name, and the owner has switched script running on for it (else the handler's
   own sentence, and nobody is asked). ``interpreter`` is refused by name, and the script and each of its
   arguments must be a plain word: letters, digits and ``. _ - / = :`` only (``PLAIN``), separated by single
-  spaces.
+  spaces. The script and its arguments are each at most as long as the card shows in full
+  (``catalogue_key_cards.SHOWN``), so the person asked sees what would run.
 
 Another workspace's skill answers exactly as one that is not there. Each handler keeps its rule for the run
 after a person's yes. Every other turn runs each handler as before.
@@ -33,6 +37,7 @@ from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery import catalogue_key_lookups as lookups
+from modules.tools.discovery.catalogue_key_cards import SHOWN
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +69,12 @@ BRINGS_MORE = ("A key changes only a skill that is instructions alone: '{name}' 
 SCAN_DID_NOT_RUN = "The skill's content could not be checked, so nothing was saved. Try again later."
 NOT_PLAIN = ("A key passes a script only plain words: letters, digits and . _ - / = : in each, separated by "
              "single spaces. Nothing was asked or run.")
+TOO_LONG = (f"A key passes a script name and arguments of at most {SHOWN} characters each, so the person asked "
+            "sees them in full. Nothing was asked or run.")
+NAME_TAKEN = ("A key gives a new skill a name no active skill of this workspace, the Marketplace or the platform "
+              "already has, in any case: choose another name.")
+CHANGED_BY_KEY = "changed_by_server_key"  # in skill_metadata: the last key that wrote the skill's text
+CHANGED_SAYS = "A server key changed this skill: the skill records it."
 COULD_NOT_CHECK = "This call could not be checked, so nothing was asked or done. Try again."
 PLAIN = re.compile(r"[A-Za-z0-9._\-/=:]+")
 SPACE = " "
@@ -87,7 +98,7 @@ def rule(db: Any, workspace_id: Any, action: str, params: Mapping[str, Any]) -> 
         if field in sent:
             return {**_refused(sentence), "refused_field": field}
     if action == CREATE:
-        return _scan_refusal(sent.get(CONTENT), sent.get(NAME))
+        return _name_taken_refusal(db, workspace_id, sent.get(NAME)) or _scan_refusal(sent.get(CONTENT), sent.get(NAME))
     if action == UPDATE:
         return _update_refusal(db, workspace_id, sent)
     if action == DELETE:
@@ -125,6 +136,23 @@ def _update_refusal(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Op
     return _scan_refusal(params.get(CONTENT), skill.name)
 
 
+def _name_taken_refusal(db: Any, workspace_id: Any, name: Any) -> Optional[Dict[str, Any]]:
+    """A new skill's rule: no active skill the workspace can use (its own, or one of no workspace) has its
+    name, compared without case. A name that is not text, or is empty, is the handler's to refuse."""
+    from sqlalchemy import func, or_
+
+    from core.models.core import Skill
+
+    said = name.strip() if isinstance(name, str) else ""
+    if not said:
+        return None
+    taken = (db.query(Skill.id)
+             .filter(func.lower(Skill.name) == said.lower(), Skill.is_active.is_(True),
+                     or_(Skill.workspace_id.is_(None), Skill.workspace_id == workspace_id))
+             .first())
+    return {**_refused(NAME_TAKEN), "refused_field": NAME} if taken is not None else None
+
+
 def _scan_refusal(content: Any, name: Any) -> Optional[Dict[str, Any]]:
     """None when the content scan runs on ``content``; the refusal when it cannot (a key's write is never
     saved unscanned). An empty content is the handler's to refuse. What the scan finds is the handler's."""
@@ -153,6 +181,8 @@ def _run_refusal(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Optio
         return _refused(NO_SCRIPT)
     if not plain_words(script.strip()) or not plain_words(params.get(ARGS)):
         return _refused(NOT_PLAIN)
+    if len(script.strip()) > SHOWN or len(str(params.get(ARGS) or "").strip()) > SHOWN:
+        return _refused(TOO_LONG)
     return _runnable_refusal(db, workspace_id, said.strip())
 
 
@@ -212,30 +242,40 @@ def a_keys_skill_write(action: str) -> Callable[[Handler], Handler]:
 
 async def _as_a_key(action: str, handler: Handler, db: Any, workspace_id: Any,
                     params: Dict[str, Any]) -> Dict[str, Any]:
-    """The key's call: refused by ``rule``, else run, and a skill it made recorded as the key's."""
+    """The key's call: refused by ``rule``, else run; a skill it made or changed recorded as the key's."""
     sent = as_sent(params)
     refusal = await key_rule(db, workspace_id, action, sent)
     if refusal is not None:
         logger.info("[skills] a server key's %s refused: %s", action, refusal["error"])
         return refusal
     result = await handler(db, workspace_id, sent)
-    if action == CREATE and isinstance(result, dict) and result.get("success"):
-        from core.security.surface import server_key_principal
+    if action not in (CREATE, UPDATE) or not isinstance(result, dict) or not result.get("success"):
+        return result
+    from core.security.surface import server_key_principal
 
-        await run_in_threadpool(_made_by_the_key, db, workspace_id, result.get(SKILL_ID), server_key_principal())
+    principal = server_key_principal()
+    await run_in_threadpool(_written_by_the_key, db, workspace_id, result.get(SKILL_ID), principal, action == CREATE)
+    if action == UPDATE and principal:
+        return {**result, CHANGED_BY_KEY: principal, "message": f"{result.get('message', '')} {CHANGED_SAYS}".strip()}
     return result
 
 
-def _made_by_the_key(db: Any, workspace_id: Any, skill_id: Any, principal: Optional[str]) -> None:
-    """The skill the key made, recorded as the key's (``created_by`` is ``principal``) and committed, as the
-    handler committed the skill."""
+def _written_by_the_key(db: Any, workspace_id: Any, skill_id: Any, principal: Optional[str], made: bool) -> None:
+    """The skill whose text the key wrote, recorded as the key's and committed, as the handler committed the
+    skill: its metadata names the key (``CHANGED_BY_KEY``, whatever the text's frontmatter said), and a skill
+    the key made has ``created_by`` = ``principal`` too. A skill it changed keeps its ``created_by``."""
     from core.models.core import Skill
 
-    made = lookups.whole_number(skill_id)
-    if made is None or not principal:
+    wanted = lookups.whole_number(skill_id)
+    if wanted is None or not principal:
         return
-    (db.query(Skill).filter(Skill.workspace_id == workspace_id, Skill.id == made)
-     .update({Skill.created_by: principal}, synchronize_session=False))
+    skill = db.query(Skill).filter(Skill.workspace_id == workspace_id, Skill.id == wanted).first()
+    if skill is None:
+        return
+    metadata = skill.skill_metadata if isinstance(skill.skill_metadata, dict) else {}
+    skill.skill_metadata = {**metadata, CHANGED_BY_KEY: principal}
+    if made:
+        skill.created_by = principal
     db.commit()
 
 
@@ -248,6 +288,7 @@ def _refused(sentence: str) -> Dict[str, Any]:
     return {"success": False, "error": sentence}
 
 
-__all__ = ["ACKNOWLEDGE", "BRINGS_MORE", "COULD_NOT_CHECK", "CREATE", "DELETE", "INTERPRETER", "MARKETPLACE_SKILL",
-           "NOT_FOUND", "NOT_PLAIN", "PLAIN", "REFUSED_FIELDS", "RUN", "SCAN_DID_NOT_RUN", "UPDATE",
+__all__ = ["ACKNOWLEDGE", "BRINGS_MORE", "CHANGED_BY_KEY", "CHANGED_SAYS", "COULD_NOT_CHECK", "CREATE", "DELETE",
+           "INTERPRETER", "MARKETPLACE_SKILL", "NAME_TAKEN", "NOT_FOUND", "NOT_PLAIN", "PLAIN", "REFUSED_FIELDS", "RUN",
+           "SCAN_DID_NOT_RUN", "TOO_LONG", "UPDATE",
            "a_keys_skill_write", "as_sent", "key_rule", "plain_words", "rule", "runnable_skill"]

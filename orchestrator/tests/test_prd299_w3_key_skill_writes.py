@@ -4,17 +4,20 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
 
 - platform_create_workspace_skill makes a skill of instructions, recorded as the key's, on the call; the content
   scan blocks what it blocks for anyone, a scan that cannot run refuses the write, and acknowledge_warnings is
-  refused by name;
-- platform_update_skill changes a skill the workspace owns, in place; a Marketplace skill is refused (no copy is
-  made and no agent is moved), so is one that brings tools, and another workspace's answers as one that is not
-  there and is not changed;
+  refused by name; a name an active skill the workspace can use already has, in any case, is refused (a
+  person's create is not);
+- platform_update_skill changes a skill the workspace owns, in place, and the skill and the answer record that
+  the key changed it (a person's later edit keeps that record); a Marketplace skill is refused (no copy is made
+  and no agent is moved), so is one that brings tools, and another workspace's answers as one that is not there
+  and is not changed;
 - platform_delete_workspace_skill waits for a person, its card naming the skill and how many of the workspace's
   agents hold it, and deletes nothing; another workspace's skill and a Marketplace skill are not found and
   nobody is asked; granted, it deletes the skill;
 - platform_run_skill_script waits for a person, its card naming the skill, the script and its arguments, and
-  runs nothing; an interpreter is refused by name, arguments that are not plain words are refused, and so is a
-  skill whose scripts the owner has not switched on or one the workspace has not switched on; granted, the
-  script runs in the workspace worker (stood in: CI has none) with the arguments as sent;
+  runs nothing; an interpreter is refused by name, arguments that are not plain words are refused, so are a
+  script or arguments longer than the card shows in full, and so is a skill whose scripts the owner has not
+  switched on or one the workspace has not switched on; granted, the script runs in the workspace worker (stood
+  in: CI has none) with the arguments as sent;
 - the hierarchy check lets a call with no actor act on a skill only on a server key's turn, and refuses every
   other call with no actor as before;
 - a key without the scope is refused each, in the gate's words.
@@ -42,7 +45,8 @@ WRITE = ("mcp:connect", "skills:write")
 READ = ("mcp:connect", "skills:read")
 CREATE, UPDATE = "platform_create_workspace_skill", "platform_update_skill"
 DELETE, RUN = "platform_delete_workspace_skill", "platform_run_skill_script"
-SKILL_ROW = "SELECT name, prompt_template, created_by, workspace_id, is_active FROM skills WHERE id = :s"
+SKILL_ROW = ("SELECT name, prompt_template, created_by, workspace_id, is_active, skill_metadata FROM skills "
+             "WHERE id = :s")
 NAMED = "SELECT count(*) FROM skills WHERE workspace_id = CAST(:w AS uuid) AND name = :n"
 OWN_SKILLS = "SELECT count(*) FROM skills WHERE workspace_id = CAST(:w AS uuid)"
 HOLDS = "SELECT count(*) FROM agent_skills WHERE agent_id = :a AND skill_id = :s"
@@ -162,12 +166,49 @@ def test_a_skill_the_scan_blocks_or_cannot_scan_is_not_saved_and_warnings_are_a_
     assert count(kitchen.new_session, NAMED, w=kitchen.ws, n=name) == 0
 
 
-def test_a_key_changes_its_workspaces_own_skill_in_place(kitchen):
+def test_a_key_changes_its_workspaces_own_skill_in_place_and_the_skill_records_the_key(kitchen):
     own = kitchen.skills["own"]
     changed = _done(kitchen, UPDATE, {"skill_id": own, "content": "Greet each table by name."})
-    assert (changed["skill_id"], changed["forked"]) == (own, False)
+    assert (changed["skill_id"], changed["forked"], changed[said.CHANGED_BY_KEY]) == (own, False, kitchen.principal)
+    assert said.CHANGED_SAYS in changed["message"]
     row = _skill(kitchen, own)
-    assert (row.prompt_template, row.created_by) == ("Greet each table by name.", None)
+    assert (row.prompt_template, row.created_by) == ("Greet each table by name.", None)  # who made it stays
+    assert row.skill_metadata[said.CHANGED_BY_KEY] == kitchen.principal
+
+
+def test_a_persons_later_edit_keeps_the_record_that_a_key_changed_the_skill(kitchen):
+    from modules.tools.discovery.handlers_skills import update_skill
+
+    own = kitchen.skills["own"]
+    _done(kitchen, UPDATE, {"skill_id": own, "content": "Greet each table by name."})
+    s = kitchen.new_session()
+    try:
+        edited = asyncio.run(update_skill(s, UUID(kitchen.ws), {"skill_id": own, "content": "Greet each table."}))
+    finally:
+        s.close()
+    assert edited["success"] is True and said.CHANGED_BY_KEY not in edited
+    row = _skill(kitchen, own)
+    assert (row.prompt_template, row.skill_metadata[said.CHANGED_BY_KEY]) == ("Greet each table.", kitchen.principal)
+
+
+def test_a_keys_new_skill_may_not_take_the_name_of_a_skill_the_workspace_can_use(kitchen):
+    for taken in (f"PLATING-{kitchen.tag}", f" Menu-{kitchen.tag} "):
+        refused = _refused(kitchen, CREATE, {"name": taken, "content": "Plate from the right."})
+        assert refused == said.NAME_TAKEN, taken
+    assert count(kitchen.new_session, NAMED, w=kitchen.ws, n=f"PLATING-{kitchen.tag}") == 0
+    assert count(kitchen.new_session, NAMED, w=kitchen.ws, n=f"Menu-{kitchen.tag}") == 0
+
+
+def test_a_persons_new_skill_may_take_a_marketplace_skills_name_as_before(kitchen):
+    from modules.tools.discovery.handlers_skills import create_workspace_skill
+
+    name = f"PLATING-{kitchen.tag}"
+    s = kitchen.new_session()
+    try:
+        made = asyncio.run(create_workspace_skill(s, UUID(kitchen.ws), {"name": name, "content": "Plate."}))
+    finally:
+        s.close()
+    assert made["success"] is True and count(kitchen.new_session, NAMED, w=kitchen.ws, n=name) == 1
 
 
 def test_a_marketplace_skill_is_never_forked_and_no_agent_is_moved(kitchen):
@@ -246,6 +287,7 @@ def test_a_script_run_waits_for_a_person_and_its_card_names_skill_script_and_arg
 
 
 def _run_refusals(kitchen):
+    from modules.tools.discovery.catalogue_key_cards import SHOWN
     from modules.tools.discovery.handlers_skill_runtime import NOT_AVAILABLE, SCRIPTS_OFF
 
     menu = f"menu-{kitchen.tag}"
@@ -254,6 +296,8 @@ def _run_refusals(kitchen):
         ({"skill": menu, "script": "count.py", "args": "mon; rm -rf /"}, said.NOT_PLAIN),
         ({"skill": menu, "script": "count.py", "args": "mon\nreboot"}, said.NOT_PLAIN),
         ({"skill": menu, "script": "$(reboot).py"}, said.NOT_PLAIN),
+        ({"skill": menu, "script": "c" * (SHOWN - 2) + ".py"}, said.TOO_LONG),
+        ({"skill": menu, "script": "count.py", "args": "--day " + "m" * (SHOWN - 5)}, said.TOO_LONG),
         ({"skill": f"quiet-{kitchen.tag}", "script": "count.py"}, SCRIPTS_OFF.format(name=f"quiet-{kitchen.tag}")),
         ({"skill": f"closed-{kitchen.tag}", "script": "count.py"}, NOT_AVAILABLE.format(name=f"closed-{kitchen.tag}")),
         ({"skill": f"theirs-{kitchen.tag}", "script": "count.py"}, NOT_AVAILABLE.format(name=f"theirs-{kitchen.tag}")),
