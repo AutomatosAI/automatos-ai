@@ -67,7 +67,7 @@ beforeEach(() => {
   for (const mock of [...Object.values(navigation.router), ...Object.values(toasts)]) mock.mockReset()
   address(null)
 })
-import { perCent, shareLine } from '@/lib/dashboards/labels'
+import { TARGET_ON_TILE, perCent, shareLine } from '@/lib/dashboards/labels'
 import { ACTION_NEEDS_RECORD, HIDDEN_FROM_YOU, NO_RECORD_IN_ADDRESS } from '@/lib/described-pages/labels'
 import type { PageComponent as MessagePart } from '@/lib/dashboards/types'
 import type { ComponentOf } from '@/lib/described-pages/types'
@@ -304,7 +304,7 @@ describe('the layout components', () => {
     expect(within(row).getByTestId('dp-words')).toHaveTextContent('Everything that went wrong.')
   })
 
-  it('draws a section, a list and a figure against its target written into the page', async () => {
+  it('draws a section, a list and a target written into the page, and no manager line', async () => {
     const parts: readonly MessagePart[] = [
       { id: 'week', component: 'Section', title: 'This week', children: ['latest', 'closed'] },
       { id: 'latest', component: 'List', label: 'Latest incidents', items: [{ title: 'Door left open', status: 'Open' }] },
@@ -318,7 +318,8 @@ describe('the layout components', () => {
     expect(within(latest).getByRole('listitem')).toHaveTextContent('Door left open')
     const closed = within(week).getByRole('region', { name: 'Closed this week' })
     expect(within(closed).getByRole('progressbar', { name: perCent(75) })).toHaveAttribute('aria-valuenow', '75')
-    expect(within(closed).getByText(shareLine(75, true))).toBeInTheDocument()
+    expect(within(closed).getByText(shareLine(75, false))).toBeInTheDocument()
+    expect(within(closed).queryByText(new RegExp(TARGET_ON_TILE))).toBeNull()
     expect(screen.queryByTestId('described-page-surface-refused')).toBeNull()
   })
 })
