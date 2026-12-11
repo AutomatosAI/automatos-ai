@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func
@@ -10,55 +10,52 @@ from sqlalchemy.orm import Session
 
 from modules.tools.discovery.analytics_key_reads import documents_a_key_counts
 from modules.tools.discovery.board_waiting import failed_cards, with_whats_waiting
+from modules.tools.discovery.llm_usage_key_view import usage_read_by_scope
+from services.llm_usage.reads import (
+    DEFAULT_PERIOD,
+    PERIOD_MAP,
+    USAGE_GROUP_COLUMNS,
+    daily_cost_by_route,
+    is_a_call,
+    period_start,
+    usage_groups,
+)
 from services.ticket_refs import by_ticket_number
 
 logger = logging.getLogger(__name__)
 
 
+# PRD-299 wave 4: the action reads what GET /api/analytics/llm/usage reads (services.llm_usage.reads), over the
+# periods and groupings it takes. An unknown period or grouping is refused, never defaulted.
+USAGE_PERIODS = tuple(PERIOD_MAP)
+USAGE_GROUPINGS = tuple(USAGE_GROUP_COLUMNS)
+DEFAULT_USAGE_GROUPING = "route"  # model x serving provider: the honest unit of cost
+
+
+def _not_one_of(name: str, value: Any, allowed: Tuple[str, ...]) -> Optional[Dict[str, Any]]:
+    """The refusal for ``value`` when it is not one of ``allowed``; None when it is."""
+    if value in allowed:
+        return None
+    return {"success": False, "error": f"{name} must be one of: {', '.join(allowed)}. Nothing was read."}
+
+
+@usage_read_by_scope  # PRD-299: a server key reads an agent's name and a run's id by their own scopes
 async def get_llm_usage(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    from core.models.core import LLMUsage
-
-    days = params.get("days", 30)
-    since = datetime.now(timezone.utc) - timedelta(days=days)
-
-    rows = (
-        db.query(
-            LLMUsage.model_id,
-            LLMUsage.provider,
-            func.count(LLMUsage.id).label("request_count"),
-            func.sum(LLMUsage.input_tokens).label("total_input_tokens"),
-            func.sum(LLMUsage.output_tokens).label("total_output_tokens"),
-            func.sum(LLMUsage.total_tokens).label("total_tokens"),
-        )
-        .filter(
-            LLMUsage.workspace_id == workspace_id,
-            LLMUsage.created_at >= since,
-        )
-        .group_by(LLMUsage.model_id, LLMUsage.provider)
-        .all()
-    )
-
-    models = []
-    total_requests = 0
-    total_tokens = 0
-    for row in rows:
-        models.append({
-            "model": row.model_id,
-            "provider": row.provider,
-            "requests": row.request_count,
-            "input_tokens": row.total_input_tokens or 0,
-            "output_tokens": row.total_output_tokens or 0,
-            "total_tokens": row.total_tokens or 0,
-        })
-        total_requests += row.request_count
-        total_tokens += (row.total_tokens or 0)
-
+    """The workspace's model calls over ``period``, grouped by ``group_by``: each group's calls, tokens, cost,
+    cache tokens, errors and latency, costliest first, never counting the activity sync's copies."""
+    period = params.get("period") or DEFAULT_PERIOD
+    group_by = params.get("group_by") or DEFAULT_USAGE_GROUPING
+    refused = _not_one_of("period", period, USAGE_PERIODS) or _not_one_of("group_by", group_by, USAGE_GROUPINGS)
+    if refused:
+        return refused
+    groups = [group.model_dump() for group in usage_groups(db, workspace_id, period_start(period), group_by)]
     return {
         "success": True,
-        "period_days": days,
-        "total_requests": total_requests,
-        "total_tokens": total_tokens,
-        "by_model": models,
+        "period": period,
+        "group_by": group_by,
+        "total_requests": sum(group["request_count"] for group in groups),
+        "total_tokens": sum(group["total_tokens"] for group in groups),
+        "groups": groups,
     }
 
 
@@ -100,16 +97,35 @@ def _breakdown_row(row: Any, group_by: str) -> Dict[str, Any]:
     }
 
 
-async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+# PRD-299 wave 4: day_and_route answers GET /api/analytics/llm/costs/daily-by-model's {models, routes, series};
+# the look-back is 1 to 90 days, and an unknown grouping is refused, never defaulted.
+COST_GROUPINGS = ("model", "agent", "day", "day_and_route")
+DAY_AND_ROUTE = "day_and_route"
+DEFAULT_COST_DAYS, MAX_COST_DAYS = 30, 90
+COST_DAYS_REFUSAL = f"days must be a whole number from 1 to {MAX_COST_DAYS}. Nothing was read."
+
+
+def _cost_days(params: Dict[str, Any]) -> Optional[int]:
+    """The look-back ``params`` asks for (30 when it names none); None when it is not 1 to 90 whole days."""
+    raw = params.get("days")
+    if raw is None:
+        return DEFAULT_COST_DAYS
+    if isinstance(raw, bool):
+        return None
+    try:
+        days = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return days if 1 <= days <= MAX_COST_DAYS and str(days) == str(raw).strip() else None
+
+
+def _cost_rows(db: Session, workspace_id: UUID, since: datetime, group_by: str) -> List[Any]:
+    """The workspace's per-call rows since ``since``, their costs and calls summed by ``group_by``."""
     from core.llm.usage_tracker import TIER_SUBSCRIPTION
     from core.models.core import LLMUsage
 
-    days = params.get("days", 30)
-    group_by = params.get("group_by", "model")
-    since = datetime.now(timezone.utc) - timedelta(days=days)
     group_col = _cost_group_column(group_by)
-
-    rows = (
+    return (
         db.query(
             group_col.label("group_key"),
             func.sum(LLMUsage.total_cost).label("total_cost"),
@@ -121,12 +137,29 @@ async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, 
         .filter(
             LLMUsage.workspace_id == workspace_id,
             LLMUsage.created_at >= since,
+            is_a_call(),  # PRD-299 wave 4: never the activity sync's copies, as the dashboard reads it
         )
         .group_by(group_col)
         .order_by(func.sum(LLMUsage.total_cost).desc())
         .all()
     )
 
+
+async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """The workspace's model cost over the last ``days``, by model, agent id, day, or day and route."""
+    days = _cost_days(params)
+    group_by = params.get("group_by") or "model"
+    if days is None:
+        return {"success": False, "error": COST_DAYS_REFUSAL}
+    refused = _not_one_of("group_by", group_by, COST_GROUPINGS)
+    if refused:
+        return refused
+    if group_by == DAY_AND_ROUTE:
+        since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+        return {"success": True, "period_days": days, "group_by": group_by,
+                **daily_cost_by_route(db, workspace_id, since)}
+
+    rows = _cost_rows(db, workspace_id, datetime.now(timezone.utc) - timedelta(days=days), group_by)
     breakdown = [_breakdown_row(row, group_by) for row in rows]
     result = {
         "success": True,
@@ -158,6 +191,7 @@ async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any
         .filter(
             LLMUsage.workspace_id == workspace_id,
             LLMUsage.created_at >= since,
+            is_a_call(),
         )
         .first()
     )
@@ -172,6 +206,7 @@ async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any
         .filter(
             LLMUsage.workspace_id == workspace_id,
             LLMUsage.created_at >= since,
+            is_a_call(),
         )
         .group_by(LLMUsage.model_id)
         .order_by(func.count(LLMUsage.id).desc())
@@ -189,6 +224,7 @@ async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any
         .filter(
             LLMUsage.workspace_id == workspace_id,
             LLMUsage.created_at >= since,
+            is_a_call(),
             LLMUsage.agent_id.isnot(None),
         )
         .group_by(LLMUsage.agent_id)

@@ -3,6 +3,24 @@
 from .action_registry import ActionDefinition, ActionRegistry
 from .actions_data_routes import register_query_data_action, registers_with
 
+# PRD-299 wave 4: the periods and groupings GET /api/analytics/llm/usage takes (services.llm_usage.reads).
+LLM_USAGE_PARAMETERS = {
+    "type": "object",
+    "properties": {
+        "period": {
+            "type": "string",
+            "enum": ["1h", "24h", "7d", "30d", "90d"],
+            "description": "How far back to look. Defaults to 7d.",
+        },
+        "group_by": {
+            "type": "string",
+            "enum": ["model", "route", "provider", "agent", "tier", "is_byok", "request_type", "execution"],
+            "description": "How to group the calls. Defaults to route: one row per model and serving provider.",
+        },
+    },
+    "required": [],
+}
+
 
 @registers_with(after=[register_query_data_action])  # F301/F302: the data route moved there
 def register_analytics_actions(registry: ActionRegistry) -> None:
@@ -11,21 +29,13 @@ def register_analytics_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_get_llm_usage",
         description=(
-            "Get LLM token usage statistics over a time period — total requests, "
-            "tokens consumed, model breakdown. For cost estimates, use "
-            "platform_get_cost_breakdown instead."
+            "Get the workspace's model usage over a period, grouped by route (model and the provider that "
+            "served it), model, provider, agent, tier, own key or not, request type, or the work that spent "
+            "(execution). Each group gives its calls, input, output and total tokens, cost, cache read and write "
+            "tokens, errors and average latency, costliest first, with the totals."
         ),
         category="analytics",
-        parameters={
-            "type": "object",
-            "properties": {
-                "days": {
-                    "type": "integer",
-                    "description": "Number of days to look back. Defaults to 30.",
-                },
-            },
-            "required": [],
-        },
+        parameters=LLM_USAGE_PARAMETERS,
         permission_level="read",
         tags=["analytics", "usage", "tokens", "llm"],
         examples=[
@@ -33,6 +43,7 @@ def register_analytics_actions(registry: ActionRegistry) -> None:
             "how many API calls this month?",
             "show LLM usage stats",
         ],
+        misplaced={"days": "use period instead: one of 1h, 24h, 7d, 30d or 90d."},
     ))
 
     registry.register(ActionDefinition(
@@ -48,12 +59,17 @@ def register_analytics_actions(registry: ActionRegistry) -> None:
             "properties": {
                 "days": {
                     "type": "integer",
-                    "description": "Number of days to look back. Defaults to 30.",
+                    "minimum": 1,
+                    "maximum": 90,
+                    "description": "Number of days to look back, 1 to 90. Defaults to 30.",
                 },
                 "group_by": {
                     "type": "string",
-                    "enum": ["model", "agent", "day"],
-                    "description": "How to group the cost breakdown. Defaults to 'model'.",
+                    "enum": ["model", "agent", "day", "day_and_route"],
+                    "description": (
+                        "How to group the cost breakdown. Defaults to 'model'. 'day_and_route' gives the cost "
+                        "per day of each route (model and serving provider): the routes, and a series of days."
+                    ),
                 },
             },
             "required": [],

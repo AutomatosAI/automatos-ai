@@ -50,7 +50,7 @@ ELSEWHERE = "elsewhere"  # every name, model and type seeded in the other worksp
 RUN_SECONDS = 120
 TIMED = "platform_get_bottlenecks"  # its answer says when it was read
 ACTIONS = {  # each action, with the parameters it declares
-    "platform_get_llm_usage": {"days": 30},
+    "platform_get_llm_usage": {"period": "30d"},
     "platform_get_cost_breakdown": {"days": 30, "group_by": "agent"},
     "platform_workspace_stats": {"period": "7d"},
     "platform_get_success_rate": {},
@@ -92,9 +92,9 @@ def _agent(s, ws, name, agent_type, status="active"):
 def _usage(s, ws, agent, model, rows, cost):
     for number in range(rows):
         s.execute(text(
-            "INSERT INTO llm_usage (workspace_id, model_id, provider, tier, agent_id, execution_id, input_tokens, "
-            "output_tokens, total_tokens, input_cost, output_cost, total_cost, created_at) VALUES (CAST(:w AS uuid), "
-            ":m, :p, 'direct', :a, :e, 40, 60, 100, :ic, :oc, :tc, :at)"),
+            "INSERT INTO llm_usage (workspace_id, model_id, provider, tier, agent_id, execution_id, request_type, "
+            "input_tokens, output_tokens, total_tokens, input_cost, output_cost, total_cost, created_at) VALUES "
+            "(CAST(:w AS uuid), :m, :p, 'direct', :a, :e, 'chat', 40, 60, 100, :ic, :oc, :tc, :at)"),
             {"w": ws, "m": model, "p": f"{model}-provider", "a": agent, "e": f"{model}-run-{number}",
              "ic": cost * 0.4, "oc": cost * 0.6, "tc": cost, "at": _now()})
 
@@ -187,7 +187,8 @@ def test_a_key_reads_its_own_workspaces_usage_and_cost_and_never_anothers(floor)
     answers = _answers(floor)
     usage = answers["platform_get_llm_usage"]
     assert (usage["total_requests"], usage["total_tokens"]) == (2, 200)
-    assert [(row["model"], row["requests"], row["total_tokens"]) for row in usage["by_model"]] == [(OWN_MODEL, 2, 200)]
+    assert [(row["key"], row["request_count"], row["total_tokens"]) for row in usage["groups"]] == [
+        (f"{OWN_MODEL}@{OWN_MODEL}-provider", 2, 200)]
     cost = answers["platform_get_cost_breakdown"]
     assert cost["total_cost"] == 0.5 and cost["plan_requests"] == 0
     assert [(row["agent"], row["requests"], row["billing"]) for row in cost["breakdown"]] == [

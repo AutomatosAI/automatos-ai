@@ -260,6 +260,68 @@ actions:
     source: authored
   - text: typical dollars per execution lately
     source: authored
+  platform_get_cost_projections:
+  - text: "what will we spend on models this month?"
+    source: example
+  - text: "project my monthly LLM cost"
+    source: example
+  - text: "forecast our AI spend for the month"
+    source: authored
+  - text: "at this rate what does the month cost?"
+    source: authored
+  - text: "projected monthly model bill"
+    source: authored
+  - text: "is our model spend going up compared to last month?"
+    source: authored
+  - text: "estimate next month's LLM costs"
+    source: authored
+  - text: "how much will the models cost us by month end"
+    source: authored
+  - text: "spend projection per provider"
+    source: authored
+  - text: "which route will cost most this month"
+    source: authored
+  - text: "average daily model spend"
+    source: authored
+  - text: "cost forecast"
+    source: authored
+  - text: "are we on track with our token budget this month?"
+    source: authored
+  - text: "project costs from the last 7 days"
+    source: authored
+  - text: "monthly run rate for AI usage"
+    source: authored
+  platform_get_cost_recommendations:
+  - text: "how can I cut my model costs?"
+    source: example
+  - text: "any cost saving suggestions?"
+    source: example
+  - text: "where could we save money on LLM calls"
+    source: authored
+  - text: "which agents should use a cheaper model?"
+    source: authored
+  - text: "suggest cheaper models for my agents"
+    source: authored
+  - text: "are we overpaying for any model?"
+    source: authored
+  - text: "cost optimisation tips"
+    source: authored
+  - text: "recommend ways to lower our AI bill"
+    source: authored
+  - text: "is any agent using a premium model for short answers?"
+    source: authored
+  - text: "savings recommendations"
+    source: authored
+  - text: "what should I switch to save tokens"
+    source: authored
+  - text: "how do I reduce spend on models"
+    source: authored
+  - text: "give me model cost recommendations"
+    source: authored
+  - text: "estimated savings from switching models"
+    source: authored
+  - text: "can we spend less on llm"
+    source: authored
   platform_get_efficiency_score:
   - text: what's our efficiency score?
     source: example
@@ -338,6 +400,37 @@ actions:
     source: authored
   - text: total failures and error rate per type
     source: authored
+  platform_get_llm_summary:
+  - text: "summarise my model usage this week"
+    source: example
+  - text: "what's my model error rate?"
+    source: example
+  - text: "llm usage summary"
+    source: authored
+  - text: "overview of model calls, cost and latency"
+    source: authored
+  - text: "how fast are our model calls on average?"
+    source: authored
+  - text: "how many cache tokens did we read?"
+    source: authored
+  - text: "top routes by cost this week"
+    source: authored
+  - text: "split of model usage by provider"
+    source: authored
+  - text: "dashboard numbers for LLM usage"
+    source: authored
+  - text: "total tokens and cost in the last 24 hours"
+    source: authored
+  - text: "how many model calls failed today?"
+    source: authored
+  - text: "daily model cost trend"
+    source: authored
+  - text: "give me the usage summary for the last 30 days"
+    source: authored
+  - text: "which providers did we use and what did they cost"
+    source: authored
+  - text: "average latency of llm requests"
+    source: authored
   platform_get_llm_usage:
   - text: what's my token usage?
     source: example
@@ -376,6 +469,37 @@ actions:
   - text: show api request counts for the month
     source: authored
   - text: what's my total token count across models?
+    source: authored
+  platform_get_model_comparison:
+  - text: "compare these two models"
+    source: example
+  - text: "which model is cheaper for us?"
+    source: example
+  - text: "compare gpt and claude on cost and latency"
+    source: authored
+  - text: "side by side model comparison"
+    source: authored
+  - text: "which model has the lower error rate?"
+    source: authored
+  - text: "compare prices per 1k tokens of these models"
+    source: authored
+  - text: "how does kimi on nvidia compare with kimi on openrouter"
+    source: authored
+  - text: "context window of these models compared"
+    source: authored
+  - text: "compare model success rates over 90 days"
+    source: authored
+  - text: "which of these models is faster for us"
+    source: authored
+  - text: "model vs model cost"
+    source: authored
+  - text: "compare up to four models"
+    source: authored
+  - text: "is the cheaper model as reliable?"
+    source: authored
+  - text: "benchmark our models on our own usage"
+    source: authored
+  - text: "compare model usage and price"
     source: authored
   platform_get_peak_hours:
   - text: when is the platform busiest?
@@ -493,6 +617,37 @@ actions:
   - text: is the queue backed up?
     source: authored
   - text: count of running and queued tasks
+    source: authored
+  platform_get_rag_feedback_stats:
+  - text: "how are people rating the knowledge base answers?"
+    source: example
+  - text: "rag feedback stats"
+    source: example
+  - text: "thumbs up rate on knowledge answers"
+    source: authored
+  - text: "how many corrections did people give?"
+    source: authored
+  - text: "average rating of answers from our documents"
+    source: authored
+  - text: "knowledge base answer quality"
+    source: authored
+  - text: "thumbs down share this month"
+    source: authored
+  - text: "are retrieval answers rated well?"
+    source: authored
+  - text: "feedback on rag answers in the last 90 days"
+    source: authored
+  - text: "how many ratings did knowledge answers get"
+    source: authored
+  - text: "all time knowledge base feedback"
+    source: authored
+  - text: "rating stats for document answers"
+    source: authored
+  - text: "do people like the answers from our docs?"
+    source: authored
+  - text: "knowledge feedback summary"
+    source: authored
+  - text: "retrieval feedback numbers"
     source: authored
   platform_get_sla_compliance:
   - text: are we meeting SLAs?
