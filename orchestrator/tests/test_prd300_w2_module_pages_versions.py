@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import uuid
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,12 +39,15 @@ from tests import helpers_prd300_w2_module_pages as w2
 MIGRATION = (Path(__file__).resolve().parents[1] / "alembic" / "versions"
              / "prd300_w2_module_pages_a2ui_20261211.py")
 OURS_V1 = w2.v1_list_page(heading="Our incidents")
+# A day far ahead, so a package in the old format is still taken whenever this runs.
+STILL_TAKEN = date(9999, 12, 31)
 
 
 @pytest.fixture
 def db(test_engine, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "AUTOMATOS_VERSION", "dev")
+    monkeypatch.setattr(config, "MODULE_PAGES_V1_UNTIL", STILL_TAKEN)
     monkeypatch.setattr(entitlement, "REGISTRY", ProviderRegistry())
     page_defaults.clear_cache()
     session, finish = h.savepoint_session(test_engine)

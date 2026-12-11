@@ -36,7 +36,8 @@ from services.page_documents import store
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd288_w3_page_versions as p
 
-UNTIL = date(2027, 3, 31)
+# A day far ahead, so a package in the old format is still taken whenever this runs.
+UNTIL = date(9999, 12, 31)
 # Twelve paragraphs of 2,000 three-byte characters: each within Text's cap, together over 64 KiB.
 PARAGRAPHS = 12
 WIDE_TEXT = "€" * 2000

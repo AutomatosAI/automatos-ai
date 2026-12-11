@@ -35,13 +35,15 @@ from tests import helpers_prd300_w2_module_pages as w2
 ORCH = Path(__file__).resolve().parents[1]
 PAST = date(2026, 1, 31)
 UNTIL_DEFAULT = date(2027, 3, 31)
+# A day far ahead, so a package in the old format is still taken whenever this runs (after UNTIL_DEFAULT too).
+STILL_TAKEN = date(9999, 12, 31)
 
 
 @pytest.fixture
 def db(test_engine, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "AUTOMATOS_VERSION", "dev")
-    monkeypatch.setattr(config, "MODULE_PAGES_V1_UNTIL", UNTIL_DEFAULT)
+    monkeypatch.setattr(config, "MODULE_PAGES_V1_UNTIL", STILL_TAKEN)
     monkeypatch.setattr(entitlement, "REGISTRY", ProviderRegistry())
     page_defaults.clear_cache()
     session, finish = h.savepoint_session(test_engine)
