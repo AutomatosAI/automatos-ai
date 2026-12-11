@@ -682,28 +682,11 @@ def _plan(db: Session, workspace_id: UUID, plan_id: Any) -> Any:
 
 
 async def get_social_plan(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """The plan as its research needs it: goal, audience, dates, cadence, sources, the bank's topics,
-    and the workspace's history (PRD-251C C5): what it already posted, so nothing repeats."""
-    from modules.socials import history, topics
+    """The plan as its research needs it (PRD-299 Wave 4: read in ``handlers_social_plans``, beside the other plan
+    actions, its bank's topics each with its id)."""
+    from modules.tools.discovery.handlers_social_plans import get_social_plan as read_the_plan
 
-    from modules.documents.brand_style import style_prompt
-
-    workspace, refusal = _open(db, workspace_id)
-    if refusal:
-        return refusal
-    try:
-        plan = _plan(db, workspace_id, params.get("plan_id"))
-    except _Refused as exc:
-        return _refused(str(exc))
-    keys = ("id", "name", "goal", "audience", "starts_on", "ends_on", "timezone", "cadence", "sources", "status")
-    # 19 Nov 2026: "facts" says which unused topics research must give facts (topics.give_facts).
-    bank = [{"title": t.title, "formats": list(t.formats or []), "used": t.used_at is not None, "facts": len(t.facts or [])}
-            for t in topics.list_topics(db, plan)]
-    plan_view = {key: plan.to_dict()[key] for key in keys}
-    return {
-        "success": True, "plan": plan_view, "bank": bank, "history": history.history(db, workspace_id),
-        "brand_style": style_prompt(workspace.settings),
-    }
+    return await read_the_plan(db, workspace_id, params)
 
 
 async def get_social_plan_slots(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
