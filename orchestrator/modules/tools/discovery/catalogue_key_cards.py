@@ -11,7 +11,9 @@ those ids do not reach, so on a server key's turn their card is given its names 
 - ``platform_assign_plugin_to_agent``: the plugin, beside the agent the card already names;
 - ``platform_delete_workspace_skill``: the skill, by its name and id, and how many of the workspace's agents
   hold it (each loses it);
-- ``platform_run_skill_script``: the skill, the script and its arguments.
+- ``platform_run_skill_script``: the skill, the script and its arguments;
+- ``platform_install_marketplace_playbook`` and ``platform_submit_marketplace_playbook`` (PRD-299 Wave 4): the
+  Marketplace Playbook or the workspace's Playbook, as ``playbook_marketplace_key_writes`` names it.
 
 Each is read the way its key rule reads it (``catalogue_key_lookups``, ``skill_key_writes``), so a card
 names only what the rule passed; one the call does not name is refused, and nobody is asked. A lookup that
@@ -146,6 +148,18 @@ def _run_script(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], m
     return [*found, *named], missing
 
 
+def _install_playbook(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    from modules.tools.discovery.playbook_marketplace_key_writes import install_card
+
+    return install_card(db, ws, params, found, missing)
+
+
+def _submit_playbook(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    from modules.tools.discovery.playbook_marketplace_key_writes import submit_card
+
+    return submit_card(db, ws, params, found, missing)
+
+
 NAMERS: Dict[str, Callable[..., Targets]] = {
     INSTALL_PLUGIN: _install_plugin,
     INSTALL_AGENT: _install_agent,
@@ -153,6 +167,8 @@ NAMERS: Dict[str, Callable[..., Targets]] = {
     ASSIGN_PLUGIN: _assign_plugin,
     DELETE_SKILL: _delete_skill,
     RUN_SCRIPT: _run_script,
+    "platform_install_marketplace_playbook": _install_playbook,
+    "platform_submit_marketplace_playbook": _submit_playbook,
 }
 
 

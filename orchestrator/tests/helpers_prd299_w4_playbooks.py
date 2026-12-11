@@ -27,6 +27,7 @@ from tests.helpers_prd299 import call_tool, make_workspace, tool_json, tool_text
 PRIVATE = "the-walk-in-code-4471"
 TABLES = ("approval_grants", "tool_execution_logs", "llm_usage", "board_tasks", "recipe_executions",
           "workflow_recipes", "agents", "sdk_api_keys")
+BY_AGENT = ("agent_assigned_plugins", "agent_skills")
 GRANTS = "SELECT count(*) FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)"
 REASONS = "SELECT reason FROM approval_grants WHERE workspace_id = CAST(:w AS uuid) ORDER BY id"
 WEBHOOK = "hook-prd299-w4-secret"
@@ -126,9 +127,15 @@ def seed_market(new_session: Any, tag: str) -> Dict[str, Any]:
 
 
 def drop_desk(new_session: Any, workspaces: List[str], tag: Optional[str] = None) -> None:
-    """Every row the tests leave in ``workspaces``, then the Marketplace rows carrying ``tag``."""
+    """Every row the tests leave in ``workspaces`` (the Marketplace copies of their Playbooks and their agents'
+    children first), then the Marketplace rows carrying ``tag``."""
     s = new_session.sweep()
     for ws in workspaces:
+        s.execute(text("DELETE FROM workflow_recipes WHERE workspace_id IS NULL AND cloned_from_id IN "
+                       "(SELECT id FROM workflow_recipes WHERE workspace_id = CAST(:w AS uuid))"), {"w": ws})
+        for table in BY_AGENT:
+            s.execute(text(f"DELETE FROM {table} WHERE agent_id IN "  # noqa: S608
+                           "(SELECT id FROM agents WHERE workspace_id = CAST(:w AS uuid))"), {"w": ws})
         for table in TABLES:
             s.execute(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:w AS uuid)"), {"w": ws})  # noqa: S608
         s.execute(text("DELETE FROM workspaces WHERE id = CAST(:w AS uuid)"), {"w": ws})

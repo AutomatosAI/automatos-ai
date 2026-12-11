@@ -16,7 +16,6 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_
-from sqlalchemy.exc import SQLAlchemyError
 from core.database.database import get_db
 
 logger = logging.getLogger(__name__)
@@ -1242,81 +1241,6 @@ def _submit_recipe_user_id(db: Session, ctx: RequestContext) -> Optional[int]:
     return user_id_int
 
 
-def _submit_recipe_trust(db: Session, user_id_int: Optional[int]):
-    """Returns (total_approved, is_trusted): trusted after 5+ approved marketplace agents or recipes."""
-    # Check if user is trusted (5+ approved marketplace items - agents OR recipes)
-    from core.models.core import Agent
-    approved_agent_count = db.query(Agent).filter(
-        Agent.original_creator_id == user_id_int,
-        Agent.owner_type == 'marketplace',
-        Agent.is_approved == True
-    ).count() if user_id_int else 0
-
-    approved_recipe_count = db.query(WorkflowRecipe).filter(
-        WorkflowRecipe.original_creator_id == user_id_int,
-        WorkflowRecipe.owner_type == 'marketplace',
-        WorkflowRecipe.is_approved == True
-    ).count() if user_id_int else 0
-
-    total_approved = approved_agent_count + approved_recipe_count
-    is_trusted = total_approved >= 5
-    return total_approved, is_trusted
-
-
-def _submit_recipe_clone(
-    workspace_recipe: WorkflowRecipe,
-    recipe_data: Dict[str, Any],
-    ctx: RequestContext,
-    user_id_int: Optional[int],
-    is_trusted: bool,
-) -> WorkflowRecipe:
-    """Marketplace copy of the workspace recipe (not yet persisted)."""
-    marketplace_recipe = WorkflowRecipe(
-        template_id=f"marketplace-{workspace_recipe.template_id}-{datetime.now().timestamp()}",
-        name=workspace_recipe.name,
-        description=workspace_recipe.description,
-        template_definition=workspace_recipe.template_definition,
-        tags=workspace_recipe.tags,
-        steps=workspace_recipe.steps,
-        inputs=workspace_recipe.inputs,
-        outputs=workspace_recipe.outputs,
-        execution_config=workspace_recipe.execution_config,
-        schedule_config=workspace_recipe.schedule_config,
-        recommended_agents=workspace_recipe.recommended_agents,
-        required_tools=workspace_recipe.required_tools,
-        preview_image=workspace_recipe.preview_image,
-        documentation_url=workspace_recipe.documentation_url,
-        version=workspace_recipe.version or '1.0',
-
-        # Marketplace ownership
-        owner_type='marketplace',
-        owner_id='marketplace',
-        workspace_id=None,
-
-        # Creator tracking
-        original_creator_id=user_id_int,
-        created_by_user_id=user_id_int,
-        cloned_from_id=workspace_recipe.id,
-
-        # Approval
-        is_approved=is_trusted,
-        marketplace_category=recipe_data.get('category') or (workspace_recipe.tags[0] if workspace_recipe.tags else 'General'),
-        marketplace_icon=recipe_data.get('icon') or workspace_recipe.marketplace_icon,
-
-        # Visibility
-        is_public=True,
-        is_featured=False,
-        is_system=False,
-
-        # Stats
-        install_count=0,
-        use_count=0,
-
-        created_by=(ctx.user.email if ctx.user and ctx.user.email else "system")
-    )
-    return marketplace_recipe
-
-
 # ===================================================================
 # MARKETPLACE ENDPOINTS
 # ===================================================================
@@ -1351,42 +1275,24 @@ def submit_recipe_to_marketplace(
         if not workspace_recipe:
             raise HTTPException(status_code=404, detail=f"Recipe '{recipe_id}' not found in workspace")
 
-        # Look up database user ID
-        user_id_int = _submit_recipe_user_id(db, ctx)
+        from services.playbook_marketplace import NameTaken, submit_playbook
 
-        # Check if user is trusted (5+ approved marketplace items - agents OR recipes)
-        total_approved, is_trusted = _submit_recipe_trust(db, user_id_int)
-
-        logger.info(f"User approval status - User ID: {user_id_int}, Approved items: {total_approved}, Is trusted: {is_trusted}")
-
-        # Check if recipe already exists in marketplace
-        existing = db.query(WorkflowRecipe).filter(
-            WorkflowRecipe.name == workspace_recipe.name,
-            WorkflowRecipe.owner_type == 'marketplace'
-        ).first()
-
-        if existing:
-            raise HTTPException(
-                status_code=400,
-                detail=f"A marketplace recipe with name '{workspace_recipe.name}' already exists"
+        try:
+            submitted = submit_playbook(
+                db, workspace_recipe, submitter_user_id=_submit_recipe_user_id(db, ctx),
+                created_by=(ctx.user.email if ctx.user and ctx.user.email else "system"),
+                category=recipe_data.get('category'), icon=recipe_data.get('icon'),
             )
+        except NameTaken as taken:
+            raise HTTPException(status_code=400, detail=str(taken)) from taken
 
-        # Clone to marketplace
-        marketplace_recipe = _submit_recipe_clone(workspace_recipe, recipe_data, ctx, user_id_int, is_trusted)
-
-        db.add(marketplace_recipe)
-        db.commit()
-        db.refresh(marketplace_recipe)
-
-        logger.info(f"Marketplace recipe created - ID: {marketplace_recipe.id}, Name: {marketplace_recipe.name}, Approved: {marketplace_recipe.is_approved}")
-
-        message = "Recipe published to marketplace successfully" if is_trusted else "Recipe submitted for marketplace approval"
+        logger.info(f"Marketplace recipe created - ID: {submitted.listing.id}, Name: {submitted.listing.name}, Approved: {submitted.published}")
 
         return {
             "success": True,
-            "message": message,
-            "item_id": marketplace_recipe.id,
-            "auto_approved": is_trusted
+            "message": submitted.message,
+            "item_id": submitted.listing.id,
+            "auto_approved": submitted.published
         }
 
     except HTTPException:
@@ -1397,110 +1303,6 @@ def submit_recipe_to_marketplace(
         logger.error(traceback.format_exc())
         db.rollback()
         raise HTTPException(status_code=500, detail="Internal server error")
-
-
-def _approved_marketplace_recipe(db: Session, recipe_id: int):
-    """The approved marketplace Playbook with this id, or None."""
-    return db.query(WorkflowRecipe).filter(
-        WorkflowRecipe.id == recipe_id,
-        WorkflowRecipe.owner_type == 'marketplace',
-        WorkflowRecipe.is_approved == True
-    ).first()
-
-
-def _installed_recipe_name(db: Session, ctx: RequestContext, marketplace_recipe) -> str:
-    """The installed copy's name: the Playbook's own, or "<name> (Copy)" when the workspace has one by that name."""
-    # Check if recipe name already exists in workspace
-    name_exists = db.query(WorkflowRecipe).filter(
-        WorkflowRecipe.name == marketplace_recipe.name,
-        WorkflowRecipe.workspace_id == ctx.workspace_id,
-        WorkflowRecipe.owner_type == 'workspace'
-    ).first() is not None
-
-    return f"{marketplace_recipe.name} (Copy)" if name_exists else marketplace_recipe.name
-
-
-def _clone_recipe_row(db: Session, ctx: RequestContext, marketplace_recipe, recipe_name: str,
-                      user_id_int: Optional[int]):
-    """Add the workspace's copy of a marketplace Playbook and flush it so it has an id."""
-    # Generate unique template_id: unique across every workspace, not per workspace.
-    from services.package_installer import free_template_id
-
-    base_template_id = marketplace_recipe.template_id.replace('marketplace-', '')
-    template_id = free_template_id(db, base_template_id, ctx.workspace_id)
-
-    # Clone recipe to workspace
-    cloned_recipe = WorkflowRecipe(
-        template_id=template_id,
-        name=recipe_name,
-        description=marketplace_recipe.description,
-        template_definition=marketplace_recipe.template_definition,
-        tags=marketplace_recipe.tags,
-        steps=marketplace_recipe.steps,
-        inputs=marketplace_recipe.inputs,
-        outputs=marketplace_recipe.outputs,
-        execution_config=marketplace_recipe.execution_config,
-        schedule_config=marketplace_recipe.schedule_config,
-        recommended_agents=marketplace_recipe.recommended_agents,
-        required_tools=marketplace_recipe.required_tools,
-        preview_image=marketplace_recipe.preview_image,
-        documentation_url=marketplace_recipe.documentation_url,
-        version=marketplace_recipe.version,
-
-        # Ownership swap
-        owner_type='workspace',
-        owner_id=str(ctx.workspace_id),
-        workspace_id=ctx.workspace_id,
-        created_by_user_id=user_id_int,
-
-        # Tracking
-        cloned_from_id=marketplace_recipe.id,
-        original_creator_id=marketplace_recipe.original_creator_id,
-
-        # Visibility
-        is_public=True,
-        is_featured=False,
-        is_system=False,
-        is_approved=True,
-
-        # Stats
-        install_count=0,
-        use_count=0,
-
-        created_by=(ctx.user.email if ctx.user and ctx.user.email else "system")
-    )
-
-    db.add(cloned_recipe)
-    db.flush()
-    return cloned_recipe
-
-
-def _record_recipe_install(db: Session, marketplace_recipe, cloned_recipe,
-                           user_id_int: Optional[int]) -> tuple[str, ...]:
-    """One marketplace_installs row, in a savepoint; on failure, log it and return the warning to show."""
-    # Record installation in marketplace_installs using a savepoint so
-    # failures don't roll back the main recipe install.
-    from sqlalchemy import text
-    install_query = text("""
-        INSERT INTO marketplace_installs (item_id, user_id, marketplace_recipe_id, cloned_recipe_id, version, installed_at)
-        VALUES (:item_id, :user_id, :marketplace_recipe_id, :cloned_recipe_id, :version, NOW())
-        ON CONFLICT DO NOTHING
-    """)
-
-    try:
-        with db.begin_nested():
-            db.execute(install_query, {
-                "item_id": marketplace_recipe.id,
-                "user_id": user_id_int,
-                "marketplace_recipe_id": marketplace_recipe.id,
-                "cloned_recipe_id": cloned_recipe.id,
-                "version": marketplace_recipe.version
-            })
-    except SQLAlchemyError as e:
-        # If marketplace_installs table doesn't have recipe columns yet, log warning
-        logger.warning(f"Could not record recipe install in marketplace_installs: {e}")
-        return ("Install tracking not available for recipes yet",)
-    return ()
 
 
 @router.post("/install/{recipe_id}", dependencies=[Depends(require_workspace_permission("playbooks:create"))])
@@ -1515,58 +1317,17 @@ async def install_recipe_from_marketplace(
     Optionally auto-clones referenced agents if available in marketplace.
     """
     try:
-        # Get the marketplace recipe
-        marketplace_recipe = _approved_marketplace_recipe(db, recipe_id)
+        from services.playbook_marketplace import approved_listing, install_marketplace_playbook
 
+        marketplace_recipe = approved_listing(db, recipe_id)
         if not marketplace_recipe:
             raise HTTPException(status_code=404, detail="Marketplace recipe not found")
 
-        cloned_items = []
-        installed_dependencies = []
-        warnings = []
-
-        # Look up database user ID
-        user_id_int = _submit_recipe_user_id(db, ctx)
-
-        recipe_name = _installed_recipe_name(db, ctx, marketplace_recipe)
-
-        cloned_recipe = _clone_recipe_row(db, ctx, marketplace_recipe, recipe_name, user_id_int)
-
-        cloned_items.append({
-            "type": "recipe",
-            "name": recipe_name,
-            "id": cloned_recipe.id,
-            "template_id": cloned_recipe.template_id
-        })
-
-        # Cascade: auto-clone referenced agents and their dependencies
-        from modules.tools.discovery.cascade_installer import cascade_recipe_dependencies
-
-        cascade_result = await cascade_recipe_dependencies(
-            db=db,
-            workspace_id=ctx.workspace_id,
-            marketplace_recipe=marketplace_recipe,
-            cloned_recipe=cloned_recipe,
-            user_id_int=user_id_int,
+        installed = await install_marketplace_playbook(
+            db, ctx.workspace_id, marketplace_recipe, user_id=_submit_recipe_user_id(db, ctx),
+            created_by=(ctx.user.email if ctx.user and ctx.user.email else "system"),
         )
-        cloned_items.extend(cascade_result.cloned_items)
-        installed_dependencies = cascade_result.installed_dependencies
-        warnings.extend(cascade_result.warnings)
-
-        # Increment marketplace recipe install count
-        marketplace_recipe.install_count = (marketplace_recipe.install_count or 0) + 1
-
-        warnings.extend(_record_recipe_install(db, marketplace_recipe, cloned_recipe, user_id_int))
-
-        db.commit()
-
-        return {
-            "success": True,
-            "message": f"{marketplace_recipe.name} installed successfully",
-            "cloned_items": cloned_items,
-            "installed_dependencies": installed_dependencies,
-            "warnings": warnings
-        }
+        return {"success": True, **installed}
 
     except HTTPException:
         raise
