@@ -35,6 +35,7 @@ _ACTION_TARGETS: Dict[str, Dict[str, Tuple[str, str, str]]] = {
     "platform_cancel_scheduled_task": {"task_id": (SCHEDULED_TASKS, "description", "scheduled task")},
 }
 NAME_CHARS = 80
+COULD_NOT_NAME = "What this call acts on could not be read, so nothing was asked or done. Try again."
 TICKETS = "board_tasks"
 AGENTS = "agents"
 TICKET = "ticket"
@@ -83,6 +84,8 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
     found = [*found, *member_targets(db, workspace_id, params, action)]  # PRD-299: a key's removal names its member
     named, gone = blueprint_targets(db, workspace_id, params, action)  # PRD-299: a key's blueprint card
     found, missing = [*found, *named], [*missing, *gone]
+    named, gone = _named_by_its_category(db, workspace_id, params, action)  # PRD-299 W4: a post, a site's pages
+    found, missing = [*found, *named], [*missing, *gone]
     targets = {**_TARGETS, **_ACTION_TARGETS.get(action or "", {})}
     for param, (table, label, noun) in targets.items():
         raw = params.get(param)
@@ -121,6 +124,25 @@ def _named_on_a_keys_card(action: Optional[str], params: Dict[str, Any]) -> List
     from modules.tools.discovery.intake_key_writes import card_targets as site_scan_card
 
     return [*code_graph_card(action or "", params), *site_scan_card(action or "", params)]
+
+
+def _named_by_its_category(db: Any, workspace_id: Any, params: Dict[str, Any],
+                           action: Optional[str]) -> Tuple[List[Target], List[Target]]:
+    """PRD-299 Wave 4: what a card names when its category's own module says it from a row its parameters name
+    by an id this table does not read (a blog post's status change; a key's read of a site's pages)."""
+    from modules.tools.discovery.blog_status_key_writes import card_targets as post_status_card
+    from modules.tools.discovery.intake_scrape_key_writes import card_targets as site_pages_card
+
+    found: List[Target] = []
+    missing: List[Target] = []
+    for namer in (post_status_card, site_pages_card):
+        try:
+            named, gone = namer(db, workspace_id, params, action)
+        except Exception:  # noqa: BLE001 — logged; a card that cannot name what it asks about is not raised
+            logger.exception("[subject-targets] could not name what %s acts on; nothing asked", action)
+            named, gone = [], [Target("", None, "item", why=COULD_NOT_NAME)]
+        found, missing = [*found, *named], [*missing, *gone]
+    return found, missing
 
 
 def names_a_ticket(action: Optional[str], param: str) -> bool:

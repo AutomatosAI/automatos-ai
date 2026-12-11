@@ -65,6 +65,9 @@ OWNER_ONLY_ACTIONS = frozenset({
     "platform_create_workspace_skill",
     # PRD-286 Wave 4 (US-401): an app disconnected for the whole workspace asks first, in a person's chat too.
     "platform_disconnect_app",
+    # PRD-299 Wave 4: the onboarding build (a Mission, beside platform_create_mission) and a blog post's status
+    # (live, taken down or archived, beside platform_publish_blog_post).
+    "platform_plan_intake_build", "platform_set_blog_post_status",
 })
 CARD_MOVES = frozenset({"platform_update_task_status", "platform_update_task"})
 # An update is owner-only only when it sets the playbook's timer (P256-FIX-RVW-14).
@@ -131,6 +134,8 @@ VERBS = {
     "platform_execute_playbook": "run a playbook",
     "platform_update_mission_plan": "change a mission's plan",
     "platform_disconnect_app": "disconnect an app from the workspace",
+    "platform_plan_intake_build": "launch the onboarding build from a business profile",
+    "platform_set_blog_post_status": "change a blog post's status",
 }
 SEND_VERB = "send, publish or order through"  # P256-FIX-RVW-3: an order asks too
 # P256-FIX-N17-11 (F443, night 16 #2705): a blog call that saves a draft says so, never "publish".
