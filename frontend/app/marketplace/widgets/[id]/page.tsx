@@ -41,7 +41,7 @@ interface WidgetDetail {
   display_name: string
   description: string
   long_description: string | null
-  developer_name: string
+  developer_name: string | null  // a display name; null when the developer has none
   icon_url: string | null
   screenshots: string[]
   readme: string | null
@@ -464,7 +464,7 @@ export default function WidgetDetailPage() {
                       {widget.display_name}
                     </h1>
                     <p className="text-sm text-muted-foreground">
-                      by {widget.developer_name}
+                      by {widget.developer_name || 'Unknown'}
                     </p>
                   </div>
 
@@ -652,7 +652,7 @@ export default function WidgetDetailPage() {
                   <div>
                     <p className="text-xs text-muted-foreground">Developer</p>
                     <p className="text-sm font-medium text-foreground">
-                      {widget.developer_name}
+                      {widget.developer_name || 'Unknown'}
                     </p>
                   </div>
                 </div>

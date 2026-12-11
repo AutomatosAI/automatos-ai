@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_permission import require_workspace_permission
+from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.channels import ChannelConnection
@@ -58,6 +58,10 @@ from services.sites import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/sites", tags=["sites"])
+
+# The Shopify step a list runs can write the workspace's settings and create or change a Site, so it
+# runs only for a caller holding the permission the Site write routes ask.
+SHOPIFY_SITE_STEP_PERMISSION = "workspace:manage"
 
 
 # ---------------------------------------------------------------------------
@@ -104,14 +108,14 @@ def list_sites_route(
     # Self-heal: a Shopify-connected workspace that ended up with a
     # mis-typed Site (legacy install path didn't create one) gets upgraded
     # to type=shopify on the next dashboard load. Idempotent — returns
-    # immediately when the Site is already correct.
+    # immediately when the Site is already correct. Any other caller's list only reads.
     from core.models.workspaces import Workspace
     workspace = db.query(Workspace).get(ctx.workspace_id)
-    if workspace is not None:
+    if workspace is not None and workspace_permission_granted(db, ctx, SHOPIFY_SITE_STEP_PERMISSION):
         try:
             ensure_shopify_site_for_workspace(db, workspace)
-        except Exception as e:  # noqa: BLE001 — never fail list on heal error
-            logger.warning("ensure_shopify_site_for_workspace failed: %s", e)
+        except Exception:  # noqa: BLE001 — never fail list on heal error
+            logger.exception("ensure_shopify_site_for_workspace failed for workspace %s", ctx.workspace_id)
 
     rows = list_sites(db, ctx.workspace_id)
     return {"sites": [public_site_dict(s) for s in rows]}

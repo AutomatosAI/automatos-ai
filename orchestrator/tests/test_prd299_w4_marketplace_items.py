@@ -7,7 +7,8 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
   ``featured`` and ``type`` narrow it as GET /api/marketplace/featured and /items do;
 - a key reads a listing without its creator's name or email, each stored blob by its documented names only, and
   the names, descriptions and step prompts another workspace wrote in one block inside the outside-text mark; off a
-  key's turn the handler gives the creator, as the REST list gives it to a member, and the words as they are;
+  key's turn the handler gives the creator by display name, as the REST list gives it to a member, and the words
+  as they are;
 - no caller of the actions reads a session runtime's folder, the partner packs or MCP servers an agent was given,
   or a Playbook trigger's webhook id and secret; every caller reads a Playbook's type as ``playbook``;
 - platform_get_marketplace_item reads one approved listing whole by its id and type; a pending listing, a
@@ -131,7 +132,7 @@ def test_off_a_keys_turn_the_listing_names_its_creator_as_the_rest_list_does(sho
     finally:
         s.close()
     (row,) = answer["items"]
-    assert row["creator_name"].startswith("olive-maker-") and row["type"] == "playbook"
+    assert row["creator_name"] == "Olive Maker" and row["type"] == "playbook"  # a display name, never an email
     assert row["steps"] == [{"step_number": 1, "prompt_template": "Check the bookings."}]
     assert view.LISTING_WORDS not in answer
 

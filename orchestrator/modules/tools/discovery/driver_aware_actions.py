@@ -35,6 +35,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_delete_social_post",                    # held to the person's documents:delete, as the route is
     "platform_set_agent_persona",                     # Auto's own row only for a person
     "platform_submit_marketplace_agent",              # a trusted person's submission is published at once
+    "platform_update_widget_config",                  # REST asks workspace:manage of the person who asked
 )
 
 __all__ = ["DRIVER_AWARE_ACTIONS"]

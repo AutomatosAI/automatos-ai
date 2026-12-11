@@ -285,17 +285,10 @@ def get_agent_persona(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Get agent's current persona info."""
+    """The persona of one of the caller's workspace's agents. Any other agent, a
+    marketplace or global one (no workspace) included, is a 404, as for the PUT."""
     try:
-        from core.models.core import Agent
-
-        agent = db.query(Agent).filter(Agent.id == agent_id).first()
-        if not agent:
-            raise HTTPException(status_code=404, detail="Agent not found")
-
-        if agent.workspace_id and agent.workspace_id != ctx.workspace_id:
-            raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
-
+        agent = workspace_agent_or_404(db, agent_id, ctx.workspace_id)
         return _agent_persona_out(db, agent)
 
     except HTTPException:

@@ -80,7 +80,7 @@ class MarketplaceItemOut(BaseModel):
     type: str  # 'agent', 'recipe', 'skill', 'llm', 'tool'
     name: str
     description: str
-    creator_name: str
+    creator_name: Optional[str] = None  # a display name, never an email address
     icon: Optional[str] = None
     category: Optional[str] = None
     tags: List[str] = Field(default_factory=list)

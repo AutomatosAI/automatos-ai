@@ -45,6 +45,7 @@ from services.ticket_verdict import record_approval
 from core.services.ticket_reasons import MOVED_BY_YOU, SPEND_HOLD_KEY, with_review_reason
 from core.services.prompt_registry import collect_prompt_reads, live_prompt
 from services.board_task_view import board_dict, enrich_with_agents
+from services.mission_card_key_view import as_the_caller_reads  # a key reads why a Mission stopped as one sentence
 from services.session_capability_gaps import card_assignment_warning  # F430: what a CLI agent cannot call
 from services.ticket_numbers import ticket_label, ticket_number, title_or_number  # PRD-252 R4
 from services.board_events import board_event_stream, notify_board_event
@@ -326,10 +327,8 @@ def list_tasks(
         tasks = open_tasks + finished
     else:
         tasks = query.order_by(BoardTask.created_at.desc()).offset(offset).limit(limit).all()
-    return {
-        "tasks": enrich_with_agents(tasks, db, ctx.workspace_id, viewer_user_id=_viewer_user_id_for_tasks(db, ctx)),
-        "total": total,
-    }
+    served = enrich_with_agents(tasks, db, ctx.workspace_id, viewer_user_id=_viewer_user_id_for_tasks(db, ctx))
+    return {"tasks": as_the_caller_reads(db, ctx, served), "total": total}
 
 
 def _viewer_user_id_for_tasks(db: Session, ctx: RequestContext) -> Optional[int]:
@@ -421,7 +420,7 @@ def get_task(
         raise HTTPException(status_code=404, detail="Task not found")
 
     enriched = enrich_with_agents([task], db, ctx.workspace_id, viewer_user_id=_viewer_user_id_for_tasks(db, ctx))
-    detail = dict(enriched[0])
+    detail = dict(as_the_caller_reads(db, ctx, enriched)[0])
     detail["cost"] = ticket_cost(db, task.id)
     return detail
 
