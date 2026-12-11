@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 # Bound at module level so it is unit-patchable and the dependency is explicit.
 from api.shopify import _product_sync_impl
+from modules.tools.discovery.shopify_key_view import failure_as_seen, sync_state_as_seen
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ async def shopify_sync_status(
             return {"success": False, "error": "Workspace not found"}
 
         state = (ws.settings or {}).get("product_sync") or {"status": "never_synced"}
-        return {"success": True, **state}
+        return {"success": True, **sync_state_as_seen(state)}  # PRD-299: a server key reads status, counts, times
     except Exception as e:  # noqa: BLE001
         logger.error("[shopify] shopify_sync_status failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": failure_as_seen(str(e))}
