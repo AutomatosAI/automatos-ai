@@ -12,10 +12,16 @@ calls ``limit_value``), so they answer only from the rows ``core.auth.request_li
 * ``read_limit_rows`` reads both rows past the resolver's cache; main.py starts the thread as it serves.
 
 PURE: the resolver's session is a stand-in that counts each read (``resolver._session_scope``).
+
+A process that has started the app keeps two timer threads until it exits (``RequestLimitSync`` and
+``LogLevelSync``). The stand-in does not answer a thread of either name: a tick of theirs during one of these
+tests fails its read uncounted, so it keeps no rows and the test's rows and counts stay its own. A read from
+any other thread, the app's own request threads included, is counted.
 """
 from __future__ import annotations
 
 import ast
+import threading
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,7 +33,7 @@ from fastapi.testclient import TestClient
 
 from config import config
 from core.auth.app_rate_limit import install_app_rate_limit, limit_value
-from core.auth.request_limit_sync import RequestLimitSync
+from core.auth.request_limit_sync import THREAD_NAME as LIMIT_SYNC_THREAD, RequestLimitSync
 from core.auth.request_limits import (
     LIMIT_KEYS,
     MIN_REQUESTS_PER_MINUTE as FLOOR,
@@ -39,6 +45,7 @@ from core.auth.request_limits import (
     requests_per_minute,
     server_key_requests_per_minute,
 )
+from core.monitoring.log_level_sync import THREAD_NAME as LEVEL_SYNC_THREAD
 from core.settings_register import resolver
 from core.settings_register.resolver import StoredRow
 
@@ -47,16 +54,22 @@ TWINS = ("APP_RATE_LIMIT_PER_MINUTE", "SERVER_KEY_REQUESTS_PER_MINUTE")
 CONFIGURED_REQUESTS = 60
 CONFIGURED_SERVER_KEY = 600
 SET_HERE = 45
+TIMER_THREADS = frozenset({LIMIT_SYNC_THREAD, LEVEL_SYNC_THREAD})
 
 
 class _Reads:
-    """The resolver's session scope: counts each read; answers a row set here at ``SET_HERE``, or fails."""
+    """The resolver's session scope: counts each read; answers a row set here at ``SET_HERE``, or fails.
+
+    A read from one of the process's timer threads (``TIMER_THREADS``) fails, uncounted.
+    """
 
     def __init__(self, fails: bool = False) -> None:
         self.count = 0
         self.fails = fails
 
     def __call__(self):
+        if threading.current_thread().name in TIMER_THREADS:
+            raise RuntimeError("this session does not answer the process's timer threads")
         self.count += 1
         if self.fails:
             raise RuntimeError("the database cannot be reached")
@@ -155,6 +168,24 @@ def test_the_rows_are_read_past_the_resolvers_cache(reads):
     assert set(first) == {REQUESTS_KEY, SERVER_KEY_REQUESTS_KEY} and first == second
     assert first[REQUESTS_KEY] == StoredRow(value=str(SET_HERE), set_here=True)
     assert reads.count == 2 * len(LIMIT_KEYS)
+
+
+def test_a_tick_of_a_timer_thread_keeps_nothing_and_is_not_counted(reads):
+    """A sync thread that an earlier test's app left running cannot change what these tests keep or count."""
+    sync = RequestLimitSync(every_s=3600).start()  # its thread reads once as it starts, as the process's does
+    sync.stop()
+
+    assert sync._thread is not None and not sync._thread.is_alive()
+    assert reads.count == 0 and limit_applies() is False
+
+
+def test_a_read_from_any_other_thread_is_counted(reads):
+    """Only the timer threads are told apart: a read on a request's thread would still be counted."""
+    other = threading.Thread(target=read_limit_rows)
+    other.start()
+    other.join()
+
+    assert reads.count == len(LIMIT_KEYS)
 
 
 def test_the_thread_starts_and_stops_with_its_owner():
