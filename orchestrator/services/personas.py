@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 GLOBAL, WORKSPACE = "global", "workspace"
 DEFAULT_TEMPERATURE = 0.7
-SLUG_CHARS = 100
+SLUG_CHARS = 100  # personas.slug is String(100)
 SLUG_SUFFIX_CHARS = 8
 # The fields a workspace persona is made and changed by.
 PERSONA_FIELDS = ("name", "description", "system_prompt", "voice_description", "category", "suggested_temperature")
@@ -145,7 +145,9 @@ def agents_using(db: Session, workspace_id: Any, persona_id: Any) -> int:
 
 
 def _suffixed(slug: str) -> str:
-    return f"{slug}-{uuid4().hex[:SLUG_SUFFIX_CHARS]}"
+    """``slug`` with a random suffix, its base shortened so the whole still fits ``SLUG_CHARS``."""
+    base = slug[:SLUG_CHARS - 1 - SLUG_SUFFIX_CHARS]
+    return f"{base}-{uuid4().hex[:SLUG_SUFFIX_CHARS]}"
 
 
 def _unique_slug(db: Session, name: str) -> str:

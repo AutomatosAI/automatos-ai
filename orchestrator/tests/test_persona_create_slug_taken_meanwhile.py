@@ -12,7 +12,7 @@ from __future__ import annotations
 from sqlalchemy.exc import IntegrityError
 
 from services import personas
-from services.personas import SLUG_SUFFIX_CHARS
+from services.personas import SLUG_CHARS, SLUG_SUFFIX_CHARS
 
 WORKSPACE_ID = "6f1c2d3e-0000-4000-8000-000000000001"
 
@@ -57,3 +57,14 @@ def test_a_create_whose_slug_was_taken_meanwhile_is_made_under_a_suffixed_slug()
     assert made is db.added[1] and db.refreshed == [made]
     assert made.slug.startswith("house-voice-") and len(made.slug) == len("house-voice-") + SLUG_SUFFIX_CHARS
     assert (made.name, made.scope, made.source) == ("House Voice", personas.WORKSPACE, personas.WORKSPACE)
+
+
+def test_a_suffixed_slug_of_a_name_as_long_as_the_column_still_fits_the_column():
+    db = SlugTakenMeanwhile()
+    name = "v" * SLUG_CHARS
+
+    made = personas.create_workspace_persona(db, WORKSPACE_ID, {"name": name})
+
+    assert db.added[0].slug == name
+    assert len(made.slug) == SLUG_CHARS
+    assert made.slug.startswith("v" * (SLUG_CHARS - 1 - SLUG_SUFFIX_CHARS) + "-")
