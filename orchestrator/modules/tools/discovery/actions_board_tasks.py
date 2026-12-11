@@ -396,7 +396,8 @@ def _register_assign_task(registry: ActionRegistry) -> None:
 
 
 def _update_task_moves() -> dict:
-    """platform_update_task's two ways to move the card: a status (F309) and send_back (F241 night 7b)."""
+    """platform_update_task's two ways to move the card: a status (F309), with why when it is 'blocked', and
+    send_back (F241 night 7b)."""
     return {
         # F309 (night 9): "approve card 1866 with this note" came as {notes, status: "done"}, was
         # refused here, and became a plain note and a bare move: the approval's note was lost.
@@ -409,6 +410,10 @@ def _update_task_moves() -> dict:
                 "('approve #0019 with this note: …'). Never with a new description on a card already worked "
                 "on: the Re-brief sends it back itself."
             ),
+        },
+        "blocked_reason": {
+            "type": "string",
+            "description": "Why the card is blocked: required with status 'blocked', as platform_update_task_status asks.",
         },
         "send_back": {
             "type": "boolean",
