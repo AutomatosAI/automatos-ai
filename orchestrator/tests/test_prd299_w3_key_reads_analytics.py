@@ -9,6 +9,9 @@ The analytics actions count, sum and average the workspace's model calls (``llm_
   them); every other caller counts every document, as before;
 - platform_get_agent_ranking names an agent and gives its type only to a key that also holds agents:read;
   otherwise each row is the agent's id and its numbers; every other caller reads the names, as before;
+- platform_get_error_rates gives its rates by agent type only to a key that also holds agents:read; otherwise one
+  overall entry (analytics_key_reads.ALL_AGENT_TYPES), its runs summed over every type and its rate worked out from
+  the sums; every other caller reads the rates by type, as before;
 - platform_fleet_status gives an agent's cost to a key holding agents:read only where it also holds
   analytics:read;
 - a key without analytics:read is listed none of them and is refused each.
@@ -25,6 +28,7 @@ import pytest
 from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+from modules.tools.discovery.analytics_key_reads import ALL_AGENT_TYPES
 from tests.helpers_prd299 import (
     call_tool,
     drop_workspace,
@@ -41,6 +45,7 @@ ANALYTICS_AND_AGENTS = ("mcp:connect", "analytics:read", "agents:read")
 AGENTS = ("mcp:connect", "agents:read")
 TABLES = ("tool_execution_logs", "workflow_executions", "llm_usage", "documents", "agents", "sdk_api_keys")
 OWN_TYPE, OWN_MODEL = "recruiting", "own-model"
+SECOND_TYPE = "writing"
 ELSEWHERE = "elsewhere"  # every name, model and type seeded in the other workspace carries it
 RUN_SECONDS = 120
 TIMED = "platform_get_bottlenecks"  # its answer says when it was read
@@ -205,7 +210,7 @@ def test_a_key_reads_its_own_workspaces_runs_and_never_anothers(floor):
     success = answers["platform_get_success_rate"]
     assert (success["value"], success["total_executions"], success["successful_executions"]) == (60.0, 5, 3)
     assert answers["platform_get_completion_time"]["value"] == RUN_SECONDS / 60
-    assert answers["platform_get_error_rates"]["error_rates"] == {OWN_TYPE: {
+    assert answers["platform_get_error_rates"]["error_rates"] == {ALL_AGENT_TYPES: {
         "error_rate": 20.0, "total_executions": 5, "failed_executions": 1, "status": "critical"}}
     assert answers["platform_get_queue_depth"]["total_pending"] == 1
     efficiency = answers["platform_get_efficiency_score"]
@@ -258,6 +263,37 @@ def test_the_ranking_names_an_agent_only_for_a_key_that_reads_agents(floor, new_
     finally:
         s.close()
     assert (owners["agent_rankings"][0]["name"], owners["top_performer"]["agent_type"]) == ("Recruiter", OWN_TYPE)
+
+
+def _a_writer(new_session, ws):
+    """A second agent type in the key's own workspace: one writer, five runs, three of them failed."""
+    s = new_session()
+    writer = _agent(s, ws, "Writer", SECOND_TYPE)
+    _runs(s, ws, writer, completed=2, failed=3, pending=0)
+    s.commit()
+    s.close()
+
+
+def test_the_error_rates_name_an_agent_type_only_for_a_key_that_reads_agents(floor, new_session):
+    _a_writer(new_session, floor["ws"])
+    # Ten runs over both types, four failed: 40% is worked out from the sums, not from the two types' rates.
+    overall = _call(floor, "platform_get_error_rates", {"days": 30})["error_rates"]
+    assert overall == {ALL_AGENT_TYPES: {
+        "error_rate": 40.0, "total_executions": 10, "failed_executions": 4, "status": "critical"}}
+    assert _run(floor, "platform_get_error_rates", {"days": 30})["error_rates"] == overall
+    by_type = {OWN_TYPE: {"error_rate": 20.0, "total_executions": 5, "failed_executions": 1, "status": "critical"},
+               SECOND_TYPE: {"error_rate": 60.0, "total_executions": 5, "failed_executions": 3, "status": "critical"}}
+    both = mint_server_key(new_session, floor["ws"], ANALYTICS_AND_AGENTS)["key"]
+    assert _call(floor, "platform_get_error_rates", {"days": 30}, key=both)["error_rates"] == by_type
+
+    from modules.tools.discovery import handlers_analytics_enhanced as enhanced
+
+    s = new_session()
+    try:
+        owners = asyncio.run(enhanced.get_error_rates(s, UUID(floor["ws"]), {"days": 30}))
+    finally:
+        s.close()
+    assert owners["error_rates"] == by_type
 
 
 def test_the_fleet_gives_an_agents_cost_only_to_a_key_that_reads_analytics(floor, new_session):

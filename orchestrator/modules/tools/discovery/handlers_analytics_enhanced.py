@@ -8,9 +8,12 @@ from uuid import UUID
 from sqlalchemy import func, extract, cast, Date
 from sqlalchemy.orm import Session
 
-from modules.tools.discovery.analytics_key_reads import agents_named_by_scope
+from modules.tools.discovery.analytics_key_reads import agents_named_by_scope, agent_types_by_scope
 
 logger = logging.getLogger(__name__)
+
+ERROR_RATE_WARNING = 5  # percent of runs failed at which an error rate reads "warning"
+ERROR_RATE_CRITICAL = 10  # and "critical"
 
 
 async def get_success_rate(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -102,6 +105,14 @@ async def get_completion_time(db: Session, workspace_id: UUID, params: Dict[str,
         return {"success": False, "error": str(e)}
 
 
+def error_rate_entry(total: int, failed: int) -> Dict[str, Any]:
+    """One entry of ``get_error_rates``' answer: ``failed`` of ``total`` runs as a rate, with its status."""
+    rate = round((failed / total * 100) if total > 0 else 0, 1)
+    status = "good" if rate < ERROR_RATE_WARNING else "warning" if rate < ERROR_RATE_CRITICAL else "critical"
+    return {"error_rate": rate, "total_executions": total, "failed_executions": failed, "status": status}
+
+
+@agent_types_by_scope  # PRD-299: a server key reads the rates by agent type only with agents:read
 async def get_error_rates(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Error rate breakdown by agent type."""
     from core.models import Agent, WorkflowExecution
@@ -129,13 +140,7 @@ async def get_error_rates(db: Session, workspace_id: UUID, params: Dict[str, Any
 
         error_rates = {}
         for agent_type, total, failed in rows:
-            rate = round((failed / total * 100) if total > 0 else 0, 1)
-            error_rates[agent_type or "unknown"] = {
-                "error_rate": rate,
-                "total_executions": total,
-                "failed_executions": failed,
-                "status": "good" if rate < 5 else "warning" if rate < 10 else "critical",
-            }
+            error_rates[agent_type or "unknown"] = error_rate_entry(total, failed)
 
         return {"success": True, "period_days": days, "error_rates": error_rates}
     except Exception as e:

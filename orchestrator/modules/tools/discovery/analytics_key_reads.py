@@ -12,8 +12,11 @@ category, and on a server key's turn each is read by that category's rule:
   category's: a key reads them only where it also holds ``agents:read``. Otherwise each row is the agent's id
   and its numbers, as ``platform_get_cost_breakdown`` and ``platform_workspace_stats`` give an agent, and a
   ranking asked by name or by type is ranked by the handler's default, so the rows' order says nothing of either.
+- ``platform_get_error_rates`` gives its rates by agent type. Without ``agents:read`` a key reads one overall
+  entry instead, under ``ALL_AGENT_TYPES``: the runs and failed runs summed over every type, and the rate and
+  status worked out from those sums as the handler works out each type's, so no agent type is named.
 
-Any other turn reads both answers exactly as before.
+Any other turn reads these answers exactly as before.
 """
 from __future__ import annotations
 
@@ -26,6 +29,9 @@ AGENT_NAMING_FIELDS = ("name", "agent_type")  # the agents category's, in a rank
 RANKED_ROWS = "agent_rankings"
 RANKED_BY = "metric"  # the ranking's parameter naming the field its rows are ordered by
 TOP_ROW = "top_performer"
+ERROR_RATES = "error_rates"  # the error rates' answer, keyed by agent type
+ALL_AGENT_TYPES = "all"  # the one key a key that does not read agents is given the error rates under
+TOTAL_RUNS, FAILED_RUNS = "total_executions", "failed_executions"
 NO_FILTERS: Tuple[Any, ...] = ()
 
 
@@ -90,4 +96,34 @@ def agents_named_by_scope(handler: Handler) -> Handler:
     return wrapped
 
 
-__all__ = ["agents_named_by_scope", "documents_a_key_counts", "ranked_by_numbers", "ranking_as_a_key_reads_it"]
+def _run_count(entry: Any, field: str) -> int:
+    return int(entry.get(field) or 0) if isinstance(entry, Mapping) else 0
+
+
+def error_rates_as_a_key_reads_them(answer: Dict[str, Any]) -> Dict[str, Any]:
+    """``answer`` (``platform_get_error_rates``') as this turn reads it: on a server key's turn without
+    ``agents:read``, its rates folded into one entry under ``ALL_AGENT_TYPES`` (the runs and failed runs summed,
+    the rate and status worked out from the sums), in a new dict; on any other turn, or with no rates to fold,
+    ``answer`` itself."""
+    if _names_agents() or not isinstance(answer, Mapping):
+        return answer
+    rates = answer.get(ERROR_RATES)
+    if not isinstance(rates, Mapping) or not rates:
+        return answer
+    from modules.tools.discovery.handlers_analytics_enhanced import error_rate_entry
+
+    total = sum(_run_count(entry, TOTAL_RUNS) for entry in rates.values())
+    failed = sum(_run_count(entry, FAILED_RUNS) for entry in rates.values())
+    return {**answer, ERROR_RATES: {ALL_AGENT_TYPES: error_rate_entry(total, failed)}}
+
+
+def agent_types_by_scope(handler: Handler) -> Handler:
+    """Wrap ``handler`` (the error rates) so its answer is read by ``error_rates_as_a_key_reads_them``."""
+    @functools.wraps(handler)
+    async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        return error_rates_as_a_key_reads_them(await handler(db, workspace_id, params))
+    return wrapped
+
+
+__all__ = ["ALL_AGENT_TYPES", "agent_types_by_scope", "agents_named_by_scope", "documents_a_key_counts",
+           "error_rates_as_a_key_reads_them", "ranked_by_numbers", "ranking_as_a_key_reads_it"]
