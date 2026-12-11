@@ -18,11 +18,12 @@ studio's block format. Both tools save through the studio's own rules:
 * **The caller's workspace only.** Another workspace's template answers "not found".
 * **A server key's template** (PRD-299 Wave 2, ``documents:write``) is made and tagged as the key's
   (``created_by`` and ``made-by:`` name its ``sdk:<key id>``), and shows no image read from the
-  workspace's files: an image block whose ``source`` is ``upload`` names a path in the workspace's storage,
-  which the Word renderer reads (``blocks/docx_renderer._safe_local_image``), and a key reads no workspace
-  file. Such a block is refused, the same way every time, whether sent or copied. An image ``url`` is fetched
-  at render only through the platform's guarded outbound fetch (``modules/documents/pinned_fetch.py``,
-  ``core.security.web_access.resolve_outbound``). Nothing else a key could set runs code or is an owner's
+  workspace's files. The Word renderer reads an image from storage whenever its ``src`` is not a web address
+  or inline data (``blocks/docx_renderer._safe_image_bytes``), whatever ``source`` the block declares, and a
+  key reads no workspace file. So a key's image block is the brand's logo, or its ``src`` begins ``http://``,
+  ``https://`` or ``data:``; any other is refused, the same way every time, whether sent or copied. A web
+  address is fetched at render only through the platform's guarded outbound fetch
+  (``modules/documents/pinned_fetch.py``, ``core.security.web_access.resolve_outbound``). Nothing else a key could set runs code or is an owner's
   setting: the tools take only a name, a description, a category, a document format, the block tree, the
   sample data and tags.
 """
@@ -78,11 +79,13 @@ CREATED_NOTE = (
 )
 UPDATED_NOTE = "Saved. Look at it again with render_preview(template_id={id!r})."
 KEY_READS_NO_FILE = (
-    "A server key's template shows no image read from the workspace's files (an image block with source "
-    "'upload'): use source 'url' with a public address, or 'brand_logo'. Nothing was saved."
+    "A server key's template shows no image read from the workspace's files: give each image block a src "
+    "that begins http:// or https://, or use source 'brand_logo'. Nothing was saved."
 )
 IMAGE_BLOCK = "image"
-WORKSPACE_FILE_SOURCE = "upload"
+BRAND_LOGO_SOURCE = "brand_logo"
+# What the renderers take as an address or as inline data; anything else they read from storage.
+NOT_A_FILE_PREFIXES = ("http://", "https://", "data:")
 
 
 class Refused(ValueError):
@@ -219,7 +222,7 @@ def _validated(fmt: str, blocks: Any) -> Any:
 
 def _reads_a_workspace_file(tree: Any) -> bool:
     """Whether a checked block tree (``{"version", "blocks"}``) holds an image block, at any depth of its
-    sections, whose source is a path in the workspace's storage."""
+    sections, that a renderer would read from storage."""
     blocks = tree.get("blocks") if isinstance(tree, dict) else tree
     return any(_a_workspace_file_image(block) for block in blocks or [])
 
@@ -227,8 +230,9 @@ def _reads_a_workspace_file(tree: Any) -> bool:
 def _a_workspace_file_image(block: Any) -> bool:
     if not isinstance(block, dict):
         return False
-    if block.get("type") == IMAGE_BLOCK and block.get("source") == WORKSPACE_FILE_SOURCE:
-        return True
+    if block.get("type") == IMAGE_BLOCK and block.get("source") != BRAND_LOGO_SOURCE:
+        if not str(block.get("src") or "").startswith(NOT_A_FILE_PREFIXES):  # the renderers' own test
+            return True
     return any(_a_workspace_file_image(child) for child in block.get("children") or [])
 
 

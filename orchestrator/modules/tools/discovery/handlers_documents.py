@@ -314,10 +314,11 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
 
         replaced = replaceable_document(db, workspace_id, filename, [])
         if replaced is not None:
+            replaced_by = uploader()  # named on the caller's own turn, before its mark is lifted below
             with as_the_workspaces_own():  # PRD-299: the ingestion it starts is the workspace's own
                 version = await replace_document(
                     db, replaced, workspace_id=workspace_id, file_path=str(file_path), file_size=len(data),
-                    content_hash=content_hash, file_type=file_type, replaced_by=uploader(),
+                    content_hash=content_hash, file_type=file_type, replaced_by=replaced_by,
                     description=params.get("description"),
                 )
             return {

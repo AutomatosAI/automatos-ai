@@ -50,6 +50,8 @@ HEADING = {"type": "heading", "id": "h1", "level": 1, "content": [{"type": "text
 BLOCKS = {"version": 1, "blocks": [HEADING]}
 URL_IMAGE = {"type": "image", "id": "i1", "source": "url", "src": "https://example.com/logo.png"}
 FILE_IMAGE = {"type": "image", "id": "i2", "source": "upload", "src": "logos/brand.png"}
+# Declared as a web address, with a src the renderer would read from storage all the same.
+FILE_AS_URL = {"type": "image", "id": "i3", "source": "url", "src": "logos/brand.png"}
 
 
 @pytest.fixture(scope="module")
@@ -376,7 +378,7 @@ def test_a_keys_template_shows_no_image_read_from_the_workspaces_files(new_sessi
     from modules.tools.discovery.handlers_template_writes import KEY_READS_NO_FILE
 
     nested = {"type": "section", "id": "s1", "children": [FILE_IMAGE]}
-    for blocks in ([HEADING, FILE_IMAGE], [HEADING, nested]):
+    for blocks in ([HEADING, FILE_IMAGE], [HEADING, nested], [HEADING, FILE_AS_URL]):
         said = _refused(stage, "platform_create_template", {"name": "Key Letter", "format": "pdf", "blocks": blocks})
         assert KEY_READS_NO_FILE in said
     said = _refused(stage, "platform_update_template", {"template_id": str(stage.ids["quote"]),
