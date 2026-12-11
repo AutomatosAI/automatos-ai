@@ -299,7 +299,7 @@ async def test_sandbox_tools_registration_policy_gate_and_no_gtok_leak(db_sessio
     register_sandbox_actions(registry)
     for name in SANDBOX_TOOL_NAMES:
         assert registry.get(name) is not None
-    from modules.policy.policy_document import RISK_EXTERNAL, RISK_INTERNAL_WRITE, RISK_READ, classify_action
+    from modules.policy.policy_document import RISK_EXTERNAL, RISK_INTERNAL_WRITE, classify_action
 
     assert registry.get("sandbox_create").permission_level == "write"
     assert registry.get("sandbox_create").requires_confirmation is True
@@ -307,8 +307,10 @@ async def test_sandbox_tools_registration_policy_gate_and_no_gtok_leak(db_sessio
     assert registry.get("sandbox_exec").permission_level == "write"
     assert registry.get("sandbox_exec").requires_confirmation is True
     assert classify_action("sandbox_exec", action_def=registry.get("sandbox_exec")) == RISK_EXTERNAL
-    assert registry.get("sandbox_sync_repo").permission_level == "read"
-    assert classify_action("sandbox_sync_repo", action_def=registry.get("sandbox_sync_repo")) == RISK_READ
+    # PRD-299: a sync clones into the sandbox and issues a git grant, so it is a write.
+    assert registry.get("sandbox_sync_repo").permission_level == "write"
+    assert registry.get("sandbox_sync_repo").requires_confirmation is False
+    assert classify_action("sandbox_sync_repo", action_def=registry.get("sandbox_sync_repo")) == RISK_INTERNAL_WRITE
     assert registry.get("sandbox_destroy").permission_level == "write"
     assert registry.get("sandbox_destroy").requires_confirmation is False
     assert classify_action("sandbox_destroy", action_def=registry.get("sandbox_destroy")) == RISK_INTERNAL_WRITE
