@@ -56,12 +56,11 @@ async def import_graph(
     except (json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"Invalid JSON: {exc}")
 
-    # Validate it looks like node_link_data
-    if not isinstance(graph_data, dict) or "nodes" not in graph_data:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid graph format — expected NetworkX node_link_data with 'nodes' and 'links' keys",
-        )
+    # Validate it looks like node_link_data (the check platform_import_knowledge_graph makes too)
+    from modules.knowledge.graph_lifecycle import import_shape_problem
+    problem = import_shape_problem(graph_data)
+    if problem is not None:
+        raise HTTPException(status_code=400, detail=problem)
 
     try:
         from modules.knowledge.graph_service import get_graph_service
@@ -86,16 +85,10 @@ async def import_graph(
 async def delete_graph(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Delete the workspace knowledge graph (all artefacts)."""
-    from core.graph_storage import DbWorkspaceClient
-    ws = DbWorkspaceClient(str(ctx.workspace_id))
-    for path in ["graph/graph.json", "graph/meta.json", "graph/communities.json", "graph/graph.html"]:
-        try:
-            await ws.delete_file(path)
-        except Exception:
-            pass
-    from modules.knowledge.graph_service import get_graph_service
-    get_graph_service()._cache.pop(str(ctx.workspace_id), None)
+    """Delete the workspace knowledge graph (all artefacts). An artefact that could not be deleted is logged
+    (graph_lifecycle.delete_workspace_graph, which platform_delete_knowledge_graph calls too)."""
+    from modules.knowledge.graph_lifecycle import delete_workspace_graph
+    await delete_workspace_graph(ctx.workspace_id)
     return {"success": True, "message": "Graph deleted"}
 
 
