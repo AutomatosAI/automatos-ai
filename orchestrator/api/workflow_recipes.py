@@ -1409,7 +1409,7 @@ def _submit_recipe_clone(
         inputs=workspace_recipe.inputs,
         outputs=workspace_recipe.outputs,
         execution_config=workspace_recipe.execution_config,
-        schedule_config=workspace_recipe.schedule_config,
+        schedule_config=None,  # a listing carries no trigger address, signing secret or schedule
         recommended_agents=workspace_recipe.recommended_agents,
         required_tools=workspace_recipe.required_tools,
         preview_image=workspace_recipe.preview_image,
@@ -1568,7 +1568,7 @@ def _clone_recipe_row(db: Session, ctx: RequestContext, marketplace_recipe, reci
         inputs=marketplace_recipe.inputs,
         outputs=marketplace_recipe.outputs,
         execution_config=marketplace_recipe.execution_config,
-        schedule_config=marketplace_recipe.schedule_config,
+        schedule_config=None,  # an install starts with no trigger or schedule of its own
         recommended_agents=marketplace_recipe.recommended_agents,
         required_tools=marketplace_recipe.required_tools,
         preview_image=marketplace_recipe.preview_image,
