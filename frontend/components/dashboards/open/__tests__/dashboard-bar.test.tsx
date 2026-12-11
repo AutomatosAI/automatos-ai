@@ -1,13 +1,21 @@
 /**
  * PRD-300 US-212 — the bar of a dashboard that reads no connected app: its time line says it is live, read as the
- * page opens, and a manager gets no Refresh, only the other controls. A dashboard made by a person says nothing
- * about Auto, and one described by no sentence has no "Described as".
+ * page opens, and a manager gets no Refresh, only the other controls. A dashboard made by a person names them and
+ * says nothing about Auto, and one described by no sentence has no "Described as".
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 
 import { RECORD } from '@/lib/dashboards/__tests__/fixtures'
-import { DESCRIBED_AS, LIVE_LINE, MADE_BY_AUTO, MANAGERS_ONLY, MORE_FOR_DASHBOARD, REFRESH } from '@/lib/dashboards/labels'
+import {
+  DESCRIBED_AS,
+  LIVE_LINE,
+  MADE_BY_AUTO,
+  MANAGERS_ONLY,
+  MORE_FOR_DASHBOARD,
+  REFRESH,
+  madeByPerson,
+} from '@/lib/dashboards/labels'
 
 import { DashboardBar, type DashboardBarProps } from '../dashboard-bar'
 import type { RefreshControl } from '../use-refresh-control'
@@ -41,8 +49,9 @@ describe('the bar of a live dashboard', () => {
     expect(within(bar).getByRole('button', { name: MANAGERS_ONLY })).toBeInTheDocument()
   })
 
-  it('says nothing about Auto or a sentence it was not described with', () => {
+  it('names the person who made it, and says nothing about Auto or a sentence it was not described with', () => {
     render(<DashboardBar {...props()} />)
+    expect(screen.getByTestId('bar-made-by')).toHaveTextContent(madeByPerson('Ana'))
     expect(screen.queryByText(MADE_BY_AUTO)).toBeNull()
     expect(screen.queryByText(DESCRIBED_AS)).toBeNull()
   })

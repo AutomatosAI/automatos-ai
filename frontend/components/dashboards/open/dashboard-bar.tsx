@@ -2,7 +2,7 @@
 
 /**
  * PRD-300 §5.13 (US-212) — the bar above an open dashboard, in the family of a described page's bar (rounded-xl,
- * bordered card, 12 by 16): "Made by Auto" where it was; who can see it; when it was refreshed ("Refreshed 2 min
+ * bordered card, 12 by 16): who made it ("Made by Auto", or the person's name where the server gives it); who can see it; when it was refreshed ("Refreshed 2 min
  * ago", or "Live: read as the page opens" for a dashboard with no source from a connected app); the actions; and
  * "Described as" with the sentence. While Refresh cannot be pressed, the line under the bar says when it can.
  *
@@ -12,7 +12,15 @@
 import { useId } from 'react'
 import { ChevronDown, Clock } from 'lucide-react'
 
-import { DESCRIBED_AS, LIVE_LINE, MADE_BY_AUTO, NOT_REFRESHED_YET, refreshAgainIn, refreshedAgo } from '@/lib/dashboards/labels'
+import {
+  DESCRIBED_AS,
+  LIVE_LINE,
+  MADE_BY_AUTO,
+  NOT_REFRESHED_YET,
+  madeByPerson,
+  refreshAgainIn,
+  refreshedAgo,
+} from '@/lib/dashboards/labels'
 import { relativeTime } from '@/lib/dashboards/format'
 import type { DashboardRecord } from '@/lib/dashboards/types'
 
@@ -58,6 +66,12 @@ function Audience({ dashboard, manager, workspace, onWhoCanSee }: Pick<Dashboard
   )
 }
 
+function MadeBy({ dashboard }: { dashboard: DashboardRecord }) {
+  if (dashboard.made_by_auto) return <OutlineChip>{MADE_BY_AUTO}</OutlineChip>
+  if (dashboard.created_by_name === null) return null
+  return <span data-testid="bar-made-by">{madeByPerson(dashboard.created_by_name)}</span>
+}
+
 function RefreshedLine({ stored, refreshedAt }: { stored: boolean; refreshedAt: string | null }) {
   const words = !stored ? LIVE_LINE : refreshedAt === null ? NOT_REFRESHED_YET : refreshedAgo(relativeTime(refreshedAt, new Date()))
   return (
@@ -88,7 +102,7 @@ export function DashboardBar(props: DashboardBarProps) {
     <section aria-label={dashboard.title} className="flex flex-col gap-2.5 rounded-xl border border-border bg-card px-4 py-3" data-testid="dashboard-bar">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[12.5px] text-muted-foreground">
-          {dashboard.made_by_auto && <OutlineChip>{MADE_BY_AUTO}</OutlineChip>}
+          <MadeBy dashboard={dashboard} />
           <Audience {...props} />
           {shown && <RefreshedLine stored={stored} refreshedAt={refreshedAt} />}
         </div>

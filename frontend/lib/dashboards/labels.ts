@@ -495,6 +495,10 @@ export function savedEveryone(workspace: string): string {
 export function dashboardDeleted(title: string): string {
   return `${title} was deleted.`
 }
+/** Who made a dashboard a person made, in its bar: "Made by Ana". A dashboard Auto made says "Made by Auto". */
+export function madeByPerson(name: string): string {
+  return `Made by ${name}`
+}
 export const NOTHING_SHOWN_YET = 'Nothing is shown on this dashboard yet.'
 export const NOTHING_SHOWN_LINE =
   'Its first version is waiting for another manager to approve it. Until then only owners and admins see it listed, and nobody else can open it.'
