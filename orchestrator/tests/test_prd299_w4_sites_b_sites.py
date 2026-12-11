@@ -332,3 +332,19 @@ def test_the_card_names_the_site_and_what_the_call_does(shop):
         assert site_targets(s, UUID(shop.ws), {"type": "custom", "display_name": "Off"}, CREATE) == []
     finally:
         s.close()
+
+
+def test_the_approval_reads_the_site_through_the_shared_card_namer(shop):
+    """An approval's subject comes from ``resolve_targets``, which asks every category's namer in turn: the
+    Site is the one thing it names for these two calls, and nothing is reported missing."""
+    from modules.tools.execution.subject_targets import named_subject, resolve_targets
+
+    def asked(ws, action, params):
+        return _on_a_keys_turn(shop, lambda s: resolve_targets(s, UUID(ws), params, action))
+
+    found, missing = asked(shop.bare, CREATE, {"type": "custom", "display_name": "Bare Shop"})
+    assert missing == [] and [t.param for t in found] == ["display_name"]
+    assert named_subject(found).startswith(" on 'Bare Shop' (new custom Site")
+    found, missing = asked(shop.ws, UPDATE, {"site_id": shop.ids["first"], "display_name": "Acme Renamed"})
+    assert missing == [] and [(t.param, t.ident) for t in found] == [("site_id", shop.ids["first"])]
+    assert named_subject(found).startswith(" on 'Acme Doors' (shopify Site")
