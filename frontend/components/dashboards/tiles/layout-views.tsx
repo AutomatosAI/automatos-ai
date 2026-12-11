@@ -9,7 +9,9 @@
  *
  * PRD-300 US-221: on a module's page (the surface's `look`, ./surface-context.tsx) the same four views keep the look a
  * module's page always had: `Stack` gap 24, `Columns` one under another and side by side from the window's `md`
- * width (not the measured one), the page's own heading and paragraph styles.
+ * width (not the measured one), the page's own heading and paragraph styles. Space between parts is a flex or grid
+ * gap, never a margin on the children: each child is the renderer's own element, drawn with `display: contents`, which
+ * has no box for a margin to move.
  */
 import { Fragment, type ReactNode } from 'react'
 
@@ -51,7 +53,7 @@ function Children({ ids, buildChild }: { ids: readonly string[]; buildChild: Bui
 export function StackView({ ids, buildChild }: { ids: readonly string[]; buildChild: BuildChild }) {
   const { look } = useSurfaceFacts()
   return (
-    <div className={look === 'module' ? 'space-y-6' : 'flex flex-col gap-4'}>
+    <div className={look === 'module' ? 'flex flex-col gap-6' : 'flex flex-col gap-4'}>
       <Children ids={ids} buildChild={buildChild} />
     </div>
   )

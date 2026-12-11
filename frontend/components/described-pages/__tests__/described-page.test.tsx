@@ -205,7 +205,9 @@ describe('a drawn page', () => {
     expect(heading).toHaveClass('text-lg', 'font-semibold', 'text-foreground')
     expect(screen.getByTestId('dp-title')).toContainElement(heading)
     expect(within(screen.getByTestId('dp-words')).getByText(/Line one/)).toHaveClass('whitespace-pre-line', 'text-sm', 'text-muted-foreground')
-    expect(screen.getByTestId('dp-root').firstElementChild).toHaveClass('space-y-6')
+    // A gap, not space-y: each part sits in the renderer's own element, drawn with display: contents, which a margin
+    // cannot move.
+    expect(screen.getByTestId('dp-root').firstElementChild).toHaveClass('flex', 'flex-col', 'gap-6')
   })
 
   it('draws a row side by side from the window’s md width, as a module page always did', async () => {
