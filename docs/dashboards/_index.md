@@ -37,12 +37,18 @@
 - [orchestrator/modules/tools/formatting/dashboard_draft.py](../../orchestrator/modules/tools/formatting/dashboard_draft.py)
 - [orchestrator/services/core_menu/entries.py](../../orchestrator/services/core_menu/entries.py)
 - [orchestrator/contracts/a2ui-pages-catalogue.json](../../orchestrator/contracts/a2ui-pages-catalogue.json)
+- [frontend/app/dashboards/](../../frontend/app/dashboards/)
+- [frontend/components/dashboards/](../../frontend/components/dashboards/)
+- [frontend/components/a2ui/page-surface.tsx](../../frontend/components/a2ui/page-surface.tsx)
+- [frontend/lib/a2ui/catalog.ts](../../frontend/lib/a2ui/catalog.ts)
+- [frontend/lib/a2ui/implementations.tsx](../../frontend/lib/a2ui/implementations.tsx)
+- [frontend/lib/dashboards/](../../frontend/lib/dashboards/)
 
 </details>
 
 A **dashboard** is a page a workspace keeps for itself: a few figures, charts and tables about the workspace and the apps it has connected. A person says what they want to see, Auto composes the page from a fixed catalogue of components, and **feeds** fill it: core's own numbers, a module's records, and read-only actions of connected apps run on a timer. No model runs when a dashboard is opened, and no value from a connected app reaches a model.
 
-The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes the server side of its Waves 1 and 2.
+The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes its Waves 1 and 2: the server side, and the screens in Studio that draw and change a dashboard.
 
 ## What works today, and what does not
 
@@ -52,7 +58,8 @@ The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes
 | Works | Tool feeds run on a timer and keep their shaped data. Core's numbers and module records are read when a dashboard is opened, as the person who opens it. |
 | Works | Auto lists what a feed can read, tries a feed, reads a dashboard, hands the person a draft and saves one (see [What Auto can do](#what-auto-can-do)). |
 | Works | A manager reads a draft with its figures without storing it, picks a starting point, opens one version of the history and goes back to a replaced one. Core serves the Dashboards menu entry while the switch is on. |
-| Not yet | The Dashboards page and its tiles in Studio are Wave 2's screens, built apart from the server side described here. A module's pages still use `automatos-page/v1` (see [Module host](../module-host/_index.md#described-pages)). Automatos Go does not draw a dashboard (Wave 3). A tool feed runs only a Composio action: a feed over an in-boundary connector (an MCP server or a partner pack) is not built. |
+| Works | Studio draws a dashboard in the browser with the A2UI project's React renderer and core's catalogue. The Dashboards page lists them; a manager describes a new one to Auto, changes one by saying or by hand, reads its history, compares two versions, approves or refuses a change and goes back to an earlier version (see [The screens](#the-screens)). |
+| Not yet | A module's pages still use `automatos-page/v1` (see [Module host](../module-host/_index.md#described-pages)). Automatos Go does not draw a dashboard (Wave 3). A tool feed runs only a Composio action: a feed over an in-boundary connector (an MCP server or a partner pack) is not built. |
 
 Everything is off by default. While `DASHBOARDS_ENABLED` is off, every `/api/dashboards` route answers 404, the timer does nothing, Auto is not offered the five tools, the menu does not hold Dashboards, and `GET /api/workspaces/current` answers `"dashboards": false`.
 
@@ -291,6 +298,49 @@ Five platform tools (`actions_dashboards.py`), used in this order:
 - **Auto hands over a draft; the person saves.** Auto composes, tries each feed, then calls `platform_draft_dashboard`. `platform_save_dashboard` is for when the person says to save, or where their screen cannot show a draft (a call or a channel).
 - `platform_save_dashboard` asks for a confirmation, is refused on a how-to question, and is refused in a room (a saved dashboard's tool feeds run later). `platform_draft_dashboard` is refused on a how-to question and in a room as the save is. The other three may run in a room's live turn, judged on the person who asked.
 - While `DASHBOARDS_ENABLED` is off the five tools are not offered (`available`), and a call of one is refused with a sentence.
+
+
+## The screens
+
+Every screen calls the routes above through the app's one API client, and only a person's own browser draws the figures: nothing a screen draws is sent to Auto.
+
+### The Dashboards page
+
+`/dashboards` lists the dashboards the person may open, as cards: the title, the sentence it was described with, "Made by Auto" where Auto made it, who can see it and when it changed. A manager's cards also say when a dashboard waits: "Waiting for approval" for one never shown yet, "A change is waiting for approval" for a shown one. Anyone else gets the same cards with neither, and no way to make or change one.
+
+A manager also gets the box "What do you want to see?". Build (or Enter) sends the sentence to Auto in a chat; one line says what Auto is doing, with placeholder tiles under it. The draft Auto hands back (`platform_draft_dashboard`) takes the place of the list: a band with Discard and "Save this dashboard", a slim box that continues the same chat, Auto's closing words, and the draft's tiles with their figures. When no draft comes back, Auto's words are shown with the line that no draft was made.
+
+On a manager's first visit, with no dashboard yet, the starting points (`GET /api/dashboards/starters`) stand where the list would be. One press opens a starting point's document as a draft, or hands its sentence to Auto, and saves nothing. A starting point that needs an app that is not connected says so and offers "Connect" with the app's name, which opens that app's page in Tools. With nothing connected, only the starting points that need no app are offered.
+
+A dashboard Auto drafts in an ordinary chat comes as a card under the reply, "Dashboard draft", with "Open the draft". It is drawn for a manager only, and holds no figure.
+
+`/dashboards/components` shows every component a dashboard may hold, with sample content and each state a tile can be in, for a person who makes themes. Like `/dashboards`, it is the app's normal not-found while the workspace has dashboards off.
+
+### The draft
+
+A draft is held in the browser, for the workspace, until it is saved or discarded: it survives moving between the app's pages, and closing or reloading the tab while one is held asks first. It is never stored on the server. Its figures come from `POST /api/dashboards/draft`, so each of its tool feeds counts as a trial. Saving a new one makes the dashboard (`POST /api/dashboards`, marked as made by Auto when Auto drafted it); saving a change to an open one saves a version (`PUT /api/dashboards/{id}/version`) with an optional note. Either way the screen says whether the version is shown now or waits for another manager, and a refusal is the server's sentence, with the draft kept.
+
+### An open dashboard
+
+`/dashboards/{id}` draws the title, the bar and the tiles. An id the server answers 404 for is the app's normal not-found. The bar says who made it, who can see it, and when it was refreshed, or that it is read as the page opens when it has no source from a connected app; under it is the sentence it was described with. The figures are read again every minute while the page is open (`GET /api/dashboards/{id}/data`). A manager whose dashboard's first version still waits sees that nothing is shown yet.
+
+A manager's bar also has Refresh (for a dashboard with a source from a connected app; then not pressable for the seconds the server gives), "Change this dashboard", History, and More, which holds who can see it and Delete, after its confirmation. Anyone else gets the words and no control.
+
+Each tile has a menu. "How this is made" opens a sheet: the tile's label, its source, what it asks for and what it shows (the server's `describe`), how often it refreshes, who can see it, who made it, and the line that the figure comes straight from its source and no AI model reads it. A manager's menu also has Change, which opens a panel at the side for changing that tile by saying, and Remove. A tile whose source is not plainly working says so in a sentence, with at most one action for a manager (Refresh, Open Tools or Connect the app).
+
+**Changing by saying.** A manager's open dashboard has the box "What should change?". The sentence goes to Auto with the dashboard's title and id (and the tile's label, from the panel), never a figure. The change that comes back, or a tile removed from its menu, is drawn in place of the shown version as an unsaved change: the band ("Draft. Nothing is saved yet.", Discard, "Save this version") and each part that differs marked "Changed, not saved".
+
+**Changing by hand.** "Change this dashboard" opens the editor beside the dashboard (at the bottom on a narrow screen). It starts from the change held for this dashboard, else from the shown version. It lists every part in order, a row with its tiles under it, each with Move up, Move down and Remove. A heading or a paragraph opens its words; a tile opens its label, a chart's kind (Bars, Lines, Area, Parts of a whole), a figure's direction that is good (Up, Down, Neither), a table's rows shown, and, for a source from a connected app, how often it refreshes, with how many tiles share that source. "Add to this dashboard" adds a heading, a paragraph or a row of two, three or four. A tile's source is never changed by hand: the editor says what the tile shows, in the server's words, and "Say it to Auto" opens the panel for that tile. An edit that cannot be made is refused with a sentence and changes nothing. From the first change the page draws the dashboard as changed, with the figures it already has (the draft route is not asked), the changed parts marked and the open part outlined. "Save this version" saves it with an optional note and, where approval is on, says another manager must approve it. Cancel drops the change, after asking when something was changed.
+
+**A change that waits.** Where approval is on, the manager who saved a change sees that it waits, with its note and Compare. A manager the read says may approve it (`can_approve`) sees the note, who saved it and when, Compare, Refuse and Approve; the screen then says the outcome. Anyone else sees no notice. A dashboard with nothing shown yet gets the same notices.
+
+**History.** History opens a sheet with every version, newest first: its number (the oldest is 1), its state, who saved it ("You" for the person reading), when, and its note. Compare is on the version that waits and on the version shown now when one was shown before it, the two comparisons the compare route answers. "Show this version again" is on a version the history marks as one that can be (`can_restore`), and asks first; the version is saved as a new version, with the same two outcomes as any save.
+
+**What changed.** A comparison names both versions ("Version 4, waiting for approval, against version 3, shown now.") and says the changes under Sources, Changed, Added and Removed, "Nothing." under each group with none. "Show the two versions" draws each version's document from the one-version route. A stored version holds no figures, so its tiles show how it is laid out, not what it shows.
+
+### How the browser draws a dashboard
+
+A dashboard is drawn by the A2UI project's React renderer, `@a2ui/react` 0.17.0 (`components/a2ui/page-surface.tsx`). It is given the read's `messages` once and each `/data` message as it comes, as an `updateDataModel` for the same surface. The catalogue is core's: its id, A2UI protocol 1.0, a React implementation for each component (`lib/a2ui/implementations.tsx`) and no functions, so a page that calls one is refused and nothing in a page runs (`lib/a2ui/catalog.ts`). A frontend test holds the catalogue to `orchestrator/contracts/a2ui-pages-catalogue.json`. The library checks each message strictly (no unknown component, no missing root, no orphan, no dangling child); a message it refuses is never half drawn, and the page shows one sentence instead. The renderer needs a DOM, so it is loaded in the browser only, and a server render draws no tile.
 
 ## The menu, the page and its route
 
