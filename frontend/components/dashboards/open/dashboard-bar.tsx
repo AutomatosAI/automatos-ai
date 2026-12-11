@@ -10,10 +10,13 @@
  * dialog; their actions are in `BarActions`, the one place a control is added to the bar.
  */
 import { useId } from 'react'
-import { ChevronDown, Clock } from 'lucide-react'
+import { ChevronDown, Clock, History, Pencil } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
 import {
+  CHANGE_THIS_DASHBOARD,
   DESCRIBED_AS,
+  HISTORY,
   LIVE_LINE,
   MADE_BY_AUTO,
   NOT_REFRESHED_YET,
@@ -26,6 +29,7 @@ import type { DashboardRecord } from '@/lib/dashboards/types'
 
 import { AudienceIcon, audienceWords } from '../page/audience'
 import { OutlineChip } from '../page/chips'
+import { BAR_BUTTON, BAR_ICON } from './bar-button'
 import { MoreMenu } from './more-menu'
 import { RefreshButton } from './refresh-button'
 import type { RefreshControl } from './use-refresh-control'
@@ -42,6 +46,10 @@ export interface DashboardBarProps {
   readonly control: RefreshControl
   readonly onWhoCanSee: () => void
   readonly onDelete: () => void
+  /** Opens the editor; none while there is nothing to change (no version shown and no change held). */
+  readonly onChangeDashboard?: () => void
+  /** Opens the history. */
+  readonly onHistory?: () => void
 }
 
 const OUTLINE_CHIP_BUTTON =
@@ -86,10 +94,24 @@ function RefreshedLine({ stored, refreshedAt }: { stored: boolean; refreshedAt: 
  * A manager's actions, in order. Refresh only for a shown dashboard that reads a connected app. Every other control
  * of the bar ("Change this dashboard", "History") is added here, between Refresh and More, in that order.
  */
-function BarActions({ stored, shown, control, againId, onWhoCanSee, onDelete }: Pick<DashboardBarProps, 'stored' | 'shown' | 'control' | 'onWhoCanSee' | 'onDelete'> & { againId: string }) {
+type BarActionsProps = Pick<DashboardBarProps, 'stored' | 'shown' | 'control' | 'onWhoCanSee' | 'onDelete' | 'onChangeDashboard' | 'onHistory'>
+
+function BarActions({ stored, shown, control, againId, onWhoCanSee, onDelete, onChangeDashboard, onHistory }: BarActionsProps & { againId: string }) {
   return (
     <div className="ml-auto flex flex-wrap gap-2" data-testid="bar-actions">
       {shown && stored && <RefreshButton control={control} againId={againId} />}
+      {onChangeDashboard && (
+        <Button type="button" size="sm" className={BAR_BUTTON} onClick={onChangeDashboard}>
+          <Pencil aria-hidden className={BAR_ICON} />
+          {CHANGE_THIS_DASHBOARD}
+        </Button>
+      )}
+      {onHistory && (
+        <Button type="button" size="sm" variant="outline" className={BAR_BUTTON} onClick={onHistory}>
+          <History aria-hidden className={BAR_ICON} />
+          {HISTORY}
+        </Button>
+      )}
       <MoreMenu onWhoCanSee={onWhoCanSee} onDelete={onDelete} />
     </div>
   )

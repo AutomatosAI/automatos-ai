@@ -10,6 +10,8 @@
  * is shown yet, and the page says so. For a manager, the tiles are drawn inside "changing by saying"
  * (../draft/change-by-saying.tsx: the box "What should change?" under the bar, the panel a tile's "Change" opens, and
  * an unsaved change drawn in place of the shown version); the notices of a waiting change go between the bar and it.
+ * The bar's "Change this dashboard" and "History", the editor, the notices, the history and a comparison are the
+ * manager's tools (../edit/managed-dashboard.tsx); a tile's menu "Remove" removes it as an unsaved change.
  */
 import { useMemo, useState } from 'react'
 import { notFound, useRouter } from 'next/navigation'
@@ -28,7 +30,8 @@ import { statusOf } from '@/lib/dashboards/requests'
 import type { DashboardAnswer } from '@/lib/dashboards/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
-import { ChangeBySaying } from '../draft/change-by-saying'
+import { ManagedDashboard } from '../edit/managed-dashboard'
+import { useDashboardTools } from '../edit/use-dashboard-tools'
 import { DASHBOARDS_HREF } from '../page/hrefs'
 import { AudienceDialog } from './audience-dialog'
 import { DashboardBar } from './dashboard-bar'
@@ -66,6 +69,7 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
   const refreshedAt = data.data?.refreshed_at ?? answer.refreshed_at
   const control = useRefreshControl(id, refreshedAt, data.refetch)
   const canAsk = stored && !control.locked && !control.asking
+  const tools = useDashboardTools(answer)
 
   const tile = useMemo<TileContextValue>(
     () => ({
@@ -100,10 +104,12 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
           control={control}
           onWhoCanSee={() => setDialog('audience')}
           onDelete={() => setDialog('delete')}
+          onChangeDashboard={tools.startEditing}
+          onHistory={() => tools.setHistory(true)}
         />
       </div>
       {manager ? (
-        <ChangeBySaying answer={answer} data={data.data} tile={tile} renderShown={shownWith} />
+        <ManagedDashboard answer={answer} data={data.data} tile={tile} renderShown={shownWith} tools={tools} />
       ) : (
         shownWith(tile)
       )}

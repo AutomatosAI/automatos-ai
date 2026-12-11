@@ -25,6 +25,8 @@ export {
   REMOVE,
   SAVE_VERSION,
   WAITING_BY_YOU,
+  ADD_BUTTON,
+  ADD_PLACEHOLDER,
   ADD_HEADING,
   ADD_TEXT,
   NEW_HEADING_TEXT,
@@ -183,7 +185,7 @@ export const SOMEONE = 'Someone'
 
 // ===== Changing by hand (Part 5) =====
 export const EDITOR_TITLE = 'Change this dashboard'
-export const EDITOR_HINT = 'Nothing is saved until you save this version. What a tile shows is changed by saying it to Auto.'
+export const EDITOR_HINT = 'You are changing how this dashboard is laid out. Nothing is saved until you save this version.'
 export const ADD_TO_DASHBOARD = 'Add to this dashboard'
 export function addRow(tiles: number): string {
   return `A row of ${['', 'one', 'two', 'three', 'four'][tiles] ?? tiles}`
@@ -191,18 +193,18 @@ export function addRow(tiles: number): string {
 export const LABEL_FIELD = 'Label'
 export const CHART_KIND_FIELD = 'Kind of chart'
 export const TABLE_LIMIT_FIELD = 'Rows shown'
-export const GOOD_FIELD = 'Which way is good'
+export const GOOD_FIELD = 'Which direction is good'
 export const EVERY_FIELD = 'How often it refreshes'
 export const NEW_TILE_LABEL = 'New tile'
 export const CHART_KIND_WORDS: Readonly<Record<ChartKind, string>> = {
   bar: 'Bars',
-  line: 'A line',
-  area: 'An area',
+  line: 'Lines',
+  area: 'Area',
   parts: 'Parts of a whole',
 }
 export const GOOD_WORDS: Readonly<Record<GoodDirection, string>> = {
-  up: 'More is good',
-  down: 'Fewer is good',
+  up: 'Up',
+  down: 'Down',
   none: 'Neither',
 }
 export const PART_WORDS: Readonly<Record<DashboardComponentName, string>> = {
@@ -244,7 +246,7 @@ export const TEXT_LENGTH = 'A paragraph has 1 to 2,000 characters.'
 export const VERSION_STATUS_WORDS: Readonly<Record<VersionStatus, string>> = {
   shown: 'Shown now',
   replaced: 'Shown before',
-  waiting: 'Waiting',
+  waiting: 'Waiting for approval',
   refused: 'Refused',
   withdrawn: 'Withdrawn',
 }
@@ -549,3 +551,110 @@ export function tileLine(parts: readonly string[]): string {
 export const HELD_ELSEWHERE = 'A draft you have not saved is waiting.'
 export const OPEN_THE_DRAFT = 'Open the draft'
 export const DRAFT_CARD_LABEL = 'Dashboard draft'
+
+// ===== Changing by hand, drawn (components/dashboards/edit/) =====
+/** A row's name in the editor's list: "Row 2". */
+export function rowName(index: number): string {
+  return `Row ${index}`
+}
+/** A row's kind in the editor's list: "a row of four". */
+export function rowOf(tiles: number): string {
+  return `a row of ${['', 'one', 'two', 'three', 'four'][tiles] ?? tiles}`
+}
+/** A part's kind in the editor's list, by its catalogue name (the frame's words). */
+export const PART_KIND_WORDS: Readonly<Record<'Heading' | 'Text' | 'Stat' | 'Chart' | 'Table', string>> = {
+  Heading: 'Heading',
+  Text: 'Text',
+  Stat: 'Stat',
+  Chart: 'Chart',
+  Table: 'Table',
+}
+export const WORDS_FIELD = 'Words'
+export const WHAT_IT_SHOWS = 'What it shows:'
+export const SAY_IT_TO_AUTO_LINE = 'To change what a tile shows or where it comes from, say it to Auto.'
+export const SAY_IT_TO_AUTO = 'Say it to Auto'
+/** Under "How often it refreshes": how many tiles share the source, since changing it changes it for all of them. */
+export function sharedBy(tiles: number, what: string): string {
+  return tiles <= 1 ? `Only this tile uses ${what}.` : `Shared by ${tiles} tiles that use ${what}. Changing it changes it for all of them.`
+}
+/** A choice of how often a source refreshes: "Hourly", "Every 5 minutes". */
+export function everyChoice(every: string): string {
+  return `${every.charAt(0).toUpperCase()}${every.slice(1)}`
+}
+/** A choice of how many rows a table shows. */
+export function rowsChoice(rows: number): string {
+  return rows === 1 ? '1 row' : `${rows} rows`
+}
+export const DROP_CHANGE_TITLE = 'Drop this change?'
+export const DROP_CHANGE_LINE = 'Nothing you changed here is saved. The dashboard stays as it is.'
+export const KEEP_CHANGING = 'Keep changing'
+export const DROP_CHANGE = 'Drop the change'
+
+// ===== History, compare and approval, drawn (components/dashboards/history/) =====
+/** Under "History": "Orders this week · newest first". */
+export function historyLede(title: string): string {
+  return `${title}${SOURCE_SEPARATOR}newest first`
+}
+/** A version's number in the history: "Version 4". */
+export function versionNumber(number: number): string {
+  return `Version ${number}`
+}
+export const YOU = 'You'
+export const LOADING_HISTORY = 'Loading the history'
+export const NO_VERSIONS = 'This dashboard has no versions yet.'
+/** The waiting version's line for the manager who may approve it: "Note: By week · saved by Ana, today at 15:10". */
+export function waitingFacts(note: string | null, who: string | null, when: string): string {
+  const saved = who === null ? `saved ${when}` : `saved by ${who}, ${when}`
+  return note === null ? `${saved.charAt(0).toUpperCase()}${saved.slice(1)}` : `Note: ${note}${SOURCE_SEPARATOR}${saved}`
+}
+export const APPROVED_OUTCOME = 'Approved. Everyone who can see this dashboard sees this version now.'
+export const REFUSED_OUTCOME = 'Refused. The dashboard stays as it was.'
+/** One side of a comparison: "Version 4, waiting for approval". */
+export function sideWords(number: number | null, status: string): string {
+  return number === null ? status : `Version ${number}, ${status.toLowerCase()}`
+}
+export const NOTHING_SHOWN_SIDE = 'Nothing shown'
+/** Under "What changed": "Version 4, waiting for approval, against version 3, shown now." */
+export function compareLede(right: string, left: string): string {
+  return `${right}, against ${left.charAt(0).toLowerCase()}${left.slice(1)}.`
+}
+export const GROUP_SOURCES = 'Sources'
+export const GROUP_CHANGED = 'Changed'
+export const GROUP_ADDED = 'Added'
+export const GROUP_REMOVED = 'Removed'
+export const NOTHING_IN_GROUP = 'Nothing.'
+/** How a part is named in a comparison: "“Orders this week”, a figure". */
+export function partNamed(name: string, kind: string): string {
+  return `“${name}”, ${kind.charAt(0).toLowerCase()}${kind.slice(1)}`
+}
+/** A part that changed: "“Orders this week”, a figure: its label and which direction is good changed." */
+export function partChanged(named: string, what: string): string {
+  return `${named}: its ${what} changed.`
+}
+/** A part added or removed: "“Payouts”, a figure." */
+export function partListed(named: string): string {
+  return `${named}.`
+}
+/** A source that changed: "Where “Orders this week” gets its figures changed." */
+export function sourceChangedFor(tiles: string): string {
+  return `Where ${tiles} gets its figures changed.`
+}
+export const SOURCES_CHANGED = 'Where the figures come from changed.'
+/** A source whose refresh time alone changed: "How often “Orders this week” refreshes changed." */
+export function refreshChangedFor(tiles: string): string {
+  return `How often ${tiles} refreshes changed.`
+}
+/** The words for a part's settings in a comparison; any other is "how it shows its figures". */
+export const SETTING_WORDS: Readonly<Record<string, string>> = {
+  label: 'label',
+  text: 'words',
+  kind: 'kind of chart',
+  good: 'direction that is good',
+  limit: 'number of rows shown',
+  children: 'order of its parts',
+}
+export const OTHER_SETTINGS = 'how it shows its figures'
+export const NOTHING_BEFORE = 'Nothing was shown before.'
+export const LOADING_VERSION = 'Loading the version'
+/** The confirmation's line where a version waits for approval like any other. */
+export const RESTORE_WAITS = 'Where approval is on, it waits for another manager like any other change.'

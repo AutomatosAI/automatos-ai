@@ -7,6 +7,9 @@
  * marked selected). The change that comes back is drawn in place of the shown version through `UnsavedChangeView`
  * (the band, the parts that differ marked "Changed, not saved", Save this version, Discard).
  *
+ * A tile's menu "Remove" takes the tile out by Data's edit, as an unsaved change, as the panel's Remove does.
+ * `initialPanelId` opens the panel for that tile as the view mounts (the editor's "Say it to Auto").
+ *
  * Anyone who is not a manager gets the shown version and nothing else. `renderShown` draws the shown version with the
  * tile context it is given (the open page's surface, or its "nothing shown yet").
  */
@@ -32,6 +35,8 @@ export interface ChangeBySayingProps {
   readonly data: DashboardData | undefined
   readonly tile: TileContextValue
   readonly renderShown: (tile: TileContextValue) => ReactNode
+  /** The tile whose panel is open as the view mounts, or none. */
+  readonly initialPanelId?: string | null
 }
 
 /** The tile the panel is about: on the shown version with its latest state, else on the change held. */
@@ -56,9 +61,13 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
   const { answer, tile, renderShown } = props
   const changes = useDashboardChanges(answer)
   const [sentence, setSentence] = useState('')
-  const [panelId, setPanelId] = useState<string | null>(null)
+  const [panelId, setPanelId] = useState<string | null>(props.initialPanelId ?? null)
   useUnloadGuard(changes.held !== null)
-  const withChange = useMemo<TileContextValue>(() => ({ ...tile, selectedId: panelId, onChangeTile: setPanelId }), [tile, panelId])
+  const { remove } = changes
+  const withChange = useMemo<TileContextValue>(
+    () => ({ ...tile, selectedId: panelId, onChangeTile: setPanelId, onRemoveTile: remove }),
+    [tile, panelId, remove],
+  )
   const facts = panelFacts(props, changes, panelId)
   const send = (text: string) =>
     void changes.send(text, null).then((kind) => {
