@@ -2,8 +2,10 @@
 
 ``list_approvals`` and ``get_approval`` are the route's own tools (``route_tools``), not platform actions.
 They read the workspace's tool-call approvals (``approval_grants`` rows of subject ``tool_call`` and kind
-``approval``): the cards a confirmation, or a wait for a person, raised. Questions are not here, and neither
-is a Mission's plan, which is approved on the Mission and not through this table.
+``approval``): the cards a confirmation, or a wait for a person, raised. They also read the questions this
+key itself asked a person (``platform_ask_human``), so the key can read the answer; anyone else's question
+is not here (it holds a person's or an agent's words), and neither is a Mission's plan, which is approved
+on the Mission and not through this table.
 
 What a key reads of an approval (``key_view``):
 
@@ -16,6 +18,9 @@ What a key reads of an approval (``key_view``):
   the key's opens its words;
 - an approval raised in a room only as the room shows it to anyone but its asker (``SHOWN_TO_OTHERS``):
   never the room's words, its asker or its outcome.
+- a question this key asked: its own words and the choices it gave and, once a person answered, the
+  answer's words and when; never who answered. It reads ``pending`` while open, ``approved`` once
+  answered and ``denied`` when dismissed.
 
 Both are reads: each runs on a session of its own, closed off the loop, under the read-only mark
 (``core.read_only_call``), and no tool of the route grants, denies, answers or revokes anything (D3).
@@ -42,13 +47,15 @@ BAD_ID = "approval_id must be an approval's id, a whole number."
 NOT_FOUND = "There is no approval with that id in this key's workspace."
 
 LIST_DESCRIPTION = (
-    "List this workspace's approvals: the actions waiting for, or decided by, a person in Studio. Newest "
-    "first. status: pending (the default), approved, denied, expired, revoked or all; limit: 1 to 50 (20); "
-    "mine: only what this key asked. Reading is all this does: a person decides each one."
+    "List this workspace's approvals: the actions waiting for, or decided by, a person in Studio, and the "
+    "questions this key asked a person (answered reads as approved). Newest first. status: pending (the "
+    "default), approved, denied, expired, revoked or all; limit: 1 to 50 (20); mine: only what this key "
+    "asked. Reading is all this does: a person decides each one."
 )
 GET_DESCRIPTION = (
     "Read one approval by its approval_id: its state and, for one this key asked, its outcome once a person "
-    "has approved it. Reading is all this does: a person decides it in Studio."
+    "has approved it. A question this key asked reads the same way, with the person's answer once given. "
+    "Reading is all this does: a person decides it in Studio."
 )
 
 
@@ -112,13 +119,16 @@ async def _read(read: Callable[[Any], Any]) -> Any:
         await asyncio.shield(asyncio.to_thread(db.close))
 
 
-def _approvals(db: Any, workspace_id: Any) -> Any:
-    """The workspace's tool-call approvals, as a query."""
-    from core.models.approval_grants import KIND_APPROVAL, SUBJECT_TOOL_CALL, ApprovalGrant
+def _approvals(db: Any, caller: Any) -> Any:
+    """The workspace's tool-call approvals and the questions ``caller`` itself asked a person, as a query."""
+    from sqlalchemy import and_, or_
 
-    return db.query(ApprovalGrant).filter(ApprovalGrant.workspace_id == workspace_id,
-                                          ApprovalGrant.subject_type == SUBJECT_TOOL_CALL,
-                                          ApprovalGrant.kind == KIND_APPROVAL)
+    from core.models.approval_grants import KIND_APPROVAL, KIND_QUESTION, SUBJECT_TOOL_CALL, ApprovalGrant as G
+    from modules.tools.execution.key_asks import ASKED_BY
+
+    a_card = and_(G.subject_type == SUBJECT_TOOL_CALL, G.kind == KIND_APPROVAL)
+    its_own_question = and_(G.kind == KIND_QUESTION, G.details[ASKED_BY]["key"].astext == caller.principal)
+    return db.query(G).filter(G.workspace_id == caller.workspace_id, or_(a_card, its_own_question))
 
 
 def _listed(db: Any, caller: Any, status: str, limit: int, mine: bool) -> List[Dict[str, Any]]:
@@ -126,7 +136,7 @@ def _listed(db: Any, caller: Any, status: str, limit: int, mine: bool) -> List[D
     from modules.tools.execution.key_asks import ASKED_BY
     from services.mcp_server.approval_views import with_status
 
-    query = with_status(_approvals(db, caller.workspace_id), status, datetime.now(timezone.utc))
+    query = with_status(_approvals(db, caller), status, datetime.now(timezone.utc))
     if mine:
         query = query.filter(ApprovalGrant.details[ASKED_BY]["key"].astext == caller.principal)
     grants = query.order_by(ApprovalGrant.requested_at.desc(), ApprovalGrant.id.desc()).limit(limit).all()
@@ -136,7 +146,7 @@ def _listed(db: Any, caller: Any, status: str, limit: int, mine: bool) -> List[D
 def _one(db: Any, caller: Any, approval_id: int) -> Optional[Dict[str, Any]]:
     from core.models.approval_grants import ApprovalGrant
 
-    grant = _approvals(db, caller.workspace_id).filter(ApprovalGrant.id == approval_id).first()
+    grant = _approvals(db, caller).filter(ApprovalGrant.id == approval_id).first()
     return None if grant is None else _as_the_key_reads_them(db, caller, [grant])[0]
 
 

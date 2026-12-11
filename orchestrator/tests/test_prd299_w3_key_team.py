@@ -173,6 +173,19 @@ def test_the_card_names_the_member_by_name_and_role_never_their_email(team):
     assert "@example.invalid" not in reason
 
 
+def test_the_asking_key_reads_the_members_name_back_only_with_team_read(team):
+    from services.mcp_server.approval_views import PERSON_NOT_NAMED
+
+    for scopes, named in ((WRITE + ("approvals:read",), False), (WRITE + ("approvals:read", "team:read"), True)):
+        key = mint_server_key(team.new_session, team.ws, scopes)["key"]
+        asked = tool_json(_run(team, key, REMOVE, {"member_id": team.ids["editor"]}))
+        reply = call_tool(team.client, key, "get_approval", {"approval_id": asked["approval_id"]})
+        assert reply["isError"] is False, tool_text(reply)
+        subject = tool_json(reply)["approval"]["asked"]["subject"]
+        assert ("Ed Editor" in subject) is named
+        assert (subject == PERSON_NOT_NAMED) is (not named)
+
+
 def test_a_removal_the_rule_refuses_is_answered_in_its_sentence_and_nobody_is_asked(team):
     key = mint_server_key(team.new_session, team.ws, WRITE)["key"]
     cases = ((MEMBER_ID_REQUIRED, {}),

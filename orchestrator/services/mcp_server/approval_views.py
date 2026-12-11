@@ -9,6 +9,10 @@ person reads the card:
 - ``denied``: a person said no;
 - ``expired``: nobody decided in time (closed, or pending past its expiry);
 - ``revoked``: a yes a person took back.
+
+A question the key itself asked a person is kept in the same table and reads with the same words: open is
+``pending``, answered is ``approved``, dismissed is ``denied``. Its view says ``kind: question`` and gives
+the choices it offered and, once answered, the answer's words and when; never who answered.
 """
 from __future__ import annotations
 
@@ -21,6 +25,10 @@ KIND_API_KEY, KIND_AGENT, KIND_PERSON = "api_key", "agent", "person"
 CHAT_LANE = "chat"
 EXECUTED_RESULT = "executed_result"
 PERSON_KEYS = ("driving_user_id", "user_id")
+A_QUESTION = "question"  # the view's ``kind`` for a question the key asked; a card has no ``kind``
+# A card's subject can name a person. The key that asked reads it back only with the scope that reads people.
+SUBJECT_NAMES_A_PERSON = {"platform_remove_member": "team:read"}
+PERSON_NOT_NAMED = "A member of this workspace. This key holds no team:read, so the card's words are not given."
 
 
 def _filters(now: datetime) -> Dict[str, Callable[[Any], Any]]:
@@ -103,8 +111,9 @@ def asker_kind(grant: Any) -> str:
     return KIND_AGENT
 
 
-def _what_was_asked(grant: Any) -> Dict[str, Any]:
-    """The card's subject line and parameters, less the words that name the key that asked."""
+def _what_was_asked(grant: Any, caller: Any) -> Dict[str, Any]:
+    """The card's subject line and parameters, less the words that name the key that asked. A subject that
+    names a person is given only to a key holding the scope that reads people (``SUBJECT_NAMES_A_PERSON``)."""
     from modules.tools.execution.key_asks import ASKED_BY
 
     details = _details(grant)
@@ -113,6 +122,9 @@ def _what_was_asked(grant: Any) -> Dict[str, Any]:
     said = str(asker.get("said") or "")
     if said and subject.startswith(said):
         subject = subject[len(said):]
+    needs = SUBJECT_NAMES_A_PERSON.get(grant.tool_name or "")
+    if needs and needs not in tuple(getattr(caller, "scopes", ()) or ()):
+        subject = PERSON_NOT_NAMED
     params = details.get("params")
     return {"subject": subject, "params": dict(params) if isinstance(params, dict) else {}}
 
@@ -133,6 +145,19 @@ def _outcome(grant: Any) -> Optional[Dict[str, Any]]:
     return {**outcome, "message": _safe_error(result.get("error"))}
 
 
+def _its_question(grant: Any) -> Optional[Dict[str, Any]]:
+    """What a question adds to its asker's view: the choices it gave and the person's answer, once given
+    (its words and when, never who); None for a card that is not a question."""
+    from core.models.approval_grants import KIND_QUESTION
+
+    if getattr(grant, "kind", None) != KIND_QUESTION:
+        return None
+    answered = grant.answered_at is not None or bool(grant.answer_text)
+    answer = {"text": grant.answer_text, "answered_at": _iso(grant.answered_at)} if answered else None
+    options = grant.options if isinstance(grant.options, list) else []
+    return {"kind": A_QUESTION, "options": list(options), "answer": answer}
+
+
 def key_view(grant: Any, caller: Any, *, in_a_room: bool, now: datetime) -> Dict[str, Any]:
     """``grant`` as the key ``caller`` reads it (``approval_reads``' rules). A room's card shows what the room
     shows anyone but its asker, and no more."""
@@ -149,9 +174,9 @@ def key_view(grant: Any, caller: Any, *, in_a_room: bool, now: datetime) -> Dict
     yours = asking_key_of(grant) == caller.principal
     view = {**view, "asked_by": asker_kind(grant), "yours": yours}
     if yours:  # another caller's card can name a record this key may not read, so its words stay unread
-        view = {**view, "asked": _what_was_asked(grant), "outcome": _outcome(grant)}
+        view = {**view, "asked": _what_was_asked(grant, caller), "outcome": _outcome(grant), **(_its_question(grant) or {})}
     return view
 
 
-__all__ = ["ALL", "APPROVED", "DENIED", "EXPIRED", "PENDING", "REVOKED", "STATUSES", "asker_kind", "key_status",
-           "key_view", "with_status"]
+__all__ = ["ALL", "APPROVED", "DENIED", "EXPIRED", "PENDING", "PERSON_NOT_NAMED", "REVOKED", "STATUSES", "asker_kind",
+           "key_status", "key_view", "with_status"]

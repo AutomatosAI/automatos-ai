@@ -9,7 +9,10 @@ Through POST /api/v1/mcp, with real keys (``modules/tools/discovery/ask_key_writ
   cancelled, or past the question's bound, it is refused and nothing is asked or changed;
 - another workspace's card answers as one that does not exist, and is not changed;
 - a key has at most ``OPEN_QUESTIONS_PER_KEY`` questions waiting at once;
-- a key without governance:write is refused; an agent's question is unchanged.
+- a key without governance:write is refused; an agent's question is unchanged;
+- the key reads its own question through the approval reads, and the answer's words once a person gave
+  them, never who answered; another key of the workspace does not read it, and nobody's else's question
+  is listed to this key.
 
 The notice is recorded at ``NotificationDispatcher.dispatch`` (the bell) and ``channels.sender.send_to_channel``
 (the one point a message leaves the install).
@@ -39,7 +42,8 @@ from services.ticket_refs import NO_SUCH_NUMBER
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, tool_text
 from tests.helpers_prd299_w2_playbooks import no_redis
 
-ASKER = ("mcp:connect", "governance:write", "tasks:write")
+ASKER = ("mcp:connect", "governance:write", "tasks:write", "approvals:read")
+APPROVALS_ONLY = ("mcp:connect", "approvals:read")
 NO_TASKS = ("mcp:connect", "governance:write")
 READER = ("mcp:connect", "tasks:read")
 TABLES = ("tool_execution_logs", "approval_grants", "board_tasks", "agents", "sdk_api_keys")
@@ -266,3 +270,60 @@ def test_an_agents_question_is_unchanged(board, new_session):
     assert (question["question_md"], question["asked_by_agent_id"]) == ("Which supplier?", board.agent)
     assert not (question["details"] or {}).get("asked_by")
     assert board.heard.bells[0]["title"] == "Question from Recruiter"
+
+
+def _answered(new_session, ws, words):
+    """A person answers the workspace's open question, as the answer route records it."""
+    s = new_session()
+    try:
+        s.execute(text("UPDATE approval_grants SET status = 'granted', answer_text = :t, answered_by = 'user:7', "
+                       "answered_at = now(), granted_at = now(), granted_by = 'user:7' "
+                       "WHERE workspace_id = CAST(:w AS uuid) AND kind = 'question'"), {"t": words, "w": ws})
+        s.commit()
+    finally:
+        s.close()
+
+
+def _approvals(board, key, name, **arguments):
+    reply = call_tool(board.client, key, name, arguments)
+    assert reply["isError"] is False, tool_text(reply)
+    return tool_json(reply)
+
+
+def test_a_key_reads_its_own_question_and_then_the_answer_never_who_gave_it(board, new_session):
+    assert _ask(board, 51, options=["Acme", "Globex"])["isError"] is False
+    [listed] = _approvals(board, board.key, "list_approvals")["approvals"]
+    assert (listed["kind"], listed["yours"], listed["status"], listed["action"]) == ("question", True, "pending", None)
+    assert listed["asked"]["subject"] == "Which supplier should we use?"  # its own words, less the key's name
+    assert (listed["options"], listed["answer"]) == (["Acme", "Globex"], None)
+    _answered(new_session, board.ws, "Acme, on the usual terms")
+    one = _approvals(board, board.key, "get_approval", approval_id=listed["id"])["approval"]
+    assert one["status"] == "approved" and one["answer"]["text"] == "Acme, on the usual terms"
+    assert one["answer"]["answered_at"] and set(one["answer"]) == {"text", "answered_at"}
+    assert "user:7" not in json.dumps(one)  # never who answered
+    assert [row["id"] for row in _approvals(board, board.key, "list_approvals", status="approved")["approvals"]] == [
+        listed["id"]]
+
+
+def test_another_key_of_the_workspace_never_reads_this_keys_question(board, new_session):
+    assert _ask(board, 51)["isError"] is False
+    [mine] = _approvals(board, board.key, "list_approvals", mine=True)["approvals"]
+    other = mint_server_key(new_session, board.ws, APPROVALS_ONLY)["key"]
+    assert _approvals(board, other, "list_approvals", status="all")["approvals"] == []
+    refused = call_tool(board.client, other, "get_approval", {"approval_id": mine["id"]})
+    assert refused["isError"] is True and "no approval with that id" in tool_text(refused)
+
+
+def test_an_agents_question_is_never_listed_to_a_key(board, new_session):
+    from modules.tools.discovery.handlers_asks import ask_human
+
+    s = new_session()
+    try:
+        asked = asyncio.run(ask_human(s, UUID(board.ws), {
+            "subject_type": "board_task", "subject_id": "#0057", "question": "Which supplier?",
+            "_agent_id": board.agent, "_agent_name": "Recruiter"}))
+    finally:
+        s.close()
+    assert asked["success"] is True
+    assert _approvals(board, board.key, "list_approvals", status="all")["approvals"] == []
+
