@@ -8,7 +8,8 @@ and is never changed. Through POST /api/v1/mcp:
   uploader and no user; its duplicate check answers only with a document the key reads; a name a document
   the key can't read already holds is refused; the same name as one it reads replaces that one, recorded as
   the key's; a team or an uploader the call sends is left unset;
-- platform_reprocess_document rebuilds a document the key reads in place, and not one being processed now;
+- platform_reprocess_document rebuilds a document the key reads in place, and not one being processed now,
+  even by a call that read it before another claimed it;
 - the ingestion either starts is the workspace's own: the launcher runs with no mark;
 - platform_create_template and platform_update_template save as the key's, and refuse an image read from the
   workspace's files; another workspace's template is not found;
@@ -286,6 +287,34 @@ def test_a_document_being_processed_is_not_started_again(new_session, stage, mon
     said = _refused(stage, "platform_reprocess_document", {"document_id": stage.ids["shared"]})
     assert BEING_PROCESSED.format(id=stage.ids["shared"]) in said and seen == []
     assert _document_row(new_session, stage.ids["shared"])["status"] == "processing"
+
+
+def test_a_second_reprocess_that_read_the_document_before_the_first_claimed_it_starts_nothing(new_session, stage,
+                                                                                           monkeypatch):
+    """The claim is one conditional statement: a call whose session still holds the document as it was before
+    another call claimed it is refused all the same, and the rebuild runs once."""
+    import api.documents as documents
+    from core.models import Document
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.discovery.document_key_writes import BEING_PROCESSED, reprocess_document
+
+    ident = stage.ids["shared"]
+    late = new_session()
+    late.query(Document).filter(Document.id == ident).one()  # read before the first call claims it
+    seen, second = [], []
+
+    async def rebuild(manager, document_id, file_path, filename):
+        seen.append(document_id)
+        with turn_surface(SERVER_KEY, WRITER, key="sdk:test"):
+            second.append(await reprocess_document(late, uuid.UUID(stage.ws), {"document_id": ident}))
+        return True
+
+    monkeypatch.setattr(documents, "_reprocess_from_source", rebuild)
+    try:
+        _call(stage, "platform_reprocess_document", {"document_id": ident})
+    finally:
+        late.close()
+    assert seen == [ident] and second == [{"success": False, "error": BEING_PROCESSED.format(id=ident)}]
 
 
 # ── delete: the handler on a server key's turn; the route's scope ──────────

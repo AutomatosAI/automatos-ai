@@ -22,7 +22,9 @@ A widget turn and Auto's own calls find, upload and name their uploader as befor
 ``reprocess_document`` is every caller's: it rebuilds the document's chunks in place from its stored source,
 as ``POST /api/documents/{id}/reprocess`` does (#835, ``api.documents._reprocess_from_source``), so the
 document keeps its id and its uploader and no second document is made. A document being processed now is
-not started again: two rebuilds of one document's chunks at once would clear each other's.
+not started again: two rebuilds of one document's chunks at once would clear each other's. The call claims
+the document in one conditional statement (``_claimed``: its status becomes ``processing`` only where it is
+not already), so of two calls at once one rebuilds and the other is answered that it is being processed.
 """
 from __future__ import annotations
 
@@ -108,14 +110,31 @@ async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, 
     document = document_in_reach(db, workspace_id, document_id)
     if document is None:
         return {"success": False, "error": DOCUMENT_NOT_FOUND}
-    if document.status == PROCESSING:
-        return {"success": False, "error": BEING_PROCESSED.format(id=document.id)}
     if not document.file_path:
         return {"success": False, "error": NO_SOURCE.format(id=document.id)}
     previous_status = document.status
-    document.status = PROCESSING
-    db.commit()
+    if not _claimed(db, workspace_id, document.id):
+        return {"success": False, "error": BEING_PROCESSED.format(id=document.id)}
     return await _rebuilt(db, workspace_id, document, previous_status)
+
+
+def _claimed(db: Session, workspace_id: UUID, document_id: int) -> bool:
+    """Whether this call claimed the document for its rebuild: one statement sets its status to ``processing``
+    where it is not already, and commits; False, with nothing changed, when another call holds it. The status
+    is the one ``POST /api/documents/{id}/reprocess`` sets, and the pipeline replaces it when it finishes."""
+    from sqlalchemy import or_, update
+
+    from core.models import Document
+
+    claim = (update(Document)
+             .where(Document.id == document_id, Document.workspace_id == workspace_id,
+                    or_(Document.status.is_(None), Document.status != PROCESSING))
+             .values(status=PROCESSING)
+             .execution_options(synchronize_session=False))
+    if db.execute(claim).rowcount != 1:
+        return False
+    db.commit()
+    return True
 
 
 async def _rebuilt(db: Session, workspace_id: UUID, document: Any, previous_status: str) -> Dict[str, Any]:
