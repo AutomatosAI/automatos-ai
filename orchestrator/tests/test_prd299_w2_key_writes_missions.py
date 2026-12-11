@@ -10,7 +10,7 @@ Through POST /api/v1/mcp, with real keys:
 - its plan waits for a person: not approved by the approval policy, the autonomy dial (on the coordinator's
   tick, where no key's turn holds it back), a call's ``auto_approve`` or the policy's countdown, and an agent
   with no person behind it cannot approve it;
-- the owner's settings are refused by name, and nothing is created;
+- the owner's settings are refused by name, and nothing is created, and so is a config past its bound;
 - a key holding missions:read alone is offered none of the six writes and is refused each;
 - a step of a key's Mission is told its goal as the key's request on record.
 
@@ -28,7 +28,7 @@ import pytest
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery.mission_asks import KEY_STEPS_HEADING, STEPS_HEADING
-from modules.tools.discovery.mission_key_writes import A_PERSON_APPROVES, WHY_HELD
+from modules.tools.discovery.mission_key_writes import A_PERSON_APPROVES, MAX_CONFIG_CHARS, TOO_LONG, WHY_HELD
 from services.mission_key_record import KEYS_GOAL_WORDS, OWNERS_GOAL_WORDS, PLAN_BY_A_KEY, STARTED_BY
 from tests.helpers_prd299 import (
     call_tool,
@@ -291,3 +291,11 @@ def test_a_step_of_a_keys_mission_is_told_its_goal_as_the_keys_request():
     keys = as_the_missions_record(prompt, NS(config={STARTED_BY: {"kind": "api_key", "id": "sdk:1"}}))
     assert KEYS_GOAL_WORDS in keys and OWNERS_GOAL_WORDS not in keys and GOAL in keys
     assert as_the_missions_record(prompt, NS(config={})) == prompt and OWNERS_GOAL_WORDS in prompt
+
+
+def test_a_config_past_its_bound_is_refused_and_creates_nothing(desk):
+    reply = _create(desk, config={"category": "x" * MAX_CONFIG_CHARS})
+    assert reply["isError"] is True
+    assert TOO_LONG.format(field="config", limit=MAX_CONFIG_CHARS) in tool_text(reply)
+    assert missions_in(desk["new_session"], desk["ws"]) == []
+

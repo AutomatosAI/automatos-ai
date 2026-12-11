@@ -4,7 +4,8 @@ A test file using these defines a module-scoped ``engine`` fixture (conftest's `
 as tests/test_prd299_w1_key_reads_missions.py does, and calls the route with tests/helpers_prd299.py.
 
 - ``seed_mission``: a Mission of the test's own, in a given state, with its steps and its card;
-- ``mission_row``, ``events_of``, ``missions_in``: what the database holds once a call is done;
+- ``mission_row``, ``events_of``, ``missions_in``, ``steps_of``, ``step_contexts``: what the database
+  holds once a call is done;
 - ``stand_in_for_the_coordinator``: CI has no model provider and no notification channel, so the
   planner (first plan and replan), the semantic match signals, the day's spend guard and the
   coordinator's notifications and chat narration are stood in for, at the seams the Mission tests
@@ -117,6 +118,17 @@ def step_ids(new_session: Any, run_id: str) -> List[str]:
         s.close()
 
 
+def step_contexts(new_session: Any, run_id: str) -> List[Dict[str, Any]]:
+    """Each step's input_context, in order."""
+    s = new_session()
+    try:
+        return [dict(context or {}) for context in s.execute(text(
+            "SELECT input_context FROM orchestration_tasks WHERE run_id = CAST(:r AS uuid) ORDER BY sequence_number"),
+            {"r": str(run_id)}).scalars().all()]
+    finally:
+        s.close()
+
+
 def events_of(new_session: Any, run_id: str) -> List[Tuple[str, str, Optional[str]]]:
     """Each event of the Mission (event_type, actor_type, actor_id). One call's events share their time, so
     read them as a set."""
@@ -180,4 +192,4 @@ def stand_in_for_the_coordinator(monkeypatch: Any) -> List[Dict[str, Any]]:
 
 __all__ = ["OWNER", "PLANNED", "PLAN_TOKENS", "READS", "TABLES", "WRITES", "events_of", "mission_row",
            "missions_in", "observed_turn", "planned", "principal_of", "seed_mission", "set_workspace_settings",
-           "stand_in_for_the_coordinator", "step_ids", "steps_of"]
+           "stand_in_for_the_coordinator", "step_contexts", "step_ids", "steps_of"]

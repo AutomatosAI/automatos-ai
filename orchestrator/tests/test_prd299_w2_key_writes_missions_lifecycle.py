@@ -8,6 +8,10 @@ Through POST /api/v1/mcp, with real keys:
   question, a budget only the owner raises;
 - a plan a key changes, or has replanned, waits for a person's approval again, even one a person approved
   and that runs; the replan's planner runs as the workspace's own, and the key's notes are its own;
+- a step edit holds only the keys a key's edit may hold (a pin of an agent never), and whatever the handler
+  changes in the plan makes it the key's;
+- a plan edit or a replan never takes a paused Mission out of its wait for a person;
+- a key is told a plain sentence when a Mission tool fails, never what failed;
 - staffing is never a key's to set on a replan;
 - another workspace's Mission answers as not found and is never changed;
 - a widget's turn keeps every refusal it had.
@@ -21,12 +25,18 @@ from uuid import UUID
 
 import pytest
 
+from core.services.ticket_reasons import WAITING_FOR_YOUR_CHECK
+from modules.coordination.owner_checks import WAITING_KEY
 from modules.tools.discovery.mission_key_writes import (
     BUDGET_WAITS,
+    FAILED,
+    NOT_AN_EDIT_KEY,
     NOT_NOW,
     ONLY_PAUSED,
+    PAUSE,
     PLAN_WAITS,
     QUESTION_WAITS,
+    STEP_WAITS,
     WAITS_AGAIN,
 )
 from services.mission_key_record import PLAN_BY_A_KEY
@@ -39,6 +49,7 @@ from tests.helpers_prd299_w2_missions import (
     principal_of,
     seed_mission,
     stand_in_for_the_coordinator,
+    step_contexts,
     step_ids,
     steps_of,
 )
@@ -51,6 +62,16 @@ ASKED = (("Draft the offer", "verified", None),
          ("Agree the salary", "stalled", {"clarification_pending": {"ask_id": 7, "question": "Is it 51k?"}}))
 NEW_TITLE = "Agree the salary and the start date"
 NOTES = "Per your instruction, try again with a lower offer."
+PENDING_TWO = (("Draft the offer", "pending", None), ("Agree the salary", "pending", None))
+COUNTDOWN = {"approval_deadline_at": "2026-12-11T09:00:00+00:00", "approval_countdown_seconds": 30}
+CHECKED = (("Draft the offer", "verifying", {WAITING_KEY: True}), ("Agree the salary", "pending", None))
+# What a paused Mission waits on a person for: its steps, its columns, and the sentence a key is told.
+WAITS_ON_A_PERSON = {
+    "a_steps_check": (CHECKED, {"stop_detail": f"{WAITING_FOR_YOUR_CHECK}#0101.1"}, STEP_WAITS),
+    "a_question": (ASKED, {}, QUESTION_WAITS),
+    "its_budget": (DONE_AND_NEXT, {"config": {"cost_ceiling": 1.0}, "tokens_used": 1_000_000}, BUDGET_WAITS),
+}
+DETAIL = "the store said no at row 42"
 
 
 @pytest.fixture(scope="module")
@@ -226,3 +247,66 @@ def test_a_widget_turn_keeps_every_refusal(desk):
     states = {name: mission_row(desk["new_session"], run).state for name, run in runs.items()}
     assert states == {"pause_mission": "running", "cancel_mission": "running", "resume_mission": "paused",
                       "replan_mission": "failed", "update_mission_plan": "awaiting_approval"}
+
+
+@pytest.mark.parametrize("extra,named", [
+    ({"pinned_agent_id": 5}, "pinned_agent_id"),
+    ({"task_index": 0, "title": NEW_TITLE, "pinned_agent_id": 5}, "task_index"),
+], ids=["a_pin_alone", "a_pin_beside_an_index_and_a_title"])
+def test_a_step_edit_holding_any_other_key_is_refused_and_changes_nothing(desk, extra, named):
+    run = _seed(desk, "awaiting_approval", PENDING_TWO, config=dict(COUNTDOWN))
+    edit = {"task_id": step_ids(desk["new_session"], run)[0], **extra}
+    reply = _call(desk, "platform_update_mission_plan", run, task_edits=[edit])
+    assert reply["isError"] is True and NOT_AN_EDIT_KEY.format(field=named) in tool_text(reply)
+    mission = mission_row(desk["new_session"], run)
+    assert mission.state == "awaiting_approval" and PLAN_BY_A_KEY not in mission.config
+    assert {key: mission.config.get(key) for key in COUNTDOWN} == COUNTDOWN
+    assert step_contexts(desk["new_session"], run) == [{}, {}]
+    assert steps_of(desk["new_session"], run) == [("Draft the offer", "pending"), ("Agree the salary", "pending")]
+
+
+def test_any_change_the_handler_makes_to_a_step_makes_the_plan_the_keys(desk):
+    """A title sent empty is no field the edit names, yet the coordinator writes it: read from the plan before
+    and after the handler, it is a change, and the plan waits for a person."""
+    run = _seed(desk, "awaiting_approval", PENDING_TWO, config=dict(COUNTDOWN))
+    edit = {"task_id": step_ids(desk["new_session"], run)[1], "title": ""}
+    said = _done(desk, "platform_update_mission_plan", run, task_edits=[edit])
+    mission = mission_row(desk["new_session"], run)
+    assert steps_of(desk["new_session"], run)[1][0] == ""
+    assert mission.state == "awaiting_approval" and WAITS_AGAIN.strip() in said
+    assert mission.config[PLAN_BY_A_KEY]["change"] == "plan_updated" and set(COUNTDOWN).isdisjoint(mission.config)
+
+
+@pytest.mark.parametrize("name", ["platform_update_mission_plan", "platform_replan_mission"])
+@pytest.mark.parametrize("reason", list(WAITS_ON_A_PERSON))
+def test_a_key_never_takes_a_paused_mission_out_of_its_wait_for_a_person(desk, name, reason):
+    steps, columns, said = WAITS_ON_A_PERSON[reason]
+    run = _seed(desk, "paused", steps, **columns)
+    edits = [{"task_id": step_ids(desk["new_session"], run)[1], "title": NEW_TITLE}]
+    reply = _call(desk, name, run, **({"task_edits": edits} if name == "platform_update_mission_plan" else {}))
+    assert reply["isError"] is True and said in tool_text(reply)
+    mission = mission_row(desk["new_session"], run)
+    assert mission.state == "paused" and PLAN_BY_A_KEY not in mission.config
+    assert steps_of(desk["new_session"], run) == [(title, state) for title, state, _ in steps]
+    assert desk["planner"] == []
+
+
+def test_a_key_is_told_a_plain_sentence_when_a_mission_tool_fails(desk, monkeypatch):
+    """A person's call (here no turn at all) is answered as before."""
+    from modules.tools.discovery.handlers_missions import pause_mission
+    from services.coordinator_service import CoordinatorService
+
+    def _fails(*args, **kwargs):
+        raise RuntimeError(DETAIL)
+
+    monkeypatch.setattr(CoordinatorService, "pause_mission", _fails)
+    run = _seed(desk, "running", DONE_AND_NEXT)
+    reply = _call(desk, "platform_pause_mission", run)
+    assert reply["isError"] is True and FAILED[PAUSE] in tool_text(reply) and DETAIL not in tool_text(reply)
+    s = desk["new_session"]()
+    try:
+        out = asyncio.run(pause_mission(s, UUID(desk["ws"]), {"mission_id": run}))
+    finally:
+        s.close()
+    assert out["success"] is False and out["error"] == f"Failed to pause mission: {DETAIL}"
+    assert mission_row(desk["new_session"], run).state == "running"
