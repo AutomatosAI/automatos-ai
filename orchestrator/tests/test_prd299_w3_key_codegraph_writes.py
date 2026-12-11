@@ -47,7 +47,7 @@ INDEX, REINDEX, AUTO = rules.INDEX, rules.REINDEX, rules.AUTO_REINDEX
 TABLES = ("approval_grants", "tool_execution_logs", "codegraph_projects", "sdk_api_keys")
 OUR_ADDRESS = "https://github.com/acme/shop"
 THEIR_ADDRESS = "https://github.com/elsewhere/ledger"
-NEW_ADDRESS = "https://github.com/acme/shop-web"
+NEW_ADDRESS = "https://github.com/acme/storefront"
 PROJECTS = "SELECT count(*) FROM codegraph_projects WHERE workspace_id = CAST(:w AS uuid)"
 AUTO_OF = "SELECT auto_reindex FROM codegraph_projects WHERE name = :n AND workspace_id = CAST(:w AS uuid)"
 
