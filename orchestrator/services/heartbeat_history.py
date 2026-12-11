@@ -1,0 +1,155 @@
+"""An agent's heartbeat runs and the workspace's heartbeats, read the same way by the heartbeat routes and by
+``platform_get_agent_heartbeat_history``, ``platform_list_agent_heartbeats`` and ``platform_run_agent_heartbeat``.
+
+- ``agent_runs``: an agent's runs (``heartbeat_results``), newest first, each in both shapes the routes give:
+  the history's (status, findings, actions, tokens, cost, time) and the executions' (the first failed check's
+  words as ``error_message``, up to 500 characters, and ``findings_count``). Each route picks its fields
+  (``history_entry``, ``execution_entry``).
+- ``workspace_heartbeats``: every agent of the workspace that has a heartbeat, with its settings, its last run
+  and its next run as the heartbeat service's scheduler holds it.
+- ``run_now_refusal``: the Run now allowance of a workspace (``DEFAULT_LIMITS['heartbeat_run_now']``), one count
+  for the orchestrator's heartbeat and every agent's run made now.
+
+Every query is held to the workspace it is given.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+
+RUN_NOW_LIMIT = "heartbeat_run_now"
+RUN_NOW_LIMITER_LABEL = "run now rate limiter"
+RUN_NOW_LIMITED = ("Run now is limited to {runs} runs every {seconds} seconds in a workspace. "
+                   "Try again in {reset} seconds.")
+FAILED_CHECKS = ("error", "llm_error")
+ERROR_CHARS = 500
+HISTORY_FIELDS = ("id", "status", "findings", "actions_taken", "tokens_used", "cost", "created_at")
+EXECUTION_FIELDS = ("id", "status", "started_at", "completed_at", "duration_seconds", "tokens_used", "cost",
+                    "error_message", "findings_count")
+AGENT_JOB = "agent_hb_{agent_id}"
+
+_RUNS = text("""
+    SELECT id, status, findings, actions_taken, tokens_used, cost, created_at
+    FROM heartbeat_results
+    WHERE workspace_id = :ws_id AND source_type = 'agent' AND source_id = :agent_id
+    ORDER BY created_at DESC
+    LIMIT :lim
+""")
+
+
+def _findings(value: Any) -> Any:
+    """A run's findings as stored: a list, read from text when the row holds text."""
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def _error_message(status: Any, findings: Any) -> Optional[str]:
+    """The words of a failed run's first failed check (up to ``ERROR_CHARS``); None for any other run."""
+    if status != "error" or not findings:
+        return None
+    for finding in findings:
+        if isinstance(finding, dict) and finding.get("check") in FAILED_CHECKS:
+            return str(finding.get("detail") or "")[:ERROR_CHARS]
+    return None
+
+
+def run_entry(row: Any) -> Dict[str, Any]:
+    """One run in both shapes the routes give it (see the module)."""
+    findings = _findings(row.findings)
+    when = row.created_at.isoformat() if row.created_at else None
+    return {
+        "id": row.id, "status": row.status, "findings": findings, "actions_taken": row.actions_taken,
+        "tokens_used": row.tokens_used, "cost": row.cost, "created_at": when,
+        "started_at": when, "completed_at": when, "duration_seconds": None,
+        "error_message": _error_message(row.status, findings),
+        "findings_count": len(findings) if findings else 0,
+    }
+
+
+def history_entry(run: Dict[str, Any]) -> Dict[str, Any]:
+    """A run as the history routes give it."""
+    return {field: run[field] for field in HISTORY_FIELDS}
+
+
+def execution_entry(run: Dict[str, Any]) -> Dict[str, Any]:
+    """A run as the executions route gives it."""
+    return {field: run[field] for field in EXECUTION_FIELDS}
+
+
+def agent_runs(db: Session, workspace_id: Any, agent_id: int, limit: int) -> List[Dict[str, Any]]:
+    """The agent's ``limit`` latest heartbeat runs in the workspace, newest first (``run_entry``)."""
+    rows = db.execute(_RUNS, {"ws_id": str(workspace_id), "agent_id": str(agent_id), "lim": limit}).fetchall()
+    return [run_entry(row) for row in rows]
+
+
+def _next_run_at(agent_id: int) -> Optional[str]:
+    """When the scheduler next runs the agent's heartbeat; None when it holds no such job (or none runs here)."""
+    from services.heartbeat_service import get_heartbeat_service
+
+    try:
+        scheduler = get_heartbeat_service()._scheduler
+        job = scheduler.get_job(AGENT_JOB.format(agent_id=agent_id)) if scheduler else None
+    except Exception:  # noqa: BLE001 — logged; the next run is then unknown
+        logger.exception("[heartbeat] the scheduler's job for agent %s could not be read", agent_id)
+        return None
+    return job.next_run_time.isoformat() if job is not None and job.next_run_time else None
+
+
+def _last_run(db: Session, workspace_id: Any, agent_id: int) -> Optional[Dict[str, Any]]:
+    runs = agent_runs(db, workspace_id, agent_id, 1)
+    if not runs:
+        return None
+    return {"status": runs[0]["status"], "created_at": runs[0]["created_at"], "tokens_used": runs[0]["tokens_used"]}
+
+
+def heartbeat_entry(db: Session, workspace_id: Any, agent: Any, hb: Dict[str, Any]) -> Dict[str, Any]:
+    """One agent's heartbeat, with its last run and its next run."""
+    return {
+        "id": agent.id,
+        "agent_id": agent.id,
+        "agent_name": agent.name,
+        "agent_description": agent.description,
+        "enabled": hb.get("enabled", False),
+        "interval_minutes": hb.get("interval_minutes", 60),
+        "prompt": hb.get("prompt", ""),
+        "auto_act": hb.get("auto_act", False),
+        "timezone": hb.get("timezone", "UTC"),
+        "active_hours_start": hb.get("active_hours_start", "08:00"),
+        "active_hours_end": hb.get("active_hours_end", "20:00"),
+        "last_run": _last_run(db, workspace_id, agent.id),
+        "next_run_at": _next_run_at(agent.id),
+    }
+
+
+def workspace_heartbeats(db: Session, workspace_id: Any, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Every agent of the workspace that has a heartbeat (at most ``limit`` when one is given), by agent id."""
+    from core.models import Agent
+
+    agents = db.query(Agent).filter(Agent.workspace_id == workspace_id).order_by(Agent.id).all()
+    with_one = [(agent, (agent.configuration or {}).get("heartbeat") or {}) for agent in agents]
+    kept = [(agent, hb) for agent, hb in with_one if hb][:limit]
+    return [heartbeat_entry(db, workspace_id, agent, hb) for agent, hb in kept]
+
+
+def run_now_refusal(store: Any, workspace_id: Any) -> Optional[Tuple[str, int]]:
+    """None while the workspace has Run now allowance left (the run is counted); else the refusal's sentence and
+    the seconds until a run is allowed again. ``store`` is a ``RateLimitStore``: a synchronous Redis round trip,
+    so a caller on the event loop runs this in a worker thread."""
+    from core.security.rate_limiter import DEFAULT_LIMITS
+
+    runs, seconds = DEFAULT_LIMITS[RUN_NOW_LIMIT]
+    allowed, _limit, _remaining, reset = store.check(f"{RUN_NOW_LIMIT}:{workspace_id}", runs, seconds,
+                                                     label=RUN_NOW_LIMITER_LABEL)
+    if allowed:
+        return None
+    return RUN_NOW_LIMITED.format(runs=runs, seconds=seconds, reset=reset), reset
+
+
+__all__ = ["AGENT_JOB", "RUN_NOW_LIMIT", "RUN_NOW_LIMITED", "RUN_NOW_LIMITER_LABEL", "agent_runs",
+           "execution_entry", "heartbeat_entry", "history_entry", "run_entry", "run_now_refusal",
+           "workspace_heartbeats"]

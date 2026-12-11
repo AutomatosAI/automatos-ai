@@ -2007,94 +2007,6 @@ def delete_mission(
 agent_telemetry_router = APIRouter(prefix="/api/agents", tags=["agent-telemetry"])
 
 
-def _get_agent_mission_history_stats(db: Session, ctx: RequestContext, agent_id: int):
-    """Returns (tasks_completed, avg_tokens_per_task, failure_rate) for the agent."""
-    # All tasks assigned to this agent in this workspace
-    base_query = (
-        db.query(OrchestrationTask)
-        .join(OrchestrationRun, OrchestrationTask.run_id == OrchestrationRun.id)
-        .filter(
-            OrchestrationRun.workspace_id == ctx.workspace_id,
-            OrchestrationTask.assigned_agent_id == agent_id,
-        )
-    )
-
-    # Tasks completed (verified state)
-    tasks_completed = (
-        base_query
-        .filter(OrchestrationTask.state == TaskState.VERIFIED.value)
-        .count()
-    )
-
-    # Average tokens per task (verified tasks only)
-    avg_tokens = (
-        db.query(func.avg(OrchestrationTask.tokens_used))
-        .join(OrchestrationRun, OrchestrationTask.run_id == OrchestrationRun.id)
-        .filter(
-            OrchestrationRun.workspace_id == ctx.workspace_id,
-            OrchestrationTask.assigned_agent_id == agent_id,
-            OrchestrationTask.state == TaskState.VERIFIED.value,
-        )
-        .scalar()
-    )
-    avg_tokens_per_task = round(float(avg_tokens), 2) if avg_tokens else 0.0
-
-    # Failure rate
-    total_terminal = (
-        base_query
-        .filter(
-            OrchestrationTask.state.in_(
-                [TaskState.VERIFIED.value, TaskState.FAILED.value]
-            )
-        )
-        .count()
-    )
-    failed_count = (
-        base_query
-        .filter(OrchestrationTask.state == TaskState.FAILED.value)
-        .count()
-    )
-    failure_rate = round(failed_count / total_terminal, 4) if total_terminal > 0 else 0.0
-    return tasks_completed, avg_tokens_per_task, failure_rate
-
-
-def _get_agent_mission_history_recent(db: Session, ctx: RequestContext, agent_id: int) -> list:
-    """Recent missions (last 10 distinct runs) the agent worked on."""
-    recent_tasks = (
-        db.query(
-            OrchestrationRun.id,
-            OrchestrationRun.goal,
-            OrchestrationRun.state,
-            OrchestrationTask.title,
-            OrchestrationTask.state.label("task_state"),
-            OrchestrationTask.tokens_used,
-            OrchestrationTask.completed_at,
-        )
-        .join(OrchestrationRun, OrchestrationTask.run_id == OrchestrationRun.id)
-        .filter(
-            OrchestrationRun.workspace_id == ctx.workspace_id,
-            OrchestrationTask.assigned_agent_id == agent_id,
-        )
-        .order_by(OrchestrationTask.created_at.desc())
-        .limit(10)
-        .all()
-    )
-
-    recent_missions = [
-        {
-            "mission_id": str(row[0]),
-            "goal": (row[1][:100] if row[1] else None),
-            "mission_state": row[2],
-            "task_title": row[3],
-            "task_state": row[4],
-            "tokens_used": row[5] or 0,
-            "completed_at": row[6].isoformat() if row[6] else None,
-        }
-        for row in recent_tasks
-    ]
-    return recent_missions
-
-
 @agent_telemetry_router.get("/{agent_id}/mission-history")
 def get_agent_mission_history(
     agent_id: int,
@@ -2115,21 +2027,10 @@ def get_agent_mission_history(
         if agent is None:
             raise HTTPException(status_code=404, detail="Agent not found")
 
-        tasks_completed, avg_tokens_per_task, failure_rate = _get_agent_mission_history_stats(
-            db, ctx, agent_id
-        )
+        # The figures platform_get_agent_mission_history reads too (services.agent_mission_history).
+        from services.agent_mission_history import mission_history
 
-        # Recent missions (last 10 distinct runs)
-        recent_missions = _get_agent_mission_history_recent(db, ctx, agent_id)
-
-        return AgentMissionHistoryResponse(
-            agent_id=agent_id,
-            agent_name=agent.name,
-            tasks_completed=tasks_completed,
-            avg_tokens_per_task=avg_tokens_per_task,
-            failure_rate=failure_rate,
-            recent_missions=recent_missions,
-        )
+        return AgentMissionHistoryResponse(agent_name=agent.name, **mission_history(db, ctx.workspace_id, agent_id))
 
     except HTTPException:
         raise
