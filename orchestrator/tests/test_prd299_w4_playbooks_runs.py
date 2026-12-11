@@ -10,6 +10,9 @@ Through POST /api/v1/mcp, with real keys, the launch alone stood in for:
   key's rerun start; the run a person's yes makes carries the key's mark too;
 - a key's overrides on a review step, on a step the Playbook does not have, or with more than a prompt are refused
   and start nothing; one on an ordinary step is kept on the new run;
+- a key's rerun with an override that waits for a person is checked again at the yes, against the Playbook as it is
+  then: a step made a review meanwhile fails the approval in a fixed sentence and starts nothing; a step left as it
+  was gets its prompt;
 - a key without playbooks:write is refused both.
 
 Off a key's turn a rerun is the tool's (``platform_action``), with no key's mark.
@@ -202,6 +205,40 @@ def test_a_keys_override_on_an_ordinary_step_is_kept_on_the_new_run(desk):
     assert answer["step_overrides_applied"] is True
     made = _run_row(desk, answer["execution_id"])
     assert made["execution_metadata"]["step_overrides"] == {"draft": {"prompt_template": "Shorter"}}
+
+
+def _make_a_review(desk, step_id):
+    from core.models.core import WorkflowTemplate
+
+    s = desk["new_session"]()
+    try:
+        playbook = s.query(WorkflowTemplate).filter(WorkflowTemplate.id == desk["weekly"]).one()
+        playbook.steps = [{**step, "review_gate": {"send_back_to": 1, "max_loops": 1}}
+                          if step.get("step_id") == step_id else dict(step) for step in playbook.steps]
+        s.commit()
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("edited", [True, False])
+def test_a_keys_waiting_override_is_checked_again_at_the_yes(desk, edited):
+    from services.watch_rerun import KEY_OVERRIDES_NOW_REFUSED
+
+    shorter = {"draft": {"prompt_template": "Shorter"}}
+    answer = _call(desk, RERUN, execution_id=desk["failed"], step_overrides=shorter)
+    assert answer["status"] == "awaiting_approval"
+    if edited:
+        _make_a_review(desk, "draft")
+    _granted(desk, answer["approval_id"])
+    result = row(desk["new_session"], "SELECT details FROM approval_grants WHERE id = :g",
+                 g=answer["approval_id"])["details"]["executed_result"]
+    made = row(desk["new_session"], "SELECT execution_metadata FROM recipe_executions WHERE retry_of = :e",
+               e=desk["failed"])
+    if edited:
+        assert (result["success"], result["error"]) == (False, KEY_OVERRIDES_NOW_REFUSED)
+        assert made is None and desk["launcher"].launches == []
+    else:
+        assert result["success"] is True and made["execution_metadata"]["step_overrides"] == shorter
 
 
 def test_a_key_without_playbooks_write_is_refused_both(desk):

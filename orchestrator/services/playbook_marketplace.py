@@ -31,11 +31,11 @@ TRUSTED_AFTER = 5  # approved Marketplace items (agents or Playbooks) after whic
 DEFAULT_CATEGORY = "General"
 DEFAULT_VERSION = "1.0"
 COPY = "{name} (Copy)"
-NAME_TAKEN = "A marketplace recipe with name '{name}' already exists"
-NOT_TRACKED = "Install tracking not available for recipes yet"
+NAME_TAKEN = "A Marketplace Playbook named '{name}' already exists"
+NOT_TRACKED = "Install tracking is not available for Playbooks yet"
 INSTALLED = "{name} installed successfully"
-PUBLISHED = "Recipe published to marketplace successfully"
-FOR_REVIEW = "Recipe submitted for marketplace approval"
+PUBLISHED = "Playbook published to the Marketplace successfully"
+FOR_REVIEW = "Playbook submitted for Marketplace approval"
 RECORD_INSTALL = text("""
     INSERT INTO marketplace_installs (item_id, user_id, marketplace_recipe_id, cloned_recipe_id, version, installed_at)
     VALUES (:item_id, :user_id, :marketplace_recipe_id, :cloned_recipe_id, :version, NOW())

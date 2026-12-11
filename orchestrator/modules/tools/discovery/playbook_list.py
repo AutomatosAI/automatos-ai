@@ -14,8 +14,10 @@ action takes the same ones (PRD-299 wave 4):
 
 With any of these sent, the answer also gives ``total``: the rows the filters select. With none sent, the answer is
 the one the action gave before: every Playbook of the workspace, by id. A turn that reads a Playbook as a visitor
-(a widget's, or a server key's without playbooks:read) gets each row's visitor view under the same filters, and
-never the tag counts: that view shows no tags. No row names a person.
+(a widget's, or a server key's without playbooks:read) gets each row's visitor view under ``search``, ``limit`` and
+``offset`` alone, by id: ``featured``, ``public_only`` and ``sort_by`` are ignored there, as the order or the
+selection they make would show what that view hides (how often each Playbook ran, its rating, its flags), and the
+tag counts are never given: that view shows no tags. No row names a person.
 """
 from __future__ import annotations
 
@@ -159,9 +161,16 @@ def _rows_view(rows: List[Any], visitor: bool) -> List[Dict[str, Any]]:
     return [_playbook_visitor_view(row) if visitor else _owners_row(row) for row in rows]
 
 
+def as_a_visitor_asks(filters: Filters) -> Filters:
+    """``filters`` as a visitor's view takes them: without ``featured``, ``public_only`` and ``sort_by`` (see the
+    module)."""
+    return filters._replace(featured=False, public_only=False, sort_by=None)
+
+
 def listed(db: Session, workspace_id: Any, filters: Filters, visitor: bool) -> Dict[str, Any]:
     """The answer for ``filters``: the rows, their count, and with any filter sent the total (and the tag counts
     when asked, off a visitor's view)."""
+    filters = as_a_visitor_asks(filters) if visitor else filters
     query = filtered(db, workspace_id, filters)
     page = ordered(query, filters.sort_by)
     if filters.offset:
@@ -192,5 +201,5 @@ async def list_playbooks(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": LIST_FAILED}
 
 
-__all__ = ["Filters", "LIST_FAILED", "MOST_LISTED", "NEW_FILTERS", "SEARCH_CHARS", "SORTS", "filtered",
-           "list_playbooks", "listed", "ordered", "read_filters", "tag_counts"]
+__all__ = ["Filters", "LIST_FAILED", "MOST_LISTED", "NEW_FILTERS", "SEARCH_CHARS", "SORTS", "as_a_visitor_asks",
+           "filtered", "list_playbooks", "listed", "ordered", "read_filters", "tag_counts"]

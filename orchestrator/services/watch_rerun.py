@@ -60,6 +60,11 @@ logger = logging.getLogger(__name__)
 
 TRIGGERED_BY_HUMAN = "rerun"
 TRIGGERED_BY_WATCH = "watch_rerun"
+# PRD-299 W4: a key's rerun whose prompts no longer fit the Playbook as it is when the person says yes.
+KEY_OVERRIDES_NOW_REFUSED = (
+    "The Playbook changed while this rerun waited: a server key may no longer give "
+    "these steps another prompt, so no run was started."
+)
 
 # S8 registers mission-action executors here: {watch_action: async fn(db, grant) -> dict}
 WATCH_GRANT_EXECUTORS: Dict[str, Callable[[Session, Any], Awaitable[Dict[str, Any]]]] = {}
@@ -544,6 +549,10 @@ async def _resume_rerun(db: Session, grant, details: Dict[str, Any]) -> Dict[str
             db, watch, reason=f"grant {grant.id}: rerun target no longer exists"
         )
         return {"success": False, "error": "recipe or original execution not found"}
+    problem = _key_overrides_problem(db, recipe, spec)
+    if problem:
+        _park_watch_needs_attention(db, watch, reason=f"grant {grant.id}: {problem}")
+        return {"success": False, "error": KEY_OVERRIDES_NOW_REFUSED}
 
     execution = create_rerun_execution(
         db,
@@ -571,6 +580,20 @@ async def _resume_rerun(db: Session, grant, details: Dict[str, Any]) -> Dict[str
         original.execution_id,
     )
     return {"success": True, "execution_id": execution.execution_id}
+
+
+def _key_overrides_problem(
+    db: Session, recipe: WorkflowTemplate, spec: Dict[str, Any]
+) -> Optional[str]:
+    """Why a server key's rerun (its spec carries ``run_mark``) may no longer apply
+    its ``step_overrides``, checked again against the Playbook as it is at the yes,
+    as they were checked when the key asked (PRD-299 W4). None when they still hold,
+    and for a rerun no key asked for."""
+    from modules.tools.discovery.playbook_run_key_rules import overrides_problem
+
+    if not isinstance(spec.get("run_mark"), dict):
+        return None
+    return overrides_problem(db, recipe, spec.get("step_overrides"))
 
 
 def fail_playbook_run_grant(db: Session, grant) -> None:

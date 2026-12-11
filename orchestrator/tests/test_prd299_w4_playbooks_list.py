@@ -9,7 +9,8 @@ Through POST /api/v1/mcp, with a real key holding playbooks:read:
 - a filter out of bounds is refused in a sentence naming it;
 - another workspace's Playbook is never listed, and a key without playbooks:read is refused.
 
-On a widget turn the filters apply to the visitor's rows and no tag counts are given.
+On a widget turn search applies to the visitor's rows; featured, public_only and sort_by are ignored (the rows come
+by id, so their order shows no use count, popularity or rating) and no tag counts are given.
 """
 from __future__ import annotations
 
@@ -109,16 +110,33 @@ def test_a_key_without_playbooks_read_is_refused(desk):
     assert refused(desk["client"], key, LIST, {"featured": True}) == SERVER_KEY_REFUSAL
 
 
-def test_a_widget_turn_gets_the_visitors_rows_under_the_filters_and_no_tag_counts(desk):
+def _on_a_widget_turn(desk, params):
     from core.security.surface import WIDGET, turn_surface
 
     s = desk["new_session"]()
     try:
         with turn_surface(WIDGET, ("chat", "playbooks:read")):
-            answer = asyncio.run(playbook_list.list_playbooks(
-                s, UUID(desk["ws"]), {"public_only": True, "with_tag_counts": True, "sort_by": "name"}))
+            return asyncio.run(playbook_list.list_playbooks(s, UUID(desk["ws"]), params))
     finally:
         s.close()
-    assert [row["name"] for row in answer["playbooks"]] == ["Stock 100% count", "Weekly menu"]
+
+
+def test_a_widget_turn_gets_the_visitors_rows_under_search_alone_and_no_tag_counts(desk):
+    answer = _on_a_widget_turn(desk, {"search": "menu", "public_only": True, "featured": True,
+                                      "with_tag_counts": True})
+    assert [row["name"] for row in answer["playbooks"]] == ["Weekly menu", "House menu"]
     assert "tag_counts" not in answer and answer["total"] == 2
     assert all(set(row) == {"id", "name", "description", "step_count", "created_at"} for row in answer["playbooks"])
+
+
+@pytest.mark.parametrize("sort_by", ["use_count", "popularity", "average_rating", "name"])
+def test_on_a_widget_turn_sort_by_does_not_change_the_order(desk, sort_by):
+    from sqlalchemy import text
+
+    s = desk["new_session"]()
+    s.execute(text("UPDATE workflow_recipes SET use_count = 50, popularity = 99, average_rating = 5.0 "
+                   "WHERE id = :id"), {"id": desk["notes"]})
+    s.commit()
+    s.close()
+    ids = [row["id"] for row in _on_a_widget_turn(desk, {"sort_by": sort_by})["playbooks"]]
+    assert ids == sorted(ids) == sorted([desk["weekly"], desk["stock"], desk["notes"], desk["house"]])
