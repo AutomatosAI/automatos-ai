@@ -21,6 +21,8 @@ vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => workspaceState,
   useWorkspaceOptional: () => workspaceState,
 }))
+// A manager's page mounts the description box, whose save opens the new dashboard with the router.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => '/dashboards' }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/components/shared/page-header', () => ({
   PageHeader: ({ title, lede, actions }: { title: string; lede?: string; actions?: ReactNode }) => (
