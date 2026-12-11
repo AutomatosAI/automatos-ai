@@ -31,6 +31,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
@@ -58,6 +59,9 @@ from services.sites import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/sites", tags=["sites"])
+
+# A second Site of one type with one store id (``uq_sites_workspace_type_external``): the caller's to change.
+SITE_EXISTS = "A Site of this type with this store id is already in the workspace. Nothing was created."
 
 
 # ---------------------------------------------------------------------------
@@ -110,8 +114,9 @@ def list_sites_route(
     if workspace is not None:
         try:
             ensure_shopify_site_for_workspace(db, workspace)
-        except Exception as e:  # noqa: BLE001 — never fail list on heal error
-            logger.warning("ensure_shopify_site_for_workspace failed: %s", e)
+        except Exception:  # noqa: BLE001 — logged; the list still answers, on a session rolled back
+            logger.exception("ensure_shopify_site_for_workspace failed for workspace %s", ctx.workspace_id)
+            db.rollback()
 
     rows = list_sites(db, ctx.workspace_id)
     return {"sites": [public_site_dict(s) for s in rows]}
@@ -136,6 +141,9 @@ def create_site_route(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=SITE_EXISTS) from exc
     return public_site_dict(site)
 
 
