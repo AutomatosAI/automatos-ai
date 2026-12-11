@@ -4,6 +4,8 @@
   and every call folded into the Playbook's rolling ``quality_score``: the same run assessed ten times walked the
   score the dashboard shows. The route no longer reads ``learnings``, and a run moves the score the first time it
   is assessed only (``QUALITY_ASSESSED_AT`` on the run); a later assessment is answered and moves nothing.
+  A run that has not finished (``FINISHED_RUN_STATUSES``) is answered and moves and stamps nothing, so a
+  mid-run score is never kept.
 - ``POST .../learn`` added an entry to ``learning_data["analyses"]`` on every call. A run analysed again now
   replaces its own entry, and ``learning_data`` is written as a new dict, so the change is saved.
 """
@@ -48,6 +50,26 @@ def test_a_run_assessed_twice_moves_the_playbooks_score_once():
     assert once != 0.2 and run.execution_metadata[QUALITY_ASSESSED_AT] == first["assessed_at"]
     assert playbook.quality_score == once                       # before: it moved again on the second call
     assert again["quality_score"] == first["quality_score"]
+
+
+def test_a_run_assessed_while_running_moves_the_score_only_once_it_has_finished():
+    from core.services.playbook_quality_service import QUALITY_ASSESSED_AT
+
+    run, playbook = _run(), _playbook(0.2)
+    run.status = "running"
+    service = _service(run, playbook, run, playbook, run, playbook)
+
+    mid_run = service.assess_quality(RUN)
+    assert playbook.quality_score == 0.2                        # before: the mid-run score was folded in for good
+    assert QUALITY_ASSESSED_AT not in run.execution_metadata
+
+    run.status = "completed"
+    finished = service.assess_quality(RUN)
+    service.assess_quality(RUN)
+
+    assert finished["quality_score"] != mid_run["quality_score"]
+    assert playbook.quality_score == pytest.approx(0.3 * finished["quality_score"] + 0.7 * 0.2, abs=1e-4)
+    assert run.execution_metadata[QUALITY_ASSESSED_AT] == finished["assessed_at"]
 
 
 def test_the_route_does_not_read_the_callers_learnings(monkeypatch):

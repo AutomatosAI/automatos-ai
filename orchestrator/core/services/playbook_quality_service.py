@@ -112,11 +112,14 @@ class PlaybookQualityService:
     def _fold_once(
         self, execution: RecipeExecution, playbook: WorkflowTemplate, quality_score: float, assessed_at: str
     ) -> None:
-        """Fold the run's score into the Playbook's rolling score the first time the run is assessed, and note
+        """Fold a finished run's score into the Playbook's rolling score the first time it is assessed, and note
         when on the run (``QUALITY_ASSESSED_AT``). A later assessment of the same run is answered and moves
-        nothing, so asking again cannot walk the stored score."""
+        nothing, so asking again cannot walk the stored score. A run that has not finished is answered and
+        moves nothing either, so a mid-run score is never kept."""
+        from services.run_cancel import FINISHED_RUN_STATUSES
+
         metadata = execution.execution_metadata if isinstance(execution.execution_metadata, dict) else {}
-        if metadata.get(QUALITY_ASSESSED_AT):
+        if execution.status not in FINISHED_RUN_STATUSES or metadata.get(QUALITY_ASSESSED_AT):
             return
         execution.execution_metadata = {**metadata, QUALITY_ASSESSED_AT: assessed_at}
         self._update_quality_score(playbook, quality_score)
