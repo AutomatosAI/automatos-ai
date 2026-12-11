@@ -49,7 +49,7 @@ from core.models.module_host import (
     PAGE_REFUSED, PAGE_REPLACED, PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN, PageDocument,
 )
 from modules.policy.roles import workspace_has_permission
-from services.a2ui_pages.catalogue import CATALOG_ID
+from services.a2ui_pages.catalogue import CATALOG_ID, DOCUMENT_MAX_BYTES
 from services.a2ui_pages.compare import changes_between
 from services.a2ui_pages.document import CheckedPage, PageRefused, locked_of
 from services.module_host.errors import ManifestRefused, shown as quoted
@@ -57,7 +57,7 @@ from services.module_host.ids import is_module_id, page_href
 from services.module_host.packages import Actor, audit_row, package_of
 from services.module_host.page_defaults import DefaultPage, default_pages_for
 from services.module_host.page_format import (
-    OLD_FORMAT_WRITE, as_a2ui, checked_module_page, is_page_v1, module_surface_id, served,
+    AS_STORED, OLD_FORMAT_WRITE, as_a2ui, checked_module_page, is_page_v1, module_surface_id, served,
 )
 from services.module_host.page_meaning import evidence_types_named, locked_by
 from services.module_host.records.declared import Declared, declared_for
@@ -352,17 +352,18 @@ def _checked_version(page: _Page, document: Any, note: Optional[str]) -> Dict[st
         raise PageProblem(UNFIT, NOTE_TOO_LONG.format(length=len(note)))
     if is_page_v1(document):
         raise PageProblem(UNFIT, OLD_FORMAT_WRITE)
-    checked = _checked(page, document)
+    checked = _checked(page, document, DOCUMENT_MAX_BYTES)
     if checked.locked is not None:
         raise PageProblem(UNFIT, LOCK_IN_VERSION)
     return _plain(checked.document)
 
 
-def _checked(page: _Page, document: Any) -> CheckedPage:
-    """``checked_module_page`` of ``document`` (read as A2UI) against the installed module; 422 with its sentence."""
+def _checked(page: _Page, document: Any, max_bytes: Optional[int]) -> CheckedPage:
+    """``checked_module_page`` of ``document`` (read as A2UI) against the installed module, its size cap
+    ``max_bytes`` (64 KiB for a save, ``AS_STORED`` for a stored version read or approved); 422 with its sentence."""
     try:
         return checked_module_page(as_a2ui(document, page.surface_id), page.declared, page.page_ids,
-                                   surface_id=page.surface_id, where=DOCUMENT_WHERE)
+                                   surface_id=page.surface_id, where=DOCUMENT_WHERE, max_bytes=max_bytes)
     except PageRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
 
@@ -370,7 +371,7 @@ def _checked(page: _Page, document: Any) -> CheckedPage:
 def _approve(db: Session, caller: PageCaller, page: _Page, rows: store.LiveRows) -> None:
     """Show the waiting version, still checked against the installed module (422) and its evidence rule (409),
     and replace the shown one."""
-    _check_no_evidence(page, _checked(page, rows.waiting.document).document)
+    _check_no_evidence(page, _checked(page, rows.waiting.document, AS_STORED).document)
     try:
         if rows.shown is not None:
             store.retire(db, rows.shown, PAGE_REPLACED, decided_by=caller.user_id)
@@ -408,7 +409,7 @@ def _shown_of(row: Optional[PageDocument], page: _Page) -> _Shown:
     if row is None or page.locked:
         return _Shown(document=default, source=SOURCE_DEFAULT, row=None, stale=None)
     try:
-        document = _checked(page, row.document).document
+        document = _checked(page, row.document, AS_STORED).document
         _check_no_evidence(page, document)
     except PageProblem as problem:  # it no longer fits, or shows evidence the module no longer unlocks
         return _Shown(document=default, source=SOURCE_DEFAULT, row=None, stale=problem.message)

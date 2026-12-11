@@ -7,7 +7,9 @@ every module's page is checked (``page_format.checked_module_page``: an A2UI 1.0
 catalogue, then the meaning check against the module's declared types and actions, ``declared``, §11.1, and the ids
 of ALL its pages, built-in and described, which ``open``, ``create``, ``then`` and an ``open_page`` event may name).
 A file in the old format, ``automatos-page/v1``, is converted with the one converter first (``page_format.as_a2ui``)
-and then checked the same way. Each page's default is kept as the checked A2UI message (its surface id
+and then checked the same way. A file in A2UI whose package arrives now is at most 64 KiB; a stored package's file
+and a file in the old format are read with no cap of their own (``page_format.AS_STORED``: the package's size bounds
+them), so a page a workspace already has never stops showing. Each page's default is kept as the checked A2UI message (its surface id
 ``module_surface_id``), with the sha256 of the canonical JSON of the FILE as the package ships it, in whatever format
 it ships it (``digest_of``, which a workspace's version remembers, §11.6: a version saved before the move is not out of
 date because of it) and whether the page is locked (``page_meaning.locked_by``). Every problem is
@@ -34,12 +36,13 @@ from types import MappingProxyType
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from core.models.module_host import ModulePackage
+from services.a2ui_pages.catalogue import DOCUMENT_MAX_BYTES
 from services.a2ui_pages.document import PageRefused, digest_of
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import Manifest, Page
 from services.module_host.manifest_cache import parsed_manifest
 from services.module_host.page_format import (
-    PAGE_CODE, as_a2ui, check_v1_still_taken, checked_module_page, module_surface_id,
+    AS_STORED, PAGE_CODE, as_a2ui, check_v1_still_taken, checked_module_page, is_page_v1, module_surface_id,
 )
 from services.module_host.page_meaning import locked_by
 from services.module_host.records.declared import Declared, declared_of
@@ -88,9 +91,10 @@ def _default_page(module_id: str, page: Page, files: Mapping[str, str], declared
     if arriving:
         check_v1_still_taken(value, path)
     surface_id = module_surface_id(module_id, page.id)
+    max_bytes = DOCUMENT_MAX_BYTES if arriving and not is_page_v1(value) else AS_STORED
     try:
         checked = checked_module_page(as_a2ui(value, surface_id), declared, page_ids, surface_id=surface_id,
-                                      where=WHERE_FILE.format(path=path))
+                                      where=WHERE_FILE.format(path=path), max_bytes=max_bytes)
     except PageRefused as refused:
         raise ManifestRefused(PAGE_CODE, refused.message) from refused
     return DefaultPage(page=page, document=checked.document, digest=digest_of(value),

@@ -9,8 +9,11 @@ A module's page is checked, stored and served as one A2UI 1.0 ``createSurface`` 
   the owner, in the lower-case, digits and underscores of a component's id). No two pages share one: a namespace
   holds no hyphen or underscore, a slug never two hyphens in a row and never one at its end, so the first ``"__"``
   after the namespace ends the slug, and a page's id starts with a letter;
-* ``checked_module_page(value, declared, page_ids, surface_id=..., where=...)``: the one check of a module's page,
-  ``checked_page(kind=MODULE_PAGE)`` and then the meaning check against the module (``page_meaning``);
+* ``checked_module_page(value, declared, page_ids, surface_id=..., where=..., max_bytes=...)``: the one check of a
+  module's page, ``checked_page(kind=MODULE_PAGE)`` and then the meaning check against the module (``page_meaning``).
+  A page written now is at most 64 KiB; a page read as it was stored (a workspace's version, a stored package's
+  page) or shipped in the old format passes ``AS_STORED``, no cap of its own: the old format had none (a package's
+  size and a request's body bounded it), and a page a workspace already has never stops showing;
 * ``is_page_v1`` and ``as_a2ui``: a document in ``automatos-page/v1`` (it says ``"format": "automatos-page/v1"``)
   read as A2UI with the one converter (``a2ui_pages.convert.from_page_v1``). A stored version the migration left in
   the old format, and a package's page that ships in it, are read this way; a write in it is refused
@@ -25,7 +28,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Dict, FrozenSet, Mapping, Optional
 
 from config import config
-from services.a2ui_pages.catalogue import MODULE_PAGE
+from services.a2ui_pages.catalogue import DOCUMENT_MAX_BYTES, MODULE_PAGE
 from services.a2ui_pages.convert import from_page_v1
 from services.a2ui_pages.document import CheckedPage, checked_page, components_of
 from services.a2ui_pages.envelope import CREATE_KEY, SURFACE_KEY
@@ -40,6 +43,8 @@ SURFACE_PREFIX = "module_"
 HYPHEN, UNDERSCORE = "-", "_"
 PAGE_SEPARATOR = "__"
 PAGE_CODE = "page"
+# The size cap of a page read as it was stored, or shipped in the old format (module docstring): none of its own.
+AS_STORED: Optional[int] = None
 
 OLD_FORMAT_WRITE = ("The document is in the page format " + PAGE_V1 + ", which is no longer saved: the page format is "
                     "A2UI now, one A2UI 1.0 createSurface message on core's catalogue. Read the page again and change "
@@ -58,11 +63,12 @@ def module_surface_id(module_id: str, page_id: str) -> str:
 
 
 def checked_module_page(value: Any, declared: Declared, page_ids: FrozenSet[str], *, surface_id: str,
-                        where: str) -> CheckedPage:
-    """``value`` as a module's page that passes PRD-300 §5.3 (``checked_page(kind=MODULE_PAGE)``) and the meaning
-    check against the module's ``declared`` types and actions and its ``page_ids``: the checked page, its
-    ``surfaceId`` the one given. Raises ``PageRefused`` with a sentence naming ``where``. Never changes ``value``."""
-    page = checked_page(value, kind=MODULE_PAGE, surface_id=surface_id, where=where)
+                        where: str, max_bytes: Optional[int] = DOCUMENT_MAX_BYTES) -> CheckedPage:
+    """``value`` as a module's page that passes PRD-300 §5.3 (``checked_page(kind=MODULE_PAGE)``, its size cap
+    ``max_bytes``: ``AS_STORED`` for a page read as it was stored) and the meaning check against the module's
+    ``declared`` types and actions and its ``page_ids``: the checked page, its ``surfaceId`` the one given. Raises
+    ``PageRefused`` with a sentence naming ``where``. Never changes ``value``."""
+    page = checked_page(value, kind=MODULE_PAGE, surface_id=surface_id, where=where, max_bytes=max_bytes)
     check_meaning(components_of(page.document), declared, frozenset(page_ids), where)
     return page
 
@@ -116,6 +122,6 @@ def _plain(value: Any) -> Any:
 
 
 __all__ = [
-    "OLD_FORMAT_WRITE", "PAGE_V1", "V1_NO_LONGER_TAKEN", "as_a2ui", "check_v1_still_taken", "checked_module_page",
+    "AS_STORED", "OLD_FORMAT_WRITE", "PAGE_V1", "V1_NO_LONGER_TAKEN", "as_a2ui", "check_v1_still_taken", "checked_module_page",
     "is_page_v1", "module_surface_id", "served", "v1_taken_until",
 ]
