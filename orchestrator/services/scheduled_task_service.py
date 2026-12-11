@@ -172,8 +172,7 @@ class ScheduledTaskService:
             created_by_user_id=created_by_user_id,
         )
 
-        with as_the_workspaces_own():  # PRD-299: the timer, and every fire on it, carry no key's mark
-            self._register_with_scheduler(task_id, task_type, schedule, target_agent_id)
+        self._register_as_the_workspaces_own(task_id, task_type, schedule, target_agent_id)
 
         target_name = names.get(target_agent_id)
         logger.info(
@@ -203,6 +202,13 @@ class ScheduledTaskService:
             "next_run_at": next_run_at.isoformat() if next_run_at else None,
             "message": message,
         }
+
+    def _register_as_the_workspaces_own(self, task_id: int, task_type: str, schedule: str,
+                                        target_agent_id: Optional[int]) -> None:
+        """Register the task with the scheduler. PRD-299: on a server key's turn the timer, and every fire on it,
+        carry no key's mark (``as_the_workspaces_own``); on any other turn it registers as before."""
+        with as_the_workspaces_own():
+            self._register_with_scheduler(task_id, task_type, schedule, target_agent_id)
 
     def _refusal(
         self, task_type: str, deliver_as: str, created_by_agent_id: Optional[int], created_by_user_id: Optional[str],
