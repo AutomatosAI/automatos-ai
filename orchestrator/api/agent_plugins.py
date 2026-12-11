@@ -99,12 +99,10 @@ def list_agent_plugins(
 
         # Validate agent exists and belongs to authenticated user's workspace
         agent = db.query(Agent).filter(Agent.id == agent_id).first()
-        # A marketplace or global agent has no workspace: not the caller's, so a 404.
-        if not agent or agent.workspace_id is None:
+        # Another workspace's agent, or a marketplace or global one (no workspace), is not the
+        # caller's: a 404, the same answer as for an agent that does not exist and as the sibling reads give.
+        if not agent or agent.workspace_id is None or agent.workspace_id != ctx.workspace_id:
             raise HTTPException(status_code=404, detail="Agent not found")
-
-        if agent.workspace_id != ctx.workspace_id:
-            raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
 
         # Join AgentAssignedPlugin with MarketplacePlugin for details
         rows = (

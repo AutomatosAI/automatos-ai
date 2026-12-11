@@ -2,9 +2,9 @@
 
 ``GET /api/agents/{agent_id}/persona``, ``GET /api/agents/{agent_id}/plugins`` and
 ``GET /api/agents/{agent_id}/assembled-context`` answer a 404 for a marketplace or
-global agent (a row with no workspace), as the PUT routes beside them do. The persona
-and the assembled context answer a 404 for another workspace's agent too; the plugin
-list keeps its 403 there. The caller's own agent reads as before.
+global agent (a row with no workspace), as the PUT routes beside them do, and a 404
+for another workspace's agent too: the same answer as for an agent that does not
+exist. The caller's own agent reads as before.
 
 @integration (the orchestrator-tests job's Postgres, one rolled-back transaction each).
 """
@@ -95,11 +95,11 @@ def test_a_marketplace_agents_persona_plugins_and_assembled_context_are_a_404(pg
 
 
 @pytest.mark.integration
-def test_another_workspaces_agent_is_a_404_for_its_persona_and_assembled_context(pg_engine):
+def test_another_workspaces_agent_is_a_404_for_its_persona_plugins_and_assembled_context(pg_engine):
     with _rolled_back(pg_engine) as (conn, session):
         others = _agent(session, _workspace(conn), MARKETPLACE_PROMPT)
         codes, text = _codes(_member_client(session, _workspace(conn)), others.id)
-        assert codes == {"persona": 404, "plugins": 403, "assembled-context": 404}, text
+        assert codes == {"persona": 404, "plugins": 404, "assembled-context": 404}, text
         assert MARKETPLACE_PROMPT not in text
 
 
