@@ -577,7 +577,10 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-10 (PRD-300 Wave 1): prd300_w1_dashboards_20261210 chains onto that revision — the tables of dashboards and of their stored feed values; the guard follows it.
     prd300_w1_dashboards = (versions / "prd300_w1_dashboards_20261210.py").read_text()
     assert 'down_revision = "rooms_member_last_read_at_20261210"' in prd300_w1_dashboards
-    assert 'EXPECTED_HEAD = "prd300_w1_dashboards_20261210"' in guard
+    # 2026-12-11 (PRD-300 W2 US-201): prd300_w2_feed_tried_at_20261211 chains onto that revision — adds dashboard_feed_values.tried_at, when a tool feed last ran; the guard follows it.
+    prd300_w2_feed_tried_at = (versions / "prd300_w2_feed_tried_at_20261211.py").read_text()
+    assert 'down_revision = "prd300_w1_dashboards_20261210"' in prd300_w2_feed_tried_at
+    assert 'EXPECTED_HEAD = "prd300_w2_feed_tried_at_20261211"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

@@ -8,6 +8,8 @@
   ``scripts/generate_schema_baseline.py`` reads migration files as text.
 * The models declare what the DDL builds: every column of both tables, every index. Both tables stay behind on a
   workspace move (D15). ``page_documents`` has an owner kind for a dashboard.
+* Wave 2's migration (``prd300_w2_feed_tried_at_20261211``) adds ``dashboard_feed_values.tried_at``: this wave's
+  DDL builds every other column, and the round trip below runs Wave 2's upgrade after this one's.
 * On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s tables changes
   nothing; after the downgrade and the upgrade again the columns, keys and indexes are what ``create_all`` built;
   a workspace's dashboards and feed values go with the workspace, and a dashboard's feed values go with it.
@@ -32,6 +34,8 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd300_w1_dashboards_20261210", "rooms_member_last_read_at_20261210"
 MIGRATION = VERSIONS / f"{REVISION}.py"
+WAVE_2 = VERSIONS / "prd300_w2_feed_tried_at_20261211.py"
+WAVE_2_COLUMNS = {("dashboard_feed_values", "tried_at")}
 TABLES = ("dashboards", "dashboard_feed_values")
 INDEXES = ("ix_dashboards_workspace_updated", "ix_dashboard_feed_values_next_run",
            "ix_dashboard_feed_values_workspace")
@@ -51,8 +55,8 @@ def _assigned() -> dict:
     return found
 
 
-def _module():
-    spec = importlib.util.spec_from_file_location(f"{MIGRATION.stem}_{uuid.uuid4().hex[:8]}", MIGRATION)
+def _module(path: Path = MIGRATION):
+    spec = importlib.util.spec_from_file_location(f"{path.stem}_{uuid.uuid4().hex[:8]}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -146,6 +150,8 @@ def test_the_models_declare_every_column_and_index_the_ddl_builds():
     for model in (Dashboard, DashboardFeedValue):
         assert f"CREATE TABLE IF NOT EXISTS {model.__tablename__}" in sql
         for column in model.__table__.columns:
+            if (model.__tablename__, column.name) in WAVE_2_COLUMNS:
+                continue
             assert f"\n    {column.name} " in sql, (model.__tablename__, column.name)
     declared = {index.name for model in (Dashboard, DashboardFeedValue) for index in model.__table__.indexes}
     assert declared == set(INDEXES)
@@ -168,8 +174,8 @@ def test_the_new_tables_are_classified_and_stay_behind_on_a_move():
 # --------------------------------------------------------------------------- Postgres (CI)
 
 
-def _run(db, step: str) -> None:
-    module = _module()
+def _run(db, step: str, path: Path = MIGRATION) -> None:
+    module = _module(path)
     module.op = SimpleNamespace(execute=lambda sql: db.execute(text(sql)))
     getattr(module, step)()
 
@@ -206,7 +212,7 @@ def pg(db_session, seed_workspace):
 
 def test_over_create_all_the_upgrade_twice_changes_nothing(pg):
     before = _schema(pg.db)
-    assert len(before[0]) == 10 + 11
+    assert len(before[0]) == 10 + 12
     assert {name for name, _ in before[2]} >= set(INDEXES)
 
     _run(pg.db, "upgrade")
@@ -221,6 +227,7 @@ def test_the_migration_builds_what_create_all_builds(pg):
     _run(pg.db, "downgrade")
     assert _schema(pg.db) == ([], [], [])
     _run(pg.db, "upgrade")
+    _run(pg.db, "upgrade", WAVE_2)
 
     assert _schema(pg.db) == before
 
