@@ -26,6 +26,7 @@
     {"match": "POST /api/voice/retell/events", "reason": "inbound"},
     {"match": "/api/api-keys", "reason": "keys-and-secrets"},
     {"match": "/api/api-keys/**", "reason": "keys-and-secrets"},
+    {"match": "GET /api/api-keys/scopes", "reason": "keys-and-secrets"},
     {"match": "/api/keys", "reason": "keys-and-secrets"},
     {"match": "/api/keys/platform-status", "reason": "keys-and-secrets"},
     {"match": "/api/keys/platform", "reason": "keys-and-secrets"},

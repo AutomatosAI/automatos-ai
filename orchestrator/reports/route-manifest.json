@@ -1,5 +1,5 @@
 {
-  "route_count": 1154,
+  "route_count": 1155,
   "routes": [
     {
       "method": "GET",
@@ -664,6 +664,10 @@
     {
       "method": "POST",
       "path": "/api/api-keys"
+    },
+    {
+      "method": "GET",
+      "path": "/api/api-keys/scopes"
     },
     {
       "method": "DELETE",
