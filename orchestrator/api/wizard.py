@@ -63,7 +63,6 @@ from modules.intake.progress import (
 )
 from modules.intake.schemas import pick_schema_for_url
 from modules.tools.discovery.intake_profile_key_writes import launch_failure
-from modules.tools.discovery.intake_scrape_key_writes import pages_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -376,7 +375,7 @@ async def scrape_selected(
     db: Session = Depends(get_db),
 ) -> ScrapeAcceptedResponse:
     """Kick off the scrape→ingest→graphify→profile pipeline in the background, for pages the scan's map found
-    (``pages_refusal``; anything else is answered 422 and nothing is read).
+    (``wizard_steps.scrape_refusal``: 422, or 503 with no crawler set up; nothing is read).
 
     Returns 202 immediately so the HTTP connection doesn't have to stay
     open for the 10-20min graphify phase. The frontend watches
@@ -384,9 +383,9 @@ async def scrape_selected(
     ``stage=complete`` event.
     """
     profile = _get_profile_or_404(db, profile_id, ctx.workspace_id)
-    refused = pages_refusal(profile, body.selected_urls)  # the pages the scan's map found, as the action holds them
+    refused = wizard_steps.scrape_refusal(profile, body.selected_urls)  # the pages the scan's map found
     if refused:
-        raise HTTPException(status_code=422, detail=refused)
+        raise HTTPException(status_code=refused.status, detail=refused.detail)
     started = await wizard_steps.start_selected_scrape(db, ctx.workspace_id, profile, body.selected_urls)
     return ScrapeAcceptedResponse(profile_id=profile_id, status=started["status"],
                                   message=f"Intake pipeline started for {len(body.selected_urls)} pages")
