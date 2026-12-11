@@ -1,0 +1,111 @@
+"""PRD-299 US-201 (memory): what a server key's turn writes to the workspace's memory through the memory tools.
+
+A key holding ``memory:write`` stores and deletes the workspace's memory as ``POST /api/memory`` lets it store
+(api/widget_memory.py, PRD-274 Wave 1). A key has no person and no agent, so on its turn:
+
+- **``platform_store_memory`` stores in the workspace's shared tier only** (``mem:{ws}``). The executor never
+  gives the call an owner, a chat or an agent (it strips ``_user_id``, ``_origin_chat_id``, ``_driving_user_id``
+  and ``agent_id``, and a key's caller context names none), so the memory is no person's and no standing rule.
+  A call asking for a person's private tier (``scope: private``) is refused with a plain sentence, and so is a
+  pin (the owner's choice, which doubles a memory's weight in every recall) and a provenance that says a person
+  said it or the platform checked it (``source_type: platform_verified``). What it stores carries
+  ``written_by``, the key's ``sdk:<key id>`` from the turn (``server_key_principal``), as the REST route's
+  writes do: never from a parameter. It is recalled as any memory is, labelled as stored through a key
+  (``modules.context.earlier_conversations``), never as the owner's words.
+- **``platform_delete_memory`` deletes only a memory the key reads**: one in the workspace's shared tier, no
+  audience limits and private to no person (``memory_key_reads.a_key_may_read``), and not retired. Anything
+  else (an agent's tier, a person's private memory, another workspace's) answers exactly as a memory that does
+  not exist, and is left as it is.
+
+Every caller: a memory's text is at most ``MEMORY_TEXT_MAX`` characters, the bound ``POST /api/memory`` sets.
+A widget's turn reaches neither tool (``core.security.widget_scopes``) and is unchanged.
+"""
+from __future__ import annotations
+
+import functools
+from typing import Any, Awaitable, Callable, Dict, Optional
+
+from sqlalchemy.orm import Session
+
+Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
+
+# The bound POST /api/memory sets on a memory's text (MemoryCreate.content).
+MEMORY_TEXT_MAX = 10_000
+TOO_LONG = (f"A memory is at most {MEMORY_TEXT_MAX:,} characters. Store the fact itself, in a sentence or two; "
+            "a longer text belongs in a document.")
+SHARED_ONLY = ("A key stores memories in the workspace's shared memory only: leave scope out or set it to "
+               "workspace. A memory private to a person is stored by that person.")
+NO_PIN = "A key cannot pin a memory: pinning is the owner's choice. Store it without pinned."
+NOT_VERIFIED = ("A key's memory is never recorded as checked by the platform or said by a person: leave "
+                "source_type out, or use claude_reports, current_status or inference.")
+PRIVATE_SCOPE = "private"
+VERIFIED_SOURCE = "platform_verified"
+
+
+def _server_key_turn() -> bool:
+    from core.security.surface import server_key_turn
+
+    return server_key_turn()
+
+
+def beyond_the_bound(params: Dict[str, Any]) -> Optional[str]:
+    """Why a memory's text is refused for its length, or None."""
+    content = params.get("content")
+    return TOO_LONG if content is not None and len(str(content)) > MEMORY_TEXT_MAX else None
+
+
+def key_store_refusal(params: Dict[str, Any]) -> Optional[str]:
+    """On a server key's turn, why the store is refused: a person's private tier, a pin, or a provenance that
+    says a person said it; None otherwise and on every other turn."""
+    if not _server_key_turn():
+        return None
+    if str(params.get("scope") or "").strip() == PRIVATE_SCOPE:
+        return SHARED_ONLY
+    if bool(params.get("pinned")):
+        return NO_PIN
+    if str(params.get("source_type") or "").strip() == VERIFIED_SOURCE:
+        return NOT_VERIFIED
+    return None
+
+
+def stores_as_the_key(handler: Handler) -> Handler:
+    """Wrap ``store_memory``: a text past the bound, and on a server key's turn a call naming another tier, a
+    pin or a person's provenance, is refused before anything is stored."""
+    @functools.wraps(handler)
+    async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        given = params or {}
+        refusal = beyond_the_bound(given) or key_store_refusal(given)
+        if refusal:
+            return {"success": False, "error": refusal}
+        return await handler(db, workspace_id, given)
+    return wrapped
+
+
+def written_by_the_key() -> Dict[str, str]:
+    """The metadata that records a server key's turn's write as the key's (``written_by: sdk:<key id>``, as
+    ``POST /api/memory`` records it); empty on every other turn."""
+    from core.security.surface import server_key_principal
+    from modules.memory.injection_filter import WRITTEN_BY_KEY
+
+    principal = server_key_principal()
+    return {WRITTEN_BY_KEY: principal} if principal else {}
+
+
+async def a_key_may_forget(memory_id: Any, workspace_id: Any) -> bool:
+    """Whether the delete may go on: on a server key's turn only for a memory the key reads (in the
+    workspace's shared tier, no audience, private to no one, not retired); on any other turn always, as
+    before. A store that cannot be read raises (the handler answers that memory is unavailable)."""
+    if not _server_key_turn():
+        return True
+    from modules.memory.retired import is_retired
+    from modules.memory.unified_memory_service import get_unified_memory_service
+    from modules.tools.discovery.memory_key_reads import a_key_may_read
+
+    service = get_unified_memory_service()
+    shared = service.namespace(str(workspace_id)).workspace()
+    row = await service._durable.get_one(str(memory_id), shared)
+    return isinstance(row, dict) and not is_retired(row) and a_key_may_read(row)
+
+
+__all__ = ["MEMORY_TEXT_MAX", "NOT_VERIFIED", "NO_PIN", "SHARED_ONLY", "TOO_LONG", "a_key_may_forget",
+           "beyond_the_bound", "key_store_refusal", "stores_as_the_key", "written_by_the_key"]

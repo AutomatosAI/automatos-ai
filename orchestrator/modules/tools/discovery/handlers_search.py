@@ -209,7 +209,8 @@ async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
     this workspace it was stored. P256-FIX-N14-4: the store reads the point's own namespace (the
     old check looked for the id among the first 500 rows and missed every newer one); a private
     memory is deleted only for its owner (the server's ``_driving_user_id``, never the model's)."""
-    from modules.memory.forget import forget, subject_of
+    from modules.memory.forget import NOT_FOUND_ERROR, forget, subject_of
+    from modules.tools.discovery.memory_key_writes import a_key_may_forget
 
     memory_id = params.get("memory_id")
     if not memory_id:
@@ -219,6 +220,8 @@ async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
 
         if not get_unified_memory_service().is_durable_configured:
             return durable_memory_off_answer()
+        if not await a_key_may_forget(memory_id, workspace_id):  # PRD-299 US-201: only what the key reads
+            return {"success": False, "error": NOT_FOUND_ERROR}
         return await forget(str(memory_id), workspace_id, subject_of(params.get("_driving_user_id")))
     except Exception as e:
         logger.error("[PlatformExecutor] delete_memory failed: %s", e, exc_info=True)
