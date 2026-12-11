@@ -2,9 +2,10 @@
 
 A ``Button``'s ``action`` may be the A2UI event ``open_room`` or ``open_ticket`` with ``{"field": f}`` in its context
 (``services.a2ui_pages.actions``; in ``automatos-page/v1`` it was ``"open": {"room": {"field": f}}``): it opens the
-room, or the board ticket, whose id the field ``f`` of the record the page shows holds. The page names a field, never an address, and the browser is not trusted to decide who sees the
-button: ``page_opens`` answers, for the record the address names, each such button the viewer may open, with the
-id it opens, and leaves out every other one.
+room, or the board ticket, whose id the field ``f`` of the record the page shows holds. The page names a field,
+never an address, and the browser is not trusted to decide who sees the button: ``page_opens`` answers, for the
+record the address names, each such button the viewer may open, with the id it opens, and leaves out every other
+one.
 
 1. **The page**, as this viewer sees it (``module_pages.read_page``: 404 when they may not use the module or it has no
    such page; its document is A2UI). Only its Button components whose event is ``open_room`` or ``open_ticket`` are

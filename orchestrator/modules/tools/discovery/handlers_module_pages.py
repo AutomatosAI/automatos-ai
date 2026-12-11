@@ -37,7 +37,8 @@ logger = logging.getLogger(__name__)
 NOT_READ = "The page could not be read just now, so nothing was changed. Try again in a moment."
 NOT_SAVED = "The page could not be saved just now, so nothing was changed. Try again in a moment."
 NEEDS_IDS = "Both module_id and page_id are required: the module's id and the page's id."
-NEEDS_DOCUMENT = "document is required and must be the whole page document, one A2UI createSurface message, as an object."
+NEEDS_DOCUMENT = ("document is required and must be the whole page document, one A2UI createSurface message, as an "
+                  "object.")
 NOTHING_SAVED = " Nothing was saved."
 # The role a read is made with when the call is made for nobody (no person drives it).
 NOBODY_READS_AS = WorkspaceRole.VIEWER.value

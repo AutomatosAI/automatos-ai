@@ -161,21 +161,10 @@ def form_of(document: Any) -> str:
     return LEFT
 
 
-def _document(value: Any) -> Any:
-    """The stored document as JSON data: the driver gives a jsonb as data, and a json text is read here."""
-    if isinstance(value, str):
-        try:
-            return json.loads(value)
-        except (ValueError, RecursionError):
-            return value
-    return value
-
-
 def _convert_batch(bind, rows) -> Dict[str, int]:
     """Each row of one batch converted (and written by its id) or counted as already A2UI or left."""
     counts = {CONVERTED: 0, ALREADY: 0, LEFT: 0}
-    for row_id, owner_id, page_id, stored in rows:
-        document = _document(stored)
+    for row_id, owner_id, page_id, document in rows:
         form = form_of(document)
         counts[form] += 1
         if form != CONVERTED:

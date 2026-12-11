@@ -91,8 +91,8 @@ def register_module_page_actions(registry: ActionRegistry) -> None:
             "asked: send the whole document, the A2UI createSurface message the read answered, with that one "
             "change made and everything else as it was. A page is components from the catalogue and nothing "
             "else: a component the catalogue does not have, a field the record type does not have, or any other "
-            "key is refused with a sentence that says what broke, and nothing is saved. The record types, permission keys and actions of a module cannot be "
-            "changed through a page. The answer says whether the version is shown now or waits for another "
+            "key is refused with a sentence that says what broke, and nothing is saved. The record types, "
+            "permission keys and actions of a module cannot be changed through a page. The answer says whether the version is shown now or waits for another "
             "manager's approval."
         ),
         category="modules",
