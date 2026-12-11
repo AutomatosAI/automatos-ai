@@ -18,9 +18,13 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.widget_key_view import read_as_a_key_reads_it
+from modules.tools.discovery.widget_key_writes import a_keys_widget_change
+
 logger = logging.getLogger(__name__)
 
 
+@read_as_a_key_reads_it  # PRD-299 wave 3: a server key reads no callback block
 async def get_widget_config(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Read the workspace's public widget config (the slice browser widgets see)."""
     try:
@@ -42,6 +46,7 @@ async def get_widget_config(db: Session, workspace_id: UUID, params: Dict[str, A
         return {"success": False, "error": str(exc)}
 
 
+@a_keys_widget_change  # PRD-299 wave 3: a server key sets the two visitor settings, in the widget's shape
 async def update_widget_config(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Set one public widget-config key. Fail-closed: non-whitelisted keys are refused."""
     key = params.get("key")
