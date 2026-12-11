@@ -25,6 +25,8 @@ export {
   REMOVE,
   SAVE_VERSION,
   WAITING_BY_YOU,
+  ADD_BUTTON,
+  ADD_PLACEHOLDER,
   ADD_HEADING,
   ADD_TEXT,
   NEW_HEADING_TEXT,
@@ -37,6 +39,9 @@ export const DASHBOARDS = 'Dashboards'
 export const MADE_BY_AUTO = 'Made by Auto'
 export const LIVE = 'live'
 export const AUTOMATOS_SOURCE = 'Automatos'
+/** A tile whose stored source no longer passes its check: nothing is read for it until a manager changes it. */
+export const UNCHECKED_SOURCE = 'Source no longer allowed'
+export const UNCHECKED_PROMISE = 'Nothing is read for this tile until its source is changed.'
 export const SOURCE_SEPARATOR = ' · '
 
 // ===== Who can see it =====
@@ -183,7 +188,7 @@ export const SOMEONE = 'Someone'
 
 // ===== Changing by hand (Part 5) =====
 export const EDITOR_TITLE = 'Change this dashboard'
-export const EDITOR_HINT = 'Nothing is saved until you save this version. What a tile shows is changed by saying it to Auto.'
+export const EDITOR_HINT = 'You are changing how this dashboard is laid out. Nothing is saved until you save this version.'
 export const ADD_TO_DASHBOARD = 'Add to this dashboard'
 export function addRow(tiles: number): string {
   return `A row of ${['', 'one', 'two', 'three', 'four'][tiles] ?? tiles}`
@@ -191,18 +196,18 @@ export function addRow(tiles: number): string {
 export const LABEL_FIELD = 'Label'
 export const CHART_KIND_FIELD = 'Kind of chart'
 export const TABLE_LIMIT_FIELD = 'Rows shown'
-export const GOOD_FIELD = 'Which way is good'
+export const GOOD_FIELD = 'Which direction is good'
 export const EVERY_FIELD = 'How often it refreshes'
 export const NEW_TILE_LABEL = 'New tile'
 export const CHART_KIND_WORDS: Readonly<Record<ChartKind, string>> = {
   bar: 'Bars',
-  line: 'A line',
-  area: 'An area',
+  line: 'Lines',
+  area: 'Area',
   parts: 'Parts of a whole',
 }
 export const GOOD_WORDS: Readonly<Record<GoodDirection, string>> = {
-  up: 'More is good',
-  down: 'Fewer is good',
+  up: 'Up',
+  down: 'Down',
   none: 'Neither',
 }
 export const PART_WORDS: Readonly<Record<DashboardComponentName, string>> = {
@@ -244,7 +249,7 @@ export const TEXT_LENGTH = 'A paragraph has 1 to 2,000 characters.'
 export const VERSION_STATUS_WORDS: Readonly<Record<VersionStatus, string>> = {
   shown: 'Shown now',
   replaced: 'Shown before',
-  waiting: 'Waiting',
+  waiting: 'Waiting for approval',
   refused: 'Refused',
   withdrawn: 'Withdrawn',
 }
@@ -313,3 +318,346 @@ export function everyDays(days: number): string {
 export function everySeconds(seconds: number): string {
   return `every ${seconds} seconds`
 }
+
+// ===== A tile, drawn (components/dashboards/tiles/) =====
+export { NO_VALUE } from '@/lib/described-pages/labels'
+export const AUTO = 'Auto'
+export const NO_FIGURE = 'No figure'
+export const CHANGE_UP = 'up'
+export const CHANGE_DOWN = 'down'
+export const BETTER = 'better'
+export const WORSE = 'worse'
+export const BEING_DRAFTED = 'Being drafted'
+export const CHANGED_NOT_SAVED = 'Changed, not saved'
+export const SELECTED = 'Selected'
+export const NOT_CONNECTED_WORDS = 'not connected'
+export const NOT_REFRESHING = 'not refreshing'
+/** "Menu for Orders this week": the name of a tile's menu button. */
+export function tileMenu(label: string): string {
+  return `Menu for ${label}`
+}
+/** A source line's time: "refreshes hourly". */
+export function refreshesLower(every: string): string {
+  return `refreshes ${every}`
+}
+/** A source line's time: "last refreshed 3 days ago". */
+export function lastRefreshedLower(when: string): string {
+  return `last refreshed ${when}`
+}
+/** A source line's time: "last tried today at 14:02". */
+export function lastTriedLower(when: string): string {
+  return `last tried ${when}`
+}
+/** A state's line followed by what anyone who is not a manager is told to do. */
+export function withAsk(line: string, ask: string): string {
+  return `${line} ${ask}.`
+}
+/** "Showing 5 of 23", or "Showing 5" when the source gave no total. */
+export function showing(count: number, total: number | null): string {
+  return total === null ? `Showing ${count}` : `Showing ${count} of ${total}`
+}
+/** What a chart is, for a screen reader, by its kind. */
+export const CHART_KIND_ALT: Readonly<Record<ChartKind, string>> = {
+  bar: 'bar chart',
+  line: 'line chart',
+  area: 'area chart',
+  parts: 'parts of a whole',
+}
+/** A chart's text alternative: "Orders by day, 27 Nov to 10 Dec: bar chart", or without the span. */
+export function chartAlt(label: string, kind: string, span: readonly [string, string] | null): string {
+  return span === null ? `${label}: ${kind}` : `${label}, ${span[0]} to ${span[1]}: ${kind}`
+}
+/** One part of a whole for a screen reader: "Coffee 42%". */
+export function partAlt(label: string, share: string): string {
+  return `${label} ${share}`
+}
+
+// ===== How a tile is made, drawn (components/dashboards/tiles/how-made-sheet.tsx) =====
+export const SHEET_TILE = 'Tile'
+export const EACH_OWN_ACCESS = 'Each person sees what their own access allows.'
+export const HOW_MADE_NOTE =
+  'Every figure on a dashboard has one of these. It is read from the stored dashboard, not written by Auto when you open it.'
+/** "Hourly." or "Every 5 minutes.": how often a source from a connected app refreshes. */
+export function refreshesSentence(every: string): string {
+  return `${every.charAt(0).toUpperCase()}${every.slice(1)}.`
+}
+/** "Last refreshed today at 14:02." when the run's length is not known. */
+export function lastRefreshedAt(when: string): string {
+  return `Last refreshed ${when}.`
+}
+export function readByModuleRules(module: string): string {
+  return `Read as you open the page, by the ${module} module's own record rules.`
+}
+export function asModuleAllows(module: string): string {
+  return `Each person sees only the records the ${module} module lets them see.`
+}
+/** What a figure from a module's records comes from, for the line that no AI model reads it. */
+export function moduleRecords(module: string): string {
+  return `the ${module} module's records`
+}
+
+// ===== The components page (app/dashboards/components) =====
+export const COMPONENTS_EYEBROW = 'Dashboards'
+export const COMPONENTS_TITLE = 'Dashboard'
+export const COMPONENTS_TITLE_ACCENT = 'components'
+export const COMPONENTS_LEDE =
+  'Every dashboard is built from these seven components and nothing else. Style this page once, through the tokens your theme sets, and every dashboard follows. Each part below names the tokens it paints from.'
+export const COMPONENTS_STATES_TITLE = 'The twelve states'
+export const COMPONENTS_STATES_LEDE =
+  'On a Stat tile and a Chart tile. States 1 to 9 come from the server; 10 to 12 belong to the page. Every state has its words: swap every colour and each still reads.'
+export const COMPONENTS_FOCUS_NOTE = 'Tab to a tile to see its keyboard focus: the ring outline, drawn on top of any other edge.'
+export const COMPONENTS_STACK_NOTE = "Every dashboard's root is a Stack. It draws nothing of its own."
+export const COMPONENTS_LOADING = 'Loading the components'
+export const COMPONENTS_WORKSPACE_FAILED = 'Your workspace could not be loaded.'
+export const COMPONENTS_FAILED_TITLE = 'The components failed to load'
+export const COMPONENT_NOTES: Readonly<Record<DashboardComponentName, string>> = {
+  Stat: 'value: mono 32/500 · change: success or destructive only when good is set',
+  Chart: 'series: chart-1 to chart-5, in order · axes and grid: border · labels: mono 10.5, muted-foreground',
+  Table: 'header: mono 10.5 capitals · rules: border · figures right-aligned in mono · footer: Showing n of total',
+  Heading: 'heading role 20/500 · no frame, no source',
+  Text: 'text role 14/1.55, at most 72 characters a line · no frame, no source',
+  Columns: 'gap 16 · equal widths · four fall to two below 848 px, everything to one below 416 px · three fall to one below 632 px',
+  Stack: 'the page itself: rows top to bottom, gap 16',
+}
+export const COMPONENT_TOKENS: Readonly<Record<DashboardComponentName, readonly string[]>> = {
+  Stat: ['card', 'border', 'radius', 'success', 'destructive'],
+  Chart: ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5', 'border', 'muted-foreground'],
+  Table: ['border', 'muted-foreground'],
+  Heading: ['foreground'],
+  Text: ['foreground'],
+  Columns: [],
+  Stack: [],
+}
+export const STATE_TITLES: readonly string[] = [
+  '1 Working',
+  '2 Waiting for its first figures',
+  '3 Nothing to show',
+  '4 Part of the answer',
+  '5 Out of date',
+  '6 Failed',
+  '7 App not connected',
+  '8 Not available here',
+  '9 Not yours to see',
+  '10 Refreshing',
+  '11 Being drafted',
+  '12 Changed, not saved · selected',
+]
+export const FOR_A_MANAGER = 'As a manager sees it'
+export const FOR_A_MEMBER = 'As anyone else sees it'
+export function columnsOf(count: number): string {
+  return `Columns of ${['', 'one', 'two', 'three', 'four'][count] ?? count}`
+}
+
+// ===== The Dashboards page and a dashboard, open, drawn (components/dashboards/page/, open/) =====
+/** The line under the title for a manager: "Your numbers, from the apps Acme has connected." */
+export function managerLede(workspace: string): string {
+  return `Your numbers, from the apps ${workspace} has connected.`
+}
+/** The line under the title for anyone else: "Dashboards shared with everyone in Acme." */
+export function memberLede(workspace: string): string {
+  return `Dashboards shared with everyone in ${workspace}.`
+}
+/** The heading over a manager's cards: "Acme's dashboards". */
+export function workspaceDashboards(workspace: string): string {
+  return `${workspace}'s dashboards`
+}
+export const NOTHING_SHARED_LINE = 'An owner or admin makes them.'
+export const NEVER_APPROVED_LINE = 'Listed to managers only until another manager approves it. Nobody else can open it.'
+/** Who will see a dashboard never shown yet: "Everyone in Acme, once approved". */
+export function onceApproved(who: string): string {
+  return `${who}, once approved`
+}
+/** "Changed today at 14:02", "Changed 9 Dec". */
+export function changedWhen(when: string): string {
+  return `Changed ${when}`
+}
+/** "Saved by Ana today at 16:20", or "Saved today at 16:20" with no name. */
+export function savedByWhen(who: string | null, when: string): string {
+  return who === null ? `Saved ${when}` : `Saved by ${who} ${when}`
+}
+export const COMPONENTS_LINK = 'Dashboard components'
+export const LIST_FAILED_TITLE = 'The dashboards failed to load'
+export const DASHBOARD_FAILED_TITLE = 'This dashboard failed to load'
+export const DESCRIBED_AS = 'Described as'
+export const LIVE_LINE = 'Live: read as the page opens'
+export const NOT_REFRESHED_YET = 'Not refreshed yet'
+export const MORE_FOR_DASHBOARD = 'More for this dashboard'
+export const DELETE_THIS_DASHBOARD = 'Delete this dashboard'
+export const AUDIENCE_DESCRIPTION = 'Only owners and admins can change it, whichever you choose.'
+/** What "Managers only" means: "Owners and admins of Acme. Nobody else sees that it exists." */
+export function managersOnlyMeans(workspace: string): string {
+  return `Owners and admins of ${workspace}. Nobody else sees that it exists.`
+}
+export const EVERYONE_MEANS =
+  'Every member can open it and read its figures. Tiles about spend still show only to those allowed to see spend.'
+export const SAVE_WHO_CAN_SEE = 'Save who can see it'
+export const SAVED_MANAGERS_ONLY = 'Saved. Only owners and admins can see it now.'
+/** Who can see it, once saved: "Saved. Everyone in Acme can see it now." */
+export function savedEveryone(workspace: string): string {
+  return `Saved. Everyone in ${workspace} can see it now.`
+}
+/** "Orders this week was deleted." */
+export function dashboardDeleted(title: string): string {
+  return `${title} was deleted.`
+}
+/** Who made a dashboard a person made, in its bar: "Made by Ana". A dashboard Auto made says "Made by Auto". */
+export function madeByPerson(name: string): string {
+  return `Made by ${name}`
+}
+export const NOTHING_SHOWN_YET = 'Nothing is shown on this dashboard yet.'
+export const NOTHING_SHOWN_LINE =
+  'Its first version is waiting for another manager to approve it. Until then only owners and admins see it listed, and nobody else can open it.'
+
+// ===== Describing a dashboard, drawn (components/dashboards/draft/) =====
+export const BUILD = 'Build'
+export const SEND = 'Send'
+export const STOP = 'Stop'
+/** The example under "What do you want to see?". */
+export const DESCRIBE_EXAMPLE = 'Orders and refunds this week, and what sold best.'
+export const CHANGE_EXAMPLE = 'Say what to add, remove or show differently'
+export const CONNECTED_PREFIX = 'Connected: '
+export const AUTO_SEES_ANSWERS = 'Auto sees what each app can answer, never your figures.'
+/** The line under the box: "Connected: Shop, Mail · Auto sees what each app can answer, never your figures." */
+export function connectedLine(apps: readonly string[]): string {
+  return `${CONNECTED_PREFIX}${apps.join(', ')}${SOURCE_SEPARATOR}${AUTO_SEES_ANSWERS}`
+}
+export const NOTHING_CONNECTED_LINE =
+  'Nothing is connected yet. Auto can build from what Automatos itself knows: the agents, the board and what waits for you.'
+export const DRAFT = 'Draft'
+export const YOU_SEE_FIGURES = 'You see the figures. Auto does not.'
+export const NO_DRAFT_MADE = 'No draft was made, so there is nothing to save or discard.'
+export const NOTHING_ADDED = 'Nothing was added.'
+export const STARTERS_LINE = 'One press makes a draft. Nothing is saved until you save it.'
+export const START_FROM_THIS = 'Start from this'
+export const STARTERS_FAILED_TITLE = 'The starting points failed to load'
+/** Where a starting point reads from: "From Shop, Mail", or "From Automatos" when it needs no app. */
+export function fromApps(apps: readonly string[]): string {
+  return `From ${apps.length === 0 ? AUTOMATOS_SOURCE : apps.join(', ')}`
+}
+/** "Zendesk is not connected". */
+export function appNotConnected(app: string): string {
+  return `${app} is not connected`
+}
+export const CHANGE_A_TILE = 'Change a tile'
+export const CHANGING_A_TILE = 'Changing a tile'
+export const TILE_CHANGE_NOTE = 'Auto changes how this tile asks and draws. It never sees the figures.'
+/** What each quick choice in the panel says to Auto about the tile. */
+export const QUICK_SENTENCES: Readonly<Record<'weekly' | 'monthly' | 'table', { readonly label: string; readonly sentence: string }>> = {
+  weekly: { label: QUICK_WEEKLY, sentence: 'Show it by week.' },
+  monthly: { label: QUICK_MONTHLY, sentence: 'Show it by month.' },
+  table: { label: QUICK_AS_TABLE, sentence: 'Show it as a table.' },
+}
+/** A tile's line in the panel: "Chart · Shop · List orders". */
+export function tileLine(parts: readonly string[]): string {
+  return parts.join(SOURCE_SEPARATOR)
+}
+export const HELD_ELSEWHERE = 'A draft you have not saved is waiting.'
+export const OPEN_THE_DRAFT = 'Open the draft'
+export const DRAFT_CARD_LABEL = 'Dashboard draft'
+
+// ===== Changing by hand, drawn (components/dashboards/edit/) =====
+/** A row's name in the editor's list: "Row 2". */
+export function rowName(index: number): string {
+  return `Row ${index}`
+}
+/** A row's kind in the editor's list: "a row of four". */
+export function rowOf(tiles: number): string {
+  return `a row of ${['', 'one', 'two', 'three', 'four'][tiles] ?? tiles}`
+}
+/** A part's kind in the editor's list, by its catalogue name (the frame's words). */
+export const PART_KIND_WORDS: Readonly<Record<'Heading' | 'Text' | 'Stat' | 'Chart' | 'Table', string>> = {
+  Heading: 'Heading',
+  Text: 'Text',
+  Stat: 'Stat',
+  Chart: 'Chart',
+  Table: 'Table',
+}
+export const WORDS_FIELD = 'Words'
+export const WHAT_IT_SHOWS = 'What it shows:'
+export const SAY_IT_TO_AUTO_LINE = 'To change what a tile shows or where it comes from, say it to Auto.'
+export const SAY_IT_TO_AUTO = 'Say it to Auto'
+/** Under "How often it refreshes": how many tiles share the source, since changing it changes it for all of them. */
+export function sharedBy(tiles: number, what: string): string {
+  return tiles <= 1 ? `Only this tile uses ${what}.` : `Shared by ${tiles} tiles that use ${what}. Changing it changes it for all of them.`
+}
+/** A choice of how often a source refreshes: "Hourly", "Every 5 minutes". */
+export function everyChoice(every: string): string {
+  return `${every.charAt(0).toUpperCase()}${every.slice(1)}`
+}
+/** A choice of how many rows a table shows. */
+export function rowsChoice(rows: number): string {
+  return rows === 1 ? '1 row' : `${rows} rows`
+}
+export const DROP_CHANGE_TITLE = 'Drop this change?'
+export const DROP_CHANGE_LINE = 'Nothing you changed here is saved. The dashboard stays as it is.'
+export const KEEP_CHANGING = 'Keep changing'
+export const DROP_CHANGE = 'Drop the change'
+
+// ===== History, compare and approval, drawn (components/dashboards/history/) =====
+/** Under "History": "Orders this week · newest first". */
+export function historyLede(title: string): string {
+  return `${title}${SOURCE_SEPARATOR}newest first`
+}
+/** A version's number in the history: "Version 4". */
+export function versionNumber(number: number): string {
+  return `Version ${number}`
+}
+export const YOU = 'You'
+export const LOADING_HISTORY = 'Loading the history'
+export const NO_VERSIONS = 'This dashboard has no versions yet.'
+/** The waiting version's line for the manager who may approve it: "Note: By week · saved by Ana, today at 15:10". */
+export function waitingFacts(note: string | null, who: string | null, when: string): string {
+  const saved = who === null ? `saved ${when}` : `saved by ${who}, ${when}`
+  return note === null ? `${saved.charAt(0).toUpperCase()}${saved.slice(1)}` : `Note: ${note}${SOURCE_SEPARATOR}${saved}`
+}
+export const APPROVED_OUTCOME = 'Approved. Everyone who can see this dashboard sees this version now.'
+export const REFUSED_OUTCOME = 'Refused. The dashboard stays as it was.'
+/** One side of a comparison: "Version 4, waiting for approval". */
+export function sideWords(number: number | null, status: string): string {
+  return number === null ? status : `Version ${number}, ${status.toLowerCase()}`
+}
+export const NOTHING_SHOWN_SIDE = 'Nothing shown'
+/** Under "What changed": "Version 4, waiting for approval, against version 3, shown now." */
+export function compareLede(right: string, left: string): string {
+  return `${right}, against ${left.charAt(0).toLowerCase()}${left.slice(1)}.`
+}
+export const GROUP_SOURCES = 'Sources'
+export const GROUP_CHANGED = 'Changed'
+export const GROUP_ADDED = 'Added'
+export const GROUP_REMOVED = 'Removed'
+export const NOTHING_IN_GROUP = 'Nothing.'
+/** How a part is named in a comparison: "“Orders this week”, a figure". */
+export function partNamed(name: string, kind: string): string {
+  return `“${name}”, ${kind.charAt(0).toLowerCase()}${kind.slice(1)}`
+}
+/** A part that changed: "“Orders this week”, a figure: its label and which direction is good changed." */
+export function partChanged(named: string, what: string): string {
+  return `${named}: its ${what} changed.`
+}
+/** A part added or removed: "“Payouts”, a figure." */
+export function partListed(named: string): string {
+  return `${named}.`
+}
+/** A source that changed: "Where “Orders this week” gets its figures changed." */
+export function sourceChangedFor(tiles: string): string {
+  return `Where ${tiles} gets its figures changed.`
+}
+export const SOURCES_CHANGED = 'Where the figures come from changed.'
+/** A source whose refresh time alone changed: "How often “Orders this week” refreshes changed." */
+export function refreshChangedFor(tiles: string): string {
+  return `How often ${tiles} refreshes changed.`
+}
+/** The words for a part's settings in a comparison; any other is "how it shows its figures". */
+export const SETTING_WORDS: Readonly<Record<string, string>> = {
+  label: 'label',
+  text: 'words',
+  kind: 'kind of chart',
+  good: 'direction that is good',
+  limit: 'number of rows shown',
+  children: 'order of its parts',
+}
+export const OTHER_SETTINGS = 'how it shows its figures'
+export const NOTHING_BEFORE = 'Nothing was shown before.'
+export const LOADING_VERSION = 'Loading the version'
+/** The confirmation's line where a version waits for approval like any other. */
+export const RESTORE_WAITS = 'Where approval is on, it waits for another manager like any other change.'

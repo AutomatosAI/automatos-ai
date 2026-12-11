@@ -14,7 +14,8 @@ import pytest
 
 from services.dashboards.feeds.definition import checked_feed
 from services.dashboards.feeds.describe import (
-    UNCHECKED_SHOWS, VALUE_MAX_CHARS, asks_of, describe, shows_of, unchecked_describe,
+    NOW_SAID, START_OF_DAY_SAID, START_OF_MONTH_SAID, START_OF_WEEK_SAID, UNCHECKED_SHOWS, VALUE_MAX_CHARS, asks_of,
+    describe, shows_of, unchecked_describe,
 )
 
 APP, ACTION = "SHOP", "SHOP_LIST_ORDERS"
@@ -83,8 +84,8 @@ def test_the_where_tests_are_said_one_after_another():
                                 {"field": "/created_at", "before": {"time": "start_of_month", "offset_days": -1}},
                                 {"field": "/test", "is": False}]}
     assert shows_of(_tool(shape)) == (
-        "How many orders, where status is paid and created_at is on or after the start of this week and "
-        "created_at is before 1 day before the start of this month and test is false.")
+        f"How many orders, where status is paid and created_at is on or after {START_OF_WEEK_SAID} and "
+        f"created_at is before 1 day before {START_OF_MONTH_SAID} and test is false.")
 
 
 @pytest.mark.parametrize("bucket", ["hour", "day", "week", "month"])
@@ -106,26 +107,33 @@ def test_where_and_compare_together():
 
 
 @pytest.mark.parametrize("word,said", [
-    ({"time": "now"}, "the moment it runs"),
-    ({"time": "start_of_day"}, "the start of today"),
-    ({"time": "start_of_week"}, "the start of this week"),
-    ({"time": "start_of_month"}, "the start of this month"),
-    ({"time": "start_of_week", "offset_days": -7}, "7 days before the start of this week"),
-    ({"time": "start_of_day", "offset_days": 1}, "1 day after the start of today"),
-    ({"time": "start_of_month", "as": "date"}, "the start of this month, written as a date"),
-    ({"time": "now", "as": "unix"}, "the moment it runs, written as seconds since 1970"),
-    ({"time": "now", "as": "iso"}, "the moment it runs"),
+    ({"time": "now"}, NOW_SAID),
+    ({"time": "start_of_day"}, START_OF_DAY_SAID),
+    ({"time": "start_of_week"}, START_OF_WEEK_SAID),
+    ({"time": "start_of_month"}, START_OF_MONTH_SAID),
+    ({"time": "start_of_week", "offset_days": -7}, f"7 days before {START_OF_WEEK_SAID}"),
+    ({"time": "start_of_day", "offset_days": 1}, f"1 day after {START_OF_DAY_SAID}"),
+    ({"time": "start_of_month", "as": "date"}, f"{START_OF_MONTH_SAID}, written as a date"),
+    ({"time": "now", "as": "unix"}, f"{NOW_SAID}, written as seconds since 1970"),
+    ({"time": "now", "as": "iso"}, NOW_SAID),
 ])
 def test_a_time_word_parameter_is_said_in_words(word, said):
     assert asks_of(_tool(params={"created_at_min": word})) == [f"created_at_min is {said}."]
+
+
+def test_each_moment_says_it_is_utc_and_a_week_starts_on_monday():
+    assert NOW_SAID == "the moment it runs"
+    assert START_OF_DAY_SAID == "the start of today (00:00 UTC)"
+    assert START_OF_WEEK_SAID == "the start of this week (Monday, 00:00 UTC)"
+    assert START_OF_MONTH_SAID == "the start of this month (the 1st, 00:00 UTC)"
 
 
 def test_each_parameter_is_one_sentence_in_its_order():
     params = {"created_at_min": {"time": "start_of_week"}, "status": "any", "limit": 50,
               "filter": {"since": {"time": "now"}}}
     assert asks_of(_tool(params=params)) == [
-        "created_at_min is the start of this week.", "status is any.", "limit is 50.",
-        'filter is {"since": "the moment it runs"}.']
+        f"created_at_min is {START_OF_WEEK_SAID}.", "status is any.", "limit is 50.",
+        f'filter is {{"since": "{NOW_SAID}"}}.']
 
 
 def test_a_long_value_is_cut_to_its_most():
@@ -164,7 +172,7 @@ def test_a_feed_that_gives_no_parameter_asks_for_nothing(feed):
 def test_describe_answers_both_as_new_plain_data():
     feed = _tool(params={"created_at_min": {"time": "start_of_week"}})
     first, second = describe(feed), describe(feed)
-    assert first == {"asks": ["created_at_min is the start of this week."], "shows": "How many orders."}
+    assert first == {"asks": [f"created_at_min is {START_OF_WEEK_SAID}."], "shows": "How many orders."}
     assert first is not second and first["asks"] is not second["asks"]
 
 

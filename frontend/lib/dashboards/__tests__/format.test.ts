@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { everyWords, formatValue, relativeTime, timeAt } from '../format'
+import { dayWords, everyWords, formatValue, relativeTime, timeAt } from '../format'
 
 const GB = { locale: 'en-GB', timeZone: 'UTC' }
 
@@ -67,5 +67,15 @@ describe('everyWords', () => {
     expect(everyWords(86400)).toBe('daily')
     expect(everyWords(172800)).toBe('every 2 days')
     expect(everyWords(90)).toBe('every 90 seconds')
+  })
+})
+
+describe('dayWords', () => {
+  const now = new Date('2026-12-10T12:00:00Z')
+
+  it('says the calendar day, with the year only when it is not this year', () => {
+    expect(dayWords('2026-12-10T09:00:00Z', now, GB)).toBe('10 Dec')
+    expect(dayWords('2025-11-03T09:00:00Z', now, GB)).toBe('3 Nov 2025')
+    expect(dayWords('not a time', now, GB)).toBe('not a time')
   })
 })

@@ -72,13 +72,17 @@ def store_version(db: Session, caller: PageCaller, dashboard: Dashboard, checked
 def save_on(db: Session, caller: PageCaller, dashboard: Dashboard, document: Any, note: Optional[str] = None,
             details: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """Save a new version of a dashboard whose row the caller holds locked (``access.dashboard_to_change``):
-    checked, then shown at once or waiting, with its audit row (``details`` added to it). Answers the dashboard
-    as ``reading.read_dashboard`` does."""
+    checked, then shown at once or waiting, with its audit row (``details`` added to it). Only a version shown
+    at once marks the dashboard changed (``touch``): one that waits changes nothing anyone but a manager sees,
+    so its record keeps who changed it last and when until it is approved (``_approve`` touches then). Answers
+    the dashboard as ``reading.read_dashboard`` does."""
     check_author_known(caller)
     checked = checked_version(db, caller.workspace_id, dashboard.id, document, note)
     rows = store_version(db, caller, dashboard, checked, note)
-    touch(dashboard, caller)
-    action = VERSION_WAITING if rows[-1].status == PAGE_WAITING else VERSION_SAVED
+    waits = rows[-1].status == PAGE_WAITING
+    if not waits:
+        touch(dashboard, caller)
+    action = VERSION_WAITING if waits else VERSION_SAVED
     audit(db, caller, dashboard, action, {**versions_named(rows), **dict(details or {})})
     return dashboard_answer(db, caller, dashboard)
 

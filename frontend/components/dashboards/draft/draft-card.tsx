@@ -1,0 +1,55 @@
+'use client'
+
+/**
+ * PRD-300 §5.13 (US-213) — a dashboard Auto drafted in an ordinary chat, offered as a card under the reply, in the
+ * family of the chat's other cards: "Dashboard draft", its title, that nothing is saved yet, and one action, "Open the
+ * draft". The action puts the draft in Data's store with the chat it came from (so the next change continues that chat
+ * and a save marks it as made by Auto) and opens it: on the Dashboards page, or on its dashboard when it carries one.
+ *
+ * Drawn only for a manager of the workspace and only while the install has dashboards on; otherwise nothing. The
+ * card shows no figure: a draft holds none.
+ */
+import Link from 'next/link'
+import { LayoutDashboard } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { BAR_BUTTON } from '@/components/dashboards/open/bar-button'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
+import { useDraftStore } from '@/lib/dashboards/draft-store'
+import { DRAFT_BAND, DRAFT_CARD_LABEL, OPEN_THE_DRAFT } from '@/lib/dashboards/labels'
+import type { DashboardDraft } from '@/lib/dashboards/types'
+
+import { draftHref } from './held-elsewhere'
+
+export interface DashboardDraftCardProps {
+  readonly draft: DashboardDraft
+  /** The conversation the draft came from. */
+  readonly chatId: string
+}
+
+export function DashboardDraftCard({ draft, chatId }: DashboardDraftCardProps) {
+  const workspace = useWorkspaceOptional()?.workspace
+  const hold = useDraftStore((state) => state.hold)
+  if (workspace === undefined || workspace === null || workspace.dashboards !== true || !isWorkspaceManager(workspace.role)) {
+    return null
+  }
+  const workspaceId = workspace.id
+  return (
+    <div className="pl-11" data-testid="dashboard-draft-card">
+      <div className="flex max-w-[92%] flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
+        <LayoutDashboard aria-hidden className="h-4 w-4 flex-none text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <p className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground">{DRAFT_CARD_LABEL}</p>
+          <p className="truncate font-serif text-[17px] font-medium">{draft.title}</p>
+          <p className="text-[12.5px] text-muted-foreground">{DRAFT_BAND}</p>
+        </div>
+        <Button asChild size="sm" className={BAR_BUTTON}>
+          <Link href={draftHref(draft.dashboard_id)} onClick={() => hold({ workspaceId, draft, chatId })}>
+            {OPEN_THE_DRAFT}
+          </Link>
+        </Button>
+      </div>
+    </div>
+  )
+}

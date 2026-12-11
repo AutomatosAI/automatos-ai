@@ -4,8 +4,10 @@
 
 * ``asks``: one sentence for each parameter the definition gives, in its order. A tool feed's ``params``, a
   named read's ``params`` and a module feed's ``where`` filters. A time word is said in words ("the start of this
-  week", "7 days before the start of this month", "written as a date"); a named read's period is said as days. A
-  feed that gives no parameter asks for nothing: an empty list.
+  week (Monday, 00:00 UTC)", "7 days before the start of this month (the 1st, 00:00 UTC)", "written as a date");
+  a named read's period is said as days. A feed that gives no parameter asks for nothing: an empty list. A moment
+  says it is UTC (G12) because ``shapes/times.py`` works every time word out in UTC, a week from Monday and a
+  month from its first day, whatever the reader's own time zone.
 * ``shows``: one sentence for the shape (``shapes/check.py``): how many, the sum, the average, the smallest or
   the largest of a field, a value, a series by its bucket, the largest groups, or a table with its columns and
   its limit; then its ``where`` tests and its comparison with the period before. A field is shown as the
@@ -36,11 +38,15 @@ ELLIPSIS = "..."
 ALL_ROWS = "rows"
 DAYS_SUFFIX = "d"
 
+NOW_SAID = "the moment it runs"
+START_OF_DAY_SAID = "the start of today (00:00 UTC)"
+START_OF_WEEK_SAID = "the start of this week (Monday, 00:00 UTC)"
+START_OF_MONTH_SAID = "the start of this month (the 1st, 00:00 UTC)"
 TIME_WORDS_SAID = {
-    NOW: "the moment it runs",
-    START_OF_DAY: "the start of today",
-    START_OF_WEEK: "the start of this week",
-    START_OF_MONTH: "the start of this month",
+    NOW: NOW_SAID,
+    START_OF_DAY: START_OF_DAY_SAID,
+    START_OF_WEEK: START_OF_WEEK_SAID,
+    START_OF_MONTH: START_OF_MONTH_SAID,
 }
 WRITTEN_AS = {DATE: ", written as a date", UNIX: ", written as seconds since 1970"}
 OFFSET_BEFORE = "{days} {unit} before {moment}"
@@ -205,4 +211,7 @@ def unchecked_describe() -> Dict[str, Any]:
     return {ASKS: [], SHOWS: UNCHECKED_SHOWS}
 
 
-__all__ = ["describe", "field_said", "shows_of", "asks_of", "time_word_said", "unchecked_describe", "value_said"]
+__all__ = [
+    "NOW_SAID", "START_OF_DAY_SAID", "START_OF_MONTH_SAID", "START_OF_WEEK_SAID", "TIME_WORDS_SAID", "asks_of",
+    "describe", "field_said", "shows_of", "time_word_said", "unchecked_describe", "value_said",
+]

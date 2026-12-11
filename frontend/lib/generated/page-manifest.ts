@@ -98,17 +98,19 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "platform_save_dashboard"
     ],
     "entities": [
-      "dashboards"
+      "dashboards",
+      "dashboard_feed_values",
+      "page_documents"
     ],
     "key": "dashboards",
-    "purpose": "Dashboards the workspace has described: figures from connected apps, Automatos and modules' records, each tile saying where its figures come from and when they were refreshed.",
+    "purpose": "Pages of live figures from the workspace's apps, agents and board: open one, or ask Auto to draft, change or save one.",
     "quick_prompts": [
       {
         "text": "What dashboards do we have?"
       },
       {
         "admin_only": true,
-        "text": "Make a dashboard of what the agents did this week"
+        "text": "Draft me a dashboard of this week's work"
       }
     ],
     "route": "/dashboards",

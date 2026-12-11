@@ -137,7 +137,13 @@ export function timeAt(iso: string, now: Date, options: WritingOptions = {}): st
   return onDayAt(calendarDay(date, now, options), time)
 }
 
-/** A refresh interval in words: "every 5 minutes", "hourly", "every 6 hours", "daily", "every 2 days". */
+/** The calendar day of a time: "10 Dec" (with the year when it is not this year). Text that is no time is shown as it is. */
+export function dayWords(iso: string, now: Date, options: WritingOptions = {}): string {
+  const date = readTime(iso)
+  return date === null ? iso : calendarDay(date, now, options)
+}
+
+/** A refresh interval in words:"every 5 minutes", "hourly", "every 6 hours", "daily", "every 2 days". */
 export function everyWords(seconds: number): string {
   if (seconds === HOUR) return HOURLY
   if (seconds === DAY) return DAILY

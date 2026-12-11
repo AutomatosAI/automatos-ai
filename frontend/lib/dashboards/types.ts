@@ -56,6 +56,8 @@ export type FeedSource =
   | { readonly kind: 'tool'; readonly app: string; readonly name: string }
   | { readonly kind: 'automatos'; readonly read: string; readonly name: string }
   | { readonly kind: 'module'; readonly module: string; readonly name: string }
+  /** A stored definition that no longer passes its check: the server names no source (§5.8). */
+  | { readonly kind: 'unchecked' }
 
 /** What a feed asks for and what it shows, in core's words (§5.13). */
 export interface FeedDescription {

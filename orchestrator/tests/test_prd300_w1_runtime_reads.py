@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from api import activity, kpi_api
+from api import activity, deliverables, kpi_api
 from config import config
 from core.models.dashboards import Dashboard
 from services.a2ui_pages.document import dashboard_surface_id
@@ -110,7 +110,12 @@ ROUTE_OF_READ = {
     "needs_you": (activity, "get_needs_you"), "schedule": (activity, "get_activity_schedule"),
     "agent_reports": (activity, "get_agent_reports"), "cost.tracker": (kpi_api, "get_cost_tracker"),
     "agent.performance": (kpi_api, "get_agent_performance"), "playbook.metrics": (kpi_api, "get_playbook_metrics"),
+    "deliverables.recent": (deliverables, "list_deliverables"),
 }
+# PRD-300 W2: deliverables.recent answers new data built from the list route's answers, not the answer itself, so
+# its fake is a list answer and its feed takes the figure from the read's own "total".
+FAKE_ANSWERS = {"deliverables.recent": ({"success": True, "total": 7, "deliverables": []}, "/total")}
+FIGURE_ANSWER = ({"figure": 7}, "/figure")
 
 
 def test_the_reads_listed_here_are_every_named_read():
@@ -120,8 +125,9 @@ def test_the_reads_listed_here_are_every_named_read():
 @pytest.mark.parametrize("name", sorted(ROUTE_OF_READ))
 def test_each_named_read_for_a_viewer_who_may_and_one_who_may_not(db, ws, owner, viewer, monkeypatch, name):
     module, function = ROUTE_OF_READ[name]
-    monkeypatch.setattr(module, function, lambda **_kw: {"figure": 7})
-    feed = {"source": {"kind": "automatos", "read": name}, "shape": {"kind": "value", "field": "/figure"}}
+    fake, field = FAKE_ANSWERS.get(name, FIGURE_ANSWER)
+    monkeypatch.setattr(module, function, lambda **_kw: fake)
+    feed = {"source": {"kind": "automatos", "read": name}, "shape": {"kind": "value", "field": field}}
     dashboard_id = r.dashboard_id_of(r.make(db, r.caller_of(ws, owner[1]), {"figure": feed}))
 
     managed = _states(_read(db, owner[0], dashboard_id))["figure"]
