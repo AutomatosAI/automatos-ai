@@ -4,7 +4,9 @@ the caller's own workspace.
 The decisions list holds the workspace's decisions only; a correction finds a
 decision only in the workspace (another workspace's answers 404 like a missing one)
 and names one of the workspace's agents; the cache figures count the workspace's
-cached decisions, hits and misses.
+cached decisions, hits and misses. The router stores every decision with its
+workspace, so a row stored without one belongs to no caller: it is neither listed
+nor corrected.
 """
 from __future__ import annotations
 
@@ -82,6 +84,18 @@ def test_a_correction_to_the_workspaces_own_agent_is_recorded(cafes):
     assert reply["status"] == "corrected"
     cafes.db.refresh(cafes.our_decision)
     assert (cafes.our_decision.was_corrected, cafes.our_decision.corrected_agent_id) == (True, cafes.our_agent)
+
+
+def test_a_decision_stored_without_a_workspace_is_neither_listed_nor_corrected(cafes):
+    import api.routing as routing
+
+    nobodys = _decision(cafes.db, None, cafes.source, None)
+    listed = routing.list_decisions(source=cafes.source, agent_id=None, was_corrected=None, skip=0, limit=50,
+                                    ctx=NS(workspace_id=cafes.ours), db=cafes.db)
+    assert str(nobodys.request_id) not in [d["request_id"] for d in listed]
+    with pytest.raises(HTTPException) as refused:
+        _correct(cafes, nobodys, cafes.our_agent)
+    assert refused.value.status_code == 404
 
 
 class _FakeRedis:

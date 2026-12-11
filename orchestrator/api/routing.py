@@ -123,7 +123,10 @@ def list_decisions(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List the workspace's recent routing decisions with optional filters. Paginated."""
+    """List the workspace's recent routing decisions with optional filters. Paginated.
+
+    The router stores every decision with its envelope's workspace, so a row
+    without one belongs to no caller and is listed for none."""
     try:
         query = db.query(RoutingDecisionRecord).filter(
             RoutingDecisionRecord.workspace_id == ctx.workspace_id
@@ -308,8 +311,9 @@ def record_correction(
 ):
     """Record a user correction for a routing decision of the caller's workspace.
 
-    Another workspace's decision answers 404 like a missing one, and the
-    corrected agent must be an agent of the workspace. Updates the
+    Another workspace's decision, or a row stored without a workspace (it
+    belongs to no caller), answers 404 like a missing one, and the corrected
+    agent must be an agent of the workspace. Updates the
     routing_decisions table and feeds back into the cache.
     """
     try:
