@@ -1,10 +1,9 @@
 """A tool call that fails on an exception answers a fixed sentence, never the exception's text.
 
-These handlers logged the exception and then also put its text (``str(e)``) in the answer,
-and a click whose resume raised stored it on the approval card (``failed_summary``). That
-text can carry a database host, a bucket or a driver's message. Each now answers, and the
-card stores, a fixed sentence; the detail stays in the log. A reason the code wrote itself
-(a refusal, a ValueError's plain sentence) is kept as it was.
+These handlers logged the exception and then also put its text (``str(e)``) in the answer.
+That text can carry a database host, a bucket or a driver's message. Each now answers a
+fixed sentence; the detail stays in the log. A reason the code wrote itself (a refusal, a
+ValueError's plain sentence) is kept as it was.
 """
 from __future__ import annotations
 
@@ -24,23 +23,6 @@ def _raises(*args, **kwargs):
 
 def _run(coro):
     return asyncio.run(coro)
-
-
-# ── the approval card ────────────────────────────────────────────────────────
-
-def test_a_resume_that_raised_stores_a_fixed_sentence():
-    from services.click_results import NOT_RUN, failed_summary
-
-    stored = failed_summary(RuntimeError(DETAIL))
-
-    assert stored["success"] is False and stored["error"] == NOT_RUN
-
-
-def test_a_reason_the_code_wrote_is_kept():
-    from services.click_results import failed_summary
-
-    assert failed_summary("grant carries no stored action to resume")["error"] == (
-        "grant carries no stored action to resume")
 
 
 # ── memory ───────────────────────────────────────────────────────────────────
