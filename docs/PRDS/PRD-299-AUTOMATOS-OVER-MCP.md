@@ -384,9 +384,13 @@ The reasons are a closed list:
 | `a-modules-own-key` | A module's records and its page: that module's own key reads and writes them over the records routes (PRD-288), and those routes refuse every other key |
 | `another-action` | An offered action already gives a key what this one would |
 | `past-a-keys-reads` | The answer is drawn from more than a key may read, and no rule holds it to the key's share |
+| `file-bytes` | A route that sends or takes a file's bytes (a document's download, a raw file of the workspace's volume, a binary upload). A call over MCP carries text, so these stay on REST |
+| `superseded` | The old `/api/workflows` routes. Missions and Playbooks do that work now, so no action is written for them |
 | `pending` | Not yet decided |
 
-The last three were added in wave 3, for the 14 actions it listed instead of offering (§5.4).
+`a-modules-own-key`, `another-action` and `past-a-keys-reads` were added in wave 3, for the 14 actions it listed instead of offering (§5.4). `file-bytes` and `superseded` were added in wave 4 and are reasons for routes only: the action list does not use them.
+
+**The route list in wave 4 (the rules, as built).** `orchestrator/contracts/mcp-route-parity.json` holds 803 rules over the 1,155 routes of the manifest. 826 routes have a reason: 272 `platform-admin`, 167 `a-person-only`, 111 `plumbing`, 66 `apps`, 45 `past-a-keys-reads`, 35 `keys-and-secrets`, 29 `public-or-widget`, 23 `superseded`, 21 `inbound`, 17 `money`, 12 `device`, 10 `a-modules-own-key`, 10 `another-action`, 5 `streams` and 3 `file-bytes`. 151 routes are covered by one of 112 offered actions. 178 routes are still `pending` in the baseline (it held 901): each needs an action written, which is the rest of wave 4.
 
 **Where the action list lives (wave 3, as built).** The actions a key is offered are `SCOPE_OF` and `OFFERED_BY_SCOPE` in `core/security/server_key_actions.py`. The actions it is never offered, each with its reason, are `EXCLUDED` in `core/security/server_key_excluded.py`, with the closed list of reasons the action list uses (`REASONS`); wave 3's second half moved them there from `server_key_actions.py`. The two modules name 245 actions, each in one and not the other: 164 offered and 81 never offered (28 `platform-admin`, 24 `a-person-only`, 12 `plumbing`, 5 `apps`, 5 `a-modules-own-key`, 3 `another-action`, 2 `past-a-keys-reads`, 1 `keys-and-secrets` and 1 `money`). No action is left that carries a scope and is not yet offered: the count, pinned in `orchestrator/tests/test_prd299_w1_action_list.py` (`NOT_YET_OFFERED`), is 0.
 

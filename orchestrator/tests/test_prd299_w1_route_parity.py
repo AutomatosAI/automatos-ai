@@ -23,7 +23,7 @@ RULES = parity.load_rules()
 # The routes with no decision yet, at the count the baseline holds. This number may only fall: lower it
 # in the change that gives routes a rule or takes them out of the manifest. A rise means a route was put
 # in the baseline in place of a rule, which the PRD does not allow.
-PENDING = 901
+PENDING = 178
 
 
 def _rules(*entries: dict) -> list:

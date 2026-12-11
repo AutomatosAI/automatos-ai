@@ -56,6 +56,11 @@ CLOSED_REASONS: Tuple[str, ...] = (
     "streams",
     "device",
     "apps",
+    "a-modules-own-key",
+    "another-action",
+    "past-a-keys-reads",
+    "file-bytes",
+    "superseded",
 )
 
 HTTP_METHODS: FrozenSet[str] = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
