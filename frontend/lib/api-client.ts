@@ -4462,6 +4462,21 @@ class ApiClient {
     const answer = await this.request<unknown>('/api/dashboards/starters')
     return readAnswer(answer, dashboardAnswers.parseStarters, dashboardWords.UNREADABLE_STARTERS)
   }
+
+  /** GET /api/design-canvas/brand-md: active workspace Brand Kit v2 rendered as DESIGN.md (IDEA-040 spike). */
+  async getDesignCanvasBrandMd(): Promise<import('@/lib/design-canvas/types').DesignCanvasBrandMdResponse> {
+    return this.request<import('@/lib/design-canvas/types').DesignCanvasBrandMdResponse>('/api/design-canvas/brand-md')
+  }
+
+  /** POST /api/design-canvas/chat: governed chat turn controlling the interactive design canvas (IDEA-040 spike). */
+  async designCanvasChat(
+    payload: import('@/lib/design-canvas/types').DesignCanvasChatRequest,
+  ): Promise<import('@/lib/design-canvas/types').DesignCanvasChatResponse> {
+    return this.request<import('@/lib/design-canvas/types').DesignCanvasChatResponse>('/api/design-canvas/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  }
 }
 
 export const apiClient = new ApiClient()

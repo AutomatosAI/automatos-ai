@@ -1211,6 +1211,10 @@ app.include_router(theme_revocations_feed_router)  # PRD-261 C-05g: GET /api/the
 app.include_router(admin_theme_revocation_sync_router)  # PRD-261 C-05h: the local edition's feed sync + Check now
 app.include_router(admin_theme_revocations_router)  # PRD-261 C-05e: list, create and lift revocations (admin)
 
+# IDEA-040 / EXP-008 spike: Interactive Design Canvas chat & Brand Kit DESIGN.md
+from api.design_canvas import router as design_canvas_router  # noqa: E402
+app.include_router(design_canvas_router)
+
 # PRD-155 S3: conditionally-mounted routers — previously a wall of silent
 # import guards that swallowed failures into `x_router = None` (two of which,
 # api.auth and api.evaluation, failed on every boot unnoticed). router_manifest.py
