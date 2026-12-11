@@ -26,9 +26,13 @@
  *
  * PRD-268 US-W03a: the turn's parts (its reply chips and the follow-ups it scheduled) come on a `tool-data` frame
  * too, under `turn_parts` (./turn-parts), and go on the last assistant message as the receipts do.
+ *
+ * PRD-300 US-213: a dashboard Auto drafted comes on a `tool-data` frame under `dashboard_draft` (./dashboard-draft)
+ * and goes on the last assistant message the same way, so the reply offers it as a card.
  */
 import { useCallback, useRef } from 'react'
 import { usePublishAnsweringAgent } from '@/lib/ai-label/store'
+import { liveDashboardDraftFromToolData, withDashboardDraftOnTheReply } from '@/lib/chat/dashboard-draft'
 import { useChat } from '@/lib/chat/hooks'
 import { useLiveVoiceMessages } from '@/lib/chat/live-voice-turns'
 import { liveReceiptsFromToolData, withReceiptsOnTheReply } from '@/lib/chat/receipts'
@@ -67,6 +71,8 @@ export function useChatWithReceipts(options: ChatOptions): ChatWithReceipts {
       if (live) setMessagesRef.current?.((prev) => withReceiptsOnTheReply(prev, live))
       const turnParts = liveTurnPartsFromToolData(part)
       if (turnParts) setMessagesRef.current?.((prev) => withTurnPartsOnTheReply(prev, turnParts))
+      const draft = liveDashboardDraftFromToolData(part)
+      if (draft) setMessagesRef.current?.((prev) => withDashboardDraftOnTheReply(prev, draft))
       const waiting = waitingToolCallId(part)
       if (waiting) setMessagesRef.current?.((prev) => withWaitingToolCall(prev, waiting))
       onData?.(part)

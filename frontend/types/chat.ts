@@ -1,6 +1,7 @@
 // Type definitions for PRD-27 AI Chatbot Upgrade
 
 import type { UIMessage } from '@ai-sdk/react'
+import type { DashboardDraft } from '@/lib/dashboards/types'
 
 /**
  * Artifact types supported by the system
@@ -225,6 +226,9 @@ export type ChatMessage = UIMessage<MessageMetadata> & {
   connectApps?: TurnConnectApp[]
   /** PRD-287 D12: the providers Auto asked for a key for, live from the same frame (saved as `model_key@1` parts). */
   modelKeys?: TurnModelKey[]
+  /** PRD-300 US-213: the dashboard Auto drafted in this turn, live from its `tool-data` frame (not saved); the reply
+   * offers it as a card that opens it (lib/chat/dashboard-draft.ts). */
+  dashboardDraft?: DashboardDraft
 }
 
 /**

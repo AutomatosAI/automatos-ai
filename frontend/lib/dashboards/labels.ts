@@ -548,8 +548,4 @@ export function tileLine(parts: readonly string[]): string {
 }
 export const HELD_ELSEWHERE = 'A draft you have not saved is waiting.'
 export const OPEN_THE_DRAFT = 'Open the draft'
-/** The chat's card for a draft Auto made: "Auto drafted the dashboard Orders this week. Nothing is saved yet." */
-export function draftCardLine(title: string): string {
-  return `Auto drafted the dashboard ${title}. Nothing is saved yet.`
-}
 export const DRAFT_CARD_LABEL = 'Dashboard draft'
