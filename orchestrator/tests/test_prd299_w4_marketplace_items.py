@@ -22,6 +22,7 @@ import pytest
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery import marketplace_items_key_view as view
+from modules.tools.discovery.read_bounds import MAX_ROW_ID
 from tests.helpers_prd299 import call_tool, make_workspace, mint_server_key, route_client, tool_json, tool_text
 from tests.helpers_prd299_w4_marketplace import agent_listing, new_tag, person, playbook_listing, sweep, widget_tables
 
@@ -146,8 +147,17 @@ def test_a_key_reads_one_approved_listing_whole(shop):
 def test_a_listing_that_is_not_approved_or_not_of_that_type_is_not_found(shop):
     for params in ({"item_id": shop.ids["pending"], "type": "agent"},
                    {"item_id": shop.ids["playbook_pending"], "type": "playbook"},
-                   {"item_id": 2_147_480_000, "type": "agent"}):
+                   {"item_id": 2_147_480_000, "type": "agent"},
+                   {"item_id": MAX_ROW_ID + 1, "type": "agent"}):  # past a Postgres integer: no query is made
         assert _refused(shop, GET, params) == view.LISTING_NOT_FOUND
+
+
+def test_the_schemas_bound_an_id_at_a_postgres_integers_largest():
+    from modules.tools.discovery.actions_marketplace_items import GET_PARAMETERS, SUBMIT_PARAMETERS
+
+    assert GET_PARAMETERS["properties"]["item_id"]["maximum"] == MAX_ROW_ID == 2_147_483_647
+    assert SUBMIT_PARAMETERS["properties"]["agent_id"]["maximum"] == MAX_ROW_ID
+    assert view.get_refusal({"item_id": MAX_ROW_ID + 1, "type": "agent"}) == view.LISTING_NOT_FOUND
 
 
 @pytest.mark.parametrize("params, said", [

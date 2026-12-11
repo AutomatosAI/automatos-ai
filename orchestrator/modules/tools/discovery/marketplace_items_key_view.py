@@ -5,7 +5,8 @@ Both read the Marketplace's approved listings only, on every turn (``services.ma
 that waits for review, or was rejected, answers as one that is not there. Their calls are checked here before any
 query, on every turn: a listing's type is ``agent`` or ``playbook`` (``recipe``, the REST list's word, is taken as
 ``playbook``), an id is a whole number of at least 1 (never a bool or a fraction), and ``limit``, ``offset``,
-``search`` and ``category`` keep their bounds.
+``search`` and ``category`` keep their bounds. An id above ``MAX_ROW_ID`` (a Postgres integer's largest) names no
+listing, so it answers as not found before any query.
 
 On a server key's turn a listing is read without:
 
@@ -20,6 +21,7 @@ from __future__ import annotations
 from typing import Any, Dict, Mapping, Optional
 
 from modules.tools.discovery.catalogue_key_lookups import whole_number
+from modules.tools.discovery.read_bounds import MAX_ROW_ID
 
 AGENT_WORD, PLAYBOOK_WORD, RECIPE_WORD = "agent", "playbook", "recipe"
 # The word a call names a type by -> the type the listings' service reads.
@@ -87,6 +89,8 @@ def get_refusal(params: Mapping[str, Any]) -> Optional[str]:
     item_id = whole_number(params.get("item_id"))
     if item_id is None or item_id < 1:
         return ITEM_ID_REQUIRED
+    if item_id > MAX_ROW_ID:
+        return LISTING_NOT_FOUND
     if params.get("type") is None:
         return TYPE_REQUIRED
     try:

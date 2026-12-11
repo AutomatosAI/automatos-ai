@@ -138,6 +138,7 @@ def test_a_keys_submission_waits_for_a_person_and_its_card_names_the_agent(shop)
     ("a number written as text", {"agent_id": "12"}, said.NAME_THE_AGENT),
     ("a fraction", {"agent_id": 12.5}, said.NAME_THE_AGENT),
     ("an icon past its bound", {"icon": "x" * 17}, said.TOO_LONG.format(field="icon", most=said.MAX_ICON)),
+    ("an id past a Postgres integer", {"agent_id": 2_147_483_648}, said.AGENT_NOT_FOUND),
 ])
 def test_a_call_the_rule_refuses_asks_nobody(shop, which, params, sentence):
     sent = {"agent_id": shop.agents["baker"], **params}

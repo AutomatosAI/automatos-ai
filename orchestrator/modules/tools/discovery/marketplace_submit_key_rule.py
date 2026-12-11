@@ -6,7 +6,7 @@ registry asks a person to confirm every call, so a key's call raises its approva
 yes. Before anybody is asked (``modules.tools.execution.key_pre_ask``, through ``key_rule``), and again on the run
 after the yes (the handler puts every call to ``rule``), a key's call is refused when:
 
-- ``agent_id`` is not a whole number of at least 1;
+- ``agent_id`` is not a whole number of at least 1, or is above ``MAX_ROW_ID`` (no agent has that id);
 - ``category`` is not text of at most ``MAX_CATEGORY`` characters, or ``icon`` of at most ``MAX_ICON``;
 - the agent is not one of the key's workspace's own (another workspace's, the Marketplace's, a module's row), or is
   a protected one (Auto and the platform's own agents, ``core.security.server_key_agents``): each answers as an
@@ -28,6 +28,7 @@ from typing import Any, Dict, Mapping, Optional
 from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.catalogue_key_lookups import whole_number
+from modules.tools.discovery.read_bounds import MAX_ROW_ID
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,8 @@ def rule(db: Any, workspace_id: Any, params: Mapping[str, Any], *, a_keys: bool)
     agent_id = whole_number(params.get(AGENT_ID))
     if agent_id is None or agent_id < 1:
         return NAME_THE_AGENT
+    if agent_id > MAX_ROW_ID:
+        return AGENT_NOT_FOUND
     refusal = _field_refusal(params) or _agent_refusal(db, workspace_id, agent_id, a_keys)
     if refusal is not None or not a_keys:
         return refusal
