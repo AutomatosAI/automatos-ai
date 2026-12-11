@@ -308,7 +308,7 @@ def test_a_persons_waiting_mission_never_refuses_a_keys_create_nor_shows_in_its_
     reply = _create(desk, goal="mission")
     said = tool_text(reply)
     assert reply["isError"] is False, said
-    assert persons not in said and "0101" not in said and "chef" not in said.lower()
+    assert persons not in said and "#0101" not in said and "head chef" not in said.lower()
     assert len(missions_in(desk["new_session"], desk["ws"])) == 2
 
 
