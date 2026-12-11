@@ -29,6 +29,7 @@ _TARGETS: Dict[str, Tuple[str, str, str]] = {
     "playbook_id": ("workflow_recipes", "name", "playbook"),  # F185: the delete card named none
 }
 SCHEDULED_TASKS = "agent_scheduled_tasks"
+DOCUMENTS = "documents"
 # Where an action's id points when it is not the default table above.
 _ACTION_TARGETS: Dict[str, Dict[str, Tuple[str, str, str]]] = {
     "platform_cancel_scheduled_task": {"task_id": (SCHEDULED_TASKS, "description", "scheduled task")},
@@ -142,9 +143,26 @@ def _a_rooms_elsewhere(db: Any, workspace_id: Any, table: str, ident: int) -> bo
     return a_rooms_task(db, workspace_id, ident)
 
 
+def _a_document_the_key_may_not_read(db: Any, workspace_id: Any, table: str, ident: int) -> bool:
+    """On a server key's turn (PRD-299 Wave 2), whether the document ``ident`` is one the key may not read: one
+    a team limits or a person keeps (services/document_key_access.py). Nothing is asked about it."""
+    from core.security.surface import server_key_turn
+
+    if table != DOCUMENTS or not server_key_turn():
+        return False
+    from core.models import Document
+    from services.document_key_access import reachable_clause
+
+    found = db.query(Document.id).filter(Document.id == ident, Document.workspace_id == workspace_id,
+                                         reachable_clause())
+    return found.first() is None
+
+
 def _hidden(db: Any, workspace_id: Any, table: str, ident: int) -> bool:
-    """Whether a row that exists names nothing this call may name: a person's follow-up, or a room's task."""
-    return _a_follow_up(db, workspace_id, table, ident) or _a_rooms_elsewhere(db, workspace_id, table, ident)
+    """Whether a row that exists names nothing this call may name: a person's follow-up, a room's task, or a
+    document a server key may not read."""
+    return (_a_follow_up(db, workspace_id, table, ident) or _a_rooms_elsewhere(db, workspace_id, table, ident)
+            or _a_document_the_key_may_not_read(db, workspace_id, table, ident))
 
 
 def _ticket_called(db: Any, workspace_id: Any, table: str, ident: int) -> Optional[str]:

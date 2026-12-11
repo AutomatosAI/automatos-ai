@@ -4,8 +4,15 @@ import logging
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
+from core.security.surface import as_the_workspaces_own
+from modules.tools.discovery.document_key_writes import (  # PRD-299 Wave 2: a server key's document writes
+    document_in_reach,
+    key_narrowed,
+    key_upload_refusal,
+    reprocess_document,  # noqa: F401 -- the executor's handler, rebuilt in place (#835)
+    uploader,
+)
 from modules.tools.discovery.read_document_lookup import reads_exactly_the_named_document
 from modules.tools.discovery.search_passages_log import passages_logged
 from modules.tools.execution.shown_reads import document_link, shows_the_owner
@@ -174,21 +181,13 @@ async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
 
 
 async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Delete a document -- S3 file + vector embeddings + DB record."""
-    from core.models import Document
-
+    """Delete a document -- S3 file + vector embeddings + DB record. PRD-299 Wave 2: a server key deletes
+    only a document of its workspace it may read; any other answers as not found."""
     document_id = params.get("document_id")
     if not document_id:
         return {"success": False, "error": "Missing required parameter: document_id"}
 
-    doc = (
-        db.query(Document)
-        .filter(
-            Document.id == document_id,
-            Document.workspace_id == workspace_id,
-        )
-        .first()
-    )
+    doc = document_in_reach(db, workspace_id, document_id)
     if not doc:
         return {"success": False, "error": "Document not found"}
 
@@ -223,9 +222,10 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         logger.warning("[PlatformExecutor] Vector cleanup failed for doc %d: %s", doc.id, e)
         cleanup_notes.append(f"Vector cleanup failed: {e}")
 
-    # Phase 3: DB record (cascades to document_chunks via FK)
+    # Phase 3: DB record (cascades to document_chunks via FK). Committed here: a call on a session of
+    # its own (a server key's, services/mcp_server/runner.py) has no later commit to carry it.
     db.delete(doc)
-    db.flush()
+    db.commit()
     cleanup_notes.append("Database record deleted")
 
     logger.info("[PlatformExecutor] Deleted document %s -- %s", doc_info, ", ".join(cleanup_notes))
@@ -236,88 +236,6 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         "cleanup": cleanup_notes,
         "message": f"Document '{doc_info['filename']}' (ID {doc_info['id']}) deleted.",
     }
-
-
-async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Re-process a document -- regenerate chunks and vector embeddings."""
-    from core.models import Document
-
-    document_id = params.get("document_id")
-    if not document_id:
-        return {"success": False, "error": "Missing required parameter: document_id"}
-
-    doc = (
-        db.query(Document)
-        .filter(
-            Document.id == document_id,
-            Document.workspace_id == workspace_id,
-        )
-        .first()
-    )
-    if not doc:
-        return {"success": False, "error": "Document not found"}
-
-    file_path = doc.file_path or ""
-
-    # Validate file exists
-    if file_path.startswith("s3://"):
-        try:
-            from core.storage import get_s3_client
-
-            parts = file_path.replace("s3://", "").split("/", 1)
-            bucket, key = parts[0], parts[1] if len(parts) > 1 else ""
-            s3 = get_s3_client()
-            s3.head_object(Bucket=bucket, Key=key)
-        except Exception as e:
-            return {"success": False, "error": f"S3 file not accessible: {e}"}
-    elif file_path:
-        import os
-        if not os.path.exists(file_path):
-            return {"success": False, "error": f"Local file not found: {file_path}"}
-    else:
-        return {"success": False, "error": "Document has no file_path"}
-
-    # Set status to processing
-    doc.status = "processing"
-    db.flush()
-
-    # Re-process via DocumentManager
-    try:
-        from api.documents import get_document_manager
-
-        dm = get_document_manager(str(workspace_id))
-
-        # For S3 files, download to temp first
-        actual_path = file_path
-        if file_path.startswith("s3://"):
-            import tempfile
-            from core.storage import get_s3_client
-
-            parts = file_path.replace("s3://", "").split("/", 1)
-            bucket, key = parts[0], parts[1] if len(parts) > 1 else ""
-            suffix = "." + key.rsplit(".", 1)[-1] if "." in key else ""
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-            get_s3_client().download_file(bucket, key, tmp.name)
-            actual_path = tmp.name
-
-        new_doc_id = await dm.upload_document(
-            file_path=actual_path,
-            filename=doc.original_filename or doc.filename,
-        )
-
-        logger.info("[PlatformExecutor] Reprocessed document %d -> new doc %s", doc.id, new_doc_id)
-
-        return {
-            "success": True,
-            "document_id": new_doc_id,
-            "original_document_id": doc.id,
-            "message": f"Document '{doc.original_filename or doc.filename}' reprocessed successfully.",
-        }
-    except Exception as e:
-        doc.status = "failed"
-        db.flush()
-        logger.error("[PlatformExecutor] Reprocess failed for doc %d: %s", doc.id, e, exc_info=True)
-        return {"success": False, "error": f"Reprocessing failed: {e}"}
 
 
 _TEXT_UPLOAD_EXTENSIONS = {
@@ -354,6 +272,9 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
                 "this tool uploads text content; use the dashboard for binary files"
             ),
         }
+    refused = key_upload_refusal(db, workspace_id, filename, file_type)  # PRD-299: a key's, as on REST
+    if refused:
+        return refused
 
     try:
         import hashlib
@@ -367,14 +288,13 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             return {"success": False, "error": "Content too large (max 50MB)"}
 
         content_hash = hashlib.sha256(data).hexdigest()
-        existing = (
+        existing = key_narrowed(  # PRD-299: a key is answered only with a document it reads
             db.query(Document)
             .filter(
                 Document.content_hash == content_hash,
                 Document.workspace_id == workspace_id,
             )
-            .first()
-        )
+        ).first()
         if existing:
             return {
                 "success": True,
@@ -394,11 +314,12 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
 
         replaced = replaceable_document(db, workspace_id, filename, [])
         if replaced is not None:
-            version = await replace_document(
-                db, replaced, workspace_id=workspace_id, file_path=str(file_path), file_size=len(data),
-                content_hash=content_hash, file_type=file_type, replaced_by="auto",
-                description=params.get("description"),
-            )
+            with as_the_workspaces_own():  # PRD-299: the ingestion it starts is the workspace's own
+                version = await replace_document(
+                    db, replaced, workspace_id=workspace_id, file_path=str(file_path), file_size=len(data),
+                    content_hash=content_hash, file_type=file_type, replaced_by=uploader(),
+                    description=params.get("description"),
+                )
             return {
                 "success": replaced.status != "failed",
                 "document_id": replaced.id,
@@ -420,7 +341,7 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             status="uploaded",
             description=params.get("description"),
             team_access=_widget_team_access(),
-            created_by="auto",
+            created_by=uploader(),  # PRD-299: a server key as sdk:<key id>; no user id is set
         )
         db.add(document)
         db.commit()
@@ -439,7 +360,8 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             db.commit()
 
             doc_manager = get_document_manager(str(workspace_id))
-            await doc_manager._process_document(document.id, str(file_path), type_enum)
+            with as_the_workspaces_own():  # PRD-299: the ingestion it starts is the workspace's own
+                await doc_manager._process_document(document.id, str(file_path), type_enum)
             db.refresh(document)
         except Exception as exc:
             logger.error("[PlatformExecutor] upload_document processing failed for doc %s: %s",

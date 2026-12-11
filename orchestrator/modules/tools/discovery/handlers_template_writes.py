@@ -16,6 +16,15 @@ studio's block format. Both tools save through the studio's own rules:
   the call), never from a parameter; a ``made-by:`` tag the call sends is dropped,
   and an update keeps the template's own.
 * **The caller's workspace only.** Another workspace's template answers "not found".
+* **A server key's template** (PRD-299 Wave 2, ``documents:write``) is made and tagged as the key's
+  (``created_by`` and ``made-by:`` name its ``sdk:<key id>``), and shows no image read from the
+  workspace's files: an image block whose ``source`` is ``upload`` names a path in the workspace's storage,
+  which the Word renderer reads (``blocks/docx_renderer._safe_local_image``), and a key reads no workspace
+  file. Such a block is refused, the same way every time, whether sent or copied. An image ``url`` is fetched
+  at render only through the platform's guarded outbound fetch (``modules/documents/pinned_fetch.py``,
+  ``core.security.web_access.resolve_outbound``). Nothing else a key could set runs code or is an owner's
+  setting: the tools take only a name, a description, a category, a document format, the block tree, the
+  sample data and tags.
 """
 from __future__ import annotations
 
@@ -24,6 +33,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
+
+from core.security.surface import server_key_principal
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +77,12 @@ CREATED_NOTE = (
     "before you report."
 )
 UPDATED_NOTE = "Saved. Look at it again with render_preview(template_id={id!r})."
+KEY_READS_NO_FILE = (
+    "A server key's template shows no image read from the workspace's files (an image block with source "
+    "'upload'): use source 'url' with a public address, or 'brand_logo'. Nothing was saved."
+)
+IMAGE_BLOCK = "image"
+WORKSPACE_FILE_SOURCE = "upload"
 
 
 class Refused(ValueError):
@@ -153,6 +170,9 @@ def maker_tag(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> str:
     """``made-by:<agent>``: the calling agent's slug (else its name), as the server minted it."""
     from core.models import Agent
 
+    key = server_key_principal()  # PRD-299: a server key's template is tagged as the key's
+    if key:
+        return f"{MADE_BY_PREFIX}{key}"
     agent_id = _agent_id(params)
     agent = None
     if agent_id is not None:
@@ -173,20 +193,43 @@ def _agent_id(params: Dict[str, Any]) -> Optional[int]:
 
 
 def _creator(params: Dict[str, Any]) -> str:
-    """``created_by`` for an agent's template: never ``STARTER_CREATOR``, so it is the workspace's own."""
+    """``created_by`` for an agent's template, a server key's ``sdk:<key id>`` on its turn: never
+    ``STARTER_CREATOR``, so it is the workspace's own."""
+    key = server_key_principal()
+    if key:
+        return key
     agent_id = _agent_id(params)
     return f"{AGENT_CREATOR}:{agent_id}" if agent_id else AGENT_CREATOR
 
 
 def _validated(fmt: str, blocks: Any) -> Any:
-    """The block tree through the studio's own check (``template_validation``), or the refusal."""
+    """The block tree through the studio's own check (``template_validation``), or the refusal. On a server
+    key's turn, a tree with an image read from the workspace's files is refused too."""
     from modules.documents.blocks import BlockValidationError
     from modules.documents.template_validation import INVALID_BLOCKS, validated_blocks
 
     try:
-        return validated_blocks(fmt, blocks)
+        checked = validated_blocks(fmt, blocks)
     except BlockValidationError as e:
         raise Refused(INVALID.format(message=INVALID_BLOCKS), e.errors) from None
+    if server_key_principal() and _reads_a_workspace_file(checked):
+        raise Refused(KEY_READS_NO_FILE)
+    return checked
+
+
+def _reads_a_workspace_file(tree: Any) -> bool:
+    """Whether a checked block tree (``{"version", "blocks"}``) holds an image block, at any depth of its
+    sections, whose source is a path in the workspace's storage."""
+    blocks = tree.get("blocks") if isinstance(tree, dict) else tree
+    return any(_a_workspace_file_image(block) for block in blocks or [])
+
+
+def _a_workspace_file_image(block: Any) -> bool:
+    if not isinstance(block, dict):
+        return False
+    if block.get("type") == IMAGE_BLOCK and block.get("source") == WORKSPACE_FILE_SOURCE:
+        return True
+    return any(_a_workspace_file_image(child) for child in block.get("children") or [])
 
 
 def _saved(db: Session, name: str, save: Callable[[], Any]) -> Any:
