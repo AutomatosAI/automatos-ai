@@ -10,6 +10,18 @@ from __future__ import annotations
 
 from typing import Any, Dict, Tuple
 
+# A failed check is stored with one fixed sentence for its kind, never the error's own text: members read the
+# stored checks through the heartbeat routes, and the error itself is in the server log.
+TICK_STOPPED = "The heartbeat stopped on an error before it finished."
+RUN_FAILED = "The agent's run failed."
+MODEL_UNREACHED = "The model could not be reached, so a basic review ran instead."
+FAILED_CHECK_SAYS = {"error": TICK_STOPPED, "exec_error": RUN_FAILED, "llm_error": MODEL_UNREACHED}
+
+
+def failed_check(check: str) -> Dict[str, str]:
+    """A failed check as a run stores it: its name (``error``, ``exec_error``, ``llm_error``) and its sentence."""
+    return {"check": check, "detail": FAILED_CHECK_SAYS[check]}
+
 
 def read_exec_outcome(exec_result: Any) -> Tuple[str, bool, str]:
     """``(text, is_error, error_detail)`` for a factory result."""
