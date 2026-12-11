@@ -113,11 +113,13 @@ def lists_the_team(handler: Handler) -> Handler:
 def describes_the_agent(handler: Handler) -> Handler:
     """Wrap platform_get_agent: who made the agent and how it runs (here), then whether it can
     run now and its last run (N15-6: asked whether WRITER can take a job, Auto read its flag); whether
-    its model lets it run, why not and the fix, or the provider serving it by the fallback (PRD-287)."""
+    its model lets it run, why not and the fix, or the provider serving it by the fallback (PRD-287);
+    and its persona and plugins when the call's ``include`` asks (PRD-299 wave 4)."""
+    from modules.tools.discovery.agent_detail_view import with_include
     from modules.tools.discovery.agent_model_state import says_if_its_model_runs
     from services.agent_availability import says_who_can_run
 
-    return says_who_can_run(says_if_its_model_runs(says_who_made_it(handler)))
+    return says_who_can_run(says_if_its_model_runs(with_include(says_who_made_it(handler))))
 
 
 __all__ = ["MADE_BY", "NOT_RECORDED", "describes_the_agent", "lists_the_team", "made_by", "says_who_made_it"]

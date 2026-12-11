@@ -23,6 +23,9 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_agent import workspace_agent_or_404
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from services.agent_plugin_list import agent_plugins
+from services.agent_plugin_set import PluginsNotEnabled, set_agent_plugins
+from services.agent_plugin_set import answer as plugins_set_answer
 
 logger = logging.getLogger(__name__)
 
@@ -92,10 +95,6 @@ def list_agent_plugins(
     """List plugins assigned to an agent (joined with marketplace_plugins for details)."""
     try:
         from core.models.core import Agent
-        from core.models.marketplace_plugins import (
-            AgentAssignedPlugin,
-            MarketplacePlugin,
-        )
 
         # Validate agent exists and belongs to authenticated user's workspace
         agent = db.query(Agent).filter(Agent.id == agent_id).first()
@@ -105,32 +104,7 @@ def list_agent_plugins(
         if agent.workspace_id and agent.workspace_id != ctx.workspace_id:
             raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
 
-        # Join AgentAssignedPlugin with MarketplacePlugin for details
-        rows = (
-            db.query(AgentAssignedPlugin, MarketplacePlugin)
-            .join(
-                MarketplacePlugin,
-                MarketplacePlugin.id == AgentAssignedPlugin.plugin_id,
-            )
-            .filter(AgentAssignedPlugin.agent_id == agent_id)
-            .order_by(AgentAssignedPlugin.priority.asc())
-            .all()
-        )
-
-        items = []
-        for aap, plugin in rows:
-            items.append(AgentPluginOut(
-                plugin_id=str(plugin.id),
-                slug=plugin.slug,
-                name=plugin.name,
-                version=plugin.version,
-                description=plugin.description,
-                skills_count=plugin.skills_count or 0,
-                commands_count=plugin.commands_count or 0,
-                token_estimate=plugin.token_estimate or 0,
-                priority=aap.priority or 0,
-                assigned_at=aap.assigned_at.isoformat() if aap.assigned_at else None,
-            ))
+        items = [AgentPluginOut(**item) for item in agent_plugins(db, agent_id)]
 
         return {"items": [item.model_dump() for item in items]}
 
@@ -141,10 +115,9 @@ def list_agent_plugins(
         raise HTTPException(status_code=500, detail="Failed to list agent plugins")
 
 
-def _update_agent_plugins_validate(db, agent_id, ctx, body):
-    """Check the agent and the requested plugins; return (workspace_id, de-duplicated plugin ids)."""
+def _update_agent_plugins_workspace(db, agent_id, ctx):
+    """Check the agent exists and is the caller's workspace's; return the workspace its plugins are checked in."""
     from core.models.core import Agent
-    from core.models.marketplace_plugins import WorkspaceEnabledPlugin
 
     # Validate agent exists and belongs to authenticated user's workspace
     agent = db.query(Agent).filter(Agent.id == agent_id).first()
@@ -154,128 +127,7 @@ def _update_agent_plugins_validate(db, agent_id, ctx, body):
     if agent.workspace_id and agent.workspace_id != ctx.workspace_id:
         raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
 
-    workspace_id = agent.workspace_id or ctx.workspace_id
-
-    # Deduplicate plugin_ids while preserving order
-    seen: set = set()
-    unique_plugin_ids: list = []
-    for pid in body.plugin_ids:
-        if pid not in seen:
-            seen.add(pid)
-            unique_plugin_ids.append(pid)
-
-    # Validate all plugin_ids are enabled for the agent's workspace
-    if unique_plugin_ids:
-        enabled_plugin_ids = {
-            row.plugin_id
-            for row in db.query(WorkspaceEnabledPlugin.plugin_id).filter(
-                WorkspaceEnabledPlugin.workspace_id == workspace_id,
-            ).all()
-        }
-
-        not_enabled = [
-            str(pid) for pid in unique_plugin_ids if pid not in enabled_plugin_ids
-        ]
-
-        if not_enabled:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Plugins not enabled for workspace: {', '.join(not_enabled)}",
-            )
-    return workspace_id, unique_plugin_ids
-
-
-def _update_agent_plugins_replace(db, agent_id, unique_plugin_ids):
-    """Drop the agent's existing plugin assignments and add the new ones in list order."""
-    from core.models.marketplace_plugins import AgentAssignedPlugin
-
-    # Remove existing assignments
-    db.query(AgentAssignedPlugin).filter(
-        AgentAssignedPlugin.agent_id == agent_id,
-    ).delete(synchronize_session="fetch")
-
-    # Create new assignments with priority based on list order
-    for priority, plugin_id in enumerate(unique_plugin_ids):
-        assignment = AgentAssignedPlugin(
-            agent_id=agent_id,
-            plugin_id=plugin_id,
-            priority=priority,
-        )
-        db.add(assignment)
-
-
-def _update_agent_plugins_link_skills(db, agent_id, workspace_id, valid_skill_ids):
-    """Enable the skills for the workspace and attach the missing ones to the agent."""
-    from core.models.core import agent_skills as agent_skills_table
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
-
-    # Idempotent upsert: WorkspaceEnabledSkill has composite PK
-    # (workspace_id, skill_id) so ON CONFLICT DO NOTHING works
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-    for sid in valid_skill_ids:
-        stmt = pg_insert(WorkspaceEnabledSkill).values(
-            workspace_id=workspace_id,
-            skill_id=sid,
-        ).on_conflict_do_nothing()
-        db.execute(stmt)
-
-    # agent_skills has no unique constraint — bulk check then insert
-    from sqlalchemy import select as sa_select
-    existing_skill_ids = {
-        row[0] for row in db.execute(
-            sa_select(agent_skills_table.c.skill_id).where(
-                agent_skills_table.c.agent_id == agent_id,
-            )
-        ).fetchall()
-    }
-    new_ids = valid_skill_ids - existing_skill_ids
-    for sid in new_ids:
-        db.execute(
-            agent_skills_table.insert().values(
-                agent_id=agent_id, skill_id=sid,
-            )
-        )
-
-    logger.info(
-        "Auto-assigned %d materialized skill(s) to agent %s",
-        len(valid_skill_ids), agent_id,
-    )
-
-
-def _update_agent_plugins_skills(db, agent_id, workspace_id, unique_plugin_ids):
-    """PRD-71: auto-assign materialized skills; return (candidate ids, valid ids)."""
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import MarketplacePlugin
-
-    # Collect candidate skill IDs from plugins, then validate against Skill table
-    candidate_skill_ids: set = set()
-    valid_skill_ids: set = set()
-    if unique_plugin_ids:
-        plugins = db.query(MarketplacePlugin).filter(
-            MarketplacePlugin.id.in_(unique_plugin_ids),
-        ).all()
-        for plugin in plugins:
-            for sid in (plugin.materialized_skill_ids or []):
-                candidate_skill_ids.add(sid)
-
-    if candidate_skill_ids:
-        # Resolve to only IDs that actually exist in the skills table
-        valid_skill_ids = {
-            row[0] for row in db.query(Skill.id).filter(
-                Skill.id.in_(candidate_skill_ids),
-            ).all()
-        }
-        if len(valid_skill_ids) < len(candidate_skill_ids):
-            stale = candidate_skill_ids - valid_skill_ids
-            logger.warning(
-                "Skipping %d stale materialized_skill_ids: %s",
-                len(stale), stale,
-            )
-
-        if valid_skill_ids:
-            _update_agent_plugins_link_skills(db, agent_id, workspace_id, valid_skill_ids)
-    return candidate_skill_ids, valid_skill_ids
+    return agent.workspace_id or ctx.workspace_id
 
 
 @router.put(
@@ -291,24 +143,16 @@ def update_agent_plugins(
 ):
     """Update plugin assignments for an agent. Replaces existing assignments."""
     try:
-        workspace_id, unique_plugin_ids = _update_agent_plugins_validate(db, agent_id, ctx, body)
-
-        _update_agent_plugins_replace(db, agent_id, unique_plugin_ids)
-
-        candidate_skill_ids, valid_skill_ids = _update_agent_plugins_skills(
-            db, agent_id, workspace_id, unique_plugin_ids
-        )
-
+        workspace_id = _update_agent_plugins_workspace(db, agent_id, ctx)
+        done = set_agent_plugins(db, workspace_id, agent_id, body.plugin_ids)
         db.commit()
+        return plugins_set_answer(agent_id, done)
 
-        return {
-            "success": True,
-            "message": f"Agent plugins updated ({len(unique_plugin_ids)} assigned)",
-            "agent_id": agent_id,
-            "plugin_ids": [str(pid) for pid in unique_plugin_ids],
-            "materialized_skill_ids": sorted(int(sid) for sid in valid_skill_ids) if candidate_skill_ids else [],
-        }
-
+    except PluginsNotEnabled as refused:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Plugins not enabled for workspace: {', '.join(refused.not_enabled)}",
+        ) from None
     except HTTPException:
         raise
     except Exception as e:

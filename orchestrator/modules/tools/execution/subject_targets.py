@@ -123,11 +123,13 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
         else:
             name = str(row[0])[:NAME_CHARS] if row[0] is not None else None
             found.append(Target(param, ident, noun, name, _ticket_called(db, workspace_id, table, ident)))
+    from modules.tools.discovery.agent_config_cards import named_on_the_card as agent_config_named
     from modules.tools.discovery.catalogue_key_cards import named_on_a_keys_card
-    from modules.tools.discovery.knowledge_write_cards import named_on_the_card
+    from modules.tools.discovery.knowledge_write_cards import named_on_the_card as knowledge_named
 
-    found, missing = named_on_the_card(db, workspace_id, params, action, found, missing)  # PRD-299 W4: knowledge
-    return named_on_a_keys_card(db, workspace_id, params, action, found, missing)  # PRD-299 W3: a key's card
+    found, missing = knowledge_named(db, workspace_id, params, action, found, missing)  # PRD-299 W4: knowledge
+    found, missing = named_on_a_keys_card(db, workspace_id, params, action, found, missing)  # PRD-299 W3
+    return agent_config_named(db, workspace_id, params, action, found, missing)  # PRD-299 W4: persona, plugins
 
 
 def _named_on_a_keys_card(action: Optional[str], params: Dict[str, Any]) -> List[Target]:
