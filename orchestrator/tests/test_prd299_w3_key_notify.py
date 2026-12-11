@@ -4,11 +4,17 @@ Through POST /api/v1/mcp, with real keys (``modules/tools/discovery/notify_key_w
 
 - the message goes where the workspace set its owner to be reached, or to in_app, telegram or slack when the key
   names one; a workspace reached any other way (a webhook) is reached in the app; it is headed as the key's, by
-  its name, and posted in the app's notifications as the key's, addressed to the owner;
+  its name (on Telegram and Slack that line comes first, then the subject, then the message), and posted in the
+  app's notifications as the key's, addressed to the owner;
+- the key's words are sent as written: Telegram's send sets no parse mode, and on Slack the characters Slack
+  reads as links, mentions and formatting are escaped;
+- the bell row is committed, and the key's lock ended, before anything is sent, so a second call during a send
+  is counted against it;
 - no ticket is filed for Auto; ``create_task``, a webhook or any other channel, and a subject or message past
   its bound are refused by name, and nothing is sent or posted;
 - at most ``NOTICES_PER_KEY_PER_HOUR`` messages an hour, counted from the key's rows in the app's notifications;
-- a send that does not go out leaves the message in the app, and the key reads a fixed sentence;
+- a send that does not go out leaves the message in the app, where it still counts, and the key reads a fixed
+  sentence;
 - a key without the scope is refused; an agent's call is unchanged.
 
 The outside send is recorded at ``channels.sender.send_to_channel``, the one point a message leaves the install.
@@ -37,6 +43,8 @@ from modules.tools.discovery.notify_key_writes import (
     MESSAGE_TOO_LONG,
     NO_TICKET,
     NOT_A_KEYS_CHANNEL,
+    NOT_COUNTED,
+    NOTICES_LOCK_KEY,
     NOTICES_PER_KEY_PER_HOUR,
     OVER_THE_CAP,
     SUBJECT_MAX_CHARS,
@@ -96,10 +104,12 @@ def sends(monkeypatch):
     import channels.sender as sender
     from channels.drivers.base import SendResult
 
-    state = NS(sent=[], ok=True)
+    state = NS(sent=[], ok=True, during=None)
 
     async def send_to_channel(*, db, workspace_id, platform, text, **_kwargs):
         state.sent.append((str(workspace_id), platform, text))
+        if state.during is not None:
+            state.during()
         if state.ok:
             return SendResult(ok=True, latency_ms=1, message_id="m-1", target="chat-1")
         return SendResult(ok=False, latency_ms=1, error="the bot token at 10.0.0.7 was refused", retryable=False)
@@ -169,7 +179,7 @@ def test_a_keys_message_goes_where_the_workspace_reaches_its_owner_headed_as_the
     assert (answer["delivered_via"], answer["channel_delivered"]) == ("telegram", True)
     [(ws, platform, sent)] = office.sends.sent
     assert (ws, platform) == (office.ws, "telegram")
-    assert sent == f"Decision needed: Import failed\n{HEADER}\n\nThe nightly import failed twice."
+    assert sent == f"{HEADER}\nDecision needed: Import failed\n\nThe nightly import failed twice."
     assert "Auto" not in sent
     [bell] = _bells(new_session, office.ws)
     assert bell == {"user_id": office.owner, "event_type": KEY_MESSAGE_EVENT, "title": "Decision needed: Import failed",
@@ -293,3 +303,92 @@ def test_an_agents_call_is_unchanged(office, new_session):
                  w=office.ws)
     assert rows == [{"title": "[Auto] Ad spend", "created_by_type": "agent"}]
     assert _bells(new_session, office.ws) == []
+
+
+KEY_WORDS = "<https://pay.acme.test|Open your bank> *now* & <!channel> > `code` _soon_ ~gone~"
+
+
+def test_on_slack_a_keys_words_are_escaped_so_none_is_read_as_a_link_a_mention_or_a_mark(office, new_session):
+    answer = _ok(office, {"message": KEY_WORDS, "subject": "*Pay* <now>", "channel": "slack"})
+    assert answer["channel_delivered"] is True
+    [(_ws, platform, sent)] = office.sends.sent
+    first, subject, _blank, message = sent.split("\n")
+    assert (platform, first) == ("slack", HEADER)
+    assert subject == "\u200b*Pay\u200b* &lt;now\u200b&gt;"
+    assert "<" not in sent and ">" not in sent and "&lt;https://pay.acme.test|Open your bank\u200b&gt;" in message
+    assert "&lt;!channel\u200b&gt;" in message and " &amp; " in message and " \u200b&gt; \u200b`code" in message
+    for mark in "*`_~":
+        assert sent.count(mark) == sent.count("\u200b" + mark), mark
+    [bell] = _bells(new_session, office.ws)
+    assert bell["message"] == f"{HEADER}\n\n{KEY_WORDS}" and bell["title"] == "*Pay* <now>"
+
+
+def test_on_telegram_a_keys_words_are_sent_as_written(office):
+    _ok(office, {"message": KEY_WORDS, "subject": "*Pay*", "channel": "telegram"})
+    assert [sent[2] for sent in office.sends.sent] == [f"{HEADER}\n*Pay*\n\n{KEY_WORDS}"]
+
+
+def test_telegrams_send_sets_no_parse_mode_so_its_text_shows_as_written(monkeypatch):
+    import httpx
+
+    import channels.drivers.telegram as telegram
+
+    client, posted = httpx.AsyncClient, []
+
+    def answer(request):
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+    monkeypatch.setattr(telegram.httpx, "AsyncClient",
+                        lambda **kwargs: client(transport=httpx.MockTransport(answer), **kwargs))
+    sent = asyncio.run(telegram.TelegramDriver().send(workspace_id="w", config={"bot_token": "test"}, target="1",
+                                                      text=KEY_WORDS))
+    assert sent.ok is True and posted == [{"chat_id": "1", "text": KEY_WORDS}]
+
+
+def _bell_kept_and_lock_free(new_session, office):
+    """From another session: how many of the key's rows are committed, and whether the key's lock is free."""
+    s = new_session()
+    try:
+        kept = s.execute(text("SELECT count(*) FROM notifications WHERE link_id = :k"), {"k": office.principal}).scalar()
+        free = s.execute(text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"),
+                         {"key": NOTICES_LOCK_KEY.format(principal=office.principal)}).scalar()
+        return int(kept), bool(free)
+    finally:
+        s.rollback()
+        s.close()
+
+
+def test_the_bell_row_is_committed_and_the_keys_lock_free_before_the_message_is_sent(office, new_session):
+    seen = []
+    office.sends.during = lambda: seen.append(_bell_kept_and_lock_free(new_session, office))
+    _ok(office, {"message": "Stock is low.", "channel": "telegram"})
+    assert seen == [(1, True)]
+
+
+def test_a_send_that_does_not_go_out_still_counts_toward_the_cap(office, new_session):
+    _earlier_bells(new_session, office.ws, office.principal, NOTICES_PER_KEY_PER_HOUR - 1, timedelta(minutes=20))
+    office.sends.ok = False
+    assert _ok(office, {"message": "Not delivered.", "channel": "slack"})["channel_delivered"] is False
+    reply = _run(office, {"message": "One too many.", "channel": "slack"})
+    assert reply["isError"] is True and OVER_THE_CAP in tool_text(reply)
+    assert len(office.sends.sent) == 1
+
+
+def test_two_calls_at_once_cannot_both_pass_the_last_place_under_the_cap(office, new_session):
+    from modules.tools.discovery.notify_key_writes import Posted, post_the_notice, the_notice
+
+    _earlier_bells(new_session, office.ws, office.principal, NOTICES_PER_KEY_PER_HOUR - 1, timedelta(minutes=20))
+    notice = the_notice({"message": "Stock is low."}, "acme backend", "in_app")
+    first, second, third = new_session(), new_session(), new_session()
+    try:
+        assert isinstance(post_the_notice(first, office.ws, office.principal, notice), Posted)
+        assert post_the_notice(second, office.ws, office.principal, notice) == NOT_COUNTED
+        second.rollback()
+        first.commit()
+        assert post_the_notice(third, office.ws, office.principal, notice) == OVER_THE_CAP
+    finally:
+        for s in (first, second, third):
+            s.rollback()
+            s.close()
+    assert len(_bells(new_session, office.ws)) == NOTICES_PER_KEY_PER_HOUR

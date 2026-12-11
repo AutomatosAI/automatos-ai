@@ -12,21 +12,30 @@ Instead:
   the app. Any other channel a key names (``webhook`` among them) is refused by name and nothing is sent.
 - **Headed as the key's.** The owner reads it as sent by the server key, by its name
   (``key_asks.the_asking_key``), in the wording approval cards use for a key (``SENT_BY_NAME``), never as
-  Auto's. Its subject and its message are bounded (``SUBJECT_MAX_CHARS``, ``MESSAGE_MAX_CHARS``), and the
-  bound is said in the refusal.
+  Auto's: on Telegram and Slack that line comes first, then the key's subject, then its message
+  (``outside_text``). Its subject and its message are bounded (``SUBJECT_MAX_CHARS``, ``MESSAGE_MAX_CHARS``),
+  and the bound is said in the refusal.
+- **Its words as written.** Telegram's send sets no parse mode, so Telegram shows the text as written. Slack
+  reads a message's text as markup, and the send has no switch for plain text, so on Slack the text goes
+  through ``slack_plain``: ``&``, ``<`` and ``>`` escaped as Slack documents (no ``<address|label>`` link,
+  mention or channel call is read in it) and a zero-width space before each formatting mark
+  (``SLACK_MARKS``), so no bold, italic, strike, code or quote is read in it.
 - **Its record is the bell.** Every message a key sends is also posted in the app's notifications
   (``notifications``, event ``KEY_MESSAGE_EVENT``, linked to the key: ``link_type`` ``KEY_LINK``, ``link_id``
-  its ``sdk:<key id>``), addressed to the workspace's owner, written in the call's own transaction. That row
-  is the in-app delivery, the record the owner finds when they miss a Telegram or Slack message, and what the
-  cap counts. A send that does not go out leaves the message in the app, and the key is told so in a fixed
-  sentence, never the channel's own error.
+  its ``sdk:<key id>``), addressed to the workspace's owner. That row is the in-app delivery, the record the
+  owner finds when they miss a Telegram or Slack message, and what the cap counts. It is committed, and the
+  key's lock with it, BEFORE anything is sent, so no transaction is open across a Telegram or Slack send (the
+  same rule as ``handlers_asks.stage_question``), and a message that leaves the install is always counted. A
+  send that does not go out leaves the message in the app, where it still counts, and the key is told in a
+  fixed sentence that it was not delivered on that channel, never the channel's own error.
 - **No ticket.** No board ticket is filed: a key that wants one files it with ``platform_create_task``
   (``tasks:write``). A call asking for the ticket (``create_task``) is refused by name and nothing is sent.
 - **A cap.** A key sends at most ``NOTICES_PER_KEY_PER_HOUR`` messages an hour, counted from its rows in
   ``notifications``. The tool log is not counted: its row is written after the call, by a background task
   that may not write it at all, so it cannot hold a cap. One key's messages are counted one at a time (a
-  transaction lock named for the key, taken only if free), so two calls at once cannot both pass a count
-  only one fits under; a count that cannot be read sends nothing.
+  transaction lock named for the key, taken only if free, held from the count to the row's commit), so two
+  calls at once cannot both pass a count only one fits under; a count that cannot be read, or a row that
+  cannot be committed, sends nothing.
 
 Every other turn's call is the agents' path, unchanged.
 """
@@ -54,7 +63,14 @@ SUBJECT_MAX_CHARS = 120
 MESSAGE_MAX_CHARS = 2_000
 CHANNEL_SAID_CHARS = 40
 IN_APP = "in_app"
-OUTSIDE_CHANNELS = frozenset({"telegram", "slack"})
+SLACK = "slack"
+OUTSIDE_CHANNELS = frozenset({"telegram", SLACK})
+# Slack's documented escapes for the characters it reads as links, mentions and channel calls.
+SLACK_ESCAPES = (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"))
+# Slack's formatting marks (bold, italic, strike, code, quote): each is sent after a zero-width space, so Slack
+# reads none of them as a mark.
+SLACK_MARKS = frozenset("*_~`>")
+ZERO_WIDTH_SPACE = "\u200b"
 KEY_CHANNELS = frozenset({IN_APP}) | OUTSIDE_CHANNELS
 URGENCIES = ("low", "normal", "high", "urgent")
 URGENCY_MARKS = {"high": "Decision needed: ", "urgent": "Urgent: "}
@@ -102,8 +118,14 @@ class KeyNotice:
 
     channel: str
     subject: str
-    body: str
+    opening: str
+    message: str
     status: str
+
+    @property
+    def body(self) -> str:
+        """The bell row's message: the line that says a server key sent it, then the key's message."""
+        return f"{self.opening}\n\n{self.message}"
 
 
 @dataclass(frozen=True)
@@ -173,8 +195,8 @@ def the_notice(params: Dict[str, Any], key_name: Optional[str], channel: str) ->
     """The message as the owner reads it: headed as the key's, its subject marked by its urgency."""
     urgency = _text(params.get("urgency")).lower() or "normal"
     subject = URGENCY_MARKS.get(urgency, "") + (_text(params.get("subject")) or DEFAULT_SUBJECT)
-    body = f"{sent_by(key_name)}\n\n{_text(params.get('message'))}"
-    return KeyNotice(channel=channel, subject=subject, body=body, status=BELL_STATUS.get(urgency, BELL_OK))
+    return KeyNotice(channel=channel, subject=subject, opening=sent_by(key_name),
+                     message=_text(params.get("message")), status=BELL_STATUS.get(urgency, BELL_OK))
 
 
 def _sent_recently(db: Session, workspace_id: Any, principal: str) -> int:
@@ -211,7 +233,8 @@ def post_the_notice(db: Session, workspace_id: Any, principal: str, notice: KeyN
 
 def _prepared(db: Session, workspace_id: Any, params: Dict[str, Any],
               principal: str) -> Union[Tuple[KeyNotice, Posted], str]:
-    """The key's name, the channel, the notice, and its bell row: ``(notice, posted)``, or the refusal."""
+    """The key's name, the channel, the notice, and its bell row, committed: ``(notice, posted)``, or the
+    refusal."""
     from modules.tools.execution.key_asks import the_asking_key
     from services.readiness.questions_channel import workspace_settings
 
@@ -223,11 +246,38 @@ def _prepared(db: Session, workspace_id: Any, params: Dict[str, Any],
     asker = the_asking_key(db, workspace_id)
     notice = the_notice(params, asker.name if asker else None, where_it_goes(params.get("channel"), settings))
     posted = post_the_notice(db, workspace_id, principal, notice)
-    return posted if isinstance(posted, str) else (notice, posted)
+    if isinstance(posted, str):
+        return posted
+    return (notice, posted) if _kept(db, principal) else NOT_COUNTED
 
 
-def _outside_text(notice: KeyNotice) -> str:
-    return f"{notice.subject}\n{notice.body}"
+def _kept(db: Session, principal: str) -> bool:
+    """Commit the bell row, which ends the key's lock with it, before anything is sent: from here the cap
+    counts the message, and no transaction stays open across a Telegram or Slack send. False, logged and
+    rolled back, when it could not be committed: then nothing is sent."""
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001 — logged; fails closed: nothing is sent that the cap could not see
+        logger.exception("[notify-key] could not keep the message of %s", principal)
+        db.rollback()
+        return False
+    return True
+
+
+def slack_plain(said: str) -> str:
+    """``said`` as Slack shows it as written: a zero-width space before each formatting mark, then ``&``, ``<``
+    and ``>`` escaped as Slack documents."""
+    unmarked = "".join(ZERO_WIDTH_SPACE + ch if ch in SLACK_MARKS else ch for ch in said)
+    for raw, escaped in SLACK_ESCAPES:
+        unmarked = unmarked.replace(raw, escaped)
+    return unmarked
+
+
+def outside_text(notice: KeyNotice) -> str:
+    """What the owner reads on Telegram or Slack: first the line that says a server key sent it, then the key's
+    subject, then its message; on Slack, through ``slack_plain``."""
+    said = f"{notice.opening}\n{notice.subject}\n\n{notice.message}"
+    return slack_plain(said) if notice.channel == SLACK else said
 
 
 async def notify_as_the_key(db: Session, workspace_id: Any, params: Dict[str, Any], principal: str) -> Dict[str, Any]:
@@ -245,7 +295,7 @@ async def notify_as_the_key(db: Session, workspace_id: Any, params: Dict[str, An
     notice, posted = prepared
     sent = notice.channel == IN_APP  # its bell row is its delivery
     if notice.channel in OUTSIDE_CHANNELS:
-        sent = await send_workspace_notification(str(workspace_id), _outside_text(notice), channel=notice.channel)
+        sent = await send_workspace_notification(str(workspace_id), outside_text(notice), channel=notice.channel)
     answer = {"success": True, "delivered_via": notice.channel if sent else IN_APP, "channel_delivered": sent,
               "notice_id": posted.notice_id}
     if notice.channel in OUTSIDE_CHANNELS and not sent:
@@ -270,7 +320,8 @@ def notifies_as_the_key(handler: Handler) -> Handler:
 
 
 __all__ = ["BAD_URGENCY", "DEFAULT_SUBJECT", "KEY_LINK", "KEY_MESSAGE_EVENT", "MESSAGE_MAX_CHARS",
-           "MESSAGE_REQUIRED", "MESSAGE_TOO_LONG", "NOTICES_PER_KEY_PER_HOUR", "NOT_A_KEYS_CHANNEL", "NOT_COUNTED",
+           "MESSAGE_REQUIRED", "MESSAGE_TOO_LONG", "NOTICES_LOCK_KEY", "NOTICES_PER_KEY_PER_HOUR",
+           "NOT_A_KEYS_CHANNEL", "NOT_COUNTED",
            "NO_TICKET", "OVER_THE_CAP", "SENT_BY_A_KEY", "SENT_BY_NAME", "SUBJECT_MAX_CHARS", "SUBJECT_TOO_LONG",
-           "KeyNotice", "key_notice_refusal", "notifies_as_the_key", "notify_as_the_key", "post_the_notice",
-           "sent_by", "the_notice", "where_it_goes"]
+           "KeyNotice", "key_notice_refusal", "notifies_as_the_key", "notify_as_the_key", "outside_text",
+           "post_the_notice", "sent_by", "slack_plain", "the_notice", "where_it_goes"]
