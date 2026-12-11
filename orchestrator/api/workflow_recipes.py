@@ -1109,9 +1109,9 @@ def assess_execution_quality(
 
     Body:
     - execution_id: The execution_id to assess (required)
-    - learnings: Optional learnings dict from /learn endpoint for reliability scoring
 
-    Returns quality_score, breakdown, grade, and bottlenecks.
+    Returns quality_score, breakdown, grade, and bottlenecks. A ``learnings`` the caller sends is not read: the
+    score stored on the Playbook comes from the run alone, and each run moves it once.
     """
     try:
         execution_id = body.get('execution_id')
@@ -1124,11 +1124,9 @@ def assess_execution_quality(
         # The run by its execution id, or by its number
         execution = run_of(db, recipe, execution_id)
 
-        learnings = body.get('learnings')
-
         from core.services.playbook_quality_service import PlaybookQualityService
         service = PlaybookQualityService(db=db)
-        result = service.assess_quality(execution.execution_id, learnings=learnings)
+        result = service.assess_quality(execution.execution_id)
 
         return result
 

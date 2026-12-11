@@ -19,6 +19,9 @@ from core.playbook_review_gate import latest_per_step, stored_answer
 
 logger = logging.getLogger(__name__)
 
+# The run's metadata key that records when its score was folded into its Playbook's.
+QUALITY_ASSESSED_AT = "quality_assessed_at"
+
 
 class PlaybookQualityService:
     """
@@ -101,10 +104,22 @@ class PlaybookQualityService:
             "bottlenecks": bottlenecks,
         }
 
-        # Update playbook's quality_score with rolling average
-        self._update_quality_score(playbook, quality_score)
+        # Update playbook's quality_score with rolling average, once per run
+        self._fold_once(execution, playbook, quality_score, result["assessed_at"])
 
         return result
+
+    def _fold_once(
+        self, execution: RecipeExecution, playbook: WorkflowTemplate, quality_score: float, assessed_at: str
+    ) -> None:
+        """Fold the run's score into the Playbook's rolling score the first time the run is assessed, and note
+        when on the run (``QUALITY_ASSESSED_AT``). A later assessment of the same run is answered and moves
+        nothing, so asking again cannot walk the stored score."""
+        metadata = execution.execution_metadata if isinstance(execution.execution_metadata, dict) else {}
+        if metadata.get(QUALITY_ASSESSED_AT):
+            return
+        execution.execution_metadata = {**metadata, QUALITY_ASSESSED_AT: assessed_at}
+        self._update_quality_score(playbook, quality_score)
 
     def _assess_completeness(
         self, execution: RecipeExecution, playbook: WorkflowTemplate
