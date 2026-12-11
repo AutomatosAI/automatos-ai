@@ -5,7 +5,7 @@ stood in at their seams (``api.wizard._firecrawl_client``, ``core.security.web_a
 pipeline's start stood in where the wizard starts it (``api.wizard.launch_guarded``):
 
 - a key holding onboarding:read reads a scan's id, stage, domain, archetype, company name and page counts, and
-  never its stored notes or quality findings; a failed scan reads one fixed sentence; another workspace's scan
+  never its stored notes or its quality list; a failed scan reads one fixed sentence; another workspace's scan
   answers as one that does not exist; off a key's turn the read answers as before;
 - a key holding onboarding:write asks for a scan: the call waits for a person, with one approval row naming the
   key and a card naming the site, and nothing else: no scan row, and the crawler is not reached;
@@ -52,16 +52,16 @@ def engine():  # conftest's new_session binds to it
     eng.dispose()
 
 
-def _profile(new_session, ws, status, findings):
+def _profile(new_session, ws, status, quality):
     s = new_session()
     try:
         made = str(s.execute(text(
             "INSERT INTO business_profiles (id, workspace_id, domain, archetype, company_name, raw_map_urls, "
             "selected_urls, quality_findings, voice_notes, status) VALUES (CAST(:id AS uuid), CAST(:w AS uuid), "
             "'acme-bakery.com', 'local_service', 'Acme Bakery', CAST(:found AS jsonb), CAST(:picked AS jsonb), "
-            "CAST(:findings AS jsonb), 'Warm, plain words.', :status) RETURNING id"),
+            "CAST(:quality AS jsonb), 'Warm, plain words.', :status) RETURNING id"),
             {"id": str(uuid.uuid4()), "w": ws, "found": '["a", "b", "c"]', "picked": '["a"]',
-             "findings": findings, "status": status}).scalar())
+             "quality": quality, "status": status}).scalar())
         s.commit()
         return made
     finally:

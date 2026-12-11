@@ -9,9 +9,9 @@ counts, and nothing else:
   name the scan found (each when it is text);
 - its page counts: the pages the site's map found and the pages picked to read (each when it is a whole number).
 
-Not in a key's answer: the scan's stored notes and quality findings. They hold what each page's read, the model
-and the pipeline answered, kept as raised (a failed page's error, a failed pipeline's message). A failed scan
-reads ``SCAN_FAILED`` in their place (R1). A key's own scan, when it does not start, reads ``SCAN_NOT_STARTED``
+Not in a key's answer: the scan's stored notes and its quality list (``quality_findings``). They hold what
+each page's read, the model and the pipeline answered, kept as raised (a failed page's error, a failed
+pipeline's message). A failed scan reads ``SCAN_FAILED`` in their place (R1). A key's own scan, when it does not start, reads ``SCAN_NOT_STARTED``
 and the detail stays in the log.
 
 Any other turn (a person's, an agent's, a room's) reads the answer exactly as before. Pure: a new dict, built from
