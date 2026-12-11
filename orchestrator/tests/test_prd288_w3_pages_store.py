@@ -1,4 +1,4 @@
-"""PRD-288 Wave 3 (§11.6, D41): the rows of ``page_documents`` (``services/described_pages/store.py``), and the page
+"""PRD-288 Wave 3 (§11.6, D41): the rows of ``page_documents`` (``services/page_documents/store.py``), and the page
 functions called directly with a ``PageCaller``, as Auto's tools call them.
 
 * A row is added, retired with who decided and when, and promoted; nothing is deleted, and the history keeps
@@ -21,7 +21,7 @@ import pytest
 
 from config import config
 from core.models.module_host import PAGE_REPLACED, PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN
-from services.described_pages import store
+from services.page_documents import store
 from services.module_host import entitlement, module_pages, states, switching
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.module_pages import PageCaller, PageProblem

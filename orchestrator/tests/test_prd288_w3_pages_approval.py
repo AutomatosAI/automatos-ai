@@ -27,7 +27,7 @@ from sqlalchemy import text
 from config import config
 from core import editions
 from core.models.module_host import PAGE_REFUSED, PAGE_REPLACED, PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN
-from services.described_pages import store
+from services.page_documents import store
 from services.module_host import entitlement, module_pages
 from services.module_host.entitlement import ProviderRegistry
 from tests import helpers_prd288_w1_modules as h

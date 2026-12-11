@@ -27,7 +27,7 @@ from core.models.module_host import PAGE_REPLACED, PageDocument
 from services.a2ui_pages.catalogue import CATALOG_ID
 from services.dashboards.access import key_of, manages, needs_approval
 from services.dashboards.names import Names, name_in, people_names
-from services.described_pages import store
+from services.page_documents import store
 from services.module_host.module_pages import PageCaller
 
 

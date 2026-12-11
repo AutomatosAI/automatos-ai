@@ -23,7 +23,7 @@ from services.a2ui_pages.document import feeds_of
 from services.dashboards.access import DASHBOARD_PAGE, dashboard_key
 from services.dashboards.feeds.definition import Feed, checked_feed
 from services.dashboards.feeds.errors import FeedRefused
-from services.described_pages import store
+from services.page_documents import store
 
 logger = logging.getLogger(__name__)
 
