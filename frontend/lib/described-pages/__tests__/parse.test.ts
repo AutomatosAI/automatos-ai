@@ -52,6 +52,12 @@ describe('the page answer (§11.6)', () => {
     expect(parsePageAnswer({ ...wire(answer), document: null })).toBeNull()
   })
 
+  it('refuses the whole answer for a document with data or feeds, which only a dashboard has', () => {
+    expect(parsePageAnswer({ ...wire(answer), document: { version: '1.0', createSurface: { ...surface, dataModel: {} } } })).toBeNull()
+    const feeds = { ...surface, metadata: { extensions: { app_automatos_feeds: {} } } }
+    expect(parsePageAnswer({ ...wire(answer), document: { version: '1.0', createSurface: feeds } })).toBeNull()
+  })
+
   it('refuses the whole answer for another catalogue or a wrong field', () => {
     expect(parsePageAnswer({ ...wire(answer), catalogue: `${PAGES_CATALOG_ID}x` })).toBeNull()
     expect(parsePageAnswer({ ...wire(answer), catalogue: 'automatos-catalogue/v1' })).toBeNull()
@@ -109,6 +115,8 @@ describe('the records answers (§11.3)', () => {
     const comparison = { left: side, right: side, changes: [{ component: 'open', change: 'changed', props: ['columns'] }] }
     expect(parseComparison(comparison)).toEqual(comparison)
     expect(parseComparison({ ...comparison, left: { ...side, document: wire(OLD_FORMAT_DOCUMENT) } })).toBeNull()
+    const withData = { version: '1.0', createSurface: { ...wire(EXAMPLE_DOCUMENT.createSurface), dataModel: {} } }
+    expect(parseComparison({ ...comparison, right: { ...side, document: withData } })).toBeNull()
     expect(parseComparison({ ...comparison, changes: [{ component: 'open', change: 'moved', props: [] }] })).toBeNull()
     const exported = { module: 'automatos.example', version: '0.1.0', exported_at: '2026-12-03T10:00:00Z', types: [], records: { incident: [wire(INCIDENT_ONE)] }, next_cursor: null }
     expect(parseExportPage(exported)).toEqual({ ...exported, records: { incident: [INCIDENT_ONE] } })
