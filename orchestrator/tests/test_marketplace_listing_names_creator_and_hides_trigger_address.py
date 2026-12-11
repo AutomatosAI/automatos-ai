@@ -132,3 +132,10 @@ def test_an_email_address_given_as_a_name_is_not_shown():
     assert creator_display_name(None, None, fallback="maker@example.com") is None
     assert creator_display_name(None, None, fallback="Automatos") == "Automatos"
     assert creator_display_name(None, None) is None
+
+
+def test_a_display_name_with_an_at_sign_in_it_is_shown_and_an_address_is_not():
+    from api.marketplace_listing_fields import creator_display_name
+
+    assert creator_display_name(None, None, fallback="Ana @ Studio") == "Ana @ Studio"   # before: dropped
+    assert creator_display_name(None, None, fallback=" ana.silva@example.com ") is None

@@ -7,13 +7,16 @@ Marketplace listings (``GET /api/marketplace/items``, ``/featured`` and
 - a Playbook card's ``schedule_config`` carries no trigger address or signing
   secret, so nobody can start the submitter's own Playbook from a listing.
 """
+import re
 from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
 from core.models.core import User as UserModel
 
-EMAIL_MARK = "@"
+# A name that is, as a whole, an email address: one "@" with no space on either side.
+# A display name such as "Ana @ Studio" is not one, and is shown.
+EMAIL_ADDRESS = re.compile(r"[^@\s]+@[^@\s]+")
 # The keys of ``schedule_config`` that start a Playbook from outside: its
 # trigger address and the secret that signs a call to it.
 TRIGGER_ADDRESS_KEYS = ("webhook_id", "webhook_secret")
@@ -22,7 +25,7 @@ TRIGGER_ADDRESS_KEYS = ("webhook_id", "webhook_secret")
 def _shown_name(name: Optional[str]) -> Optional[str]:
     """*name* if it reads as a display name; None when empty or an email address."""
     text = (name or "").strip()
-    if not text or EMAIL_MARK in text:
+    if not text or EMAIL_ADDRESS.fullmatch(text):
         return None
     return text
 
