@@ -35,8 +35,13 @@ def _member(db, ws, user, role):
 
 
 @pytest.fixture
-def team(db_session, seed_workspace):
+def team(db_session, seed_workspace, test_engine):
     """A workspace with an owner, an admin and an editor; rolled back with ``db_session``."""
+    from core.models.sites import Site
+
+    # The change is written where the widget is served from, so the Site lookup runs first. A test database
+    # built before the table gets it here, before this test's transaction writes anything.
+    Site.__table__.create(test_engine, checkfirst=True)
     db = db_session
     ws = UUID(seed_workspace())
     people = {role: _user(db, role) for role in ("owner", "admin", "editor")}
