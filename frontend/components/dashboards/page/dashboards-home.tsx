@@ -5,9 +5,9 @@
  * names the workspace's connected apps; anyone else's says the dashboards are those shared with everyone), a quiet
  * link to the components page for a manager, then the list.
  *
- * The one place the page's parts are mounted. What a manager uses to make a dashboard (the description box with the
- * line of connected apps under it, and the starting points) belongs between the header and the list, at the place
- * marked in `DashboardsHome`, for a manager only; anyone else gets no way to make or change anything.
+ * The one place the page's parts are mounted. A manager's list is drawn inside what they use to make a dashboard
+ * (../draft/new-dashboard.tsx: the description box with the line of connected apps under it, the starting points on a
+ * first visit, and a draft in place of the list); anyone else gets the list alone and no way to make or change one.
  */
 import Link from 'next/link'
 
@@ -16,6 +16,7 @@ import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-ma
 import { useWorkspace } from '@/components/workspace-provider'
 import { COMPONENTS_LINK, DASHBOARDS, managerLede, memberLede } from '@/lib/dashboards/labels'
 
+import { NewDashboard } from '../draft/new-dashboard'
 import { DashboardList } from './dashboard-list'
 import { DASHBOARD_COMPONENTS_HREF } from './hrefs'
 
@@ -41,8 +42,11 @@ export function DashboardsHome() {
         lede={manager ? managerLede(workspace) : memberLede(workspace)}
         actions={manager ? <ComponentsLink /> : undefined}
       />
-      {/* A manager's description box and starting points go here, above the list, each behind `manager`. */}
-      <DashboardList manager={manager} workspace={workspace} />
+      {manager ? (
+        <NewDashboard rest={<DashboardList manager workspace={workspace} />} />
+      ) : (
+        <DashboardList manager={false} workspace={workspace} />
+      )}
     </div>
   )
 }

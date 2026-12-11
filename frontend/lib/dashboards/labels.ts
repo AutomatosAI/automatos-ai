@@ -502,3 +502,54 @@ export function madeByPerson(name: string): string {
 export const NOTHING_SHOWN_YET = 'Nothing is shown on this dashboard yet.'
 export const NOTHING_SHOWN_LINE =
   'Its first version is waiting for another manager to approve it. Until then only owners and admins see it listed, and nobody else can open it.'
+
+// ===== Describing a dashboard, drawn (components/dashboards/draft/) =====
+export const BUILD = 'Build'
+export const SEND = 'Send'
+export const STOP = 'Stop'
+/** The example under "What do you want to see?". */
+export const DESCRIBE_EXAMPLE = 'Orders and refunds this week, and what sold best.'
+export const CHANGE_EXAMPLE = 'Say what to add, remove or show differently'
+export const CONNECTED_PREFIX = 'Connected: '
+export const AUTO_SEES_ANSWERS = 'Auto sees what each app can answer, never your figures.'
+/** The line under the box: "Connected: Shop, Mail · Auto sees what each app can answer, never your figures." */
+export function connectedLine(apps: readonly string[]): string {
+  return `${CONNECTED_PREFIX}${apps.join(', ')}${SOURCE_SEPARATOR}${AUTO_SEES_ANSWERS}`
+}
+export const NOTHING_CONNECTED_LINE =
+  'Nothing is connected yet. Auto can build from what Automatos itself knows: the agents, the board and what waits for you.'
+export const DRAFT = 'Draft'
+export const YOU_SEE_FIGURES = 'You see the figures. Auto does not.'
+export const NO_DRAFT_MADE = 'No draft was made, so there is nothing to save or discard.'
+export const NOTHING_ADDED = 'Nothing was added.'
+export const STARTERS_LINE = 'One press makes a draft. Nothing is saved until you save it.'
+export const START_FROM_THIS = 'Start from this'
+export const STARTERS_FAILED_TITLE = 'The starting points failed to load'
+/** Where a starting point reads from: "From Shop, Mail", or "From Automatos" when it needs no app. */
+export function fromApps(apps: readonly string[]): string {
+  return `From ${apps.length === 0 ? AUTOMATOS_SOURCE : apps.join(', ')}`
+}
+/** "Zendesk is not connected". */
+export function appNotConnected(app: string): string {
+  return `${app} is not connected`
+}
+export const CHANGE_A_TILE = 'Change a tile'
+export const CHANGING_A_TILE = 'Changing a tile'
+export const TILE_CHANGE_NOTE = 'Auto changes how this tile asks and draws. It never sees the figures.'
+/** What each quick choice in the panel says to Auto about the tile. */
+export const QUICK_SENTENCES: Readonly<Record<'weekly' | 'monthly' | 'table', { readonly label: string; readonly sentence: string }>> = {
+  weekly: { label: QUICK_WEEKLY, sentence: 'Show it by week.' },
+  monthly: { label: QUICK_MONTHLY, sentence: 'Show it by month.' },
+  table: { label: QUICK_AS_TABLE, sentence: 'Show it as a table.' },
+}
+/** A tile's line in the panel: "Chart · Shop · List orders". */
+export function tileLine(parts: readonly string[]): string {
+  return parts.join(SOURCE_SEPARATOR)
+}
+export const HELD_ELSEWHERE = 'A draft you have not saved is waiting.'
+export const OPEN_THE_DRAFT = 'Open the draft'
+/** The chat's card for a draft Auto made: "Auto drafted the dashboard Orders this week. Nothing is saved yet." */
+export function draftCardLine(title: string): string {
+  return `Auto drafted the dashboard ${title}. Nothing is saved yet.`
+}
+export const DRAFT_CARD_LABEL = 'Dashboard draft'
