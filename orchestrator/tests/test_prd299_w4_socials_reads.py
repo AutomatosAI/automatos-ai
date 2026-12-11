@@ -8,8 +8,9 @@ social_plan_key_view.py):
   its make settings without the make tick's records;
 - platform_get_social_plan_insights gives a plan's health items and its proposals; another workspace's plan
   answers as not found;
-- platform_get_social_plan's bank gives each topic's id, angle, pinned day and the post made from it, and to a key
-  whether this key added it, never who did;
+- platform_get_social_plan gives a key the plan as the list does (its sources by their documented names), and its
+  bank gives each topic's id, angle, pinned day and the post made from it, and to a key whether this key added it,
+  never who did;
 - a key without socials:read is refused each; with Socials off each is refused in the Socials tools' own words;
 - an agent's read is the handler's whole answer (created_by included), with no added_by_this_key.
 """
@@ -153,6 +154,37 @@ def test_another_workspaces_plan_answers_as_not_found(plans_desk, quiet_health):
     for action in (INSIGHTS, GET):
         said = refused(plans_desk.client, plans_desk.key, action, {"plan_id": plans_desk.ids["theirs"]})
         assert said == PLAN_NOT_FOUND and THEIRS not in said, action
+
+
+# ── platform_get_social_plan ────────────────────────────────────────────────
+
+DOCUMENTED_SOURCES = {"knowledge", "deliverables", "website", "github", "notes", "never_say"}
+
+
+def _stored_sources(new_session, plan_id, sources):
+    from core.models.socials import SocialCampaign
+
+    s = new_session()
+    try:
+        s.get(SocialCampaign, UUID(plan_id)).sources = sources
+        s.commit()
+    finally:
+        s.close()
+
+
+def test_a_keys_read_of_one_plan_gives_its_sources_by_their_documented_names(plans_desk):
+    from modules.socials import plans
+    from modules.tools.discovery.handlers_socials import get_social_plan
+
+    _stored_sources(plans_desk.new_session, plans_desk.ids["plan"], {**plans.validate_sources(None), "kept": "aside"})
+    answer = done(plans_desk.client, plans_desk.key, GET, {"plan_id": plans_desk.ids["plan"]})
+    assert set(answer["plan"]["sources"]) == DOCUMENTED_SOURCES and answer["plan"]["name"] == PLAN
+    s = plans_desk.new_session()
+    try:
+        agents = asyncio.run(get_social_plan(s, UUID(plans_desk.ws), {"plan_id": plans_desk.ids["plan"]}))
+    finally:
+        s.close()
+    assert agents["plan"]["sources"]["kept"] == "aside"
 
 
 # ── platform_get_social_plan's bank ─────────────────────────────────────────
