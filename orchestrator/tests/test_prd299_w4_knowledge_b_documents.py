@@ -229,3 +229,12 @@ def test_the_shared_loop_rebuilds_each_document_and_goes_on_past_a_failure(monke
     monkeypatch.setattr("api.documents._reprocess_from_source", rebuild)
     asyncio.run(loop.reprocess_documents(str(uuid.uuid4()), [1, 2, 3]))
     assert rebuilt == [1, 2, 3]
+
+
+def test_the_loop_reads_each_documents_source_in_its_workspace_by_id_and_never_anothers(library):
+    import services.document_reprocess_all as loop
+
+    asked = [library.ids["hours"], library.ids["pricing"], library.ids["theirs"]]
+    read = loop._sources(library.ws, asked)
+    assert read == sorted((library.ids[name], f"/srv/none/{filename}", filename)
+                          for name, filename in (("pricing", "pricing.md"), ("hours", "hours.md")))

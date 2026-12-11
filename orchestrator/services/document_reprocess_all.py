@@ -19,22 +19,20 @@ from typing import Any, List, Sequence, Set, Tuple
 logger = logging.getLogger(__name__)
 
 _RUNNING: Set["asyncio.Task[None]"] = set()
-_SOURCES = ("SELECT id, file_path, filename FROM documents WHERE workspace_id = %s AND id = ANY(%s) ORDER BY id")
+_SOURCES = ("SELECT id, file_path, filename FROM documents WHERE workspace_id = CAST(:ws AS uuid) "
+            "AND id = ANY(CAST(:ids AS int[])) ORDER BY id")
 
 
 def _sources(workspace_id: str, document_ids: Sequence[int]) -> List[Tuple[int, Any, Any]]:
-    """``(id, file_path, filename)`` of each of ``document_ids`` in the workspace, by id."""
-    import psycopg2
+    """``(id, file_path, filename)`` of each of ``document_ids`` in the workspace, by id, read on a session of the
+    app's own engine (``core.database.database.SessionLocal``, built by ``create_app_engine``)."""
+    from sqlalchemy import text
 
-    from api.documents import db_config
+    from core.database.database import SessionLocal
 
-    conn = psycopg2.connect(**db_config)
-    try:
-        with conn.cursor() as cursor:
-            cursor.execute(_SOURCES, (workspace_id, [int(ident) for ident in document_ids]))
-            return list(cursor.fetchall())
-    finally:
-        conn.close()
+    with SessionLocal() as db:
+        rows = db.execute(text(_SOURCES), {"ws": str(workspace_id), "ids": [int(ident) for ident in document_ids]})
+        return [tuple(row) for row in rows]
 
 
 async def _rebuilt(doc_manager: Any, doc_id: int, file_path: Any, filename: Any) -> bool:
@@ -59,7 +57,7 @@ async def reprocess_documents(workspace_id: str, document_ids: Sequence[int]) ->
         return
     try:
         doc_manager = get_document_manager(str(workspace_id))
-        docs = _sources(str(workspace_id), document_ids)
+        docs = await asyncio.to_thread(_sources, str(workspace_id), document_ids)
         outcomes = [await _rebuilt(doc_manager, doc_id, file_path, filename) for doc_id, file_path, filename in docs]
         logger.info("Batch reprocessing complete: %d succeeded, %d failed out of %d total",
                     sum(outcomes), len(outcomes) - sum(outcomes), len(docs))
