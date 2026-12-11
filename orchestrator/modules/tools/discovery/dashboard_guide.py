@@ -12,6 +12,10 @@ the sources list gives a connected app's: an example, never a real connection.
 changed setting, or a read added to the list, is what Auto reads. Every word list in it comes from the code that
 applies it. It tells Auto that time words are UTC with a week from Monday (G12), and which of core's reads show
 their figures only to a workspace owner or admin, to say so when a draft holds one (G13).
+
+``choice_rules()`` are the rules of choice for the three components of Wave 2b (G14), one sentence each: a ``List``
+or a ``Table``, a ``Progress`` only with a target the person or a feed gives, a ``Section`` in place of a ``Heading``
+above a group. What each component takes is the catalogue's own words, from its table.
 """
 from __future__ import annotations
 
@@ -38,6 +42,13 @@ MANAGERS_ONLY_RULE = ("Some of core's reads show their figures only to a workspa
                       "else who opens the dashboard is told the figure is not theirs to see. When a draft you hand "
                       "over holds a tile on one of them, say so in one sentence of your closing words, and still "
                       "draft the tile: the manager decides.")
+
+LIST_RULE = ("Use a List when the person asks for a queue or a list to scan, where each row has one thing to read, a "
+             "status in words and a time; use a Table when they compare several values across rows.")
+PROGRESS_RULE = ("Use a Progress only when the person names a target or a feed gives one, and never with a target "
+                 "you made up.")
+SECTION_RULE = ("When a dashboard has two or more groups, keep each group's title and its tiles together in a "
+                "Section, in place of a Heading above them.")
 
 _ORDERS_FEED: Mapping[str, Any] = MappingProxyType({
     "source": {"kind": "tool", "app": EXAMPLE_APP, "action": EXAMPLE_ACTION,
@@ -138,7 +149,9 @@ def _shape_rules() -> List[str]:
         "before a time word}}.",
         f"A tile binds to its feed's shaped data under /{FEEDS_ROOT}/<key>/data/: a Stat's value to .../data/value "
         "(or .../data/total of a table), its change to .../data/change, a Chart series' points to .../data/points, "
-        "a Table's rows to .../data/rows. Set the tile's feed to the same key.",
+        "a Table's rows to .../data/rows. A List's items bind to .../data/rows of a table shape whose columns are "
+        "keyed title, second, status and time; a Progress's value to .../data/value, and its of to a number or to "
+        "another feed's .../data/value. Set the tile's feed to the same key.",
         "Try each feed with platform_try_dashboard_feed before saving: it answers the outline of what came back and "
         "of the shaped data, never a value. Change the shape until the shaped data has what the tile binds to.",
         "When every feed fits, hand the whole document to the person with platform_draft_dashboard: their screen "
@@ -152,12 +165,18 @@ def _shape_rules() -> List[str]:
     ]
 
 
+def choice_rules() -> List[str]:
+    """The rules of choice for a List, a Progress and a Section (module docstring). A new list on every call."""
+    return [LIST_RULE, PROGRESS_RULE, SECTION_RULE]
+
+
 def feed_rules() -> List[str]:
-    """The rules of feeds and shapes, in sentences, for Auto (module docstring). A new list on every call."""
-    return _source_rules() + _shape_rules()
+    """The rules of feeds and shapes, then the rules of choice, in sentences, for Auto (module docstring). A new list
+    on every call."""
+    return _source_rules() + _shape_rules() + choice_rules()
 
 
 __all__ = [
-    "EXAMPLE_ACTION", "EXAMPLE_APP", "MANAGERS_ONLY_RULE", "TIME_WORDS_RULE", "feed_rules", "managers_only_rule",
-    "worked_example",
+    "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
+    "TIME_WORDS_RULE", "choice_rules", "feed_rules", "managers_only_rule", "worked_example",
 ]
