@@ -24,6 +24,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.handlers_board_tasks import assign_board_task as _assign_board_task
+from modules.tools.discovery.key_ticket_changes import a_keys_assignment
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
@@ -97,6 +98,7 @@ def _the_owners_go_ahead(db: Session, workspace_id: Any, task: Any, params: Dict
     _consent_for_chat_filed(db, workspace_id, task, params)
 
 
-assign_board_task = an_answered_card_runs_again(_assign_board_task)
+# PRD-299 wave 2: on a server key's turn, a card that waits for a person is not given away (key_ticket_changes).
+assign_board_task = a_keys_assignment(an_answered_card_runs_again(_assign_board_task))
 
 __all__ = ["an_answered_card_runs_again", "assign_board_task"]

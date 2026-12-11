@@ -84,10 +84,11 @@ def _cancel(db: Session, workspace_id: Any, cards: Dict[int, Any], driver: Optio
     """Each card through cancel_ticket: what was cancelled (and what of its run stopped),
     and what was refused, with why. Signed by the user who clicked the approval card
     (PRD-256 US-004), an agent's otherwise; the driver's own rights decide what may stop."""
+    from modules.tools.discovery.key_ticket_changes import who_changes
     from services.run_cancel import cancel_ticket
     from services.ticket_numbers import ticket_label
 
-    by = signer or BY_AN_AGENT
+    by = signer or who_changes(BY_AN_AGENT)  # PRD-299 wave 2: a server key's cancel is the key's
     may = _may(db, workspace_id, driver)
     cancelled: List[Dict[str, Any]] = []
     refused: List[Dict[str, Any]] = []

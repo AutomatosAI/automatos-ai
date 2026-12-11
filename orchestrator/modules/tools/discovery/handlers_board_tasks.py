@@ -19,6 +19,7 @@ from modules.tools.discovery.ticket_cancel import stops_what_it_cancels
 from modules.tools.discovery.ticket_run_now import redo_keeps_the_correction
 from modules.tools.discovery.ticket_moves import keeps_the_board_rules
 from modules.tools.discovery.auto_approve_scope import auto_approves_only_what_it_runs
+from modules.tools.discovery.key_ticket_changes import a_keys_edit, who_changes  # PRD-299 wave 2
 from modules.tools.discovery.agent_refs import gives_the_card_on_update, resolve_active_agent, takes_the_agent_id
 from modules.tools.discovery.cannot_call_warning import says_what_it_cannot_call
 from modules.tools.discovery.room_ticket_rule import filed_within_the_turns_limit, read_again_as_a_room_writes
@@ -70,9 +71,9 @@ def _notify_dispatch_safe(db: Session, workspace_id: UUID, task_id: int) -> None
     logs and continues — it must NEVER raise into the tool call.
     """
     try:
-        from services.board_dispatcher import notify_task_available
+        from modules.tools.discovery.ticket_later_work import wake_the_dispatcher  # PRD-299 W2: the workspace's own
 
-        notify_task_available(db, workspace_id=workspace_id, task_id=task_id)
+        wake_the_dispatcher(db, workspace_id=workspace_id, task_id=task_id)
     except Exception:  # noqa: BLE001 — NOTIFY is an optimisation, not a guarantee
         logger.debug(
             "[BoardTasks] dispatch NOTIFY skipped for task %s", task_id, exc_info=True
@@ -533,6 +534,7 @@ async def _update_many_board_task_statuses(
     }
 
 
+@a_keys_edit  # PRD-299 wave 2: a server key's edit is never a person's decision, and its note is the key's
 @gives_the_card_on_update  # FX-012: agent_id/agent_name give the card as platform_assign_task does
 @by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers
 @read_again_as_a_room_writes  # PRD-289 §5.3: a room's edit reads the ticket again, locked, before any write
@@ -704,7 +706,7 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
         # in Review is never lost.
         from api.board_tasks import keep_previous_run
 
-        keep_previous_run(task, why="moved to in progress", by="an agent")
+        keep_previous_run(task, why="moved to in progress", by=who_changes("an agent"))
         run_id = uuid4().hex
         won = db.execute(
             text(
@@ -729,9 +731,9 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
             # beat us to this claim. Push the board frame and launch exactly once.
             _notify_board_safe(db, workspace_id, int(task_id), "in_progress", "status_changed")
             db.commit()  # F119: the frame rides this commit
-            from api.board_tasks import _launch_task_execution
+            from modules.tools.discovery.ticket_later_work import start_ticket_run  # PRD-299 W2: the workspace's own
 
-            _launch_task_execution(
+            start_ticket_run(
                 task_id=int(task_id),
                 agent_id=agent_id,
                 workspace_id=str(workspace_id),
@@ -768,7 +770,7 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
     # board API: a stop is recorded, any other status lifts it.
     from services.operator_stop import apply_explicit_status
 
-    apply_explicit_status(task, old_status, new_status, blocked_reason, by="platform_tool")
+    apply_explicit_status(task, old_status, new_status, blocked_reason, by=who_changes("platform_tool"))
 
     # PRD-227 US-001: push the status change to Command Centres, same payload
     # shape + event name as the human PATCH (api/board_tasks.py:912, "status_changed").
