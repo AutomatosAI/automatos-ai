@@ -213,6 +213,40 @@ def test_a_key_lists_the_workspaces_heartbeats_and_a_last_runs_tokens_only_with_
     assert "Elsewhere" not in json.dumps(answer)
 
 
+# ── what a key reads of a run's checks, reason and actions ───────────────────
+
+
+def test_a_key_reads_a_checks_detail_only_where_the_agent_wrote_it_and_never_a_failed_runs_words():
+    from modules.tools.discovery.heartbeat_key_view import run_seen
+
+    failed = run_seen({"id": 1, "status": "error", "actions_taken": [
+        {"tool": "send_message", "params": {"error": STORED_ERROR}}, {"action": "notify"}, STORED_ERROR],
+        "findings": [{"check": "timeout", "detail": STORED_ERROR}, {"check": "llm_analysis", "detail": "Warm."},
+                     {"check": "paused", "detail": STORED_ERROR, "trace": STORED_ERROR}]}, False)
+    assert failed["findings"] == [{"check": "timeout", "detail": FAILED_TEXT},
+                                  {"check": "llm_analysis", "detail": "Warm."},
+                                  {"check": "paused", "detail": FAILED_TEXT}]
+    assert failed["actions_taken"] == [{"tool": "send_message", "detail": FAILED_TEXT}, {"action": "notify"},
+                                       FAILED_TEXT]
+    assert STORED_ERROR not in json.dumps(failed)
+    fine = run_seen({"id": 2, "status": "success", "actions_taken": [{"tool": "send_message", "params": {"to": "a"}}],
+                     "findings": [{"check": "cli_ticket", "detail": STORED_ERROR}, "loose words"]}, False)
+    assert fine["findings"] == [{"check": "cli_ticket"}]
+    assert fine["actions_taken"] == [{"tool": "send_message", "params": {"to": "a"}}]
+
+
+def test_a_failed_runs_reason_reads_as_the_fixed_sentence_on_a_keys_turn():
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.discovery.heartbeat_key_view import run_answer_as_a_key_reads
+
+    answer = {"success": True, "agent_id": 1, "status": "error", "reason": STORED_ERROR, "findings": [],
+              "actions_taken": []}
+    with turn_surface(SERVER_KEY, WRITE, key=A_KEY):
+        assert run_answer_as_a_key_reads(answer)["reason"] == FAILED_TEXT
+        skipped = run_answer_as_a_key_reads({**answer, "status": "skipped", "reason": "outside_active_hours"})
+    assert skipped["reason"] == "outside_active_hours"
+
+
 # ── platform_run_agent_heartbeat: the key's call waits for a person ───────────
 
 
