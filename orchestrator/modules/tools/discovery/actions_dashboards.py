@@ -187,7 +187,7 @@ def _register_reads(registry: ActionRegistry) -> None:
 
 
 def _register_changes(registry: ActionRegistry) -> None:
-    """The three tools that run, hand over or save: a trial of one feed, the draft, and the save."""
+    """The two tools that run or save: a trial of one feed, and the save."""
     registry.register(ActionDefinition(
         name="platform_try_dashboard_feed",
         description=(
@@ -207,26 +207,6 @@ def _register_changes(registry: ActionRegistry) -> None:
         available=dashboards_on,
         tags=DASHBOARD_TAGS,
         examples=["check that the orders feed reads", "try a count of this week's orders"],
-    ))
-    registry.register(ActionDefinition(
-        name="platform_draft_dashboard",
-        description=(
-            "Hand a composed dashboard to the person as a draft, for a workspace owner or admin who asked for one: "
-            "their screen draws it with its feeds' real figures, and they save it or ask for a change. Nothing is "
-            "saved and no feed runs here. This is the usual last step: read with platform_read_dashboard (the "
-            "catalogue, the rules and the example), list the sources, try each feed until its shape fits, then "
-            "hand over the draft. The document is ONE A2UI 1.0 createSurface message on core's catalogue, checked "
-            "as a save checks it: anything else is refused with a sentence that says what broke; correct it and "
-            "hand it over again. The answer only says the draft is on the person's screen: you do not see its "
-            "figures, so do not describe them."
-        ),
-        category=DASHBOARDS_CATEGORY,
-        parameters=_draft_parameters(),
-        permission_level="write",
-        requires_confirmation=False,
-        available=dashboards_on,
-        tags=DASHBOARD_TAGS,
-        examples=["draft me a dashboard of this week's orders", "sketch a page of our open tickets for me to look at"],
     ))
     registry.register(ActionDefinition(
         name="platform_save_dashboard",
@@ -253,7 +233,32 @@ def _register_changes(registry: ActionRegistry) -> None:
     ))
 
 
+def _register_draft(registry: ActionRegistry) -> None:
+    """The tool that hands a composed dashboard to the person's screen as a draft, storing nothing."""
+    registry.register(ActionDefinition(
+        name="platform_draft_dashboard",
+        description=(
+            "Hand a composed dashboard to the person as a draft, for a workspace owner or admin who asked for one: "
+            "their screen draws it with its feeds' real figures, and they save it or ask for a change. Nothing is "
+            "saved and no feed runs here. This is the usual last step: read with platform_read_dashboard (the "
+            "catalogue, the rules and the example), list the sources, try each feed until its shape fits, then "
+            "hand over the draft. The document is ONE A2UI 1.0 createSurface message on core's catalogue, checked "
+            "as a save checks it: anything else is refused with a sentence that says what broke; correct it and "
+            "hand it over again. The answer only says the draft is on the person's screen: you do not see its "
+            "figures, so do not describe them."
+        ),
+        category=DASHBOARDS_CATEGORY,
+        parameters=_draft_parameters(),
+        permission_level="write",
+        requires_confirmation=False,
+        available=dashboards_on,
+        tags=DASHBOARD_TAGS,
+        examples=["draft me a dashboard of this week's orders", "sketch a page of our open tickets for me to look at"],
+    ))
+
+
 def register_dashboard_actions(registry: ActionRegistry) -> None:
     """Register the five dashboard tools (module docstring)."""
     _register_reads(registry)
     _register_changes(registry)
+    _register_draft(registry)
