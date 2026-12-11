@@ -20,7 +20,8 @@ const CONTROL = /\p{Cc}/u
 
 /**
  * A status word as two are compared: spaces trimmed from both ends, then `toLowerCase`, with no locale, so every
- * browser folds alike. The server folds the same way (kinds.py `folded_word`: `strip`, then `str.lower`): the two
+ * browser folds alike. The server folds the same way (kinds.py `folded_word`: `strip`, a byte order mark off the ends
+ * as `trim` takes one, then `str.lower`): the two
  * agree on plain ASCII, so the server's refusal of a word listed twice and the browser's match cannot disagree there.
  */
 export function foldedWord(text: string): string {

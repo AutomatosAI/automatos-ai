@@ -30,6 +30,7 @@ import pytest
 from services.a2ui_pages import tree
 from services.a2ui_pages.catalogue import DASHBOARD, MODULE_PAGE, STATUS_TONES, catalog_document, describe_catalogue
 from services.a2ui_pages.document import PageRefused, checked_page, components_of
+from services.a2ui_pages.kinds import folded_word
 from services.a2ui_pages.library import check_with_library
 from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_TOOL, checked_feeds
 from tests import helpers_prd300_a2ui as h
@@ -423,6 +424,22 @@ def test_no_tones_and_twelve_tones_are_both_accepted():
 def test_two_different_words_with_the_same_tone_pass():
     tones = [{"status": "Paid", "tone": "good"}, {"status": "Paid in full", "tone": "good"}]
     assert h.component(_checked(_page(_with("List", tones=tones))).document, "queue")["tones"] == tones
+
+
+def test_a_word_is_folded_as_the_browser_trims_it():
+    # The browser's trim takes a byte order mark from the ends of a word, beside the spaces; nothing from its middle.
+    assert folded_word("\ufeff Paid \ufeff") == "paid"
+    assert folded_word(" \ufeff\ufeff PAID") == folded_word("Paid")
+    assert folded_word("Pa\ufeffid") != folded_word("Paid")
+
+
+def test_a_word_that_differs_by_a_byte_order_mark_at_its_end_is_listed_twice():
+    tones = [{"status": "Paid", "tone": "good"}, {"status": "\ufeffPaid", "tone": "bad"}]
+
+    refused = _refused(_page(_with("List", tones=tones)))
+
+    assert refused.code == "shape"
+    assert "twice: each status word is listed once" in refused.message, refused.message
 
 
 def test_the_tones_are_named_once_and_never_bind_in_the_catalogue():

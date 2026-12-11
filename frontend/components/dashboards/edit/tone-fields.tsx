@@ -5,7 +5,8 @@
  * status word the list colours, its word in a text field (changed when the person leaves it or presses Enter) and its
  * colour as a choice of Good, Needs attention or Bad, with a button that removes the row; then a row that adds a word
  * with its colour. Every change is one of Data's edits (@/lib/dashboards/tone-edit); a refusal (a word that shows
- * nothing, a word already listed, more than 12) is the list's sentence to say, and nothing changes.
+ * nothing, a word already listed, more than 12) is the list's sentence to say, and nothing changes: a row shows again
+ * the word the list holds, and a word typed to add stays in its field.
  */
 import { useState, type KeyboardEvent } from 'react'
 import { X } from 'lucide-react'
@@ -47,8 +48,12 @@ function blurOnEnter(event: KeyboardEvent<HTMLInputElement>) {
 function ToneRow({ id, index, entry, apply }: { id: string; index: number; entry: ToneEntry; apply: (edit: Edit) => void }) {
   const [word, setWord] = useState(entry.status)
   const row = index + 1
+  // A change that is taken gives the row a new key, so a new row shows the saved word. A change that is refused, or
+  // one that differs only by the spaces around the word, leaves this row in place: it shows again what the list holds.
   const commit = () => {
-    if (word !== entry.status) apply((doc) => setStatusWord(doc, id, index, word))
+    if (word === entry.status) return
+    apply((doc) => setStatusWord(doc, id, index, word))
+    setWord(entry.status)
   }
   return (
     <div className="flex items-center gap-2" data-testid={`tone-row-${row}`}>
@@ -66,13 +71,16 @@ function ToneRow({ id, index, entry, apply }: { id: string; index: number; entry
   )
 }
 
-function AddTone({ id, apply }: { id: string; apply: (edit: Edit) => void }) {
+function AddTone({ id, count, apply }: { id: string; count: number; apply: (edit: Edit) => void }) {
   const [word, setWord] = useState('')
   const [tone, setTone] = useState<StatusTone>(FIRST_TONE)
-  const add = () => {
-    apply((doc) => addStatusTone(doc, id, word, tone))
-    setWord('')
+  const [counted, setCounted] = useState(count)
+  // The typed word goes once the list holds one more word: a word that was refused stays in the field to be put right.
+  if (count !== counted) {
+    setCounted(count)
+    if (count > counted) setWord('')
   }
+  const add = () => apply((doc) => addStatusTone(doc, id, word, tone))
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="tone-add">
       <Input aria-label={NEW_STATUS_WORD} placeholder={NEW_STATUS_WORD} value={word} maxLength={STATUS_WORD_MAX}
@@ -103,7 +111,7 @@ export function ToneFields({ component, apply }: ToneFieldsProps) {
           ))}
         </div>
       )}
-      <AddTone id={id} apply={apply} />
+      <AddTone id={id} count={tones.length} apply={apply} />
     </fieldset>
   )
 }

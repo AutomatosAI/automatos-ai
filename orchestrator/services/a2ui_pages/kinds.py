@@ -281,10 +281,19 @@ class MapOf:
                 "additionalProperties": self.values.schema(), "maxProperties": self.max_entries}
 
 
+#: The one character the browser's ``trim`` takes from the ends of a word and ``str.strip`` leaves: U+FEFF.
+BYTE_ORDER_MARK = "\ufeff"
+
+
 def folded_word(text: str) -> str:
     """``text`` as two words are compared: spaces trimmed from both ends, then lower-cased with ``str.lower``. The
-    browser folds a status word the same way (``trim`` then ``toLowerCase``), so the two agree on plain ASCII."""
-    return text.strip().lower()
+    browser folds a status word the same way (``trim`` then ``toLowerCase``), so the two agree on plain ASCII.
+    ``trim`` also takes a byte order mark from the ends, so this does too: a word the browser reads as listed twice
+    is refused here, never saved."""
+    trimmed = text.strip()
+    while trimmed.startswith(BYTE_ORDER_MARK) or trimmed.endswith(BYTE_ORDER_MARK):
+        trimmed = trimmed.strip(BYTE_ORDER_MARK).strip()
+    return trimmed.lower()
 
 
 @dataclass(frozen=True)

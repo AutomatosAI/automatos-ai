@@ -2,7 +2,8 @@
  * PRD-300 US-230 (D22, decided by the owner, 11 Dec 2026) — a list's "Status colours" in the editor, on the dashboard
  * with two sections: a list with none says so; a word is added with its colour, its word and its colour changed and
  * removed, each change marking the list as changed; a word that shows nothing, a word already listed and a
- * thirteenth word are refused with their sentences and nothing changes. `apiClient` and the workspace are mocked as
+ * thirteenth word are refused with their sentences and nothing changes: a word typed to add stays in its field, and
+ * a row whose new word was refused shows again the word the list holds. `apiClient` and the workspace are mocked as
  * the editor's other tests do; Tiles' surface is a stand-in that says what it was handed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -160,6 +161,34 @@ describe('a list’s status colours in the editor', () => {
     addWord('PAID', 'bad')
     expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(statusWordListed('PAID'))
     expect(within(tonesNow()).queryByRole('textbox', { name: statusWordField(2) })).toBeNull()
+  })
+
+  it('keeps a refused word in the field that adds, and empties the field once a word is added', async () => {
+    const { editor } = await openList()
+    addWord('Paid', 'good')
+    await waitFor(() => expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(1) })).toHaveValue('Paid'))
+    expect(within(tonesNow()).getByRole('textbox', { name: NEW_STATUS_WORD })).toHaveValue('')
+
+    addWord('PAID', 'bad')
+    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(statusWordListed('PAID'))
+    expect(within(tonesNow()).getByRole('textbox', { name: NEW_STATUS_WORD })).toHaveValue('PAID')
+    expect(within(tonesNow()).getByRole('combobox', { name: NEW_STATUS_TONE })).toHaveValue('bad')
+  })
+
+  it('shows a row’s saved word again when its new word is refused', async () => {
+    const { editor } = await openList()
+    addWord('Paid', 'good')
+    await waitFor(() => expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(1) })).toHaveValue('Paid'))
+    addWord('Late', 'bad')
+    await waitFor(() => expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(2) })).toHaveValue('Late'))
+
+    const second = within(tonesNow()).getByRole('textbox', { name: statusWordField(2) })
+    fireEvent.change(second, { target: { value: 'PAID' } })
+    fireEvent.blur(second)
+
+    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(statusWordListed('PAID'))
+    expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(2) })).toHaveValue('Late')
+    expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(1) })).toHaveValue('Paid')
   })
 
   it('refuses a thirteenth word', async () => {
