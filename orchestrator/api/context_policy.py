@@ -70,6 +70,11 @@ def assemble(policy_id: str, body: AssembleRequest, ctx: RequestContext = Depend
 _active_variants: Dict[str, str] = {}
 
 
+def _variant_key(ctx: RequestContext, policy_a: str, policy_b: str) -> str:
+    """The A/B flag's key: kept per workspace, so one workspace's choice is not another's."""
+    return f"{ctx.workspace_id}|{policy_a}|{policy_b}"
+
+
 class ABSetRequest(BaseModel):
     policy_a: str
     policy_b: str
@@ -80,13 +85,13 @@ class ABSetRequest(BaseModel):
 def set_abtest(body: ABSetRequest, ctx: RequestContext = Depends(get_request_context_hybrid)):
     if body.active not in ("A", "B"):
         raise HTTPException(status_code=400, detail="active must be 'A' or 'B'")
-    _active_variants[f"{body.policy_a}|{body.policy_b}"] = body.active
+    _active_variants[_variant_key(ctx, body.policy_a, body.policy_b)] = body.active
     return {"status": "ok", "active": body.active}
 
 
 @router.get("/abtest/get")
 def get_abtest(policy_a: str, policy_b: str, ctx: RequestContext = Depends(get_request_context_hybrid)):
-    active = _active_variants.get(f"{policy_a}|{policy_b}", "A")
+    active = _active_variants.get(_variant_key(ctx, policy_a, policy_b), "A")
     return {"active": active}
 
 
