@@ -14,6 +14,7 @@ from modules.tools.discovery.ticket_edits import briefs_like_the_board, notes_sa
 from services import ticket_redo
 from modules.tools.discovery.card_files import with_its_files
 from services.ticket_refs import by_ticket_number
+from services.ticket_numbers import NOT_A_CARD_ID, card_id
 from modules.tools.discovery.ticket_changes import ASSIGN, EDIT, STATUS, guarded_and_recorded
 from modules.tools.discovery.ticket_cancel import stops_what_it_cancels
 from modules.tools.discovery.ticket_run_now import redo_keeps_the_correction
@@ -332,10 +333,9 @@ async def wait_for_board_task(db: Session, workspace_id: UUID, params: Dict[str,
     task_id = params.get("task_id")
     if not task_id:
         return {"success": False, "error": "task_id is required"}
-    try:
-        task_id = int(task_id)
-    except (TypeError, ValueError):
-        return {"success": False, "error": f"task_id must be an integer, got {task_id!r}"}
+    if card_id(task_id) is None:
+        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
+    task_id = card_id(task_id)
 
     limit, poll = _wait_budget(params)
     turn_id = params.get("_turn_id")
@@ -375,9 +375,11 @@ async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]
     task_id = params.get("task_id")
     if not task_id:
         return {"success": False, "error": "task_id is required"}
+    if card_id(task_id) is None:
+        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
 
     task = db.query(BoardTask).filter(
-        BoardTask.id == int(task_id),
+        BoardTask.id == card_id(task_id),
         BoardTask.workspace_id == workspace_id,
     ).first()
 
@@ -430,9 +432,11 @@ async def assign_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     agent_name = params.get("agent_name")
     if not task_id or not agent_name:
         return {"success": False, "error": "task_id and the agent (agent_id or agent_name) are required"}
+    if card_id(task_id) is None:
+        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
 
     task = db.query(BoardTask).filter(
-        BoardTask.id == int(task_id),
+        BoardTask.id == card_id(task_id),
         BoardTask.workspace_id == workspace_id,
     ).first()
     if not task:
@@ -503,10 +507,9 @@ async def _update_many_board_task_statuses(
     updated = []
     failed = []
     for raw_id in task_ids:
-        try:
-            tid = int(raw_id)
-        except (TypeError, ValueError):
-            failed.append({"task_id": raw_id, "error": "not an integer task id"})
+        tid = card_id(raw_id)
+        if tid is None:
+            failed.append({"task_id": raw_id, "error": NOT_A_CARD_ID.format(ref=raw_id)})
             continue
         result = await update_one(db, workspace_id, {**single, "task_id": tid})
         if result.get("success"):
@@ -544,9 +547,11 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     task_id = params.get("task_id")
     if not task_id:
         return {"success": False, "error": "task_id is required"}
+    if card_id(task_id) is None:
+        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
 
     task = db.query(BoardTask).filter(
-        BoardTask.id == int(task_id),
+        BoardTask.id == card_id(task_id),
         BoardTask.workspace_id == workspace_id,
     ).first()
     if not task:
@@ -568,7 +573,7 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
 
     priority = params.get("priority")
     if priority is not None:
-        if priority not in VALID_PRIORITIES:
+        if not isinstance(priority, str) or priority not in VALID_PRIORITIES:
             return {"success": False, "error": f"Invalid priority: {priority}. Must be one of {sorted(VALID_PRIORITIES)}"}
         task.priority = priority
         changed["priority"] = priority
@@ -634,6 +639,9 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
     new_status = params.get("status")
     if not task_id or not new_status:
         return {"success": False, "error": "task_id (or task_ids) and status are required"}
+    if card_id(task_id) is None:
+        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
+    task_id = card_id(task_id)
 
     # PRD-227 US-001: agent-side vocabulary reaches parity with the HTTP path by
     # reusing its VALID_STATUSES set — so 'blocked'/'failed' are accepted and any
@@ -649,7 +657,7 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
         return {"success": False, "error": "blocked_reason is required when setting status to 'blocked'"}
 
     task = db.query(BoardTask).filter(
-        BoardTask.id == int(task_id),
+        BoardTask.id == task_id,
         BoardTask.workspace_id == workspace_id,
     ).first()
     if not task:
@@ -710,7 +718,7 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
                 "WHERE id = :id AND status <> 'in_progress' "
                 "RETURNING id"
             ),
-            {"id": int(task_id), "now": now, "run_id": run_id},
+            {"id": task_id, "now": now, "run_id": run_id},
         ).fetchone()
         db.commit()
 
@@ -718,12 +726,12 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
         if won is not None:
             # We won the assigned->in_progress transition — the dispatcher did not
             # beat us to this claim. Push the board frame and launch exactly once.
-            _notify_board_safe(db, workspace_id, int(task_id), "in_progress", "status_changed")
+            _notify_board_safe(db, workspace_id, task_id, "in_progress", "status_changed")
             db.commit()  # F119: the frame rides this commit
             from api.board_tasks import _launch_task_execution
 
             _launch_task_execution(
-                task_id=int(task_id),
+                task_id=task_id,
                 agent_id=agent_id,
                 workspace_id=str(workspace_id),
                 prompt=prompt,
@@ -735,7 +743,7 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
         # launch and no redundant board frame (its task_claimed NOTIFY already fired).
         return {
             "success": True,
-            "task_id": int(task_id),
+            "task_id": task_id,
             "status": "in_progress",
             "triggered_execution": launched,
         }
