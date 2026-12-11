@@ -313,3 +313,128 @@ export function everyDays(days: number): string {
 export function everySeconds(seconds: number): string {
   return `every ${seconds} seconds`
 }
+
+// ===== A tile, drawn (components/dashboards/tiles/) =====
+export { NO_VALUE } from '@/lib/described-pages/labels'
+export const AUTO = 'Auto'
+export const NO_FIGURE = 'No figure'
+export const CHANGE_UP = 'up'
+export const CHANGE_DOWN = 'down'
+export const BETTER = 'better'
+export const WORSE = 'worse'
+export const BEING_DRAFTED = 'Being drafted'
+export const CHANGED_NOT_SAVED = 'Changed, not saved'
+export const SELECTED = 'Selected'
+export const NOT_CONNECTED_WORDS = 'not connected'
+export const NOT_REFRESHING = 'not refreshing'
+/** "Menu for Orders this week": the name of a tile's menu button. */
+export function tileMenu(label: string): string {
+  return `Menu for ${label}`
+}
+/** A source line's time: "refreshes hourly". */
+export function refreshesLower(every: string): string {
+  return `refreshes ${every}`
+}
+/** A source line's time: "last refreshed 3 days ago". */
+export function lastRefreshedLower(when: string): string {
+  return `last refreshed ${when}`
+}
+/** A source line's time: "last tried today at 14:02". */
+export function lastTriedLower(when: string): string {
+  return `last tried ${when}`
+}
+/** A state's line followed by what anyone who is not a manager is told to do. */
+export function withAsk(line: string, ask: string): string {
+  return `${line} ${ask}.`
+}
+/** "Showing 5 of 23", or "Showing 5" when the source gave no total. */
+export function showing(count: number, total: number | null): string {
+  return total === null ? `Showing ${count}` : `Showing ${count} of ${total}`
+}
+/** What a chart is, for a screen reader, by its kind. */
+export const CHART_KIND_ALT: Readonly<Record<ChartKind, string>> = {
+  bar: 'bar chart',
+  line: 'line chart',
+  area: 'area chart',
+  parts: 'parts of a whole',
+}
+/** A chart's text alternative: "Orders by day, 27 Nov to 10 Dec: bar chart", or without the span. */
+export function chartAlt(label: string, kind: string, span: readonly [string, string] | null): string {
+  return span === null ? `${label}: ${kind}` : `${label}, ${span[0]} to ${span[1]}: ${kind}`
+}
+/** One part of a whole for a screen reader: "Coffee 42%". */
+export function partAlt(label: string, share: string): string {
+  return `${label} ${share}`
+}
+
+// ===== How a tile is made, drawn (components/dashboards/tiles/how-made-sheet.tsx) =====
+export const SHEET_TILE = 'Tile'
+export const EACH_OWN_ACCESS = 'Each person sees what their own access allows.'
+export const HOW_MADE_NOTE =
+  'Every figure on a dashboard has one of these. It is read from the stored dashboard, not written by Auto when you open it.'
+/** "Hourly." or "Every 5 minutes.": how often a source from a connected app refreshes. */
+export function refreshesSentence(every: string): string {
+  return `${every.charAt(0).toUpperCase()}${every.slice(1)}.`
+}
+export function readByModuleRules(module: string): string {
+  return `Read as you open the page, by the ${module} module's own record rules.`
+}
+export function asModuleAllows(module: string): string {
+  return `Each person sees only the records the ${module} module lets them see.`
+}
+/** What a figure from a module's records comes from, for the line that no AI model reads it. */
+export function moduleRecords(module: string): string {
+  return `the ${module} module's records`
+}
+
+// ===== The components page (app/dashboards/components) =====
+export const COMPONENTS_EYEBROW = 'Dashboards'
+export const COMPONENTS_TITLE = 'Dashboard'
+export const COMPONENTS_TITLE_ACCENT = 'components'
+export const COMPONENTS_LEDE =
+  'Every dashboard is built from these seven components and nothing else. Style this page once, through the tokens your theme sets, and every dashboard follows. Each part below names the tokens it paints from.'
+export const COMPONENTS_STATES_TITLE = 'The twelve states'
+export const COMPONENTS_STATES_LEDE =
+  'On a Stat tile and a Chart tile. States 1 to 9 come from the server; 10 to 12 belong to the page. Every state has its words: swap every colour and each still reads.'
+export const COMPONENTS_FOCUS_NOTE = 'Tab to a tile to see its keyboard focus: the ring outline, drawn on top of any other edge.'
+export const COMPONENTS_STACK_NOTE = "Every dashboard's root is a Stack. It draws nothing of its own."
+export const COMPONENTS_LOADING = 'Loading the components'
+export const COMPONENTS_WORKSPACE_FAILED = 'Your workspace could not be loaded.'
+export const COMPONENTS_FAILED_TITLE = 'The components failed to load'
+export const COMPONENT_NOTES: Readonly<Record<DashboardComponentName, string>> = {
+  Stat: 'value: mono 32/500 · change: success or destructive only when good is set',
+  Chart: 'series: chart-1 to chart-5, in order · axes and grid: border · labels: mono 10.5, muted-foreground',
+  Table: 'header: mono 10.5 capitals · rules: border · figures right-aligned in mono · footer: Showing n of total',
+  Heading: 'heading role 20/500 · no frame, no source',
+  Text: 'text role 14/1.55, at most 72 characters a line · no frame, no source',
+  Columns: 'gap 16 · equal widths · four fall to two below 848 px, everything to one below 416 px · three fall to one below 632 px',
+  Stack: 'the page itself: rows top to bottom, gap 16',
+}
+export const COMPONENT_TOKENS: Readonly<Record<DashboardComponentName, readonly string[]>> = {
+  Stat: ['card', 'border', 'radius', 'success', 'destructive'],
+  Chart: ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5', 'border', 'muted-foreground'],
+  Table: ['border', 'muted-foreground'],
+  Heading: ['foreground'],
+  Text: ['foreground'],
+  Columns: [],
+  Stack: [],
+}
+export const STATE_TITLES: readonly string[] = [
+  '1 Working',
+  '2 Waiting for its first figures',
+  '3 Nothing to show',
+  '4 Part of the answer',
+  '5 Out of date',
+  '6 Failed',
+  '7 App not connected',
+  '8 Not available here',
+  '9 Not yours to see',
+  '10 Refreshing',
+  '11 Being drafted',
+  '12 Changed, not saved · selected',
+]
+export const FOR_A_MANAGER = 'As a manager sees it'
+export const FOR_A_MEMBER = 'As anyone else sees it'
+export function columnsOf(count: number): string {
+  return `Columns of ${['', 'one', 'two', 'three', 'four'][count] ?? count}`
+}
