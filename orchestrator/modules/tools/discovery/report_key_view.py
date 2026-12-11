@@ -1,4 +1,4 @@
-"""PRD-299 US-301 (reports): what a server key holding ``reports:read`` reads of its agents' reports.
+"""PRD-299 US-301 (reports): what a server key holding ``agent_reports:read`` reads of its agents' reports.
 
 ``platform_browse_reports`` lists the workspace's reports with each one's model, tokens, cost and calls, and
 rolls them up by model and by trigger; ``platform_get_latest_report`` reads one agent's latest report whole:

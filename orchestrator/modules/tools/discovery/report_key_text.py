@@ -1,4 +1,4 @@
-"""PRD-299 US-301 (reports): a report's own words as a server key holding ``reports:read`` reads them.
+"""PRD-299 US-301 (reports): a report's own words as a server key holding ``agent_reports:read`` reads them.
 
 A report the platform files for a finished ticket, heartbeat or Playbook run (``services.task_report``,
 ``services.heartbeat_report``, ``services.playbook_report``) writes the run's figures into its text: the

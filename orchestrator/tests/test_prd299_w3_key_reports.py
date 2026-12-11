@@ -1,4 +1,4 @@
-"""PRD-299 US-301 (reports): what a server key holding reports:read reads of its agents' reports.
+"""PRD-299 US-301 (reports): what a server key holding agent_reports:read reads of its agents' reports.
 
 Through POST /api/v1/mcp with real keys, on a workspace with an agent's task report (its metrics with cost,
 tokens, calls and model; its text with a stored error, a CLI session's section and the metrics block; one
@@ -12,7 +12,7 @@ linked ticket) and a Playbook's report (its summary with the run's cost), and an
   text without figures, the stored error or the session's section; the linked ticket's file only with
   deliverables:read (and never read without it), without its path; text the worker could not read reads as one
   fixed sentence;
-- another workspace's report never appears; a key without reports:read is refused each action;
+- another workspace's report never appears; a key without agent_reports:read is refused each action;
 - off a key's turn both answer as before.
 
 Stood in for: the workspace worker that holds a report's text (no worker in CI) and the listing of a ticket's
@@ -37,9 +37,9 @@ from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint
     tool_text
 
 BROWSE, LATEST = "platform_browse_reports", "platform_get_latest_report"
-READ = ("mcp:connect", "reports:read")
-WITH_AGENTS = ("mcp:connect", "reports:read", "agents:read")
-WITH_FILES = ("mcp:connect", "reports:read", "deliverables:read")
+READ = ("mcp:connect", "agent_reports:read")
+WITH_AGENTS = ("mcp:connect", "agent_reports:read", "agents:read")
+WITH_FILES = ("mcp:connect", "agent_reports:read", "deliverables:read")
 TABLES = ("tool_execution_logs", "agent_reports", "agents", "sdk_api_keys")
 AGENT, MODEL = "Scout", "own-model"
 REPORT_PATH, FILE_PATH = "reports/scout/a.md", "sessions/42/digest.md"
