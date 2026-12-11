@@ -80,6 +80,7 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
 
     from modules.tools.discovery.governance_key_writes import blueprint_targets
     from modules.tools.discovery.social_plan_cards import plan_card_targets
+    from modules.tools.discovery.social_post_tool_key_rules import card_targets as social_post_card
 
     found, missing = mission_targets(db, workspace_id, params, action)  # FX-009: a mission, as its tool reads it
     found = [*found, *_named_on_a_keys_card(action, params)]  # PRD-299 W3: a key's outside call names its subject
@@ -88,6 +89,8 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
     found = [*found, *member_targets(db, workspace_id, params, action)]  # PRD-299: a key's removal names its member
     found = [*found, *end_user_card(db, workspace_id, params, action)]  # PRD-299 W4: an end user's delete, erase
     named, gone = blueprint_targets(db, workspace_id, params, action)  # PRD-299: a key's blueprint card
+    found, missing = [*found, *named], [*missing, *gone]
+    named, gone = social_post_card(db, workspace_id, params, action)  # PRD-299 W4: a Socials post's delete
     found, missing = [*found, *named], [*missing, *gone]
     targets = {**_TARGETS, **_ACTION_TARGETS.get(action or "", {})}
     for param, (table, label, noun) in targets.items():

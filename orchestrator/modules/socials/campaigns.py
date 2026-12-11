@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 
 PER_POST = "per_post"
 SERIES = "series"
+CAMPAIGN = "campaign"  # social_campaigns.kind of a campaign (a plan's is plans.PLAN)
 APPROVAL_MODES = (PER_POST, SERIES)  # core.models.socials.SOCIAL_CAMPAIGN_APPROVAL_MODES
 CAMPAIGN_NAME_MAX_CHARS = 200  # social_campaigns.name is String(200)
 # The most posts one series approval may carry.
@@ -139,23 +140,26 @@ def update_campaign(campaign: SocialCampaign, changes: Mapping[str, Any]) -> Soc
     return campaign
 
 
-def get_campaign(db: Any, workspace_id: UUID, campaign_id: UUID) -> Optional[SocialCampaign]:
-    """The caller's campaign, or ``None``: another workspace's is never returned."""
-    return (
-        db.query(SocialCampaign)
-        .filter(SocialCampaign.workspace_id == workspace_id, SocialCampaign.id == campaign_id)
-        .first()
-    )
+def _of_kind(query: Any, kind: Optional[str]) -> Any:
+    """``query`` over campaigns, narrowed to rows of ``kind`` when one is named."""
+    return query if kind is None else query.filter(SocialCampaign.kind == kind)
 
 
-def list_campaigns(db: Any, workspace_id: UUID) -> List[SocialCampaign]:
-    """The caller's campaigns, newest first."""
-    return (
-        db.query(SocialCampaign)
-        .filter(SocialCampaign.workspace_id == workspace_id)
-        .order_by(SocialCampaign.created_at.desc(), SocialCampaign.id.desc())
-        .all()
+def get_campaign(
+    db: Any, workspace_id: UUID, campaign_id: UUID, kind: Optional[str] = None
+) -> Optional[SocialCampaign]:
+    """The caller's campaign (only of ``kind`` when one is named), or ``None``: another
+    workspace's is never returned."""
+    query = db.query(SocialCampaign).filter(
+        SocialCampaign.workspace_id == workspace_id, SocialCampaign.id == campaign_id
     )
+    return _of_kind(query, kind).first()
+
+
+def list_campaigns(db: Any, workspace_id: UUID, kind: Optional[str] = None) -> List[SocialCampaign]:
+    """The caller's campaigns (only of ``kind`` when one is named), newest first."""
+    query = _of_kind(db.query(SocialCampaign).filter(SocialCampaign.workspace_id == workspace_id), kind)
+    return query.order_by(SocialCampaign.created_at.desc(), SocialCampaign.id.desc()).all()
 
 
 def post_counts(db: Any, workspace_id: UUID) -> Dict[UUID, int]:
@@ -177,6 +181,13 @@ def campaign_posts(db: Any, workspace_id: UUID, campaign_id: UUID) -> List[Socia
         .order_by(SocialPost.created_at.asc(), SocialPost.id.asc())
         .all()
     )
+
+
+def with_posts(db: Any, campaign: SocialCampaign) -> Dict[str, Any]:
+    """The campaign as stored (``to_dict``) with its posts, oldest first, each as stored: what
+    the campaign routes answer and what ``platform_get_social_campaign`` reads its posts from."""
+    posts = campaign_posts(db, campaign.workspace_id, campaign.id)
+    return {**campaign.to_dict(), "posts": [post.to_dict() for post in posts]}
 
 
 def add_post(campaign: SocialCampaign, post: SocialPost) -> SocialPost:
