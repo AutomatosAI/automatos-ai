@@ -59,3 +59,27 @@ def test_a_search_whose_team_is_unread_answers_the_sentence_and_searches_nothing
 def test_a_grep_whose_team_is_unread_answers_the_sentence():
     params = {"pattern": "margin", "_agent_id": AGENT}
     assert asyncio.run(documents.grep_documents(_Down(), uuid.uuid4(), params)) == REFUSED
+
+
+class _ClosedSession:
+    def close(self) -> None:
+        """As a session has."""
+
+
+def test_the_document_link_filter_keeps_no_linked_document_when_the_team_is_unread(monkeypatch):
+    """The answer's document widgets: with the team unread, a document with an id is dropped, one without is kept."""
+    import core.database.database as database
+    import modules.tools.discovery.handlers_documents as handlers
+    from modules.tools.tool_router import ToolRouter
+
+    def _unread(db, agent_id):
+        raise handlers.TeamUnread(handlers.TEAM_UNREAD)
+
+    monkeypatch.setattr(database, "SessionLocal", lambda: _ClosedSession())
+    monkeypatch.setattr(handlers, "_resolve_agent_team", _unread)
+
+    router = ToolRouter.__new__(ToolRouter)  # the filter reads nothing of the router's own
+    shown = {"documents": [{"document_id": 1, "filename": "linked.pdf"}, {"filename": "no-link.pdf"}]}
+    out = router._filter_frontend_docs_by_scope(shown, agent_id=5, workspace_id="ws")
+
+    assert out["documents"] == [{"filename": "no-link.pdf"}]

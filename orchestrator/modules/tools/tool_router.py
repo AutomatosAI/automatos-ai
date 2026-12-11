@@ -1579,12 +1579,9 @@ class ToolRouter:
         agent_id: Optional[int],
         workspace_id: Optional[UUID],
     ) -> Dict[str, Any]:
-        """PRD-157 S5: drop document widgets the answering agent can't access.
-
-        Honest doc widgets: a scoped agent must not surface ``[View Document]``
-        links for documents outside its workspace/team. Documents with no id are
-        kept (they carry no working link to leak). Fail-open is avoided — any
-        error simply leaves the data unchanged rather than dropping everything.
+        """PRD-157 S5: drop document widgets the answering agent can't access: a scoped agent must not surface
+        ``[View Document]`` links for documents outside its workspace/team. Documents with no id are kept. When
+        the agent's team cannot be looked up no linked document is kept; any other error leaves the data unchanged.
         """
         if not isinstance(frontend_data, dict):
             return frontend_data
@@ -1597,13 +1594,15 @@ class ToolRouter:
         try:
             from core.database.database import SessionLocal
             from modules.rag.retrieval_filters import build_retrieval_filters, allowed_document_ids
-            from modules.tools.discovery.handlers_documents import _resolve_agent_team
+            from modules.tools.discovery.handlers_documents import TeamUnread, _resolve_agent_team
 
             db = SessionLocal()
             try:
                 team = _resolve_agent_team(db, agent_id)
                 filters = build_retrieval_filters(workspace_id=str(workspace_id), team=team)
                 allowed = allowed_document_ids(db, doc_ids, filters)
+            except TeamUnread:
+                allowed = set()
             finally:
                 db.close()
         except Exception:
