@@ -14,7 +14,9 @@ Through POST /api/v1/mcp, with real keys:
 
 The delete's handler entered on a key's turn, as the granted run enters it, removes the run and its linked cards
 and holds the rule again. Off a key's turn the delete takes a Mission's card number, and the import keeps the plan
-as the person's.
+as the person's, holding what platform_create_mission holds for the same caller: the owner's approval policy on
+auto_approve, at most 20 steps, and nothing the planner sets on a new Mission (a step's tools, the plan's token
+estimate and how many steps run at once).
 """
 from __future__ import annotations
 
@@ -45,6 +47,7 @@ from tests.helpers_prd299_w2_missions import (
     set_workspace_settings,
     stand_in_for_the_coordinator,
     step_ids,
+    step_contexts,
     steps_of,
 )
 
@@ -275,6 +278,40 @@ def test_off_a_keys_turn_the_import_is_the_persons(desk):
     assert [task["title"] for task in out["tasks"]] == ["Find the premises", "Hire the bakers"]
     [mission] = missions_in(desk.new_session, desk.ws)
     assert mission.created_by == OWNER and STARTED_BY not in mission.config and PLAN_BY_A_KEY not in mission.config
+
+
+RUN_LIMITS = ("SELECT token_budget_estimate, max_concurrent FROM orchestration_runs "
+              "WHERE workspace_id = CAST(:w AS uuid)")
+
+
+def test_off_a_keys_turn_the_import_holds_what_a_new_mission_holds(desk):
+    from modules.tools.discovery.handlers_missions import AUTO_APPROVE_HELD_NOTE
+    from modules.tools.discovery.handlers_mission_writes import import_mission_plan
+
+    plan = {**_plan_with(required_tools=["web_search"]), "token_estimate": 999_999, "max_concurrent": 9}
+    out = _off_a_keys_turn(desk, import_mission_plan, {"goal": GOAL, "plan": plan, "_created_by": OWNER,
+                                                       "config": {"auto_approve": True, "keep": "yes"}})
+    assert out["success"] is True and out["state"] == "awaiting_approval", out
+    assert out["message"].endswith(AUTO_APPROVE_HELD_NOTE)
+    [mission] = missions_in(desk.new_session, desk.ws)
+    assert "auto_approve" not in mission.config and mission.config["keep"] == "yes"
+    assert [title for title, _ in steps_of(desk.new_session, mission.id)] == ["Find the premises", "Hire the bakers"]
+    assert all("required_tools" not in context for context in step_contexts(desk.new_session, mission.id))
+    s = desk.new_session()
+    try:
+        tokens, at_once = s.execute(text(RUN_LIMITS), {"w": desk.ws}).one()
+    finally:
+        s.close()
+    assert tokens != 999_999 and at_once == 1
+
+
+def test_off_a_keys_turn_a_plan_past_twenty_steps_is_refused(desk):
+    from modules.tools.discovery.handlers_mission_writes import TOO_MANY_STEPS, import_mission_plan
+
+    plan = {"tasks": [{"title": f"Step {n}"} for n in range(21)]}
+    out = _off_a_keys_turn(desk, import_mission_plan, {"goal": GOAL, "plan": plan, "_created_by": OWNER})
+    assert out == {"success": False, "error": TOO_MANY_STEPS.format(most=20)}
+    assert missions_in(desk.new_session, desk.ws) == []
 
 
 def test_a_key_holding_missions_read_alone_is_refused_both(desk):
