@@ -45,10 +45,13 @@ async def get_widget_config(db: Session, workspace_id: UUID, params: Dict[str, A
 
 def _set_where_served(db: Session, workspace_id: UUID, key: str, value: Dict[str, Any]) -> Dict[str, Any]:
     """Set ``key`` to ``value`` where the widget is served from: the Site whose settings serve it
-    (``widget_key_source.site_serving_the_widget``), else the workspace's own settings."""
+    (``widget_key_source.site_serving_the_widget``), else the workspace's own settings. A ``callback`` block's
+    ``destinations`` meet the check the Sites route runs (``check_callback_settings``) first: refused, nothing is
+    written."""
     from core.models.workspaces import Workspace
     from modules.policy.ai_disclosure import AIDisclosureRejected, validate_settings
     from modules.tools.discovery.widget_key_source import set_on_site, site_serving_the_widget
+    from services.destinations.callback_checks import CallbackDestinationsRefused, check_callback_settings
 
     site = site_serving_the_widget(db, workspace_id)
     ws = None if site is not None else db.query(Workspace).filter(Workspace.id == workspace_id).first()
@@ -58,7 +61,8 @@ def _set_where_served(db: Session, workspace_id: UUID, key: str, value: Dict[str
     updated = {**stored, key: value}
     try:
         validate_settings(updated)
-    except AIDisclosureRejected as exc:
+        check_callback_settings({key: value}, db=db, workspace_id=workspace_id)  # the Sites route's check
+    except (AIDisclosureRejected, CallbackDestinationsRefused) as exc:
         return {"success": False, "error": str(exc)}  # the rule's own sentence, for the person who set it
     if site is not None:
         return set_on_site(db, workspace_id, site, key, value)
