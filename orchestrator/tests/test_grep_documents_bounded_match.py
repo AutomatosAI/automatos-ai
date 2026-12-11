@@ -102,6 +102,30 @@ def test_an_invalid_pattern_is_still_a_clear_error():
         document_grep.compile_pattern("[a-")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("not_text", [123, ["ERR"], {"a": 1}, b"ERR"])
+async def test_a_pattern_that_is_not_text_is_refused_before_anything_is_read(not_text):
+    from modules.tools.discovery.handlers_documents import grep_documents
+
+    res = await grep_documents(db=None, workspace_id="ws", params={"pattern": not_text})
+
+    assert res == {"success": False, "error": document_grep.PATTERN_NOT_TEXT}
+
+
+@pytest.mark.asyncio
+async def test_the_pattern_is_compiled_in_a_worker_thread(monkeypatch):
+    calls = []
+
+    async def recording_to_thread(func, /, *args, **kwargs):
+        calls.append(func)
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", recording_to_thread)
+
+    assert (await document_grep.compiled(r"ERR_[A-Z]+")).pattern == r"ERR_[A-Z]+"
+    assert calls == [document_grep.compile_pattern]
+
+
 # --------------------------------------------------------------------------- #
 # Integration (real Postgres): the handler's answer
 # --------------------------------------------------------------------------- #

@@ -705,7 +705,7 @@ async def grep_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
     if not pattern or not str(pattern).strip():
         return {"success": False, "error": "Missing required parameter: pattern"}
     try:
-        rx = document_grep.compile_pattern(pattern)
+        rx = await document_grep.compiled(pattern)
     except document_grep.GrepRefused as exc:
         return {"success": False, "error": str(exc)}
 

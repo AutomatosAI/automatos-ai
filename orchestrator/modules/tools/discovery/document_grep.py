@@ -5,8 +5,9 @@ request's session; this module only matches the text of rows already fetched. It
 uses ``regex`` (API-compatible with ``re``), whose searches take a ``timeout``: one
 deadline covers the whole scan, and each search is given the time that remains. A
 scan that runs out of time answers that the pattern took too long, never the matches
-found so far as if they were the whole answer. The scan runs in a worker thread, with
-the GIL released while a search runs, so the event loop keeps serving other requests.
+found so far as if they were the whole answer. The pattern is compiled and the scan is
+run in a worker thread, with the GIL released while a search runs, so the event loop
+keeps serving other requests.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ PATTERN_TOO_LONG = (
     "use a shorter pattern or a plain phrase."
 )
 PATTERN_TOO_SLOW = "The pattern took too long to match; use a simpler pattern or a plain phrase."
+PATTERN_NOT_TEXT = "The pattern must be text."
 
 
 class GrepRefused(ValueError):
@@ -38,14 +40,22 @@ class GrepRefused(ValueError):
 
 
 def compile_pattern(pattern: Any) -> "regex.Pattern[str]":
-    """The caller's pattern compiled case-insensitively, or ``GrepRefused`` when it is
-    over ``GREP_PATTERN_MAX_CHARS`` (checked first) or not a valid regular expression."""
-    if len(str(pattern)) > GREP_PATTERN_MAX_CHARS:
+    """The caller's pattern compiled case-insensitively, or ``GrepRefused`` when it is not
+    text, is over ``GREP_PATTERN_MAX_CHARS`` (both checked first) or is not a valid regular
+    expression (one the parser cannot hold, too deep or too large, included)."""
+    if not isinstance(pattern, str):
+        raise GrepRefused(PATTERN_NOT_TEXT)
+    if len(pattern) > GREP_PATTERN_MAX_CHARS:
         raise GrepRefused(PATTERN_TOO_LONG)
     try:
         return regex.compile(pattern, regex.IGNORECASE)
-    except regex.error as exc:
+    except (regex.error, RecursionError, OverflowError) as exc:
         raise GrepRefused(f"Invalid regular expression: {exc}") from exc
+
+
+async def compiled(pattern: Any) -> "regex.Pattern[str]":
+    """``compile_pattern`` in a worker thread: a pattern's compile is the caller's work too."""
+    return await asyncio.to_thread(compile_pattern, pattern)
 
 
 async def matching_chunks(
