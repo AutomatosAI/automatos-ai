@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
-from services.a2ui_pages.catalogue import CHILDREN_KEY, DASHBOARD, FULL_WIDTH, ID_KEY, LOCKED_KEY
+from services.a2ui_pages.catalogue import CHILDREN_KEY, DASHBOARD, FULL_WIDTH, ID_KEY, LOCKED_KEY, MODULE_PAGE
 from services.a2ui_pages.document import components_of, feeds_of, locked_of
 
 PAGE_ENTRY = "(page)"
@@ -33,10 +33,10 @@ WIDTH_KEY = "width"
 ADDED, REMOVED, CHANGED = "added", "removed", "changed"
 
 
-def changes_between(left: Mapping[str, Any], right: Mapping[str, Any], page_kind: str = DASHBOARD) -> List[Dict[str, Any]]:
+def changes_between(left: Mapping[str, Any], right: Mapping[str, Any], page_kind: str = MODULE_PAGE) -> List[Dict[str, Any]]:
     """``[{"component": id, "change": "added" | "removed" | "changed", "props": [names]}]``: what changed from
     ``left`` to ``right`` (module docstring), the page's own entry first, then by component id. ``page_kind`` is one
-    of the catalogue's ``PAGE_KINDS``: only a dashboard's comparison says ``place`` and reads ``"full"`` as no width."""
+    of the catalogue's ``PAGE_KINDS`` (a module page unless said): only a dashboard's comparison says ``place`` and reads ``"full"`` as no width."""
     page_props = sorted(
         ([FEEDS_PROP] if feeds_of(left) != feeds_of(right) else [])
         + ([LOCKED_KEY] if locked_of(left) != locked_of(right) else [])

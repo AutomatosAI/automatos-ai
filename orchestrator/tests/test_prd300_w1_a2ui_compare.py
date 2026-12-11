@@ -36,12 +36,12 @@ def _edited():
 
 
 def test_the_same_page_has_no_changes():
-    assert changes_between(h.dashboard(), h.dashboard()) == []
+    assert changes_between(h.dashboard(), h.dashboard(), DASHBOARD) == []
     assert changes_between(h.module_page(), h.module_page()) == []
 
 
 def test_added_removed_and_changed_by_id_after_the_page_entry():
-    assert changes_between(h.dashboard(), _edited()) == [
+    assert changes_between(h.dashboard(), _edited(), DASHBOARD) == [
         _entry("(page)", "changed", ["feeds"]),
         _entry("figures", "changed", ["children"]),
         _entry("note", "added"),
@@ -57,7 +57,7 @@ def test_the_edited_page_is_one_the_check_accepts():
 
 
 def test_the_other_way_round_swaps_added_and_removed():
-    changes = changes_between(_edited(), h.dashboard())
+    changes = changes_between(_edited(), h.dashboard(), DASHBOARD)
     assert _entry("note", "removed") in changes and _entry("spare", "added") in changes
 
 
@@ -66,7 +66,7 @@ def test_children_in_another_order_and_a_property_taken_out_are_changes():
     h.component(right, "root")["children"].reverse()
     del h.component(right, "orders")["format"]
     # Reversed, only the last part keeps its order: each of the other five moved.
-    assert changes_between(h.dashboard(), right) == [
+    assert changes_between(h.dashboard(), right, DASHBOARD) == [
         _entry("best", "changed", ["place"]),
         _entry("by_day", "changed", ["place"]),
         _entry("figures", "changed", ["place"]),
@@ -80,7 +80,7 @@ def test_children_in_another_order_and_a_property_taken_out_are_changes():
 def test_a_part_dragged_past_others_is_the_one_said_to_have_moved():
     right = h.dashboard()
     h.component(right, "root")["children"] = ["sending", "title", "intro", "figures", "by_day", "best"]
-    assert changes_between(h.dashboard(), right) == [
+    assert changes_between(h.dashboard(), right, DASHBOARD) == [
         _entry("root", "changed", ["children"]),
         _entry("sending", "changed", ["place"]),
     ]
@@ -92,7 +92,7 @@ def test_a_part_moved_into_another_container_and_a_width_changed_are_said():
     h.component(right, "root")["children"] = ["title", "intro", "spare", "figures", "by_day", "best", "sending"]
     h.component(right, "spare")["width"] = "half"
     h.component(right, "best")["width"] = "third"
-    assert changes_between(h.dashboard(), right) == [
+    assert changes_between(h.dashboard(), right, DASHBOARD) == [
         _entry("best", "changed", ["width"]),
         _entry("figures", "changed", ["children"]),
         _entry("root", "changed", ["children"]),
@@ -104,17 +104,17 @@ def test_parts_added_and_removed_around_the_others_move_nothing():
     right = h.dashboard()
     h.create(right)["components"].append({"id": "note", "component": "Text", "text": "New."})
     h.component(right, "root")["children"] = ["note", "title", "figures", "by_day", "best", "sending", "intro"]
-    assert [entry for entry in changes_between(h.dashboard(), right) if "place" in entry["props"]] == [
+    assert [entry for entry in changes_between(h.dashboard(), right, DASHBOARD) if "place" in entry["props"]] == [
         _entry("intro", "changed", ["place"])]
 
 
 def test_full_and_no_width_are_the_same_on_a_dashboard():
     full, bare = h.dashboard(), h.dashboard()
     h.component(full, "title")["width"] = "full"
-    assert changes_between(bare, full) == []
-    assert changes_between(full, bare) == []
+    assert changes_between(bare, full, DASHBOARD) == []
+    assert changes_between(full, bare, DASHBOARD) == []
     h.component(full, "title")["width"] = "half"
-    assert changes_between(bare, full) == [_entry("title", "changed", ["width"])]
+    assert changes_between(bare, full, DASHBOARD) == [_entry("title", "changed", ["width"])]
 
 
 def test_a_module_pages_comparison_never_says_place_and_keeps_its_old_reading():
@@ -137,17 +137,17 @@ def test_feeds_and_lock_both_changed_are_named_sorted():
     extensions = h.create(right)["metadata"]["extensions"]
     extensions["app_automatos_feeds"]["notes"] = dict(NOTE_FEED)
     extensions["app_automatos_page"] = {"locked": True}
-    assert changes_between(h.dashboard(), right) == [_entry("(page)", "changed", ["feeds", "locked"])]
+    assert changes_between(h.dashboard(), right, DASHBOARD) == [_entry("(page)", "changed", ["feeds", "locked"])]
 
 
 def test_a_new_surface_id_is_not_a_change():
     right = h.dashboard()
     h.create(right)["surfaceId"] = "dashboard_other"
-    assert changes_between(h.dashboard(), right) == []
+    assert changes_between(h.dashboard(), right, DASHBOARD) == []
 
 
 def test_neither_page_is_changed():
     left, right = h.dashboard(), _edited()
     before_left, before_right = h.copied(left), h.copied(right)
-    changes_between(left, right)
+    changes_between(left, right, DASHBOARD)
     assert left == before_left and right == before_right
