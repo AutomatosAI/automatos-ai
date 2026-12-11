@@ -5,13 +5,16 @@
  * - `holdTurn`: a stand-in for `describeDashboard` (the turn's seam) that keeps the request and the handlers, lets the
  *   test play what Auto does, ends when told, and ends as stopped when the screen aborts it; `settled` waits for a
  *   stopped turn's own ending;
- * - a stand-in for Tiles' surface that draws what the page gives it (the figure it was handed, the parts marked
- *   changed, the selected one) and two tiles' real menus (a figure in a row, and the table on its own).
+ * - a stand-in for Tiles' surface that draws what the page gives it (the figure it was handed, the parts it draws,
+ *   the parts marked changed, the selected one, the "Tell Auto" bar's marks and attached tiles) and two tiles (a figure
+ *   in a row, and the table on its own), each with its real menu and the real way a tile is picked while the bar's
+ *   "Attach a tile" waits.
  */
 import { act } from '@testing-library/react'
 import type { Mock } from 'vitest'
 
 import { TileProvider, type TileContextValue } from '@/components/dashboards/tiles/tile-context'
+import { pickProps } from '@/components/dashboards/tiles/tile-marks'
 import { TileMenu } from '@/components/dashboards/tiles/tile-menu'
 import { RECORD, WORKED_DOCUMENT, changeAnswer, readMessage } from '@/lib/dashboards/__tests__/fixtures'
 import type { DescribeHandlers, DescribeOutcome, DescribeRequest } from '@/lib/dashboards/describe'
@@ -121,17 +124,34 @@ function totalOf(messages: readonly PageMessage[]): string {
   return typeof total === 'number' ? `figure ${total}` : 'no figure'
 }
 
-/** Tiles' surface, as a page mounts it: what it was handed, and one tile's real menu inside the page's context. */
+/** The bar's marks as text: "latest:leaving orders_count:changed". */
+function marksText(tile: TileContextValue): string {
+  return [...(tile.marks ?? new Map<string, string>())].map(([id, mark]) => `${id}:${mark}`).sort().join(' ')
+}
+
+function StandInTile({ id, label, tile }: { id: string; label: string; tile: TileContextValue }) {
+  return (
+    <section aria-label={label} tabIndex={0} {...pickProps(tile, id)}>
+      <TileMenu componentId={id} label={label} />
+    </section>
+  )
+}
+
+/** Tiles' surface, as a page mounts it: what it was handed, and two tiles with their real menus inside the page's context. */
 export function StandInSurface({ messages, tile }: { messages: readonly PageMessage[]; tile: TileContextValue }) {
+  const parts = messages[0]?.createSurface.components.map((part) => part.id) ?? []
   return (
     <TileProvider value={tile}>
-      <section aria-label={TILE_LABEL} data-testid="surface">
+      <div data-testid="surface">
         <p data-testid="surface-figure">{totalOf(messages)}</p>
+        <p data-testid="surface-parts">{[...parts].sort().join(' ')}</p>
         <p data-testid="surface-changed">{[...tile.changedIds].sort().join(' ')}</p>
         <p data-testid="surface-selected">{tile.selectedId ?? 'none'}</p>
-        <TileMenu componentId={TILE_ID} label={TILE_LABEL} />
-        <TileMenu componentId={TABLE_ID} label={TABLE_LABEL} />
-      </section>
+        <p data-testid="surface-marks">{marksText(tile)}</p>
+        <p data-testid="surface-attached">{[...(tile.attachedIds ?? new Set<string>())].sort().join(' ')}</p>
+        <StandInTile id={TILE_ID} label={TILE_LABEL} tile={tile} />
+        <StandInTile id={TABLE_ID} label={TABLE_LABEL} tile={tile} />
+      </div>
     </TileProvider>
   )
 }

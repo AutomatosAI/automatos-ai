@@ -44,7 +44,7 @@ export function ManagedDashboard({ answer, data, tile, renderShown, tools }: Man
           onSayToAuto={tools.sayToAuto}
         />
       ) : (
-        <ChangeBySaying answer={answer} data={data} tile={tile} renderShown={renderShown} initialPanelId={tools.panelId} />
+        <ChangeBySaying answer={answer} data={data} tile={tile} renderShown={renderShown} askAboutId={tools.panelId} />
       )}
       <HistorySheet
         open={tools.history}

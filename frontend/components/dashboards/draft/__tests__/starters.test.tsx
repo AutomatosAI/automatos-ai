@@ -1,10 +1,11 @@
 /**
  * PRD-300 US-211, US-213 — the starting points a manager's first visit offers where the list would be. One with a
  * document opens at once as a draft, without Auto, and is not marked as made by Auto when saved; one ready without a
- * document hands its sentence to Auto; one not ready shows its line and the way to connect its app; with nothing
- * connected, only the ones that need no app, then the line and Open Tools. A workspace with dashboards is offered
- * none. Anyone who is not a manager has no box and no starting point. Mocks as the neighbouring tests. The starter
- * with a document carries one laid out by width (D23): no title Heading, no Columns.
+ * document hands its sentence to Auto (the dashboard being described takes the page, the sentence on Auto's card);
+ * one not ready shows its line and the way to connect its app; with nothing connected, only the ones that need no
+ * app, then the line and Open Tools. A workspace with dashboards is offered none. Anyone who is not a manager has no
+ * box and no starting point. Mocks as the neighbouring tests. The starter with a document carries one laid out by
+ * width (D23): no title Heading, no Columns.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -154,7 +155,9 @@ describe('a manager’s first visit', () => {
     await screen.findByRole('heading', { name: SHOP.title })
     fireEvent.click(within(card(SHOP.title)).getByRole('button', { name: START_FROM_THIS }))
     expect(turn.requests()).toEqual([{ sentence: SHOP.described_as, chatId: null }])
-    expect(screen.getByLabelText(WHAT_TO_SEE)).toHaveValue(SHOP.described_as)
+    // The dashboard being described takes the page: the sentence is on the answer card while Auto works.
+    expect(await screen.findByTestId('card-sentence')).toHaveTextContent(SHOP.described_as)
+    expect(screen.queryByLabelText(WHAT_TO_SEE)).toBeNull()
   })
 
   it('shows one that is not ready with its line and the way to connect its app, and no way to start it', async () => {

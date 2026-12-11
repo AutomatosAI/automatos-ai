@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   changeDashboard: vi.fn(),
   deleteDashboard: vi.fn(),
   refreshDashboard: vi.fn(),
+  getDashboardSources: vi.fn(),
 }))
 const workspaceState = vi.hoisted(() => ({
   workspace: { id: 'ws-1', name: 'Acme', role: 'owner' as string, dashboards: true },
@@ -50,7 +51,7 @@ import { renderWithQuery } from '@/components/settings/modules/__tests__/modules
 import { dashboardKeys } from '@/hooks/use-dashboards'
 import { DASHBOARD_ID, RECORD } from '@/lib/dashboards/__tests__/fixtures'
 import {
-  CHANGE,
+  ASK_AUTO_ABOUT_TILE,
   DELETE,
   DELETED_WITH_IT,
   DELETE_THIS_DASHBOARD,
@@ -65,7 +66,7 @@ import {
   REMOVE,
   SAVED_MANAGERS_ONLY,
   SAVE_WHO_CAN_SEE,
-  WHAT_SHOULD_CHANGE,
+  TELL_AUTO,
   WHO_CAN_SEE,
   dashboardDeleted,
   deleteTitle,
@@ -102,6 +103,7 @@ beforeEach(() => {
     disconnect() {}
   })
   api.getDashboard.mockResolvedValue(readOf())
+  api.getDashboardSources.mockResolvedValue({ apps: [] })
   api.getDashboardData.mockResolvedValue(dataOf(OLD_FIGURES))
 })
 
@@ -129,13 +131,13 @@ describe('a dashboard, open, for a manager', () => {
     expect(within(bar()).getByText(DESCRIBED_AS)).toBeInTheDocument()
     expect(within(bar()).getByText(RECORD.described_as ?? '')).toBeInTheDocument()
     expect(screen.getByTestId('surface-refreshing')).toHaveTextContent('at rest')
-    expect(screen.getByLabelText(WHAT_SHOULD_CHANGE)).toBeInTheDocument()
+    expect(screen.getByLabelText(TELL_AUTO)).toBeInTheDocument()
   })
 
-  it('gives a tile’s menu How this is made, Change and Remove, and How this is made opens the sheet for that tile', async () => {
+  it('gives a tile’s menu How this is made, Ask Auto about this tile and Remove, and How this is made opens the sheet for that tile', async () => {
     renderOpen()
     const menu = await openMenu(tileMenu(TILE_LABEL))
-    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE, CHANGE, REMOVE])
+    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE, ASK_AUTO_ABOUT_TILE, REMOVE])
     fireEvent.click(within(menu).getByRole('menuitem', { name: HOW_THIS_IS_MADE }))
     const sheet = await screen.findByRole('dialog', { name: 'the sheet' })
     expect(sheet).toHaveTextContent(`${TILE_LABEL} · ok · ${RECORD.title}`)
@@ -237,7 +239,7 @@ describe('a dashboard, open, for anyone else', () => {
     expect(within(bar()).getByTestId('bar-refreshed')).toHaveTextContent(/^Refreshed /)
     expect(within(bar()).getByText(RECORD.described_as ?? '')).toBeInTheDocument()
     expect(within(bar()).queryAllByRole('button')).toHaveLength(0)
-    expect(screen.queryByLabelText(WHAT_SHOULD_CHANGE)).toBeNull()
+    expect(screen.queryByLabelText(TELL_AUTO)).toBeNull()
     const menu = await openMenu(tileMenu(TILE_LABEL))
     expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE])
   })

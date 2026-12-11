@@ -2,11 +2,14 @@
  * PRD-300 §5.13 (US-209, US-213, US-214) — describing a dashboard: one chat turn with Auto, sent from the Dashboards
  * page through lib/chat/turn-stream.ts, so it is a normal turn in the person's chat (saved, titled, answered as any
  * other). The page tells Auto where the person is as useChat does (`context`, page key `dashboards`), and a change
- * names the open dashboard, by its title and id, and the selected tile, in the words of the turn itself.
+ * names the open dashboard, by its title and id, and the tiles attached to the "Tell Auto" bar by their labels, in the
+ * words of the turn itself.
  *
  * As the turn streams, the handlers hear what Auto is doing (its progress and narration lines), its words, the chat's
  * id, and the draft when a `tool-data` frame carries `dashboard_draft` (read by ./parse.ts). The outcome says how the
- * turn ended: a draft, an answer with none, a draft that could not be read, a failure, or Stop. Never throws.
+ * turn ended: a draft, an answer with none, a draft that could not be read, a failure, or Stop. A failure says why, for
+ * the screen's own words: Auto was never reached, the AI provider refused the request (the turn's error code
+ * `provider_failed`, orchestrator/consumers/chatbot/turn_errors.py), or the turn's own sentence. Never throws.
  */
 import { streamChatTurn, type ChatTurnOutcome, type ChatTurnSender } from '@/lib/chat/turn-stream'
 import type { PageContext } from '@/lib/page-context'
@@ -18,6 +21,7 @@ import {
   askForDashboard,
   askToChangeDashboard,
   askToChangeTile,
+  askToChangeTiles,
 } from './labels'
 import { parseDashboardDraft } from './parse'
 import type { DashboardDraft } from './types'
@@ -25,12 +29,14 @@ import type { DashboardDraft } from './types'
 const DASHBOARDS_ROUTE = '/dashboards'
 const DRAFT_KEY = 'dashboard_draft'
 const SELECTED_TYPE = 'dashboard'
+/** The code of a turn the AI provider refused (turn_errors.py CODE_PROVIDER_FAILED). */
+const PROVIDER_REFUSED = 'provider_failed'
 
-/** The open dashboard a change is about, and the tile selected on it. */
+/** The open dashboard a change is about, and the labels of the tiles attached to the sentence. */
 export interface DescribedDashboard {
   readonly id: string
   readonly title: string
-  readonly tileLabel?: string | null
+  readonly tileLabels?: readonly string[]
 }
 
 export interface DescribeRequest {
@@ -53,19 +59,25 @@ export interface DescribeHandlers {
   readonly onDraft: (draft: DashboardDraft) => void
 }
 
+/** Why a turn failed: Auto was never reached, the AI provider refused it, or the turn said why in its own sentence. */
+export type TurnFailure = 'unreachable' | 'refused' | 'turn'
+
 export type DescribeOutcome =
   | { readonly kind: 'drafted'; readonly draft: DashboardDraft }
-  /** The turn ended with no draft, or with one that could not be read, or failed, or was stopped: say `sentence`. */
-  | { readonly kind: 'no_draft' | 'unreadable' | 'failed' | 'stopped'; readonly sentence: string }
+  /** The turn ended with no draft, or with one that could not be read, or was stopped: say `sentence`. */
+  | { readonly kind: 'no_draft' | 'unreadable' | 'stopped'; readonly sentence: string }
+  /** The turn failed: `sentence` is its own sentence (or the page's), `failure` why. */
+  | { readonly kind: 'failed'; readonly sentence: string; readonly failure: TurnFailure }
 
-/** The turn's text: the person's sentence, naming the dashboard and the tile a change is about. */
+/** The turn's text: the person's sentence, naming the dashboard and the tiles a change is about. */
 export function describeText(request: DescribeRequest): string {
   const dashboard = request.dashboard
   if (dashboard === undefined) return askForDashboard(request.sentence)
-  const label = dashboard.tileLabel ?? null
-  return label === null || label === ''
-    ? askToChangeDashboard(dashboard.title, dashboard.id, request.sentence)
-    : askToChangeTile(dashboard.title, dashboard.id, label, request.sentence)
+  const labels = (dashboard.tileLabels ?? []).filter((label) => label !== '')
+  if (labels.length === 0) return askToChangeDashboard(dashboard.title, dashboard.id, request.sentence)
+  return labels.length === 1
+    ? askToChangeTile(dashboard.title, dashboard.id, labels[0], request.sentence)
+    : askToChangeTiles(dashboard.title, dashboard.id, labels, request.sentence)
 }
 
 /** Where the person is: the Dashboards page, and the open dashboard for a change. */
@@ -85,9 +97,15 @@ interface Seen {
   readonly unreadable: boolean
 }
 
+/** Why a turn failed: never reached (no answer, or a refusal with no sentence), refused by the provider, or its own. */
+export function failureOf(turn: Extract<ChatTurnOutcome, { kind: 'failed' }>): TurnFailure {
+  if (turn.reason === 'network' || turn.message === null) return 'unreachable'
+  return turn.code === PROVIDER_REFUSED ? 'refused' : 'turn'
+}
+
 function outcomeOf(turn: ChatTurnOutcome, seen: Seen): DescribeOutcome {
   if (turn.kind === 'aborted') return { kind: 'stopped', sentence: DESCRIBE_STOPPED }
-  if (turn.kind === 'failed') return { kind: 'failed', sentence: turn.message ?? DESCRIBE_FAILED }
+  if (turn.kind === 'failed') return { kind: 'failed', sentence: turn.message ?? DESCRIBE_FAILED, failure: failureOf(turn) }
   if (seen.draft !== null) return { kind: 'drafted', draft: seen.draft }
   return seen.unreadable ? { kind: 'unreadable', sentence: DRAFT_UNREADABLE } : { kind: 'no_draft', sentence: NO_DRAFT }
 }

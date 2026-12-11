@@ -1,10 +1,10 @@
 'use client'
 
 /**
- * PRD-300 §5.13 (US-211, US-213, US-214) — the small parts the draft screens share, in the design's look:
- * - `WorkingLine`: the one status line while Auto works, from the turn's progress and narration (no count of tiles);
- * - `AutoNote`: one note with Auto's own closing words and its one action, "Open Tools" (the lead's ruling: the draft
- *   names no app, so the note never offers to connect one), with an optional line under it;
+ * PRD-300 §5.13 (US-211, US-213, US-214) — the small parts the draft screens share, in the design's look (what Auto
+ * is doing and what it said are the "Tell Auto" bar's answer card now, ./answer-card.tsx):
+ * - `OpenToolsLink`: the one action a note from Auto offers, "Open Tools" (the lead's ruling: the draft names no app,
+ *   so it never offers to connect one);
  * - `ConnectedLine`: under the description box, the connected apps by name and that Auto never sees the figures, or
  *   the line for a workspace with nothing connected;
  * - `DraftBand`: "Draft. Nothing is saved yet.", that the person sees the figures and Auto does not, Discard and Save;
@@ -12,13 +12,11 @@
  */
 import type { ReactNode } from 'react'
 import Link from 'next/link'
-import { Check, Info, Loader2, Wrench } from 'lucide-react'
+import { Check, Wrench } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { BAR_BUTTON, BAR_ICON } from '@/components/dashboards/open/bar-button'
 import {
-  AUTO,
-  AUTO_WORKING,
   DISCARD,
   DRAFT,
   DRAFT_BAND,
@@ -32,15 +30,6 @@ import { cn } from '@/lib/utils'
 
 import { useConnectedApps } from './use-connected-apps'
 
-export function WorkingLine({ doing }: { doing: string | null }) {
-  return (
-    <p role="status" className="inline-flex items-center gap-2 text-[12.5px] text-foreground" data-testid="working-line">
-      <Loader2 aria-hidden className="h-3.5 w-3.5 flex-none animate-spin text-muted-foreground" />
-      {doing ?? AUTO_WORKING}
-    </p>
-  )
-}
-
 export function OpenToolsLink() {
   return (
     <Button asChild size="sm" variant="outline" className={BAR_BUTTON}>
@@ -49,22 +38,6 @@ export function OpenToolsLink() {
         {OPEN_TOOLS}
       </Link>
     </Button>
-  )
-}
-
-export function AutoNote({ words, after }: { words: string; after?: string }) {
-  return (
-    <div className="flex flex-col gap-2" data-testid="auto-note">
-      <div role="status" className="flex items-start gap-2.5 rounded-[10px] border border-border bg-card px-3 py-2.5 text-[13px]">
-        <Info aria-hidden className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <span className="mb-0.5 block font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground">{AUTO}</span>
-          <span className="whitespace-pre-line">{words}</span>
-        </div>
-        <OpenToolsLink />
-      </div>
-      {after !== undefined && <p className="text-[13px] text-muted-foreground">{after}</p>}
-    </div>
   )
 }
 

@@ -6,7 +6,7 @@
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { CHANGE, HOW_THIS_IS_MADE, REMOVE, tileMenu } from '@/lib/dashboards/labels'
+import { ASK_AUTO_ABOUT_TILE, CHANGE, HOW_THIS_IS_MADE, REMOVE, tileMenu } from '@/lib/dashboards/labels'
 
 import { statSample } from '../components-page/sample-components'
 import type { TileContextValue } from '../tile-context'
@@ -75,6 +75,18 @@ describe('a tile’s menu', () => {
 
     const removeMenu = await openMenu({ ...MANAGER, onRemoveTile: vi.fn() })
     expect(itemNames(removeMenu)).toEqual([REMOVE])
+  })
+
+  it('gives a manager Ask Auto about this tile, before Remove, and it names its tile to the bar', async () => {
+    const onAskAuto = vi.fn()
+    const menu = await openMenu({ ...MANAGER, onHowMade: vi.fn(), onAskAuto, onRemoveTile: vi.fn() })
+    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE, ASK_AUTO_ABOUT_TILE, REMOVE])
+    fireEvent.click(within(menu).getByRole('menuitem', { name: ASK_AUTO_ABOUT_TILE }))
+    expect(onAskAuto).toHaveBeenCalledWith(TILE_ID)
+  })
+
+  it('never gives anyone but a manager Ask Auto', () => {
+    expect(menuItemsOf({ ...MEMBER, onAskAuto: vi.fn() }, TILE_ID).askAuto).toBeUndefined()
   })
 
   it('never gives anyone but a manager Change or Remove, even with their handlers', async () => {
