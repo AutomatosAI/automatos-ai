@@ -169,10 +169,12 @@ def register_marketplace_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_list_workspace_skills",
         description=(
-            "List skills already ENABLED in this workspace. "
-            "Use when the user asks what skills they have or what's installed. "
+            "List the skills this workspace can use: its own skills (origin 'workspace', with the "
+            "Marketplace skill a fork came from) and the Marketplace skills ENABLED in it (origin "
+            "'marketplace'). Use when the user asks what skills they have or what's installed. "
             "For browsing new skills to install, use platform_browse_marketplace_skills instead. "
-            "Returns name, description, category, token cost, and enabled date."
+            "Returns name, description, category, token cost, enabled date, version, tags, source, "
+            "how many agents hold each, and how many skills the Marketplace holds."
         ),
         category="workspace",
         parameters={

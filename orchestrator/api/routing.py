@@ -227,32 +227,12 @@ def list_rules(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List all active routing rules for the workspace."""
+    """List all active routing rules for the workspace (``services.routing_rules``, which
+    platform_list_routing_rules reads too)."""
     try:
-        rules = (
-            db.query(RoutingRule)
-            .filter(
-                RoutingRule.workspace_id == ctx.workspace_id,
-                RoutingRule.is_active.is_(True),
-            )
-            .order_by(RoutingRule.priority.desc())
-            .all()
-        )
+        from services.routing_rules import active_rules
 
-        return [
-            {
-                "id": r.id,
-                "workspace_id": str(r.workspace_id),
-                "source_pattern": r.source_pattern,
-                "intent_keywords": r.intent_keywords,
-                "target_agent_id": r.target_agent_id,
-                "target_workflow_id": r.target_workflow_id,
-                "priority": r.priority,
-                "is_active": r.is_active,
-                "created_at": str(r.created_at),
-            }
-            for r in rules
-        ]
+        return active_rules(db, ctx.workspace_id)
     except Exception as e:
         logger.error("Error listing routing rules: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
