@@ -5,11 +5,15 @@ app's catch-all handler as a 500. The id is parsed as a UUID now (as ``platform_
 so a value that is no UUID is the caller's error, answered 422 before anything is read; a UUID still reaches the
 read. The router runs alone, with the request context and the session stood in, as test_prd251bw3_brand_style runs
 the documents router.
+
+The routes that install, review, change, submit, approve and suspend a widget, and the two that change or delete a
+review, took their id as text the same way. Each of the eleven is typed as a UUID now.
 """
 from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace as NS
+from typing import get_type_hints
 from unittest.mock import MagicMock
 
 import pytest
@@ -54,3 +58,11 @@ def test_a_uuid_still_reaches_the_reads(market):
     assert (detail.status_code, detail.json()) == (404, {"detail": "Widget not found"})
     reviews = market.client.get(f"{WIDGETS}/{widget_id}/reviews")
     assert (reviews.status_code, reviews.json()) == (200, {"reviews": [], "total": 0})
+
+
+def test_every_route_that_takes_a_widget_or_a_review_id_parses_it_as_a_uuid():
+    import api.widget_marketplace as routes
+
+    taken = [get_type_hints(route.endpoint)[name] for route in routes.router.routes
+             for name in ("widget_id", "review_id") if "{" + name + "}" in route.path]
+    assert len(taken) == 11 and set(taken) == {uuid.UUID}  # before: nine of the eleven were text

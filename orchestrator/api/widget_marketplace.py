@@ -302,7 +302,7 @@ def featured_widgets(
 
 @router.post("/widgets/{widget_id}/install", status_code=201, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def install_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -351,7 +351,7 @@ def install_widget(
 
 @router.delete("/widgets/{widget_id}/install", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def uninstall_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -410,7 +410,7 @@ def list_reviews(
 
 @router.post("/widgets/{widget_id}/reviews", response_model=ReviewOut, status_code=201, dependencies=[Depends(require_workspace_permission("documents:create"))])
 def create_review(
-    widget_id: str,
+    widget_id: uuid.UUID,
     body: CreateReviewRequest,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -466,7 +466,7 @@ def create_review(
 
 @router.put("/reviews/{review_id}", response_model=ReviewOut, dependencies=[Depends(require_workspace_permission("documents:update"))])
 def update_review(
-    review_id: str,
+    review_id: uuid.UUID,
     body: UpdateReviewRequest,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -500,7 +500,7 @@ def update_review(
 
 @router.delete("/reviews/{review_id}", dependencies=[Depends(require_workspace_permission("documents:delete"))])
 def delete_review(
-    review_id: str,
+    review_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -582,7 +582,7 @@ def create_widget(
 
 @router.put("/widgets/{widget_id}", response_model=WidgetDetailOut, dependencies=[Depends(require_workspace_permission("documents:update"))])
 def update_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     body: UpdateWidgetRequest,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -617,7 +617,7 @@ def update_widget(
 
 @router.post("/widgets/{widget_id}/submit", dependencies=[Depends(require_workspace_permission("documents:update"))])
 def submit_widget_for_review(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -713,7 +713,7 @@ def developer_analytics(
 
 @router.put("/widgets/{widget_id}/approve")
 def approve_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -742,7 +742,7 @@ def approve_widget(
 
 @router.put("/widgets/{widget_id}/suspend")
 def suspend_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
