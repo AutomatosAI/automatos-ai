@@ -1,6 +1,7 @@
 """A workspace agent submitted to the Marketplace is copied without the values that
 belong to the submitter's own workspace or computer: its working folder, module
 grants, partner packs and MCP servers. Everything else in its configuration stays.
+An agent installed into a workspace by the cascade keeps the same fields.
 
 Rows live in the ``db_session`` transaction and are rolled back with it.
 """
@@ -48,3 +49,14 @@ def test_a_configuration_that_is_not_a_mapping_is_copied_as_it_is():
 
     assert marketplace_configuration(None) is None
     assert marketplace_configuration({"runtime": "api"}) == {"runtime": "api"}
+
+
+def test_an_agent_installed_by_the_cascade_keeps_the_same_fields_a_listing_keeps():
+    from api.marketplace_submitted_config import SUBMITTER_ONLY_KEYS
+    from modules.tools.discovery.cascade_installer import _configuration_with_runtime
+    from services.module_host.agent_modules import CONFIG_KEY as MODULES_KEY
+
+    installed = _configuration_with_runtime(dict(SUBMITTED))
+
+    assert installed == SHARED
+    assert not ({MODULES_KEY, *SUBMITTER_ONLY_KEYS} & set(installed))
