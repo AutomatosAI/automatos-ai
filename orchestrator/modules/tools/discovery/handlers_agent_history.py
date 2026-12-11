@@ -110,7 +110,7 @@ async def get_agent_usage(db: Any, workspace_id: Any, params: Dict[str, Any]) ->
         logger.exception("[agent-history] an agent's usage could not be read")
         return _failed(USAGE_UNREAD)
     return {"success": True, **model_usage_of(agent.id, agent),
-            **performance_of(agent.id, agent, status, no_metrics_score=None)}
+            **performance_of(agent.id, agent, status)}
 
 
 __all__ = ["CHART_UNREAD", "HISTORY_UNREAD", "RECENT_MOST", "USAGE_UNREAD", "get_agent_mission_history",
