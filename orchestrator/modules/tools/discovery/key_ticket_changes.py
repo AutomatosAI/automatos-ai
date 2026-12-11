@@ -13,9 +13,13 @@ is not a key's (W2), and is refused in a plain sentence, the card left as it was
 - a card in **Review** waits for a person's verdict, and a card in **Done** is work a person accepted:
   neither is moved on, sent back, re-briefed or given to another agent; a key may cancel or close it;
 - a **Blocked** card waits for a person (an approval, an answer to its question, the day's spend
-  limit, or their stop), and a card someone else stopped on the board (``services.operator_stop``,
-  Blocked or Cancelled) is theirs to release: a key only cancels or closes it, unless the key itself
-  stopped it;
+  limit, or their stop), and a card someone else stopped on the board (``services.operator_stop``)
+  is theirs to release: a key only cancels or closes it. A key releases only a stop it placed itself,
+  on a card that was not waiting for a person: a stop is never placed again over a card that waits,
+  so a key's own name never replaces a person's hold;
+- a **cancelled** or **closed** card stays so: reopening one is a person's decision, whoever cancelled
+  it. A key may cancel a card that waits for a person, and cannot bring it back, so a cancel is never
+  a way round the wait;
 - ``send_back``, and a new brief on a card its agent has worked on (the board's Reject and Re-brief),
   send the card back for a redo with the words recorded as the owner's correction: refused;
 - ``review_mode``: a key adds a person's review (``human``), and never takes one away.
@@ -51,6 +55,8 @@ WAITS = ("{label} is blocked and waits for a person (an approval, an answer, the
          "so a key does not release it. Nothing was changed; a key may cancel or close it.")
 STOPPED = ("{label} was stopped on the board by someone other than this key, so only they move it on. Nothing was "
            "changed; a key may cancel or close it.")
+REOPENING = ("{label} is cancelled or closed, and reopening a card is a person's decision, so a key does not move it "
+             "on or give it to an agent. Nothing was changed; a key may file a new ticket.")
 NO_SEND_BACK = ("Sending a card back for a redo is a person's review decision, so a key does not do it. Nothing "
                 "was changed.")
 NO_REBRIEF = ("{label} has its agent's work on it, so a new brief would send it back for a redo, which is a "
@@ -77,6 +83,8 @@ def held_for_a_person(task: Any, key: Optional[str]) -> Optional[str]:
     from services.ticket_numbers import ticket_label
 
     label = ticket_label(task, capital=True)
+    if task.status in CLOSING:
+        return REOPENING.format(label=label)
     stop = operator_stop(task)
     if stop is not None and stop.get(STOP_BY) != key:
         return STOPPED.format(label=label)
@@ -91,10 +99,11 @@ def held_for_a_person(task: Any, key: Optional[str]) -> Optional[str]:
 
 def move_refusal(task: Any, new_status: Any, key: Optional[str]) -> Optional[str]:
     """Why a key does not move ``task`` to ``new_status``; None when the move is the key's (the board's own
-    rules still apply after it)."""
+    rules still apply after it). A move to the status a card already has is judged as any other: stopping a
+    card that waits for a person again would put the key's name on the wait."""
     from services.ticket_numbers import ticket_label
 
-    if not isinstance(new_status, str) or new_status == task.status or new_status in CLOSING:
+    if not isinstance(new_status, str) or new_status in CLOSING:
         return None
     if new_status == DONE:
         return DONE_IS_A_PERSONS.format(label=ticket_label(task, capital=True))
@@ -263,7 +272,7 @@ async def _edited_with_the_keys_note(update: Handler, db: Session, workspace_id:
     return {**kept, "success": True, "task_id": out.get("task_id") or task_id, "updated": updated}
 
 
-__all__ = ["ACCEPTED", "DONE_IS_A_PERSONS", "IN_REVIEW", "NO_LESS_REVIEW", "NO_REBRIEF", "NO_SEND_BACK", "STOPPED",
+__all__ = ["ACCEPTED", "DONE_IS_A_PERSONS", "IN_REVIEW", "NO_LESS_REVIEW", "NO_REBRIEF", "NO_SEND_BACK", "REOPENING", "STOPPED",
            "WAITS", "a_keys_assignment", "a_keys_edit", "a_keys_move", "card_named", "edit_refusal",
            "held_for_a_person", "move_refusal", "moves_refusal", "said_status", "the_key", "who_changes",
            "write_the_keys_note"]

@@ -34,6 +34,7 @@ from modules.tools.discovery.key_ticket_changes import (
     NO_LESS_REVIEW,
     NO_REBRIEF,
     NO_SEND_BACK,
+    REOPENING,
     STOPPED,
     WAITS,
 )
@@ -231,6 +232,9 @@ REFUSED = [
     ("platform_update_task_status", {"task_id": "#0043", "status": "assigned"}, 43, ACCEPTED),
     ("platform_update_task_status", {"task_id": "#0044", "status": "assigned"}, 44, WAITS),
     ("platform_update_task_status", {"task_id": "#0046", "status": "in_progress"}, 46, STOPPED),
+    # Stopping a card that already waits would put the key's name on the wait: refused, the hold as it was.
+    ("platform_update_task_status", {"task_id": "#0044", "status": "blocked", "blocked_reason": "Mine"}, 44, WAITS),
+    ("platform_update_task_status", {"task_id": "#0046", "status": "blocked", "blocked_reason": "Mine"}, 46, STOPPED),
 ]
 
 
@@ -270,6 +274,32 @@ def test_a_key_moves_on_a_card_it_stopped_itself(board, new_session, monkeypatch
     moved = _ok(board, "platform_update_task_status", {"task_id": "#0045", "status": "assigned"})
     assert moved["status"] == "assigned"
     assert "operator_stop" not in (_row(new_session, board["ws"], 45)["runtime_ref"] or {})
+
+
+REOPENED = [
+    ("platform_update_task_status", {"status": "assigned"}),
+    ("platform_update_task_status", {"status": "in_progress"}),
+    ("platform_update_task_status", {"status": "blocked", "blocked_reason": "Hold"}),
+    ("platform_update_task", {"status": "inbox"}),
+    ("platform_assign_task", {"agent_name": "Writer"}),
+    ("platform_update_task", {"agent_name": "Writer"}),
+]
+
+
+@pytest.mark.parametrize("seq,closing", [(42, "cancelled"), (43, "closed"), (44, "cancelled"), (46, "cancelled"),
+                                         (45, "cancelled")])
+def test_a_key_never_reopens_a_card_that_is_cancelled_or_closed(board, new_session, seq, closing):
+    """A cancel is no way round a wait: a card in Review, Done, waiting or stopped by someone else, once a
+    key cancels or closes it, stays so for every key (a card the key cancelled itself included)."""
+    ref = f"#{seq:04d}"
+    _ok(board, "platform_update_task_status", {"task_id": ref, "status": closing})
+    before = dict(_row(new_session, board["ws"], seq))
+    assert before["status"] == closing
+    for action, params in REOPENED:
+        reply = _run(board, action, {"task_id": ref, **params})
+        assert reply["isError"] is True, (action, params)
+        assert REOPENING.format(label=f"Ticket #{seq:04d}") in tool_text(reply), (action, params)
+    assert dict(_row(new_session, board["ws"], seq)) == before
 
 
 READ_KEY_CALLS = [
