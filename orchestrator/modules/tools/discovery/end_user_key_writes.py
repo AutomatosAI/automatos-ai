@@ -20,8 +20,11 @@ A key holding ``memory:write`` records an end user's consent and stores, deletes
   private to no one but them). A store that cannot be read refuses with ``RULE_UNREAD``, and nobody is asked.
   An end user whose erase has already started may be asked about again: the erase finishes it. The handler
   holds the same rule again on the run after the yes (the service checks it).
-- **The card names what will go** (``card_targets``): for a delete, the fact's text (cut to the card's length)
-  and its end user; for an erase, the end user and how many of their conversations go with them.
+- **The card names what will go** (``card_targets``), on every turn: for a delete, the fact's text (cut to the
+  card's length) and its end user; for an erase, the end user and how many of their conversations go with them.
+  On a turn ``key_rule`` did not read the fact for (a person's chat), the card reads it itself, from the end
+  user's own memory in this workspace and only when this turn may read it (``readable``); a read that fails
+  names the ids alone.
 
 Every other turn records nothing as a key's.
 """
@@ -98,6 +101,10 @@ def key_store_refusal(params: Dict[str, Any]) -> Optional[str]:
     return NO_AUDIENCE if metadata.get(AUDIENCE) is not None else None
 
 
+def _text_of(fact: Dict[str, Any]) -> str:
+    return str(fact.get("memory") or fact.get("content") or "")
+
+
 async def _delete_refusal(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Optional[str]:
     """Why a key's delete is refused before the ask (the service's sentences), else None; keeps the fact's text
     for the card."""
@@ -118,7 +125,7 @@ async def _delete_refusal(db: Any, workspace_id: Any, params: Dict[str, Any]) ->
                                           service.namespace(workspace_id, end_user_id), memory_id)
     if fact is None:
         return service.NOT_THIS_KEYS
-    _fact_read_for_the_card.set((end_user_id, memory_id, str(fact.get("memory") or fact.get("content") or "")))
+    _fact_read_for_the_card.set((end_user_id, memory_id, _text_of(fact)))
     return None
 
 
@@ -150,12 +157,37 @@ async def key_rule(db: Any, workspace_id: Any, action: str, params: Dict[str, An
     return _failed(said) if said else None
 
 
-def _fact_target(params: Dict[str, Any]) -> List[Any]:
+def _fact_read_here(workspace_id: Any, end_user_id: str, memory_id: str) -> Optional[str]:
+    """The text of the fact a card names when ``key_rule`` did not read it on this call: read from the end user's
+    own namespace in this workspace, on the event loop (the gate runs in a route's threadpool thread), and given
+    only when this turn may read it (``readable``). None when there is no such fact, or when it cannot be read
+    (logged: the card names the ids alone)."""
+    from anyio import from_thread
+
+    from modules.memory.durable_store import _is_point_id
+    from services import end_user_memory as service
+
+    if not _is_point_id(memory_id):
+        return None
+    try:
+        row = from_thread.run(service.memory_service()._durable.get_one, memory_id,
+                              service.namespace(workspace_id, end_user_id))
+    except Exception:  # noqa: BLE001 — logged; the card names the fact's id and end user alone
+        logger.exception("[end-users] the fact a delete card names could not be read")
+        return None
+    shown = service.readable([row], _server_key_turn()) if row else []
+    return _text_of(shown[0]) if shown else None
+
+
+def _fact_target(workspace_id: Any, params: Dict[str, Any]) -> List[Any]:
     from modules.tools.execution.subject_targets import NAME_CHARS, Target
 
     end_user_id, memory_id = params.get(END_USER_ID), str(params.get(MEMORY_ID) or "")
     read = _fact_read_for_the_card.get()
-    text = read[2] if read and read[:2] == (end_user_id, memory_id) else None
+    if read and read[:2] == (end_user_id, memory_id):
+        text = read[2]
+    else:
+        text = _fact_read_here(workspace_id, end_user_id, memory_id)
     return [Target(MEMORY_ID, memory_id, FACT_NOUN, (text or "")[:NAME_CHARS] or None,
                    f"a memory of end user {end_user_id}")]
 
@@ -177,7 +209,7 @@ def card_targets(db: Any, workspace_id: Any, params: Any, action: Optional[str])
     if action not in (DELETE, ERASE) or not isinstance(params, dict) or end_user_id_refusal(params):
         return []
     try:
-        return _fact_target(params) if action == DELETE else _erase_target(db, workspace_id, params)
+        return _fact_target(workspace_id, params) if action == DELETE else _erase_target(db, workspace_id, params)
     except Exception:  # noqa: BLE001 — logged; the card names the call's own parameters instead
         logger.exception("[end-users] what a %s card names could not be looked up", action)
         return []
