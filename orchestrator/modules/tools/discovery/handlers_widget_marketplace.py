@@ -19,9 +19,8 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery import read_bounds as bounds
-from modules.tools.discovery.widget_marketplace_key_view import (REVIEW_NEVER, WIDGETS_UNREAD,
-                                                                 installation_as_a_key_reads,
-                                                                 summary_as_a_key_reads, widget_as_a_key_reads,
+from modules.tools.discovery.widget_marketplace_key_view import (REVIEW_NEVER, WIDGETS_UNREAD, browse_as_a_key_reads,
+                                                                 installed_as_a_key_reads, widget_as_a_key_reads,
                                                                  without)
 from services import widget_marketplace_reads as reads
 
@@ -69,11 +68,9 @@ async def browse_widget_marketplace(db: Session, workspace_id: UUID, params: Dic
     except Exception:
         logger.exception("[widget-marketplace] browsing the published widgets failed")
         return _refused(WIDGETS_UNREAD)
-    widgets = jsonable_encoder(rows)
-    if on_a_keys_turn:
-        widgets = [summary_as_a_key_reads(widget) for widget in widgets]
-    return {"success": True, "widgets": widgets, "total": total, "page": values["page"],
-            "page_size": values["page_size"]}
+    answer = {"success": True, "widgets": jsonable_encoder(rows), "total": total, "page": values["page"],
+              "page_size": values["page_size"]}
+    return browse_as_a_key_reads(answer) if on_a_keys_turn else answer
 
 
 def _widget_id(params: Dict[str, Any]) -> UUID:
@@ -149,9 +146,8 @@ async def list_workspace_widgets(db: Session, workspace_id: UUID, params: Dict[s
     except Exception:
         logger.exception("[widget-marketplace] listing workspace %s's widgets failed", workspace_id)
         return _refused(WIDGETS_UNREAD)
-    if on_a_keys_turn:
-        rows = [installation_as_a_key_reads(row) for row in rows]
-    return {"success": True, "widgets": rows, "count": len(rows)}
+    answer = {"success": True, "widgets": rows, "count": len(rows)}
+    return installed_as_a_key_reads(answer) if on_a_keys_turn else answer
 
 
 __all__ = ["NOT_A_WIDGET_ID", "WIDGET_NOT_FOUND", "browse_widget_marketplace", "get_marketplace_widget",

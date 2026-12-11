@@ -4,10 +4,11 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
 for every other turn:
 
 - marketplace:read: platform_browse_widget_marketplace gives the published widgets only, searched and sorted as
-  asked, with the total over what matches, and never who made a widget (its developer's account id and name);
+  asked, with the total over what matches, and never who made a widget (its developer's account id and name); the
+  descriptions the developer wrote come in one block inside the outside-text mark, by widget id;
   platform_get_marketplace_widget gives one published widget whole and, asked, a page of its published reviews:
   each review's row without its writer's account id, and the reviews' titles and texts inside the outside-text
-  mark; an unpublished widget answers as not found; a widget id that is no UUID, and a page past its bound, are
+  mark, as is each text the widget's developer wrote; an unpublished widget answers as not found; a widget id that is no UUID, and a page past its bound, are
   refused in their own sentences before anything is read;
 - workspace:read: platform_list_workspace_widgets lists the key's own workspace's live installations, never
   another workspace's or an uninstalled one, without who installed each or the workspace's id;
@@ -30,7 +31,7 @@ from sqlalchemy import text
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery.handlers_widget_marketplace import NOT_A_WIDGET_ID, WIDGET_NOT_FOUND
 from modules.tools.discovery.read_bounds import NOT_WHOLE
-from modules.tools.discovery.widget_marketplace_key_view import REVIEW_WORDS
+from modules.tools.discovery.widget_marketplace_key_view import REVIEW_WORDS, WIDGET_WORDS
 from modules.tools.untrusted_output import BEGIN_MARKER, END_MARKER
 from tests.helpers_prd299 import call_tool, make_workspace, mint_server_key, route_client, tool_json, tool_text
 from tests.helpers_prd299_w3_catalogue import sweep
@@ -43,6 +44,7 @@ BROWSE, GET, INSTALLED = ("platform_browse_widget_marketplace", "platform_get_ma
                           "platform_list_workspace_widgets")
 TABLES = ("tool_execution_logs", "widget_installations", "sdk_api_keys")
 DEVELOPER = "Dana Developer"
+DESCRIPTION = "A checkout widget."
 REVIEW_TEXT = "Works well on the checkout page."
 
 
@@ -69,9 +71,9 @@ def _widget(s, tag, suffix, status, installs, developer):
     return s.execute(text(
         "INSERT INTO marketplace_widgets (id, name, display_name, description, developer_id, developer_name, "
         "version, readme, status, install_count, categories, published_at) VALUES (gen_random_uuid(), :n, :d, "
-        "'A checkout widget.', :dev, :devname, '1.0.0', 'Read me.', :st, :i, ARRAY['commerce'], now()) "
+        ":about, :dev, :devname, '1.0.0', 'Read me.', :st, :i, ARRAY['commerce'], now()) "
         "RETURNING id"), {"n": f"prd299w-{tag}-{suffix}", "d": f"Widget {tag} {suffix}", "dev": developer,
-                          "devname": DEVELOPER, "st": status, "i": installs}).scalar()
+                          "devname": DEVELOPER, "st": status, "i": installs, "about": DESCRIPTION}).scalar()
 
 
 def _install(s, ws, widget, person, uninstalled=False):
@@ -147,8 +149,11 @@ def test_a_key_browses_the_published_widgets_most_installed_first_and_never_who_
     assert [widget["id"] for widget in answer["widgets"]] == [market.widgets["more"], market.widgets["less"]]
     assert (answer["total"], answer["page"], answer["page_size"]) == (2, 1, 20)
     for widget in answer["widgets"]:
-        assert "developer_id" not in widget and "developer_name" not in widget
+        assert "developer_id" not in widget and "developer_name" not in widget and "description" not in widget
         assert widget["status"] == "published" and widget["categories"] == ["commerce"]
+    words = answer[WIDGET_WORDS]
+    assert words.startswith(BEGIN_MARKER) and words.endswith(END_MARKER) and DESCRIPTION in words
+    assert market.widgets["more"] in words and market.widgets["less"] in words
     assert DEVELOPER not in tool_text(call_tool(market.client, key, BROWSE, {"search": f"prd299w-{market.tag}"}))
 
 
@@ -176,6 +181,7 @@ def test_off_a_keys_turn_the_browse_names_the_developer_as_rest_does(market):
 
     answer = _direct(market, browse_widget_marketplace, {"search": f"prd299w-{market.tag}"})
     assert {widget["developer_name"] for widget in answer["widgets"]} == {DEVELOPER}
+    assert {widget["description"] for widget in answer["widgets"]} == {DESCRIPTION} and WIDGET_WORDS not in answer
     assert {widget["developer_id"] for widget in answer["widgets"]} == {str(market.people["dev"])}
 
 
@@ -186,7 +192,10 @@ def test_a_key_reads_a_published_widget_with_its_reviews_marked_as_outside_text(
     key = mint_server_key(market.new_session, market.ws, MARKET)["key"]
     reply = call_tool(market.client, key, GET, {"widget_id": market.widgets["less"], "include_reviews": True})
     answer = _answer(reply)
-    assert answer["widget"]["id"] == market.widgets["less"] and answer["widget"]["readme"] == "Read me."
+    assert answer["widget"]["id"] == market.widgets["less"]
+    for name, written in (("readme", "Read me."), ("description", DESCRIPTION)):
+        shown = answer["widget"][name]
+        assert shown.startswith(BEGIN_MARKER) and written in shown and shown.endswith(END_MARKER), name
     assert "developer_id" not in answer["widget"] and "developer_name" not in answer["widget"]
     assert answer["reviews_total"] == 1 and answer["reviews"][0]["rating"] == 5
     assert answer["reviews"][0]["is_verified_purchase"] is True
@@ -220,7 +229,7 @@ def test_off_a_keys_turn_the_widget_names_its_developer_and_never_the_reviewer(m
     from modules.tools.discovery.handlers_widget_marketplace import get_marketplace_widget
 
     answer = _direct(market, get_marketplace_widget, {"widget_id": market.widgets["less"], "include_reviews": True})
-    assert answer["widget"]["developer_name"] == DEVELOPER
+    assert answer["widget"]["developer_name"] == DEVELOPER and answer["widget"]["readme"] == "Read me."
     assert answer["reviews"][0]["body"] == REVIEW_TEXT and "user_id" not in answer["reviews"][0]
     assert REVIEW_WORDS not in answer
 
@@ -237,6 +246,8 @@ def test_a_key_lists_its_own_workspaces_live_widgets_without_who_installed_them(
     assert set(row) == {"id", "widget_id", "installed_at", "last_used_at", "use_count", "widget"}
     assert row["use_count"] == 3 and row["widget"]["name"] == f"prd299w-{market.tag}-less"
     assert "developer_name" not in row["widget"] and market.ws not in tool_text(reply)
+    assert "description" not in row["widget"] and DESCRIPTION in answer[WIDGET_WORDS]
+    assert answer[WIDGET_WORDS].startswith(BEGIN_MARKER) and answer[WIDGET_WORDS].endswith(END_MARKER)
 
 
 def test_off_a_keys_turn_the_installed_widgets_name_who_installed_them(market):
