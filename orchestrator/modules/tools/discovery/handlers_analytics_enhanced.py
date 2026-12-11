@@ -1,14 +1,24 @@
 """Enhanced analytics handlers — dashboard metrics & performance analytics for agents."""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict
 from uuid import UUID
 
 from sqlalchemy import func, and_, extract, cast, Date
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.read_bounds import LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX, bounded_whole_number
+
 logger = logging.getLogger(__name__)
+
+# What a caller is told when a read fails; the detail goes to the log.
+ANALYTICS_READ_FAILED = "These figures could not be read just now. Try again shortly."
+
+
+def _utc_now() -> datetime:
+    """Now, in the clock the time columns are stored in: UTC, without a zone (``DateTime`` columns)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 async def get_success_rate(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -27,7 +37,7 @@ async def get_success_rate(db: Session, workspace_id: UUID, params: Dict[str, An
 
         success_rate = round((successful / total * 100) if total > 0 else 0, 1)
 
-        week_ago = datetime.now() - timedelta(days=7)
+        week_ago = _utc_now() - timedelta(days=7)
         week_total = db.query(func.count(WorkflowExecution.id)).filter(
             WorkflowExecution.workspace_id == workspace_id,
             WorkflowExecution.started_at >= week_ago,
@@ -50,7 +60,7 @@ async def get_success_rate(db: Session, workspace_id: UUID, params: Dict[str, An
         }
     except Exception as e:
         logger.error("get_success_rate failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
 async def get_completion_time(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -72,7 +82,7 @@ async def get_completion_time(db: Session, workspace_id: UUID, params: Dict[str,
 
         avg_minutes = round(float(avg_seconds) / 60, 1)
 
-        day_ago = datetime.now() - timedelta(hours=24)
+        day_ago = _utc_now() - timedelta(hours=24)
         daily_avg_seconds = db.query(
             func.avg(
                 extract("epoch", WorkflowExecution.completed_at)
@@ -97,7 +107,7 @@ async def get_completion_time(db: Session, workspace_id: UUID, params: Dict[str,
         }
     except Exception as e:
         logger.error("get_completion_time failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
 async def get_error_rates(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -105,8 +115,8 @@ async def get_error_rates(db: Session, workspace_id: UUID, params: Dict[str, Any
     from core.models import Agent, WorkflowExecution
 
     try:
-        days = params.get("days", 30)
-        since = datetime.now() - timedelta(days=days)
+        days = bounded_whole_number(params.get("days"), LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX)
+        since = _utc_now() - timedelta(days=days)
 
         rows = (
             db.query(
@@ -138,7 +148,7 @@ async def get_error_rates(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": True, "period_days": days, "error_rates": error_rates}
     except Exception as e:
         logger.error("get_error_rates failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
 async def get_queue_depth(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -154,7 +164,7 @@ async def get_queue_depth(db: Session, workspace_id: UUID, params: Dict[str, Any
         high_priority = db.query(func.count(WorkflowExecution.id)).filter(
             WorkflowExecution.workspace_id == workspace_id,
             WorkflowExecution.status.in_(["pending", "queued"]),
-            WorkflowExecution.started_at >= datetime.now() - timedelta(hours=1),
+            WorkflowExecution.started_at >= _utc_now() - timedelta(hours=1),
         ).scalar() or 0
 
         return {
@@ -166,7 +176,7 @@ async def get_queue_depth(db: Session, workspace_id: UUID, params: Dict[str, Any
         }
     except Exception as e:
         logger.error("get_queue_depth failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
 async def get_efficiency_score(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -184,7 +194,7 @@ async def get_efficiency_score(db: Session, workspace_id: UUID, params: Dict[str
         agent_efficiency = (active_agents / total_agents * 100) if total_agents > 0 else 0
 
         # Workflow completion efficiency (24h)
-        day_ago = datetime.now() - timedelta(hours=24)
+        day_ago = _utc_now() - timedelta(hours=24)
         recent = db.query(func.count(WorkflowExecution.id)).filter(
             WorkflowExecution.workspace_id == workspace_id,
             WorkflowExecution.started_at >= day_ago,
@@ -220,7 +230,7 @@ async def get_efficiency_score(db: Session, workspace_id: UUID, params: Dict[str
         }
     except Exception as e:
         logger.error("get_efficiency_score failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
 async def get_cost_per_execution(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -228,8 +238,8 @@ async def get_cost_per_execution(db: Session, workspace_id: UUID, params: Dict[s
     from core.models.core import LLMUsage
 
     try:
-        days = params.get("days", 30)
-        since = datetime.now() - timedelta(days=days)
+        days = bounded_whole_number(params.get("days"), LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX)
+        since = _utc_now() - timedelta(days=days)
 
         rows = (
             db.query(
@@ -277,7 +287,7 @@ async def get_cost_per_execution(db: Session, workspace_id: UUID, params: Dict[s
         }
     except Exception as e:
         logger.error("get_cost_per_execution failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
 async def get_peak_hours(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -285,8 +295,8 @@ async def get_peak_hours(db: Session, workspace_id: UUID, params: Dict[str, Any]
     from core.models.core import LLMUsage
 
     try:
-        days = params.get("days", 30)
-        since = datetime.now() - timedelta(days=days)
+        days = bounded_whole_number(params.get("days"), LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX)
+        since = _utc_now() - timedelta(days=days)
 
         rows = (
             db.query(
@@ -329,7 +339,7 @@ async def get_peak_hours(db: Session, workspace_id: UUID, params: Dict[str, Any]
         }
     except Exception as e:
         logger.error("get_peak_hours failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
 async def get_bottlenecks(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -340,7 +350,7 @@ async def get_bottlenecks(db: Session, workspace_id: UUID, params: Dict[str, Any
         bottlenecks = []
 
         # Check for high failure rate (DB-based, not psutil — runs on Railway)
-        day_ago = datetime.now() - timedelta(hours=24)
+        day_ago = _utc_now() - timedelta(hours=24)
         recent_total = db.query(func.count(WorkflowExecution.id)).filter(
             WorkflowExecution.workspace_id == workspace_id,
             WorkflowExecution.started_at >= day_ago,
@@ -416,11 +426,11 @@ async def get_bottlenecks(db: Session, workspace_id: UUID, params: Dict[str, Any
             "bottlenecks_detected": len(bottlenecks),
             "bottlenecks": bottlenecks,
             "overall_health": health,
-            "last_check": datetime.now().isoformat(),
+            "last_check": _utc_now().isoformat(),
         }
     except Exception as e:
         logger.error("get_bottlenecks failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
 async def get_predictive_alerts(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -452,7 +462,7 @@ async def get_predictive_alerts(db: Session, workspace_id: UUID, params: Dict[st
             })
 
         # API rate trend
-        last_hour = datetime.now() - timedelta(hours=1)
+        last_hour = _utc_now() - timedelta(hours=1)
         hourly_requests = db.query(func.count(LLMUsage.id)).filter(
             LLMUsage.workspace_id == workspace_id,
             LLMUsage.created_at >= last_hour,
@@ -469,8 +479,8 @@ async def get_predictive_alerts(db: Session, workspace_id: UUID, params: Dict[st
             })
 
         # Cost trend alert — compare last 7d vs prior 7d
-        seven_days = datetime.now() - timedelta(days=7)
-        fourteen_days = datetime.now() - timedelta(days=14)
+        seven_days = _utc_now() - timedelta(days=7)
+        fourteen_days = _utc_now() - timedelta(days=14)
 
         recent_cost = float(
             db.query(func.sum(LLMUsage.total_cost)).filter(
@@ -509,74 +519,78 @@ async def get_predictive_alerts(db: Session, workspace_id: UUID, params: Dict[st
         }
     except Exception as e:
         logger.error("get_predictive_alerts failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
+
+
+# platform_get_agent_ranking: what it ranks by, and how many agents it lists.
+RANKING_METRICS = ("performance_score", "success_rate", "avg_response_time", "tasks_completed")
+RANKING_LIMIT_DEFAULT = 20
+RANKING_LIMIT_MAX = 100
+UNKNOWN_RANKING_METRIC = f"metric must be one of: {', '.join(RANKING_METRICS)}."
+
+
+def _ranking_rows(db: Session, workspace_id: UUID) -> list:
+    """Each active agent of the workspace with its runs' count, completed count and average run time,
+    in one grouped query (an agent with no runs has a count of 0)."""
+    from core.models import Agent, WorkflowExecution
+
+    completed = WorkflowExecution.status == "completed"
+    run_seconds = extract("epoch", WorkflowExecution.completed_at) - extract("epoch", WorkflowExecution.started_at)
+    return (
+        db.query(
+            Agent.id, Agent.name, Agent.agent_type,
+            func.count(WorkflowExecution.id).label("total"),
+            func.count(WorkflowExecution.id).filter(completed).label("successful"),
+            func.avg(run_seconds).filter(and_(
+                completed, WorkflowExecution.completed_at.isnot(None), WorkflowExecution.started_at.isnot(None),
+            )).label("avg_sec"),
+        )
+        .outerjoin(WorkflowExecution, and_(
+            WorkflowExecution.agent_id == Agent.id, WorkflowExecution.workspace_id == workspace_id,
+        ))
+        .filter(Agent.workspace_id == workspace_id, Agent.status == "active")
+        .group_by(Agent.id, Agent.name, Agent.agent_type)
+        .all()
+    )
+
+
+def _ranking_entry(row: Any) -> Dict[str, Any]:
+    """One agent's figures and composite score, from its row of ``_ranking_rows``."""
+    total = row.total or 0
+    successful = row.successful or 0
+    success_rate = round((successful / total * 100) if total > 0 else 0, 1)
+    avg_response_time = round(float(row.avg_sec or 0), 2)
+    speed_score = max(0, 100 - avg_response_time * 10)
+    volume_score = min(100, total / 5) if total > 0 else 0
+    score = round(success_rate * 0.5 + speed_score * 0.3 + volume_score * 0.2, 1)
+    return {
+        "agent_id": row.id,
+        "name": row.name,
+        "agent_type": row.agent_type,
+        "performance_score": score,
+        "success_rate": success_rate,
+        "avg_response_time": avg_response_time,
+        "tasks_completed": total,
+        "rank": 0,
+    }
 
 
 async def get_agent_ranking(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Agent performance ranking — composite score."""
-    from core.models import Agent, WorkflowExecution
+    metric = params.get("metric") or "performance_score"
+    if metric not in RANKING_METRICS:
+        return {"success": False, "error": UNKNOWN_RANKING_METRIC}
+    limit = bounded_whole_number(params.get("limit"), RANKING_LIMIT_DEFAULT, RANKING_LIMIT_MAX)
 
     try:
-        metric = params.get("metric", "performance_score")
-        limit = params.get("limit", 20)
-
-        agents = db.query(Agent).filter(
-            Agent.workspace_id == workspace_id,
-            Agent.status == "active",
-        ).all()
-
-        rankings = []
-        for agent in agents:
-            total = db.query(func.count(WorkflowExecution.id)).filter(
-                WorkflowExecution.agent_id == agent.id,
-                WorkflowExecution.workspace_id == workspace_id,
-            ).scalar() or 0
-
-            successful = db.query(func.count(WorkflowExecution.id)).filter(
-                WorkflowExecution.agent_id == agent.id,
-                WorkflowExecution.workspace_id == workspace_id,
-                WorkflowExecution.status == "completed",
-            ).scalar() or 0
-
-            success_rate = round((successful / total * 100) if total > 0 else 0, 1)
-
-            avg_sec = db.query(
-                func.avg(
-                    extract("epoch", WorkflowExecution.completed_at)
-                    - extract("epoch", WorkflowExecution.started_at)
-                )
-            ).filter(
-                WorkflowExecution.agent_id == agent.id,
-                WorkflowExecution.workspace_id == workspace_id,
-                WorkflowExecution.status == "completed",
-                WorkflowExecution.completed_at.isnot(None),
-                WorkflowExecution.started_at.isnot(None),
-            ).scalar() or 0
-
-            avg_response_time = round(float(avg_sec), 2)
-            speed_score = max(0, 100 - avg_response_time * 10)
-            volume_score = min(100, total / 5) if total > 0 else 0
-            score = round(success_rate * 0.5 + speed_score * 0.3 + volume_score * 0.2, 1)
-
-            rankings.append({
-                "agent_id": agent.id,
-                "name": agent.name,
-                "agent_type": agent.agent_type,
-                "performance_score": score,
-                "success_rate": success_rate,
-                "avg_response_time": avg_response_time,
-                "tasks_completed": total,
-                "rank": 0,
-            })
-
-        rankings.sort(key=lambda x: x[metric] if metric in x else x["performance_score"], reverse=True)
-        for i, entry in enumerate(rankings):
-            entry["rank"] = i + 1
+        entries = [_ranking_entry(row) for row in _ranking_rows(db, workspace_id)]
+        ordered = sorted(entries, key=lambda x: x[metric], reverse=True)
+        rankings = [{**entry, "rank": i + 1} for i, entry in enumerate(ordered)]
 
         return {
             "success": True,
             "agent_rankings": rankings[:limit],
-            "total_agents": len(agents),
+            "total_agents": len(rankings),
             "top_performer": rankings[0] if rankings else None,
             "average_score": round(
                 sum(a["performance_score"] for a in rankings) / len(rankings), 1
@@ -585,7 +599,7 @@ async def get_agent_ranking(db: Session, workspace_id: UUID, params: Dict[str, A
         }
     except Exception as e:
         logger.error("get_agent_ranking failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
 async def get_sla_compliance(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -593,8 +607,8 @@ async def get_sla_compliance(db: Session, workspace_id: UUID, params: Dict[str, 
     from core.models import WorkflowExecution
 
     try:
-        days = params.get("days", 30)
-        since = datetime.now() - timedelta(days=days)
+        days = bounded_whole_number(params.get("days"), LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX)
+        since = _utc_now() - timedelta(days=days)
 
         total = db.query(func.count(WorkflowExecution.id)).filter(
             WorkflowExecution.workspace_id == workspace_id,
@@ -674,4 +688,4 @@ async def get_sla_compliance(db: Session, workspace_id: UUID, params: Dict[str, 
         }
     except Exception as e:
         logger.error("get_sla_compliance failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": ANALYTICS_READ_FAILED}

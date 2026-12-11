@@ -6,6 +6,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.read_bounds import bounded_whole_number
+
 logger = logging.getLogger(__name__)
 
 
@@ -27,7 +29,7 @@ async def get_activity_feed(db: Session, workspace_id: UUID, params: Dict[str, A
     period = params.get("period", "7d")
     type_csv = params.get("type", "")
     types = [t.strip() for t in type_csv.split(",") if t.strip()] if type_csv else None
-    limit = min(params.get("limit", 20), 50)
+    limit = bounded_whole_number(params.get("limit"), 20, 50)
 
     service = ActivityService(db, workspace_id)
     feed = service.get_feed(types=types, period=period, limit=limit, reader_id=_reader(params))

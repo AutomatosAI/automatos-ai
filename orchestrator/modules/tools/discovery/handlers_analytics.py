@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.board_waiting import failed_cards, with_whats_waiting
+from modules.tools.discovery.read_bounds import LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX, bounded_whole_number
 from services.ticket_refs import by_ticket_number
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 async def get_llm_usage(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     from core.models.core import LLMUsage
 
-    days = params.get("days", 30)
+    days = bounded_whole_number(params.get("days"), LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX)
     since = datetime.now(timezone.utc) - timedelta(days=days)
 
     rows = (
@@ -103,7 +104,7 @@ async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, 
     from core.llm.usage_tracker import TIER_SUBSCRIPTION
     from core.models.core import LLMUsage
 
-    days = params.get("days", 30)
+    days = bounded_whole_number(params.get("days"), LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX)
     group_by = params.get("group_by", "model")
     since = datetime.now(timezone.utc) - timedelta(days=days)
     group_col = _cost_group_column(group_by)
@@ -139,9 +140,15 @@ async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, 
 
 
 async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Get workspace usage stats -- LLM usage, top models, top agents."""
+    """Get workspace usage stats -- LLM usage, top models, top agents.
+
+    The document count is narrowed in a room's turn only: there it counts the documents no team limits
+    and no person keeps. Every other turn, a server key's included (this handler is given no caller
+    context), counts every document in the workspace.
+    """
     from core.models.core import LLMUsage
     from core.models import Agent, Document
+    from services.document_key_access import reachable_by
 
     period = params.get("period", "7d")
     days = {"today": 1, "7d": 7, "30d": 30}.get(period, 7)
@@ -196,17 +203,16 @@ async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any
         .all()
     )
 
-    # Resource counts
+    # Resource counts. In a room's turn only, the documents a team limits or a person keeps are not
+    # counted (see the docstring).
     agent_count = (
         db.query(func.count(Agent.id))
         .filter(Agent.workspace_id == workspace_id, Agent.status == "active")
         .scalar()
     ) or 0
-    doc_count = (
-        db.query(func.count(Document.id))
-        .filter(Document.workspace_id == workspace_id)
-        .scalar()
-    ) or 0
+    doc_count = reachable_by(
+        db.query(func.count(Document.id)).filter(Document.workspace_id == workspace_id), None,
+    ).scalar() or 0
 
     return {
         "success": True,
