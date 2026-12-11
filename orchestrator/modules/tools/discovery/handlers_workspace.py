@@ -162,7 +162,7 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
         }
     except Exception as e:
         logger.warning(f"[PlatformExecutor] Memory stats failed: {e}", exc_info=True)
-        return {"success": False, "error": f"Memory service error: {e}"}
+        return {"success": False, "error": "Memory service error: the stats could not be read."}
 
 
 def _roll_back(db: Session) -> None:
@@ -304,7 +304,7 @@ async def store_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         }
     except Exception as e:
         logger.warning(f"[PlatformExecutor] Memory store failed: {e}", exc_info=True)
-        return {"success": False, "error": f"Memory NOT saved — memory service error: {e}. Tell the owner it was not stored."}
+        return {"success": False, "error": "Memory NOT saved — the memory service failed. Tell the owner it was not stored."}
 
 
 @owned_by_the_driver  # PRD-256 FX-015: on the local edition the driving person is the viewer
@@ -466,7 +466,7 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
     except Exception as exc:
         db.rollback()
         logger.error("[workspace] update_workspace_settings failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": "The workspace setting could not be saved."}
 
 
 # platform_update_system_setting: a secret is never emptied through Auto (PRD-293 D32).
@@ -525,7 +525,7 @@ async def list_system_settings(db: Session, workspace_id: UUID, params: Dict[str
         return {"success": True, "settings": settings, "count": len(settings)}
     except Exception as exc:
         logger.error("[workspace] list_system_settings failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": "The system settings could not be read."}
 
 
 def _restamp_auto_models(db: Session, setting, old_value: Optional[str], old_stamp: Tuple[Any, Any]) -> Dict[str, Any]:

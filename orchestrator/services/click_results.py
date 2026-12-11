@@ -48,6 +48,7 @@ ANSWERED_RECORDED = "Question answered — answer recorded."
 NO_IDS = "done"
 NO_REASON = "no reason given"
 IDS = "ids"
+NOT_RUN = "The approved action could not be run."  # what a resume that raised stores; the detail is logged
 
 
 def executed_summary(raw: Any) -> Dict[str, Any]:
@@ -66,9 +67,11 @@ def executed_summary(raw: Any) -> Dict[str, Any]:
 
 
 def failed_summary(error: Any) -> Dict[str, Any]:
-    """The grant's ``executed_result`` for a resume that did not run: why, never a success."""
-    return {"success": False, "error": str(error)[:ERROR_CHARS], "requires_confirmation": False,
-            "executed_at": _now()}
+    """The grant's ``executed_result`` for a resume that did not run: why, never a success. A
+    reason this code wrote is kept; an exception is stored as a fixed sentence (its caller
+    logs it), never its own text."""
+    said = error[:ERROR_CHARS] if isinstance(error, str) else NOT_RUN
+    return {"success": False, "error": said, "requires_confirmation": False, "executed_at": _now()}
 
 
 def result_ids(raw: Dict[str, Any]) -> Dict[str, str]:

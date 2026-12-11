@@ -211,7 +211,7 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             cleanup_notes.append("S3 file deleted")
         except Exception as e:
             logger.warning("[PlatformExecutor] S3 cleanup failed for doc %d: %s", doc.id, e)
-            cleanup_notes.append(f"S3 cleanup failed: {e}")
+            cleanup_notes.append("S3 cleanup failed")
 
     # Phase 2: Vector embedding cleanup (non-fatal)
     try:
@@ -221,7 +221,7 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         cleanup_notes.append(f"Vector embeddings deleted ({deleted} removed)")
     except Exception as e:
         logger.warning("[PlatformExecutor] Vector cleanup failed for doc %d: %s", doc.id, e)
-        cleanup_notes.append(f"Vector cleanup failed: {e}")
+        cleanup_notes.append("Vector cleanup failed")
 
     # Phase 3: DB record (cascades to document_chunks via FK)
     db.delete(doc)
@@ -268,8 +268,9 @@ async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, 
             bucket, key = parts[0], parts[1] if len(parts) > 1 else ""
             s3 = get_s3_client()
             s3.head_object(Bucket=bucket, Key=key)
-        except Exception as e:
-            return {"success": False, "error": f"S3 file not accessible: {e}"}
+        except Exception:
+            logger.warning("[PlatformExecutor] S3 file of doc %d not accessible", doc.id, exc_info=True)
+            return {"success": False, "error": "S3 file not accessible"}
     elif file_path:
         import os
         if not os.path.exists(file_path):
@@ -317,7 +318,7 @@ async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, 
         doc.status = "failed"
         db.flush()
         logger.error("[PlatformExecutor] Reprocess failed for doc %d: %s", doc.id, e, exc_info=True)
-        return {"success": False, "error": f"Reprocessing failed: {e}"}
+        return {"success": False, "error": "Reprocessing failed."}
 
 
 _TEXT_UPLOAD_EXTENSIONS = {
@@ -457,7 +458,7 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
     except Exception as exc:
         db.rollback()
         logger.error("[PlatformExecutor] upload_document failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": "The document could not be uploaded."}
 
 
 # PRD-157 S2: document-reading tools (read_document, grep_documents) ---------
@@ -646,7 +647,7 @@ async def search_documents(db: Session, workspace_id: UUID, params: Dict[str, An
         )
     except Exception as e:  # noqa: BLE001
         logger.error("[documents] semantic search failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"document search failed: {e}"}
+        return {"success": False, "error": "document search failed"}
 
     # RAGService chunks carry `source_file` and `document_id`; the retrieval
     # SCORE lives in sources_map (a chunk's own `similarity` is the
