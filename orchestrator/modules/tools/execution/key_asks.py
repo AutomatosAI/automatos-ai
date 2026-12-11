@@ -16,6 +16,8 @@ rules that ask follows:
   and the notice show the person who decides.
 - **A cap.** A key holds at most ``MAX_PENDING_ASKS_PER_KEY`` pending asks; the next new one is refused
   and makes no grant (``refused_over_the_cap``). Asking again for a call already waiting is that same ask.
+  One key's asks are counted one at a time (``ONE_KEYS_ASKS``, a lock held to the end of the call's
+  transaction), so two of its calls at once cannot both pass a count that only one of them fits under.
 """
 from __future__ import annotations
 
@@ -27,6 +29,9 @@ from uuid import UUID
 logger = logging.getLogger(__name__)
 
 MAX_PENDING_ASKS_PER_KEY = 20
+# One key's asks, one at a time: a transaction lock named for the key, as core/jobs/queue.py takes its turn.
+ONE_KEYS_ASKS = "SELECT pg_advisory_xact_lock(hashtext(:key))"
+ASKS_LOCK_KEY = "key-asks:{principal}"
 ASKED_BY = "asked_by"
 KEY_LANE = "api_key"  # the grant's ``details.lane`` for a key's ask
 KEY_NAME_CHARS = 80
@@ -158,8 +163,11 @@ def refused_over_the_cap(db: Any, workspace_id: Any, action: str, params: Any) -
     if principal is None:
         return None
     try:
+        from sqlalchemy import text
+
         from modules.tools.execution.tool_grants import tool_call_subject_id
 
+        db.execute(text(ONE_KEYS_ASKS), {"key": ASKS_LOCK_KEY.format(principal=principal)})
         waiting = pending_subjects(db, workspace_id, principal)
         if len(waiting) < MAX_PENDING_ASKS_PER_KEY or tool_call_subject_id(workspace_id, action, params) in waiting:
             return None

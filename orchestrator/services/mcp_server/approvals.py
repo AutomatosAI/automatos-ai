@@ -5,12 +5,15 @@
   the route answers "waiting on a person", naming the approval (``waiting_on_a_person``). The answer is not
   an error, and carries none of the card's internals: no card data, no grant token, no parameters.
 - **The run.** A person decides in Studio, as today (``api/approval_grants.py``). When they grant a key's
-  approval, its resume (``runs_for_its_key``, around ``_resume_tool_call``) reads the key's row as it stands
-  now: a key that is gone, revoked, expired or inactive, that no longer holds ``mcp:connect``, or whose
-  scopes no longer open the action runs nothing, and the approval's outcome says why. Otherwise the call
-  runs on the key's turn (``runner.resume_for_key``), where the executor's gate consumes the yes under the
-  key's own card, once. The outcome lands on ``details.executed_result``, as every resumed call's does. A
-  denied, revoked or expired approval runs nothing: those routes never resume a call.
+  approval, its resume (``runs_for_its_key``, around ``_resume_tool_call``) reads the install and the key's
+  row as they stand now: with the MCP route switched off (``MCP_SERVER_ENABLED``), or for a key that is
+  gone, revoked, expired or inactive, that no longer holds ``mcp:connect``, or whose scopes no longer open
+  the action, nothing runs, and the approval's outcome says why. Otherwise the call runs on the key's turn
+  (``runner.resume_for_key``), where the executor's gate consumes the yes under the key's own card, once.
+  A call that did not succeed keeps none of its work, as on the key's own call (``_kept``): the session is
+  rolled back before the outcome is recorded. The outcome lands on ``details.executed_result``, as every
+  resumed call's does. A denied, revoked or expired approval runs nothing: those routes never resume a
+  call.
 - **No tool decides.** A key reads its approvals with ``list_approvals`` and ``get_approval``
   (``approval_reads``) and nothing else: granting, denying, answering and revoking stay a person's.
 """
@@ -32,6 +35,7 @@ WAITING = (
     "get_approval with this approval_id reads its outcome."
 )
 NOT_RAISED = "This action needs a person's approval, and the approval could not be raised. Try again later."
+ROUTE_OFF = "Nothing ran: this install's MCP route is switched off."
 KEY_GONE = "Nothing ran: the server key that asked for this no longer exists."
 KEY_OFF = "Nothing ran: the server key that asked for this was revoked, has expired or is switched off."
 NO_CONNECT = "Nothing ran: the server key that asked for this no longer holds mcp:connect."
@@ -96,22 +100,37 @@ async def resume_the_keys_call(db: Any, grant: Any, principal: str) -> None:
     from services.mcp_server.runner import resume_for_key
 
     try:
-        summary = executed_summary(await resume_for_key(db, int(grant.id), standing.caller, action, params))
+        result = await resume_for_key(db, int(grant.id), standing.caller, action, params)
+        summary = executed_summary(await _kept(db, result))
     except Exception:  # noqa: BLE001 — logged; the approval records that nothing ran
         logger.exception("[mcp-server] the resume of approval %s for %s failed", grant.id, principal)
+        await run_in_threadpool(db.rollback)
         summary = failed_summary(DID_NOT_RUN)
     grant.details = {**details, EXECUTED_RESULT: summary}
 
 
+async def _kept(db: Any, result: Any) -> Any:
+    """``result``, with the session rolled back first when the call did not succeed: the approval route
+    commits its session after the resume, and a call that failed part-way keeps none of what it wrote, as
+    on the key's own call (``runner._keeps_its_work``). The person's yes was committed before the resume."""
+    if not (isinstance(result, dict) and result.get("success") is True):
+        await run_in_threadpool(db.rollback)
+    return result
+
+
 def key_as_it_stands(db: Any, workspace_id: Any, principal: str, action: str) -> StandingKey:
     """The key that asked, read fresh from its row in ``workspace_id``: the caller its granted call runs as,
-    or why nothing runs (the checks the route's gate makes of a key, then ``mcp:connect``, then the action)."""
+    or why nothing runs (the route's own switch, the checks the route's gate makes of a key, then
+    ``mcp:connect``, then the action)."""
+    from config import config
     from core.auth.scopes import MCP_CONNECT
     from core.models.sdk_api_keys import SdkApiKey
     from core.security.server_key_scopes import server_key_may_call
     from modules.tools.execution.key_asks import key_id_of
     from services.mcp_server.caller import KeyCaller
 
+    if not config.MCP_SERVER_ENABLED:
+        return StandingKey(None, ROUTE_OFF)
     key_id = key_id_of(principal)
     row = None if key_id is None else (
         db.query(SdkApiKey).filter(SdkApiKey.id == key_id, SdkApiKey.workspace_id == workspace_id).first())

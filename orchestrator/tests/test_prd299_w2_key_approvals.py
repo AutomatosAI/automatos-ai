@@ -5,12 +5,15 @@ Through POST /api/v1/mcp with real keys, and the approval route's own function f
 - a delete called by a key holding documents:write does not run: the document is still there, the answer is
   not an error and names a pending approval, and one pending grant names the key; the same in a workspace
   dialled to full autonomy;
-- the same call again is the same approval; a key's 21st distinct pending ask is refused and makes none;
+- the same call again is the same approval; a key's 21st distinct pending ask is refused and makes none,
+  and one key's asks are counted one at a time;
 - a write on WAITS_FOR_A_PERSON (platform_schedule_playbook) waits the same way, and on an agent's lane it
   is not changed: no card, and the dial still skips a delete's card there;
 - granted, the delete runs once, as the key (the tool log's source and key), the outcome is on the grant,
   and a second resume runs nothing;
-- granted after the key was revoked, or after it lost documents:write, nothing runs and the outcome says why;
+- granted after the key was revoked, after it lost documents:write or with the MCP route switched off,
+  nothing runs and the outcome says why; an approved call that does not succeed keeps none of its work;
+- deciding a key's card stores no memory in the owner's name;
 - a person's yes to the same call does not open the key's, and one key's approval does not open another's;
 - a widget key's turn is unchanged.
 
@@ -21,6 +24,7 @@ row (each its own store, not the code under test).
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -31,7 +35,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from modules.tools.execution.key_asks import MAX_PENDING_ASKS_PER_KEY, OVER_THE_CAP
-from services.mcp_server.approvals import KEY_OFF, NOT_OPENED, WAITING
+from services.mcp_server.approvals import DID_NOT_RUN, KEY_OFF, NOT_OPENED, ROUTE_OFF, WAITING
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, \
     tool_text
 
@@ -217,6 +221,30 @@ def test_a_keys_asks_are_capped_and_the_next_new_one_makes_no_grant(shop):
     assert _documents(shop) == 2
 
 
+def test_one_keys_asks_are_counted_one_at_a_time(shop):
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.execution import key_asks
+
+    key, params = _key(shop), {"document_id": 1}
+    first, second, counted = shop.new_session(), shop.new_session(), threading.Event()
+
+    def count_again():
+        with turn_surface(SERVER_KEY, WRITER, key=key.principal):
+            key_asks.refused_over_the_cap(second, shop.ws, DELETE, params)
+        counted.set()
+
+    try:
+        with turn_surface(SERVER_KEY, WRITER, key=key.principal):
+            assert key_asks.refused_over_the_cap(first, shop.ws, DELETE, params) is None
+        threading.Thread(target=count_again, daemon=True).start()
+        assert not counted.wait(0.5)  # the key's second call waits for the first call's transaction to end
+        first.rollback()
+        assert counted.wait(10)
+    finally:
+        first.close()
+        second.close()
+
+
 def test_a_write_that_waits_for_a_person_waits_the_same_way(shop):
     key, playbook = _key(shop, PLAYBOOKS), _playbook(shop)
     params = {"playbook_id": playbook, "cron_expression": "0 9 * * 1", "timezone": "Europe/Lisbon"}
@@ -309,6 +337,60 @@ def test_granted_after_the_key_lost_its_write_scope_nothing_runs(shop):
     assert _documents(shop) == 1
     result = _grant(shop, approval_id).details["executed_result"]
     assert (result["success"], result["error"]) == (False, NOT_OPENED.format(action=DELETE))
+
+
+def test_granted_with_the_mcp_route_switched_off_nothing_runs(shop, monkeypatch):
+    from config import config
+
+    key, doc = _key(shop), _document(shop)
+    approval_id = _waits(_ask(shop, key, doc))
+    monkeypatch.setattr(config, "MCP_SERVER_ENABLED", False)
+    shop.logged.clear()
+    _grant_it(shop, approval_id)
+    assert _documents(shop) == 1 and shop.logged == []
+    result = _grant(shop, approval_id).details["executed_result"]
+    assert (result["success"], result["error"]) == (False, ROUTE_OFF)
+
+
+@pytest.mark.parametrize("ends", ["answers a failure", "raises"])
+def test_an_approved_call_that_does_not_succeed_keeps_none_of_its_work(shop, monkeypatch, ends):
+    from core.models import Document
+
+    async def half_done(db, grant_id, caller, action, params):
+        db.add(Document(workspace_id=UUID(shop.ws), filename="half.csv", original_filename="half.csv",
+                        status="completed", is_shared=True, team_access=[]))
+        db.flush()
+        if ends == "raises":
+            raise RuntimeError("it broke half way")
+        return {"success": False, "error": "It stopped half way."}
+
+    key, doc = _key(shop), _document(shop)
+    approval_id = _waits(_ask(shop, key, doc))
+    monkeypatch.setattr("services.mcp_server.runner.resume_for_key", half_done)
+    _grant_it(shop, approval_id)
+    assert _documents(shop) == 1  # the row the call made before it stopped is not kept
+    result = _grant(shop, approval_id).details["executed_result"]
+    assert result["success"] is False
+    assert result["error"] == (DID_NOT_RUN if ends == "raises" else "It stopped half way.")
+
+
+def test_deciding_a_keys_card_stores_no_memory_in_the_owners_name(shop):
+    from modules.tools.execution.tool_grants import issue_tool_grant
+    from services.click_memory import _a_calls_card
+
+    key, doc = _key(shop), _document(shop)
+    approval_id = _waits(_ask(shop, key, doc))
+    s = shop.new_session()
+    try:
+        persons = issue_tool_grant(s, shop.ws, action=DELETE, params={"document_id": doc},
+                                   permission_level="destructive", description="Delete a document",
+                                   caller_context={"conversation_id": str(uuid.uuid4()), "turn_id": "t-1",
+                                                   "driving_user_id": 7})
+        s.commit()
+        assert _a_calls_card(s, UUID(shop.ws), approval_id) is None  # the card's words are a key's
+        assert _a_calls_card(s, UUID(shop.ws), persons.id).id == persons.id  # a person's card is remembered
+    finally:
+        s.close()
 
 
 def test_a_persons_yes_to_the_same_call_does_not_open_the_keys(shop):
