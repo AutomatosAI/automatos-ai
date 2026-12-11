@@ -4,14 +4,46 @@
 both call ``mission_cost``: each step's tokens, their total, and the total priced through
 ``modules.policy.pricing`` (PRD-192 S3: a Mission's steps span models, so the read-out uses pricing's
 documented flat rate; ``llm_usage`` stays the ledger of record).
+
+The total is the ledger's (``mission_tokens_from_ledger``) when it holds more than the steps' counters, as the
+Mission page (``GET /api/missions/{mission_id}``) reads it, so the two show one number; a step's own row still
+gives its counter.
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+import logging
+from typing import Any, Dict, Optional
 
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 
 from core.models.orchestration import OrchestrationTask
+
+logger = logging.getLogger(__name__)
+
+
+def mission_tokens_from_ledger(db: Session, run_id: Any) -> Optional[int]:
+    """Total tokens this mission really spent, from ``llm_usage``.
+
+    ``orchestration_runs.tokens_used`` is a counter the run has to remember to
+    write, and night 1 showed it reading 0 while the ledger held 28 calls and
+    1.26M tokens for the same mission. ``llm_usage`` is the row every model call
+    writes — the record the analytics and cost pages already trust — so the
+    mission page reads it too. ``None`` means the ledger could not be read, and
+    the caller keeps the counter it had.
+    """
+    try:
+        total = db.execute(
+            sa_text(
+                "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage "
+                "WHERE execution_id = :execution_id"
+            ),
+            {"execution_id": f"mission:{run_id}"},
+        ).scalar()
+    except Exception:  # noqa: BLE001 — a read-out must never fail the page
+        logger.warning("[missions] token ledger unreadable for mission %s", run_id, exc_info=True)
+        return None
+    return int(total or 0)
 
 
 def mission_cost(db: Session, run: Any) -> Dict[str, Any]:
@@ -22,7 +54,9 @@ def mission_cost(db: Session, run: Any) -> Dict[str, Any]:
     steps = (db.query(OrchestrationTask).filter(OrchestrationTask.run_id == run.id)
              .order_by(OrchestrationTask.sequence_number).all())
     tasks = [{"task_id": str(step.id), "title": step.title, "tokens_used": step.tokens_used or 0} for step in steps]
-    total = sum(task["tokens_used"] for task in tasks)
+    counted = sum(task["tokens_used"] for task in tasks)
+    ledger = mission_tokens_from_ledger(db, run.id)
+    total = ledger if ledger is not None and ledger > counted else counted
     return {
         "mission_id": str(run.id),
         "total_tokens": total,
@@ -32,4 +66,4 @@ def mission_cost(db: Session, run: Any) -> Dict[str, Any]:
     }
 
 
-__all__ = ["mission_cost"]
+__all__ = ["mission_cost", "mission_tokens_from_ledger"]
