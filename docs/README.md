@@ -15,6 +15,7 @@ Last synced: 2026-11-04 19:42:39 UTC
   - [Quick Start Tutorial](getting-started/quick-start-tutorial.md)
   - [Business Intake Wizard](getting-started/business-intake-wizard.md)
   - [Runbook: the Local Edition on a Server of Your Own](runbooks/self-host-server.md)
+  - [Runbook: Connect an AI Client over MCP](runbooks/connect-an-ai-client-over-mcp.md)
 - [Memory System](memory-system/_index.md)
   - [Five-Layer Memory Architecture](memory-system/five-layer-memory-architecture.md)
   - [UnifiedMemoryService](memory-system/unifiedmemoryservice.md)
