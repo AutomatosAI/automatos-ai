@@ -22,8 +22,8 @@ from services.a2ui_pages.catalogue import (
 )
 from services.a2ui_pages.library import library_catalog
 
-THIRTEEN = ("Stack", "Columns", "Heading", "Text", "Stat", "Chart", "Table", "Tiles", "RecordList", "Record",
-            "RecordForm", "Timeline", "Button")
+SIXTEEN = ("Stack", "Columns", "Heading", "Text", "Section", "Stat", "Chart", "Table", "List", "Progress", "Tiles",
+           "RecordList", "Record", "RecordForm", "Timeline", "Button")
 TOP_LEVEL_KEYS = ["$schema", "$id", "protocolVersion", "title", "description", "catalogId", "instructions",
                   "components", "functions", "$defs"]
 COMMON_REFS = {"common_types.json#/$defs/ComponentId", "common_types.json#/$defs/DataBinding"}
@@ -48,9 +48,9 @@ def test_the_catalog_document_loads_in_the_library_as_a_1_0_catalog_with_every_c
 
     assert catalog.catalog_id == CATALOG_ID
     assert catalog.declared_protocol_version == A2UI_VERSION == "1.0"
-    assert sorted(catalog.components) == sorted(THIRTEEN)
+    assert sorted(catalog.components) == sorted(SIXTEEN)
     assert dict(catalog.functions) == {}
-    assert sorted(catalog.validation_schema["components"]) == sorted(THIRTEEN)
+    assert sorted(catalog.validation_schema["components"]) == sorted(SIXTEEN)
 
 
 def test_the_catalog_document_is_laid_out_as_a_1_0_catalog():
@@ -62,11 +62,11 @@ def test_the_catalog_document_is_laid_out_as_a_1_0_catalog():
     assert document["functions"] == {}
     assert document["instructions"] == "\n".join(RULES)
     assert document["$defs"] == {
-        "anyComponent": {"oneOf": [{"$ref": f"#/components/{name}"} for name in THIRTEEN],
+        "anyComponent": {"oneOf": [{"$ref": f"#/components/{name}"} for name in SIXTEEN],
                          "discriminator": {"propertyName": "component"}},
         "anyFunction": {"not": {}},
     }
-    assert list(document["components"]) == list(THIRTEEN)
+    assert list(document["components"]) == list(SIXTEEN)
     for name, schema in document["components"].items():
         assert schema["type"] == "object" and schema["additionalProperties"] is False, name
         assert schema["properties"]["component"] == {"const": name}
@@ -77,9 +77,11 @@ def test_the_catalog_document_is_laid_out_as_a_1_0_catalog():
         assert ref.startswith("#/components/") or ref in COMMON_REFS, ref
 
 
-def test_the_catalogue_has_the_thirteen_components_in_its_three_groups():
-    assert COMPONENT_NAMES == THIRTEEN
-    assert LAYOUT_COMPONENTS + FEED_COMPONENTS + RECORD_COMPONENTS == THIRTEEN
+def test_the_catalogue_has_the_sixteen_components_in_its_three_groups():
+    assert COMPONENT_NAMES == SIXTEEN
+    assert LAYOUT_COMPONENTS + FEED_COMPONENTS + RECORD_COMPONENTS == SIXTEEN
+    assert LAYOUT_COMPONENTS == ("Stack", "Columns", "Heading", "Text", "Section")
+    assert FEED_COMPONENTS == ("Stat", "Chart", "Table", "List", "Progress")
 
 
 def test_the_caps_of_the_table_are_in_the_catalog_document():
@@ -104,6 +106,20 @@ def test_the_caps_of_the_table_are_in_the_catalog_document():
     assert style["enum"] == ["number", "currency", "percent", "duration"]
     assert _prop("Stat", "format")["properties"]["digits"]["maximum"] == 6
     assert _prop("Stat", "feed")["pattern"] == r"^[a-z][a-z0-9_]{0,31}$"
+    section_title, section_children = _prop("Section", "title"), _prop("Section", "children")
+    assert section_title == {"type": "string", "minLength": 1, "maxLength": 60,
+                             "description": section_title["description"]}
+    assert (section_children["minItems"], section_children["maxItems"]) == (1, 20)
+    items = _prop("List", "items")
+    assert items["oneOf"][1] == BINDING and (items["oneOf"][0]["minItems"], items["oneOf"][0]["maxItems"]) == (0, 50)
+    item = items["oneOf"][0]["items"]
+    assert list(item["properties"]) == ["title", "second", "status", "time"] and item["required"] == ["title"]
+    assert item["properties"]["title"]["maxLength"] == 500 and item["additionalProperties"] is False
+    list_limit = _prop("List", "limit")
+    assert (list_limit["type"], list_limit["minimum"], list_limit["maximum"]) == ("integer", 1, 50)
+    assert _prop("Progress", "value")["oneOf"][1] == BINDING and _prop("Progress", "of")["oneOf"][1] == BINDING
+    assert _prop("Progress", "of")["oneOf"][0]["type"] == "number"
+    assert (_prop("Progress", "unit")["minLength"], _prop("Progress", "unit")["maxLength"]) == (1, 16)
     events = [variant["properties"]["event"]["properties"]["name"]["const"]
               for variant in _prop("Button", "action")["oneOf"]]
     assert events == ["record_action", "open_page", "open_room", "open_ticket"]
@@ -120,13 +136,13 @@ def test_each_call_gives_a_new_dict():
     assert first is not catalog_document() and first == catalog_document()
     first["components"].clear()
     first["$defs"]["anyComponent"]["oneOf"].clear()
-    assert len(catalog_document()["components"]) == len(THIRTEEN)
-    assert len(catalog_document()["$defs"]["anyComponent"]["oneOf"]) == len(THIRTEEN)
+    assert len(catalog_document()["components"]) == len(SIXTEEN)
+    assert len(catalog_document()["$defs"]["anyComponent"]["oneOf"]) == len(SIXTEEN)
 
     described = describe_catalogue()
     described["components"].clear()
     described["rules"].clear()
-    assert len(describe_catalogue()["components"]) == len(THIRTEEN) and describe_catalogue()["rules"]
+    assert len(describe_catalogue()["components"]) == len(SIXTEEN) and describe_catalogue()["rules"]
 
 
 def test_the_words_and_the_document_name_the_same_components_and_properties():
@@ -146,7 +162,8 @@ def test_the_words_and_the_document_name_the_same_components_and_properties():
     binds = {(entry["name"], prop["name"]) for entry in described["components"] for prop in entry["properties"]
              if prop["binds"]}
     assert binds == {("Heading", "text"), ("Text", "text"), ("Stat", "value"), ("Stat", "change"),
-                     ("Chart", "series"), ("Table", "rows")}
+                     ("Chart", "series"), ("Table", "rows"), ("List", "items"), ("Progress", "value"),
+                     ("Progress", "of")}
     assert all(rule.endswith(".") for rule in described["rules"])
 
 

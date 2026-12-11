@@ -64,7 +64,7 @@ is on their pages.
 
 <table>
   <tr>
-    <td><img src="../assets/showcase/go-play-chat-laptop.jpg" width="220" alt="Automatos Go in Play: Auto's pick of three light laptops for travel, with Needs you and the Command Centre above the chat"></td>
+    <td><img src="../assets/showcase/go-play-chat-laptop.jpg" width="220" alt="Automatos Go in Play: Auto's pick of three light laptops for travel, with Needs you and the Command Center above the chat"></td>
     <td><img src="../assets/showcase/go-play-shelf-blog.jpg" width="220" alt="Automatos Go in Play: the shelf, with the blog posts Auto wrote"></td>
   </tr>
   <tr>

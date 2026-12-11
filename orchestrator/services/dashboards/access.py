@@ -29,7 +29,7 @@ from core import editions
 from core.models.dashboards import AUDIENCE_WORKSPACE, Dashboard
 from core.models.module_host import PAGE_OWNER_DASHBOARD
 from modules.policy.roles import workspace_has_permission
-from services.described_pages import store
+from services.page_documents import store
 from services.module_host.module_pages import FORBIDDEN, MANAGE_PERMISSION, NOT_FOUND, PageCaller, PageProblem
 
 MEMBER_PERMISSION = "members:read"

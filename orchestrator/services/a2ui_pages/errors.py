@@ -13,7 +13,7 @@ from services.module_host.errors import shown
 #           on core's catalogue, a key the envelope or a component does not take, a value of the wrong type, over
 #           its cap or off its form, a component not in the catalogue, an id twice, a function call or a template
 # 'tree'    the components do not form one tree from root: no root, a child that is not there, a component that is
-#           the child of two containers or of none, root named as a child, a loop
+#           the child of two containers or of none, root named as a child, a loop, a Section inside a Section
 # 'a2ui'    the A2UI library (a2ui-core) says the message is not valid A2UI 1.0 on core's catalogue, or the library
 #           failed while checking it
 # 'name'    what the document names does not fit its kind: a component a dashboard does not use, a feed it does

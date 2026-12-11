@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * PRD-288 Wave 3 (§11.7) — the page editor: a dialog that works on a COPY of the page's document
- * held in state. It lists the page's parts in order with the controls of each, offers "Add to this
+ * PRD-288 Wave 3 (§11.7), on PRD-300's message (US-221): the page editor, a dialog that works on a COPY of the
+ * page's A2UI message held in state. It lists the page's parts in order with the controls of each, offers "Add to this
  * page", and saves the whole document as the workspace's version. A refusal (422, 409) shows the
  * server's sentence and the editor stays open with everything the person did.
  */
@@ -12,8 +12,9 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useSaveModulePageVersion } from '@/hooks/use-module-page-edit'
-import { hasEmptyText, sameDocument, withoutLocked } from '@/lib/described-pages/edit/document-edits'
-import { outline, removeComponent } from '@/lib/described-pages/edit/document-tree'
+import type { PageMessage } from '@/lib/dashboards/types'
+import { hasEmptyText, sameMessage } from '@/lib/described-pages/edit/page-edits'
+import { outline, removeModulePart } from '@/lib/described-pages/edit/page-tree'
 import {
   CANCEL,
   EDITOR_HINT,
@@ -24,7 +25,8 @@ import {
   NOTE_MAX_LENGTH,
   SAVE_VERSION,
 } from '@/lib/described-pages/edit/labels'
-import type { ModulePageAnswer, PageDocument, RecordsAnswer } from '@/lib/described-pages/types'
+import { withoutLock } from '@/lib/described-pages/record-parts'
+import type { ModulePageAnswer, RecordsAnswer } from '@/lib/described-pages/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
 import { AddComponent } from './add-component'
@@ -41,22 +43,19 @@ interface PageEditorProps {
 const NO_TYPES: RecordsAnswer['types'] = []
 
 export function PageEditor({ moduleId, answer, records, onClose }: PageEditorProps) {
-  const [draft, setDraft] = useState<PageDocument>(() => withoutLocked(answer.document))
+  const [draft, setDraft] = useState<PageMessage>(() => withoutLock(answer.document))
   const [note, setNote] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const save = useSaveModulePageVersion(moduleId, answer.page.id)
   const types = records?.types ?? NO_TYPES
   const emptyText = hasEmptyText(draft)
-  const unchanged = sameDocument(draft, withoutLocked(answer.document))
+  const unchanged = sameMessage(draft, withoutLock(answer.document))
   const apply: ApplyEdit = (edit) => {
-    setProblem(null)
-    setDraft((current) => edit(current))
+    const result = edit(draft)
+    setProblem(result.refused)
+    if (result.refused === null) setDraft(result.message)
   }
-  const remove = (id: string) => {
-    const result = removeComponent(draft, id)
-    setProblem(result.ok ? null : result.reason)
-    if (result.ok) setDraft(result.document)
-  }
+  const remove = (id: string) => apply((message) => removeModulePart(message, id))
   const submit = async () => {
     setProblem(null)
     try {
@@ -78,7 +77,7 @@ export function PageEditor({ moduleId, answer, records, onClose }: PageEditorPro
             <EditorRow key={row.component.id} row={row} types={types} apply={apply} onRemove={remove} />
           ))}
         </ul>
-        <AddComponent draft={draft} types={types} onAdd={(next) => apply(() => next)} />
+        <AddComponent draft={draft} types={types} apply={apply} />
         <label className="block space-y-1 text-xs font-medium text-foreground">
           {NOTE_LABEL}
           <Input value={note} maxLength={NOTE_MAX_LENGTH} onChange={(event) => setNote(event.target.value)} />

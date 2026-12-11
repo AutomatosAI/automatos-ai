@@ -1,0 +1,106 @@
+/**
+ * PRD-300 US-210 — a tile's menu holds "How this is made" for everyone, and "Change" and "Remove" for a manager,
+ * each only when the page gave its handler; with no handler there is no menu button. Opened as a keyboard user
+ * opens it (Enter), and each item tells the page which tile it was chosen on.
+ */
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { CHANGE, HOW_THIS_IS_MADE, REMOVE, tileMenu } from '@/lib/dashboards/labels'
+
+import { statSample } from '../components-page/sample-components'
+import type { TileContextValue } from '../tile-context'
+import { menuItemsOf } from '../tile-menu'
+import { MANAGER, MEMBER, NOW, drawn, fixClock } from './tile-fixtures'
+
+fixClock()
+
+beforeEach(() => {
+  // jsdom has no layout: the app's dropdown measures its trigger.
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const LABEL = 'Orders this week'
+const TILE_ID = 'sales'
+
+async function openMenu(tile: TileContextValue) {
+  drawn(statSample(NOW), tile)
+  const region = await screen.findByRole('region', { name: LABEL })
+  fireEvent.keyDown(within(region).getByRole('button', { name: tileMenu(LABEL) }), { key: 'Enter' })
+  return screen.findByRole('menu')
+}
+
+function itemNames(menu: HTMLElement): readonly string[] {
+  return within(menu).getAllByRole('menuitem').map((item) => item.textContent ?? '')
+}
+
+describe('a tile’s menu', () => {
+  it('holds all three items for a manager given every handler, each naming its tile', async () => {
+    const onHowMade = vi.fn()
+    const onChangeTile = vi.fn()
+    const onRemoveTile = vi.fn()
+    const menu = await openMenu({ ...MANAGER, onHowMade, onChangeTile, onRemoveTile })
+    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE, CHANGE, REMOVE])
+
+    fireEvent.click(within(menu).getByRole('menuitem', { name: REMOVE }))
+    expect(onRemoveTile).toHaveBeenCalledWith(TILE_ID)
+    expect(onHowMade).not.toHaveBeenCalled()
+    expect(onChangeTile).not.toHaveBeenCalled()
+  })
+
+  it('holds How this is made alone when only that handler is given', async () => {
+    const onHowMade = vi.fn()
+    const menu = await openMenu({ ...MANAGER, onHowMade })
+    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE])
+    fireEvent.click(within(menu).getByRole('menuitem', { name: HOW_THIS_IS_MADE }))
+    expect(onHowMade).toHaveBeenCalledWith(TILE_ID)
+  })
+
+  it('holds Change alone, then Remove alone, for a manager given only that handler', async () => {
+    const onChangeTile = vi.fn()
+    const changeMenu = await openMenu({ ...MANAGER, onChangeTile })
+    expect(itemNames(changeMenu)).toEqual([CHANGE])
+    fireEvent.click(within(changeMenu).getByRole('menuitem', { name: CHANGE }))
+    expect(onChangeTile).toHaveBeenCalledWith(TILE_ID)
+    cleanup()
+
+    const removeMenu = await openMenu({ ...MANAGER, onRemoveTile: vi.fn() })
+    expect(itemNames(removeMenu)).toEqual([REMOVE])
+  })
+
+  it('never gives anyone but a manager Change or Remove, even with their handlers', async () => {
+    const menu = await openMenu({ ...MEMBER, onHowMade: vi.fn(), onChangeTile: vi.fn(), onRemoveTile: vi.fn() })
+    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE])
+  })
+
+  it('draws no menu button when no handler is given', async () => {
+    drawn(statSample(NOW), MANAGER)
+    const region = await screen.findByRole('region', { name: LABEL })
+    expect(within(region).queryByRole('button')).toBeNull()
+  })
+
+  it('draws no menu button for anyone else given only Change and Remove', async () => {
+    drawn(statSample(NOW), { ...MEMBER, onChangeTile: vi.fn(), onRemoveTile: vi.fn() })
+    const region = await screen.findByRole('region', { name: LABEL })
+    expect(within(region).queryByRole('button')).toBeNull()
+  })
+})
+
+describe('menuItemsOf', () => {
+  it('gives no item without a handler, and only How this is made to anyone else', () => {
+    expect(menuItemsOf(MANAGER, TILE_ID)).toEqual({ howMade: undefined, change: undefined, remove: undefined })
+    const member = menuItemsOf({ ...MEMBER, onHowMade: vi.fn(), onChangeTile: vi.fn(), onRemoveTile: vi.fn() }, TILE_ID)
+    expect(member.howMade).toBeTypeOf('function')
+    expect(member.change).toBeUndefined()
+    expect(member.remove).toBeUndefined()
+  })
+})

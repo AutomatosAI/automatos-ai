@@ -32,6 +32,10 @@ MAX_SEARCHED_DIGITS = 9
 _FRACTION = re.compile(r"^(\d+)\.(\d+)$")
 FRACTION_DROPPED_A_ZERO = ("{said} could be {short} or {long}: sent as a number, it lost the 0 at its end. "
                            "Nothing was done. Give the step's number as text with its '#', as the board shows it.")
+# A ticket's id said as text: the digits 0-9 only. "+12", "1_2" and "²" are not one, though int() reads two of them.
+_PLAIN_DIGITS = re.compile(r"[0-9]+")
+NOT_A_CARD_ID = ("task_id must be a ticket's number as the board shows it (e.g. #0042) or its id, a whole number; "
+                 "got {ref!r}. Nothing was changed.")
 
 
 class TicketId(int):
@@ -167,7 +171,23 @@ def is_bare_ref(ref: Any) -> bool:
     False for a ``TicketId``: the platform's own id is never read as a number."""
     if isinstance(ref, (bool, TicketId)):
         return False
-    return isinstance(ref, int) or (isinstance(ref, str) and ref.strip().isdigit() and not is_number_ref(ref))
+    return isinstance(ref, int) or (isinstance(ref, str) and plain_digits(ref) and not is_number_ref(ref))
+
+
+def plain_digits(text: str) -> bool:
+    """Whether ``text``, spaces around it aside, is the digits 0-9 and nothing else."""
+    return bool(_PLAIN_DIGITS.fullmatch(text.strip()))
+
+
+def card_id(ref: Any) -> Optional[int]:
+    """The ticket id ``ref`` gives, read the one way every ticket tool and its checks read it: a whole
+    number (never a bool) or the digits 0-9 as text. None for anything else ("+12", "1_2", "²", 7.0,
+    True), which a tool refuses (``NOT_A_CARD_ID``) rather than reading it as some ticket."""
+    if isinstance(ref, bool):
+        return None
+    if isinstance(ref, int):
+        return int(ref)
+    return int(ref.strip()) if isinstance(ref, str) and plain_digits(ref) else None
 
 
 def spoken_ref(db: Session, workspace_id: Any, ref: Any) -> Tuple[Any, Optional[str]]:
@@ -209,7 +229,7 @@ def read_bare_refs(db: Session, workspace_id: Any, refs: Iterable[Any]) -> Dict[
     F369 (night 10c, chat 16bb619c): "tag that ticket", the one Auto had just called #0892, went as
     task_id 892, also the id of #0708; the tie was refused naming both, and Auto asked the owner
     which they meant. The number is the one meant, everywhere."""
-    wanted = {int(str(r).strip()) for r in refs}
+    wanted = {i for i in (card_id(r) for r in refs) if i is not None}
     if not wanted:
         return {}
     rows = db.query(BoardTask.id, BoardTask.workspace_seq).filter(

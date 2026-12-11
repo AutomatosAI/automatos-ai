@@ -10,6 +10,8 @@
  * as a status word (warn-ink, success, destructive, info, running) is 4.5:1 on the background and on
  * the card, and each drawn as a mark is 3:1. needs_you's mark is --warning on a dark ground only: on
  * a light one --warning (sand) is about 1.6:1, so the glyph and the word take --warn-ink there.
+ * Classic (:root and .dark) sets --warn-ink too, 4.5:1 on its background and card, and Tailwind
+ * names it warning-ink.
  */
 import { readFileSync } from 'fs'
 import path from 'path'
@@ -22,6 +24,8 @@ import { tripletToHex } from '@/lib/look-kit/hsl'
 import { STUDIO_STATUS_TOKEN_NAMES, lookToStudioTokens } from '@/lib/look-kit/studio-tokens'
 import type { LookCatalogue } from '@/lib/look-kit/types'
 
+import config from '../../../tailwind.config'
+
 const FRONTEND = path.resolve(__dirname, '../../..')
 const GLOBALS = readFileSync(path.join(FRONTEND, 'app/globals.css'), 'utf8')
 
@@ -32,6 +36,13 @@ const STUDIO_TONES = [
   { name: 'Studio light', selectors: STUDIO_LIGHT, dark: false },
   { name: 'Studio dark', selectors: STUDIO_DARK, dark: true },
 ]
+
+/** The rules each Classic tone's <html> matches, lowest precedence first. */
+const CLASSIC_TONES = [
+  { name: 'Classic light', selectors: [':root'], ink: '38 78% 27%' },
+  { name: 'Classic dark', selectors: [':root', '.dark'], ink: '43 96% 56%' },
+]
+const WARN_INK = '--warn-ink'
 
 /** The status tokens drawn as a word: 4.5:1 on the background and the card. */
 const TEXT_TOKENS: readonly string[] = ['--warn-ink', '--success', '--destructive', '--info', '--running']
@@ -156,6 +167,26 @@ describe('PRD-268 US-C21a — --running is a real token', () => {
 describe('PRD-268 US-C21a — the status tokens read on Studio light and dark', () => {
   it.each(STUDIO_TONES)('$name: each word is 4.5:1 and each mark 3:1 on the background and the card', ({ selectors, dark }) => {
     expect(shortfalls(declared(selectors), dark)).toEqual([])
+  })
+})
+
+describe('the warning ink is a token in Classic, with a Tailwind class', () => {
+  it('is set by :root and by .dark, where it is the --warning fill', () => {
+    expect(declared([':root'])[WARN_INK]).toBe('38 78% 27%')
+    expect(declared(['.dark'])[WARN_INK]).toBe('43 96% 56%')
+    expect(declared(['.dark'])[WARN_INK]).toBe(declared(['.dark'])[DARK_MARK])
+  })
+
+  it.each(CLASSIC_TONES)('$name: it is 4.5:1 on the background and the card', ({ selectors, ink }) => {
+    const tokens = declared(selectors)
+    expect(tokens[WARN_INK]).toBe(ink)
+    for (const fill of ['--background', '--card']) {
+      expect(contrastRatio(token(tokens, WARN_INK), token(tokens, fill))).toBeGreaterThanOrEqual(AA_TEXT)
+    }
+  })
+
+  it('is warning-ink to Tailwind', () => {
+    expect(config).toHaveProperty('theme.extend.colors.warning.ink', 'hsl(var(--warn-ink))')
   })
 })
 

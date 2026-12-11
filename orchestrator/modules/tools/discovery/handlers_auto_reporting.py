@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+PREFS_READ_FAILED = "The reporting preferences could not be read. Try again."
+PREFS_SAVE_FAILED = "The reporting preferences could not be saved. Try again."
+
 
 async def get_auto_reporting_prefs(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
@@ -21,8 +24,9 @@ async def get_auto_reporting_prefs(
         settings = load_auto_reporting_settings(db, workspace_id)
         return {"success": True, "data": settings}
     except Exception as exc:
+        db.rollback()
         logger.error("[auto_reporting] get prefs failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": PREFS_READ_FAILED}
 
 
 async def update_auto_reporting_prefs(
@@ -45,7 +49,7 @@ async def update_auto_reporting_prefs(
     except Exception as exc:
         logger.error("[auto_reporting] update prefs failed: %s", exc, exc_info=True)
         db.rollback()
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": PREFS_SAVE_FAILED}
 
 
 _VALID_SEVERITIES: frozenset[str] = frozenset(

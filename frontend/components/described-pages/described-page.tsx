@@ -1,15 +1,17 @@
 'use client'
 
 /**
- * PRD-288 §11.7 — a module's described page, at /m/<namespace>/<slug>/<path> when the row names a
+ * PRD-288 §11.7: a module's described page, at /m/<namespace>/<slug>/<path> when the row names a
  * described page at that path (components/modules/module-page-host.tsx decides).
  *
  * - The caller may not use the module: why, exactly as the host's own page says it (CannotUse). Nothing
  *   is fetched.
  * - Otherwise it reads the page (`GET …/pages/{page_id}`) and the module's records answer (`GET …/records`),
- *   draws lane E's change bar (what a manager may do with the page, and what waits), then the document from
- *   `root` down, one component for each catalogue entry, inside the core's page boundary: a component that
- *   throws draws the page error in its own place, and the header and the shell stay.
+ *   draws lane E's change bar (what a manager may do with the page, and what waits), then the page itself inside
+ *   the core's page boundary: a component that throws draws the page error in its own place, and the header and
+ *   the shell stay.
+ * - Since PRD-300 Wave 2 (US-221) the page is one A2UI message, drawn by the same renderer as the dashboards
+ *   (./module-page-surface.tsx), in the browser only; what its buttons raise, the page's host acts on.
  * - A page answer the browser cannot read is refused whole with one sentence: half a page is never drawn.
  *
  * The record the address names is `?record=<id>`, read with useSearchParams inside Suspense. It renders
@@ -27,23 +29,23 @@ import { useModulePage } from '@/hooks/use-module-page'
 import { useModuleRecordTypes } from '@/hooks/use-module-records'
 import { pagesById, recordIdOf } from '@/lib/described-pages/address'
 import { DOCUMENT_REFUSED, LOADING_DESCRIBED_PAGE } from '@/lib/described-pages/labels'
-import { ROOT_ID } from '@/lib/described-pages/parse-document'
+import type { PageMessage } from '@/lib/dashboards/types'
 import { isRefusedDocument } from '@/lib/described-pages/requests'
-import type { PageDocument, RecordsAnswer } from '@/lib/described-pages/types'
+import type { RecordsAnswer } from '@/lib/described-pages/types'
 import type { ModulePartPage, ModuleRow } from '@/lib/modules/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
-import { ComponentView } from './component-view'
+import { ModulePageSurface } from './module-page-surface'
 import { DescribedPageProvider, type DescribedPageScope } from './scope'
 
 interface DocumentProps {
   readonly row: ModuleRow
   readonly pageId: string
-  readonly document: PageDocument
+  readonly document: PageMessage
   readonly records: RecordsAnswer | null
 }
 
-/** The document from `root` down, with the record the address names. */
+/** The page's message, with the record the address names. */
 function AddressedDocument({ row, pageId, document, records }: DocumentProps) {
   const recordId = recordIdOf(useSearchParams())
   const scope = useMemo<DescribedPageScope>(
@@ -54,18 +56,17 @@ function AddressedDocument({ row, pageId, document, records }: DocumentProps) {
       records,
       pages: pagesById(row),
       recordId,
-      components: new Map(document.components.map((component) => [component.id, component])),
     }),
-    [row, pageId, document, records, recordId],
+    [row, pageId, records, recordId],
   )
   return (
     <DescribedPageProvider scope={scope}>
-      <ComponentView id={ROOT_ID} />
+      <ModulePageSurface message={document} />
     </DescribedPageProvider>
   )
 }
 
-function DocumentArea({ row, page, document }: { row: ModuleRow; page: ModulePartPage; document: PageDocument }) {
+function DocumentArea({ row, page, document }: { row: ModuleRow; page: ModulePartPage; document: PageMessage }) {
   const records = useModuleRecordTypes(row.id)
   if (records.isLoading) return <LoadingState variant="page" label={LOADING_DESCRIBED_PAGE} />
   return (

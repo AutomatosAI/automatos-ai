@@ -1,5 +1,5 @@
 /**
- * PRD-288 §11.3 and §11.4 — the small checks every reader in ./parse.ts and ./parse-document.ts builds on,
+ * PRD-288 §11.3 and §11.4 — the small checks every reader in ./parse.ts and ./record-parts.ts builds on,
  * in the style of lib/menu/parse.ts: a value of the wrong shape reads as null, and a list with one item
  * refused is refused whole.
  */

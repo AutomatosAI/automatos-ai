@@ -2,7 +2,8 @@
 
 * Declaration rules: ``room`` is accepted in ``automatos-records/v1``; never ``required``, never ``written_by``,
   no ``default``, and no declared action may set it.
-* Described pages: a ``Button`` with ``"open": {"room": {"field": f}}`` accepts a ``room`` field.
+* Described pages: a ``Button`` whose action is the A2UI event ``open_room`` with ``{"field": f}`` (PRD-300 Wave 2;
+  ``"open": {"room": {"field": f}}`` in ``automatos-page/v1``) accepts a ``room`` field.
 * Writes: core fills ``room`` when a record is created during a room turn, leaves it empty outside a room, and
   refuses data naming a ``room`` field on create or change (for persons, agents, and module keys alike).
 * Reads & page opens: a member of the room sees ``{"member": True, "title": <room title>}`` and the page's room
@@ -21,10 +22,10 @@ from core.models.core import Chat
 from core.models.rooms import CHAT_KIND_ROOM, MEMBER_ROLE_OWNER, ROOM_KIND_CHANNEL
 from core.security.room_turn import RoomTurn, room_turn
 from modules.tools.discovery import handlers_module_records as tools
-from services.described_pages.meaning import check_meaning
 from services.module_host import entitlement
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.errors import ManifestRefused
+from services.module_host.page_meaning import check_meaning
 from services.module_host.page_opens import page_opens
 from services.module_host.records import declared as declared_module
 from services.module_host.records.fields import FIELD_ROOM, Unfit, fits, stored_value
@@ -60,14 +61,12 @@ ROOM_DOC = {
     ],
 }
 
-ONE_PAGE = {
-    "format": "automatos-page/v1",
-    "components": [
-        {"id": "root", "component": "Stack", "children": ["one", "to-room"]},
-        {"id": "one", "component": "Record", "type": "incident", "fields": ["title", "room"]},
-        {"id": "to-room", "component": "Button", "label": "Open the room", "open": {"room": {"field": "room"}}},
-    ],
-}
+OPEN_ROOM = {"event": {"name": "open_room", "context": {"field": "room"}}}
+ONE_PAGE = p.page([
+    {"id": "root", "component": "Stack", "children": ["one", "to_room"]},
+    {"id": "one", "component": "Record", "type": "incident", "fields": ["title", "room"]},
+    {"id": "to_room", "component": "Button", "label": "Open the room", "action": OPEN_ROOM},
+])
 
 
 @pytest.fixture(autouse=True)
@@ -132,11 +131,11 @@ def test_action_cannot_set_a_room_field() -> None:
 
 
 def test_described_page_open_room_button_accepts_room_field() -> None:
-    """``Button`` with ``open: {room: {field: "room"}}`` passes described-page meaning validation."""
+    """``Button`` whose action is ``open_room`` with ``{field: "room"}`` passes the page's meaning check."""
     decl = rec.declared({rec.RECORDS_FILE: ROOM_DOC})
     components = [
         {"id": "rec", "component": "Record", "type": "incident", "fields": ["title", "room"]},
-        {"id": "open_room", "component": "Button", "label": "Open room", "open": {"room": {"field": "room"}}},
+        {"id": "open_room", "component": "Button", "label": "Open room", "action": OPEN_ROOM},
     ]
     check_meaning(components, decl, frozenset({"incident"}), "pages/incident.json")
 
@@ -211,7 +210,7 @@ def test_room_field_filled_in_room_turn_empty_outside_and_scoped_by_membership(t
         assert "Launch" not in str(outsider_read)
 
         # 4. Page button opens the room for a member, and is omitted for a non-member.
-        assert page_opens(db, owner_ctx, mid, p.ONE_PAGE, record_id) == {"to-room": {"room": str(room.id)}}
+        assert page_opens(db, owner_ctx, mid, p.ONE_PAGE, record_id) == {"to_room": {"room": str(room.id)}}
         assert page_opens(db, outsider_ctx, mid, p.ONE_PAGE, record_id) == {}
 
         # 5. Inside a room turn of another room (room A), a record from private room B must NOT leak room B's title

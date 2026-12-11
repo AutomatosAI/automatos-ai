@@ -4,14 +4,15 @@ edition where page changes need no approval (local).
 * The default is served to a viewer and to a manager, with the flags §11.6 lists; only the manager may change it.
 * A version a manager saves is shown to everyone at once, and ``source`` says so. A viewer and an editor cannot
   save. Each refusal of a save: an unknown module or page, the module off or read-only, a locked page, a document
-  off the format (one that smuggles ``types``, ``permissions`` or ``actions``, at the top or in a component), a
-  ``locked`` key, a note that is too long.
+  off the format (one that smuggles ``types``, ``permissions`` or ``actions``, in the message, its createSurface or
+  a component), a lock (the ``app_automatos_page`` extension), a note that is too long. Since PRD-300 Wave 2 every
+  page is an A2UI message, answered with core's surface id (``p.served``).
 * Back to the default withdraws the version, and every row of the history is kept with its status.
 * An upgrade with a changed default leaves the workspace's version shown and sets ``newer_default``; one that makes
   the version unfit shows the default with ``stale`` set and keeps the row.
 * A locked page (said explicitly, or by showing an evidence type) refuses a save and serves the default even when
   an older workspace row exists. A version that shows an evidence type is refused (409) unless the module's
-  default says ``"locked": false``.
+  default says ``locked: false`` in its extension.
 * Back to the default is refused while the module is off or read-only, and allowed on a page that became locked.
 * A module whose stored page documents no longer read answers 404 with a sentence on its page routes.
 * Compare's two forms; a second workspace sees only the default; the approval routes answer 404 here; a server key
@@ -32,9 +33,9 @@ from config import config
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.models.module_host import PAGE_REPLACED, PAGE_SHOWN, PAGE_WITHDRAWN
 from services.module_host.errors import ManifestRefused
-from services.described_pages import store
-from services.described_pages.catalogue import CATALOGUE_ID
-from services.described_pages.document import digest_of
+from services.a2ui_pages.catalogue import CATALOG_ID
+from services.a2ui_pages.document import digest_of
+from services.page_documents import store
 from services.module_host import entitlement, module_pages, states, switching
 from services.module_host.entitlement import Answer, ProviderRegistry
 from services.module_host.packages import Actor, package_of
@@ -130,18 +131,18 @@ def test_a_viewer_is_served_the_default_and_may_not_change_it(db, ws, mid, clien
     assert body["module"] == mid
     assert body["page"] == {"id": p.LIST_PAGE, "path": "", "label": "Incidents",
                             "href": f"/m/acme/{mid.split('.', 1)[1]}"}
-    assert body["document"] == p.list_page()
+    assert body["document"] == p.served(p.list_page(), mid)
     assert (body["source"], body["locked"], body["can_change"], body["needs_approval"]) == ("default", False,
                                                                                             False, False)
     assert body["default_digest"] == digest_of(p.list_page())
     assert (body["newer_default"], body["stale"], body["waiting"]) == (False, None, None)
-    assert body["catalogue"] == CATALOGUE_ID
+    assert body["catalogue"] == CATALOG_ID
 
 
 def test_a_manager_is_served_the_default_and_may_change_it(db, ws, mid, client_for, owner):
     body = client_for(owner[0]).get(p.page_url(mid, p.ONE_PAGE)).json()
 
-    assert body["document"] == p.one_page() and body["source"] == "default"
+    assert body["document"] == p.served(p.one_page(), mid, p.ONE_PAGE) and body["source"] == "default"
     assert body["page"]["path"] == "incident" and body["page"]["href"].endswith("/incident")
     assert body["can_change"] is True and body["locked"] is False
 
@@ -168,9 +169,9 @@ def test_a_version_a_manager_saves_is_shown_to_everyone_at_once(db, ws, mid, cli
     saved = client_for(owner[0]).put(p.page_url(mid, tail="/version"), json={"document": OURS, "note": "Fewer columns"})
 
     assert saved.status_code == 200, saved.text
-    assert (saved.json()["source"], saved.json()["document"]) == ("workspace", OURS)
+    assert (saved.json()["source"], saved.json()["document"]) == ("workspace", p.served(OURS, mid))
     seen = _as(db, ws, "viewer", client_for).get(p.page_url(mid)).json()
-    assert (seen["source"], seen["document"], seen["newer_default"]) == ("workspace", OURS, False)
+    assert (seen["source"], seen["document"], seen["newer_default"]) == ("workspace", p.served(OURS, mid), False)
     assert seen["default_digest"] == digest_of(p.list_page())
     rows = _rows(db, ws, mid)
     assert [(row.status, row.note, row.created_by) for row in rows] == [(PAGE_SHOWN, "Fewer columns", owner[1])]
@@ -195,7 +196,7 @@ def test_a_second_save_replaces_the_first_and_the_history_is_kept(db, ws, mid, c
     rows = _rows(db, ws, mid)
     assert [row.status for row in rows] == [PAGE_REPLACED, PAGE_SHOWN]
     assert rows[0].decided_by == owner[1] and rows[0].decided_at is not None
-    assert client.get(p.page_url(mid)).json()["document"] == second
+    assert client.get(p.page_url(mid)).json()["document"] == p.served(second, mid)
 
 
 def test_the_module_switched_off_refuses_a_save_with_the_reason(db, ws, mid, client_for, owner):
@@ -221,20 +222,31 @@ def test_a_read_only_module_refuses_a_save_with_the_reason(db, ws, mid, client_f
     assert answer.status_code == 409 and ended in answer.json()["detail"]
 
 
+def _with_component_key(key, value):
+    """OURS with ``key`` added to its list of incidents."""
+    components = p.components_of(OURS)
+    return p.page([*components[:2], {**components[2], key: value}])
+
+
+def _with_create_key(key, value):
+    """OURS with ``key`` added to its createSurface."""
+    return {**OURS, "createSurface": {**OURS["createSurface"], key: value}}
+
+
 SMUGGLED = [
     {**OURS, "types": [{"name": "secret", "fields": []}]},
     {**OURS, "permissions": [{"name": "everyone"}]},
     {**OURS, "actions": [{"name": "close", "type": "incident", "set": {"status": "open"}}]},
-    {**OURS, "components": [*OURS["components"][:2],
-                            {**OURS["components"][2], "types": ["incident"]}]},
-    {**OURS, "components": [*OURS["components"][:2],
-                            {**OURS["components"][2], "permissions": ["manage"]}]},
-    {**OURS, "components": [*OURS["components"][:2],
-                            {**OURS["components"][2], "actions": [{"name": "close"}]}]},
+    _with_create_key("types", [{"name": "secret", "fields": []}]),
+    _with_create_key("permissions", [{"name": "everyone"}]),
+    _with_component_key("types", ["incident"]),
+    _with_component_key("permissions", ["manage"]),
+    _with_component_key("actions", [{"name": "close"}]),
 ]
 
 
-@pytest.mark.parametrize("document", SMUGGLED, ids=["types", "permissions", "actions", "component-types",
+@pytest.mark.parametrize("document", SMUGGLED, ids=["types", "permissions", "actions", "surface-types",
+                                                    "surface-permissions", "component-types",
                                                     "component-permissions", "component-actions"])
 def test_a_record_type_a_key_or_an_action_through_a_page_is_refused(db, ws, mid, client_for, owner, document):
     answer = client_for(owner[0]).put(p.page_url(mid, tail="/version"), json={"document": document})
@@ -246,7 +258,7 @@ def test_a_record_type_a_key_or_an_action_through_a_page_is_refused(db, ws, mid,
 
 @pytest.mark.parametrize("document", [
     p.list_page(columns=("summary", "owner")),               # a field the type does not have
-    {"format": "automatos-page/v1", "components": []},        # no component
+    p.page([]),                                               # no component
     "not a page",                                            # not a document at all
 ])
 def test_a_document_that_does_not_fit_the_module_is_422_with_its_sentence(db, ws, mid, client_for, owner,
@@ -260,7 +272,8 @@ def test_a_document_that_does_not_fit_the_module_is_422_with_its_sentence(db, ws
 @pytest.mark.parametrize("locked", [True, False])
 def test_a_workspace_cannot_lock_or_unlock_a_page(db, ws, mid, client_for, owner, locked):
     answer = client_for(owner[0]).put(p.page_url(mid, tail="/version"),
-                                      json={"document": {**OURS, "locked": locked}})
+                                      json={"document": p.list_page(columns=("summary", "status"),
+                                                                    heading="Our incidents", locked=locked)})
 
     assert (answer.status_code, answer.json()["detail"]) == (422, module_pages.LOCK_IN_VERSION)
 
@@ -292,7 +305,7 @@ def test_back_to_the_default_withdraws_the_version_and_keeps_it(db, ws, mid, cli
     back = client.delete(p.page_url(mid, tail="/version"))
 
     assert back.status_code == 200
-    assert (back.json()["source"], back.json()["document"]) == ("default", p.list_page())
+    assert (back.json()["source"], back.json()["document"]) == ("default", p.served(p.list_page(), mid))
     rows = _rows(db, ws, mid)
     assert [row.status for row in rows] == [PAGE_WITHDRAWN] and rows[0].decided_by == owner[1]
     assert _audit_actions(db, ws, mid) == [module_pages.PAGE_SAVED, module_pages.PAGE_TO_DEFAULT]
@@ -342,7 +355,7 @@ def test_an_upgrade_leaves_the_version_shown_and_says_a_newer_default_exists(db,
     p.store_package(db, Actor(workspace_id=ws, user_id=None), mid, version="0.2.0", listed=newer)
 
     body = client.get(p.page_url(mid)).json()
-    assert (body["source"], body["document"], body["newer_default"]) == ("workspace", OURS, True)
+    assert (body["source"], body["document"], body["newer_default"]) == ("workspace", p.served(OURS, mid), True)
     assert body["default_digest"] == digest_of(newer) and body["stale"] is None
 
 
@@ -357,7 +370,7 @@ def test_an_upgrade_that_makes_the_version_unfit_shows_the_default_and_keeps_the
                     records=p.records_file(severity=False), listed=default_now)
 
     body = client.get(p.page_url(mid)).json()
-    assert (body["source"], body["document"], body["newer_default"]) == ("default", default_now, False)
+    assert (body["source"], body["document"], body["newer_default"]) == ("default", p.served(default_now, mid), False)
     assert isinstance(body["stale"], str) and body["stale"]
     assert [row.status for row in _rows(db, ws, mid)] == [PAGE_SHOWN]
 
@@ -383,7 +396,7 @@ def test_a_locked_page_refuses_a_save_and_serves_the_default(db, ws, owner, clie
 
     body = client.get(p.page_url(mid)).json()
     assert (body["source"], body["locked"], body["can_change"]) == ("default", True, False)
-    assert body["document"] != OURS and body["stale"] is None
+    assert body["document"] != p.served(OURS, mid) and body["stale"] is None
 
     answer = client.put(p.page_url(mid, tail="/version"), json={"document": OURS})
     assert answer.status_code == 409 and "locks" in answer.json()["detail"]
@@ -417,7 +430,7 @@ def test_a_version_may_show_an_evidence_type_on_a_page_the_module_unlocked(db, w
     answer = client_for(owner[0]).put(p.page_url(mid, tail="/version"), json={"document": ours})
 
     assert answer.status_code == 200, answer.text
-    assert (answer.json()["source"], answer.json()["document"]) == ("workspace", ours)
+    assert (answer.json()["source"], answer.json()["document"]) == ("workspace", p.served(ours, mid))
 
 
 def test_an_upgrade_that_takes_back_the_unlock_stops_showing_a_version_with_evidence(db, ws, owner, client_for):
@@ -431,7 +444,7 @@ def test_an_upgrade_that_takes_back_the_unlock_stops_showing_a_version_with_evid
                     records=p.records_file(audit=True), listed=default_now)
 
     body = client.get(p.page_url(mid)).json()
-    assert (body["source"], body["document"], body["locked"]) == ("default", default_now, False)
+    assert (body["source"], body["document"], body["locked"]) == ("default", p.served(default_now, mid), False)
     assert '"audit"' in body["stale"]
     assert [row.status for row in _rows(db, ws, mid)] == [PAGE_SHOWN]
 
@@ -476,8 +489,8 @@ def test_compare_with_the_default_needs_a_version_and_shows_both(db, ws, mid, cl
     client.put(p.page_url(mid, tail="/version"), json={"document": OURS})
     body = client.get(url, params={"against": "default"}).json()
 
-    assert body["left"] == {"name": "default", "document": p.list_page()}
-    assert body["right"] == {"name": "workspace", "document": OURS}
+    assert body["left"] == {"name": "default", "document": p.served(p.list_page(), mid)}
+    assert body["right"] == {"name": "workspace", "document": p.served(OURS, mid)}
     assert isinstance(body["changes"], list) and body["changes"]
     assert {change["component"] for change in body["changes"]} >= {"title", "open"}
 
@@ -506,7 +519,7 @@ def test_a_second_workspace_sees_only_the_default(db, ws, mid, client_for, owner
     p.install_on(db, other, other_owner[1], mid=mid)
 
     body = _as(db, other, "viewer", client_for).get(p.page_url(mid)).json()
-    assert (body["source"], body["document"]) == ("default", p.list_page())
+    assert (body["source"], body["document"]) == ("default", p.served(p.list_page(), mid))
     assert _rows(db, other, mid) == ()
 
 

@@ -41,7 +41,7 @@ def test_a_dashboard_with_every_dashboard_component_and_property_passes_as_new_d
     assert page.feeds == h.feeds() and page.locked is None
     assert page.feeds is not value["createSurface"]["metadata"]["extensions"]["app_automatos_feeds"]
     used = {item["component"] for item in page.document["createSurface"]["components"]}
-    assert used == {"Stack", "Columns", "Heading", "Text", "Stat", "Chart", "Table"}
+    assert used == {"Stack", "Columns", "Heading", "Text", "Section", "Stat", "Chart", "Table", "List", "Progress"}
 
 
 def test_a_module_page_with_every_component_passes_with_its_lock():
@@ -51,7 +51,7 @@ def test_a_module_page_with_every_component_passes_with_its_lock():
 
     assert page.document == h.module_page() and value == h.module_page()
     assert page.feeds == {} and page.locked is True
-    assert len({item["component"] for item in page.document["createSurface"]["components"]}) == 13
+    assert len({item["component"] for item in page.document["createSurface"]["components"]}) == 16
 
 
 def test_a_module_page_that_says_nothing_of_its_lock_has_none():

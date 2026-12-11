@@ -76,6 +76,8 @@ export interface Workspace {
     voiceLive?: WorkspaceVoiceLiveState
     /** PRD-289: the install has rooms switched on (ROOMS_ENABLED); false until the server says so. */
     rooms?: boolean
+    /** PRD-300: the install has dashboards switched on (DASHBOARDS_ENABLED); false until the server says so. */
+    dashboards?: boolean
     webhookUrl?: string
     webhookKey?: string
     settings?: {
@@ -154,6 +156,7 @@ function workspaceFrom(data: any): Workspace {
         socials: data.socials ?? undefined,
         voiceLive: data.voice_live ?? undefined,
         rooms: data.rooms === true,
+        dashboards: data.dashboards === true,
         webhookUrl: data.webhook_url,
         webhookKey: data.webhook_key,
         settings: data.settings || {},

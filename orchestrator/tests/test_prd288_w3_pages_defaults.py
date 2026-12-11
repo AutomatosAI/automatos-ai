@@ -12,6 +12,10 @@ No database. Pinned:
   read once), gives each caller its own copy, gives ``{}`` until every file is stored, reads no file for a module
   with no described page, reads again when the manifest changes, and keeps nothing it refused. The cache is cleared
   around every test.
+
+Since PRD-300 Wave 2 the package ships its pages as A2UI messages, and a default is the checked A2UI message with
+core's surface id for the page; its digest is the digest of the file as shipped. A package in the old format is
+tested in ``test_prd300_w2_module_pages_v1_packages.py``.
 """
 from __future__ import annotations
 
@@ -20,30 +24,34 @@ from typing import Any, Dict, Mapping
 
 import pytest
 
-from services.described_pages.document import digest_of
+from services.a2ui_pages.document import digest_of
 from services.module_host import manifest_cache, page_defaults
 from services.module_host.errors import ManifestRefused
 from services.module_host.manifest import Page, parse_manifest
 from services.module_host.page_defaults import DefaultPage, default_pages, default_pages_for
+from services.module_host.page_format import module_surface_id, served
 from tests import helpers_prd288_w1_modules as h1
 from tests import helpers_prd288_w3_pages as h
+from tests import helpers_prd300_w2_module_pages as w2
 
-INCIDENT_PAGE = {"format": "automatos-page/v1", "components": [
+MID = "acme.incidents"
+INCIDENT_V1 = {"format": "automatos-page/v1", "components": [
     {"id": "root", "component": "Stack", "children": ["one", "close", "back"]},
     {"id": "one", "component": "Record", "type": "incident", "fields": ["summary", "severity", "status"]},
     {"id": "close", "component": "Button", "label": "Close", "action": "close"},
     {"id": "back", "component": "Button", "label": "Board", "open": "board"},
 ]}
-NEW_PAGE = {"format": "automatos-page/v1", "locked": True, "components": [
+NEW_V1 = {"format": "automatos-page/v1", "locked": True, "components": [
     {"id": "root", "component": "RecordForm", "type": "incident", "fields": ["summary", "severity", "status"],
      "then": "incident"},
 ]}
-TEXTS = {"pages/incidents.json": json.dumps(h.example_page()), "pages/incident.json": json.dumps(INCIDENT_PAGE),
+EXAMPLE, INCIDENT_PAGE, NEW_PAGE = w2.example_page(), w2.a2ui(INCIDENT_V1), w2.a2ui(NEW_V1)
+TEXTS = {"pages/incidents.json": json.dumps(EXAMPLE), "pages/incident.json": json.dumps(INCIDENT_PAGE),
          "pages/new-incident.json": json.dumps(NEW_PAGE)}
 BOARD = h1.built_in_part([h1.page("board", "board", "Board")])
 
 
-def _raw(mid: str = "acme.incidents", texts: Mapping[str, str] = TEXTS) -> Dict[str, Any]:
+def _raw(mid: str = MID, texts: Mapping[str, str] = TEXTS) -> Dict[str, Any]:
     """A records data part, a data screens part with three described pages, and a built-in part with one page."""
     part, _files = h.described_part(h.INCIDENT_PAGES, texts)
     return h1.manifest(mid, parts=[h1.data_part("records", h1.RECORDS), part, BOARD])
@@ -74,9 +82,9 @@ def test_each_described_page_gets_its_checked_default():
     incidents = defaults["incidents"]
     assert isinstance(incidents, DefaultPage)
     assert incidents.page == Page("incidents", "", "Incidents", True, "pages/incidents.json")
-    assert incidents.document == h.example_page() and incidents.digest == digest_of(h.example_page())
-    assert len(incidents.digest) == 64
-    assert defaults["incident"].document == INCIDENT_PAGE
+    assert incidents.document == served(EXAMPLE, module_surface_id(MID, "incidents"))
+    assert incidents.digest == digest_of(EXAMPLE) and len(incidents.digest) == 64
+    assert defaults["incident"].document == served(INCIDENT_PAGE, module_surface_id(MID, "incident"))
     assert [defaults[page_id].locked for page_id in defaults] == [False, False, True]
 
 
@@ -102,16 +110,14 @@ def _refused(texts: Mapping[str, str], declared=h.DECLARED) -> ManifestRefused:
      ('The page document "pages/incident.json" is JSON but not an object',)),
     ("a file the package lacks", {key: text for key, text in TEXTS.items() if key != "pages/new-incident.json"},
      ('The page document "pages/new-incident.json" is not among the package\'s files',)),
-    ("a component off the catalogue", {**TEXTS, "pages/incident.json": json.dumps(
-        {**INCIDENT_PAGE, "components": [*INCIDENT_PAGE["components"][:3],
-                                         {"id": "back", "component": "Html", "text": "<b>x</b>"}]})},
+    ("a component off the catalogue", {**TEXTS, "pages/incident.json": json.dumps(w2.page_of(
+        [*w2.create(INCIDENT_PAGE)["components"][:3], {"id": "back", "component": "Html", "text": "<b>x</b>"}]))},
      ('The page document "pages/incident.json": the component "back"', '"Html"')),
-    ("a page the module lacks", {**TEXTS, "pages/new-incident.json": json.dumps(
-        {**NEW_PAGE, "components": [{**NEW_PAGE["components"][0], "then": "elsewhere"}]})},
+    ("a page the module lacks", {**TEXTS, "pages/new-incident.json": json.dumps(w2.page_of(
+        [{**w2.create(NEW_PAGE)["components"][0], "then": "elsewhere"}]))},
      ('The page document "pages/new-incident.json": then of the component "root"', '"elsewhere"')),
-    ("a tree with a stray component", {**TEXTS, "pages/incidents.json": json.dumps(
-        {**h.example_page(), "components": [*h.example_page()["components"],
-                                            {"id": "stray", "component": "Text", "text": "x"}]})},
+    ("a tree with a stray component", {**TEXTS, "pages/incidents.json": json.dumps(w2.page_of(
+        [*w2.create(EXAMPLE)["components"], {"id": "stray", "component": "Text", "text": "x"}]))},
      ('The page document "pages/incidents.json": the component "stray"',)),
 ])
 def test_each_problem_is_refused_naming_the_file(case, texts, named):
@@ -173,12 +179,12 @@ def test_a_stored_package_is_read_once_per_stored_manifest(declared_reads):
 def test_each_caller_gets_its_own_copy_of_each_document(declared_reads):
     package = _Package(_raw(), _files())
     first = default_pages_for(package)
-    first["incidents"].document["components"].clear()
-    first["incidents"].document["locked"] = True
+    first["incidents"].document["createSurface"]["components"].clear()
+    first["incidents"].document["createSurface"]["metadata"] = {"extensions": {"app_automatos_page": {"locked": True}}}
 
     again = default_pages_for(package)
 
-    assert again["incidents"].document == h.example_page()
+    assert again["incidents"].document == served(EXAMPLE, module_surface_id(MID, "incidents"))
     assert first["incidents"].document is not again["incidents"].document
 
 

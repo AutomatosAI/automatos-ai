@@ -61,6 +61,7 @@ from modules.intake.progress import (
     emit as progress_emit,
     stream as progress_stream,
 )
+from modules.intake.quality_notes import MAP_FAILED_NOTE, PAGE_FAILED_NOTE, PIPELINE_FAILED_NOTE
 from modules.intake.schemas import pick_schema_for_url
 
 logger = logging.getLogger(__name__)
@@ -327,12 +328,10 @@ async def scan_domain(
     except FirecrawlError as exc:
         logger.error("wizard.scan firecrawl_error: %s", exc, exc_info=True)
         profile.status = "failed"
-        profile.quality_findings = {"errors": [f"Firecrawl map failed: {exc}"]}
+        profile.quality_findings = {"errors": [MAP_FAILED_NOTE]}
         db.commit()
-        await progress_emit(
-            profile_id, STAGE_FAILED, f"Firecrawl map failed: {exc}", level="error"
-        )
-        raise HTTPException(status_code=502, detail=f"Firecrawl map failed: {exc}")
+        await progress_emit(profile_id, STAGE_FAILED, MAP_FAILED_NOTE, level="error")
+        raise HTTPException(status_code=502, detail=MAP_FAILED_NOTE) from exc
 
     detection = detect_archetype(urls)
     archetype = detection.archetype
@@ -669,9 +668,9 @@ async def _run_scrape_pipeline(
                 failures.append({"url": url, "error": str(exc)})
                 await progress_emit(
                     profile_id, STAGE_SCRAPE,
-                    f"[{i}/{total}] FAILED {url}: {exc}",
+                    f"[{i}/{total}] FAILED {url}: {PAGE_FAILED_NOTE}",
                     level="warn",
-                    meta={"index": i, "total": total, "url": url, "error": str(exc)},
+                    meta={"index": i, "total": total, "url": url, "error": PAGE_FAILED_NOTE},
                 )
                 continue
             except Exception as exc:  # noqa: BLE001 — last-resort, one bad URL must not kill the pipeline
@@ -679,9 +678,9 @@ async def _run_scrape_pipeline(
                 failures.append({"url": url, "error": f"{type(exc).__name__}: {exc}"})
                 await progress_emit(
                     profile_id, STAGE_SCRAPE,
-                    f"[{i}/{total}] ERROR {url}: {type(exc).__name__}",
+                    f"[{i}/{total}] ERROR {url}: {PAGE_FAILED_NOTE}",
                     level="warn",
-                    meta={"index": i, "total": total, "url": url, "error": str(exc)},
+                    meta={"index": i, "total": total, "url": url, "error": PAGE_FAILED_NOTE},
                 )
                 continue
             result["page_type"] = page_type
@@ -763,7 +762,7 @@ async def _run_scrape_pipeline(
         quality = profile_dict.get("quality_findings") or {"errors": [], "notes": []}
         if failures:
             quality.setdefault("errors", []).extend(
-                f"{f['url']}: {f['error']}" for f in failures
+                f"{f['url']}: {PAGE_FAILED_NOTE}" for f in failures
             )
 
         # Persist profile fields in a fresh DB session
@@ -840,16 +839,11 @@ async def _run_scrape_pipeline(
                 )
                 if profile is not None:
                     profile.status = "failed"
-                    profile.quality_findings = {
-                        "errors": [f"Pipeline failed: {exc}"]
-                    }
+                    profile.quality_findings = {"errors": [PIPELINE_FAILED_NOTE]}
         except Exception:  # noqa: BLE001
             logger.exception("wizard pipeline: failed to mark profile failed")
 
-        await progress_emit(
-            profile_id, STAGE_FAILED,
-            f"Pipeline failed: {exc}", level="error",
-        )
+        await progress_emit(profile_id, STAGE_FAILED, PIPELINE_FAILED_NOTE, level="error")
 
 
 # ===========================================================================

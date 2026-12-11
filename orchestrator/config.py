@@ -10,6 +10,7 @@ import copy
 import json
 import os
 import logging
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 from dotenv import load_dotenv
@@ -2608,6 +2609,10 @@ class Config:
     DASHBOARD_TOOL_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_TOOL_FEEDS_PER_WORKSPACE", "50"))
     # The most trial runs of a feed one workspace may make in an hour.
     DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
+    # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
+    # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at
+    # install or update; a package stored before is still converted when it is read (services/module_host/page_format).
+    MODULE_PAGES_V1_UNTIL: date = date.fromisoformat(os.getenv("MODULE_PAGES_V1_UNTIL", "2027-03-31").strip())
     # Rooms (PRD-289 Wave 1): a chat with members, people and agents (core/models/rooms.py, services/rooms).
     # Off by default: until Wave 1 is complete and it is on, the room routes answer 404.
     # A mention's push (Wave 4) also needs Redis (REDIS_URL) for its once-only mark: without Redis no

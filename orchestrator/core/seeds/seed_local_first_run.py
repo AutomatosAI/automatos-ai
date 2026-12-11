@@ -645,12 +645,15 @@ def _record_ledger(workspace: Workspace, ctx: _SeedContext) -> bool:
 
 # ── Upserts ──────────────────────────────────────────────────────────────────
 
-# agents.slug is GLOBALLY unique (idx_agents_slug_unique), while the roster's
-# identity is per workspace. One local install has one workspace, so the plain
-# slug is the norm; when another workspace already owns it (the CI seed tests'
-# throwaway workspaces, a second local workspace), THIS workspace stores a
-# suffixed slug. Every lookup and fingerprint maps back to the base slug, so the
-# seed's refresh contract is identical in both cases.
+# agents.slug is unique per workspace (uq_agent_workspace_slug), and the roster's
+# identity is per workspace too. Until agents_slug_per_workspace_20261211 a
+# database could also carry a table-wide unique index on the slug
+# (idx_agents_slug_unique, on fresh installs and older databases), so this seed
+# stores a suffixed slug when another workspace already owns the plain one (the
+# CI seed tests' throwaway workspaces, a second local workspace). Workspaces
+# seeded that way keep their suffixed slugs, and every lookup and fingerprint
+# maps back to the base slug, so the seed's refresh contract is identical in
+# both cases. One local install has one workspace, so the plain slug is the norm.
 def _ws_suffix(workspace_id: UUID) -> str:
     return str(workspace_id).replace("-", "")[:8]
 

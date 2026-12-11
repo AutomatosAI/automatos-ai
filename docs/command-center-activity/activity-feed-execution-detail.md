@@ -43,7 +43,7 @@ The backend functionality for the activity feed is primarily handled by the `Act
 The `ActivityService` [orchestrator/services/activity_service.py:67-73]() is a request-scoped service that takes a SQLAlchemy `Session` and a `workspace_id`. Its main responsibilities include:
 
 *   **`get_feed`**: Merges data from various sources (chats, routines, recipes, board tasks) into a unified activity feed. It supports filtering by type, status, and time period, as well as pagination.
-*   **`get_stats`**: Provides hero-card statistics for the Activity Command Centre, such as currently working items, live channels, completed items, and items needing attention.
+*   **`get_stats`**: Provides hero-card statistics for the Activity Command Center, such as currently working items, live channels, completed items, and items needing attention.
 *   **`get_schedule`**: Retrieves upcoming scheduled routines, recipes, and board tasks for the calendar widget.
 *   **`get_scheduler_health`**: Provides advisory health status for the scheduler.
 *   **`get_agent_reports`**: Fetches the latest execution summaries for specified agents.

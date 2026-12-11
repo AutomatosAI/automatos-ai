@@ -384,44 +384,45 @@ async def configure_agent_heartbeat(db: Session, workspace_id: UUID, params: Dic
     hb = dict(config.get("heartbeat", {}))
 
     changes = []
+    sent = {key: value for key, value in params.items() if value is not None}  # a field sent as null is not sent
 
     # Apply each provided field
-    if "enabled" in params:
+    if "enabled" in sent:
         hb["enabled"] = bool(params["enabled"])
         changes.append(f"enabled -> {hb['enabled']}")
 
-    if "interval_minutes" in params:
+    if "interval_minutes" in sent:
         minutes = max(5, min(1440, int(params["interval_minutes"])))
         hb["interval_minutes"] = minutes
         changes.append(f"interval -> {minutes}m")
 
-    if "prompt" in params:
+    if "prompt" in sent:
         hb["prompt"] = str(params["prompt"])[:2000]
         changes.append("prompt updated")
 
-    if "auto_act" in params:
+    if "auto_act" in sent:
         hb["auto_act"] = bool(params["auto_act"])
         changes.append(f"auto_act -> {hb['auto_act']}")
 
-    if "active_hours_start" in params:
+    if "active_hours_start" in sent:
         hb["active_hours_start"] = str(params["active_hours_start"])
         changes.append(f"active_hours_start -> {hb['active_hours_start']}")
 
-    if "active_hours_end" in params:
+    if "active_hours_end" in sent:
         hb["active_hours_end"] = str(params["active_hours_end"])
         changes.append(f"active_hours_end -> {hb['active_hours_end']}")
 
-    if "proactive_level" in params:
+    if "proactive_level" in sent:
         level = str(params["proactive_level"])
         if level in ("silent", "notify", "act_notify", "autonomous"):
             hb["proactive_level"] = level
             changes.append(f"proactive_level -> {level}")
 
-    if "notification_channel" in params:
+    if "notification_channel" in sent:
         hb["notification_channel"] = str(params["notification_channel"])
         changes.append(f"notification_channel -> {hb['notification_channel']}")
 
-    if "checklist" in params:
+    if "checklist" in sent:
         hb["checklist"] = str(params["checklist"])[:5000]
         changes.append("checklist updated")
 

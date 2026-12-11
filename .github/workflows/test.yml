@@ -112,7 +112,7 @@ jobs:
           # CLI presets and the e2e theme fixtures. Keep it on one line:
           # frontend/scripts/__tests__/frontend-ci-lane-paths.test.ts reads it, and fails when a
           # frontend test names a theme module it leaves out.
-          FRONTEND_PATHS: ^frontend/|^orchestrator/reports/route-manifest\.json$|^orchestrator/contracts/page-manifest\.json$|^orchestrator/tests/fixtures/themes/|^orchestrator/services/themes/(audio_capture|contract|css_value|listings|look_schema|manifest|optin|review|review_package|review_stage|revocation_admin|revocation_pull|scan|signature_verify|signing|updates)\.py$|^orchestrator/core/(auth/step_up|cli_presets)\.py$|^e2e/browser/fixtures/hello-a(04d|09b)/|^\.github/workflows/test\.yml$
+          FRONTEND_PATHS: ^frontend/|^orchestrator/reports/route-manifest\.json$|^orchestrator/contracts/(page-manifest|a2ui-pages-catalogue)\.json$|^orchestrator/tests/fixtures/themes/|^orchestrator/services/themes/(audio_capture|contract|css_value|listings|look_schema|manifest|optin|review|review_package|review_stage|revocation_admin|revocation_pull|scan|signature_verify|signing|updates)\.py$|^orchestrator/core/(auth/step_up|cli_presets)\.py$|^e2e/browser/fixtures/hello-a(04d|09b)/|^\.github/workflows/test\.yml$
           CLI_HOST_PATHS: ^services/cli-host/|^\.github/workflows/test\.yml$
           SIM_PATHS: ^tests/sim/|^\.github/workflows/test\.yml$
           # PRD-262 W3: the goldens each code swap is judged against, the fixtures they
@@ -920,6 +920,23 @@ jobs:
           fi
           ROWS="$(psql -h 127.0.0.1 -U test -d alembic_zero_db -tAc 'SELECT count(*) FROM v_workspace_outputs;' | tr -d ' ')"
           echo "v_workspace_outputs answers (rows=${ROWS})"
+          # PRD-274: the replay makes 20260226_cto_agent's table-wide slug index, and
+          # agents_slug_per_workspace_20261211 must drop it, or a product's roster copies
+          # (which keep their marketplace agents' slugs) cannot be made on a fresh install.
+          echo "Asserting an agent's slug is unique per workspace, not across the table..."
+          # psql runs alone in the assignment, so a failed query fails the step (bash -e) instead of
+          # reading as an absent index; the spaces are stripped afterwards.
+          STRAY="$(psql -h 127.0.0.1 -U test -d alembic_zero_db -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('idx_agents_slug_unique');")"
+          STRAY="${STRAY// /}"
+          if [ -n "${STRAY}" ]; then
+            echo "::error::fresh schema still has idx_agents_slug_unique — a workspace's copy of a marketplace agent cannot keep its slug."
+            exit 1
+          fi
+          RULE="$(psql -h 127.0.0.1 -U test -d alembic_zero_db -tAc "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'uq_agent_workspace_slug' AND conrelid = to_regclass('agents');")"
+          if [ "${RULE}" != "UNIQUE (workspace_id, slug)" ]; then
+            echo "::error::fresh schema is missing uq_agent_workspace_slug UNIQUE (workspace_id, slug) (found [${RULE}])."
+            exit 1
+          fi
           echo "Fresh-clone boot path succeeded: complete schema + stamp + no-op upgrade."
 
       # PRD-262 US-030: the entrypoint runs no alembic when alembic_version already holds

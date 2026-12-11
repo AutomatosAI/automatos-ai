@@ -50,6 +50,19 @@ export const SAVED = 'Saved.'
 export const CANCEL = 'Cancel'
 export const ACTION_NEEDS_RECORD = 'Open a record to use this.'
 
+/** A page message the renderer refuses (PRD-300 US-221): the page is not drawn, half or whole. */
+export const PAGE_SURFACE_REFUSED = 'This page cannot be shown: this version of Automatos cannot draw how it is laid out.'
+/** A button raised something the page's host does not do (PRD-300 US-221). */
+export const UNKNOWN_BUTTON_EVENT = 'This button asks for something this page cannot do.'
+/** A button's action cannot run on this record now: the role, the module's writes or the record stops it. */
+export const ACTION_NOT_NOW = 'This action cannot be run on this record now.'
+/** A button opens a room or a ticket this viewer may not open for this record, or nothing at all. */
+export const NOTHING_TO_OPEN = 'This button opens nothing for this record.'
+
+export function unknownPageSentence(pageId: string): string {
+  return `This button opens a page the module does not have: ${pageId}.`
+}
+
 /** The link a list shows to its `create` page. */
 export function newRecordLabel(typeLabel: string): string {
   return `New ${typeLabel}`
