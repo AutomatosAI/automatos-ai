@@ -66,6 +66,15 @@ DELIVERABLES_READ = "deliverables:read"
 AGENTS_READ = "agents:read"
 PLAYBOOKS_READ = "playbooks:read"
 MISSIONS_READ = "missions:read"
+# PRD-299 Wave 2: a server key changes the workspace's agents, Playbooks and Missions over MCP (the
+# actions core/security/server_key_actions.py offers under each). Starting a Playbook's run stays
+# playbooks:execute, the scope that already grants it (PLAYBOOKS_EXECUTE).
+AGENTS_WRITE = "agents:write"
+PLAYBOOKS_WRITE = "playbooks:write"
+MISSIONS_WRITE = "missions:write"
+# PRD-299 Wave 2 (D3): a server key lists the workspace's approvals and reads one over MCP
+# (services/mcp_server/approvals.py). It never grants, denies, answers or revokes one.
+APPROVALS_READ = "approvals:read"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -96,4 +105,8 @@ VALID_PERMISSIONS: List[str] = [
     RECORDS_WRITE,
     MCP_CONNECT,  # PRD-299: a server key connects over MCP (api/mcp_server.py)
     DELIVERABLES_READ,  # PRD-299: a server key reads Deliverables over MCP, once that category opens
+    AGENTS_WRITE,  # PRD-299 Wave 2: a server key changes agents, Playbooks and Missions over MCP
+    PLAYBOOKS_WRITE,
+    MISSIONS_WRITE,
+    APPROVALS_READ,  # PRD-299 Wave 2: a server key lists approvals and reads one; it decides none
 ]

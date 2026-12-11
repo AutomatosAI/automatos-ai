@@ -86,7 +86,7 @@ This PRD opens that catalogue to a server key over MCP. The owner chose the wide
 - **No new dependency (D11).** The adapters that exist turn routes into tools, and the tools here are not routes (D4). A general MCP library would be a third implementation of a protocol this repository already speaks twice.
 - **One setting, off by default (D10):** `MCP_SERVER_ENABLED`. Off, the route answers 404, as the session route does when its flag is off.
 - **Limits.** The key's own requests and tokens a minute apply, as on every keyed route: a key over either is refused. Each `tools/call` after a request's first is counted against the requests a minute again, so a batch cannot multiply the limit. A read's own model calls (§5.4) are the workspace's usage and are not added to the key's tokens, which count the work a key starts (PRD-274). A bound on calls running at once applies as well (`MCP_SERVER_CONCURRENCY`), as `SESSION_TOOL_CONCURRENCY` does for sessions, and one key holds at most half of those slots (never fewer than one), so one client cannot take the route from the others.
-- **Bounds on a request.** The body is counted as it arrives and refused past 1 MiB (413), whether its length was declared or not. A batch carries at most 20 messages. A call's arguments are at most 8,000 characters of JSON, and the name `run_action` is given must be shaped like an action's name. Each is refused before anything runs.
+- **Bounds on a request.** The body is counted as it arrives and refused past 1 MiB (413), whether its length was declared or not. A batch carries at most 20 messages. A read's arguments are at most 8,000 characters of JSON. A write carries what it writes (a document's text, a Playbook's steps, an agent's persona), so an offered action that is not a read may be sent up to 200,000 characters (wave 2); the route's own tools and every other name keep the read's bound. The name `run_action` is given must be shaped like an action's name. Each is refused before anything runs.
 - **No list of allowed addresses (corrected).** The first draft said a key's allowed addresses are honoured. A key has none to honour: minting refuses a list, because no keyed route enforces one (`api/api_keys.py`).
 
 ### 5.2 Who may call (Wave 1)
@@ -101,6 +101,9 @@ No key that exists today lists `mcp:connect`, so no key gains anything when this
 
 - *The same word, another meaning.* `reports:write` exists and means reporting an agent's reply in the key's own chat. The registry's `reports` category is agents' reports. Giving both one scope would widen a key that holds it. Recommended: the category takes a word of its own, `agent_reports`.
 - *Another word, the same meaning.* `data:query` already grants `platform_query_data` to a widget key, and the category rule would name it `database:read`. `playbooks:execute` and `missions:execute` already name starting a run, and the rule would put those actions under `playbooks:write` and `missions:write` with create, edit and delete. Recommended: where a scope already grants exactly that action, the action keeps that scope.
+  - **Settled for Playbooks in wave 2.** A key already starts a Playbook's run with `playbooks:execute` on its REST route (PRD-274), so `platform_execute_playbook` keeps that scope, and `playbooks:write` is making, changing and deleting a Playbook. The exceptions are a closed list in the action list's file (`KEEPS_ITS_SCOPE`), held by its test.
+  - **Missions follow the rule.** No keyed route grants `missions:execute` to a key today, so no scope "already grants exactly that action": every Mission write is under `missions:write`.
+  - `data:query` is settled when the `database` category opens (wave 3).
 
 `records:read` and `records:write` are not such a case. They reach only the records of the module a key was minted for, so the `modules` category keeps scopes of its own.
 
@@ -153,7 +156,14 @@ The widget's own scope map, team lock and agent lock are left as they are: they 
 
 Opening a category means replacing the visitor's view with the key's view for that category's data, with a test. A key that holds `tasks:read` reads its tickets; it does not read a visitor's summary of them.
 
-**Later work, open for wave 2 [?].** A Playbook a key starts through the REST route today runs as a trigger's run does: it is recorded as started by a key (`triggered_by = api_key`, `services/playbook_given.py`), its details are not read as the owner's words, and its steps run as the workspace's own agents, with no surface mark. On the floor, a Playbook or a Mission started over MCP runs under the key's mark, so its steps may call only what the key's scopes grant. That is the safe default, and it is stricter than the REST route. Wave 2 decides which it should be before it offers an action that starts later work.
+**Later work (decided by the owner, 11 Dec 2026: the same as REST).** A Playbook a key starts through the REST route runs as a trigger's run does: it is recorded as started by a key (`triggered_by = api_key`, `services/playbook_given.py`), its details are not read as the owner's words, and its steps run as the workspace's own agents, with no surface mark. Wave 1's floor ran work started over MCP under the key's mark again. From wave 2, work a key starts over MCP follows the REST rule:
+
+- **It runs as the workspace's own.** A ticket's run, a Playbook's run and a Mission's tasks carry no mark: `stamp_origin` stamps none on a server key's turn, and a task the turn starts for later work is started with none (`core/security/surface.as_the_workspaces_own`). A widget turn's later work keeps its mark, as before.
+- **It is recorded as started by the key.** A ticket carries `created_by_type = api_key`, a Playbook's run `triggered_by = api_key` and the key in its metadata, as on REST. The turn names its key for that (`server_key_principal`).
+- **What the key gave it is never read as the owner's words.**
+- **What the key itself may set stays held.** A key sets none of the owner's settings on a Mission (its cost ceiling, auto-approve), and what runs on the key's own turn is still treated as a visitor's is.
+
+So a key that may start work can have the workspace's agents do what those agents can do, exactly as a key holding `tasks:write` or `playbooks:execute` already can over REST. The floor's row "Work it starts that runs later" in the table above described wave 1.
 
 **What a key reads.** A key has no person, so it reads only what no team limits and nothing private to a person. PRD-274 set that rule for documents (`services/document_key_access.py`) and memory. Each category opened in this PRD states the rule for its own data and has a test for it. This is where the work of "wide" is: not in offering a tool, but in proving what it returns to a caller with no person.
 

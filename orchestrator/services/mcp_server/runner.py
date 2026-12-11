@@ -1,7 +1,7 @@
 """PRD-299 US-102, US-104: how a server key's call on POST /api/v1/mcp runs.
 
-This is the one place a server key's turn is entered (``turn_surface(SERVER_KEY, scopes)``, the key's
-scopes as stored). Every call takes one of ``MCP_SERVER_CONCURRENCY`` slots first, of which one key
+This is the one place a server key's turn is entered (``turn_surface(SERVER_KEY, scopes, key=...)``, the
+key's scopes as stored and its own name). Every call takes one of ``MCP_SERVER_CONCURRENCY`` slots first, of which one key
 holds a share at most (``services/session_tool_slots.py``), then, on the key's turn:
 
 - an offered action called as its own tool, and ``run_action``, run through the tool executor's
@@ -46,10 +46,11 @@ FIND_NOTE = "Call a match as its own tool, or with run_action and its name. Noth
 
 @contextmanager
 def on_the_keys_turn(caller: KeyCaller) -> Iterator[None]:
-    """The block runs on the server key's turn, under the key's scopes as stored."""
+    """The block runs on the server key's turn, under the key's scopes as stored, and names the key
+    (``core.security.surface.server_key_principal``), so what the turn makes is recorded as the key's."""
     from core.security.surface import SERVER_KEY, turn_surface
 
-    with turn_surface(SERVER_KEY, caller.scopes):
+    with turn_surface(SERVER_KEY, caller.scopes, key=caller.principal):
         yield
 
 

@@ -3,8 +3,9 @@
 ``core.security.server_key_actions`` gives every registered platform action either the scope that will
 allow it (``SCOPE_OF``) or the reason a key is never offered it (``EXCLUDED``). These tests hold that list
 equal to the REAL catalogue in both directions: a new action with no entry fails, and so does an entry for
-an action that is gone. They also hold the scope rule (D7), keep admin and super admin actions out (D9),
-and hold ``OFFERED`` to reads, each category's tuple to the actions its own scope opens.
+an action that is gone. They also hold the scope rule (D7) and its one exception (section 5.2), keep admin
+and super admin actions out (D9), and hold each scope's tuple to the actions that scope opens: a read scope
+opens reads alone, and a write under a read scope fails.
 
 Loads the catalogue as tests/test_prd143_manifest_parity.py does: a fresh ``ActionRegistry`` filled by
 ``register_all_actions``, never the singleton, so no probe another test registers can reach it. Nothing here
@@ -18,6 +19,7 @@ import pytest
 
 from core.security.server_key_actions import (
     EXCLUDED,
+    KEEPS_ITS_SCOPE,
     OFFERED,
     OFFERED_BY_SCOPE,
     OFFERED_TASKS,
@@ -34,7 +36,7 @@ READ_LEVEL = "read"
 # The actions a key may one day be offered and is not offered yet (SCOPE_OF minus OFFERED). This number may
 # only fall: a later change that opens a category moves its actions into OFFERED. A rise means an action was
 # added to SCOPE_OF, which is a decision for review, never a drift.
-NOT_YET_OFFERED = 158  # 182, less the 24 reads PRD-299 US-103 opens across seven categories
+NOT_YET_OFFERED = 126  # 182, less the 24 reads of US-103 and the 32 writes of US-201, in seven categories
 
 
 @pytest.fixture(scope="module")
@@ -69,17 +71,31 @@ def test_no_action_is_both_scoped_and_excluded():
 
 
 def test_each_scope_is_the_actions_own_category_and_level(actions):
-    """D7: '<category>:read' for a read, '<category>:write' for anything else."""
+    """D7: '<category>:read' for a read, '<category>:write' for anything else; an action a scope already
+    grants exactly keeps that scope (KEEPS_ITS_SCOPE, section 5.2)."""
     wrong = {}
     for name, scope in SCOPE_OF.items():
         action = actions.get(name)
         if action is None:
             continue  # reported by test_every_entry_names_a_registered_action
         suffix = READ_SUFFIX if action.permission_level == READ_LEVEL else WRITE_SUFFIX
-        expected = f"{action.category}{suffix}"
+        expected = KEEPS_ITS_SCOPE.get(name, f"{action.category}{suffix}")
         if scope != expected:
             wrong[name] = (scope, expected)
     assert not wrong, f"scopes that are not the action's category and level (given, expected): {wrong}"
+
+
+def test_the_one_action_that_keeps_its_scope_is_starting_a_playbooks_run(actions):
+    """Section 5.2: the exceptions are a closed list. Each is a write in its own category, under a scope a
+    key can be given, and never a read's scope."""
+    from core.auth.scopes import PLAYBOOKS_EXECUTE, VALID_PERMISSIONS
+
+    assert dict(KEEPS_ITS_SCOPE) == {"platform_execute_playbook": PLAYBOOKS_EXECUTE}
+    for name, scope in KEEPS_ITS_SCOPE.items():
+        action = actions[name]
+        assert action.permission_level != READ_LEVEL
+        assert scope in VALID_PERMISSIONS and not scope.endswith(READ_SUFFIX)
+        assert scope.split(":", 1)[0] == action.category
 
 
 def test_no_admin_or_super_admin_action_has_a_scope(actions):
@@ -96,13 +112,17 @@ def test_every_reason_is_from_the_closed_list():
     assert not unknown, f"reasons outside the closed list {sorted(REASONS)}: {unknown}"
 
 
-def test_each_categorys_offered_tuple_holds_only_the_actions_its_scope_opens():
-    """What is offered comes only from SCOPE_OF, and each category's tuple holds only the actions its one
-    scope opens, sorted and with no repeats: opening a category never widens another."""
+def test_each_scopes_offered_tuple_holds_only_the_actions_that_scope_opens():
+    """What is offered comes only from SCOPE_OF, and each scope's tuple holds only the actions that one
+    scope opens, sorted and with no repeats: opening a scope never widens another. Every such scope is
+    one a key can be given."""
+    from core.auth.scopes import VALID_PERMISSIONS
+
     assert OFFERED <= set(SCOPE_OF), f"offered actions with no scope: {sorted(OFFERED - set(SCOPE_OF))}"
     assert frozenset(name for names in OFFERED_BY_SCOPE.values() for name in names) == OFFERED
+    assert sum(len(names) for names in OFFERED_BY_SCOPE.values()) == len(OFFERED), "an action is offered twice"
     for scope, names in OFFERED_BY_SCOPE.items():
-        assert scope.endswith(READ_SUFFIX), f"{scope}: wave 1 opens reads alone"
+        assert scope in VALID_PERMISSIONS, f"{scope}: no key can be given this scope"
         assert list(names) == sorted(set(names)), f"{scope}: its tuple is not sorted, or repeats a name"
         strangers = sorted(name for name in names if SCOPE_OF.get(name) != scope)
         assert not strangers, f"{scope}: offered actions SCOPE_OF gives another scope, or none: {strangers}"
@@ -115,11 +135,13 @@ def test_the_board_offers_its_reads_and_not_the_wait():
     assert "platform_wait_for_task" in SCOPE_OF and "platform_wait_for_task" not in OFFERED
 
 
-def test_every_offered_action_is_a_read(actions):
-    """Wave 1 offers no write: every offered action's permission level is read."""
-    levels = {name: actions[name].permission_level for name in OFFERED}
-    assert set(levels.values()) <= {READ_LEVEL}, f"an offered action is not a read: {levels}"
-    assert all(SCOPE_OF[name].endswith(READ_SUFFIX) for name in OFFERED)
+def test_a_read_scope_opens_reads_alone_and_no_read_needs_a_write_scope(actions):
+    """An offered action under a ':read' scope is a read, and every other offered action is not: a key that
+    holds only read scopes changes nothing, and a read never asks for a scope that also writes."""
+    under_read = {name for name in OFFERED if SCOPE_OF[name].endswith(READ_SUFFIX)}
+    reads = {name for name in OFFERED if actions[name].permission_level == READ_LEVEL}
+    assert under_read == reads, (
+        f"writes under a read scope: {sorted(under_read - reads)}; reads under another: {sorted(reads - under_read)}")
 
 
 def test_the_count_not_yet_offered_is_pinned():

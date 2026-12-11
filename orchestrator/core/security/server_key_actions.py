@@ -5,11 +5,12 @@ has exactly one entry here:
 
 - ``SCOPE_OF``: an action a key may one day be offered, with the scope that will allow it (D7): the action's
   own registry category, with ``:read`` when its permission level is read and ``:write`` for anything else
-  (write, internal_write, external_write and destructive alike);
+  (write, internal_write, external_write and destructive alike), except an action a scope already grants
+  exactly, which keeps that scope (``KEEPS_ITS_SCOPE``, PRD-299 section 5.2);
 - ``EXCLUDED``: an action a key is never offered, with its reason from the closed list ``REASONS``.
 
-``OFFERED`` is the actions a key may call today: the union of one tuple per category
-(``OFFERED_BY_SCOPE``), opened one category at a time and only from ``SCOPE_OF``.
+``OFFERED`` is the actions a key may call today: the union of one tuple per scope
+(``OFFERED_BY_SCOPE``), opened one scope at a time and only from ``SCOPE_OF``.
 
 orchestrator/tests/test_prd299_w1_action_list.py holds this list equal to the registry in both directions, so
 a new action with no entry fails CI, and so does an entry for an action that is gone. A built-in module's
@@ -34,6 +35,13 @@ REASONS: FrozenSet[str] = frozenset({A_PERSON_ONLY, PLATFORM_ADMIN, KEYS_AND_SEC
 
 READ_SUFFIX = ":read"
 WRITE_SUFFIX = ":write"
+
+# PRD-299 section 5.2: where a scope already grants exactly that action, the action keeps that scope. A key
+# starts a Playbook's run with playbooks:execute on POST /api/workflow-recipes/{id}/execute (PRD-274), so the
+# same key starts it here; playbooks:write is making, changing and deleting a Playbook.
+KEEPS_ITS_SCOPE: Mapping[str, str] = MappingProxyType({
+    "platform_execute_playbook": "playbooks:execute",
+})
 
 # The scope that will allow each action a key may one day be offered, by category.
 SCOPE_OF: Mapping[str, str] = MappingProxyType({
@@ -178,7 +186,7 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_create_playbook": "playbooks:write",
     "platform_delete_playbook": "playbooks:write",
     "platform_delete_playbook_step": "playbooks:write",
-    "platform_execute_playbook": "playbooks:write",
+    "platform_execute_playbook": "playbooks:execute",  # KEEPS_ITS_SCOPE
     "platform_schedule_playbook": "playbooks:write",
     "platform_update_playbook": "playbooks:write",
     "platform_update_playbook_step": "playbooks:write",
@@ -400,8 +408,60 @@ OFFERED_MEMORY = (
     "platform_search_memory",
 )
 
-# Each category's tuple under the one scope that opens it. A tuple holds only actions SCOPE_OF gives that
-# scope (orchestrator/tests/test_prd299_w1_action_list.py), so opening a category never widens another.
+
+# PRD-299 Wave 2 (US-201): what a key changes, one tuple per write scope. A call that asks for confirmation
+# (each category's delete) never runs on the key's call: it raises its approval and waits for a person
+# (US-202, services/mcp_server/approvals.py). Work a write starts that runs later is the workspace's own
+# (core/security/surface.py).
+WRITES_TASKS = (
+    "platform_assign_task",
+    "platform_create_task",
+    "platform_update_task",
+    "platform_update_task_status",
+)
+WRITES_AGENTS = (
+    "platform_assign_plugin_to_agent",
+    "platform_assign_skill_to_agent",
+    "platform_configure_agent_heartbeat",
+    "platform_create_agent",
+    "platform_delete_agent",
+    "platform_unassign_skill_from_agent",
+    "platform_update_agent",
+)
+WRITES_PLAYBOOKS = (
+    "platform_add_playbook_step",
+    "platform_create_playbook",
+    "platform_delete_playbook",
+    "platform_delete_playbook_step",
+    "platform_schedule_playbook",
+    "platform_update_playbook",
+    "platform_update_playbook_step",
+)
+RUNS_PLAYBOOKS = (
+    "platform_execute_playbook",
+)
+WRITES_MISSIONS = (
+    "platform_cancel_mission",
+    "platform_create_mission",
+    "platform_pause_mission",
+    "platform_replan_mission",
+    "platform_resume_mission",
+    "platform_update_mission_plan",
+)
+WRITES_DOCUMENTS = (
+    "platform_create_template",
+    "platform_delete_document",
+    "platform_reprocess_document",
+    "platform_update_template",
+    "platform_upload_document",
+)
+WRITES_MEMORY = (
+    "platform_delete_memory",
+    "platform_store_memory",
+)
+
+# Each tuple under the one scope that opens it. A tuple holds only actions SCOPE_OF gives that scope
+# (orchestrator/tests/test_prd299_w1_action_list.py), so opening a scope never widens another.
 OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "tasks:read": OFFERED_TASKS,
     "agents:read": OFFERED_AGENTS,
@@ -410,6 +470,13 @@ OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "documents:read": OFFERED_DOCUMENTS,
     "deliverables:read": OFFERED_DELIVERABLES,
     "memory:read": OFFERED_MEMORY,
+    "tasks:write": WRITES_TASKS,
+    "agents:write": WRITES_AGENTS,
+    "playbooks:write": WRITES_PLAYBOOKS,
+    "playbooks:execute": RUNS_PLAYBOOKS,
+    "missions:write": WRITES_MISSIONS,
+    "documents:write": WRITES_DOCUMENTS,
+    "memory:write": WRITES_MEMORY,
 })
 
 OFFERED: FrozenSet[str] = frozenset(name for names in OFFERED_BY_SCOPE.values() for name in names)

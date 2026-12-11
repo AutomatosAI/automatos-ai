@@ -159,7 +159,7 @@ def test_tools_list_is_the_promoted_actions_then_the_routes_own_and_the_same_byt
     assert run["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
 
 
-@pytest.mark.parametrize("scopes", [("mcp:connect",), ("mcp:connect", "tasks:write")])
+@pytest.mark.parametrize("scopes", [("mcp:connect",), ("mcp:connect", "chat")])
 def test_a_key_that_may_call_nothing_is_listed_nothing(new_session, workspace, client, scopes):
     key = mint_server_key(new_session, workspace, scopes)
     assert list_tools(client, key["key"]) == [] == list_tools(client, key["key"], list_all=True)
@@ -576,7 +576,9 @@ def test_a_keys_read_runs_as_a_call_that_may_only_read(client, board_key):
         assert only_reading() is False
     with runner._as_a_read_unless_it_writes("platform_prd299_no_such_action"):
         assert only_reading() is True
-    assert {registry.get(name).permission_level for name in OFFERED} == {"read"}
+    for name in sorted(OFFERED):  # Wave 2: every offered read is held to reading, and no offered write is
+        with runner._as_a_read_unless_it_writes(name):
+            assert only_reading() is (registry.get(name).permission_level == "read"), name
 
 
 def test_a_keys_call_leaves_no_tool_gap_even_when_it_is_refused(client, board_key, monkeypatch):
