@@ -31,7 +31,6 @@ Source: PRD-82A Section 12, PRD-82B US-004/US-005/US-008
 import asyncio
 import logging
 import os
-import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
@@ -49,13 +48,12 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from core.models.core import Agent, BoardTask, WorkflowTemplate
+from core.models.core import Agent, BoardTask
 from core.models.orchestration import (
     OrchestrationArchive,
     OrchestrationEvent,
     OrchestrationRun,
     OrchestrationTask,
-    OrchestrationTaskDependency,
 )
 from core.models.orchestration_enums import (
     EventType,
@@ -1602,164 +1600,6 @@ class SaveAsRoutineResponse(BaseModel):
     task_count: int
 
 
-def _slugify(text: str, max_length: int = 80) -> str:
-    """Convert text to a URL-safe slug."""
-    slug = text.lower().strip()
-    slug = re.sub(r"[^a-z0-9\s-]", "", slug)
-    slug = re.sub(r"[\s-]+", "-", slug).strip("-")
-    return slug[:max_length]
-
-
-def _extract_routine_template(
-    tasks: List[OrchestrationTask],
-    dependencies: List[OrchestrationTaskDependency],
-    goal: str,
-) -> Dict[str, Any]:
-    """
-    Extract a reusable template definition from a completed mission's tasks.
-
-    Templatizes task descriptions by replacing goal-specific content with {goal}
-    placeholder, and preserves the dependency graph structure.
-    """
-    # Build dependency map: task_id -> list of prerequisite task_ids
-    dep_map: Dict[str, List[str]] = {}
-    for dep in dependencies:
-        task_id_str = str(dep.task_id)
-        depends_on_str = str(dep.depends_on_task_id)
-        dep_map.setdefault(task_id_str, []).append(depends_on_str)
-
-    # Map original task UUIDs to sequential temp_ids for the template
-    task_id_to_temp: Dict[str, str] = {}
-    sorted_tasks = sorted(tasks, key=lambda t: t.sequence_number)
-    for idx, task in enumerate(sorted_tasks, 1):
-        task_id_to_temp[str(task.id)] = f"task_{idx}"
-
-    task_templates = []
-    for task in sorted_tasks:
-        task_id_str = str(task.id)
-        temp_id = task_id_to_temp[task_id_str]
-
-        # Templatize: replace goal text in title/description with {goal}
-        title = (task.title or "").replace(goal, "{goal}")
-        description = (task.description or "").replace(goal, "{goal}")
-
-        # Resolve dependencies to temp_ids
-        depends_on = [
-            task_id_to_temp[dep_id]
-            for dep_id in dep_map.get(task_id_str, [])
-            if dep_id in task_id_to_temp
-        ]
-
-        task_templates.append({
-            "temp_id": temp_id,
-            "sequence": task.sequence_number,
-            "agent_role": task.agent_role or "researcher",
-            "title_pattern": title,
-            "description_pattern": description,
-            "required_tools": [],
-            "verification_criteria": task.verification_criteria or [],
-            "dependencies": depends_on,
-        })
-
-    return {
-        "id": None,  # Will be set to template_id after slug generation
-        "task_count": len(task_templates),
-        "output_format": "markdown",
-        "task_templates": task_templates,
-    }
-
-
-def _save_as_routine_unique_slug(db: Session, name: str) -> str:
-    """Unique template_id slug for the new routine (suffix on collision)."""
-    # Generate a unique template_id slug
-    base_slug = f"mission-{_slugify(name)}"
-    template_id_slug = base_slug
-
-    # Check for collisions and append suffix if needed
-    existing = (
-        db.query(WorkflowTemplate.template_id)
-        .filter(WorkflowTemplate.template_id.like(f"{base_slug}%"))
-        .all()
-    )
-    existing_ids = {row[0] for row in existing}
-    if template_id_slug in existing_ids:
-        counter = 2
-        while f"{base_slug}-{counter}" in existing_ids:
-            counter += 1
-        template_id_slug = f"{base_slug}-{counter}"
-    return template_id_slug
-
-
-def _save_as_routine_build_recipe(
-    db: Session, ctx: RequestContext, body: SaveAsRoutineRequest, run, template_def: dict, template_id_slug: str
-) -> WorkflowTemplate:
-    """Build (not persist) the WorkflowTemplate record for the routine."""
-    # Build description from user input or generate from goal
-    description = body.description or f"Routine created from mission: {run.goal[:200]}"
-
-    # Create WorkflowTemplate record
-    from core.auth.principal import resolve_user_pk
-
-    recipe = WorkflowTemplate(
-        template_id=template_id_slug,
-        name=body.name,
-        description=description,
-        workspace_id=ctx.workspace_id,
-        owner_type="workspace",
-        owner_id=str(ctx.workspace_id),
-        # F133: the person who saved it; its later edits are checked against them.
-        created_by_user_id=resolve_user_pk(db, ctx),
-        tags=body.tags or [],
-        template_definition=template_def,
-        steps=[
-            {
-                "step_id": tt["temp_id"],
-                "order": tt["sequence"],
-                "agent_id": None,  # Agent role, not a specific agent
-                "agent_role": tt["agent_role"],
-                "prompt_template": tt["description_pattern"],
-                "dependencies": tt["dependencies"],
-            }
-            for tt in template_def["task_templates"]
-        ],
-        inputs={"goal": {"type": "string", "required": True}},
-        outputs={"report": {"type": "string"}},
-        execution_config={"mode": "sequential", "max_retries": 3},
-        created_by=ctx.user.id or "unknown",
-        is_public=False,
-        is_system=False,
-    )
-    return recipe
-
-
-def _save_as_routine_load_tasks(db: Session, run):
-    """The run's tasks and their dependencies; 400 when the mission has no tasks."""
-    # Load tasks and dependencies for this run
-    tasks = (
-        db.query(OrchestrationTask)
-        .filter(OrchestrationTask.run_id == run.id)
-        .order_by(OrchestrationTask.sequence_number)
-        .all()
-    )
-
-    if not tasks:
-        raise HTTPException(
-            status_code=400,
-            detail="Mission has no tasks to convert into a routine",
-        )
-
-    dependencies = (
-        db.query(OrchestrationTaskDependency)
-        .filter(
-            OrchestrationTaskDependency.task_id.in_(
-                [t.id for t in tasks]
-            )
-        )
-        .all()
-    )
-    return tasks, dependencies
-
-
 @router.post("/{mission_id}/save-as-routine", status_code=201, dependencies=[Depends(require_workspace_permission("missions:create"))])
 def save_as_routine(
     mission_id: UUID,
@@ -1767,58 +1607,26 @@ def save_as_routine(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Save a completed mission as a reusable routine template."""
+    """Save a completed mission as a reusable routine template (services.mission_to_playbook)."""
+    from core.auth.principal import resolve_user_pk
+    from services.mission_to_playbook import save_mission_as_playbook
+
     try:
-        run = _get_run_for_workspace(db, mission_id, ctx.workspace_id)
-
-        if RunState(run.state) != RunState.COMPLETED:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Mission is in '{run.state}' state, expected 'completed'",
-            )
-
-        tasks, dependencies = _save_as_routine_load_tasks(db, run)
-
-        # Extract template definition
-        template_def = _extract_routine_template(tasks, dependencies, run.goal)
-
-        # Generate a unique template_id slug
-        template_id_slug = _save_as_routine_unique_slug(db, body.name)
-
-        template_def["id"] = template_id_slug
-
-        recipe = _save_as_routine_build_recipe(db, ctx, body, run, template_def, template_id_slug)
-
-        db.add(recipe)
-        db.flush()
-
-        logger.info(
-            "Mission %s saved as routine '%s' (template_id=%s, %d tasks)",
-            mission_id,
-            body.name,
-            template_id_slug,
-            len(tasks),
-        )
-
+        made = {"name": body.name, "description": body.description, "tags": body.tags or [],
+                # F133: the person who saved it; its later edits are checked against them.
+                "created_by": ctx.user.id or "unknown", "created_by_user_id": resolve_user_pk(db, ctx)}
+        saved = save_mission_as_playbook(db, ctx.workspace_id, mission_id, made)
+        if not saved.get("success"):
+            raise HTTPException(status_code=saved["status"], detail=saved["error"])
         db.commit()
-
-        return SaveAsRoutineResponse(
-            template_id=template_id_slug,
-            name=body.name,
-            task_count=len(tasks),
-        )
-
+        return SaveAsRoutineResponse(template_id=saved["template_id"], name=saved["name"],
+                                     task_count=saved["task_count"])
     except HTTPException:
         raise
-    except Exception as exc:
+    except Exception:
         db.rollback()
-        logger.error(
-            "Failed to save mission %s as routine: %s",
-            mission_id,
-            exc,
-            exc_info=True,
-        )
-        raise HTTPException(status_code=500, detail="Internal server error")
+        logger.exception("Failed to save mission %s as routine", mission_id)
+        raise HTTPException(status_code=500, detail="Internal server error") from None
 
 
 @router.post("/{mission_id}/pause", dependencies=[Depends(require_workspace_permission("missions:execute"))])
