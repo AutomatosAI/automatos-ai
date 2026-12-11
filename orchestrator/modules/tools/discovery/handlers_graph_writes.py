@@ -99,14 +99,21 @@ async def handle_delete_knowledge_graph(db: Session, workspace_id: UUID, params:
 
 
 async def _view_counts(workspace_id: UUID) -> Dict[str, Any]:
-    """The node and edge counts of this turn's view of the graph, as ``platform_graph_stats`` counts a key's."""
+    """The node and edge counts of this turn's view of the graph, as ``platform_graph_stats`` counts a key's; none
+    when they cannot be read. Read after the import is stored, so a failure here is logged and never answers as an
+    import that did not happen."""
     from modules.knowledge.graph_service import get_graph_service, team_filtered_view
 
-    graph = await get_graph_service().load_graph(str(workspace_id))
-    if graph is None:
-        return {"node_count": 0, "edge_count": 0}
-    view = team_filtered_view(graph, None)
-    return {"node_count": view.number_of_nodes(), "edge_count": view.number_of_edges()}
+    try:
+        graph = await get_graph_service().load_graph(str(workspace_id))
+        if graph is None:
+            return {"node_count": 0, "edge_count": 0}
+        view = team_filtered_view(graph, None)
+        return {"node_count": view.number_of_nodes(), "edge_count": view.number_of_edges()}
+    except Exception:
+        logger.exception("import_knowledge_graph stored the graph for workspace %s but could not count its view",
+                         workspace_id)
+        return {}
 
 
 def _imported_answer(meta: Dict[str, Any]) -> Dict[str, Any]:
@@ -132,14 +139,14 @@ async def handle_import_knowledge_graph(db: Session, workspace_id: UUID, params:
     sent = rules.as_a_key_imports_it(graph) if server_key_turn() else graph
     try:
         meta = await get_graph_service().import_graph(str(workspace_id), copy.deepcopy(sent), merge=merge)
-        if server_key_turn():
-            return {"success": True, "merged": merge, **await _view_counts(workspace_id)}
     except (ValueError, TypeError, KeyError):
         logger.exception("import_knowledge_graph could not read the graph for workspace %s", workspace_id)
         return _failed(NOT_READ)
     except Exception:
         logger.exception("import_knowledge_graph failed for workspace %s", workspace_id)
         return _failed(IMPORT_FAILED)
+    if server_key_turn():
+        return {"success": True, "merged": merge, **await _view_counts(workspace_id)}
     return _imported_answer(meta if isinstance(meta, dict) else {})
 
 
