@@ -1,0 +1,208 @@
+"""PRD-300 §5.13 (US-201): what a feed asks for and what it shows, in sentences. Pure: no database, no clock.
+
+``describe(feed)`` answers ``{"asks": [<sentence>, ...], "shows": <sentence>}`` from a checked ``Feed``:
+
+* ``asks``: one sentence for each parameter the definition gives, in its order. A tool feed's ``params``, a
+  named read's ``params`` and a module feed's ``where`` filters. A time word is said in words ("the start of this
+  week", "7 days before the start of this month", "written as a date"); a named read's period is said as days. A
+  feed that gives no parameter asks for nothing: an empty list.
+* ``shows``: one sentence for the shape (``shapes/check.py``): how many, the sum, the average, the smallest or
+  the largest of a field, a value, a series by its bucket, the largest groups, or a table with its columns and
+  its limit; then its ``where`` tests and its comparison with the period before. A field is shown as the
+  definition writes it, without the leading "/".
+
+Every screen, and later the phone, says the same thing about a tile because the server writes it once here.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, List, Mapping, Sequence
+
+from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_MODULE, Feed
+from services.dashboards.feeds.reads import PERIOD, RANGE
+from services.dashboards.shapes.check import (
+    AVG, BY, COLUMNS, COMPARE, COUNT, FIELD, KIND, LIMIT, MAX, MIN, ROWS, SERIES, SORT, SUM, TABLE, TOP, VALUE,
+    WHERE, X, Y,
+)
+from services.dashboards.shapes.check_parts import AGG, BUCKET, ORDER
+from services.dashboards.shapes.check_where import AFTER, BEFORE, IS
+from services.dashboards.shapes.times import (
+    AS_KEY, DATE, NOW, OFFSET_KEY, START_OF_DAY, START_OF_MONTH, START_OF_WEEK, TIME_KEY, UNIX, meant_as_time_word,
+)
+
+ASKS, SHOWS = "asks", "shows"
+VALUE_MAX_CHARS = 80
+ELLIPSIS = "..."
+ALL_ROWS = "rows"
+DAYS_SUFFIX = "d"
+
+TIME_WORDS_SAID = {
+    NOW: "the moment it runs",
+    START_OF_DAY: "the start of today",
+    START_OF_WEEK: "the start of this week",
+    START_OF_MONTH: "the start of this month",
+}
+WRITTEN_AS = {DATE: ", written as a date", UNIX: ", written as seconds since 1970"}
+OFFSET_BEFORE = "{days} {unit} before {moment}"
+OFFSET_AFTER = "{days} {unit} after {moment}"
+PARAMETER = "{name} is {value}."
+PERIOD_SAID = "the last {days} days"
+RANGE_SAID = "the next {days} days"
+ONE_DAY_SAID = "today"
+
+AGGREGATE_SAID = {
+    COUNT: "how many {rows}",
+    SUM: "the sum of {field}",
+    AVG: "the average of {field}",
+    MIN: "the smallest {field}",
+    MAX: "the largest {field}",
+}
+VALUE_SAID = "the value of {field}"
+SERIES_SAID = "{y} by {bucket} of {field}"
+SERIES_BY_VALUE = "{y} for each {field}"
+TOP_SAID = "the {limit} largest by {y}, one for each {by}"
+TABLE_SAID = "a table of {columns} {noun}, {limit} rows at most"
+SORTED = {"asc": ", smallest {by} first", "desc": ", largest {by} first"}
+WHERE_IS = "{field} is {value}"
+WHERE_AFTER = "{field} is on or after {moment}"
+WHERE_BEFORE = "{field} is before {moment}"
+WHERE_JOIN = " and "
+WHERE_SAID = ", where {tests}"
+COMPARE_SAID = ", this {bucket} against the {bucket} before, by {field}"
+UNCHECKED_SHOWS = "Nothing: this feed's definition does not pass its check."
+
+
+def field_said(pointer: str) -> str:
+    """A JSON Pointer as the definition writes it, without the leading "/"; the whole answer is "rows"."""
+    return pointer[1:] if pointer.startswith("/") else (pointer or ALL_ROWS)
+
+
+def time_word_said(word: Mapping[str, Any]) -> str:
+    """A checked time word in words: the moment, the days from it, and how it is written when not ISO text."""
+    moment = TIME_WORDS_SAID[word[TIME_KEY]]
+    offset = int(word.get(OFFSET_KEY, 0))
+    if offset:
+        unit = "day" if abs(offset) == 1 else "days"
+        template = OFFSET_AFTER if offset > 0 else OFFSET_BEFORE
+        moment = template.format(days=abs(offset), unit=unit, moment=moment)
+    return moment + WRITTEN_AS.get(word.get(AS_KEY), "")
+
+
+def _words_inside(value: Any) -> Any:
+    """``value`` with each time word inside it replaced by its words, as new plain data."""
+    if meant_as_time_word(value):
+        return time_word_said(value)
+    if isinstance(value, dict):
+        return {key: _words_inside(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_words_inside(item) for item in value]
+    return value
+
+
+def value_said(value: Any) -> str:
+    """A parameter's value as text: a time word in words, text as it is, anything else as compact JSON, cut to
+    ``VALUE_MAX_CHARS``."""
+    said = _words_inside(value)
+    text = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False, separators=(", ", ": "))
+    return text if len(text) <= VALUE_MAX_CHARS else text[:VALUE_MAX_CHARS - len(ELLIPSIS)] + ELLIPSIS
+
+
+def _days_said(value: Any, template: str) -> Any:
+    """A named read's "Nd" period or range in words; any other value as it is."""
+    if isinstance(value, str) and value.endswith(DAYS_SUFFIX) and value[:-1].isdigit():
+        days = int(value[:-1])
+        return ONE_DAY_SAID if days == 1 and template == PERIOD_SAID else template.format(days=days)
+    return value
+
+
+def _read_param_said(name: str, value: Any) -> str:
+    if name == PERIOD:
+        value = _days_said(value, PERIOD_SAID)
+    elif name == RANGE:
+        value = _days_said(value, RANGE_SAID)
+    return PARAMETER.format(name=name, value=value_said(value))
+
+
+def asks_of(feed: Feed) -> List[str]:
+    """One sentence for each parameter the feed's definition gives, in its order (module docstring)."""
+    if feed.kind == KIND_MODULE:
+        given = feed.source.get(WHERE) or {}
+        return [PARAMETER.format(name=name, value=value_said(value)) for name, value in given.items()]
+    given = feed.source.get("params") or {}
+    if feed.kind == KIND_AUTOMATOS:
+        return [_read_param_said(name, value) for name, value in given.items()]
+    return [PARAMETER.format(name=name, value=value_said(value)) for name, value in given.items()]
+
+
+def _test_said(test: Mapping[str, Any]) -> str:
+    field = field_said(test[FIELD])
+    if IS in test:
+        return WHERE_IS.format(field=field, value=value_said(test[IS]))
+    if AFTER in test:
+        return WHERE_AFTER.format(field=field, moment=time_word_said(test[AFTER]))
+    return WHERE_BEFORE.format(field=field, moment=time_word_said(test[BEFORE]))
+
+
+def _where_said(tests: Sequence[Mapping[str, Any]]) -> str:
+    return WHERE_SAID.format(tests=WHERE_JOIN.join(_test_said(test) for test in tests)) if tests else ""
+
+
+def _compare_said(compare: Any) -> str:
+    if not compare:
+        return ""
+    return COMPARE_SAID.format(bucket=compare[BUCKET], field=field_said(compare[FIELD]))
+
+
+def _y_said(y: Mapping[str, Any], rows: str) -> str:
+    return AGGREGATE_SAID[y[AGG]].format(rows=rows, field=field_said(y.get(FIELD, "")))
+
+
+def _series_said(shape: Mapping[str, Any], rows: str) -> str:
+    x, y = shape[X], _y_said(shape[Y], rows)
+    if x.get(BUCKET):
+        return SERIES_SAID.format(y=y, bucket=x[BUCKET], field=field_said(x[FIELD]))
+    return SERIES_BY_VALUE.format(y=y, field=field_said(x[FIELD]))
+
+
+def _table_said(shape: Mapping[str, Any]) -> str:
+    columns = len(shape[COLUMNS])
+    said = TABLE_SAID.format(columns=columns, noun="column" if columns == 1 else "columns", limit=shape[LIMIT])
+    sort = shape.get(SORT)
+    return said + (SORTED[sort[ORDER]].format(by=sort[BY]) if sort else "")
+
+
+def _kind_said(shape: Mapping[str, Any]) -> str:
+    """The first part of the sentence: what the shape's kind gives."""
+    kind = shape[KIND]
+    if kind == VALUE:
+        return VALUE_SAID.format(field=field_said(shape[FIELD]))
+    rows = field_said(shape[ROWS])
+    if kind in (COUNT, SUM, AVG, MIN, MAX):
+        return AGGREGATE_SAID[kind].format(rows=rows, field=field_said(shape.get(FIELD, "")))
+    if kind == SERIES:
+        return _series_said(shape, rows)
+    if kind == TOP:
+        return TOP_SAID.format(limit=shape[LIMIT], y=_y_said(shape[Y], rows), by=field_said(shape[BY]))
+    if kind == TABLE:
+        return _table_said(shape)
+    return kind
+
+
+def shows_of(feed: Feed) -> str:
+    """One sentence for the feed's shape (module docstring), starting with a capital and ending with a stop."""
+    shape = feed.shape
+    said = _kind_said(shape) + _where_said(shape.get(WHERE) or ()) + _compare_said(shape.get(COMPARE))
+    return said[:1].upper() + said[1:] + "."
+
+
+def describe(feed: Feed) -> Dict[str, Any]:
+    """``{"asks": [...], "shows": ...}`` for a checked feed (module docstring). A new dict."""
+    return {ASKS: asks_of(feed), SHOWS: shows_of(feed)}
+
+
+def unchecked_describe() -> Dict[str, Any]:
+    """What a feed whose definition no longer passes its check is said to ask for and show."""
+    return {ASKS: [], SHOWS: UNCHECKED_SHOWS}
+
+
+__all__ = ["describe", "field_said", "shows_of", "asks_of", "time_word_said", "unchecked_describe", "value_said"]

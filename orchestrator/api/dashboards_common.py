@@ -7,7 +7,8 @@
 * ``MEMBER`` and ``MANAGE``: the workspace permissions the routes are served with (``require_workspace_permission``).
 * ``caller_of``: the caller as the dashboard services take them (``PageCaller``: workspace, ``users.id``, role).
 * ``answered`` and ``committed``: a read's answer, and a change committed once; a ``PageProblem`` is the answer's
-  status with its sentence, and a change is rolled back then (``api/module_pages.py``'s pattern).
+  status with its sentence (and its headers, when it carries some), and a change is rolled back then
+  (``api/module_pages.py``'s pattern).
 * ``committing_work``: for a route that awaits a third party (``async def``): each piece of its database work runs
   off the event loop on the request's session and is committed after it (rolled back when it raises), so no
   transaction is held open across the call.
@@ -54,12 +55,19 @@ def caller_of(db: Session, ctx: RequestContext) -> PageCaller:
     return PageCaller(workspace_id=ctx.workspace_id, user_id=resolve_user_pk(db, ctx), role=caller_role(db, ctx))
 
 
+def _http_problem(problem: PageProblem) -> HTTPException:
+    """A ``PageProblem`` as the answer: its status, its sentence, and its headers when it carries some (a refused
+    refresh's ``Retry-After``)."""
+    return HTTPException(status_code=problem.status, detail=problem.message,
+                         headers=getattr(problem, "headers", None))
+
+
 def answered(ask: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
     """A read's answer; a ``PageProblem`` is its status and sentence."""
     try:
         return ask()
     except PageProblem as problem:
-        raise HTTPException(status_code=problem.status, detail=problem.message) from None
+        raise _http_problem(problem) from None
 
 
 def _committed_call(db: Session, work: Callable[..., Any], *args: Any) -> Any:
@@ -88,7 +96,7 @@ def committed(db: Session, change: Callable[[], Dict[str, Any]]) -> Dict[str, An
         answer = change()
     except PageProblem as problem:
         db.rollback()
-        raise HTTPException(status_code=problem.status, detail=problem.message) from None
+        raise _http_problem(problem) from None
     db.commit()
     return answer
 

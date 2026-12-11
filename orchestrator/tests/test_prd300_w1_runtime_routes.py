@@ -28,7 +28,7 @@ from config import config
 from core.models.dashboards import DashboardFeedValue
 from services.dashboards import audit, feed_run
 from services.dashboards.feeds.reads import NAMED_READS
-from services.dashboards.live import REFRESHED_JUST_NOW
+from services.dashboards.live import REFRESH_EVERY_SECONDS, REFRESHED_JUST_NOW
 from services.dashboards.shapes.outline import outline_of
 from services.dashboards.trial import TOO_MANY_TRIES, try_feed
 from tests import helpers_prd288_w1_modules as h
@@ -107,7 +107,9 @@ def test_a_refresh_makes_the_tool_feeds_due_now_once_a_minute(db, ws, owner, cli
     first = manager.post(d.url(dashboard_id, "/refresh"))
 
     assert first.status_code == 200, first.text
-    assert first.json() == {"dashboard": dashboard_id, "feeds": ["orders"]}
+    # PRD-300 W2 (US-201): the answer says how often the timer ticks.
+    assert first.json() == {"dashboard": dashboard_id, "feeds": ["orders"],
+                            "next_tick_seconds": config.DASHBOARD_FEEDS_TICK_SECONDS}
     assert r.rows(db, dashboard_id)["orders"].next_run_at <= datetime.now(timezone.utc)
     assert r.rows(db, dashboard_id)["orders"].next_run_at >= before - timedelta(seconds=1)
     asked = [row for row in d.audit_rows(db, ws) if row[0] == audit.REFRESH_ASKED]
@@ -117,7 +119,11 @@ def test_a_refresh_makes_the_tool_feeds_due_now_once_a_minute(db, ws, owner, cli
     db.commit()
     second = manager.post(d.url(dashboard_id, "/refresh"))
 
-    assert (second.status_code, second.json()["detail"]) == (429, REFRESHED_JUST_NOW)
+    # PRD-300 W2 (US-201): the refusal says the seconds left, in its sentence and in Retry-After.
+    wait = int(second.headers["Retry-After"])
+    assert 1 <= wait <= REFRESH_EVERY_SECONDS
+    assert (second.status_code, second.json()["detail"]) == (
+        429, REFRESHED_JUST_NOW.format(seconds=wait, unit="second" if wait == 1 else "seconds"))
     assert r.rows(db, dashboard_id)["orders"].next_run_at == later
     assert len([row for row in d.audit_rows(db, ws) if row[0] == audit.REFRESH_ASKED]) == 1
 

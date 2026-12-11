@@ -103,7 +103,7 @@ def test_a_new_dashboard_waits_and_shows_nothing_to_anyone_but_its_managers(db, 
     dashboard_id = made["dashboard"]["id"]
 
     assert (made["needs_approval"], made["document"]) == (True, None)
-    assert set(made["waiting"]) == {"version", "by_you", "created_at", "note"}
+    assert set(made["waiting"]) == {"version", "by_you", "created_at", "note", "saved_by_name"}
     assert (made["waiting"]["by_you"], made["waiting"]["note"]) == (True, "First cut")
     assert _statuses(db, ws, dashboard_id) == [PAGE_WAITING]
 
@@ -129,7 +129,9 @@ def test_the_author_cannot_approve_and_another_manager_does(db, ws, author, appr
     assert approved.json()["waiting"] is None and approved.json()["document"] is not None
     assert _statuses(db, ws, dashboard_id) == [PAGE_SHOWN]
     assert viewer.get(d.url(dashboard_id)).status_code == 200
-    assert [row[0] for row in d.audit_rows(db, ws)] == [audit.DASHBOARD_MADE, audit.VERSION_APPROVED]
+    # PRD-300 W2 (US-205): the viewer's read writes its "opened" row.
+    assert [row[0] for row in d.audit_rows(db, ws)] == [audit.DASHBOARD_MADE, audit.VERSION_APPROVED,
+                                                        audit.DASHBOARD_OPENED]
 
 
 def test_a_saved_version_waits_beside_the_shown_one_and_a_second_save_withdraws_it(db, ws, author, approver):

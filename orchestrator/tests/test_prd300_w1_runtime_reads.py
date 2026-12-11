@@ -41,7 +41,8 @@ from tests import helpers_prd300_feeds as f
 from tests import helpers_prd300_runtime as r
 
 MOMENT = datetime(2026, 12, 10, 15, 30, tzinfo=timezone.utc)
-STATE_KEYS = ["status", "source", "fetched_at", "every", "error", "data"]
+# PRD-300 W2 (US-201): a state says how long the last run took, when it ran and, in sentences, what it shows.
+STATE_KEYS = ["status", "source", "fetched_at", "every", "error", "data", "took_ms", "tried_at", "describe"]
 BOARD = {"source": {"kind": "automatos", "read": "board.stats"}, "shape": {"kind": "value", "field": "/total_tasks"}}
 COST = {"source": {"kind": "automatos", "read": "cost.tracker"}, "shape": {"kind": "value", "field": "/total_cost"}}
 WHO = {"kind": "table", "rows": "/records", "limit": 10,
