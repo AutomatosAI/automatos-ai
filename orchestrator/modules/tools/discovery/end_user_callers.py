@@ -90,17 +90,24 @@ def _persons_refusal(db: Any, workspace_id: Any, action: str, params: Dict[str, 
     return None if workspace_has_permission(role, permission) else NOT_PERMITTED.format(permission=permission)
 
 
-def caller_refusal(db: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> Optional[str]:
-    """Why this call of the end-user action ``action`` is refused for who makes it (module docstring); None when
-    it may go on. Synchronous database work: run it in the threadpool."""
+def _turn_allows_it() -> Optional[str]:
+    """``""`` when the turn alone allows the call (a server key's), a sentence when it refuses it, None when it
+    is left to the person the call is made for. Read on the loop: the turn's marks are context variables."""
+    from core.security.surface import server_key_turn
+
     refusal = _turn_refusal()
     if refusal:
         return refusal
-    from core.security.surface import server_key_turn
+    return "" if server_key_turn() else None
 
-    if server_key_turn():
-        return None
-    return _persons_refusal(db, workspace_id, action, params)
+
+async def caller_refusal(db: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> Optional[str]:
+    """Why this call of the end-user action ``action`` is refused for who makes it (module docstring); None when
+    it may go on. The person's role is read in the threadpool."""
+    by_the_turn = _turn_allows_it()
+    if by_the_turn is not None:
+        return by_the_turn or None
+    return await run_in_threadpool(_persons_refusal, db, workspace_id, action, params)
 
 
 def for_its_callers(action: str) -> Callable[[Handler], Handler]:
@@ -112,7 +119,7 @@ def for_its_callers(action: str) -> Callable[[Handler], Handler]:
         async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
             given = params if isinstance(params, dict) else {}
             try:
-                refusal = await run_in_threadpool(caller_refusal, db, workspace_id, action, given)
+                refusal = await caller_refusal(db, workspace_id, action, given)
             except Exception:  # noqa: BLE001 — logged; fails closed: nothing is read or changed
                 logger.exception("[end-users] who may call %s could not be checked", action)
                 return _failed(CALLER_UNREAD)

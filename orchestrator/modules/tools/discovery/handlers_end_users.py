@@ -114,10 +114,11 @@ async def record_end_user_consent(db: Any, workspace_id: Any, params: Dict[str, 
     if refusal:
         return _failed(refusal)
     sent, days = retention_of(params)
+    key_id = the_keys_id()  # read on the loop: the turn's key is a context variable
     try:
         recorded = await run_in_threadpool(lambda: service.record_consent(
             db, workspace_id, params[END_USER_ID], consent=True, retention_sent=sent, retention_days=days,
-            api_key_id=the_keys_id()))
+            api_key_id=key_id))
     except EndUserRefused as refused:
         return _failed(said_for(refused))
     at = recorded.get("consent_recorded_at")
