@@ -16,6 +16,7 @@ import logging
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from modules.tools.discovery.handlers_graph_writes import DELETE_INCOMPLETE, IMPORT_FAILED
 
 logger = logging.getLogger(__name__)
 
@@ -27,10 +28,9 @@ router = APIRouter(prefix="/api/knowledge", tags=["🧠 Knowledge Graph"])
 # ============================================================================
 
 _MAX_GRAPH_IMPORT_SIZE = 50 * 1024 * 1024  # 50MB
-# What a failed import, build or delete answers; the detail is in the log.
-IMPORT_FAILED = "The graph could not be imported. Try again later."
+# What a failed build answers; the detail is in the log. A failed import or delete answers the sentence its
+# platform action answers (handlers_graph_writes).
 BUILD_FAILED = "The Knowledge Graph could not be built. Try again later."
-DELETE_INCOMPLETE = "The Knowledge Graph could not be deleted whole: part of it is still stored. Try again later."
 
 
 @router.post("/graph/import", dependencies=[Depends(require_workspace_permission("knowledge:create"))])
@@ -58,7 +58,7 @@ async def import_graph(
     try:
         graph_data = json.loads(content)
     except (json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid JSON: {exc}")
+        raise HTTPException(status_code=400, detail=f"Invalid JSON: {exc}") from exc
 
     # Validate it looks like node_link_data (the check platform_import_knowledge_graph makes too)
     from modules.knowledge.graph_lifecycle import import_shape_problem
@@ -73,7 +73,7 @@ async def import_graph(
             str(ctx.workspace_id), graph_data, merge=merge,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Graph import failed for workspace %s", ctx.workspace_id)
         raise HTTPException(status_code=500, detail=IMPORT_FAILED) from exc
@@ -151,7 +151,7 @@ async def _read_communities(ctx: RequestContext) -> list:
     try:
         return json.loads(result["content"])
     except (json.JSONDecodeError, TypeError):
-        raise HTTPException(status_code=500, detail="Corrupt communities data.")
+        raise HTTPException(status_code=500, detail="Corrupt communities data.") from None
 
 
 @router.get("/graph/communities")

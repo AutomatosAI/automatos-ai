@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from api import knowledge_graph as api
 from modules.knowledge import graph_lifecycle
 from modules.knowledge import graph_service
+from modules.tools.discovery import handlers_graph_writes
 
 DETAIL = "relation workspace_graphs is locked by pid 4411"  # what stays in the log
 
@@ -71,3 +72,8 @@ def test_a_failed_import_answers_one_sentence_without_the_errors_text(monkeypatc
 def test_a_failed_build_answers_one_sentence_without_the_errors_text(monkeypatch):
     monkeypatch.setattr(graph_service, "get_graph_service", lambda: _Service())
     assert _refusal(api.trigger_graph_build(ctx=_ctx())) == (500, api.BUILD_FAILED)
+
+
+def test_a_failed_import_or_delete_answers_the_sentence_its_platform_action_answers():
+    assert api.IMPORT_FAILED is handlers_graph_writes.IMPORT_FAILED
+    assert api.DELETE_INCOMPLETE is handlers_graph_writes.DELETE_INCOMPLETE
