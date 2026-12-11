@@ -70,8 +70,8 @@ TURN_FAILURE = "The agent could not answer just now."
 TURN_FAILURE_CODE = "provider_unavailable"
 # The lean agent's own tools grant this read (consumers.chatbot.lean_turn.LEAN_CORE_TOOLS); documents:read opens it.
 GRANTED_NOT_OPENED = "platform_search_documents"
-SLOW_SECONDS = 1.0
-SHORT_WAIT = 0.2
+SLOW_SECONDS = 2.5
+SHORT_WAIT = 1.0  # past the turn's start and its chat-id frame, short of its answer
 TABLES = ("chat_turn_keys", "tool_execution_logs", "messages", "chats", "agents", "sdk_api_keys")
 
 
@@ -153,9 +153,9 @@ def route(monkeypatch):
         @says_its_replys_id
         async def _stream_response_with_agent_scoped(self, chat_id, messages, agent_id, user_id, **kwargs):
             ran.turns.append(chat_id)
-            ran.seen.append(await _whose_turn(self.db, self.workspace_id, agent_id, chat_id))
             handler = self.streaming_handler
             yield handler.format_aisdk_chat_id(chat_id)
+            ran.seen.append(await _whose_turn(self.db, self.workspace_id, agent_id, chat_id))
             if ran.mode == "error":
                 yield handler.format_aisdk_error(TURN_FAILURE, code=TURN_FAILURE_CODE)
                 return
