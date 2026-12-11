@@ -14,7 +14,8 @@ never an owner's dial or anything that widens what an agent may use, run or read
 - Auto and an agent only a role sees are never changed; another workspace's agent answers exactly as one
   that does not exist; a key names the agent it changes by its id;
 - a skill that is instructions alone is a key's to give and take; one that brings tools or a script is
-  refused, and so is every plugin;
+  refused, and so is a plugin the workspace has not switched on (wave 3: a plugin it has waits for a person,
+  in tests/test_prd299_w3_key_marketplace_writes.py);
 - the read scope alone opens no write.
 
 The delete's and the heartbeat's handlers, the hierarchy gate and a widget's turn are in
@@ -205,30 +206,29 @@ def test_a_skill_that_is_instructions_alone_is_a_keys_to_give_and_take_and_one_t
     assert count(new_session, SKILLS_OF, a=baker, s=tone) == 0
 
 
-def test_a_plugin_is_never_a_keys_to_give(kitchen):
-    """Held back: no key is offered it (not listed, no tool by its name, refused through run_action), and
-    its handler refuses on a key's turn all the same."""
-    from core.security.server_key_actions import OFFERED
+def test_a_plugin_the_workspace_has_not_switched_on_is_never_a_keys_to_give(kitchen):
+    """Wave 3: offered, and waiting for a person; refused before anybody is asked when the workspace has not
+    switched the plugin on, and refused by its handler on a key's turn all the same."""
+    from core.security.server_key_actions import OFFERED, WAITS_FOR_A_PERSON
     from core.security.surface import SERVER_KEY, turn_surface
-    from modules.tools.discovery.agent_key_writes import PLUGIN_HELD
+    from modules.tools.discovery.agent_key_writes import PLUGIN_NOT_ON
     from modules.tools.discovery.handlers_assignments import assign_plugin_to_agent
-    from services.mcp_server.caller import UNKNOWN_TOOL
-    from tests.helpers_prd299 import list_tools
 
     new_session, baker = kitchen["new_session"], kitchen["ids"]["baker"]
     arguments = {"agent_id": baker, "plugin_slug": "kitchen-tools"}
-    assert PLUGIN not in OFFERED
-    assert PLUGIN not in {tool["name"] for tool in list_tools(kitchen["client"], kitchen["key"], list_all=True)}
-    assert _refused(kitchen, PLUGIN, arguments) == UNKNOWN_TOOL
-    assert _refused(kitchen, "run_action", {"action": PLUGIN, "params": arguments}) == SERVER_KEY_REFUSAL
+    assert PLUGIN in OFFERED and PLUGIN in WAITS_FOR_A_PERSON
+    assert _refused(kitchen, PLUGIN, arguments) == PLUGIN_NOT_ON
+    assert _refused(kitchen, "run_action", {"action": PLUGIN, "params": arguments}) == PLUGIN_NOT_ON
     s = new_session()
     try:
         with turn_surface(SERVER_KEY, WRITE, key=A_KEY):
             held = asyncio.run(assign_plugin_to_agent(s, UUID(kitchen["ws"]), arguments))
     finally:
         s.close()
-    assert (held["success"], held["error"]) == (False, PLUGIN_HELD)
+    assert (held["success"], held["error"]) == (False, PLUGIN_NOT_ON)
     assert count(new_session, "SELECT count(*) FROM agent_assigned_plugins WHERE agent_id = :a", a=baker) == 0
+    assert count(new_session, "SELECT count(*) FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)",
+                 w=kitchen["ws"]) == 0
 
 
 def test_the_read_scope_alone_opens_no_write(kitchen):
