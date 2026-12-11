@@ -77,7 +77,7 @@ def test_preamble_structured_from_manifest():
         "visible_ids": ["m_1", "m_2"],
     })
     preamble = render_page_preamble(sanitized)
-    assert preamble.startswith('[Page context] The user is on "Command Centre"')
+    assert preamble.startswith('[Page context] The user is on "Command Center"')
     assert "workspace pulse" in preamble
     assert "Selected watch: w_1." in preamble
     assert "period=7d" in preamble

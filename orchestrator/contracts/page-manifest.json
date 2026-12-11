@@ -23,7 +23,7 @@
     {
       "key": "command-center",
       "route": "/command-center",
-      "title": "Command Centre",
+      "title": "Command Center",
       "purpose": "Your workspace pulse: what agents, missions, tasks and playbooks have been doing, what is running now, and what needs attention.",
       "entities": ["missions", "board_tasks", "watches", "routines", "playbook_executions"],
       "tabs": ["summary", "board", "calendar", "activity", "watchlist", "governance"],

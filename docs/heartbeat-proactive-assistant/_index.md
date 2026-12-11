@@ -151,7 +151,7 @@ For operational semantics and policy configuration, see [Watches & Autonomous Mo
 
 ## 11.7 Auto Reporting & Digests
 
-The auto-reporting service (`auto_reporting`) manages periodic summary generation and delivery cadences [orchestrator/modules/tools/discovery/platform_actions.py:39](). Working alongside `digest_service` (incorporating user feedback loops) and `report_service`, it aggregates agent execution reports and surfaces them directly within the Command Centre activity feed and notifications [orchestrator/modules/tools/discovery/platform_executor.py:154-160]().
+The auto-reporting service (`auto_reporting`) manages periodic summary generation and delivery cadences [orchestrator/modules/tools/discovery/platform_actions.py:39](). Working alongside `digest_service` (incorporating user feedback loops) and `report_service`, it aggregates agent execution reports and surfaces them directly within the Command Center activity feed and notifications [orchestrator/modules/tools/discovery/platform_executor.py:154-160]().
 
 For report formatting and cadence settings, see [Auto Reporting & Digests](#11.7).
 

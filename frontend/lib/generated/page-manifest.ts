@@ -87,7 +87,7 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "watchlist",
       "governance"
     ],
-    "title": "Command Centre"
+    "title": "Command Center"
   },
   {
     "actions": [

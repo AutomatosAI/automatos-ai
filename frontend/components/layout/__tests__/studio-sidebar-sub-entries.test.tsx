@@ -152,7 +152,7 @@ describe("Studio's rail (collapsed): a small menu of sub-entries beside the rail
     const { container } = renderStudio('/chat', true)
     const marks = Array.from(container.querySelectorAll(SUB_ENTRIES_MARK_SELECTOR))
     // PRD-292 §4.3: Command Centre has its sections too.
-    expect(marks.map((mark) => mark.closest('button')?.getAttribute('aria-label'))).toEqual(['Command Centre', 'Agent Management', 'Knowledge Base'])
+    expect(marks.map((mark) => mark.closest('button')?.getAttribute('aria-label'))).toEqual(['Command Center', 'Agent Management', 'Knowledge Base'])
     const tools = container.querySelector('nav a[href="/tools"]') as HTMLElement
     expect(tools).toHaveAttribute('title', 'Tools & Integrations')
     expect(tools.querySelector(SUB_ENTRIES_MARK_SELECTOR)).toBeNull()

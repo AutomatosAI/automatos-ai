@@ -77,7 +77,7 @@ describe("Studio's sidebar draws the served menu", () => {
     const { container } = await renderStudio(CORE_MENU)
     expect(railHrefs(container)).toEqual(withSubEntryHrefs(CORE_HREFS))
     expect(groupHeadings(container)).toEqual(['OPERATIONS', 'WORKFORCE', 'WORKSPACE'])
-    expect(screen.getByText('Command Centre')).toBeInTheDocument()
+    expect(screen.getByText('Command Center')).toBeInTheDocument()
     const docs = container.querySelector('a[href="https://docs.automatos.app"]')
     expect(docs).toHaveAttribute('target', '_blank')
     expect(docs).toHaveAttribute('rel', 'noopener noreferrer')

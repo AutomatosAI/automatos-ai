@@ -54,7 +54,7 @@ Board dispatch has a separate purpose and channel: `board_task_available` wakes 
 flowchart LR
     subgraph "Natural Language Space"
         Mutation["Board task changes"]
-        Client["Command Centre client"]
+        Client["Command Center client"]
         Claim["Task claimant"]
     end
 

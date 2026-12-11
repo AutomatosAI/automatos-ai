@@ -94,7 +94,7 @@ Core's entries are in three groups, `OPERATIONS`, `WORKFORCE` and `WORKSPACE`, w
 | Group or footer | ID | Label | Route | Who is served it |
 |---|---|---|---|---|
 | `OPERATIONS` | `chat` | Chat | `/chat` | Everyone |
-| `OPERATIONS` | `cmd` | Command Centre | `/command-center` | Everyone |
+| `OPERATIONS` | `cmd` | Command Center | `/command-center` | Everyone |
 | `OPERATIONS` | `assign` | Assignments | `/assignments` | Everyone |
 | `OPERATIONS` | `deliv` | Deliverables | `/deliverables` | Everyone |
 | `WORKFORCE` | `agents` | Agent Management | `/agents` | Everyone |
@@ -131,7 +131,7 @@ An entry may also carry `children`: its sub-entries, one level only, each with a
 | `kb` | `kb/knowledge-graph` | Knowledge Graph | `/documents/knowledge-graph` |
 | `kb` | `kb/memory` | Memory | `/documents/memory` |
 
-Command Centre's sections (PRD-292 §4.3): `/command-center` and an unknown section's address mark Summary, by the longest prefix; the entry keeps `/activity` in its own `match`, where no section is marked. Core's own menus draw a count beside Summary (Needs you), Questions and Watchlist, read only while those sub-entries are on screen; themes show none (PRD-292 §4.4, [frontend/lib/menu/README.md]()).
+Command Center's sections (PRD-292 §4.3): `/command-center` and an unknown section's address mark Summary, by the longest prefix; the entry keeps `/activity` in its own `match`, where no section is marked. Core's own menus draw a count beside Summary (Needs you), Questions and Watchlist, read only while those sub-entries are on screen; themes show none (PRD-292 §4.4, [frontend/lib/menu/README.md]()).
 
 **Diagram: From the server's menu to each shell**
 
