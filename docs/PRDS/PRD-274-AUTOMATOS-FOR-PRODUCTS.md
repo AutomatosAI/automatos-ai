@@ -409,6 +409,10 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
     is given the product's `default_retention_days`; an explicit value, `null` included, is kept, and an end user
     who already exists never takes the default (decision 28). An update changes an end user's retention only when
     it sends `retention_days`, so a consent refresh keeps what they were told (Gerard's review of #1517).
+  - Fixed, 11 Dec 2026: a fresh install (and an older database) kept a table-wide unique index on an agent's slug
+    (`idx_agents_slug_unique`) that a later migration meant to replace with the per-workspace rule, so seeding a
+    roster, whose copies keep the marketplace agents' slugs, failed there. `agents_slug_per_workspace_20261211` drops
+    it: a slug is unique per workspace on every database.
 
 ### Follow-ups from Wave 1 (open)
 
