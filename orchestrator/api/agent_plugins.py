@@ -99,10 +99,11 @@ def list_agent_plugins(
 
         # Validate agent exists and belongs to authenticated user's workspace
         agent = db.query(Agent).filter(Agent.id == agent_id).first()
-        if not agent:
+        # A marketplace or global agent has no workspace: not the caller's, so a 404.
+        if not agent or agent.workspace_id is None:
             raise HTTPException(status_code=404, detail="Agent not found")
 
-        if agent.workspace_id and agent.workspace_id != ctx.workspace_id:
+        if agent.workspace_id != ctx.workspace_id:
             raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
 
         # Join AgentAssignedPlugin with MarketplacePlugin for details
@@ -324,20 +325,16 @@ async def get_assembled_context(
     db: Session = Depends(get_db),
 ):
     """Return the fully assembled agent context including persona prompt,
-    plugin skills, and tool definitions.  Used by AgentFactory at runtime."""
+    plugin skills, and tool definitions.  Used by AgentFactory at runtime.
+    Only for one of the caller's workspace's agents: any other, a marketplace or
+    global one included, is a 404."""
     try:
-        from core.models.core import Agent
         from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 
         # ------------------------------------------------------------------
         # 1. Load agent & validate workspace
         # ------------------------------------------------------------------
-        agent = db.query(Agent).filter(Agent.id == agent_id).first()
-        if not agent:
-            raise HTTPException(status_code=404, detail="Agent not found")
-
-        if agent.workspace_id and agent.workspace_id != ctx.workspace_id:
-            raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
+        agent = workspace_agent_or_404(db, agent_id, ctx.workspace_id)
 
         # ------------------------------------------------------------------
         # 2. Resolve model & temperature from agent model_config
