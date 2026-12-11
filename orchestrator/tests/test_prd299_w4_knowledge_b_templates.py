@@ -13,7 +13,8 @@ Through POST /api/v1/mcp, with real keys:
 
 The delete's handler, entered on a server key's turn as the granted run enters it, takes the template off the
 workspace's templates and leaves another workspace's as it was. Off a key's turn, the brand kit's references keep
-their ``url`` and the delete's card is refused before anybody is asked for a template that is not there.
+their ``url`` and the delete's card is refused before anybody is asked for a template that is not there. The stored
+profile has the shape ``brand_style.parse_profile`` stores: ``mood`` a list of words, ``avoid`` one sentence.
 """
 from __future__ import annotations
 
@@ -42,12 +43,14 @@ HEADING = {"type": "heading", "id": "h1", "level": 1, "content": [{"type": "text
 BLOCKS = {"version": 1, "blocks": [HEADING]}
 FILE_PATH = "templates/quote.docx"
 STORAGE_PATH = "brand/references/ref-1.png"
-PROFILE = {"palette": ["#112233"], "mood": "calm", "composition": "centred", "avoid": ["neon"],
+PROFILE = {"palette": ["#112233"], "mood": ["calm", "warm"], "composition": "centred", "avoid": "neon light.",
            "read_at": "2026-12-01T09:00:00Z", "reference_ids": ["ref-1"], "model_said": "kept to itself"}
 STYLE = {"brand_style": {"references": [{"id": "ref-1", "note": "Warm light", "stance": "like",
                                          "content_type": "image/png", "bytes": 2048, "path": STORAGE_PATH,
                                          "created_at": "2026-11-30T10:00:00Z"}],
                          "profile": PROFILE, "send_liked": False}}
+STYLE_PARAGRAPH = ("Brand style (from the brand kit's references): palette #112233; mood: calm, warm; "
+                   "composition: centred; avoid: neon light.")
 
 
 @pytest.fixture(scope="module")
@@ -196,6 +199,12 @@ def test_a_key_reads_the_style_references_without_a_url_and_the_profile_by_its_n
     assert STORAGE_PATH not in json.dumps(style)
 
 
+def test_the_style_profile_reads_as_one_paragraph_of_its_list_of_moods_and_its_sentence_to_avoid():
+    from modules.documents.brand_style import style_prompt
+
+    assert style_prompt(STYLE) == STYLE_PARAGRAPH
+
+
 def test_off_a_keys_turn_the_references_keep_their_url_and_never_their_storage_path(shelf):
     from modules.tools.discovery.handlers_documents import get_brand_kit_tool
 
@@ -207,4 +216,5 @@ def test_off_a_keys_turn_the_references_keep_their_url_and_never_their_storage_p
     [ref] = kit["style_references"]["references"]
     assert ref["url"] == "/api/documents/brand-kit/references/ref-1/image"
     assert kit["style_references"]["profile"] == PROFILE
+    assert kit["style_profile"] == STYLE_PARAGRAPH
     assert STORAGE_PATH not in json.dumps(kit["style_references"])
