@@ -1,12 +1,14 @@
 """What the document tools reach and change, on a website visitor's turn and on any turn.
 
-- ``platform_reprocess_document`` reaches only the documents the same turn's
-  ``platform_list_documents`` reaches (a widget key's team lock included); another
-  answers as not found. It rebuilds the document it names, under the same id, as
-  ``POST /api/documents/{id}/reprocess`` does, and makes no second document.
+- ``platform_reprocess_document`` and ``platform_delete_document`` reach only the
+  documents the same turn's ``platform_list_documents`` reaches (a widget key's team
+  lock included); another answers as not found. A reprocess rebuilds the document it
+  names, under the same id, as ``POST /api/documents/{id}/reprocess`` does, and makes
+  no second document; a source file it cannot read is told in a fixed sentence.
 - ``platform_upload_document`` on a visitor's turn replaces only a document of the
   widget's own team, and never one a person keeps to themselves (``is_shared``
-  false). A member's turn replaces as before.
+  false). A member's turn replaces as before. Its same-bytes check names an existing
+  document only when the turn can list it; otherwise the upload goes on as a new one.
 - ``platform_delete_document`` removes the document's vectors from its workspace's
   store, and a clean-up step that fails is told in a fixed sentence.
 """
@@ -21,6 +23,7 @@ from modules.tools.discovery.handlers_documents import delete_document, reproces
 
 LOCK = "franchise-a"
 NOT_FOUND = {"success": False, "error": "Document not found"}
+NO_SOURCE = {"success": False, "error": "The document's source file could not be read, so nothing was reprocessed."}
 
 
 def _visitors_turn(team=LOCK):
@@ -98,6 +101,29 @@ def test_a_failed_reprocess_says_a_fixed_sentence(db_session, seed_workspace, mo
     assert doc.status == "failed"
 
 
+def test_a_source_file_that_is_not_there_is_told_in_a_fixed_sentence(db_session, seed_workspace, monkeypatch):
+    workspace_id = UUID(seed_workspace())
+    rebuild, _ = _rebuilt_in_place(monkeypatch)
+    doc = _document(db_session, workspace_id, "menu.txt", file_path="/uploads/example-missing/menu.txt")
+
+    reply = asyncio.run(reprocess_document(db_session, workspace_id, {"document_id": doc.id}))
+    assert reply == NO_SOURCE
+    rebuild.assert_not_awaited()
+
+
+def test_a_stored_source_that_cannot_be_read_is_told_in_a_fixed_sentence(db_session, seed_workspace, monkeypatch):
+    workspace_id = UUID(seed_workspace())
+    rebuild, _ = _rebuilt_in_place(monkeypatch)
+    storage = MagicMock()
+    storage.head_object.side_effect = RuntimeError("bucket example-bucket refused the call")
+    monkeypatch.setattr("core.storage.get_s3_client", lambda: storage)
+    doc = _document(db_session, workspace_id, "menu.txt", file_path="s3://example-bucket/docs/menu.txt")
+
+    reply = asyncio.run(reprocess_document(db_session, workspace_id, {"document_id": doc.id}))
+    assert reply == NO_SOURCE
+    rebuild.assert_not_awaited()
+
+
 def _upload(db, workspace_id: UUID, name: str, content: str) -> dict:
     return asyncio.run(upload_document(db, workspace_id, {"filename": name, "content": content}))
 
@@ -133,6 +159,24 @@ def test_a_locked_visitors_upload_replaces_only_its_teams_document(db_session, s
         second = _upload(db_session, workspace_id, "specials.txt", "Stew.")
     assert "replaced" not in first and first["document_id"] != everyones.id
     assert second["replaced"] is True and second["document_id"] == first["document_id"]
+
+
+def test_a_visitors_upload_names_only_a_copy_it_can_list(db_session, seed_workspace, monkeypatch, tmp_path):
+    import hashlib
+
+    workspace_id = UUID(seed_workspace())
+    _uploads_land_in(monkeypatch, tmp_path)
+    text = "The margins for the quarter."
+    margins = _document(db_session, workspace_id, "hq-margins.txt", teams=["hq"])
+    margins.content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    db_session.flush()
+
+    member = _upload(db_session, workspace_id, "member-copy.txt", text)
+    assert member["status"] == "duplicate" and member["document_id"] == margins.id
+    with _visitors_turn():
+        reply = _upload(db_session, workspace_id, "copy.txt", text)
+    assert reply["success"] is True and reply["status"] != "duplicate"
+    assert reply["document_id"] != margins.id and "hq-margins" not in str(reply)
 
 
 class _VectorStore:
@@ -176,3 +220,21 @@ def test_a_failed_clean_up_step_says_a_fixed_sentence(db_session, seed_workspace
     assert reply["cleanup"] == ["The stored file could not be deleted.",
                                 "The document's vector embeddings could not be deleted.",
                                 "Database record deleted"]
+
+
+def test_a_visitors_delete_reaches_only_what_its_list_reaches(db_session, seed_workspace, monkeypatch):
+    from core.models import Document
+    from modules.search.vector_store.backends import s3_vectors_backend
+
+    monkeypatch.setattr(s3_vectors_backend, "S3VectorsBackend", _VectorStore)
+    workspace_id = UUID(seed_workspace())
+    margins = _document(db_session, workspace_id, "hq-margins.txt", teams=["hq"])
+
+    def delete() -> dict:
+        return asyncio.run(delete_document(db_session, workspace_id, {"document_id": margins.id}))
+
+    with _visitors_turn():
+        assert delete() == NOT_FOUND
+    assert db_session.query(Document).filter(Document.id == margins.id).first() is not None
+    assert delete()["success"] is True
+    assert db_session.query(Document).filter(Document.id == margins.id).first() is None

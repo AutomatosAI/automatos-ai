@@ -186,21 +186,17 @@ VECTOR_CLEANUP_FAILED = "The document's vector embeddings could not be deleted."
 
 
 async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Delete a document -- S3 file + vector embeddings + DB record."""
+    """Delete a document -- S3 file + vector embeddings + DB record.
+
+    Reaches only the documents this turn's ``list_documents`` reaches; another answers as
+    not found."""
     from core.models import Document
 
     document_id = params.get("document_id")
     if not document_id:
         return {"success": False, "error": "Missing required parameter: document_id"}
 
-    doc = (
-        db.query(Document)
-        .filter(
-            Document.id == document_id,
-            Document.workspace_id == workspace_id,
-        )
-        .first()
-    )
+    doc = _reachable_documents(db, workspace_id).filter(Document.id == document_id).first()
     if not doc:
         return {"success": False, "error": "Document not found"}
 
@@ -276,12 +272,14 @@ async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, 
             bucket, key = parts[0], parts[1] if len(parts) > 1 else ""
             s3 = get_s3_client()
             s3.head_object(Bucket=bucket, Key=key)
-        except Exception as e:
-            return {"success": False, "error": f"S3 file not accessible: {e}"}
+        except Exception:
+            logger.exception("[PlatformExecutor] Stored source of doc %d could not be read", doc.id)
+            return {"success": False, "error": REPROCESS_NO_SOURCE}
     elif file_path:
         import os
         if not os.path.exists(file_path):
-            return {"success": False, "error": f"Local file not found: {file_path}"}
+            logger.warning("[PlatformExecutor] Source of doc %d not found at %s", doc.id, file_path)
+            return {"success": False, "error": REPROCESS_NO_SOURCE}
     else:
         return {"success": False, "error": "Document has no file_path"}
 
@@ -373,14 +371,8 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             return {"success": False, "error": "Content too large (max 50MB)"}
 
         content_hash = hashlib.sha256(data).hexdigest()
-        existing = (
-            db.query(Document)
-            .filter(
-                Document.content_hash == content_hash,
-                Document.workspace_id == workspace_id,
-            )
-            .first()
-        )
+        # Only a copy this turn can list is named; otherwise the upload goes on as a new document.
+        existing = _reachable_documents(db, workspace_id).filter(Document.content_hash == content_hash).first()
         if existing:
             return {
                 "success": True,
