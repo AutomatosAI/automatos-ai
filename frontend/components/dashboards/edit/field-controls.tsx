@@ -34,10 +34,12 @@ export interface CommitTextProps {
   readonly value: string
   readonly maxLength: number
   readonly multiline?: boolean
+  /** A number is typed (a target): the keyboard offers figures. */
+  readonly numeric?: boolean
   readonly onCommit: (value: string) => void
 }
 
-export function CommitText({ label, value, maxLength, multiline = false, onCommit }: CommitTextProps) {
+export function CommitText({ label, value, maxLength, multiline = false, numeric = false, onCommit }: CommitTextProps) {
   const [text, setText] = useState(value)
   const commit = () => {
     if (text !== value) onCommit(text)
@@ -51,7 +53,7 @@ export function CommitText({ label, value, maxLength, multiline = false, onCommi
       {multiline ? (
         <Textarea {...shared} rows={3} onChange={(event) => setText(event.target.value)} />
       ) : (
-        <Input {...shared} onKeyDown={onKeyDown} onChange={(event) => setText(event.target.value)} />
+        <Input {...shared} inputMode={numeric ? 'decimal' : undefined} onKeyDown={onKeyDown} onChange={(event) => setText(event.target.value)} />
       )}
     </Field>
   )

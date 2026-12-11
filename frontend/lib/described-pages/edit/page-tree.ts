@@ -52,6 +52,7 @@ export const MODULE_PART_WORDS: PartWords = Object.freeze({
   cannotRemoveTop: CANNOT_REMOVE_ROOT,
   rowKeepsTwo: tooFewParts(COMPONENT_NAMES.Columns, MIN_COLUMNS_CHILDREN),
   topKeepsOne: tooFewParts(COMPONENT_NAMES.Stack, MIN_STACK_CHILDREN),
+  sectionKeepsOne: tooFewParts(COMPONENT_NAMES.Section, MIN_STACK_CHILDREN),
 })
 
 /** A component's id: a lower-case letter, then up to 31 lower-case letters, digits or underscores (no hyphen). */
