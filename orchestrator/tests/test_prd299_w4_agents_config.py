@@ -7,12 +7,14 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
   another workspace's persona answers as one that is not there, and Auto, an agent only a role sees and a row
   of another workspace are refused before anything changes. Off a key's turn the bounds hold, and Auto's own row
   is changed only on a person's turn;
-- platform_set_agent_model_config stores what the route's checks give back, holds max_tokens to the model's
-  own output limit, and is refused for a session agent and for Auto on a key's turn;
+- platform_set_agent_model_config lays the fields sent over the stored model config (every other key kept),
+  stores what the route's checks give back, holds max_tokens to the model's own output limit, and is refused
+  for a session agent and for Auto on a key's turn;
 - platform_set_agent_plugins runs on the call when it adds no plugin the agent lacks; one that adds a plugin
   waits for a person, its card naming each plugin added and taken away by name and slug and the skills it
   switches on, and changes nothing. A plugin the workspace has not switched on, and Auto, are refused before
-  anybody is asked. Granted, the agent holds the new list;
+  anybody is asked; a plugin the agent holds already is not judged, so a reorder keeps one withdrawn since.
+  Granted, the agent holds the new list;
 - platform_get_agent with include ['persona', 'plugins'] adds the agent's persona and its plugins; a persona of
   another workspace is not read into it, a visitor's view gets neither, and an unknown choice is refused;
 - a key without agents:write is refused each, in the gate's words.
@@ -41,6 +43,8 @@ HELD = "SELECT count(*) FROM agent_assigned_plugins WHERE agent_id = :a"
 HOLDS = "SELECT count(*) FROM agent_assigned_plugins WHERE agent_id = :a AND plugin_id = CAST(:p AS uuid)"
 HAS_PERSONA = "SELECT count(*) FROM agents WHERE id = :a AND persona_id = CAST(:p AS uuid)"
 MODEL_IS = "SELECT count(*) FROM agents WHERE id = :a AND model_config->>'model_id' = :m"
+PROMPT_IS = "SELECT count(*) FROM agents WHERE id = :a AND custom_persona_prompt = :p"
+KEPT = "SELECT count(*) FROM agents WHERE id = :a AND model_config->>'source' = :s AND model_config->>'top_k' = '5'"
 GPT = "openai/gpt-4.1-mini"
 
 
@@ -126,7 +130,9 @@ def test_a_key_never_sets_the_persona_of_auto_or_an_agent_only_a_role_sees(kitch
 
     for who in ("auto", "admins"):
         params = {"agent_id": kitchen.agents[who], "custom_prompt": "Be mine.", "use_custom": True}
-        assert _refused(kitchen, WRITE, SET_PERSONA, params) == PROTECTED_REFUSAL, who
+        # the executor's agent gate answers first, its sentence after the action's name and reason
+        assert PROTECTED_REFUSAL in _refused(kitchen, WRITE, SET_PERSONA, params), who
+        assert count(kitchen.new_session, PROMPT_IS, a=kitchen.agents[who], p="Be mine.") == 0, who
 
 
 def test_the_persona_bounds_hold_on_every_turn(kitchen):
@@ -173,6 +179,23 @@ def test_a_key_sets_an_agents_model_within_what_the_model_writes(kitchen, monkey
     assert count(kitchen.new_session, MODEL_IS, a=baker, m="other/model") == 0
 
 
+def test_a_keys_model_change_keeps_every_stored_key_it_does_not_send(kitchen, monkeypatch):
+    from sqlalchemy import text
+
+    _passes_the_routes_checks(monkeypatch)
+    baker = kitchen.agents["baker"]
+    s = kitchen.new_session()
+    s.execute(text("UPDATE agents SET model_config = CAST(:m AS json) WHERE id = :a"),
+              {"a": baker, "m": '{"provider": "openrouter", "model_id": "openai/gpt-4o-mini", "temperature": 0.3, '
+                                '"source": "platform_default", "top_k": 5}'})
+    s.commit()
+    s.close()
+    done = _done(kitchen, WRITE, MODEL, {"agent_id": baker, "provider": "openai", "model_id": GPT})
+    kept = done["model_config"]
+    assert (kept["model_id"], kept["temperature"], kept["source"], kept["top_k"]) == (GPT, 0.3, "platform_default", 5)
+    assert count(kitchen.new_session, KEPT, a=baker, s="platform_default") == 1
+
+
 def test_the_routes_own_refusal_is_the_answer(kitchen, monkeypatch):
     from fastapi import HTTPException
 
@@ -194,7 +217,10 @@ def test_a_key_never_sets_the_model_of_a_session_agent_or_auto(kitchen, monkeypa
     _passes_the_routes_checks(monkeypatch)
     params = {"provider": "openai", "model_id": GPT}
     assert _refused(kitchen, WRITE, MODEL, {"agent_id": kitchen.agents["writer"], **params}) == SESSION_REFUSAL
-    assert _refused(kitchen, WRITE, MODEL, {"agent_id": kitchen.agents["auto"], **params}) == PROTECTED_REFUSAL
+    # the executor's agent gate answers first, its sentence after the action's name and reason
+    assert PROTECTED_REFUSAL in _refused(kitchen, WRITE, MODEL, {"agent_id": kitchen.agents["auto"], **params})
+    for who in ("writer", "auto"):
+        assert count(kitchen.new_session, MODEL_IS, a=kitchen.agents[who], m=GPT) == 0, who
 
 
 def test_the_model_bounds_hold_on_every_turn(kitchen):
@@ -219,6 +245,43 @@ def test_a_plugin_set_that_adds_none_runs_on_the_call(kitchen):
     assert done["plugin_ids"] == [held] and grants(kitchen.new_session, kitchen.ws) == 0
     emptied = _done(kitchen, WRITE, PLUGINS, {"agent_id": baker, "plugin_ids": []})
     assert emptied["plugin_ids"] == [] and count(kitchen.new_session, HELD, a=baker) == 0
+
+
+def test_a_key_keeping_a_plugin_withdrawn_since_is_not_refused_and_waits_for_a_person(kitchen):
+    from sqlalchemy import text
+
+    from modules.tools.discovery.agent_config_key_writes import KEPT_OFF
+
+    baker, also, held, tag = kitchen.agents["baker"], kitchen.plugins["also"], kitchen.plugins["held"], kitchen.tag
+    s = kitchen.new_session()
+    hold_plugin(s, baker, also, priority=1)
+    s.execute(text("UPDATE marketplace_plugins SET is_active = false WHERE id = CAST(:p AS uuid)"), {"p": held})
+    s.commit()
+    s.close()
+    answer = _done(kitchen, WRITE, PLUGINS, {"agent_id": baker, "plugin_ids": [also, held]})
+    assert (answer["waiting_on_a_person"], answer["status"], answer["action"]) == (True, "pending", PLUGINS)
+    (reason,) = grant_reasons(kitchen.new_session, kitchen.ws)
+    assert f"'Kitchen held {tag}' (Marketplace plugin prd299w3b-{tag}-held, {KEPT_OFF})" in reason
+    assert count(kitchen.new_session, HELD, a=baker) == 2  # nothing changes while it waits
+
+
+def test_a_key_reorders_plugins_that_are_still_on_and_drops_a_withdrawn_one_on_the_call(kitchen):
+    from sqlalchemy import text
+
+    baker, also, held = kitchen.agents["baker"], kitchen.plugins["also"], kitchen.plugins["held"]
+    s = kitchen.new_session()
+    hold_plugin(s, baker, also, priority=1)
+    s.commit()
+    s.close()
+    done = _done(kitchen, WRITE, PLUGINS, {"agent_id": baker, "plugin_ids": [also, held]})
+    assert done["plugin_ids"] == [also, held] and grants(kitchen.new_session, kitchen.ws) == 0
+    s = kitchen.new_session()
+    s.execute(text("UPDATE marketplace_plugins SET is_active = false WHERE id = CAST(:p AS uuid)"), {"p": held})
+    s.commit()
+    s.close()
+    dropped = _done(kitchen, WRITE, PLUGINS, {"agent_id": baker, "plugin_ids": [also]})
+    assert dropped["plugin_ids"] == [also] and grants(kitchen.new_session, kitchen.ws) == 0
+    assert count(kitchen.new_session, HELD, a=baker) == 1
 
 
 def test_a_plugin_set_that_adds_one_waits_and_its_card_names_what_changes(kitchen):

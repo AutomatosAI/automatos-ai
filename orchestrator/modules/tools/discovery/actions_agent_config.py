@@ -64,8 +64,8 @@ PERSONA_DESCRIPTION = (
 )
 MODEL_DESCRIPTION = (
     "Set the model an agent runs on and its sampling settings (temperature, max_tokens, top_p, penalties). The "
-    "call replaces the agent's whole model configuration, so give every setting it should keep. The model must be "
-    "one this workspace can use; max_tokens is held to what the model writes in one answer."
+    "settings the call gives replace those it names; every other stored setting is kept. The model must be one "
+    "this workspace can use; max_tokens is held to what the model writes in one answer."
 )
 PLUGINS_DESCRIPTION = (
     "Replace an agent's marketplace plugins with a list, in order, and give it each plugin's skills. Each plugin "

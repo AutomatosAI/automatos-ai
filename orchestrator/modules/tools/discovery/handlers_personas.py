@@ -104,7 +104,7 @@ async def create_persona(db: Session, workspace_id: UUID, params: Dict[str, Any]
             "message": MADE.format(name=persona.name, id=persona.id)}
 
 
-@a_keys_persona_write(UPDATE)  # PRD-299: never the persona Auto speaks with, on a key's turn
+@a_keys_persona_write(UPDATE)  # PRD-299: on a key's turn, never a protected agent's persona
 async def update_persona(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """One of this workspace's own personas changed: the fields the call gives."""
     problem = rules.fields_problem(UPDATE, params) or rules.target_problem(db, workspace_id, params)[0]

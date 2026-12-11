@@ -7,7 +7,9 @@ Each calls the functions its route calls, so the route and the action change an 
   prompt. As on the route, the call replaces all three: a call with no ``persona_id`` leaves the agent with none.
   The workspace's own Auto row is changed only on a person's turn (``_driving_user_id``, which the executor
   stamps): its own prompt is Auto's soul, which the chat speaks with;
-- ``platform_set_agent_model_config`` (``PUT /api/agents/{id}/model-config``): the model passes the route's
+- ``platform_set_agent_model_config`` (``PUT /api/agents/{id}/model-config``): the fields the call sends are laid
+  over the agent's stored model config, so every key it does not send stays (as the route's form sends back what
+  it loaded, the platform-default marker of ``core.llm.auto_model_sync`` included); the whole passes the route's
   own checks (``api.agent_model_config.checked_model_config``) and ``max_tokens`` is held to the model's own
   output limit; then ``services.agent_model_config_save.save_model_config`` stores it as the route does;
 - ``platform_set_agent_plugins`` (``PUT /api/agents/{id}/plugins``, ``services.agent_plugin_set``): the agent's
@@ -123,21 +125,24 @@ def _over_the_limit(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
 
 
 def _checked(db: Session, workspace_id: UUID, agent: Any, params: Dict[str, Any]) -> Tuple[Optional[dict], str]:
-    """(the model config as the route stores it, "") or (None, the route's own refusal)."""
+    """(the model config as the route stores it, "") or (None, the route's own refusal). The fields the call sends
+    are laid over the agent's stored model config: a key it does not send is kept, as the route's form keeps it."""
     from fastapi import HTTPException
 
     from api.agent_model_config import checked_model_config
 
+    stored = dict(getattr(agent, "model_config", None) or {})
     sent = {field: params[field] for field in sorted(MODEL_FIELDS) if params.get(field) is not None}
     try:
-        return checked_model_config(db, workspace_id, agent, sent), ""
+        return checked_model_config(db, workspace_id, agent, {**stored, **sent}), ""
     except HTTPException as refused:
         return None, str(refused.detail)
 
 
 @a_keys_config_write(MODEL_CONFIG)  # PRD-299: never a protected or session agent on a key's turn
 async def set_agent_model_config(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Replace an agent's model configuration, held to the route's checks and the model's output limit."""
+    """Set an agent's model configuration: the fields sent, over the stored ones, held to the route's checks and
+    the model's output limit."""
     from services.agent_model_config_save import save_model_config
 
     problem = call_problem(MODEL_CONFIG, params)

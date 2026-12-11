@@ -5,12 +5,15 @@ Each reads and runs what its REST route does, through the same functions:
 - ``get_agent_heartbeat_history``: ``services.heartbeat_history.agent_runs``
   (``GET /api/heartbeat/agents/{id}/history`` and ``GET /api/heartbeat/{id}/executions``, in one run shape),
   the latest ``limit`` runs (1 to 100, 20 by default);
-- ``list_agent_heartbeats``: ``services.heartbeat_history.workspace_heartbeats``
-  (``GET /api/heartbeat/workspace``), at most ``limit`` (1 to 200, 100 by default);
+- ``list_agent_heartbeats``: ``services.heartbeat_history.workspace_heartbeats_page``
+  (``GET /api/heartbeat/workspace``), at most ``limit`` (1 to 200, 100 by default); ``total`` counts every
+  agent with a heartbeat, before the cut, and ``more`` says when the listing was cut;
 - ``run_agent_heartbeat``: ``HeartbeatService.run_agent_heartbeat`` (``POST /api/heartbeat/agents/{id}/run``):
   one tick now, outside the heartbeat's active hours and its cooldown. It is refused while that agent's tick
-  is already running, and once the workspace has used its Run now allowance (``run_now_refusal``, one count
-  with the orchestrator's Run now). The answer is the run's status, checks, actions and tokens.
+  is already running, once the workspace has used its Run now allowance (``run_now_refusal``, one count
+  with the orchestrator's Run now), and when that allowance cannot be checked (the store is unreachable: the
+  action fails closed, where the route lets the run through). The answer is the run's status, checks, actions
+  and tokens.
 
 On a server key's turn the run waits for a person (``heartbeat_key_writes``); after the yes the handler holds
 the key's rule again, runs the tick as the workspace's own (``as_the_workspaces_own``) and reads the answer as
@@ -71,13 +74,14 @@ async def get_agent_heartbeat_history(db: Any, workspace_id: Any, params: Dict[s
 
 
 def _heartbeats(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-    from services.heartbeat_history import workspace_heartbeats
+    from services.heartbeat_history import workspace_heartbeats_page
 
     limit, too_many = bounded_limit(params.get("limit"), HEARTBEATS_DEFAULT, HEARTBEATS_MOST)
     if too_many:
         return _failed(too_many)
-    heartbeats = workspace_heartbeats(db, workspace_id, limit)
-    return {"success": True, "heartbeats": heartbeats, "total": len(heartbeats)}
+    heartbeats, total = workspace_heartbeats_page(db, workspace_id, limit)
+    return {"success": True, "heartbeats": heartbeats, "count": len(heartbeats), "total": total,
+            "more": total > len(heartbeats)}
 
 
 @read_as_a_key(heartbeats_as_a_key_reads)  # PRD-299: a last run's tokens with analytics:read
@@ -117,12 +121,13 @@ def run_now_store() -> Any:
 
 
 async def _held_back(service: Any, workspace_id: Any, agent_id: int) -> Optional[str]:
-    """Why the run does not start now: the agent's tick is running, or the Run now allowance is used up."""
+    """Why the run does not start now: the agent's tick is running, or the Run now allowance is used up or cannot
+    be checked (the action fails closed)."""
     from services.heartbeat_history import run_now_refusal
 
     if service._running_ticks.get(TICK_KEY.format(id=agent_id)):
         return ALREADY_RUNNING.format(id=agent_id)
-    refused = await asyncio.to_thread(run_now_refusal, run_now_store(), workspace_id)
+    refused = await asyncio.to_thread(run_now_refusal, run_now_store(), workspace_id, True)
     return refused[0] if refused is not None else None
 
 

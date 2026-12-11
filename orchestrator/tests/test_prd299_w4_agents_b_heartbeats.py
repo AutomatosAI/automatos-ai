@@ -13,8 +13,11 @@ stand-in that records each run it is asked for (no model is called):
 - the granted run, entered on a key's turn, holds the rule again, runs the tick as the workspace's own (no key
   mark), and answers what it found with a failed check's words as the fixed sentence and no tokens without
   analytics:read;
-- every caller's run is refused while that agent's tick is running and once the workspace has used its Run now
-  allowance; off a key's turn the answer is whole;
+- every caller's run is refused while that agent's tick is running, once the workspace has used its Run now
+  allowance, and when that allowance cannot be checked; off a key's turn the answer is whole;
+- a key reads a check's detail only where the agent wrote it, and a failed run's words (any check, its reason,
+  what its actions carried) as the fixed sentence; the listing of heartbeats counts every one and says when
+  it was cut; a run whose stored findings are not JSON reads as stored;
 - a key without the scope is refused each, in the gate's words.
 """
 from __future__ import annotations
@@ -111,10 +114,16 @@ class _Service:
 
 
 class _Allowance:
+    """The Run now store: allowed or not, or unreachable (``down``), when the caller's own answer is given as the
+    real store gives it, else the run is let through."""
+
     def __init__(self, allowed=True):
         self.allowed = allowed
+        self.down = False
 
-    def check(self, key, limit, window, label=None):
+    def check(self, key, limit, window, label=None, when_unavailable=None):
+        if self.down:
+            return when_unavailable() if when_unavailable is not None else (True, limit, limit - 1, window)
         return self.allowed, limit, 0, 120
 
 
@@ -190,6 +199,20 @@ def test_another_workspaces_runs_are_never_read_and_an_id_out_of_shape_is_refuse
     assert _refused(bakery, READ, HISTORY, {"agent_id": "baker"}) == NOT_AN_ID.format(said="baker")
 
 
+def test_a_run_whose_stored_findings_are_not_json_reads_as_stored_and_fails_nothing(bakery):
+    from modules.tools.discovery.handlers_heartbeats import get_agent_heartbeat_history
+
+    writer = bakery.ids["writer"]
+    s = bakery.new_session()
+    _run_row(s, bakery.ws, writer, "success", "not json {", datetime.utcnow())
+    s.commit()
+    s.close()
+    (run,) = _handler(bakery, get_agent_heartbeat_history, {"agent_id": writer})["runs"]
+    assert (run["findings"], run["findings_count"], run["error_message"]) == ("not json {", 0, None)
+    (seen,) = _done(bakery, READ, HISTORY, {"agent_id": writer})["runs"]
+    assert seen["findings"] == []
+
+
 def test_off_a_keys_turn_the_history_answers_whole(bakery):
     from modules.tools.discovery.handlers_heartbeats import get_agent_heartbeat_history
 
@@ -204,13 +227,54 @@ def test_off_a_keys_turn_the_history_answers_whole(bakery):
 def test_a_key_lists_the_workspaces_heartbeats_and_a_last_runs_tokens_only_with_analytics_read(bakery):
     answer = _done(bakery, READ, LIST)
     by_agent = {row["agent_id"]: row for row in answer["heartbeats"]}
-    assert set(by_agent) == {bakery.ids["baker"], bakery.ids["auto"]} and answer["total"] == 2
+    assert set(by_agent) == {bakery.ids["baker"], bakery.ids["auto"]}
+    assert (answer["count"], answer["total"], answer["more"]) == (2, 2, False)
     baker = by_agent[bakery.ids["baker"]]
     assert (baker["interval_minutes"], baker["auto_act"], baker["last_run"]["status"]) == (30, True, "error")
     assert "tokens_used" not in baker["last_run"]
     costs = _done(bakery, READ_COSTS, LIST)["heartbeats"]
     assert all("tokens_used" in row["last_run"] for row in costs if row["last_run"])
     assert "Elsewhere" not in json.dumps(answer)
+
+
+def test_a_cut_listing_counts_every_heartbeat_and_says_more_exist(bakery):
+    answer = _done(bakery, READ, LIST, {"limit": 1})
+    assert [row["agent_id"] for row in answer["heartbeats"]] == [min(bakery.ids["baker"], bakery.ids["auto"])]
+    assert (answer["count"], answer["total"], answer["more"]) == (1, 2, True)
+
+
+# ── what a key reads of a run's checks, reason and actions ───────────────────
+
+
+def test_a_key_reads_a_checks_detail_only_where_the_agent_wrote_it_and_never_a_failed_runs_words():
+    from modules.tools.discovery.heartbeat_key_view import run_seen
+
+    failed = run_seen({"id": 1, "status": "error", "actions_taken": [
+        {"tool": "send_message", "params": {"error": STORED_ERROR}}, {"action": "notify"}, STORED_ERROR],
+        "findings": [{"check": "timeout", "detail": STORED_ERROR}, {"check": "llm_analysis", "detail": "Warm."},
+                     {"check": "paused", "detail": STORED_ERROR, "trace": STORED_ERROR}]}, False)
+    assert failed["findings"] == [{"check": "timeout", "detail": FAILED_TEXT},
+                                  {"check": "llm_analysis", "detail": "Warm."},
+                                  {"check": "paused", "detail": FAILED_TEXT}]
+    assert failed["actions_taken"] == [{"tool": "send_message", "detail": FAILED_TEXT}, {"action": "notify"},
+                                       FAILED_TEXT]
+    assert STORED_ERROR not in json.dumps(failed)
+    fine = run_seen({"id": 2, "status": "success", "actions_taken": [{"tool": "send_message", "params": {"to": "a"}}],
+                     "findings": [{"check": "cli_ticket", "detail": STORED_ERROR}, "loose words"]}, False)
+    assert fine["findings"] == [{"check": "cli_ticket"}]
+    assert fine["actions_taken"] == [{"tool": "send_message", "params": {"to": "a"}}]
+
+
+def test_a_failed_runs_reason_reads_as_the_fixed_sentence_on_a_keys_turn():
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.discovery.heartbeat_key_view import run_answer_as_a_key_reads
+
+    answer = {"success": True, "agent_id": 1, "status": "error", "reason": STORED_ERROR, "findings": [],
+              "actions_taken": []}
+    with turn_surface(SERVER_KEY, WRITE, key=A_KEY):
+        assert run_answer_as_a_key_reads(answer)["reason"] == FAILED_TEXT
+        skipped = run_answer_as_a_key_reads({**answer, "status": "skipped", "reason": "outside_active_hours"})
+    assert skipped["reason"] == "outside_active_hours"
 
 
 # ── platform_run_agent_heartbeat: the key's call waits for a person ───────────
@@ -286,6 +350,17 @@ def test_a_run_is_refused_while_that_agents_tick_runs_and_once_the_allowance_is_
     refused = _handler(bakery, run_agent_heartbeat, {"agent_id": baker})
     assert refused["success"] is False and "Try again in 120 seconds" in refused["error"]
     assert bakery.service.ran == [] and count(bakery.new_session, RUNS, w=bakery.ws) == 2
+
+
+def test_where_the_allowance_cannot_be_checked_the_action_runs_nothing(bakery):
+    from modules.tools.discovery.handlers_heartbeats import run_agent_heartbeat
+    from services.heartbeat_history import RUN_NOW_UNCHECKED
+
+    bakery.allowance.down = True
+    for scopes in (None, WRITE):
+        answer = _handler(bakery, run_agent_heartbeat, {"agent_id": bakery.ids["baker"]}, scopes=scopes)
+        assert answer == {"success": False, "error": RUN_NOW_UNCHECKED}, scopes
+    assert bakery.service.ran == []
 
 
 def test_an_agent_with_no_heartbeat_is_refused_on_every_turn(bakery):

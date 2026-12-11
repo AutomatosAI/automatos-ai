@@ -6,13 +6,17 @@ and of a heartbeat run it asked for.
 
 - a run is read through a list of the fields allowed (``RUN_FIELDS``): its id, status, what it found (``findings``),
   the actions it took, how many checks it made, the error and its time;
-- R1: a failed run's stored words are never given. A failed check (``error``, ``llm_error``,
-  ``exec_error``) keeps its name and reads ``FAILED_TEXT`` as its detail, the sentence a key reads for a
-  heartbeat's failed check in a report (``report_key_text``), and a run's ``error_message`` reads the same;
+- each check is read through an allow list: its name, and its detail only for a check whose detail the agent
+  wrote (``AGENT_WRITTEN_CHECKS``); any other check gives its name alone;
+- R1: a failed run's stored words are never given. A failed check (``error``, ``llm_error``, ``exec_error``), in
+  any run, and every check of a failed run (status ``error``) but the agent's own, keeps its name and reads
+  ``FAILED_TEXT`` as its detail, the sentence a key reads for a heartbeat's failed check in a report
+  (``report_key_text``). A run's ``error_message`` reads the same, and so do a failed run's ``reason`` and, in
+  each of its ``actions_taken``, everything but the action's name (``ACTION_NAMES``);
 - the tokens and cost of a run (and of a heartbeat's last run) only for a key that also holds
   ``analytics:read``, the scope the cost and usage actions are under.
 
-What an agent's heartbeat found and did otherwise is the agent's own text and is read as written; its settings
+What an agent's heartbeat found and did in a run that did not fail is otherwise read as written; its settings
 are ``agents:read``'s, as ``platform_get_agent_heartbeat`` gives them. Pure: new answers, built from the ones the
 handlers give. Every other turn reads each answer as it is.
 """
@@ -29,6 +33,9 @@ Shape = Callable[[Mapping[str, Any]], Dict[str, Any]]
 RUN_FIELDS = ("id", "status", "findings", "actions_taken", "findings_count", "error_message", "created_at")
 COST_FIELDS = ("tokens_used", "cost")
 LAST_RUN = "last_run"
+FAILED_STATUS = "error"
+AGENT_WRITTEN_CHECKS = ("llm_analysis",)  # services.heartbeat_service: the agent's own answer
+ACTION_NAMES = ("tool", "action", "task_id")  # what names an action taken, never what it said
 
 
 def _reads_cost() -> bool:
@@ -38,23 +45,48 @@ def _reads_cost() -> bool:
     return key_reads(ANALYTICS_READ)
 
 
-def check_seen(check: Any) -> Any:
-    """One check of a run as a key reads it: a failed check's detail as ``FAILED_TEXT``; any other as it is."""
-    if isinstance(check, Mapping) and check.get("check") in FAILED_CHECKS:
-        return {**check, "detail": FAILED_TEXT}
-    return check
+def check_seen(check: Any, failed: bool = False) -> Any:
+    """One check of a run as a key reads it (see the module); None for an entry that is not a check, in a run
+    that did not fail."""
+    if not isinstance(check, Mapping):
+        return FAILED_TEXT if failed else None
+    name = check.get("check")
+    if name in FAILED_CHECKS or (failed and name not in AGENT_WRITTEN_CHECKS):
+        return {"check": name, "detail": FAILED_TEXT}
+    if name in AGENT_WRITTEN_CHECKS:
+        return {"check": name, "detail": check.get("detail")}
+    return {"check": name}
 
 
-def checks_seen(checks: Any) -> Any:
-    return [check_seen(check) for check in checks] if isinstance(checks, list) else checks
+def checks_seen(checks: Any, failed: bool = False) -> List[Any]:
+    """A run's checks as a key reads them; stored findings that are not a list read as no check, or as
+    ``FAILED_TEXT`` in a failed run."""
+    if not isinstance(checks, list):
+        return [FAILED_TEXT] if failed and checks else []
+    seen = (check_seen(check, failed) for check in checks)
+    return [check for check in seen if check is not None]
+
+
+def action_seen(action: Any, failed: bool) -> Any:
+    """One action a run took as a key reads it: as it is in a run that did not fail; in a failed run its name
+    (``ACTION_NAMES``) and ``FAILED_TEXT`` for anything else it carried."""
+    if not failed:
+        return action
+    if not isinstance(action, Mapping):
+        return FAILED_TEXT
+    names = {key: action[key] for key in ACTION_NAMES if key in action}
+    return names if len(names) == len(action) else {**names, "detail": FAILED_TEXT}
 
 
 def run_seen(run: Mapping[str, Any], with_cost: bool) -> Dict[str, Any]:
     """One run as a key reads it (see the module). A field the answer does not carry is left out."""
+    failed = run.get("status") == FAILED_STATUS
     fields = (*RUN_FIELDS, *(COST_FIELDS if with_cost else ()))
     seen = {field: run[field] for field in fields if field in run}
     if "findings" in seen:
-        seen = {**seen, "findings": checks_seen(seen["findings"])}
+        seen = {**seen, "findings": checks_seen(seen["findings"], failed)}
+    if isinstance(seen.get("actions_taken"), list):
+        seen = {**seen, "actions_taken": [action_seen(action, failed) for action in seen["actions_taken"]]}
     if seen.get("error_message") is not None:
         seen = {**seen, "error_message": FAILED_TEXT}
     return seen
@@ -84,7 +116,10 @@ def heartbeats_as_a_key_reads(answer: Mapping[str, Any]) -> Dict[str, Any]:
 def run_answer_as_a_key_reads(answer: Mapping[str, Any]) -> Dict[str, Any]:
     """``platform_run_agent_heartbeat``'s answer as a key reads it: the run's checks and tokens as above."""
     seen = run_seen(answer, _reads_cost())
-    return {"success": True, "agent_id": answer.get("agent_id"), "reason": answer.get("reason"), **seen}
+    reason = answer.get("reason")
+    if reason is not None and answer.get("status") == FAILED_STATUS:
+        reason = FAILED_TEXT
+    return {"success": True, "agent_id": answer.get("agent_id"), "reason": reason, **seen}
 
 
 def read_as_a_key(shape: Shape) -> Callable[[Handler], Handler]:
@@ -103,5 +138,6 @@ def read_as_a_key(shape: Shape) -> Callable[[Handler], Handler]:
     return decorate
 
 
-__all__ = ["COST_FIELDS", "RUN_FIELDS", "check_seen", "checks_seen", "heartbeats_as_a_key_reads",
-           "read_as_a_key", "run_answer_as_a_key_reads", "run_seen", "runs_as_a_key_reads"]
+__all__ = ["ACTION_NAMES", "AGENT_WRITTEN_CHECKS", "COST_FIELDS", "RUN_FIELDS", "action_seen", "check_seen",
+           "checks_seen", "heartbeats_as_a_key_reads", "read_as_a_key", "run_answer_as_a_key_reads", "run_seen",
+           "runs_as_a_key_reads"]

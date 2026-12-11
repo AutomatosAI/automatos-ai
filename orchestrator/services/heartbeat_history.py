@@ -6,9 +6,11 @@
   words as ``error_message``, up to 500 characters, and how many checks, ``findings_count``). Each route picks its fields
   (``history_entry``, ``execution_entry``).
 - ``workspace_heartbeats``: every agent of the workspace that has a heartbeat, with its settings, its last run
-  and its next run as the heartbeat service's scheduler holds it.
+  and its next run as the heartbeat service's scheduler holds it; ``workspace_heartbeats_page`` the first
+  ``limit`` of them and how many there are in all.
 - ``run_now_refusal``: the Run now allowance of a workspace (``DEFAULT_LIMITS['heartbeat_run_now']``), one count
-  for the orchestrator's heartbeat and every agent's run made now.
+  for the orchestrator's heartbeat and every agent's run made now. The action's check fails closed: where the
+  allowance cannot be checked, its run is refused.
 
 Every query is held to the workspace it is given.
 """
@@ -27,6 +29,8 @@ RUN_NOW_LIMIT = "heartbeat_run_now"
 RUN_NOW_LIMITER_LABEL = "run now rate limiter"
 RUN_NOW_LIMITED = ("Run now is limited to {runs} runs every {seconds} seconds in a workspace. "
                    "Try again in {reset} seconds.")
+RUN_NOW_UNCHECKED = ("The workspace's Run now allowance could not be checked just now, so the heartbeat was not "
+                     "run. Try again in a minute.")
 FAILED_CHECKS = ("error", "llm_error")
 ERROR_CHARS = 500
 HISTORY_FIELDS = ("id", "status", "findings", "actions_taken", "tokens_used", "cost", "created_at")
@@ -44,8 +48,16 @@ _RUNS = text("""
 
 
 def _checks_of(value: Any) -> Any:
-    """A run's checks as stored: a list, read from text when the row holds text."""
-    return json.loads(value) if isinstance(value, str) else value
+    """A run's checks as stored: a list, read from text when the row holds text (``findings`` is JSONB, so only
+    a JSON string stored in it comes back as text). Text that is not JSON is logged and read as it is stored, so
+    no route fails on one row."""
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except ValueError:
+        logger.exception("[heartbeat] a run's findings are text that is not JSON; read as stored")
+        return value
 
 
 def _error_message(status: Any, checks: Any) -> Optional[str]:
@@ -67,7 +79,7 @@ def run_entry(row: Any) -> Dict[str, Any]:
         "tokens_used": row.tokens_used, "cost": row.cost, "created_at": when,
         "started_at": when, "completed_at": when, "duration_seconds": None,
         "error_message": _error_message(row.status, checks),
-        "findings_count": len(checks) if checks else 0,
+        "findings_count": len(checks) if checks and not isinstance(checks, str) else 0,
     }
 
 
@@ -126,30 +138,45 @@ def heartbeat_entry(db: Session, workspace_id: Any, agent: Any, hb: Dict[str, An
     }
 
 
-def workspace_heartbeats(db: Session, workspace_id: Any, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-    """Every agent of the workspace that has a heartbeat (at most ``limit`` when one is given), by agent id."""
+def _with_a_heartbeat(db: Session, workspace_id: Any) -> List[Tuple[Any, Dict[str, Any]]]:
+    """(agent, its heartbeat settings) for every agent of the workspace that has a heartbeat, by agent id."""
     from core.models import Agent
 
     agents = db.query(Agent).filter(Agent.workspace_id == workspace_id).order_by(Agent.id).all()
     with_one = [(agent, (agent.configuration or {}).get("heartbeat") or {}) for agent in agents]
-    kept = [(agent, hb) for agent, hb in with_one if hb][:limit]
-    return [heartbeat_entry(db, workspace_id, agent, hb) for agent, hb in kept]
+    return [(agent, hb) for agent, hb in with_one if hb]
 
 
-def run_now_refusal(store: Any, workspace_id: Any) -> Optional[Tuple[str, int]]:
+def workspace_heartbeats(db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
+    """Every agent of the workspace that has a heartbeat, by agent id."""
+    return [heartbeat_entry(db, workspace_id, agent, hb) for agent, hb in _with_a_heartbeat(db, workspace_id)]
+
+
+def workspace_heartbeats_page(db: Session, workspace_id: Any, limit: int) -> Tuple[List[Dict[str, Any]], int]:
+    """(the first ``limit`` of the workspace's heartbeats, by agent id; how many agents have one in all)."""
+    every = _with_a_heartbeat(db, workspace_id)
+    return [heartbeat_entry(db, workspace_id, agent, hb) for agent, hb in every[:limit]], len(every)
+
+
+def run_now_refusal(store: Any, workspace_id: Any, fail_closed: bool = False) -> Optional[Tuple[str, int]]:
     """None while the workspace has Run now allowance left (the run is counted); else the refusal's sentence and
     the seconds until a run is allowed again. ``store`` is a ``RateLimitStore``: a synchronous Redis round trip,
-    so a caller on the event loop runs this in a worker thread."""
+    so a caller on the event loop runs this in a worker thread. Where the store cannot be reached it lets the
+    run through (the routes' way); with ``fail_closed`` (``platform_run_agent_heartbeat``) the run is refused
+    in ``RUN_NOW_UNCHECKED`` instead."""
     from core.security.rate_limiter import DEFAULT_LIMITS
 
     runs, seconds = DEFAULT_LIMITS[RUN_NOW_LIMIT]
-    allowed, _limit, _remaining, reset = store.check(f"{RUN_NOW_LIMIT}:{workspace_id}", runs, seconds,
-                                                     label=RUN_NOW_LIMITER_LABEL)
-    if allowed:
+    unchecked = (False, runs, 0, seconds)
+    bounded = {"when_unavailable": lambda: unchecked} if fail_closed else {}
+    said = store.check(f"{RUN_NOW_LIMIT}:{workspace_id}", runs, seconds, label=RUN_NOW_LIMITER_LABEL, **bounded)
+    if said[0]:
         return None
-    return RUN_NOW_LIMITED.format(runs=runs, seconds=seconds, reset=reset), reset
+    if said is unchecked:  # the store answered with ``when_unavailable``'s own tuple: it could not be reached
+        return RUN_NOW_UNCHECKED, seconds
+    return RUN_NOW_LIMITED.format(runs=runs, seconds=seconds, reset=said[3]), said[3]
 
 
-__all__ = ["AGENT_JOB", "RUN_NOW_LIMIT", "RUN_NOW_LIMITED", "RUN_NOW_LIMITER_LABEL", "agent_runs",
-           "execution_entry", "heartbeat_entry", "history_entry", "run_entry", "run_now_refusal",
-           "workspace_heartbeats"]
+__all__ = ["AGENT_JOB", "RUN_NOW_LIMIT", "RUN_NOW_LIMITED", "RUN_NOW_LIMITER_LABEL", "RUN_NOW_UNCHECKED",
+           "agent_runs", "execution_entry", "heartbeat_entry", "history_entry", "run_entry", "run_now_refusal",
+           "workspace_heartbeats", "workspace_heartbeats_page"]
