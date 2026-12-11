@@ -21,9 +21,12 @@ import {
   STATE_TITLES,
   perCent,
   tileMenu,
+  tonesLine,
 } from '@/lib/dashboards/labels'
 
 import { DashboardComponents } from '../components-page/dashboard-components'
+import { ORDER_TONES } from '../components-page/sample-groups'
+import { TONE_INK } from '../list-view'
 import { fixClock } from './tile-fixtures'
 
 vi.mock('next/dynamic', async () => {
@@ -112,6 +115,19 @@ describe('the components page body', () => {
     const money = await screen.findByRole('region', { name: 'Money' })
     expect(within(money).getByRole('heading', { level: 2, name: 'Money' })).toBeInTheDocument()
     expect(within(money).getByRole('region', { name: 'Sales this week' })).toBeInTheDocument()
+  })
+
+  it('shows the three status colours and the plain chip on the list of orders, and says so in How this is made', async () => {
+    render(<DashboardComponents />)
+    const [orders] = await screen.findAllByRole('region', { name: 'Orders not yet sent' })
+    expect(within(orders).getByText('Overdue')).toHaveClass(TONE_INK.bad)
+    expect(within(orders).getByText('Waiting')).toHaveClass(TONE_INK.warn)
+    expect(within(orders).getByText('Paid')).toHaveClass(TONE_INK.good)
+    expect(within(orders).getByText('Not sent')).toHaveClass('text-foreground')
+    fireEvent.keyDown(within(orders).getByRole('button', { name: tileMenu('Orders not yet sent') }), { key: 'Enter' })
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: HOW_THIS_IS_MADE }))
+    const sheet = await screen.findByRole('dialog', { name: 'Orders not yet sent' })
+    expect(within(sheet).getByText(tonesLine(ORDER_TONES))).toBeInTheDocument()
   })
 
   it.each([

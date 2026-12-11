@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
+import { GROUPED_DOCUMENT } from '@/lib/dashboards/__tests__/section-fixtures'
+import { addStatusTone } from '@/lib/dashboards/tone-edit'
 import { addHeading, removePart, setFeedEvery, setLabel } from '@/lib/dashboards/edit'
 import {
   NEW_HEADING_TEXT,
@@ -50,6 +52,14 @@ describe('changeGroups', () => {
     ])
     const tiles = `${partNamed('Orders since Monday', PART_WORDS.Stat)} and ${partNamed('Latest orders', PART_WORDS.Table)}`
     expect(changeGroups(comparison).sources).toEqual([refreshChangedFor(tiles)])
+  })
+
+  it('says a list’s status colours changed in words (D22)', () => {
+    const right = addStatusTone(GROUPED_DOCUMENT, 'latest_list', 'Overdue', 'bad').message
+    const comparison = comparisonOf({ ...SHOWN, document: GROUPED_DOCUMENT }, { version: 'v-4', status: 'waiting', document: right }, [
+      { component: 'latest_list', change: 'changed', props: ['tones'] },
+    ])
+    expect(changeGroups(comparison).changed).toEqual([partChanged(partNamed('Latest orders', PART_WORDS.List), 'status colours')])
   })
 
   it('leaves every group empty when nothing changed, for the screen to say "Nothing."', () => {

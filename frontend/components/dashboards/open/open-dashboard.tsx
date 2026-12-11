@@ -122,6 +122,7 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
           label={facts.label}
           kind={facts.kind}
           feed={facts.feed}
+          tones={facts.tones}
           dashboard={answer.dashboard}
         />
       )}

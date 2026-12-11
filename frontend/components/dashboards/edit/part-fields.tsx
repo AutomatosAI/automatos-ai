@@ -3,7 +3,7 @@
 /**
  * PRD-300 §5.13 (US-215) — one part's fields in the editor, opened from its row: what a person can safely change by
  * hand. A tile: its label; a chart's kind; a figure's direction that is good; a table's rows shown, a list's items
- * shown; a figure's target (./group-fields.tsx); and, for a source from a connected app, how often it refreshes, with
+ * shown and its status colours (./tone-fields.tsx, D22); a figure's target (./group-fields.tsx); and, for a source from a connected app, how often it refreshes, with
  * the line that says how many tiles share the source (changing it changes it for all of them). A heading's and a
  * paragraph's words. A section's title, and what is added inside it (./group-fields.tsx).
  *
@@ -59,6 +59,7 @@ import { sourceWhat } from '../tiles/source-line'
 import { sharedSource } from './editor-model'
 import { CommitText, Field, Segmented } from './field-controls'
 import { SectionFields, TargetField } from './group-fields'
+import { ToneFields } from './tone-fields'
 import type { Edit } from './use-dashboard-editor'
 
 /** How often a source may refresh, offered in the editor (seconds). The source's own value is offered too. */
@@ -115,6 +116,7 @@ function TileSettings({ message, component, state, apply }: Omit<PartFieldsProps
             onChange={(value) => apply((doc) => setListLimit(doc, id, Number(value)))} />
         </Field>
       )}
+      {component.component === 'List' && <ToneFields component={component} apply={apply} />}
       {component.component === 'Progress' && <TargetField component={component} apply={apply} />}
       {source !== null && (
         <Field label={EVERY_FIELD} under={source.what !== null && (

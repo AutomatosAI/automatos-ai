@@ -4,7 +4,7 @@
  * screen imports every dashboard sentence from this one file). A sentence with a name in it is a function.
  * Plain words, British spelling, no exclamation marks. Never "widget", "feed", "query", "document" or "component".
  */
-import type { ChartKind, DashboardComponentName, GoodDirection } from '@/lib/a2ui/limits'
+import type { ChartKind, DashboardComponentName, GoodDirection, StatusTone } from '@/lib/a2ui/limits'
 import type { VersionStatus } from './types'
 
 export {
@@ -444,7 +444,7 @@ export const COMPONENTS_LOADING = 'Loading the components'
 export const COMPONENTS_WORKSPACE_FAILED = 'Your workspace could not be loaded.'
 export const COMPONENTS_FAILED_TITLE = 'The components failed to load'
 export const COMPONENT_NOTES: Readonly<Record<DashboardComponentName, string>> = {
-  List: 'title 13.5/500 · second line: muted-foreground · status: a plain chip in words, the same for every status · time: mono 11 at the end · footer: Showing n of total',
+  List: 'title 13.5/500 · second line: muted-foreground · status: a chip in words, in the ink of its tone (success, warn-ink, destructive) when the list colours its word, else plain · time: mono 11 at the end · footer: Showing n of total',
   Progress: 'figure: mono 32/500, the target beside it in muted-foreground · bar: primary on secondary, the share in words and figures',
   Section: 'a rule on top · its title as a heading · its parts under it, gap 16 · never inside another Section',
   Stat: 'value: mono 32/500 · change: success or destructive only when good is set',
@@ -456,7 +456,7 @@ export const COMPONENT_NOTES: Readonly<Record<DashboardComponentName, string>> =
   Stack: 'the page itself: rows top to bottom, gap 16',
 }
 export const COMPONENT_TOKENS: Readonly<Record<DashboardComponentName, readonly string[]>> = {
-  List: ['border', 'foreground', 'muted-foreground'],
+  List: ['border', 'foreground', 'muted-foreground', 'success', 'warn-ink', 'destructive'],
   Progress: ['primary', 'secondary', 'muted-foreground'],
   Section: ['border', 'foreground'],
   Stat: ['card', 'border', 'radius', 'success', 'destructive'],
@@ -637,6 +637,37 @@ export function itemsChoice(items: number): string {
   return items === 1 ? '1 item' : `${items} items`
 }
 export const TARGET_FIELD = 'Target'
+// ===== A list's status colours (D22) =====
+export const TONES_FIELD = 'Status colours'
+export const NO_TONES = 'No status has a colour: each is drawn the same.'
+export const TONE_WORDS: Readonly<Record<StatusTone, string>> = { good: 'Good', warn: 'Needs attention', bad: 'Bad' }
+export const NEW_STATUS_WORD = 'New status word'
+export const NEW_STATUS_TONE = 'Its colour'
+export const ADD_TONE = 'Add a status colour'
+export function statusWordField(row: number): string {
+  return `Status word ${row}`
+}
+export function statusToneField(row: number): string {
+  return `Colour of status word ${row}`
+}
+export function removeTone(word: string): string {
+  return `Remove the colour of “${word}”`
+}
+export const NOT_A_LIST_TONES = 'Only a list has status colours.'
+export const NO_SUCH_TONE = 'That status colour is not on this list.'
+export const STATUS_WORD_LENGTH = 'A status word has 1 to 60 characters, and at least one of them is a letter, a figure or a mark.'
+export const TONES_FULL = 'A list colours at most 12 status words.'
+/** A word already listed, in any case or with spaces around it. */
+export function statusWordListed(word: string): string {
+  return `“${word}” already has a colour: each status word has one.`
+}
+/** "How this is made": which status words are marked and as what, and that the marks are part of the dashboard. */
+export const SHEET_TONES = 'Status colours'
+const TONE_MARKS: Readonly<Record<StatusTone, string>> = { good: 'marked good', warn: 'marked as needing attention', bad: 'marked bad' }
+export function tonesLine(entries: readonly { readonly status: string; readonly tone: StatusTone }[]): string {
+  const marks = entries.map((entry) => `${entry.status.trim()} is ${TONE_MARKS[entry.tone]}`).join('; ')
+  return `${marks}. The marks are part of the dashboard, saved and approved with it.`
+}
 export const TARGET_FROM_SOURCE = 'The target comes from a source. A number typed here replaces it.'
 export const TITLE_FIELD = 'Title'
 export const ADD_SECTION = 'A section'
@@ -726,6 +757,7 @@ export const SETTING_WORDS: Readonly<Record<string, string>> = {
   title: 'title',
   of: 'target',
   unit: 'unit',
+  tones: 'status colours',
 }
 export const OTHER_SETTINGS = 'how it shows its figures'
 export const NOTHING_BEFORE = 'Nothing was shown before.'

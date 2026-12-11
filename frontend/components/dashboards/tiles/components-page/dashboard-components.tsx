@@ -138,6 +138,7 @@ export function DashboardComponents() {
           label={facts.label}
           kind={facts.kind}
           feed={facts.feed}
+          tones={facts.tones}
           dashboard={sampleRecord(now)}
         />
       )}

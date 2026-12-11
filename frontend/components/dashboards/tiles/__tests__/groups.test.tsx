@@ -1,7 +1,8 @@
 /**
  * PRD-300 US-230 to US-232 — the three components Wave 2b adds, drawn from stored messages by the A2UI renderer on
  * the dashboard catalogue: a `List` (a row's four parts, a title alone, a time as a moment, a day or plain text, its
- * limit and footer, no items), a `Progress` (the figure, "of" the target and unit, the bar's role and values, a share
+ * limit and footer, no items, and a status in the tone its word has in the list's `tones` (D22), from a source and
+ * written out, the word in full and in any case, and the neutral chip for any other status), a `Progress` (the figure, "of" the target and unit, the bar's role and values, a share
  * over 100, a target of zero, no figure, no target, and the line that says a manager set the target on the tile) and
  * a `Section` (its title names the group, its children drawn in order, a row inside it). Nothing is mocked; each
  * assertion is on what a person or a screen reader gets.
@@ -21,10 +22,11 @@ import {
   perCent,
   shareLine,
 } from '@/lib/dashboards/labels'
-import type { PageComponent } from '@/lib/dashboards/types'
+import type { FeedState, PageComponent } from '@/lib/dashboards/types'
 
 import { listSample, progressSample, sectionSample } from '../components-page/sample-groups'
-import { AGO, SHOP, before, feedState, heading, paragraph, sampleMessage } from '../components-page/sample-parts'
+import { AGO, SHOP, before, bound, feedState, heading, paragraph, sampleMessage } from '../components-page/sample-parts'
+import { TONE_INK } from '../list-view'
 import { NOW, drawn, fixClock } from './tile-fixtures'
 
 fixClock()
@@ -50,18 +52,21 @@ describe('List', () => {
     const [first] = rowsOf(await tile('Orders not yet sent'))
     expect(within(first).getByText('Order 1041 · North shop')).toBeInTheDocument()
     expect(within(first).getByText('12 kg · 3 items')).toHaveClass('text-muted-foreground')
-    expect(within(first).getByText('Not sent')).toBeInTheDocument()
+    expect(within(first).getByText('Overdue')).toBeInTheDocument()
     expect(within(first).getByText(timeAt(before(NOW, AGO.days(2)), NOW))).toHaveClass('font-mono')
   })
 
-  it('draws every status the same way, with no colour by its value', async () => {
+  it('draws a status in the tone its word has, the word written in full, and any other status in the neutral chip', async () => {
     drawn(listSample(NOW))
     const waiting = await tile('Orders not yet sent')
-    const notSent = within(waiting).getAllByText('Not sent')
-    const paid = within(waiting).getByText('Paid')
-    for (const chip of [...notSent, paid]) {
-      expect(chip.className).toBe(paid.className)
-      expect(chip.className).not.toMatch(/warning|success|destructive/)
+    expect(within(waiting).getByText('Overdue')).toHaveClass(TONE_INK.bad)
+    expect(within(waiting).getByText('Waiting')).toHaveClass(TONE_INK.warn)
+    expect(within(waiting).getByText('Paid')).toHaveClass(TONE_INK.good)
+    const neutral = within(waiting).getByText('Not sent')
+    expect(neutral).toHaveClass('text-foreground')
+    expect(neutral.className).not.toMatch(/success|destructive|warn-ink/)
+    for (const chip of [within(waiting).getByText('Overdue'), within(waiting).getByText('Paid')]) {
+      expect(chip).toHaveClass('rounded-full', 'border', 'border-border')
     }
   })
 
@@ -99,6 +104,34 @@ describe('List', () => {
     expect(within(notes).getByText('3')).toBeInTheDocument()
     expect(container.querySelector('b')).toBeNull()
     expect(within(notes).getByText('Showing 1')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['from a source', 'Sent from a source'],
+    ['written out', 'Written out'],
+  ])('tones a matching word in another case and with spaces around it, and no other status, for a list %s', async (kind, label) => {
+    const tones = [{ status: 'Overdue', tone: 'bad' }, { status: 'paid', tone: 'good' }]
+    const items = [
+      { title: 'One', status: '  OVERDUE ' },
+      { title: 'Two', status: 'PAID' },
+      { title: 'Three', status: 'Paid late' },
+      { title: 'Four', status: 7 },
+    ]
+    const fromSource = kind === 'from a source'
+    const part: PageComponent = fromSource
+      ? { id: 'queue', component: 'List', label, items: bound('queue', 'rows'), tones, feed: 'queue' }
+      : { id: 'queue', component: 'List', label, items, tones }
+    const states: Record<string, FeedState> = fromSource
+      ? { queue: feedState(NOW, { status: 'ok', source: SHOP, data: { rows: items, total: 4 } }) }
+      : {}
+    drawn(sampleMessage('sample_tones', ['queue'], [part], states))
+    const list = await tile(label)
+    expect(within(list).getByText('OVERDUE')).toHaveClass(TONE_INK.bad)
+    expect(within(list).getByText('PAID')).toHaveClass(TONE_INK.good)
+    for (const neutral of [within(list).getByText('Paid late'), within(list).getByText('7')]) {
+      expect(neutral).toHaveClass('text-foreground')
+      expect(neutral.className).not.toMatch(/success|destructive|warn-ink/)
+    }
   })
 
   it('says there is nothing to show for a list with no items', async () => {

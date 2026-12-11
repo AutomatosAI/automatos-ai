@@ -67,7 +67,7 @@ const EVERY_COMPONENT: PageMessage = messageOf([
   { id: 'ticket', component: 'Button', label: 'Ticket', action: { event: { name: 'open_ticket', context: { field: 'ticket' } } } },
   { id: 'figure', component: 'Stat', label: 'Open', value: 3 },
   { id: 'group', component: 'Section', title: 'This week', children: ['latest', 'closed'] },
-  { id: 'latest', component: 'List', label: 'Latest', items: [{ title: 'Door left open', status: 'Open' }], limit: 5 },
+  { id: 'latest', component: 'List', label: 'Latest', items: [{ title: 'Door left open', status: 'Open' }], limit: 5, tones: [{ status: 'Open', tone: 'warn' }] },
   { id: 'closed', component: 'Progress', label: 'Closed', value: 6, of: 8, unit: 'incidents' },
 ])
 
@@ -113,6 +113,8 @@ describe('the module page’s catalogue (US-221)', () => {
     ],
     ['a List item with a key it does not list', withPart({ id: 'latest', component: 'List', label: 'Latest', items: [{ title: 'A', link: 'x' }] })],
     ['a List limit over fifty', withPart({ id: 'latest', component: 'List', label: 'Latest', items: [], limit: 51 })],
+    ['a List whose tones bind', withPart({ id: 'latest', component: 'List', label: 'Latest', items: [], tones: { '@path': '/status/words' } })],
+    ['a List tone not of the three', withPart({ id: 'latest', component: 'List', label: 'Latest', items: [], tones: [{ status: 'Open', tone: 'red' }] })],
     ['a Progress unit over sixteen characters', withPart({ id: 'closed', component: 'Progress', label: 'Closed', value: 1, of: 2, unit: 'x'.repeat(17) })],
     ['a property of the wrong type', withComponent('open', (c) => ({ ...c, type: 7 }))],
     ['a type name that is a dot segment', withComponent('open', (c) => ({ ...c, type: '..' }))],

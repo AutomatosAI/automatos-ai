@@ -28,6 +28,8 @@ export const BUTTON_EVENTS = {
 
 export const CHART_KINDS = ['bar', 'line', 'area', 'parts'] as const
 export const GOOD_DIRECTIONS = ['up', 'down', 'none'] as const
+/** A List's status colours (catalogue.py STATUS_TONES, D22): which status words are good, a warning or bad. */
+export const STATUS_TONES = ['good', 'warn', 'bad'] as const
 export const FORMAT_STYLES = ['number', 'currency', 'percent', 'duration'] as const
 
 export type DashboardComponentName = (typeof DASHBOARD_COMPONENT_NAMES)[number]
@@ -37,6 +39,7 @@ export type ButtonEventName = keyof typeof BUTTON_EVENTS
 export type TileComponentName = (typeof TILE_COMPONENT_NAMES)[number]
 export type ChartKind = (typeof CHART_KINDS)[number]
 export type GoodDirection = (typeof GOOD_DIRECTIONS)[number]
+export type StatusTone = (typeof STATUS_TONES)[number]
 export type FormatStyle = (typeof FORMAT_STYLES)[number]
 
 export const LABEL_MAX = 60
@@ -57,6 +60,9 @@ export const SECTION_CHILDREN = { min: 1, max: 20 } as const
 export const LIST_ITEMS_MAX = 50
 export const LIST_LIMIT = { min: 1, max: 50 } as const
 export const UNIT_MAX = 16
+/** A List's tones: at most 12 `{status, tone}`, each status word 1 to 60 characters (catalogue.py). */
+export const TONES_MAX = 12
+export const STATUS_WORD_MAX = 60
 export const DIGITS_MAX = 6
 /** Every number a page carries is within this, either side of zero (kinds.py NUMBER_LIMIT). */
 export const NUMBER_LIMIT = 10 ** 15

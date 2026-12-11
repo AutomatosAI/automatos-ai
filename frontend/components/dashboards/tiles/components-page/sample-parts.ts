@@ -6,6 +6,7 @@
 import { PAGES_CATALOG_ID, PAGES_PROTOCOL_VERSION } from '@/lib/a2ui/catalog-id'
 import { ROOT_ID, type ChartKind, type GoodDirection } from '@/lib/a2ui/limits'
 import type { ValueFormat } from '@/lib/dashboards/format'
+import type { ToneEntry } from '@/lib/dashboards/status-tones'
 import type { DashboardRecord, FeedData, FeedSource, FeedState, FeedStatus, PageComponent, PageMessage } from '@/lib/dashboards/types'
 
 const MINUTE_MS = 60_000
@@ -85,9 +86,9 @@ export function table(id: string, label: string, feed: string, columns: readonly
   return { id, component: 'Table', label, columns, rows: bound(feed, 'rows'), limit, feed }
 }
 
-/** A list bound to the feed's rows, showing at most `limit`. */
-export function list(id: string, label: string, feed: string, limit: number): PageComponent {
-  return { id, component: 'List', label, items: bound(feed, 'rows'), limit, feed }
+/** A list bound to the feed's rows, showing at most `limit`, with its status colours when given (D22). */
+export function list(id: string, label: string, feed: string, limit: number, tones?: readonly ToneEntry[]): PageComponent {
+  return { id, component: 'List', label, items: bound(feed, 'rows'), limit, ...(tones === undefined ? {} : { tones }), feed }
 }
 
 /** A figure against its target: the figure bound to the feed's value; the target a number or a binding. */

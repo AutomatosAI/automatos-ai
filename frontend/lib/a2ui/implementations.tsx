@@ -126,7 +126,7 @@ export const DashboardList = createComponentImplementation(ListApi, ({ props, co
   <PartMark id={context.componentModel.id}>
     <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
       {({ feed, showsFigures }) => (
-        <ListView items={props.items} limit={props.limit} data={feed?.data} showsFigures={showsFigures} />
+        <ListView items={props.items} limit={props.limit} tones={props.tones} data={feed?.data} showsFigures={showsFigures} />
       )}
     </TileFrame>
   </PartMark>

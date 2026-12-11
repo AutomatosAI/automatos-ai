@@ -33,10 +33,17 @@ describe('a list’s rows', () => {
   it('keeps at most the limit, each part in words, empty for a part an item lacks', () => {
     const items = [{ title: 'One', status: 'Open' }, { title: 2 }, { title: 'Three' }]
     expect(listRowsOf(items, 2, NOW)).toEqual([
-      { title: 'One', second: '', status: 'Open', time: '' },
-      { title: '2', second: '', status: '', time: '' },
+      { title: 'One', second: '', status: 'Open', time: '', tone: null },
+      { title: '2', second: '', status: '', time: '', tone: null },
     ])
     expect(listRowsOf(items, undefined, NOW)).toHaveLength(3)
+  })
+
+  it('gives each row the tone its status word has in the list’s tones, and none to any other status', () => {
+    const items = [{ title: 'A', status: ' open ' }, { title: 'B', status: 'Opened' }, { title: 'C', status: 3 }, { title: 'D' }]
+    const rows = listRowsOf(items, undefined, NOW, {}, [{ status: 'Open', tone: 'warn' }])
+    expect(rows.map((row) => row.tone)).toEqual(['warn', null, null, null])
+    expect(rows[0].status).toBe(' open ')
   })
 
   it('has no rows when the items are not a list', () => {

@@ -3,9 +3,12 @@
  * (./table-data.ts `rowsToShow`), and each of an item's four parts is written as text: a table cell's value as the
  * `Table` writes it (text as given, a number by `Intl`, nothing for a missing part). A `time` that reads as a date
  * ("2026-12-10") is written as the dashboards write a day; one that reads as a date and a time
- * ("2026-12-10T09:00:00Z") as they write a moment; anything else is written as its text. Pure: the clock is given.
+ * ("2026-12-10T09:00:00Z") as they write a moment; anything else is written as its text. Each item takes the tone
+ * its status word has in the list's `tones` (D22, @/lib/dashboards/status-tones), or none. Pure: the clock is given.
  */
 import { dayWords, formatValue, timeAt, type WritingOptions } from '@/lib/dashboards/format'
+import type { StatusTone } from '@/lib/a2ui/limits'
+import { toneOfStatus, type ToneEntry } from '@/lib/dashboards/status-tones'
 import type { Fields } from '@/lib/described-pages/guards'
 
 import { rowsToShow } from './table-data'
@@ -16,6 +19,8 @@ export interface ListRow {
   readonly second: string
   readonly status: string
   readonly time: string
+  /** The tone its status word has in the list's `tones`, or null: the neutral chip. */
+  readonly tone: StatusTone | null
 }
 
 /** A calendar day, as the server writes one. */
@@ -32,16 +37,23 @@ export function timeWords(value: unknown, now: Date, writing: WritingOptions = {
   return formatValue(value, undefined, writing)
 }
 
-function rowOf(item: Fields, now: Date, writing: WritingOptions): ListRow {
+function rowOf(item: Fields, now: Date, writing: WritingOptions, tones: readonly ToneEntry[]): ListRow {
   return {
     title: formatValue(item.title, undefined, writing),
     second: formatValue(item.second, undefined, writing),
     status: formatValue(item.status, undefined, writing),
     time: timeWords(item.time, now, writing),
+    tone: toneOfStatus(item.status, tones),
   }
 }
 
-/** The items to draw, at most `limit`, each in words; none when `items` is not a list. */
-export function listRowsOf(items: unknown, limit: number | undefined, now: Date, writing: WritingOptions = {}): readonly ListRow[] {
-  return rowsToShow(items, limit).map((item) => rowOf(item, now, writing))
+/** The items to draw, at most `limit`, each in words with its status's tone; none when `items` is not a list. */
+export function listRowsOf(
+  items: unknown,
+  limit: number | undefined,
+  now: Date,
+  writing: WritingOptions = {},
+  tones: readonly ToneEntry[] = [],
+): readonly ListRow[] {
+  return rowsToShow(items, limit).map((item) => rowOf(item, now, writing, tones))
 }

@@ -18,7 +18,9 @@
  *
  * Wave 2b (US-230 to US-232) adds three: `Section`, a titled group whose `children` are ids as a `Stack`'s, its title
  * never a binding; `List`, whose `items` bind as a `Table`'s `rows` do, each item `{title, second?, status?, time?}`
- * of table cells (no tone or colour, D22); `Progress`, whose `value` and target `of` each bind (D21).
+ * of table cells and no tone of its own, and whose optional `tones` (D22) maps up to 12 status words, each once
+ * (compared as ../dashboards/status-tones.ts folds them), to good, warn or bad, never a binding; `Progress`, whose
+ * `value` and target `of` each bind (D21).
  *
  * A module's six record components (US-221) bind nothing. A `Button`'s `action` is A2UI's own `Action` in its event
  * form only (actions.py): one of four names, each with its closed context. Each form is an object whose one key is
@@ -26,6 +28,8 @@
  */
 import { z } from 'zod'
 import { CommonSchemas } from '@a2ui/web_core/v1_0'
+
+import { isStatusWord, wordsAreDistinct } from '@/lib/dashboards/status-tones'
 
 import {
   CELL_TEXT_MAX,
@@ -54,11 +58,13 @@ import {
   SERIES,
   SORT_ORDERS,
   STACK_CHILDREN,
+  STATUS_TONES,
   TABLE_COLUMNS,
   TABLE_LIMIT,
   TABLE_ROWS_MAX,
   TEXT_MAX,
   TILES,
+  TONES_MAX,
   UNIT_MAX,
   WHERE_MAX,
   WHERE_TEXT_MAX,
@@ -112,6 +118,9 @@ const RowSchema = z
 const ListItemSchema = z
   .object({ title: CellSchema, second: CellSchema.optional(), status: CellSchema.optional(), time: CellSchema.optional() })
   .strict()
+/** A List's tones: each `{status, tone}`, the word a label's kind of text, each word once; never a binding (catalogue.py TONES_PROP). */
+const ToneSchema = z.object({ status: z.string().refine(isStatusWord), tone: z.enum(STATUS_TONES) }).strict()
+const TonesSchema = z.array(ToneSchema).max(TONES_MAX).refine(wordsAreDistinct)
 
 export const StackApi = {
   name: 'Stack' as const,
@@ -186,6 +195,7 @@ export const ListApi = {
       label,
       items: bindable(z.array(ListItemSchema).max(LIST_ITEMS_MAX)),
       limit: z.number().int().min(LIST_LIMIT.min).max(LIST_LIMIT.max).optional(),
+      tones: TonesSchema.optional(),
       feed: name.optional(),
     })
     .strict(),

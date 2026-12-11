@@ -1,7 +1,8 @@
 /**
  * PRD-300 US-216 — "How this is made", for each of the three kinds of source: a connected app (refreshes on a timer,
  * says its last run), Automatos (read as the page opens, with each person's own access) and a module's records (read
- * by the module's own record rules). Every line comes from the labels; the sheet is drawn from what it is given.
+ * by the module's own record rules). Every line comes from the labels; the sheet is drawn from what it is given. A list
+ * with status colours says which words are marked and as what, and that the marks are part of the dashboard (D22).
  */
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +20,7 @@ import {
   SHEET_EVERYONE_WHO_CAN_SEE,
   SHEET_REFRESHES,
   SHEET_SOURCE,
+  SHEET_TONES,
   UNCHECKED_PROMISE,
   asModuleAllows,
   changedBy,
@@ -27,6 +29,7 @@ import {
   moduleRecords,
   noModelReads,
   readByModuleRules,
+  tonesLine,
 } from '@/lib/dashboards/labels'
 import type { DashboardRecord, FeedSource, FeedState } from '@/lib/dashboards/types'
 
@@ -57,6 +60,19 @@ function lineAfter(sheet: HTMLElement, term: string): string {
 }
 
 describe('HowMadeSheet', () => {
+  it('says which status words a list marks and as what, and that the marks are part of the dashboard', () => {
+    const tones = [{ status: 'Overdue', tone: 'bad' }, { status: 'Sent', tone: 'good' }] as const
+    render(<HowMadeSheet open onOpenChange={vi.fn()} label="Orders to send" kind="List" feed={stateOf(SHOP)} dashboard={sampleRecord(NOW)} tones={tones} />)
+    const sheet = screen.getByRole('dialog', { name: 'Orders to send' })
+    expect(lineAfter(sheet, SHEET_TONES)).toBe(tonesLine(tones))
+    expect(tonesLine(tones)).toBe('Overdue is marked bad; Sent is marked good. The marks are part of the dashboard, saved and approved with it.')
+  })
+
+  it('has no line of status colours for a tile with none', () => {
+    const sheet = openSheet(stateOf(SHOP))
+    expect(within(sheet).queryByText(SHEET_TONES)).toBeNull()
+  })
+
   it('reads a connected app: its source, what it asks for, its timer and its last run', () => {
     const sheet = openSheet(stateOf(SHOP))
     expect(within(sheet).getByText(PART_WORDS.Stat)).toBeInTheDocument()

@@ -1,11 +1,13 @@
 /**
  * PRD-300 US-230 to US-233 — the components page's samples of the three components Wave 2b adds: `List` with and
- * without a total and a limit, its times as a moment, a day and plain text; `Progress` with a target typed on the
+ * without a total and a limit, its times as a moment, a day and plain text, and its status colours (D22): a word
+ * marked bad, one marked as needing attention, one marked good, and one with no colour; `Progress` with a target typed on the
  * tile and one bound to another source, past its target; `Section` holding a row and a figure; and states 1 to 9 on
  * a `List` (figures kept where a state keeps them) and a `Progress` (the line alone). Neutral sample values. Pure: the
  * clock is given.
  */
 import { STATE_TITLES } from '@/lib/dashboards/labels'
+import type { ToneEntry } from '@/lib/dashboards/status-tones'
 import { hasFigures } from '@/lib/dashboards/tile-state'
 import type { FeedData, FeedState, PageComponent, PageMessage } from '@/lib/dashboards/types'
 
@@ -14,6 +16,15 @@ import { STATES, type StateSample } from './sample-states'
 
 const ON_LAST_WEEK = 'on last week'
 const NOT_SENT = 'Not sent'
+const OVERDUE = 'Overdue'
+const WAITING = 'Waiting'
+const PAID = 'Paid'
+/** The orders list's status colours: three words, one of each tone; "Not sent" has none. */
+export const ORDER_TONES: readonly ToneEntry[] = [
+  { status: OVERDUE, tone: 'bad' },
+  { status: WAITING, tone: 'warn' },
+  { status: PAID, tone: 'good' },
+]
 const DAY_LENGTH = 10
 
 /** The day of `ms` before `now`, as a server writes a day with no time: "2026-12-08". */
@@ -23,10 +34,10 @@ function dayBefore(now: Date, ms: number): string {
 
 function orders(now: Date): readonly Record<string, unknown>[] {
   return [
-    { title: 'Order 1041 · North shop', second: '12 kg · 3 items', status: NOT_SENT, time: before(now, AGO.days(2)) },
-    { title: 'Order 1046 · Market stall', second: '6 kg · 2 items', status: NOT_SENT, time: dayBefore(now, AGO.days(1)) },
+    { title: 'Order 1041 · North shop', second: '12 kg · 3 items', status: OVERDUE, time: before(now, AGO.days(2)) },
+    { title: 'Order 1046 · Market stall', second: '6 kg · 2 items', status: WAITING, time: dayBefore(now, AGO.days(1)) },
     { title: 'Order 1051 · Online', second: '2 items', status: NOT_SENT, time: before(now, AGO.hours(3)) },
-    { title: 'Order 1052 · Online', status: 'Paid', time: 'this morning' },
+    { title: 'Order 1052 · Online', status: PAID, time: 'this morning' },
     { title: 'Order 1053 · Online' },
   ]
 }
@@ -35,7 +46,7 @@ export function listSample(now: Date): PageMessage {
   const tasks = [{ title: 'Check the stock count' }, { title: 'Call the roaster back', second: 'About the delivery' }]
   return sampleMessage('sample_list', ['lists'], [
     row('lists', ['unsent', 'todo']),
-    list('unsent', 'Orders not yet sent', 'unsent', 4),
+    list('unsent', 'Orders not yet sent', 'unsent', 4, ORDER_TONES),
     list('todo', 'Tasks for today', 'todo', 10),
   ], {
     unsent: feedState(now, { status: 'ok', source: SHOP, data: { rows: orders(now), total: 6 } }),
