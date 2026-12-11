@@ -48,7 +48,9 @@ PROACTIVE = {"enabled": False, "page_types": ["product"], "triggers": [{"type": 
              "frequency_cap": {"scope": "product_session", "max_pops": 1}, "respect_consent": True}
 CART_IDLE = {"enabled": False, "idle_seconds": 60, "greeting": "Any questions?",
              "frequency_cap": {"scope": "session", "max_pops": 1}}
-CALLBACK = {"enabled": True, "intent_phrases": ["call me"], "destinations": [{"type": "webhook", "webhook_url": HOOK}]}
+# The destination is in the shape the dispatcher sends to and the Sites route accepts: named by ``platform``.
+CALLBACK = {"enabled": True, "intent_phrases": ["call me"],
+            "destinations": [{"platform": "webhook", "webhook_url": HOOK}]}
 STORED = {"widget_proactive": PROACTIVE, "cart_idle": CART_IDLE, "callback": CALLBACK}
 NEW_CART_IDLE = {"enabled": True, "idle_seconds": 45, "greeting": "Need a hand before you check out?",
                  "frequency_cap": {"scope": "day", "max_pops": 2}}
