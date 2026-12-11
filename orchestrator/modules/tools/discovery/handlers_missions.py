@@ -274,7 +274,7 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:
         logger.error("[Missions] create_mission failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to create mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to create mission."}
 
 
 _DONE_TASK_STATES = ("completed", "verified")
@@ -504,7 +504,7 @@ async def approve_mission(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] approve failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to approve mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to approve mission."}
 
 
 @takes_card_numbers(DECIDES)  # F241 (7b): a card's number is its mission
@@ -535,7 +535,7 @@ async def reject_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] reject failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to reject mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to reject mission."}
 
 
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
@@ -558,7 +558,7 @@ async def pause_mission(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] pause failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to pause mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to pause mission."}
 
 
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
@@ -590,7 +590,7 @@ async def resume_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] resume failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to resume mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to resume mission."}
 
 
 @takes_card_numbers(DECIDES)  # F241 (7b): a card's number is its mission
@@ -613,7 +613,7 @@ async def cancel_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] cancel failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to cancel mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to cancel mission."}
 
 
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
@@ -638,7 +638,7 @@ async def replan_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] replan failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to replan mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to replan mission."}
 
 
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
@@ -666,4 +666,4 @@ async def update_mission_plan(db: Session, workspace_id: UUID, params: Dict[str,
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] update_mission_plan failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to update mission plan: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to update mission plan."}

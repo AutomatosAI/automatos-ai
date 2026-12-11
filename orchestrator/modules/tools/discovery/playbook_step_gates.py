@@ -41,6 +41,8 @@ ORDER_IS_A_PLACE = ("order is the step's new 0-based place in the order the step
                     "a whole number from 0. Nothing changed.")
 RUN_ORDER_UNKNOWN = ("The steps could not be put in the order a run takes them (every step must be an object, and "
                      "every order a whole number), so the step was not moved. Nothing changed.")
+ORDER_NOT_A_PLACE = ("order is the new step's 0-based place in the step list: a whole number from 0 (first) to "
+                     "{end} (last). No step was added.")
 NEW_GATE_NAMES_NO_STEP = ("review_gate: send_back_to {target} names no step that runs before the new step, by the "
                           "orders platform_get_playbook shows. No step was added.")
 
@@ -99,6 +101,17 @@ def gate_given(params: Dict[str, Any]) -> Dict[str, Any]:
     """``{review_gate: ...}`` for a new step when the call gave one; else {}."""
     gate = params.get(REVIEW_GATE_KEY)
     return {REVIEW_GATE_KEY: gate} if gate is not None else {}
+
+
+def place_to_add(order: Any, steps: Steps) -> Tuple[int, Optional[str]]:
+    """(where a new step goes: ``order``, or the end when none was given; or why
+    ``order`` names no place). A place is a whole number from 0 to the number of
+    steps; a negative number, one past the end, a bool or text is refused."""
+    if order is None:
+        return len(steps), None
+    if not _is_place(order) or order > len(steps):
+        return len(steps), ORDER_NOT_A_PLACE.format(end=len(steps))
+    return order, None
 
 
 def steps_with_added(steps: Steps, step: Dict[str, Any], position: int) -> Tuple[Steps, Optional[str]]:

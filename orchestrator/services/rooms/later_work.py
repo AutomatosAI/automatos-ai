@@ -109,7 +109,7 @@ def kept_rows(db: Any, workspace_id: Any, rows: Sequence[Any], *, reader_id: Opt
     turn = current_room_turn()
     if turn is not None:
         return [row for row in rows if origin_of(row) is not None and _key(origin_of(row)) == _key(turn.room_id)]
-    if not any(origin_of(row) for row in rows):
+    if not any(origin_of(row) or marked_of(row) for row in rows):  # a marked row is a room's with no origin too
         return list(rows)
     reach = reach_of(db, workspace_id, reader_id, (origin_of(row) for row in rows))
     return [row for row in rows if not kept_from_the_reader(reach, origin_of(row), marked_of(row))]

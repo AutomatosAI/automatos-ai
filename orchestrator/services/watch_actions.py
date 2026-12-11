@@ -608,11 +608,8 @@ async def _execute_spawn_agent(
     from core.models.orchestration import OrchestrationTask
     from core.models.orchestration_enums import TaskState
     from modules.tools.discovery.handlers_agents import create_agent
-    from services.blueprint_validator import (
-        get_blueprint_by_id,
-        get_default_blueprint,
-        validate_agent,
-    )
+    from services.blueprint_validator import get_blueprint_by_id, get_default_blueprint, validate_agent
+    from services.watch_spawn_type import spawn_agent_type
 
     spec = dict(spawn_spec or {})
 
@@ -648,7 +645,7 @@ async def _execute_spawn_agent(
 
     params: Dict[str, Any] = {
         "name": name,
-        "agent_type": spec.get("agent_type", "chatbot"),
+        "agent_type": spawn_agent_type(spec),  # a type outside the declared set is made as the default
         "description": spec.get("description")
         or f"Spawned by the watcher from blueprint '{blueprint.name}' to recover mission {run.id}",
         "tags": ["watch-spawned", f"blueprint:{blueprint.id}"],
