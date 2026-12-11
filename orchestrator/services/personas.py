@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Mapping, Optional
 from uuid import uuid4
 
 from sqlalchemy import asc, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 GLOBAL, WORKSPACE = "global", "workspace"
@@ -143,22 +144,25 @@ def agents_using(db: Session, workspace_id: Any, persona_id: Any) -> int:
     return db.query(Agent.id).filter(Agent.workspace_id == workspace_id, Agent.persona_id == persona_id).count()
 
 
+def _suffixed(slug: str) -> str:
+    return f"{slug}-{uuid4().hex[:SLUG_SUFFIX_CHARS]}"
+
+
 def _unique_slug(db: Session, name: str) -> str:
     from core.models.personas import Persona
 
     slug = slugify(name)
     if db.query(Persona).filter(Persona.slug == slug).first():
-        slug = f"{slug}-{uuid4().hex[:SLUG_SUFFIX_CHARS]}"
+        slug = _suffixed(slug)
     return slug
 
 
-def create_workspace_persona(db: Session, workspace_id: Any, fields: Mapping[str, Any]) -> Any:
-    """A new persona of ``workspace_id`` from ``fields`` (``PERSONA_FIELDS``; ``name`` is required), committed."""
+def _new_persona(workspace_id: Any, fields: Mapping[str, Any], slug: str) -> Any:
     from core.models.personas import Persona
 
     temperature = fields.get("suggested_temperature")
-    persona = Persona(
-        slug=_unique_slug(db, fields["name"]),
+    return Persona(
+        slug=slug,
         name=fields["name"],
         description=fields.get("description"),
         system_prompt=fields.get("system_prompt"),
@@ -169,8 +173,21 @@ def create_workspace_persona(db: Session, workspace_id: Any, fields: Mapping[str
         scope=WORKSPACE,
         workspace_id=workspace_id,
     )
+
+
+def create_workspace_persona(db: Session, workspace_id: Any, fields: Mapping[str, Any]) -> Any:
+    """A new persona of ``workspace_id`` from ``fields`` (``PERSONA_FIELDS``; ``name`` is required), committed.
+    A slug is unique across every persona: when another create takes this one's slug between the check and the
+    insert, the insert is made once more under a suffixed slug."""
+    persona = _new_persona(workspace_id, fields, _unique_slug(db, fields["name"]))
     db.add(persona)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        persona = _new_persona(workspace_id, fields, _suffixed(slugify(fields["name"])))
+        db.add(persona)
+        db.commit()
     db.refresh(persona)
     return persona
 
