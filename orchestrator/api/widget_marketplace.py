@@ -15,7 +15,7 @@ from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, func as sqlfunc, text
+from sqlalchemy import desc, func as sqlfunc
 from sqlalchemy.orm import Session
 
 from core.auth.clerk_person import clerk_person_row
@@ -26,6 +26,7 @@ from core.database.database import get_db
 from core.models.marketplace_widget import MarketplaceWidget
 from core.models.widget_installation import WidgetInstallation
 from core.models.widget_review import WidgetReview
+from api.marketplace_listing_fields import creator_display_name
 from services import widget_marketplace_reads as reads
 
 logger = logging.getLogger(__name__)
@@ -152,7 +153,7 @@ class InstallationOut(BaseModel):
 class ReviewOut(BaseModel):
     id: str
     widget_id: str
-    user_id: str
+    user_id: Optional[str] = None  # only on the caller's own review
     rating: int
     title: Optional[str] = None
     body: Optional[str] = None
@@ -243,7 +244,7 @@ def browse_widgets(
 ):
     """Browse and search published marketplace widgets."""
     rows, total = reads.browse_widgets(db, search=q, category=category, pricing=pricing, sort=sort, page=page,
-                                       page_size=page_size)
+                                       page_size=page_size, viewer_id=_get_user_db_id(db, ctx))
     return WidgetListResponse(widgets=[WidgetSummaryOut(**row) for row in rows], total=total, page=page,
                               page_size=page_size)
 
@@ -260,12 +261,12 @@ def get_widget_detail(
 ):
     """Full widget detail including readme, screenshots, changelog."""
     # Must be published, or owned by current user (or an admin's to read).
+    viewer_id = _get_user_db_id(db, ctx)
     widget = reads.visible_widget(
-        db, widget_id,
-        lambda unpublished: str(unpublished.developer_id) == str(_get_user_db_id(db, ctx)) or _is_admin(ctx))
+        db, widget_id, lambda unpublished: str(unpublished.developer_id) == str(viewer_id) or _is_admin(ctx))
     if widget is None:
         raise HTTPException(status_code=404, detail="Widget not found")
-    return _widget_to_detail(widget)
+    return _widget_to_detail(widget, viewer_id)
 
 
 # ===================================================================
@@ -293,7 +294,7 @@ def featured_widgets(
     db: Session = Depends(get_db),
 ):
     """Top 8 published widgets by install count."""
-    return [WidgetSummaryOut(**row) for row in reads.featured_widgets(db)]
+    return [WidgetSummaryOut(**row) for row in reads.featured_widgets(db, _get_user_db_id(db, ctx))]
 
 
 # ===================================================================
@@ -384,7 +385,8 @@ def list_installed_widgets(
     db: Session = Depends(get_db),
 ):
     """List widgets installed in the current workspace."""
-    return [InstallationOut(**row) for row in reads.installed_widgets(db, ctx.workspace_id)]
+    viewer_id = _get_user_db_id(db, ctx)
+    return [InstallationOut(**row) for row in reads.installed_widgets(db, ctx.workspace_id, viewer_id=viewer_id)]
 
 
 # ===================================================================
@@ -400,7 +402,7 @@ def list_reviews(
     db: Session = Depends(get_db),
 ):
     """List reviews for a widget, newest first."""
-    rows, total = reads.list_reviews(db, widget_id, page=page, page_size=page_size)
+    rows, total = reads.list_reviews(db, widget_id, page=page, page_size=page_size, viewer_id=_get_user_db_id(db, ctx))
     return ReviewListResponse(reviews=[ReviewOut(**row) for row in rows], total=total)
 
 
@@ -457,7 +459,7 @@ def create_review(
     _recalculate_rating(db, widget.id)
     db.refresh(review)
 
-    return _review_to_out(review)
+    return _review_to_out(review, user_db_id)
 
 
 # ===================================================================
@@ -491,7 +493,7 @@ def update_review(
     _recalculate_rating(db, review.widget_id)
     db.refresh(review)
 
-    return _review_to_out(review)
+    return _review_to_out(review, user_db_id)
 
 
 # ===================================================================
@@ -541,12 +543,8 @@ def create_widget(
     if existing:
         raise HTTPException(status_code=409, detail="A widget with this name already exists")
 
-    # Resolve developer display name
-    dev_row = db.execute(
-        text("SELECT email FROM users WHERE id = :uid LIMIT 1"),
-        {"uid": str(user_db_id)},
-    ).fetchone()
-    developer_name = dev_row[0] if dev_row else None
+    # The developer's display name, as the catalogue shows it to every workspace (none when the person has none).
+    developer_name = creator_display_name(db, user_db_id)
 
     widget = MarketplaceWidget(
         id=uuid.uuid4(),
@@ -573,7 +571,7 @@ def create_widget(
     db.commit()
     db.refresh(widget)
 
-    return _widget_to_detail(widget)
+    return _widget_to_detail(widget, user_db_id)
 
 
 # ===================================================================
@@ -608,7 +606,7 @@ def update_widget(
     db.commit()
     db.refresh(widget)
 
-    return _widget_to_detail(widget)
+    return _widget_to_detail(widget, user_db_id)
 
 
 # ===================================================================
@@ -675,7 +673,7 @@ def developer_widgets(
         .order_by(desc(MarketplaceWidget.updated_at))
         .all()
     )
-    return [_widget_to_summary(w) for w in widgets]
+    return [_widget_to_summary(w, user_db_id) for w in widgets]
 
 
 # ===================================================================
@@ -763,13 +761,13 @@ def suspend_widget(
 # Serialization helpers
 # ===================================================================
 
-def _widget_to_summary(w: MarketplaceWidget) -> WidgetSummaryOut:
-    return WidgetSummaryOut(**reads.widget_summary(w))
+def _widget_to_summary(w: MarketplaceWidget, viewer_id: Any = None) -> WidgetSummaryOut:
+    return WidgetSummaryOut(**reads.widget_summary(w, viewer_id))
 
 
-def _widget_to_detail(w: MarketplaceWidget) -> WidgetDetailOut:
-    return WidgetDetailOut(**reads.widget_detail(w))
+def _widget_to_detail(w: MarketplaceWidget, viewer_id: Any = None) -> WidgetDetailOut:
+    return WidgetDetailOut(**reads.widget_detail(w, viewer_id))
 
 
-def _review_to_out(r: WidgetReview) -> ReviewOut:
-    return ReviewOut(**reads.review_row(r))
+def _review_to_out(r: WidgetReview, viewer_id: Any = None) -> ReviewOut:
+    return ReviewOut(**reads.review_row(r, viewer_id))

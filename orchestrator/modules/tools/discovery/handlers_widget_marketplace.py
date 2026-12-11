@@ -4,7 +4,9 @@
 Each reads through ``services/widget_marketplace_reads.py``, the functions the REST routes call, so an action and
 its route answer the same rows. On every turn the Marketplace actions read published widgets only (an unpublished
 widget answers as not found, whoever asks: a developer's own draft stays on the developer page) and a review is
-given without its writer's account id. Each parameter is checked against its bounds before anything is read
+given without its writer's account id. The service builds each row for no reader (an action's call names none), so
+a widget's developer is named by display name only and its account id is given to no one, as REST gives it to
+anyone but the developer. Each parameter is checked against its bounds before anything is read
 (``read_bounds``). On a server key's turn each answer is the one ``widget_marketplace_key_view`` gives; every other
 turn reads the handler's answer as built.
 """

@@ -19,7 +19,7 @@ caller never erases what it was not shown.
 """
 
 import logging
-from typing import Any, Dict, Mapping
+from typing import Any, Dict, Mapping, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -28,6 +28,37 @@ from modules.tools.discovery.widget_key_view import NOT_READ, read_as_a_key_read
 from modules.tools.discovery.widget_key_writes import NOT_SAVED, a_keys_widget_change
 
 logger = logging.getLogger(__name__)
+
+# The permission REST asks to change a Site's widget settings (PATCH /api/sites/{id}/settings).
+WIDGET_CONFIG_PERMISSION = "workspace:manage"
+NOT_PERMITTED = ("Changing the widget config needs an owner or admin of this workspace. "
+                 "Ask one of them to make the change.")
+
+
+def _driver_may_not_change(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The refusal when a person drives the call and does not hold ``workspace:manage``; None otherwise.
+
+    The person is the one the executor injected (``_driving_user_id``, ``_driving_super_admin``), never a
+    parameter the model wrote. A call made for nobody (an agent's own run) is not refused here. On the
+    single-operator install the operator owns its workspace, as the REST route's permission check reads it.
+    """
+    from core import editions
+    from modules.policy.roles import workspace_has_permission
+    from modules.tools.discovery.handlers_module_pages import role_of_user
+
+    user_id, super_admin = params.get("_driving_user_id"), params.get("_driving_super_admin") is True
+    if (user_id is None and not super_admin) or not editions.current().multi_person:
+        return None
+    try:
+        with db.begin_nested():
+            role = role_of_user(db, workspace_id, user_id, super_admin)
+    except Exception:  # noqa: BLE001 — an unreadable membership grants no permission
+        logger.exception("[widgets] role lookup failed for user %s in %s", user_id, workspace_id)
+        role = None
+    if workspace_has_permission(role, WIDGET_CONFIG_PERMISSION):
+        return None
+    return {"success": False, "permission_denied": True, "required_permission": WIDGET_CONFIG_PERMISSION,
+            "error": NOT_PERMITTED}
 
 
 def _owners_turn() -> bool:
@@ -130,7 +161,10 @@ def _answer_as_this_turn_sees(key: str, answer: Dict[str, Any]) -> Dict[str, Any
 @a_keys_widget_change  # PRD-299 wave 3: a server key sets the two visitor settings, in the widget's shape
 async def update_widget_config(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Set one public widget-config key where the widget is served from. Fail-closed: non-whitelisted keys are
-    refused."""
+    refused, and so is a person driving the call who does not hold ``workspace:manage``."""
+    refusal = _driver_may_not_change(db, workspace_id, params)
+    if refusal is not None:
+        return refusal
     key = params.get("key")
     value = params.get("config")
 

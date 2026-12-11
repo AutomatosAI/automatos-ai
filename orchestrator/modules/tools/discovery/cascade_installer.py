@@ -87,12 +87,14 @@ def _configuration_with_runtime(configuration) -> dict:
     Night 1 (2026-09-18): marketplace agents installed with ``configuration: {}``
     — no runtime at all — and the roster, the agent form and the dispatcher each
     had to assume one. The assumption is ``api`` either way; writing it down is
-    what makes the card able to say so, and the owner able to change it.
+    what makes the card able to say so, and the owner able to change it. It keeps
+    the fields a Marketplace listing keeps (``marketplace_configuration``): no
+    module grants, folder, partner packs or MCP servers of another workspace.
     """
+    from api.marketplace_submitted_config import marketplace_configuration
     from core.cli_runtime import CONFIG_RUNTIME_KEY, RUNTIME_API, RUNTIME_KINDS
-    from services.module_host.agent_modules import without_workspace_modules
 
-    config = dict(without_workspace_modules(configuration) or {})
+    config = dict(marketplace_configuration(configuration) or {})
     raw = config.get(CONFIG_RUNTIME_KEY)
     kind = raw.strip().lower() if isinstance(raw, str) else ""
     config[CONFIG_RUNTIME_KEY] = kind if kind in RUNTIME_KINDS else RUNTIME_API

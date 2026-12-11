@@ -2,8 +2,9 @@
 ``platform_submit_marketplace_agent``.
 
 ``submit_agent`` copies one of the workspace's own agents (``owner_type`` 'workspace') into a Marketplace listing
-of no workspace: its persona, configuration (without the workspace's module grants, PRD-297 section 5.1), model
-settings and tags, its skills and its app assignments. The listing waits for a platform admin's review, unless
+of no workspace: its persona, configuration (without the submitter's own values: the workspace's module grants,
+PRD-297 section 5.1, a session runtime's folder, partner packs and MCP servers; ``api.marketplace_submitted_config``),
+model settings and tags, its skills and its app assignments. The listing waits for a platform admin's review, unless
 the person it is submitted for is trusted (``trusted``: at least ``TRUSTED_AFTER`` of their listings approved),
 when it is published at once. A submission made for no person (a server key's, an agent's own run) is never
 trusted, and the listing names no creator.
@@ -67,13 +68,14 @@ def trusted(db: Session, user_id: Optional[int]) -> bool:
 
 def _listing_of(workspace_agent_row: Agent, submitter_user_id: Optional[int], is_trusted: bool,
                 category: Optional[str], icon: Optional[str]) -> Agent:
-    """The Marketplace listing copied from the workspace's agent (module grants left out)."""
-    from services.module_host.agent_modules import without_workspace_modules
+    """The Marketplace listing copied from the workspace's agent (the submitter's own configuration values left
+    out)."""
+    from api.marketplace_submitted_config import marketplace_configuration
 
     source = workspace_agent_row
     return Agent(
         name=source.name, description=source.description, agent_type=source.agent_type,
-        configuration=without_workspace_modules(source.configuration), model_config=source.model_config,
+        configuration=marketplace_configuration(source.configuration), model_config=source.model_config,
         tags=source.tags, status=source.status,
         owner_type=MARKETPLACE_OWNER, owner_id=MARKETPLACE_OWNER, workspace_id=None,
         original_creator_id=submitter_user_id, cloned_from_id=source.id,

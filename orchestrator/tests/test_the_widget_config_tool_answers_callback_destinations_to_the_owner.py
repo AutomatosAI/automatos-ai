@@ -34,17 +34,24 @@ class _Query:
     def filter(self, *args):
         return self
 
+    def order_by(self, *args):
+        return self
+
     def first(self):
         return self._row
 
 
 class _Db:
+    """A workspace with no Site: its widget is served from the workspace's own settings."""
+
     def __init__(self, workspace):
         self.workspace = workspace
         self.committed = False
 
     def query(self, *args):
-        return _Query(self.workspace)
+        from core.models.sites import Site
+
+        return _Query(None if args and args[0] is Site else self.workspace)
 
     def commit(self):
         self.committed = True
