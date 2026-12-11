@@ -376,6 +376,10 @@ export const HOW_MADE_NOTE =
 export function refreshesSentence(every: string): string {
   return `${every.charAt(0).toUpperCase()}${every.slice(1)}.`
 }
+/** "Last refreshed today at 14:02." when the run's length is not known. */
+export function lastRefreshedAt(when: string): string {
+  return `Last refreshed ${when}.`
+}
 export function readByModuleRules(module: string): string {
   return `Read as you open the page, by the ${module} module's own record rules.`
 }
