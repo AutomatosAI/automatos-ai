@@ -165,13 +165,13 @@ async def run_mission_action(
         )
 
     # --- approval gate ---
-    # F155: a widget-born mission's action is decided as the widget's (never
-    # autonomous), as its planning is (core.security.surface.origin_surface).
+    # F155: a widget-born mission's action is decided as the widget's (never autonomous); PRD-299: a key's asks.
     from core.security.surface import origin_surface
+    from services.watch_key_work import decided_for_the_mission
 
     estimated = estimate_mission_action_cost_usd(run)
     with origin_surface(run.config):
-        decision = evaluate_approval(db, watch.workspace_id, estimated)
+        decision = decided_for_the_mission(run, evaluate_approval(db, watch.workspace_id, estimated))
     auto = decision.auto_approve
     if action == ACTION_SPAWN_AGENT and decision.policy != FULL_AUTO:
         # Section 8 Q5: spawn is ALWAYS grant-gated in v1 -- only full_auto
@@ -244,11 +244,11 @@ async def run_board_task_action(
             action=action, escalated=True, error="target task missing"
         )
     from api.board_tasks import mission_runs_it
-
-    owned = mission_runs_it(db, task)
+    from services.watch_key_work import ticket_a_key_filed
+    owned = mission_runs_it(db, task) or ticket_a_key_filed(task)  # PRD-299: nor a key's ticket, on its own
     if owned:  # the board never runs a mission's step, a watch's re-run included
         await escalate_watch_now(db, watch, reason=owned)
-        return WatchActionOutcome(action=action, escalated=True, detail="a mission runs this ticket")
+        return WatchActionOutcome(action=action, escalated=True, detail=owned)
     if task.assigned_agent_id is None:
         await escalate_watch_now(
             db, watch, reason=f"task {watch.target_id} has no assigned agent to re-run"

@@ -282,6 +282,10 @@ async def request_rerun(
         decision = evaluate_approval(
             db, workspace_id, estimated, override_auto_approve=override_auto_approve
         )
+    # PRD-299: a Watch's own rerun of a run a server key started asks a person, whatever the policy says.
+    from services.watch_key_work import decided_for_the_rerun
+
+    decision = decided_for_the_rerun(original, triggered_by == TRIGGERED_BY_WATCH, decision)
 
     if decision.auto_approve:
         execution = create_rerun_execution(
