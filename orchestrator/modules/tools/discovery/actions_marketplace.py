@@ -266,7 +266,7 @@ def register_marketplace_actions(registry: ActionRegistry) -> None:
         },
         permission_level="destructive",
         requires_confirmation=True,
-        admin_only=True,  # F151: REST: workspace:manage
+        admin_only=True,  # F151: admin-only here; REST's enable and disable routes both ask agents:update
         tags=["marketplace", "plugins", "disable", "uninstall"],
         examples=[
             "disable the shopify plugin",
