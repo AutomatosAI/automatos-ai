@@ -92,11 +92,12 @@ def tool_call_subject_id(workspace_id: UUID | str, action: str, params: Any) -> 
     Human-readable prefix (the action) + digest — fits the 255-char column and
     keeps the P2-15 approvals queue debuggable. PRD-289 §5.6: a call made in a
     room's turn is keyed by the room and its asker too (``asked_in_a_room``).
+    PRD-299 US-202: a call made on a server key's turn is keyed by its key too
+    (``asked_by_a_key``).
     """
     digest = hashlib.sha256(
-        "|".join([str(workspace_id), str(action or ""), params_hash(params), *asked_in_a_room()]).encode(
-            "utf-8", "ignore"
-        )
+        "|".join([str(workspace_id), str(action or ""), params_hash(params), *asked_in_a_room(),
+                  *asked_by_a_key()]).encode("utf-8", "ignore")
     ).hexdigest()
     return f"{action}:{digest[:32]}"
 
@@ -114,6 +115,17 @@ def asked_in_a_room() -> list:
     if turn is None:
         return []
     return [f"room:{turn.room_id}", f"asker:{turn.asker_id}", *(["later"] if turn.later else [])]
+
+
+def asked_by_a_key() -> list:
+    """PRD-299 US-202: on a server key's turn, the key (its principal, server-set), so its ask is its own card:
+    a person's yes to the same call in their chat never opens it, nor does another key's; [] in any other turn,
+    whose key is unchanged. The resume of a key's card runs on the same key's turn
+    (``services.mcp_server.runner.resume_for_key``), so it lands on that card."""
+    from modules.tools.execution.key_asks import asking_key
+
+    principal = asking_key()
+    return [f"key:{principal}"] if principal else []
 
 
 def no_one_to_ask() -> bool:
@@ -152,6 +164,10 @@ def _lane_for(caller_context: Optional[Dict[str, Any]]) -> str:
     board runs thread ``board_task_id``; everything else is the agent lane
     (heartbeat / scheduled / mission).
     """
+    from modules.tools.execution.key_asks import KEY_LANE, asking_key
+
+    if asking_key() is not None:  # PRD-299 US-202: a server key's ask, announced to the workspace's people
+        return KEY_LANE
     ctx = caller_context or {}
     if ctx.get("conversation_id"):
         return "chat"
@@ -191,6 +207,7 @@ def issue_tool_grant(
     try:
         from core.models.approval_grants import SUBJECT_TOOL_CALL
         from core.services.approval_grants import create_grant
+        from modules.tools.execution import key_asks
         from modules.tools.execution.stale_cards import the_pending_card
 
         subject_id = tool_call_subject_id(workspace_id, action, params)
@@ -202,6 +219,7 @@ def issue_tool_grant(
 
         risk_class = _risk_class_for(action, permission_level)
         lane = _lane_for(caller_context)
+        asker = key_asks.the_asking_key(db, workspace_id)  # PRD-299 US-202: a server key's ask names the key
 
         grant = create_grant(
             db,
@@ -212,12 +230,13 @@ def issue_tool_grant(
             risk_tier=risk_class,
             agent_id=_agent_id_of(params),
             reason=(
-                f"Confirmation required before running {action}{subject}: "
+                f"{key_asks.said_by(asker)}Confirmation required before running {action}{subject}: "
                 f"{(description or 'gated platform action')[:200]}"
             ),
             question_md=question_md,
             # Flushed with the row (N17-3): a card read before the turn commits keeps its chat and lane.
-            details=_grant_details(action, params, description, caller_context or {}, lane),
+            details={**_grant_details(action, params, description, caller_context or {}, lane),
+                     **key_asks.asked_by(asker)},
         )
 
         # PRD-193 S5: an ask that fires with nobody watching must not be
@@ -341,6 +360,11 @@ def attach_ask_grant(
     (``no_one_to_ask``)."""
     if no_one_to_ask():
         return refused_with_no_one_to_ask(action)
+    from modules.tools.execution.key_asks import refused_over_the_cap
+
+    over = refused_over_the_cap(db, workspace_id, action, params)  # PRD-299 US-202: a key's pending asks are capped
+    if over is not None:
+        return over
     try:
         grant = issue_tool_grant(
             db,
@@ -565,6 +589,7 @@ async def _dispatch_approval_pending(
 
 __all__ = [
     "GRANT_CONSUMED_BY",
+    "asked_by_a_key",
     "asked_in_a_room",
     "attach_ask_grant",
     "canonical_params",

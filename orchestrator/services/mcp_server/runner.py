@@ -26,6 +26,11 @@ A key's read may only read. An action the registry labels ``read`` runs as a che
 (``core/read_only_call.py``): the records a read keeps of its own as it reads (a spreadsheet's copy in
 the workspace's files, a document's last-accessed stamp) are skipped, so a key holding a read scope
 leaves nothing behind but its row in the tool log.
+
+PRD-299 US-202: a call that waits for a person (an action that asks for confirmation, or one on
+``WAITS_FOR_A_PERSON``) raises its approval at the executor's gate and is answered as waiting on a person
+(``approvals``). When a person grants it, the call runs on the key's turn again (``resume_for_key``), entered
+here as every key's turn is.
 """
 from __future__ import annotations
 
@@ -85,24 +90,63 @@ async def _run_scoped(scoped: Any, arguments: Dict[str, Any], caller: KeyCaller)
 
 
 async def _execute(action: str, params: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
-    """The action through the executor's dispatcher, on a session of its own, closed off the loop."""
+    """The action through the executor's dispatcher, on a session of its own, closed off the loop. A call
+    that waits for a person answers so (``approvals.waiting_on_a_person``). What a call that may change
+    something did is committed when it succeeded or raised its approval; anything else is rolled back
+    when the session closes, and a read commits nothing."""
     from core.database.database import SessionLocal
-    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+    from services.mcp_server.approvals import waiting_on_a_person
 
     db = SessionLocal()
     try:
         with _as_a_read_unless_it_writes(action):
-            return await UnifiedToolExecutor(db).execute_tool(
-                tool_name=PLATFORM_DISPATCHER,
-                parameters={"action": action, "params": params},
-                agent_id=NO_AGENT,
-                workspace_id=caller.workspace_id,
-                trace_id=TRACE.format(principal=caller.principal, name=action),
-                caller_context=_log_context(caller, action),
-            )
+            result = await _dispatch(db, action, params, caller, _log_context(caller, action))
+        answer = waiting_on_a_person(result, action)
+        if _keeps_its_work(action, answer):
+            await asyncio.to_thread(db.commit)
+        return answer
     finally:
         # Shielded: a request cancelled here still gives its connection back.
         await asyncio.shield(asyncio.to_thread(db.close))
+
+
+async def resume_for_key(db: Any, grant_id: int, caller: KeyCaller, action: str,
+                         params: Dict[str, Any]) -> Dict[str, Any]:
+    """PRD-299 US-202: a person's yes to a key's ask runs the call on that key's turn, under its scopes as
+    they stand now (``caller``, read fresh from the key's row by ``approvals``), through the dispatcher as
+    the key's own call ran, on the approval route's session (which commits it). Its caller context names
+    the grant it runs on (``click_resume.RESUMED_GRANT``), so the executor's gate finds that grant under
+    the key's card and consumes it; the tool log records the run as the key's."""
+    from modules.tools.discovery.click_resume import RESUMED_GRANT
+
+    with on_the_keys_turn(caller), _as_a_read_unless_it_writes(action):
+        return await _dispatch(db, action, params, caller,
+                               {**_log_context(caller, action), RESUMED_GRANT: grant_id})
+
+
+async def _dispatch(db: Any, action: str, params: Dict[str, Any], caller: KeyCaller,
+                    caller_context: Dict[str, Any]) -> Dict[str, Any]:
+    """One action through the executor's ``platform_execute`` dispatcher, for no agent, on ``db``."""
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+
+    return await UnifiedToolExecutor(db).execute_tool(
+        tool_name=PLATFORM_DISPATCHER,
+        parameters={"action": action, "params": dict(params)},
+        agent_id=NO_AGENT,
+        workspace_id=caller.workspace_id,
+        trace_id=TRACE.format(principal=caller.principal, name=action),
+        caller_context=caller_context,
+    )
+
+
+def _keeps_its_work(action: str, answer: Any) -> bool:
+    """Whether a key's call is committed: one the registry labels as other than a read, that succeeded or
+    waits for a person (its approval is kept)."""
+    from modules.tools.discovery.action_registry import get_action_registry
+
+    definition = get_action_registry().get(action)
+    changes = definition is not None and definition.permission_level != READ_LEVEL
+    return changes and isinstance(answer, dict) and answer.get("success") is True
 
 
 @contextmanager
@@ -144,4 +188,4 @@ async def _find(arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
     return {**found, "matches": matches, "note": FIND_NOTE}
 
 
-__all__ = ["KEY_CALL_SOURCE", "NO_AGENT", "PLATFORM_DISPATCHER", "on_the_keys_turn", "run_tool"]
+__all__ = ["KEY_CALL_SOURCE", "NO_AGENT", "PLATFORM_DISPATCHER", "on_the_keys_turn", "resume_for_key", "run_tool"]

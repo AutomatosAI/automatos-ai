@@ -36,10 +36,12 @@ class RouteTool:
 
 
 def scoped_route_tools() -> Tuple[RouteTool, ...]:
-    """Every scoped tool of the route, in the order it is listed."""
+    """Every scoped tool of the route, in the order it is listed: the two approval reads (US-202), then
+    the chat turn (US-203)."""
+    from services.mcp_server.approval_reads import APPROVAL_TOOLS
     from services.mcp_server.chat import CHAT_WITH_AGENT
 
-    return (CHAT_WITH_AGENT,)
+    return (*APPROVAL_TOOLS, CHAT_WITH_AGENT)
 
 
 def route_tool(name: str) -> Optional[RouteTool]:

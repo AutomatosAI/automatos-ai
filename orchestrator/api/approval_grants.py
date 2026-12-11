@@ -40,6 +40,7 @@ from core.models.core import BoardTask
 from modules.policy.ai_act import oversight_for_risk
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
 from services.click_results import answered_in_the_room, denied_in_the_chat, executed_summary, failed_summary, said_in_the_chat
+from services.mcp_server.approvals import runs_for_its_key
 from services.rooms.approval_followup import queue_room_approval_followup
 from services.rooms.approvals import (answered_by_its_asker, as_the_caller_sees_them, in_its_room, revoked_by_its_asker,
                                       room_of, runs_in_its_room)
@@ -733,6 +734,7 @@ def _resume_clarification_if_parked(db: Session, grant: ApprovalGrant) -> bool:
     return apply_answered_clarification(db, task)
 
 
+@runs_for_its_key  # PRD-299 US-202: a server key's card resumes on that key's turn, as the key stands now
 @runs_in_its_room  # PRD-289 §5.6: a room card's call resumes under the room's mark, for its asker
 async def _resume_tool_call(db: Session, grant: ApprovalGrant) -> None:
     """PRD-193 S4 (P2-12): approving must complete the work, not just flip a row.
@@ -756,9 +758,7 @@ async def _resume_tool_call(db: Session, grant: ApprovalGrant) -> None:
         return
     details = dict(grant.details) if isinstance(grant.details, dict) else {}
     board_task_id = details.get("board_task_id")
-    if board_task_id is not None and _requeue_blocked_task(
-        db, grant.workspace_id, board_task_id
-    ):
+    if board_task_id is not None and _requeue_blocked_task(db, grant.workspace_id, board_task_id):
         grant.details = {
             **details,
             "executed_result": {

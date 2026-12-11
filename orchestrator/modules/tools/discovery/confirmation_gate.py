@@ -69,10 +69,15 @@ def asks_at_the_confirmation_gate(clear: Callable[..., Any]) -> Callable[..., An
 
 
 def _the_gate_asks(cleared: Any, caller_context: Optional[Dict[str, Any]] = None) -> bool:
-    """The call must be confirmed: neither the dial nor the instructing admin's turn skips the card."""
+    """The call must be confirmed: neither the dial nor the instructing admin's turn skips the card.
+    PRD-299 US-202: on a server key's turn, an action that asks for confirmation or waits for a person
+    always asks, whatever the dial (``key_asks.a_key_must_ask``)."""
     from modules.tools.discovery.platform_executor import _dial_skips_the_card
+    from modules.tools.execution.key_asks import a_key_must_ask
 
     action_def = cleared.action_def
+    if a_key_must_ask(action_def):
+        return True
     dial_skips = (
         not is_room_handoff_context(caller_context)
         and _dial_skips_the_card(action_def, cleared.full_autonomy)
@@ -83,14 +88,17 @@ def _the_gate_asks(cleared: Any, caller_context: Optional[Dict[str, Any]] = None
 def _the_gate(call: _Call, cleared: Any, card_subject: str) -> Any:
     """Consult first: a grant on this exact call opens the gate (S2). Otherwise the ask,
     with a pending grant to say yes to (S1). A call naming its agent by name alone has
-    no click: it is bound and asked about."""
-    from modules.tools.execution import tool_grants
+    no click: it is bound and asked about. PRD-299 US-202: a server key's call is opened
+    only by the resume of its own granted card, and its yes is single-use."""
+    from modules.tools.execution import key_asks, tool_grants
 
     level = cleared.action_def.permission_level
     grant = None
-    if not names_the_agent_alone(call.action, call.params):
+    if not names_the_agent_alone(call.action, call.params) and key_asks.opens_on_this_call(
+            call.db, call.workspace_id, call.action, call.params, call.caller_context):
         grant = tool_grants.consume_tool_grant(call.db, call.workspace_id, action=call.action,
-                                               params=call.params, permission_level=level)
+                                               params=call.params, permission_level=level,
+                                               single_use=key_asks.a_keys_call())
     if grant is not None:
         approved_via_grant_id = getattr(grant, "id", None)
         logger.info("[PlatformExecutor] '%s' authorised by approval grant %s — proceeding (workspace=%s)",
