@@ -195,9 +195,11 @@ Four reads are not offered, and each keeps its scope for later: `platform_wait_f
 18 actions ask for confirmation and 9 are destructive. For a key, none of them runs on the call.
 
 - The call raises the approval the action would raise on any lane nobody is instructing, and answers "waiting on a person", naming the approval.
+- Two more actions wait for a person on a key's turn, though the registry asks no confirmation of an agent for them: `platform_configure_agent_heartbeat` and `platform_schedule_playbook`. Each sets work running on a timer of its own, so what the key wrote would run again and again with nobody asking for a run. The list is `WAITS_FOR_A_PERSON` in `core/security/server_key_actions.py`; a test holds that each name on it is an offered write the registry does not already hold. A key's one run (a ticket, a Playbook's run) is not on it: that is what its scope is for.
 - A person decides in Studio, as today.
 - When it is granted, the call runs as the grant's resume already runs it.
 - The key reads the outcome with two read tools, `list_approvals` and `get_approval`, under the scope `approvals:read`. It sees its workspace's pending approvals: what was asked, by what, and the state.
+- The two are the route's own tools, not platform actions (`services/mcp_server/route_tools.py`): each names the one key scope that opens it, is listed only to a key holding that scope, after the actions and before `find_action` and `run_action`, and is refused to any other key in the words the executor refuses an action. `run_action` runs none of them.
 - No tool grants, denies, answers or revokes (D3). The six approval routes stay a member's.
 
 ### 5.6 Chat with an agent (Wave 2)

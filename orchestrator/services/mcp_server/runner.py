@@ -9,7 +9,9 @@ holds a share at most (``services/session_tool_slots.py``), then, on the key's t
   its gate refuses on the resolved action what the key's scopes do not open
   (``SERVER_KEY_REFUSAL``), and every other rule of the executor holds. There is no second path;
 - ``find_action`` runs ``platform_find_tools``' own search over what the key's scopes open
-  (``handlers_capabilities.find_among``), never ``platform_find_tools`` itself.
+  (``handlers_capabilities.find_among``), never ``platform_find_tools`` itself;
+- one of the route's scoped tools (``route_tools``, PRD-299 Wave 2) runs its own function, and only for
+  a key whose scopes hold the tool's scope: any other key is refused in the executor's words.
 
 US-104: a key's call is the key's. It is made by no agent (``agent_id`` 0, so no actor is stamped on
 the action) and for no person: its caller context holds no user, no driving user, no conversation and
@@ -56,15 +58,30 @@ def on_the_keys_turn(caller: KeyCaller) -> Iterator[None]:
 
 async def run_tool(tool: KeyTool, arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
     """One tools/call (``services/session_tools_rpc.py``'s ``call``), in a slot, on the key's turn."""
+    from services.mcp_server.route_tools import route_tool
     from services.session_tool_slots import mcp_server_slot
 
     async with mcp_server_slot(caller.principal):
         with on_the_keys_turn(caller):
+            scoped = route_tool(tool.name)
+            if scoped is not None:
+                return await _run_scoped(scoped, arguments, caller)
             if tool.name == FIND_ACTION:
                 return await _find(arguments, caller)
             if tool.name == RUN_ACTION:
                 return await _execute(arguments["action"], arguments["params"], caller)
             return await _execute(tool.name, arguments, caller)
+
+
+async def _run_scoped(scoped: Any, arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
+    """One of the route's scoped tools, for a key whose scopes hold its scope; refused to any other."""
+    from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+
+    if scoped.scope not in caller.scopes:
+        logger.warning("[mcp-server] %s refused '%s': its scopes do not hold %s", caller.label(), scoped.name,
+                       scoped.scope)
+        return {"success": False, "permission_denied": True, "error": SERVER_KEY_REFUSAL, "tool": scoped.name}
+    return await scoped.run(arguments, caller)
 
 
 async def _execute(action: str, params: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:

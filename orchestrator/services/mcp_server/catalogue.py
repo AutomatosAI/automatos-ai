@@ -7,10 +7,12 @@ modules' tools while no module is on) is not listed or found either, as Auto's o
 The list, in this fixed order:
 
 1. the promoted actions among them, each its own tool, by name;
-2. the route's own ``find_action`` (search what the key may call) and ``run_action`` (run one by name).
+2. the route's own scoped tools the key's scopes open (``route_tools``, PRD-299 Wave 2);
+3. the route's own ``find_action`` (search what the key may call) and ``run_action`` (run one by name).
 
 With ``?tools=all`` every action the key may call is its own tool, in place of only the promoted ones.
-A key that may call nothing is listed nothing, the route's own two tools included.
+A key that may call no action is not listed ``find_action`` or ``run_action``, and a key whose scopes
+open nothing is listed nothing.
 
 Each action's tool carries its registry name, description and parameters (``inputSchema``), and its
 registry level as hints: ``readOnlyHint`` for a read, ``destructiveHint`` for a destructive action. The
@@ -108,11 +110,14 @@ def _route_tools(actions: List[Any]) -> List[Dict[str, Any]]:
 def tools_for(scopes: Iterable[str], list_all: bool = False, hidden: Iterable[str] = ()) -> List[Dict[str, Any]]:
     """The tools/list answer's tools for a key with these scopes, in the fixed order, in a workspace not
     shown the ``hidden`` categories."""
+    from services.mcp_server.route_tools import definition, opened_for
+
     actions = callable_actions(scopes, hidden)
+    scoped = [definition(tool) for tool in opened_for(scopes)]
     if not actions:
-        return []
+        return scoped
     shown = actions if list_all else [action for action in actions if getattr(action, "promoted", False)]
-    return [action_tool(action) for action in shown] + _route_tools(actions)
+    return [action_tool(action) for action in shown] + scoped + _route_tools(actions)
 
 
 __all__ = ["FIND_ACTION", "LIST_ALL", "ROUTE_TOOLS", "RUN_ACTION", "action_tool", "callable_actions", "hints",

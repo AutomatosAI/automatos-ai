@@ -460,6 +460,15 @@ WRITES_MEMORY = (
     "platform_store_memory",
 )
 
+# PRD-299 Wave 2 (section 5.5): on a key's turn these raise their approval and wait for a person, as an
+# action that asks for confirmation does, though the registry asks none of an agent. Each sets work running
+# on a timer of its own, so what the key wrote would run again and again with nobody asking for a run. A
+# key's one run (a ticket, a Playbook's run) is not here: that is what its scope is for.
+WAITS_FOR_A_PERSON: FrozenSet[str] = frozenset({
+    "platform_configure_agent_heartbeat",
+    "platform_schedule_playbook",
+})
+
 # Each tuple under the one scope that opens it. A tuple holds only actions SCOPE_OF gives that scope
 # (orchestrator/tests/test_prd299_w1_action_list.py), so opening a scope never widens another.
 OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({

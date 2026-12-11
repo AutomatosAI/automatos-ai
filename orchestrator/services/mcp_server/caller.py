@@ -1,10 +1,11 @@
 """PRD-299: a server key as the MCP wire's ``Caller`` (``services/session_tools_rpc.py``).
 
-The key's tools are ``catalogue.tools_for`` its scopes. The names it may call are the route's own two
-and every offered action (``core.security.server_key_actions.OFFERED``): an offered action its scopes
-do not open still goes to the executor, whose gate refuses it as it refuses any key
-(``SERVER_KEY_REFUSAL``). Any other name, an admin, super-admin or excluded action's among them, is
-answered with this route's own sentence and runs nothing.
+The key's tools are ``catalogue.tools_for`` its scopes. The names it may call are the route's own
+(``find_action``, ``run_action`` and its scoped tools, ``route_tools``) and every offered action
+(``core.security.server_key_actions.OFFERED``): an offered action its scopes do not open still goes to
+the executor, whose gate refuses it as it refuses any key (``SERVER_KEY_REFUSAL``), and a scoped tool
+its scopes do not open is refused by the runner in the same words. Any other name, an admin,
+super-admin or excluded action's among them, is answered with this route's own sentence and runs nothing.
 
 What a key sends is bounded here, before anything runs. A read's arguments (an id, a name, a filter or a
 query) are at most ``MAX_ARGUMENTS_CHARS`` of JSON, and so are the route's own tools' and those of a name
@@ -35,7 +36,8 @@ ACTION_NOT_A_NAME = "run_action's action must be an action's name, as find_actio
 PARAMS_NOT_AN_OBJECT = "run_action's params must be an object."
 MAX_ARGUMENTS_CHARS = 8000
 MAX_WRITE_ARGUMENTS_CHARS = 200_000
-ARGUMENTS_TOO_LONG = f"A call's arguments may be at most {MAX_ARGUMENTS_CHARS} characters of JSON."
+ARGUMENTS_BOUND = "A call's arguments may be at most {bound} characters of JSON."
+ARGUMENTS_TOO_LONG = ARGUMENTS_BOUND.format(bound=MAX_ARGUMENTS_CHARS)
 WRITE_ARGUMENTS_TOO_LONG = (
     f"The arguments of a call that changes something may be at most {MAX_WRITE_ARGUMENTS_CHARS} characters of JSON."
 )
@@ -80,8 +82,9 @@ class KeyCaller:
 
     def offered_tool(self, name: str) -> Optional[KeyTool]:
         from core.security.server_key_actions import OFFERED
+        from services.mcp_server.route_tools import route_tool
 
-        return KeyTool(name) if name in ROUTE_TOOLS or name in OFFERED else None
+        return KeyTool(name) if name in ROUTE_TOOLS or name in OFFERED or route_tool(name) is not None else None
 
     def not_offered_text(self, name: str) -> str:
         return UNKNOWN_TOOL
@@ -95,6 +98,8 @@ class KeyCaller:
         chars = _json_chars(given)
         if chars > MAX_WRITE_ARGUMENTS_CHARS:
             raise KeyCallRefused(WRITE_ARGUMENTS_TOO_LONG)
+        if _is_a_scoped_tool_within_its_bound(tool.name, chars):
+            return dict(given)
         if tool.name != RUN_ACTION:
             _within_its_bound(tool.name, chars)
             return dict(given)
@@ -113,6 +118,20 @@ class KeyCaller:
 def _json_chars(arguments: Dict[str, Any]) -> int:
     """How long a call's arguments are, written as compact JSON."""
     return len(json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), default=str))
+
+
+def _is_a_scoped_tool_within_its_bound(name: str, chars: int) -> bool:
+    """Whether ``name`` is one of the route's scoped tools (``route_tools``); its arguments past its own
+    bound, or past a read's when it names none, are refused."""
+    from services.mcp_server.route_tools import route_tool
+
+    scoped = route_tool(name)
+    if scoped is None:
+        return False
+    bound = scoped.max_arguments_chars or MAX_ARGUMENTS_CHARS
+    if chars > bound:
+        raise KeyCallRefused(ARGUMENTS_BOUND.format(bound=bound))
+    return True
 
 
 def _within_its_bound(action: str, chars: int) -> None:

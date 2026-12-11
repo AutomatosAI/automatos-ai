@@ -26,6 +26,7 @@ from core.security.server_key_actions import (
     READ_SUFFIX,
     REASONS,
     SCOPE_OF,
+    WAITS_FOR_A_PERSON,
     WRITE_SUFFIX,
 )
 from modules.tools.discovery.action_registry import ActionDefinition, ActionRegistry
@@ -142,6 +143,18 @@ def test_a_read_scope_opens_reads_alone_and_no_read_needs_a_write_scope(actions)
     reads = {name for name in OFFERED if actions[name].permission_level == READ_LEVEL}
     assert under_read == reads, (
         f"writes under a read scope: {sorted(under_read - reads)}; reads under another: {sorted(reads - under_read)}")
+
+
+def test_what_waits_for_a_person_is_an_offered_write_the_registry_does_not_already_hold(actions):
+    """Section 5.5: the list adds to what the registry already holds for confirmation. Each name is an
+    offered action that is not a read, and none is listed twice over (one the registry already asks
+    confirmation for waits without being named here)."""
+    assert WAITS_FOR_A_PERSON == {"platform_configure_agent_heartbeat", "platform_schedule_playbook"}
+    assert WAITS_FOR_A_PERSON <= OFFERED
+    for name in WAITS_FOR_A_PERSON:
+        action = actions[name]
+        assert action.permission_level != READ_LEVEL, name
+        assert not action.requires_confirmation, f"{name}: the registry already asks; remove it from the list"
 
 
 def test_the_count_not_yet_offered_is_pinned():
