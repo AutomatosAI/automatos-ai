@@ -28,8 +28,10 @@ from tests import helpers_prd300_runtime as r
 from tests import helpers_prd300_w2_server as s
 
 BOARD = {"board": d.board_feed()}
-FETCHED = datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc)
-TRIED = FETCHED + timedelta(minutes=30)
+# Moments just before the run, never a date written here: the read uses the clock, and a fetch reads as stale once
+# it is older than three of its feed's intervals, so a written date turns the state "stale" a few hours after it.
+FETCHED = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=2)
+TRIED = FETCHED + timedelta(minutes=1)
 TOOK_MS = 40
 
 
