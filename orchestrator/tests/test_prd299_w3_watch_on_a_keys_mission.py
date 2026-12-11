@@ -8,7 +8,8 @@ full_auto policy, where a Watch's step on a person's work runs at once:
 - a Watch's replan of a Mission a key started raises the approval a corrective step already raises (one pending
   grant, its reason ``KEY_WORK_REASON``) and runs nothing; a person's Mission is replanned as before;
 - a Watch's rerun of a Playbook run a key started raises the rerun's own approval and launches nothing; a
-  person's rerun of that run, and a Watch's rerun of a person's run, launch as before;
+  person's rerun of that run, and a Watch's rerun of a person's run, launch as before; the copy a person's yes
+  launches carries the key's mark, so the Watch's rerun of that copy asks again;
 - a ticket a key filed is not re-run by its Watch: the Watch escalates to a person instead.
 
 The planner and the playbook engine are stubbed and notifications captured at the dispatcher seam, as in
@@ -35,6 +36,7 @@ from services.watch_key_work import (
     decided_for_the_mission,
     decided_for_the_rerun,
     held_for_a_person,
+    key_mark_of,
     mission_a_key_started,
     run_a_key_started,
     ticket_a_key_filed,
@@ -76,6 +78,9 @@ def test_the_work_a_key_started_is_told_from_its_own_record():
     assert run_a_key_started(NS(triggered_by="user@example.com", execution_metadata={})) is False
     assert ticket_a_key_filed(NS(created_by_type="api_key")) == KEY_TICKET_HELD
     assert ticket_a_key_filed(NS(created_by_type="user")) is None
+    assert key_mark_of(NS(triggered_by="watch_rerun", execution_metadata={"api_key": A_KEY})) == {"api_key": A_KEY}
+    assert key_mark_of(NS(triggered_by="api_key", execution_metadata=None)) == {"api_key": "api_key"}
+    assert key_mark_of(NS(triggered_by="user@example.com", execution_metadata={})) == {}
 
 
 def test_a_step_on_a_keys_work_asks_a_person_whatever_the_policy_says():
@@ -191,7 +196,7 @@ def test_a_watch_replans_a_persons_mission_as_before(workspace, new_session, qui
         s.close()
 
 
-def _run_of(s, ws, triggered_by):
+def _run_of(s, ws, triggered_by, metadata=None):
     from core.models import WorkflowTemplate
     from core.models.core import RecipeExecution
 
@@ -203,7 +208,7 @@ def _run_of(s, ws, triggered_by):
     s.commit()
     original = RecipeExecution(execution_id=f"exec-{uuid.uuid4().hex[:12]}", recipe_id=recipe.id, workspace_id=ws,
                                status="completed", input_data={"menu": "spring"}, attempt_count=1,
-                               triggered_by=triggered_by)
+                               triggered_by=triggered_by, execution_metadata=metadata)
     s.add(original)
     s.commit()
     return recipe, original
@@ -226,6 +231,28 @@ def test_a_watch_asks_a_person_before_it_reruns_a_playbook_run_a_key_started(wor
         grants = _grants(s, workspace)
         assert [(g.subject_id, g.tool_name, g.reason) for g in grants] == [
             (original.execution_id, "playbook_rerun", KEY_WORK_REASON)]
+    finally:
+        s.close()
+
+
+def test_a_watch_asks_a_person_before_it_reruns_the_copy_of_a_run_a_key_started(workspace, new_session, quiet):
+    from core.auth.server_key_gate import KEY_RUN_METADATA
+    from services.watch_rerun import resume_playbook_run_grant
+
+    s = new_session()
+    try:
+        recipe, original = _run_of(s, workspace, "api_key", {KEY_RUN_METADATA: A_KEY})
+        first = _rerun(s, workspace, recipe, original, "watch_rerun")
+        asyncio.run(resume_playbook_run_grant(s, s.get(ApprovalGrant, first.grant_id)))  # a person said yes
+        s.commit()
+        (copy,) = quiet.launches
+        assert (copy.retry_of, copy.triggered_by) == (original.execution_id, "watch_rerun")
+        assert copy.execution_metadata[KEY_RUN_METADATA] == A_KEY
+        again = _rerun(s, workspace, recipe, copy, "watch_rerun")
+        s.commit()
+        assert (again.launched, len(quiet.launches)) == (False, 1)
+        asked = [(g.tool_name, g.reason) for g in _grants(s, workspace) if g.subject_id == copy.execution_id]
+        assert asked == [("playbook_rerun", KEY_WORK_REASON)]
     finally:
         s.close()
 

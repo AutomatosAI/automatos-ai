@@ -12,7 +12,8 @@ on no one's turn. On work a person started it is decided as before. On work a se
 - **A Playbook run** (``run_a_key_started``: ``triggered_by`` is ``api_key``, or its metadata names the key,
   ``core.auth.server_key_gate.KEY_RUN_METADATA``). The Watch's rerun asks too (``decided_for_the_rerun``): its
   grant is the one ``watch_rerun.request_rerun`` already parks on its ask path. A person's own rerun of the same
-  run is unchanged.
+  run is unchanged. Every copy of such a run (``watch_rerun.create_rerun_execution``) carries the key's mark in
+  its metadata (``key_mark_of``), so a Watch's rerun of a rerun asks a person too.
 - **A ticket a key filed** (``created_by_type`` ``api_key``). The board's re-run has no approval of its own, so
   the Watch does not act: it reports to a person instead, by the escalation it already raises for a ticket a
   Mission runs (``ticket_a_key_filed``, read in ``watch_actions.run_board_task_action``).
@@ -22,7 +23,7 @@ where it is used.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 KEY_WORK_POLICY = "a_server_key_started_this_work"
 KEY_WORK_REASON = ("A server key started this work, so a Watch's corrective step on it waits for a person, "
@@ -46,6 +47,19 @@ def run_a_key_started(execution: Any) -> bool:
     metadata = getattr(execution, "execution_metadata", None)
     named = isinstance(metadata, Mapping) and bool(metadata.get(KEY_RUN_METADATA))
     return getattr(execution, "triggered_by", None) == API_KEY_FILER or named
+
+
+def key_mark_of(execution: Any) -> Dict[str, Any]:
+    """The mark a copy of the Playbook run ``execution`` carries in its metadata: the key that started it
+    (``KEY_RUN_METADATA``, the key's principal, or ``api_key`` for a run that does not name its key) when a
+    server key started it or the run it copies; none for any other run."""
+    from core.auth.server_key_gate import API_KEY_FILER, KEY_RUN_METADATA
+
+    if not run_a_key_started(execution):
+        return {}
+    metadata = getattr(execution, "execution_metadata", None)
+    named = metadata.get(KEY_RUN_METADATA) if isinstance(metadata, Mapping) else None
+    return {KEY_RUN_METADATA: named or API_KEY_FILER}
 
 
 def ticket_a_key_filed(task: Any) -> Optional[str]:
@@ -85,6 +99,7 @@ __all__ = [
     "decided_for_the_mission",
     "decided_for_the_rerun",
     "held_for_a_person",
+    "key_mark_of",
     "mission_a_key_started",
     "run_a_key_started",
     "ticket_a_key_filed",

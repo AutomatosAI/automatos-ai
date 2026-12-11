@@ -164,15 +164,18 @@ def create_rerun_execution(
     Copies ``input_data``, chains ``retry_of``, bumps ``attempt_count``.
     ``step_overrides`` live in ``execution_metadata`` for the executor's
     run-start merge -- the recipe row is untouched. F155: a rerun of a run a
-    widget turn started is one too (its input is still the visitor's).
+    widget turn started is one too (its input is still the visitor's); PRD-299:
+    a copy of a run a server key started carries the key's mark.
     """
     from core.security.surface import origin_of
+    from services.watch_key_work import key_mark_of
 
     metadata: Dict[str, Any] = {
         "execution_type": "recipe_direct",
         "total_steps": len(recipe.steps or []),
         "rerun_of": original.execution_id,
         **origin_of(original.execution_metadata),
+        **key_mark_of(original),  # PRD-299: a copy of a key's run stays the key's, so its Watch still asks
     }
     if step_overrides:
         metadata["step_overrides"] = step_overrides
