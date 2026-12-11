@@ -62,7 +62,6 @@ REFUSED_FIELDS = (
     ("music", {"track": "harbour"}, rules.NO_RENDER_SETTING.format(field="music")),
     ("channels", ["linkedin"], rules.NO_CHANNELS.format(field="channels")),
     ("channels", [], rules.NO_CHANNELS.format(field="channels")),
-    ("targets", [{"toolkit": "linkedin"}], rules.NO_CHANNELS.format(field="targets")),
     ("chart_report", {"report_id": "r-1"}, rules.NO_CHART),
 )
 SOURCE = {"kind": "web", "ref": "https://example.com/opening", "label": "Opening page"}
@@ -216,6 +215,23 @@ def test_what_renders_publishes_or_reads_a_report_is_refused_by_name_and_nothing
     assert _refused(socials, CREATE, {"title": "Doors open", "format": "text", "copy": COPY, field: value}) == said
     assert _refused(socials, UPDATE, {"post_id": socials.ids["draft"], "copy": NEW_COPY, field: value}) == said
     assert _posts(socials) == before and _row(socials, socials.ids["draft"])["copy"] == COPY
+
+
+def test_a_field_neither_action_takes_is_refused_by_name_in_the_executors_words_and_nothing_is_saved(socials):
+    """``targets`` is a parameter of neither action, so the executor refuses the call before the key's rule
+    is asked. Its refusal lists what the action takes, and the key reads it whole."""
+    before = _posts(socials)
+    for action, params in ((CREATE, {"title": "Doors open", "format": "text", "copy": COPY}),
+                           (UPDATE, {"post_id": socials.ids["draft"], "copy": NEW_COPY})):
+        said = _refused(socials, action, {**params, "targets": [{"toolkit": "linkedin"}]})
+        assert said.startswith(f"'{action}' does not take ['targets'], so nothing was done.")
+        assert f"'{action}' takes: " in said
+    assert _posts(socials) == before and _row(socials, socials.ids["draft"])["copy"] == COPY
+
+
+def test_the_keys_rule_refuses_targets_by_name_should_an_action_come_to_take_it():
+    said = rules._field_refused({"targets": [{"toolkit": "linkedin"}]})
+    assert said == rules.NO_CHANNELS.format(field="targets")
 
 
 # ── platform_update_social_post ─────────────────────────────────────────────
