@@ -28,7 +28,9 @@ from tests import helpers_prd300_runtime as r
 from tests import helpers_prd300_w2_server as s
 
 BOARD = {"board": d.board_feed()}
-FETCHED = datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc)
+# An hour before the run: a read calls a tool feed stale once its last good data is three of its
+# intervals old (the default interval is an hour), so a fixed date would read stale on any later day.
+FETCHED = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
 TRIED = FETCHED + timedelta(minutes=30)
 TOOK_MS = 40
 
