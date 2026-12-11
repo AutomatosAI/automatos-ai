@@ -442,3 +442,59 @@ export const FOR_A_MEMBER = 'As anyone else sees it'
 export function columnsOf(count: number): string {
   return `Columns of ${['', 'one', 'two', 'three', 'four'][count] ?? count}`
 }
+
+// ===== The Dashboards page and a dashboard, open, drawn (components/dashboards/page/, open/) =====
+/** The line under the title for a manager: "Your numbers, from the apps Acme has connected." */
+export function managerLede(workspace: string): string {
+  return `Your numbers, from the apps ${workspace} has connected.`
+}
+/** The line under the title for anyone else: "Dashboards shared with everyone in Acme." */
+export function memberLede(workspace: string): string {
+  return `Dashboards shared with everyone in ${workspace}.`
+}
+/** The heading over a manager's cards: "Acme's dashboards". */
+export function workspaceDashboards(workspace: string): string {
+  return `${workspace}'s dashboards`
+}
+export const NOTHING_SHARED_LINE = 'An owner or admin makes them.'
+export const NEVER_APPROVED_LINE = 'Listed to managers only until another manager approves it. Nobody else can open it.'
+/** Who will see a dashboard never shown yet: "Everyone in Acme, once approved". */
+export function onceApproved(who: string): string {
+  return `${who}, once approved`
+}
+/** "Changed today at 14:02", "Changed 9 Dec". */
+export function changedWhen(when: string): string {
+  return `Changed ${when}`
+}
+/** "Saved by Ana today at 16:20", or "Saved today at 16:20" with no name. */
+export function savedByWhen(who: string | null, when: string): string {
+  return who === null ? `Saved ${when}` : `Saved by ${who} ${when}`
+}
+export const COMPONENTS_LINK = 'Dashboard components'
+export const LIST_FAILED_TITLE = 'The dashboards failed to load'
+export const DASHBOARD_FAILED_TITLE = 'This dashboard failed to load'
+export const DESCRIBED_AS = 'Described as'
+export const LIVE_LINE = 'Live: read as the page opens'
+export const NOT_REFRESHED_YET = 'Not refreshed yet'
+export const MORE_FOR_DASHBOARD = 'More for this dashboard'
+export const DELETE_THIS_DASHBOARD = 'Delete this dashboard'
+export const AUDIENCE_DESCRIPTION = 'Only owners and admins can change it, whichever you choose.'
+/** What "Managers only" means: "Owners and admins of Acme. Nobody else sees that it exists." */
+export function managersOnlyMeans(workspace: string): string {
+  return `Owners and admins of ${workspace}. Nobody else sees that it exists.`
+}
+export const EVERYONE_MEANS =
+  'Every member can open it and read its figures. Tiles about spend still show only to those allowed to see spend.'
+export const SAVE_WHO_CAN_SEE = 'Save who can see it'
+export const SAVED_MANAGERS_ONLY = 'Saved. Only owners and admins can see it now.'
+/** Who can see it, once saved: "Saved. Everyone in Acme can see it now." */
+export function savedEveryone(workspace: string): string {
+  return `Saved. Everyone in ${workspace} can see it now.`
+}
+/** "Orders this week was deleted." */
+export function dashboardDeleted(title: string): string {
+  return `${title} was deleted.`
+}
+export const NOTHING_SHOWN_YET = 'Nothing is shown on this dashboard yet.'
+export const NOTHING_SHOWN_LINE =
+  'Its first version is waiting for another manager to approve it. Until then only owners and admins see it listed, and nobody else can open it.'
