@@ -13,7 +13,10 @@ each step's own record. What a Mission keeps about a person is not a key's (PRD 
   (``ACTORS_NAMED``): a person's actor id is their sign-in id;
 - an event's ``stop_detail`` as written: its texts quote a person (who cancelled, a rejection's words) or the
   owner's budget (W2). A key reads one fixed sentence instead (R1): a step that waits for a person's check, or
-  that the Mission stopped.
+  that the Mission stopped;
+- an archived step's ``failure_detail`` as written: it quotes who cancelled it, a rejection's words, a path or
+  a provider's error. A key reads one fixed sentence instead (R1), as for a stop detail. (A live step's error
+  in ``platform_get_mission`` is wave 2's, read as stored, ``mission_key_view``.)
 
 An agent's name in the Mission numbers' ``top_agents`` is ``agents:read``'s (R2): without it a key reads the
 agent's id alone. Every other turn reads the handler's answer as it is.
@@ -27,6 +30,7 @@ EVENT_FIELDS = ("id", "event_type", "actor_type", "old_state", "new_state", "tas
 ARCHIVE_FIELDS = ("id", "original_run_id", "goal", "state", "created_at", "completed_at", "archived_at")
 WAITS_FOR_A_CHECK = "A step waits for a person's check."
 STOPPED = "The Mission stopped. What it said is not given to a key."
+STEP_FAILED = "The step failed. What it said is not given to a key."
 RESULT_CHARS = 500
 STOP_DETAIL = "stop_detail"
 
@@ -63,12 +67,12 @@ def archive_listed_seen(row: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def _step_seen(step: Mapping[str, Any]) -> Dict[str, Any]:
-    """An archived step as ``platform_get_mission`` gives a live one to a key."""
+    """An archived step as ``platform_get_mission`` gives a live one to a key, its error as one fixed sentence."""
     output = step.get("output")
     return {"id": step.get("id"), "title": step.get("title"), "state": step.get("state"),
             "agent_role": step.get("agent_role"), "sequence": step.get("sequence_number"),
             "result_summary": str(output)[:RESULT_CHARS] if output else None,
-            "error": step.get("failure_detail"), "tokens_used": step.get("tokens_used")}
+            "error": STEP_FAILED if step.get("failure_detail") else None, "tokens_used": step.get("tokens_used")}
 
 
 def archived_seen(found: Mapping[str, Any]) -> Dict[str, Any]:
@@ -96,5 +100,5 @@ def stats_seen(stats: Mapping[str, Any]) -> Dict[str, Any]:
     return {**stats, "top_agents": agents}
 
 
-__all__ = ["ACTORS_NAMED", "STOPPED", "WAITS_FOR_A_CHECK", "archive_listed_seen", "archived_seen", "event_seen",
-           "events_seen", "stats_seen"]
+__all__ = ["ACTORS_NAMED", "STEP_FAILED", "STOPPED", "WAITS_FOR_A_CHECK", "archive_listed_seen", "archived_seen",
+           "event_seen", "events_seen", "stats_seen"]
