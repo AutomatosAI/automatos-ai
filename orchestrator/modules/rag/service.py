@@ -52,7 +52,7 @@ from modules.rag.owner_passages import owners_passages_kept
 from modules.rag.whole_documents import short_documents_whole
 from modules.rag.room_documents import keeps_a_rooms_documents
 from modules.rag.chunk_hydration import expansion_plans, fetch_chunk_texts
-from modules.rag.document_figures import documents_by_file_type, documents_per_hour, recent_queries
+from modules.rag.document_figures import documents_by_file_type, documents_per_hour, recent_query_rows
 from modules.rag.config import CONTEXT_TOKEN_BUDGET, RAG_SETTINGS_CATEGORY
 
 
@@ -1483,8 +1483,25 @@ class RAGService:
         return documents_by_file_type(db, workspace_id)
 
     def get_recent_queries(self, db, limit: int = 10, *, workspace_id) -> List[Dict]:
-        """Recent RAG queries, for one workspace (None: every workspace)."""
-        return recent_queries(db, limit, workspace_id)
+        """One workspace's recent RAG queries, newest first (read from ``document_usage``).
+
+        An unreadable table gives an empty list; the detail goes to the log.
+        """
+        from sqlalchemy import text
+
+        try:
+            rows = db.execute(text("""
+                SELECT id, query, results_count, execution_time_ms, metadata, timestamp
+                FROM document_usage
+                WHERE event_type = 'rag_query' AND query IS NOT NULL
+                    AND metadata->>'workspace_id' = :workspace_id
+                ORDER BY timestamp DESC
+                LIMIT :limit
+            """), {"limit": limit, "workspace_id": str(workspace_id)}).fetchall()
+        except Exception:  # noqa: BLE001 — the list shows nothing rather than failing the page
+            logger.exception("Error getting recent queries")
+            return []
+        return recent_query_rows(rows)
 
     async def get_context_patterns(self, db) -> List[Dict]:
         """Get RAG configurations as patterns"""

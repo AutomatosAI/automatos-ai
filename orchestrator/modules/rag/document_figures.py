@@ -1,14 +1,15 @@
-"""Document figures for the context pages: documents processed per hour,
-completed documents by file type and the recent RAG queries.
+"""Document figures for the context pages: documents processed per hour and
+completed documents by file type, and the shape of a recent RAG query's row.
 
-Each figure counts one workspace's documents (and queries). A workspace of None is the
-platform admin's view across every workspace, as the stats figure beside them.
+Each figure counts one workspace's documents. A workspace of None is the platform
+admin's view across every workspace, as the stats figure beside them. The recent
+queries are always one workspace's: the read itself is in ``modules/rag/service.py``.
 """
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy import text
 
@@ -39,22 +40,6 @@ _BY_TYPE_SQL = text("""
         AND (CAST(:workspace_id AS uuid) IS NULL OR workspace_id = CAST(:workspace_id AS uuid))
     GROUP BY file_type
     ORDER BY count DESC
-""")
-
-
-_RECENT_QUERIES_SQL = text("""
-    SELECT
-        id,
-        query,
-        results_count,
-        execution_time_ms,
-        metadata,
-        timestamp
-    FROM document_usage
-    WHERE event_type = 'rag_query' AND query IS NOT NULL
-        AND (CAST(:workspace_id AS text) IS NULL OR metadata->>'workspace_id' = CAST(:workspace_id AS text))
-    ORDER BY timestamp DESC
-    LIMIT :limit
 """)
 
 
@@ -105,17 +90,8 @@ def documents_by_file_type(db: Any, workspace_id: Optional[Any] = None) -> List[
     ]
 
 
-def recent_queries(db: Any, limit: int, workspace_id: Optional[Any] = None) -> List[Dict[str, Any]]:
-    """The newest RAG queries recorded in ``document_usage``, newest first.
-
-    An unreadable table gives an empty list; the detail goes to the log.
-    """
-    params = {"limit": limit, "workspace_id": _workspace_param(workspace_id)}
-    try:
-        rows = db.execute(_RECENT_QUERIES_SQL, params).fetchall()
-    except Exception:  # noqa: BLE001 — the list shows nothing rather than failing the page
-        logger.exception("Error getting recent queries")
-        return []
+def recent_query_rows(rows: Iterable[Any]) -> List[Dict[str, Any]]:
+    """Rows of ``document_usage`` RAG queries as the recent-queries list gives them."""
     return [
         {
             "id": row.id,

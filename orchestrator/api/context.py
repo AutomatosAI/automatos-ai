@@ -150,10 +150,9 @@ def get_recent_queries(
     rag_service: RAGService = Depends(get_rag_service),
     db: Session = Depends(get_db)
 ):
-    """Get the workspace's recent context queries (every workspace's in the admin view)"""
+    """Get the recent context queries of the workspace the request names"""
     try:
-        ws = None if getattr(ctx, "admin_all_workspaces", False) else ctx.workspace_id
-        return rag_service.get_recent_queries(db, limit, workspace_id=ws)
+        return rag_service.get_recent_queries(db, limit, workspace_id=ctx.workspace_id)
         
     except Exception as e:
         logger.error(f"Error getting recent queries: {e}")

@@ -3,7 +3,7 @@
 Documents per hour and documents by file type count the workspace's documents
 (a platform admin's all-workspaces view counts every workspace, as the stats figure
 beside them does), and the recent queries are read for the workspace the request
-names, not for the shared service object (every workspace's in the admin view).
+names, not for the shared service object (in the admin view too: the admin's own).
 """
 from __future__ import annotations
 
@@ -99,7 +99,8 @@ def test_recent_queries_are_read_for_the_workspace_the_request_names():
     assert captured["params"] == {"limit": 5, "workspace_id": str(workspace)}
 
 
-def test_recent_queries_read_every_workspace_in_the_admin_view():
-    captured = _recent_queries(NS(workspace_id=uuid4(), admin_all_workspaces=True))
-    assert captured["params"] == {"limit": 5, "workspace_id": None}
-    assert "IS NULL OR metadata->>'workspace_id'" in captured["sql"]
+def test_recent_queries_in_the_admin_view_are_still_one_workspaces():
+    home = uuid4()
+    captured = _recent_queries(NS(workspace_id=home, admin_all_workspaces=True))
+    assert captured["params"] == {"limit": 5, "workspace_id": str(home)}
+    assert "AND metadata->>'workspace_id' = :workspace_id" in captured["sql"]
