@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import type {
-  KeyScopeAction,
   KeyScopeCategory,
   KeyScopeChoice,
   KeyScopeChoices,
@@ -19,9 +18,10 @@ import type {
 } from "@/components/settings/api-keys/api-key-types";
 import { connectCategories, opensOverMcp, scopeWord, withPreset } from "./connect-client-model";
 import {
-  CONNECT_LINE, CONNECT_SERVER_OFF, CONNECT_TITLE, DESTRUCTIVE_ACTION, PRESET_READ_AND_WRITE, PRESET_READ_EVERYTHING,
-  WAITS_FOR_A_PERSON, connectScopeLabel, opensLine,
+  CONNECT_LINE, CONNECT_SERVER_OFF, CONNECT_TITLE, PRESET_READ_AND_WRITE, PRESET_READ_EVERYTHING,
+  connectScopeLabel, opensLine,
 } from "./copy";
+import { McpActionItem } from "./mcp-action-item";
 import type { CreateKeyForm } from "./use-create-key";
 import type { KeyScopesRead } from "./use-key-scopes-read";
 
@@ -34,17 +34,6 @@ const PRESETS: readonly { id: KeyScopePresetId; label: string }[] = [
 interface ChoicesProps {
   form: CreateKeyForm;
   choices: KeyScopeChoices;
-}
-
-function ActionItem({ action }: { action: KeyScopeAction }) {
-  return (
-    <li data-testid={`mcp-action-${action.name}`}>
-      <code className="font-mono text-foreground">{action.name}</code>
-      {action.description && <span className="block">{action.description}</span>}
-      {action.level === "destructive" && <span className="block">{DESTRUCTIVE_ACTION}</span>}
-      {action.waits_for_a_person && <span className="block">{WAITS_FOR_A_PERSON}</span>}
-    </li>
-  );
 }
 
 /** One scope's box, its description, and what it opens over MCP: the count, the list on demand. */
@@ -69,7 +58,7 @@ function ConnectScope({ form, choice }: { form: CreateKeyForm; choice: KeyScopeC
         <details className="pl-6 text-xs text-muted-foreground">
           <summary className="cursor-pointer">{opensLine(opens.length)}</summary>
           <ul className="mt-1 space-y-1.5">
-            {opens.map((action) => <ActionItem key={action.name} action={action} />)}
+            {opens.map((action) => <McpActionItem key={action.name} action={action} />)}
           </ul>
         </details>
       )}

@@ -110,6 +110,19 @@ export function connectScopeLabel(label: string): string {
   return `${label}, for the AI client`;
 }
 
+/** PRD-299 US-204 — on a server key's row: what an AI client holding the key may call over MCP. */
+export const KEY_CALLS_TITLE = "What an AI client may call with this key";
+export const KEY_CALLS_READING = "Reading what this key’s scopes open…";
+export const KEY_CALLS_FAILED = "What this key’s scopes open could not be read. Close this and open it again to retry.";
+export const KEY_CALLS_NOTHING = "This key can connect, and its scopes open no action there.";
+export const KEY_CALLS_SERVER_OFF =
+  "The MCP server is off on this install: no client connects until an admin turns it on with MCP_SERVER_ENABLED.";
+
+/** "This key holds no mcp:connect, so no AI client can connect with it." */
+export function keyCannotConnect(scope: string): string {
+  return `This key holds no ${scope}, so no AI client can connect with it.`;
+}
+
 /** PRD-299 US-204 — what the client is given once a key with mcp:connect is made. */
 export const CLIENT_ADDRESS_LABEL = "Address to give the client";
 export const CLIENT_JSON_LABEL = "For a client set up with a JSON file";

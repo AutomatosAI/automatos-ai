@@ -291,6 +291,7 @@ As built:
 - **The two choices.** "Read everything" is `mcp:connect`, every read scope that opens something over MCP, and `approvals:read`. "Read and write" adds every write scope that opens an action, a Playbook's run (`playbooks:execute`) and the chat turn (`agents:chat`). Both are worked out from the action list, so a category that opens later joins them with no change to the screen.
 - **The create form** (Settings, API keys: `frontend/components/settings/sections/api-keys/`). Ticking "Connect an AI client" gives the key `mcp:connect` and shows the scopes by category. Each scope says how many actions it opens; the list opens on request, and an action that waits for a person or cannot be undone says so. When the install's route is off, one sentence says an admin turns it on with `MCP_SERVER_ENABLED`, and the key can still be made.
 - **What the client is given.** Once a key with `mcp:connect` is made, beside its value (shown once, as before): the route's full address on this install, a block for a client set up with a JSON file, and one command for Claude Code. Both send the key as `Authorization: Bearer`. No client was run against them (§10).
+- **A key's row says what it opens.** Each server key in use has "What an AI client may call with this key" on its row, closed until asked. Opened, it reads the same route and lists the actions and route tools that key's own scopes open, or says the key holds no `mcp:connect` and so cannot connect. Nothing is read until it is opened. `find_action` and `run_action` are not listed: every key that connects has them.
 - **The module screen reads the same words.** A module's switch-on dialog names the scopes its key will hold from the same route's answer, so one scope reads the same on both screens.
 - The route is in the route manifest, and the route list of §5.7 gives it the reason `keys-and-secrets`.
 
@@ -341,7 +342,7 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
   - [x] `chat_with_agent` keeps every rule of the keyed chat turn. Auto is refused. `orchestrator/tests/test_prd299_w2_key_chats_with_an_agent.py`.
 - **US-204 · M.** As an owner, I set this up from the key screen.
   - [x] I make the key, choose scopes by category and copy what the client needs. `frontend/components/settings/sections/api-keys/__tests__/api-key-connect-client.test.tsx`, with `api-key-server-scopes.test.tsx` for the scopes a server key is offered.
-  - [x] The screen shows which actions the key is offered. The route behind it: `orchestrator/tests/test_prd299_w2_key_scopes_route.py`.
+  - [x] The screen shows which actions the key is offered: while it is made, and on its row afterwards (`__tests__/key-mcp-actions.test.tsx`, beside the file above). The route behind both: `orchestrator/tests/test_prd299_w2_key_scopes_route.py`.
 
 ### Wave 3 — Every category
 

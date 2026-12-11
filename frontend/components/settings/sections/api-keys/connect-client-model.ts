@@ -5,6 +5,7 @@
  */
 import {
   COMMON_PERMISSIONS,
+  type KeyScopeAction,
   type KeyScopeCategory,
   type KeyScopeChoice,
   type KeyScopeChoices,
@@ -75,6 +76,17 @@ export function scopeWord(label: string): string {
 /** Everything one scope opens over MCP: its actions, then the route's own tools. */
 export function opensOverMcp(choice: KeyScopeChoice) {
   return [...choice.actions, ...choice.tools];
+}
+
+/**
+ * What a client holding a key with these scopes may call over MCP: null when the key holds no mcp:connect (it cannot
+ * connect at all), else every action and route tool its scopes open, each once, in the route's order.
+ */
+export function offeredOverMcp(permissions: readonly Permission[], choices: KeyScopeChoices): KeyScopeAction[] | null {
+  if (!permissions.includes(choices.mcp.scope)) return null;
+  const held = new Set(permissions);
+  const opened = everyScope(choices).filter((choice) => held.has(choice.scope)).flatMap(opensOverMcp);
+  return Array.from(new Map(opened.map((action) => [action.name, action] as const)).values());
 }
 
 /**
