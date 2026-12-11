@@ -31,6 +31,7 @@ _LEVEL_MEANING: Dict[str, str] = {
 PROACTIVE_UNREAD = "The check-in settings could not be read."
 AUTONOMY_UNREAD = "The autonomy level could not be read just now. Try again."
 AUTONOMY_NOT_SET = "The autonomy level could not be changed just now. Nothing was changed. Try again."
+PRIOR_LEVEL_UNKNOWN = "unknown"
 PROACTIVE_FIELDS = ("enabled", "caps", "platform_caps")
 
 
@@ -94,10 +95,13 @@ async def set_autonomy_level(
     # Actor + prior level, captured before the write for the audit trail. The
     # executor re-mints _agent_id server-side, so it can't be spoofed by the LLM.
     actor = params.get("_agent_id")
+    # In a savepoint: a failed read leaves the transaction usable for the change.
     try:
-        previous = _get(db, workspace_id)
-    except Exception:
-        previous = "unknown"
+        with db.begin_nested():
+            previous = _get(db, workspace_id)
+    except Exception:  # noqa: BLE001 — logged; the audit line then reads the prior level as unknown
+        logger.exception("[autonomy] the prior level could not be read for the audit line")
+        previous = PRIOR_LEVEL_UNKNOWN
 
     try:
         result = _set(db, workspace_id, level)
