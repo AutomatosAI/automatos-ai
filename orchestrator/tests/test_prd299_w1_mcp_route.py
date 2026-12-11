@@ -28,7 +28,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from core.security.server_key_actions import EXCLUDED, OFFERED, OFFERED_TASKS, SCOPE_OF
+from core.security.server_key_actions import OFFERED, OFFERED_TASKS, SCOPE_OF
+from core.security.server_key_excluded import EXCLUDED
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from services.mcp_server.caller import KEY_INSTRUCTIONS, UNKNOWN_TOOL
 from tests.helpers_prd299 import (

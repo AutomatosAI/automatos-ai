@@ -18,7 +18,6 @@ from typing import Dict
 import pytest
 
 from core.security.server_key_actions import (
-    EXCLUDED,
     ITS_OWN_WORD,
     KEEPS_ITS_SCOPE,
     OFFERED,
@@ -26,11 +25,11 @@ from core.security.server_key_actions import (
     OFFERED_TASKS,
     READ_SUFFIX,
     READS_THAT_WAIT,
-    REASONS,
     SCOPE_OF,
     WAITS_FOR_A_PERSON,
     WRITE_SUFFIX,
 )
+from core.security.server_key_excluded import EXCLUDED, REASONS
 from modules.tools.discovery.action_registry import ActionDefinition, ActionRegistry
 from modules.tools.discovery.platform_actions import register_all_actions
 
@@ -150,7 +149,7 @@ def test_each_scopes_offered_tuple_holds_only_the_actions_that_scope_opens():
 def test_the_board_offers_its_reads_and_not_the_wait():
     """US-103: the four board reads. platform_wait_for_task is never offered: platform_get_task reads the
     same ticket (wave 3 listed it with that reason)."""
-    from core.security.server_key_actions import ANOTHER_ACTION
+    from core.security.server_key_excluded import ANOTHER_ACTION
 
     assert OFFERED_TASKS == (
         "platform_board_snapshot", "platform_board_summary", "platform_get_task", "platform_list_tasks")

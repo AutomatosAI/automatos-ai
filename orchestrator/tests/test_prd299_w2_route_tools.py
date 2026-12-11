@@ -18,7 +18,8 @@ from __future__ import annotations
 import pytest
 
 from core.auth.scopes import VALID_PERMISSIONS
-from core.security.server_key_actions import EXCLUDED, SCOPE_OF
+from core.security.server_key_actions import SCOPE_OF
+from core.security.server_key_excluded import EXCLUDED
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from services.mcp_server import route_tools
 from services.mcp_server.caller import (
