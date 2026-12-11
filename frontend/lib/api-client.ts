@@ -52,7 +52,6 @@ import type {
   ModulePageAnswer,
   ModuleRecord as ModuleRecordData,
   PageComparison,
-  PageDocument,
   RecordsAnswer,
   RecordsExportPage,
   RecordsPage,
@@ -79,6 +78,7 @@ import {
   UNREADABLE_RECORD_PAGE,
   UNREADABLE_RECORDS,
 } from './described-pages/labels'
+import { withoutLock } from './described-pages/record-parts'
 import { pathSegment, readAnswer, recordsSearch, whereSearch } from './described-pages/requests'
 import * as dashboardAnswers from './dashboards/parse'
 import * as dashboardWords from './dashboards/labels'
@@ -4291,9 +4291,9 @@ class ApiClient {
   }
 
   /** PUT /api/modules/{id}/pages/{page_id}/version: saves the workspace's version (manager). */
-  async saveModulePageVersion(moduleId: string, pageId: string, document: PageDocument, note?: string): Promise<ModulePageAnswer> {
-    // a workspace's version never carries `locked` (only a module's default does), so it is left out
-    const { locked: _locked, ...workspaceDocument } = document
+  async saveModulePageVersion(moduleId: string, pageId: string, document: PageMessage, note?: string): Promise<ModulePageAnswer> {
+    // a workspace's version never carries the lock (only a module's default does), so it is left out
+    const workspaceDocument = withoutLock(document)
     const body = note === undefined ? { document: workspaceDocument } : { document: workspaceDocument, note }
     const answer = await this.request<unknown>(
       `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}/version`,

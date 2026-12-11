@@ -3,7 +3,7 @@
 * ``Dashboard``: one row for each dashboard of a workspace: its title, the sentence it was made from, who may
   open it (``audience``: managers only, or everyone in the workspace), whether Auto made it, and who made and
   last changed it, and when. Its versions are rows of ``page_documents`` (``owner_kind`` ``dashboard``,
-  ``owner_id`` the dashboard's id, ``page_id`` ``main``), through ``services.described_pages.store``; that table
+  ``owner_id`` the dashboard's id, ``page_id`` ``main``), through ``services.page_documents.store``; that table
   has no column that points here, so deleting a dashboard deletes its versions by workspace, owner kind and id.
 * ``DashboardFeedValue``: one row for each tool feed of a dashboard's shown version: the shaped data of its last
   run (never the answer itself), the digest of the definition it was run for, its state, when it last ran whether

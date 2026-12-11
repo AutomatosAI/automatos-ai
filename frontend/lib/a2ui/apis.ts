@@ -15,7 +15,10 @@
  *   function call: the catalogue has no functions.
  *
  * `feed` is plain text: the key of a feed the dashboard declares, read by the tile's frame, never bound.
- * A module's six record components are another wave's (US-221).
+ *
+ * A module's six record components (US-221) bind nothing. A `Button`'s `action` is A2UI's own `Action` in its event
+ * form only (actions.py): one of four names, each with its closed context. Each form is an object whose one key is
+ * `event`, so the library's binder hands the implementation a function that raises the event to the page's host.
  */
 import { z } from 'zod'
 import { CommonSchemas } from '@a2ui/web_core/v1_0'
@@ -26,21 +29,30 @@ import {
   COLUMNS_CHILDREN,
   CURRENCY_PATTERN,
   DIGITS_MAX,
+  FILTERS_MAX,
   FORMAT_STYLES,
   GOOD_DIRECTIONS,
   HEADING_TEXT_MAX,
   LABEL_MAX,
+  LIST_COLUMNS,
   NAME_MAX,
   NAME_PATTERN,
   NUMBER_LIMIT,
+  PAGE_ID_MAX,
+  PAGE_ID_PATTERN,
   POINTS_MAX,
   POINT_X_MAX,
+  RECORD_FIELDS,
   SERIES,
+  SORT_ORDERS,
   STACK_CHILDREN,
   TABLE_COLUMNS,
   TABLE_LIMIT,
   TABLE_ROWS_MAX,
   TEXT_MAX,
+  TILES,
+  WHERE_MAX,
+  WHERE_TEXT_MAX,
 } from './limits'
 
 const CURRENCY_STYLE = 'currency'
@@ -54,7 +66,18 @@ function children(range: { readonly min: number; readonly max: number }) {
   return z.array(CommonSchemas.ComponentId).min(range.min).max(range.max)
 }
 
-const label = z.string().min(1).max(LABEL_MAX)
+/**
+ * Text of `min` to `max` characters, counted as the server counts them (Python's `len`: code points), so 100 emoji
+ * are 100 and not 200.
+ */
+function text(min: number, max: number) {
+  return z.string().refine((value) => {
+    const length = Array.from(value).length
+    return length >= min && length <= max
+  })
+}
+
+const label = text(1, LABEL_MAX)
 const name = z.string().max(NAME_MAX).regex(NAME_PATTERN)
 const number = z.number().min(-NUMBER_LIMIT).max(NUMBER_LIMIT)
 
@@ -69,10 +92,10 @@ export const FormatSchema = z
   .strict()
   .refine((format) => (format.style === CURRENCY_STYLE) === (format.currency !== undefined))
 
-const PointSchema = z.object({ x: z.union([z.string().max(POINT_X_MAX), number]), y: number }).strict()
+const PointSchema = z.object({ x: z.union([text(0, POINT_X_MAX), number]), y: number }).strict()
 const SeriesSchema = z.object({ label, points: bindable(z.array(PointSchema).max(POINTS_MAX)) }).strict()
 const TableColumnSchema = z.object({ key: name, label, format: FormatSchema.optional() }).strict()
-const CellSchema = z.union([z.string().max(CELL_TEXT_MAX), number, z.boolean()])
+const CellSchema = z.union([text(0, CELL_TEXT_MAX), number, z.boolean()])
 const RowSchema = z
   .record(name, CellSchema)
   .refine((row) => Object.keys(row).length <= TABLE_COLUMNS.max)
@@ -89,12 +112,12 @@ export const ColumnsApi = {
 
 export const HeadingApi = {
   name: 'Heading' as const,
-  schema: z.object({ text: bindable(z.string().min(1).max(HEADING_TEXT_MAX)) }).strict(),
+  schema: z.object({ text: bindable(text(1, HEADING_TEXT_MAX)) }).strict(),
 }
 
 export const TextApi = {
   name: 'Text' as const,
-  schema: z.object({ text: bindable(z.string().min(1).max(TEXT_MAX)) }).strict(),
+  schema: z.object({ text: bindable(text(1, TEXT_MAX)) }).strict(),
 }
 
 export const StatApi = {
@@ -142,4 +165,72 @@ export const TableApi = {
 export const DASHBOARD_APIS = [StackApi, ColumnsApi, HeadingApi, TextApi, StatApi, ChartApi, TableApi] as const
 
 export type DashboardApi = (typeof DASHBOARD_APIS)[number]
+
+const page = z.string().max(PAGE_ID_MAX).regex(PAGE_ID_PATTERN)
+const names = (range: { readonly min: number; readonly max: number }) => z.array(name).min(range.min).max(range.max)
+const WhereSchema = z
+  .record(name, z.union([text(0, WHERE_TEXT_MAX), number, z.boolean()]))
+  .refine((where) => Object.keys(where).length <= WHERE_MAX)
+const TileSchema = z.object({ label, type: name, where: WhereSchema.optional() }).strict()
+const SortSchema = z.object({ by: name, order: z.enum(SORT_ORDERS) }).strict()
+
+/** One of a Button's four events: `{event: {name, context}}`, the context closed to the names it carries. */
+function buttonEvent<N extends string, C extends z.ZodRawShape>(eventName: N, context: C) {
+  const event = z.object({ name: z.literal(eventName), context: z.object(context).strict() }).strict()
+  return z.object({ event }).strict()
+}
+
+export const ButtonActionSchema = z.union([
+  buttonEvent('record_action', { action: name }),
+  buttonEvent('open_page', { page }),
+  buttonEvent('open_room', { field: name }),
+  buttonEvent('open_ticket', { field: name }),
+])
+
+export const TilesApi = {
+  name: 'Tiles' as const,
+  schema: z.object({ tiles: z.array(TileSchema).min(TILES.min).max(TILES.max) }).strict(),
+}
+
+export const RecordListApi = {
+  name: 'RecordList' as const,
+  schema: z
+    .object({
+      type: name,
+      columns: names(LIST_COLUMNS),
+      filters: z.array(name).max(FILTERS_MAX).optional(),
+      where: WhereSchema.optional(),
+      of: name.optional(),
+      sort: SortSchema.optional(),
+      open: page.optional(),
+      create: page.optional(),
+    })
+    .strict(),
+}
+
+export const RecordApi = {
+  name: 'Record' as const,
+  schema: z.object({ type: name, fields: names(RECORD_FIELDS) }).strict(),
+}
+
+export const RecordFormApi = {
+  name: 'RecordForm' as const,
+  schema: z.object({ type: name, fields: names(RECORD_FIELDS), then: page.optional() }).strict(),
+}
+
+export const TimelineApi = {
+  name: 'Timeline' as const,
+  schema: z.object({ type: name, at: name, title: name, body: name.optional(), of: name.optional() }).strict(),
+}
+
+export const ButtonApi = {
+  name: 'Button' as const,
+  schema: z.object({ label, action: ButtonActionSchema }).strict(),
+}
+
+/** The six components that show a module's records, only on a module's page, in the catalogue's order. */
+export const RECORD_APIS = [TilesApi, RecordListApi, RecordApi, RecordFormApi, TimelineApi, ButtonApi] as const
+
+/** Every component of core's catalogue, in its own order: what a module's page may hold. */
+export const PAGE_APIS = [...DASHBOARD_APIS, ...RECORD_APIS] as const
 export type PageFormat = z.infer<typeof FormatSchema>

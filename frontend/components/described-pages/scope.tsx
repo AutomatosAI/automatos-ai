@@ -1,15 +1,15 @@
 'use client'
 
 /**
- * PRD-288 §11.4 and §11.7 — what every component of a described page needs besides its own properties:
- * the module's id and row, the page's id, its records answer (null when it could not be read), its pages by id, the
- * record the address names, and the document's components by id. Given once by the page
- * (./described-page.tsx); each component reads it with `useDescribedPage`.
+ * PRD-288 §11.4 and §11.7: what every component of a described page needs besides its own properties:
+ * the module's id and row, the page's id, its records answer (null when it could not be read), its pages by id and
+ * the record the address names. Given once by the page (./described-page.tsx); each component reads it with
+ * `useDescribedPage`. The renderer portals each component, and a portal keeps React context (PRD-300 US-221).
  */
 import { createContext, useContext, type ReactNode } from 'react'
 
 import { CANNOT_READ_TYPE, UNREADABLE_RECORDS, unknownTypeSentence } from '@/lib/described-pages/labels'
-import type { PageComponent, RecordTypeView, RecordsAnswer } from '@/lib/described-pages/types'
+import type { RecordTypeView, RecordsAnswer } from '@/lib/described-pages/types'
 import { typeOf } from '@/lib/described-pages/values'
 import type { ModulePartPage, ModuleRow } from '@/lib/modules/types'
 
@@ -21,7 +21,6 @@ export interface DescribedPageScope {
   readonly records: RecordsAnswer | null
   readonly pages: ReadonlyMap<string, ModulePartPage>
   readonly recordId: string | null
-  readonly components: ReadonlyMap<string, PageComponent>
 }
 
 const DescribedPageContext = createContext<DescribedPageScope | null>(null)

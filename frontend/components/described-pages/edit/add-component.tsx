@@ -1,14 +1,14 @@
 'use client'
 
 /**
- * PRD-288 Wave 3 (§11.7) — "Add to this page": a new list or count of one of the module's record
+ * PRD-288 Wave 3 (§11.7), on PRD-300's message: "Add to this page": a new list or count of one of the module's record
  * types, a heading or a paragraph, placed at the end of the page. Disabled, with the reason, when
  * the page has no room (§11.4's caps).
  */
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { addComponent, addRefusal, type NewComponent } from '@/lib/described-pages/edit/document-tree'
+import { addPart, addRefusal, type NewComponent } from '@/lib/described-pages/edit/page-tree'
 import {
   ADD_BUTTON,
   ADD_HEADING,
@@ -18,7 +18,10 @@ import {
   addListOption,
   addTilesOption,
 } from '@/lib/described-pages/edit/labels'
-import type { PageDocument, RecordTypeView } from '@/lib/described-pages/types'
+import type { PageMessage } from '@/lib/dashboards/types'
+import type { RecordTypeView } from '@/lib/described-pages/types'
+
+import type { ApplyEdit } from './edit-types'
 
 import { NativeSelect, type SelectOption } from './native-select'
 
@@ -48,19 +51,18 @@ function specFor(choice: string, types: readonly RecordTypeView[]): NewComponent
 }
 
 interface AddComponentProps {
-  readonly draft: PageDocument
+  readonly draft: PageMessage
   readonly types: readonly RecordTypeView[]
-  readonly onAdd: (next: PageDocument) => void
+  readonly apply: ApplyEdit
 }
 
-export function AddComponent({ draft, types, onAdd }: AddComponentProps) {
+export function AddComponent({ draft, types, apply }: AddComponentProps) {
   const [choice, setChoice] = useState(NOTHING)
   const refusal = addRefusal(draft)
   const spec = specFor(choice, types)
   const add = () => {
     if (!spec) return
-    const result = addComponent(draft, spec)
-    if (result.ok) onAdd(result.document)
+    apply((message) => addPart(message, spec))
     setChoice(NOTHING)
   }
   return (

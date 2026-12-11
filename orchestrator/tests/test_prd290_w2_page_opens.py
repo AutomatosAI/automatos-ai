@@ -9,6 +9,9 @@ room and ticket buttons the caller may open, by the button's id, with the id the
 * with rooms off, no room button; for a record that is not there, no button at all;
 * a server key is refused (403), as on every page route.
 
+Since PRD-300 Wave 2 the page is an A2UI message and each button's target its ``open_room`` or ``open_ticket``
+event; the answer names each button by its id (no hyphen in an A2UI id).
+
 Real Postgres (local edition), rolled back at the end; the module is stored and switched on through the module host.
 """
 from __future__ import annotations
@@ -44,12 +47,15 @@ def _records_file():
 
 
 def _one_page():
-    return {"format": "automatos-page/v1", "components": [
-        {"id": "root", "component": "Stack", "children": ["one", "to-room", "to-ticket"]},
+    """The record's page, in A2UI (PRD-300 Wave 2): a Record and a Button for its room and one for its ticket."""
+    return p.page([
+        {"id": "root", "component": "Stack", "children": ["one", "to_room", "to_ticket"]},
         {"id": "one", "component": "Record", "type": "incident", "fields": ["summary", "status"]},
-        {"id": "to-room", "component": "Button", "label": "Open the room", "open": {"room": {"field": "room"}}},
-        {"id": "to-ticket", "component": "Button", "label": "Open the ticket", "open": {"ticket": {"field": "ticket"}}},
-    ]}
+        {"id": "to_room", "component": "Button", "label": "Open the room",
+         "action": {"event": {"name": "open_room", "context": {"field": "room"}}}},
+        {"id": "to_ticket", "component": "Button", "label": "Open the ticket",
+         "action": {"event": {"name": "open_ticket", "context": {"field": "ticket"}}}},
+    ])
 
 
 @pytest.fixture
@@ -113,7 +119,7 @@ def test_a_member_of_the_room_gets_both_buttons_with_the_ids_the_fields_hold(db,
     room, ticket = _room(db, ws, owner[1]), _ticket(db, ws)
     record = _record(db, ws, mid, room=str(room.id), ticket=ticket)
 
-    assert _opens(db, owner[0], mid, record) == {"to-room": {"room": str(room.id)}, "to-ticket": {"ticket": ticket}}
+    assert _opens(db, owner[0], mid, record) == {"to_room": {"room": str(room.id)}, "to_ticket": {"ticket": ticket}}
 
 
 def test_a_viewer_who_is_not_in_the_room_does_not_get_its_button(db, ws, owner, mid):
@@ -121,7 +127,7 @@ def test_a_viewer_who_is_not_in_the_room_does_not_get_its_button(db, ws, owner, 
     record = _record(db, ws, mid, room=str(room.id), ticket=ticket)
     viewer, _pk = h.member(db, ws, "viewer")
 
-    assert _opens(db, viewer, mid, record) == {"to-ticket": {"ticket": ticket}}
+    assert _opens(db, viewer, mid, record) == {"to_ticket": {"ticket": ticket}}
 
 
 def test_a_ticket_of_another_workspace_or_no_ticket_id_gives_no_button(db, ws, owner, mid):

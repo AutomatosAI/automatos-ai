@@ -33,6 +33,9 @@ name: browser-e2e
 # PRD-288 Wave 3 added the records and described-page code (components and lib of described-pages, the records
 # and pages routes, services/described_pages; the hooks fall under hooks/use-*.ts, services/module_host is listed
 # already): specs/described-page.spec.ts (@modules) reads them.
+# PRD-300 Wave 2 added what a module's page is drawn and checked with since it became an A2UI 1.0 message (lib and
+# components of a2ui, the dashboards' tiles and lib that its layout shares, services/a2ui_pages and
+# services/page_documents; services/described_pages keeps one file): the same spec reads them.
 #
 # workflow_dispatch works only once this file is on main: GitHub dispatches only
 # workflows that exist on the default branch. Before that, the lane runs on a
@@ -111,6 +114,10 @@ on:
       - "frontend/lib/modules/**"
       - "frontend/components/described-pages/**"
       - "frontend/lib/described-pages/**"
+      - "frontend/lib/a2ui/**"
+      - "frontend/components/a2ui/**"
+      - "frontend/components/dashboards/tiles/**"
+      - "frontend/lib/dashboards/**"
       - "frontend/lib/voice/**"
       - "frontend/components/voice/**"
       - "frontend/lib/ai-label/**"
@@ -144,6 +151,8 @@ on:
       - "orchestrator/services/themes/**"
       - "orchestrator/services/module_host/**"
       - "orchestrator/services/described_pages/**"
+      - "orchestrator/services/a2ui_pages/**"
+      - "orchestrator/services/page_documents/**"
       - "orchestrator/services/core_menu/**"
       - "orchestrator/core/models/themes.py"
       - "orchestrator/core/auth/step_up.py"
@@ -197,6 +206,10 @@ on:
       - "frontend/lib/modules/**"
       - "frontend/components/described-pages/**"
       - "frontend/lib/described-pages/**"
+      - "frontend/lib/a2ui/**"
+      - "frontend/components/a2ui/**"
+      - "frontend/components/dashboards/tiles/**"
+      - "frontend/lib/dashboards/**"
       - "frontend/lib/voice/**"
       - "frontend/components/voice/**"
       - "frontend/lib/ai-label/**"
@@ -230,6 +243,8 @@ on:
       - "orchestrator/services/themes/**"
       - "orchestrator/services/module_host/**"
       - "orchestrator/services/described_pages/**"
+      - "orchestrator/services/a2ui_pages/**"
+      - "orchestrator/services/page_documents/**"
       - "orchestrator/services/core_menu/**"
       - "orchestrator/core/models/themes.py"
       - "orchestrator/core/auth/step_up.py"

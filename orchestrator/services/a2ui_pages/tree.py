@@ -1,9 +1,8 @@
 """PRD-300 §5.3 step 2, second half: a page's components form one tree from ``root``.
 
-The rules ``automatos-page/v1`` had (``services.described_pages.tree``), unchanged. Run on components whose shape
-passed (``shape.check_components``): every component is an object with an id once in the page, and a container's
-``children`` is a list of ids. ``check_tree`` refuses the first problem with ``PageRefused('tree', sentence)``, in
-this order:
+The rules ``automatos-page/v1`` had, unchanged. Run on components whose shape passed (``shape.check_components``):
+every component is an object with an id once in the page, and a container's ``children`` is a list of ids.
+``check_tree`` refuses the first problem with ``PageRefused('tree', sentence)``, in this order:
 
 1. one component has the id ``root``;
 2. each child a container names is a component of the page;

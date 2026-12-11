@@ -22,7 +22,7 @@ from services.a2ui_pages.compare import changes_between
 from services.dashboards.access import key_of, managed_dashboard
 from services.dashboards.answers import plain, version_of, when
 from services.dashboards.names import people_names
-from services.described_pages import store
+from services.page_documents import store
 from services.module_host.module_pages import NOT_FOUND, UNFIT, PageCaller, PageProblem
 
 AGAINST_PREVIOUS, AGAINST_WAITING = "previous", "waiting"

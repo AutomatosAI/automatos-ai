@@ -1,7 +1,7 @@
 """PRD-300 §5.4 (US-108): a dashboard's versions are saved, and where the edition asks, approved or refused.
 
 A version is a row of ``page_documents`` under the dashboard's key (``access.dashboard_key``), through
-``services.described_pages.store`` unchanged; ``default_digest`` holds the document's own digest, since a
+``services.page_documents.store`` unchanged; ``default_digest`` holds the document's own digest, since a
 dashboard has no default.
 
 * **Save** (``save_dashboard_version``, going back to an older version in ``restore.restore_version``, both
@@ -37,7 +37,7 @@ from services.dashboards.audit import (
 )
 from services.dashboards.checks import CheckedVersion, checked_version
 from services.dashboards.feed_rows import follow_shown
-from services.described_pages import store
+from services.page_documents import store
 from services.module_host.module_pages import CONFLICT, FORBIDDEN, NOT_FOUND, PageCaller, PageProblem
 
 RACED = "Someone changed this dashboard at the same moment. Look at it again, then save your change again."
