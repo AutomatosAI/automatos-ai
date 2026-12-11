@@ -46,6 +46,7 @@ REFUSED_ON_A_QUESTION = frozenset({
     "platform_connect_app", "platform_disconnect_app",  # PRD-286 Wave 4: a connection, as the channel's
     "platform_change_module_page",  # PRD-288 Wave 3: a module's page, as a setting
     "platform_save_dashboard",  # PRD-300 US-113: a dashboard, as a module's page
+    "platform_draft_dashboard",  # PRD-300 US-206: a dashboard's draft, as its save
     "platform_create_module_record", "platform_change_module_record",  # PRD-290 US-104: a module's records
 })
 ANSWER_IT = ("The owner asked a question, {asked}, not for a change. Nothing was changed. Answer it in words: how "
