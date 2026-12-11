@@ -115,6 +115,37 @@ TOOLS = (
     "platform_add_social_topics",
     "platform_get_social_history", "platform_get_social_plan_slots",  # PRD-251C (US-C103) posted; P256-FIX-SOC-5 slots
 )
+# PRD-299 Wave 4: the Socials routes as actions, by permission level. None approves, schedules or publishes a
+# post; each handler's module is read below as the tools above are.
+WAVE_4_TOOLS = {
+    "platform_list_social_plans": "read",  # PRD-299 Wave 4: a read of the plans; sends nothing out
+    "platform_get_social_plan_insights": "read",  # PRD-299 Wave 4: a read of a plan's health; sends nothing out
+    "platform_create_social_plan": "write",  # PRD-299 Wave 4: a plan makes drafts a person approves; sends nothing out
+    "platform_update_social_plan": "write",  # PRD-299 Wave 4: a plan's settings; sends nothing out
+    "platform_set_social_plan_status": "write",  # PRD-299 Wave 4: a plan paused, resumed or ended; sends nothing out
+    "platform_delete_social_plan": "destructive",  # PRD-299 Wave 4: a plan and its bank deleted; sends nothing out
+    "platform_run_social_plan_research": "write",  # PRD-299 Wave 4: research adds bank topics; sends nothing out
+    "platform_move_social_plan_slot": "write",  # PRD-299 Wave 4: a plan's empty slot moved; sends nothing out
+    "platform_update_social_topic": "write",  # PRD-299 Wave 4: a bank topic changed; sends nothing out
+    "platform_delete_social_topic": "destructive",  # PRD-299 Wave 4: a bank topic deleted; sends nothing out
+    "platform_list_social_campaigns": "read",  # PRD-299 Wave 4: a read of the campaigns; sends nothing out
+    "platform_get_social_campaign": "read",  # PRD-299 Wave 4: a read of one campaign; sends nothing out
+    "platform_create_social_campaign": "write",  # PRD-299 Wave 4: a named set of posts; sends nothing out
+    "platform_update_social_campaign": "write",  # PRD-299 Wave 4: a campaign's name or mode; sends nothing out
+    "platform_set_social_post_campaign": "write",  # PRD-299 Wave 4: a post in or out of a campaign; sends nothing out
+    "platform_list_social_music": "read",  # PRD-299 Wave 4: a read of the music library; sends nothing out
+    "platform_list_social_voice_examples": "read",  # PRD-299 Wave 4: a read of voice examples; sends nothing out
+    "platform_search_social_sources": "read",  # PRD-299 Wave 4: a search for sources; sends nothing out
+    "platform_set_social_post_photo": "write",  # PRD-299 Wave 4: a Library picture in a photo spot; sends nothing out
+    "platform_delete_social_post": "destructive",  # PRD-299 Wave 4: a post that never went out; sends nothing out
+}
+# PRD-299 Wave 4: a delete cannot be undone, so a person confirms it first.
+WAVE_4_CONFIRMED = {"platform_delete_social_plan", "platform_delete_social_topic", "platform_delete_social_post"}
+# PRD-299 Wave 4: how a plan's or a campaign's posts are approved (per_post or series): a setting a person's
+# approval then follows, never an approval. Its parameter, on these four actions only.
+APPROVAL_MODE = "approval_mode"
+APPROVAL_MODE_ACTIONS = {"platform_create_social_plan", "platform_update_social_plan",
+                         "platform_create_social_campaign", "platform_update_social_campaign"}
 # The steps no tool may reach: the review, the schedule and the way out (D6, D14).
 NOT_FOR_AGENTS = {
     "approve", "approve_social_post", "request_changes", "request_changes_social_post",
@@ -678,12 +709,18 @@ def _names_in(source):
 def test_no_registered_tool_approves_schedules_or_publishes_a_post():
     registry = get_action_registry()
     socials = {a.name: a for a in registry.get_all() if a.category == "socials"}
-    assert set(socials) == set(TOOLS)
+    assert set(socials) == set(TOOLS) | set(WAVE_4_TOOLS)
     assert [a.name for a in registry.get_all() if "social" in a.name and FORBIDDEN_WORD.search(a.name)] == []
     for action in socials.values():
         assert not FORBIDDEN_WORD.search(action.name)
-        assert [n for n in _parameter_names(action.parameters) if FORBIDDEN_WORD.search(n)] == [], action.name
-        assert action.requires_confirmation is False and action.admin_only is False
+        named = [n for n in _parameter_names(action.parameters) if FORBIDDEN_WORD.search(n)]
+        assert named == ([APPROVAL_MODE] if action.name in APPROVAL_MODE_ACTIONS else []), action.name
+        assert action.admin_only is False
+    for name in APPROVAL_MODE_ACTIONS:
+        assert set(socials[name].parameters["properties"][APPROVAL_MODE]["enum"]) == {"per_post", "series"}
+    assert [n for n in TOOLS if socials[n].requires_confirmation] == []
+    assert {n for n in WAVE_4_TOOLS if socials[n].requires_confirmation} == WAVE_4_CONFIRMED
+    assert {n: socials[n].permission_level for n in WAVE_4_TOOLS} == WAVE_4_TOOLS
     assert {n: socials[n].permission_level for n in TOOLS} == {
         "platform_create_social_post": "write",
         "platform_update_social_post": "write",
@@ -701,6 +738,8 @@ def test_no_registered_tool_approves_schedules_or_publishes_a_post():
     reached = _names_in(inspect.getsource(handlers_socials))
     for flow in (socials_api.create_post, socials_api.edit_post, socials_api.submit_post, socials_api.render_post):
         reached |= _names_in(inspect.getsource(flow))
+    for module in {handlers[n].__module__ for n in WAVE_4_TOOLS}:  # PRD-299 Wave 4: each new handler's module
+        reached |= _names_in(inspect.getsource(sys.modules[module]))
     assert reached & NOT_FOR_AGENTS == set()
 
 
