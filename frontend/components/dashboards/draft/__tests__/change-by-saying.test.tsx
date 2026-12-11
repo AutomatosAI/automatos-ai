@@ -9,6 +9,7 @@
  * (shown at once, or waiting); Discard asks first and saves nothing. The turn is mocked at `describeDashboard`'s
  * seam, and `apiClient` and the workspace as the neighbouring tests do.
  */
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
@@ -88,7 +89,7 @@ import {
 import { parseDashboardAnswer } from '@/lib/dashboards/parse'
 import type { DashboardAnswer, DashboardDraft, PageMessage } from '@/lib/dashboards/types'
 
-import { ChangeBySaying } from '../change-by-saying'
+import { ChangeBySaying, type ChangingByHand } from '../change-by-saying'
 import { useSavedOutcomeStore } from '../saved-outcome'
 import { useTellAuto } from '../use-tell-auto'
 import {
@@ -122,9 +123,9 @@ function answerOf(overrides: Record<string, unknown> = {}): DashboardAnswer {
 }
 
 /** The view with the bar's state, as the page's tools hold it. */
-function Changes({ answer }: { answer: DashboardAnswer }) {
+function Changes({ answer, editing = null }: { answer: DashboardAnswer; editing?: ChangingByHand | null }) {
   const tell = useTellAuto(answer)
-  return <ChangeBySaying answer={answer} data={undefined} tile={TILE} tell={tell} renderShown={(tile) => <StandInSurface messages={answer.messages} tile={tile} />} />
+  return <ChangeBySaying answer={answer} data={undefined} tile={TILE} tell={tell} editing={editing} renderShown={(tile) => <StandInSurface messages={answer.messages} tile={tile} />} />
 }
 
 function renderChanges(answer: DashboardAnswer = answerOf()) {
@@ -372,6 +373,40 @@ describe('attaching tiles', () => {
     fireEvent.keyDown(field(), { key: 'Backspace' })
     expect(screen.getByTestId('surface-attached')).toBeEmptyDOMElement()
     expect(screen.queryByTestId('attached-tiles')).toBeNull()
+  })
+})
+
+describe('attaching, and what ends it', () => {
+  it('ends "Attach a tile" once the editor opens, so nothing is left waiting when it closes', () => {
+    const answer = answerOf()
+    function EditorToggle() {
+      const [open, setOpen] = useState(false)
+      const editing = open ? { editor: <p>The editor</p>, hand: null, leave: () => setOpen(false) } : null
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(!open)}>Toggle editor</button>
+          <Changes answer={answer} editing={editing} />
+        </>
+      )
+    }
+    renderWithQuery(<EditorToggle />)
+    fireEvent.click(screen.getByRole('button', { name: ATTACH_A_TILE }))
+    expect(screen.getByRole('button', { name: ATTACH_A_TILE })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle editor' }))
+    expect(screen.queryByRole('button', { name: ATTACH_A_TILE })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle editor' }))
+    expect(screen.getByRole('button', { name: ATTACH_A_TILE })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('drops a tile from the bar once the tile is gone, by whatever took it out', async () => {
+    renderChanges()
+    fireEvent.click(screen.getByRole('button', { name: ATTACH_A_TILE }))
+    fireEvent.click(screen.getByRole('region', { name: TABLE_LABEL }))
+    expect(await screen.findByTestId('attached-tiles')).toHaveTextContent(TABLE_LABEL)
+    fireEvent.click(within(await openMenu(TABLE_LABEL)).getByRole('menuitem', { name: /Remove/ }))
+    await screen.findByRole('region', { name: DRAFT })
+    await waitFor(() => expect(screen.queryByTestId('attached-tiles')).toBeNull())
+    expect(screen.getByTestId('surface-attached')).toBeEmptyDOMElement()
   })
 })
 

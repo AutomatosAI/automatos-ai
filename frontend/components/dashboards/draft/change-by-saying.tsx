@@ -22,13 +22,13 @@
  * Anyone who is not a manager gets the shown version and nothing else. `renderShown` draws the shown version with the
  * tile context it is given (the open page's surface, or its "nothing shown yet").
  */
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { DashboardSurface } from '@/components/dashboards/tiles/dashboard-surface'
 import { DraftingTiles } from '@/components/dashboards/tiles/drafting-tiles'
 import type { TileContextValue } from '@/components/dashboards/tiles/tile-context'
 import { useUnloadGuard } from '@/components/shared/page/draft/leave-listeners'
-import { isTile } from '@/lib/dashboards/document'
+import { componentOf, isTile } from '@/lib/dashboards/document'
 import { DRAFT_BAND, SAVE_VERSION } from '@/lib/dashboards/labels'
 import {
   DISCARD_CHANGES_LINE,
@@ -37,6 +37,7 @@ import {
   keptChanges,
 } from '@/lib/dashboards/labels-tell-auto'
 import type { DashboardAnswer, DashboardData, PageMessage } from '@/lib/dashboards/types'
+import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import { barView, drawnMessages, type BarView } from './bar-view'
 import { DockBand } from './dock-band'
@@ -146,7 +147,19 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
   const figures = useDraftFigures(held?.draft.document ?? null, answer.dashboard.id)
   const heldDocument = held?.draft.document ?? null
   const { open, card } = sentences
-  const view = useMemo(() => barView({ shown: answer.document, held: heldDocument, open, card }), [answer.document, heldDocument, open, card])
+  // The shown version laid out by width, as the editor lays it out: taking rows apart is never a change the bar counts.
+  const shown = useMemo(() => (answer.document === null ? null : flattenRows(answer.document).message), [answer.document])
+  const view = useMemo(() => barView({ shown, held: heldDocument, open, card }), [shown, heldDocument, open, card])
+  // Opening the editor ends "Attach a tile": the editor's frames have their own "Ask Auto".
+  const changingByHand = editing !== null
+  const { setPicking, retain } = attached
+  useEffect(() => {
+    if (changingByHand) setPicking(false)
+  }, [changingByHand, setPicking])
+  // A tile attached lasts as long as the tile does, however it goes: the tile's menu, its frame, Auto's answer, Undo.
+  useEffect(() => {
+    if (document !== null) retain((id) => componentOf(document, id) !== undefined)
+  }, [document, retain])
   const value = useBarTile(tile, tell, view)
   const apps = useConnectedSources().data ?? []
   return (

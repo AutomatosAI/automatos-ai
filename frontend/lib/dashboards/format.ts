@@ -58,6 +58,8 @@ const DAY_KEY_LOCALE = 'en-CA'
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 /** A day and a time of day, with or without seconds, fractions and a zone. */
 const DATE_AND_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/
+/** A day and a time with no zone: the platform's times are UTC, so it is read as UTC, not as the reader's local time. */
+const NO_ZONE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/
 /** A day with no time is the same day everywhere: read and written in UTC, so it never moves a day. */
 export const DAY_ZONE = 'UTC'
 const DATE_STYLES: ReadonlySet<string> = new Set(['date', 'datetime'])
@@ -116,8 +118,13 @@ function timeOfDay(date: Date, options: WritingOptions): string {
     .format(date)
 }
 
+/** The year a moment falls in, in `timeZone`: the zone the day is written in. */
+function yearIn(date: Date, timeZone: string | undefined): string {
+  return new Intl.DateTimeFormat(DAY_KEY_LOCALE, { timeZone, year: 'numeric' }).format(date)
+}
+
 function calendarDay(date: Date, now: Date, options: WritingOptions): string {
-  const sameYear = date.getUTCFullYear() === now.getUTCFullYear()
+  const sameYear = yearIn(date, options.timeZone) === yearIn(now, options.timeZone)
   return new Intl.DateTimeFormat(options.locale, {
     timeZone: options.timeZone,
     day: 'numeric',
@@ -127,7 +134,7 @@ function calendarDay(date: Date, now: Date, options: WritingOptions): string {
 }
 
 function readTime(iso: string): Date | null {
-  const date = new Date(iso)
+  const date = new Date(NO_ZONE.test(iso) ? `${iso.replace(' ', 'T')}Z` : iso)
   return Number.isNaN(date.getTime()) ? null : date
 }
 
@@ -155,7 +162,7 @@ export function dateValue(value: unknown, withTime: boolean, options: WritingOpt
   const now = options.now ?? new Date()
   if (readsAsDay(value)) return dayWords(value, now, { ...options, timeZone: DAY_ZONE })
   if (!readsAsMoment(value)) return asWritten(value)
-  const date = new Date(value)
+  const date = readTime(value) as Date
   const day = calendarDay(date, now, options)
   return withTime ? dayAndTime(day, timeOfDay(date, options)) : day
 }

@@ -160,10 +160,11 @@ function rowWidths(rows: readonly PageComponent[]): ReadonlyMap<string, PartWidt
   )
 }
 
-/** A part with its new children (a place) and its row's width (a part of a row), keeping a width it had. */
+/** A part with its new children (a place) and its row's width (a part of a row), keeping a width it had. A `Stack` takes
+ * no width, so one in a row is left as it is. */
 function rewritten(component: PageComponent, children: readonly string[] | undefined, width: PartWidth | undefined): PageComponent {
   const placedIn = children === undefined ? component : withChildren(component, children)
-  return width === undefined || isPartWidth(placedIn.width) ? placedIn : { ...placedIn, width }
+  return width === undefined || isPartWidth(placedIn.width) || !TAKES_A_WIDTH.has(placedIn.component) ? placedIn : { ...placedIn, width }
 }
 
 /** One pass: every row directly under the root or a section taken apart where it fits. */

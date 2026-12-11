@@ -164,6 +164,20 @@ describe('flattenRows', () => {
     expect(four.map((item) => part(edited.message, item.id).width)).toEqual(['half', 'quarter', 'quarter', 'quarter'])
   })
 
+  it('gives no width to a Stack in a row, which takes none, and leaves the row’s other part its width', () => {
+    const message = pageOf([
+      { id: 'root', component: 'Stack', children: ['row'] },
+      { id: 'row', component: 'Columns', children: ['inner', 'note'] },
+      { id: 'inner', component: 'Stack', children: ['words'] },
+      { id: 'words', component: 'Text', text: 'Words.' },
+      { id: 'note', component: 'Text', text: 'Beside.' },
+    ])
+    const edited = flattenRows(message)
+    expect(children(edited.message, 'root')).toEqual(['inner', 'note'])
+    expect('width' in part(edited.message, 'inner')).toBe(false)
+    expect(part(edited.message, 'note').width).toBe('half')
+  })
+
   it('takes apart a row inside a section', () => {
     const edited = flattenRows(GROUPED_DOCUMENT)
     expect(edited.refused).toBeNull()

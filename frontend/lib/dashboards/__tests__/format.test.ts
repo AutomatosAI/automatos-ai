@@ -113,3 +113,28 @@ describe('formatValue with a date style', () => {
     expect(formatValue(null, { style: 'date' }, { ...GB, now })).toBe('')
   })
 })
+
+describe('a time with no zone', () => {
+  const now = new Date('2026-12-10T12:00:00Z')
+  const LISBON_SUMMER = { locale: 'en-GB', timeZone: 'Europe/Lisbon' }
+  const AHEAD = { locale: 'en-GB', timeZone: 'Pacific/Auckland', now }
+
+  it('is read as UTC, not as the browser’s local time, by the date styles and the list time alike', () => {
+    expect(formatValue('2026-07-07T09:00:00', { style: 'datetime' }, { ...LISBON_SUMMER, now })).toBe('7 Jul, 10:00')
+    expect(formatValue('2026-07-07 09:00', { style: 'datetime' }, { ...LISBON_SUMMER, now })).toBe('7 Jul, 10:00')
+    expect(timeAt('2026-12-09T09:15:00', now, GB)).toBe('yesterday at 09:15')
+    expect(relativeTime('2026-12-10T11:58:00', now, GB)).toBe('2 min ago')
+  })
+
+  it('reads one with a zone as that zone', () => {
+    expect(formatValue('2026-07-07T09:00:00+02:00', { style: 'datetime' }, { ...GB, now })).toBe('7 Jul, 07:00')
+  })
+
+  it('decides this year in the zone the day is written in (the New Year edge)', () => {
+    // 31 Dec 23:30 UTC is already 1 Jan 2027 in Auckland, and "now" is 1 Jan 2027 there too: the same year, no year shown.
+    const edge = new Date('2026-12-31T23:30:00Z')
+    expect(dayWords('2026-12-31T23:30:00Z', edge, AHEAD)).toBe('1 Jan')
+    // Earlier that day in Auckland it is still 2026 there: another year from "now", so the year is shown.
+    expect(dayWords('2026-12-30T10:00:00Z', edge, AHEAD)).toBe('30 Dec 2026')
+  })
+})

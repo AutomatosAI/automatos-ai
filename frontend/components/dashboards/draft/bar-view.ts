@@ -6,9 +6,14 @@
  * - While Auto works: the attached tiles are "Changing"; with none attached the whole surface is (`wholeChanging`).
  * - An open change: its tiles against the document before its sentence (changed, new, leaving).
  * - Kept changes: the document before the open change (or the one held, when none is open) against the shown version.
+ *
+ * Rows taken apart are never a change: `shown` is given laid out by width (`flattenRows`, as the editor lays it out),
+ * and the document it is compared with is laid out the same way here, so a dashboard still in rows (an older one, or a
+ * draft Auto made from one) is read as the same parts.
  */
 import type { TileMark } from '@/components/dashboards/tiles/tile-context'
 import type { PageMessage } from '@/lib/dashboards/types'
+import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import type { Exchange } from './exchanges'
 import {
@@ -24,7 +29,7 @@ import {
 } from './part-diff'
 
 export interface BarState {
-  /** The shown version (or null: a new dashboard has none). */
+  /** The shown version laid out by width (or null: a new dashboard has none). */
   readonly shown: PageMessage | null
   /** The document held for this dashboard, or null. */
   readonly held: PageMessage | null
@@ -54,7 +59,7 @@ export function barView({ shown, held, open, card }: BarState): BarView {
   const working = card !== null && card.fate === 'working'
   const openDiff = open === null ? NO_DIFF : partDiff(open.beforeDocument, held)
   const keptDocument = open === null ? held : open.beforeDocument
-  const keptDiff = keptDocument === null ? NO_DIFF : partDiff(shown, keptDocument)
+  const keptDiff = keptDocument === null ? NO_DIFF : partDiff(shown, flattenRows(keptDocument).message)
   const changing = working && card !== null ? changingMarks(card.tileIds) : new Map<string, TileMark>()
   return {
     marks: mergeMarks(changing, mergeMarks(openMarks(openDiff), keptMarks(keptDiff))),

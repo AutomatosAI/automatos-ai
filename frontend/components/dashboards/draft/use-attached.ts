@@ -15,6 +15,8 @@ export interface Attached {
   /** Detaches the last one attached; false when none was. */
   readonly detachLast: () => boolean
   readonly clear: () => void
+  /** Keeps only the attached tiles `keep` says are still there. */
+  readonly retain: (keep: (id: string) => boolean) => void
   readonly setPicking: (picking: boolean) => void
 }
 
@@ -32,5 +34,7 @@ export function useAttached(): Attached {
     return true
   }
   const clear = useCallback(() => setIds([]), [])
-  return { ids, picking, attach, detach, detachLast, clear, setPicking }
+  // The same list when none goes, so a pass that drops nothing draws nothing again.
+  const retain = useCallback((keep: (id: string) => boolean) => setIds((now) => (now.every(keep) ? now : now.filter(keep))), [])
+  return { ids, picking, attach, detach, detachLast, clear, retain, setPicking }
 }
