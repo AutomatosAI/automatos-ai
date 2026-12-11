@@ -4,6 +4,9 @@
   ``{key, title, described_as, apps, ready, document}``, its apps ``{app, label, connected}``.
 * ``agents_week`` needs no app, is ready, and carries a document built only from core's named reads that passes
   the page check, the feeds' check and the workspace's check for a manager; it draws real figures as a draft.
+* (G9) Its fourth figure is "Deliverables", with its change "on last week" (up is good), and a "Latest
+  deliverables" table of five sits under the chart; each new binding points at a declared feed of
+  ``deliverables.recent`` and at a place that feed's shape fills.
 * The others carry no document; ``ready`` is true only when every app they need is connected. An app is named as
   the connection rows and the action cache name it (upper case); its label is the app cache's when it has one.
 * Titles and sentences are a person's words, with no dash between clauses.
@@ -14,14 +17,17 @@ from __future__ import annotations
 
 import pytest
 
-from api import kpi_api
+from api import deliverables, kpi_api
 from config import config
 from services.a2ui_pages.catalogue import DASHBOARD
 from services.a2ui_pages.document import checked_page, feeds_of
 from services.dashboards.checks import checked_document
 from services.dashboards.feeds.definition import KIND_AUTOMATOS, checked_feeds
 from services.dashboards.feeds.reads import NAMED_READS
-from services.dashboards.starters import STARTERS, StarterApp, agents_week_document, starter_answer
+from services.dashboards.starters import (
+    DELIVERABLES_CHANGE, DELIVERABLES_LATEST, DELIVERABLES_MADE, STARTERS, StarterApp, agents_week_document,
+    starter_answer,
+)
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_dashboards as d
 from tests import helpers_prd300_feeds as f
@@ -35,6 +41,18 @@ PERFORMANCE = {"agents": [{"agent_id": 1, "name": "Ada", "success_rate": 0.9, "t
                           {"agent_id": 2, "name": "Bo", "success_rate": 1.0, "tasks_completed": 2,
                            "avg_completion_seconds": 20.0}],
                "total_agents": 2, "period": "7d"}
+MADE = {"id": "00000000-0000-0000-0000-0000000000d1", "title": "Weekly report", "artifact_type": "report",
+        "agent_name": "Ada", "source_type": "task", "created_at": "2026-12-10T09:00:00+00:00",
+        "file_path": "outputs/weekly.md", "summary": "Not for a tile"}
+# What a shape of each kind gives (PRD §5.6): the places under a feed's /data a binding may point at.
+FILLS = {"value": {"value"}, "table": {"rows", "total"}}
+
+
+def _list_answer(**kw):
+    """The Deliverables list route's answer: four this week, the newest first; one the week before."""
+    if kw["date_to"] is None:
+        return {"success": True, "deliverables": [MADE], "total": 4, "limit": kw["limit"], "offset": 0}
+    return {"success": True, "deliverables": [], "total": 1, "limit": kw["limit"], "offset": 0}
 
 
 @pytest.fixture
@@ -116,9 +134,48 @@ def test_agents_week_reads_only_cores_numbers_and_passes_every_check(db, ws):
     assert agents_week_document() == document and agents_week_document() is not document
 
 
+def _component(document, component_id):
+    return next(item for item in document["createSurface"]["components"] if item["id"] == component_id)
+
+
+def _fed_place(document, path):
+    """The feed a binding points at and the place under its data, held to a declared feed of the document."""
+    _, root, key, data, place = path.split("/")
+    assert (root, data) == ("feeds", "data") and key in feeds_of(document)
+    return key, place
+
+
+def test_agents_week_shows_the_deliverables_figure_and_the_latest_five(db, ws):
+    document = agents_week_document()
+    feeds = feeds_of(document)
+    figure, latest = _component(document, "deliverables"), _component(document, "latest")
+    components = document["createSurface"]["components"]
+
+    assert _component(document, "figures")["children"] == ["done", "agents", "board", "deliverables"]
+    assert _component(document, "root")["children"][-2:] == ["by_agent", "latest"]
+    assert (figure["component"], figure["label"], figure["changeLabel"], figure["good"]) == (
+        "Stat", "Deliverables", "on last week", "up")
+    assert (latest["component"], latest["label"], latest["limit"]) == ("Table", "Latest deliverables", 5)
+    assert [column["label"] for column in latest["columns"]] == ["Title", "Kind", "Agent", "Made"]
+    for key in (DELIVERABLES_MADE, DELIVERABLES_CHANGE, DELIVERABLES_LATEST):
+        assert feeds[key]["source"] == {"kind": "automatos", "read": "deliverables.recent", "params": {"period": "7d"}}
+    bindings = ((figure["value"]["@path"], figure["feed"]), (figure["change"]["@path"], None),
+                (latest["rows"]["@path"], latest["feed"]))
+    for path, own_feed in bindings:
+        key, place = _fed_place(document, path)
+        assert place in FILLS[feeds[key]["shape"]["kind"]] and own_feed in (None, key)
+    assert feeds[DELIVERABLES_MADE]["shape"] == {"kind": "value", "field": "/total"}
+    assert feeds[DELIVERABLES_CHANGE]["shape"] == {"kind": "value", "field": "/change"}
+    assert [column["key"] for column in latest["columns"]] == [
+        column["key"] for column in feeds[DELIVERABLES_LATEST]["shape"]["columns"]]
+    assert feeds[DELIVERABLES_LATEST]["shape"]["rows"] == "/latest"
+    assert len(components) == 9 and len(feeds) == 7
+
+
 def test_agents_week_draws_its_figures_as_a_draft(db, ws, manager, monkeypatch):
     monkeypatch.setattr(kpi_api, "get_agent_performance", lambda **_kw: PERFORMANCE)
     monkeypatch.setattr("api.activity.get_board_stats", lambda **_kw: {"total_tasks": 6})
+    monkeypatch.setattr(deliverables, "list_deliverables", _list_answer)
     document = manager.get(STARTERS_URL).json()["starters"][0]["document"]
 
     answer = manager.post(d.DASHBOARDS + "/draft", json={"document": document})
@@ -127,10 +184,15 @@ def test_agents_week_draws_its_figures_as_a_draft(db, ws, manager, monkeypatch):
     (message,) = answer.json()["messages"]
     states = message["createSurface"]["dataModel"]["feeds"]
     assert {key: state["status"] for key, state in states.items()} == {
-        "tasks_done": "ok", "agents_working": "ok", "board_tasks": "ok", "done_by_agent": "ok"}
+        "tasks_done": "ok", "agents_working": "ok", "board_tasks": "ok", "done_by_agent": "ok",
+        "deliverables_made": "ok", "deliverables_change": "ok", "deliverables_latest": "ok"}
     assert (states["tasks_done"]["data"], states["agents_working"]["data"]) == ({"value": 7}, {"value": 2})
     assert states["board_tasks"]["data"] == {"value": 6}
     assert states["done_by_agent"]["data"] == {"points": [{"x": "Ada", "y": 5}, {"x": "Bo", "y": 2}]}
+    assert (states["deliverables_made"]["data"], states["deliverables_change"]["data"]) == ({"value": 4}, {"value": 3})
+    assert states["deliverables_latest"]["data"] == {
+        "rows": [{"title": "Weekly report", "kind": "report", "agent": "Ada", "made": "2026-12-10T09:00:00+00:00"}],
+        "total": 1}
 
 
 @pytest.mark.parametrize("role", ["editor", "viewer"])
