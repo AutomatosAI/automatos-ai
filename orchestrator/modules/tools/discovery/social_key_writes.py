@@ -12,7 +12,7 @@ waits for a person. A key's Socials writes never render, approve, schedule or pu
   default is true; for a key it is false), and so are ``voice``, ``footage`` and ``music`` (``RENDER_SETTINGS``:
   what a render spends on a connected app), and channel targets (``channels``; ``targets``): where a post
   publishes is a person's choice. ``chart_report`` fills a post with a report's figures, so it is refused by
-  name to a key that does not also hold ``reports:read``.
+  name to a key that does not also hold ``agent_reports:read``.
 - **platform_update_social_post changes a post only in draft, needs_approval or changes_requested**
   (``KEY_EDITS``); one approved, scheduled, missed, failed or anywhere else is refused with a sentence (a
   person changes it in Studio). Its render, render settings, channel targets and report charts are refused
@@ -55,7 +55,7 @@ NO_CHANNELS = ("{field} is not something a server key sets: where a post publish
 NO_RENDER_SETTING = ("{field} is not something a server key sets: a post's voice, footage and music are chosen "
                      "by a person in Studio, where it renders. Nothing was saved.")
 NO_CHART = ("chart_report fills a post with a report's figures, and this key does not read reports "
-            "(reports:read). Nothing was saved.")
+            "(agent_reports:read). Nothing was saved.")
 NOT_EDITABLE = ("A server key changes a post only while it is a draft, waits for approval or was sent back; this "
                 "one is {status}, so a person changes it in Studio. Nothing was changed.")
 
@@ -85,7 +85,7 @@ def _set(params: Mapping[str, Any], field: str) -> bool:
 def _field_refused(params: Mapping[str, Any]) -> Optional[str]:
     """Why a key's create or update is refused for what it sends: a render, a channel target, a render
     setting, or a report chart the key does not read; None otherwise."""
-    from core.auth.scopes import REPORTS_READ
+    from core.auth.scopes import AGENT_REPORTS_READ
     from core.security.surface import key_reads
 
     if params.get(RENDER) not in (None, False):
@@ -96,7 +96,7 @@ def _field_refused(params: Mapping[str, Any]) -> Optional[str]:
     setting = next((field for field in RENDER_SETTINGS if _set(params, field)), None)
     if setting:
         return NO_RENDER_SETTING.format(field=setting)
-    return NO_CHART if _set(params, CHART_REPORT) and not key_reads(REPORTS_READ) else None
+    return NO_CHART if _set(params, CHART_REPORT) and not key_reads(AGENT_REPORTS_READ) else None
 
 
 def _status_refused(db: Session, workspace_id: Any, params: Mapping[str, Any]) -> Optional[str]:
