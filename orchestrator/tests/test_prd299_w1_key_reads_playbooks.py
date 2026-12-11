@@ -138,9 +138,21 @@ def test_another_workspaces_playbook_and_runs_are_never_read(shelf):
                          ("platform_get_playbook", {"playbook_name": "Elsewhere offers"}),
                          ("platform_get_playbook_execution", {"execution_id": shelf["elsewhere"]["done"]}),
                          ("platform_get_playbook_execution", {"playbook_id": shelf["elsewhere"]["playbook"]})):
-        reply = call_tool(shelf["client"], shelf["key"], name, params)
-        assert "Elsewhere" not in tool_text(reply) and PRIVATE not in tool_text(reply), (name, params)
-        assert shelf["elsewhere"]["done"] not in tool_text(reply)
+        said = tool_text(call_tool(shelf["client"], shelf["key"], name, params))
+        assert "Elsewhere" not in said and PRIVATE not in said, (name, params)
+        # Their run's id comes back only where the key itself sent it.
+        assert "execution_id" in params or shelf["elsewhere"]["done"] not in said, (name, params)
+
+
+def test_another_workspaces_run_answers_as_a_run_that_does_not_exist(shelf):
+    """Word for word, apart from the id the key sent: the answer does not say the run is anyone's."""
+    def answer(execution_id):
+        reply = call_tool(shelf["client"], shelf["key"], "platform_get_playbook_execution",
+                          {"execution_id": execution_id})
+        return reply["isError"], tool_text(reply).replace(execution_id, "<the id sent>")
+
+    theirs, no_such_run = answer(shelf["elsewhere"]["done"]), answer("exec-prd299-0000000000")
+    assert theirs == no_such_run and theirs[0] is True
 
 
 def test_a_key_reads_a_runs_results_and_its_card_only_with_tasks_read(shelf):
