@@ -1,5 +1,5 @@
 {
-  "route_count": 1153,
+  "route_count": 1157,
   "routes": [
     {
       "method": "GET",
@@ -1155,11 +1155,19 @@
     },
     {
       "method": "POST",
+      "path": "/api/dashboards/draft"
+    },
+    {
+      "method": "POST",
       "path": "/api/dashboards/feeds/try"
     },
     {
       "method": "GET",
       "path": "/api/dashboards/sources"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/starters"
     },
     {
       "method": "DELETE",
@@ -1194,12 +1202,20 @@
       "path": "/api/dashboards/{dashboard_id}/versions"
     },
     {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/versions/{version_id}"
+    },
+    {
       "method": "POST",
       "path": "/api/dashboards/{dashboard_id}/versions/{version_id}/approve"
     },
     {
       "method": "POST",
       "path": "/api/dashboards/{dashboard_id}/versions/{version_id}/refuse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/versions/{version_id}/restore"
     },
     {
       "method": "GET",

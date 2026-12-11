@@ -53,6 +53,7 @@ def reset(row: DashboardFeedValue, digest: str, now: datetime) -> None:
     row.error = None
     row.fetched_at = None
     row.duration_ms = None
+    row.tried_at = None
     row.failures = 0
     row.next_run_at = now
 
@@ -61,7 +62,8 @@ def new_row(workspace_id: Any, dashboard_id: Any, feed: Feed, now: datetime) -> 
     """A new row for a tool feed: pending, no data, due at once."""
     return DashboardFeedValue(dashboard_id=dashboard_id, feed_key=feed.key, workspace_id=workspace_id,
                               definition_digest=feed.digest, status=STATUS_PENDING, data=None, error=None,
-                              fetched_at=None, duration_ms=None, failures=0, next_run_at=now)
+                              fetched_at=None, duration_ms=None, tried_at=None, failures=0,
+                              next_run_at=now)
 
 
 def follow_shown(db: Session, workspace_id: Any, dashboard_id: Any, feeds: Sequence[Feed],
