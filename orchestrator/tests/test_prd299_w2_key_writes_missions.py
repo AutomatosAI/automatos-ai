@@ -262,9 +262,14 @@ def test_an_agent_with_no_person_behind_it_cannot_approve_a_keys_plan(desk):
 
 def test_a_key_never_approves_a_plan(desk):
     run = seed_mission(desk["new_session"], desk["ws"], "awaiting_approval")
+    from services.mcp_server.caller import UNKNOWN_TOOL
+
     for name in ("platform_approve_mission", "platform_reject_mission"):
-        reply = call_tool(desk["client"], desk["key"], name, {"mission_id": run})
-        assert (reply["isError"], tool_text(reply)) == (True, SERVER_KEY_REFUSAL), name
+        # Offered to no key: by its own name the route has no such tool, and run_action refuses it.
+        by_name = call_tool(desk["client"], desk["key"], name, {"mission_id": run})
+        assert (by_name["isError"], tool_text(by_name)) == (True, UNKNOWN_TOOL), name
+        via_run = call_tool(desk["client"], desk["key"], "run_action", {"action": name, "params": {"mission_id": run}})
+        assert (via_run["isError"], tool_text(via_run)) == (True, SERVER_KEY_REFUSAL), name
     assert mission_row(desk["new_session"], run).state == "awaiting_approval"
 
 

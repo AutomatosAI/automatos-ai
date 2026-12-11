@@ -177,11 +177,32 @@ def _document_row(new_session, ident):
     return _row(new_session, DOCUMENT_ROW, ident)
 
 
+COUNTS = {
+    ("documents", "filename"): text("SELECT count(*) FROM documents WHERE filename = :said "
+                                    "AND workspace_id = CAST(:w AS uuid)"),
+    ("document_templates", "name"): text("SELECT count(*) FROM document_templates WHERE name = :said "
+                                         "AND workspace_id = CAST(:w AS uuid)"),
+}
+
+
+def _count(new_session, table, column, said, ws):
+    """How many rows of ``table`` in workspace ``ws`` hold ``said`` in ``column``."""
+    s = new_session()
+    try:
+        return s.execute(COUNTS[(table, column)], {"said": said, "w": ws}).scalar()
+    finally:
+        s.close()
+
+
 # ── upload ──────────────────────────────────────────────────────────────────
 
 def test_a_key_uploads_a_document_recorded_as_its_own_and_left_unlimited(new_session, stage):
-    answer = _call(stage, "platform_upload_document", {
+    # A team and a maker are no fields of the action: a call that sends them is refused whole.
+    said = _refused(stage, "platform_upload_document", {
         "filename": "hours.md", "content": NEW_TEXT, "team_access": ["finance"], "created_by": "owner"})
+    assert "team_access" in said and "created_by" in said and stage.ingestion.processed == []
+    assert _count(new_session, "documents", "filename", "hours.md", stage.ws) == 0
+    answer = _call(stage, "platform_upload_document", {"filename": "hours.md", "content": NEW_TEXT})
     row = _document_row(new_session, answer["document_id"])
     assert str(row["workspace_id"]) == stage.ws and row["filename"] == "hours.md"
     assert (row["created_by"], row["created_by_user_id"]) == (stage.principal, None)
@@ -472,9 +493,13 @@ def _template_row(new_session, ident):
 
 
 def test_a_key_makes_a_template_recorded_as_its_own(new_session, stage):
-    answer = _call(stage, "platform_create_template", {
-        "name": "Key Quote", "format": "pdf", "blocks": {"version": 1, "blocks": [HEADING, URL_IMAGE]},
-        "tags": ["sales", "made-by:auto"], "created_by": "owner", "template_content": "<p>x</p>"})
+    made = {"name": "Key Quote", "format": "pdf", "blocks": {"version": 1, "blocks": [HEADING, URL_IMAGE]},
+            "tags": ["sales", "made-by:auto"]}
+    # A maker and raw content are no fields of the action: a call that sends them is refused whole.
+    said = _refused(stage, "platform_create_template", {**made, "created_by": "owner", "template_content": "<p>x</p>"})
+    assert "created_by" in said and "template_content" in said
+    assert _count(new_session, "document_templates", "name", "Key Quote", stage.ws) == 0
+    answer = _call(stage, "platform_create_template", made)
     row = _template_row(new_session, answer["template_id"])
     assert str(row["workspace_id"]) == stage.ws and row["created_by"] == stage.principal
     assert row["tags"] == ["sales", f"made-by:{stage.principal}"]
@@ -500,8 +525,12 @@ def test_a_keys_template_shows_no_image_read_from_the_workspaces_files(new_sessi
 
 
 def test_a_key_changes_its_workspaces_template_and_never_another_workspaces(new_session, stage):
-    changed = _call(stage, "platform_update_template", {"template_id": str(stage.ids["quote"]), "name": "Quote 2027",
+    quote = str(stage.ids["quote"])
+    # A maker is no field of the action: a call that sends one is refused whole, and the template stays.
+    said = _refused(stage, "platform_update_template", {"template_id": quote, "name": "Quote 2027",
                                                         "created_by": "sdk:other"})
+    assert "created_by" in said and _template_row(new_session, stage.ids["quote"])["name"] == "Quote"
+    changed = _call(stage, "platform_update_template", {"template_id": quote, "name": "Quote 2027"})
     assert changed["name"] == "Quote 2027"
     row = _template_row(new_session, stage.ids["quote"])
     assert (row["name"], row["created_by"]) == ("Quote 2027", "owner")  # the maker stays the template's own
