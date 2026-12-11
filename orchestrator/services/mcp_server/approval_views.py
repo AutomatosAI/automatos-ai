@@ -78,10 +78,12 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
 
 
 def _decided_at(grant: Any, status: str) -> Optional[str]:
+    """When a person decided: a yes's time (an answered question records only when it was answered), else
+    when the card was closed; None while it waits."""
     if status == PENDING:
         return None
     if status == APPROVED:
-        return _iso(grant.granted_at)
+        return _iso(grant.granted_at or grant.answered_at)
     return _iso(grant.revoked_at)
 
 
