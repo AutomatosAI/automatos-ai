@@ -240,8 +240,8 @@ def test_a_bound_is_said_in_its_refusal():
 
 
 def test_create_task_false_is_no_ticket_and_the_message_goes(office, new_session):
-    answer = _ok(office, {"message": "Stock is low.", "create_task": False})
-    assert answer["success"] is True and _tickets(new_session, office.ws) == []
+    answer = _ok(office, {"message": "Stock is low.", "create_task": False})  # the route says a success by isError
+    assert answer["notice_id"] and _tickets(new_session, office.ws) == []
 
 
 def _earlier_bells(new_session, ws, key, count, ago):
@@ -259,7 +259,7 @@ def test_a_key_sends_at_most_its_cap_in_an_hour(office, new_session):
     _earlier_bells(new_session, office.ws, office.principal, NOTICES_PER_KEY_PER_HOUR - 1, timedelta(minutes=20))
     _earlier_bells(new_session, office.ws, office.principal, 3, timedelta(hours=2))  # outside the hour
     _earlier_bells(new_session, office.ws, "sdk:another-key", 4, timedelta(minutes=5))  # another key's
-    assert _ok(office, {"message": "The last one this hour.", "channel": "telegram"})["success"] is True
+    assert _ok(office, {"message": "The last one this hour.", "channel": "telegram"})["channel_delivered"] is True
     reply = _run(office, {"message": "One too many.", "channel": "telegram"})
     assert reply["isError"] is True and OVER_THE_CAP in tool_text(reply)
     assert [sent[2].endswith("The last one this hour.") for sent in office.sends.sent] == [True]

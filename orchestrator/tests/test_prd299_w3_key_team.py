@@ -193,7 +193,7 @@ def test_the_asking_key_reads_the_members_name_back_only_with_team_read(team):
 
 def test_a_removal_the_rule_refuses_is_answered_in_its_sentence_and_nobody_is_asked(team):
     key = mint_server_key(team.new_session, team.ws, WRITE)["key"]
-    cases = ((MEMBER_ID_REQUIRED, {}),
+    cases = ((MEMBER_ID_REQUIRED, {"member_id": None}),  # sent as null: left out, the executor refuses it first
              (NOT_A_NUMBER.format(said="ed"), {"member_id": "ed"}),
              (OWNER_NOT_REMOVABLE, {"member_id": team.ids["owner"]}),
              (MEMBER_NOT_FOUND, {"member_id": team.ids["elsewhere"]}),
@@ -203,6 +203,14 @@ def test_a_removal_the_rule_refuses_is_answered_in_its_sentence_and_nobody_is_as
         assert (reply["isError"], tool_text(reply)) == (True, sentence), params
     assert _count(team.new_session, GRANTS, w=team.ws) == 0
     assert _active(team, team.ids["elsewhere"]) is True
+
+
+def test_a_removal_that_names_no_member_is_refused_by_the_executor_and_nobody_is_asked(team):
+    """A call that leaves a required parameter out is refused by the executor, naming it, before the key's rule."""
+    key = mint_server_key(team.new_session, team.ws, WRITE)["key"]
+    reply = _run(team, key, REMOVE, {})
+    assert reply["isError"] is True and "Missing required params" in tool_text(reply)
+    assert "member_id" in tool_text(reply) and _count(team.new_session, GRANTS, w=team.ws) == 0
 
 
 def test_a_member_id_that_is_not_a_whole_number_is_refused_before_anybody_is_asked(team):

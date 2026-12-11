@@ -312,10 +312,14 @@ def test_granted_the_call_reaches_the_worker_once_with_the_approved_parameters(v
     assert again != approval_id and _grants(volume) == 2 and len(volume.calls) == 1
 
 
-@pytest.mark.parametrize("action", [WRITE_FILE, HTML_TO_PNG])
-def test_a_file_the_key_writes_or_draws_is_a_deliverable_made_by_the_key(volume, action):
-    scope, params, _request = CALLS[action]
-    key = _key(volume, scope)
+# A file that is a Deliverable by its type. A markdown file is a report by its extension, and a report is kept by
+# the reports service, never registered as a Deliverable (``services.deliverable_service.register``), for any writer.
+A_DOCUMENT = {"path": "notes/plan.txt", "content": "The plan"}
+
+
+@pytest.mark.parametrize("action,params", [(WRITE_FILE, A_DOCUMENT), (HTML_TO_PNG, CALLS[HTML_TO_PNG][1])])
+def test_a_file_the_key_writes_or_draws_is_a_deliverable_made_by_the_key(volume, action, params):
+    key = _key(volume, CALLS[action][0])
     _grant_it(volume, _waits(volume, key, action, params))
     assert _deliverables(volume) == [("api_key", key.principal, None)]
 

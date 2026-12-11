@@ -142,7 +142,8 @@ class _Manager(SandboxManager):
 def _run_sql(new_session, sql, **params):
     s = new_session()
     try:
-        value = s.execute(text(sql), params).scalar()
+        result = s.execute(text(sql), params)
+        value = result.scalar() if result.returns_rows else None  # a DELETE gives no rows to read
         s.commit()
         return value
     finally:
