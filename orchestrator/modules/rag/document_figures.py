@@ -1,7 +1,7 @@
-"""Document figures for the context pages: documents processed per hour and
-completed documents by file type.
+"""Document figures for the context pages: documents processed per hour,
+completed documents by file type and the recent RAG queries.
 
-Each figure counts one workspace's documents. A workspace of None is the
+Each figure counts one workspace's documents (and queries). A workspace of None is the
 platform admin's view across every workspace, as the stats figure beside them.
 """
 from __future__ import annotations
@@ -39,6 +39,22 @@ _BY_TYPE_SQL = text("""
         AND (CAST(:workspace_id AS uuid) IS NULL OR workspace_id = CAST(:workspace_id AS uuid))
     GROUP BY file_type
     ORDER BY count DESC
+""")
+
+
+_RECENT_QUERIES_SQL = text("""
+    SELECT
+        id,
+        query,
+        results_count,
+        execution_time_ms,
+        metadata,
+        timestamp
+    FROM document_usage
+    WHERE event_type = 'rag_query' AND query IS NOT NULL
+        AND (CAST(:workspace_id AS text) IS NULL OR metadata->>'workspace_id' = CAST(:workspace_id AS text))
+    ORDER BY timestamp DESC
+    LIMIT :limit
 """)
 
 
@@ -84,6 +100,31 @@ def documents_by_file_type(db: Any, workspace_id: Optional[Any] = None) -> List[
             "source": row.file_type or "unknown",
             "count": row.count or 0,
             "chunks": row.total_chunks or 0,
+        }
+        for row in rows
+    ]
+
+
+def recent_queries(db: Any, limit: int, workspace_id: Optional[Any] = None) -> List[Dict[str, Any]]:
+    """The newest RAG queries recorded in ``document_usage``, newest first.
+
+    An unreadable table gives an empty list; the detail goes to the log.
+    """
+    params = {"limit": limit, "workspace_id": _workspace_param(workspace_id)}
+    try:
+        rows = db.execute(_RECENT_QUERIES_SQL, params).fetchall()
+    except Exception:  # noqa: BLE001 — the list shows nothing rather than failing the page
+        logger.exception("Error getting recent queries")
+        return []
+    return [
+        {
+            "id": row.id,
+            "query": row.query,
+            "type": "rag_query",
+            "resultsCount": row.results_count or 0,
+            "responseTime": row.execution_time_ms or 0,
+            "metadata": row.metadata or {},
+            "timestamp": row.timestamp.isoformat() if row.timestamp else None,
         }
         for row in rows
     ]

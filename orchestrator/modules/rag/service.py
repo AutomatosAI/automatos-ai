@@ -52,7 +52,7 @@ from modules.rag.owner_passages import owners_passages_kept
 from modules.rag.whole_documents import short_documents_whole
 from modules.rag.room_documents import keeps_a_rooms_documents
 from modules.rag.chunk_hydration import expansion_plans, fetch_chunk_texts
-from modules.rag.document_figures import documents_by_file_type, documents_per_hour
+from modules.rag.document_figures import documents_by_file_type, documents_per_hour, recent_queries
 from modules.rag.config import CONTEXT_TOKEN_BUDGET, RAG_SETTINGS_CATEGORY
 
 
@@ -1483,43 +1483,9 @@ class RAGService:
         return documents_by_file_type(db, workspace_id)
 
     def get_recent_queries(self, db, limit: int = 10, *, workspace_id) -> List[Dict]:
-        """Get the workspace's recent RAG queries from the document_usage table"""
-        try:
-            from sqlalchemy import text
-            
-            # RAG queries are tracked in document_usage with event_type='rag_query'
-            result = db.execute(text("""
-                SELECT 
-                    id,
-                    query,
-                    results_count,
-                    execution_time_ms,
-                    metadata,
-                    timestamp
-                FROM document_usage
-                WHERE event_type = 'rag_query' AND query IS NOT NULL
-                    AND metadata->>'workspace_id' = :workspace_id
-                ORDER BY timestamp DESC
-                LIMIT :limit
-            """), {"limit": limit, "workspace_id": str(workspace_id)}).fetchall()
-            
-            return [
-                {
-                    "id": row.id,
-                    "query": row.query,
-                    "type": "rag_query",
-                    "resultsCount": row.results_count or 0,
-                    "responseTime": row.execution_time_ms or 0,
-                    "metadata": row.metadata or {},
-                    "timestamp": row.timestamp.isoformat() if row.timestamp else None
-                }
-                for row in result
-            ]
-            
-        except Exception as e:
-            logger.error(f"Error getting recent queries: {e}")
-            return []
-    
+        """Recent RAG queries, for one workspace (None: every workspace)."""
+        return recent_queries(db, limit, workspace_id)
+
     async def get_context_patterns(self, db) -> List[Dict]:
         """Get RAG configurations as patterns"""
         try:

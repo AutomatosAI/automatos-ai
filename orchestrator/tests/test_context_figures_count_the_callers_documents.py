@@ -3,7 +3,7 @@
 Documents per hour and documents by file type count the workspace's documents
 (a platform admin's all-workspaces view counts every workspace, as the stats figure
 beside them does), and the recent queries are read for the workspace the request
-names, not for the shared service object.
+names, not for the shared service object (every workspace's in the admin view).
 """
 from __future__ import annotations
 
@@ -72,13 +72,14 @@ def test_documents_by_file_type_count_every_workspace_in_the_admin_view(cafes):
     assert {cafes.our_type, cafes.their_type} <= sources
 
 
-def test_recent_queries_are_read_for_the_workspace_the_request_names():
+def _recent_queries(ctx) -> dict:
+    """The statement and parameters the recent-queries route reads with."""
     import api.context as context
 
     captured = {}
 
-    def _execute(_stmt, params=None):
-        captured.update(params or {})
+    def _execute(stmt, params=None):
+        captured.update(sql=str(stmt), params=dict(params or {}))
         result = MagicMock()
         result.fetchall.return_value = []
         return result
@@ -87,7 +88,18 @@ def test_recent_queries_are_read_for_the_workspace_the_request_names():
     db.execute.side_effect = _execute
     service = _service()
     service._workspace_id = None  # the shared service object is built with no workspace
-    workspace = uuid4()
 
-    assert context.get_recent_queries(limit=5, ctx=NS(workspace_id=workspace), rag_service=service, db=db) == []
-    assert captured == {"limit": 5, "workspace_id": str(workspace)}
+    assert context.get_recent_queries(limit=5, ctx=ctx, rag_service=service, db=db) == []
+    return captured
+
+
+def test_recent_queries_are_read_for_the_workspace_the_request_names():
+    workspace = uuid4()
+    captured = _recent_queries(NS(workspace_id=workspace))
+    assert captured["params"] == {"limit": 5, "workspace_id": str(workspace)}
+
+
+def test_recent_queries_read_every_workspace_in_the_admin_view():
+    captured = _recent_queries(NS(workspace_id=uuid4(), admin_all_workspaces=True))
+    assert captured["params"] == {"limit": 5, "workspace_id": None}
+    assert "IS NULL OR metadata->>'workspace_id'" in captured["sql"]
