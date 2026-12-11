@@ -207,7 +207,7 @@ def test_a_key_uploads_a_document_recorded_as_its_own_and_left_unlimited(new_ses
     assert str(row["workspace_id"]) == stage.ws and row["filename"] == "hours.md"
     assert (row["created_by"], row["created_by_user_id"]) == (stage.principal, None)
     assert (row["team_access"], row["is_shared"]) == ([], True)
-    assert answer["success"] is True and row["content_hash"] == _hash(NEW_TEXT)
+    assert row["content_hash"] == _hash(NEW_TEXT)  # the call's success is the route's answer (_call)
 
 
 def test_the_ingestion_an_upload_starts_is_the_workspaces_own(new_session, stage):
