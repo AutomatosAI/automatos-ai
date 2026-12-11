@@ -1,41 +1,35 @@
 """Socials post handlers (PRD-251 US-116, S4.1): agents draft posts; people approve them.
 
-Thin wrappers over what the /api/socials routes run: the flows in
-``api/socials.py`` (``create_post``, ``edit_post``, ``submit_post``,
-``render_post``) and the service's workspace-scoped reads. An agent's post
-therefore passes every check a person's does (its template, voice and footage,
-its sources resolved in the workspace, the music credit), moves only by the
-status machine, and is committed by the same compare-and-set. The fields are
-the REST bodies' own, validated by the same models, plus three:
+Thin wrappers over what the /api/socials routes run: the flows in ``api/socials.py`` (``create_post``,
+``edit_post``, ``submit_post``, ``render_post``) and the service's workspace-scoped reads. An agent's post
+therefore passes every check a person's does (its template, voice and footage, its sources resolved in the
+workspace, the music credit), moves only by the status machine, and is committed by the same compare-and-set.
+The fields are the REST bodies' own, validated by the same models, plus three:
 
 * ``template``: the social template by id, or by name (its latest version);
-* ``chart_report``: a chart template's rows filled from a report of the
-  workspace (``report_charts.bind_report``, S1.7). An agent never types a
-  chart's rows or its source chip;
-* ``render``: render the post's template now: the US-104 render, within the
-  plan's render minutes. Create renders by default, update when asked.
+* ``chart_report``: a chart template's rows filled from a report of the workspace
+  (``report_charts.bind_report``, S1.7). An agent never types a chart's rows or its source chip;
+* ``render``: render the post's template now: the US-104 render, within the plan's render minutes. Create
+  renders by default, update when asked.
 
-They also take the simpler shapes the Socials skills write (copy as
-``{channel: text}``, a variable as its bare value, sources as a list of
-``{"claim", "kind", "ref"}``) and store the post's own. An update merges what
-it sends into what the post has, so an agent sends only what changes. A
-variable the template marks as a claim is one whenever it has a value (D7).
-Submit takes a ``note`` for the reviewer.
+They also take the simpler shapes the Socials skills write (copy as ``{channel: text}``, a variable as its
+bare value, sources as a list of ``{"claim", "kind", "ref"}``) and store the post's own. An update merges what
+it sends into what the post has, so an agent sends only what changes. A variable the template marks as a claim
+is one whenever it has a value (D7). Submit takes a ``note`` for the reviewer.
 
-F379 (night 11): a post is checked as its render will check it before it is saved (a template
-format sent as the post's, a template named in other words, a field the template doesn't have,
-a post to render with no template: ``social_post_checks``), and create and update answer in a
-few lines, a refused render as a failed call that says why (``social_post_results``).
+F379 (night 11): a post is checked as its render will check it before it is saved (a template format sent as
+the post's, a template named in other words, a field the template doesn't have, a post to render with no
+template: ``social_post_checks``), and create and update answer in a few lines, a refused render as a failed
+call that says why (``social_post_results``).
 
-Nothing here approves, schedules or publishes (D6, D14). PRD-251D (E6): ``planned_for`` with its
-``timezone`` is the post's planned slot, where it waits for the owner, never its schedule: checked
-before anything is saved (``social_post_checks.slot_asked``), then written alone with
-``service.set_planned_for`` and the slot route's compare-and-set, on a draft, a post waiting for
-approval or one sent back only. A person's approval schedules it there (``service.approve``).
-With Socials off for the workspace (either switch, D1), every tool refuses and reads or writes
-nothing. Each tool acts as its agent (``_agent_id`` / ``_agent_name``, minted
-by the server): ``agent:<id>`` is the actor of every ``review_log`` entry it
-causes, and a draft or an edit names the agent.
+Nothing here approves, schedules or publishes (D6, D14). PRD-251D (E6): ``planned_for`` with its ``timezone``
+is the post's planned slot, where it waits for the owner, never its schedule: checked before anything is saved
+(``social_post_checks.slot_asked``), then written alone with ``service.set_planned_for`` and the slot route's
+compare-and-set, on a draft, a post waiting for approval or one sent back only. A person's approval schedules
+it there (``service.approve``). With Socials off for the workspace (either switch, D1), every tool refuses and
+reads or writes nothing. Each tool acts as its agent (``_agent_id`` / ``_agent_name``, minted by the server):
+``agent:<id>`` is the actor of every ``review_log`` entry it causes, and a draft or an edit names the agent.
+PRD-299 Wave 3: on a server key's turn the four writes act as the key and draft only (``social_key_writes``).
 """
 
 from __future__ import annotations
@@ -48,6 +42,7 @@ from sqlalchemy.orm import Session
 
 from core.social_post_schema import LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT, PLANNED_FOR, PLANNED_ZONE
 from core.social_plan_schema import HISTORY_MAX_DAYS, HISTORY_MAX_LIMIT
+from modules.tools.discovery.social_key_writes import CREATE, SUBMIT, TOPICS, UPDATE, a_keys_social_write, the_keys_actor
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +88,9 @@ def _refusal(exc: Exception) -> Dict[str, Any]:
 
 def _agent(params: Dict[str, Any]) -> Tuple[str, str]:
     """The acting agent, as the server minted it: the review_log actor
-    ``agent:<id>``, and the name a draft or an edit shows."""
+    ``agent:<id>``, and the name a draft or an edit shows. PRD-299: on a server key's turn, the key."""
+    if keyed := the_keys_actor(params):
+        return keyed
     agent_id = params.get("_agent_id")
     name = params.get("_agent_name")
     actor = f"{AGENT_ACTOR}:{agent_id}" if agent_id else AGENT_ACTOR
@@ -448,6 +445,7 @@ async def _create_fields(db: Session, workspace_id: UUID, fields: Dict[str, Any]
     return template
 
 
+@a_keys_social_write(CREATE)  # PRD-299 W3: a key's draft only (social_key_writes)
 async def create_social_post(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """A new draft, through ``create_post``; then its planned slot when it asks for one (PRD-251D), and
     its render unless ``render`` is false or it is a text post. The answer is compact, and a refused
@@ -536,6 +534,7 @@ async def _edited(db: Session, post: Any, actor: str, agent: str, changes: Dict[
         await socials_api.edit_post(db, post, actor, changes, agent=agent)
 
 
+@a_keys_social_write(UPDATE)  # PRD-299 W3: a key's change to a post not yet approved (social_key_writes)
 async def update_social_post(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Change a post, through ``edit_post``; then move its planned slot when it asks to (PRD-251D), and
     render it again when ``render`` is true. The answer is compact, and a refused render is a failed
@@ -577,6 +576,7 @@ async def update_social_post(db: Session, workspace_id: UUID, params: Dict[str, 
     return planned_note(answer, slot)
 
 
+@a_keys_social_write(SUBMIT)  # PRD-299 W3: sent by the key, never a signer from the call (social_key_writes)
 async def submit_social_post(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """draft or changes_requested → needs_approval, through ``submit_post``; the
     note, when sent, tells the reviewer what to look at. A submit the owner's click ran is
@@ -588,7 +588,7 @@ async def submit_social_post(db: Session, workspace_id: UUID, params: Dict[str, 
     _, refusal = _open(db, workspace_id)
     if refusal:
         return refusal
-    actor = signed_by(params) or _agent(params)[0]
+    actor = _agent(params)[0] if the_keys_actor(params) else (signed_by(params) or _agent(params)[0])
     unknown = sorted(set(_fields(params)) - SUBMIT_FIELDS)
     if unknown:
         return _refused(f"platform_submit_social_post takes post_id and note; not {', '.join(unknown)}. Nothing was sent.")
@@ -727,6 +727,7 @@ def _nothing_added(refused: List[Dict[str, str]]) -> str:
     return f"Nothing was added to the bank. {reasons}. {TOPIC_FIX}"
 
 
+@a_keys_social_write(TOPICS)  # PRD-299 W3: topics recorded as the key's (social_key_writes)
 async def add_social_topics(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Researched topics into the plan's bank: each added, or refused with why (no source, a
     title the bank holds, a never-say phrase). Draft-only: no post is made here."""
