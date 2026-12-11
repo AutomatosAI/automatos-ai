@@ -9,7 +9,8 @@ workspace. Through POST /api/v1/mcp:
 - platform_read_document reads a shared document's text, and answers a limited, a personal or another
   workspace's document as one it cannot read, by id or by name;
 - platform_search_documents quotes only a shared document's text;
-- platform_grep_documents is not offered yet;
+- platform_grep_documents (PRD-299 wave 3) matches only a shared document's text, and never reads a limited,
+  a personal or another workspace's document's passages, even when it is named by id;
 - a search's past-work scope (the board's finished tickets) needs tasks:read as well;
 - platform_list_templates, platform_get_template_schema and platform_get_brand_kit read the workspace's
   own templates and kit;
@@ -54,9 +55,10 @@ CARD_ANSWER = "Done card answer: the café terms are 30 days."
 TEMPLATE_SAMPLE = "Harbour Lights sample client"
 TAGLINE = "Roasted on the quay since 2019"
 TABLES = ("tool_execution_logs", "board_tasks", "document_templates", "documents", "sdk_api_keys")
-OFFERED_HERE = ("platform_get_brand_kit", "platform_get_template_schema", "platform_list_documents",
-                "platform_list_templates", "platform_read_document", "platform_search_documents")
-NOT_OFFERED_HERE = ("platform_grep_documents", "platform_render_preview")
+OFFERED_HERE = ("platform_get_brand_kit", "platform_get_template_schema", "platform_grep_documents",
+                "platform_list_documents", "platform_list_templates", "platform_read_document",
+                "platform_search_documents")
+NOT_OFFERED_HERE = ("platform_render_preview",)
 
 
 @pytest.fixture(scope="module")
@@ -232,7 +234,21 @@ def test_a_key_reads_the_workspaces_templates_and_brand_kit(library):
     assert (kit["name"], kit["tagline"]) == ("Harbour Lights", TAGLINE)
 
 
-def test_a_grep_and_drawing_a_preview_are_not_offered(library):
+def test_a_keys_grep_matches_only_the_shared_documents(library):
+    found = _call(library, "platform_grep_documents", {"pattern": "opening hours"})
+    assert [(row["document_id"], row["filename"]) for row in found["matches"]] == [(library.ids["shared"], "pricing.md")]
+    assert found["count"] == 1 and found["scanned_chunks"] == 1 and SHARED_TEXT in found["matches"][0]["snippet"]
+    for name in ("team", "personal", "theirs"):
+        named = _run(library, "platform_grep_documents", {"pattern": "opening hours", "document_id": library.ids[name]})
+        assert (named["matches"], named["count"], named["scanned_chunks"]) == ([], 0, 0), name
+    personal = _run(library, "platform_grep_documents", {"pattern": "Harbour contract"})
+    assert personal["matches"] == [] and personal["count"] == 0
+    for answer in (found, personal):
+        for secret in (TEAM_TEXT, PERSONAL_TEXT, THEIR_TEXT):
+            assert secret not in str(answer)
+
+
+def test_drawing_a_preview_is_not_offered(library):
     listed = {tool["name"] for tool in list_tools(library.client, library.key, list_all=True)}
     assert set(OFFERED_HERE) <= listed and listed.isdisjoint(NOT_OFFERED_HERE)
     for name in NOT_OFFERED_HERE:
