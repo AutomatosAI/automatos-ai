@@ -29,12 +29,16 @@ _TARGETS: Dict[str, Tuple[str, str, str]] = {
     "playbook_id": ("workflow_recipes", "name", "playbook"),  # F185: the delete card named none
 }
 SCHEDULED_TASKS = "agent_scheduled_tasks"
+DOCUMENTS = "documents"
 # Where an action's id points when it is not the default table above.
 _ACTION_TARGETS: Dict[str, Dict[str, Tuple[str, str, str]]] = {
     "platform_cancel_scheduled_task": {"task_id": (SCHEDULED_TASKS, "description", "scheduled task")},
+    "platform_update_scheduled_task_status": {"task_id": (SCHEDULED_TASKS, "description", "scheduled task")},
 }
 NAME_CHARS = 80
+COULD_NOT_NAME = "What this call acts on could not be read, so nothing was asked or done. Try again."
 TICKETS = "board_tasks"
+AGENTS = "agents"
 TICKET = "ticket"
 # PRD-268 K8: a person's follow-up is theirs alone. No card names its reason and no generic
 # call acts on it: to every other caller its id names no scheduled task.
@@ -72,8 +76,18 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
     if not isinstance(params, dict):
         return [], []
     from modules.tools.discovery.mission_targets import mission_targets
+    from modules.tools.discovery.team_key_writes import member_targets
+
+    from modules.tools.discovery.governance_key_writes import blueprint_targets
+    from modules.tools.discovery.route_action_cards import named_after_the_ids, named_before_the_ids
 
     found, missing = mission_targets(db, workspace_id, params, action)  # FX-009: a mission, as its tool reads it
+    found = [*found, *_named_on_a_keys_card(action, params)]  # PRD-299 W3: a key's outside call names its subject
+    found = [*found, *member_targets(db, workspace_id, params, action)]  # PRD-299: a key's removal names its member
+    named, gone = blueprint_targets(db, workspace_id, params, action)  # PRD-299: a key's blueprint card
+    found, missing = [*found, *named], [*missing, *gone]
+    named, gone = named_before_the_ids(db, workspace_id, params, action)  # PRD-299 W4: each category's own names
+    found, missing = [*found, *named], [*missing, *gone]
     targets = {**_TARGETS, **_ACTION_TARGETS.get(action or "", {})}
     for param, (table, label, noun) in targets.items():
         raw = params.get(param)
@@ -89,16 +103,30 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
                 {"id": ident, "ws": str(workspace_id)},
             ).first()
             hidden = row is not None and _hidden(db, workspace_id, table, ident)
+            why = _not_a_keys(db, workspace_id, table, ident) if row is not None else None
         except Exception:  # noqa: BLE001 — cannot tell: stage the card as before
             logger.warning("[subject-targets] could not look up %s %s", noun, ident, exc_info=True)
             found.append(Target(param, ident, noun))
             continue
-        if row is None or hidden:
-            missing.append(Target(param, ident, noun))
+        if row is None or hidden or why:
+            missing.append(Target(param, ident, noun, why=why))
         else:
             name = str(row[0])[:NAME_CHARS] if row[0] is not None else None
             found.append(Target(param, ident, noun, name, _ticket_called(db, workspace_id, table, ident)))
-    return found, missing
+    from modules.tools.discovery.catalogue_key_cards import named_on_a_keys_card
+
+    found, missing = named_after_the_ids(db, workspace_id, params, action, found, missing)  # PRD-299 W4
+    return named_on_a_keys_card(db, workspace_id, params, action, found, missing)  # PRD-299 W3: a key's card
+
+
+def _named_on_a_keys_card(action: Optional[str], params: Dict[str, Any]) -> List[Target]:
+    """PRD-299 Wave 3: on a server key's turn, what the card for a key's call that reaches outside the install
+    names, when its parameters name no row (a repository and a code project, a business site). Each category's
+    own module says it; empty on every other turn and for every other action."""
+    from modules.tools.discovery.codegraph_key_writes import card_targets as code_graph_card
+    from modules.tools.discovery.intake_key_writes import card_targets as site_scan_card
+
+    return [*code_graph_card(action or "", params), *site_scan_card(action or "", params)]
 
 
 def names_a_ticket(action: Optional[str], param: str) -> bool:
@@ -142,9 +170,42 @@ def _a_rooms_elsewhere(db: Any, workspace_id: Any, table: str, ident: int) -> bo
     return a_rooms_task(db, workspace_id, ident)
 
 
+def _a_document_the_key_may_not_read(db: Any, workspace_id: Any, table: str, ident: int) -> bool:
+    """On a server key's turn (PRD-299 Wave 2), whether the document ``ident`` is one the key may not read: one
+    a team limits or a person keeps (services/document_key_access.py). Nothing is asked about it."""
+    from core.security.surface import server_key_turn
+
+    if table != DOCUMENTS or not server_key_turn():
+        return False
+    from core.models import Document
+    from services.document_key_access import reachable_clause
+
+    found = db.query(Document.id).filter(Document.id == ident, Document.workspace_id == workspace_id,
+                                         reachable_clause())
+    return found.first() is None
+
+
+def _not_a_keys(db: Any, workspace_id: Any, table: str, ident: int) -> Optional[str]:
+    """On a server key's turn (PRD-299 Wave 2), why the agent ``ident`` is not the key's to act on: a
+    protected one (``core.security.server_key_agents``), so nobody is asked about it. None otherwise."""
+    from core.security.surface import server_key_turn
+
+    if table != AGENTS or not server_key_turn():
+        return None
+    from core.security.server_key_agents import PROTECTED, key_agent_refusal
+
+    refusal = key_agent_refusal(db, workspace_id, ident)
+    return refusal[1] if refusal is not None and refusal[0] == PROTECTED else None
+
+
 def _hidden(db: Any, workspace_id: Any, table: str, ident: int) -> bool:
-    """Whether a row that exists names nothing this call may name: a person's follow-up, or a room's task."""
-    return _a_follow_up(db, workspace_id, table, ident) or _a_rooms_elsewhere(db, workspace_id, table, ident)
+    """Whether a row that exists names nothing this call may name: a person's follow-up, a room's task, or on a
+    server key's turn (PRD-299 W2) a document the key may not read or a Playbook it may not change."""
+    from core.security.playbook_key_targets import out_of_a_keys_reach
+
+    return (_a_follow_up(db, workspace_id, table, ident) or _a_rooms_elsewhere(db, workspace_id, table, ident)
+            or _a_document_the_key_may_not_read(db, workspace_id, table, ident)
+            or out_of_a_keys_reach(db, workspace_id, table, ident))
 
 
 def _ticket_called(db: Any, workspace_id: Any, table: str, ident: int) -> Optional[str]:

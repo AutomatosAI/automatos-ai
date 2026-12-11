@@ -1,8 +1,9 @@
 """PRD-299 wave 1: what a server key's turn is shown is what a visitor is shown.
 
 The executor refuses a server key's call its scopes do not grant, but the prompt
-is no tool call. An agent turn that runs under the server key's mark (work a server
-key started, run later under its origin) builds its prompt as a widget turn does:
+is no tool call. An agent turn that runs under the server key's mark (on the key's own
+turn; since wave 2 the work a key starts runs later with no mark, as the workspace's
+own) builds its prompt as a widget turn does:
 
 - the context is a visitor's (ContextService's widget_mode): none of the owner's
   memory, field memory, planning history or standing rules;

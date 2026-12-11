@@ -23,6 +23,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.workspaces.owner import owner_member_user_id
+from modules.tools.discovery.team_key_view import lists_as_a_key_reads
+from modules.tools.discovery.team_key_writes import recorded_as_the_key, removes_as_the_key
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,7 @@ def _audit(db: Session, workspace_id: UUID, user_id: Optional[int], action: str,
         logger.error("[members] audit write failed for %s: %s", action, exc)
 
 
+@lists_as_a_key_reads  # PRD-299 US-301: a key reads no internal account id
 async def list_members(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """List active members of this workspace with their roles."""
     try:
@@ -199,8 +202,16 @@ async def set_member_role(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": False, "error": str(exc)}
 
 
+def _remover(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Optional[int]:
+    """Who a removal's audit row names on a person's or an agent's turn: the person the call is made for
+    (``_driving_user_id``, which the executor stamps and never takes from the caller), else the owner."""
+    return params.get("_driving_user_id") or owner_member_user_id(db, workspace_id)
+
+
+@removes_as_the_key  # PRD-299 US-302: a key's removal is put to its rule again, and answered as a key reads it
 async def remove_member(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Deactivate a member's workspace membership. The owner can never be removed."""
+    """Deactivate a member's workspace membership through the people service (``core.auth.people``, as the
+    Team page's removal does): never the owner's, never another workspace's."""
     member_id = params.get("member_id")
     if member_id is None:
         return {"success": False, "error": "member_id is required"}
@@ -209,34 +220,18 @@ async def remove_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
     except (TypeError, ValueError):
         return {"success": False, "error": f"member_id must be an integer, got {member_id!r}"}
 
+    from core.auth import people
+
     try:
-        from core.workspaces.models import WorkspaceMember
-        from modules.policy.roles import WorkspaceRole
-
-        member = (
-            db.query(WorkspaceMember)
-            .filter(
-                WorkspaceMember.id == member_id,
-                WorkspaceMember.workspace_id == workspace_id,
-            )
-            .first()
-        )
-        if not member:
-            return {"success": False, "error": "Member not found in this workspace"}
-
-        if member.role == WorkspaceRole.OWNER.value:
-            return {"success": False, "error": "Cannot remove the workspace owner"}
-
-        member.is_active = False
-        db.commit()
-
-        _audit(
-            db, workspace_id, owner_member_user_id(db, workspace_id),
-            "member:removed", resource_id=member.id,
-            details={"removed_user_id": member.user_id},
-        )
-
+        member = people.end_membership(db, workspace_id, member_id)
+        if not recorded_as_the_key(db, workspace_id, member):  # PRD-299: a key's removal is the key's
+            _audit(db, workspace_id, _remover(db, workspace_id, params), "member:removed",
+                   resource_id=member.id, details={"removed_user_id": member.user_id})
         return {"success": True, "member_id": member.id, "removed_user_id": member.user_id}
+    except people.MemberNotFound:
+        return {"success": False, "error": "Member not found in this workspace"}
+    except people.MembershipRefused as refused:
+        return {"success": False, "error": str(refused)}
     except Exception as exc:
         db.rollback()
         logger.error("[members] remove_member failed: %s", exc, exc_info=True)

@@ -23,6 +23,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from api.agent_model_config import checked_model_config
+from services.agent_model_config_save import save_model_config
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agents", tags=["agent-endpoints"])
@@ -73,40 +74,10 @@ async def get_agent_performance(
             logger.warning(f"Could not get agent runtime status: {e}")
             agent_status = {"status": agent.status}
         
-        # Extract performance_metrics from database
-        perf_metrics = agent.performance_metrics or {}
-        model_stats = agent.model_usage_stats or {}
-        
-        # Build comprehensive performance response
-        performance = {
-            "agent_id": agent_id,
-            "agent_name": agent.name,
-            "period": period,
-            "status": agent_status.get("status", agent.status) if isinstance(agent_status, dict) else agent.status,
-            
-            # Core performance metrics from DB (rounded for display)
-            "overall_score": min(100, int(perf_metrics.get("success_rate", 0) * 100)) if perf_metrics else 85,
-            "success_rate": round(perf_metrics.get("success_rate", 0) * 100, 2) if perf_metrics else 0,
-            "average_response_time": round(perf_metrics.get("avg_execution_time_ms", 0) / 1000, 2) if perf_metrics else 0,
-            "total_tasks": perf_metrics.get("total_tasks_executed", 0),
-            "completed_tasks": int(perf_metrics.get("total_tasks_executed", 0) * perf_metrics.get("success_rate", 1)) if perf_metrics else 0,
-            "failed_tasks": int(perf_metrics.get("total_tasks_executed", 0) * (1 - perf_metrics.get("success_rate", 1))) if perf_metrics else 0,
-            
-            # Model usage stats
-            "average_tokens_per_task": perf_metrics.get("avg_tokens_per_task", 0),
-            "total_tokens_used": model_stats.get("total_tokens", 0),
-            "total_cost": model_stats.get("total_cost", 0.0),
-            "total_requests": model_stats.get("total_requests", 0),
+        # The figures platform_get_agent_usage reads too (services.agent_usage_view).
+        from services.agent_usage_view import performance_of
 
-            # Runtime info (if agent is active)
-            "runtime": agent_status.get("runtime") if agent_status.get("status") == "active" else None,
-            "llm_info": agent_status.get("llm") if agent_status.get("status") == "active" else None,
-            
-            # Raw metrics for debugging
-            "raw_performance_metrics": perf_metrics,
-            "raw_model_stats": model_stats
-        }
-        
+        performance = performance_of(agent_id, agent, agent_status, period)
         return performance
         
     except HTTPException:
@@ -362,26 +333,7 @@ def update_agent_model_config(
 
         # Validated, on the route that serves it, without a refusal stamp (a NEW dict).
         model_config = checked_model_config(db, ctx.workspace_id, agent, model_config)
-        model_id = model_config["model_id"]
-        agent.model_config = model_config
-        
-        # Mark for modification tracking
-        from sqlalchemy.orm import attributes
-        attributes.flag_modified(agent, "model_config")
-        
-        db.commit()
-        
-        logger.info(f"Updated model config for agent {agent_id}: {model_id}")
-
-        # PRD-126: Trigger knowledge graph update on agent roster change
-        try:
-            from modules.knowledge.graph_service import get_graph_service
-            get_graph_service().schedule_incremental_update(
-                str(ctx.workspace_id),
-                [{"type": "roster", "path": agent.name, "id": agent_id}],
-            )
-        except Exception:
-            logger.debug("Graph update skipped — service not available")
+        save_model_config(db, ctx.workspace_id, agent, model_config)
 
         return {
             "status": "success",
@@ -421,29 +373,11 @@ def get_agent_model_usage(
                 detail=f"Agent {agent_id} not found"
             )
 
-        usage_stats = agent.model_usage_stats or {
-            "total_tokens": 0,
-            "total_cost": 0.0,
-            "total_requests": 0,
-            "avg_tokens_per_request": 0,
-            "last_used_at": None
-        }
-        
-        model_config = agent.model_config or {}
-        
-        return {
-            "agent_id": agent_id,
-            "agent_name": agent.name,
-            "current_model": {
-                "provider": model_config.get("provider"),
-                "model_id": model_config.get("model_id"),
-                "temperature": model_config.get("temperature")
-            },
-            "usage_stats": usage_stats,
-            "created_at": agent.created_at.isoformat() if agent.created_at else None,
-            "updated_at": agent.updated_at.isoformat() if agent.updated_at else None
-        }
-        
+        # The answer platform_get_agent_usage reads too (services.agent_usage_view).
+        from services.agent_usage_view import model_usage_of
+
+        return model_usage_of(agent_id, agent)
+
     except HTTPException:
         raise
     except Exception as e:

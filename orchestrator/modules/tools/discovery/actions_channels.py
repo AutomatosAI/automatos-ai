@@ -18,8 +18,9 @@ def register_channels_actions(registry: ActionRegistry) -> None:
         description=(
             "List the workspace's messaging-channel connections (Telegram, Slack, "
             "Discord, Teams, WhatsApp, ...) with platform, live status, mode "
-            "(webhook/polling), default agent and message counts. Use to see "
-            "which channels are wired up before connecting or troubleshooting one."
+            "(webhook/polling), default agent and message counts, plus today's "
+            "message counts by source (today_by_source, since midnight UTC). Use to "
+            "see which channels are wired up before connecting or troubleshooting one."
         ),
         category="channels",
         parameters={

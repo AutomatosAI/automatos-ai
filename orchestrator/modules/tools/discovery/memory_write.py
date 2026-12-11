@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from sqlalchemy.orm import Session
 
 from modules.memory.injection_filter import STATED_BY_KEY, STATED_BY_OWNER, is_standing_rule
+from modules.tools.discovery.memory_key_writes import written_by_the_key
 from modules.tools.discovery.memory_source import SOURCE_TYPES
 
 # A rule is wholly the owner's words in their order (``rule_wording``); Auto may leave out at most
@@ -111,6 +112,7 @@ def memory_metadata(db: Optional[Session], workspace_id: str, params: Dict[str, 
         extra["evidence_uri"] = params["evidence_uri"]
     if stated_by_the_owner(db, workspace_id, params, owner, said=said):
         extra[STATED_BY_KEY] = STATED_BY_OWNER
+    extra.update(written_by_the_key())  # PRD-299 US-201: a server key's write is the key's, from its turn
     return build_memory_metadata(
         fact_type=params.get("type") or "business_fact",
         importance=params.get("importance"),

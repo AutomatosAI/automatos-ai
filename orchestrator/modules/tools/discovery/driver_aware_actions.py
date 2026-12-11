@@ -1,0 +1,41 @@
+"""The actions whose handlers are told who the call is made for (F133 / F148).
+
+For each action here ``PlatformActionExecutor`` strips any ``_driving_user_id`` and ``_driving_super_admin`` the
+caller sent, then sets both from the server-built context (``core.security.driving_user``): the person a
+chat's turn is made for, nobody on a turn that has no person. A handler that records or checks that person
+reads those two values and nothing a model can write.
+
+The list lived in ``platform_executor.py``, which is past the file-size limit and may not grow; that module
+still names it ``_DRIVER_AWARE_ACTIONS``.
+"""
+from __future__ import annotations
+
+from typing import Tuple
+
+DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
+    "platform_create_playbook", "platform_resume_context",   # FX-015: on local the person is the viewer
+    "platform_invite_member", "platform_remove_member", "platform_show_key_card",   # PRD-287 US-501: a key card only for who may save a key; PRD-299: who a removal is made for
+    "platform_set_member_role", "platform_store_memory",   # FX-013: a memory a person said is platform_verified
+    "platform_my_actions", "platform_browse_memories", "platform_delete_memory", "platform_search_chat_history",  # N14-3/4, N15-4: the asker's chats, clicks, rules
+    "platform_get_task", "platform_search_memory", "platform_get_memory_stats",   # N17-6 (F445): the card's send-backs, on the owner's own turn only; PRD-206 Q7: a private memory too
+    "platform_read_module_page", "platform_change_module_page",   # PRD-288 W3 (D43): the page service judges the person
+    "platform_list_dashboard_sources", "platform_try_dashboard_feed",   # PRD-300 US-113: the dashboards service
+    "platform_read_dashboard", "platform_save_dashboard",               # judges the person, as the page service does
+    "platform_draft_dashboard",                                         # US-206: a draft is checked for that person
+    "platform_list_module_records", "platform_get_module_record",   # PRD-290 US-104: records as the person who asked
+    "platform_create_module_record", "platform_change_module_record", "platform_update_system_setting",  # PRD-293 US-109: who set it
+    "platform_get_activity_feed",   # PRD-291 D27: the feed's chats are the asker's own and the visitor conversations
+    "platform_acknowledge_report",  # who acknowledged a report
+    "platform_connect_channel", "platform_configure_channel",   # PRD-293 US-210: who set a channel's credentials
+    # PRD-299 Wave 4: an end user's memory in a person's chat is that person's to read, store or delete
+    "platform_browse_end_user_memories", "platform_resume_end_user", "platform_store_end_user_memory",
+    "platform_record_end_user_consent", "platform_delete_end_user_memory", "platform_erase_end_user",
+    "platform_list_modules", "platform_get_module",   # a module's row as the person's role sees it
+    "platform_save_mission_as_playbook",              # the Playbook's creator
+    "platform_delete_social_post",                    # held to the person's documents:delete, as the route is
+    "platform_set_agent_persona",                     # Auto's own row only for a person
+    "platform_submit_marketplace_agent",              # a trusted person's submission is published at once
+    "platform_update_widget_config",                  # REST asks workspace:manage of the person who asked
+)
+
+__all__ = ["DRIVER_AWARE_ACTIONS"]

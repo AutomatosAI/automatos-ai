@@ -29,6 +29,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.workspaces import Workspace
 from core.utils.background_tasks import on_the_event_loop
+from services.shopify_sync_state import ORDERS_SYNC, PRODUCT_SYNC, stored_sync_state
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -863,10 +864,9 @@ def get_product_sync_status(
     longer read another tenant's sync state.
     """
     effective_ws = _resolve_sync_workspace(ctx, workspace_id)
-    workspace = db.query(Workspace).get(effective_ws)
-    if not workspace:
+    if (state := stored_sync_state(db, effective_ws, PRODUCT_SYNC)) is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
-    return (workspace.settings or {}).get("product_sync") or {"status": "never_synced"}
+    return state
 
 
 # ===================================================================
@@ -1152,7 +1152,6 @@ def get_orders_sync_status(
     PRD-172 F003: scoped to the authenticated workspace.
     """
     effective_ws = _resolve_sync_workspace(ctx, workspace_id)
-    workspace = db.query(Workspace).get(effective_ws)
-    if not workspace:
+    if (state := stored_sync_state(db, effective_ws, ORDERS_SYNC)) is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
-    return (workspace.settings or {}).get("orders_sync") or {"status": "never_synced"}
+    return state

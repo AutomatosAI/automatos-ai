@@ -1,6 +1,5 @@
 """Playbook CRUD + execution handlers for PlatformActionExecutor."""
 
-import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
@@ -19,11 +18,12 @@ from modules.tools.discovery.playbook_input_names import checks_the_input_names
 from modules.tools.discovery.playbook_schedule_view import adds_each_timer
 from modules.tools.discovery.schedule_merge import merges_the_schedule
 from modules.tools.discovery.timer_off import switches_the_timer
+from modules.tools.discovery import playbook_key_writes as key
+from modules.tools.discovery.playbook_run_launch import new_run, run_started
+from core.security.surface import as_the_workspaces_own
+from modules.tools.discovery.playbook_list import list_playbooks  # noqa: F401 — PRD-299 W4: moved, with its filters
 
 logger = logging.getLogger(__name__)
-
-# F182: how much of a run's stored inputs execute_playbook repeats back.
-INPUTS_ECHO_CHARS = 400
 
 
 def next_run_note(db, playbook_id) -> str:
@@ -56,40 +56,6 @@ def _execution_visitor_view(execution: Any) -> Dict[str, Any]:
             "current_step": execution.current_step,
             "started_at": execution.started_at.isoformat() if execution.started_at else None,
             "completed_at": execution.completed_at.isoformat() if execution.completed_at else None}
-
-
-@adds_each_timer  # F290 (night 8): each playbook's timer, and its step count
-async def list_playbooks(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    from core.models.core import WorkflowTemplate
-
-    query = db.query(WorkflowTemplate).filter(
-        WorkflowTemplate.workspace_id == workspace_id
-    )
-
-    status_filter = params.get("status_filter", "all")
-    if status_filter != "all" and hasattr(WorkflowTemplate, "status"):
-        query = query.filter(WorkflowTemplate.status == status_filter)
-
-    playbooks = query.order_by(WorkflowTemplate.id).all()
-    if _seen_as_a_visitor():
-        return {"success": True, "playbooks": [_playbook_visitor_view(r) for r in playbooks],
-                "count": len(playbooks)}
-
-    return {
-        "success": True,
-        "playbooks": [
-            {
-                "id": r.id,
-                "name": r.name,
-                "template_id": r.template_id,
-                "description": (r.description or "")[:200],
-                "tags": r.tags or [],
-                "created_at": r.created_at.isoformat() if hasattr(r, "created_at") and r.created_at else None,
-            }
-            for r in playbooks
-        ],
-        "count": len(playbooks),
-    }
 
 
 @adds_each_timer  # F290 (night 8): Auto said #101 had no timer while it was on
@@ -212,6 +178,7 @@ def _playbook_namesakes_refusal(namesakes: List[Any]) -> str:
             "of them, or give the new one a different name.")
 
 
+@key.keys_rules(key.CREATE)  # PRD-299 W2: what a server key may set
 @keeps_wait_for_me  # F242: the owner's "wait for me"
 async def create_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     from core.models.core import WorkflowTemplate
@@ -274,6 +241,7 @@ async def create_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any
     }
 
 
+@key.keys_rules(key.UPDATE)
 @merges_the_schedule  # F290 (night 8): {enabled: false} switches the timer off and keeps its time
 @checks_the_schedule  # F271 (7b): the schedule rules the playbook routes keep
 @updates_wait_for_me  # F242: the owner's "wait for me"
@@ -374,6 +342,7 @@ async def _validate_agent_id(db: Session, workspace_id: UUID, agent_id) -> tuple
     return aid, None
 
 
+@key.keys_rules(key.ADD_STEP)
 async def add_playbook_step(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     from core.models.core import WorkflowTemplate
     from sqlalchemy.orm.attributes import flag_modified
@@ -436,6 +405,7 @@ async def add_playbook_step(db: Session, workspace_id: UUID, params: Dict[str, A
     }
 
 
+@key.keys_rules(key.UPDATE_STEP)
 async def update_playbook_step(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     from core.models.core import WorkflowTemplate
     from sqlalchemy.orm.attributes import flag_modified
@@ -544,6 +514,7 @@ def _dropped_lines(before: str, after: str) -> List[str]:
     return [line.strip() for line in before.splitlines() if line.strip() and line.strip() not in kept]
 
 
+@key.keys_rules(key.DELETE_STEP)
 async def delete_playbook_step(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     from core.models.core import WorkflowTemplate
     from sqlalchemy.orm.attributes import flag_modified
@@ -606,6 +577,7 @@ def _playbook_to_schedule(db: Session, workspace_id: UUID, params: Dict[str, Any
     return (playbook, None) if playbook else (None, {"success": False, "error": "Playbook not found"})
 
 
+@key.keys_rules(key.SCHEDULE)
 @switches_the_timer  # F290 (night 8): off with no cron, the playbook whose timer it is
 @finds_the_playbook(CHANGES)  # F261 (7b): never the first of two namesakes
 @keeps_the_owners_zone  # F266 (7b): "UTC" the owner never said is the workspace's own zone
@@ -671,14 +643,6 @@ ZONE_ASSUMED = (
 )
 
 
-def _inputs_text(input_data: Dict[str, Any]) -> str:
-    """A run's stored inputs as the caller is told them: ``none`` when empty."""
-    if not input_data:
-        return "none"
-    text = json.dumps(input_data, default=str, ensure_ascii=False)
-    return text if len(text) <= INPUTS_ECHO_CHARS else text[:INPUTS_ECHO_CHARS] + "…"
-
-
 def _schedule_text(schedule_config) -> str:
     sc = schedule_config or {}
     if sc.get("type") != "cron":
@@ -713,13 +677,13 @@ def _sync_schedule(playbook) -> tuple:
     return None, notes.get(outcome, "Active now.")
 
 
+@key.keys_rules(key.RUN)
 @finds_the_playbook(RUNS)  # F261 (7b): of two namesakes, the one whose steps all have an agent
 @keeps_wait_for_me  # F242: the owner's "wait for me"
 @checks_the_input_names  # F288 (night 8): details under the playbook's own names
 async def execute_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Trigger a playbook run asynchronously. Returns execution_id immediately."""
-    from core.models.core import WorkflowTemplate, RecipeExecution
-    import uuid
+    from core.models.core import WorkflowTemplate
 
     playbook_id = params.get("playbook_id")
     playbook_name = params.get("playbook_name")
@@ -759,87 +723,24 @@ async def execute_playbook(db: Session, workspace_id: UUID, params: Dict[str, An
     if needed:
         return {"success": False, "error": inputs_needed_error(playbook.name, needed, contract)}
 
-    # Concurrency guard -- return error to agent if workspace is at capacity
-    from services.concurrency_guard import check_concurrency
-    concurrency = await check_concurrency(workspace_id, db)
-    if not concurrency.allowed:
-        logger.warning(
-            "[PlatformExecutor] Concurrency limit reached for workspace %s: %s",
-            workspace_id, concurrency.reason,
-        )
-        return {"status": "error", "error": concurrency.refusal}
-
-    # Create execution record. F155: a run a widget turn starts records the
-    # turn's origin, and its steps run under it (api.recipe_executor).
-    from core.security.surface import stamp_origin
-
-    execution_id = f"exec-{uuid.uuid4().hex[:12]}"
-    execution = RecipeExecution(
-        execution_id=execution_id,
-        recipe_id=playbook.id,
-        workspace_id=workspace_id,
-        status="pending",
-        input_data=input_data,
-        triggered_by="platform_action",
-        execution_metadata=stamp_origin(None) or None,
-    )
-    db.add(execution)
-    db.commit()  # Must commit before async task (it opens its own session)
-
-    # PRD-204 S9 (Q1): Auto-launched playbook runs get a run_and_report
-    # watch by default (workspace setting watch_auto_create, default ON);
-    # criteria seeded from the request context. Fail-soft by contract --
-    # committed separately AFTER the execution row so a watch problem can
-    # never poison the launch transaction.
-    try:
-        from modules.tools.discovery.handlers_watches import (
-            _origin_chat_id,
-            auto_create_watch,
-        )
-
-        criteria = f"Playbook '{playbook.name}' completes and delivers its expected output."
-        if input_data:
-            import json as _json
-
-            try:
-                criteria += f" Inputs: {_json.dumps(input_data, default=str)[:400]}"
-            except Exception:
-                pass
-        watch = auto_create_watch(
-            db,
-            workspace_id,
-            target_type="playbook_execution",
-            target_id=execution_id,
-            title=f"Watch: {playbook.name[:80]}",
-            origin_chat_id=_origin_chat_id(params),
-            success_criteria=criteria,
-            created_by=(str(params.get("_created_by")) if params.get("_created_by") else None),
-            owner_agent_id=(
-                int(params["_agent_id"])
-                if str(params.get("_agent_id") or "").isdigit()
-                else None
-            ),
-        )
-        if watch is not None:
-            db.commit()
-    except Exception:
-        db.rollback()
-        logger.warning(
-            "[PlatformExecutor] watch auto-create commit failed for %s -- "
-            "launch unaffected", execution_id, exc_info=True,
-        )
+    # The run's row, after the concurrency guard: a server key's as its REST route records it (PRD-299 W2)
+    run, refused = await new_run(db, workspace_id, playbook, input_data, params)
+    if refused:
+        return refused
+    execution, execution_id, input_data = run.execution, run.execution.execution_id, run.input_data
 
     # Launch async execution via the consolidated PlaybookEngine seam.
     # PRD-142 W3-S12: every backend launch site goes through the engine —
     # the strangler-fig that lets durability/observability land in one place.
     try:
         from services.playbook_engine import get_playbook_engine
-        get_playbook_engine().launch(
-            recipe_execution_id=execution_id,
-            recipe_id=playbook.id,
-            workspace_id=workspace_id,
-            input_data=input_data,
-        )
+        with as_the_workspaces_own():  # PRD-299 W2: a key's run is the workspace's own, with no mark
+            get_playbook_engine().launch(
+                recipe_execution_id=execution_id,
+                recipe_id=playbook.id,
+                workspace_id=workspace_id,
+                input_data=input_data,
+            )
     except Exception as e:
         logger.error("[PlatformExecutor] Failed to launch playbook task: %s", e, exc_info=True)
         # Mark execution as failed so it doesn't stay "pending" forever
@@ -852,19 +753,7 @@ async def execute_playbook(db: Session, workspace_id: UUID, params: Dict[str, An
         "[PlatformExecutor] Triggered playbook '%s' (id=%d) -- execution_id=%s",
         playbook.name, playbook.id, execution_id,
     )
-
-    # F182 (night 6): the run's inputs, as stored, go back to the caller. Run 207
-    # started with none and Auto told the owner it was running for Gull & Anchor.
-    return {
-        "success": True,
-        "execution_id": execution_id,
-        "playbook_id": playbook.id,
-        "playbook_name": playbook.name,
-        "status": "pending",
-        "input_data": input_data,
-        "message": (f"Playbook '{playbook.name}' triggered with inputs: {_inputs_text(input_data)}. "
-                    f"Track with execution_id: {execution_id}"),
-    }
+    return run_started(db, playbook, execution_id, input_data)
 
 
 # F241: the run's card is made when the run starts, so the answer can name it by number.
@@ -943,6 +832,7 @@ async def get_playbook_execution(db: Session, workspace_id: UUID, params: Dict[s
     return {"success": False, "error": "Provide execution_id or playbook_id"}
 
 
+@key.keys_rules(key.DELETE)
 async def delete_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Delete a playbook with full cleanup."""
     from core.models.core import WorkflowTemplate
@@ -956,9 +846,7 @@ async def delete_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any
     if playbook_id:
         playbook = query.filter(WorkflowTemplate.id == playbook_id).first()
         if not playbook:
-            return {"success": False, "error": (
-                f"No playbook #{playbook_id} in this workspace — nothing was deleted. "
-                "List them (platform_list_playbooks) for the right id.")}
+            return {"success": False, "error": key.NO_PLAYBOOK_NUMBERED.format(said=playbook_id)}
     elif playbook_name:
         # F185: a delete names one playbook. The name used to match any playbook
         # containing it and deleted the first; with namesakes that is a guess.
@@ -969,9 +857,7 @@ async def delete_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any
                 f"{len(named)} playbooks are called '{named[0].name}' (ids {ids}) — nothing was "
                 "deleted. Delete one by its playbook_id.")}
         if not named:
-            return {"success": False, "error": (
-                f"No playbook is called '{playbook_name}' in this workspace — nothing was deleted. "
-                "List them (platform_list_playbooks) and delete by playbook_id.")}
+            return {"success": False, "error": key.NO_PLAYBOOK_CALLED.format(said=playbook_name)}
         playbook = query.filter(WorkflowTemplate.id == named[0].id).first()
     else:
         return {"success": False, "error": "Provide playbook_id or playbook_name"}

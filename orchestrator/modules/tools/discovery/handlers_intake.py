@@ -14,8 +14,13 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from config import config
+from modules.tools.discovery.intake_key_view import read_as_a_key_reads_it
+from modules.tools.discovery.intake_key_writes import held_to_the_keys_rule
 
 logger = logging.getLogger(__name__)
+
+# A scan that did not start (the crawler's map failed, say): the crawler's own text stays in the log.
+SCAN_NOT_STARTED = "The scan could not be started. The details are in the server's log."
 
 
 def _summarize_profile(profile: Any) -> Dict[str, Any]:
@@ -32,6 +37,7 @@ def _summarize_profile(profile: Any) -> Dict[str, Any]:
     }
 
 
+@held_to_the_keys_rule  # PRD-299: a server key's scan meets its rule again, and reads no failure text
 async def scan_business_site(
     db: Session, workspace_id: Any, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -58,15 +64,16 @@ async def scan_business_site(
 
         data = await start_business_scan(db, workspace_id, domain)
         return {"success": True, "data": data}
-    except Exception as exc:  # noqa: BLE001 - surface a clean tool error, never crash/503
-        logger.error("[scan_business_site] failed: %s", exc, exc_info=True)
+    except Exception:  # noqa: BLE001 - logged; the caller reads one plain sentence, never a crash/503
+        logger.exception("[scan_business_site] the scan of %s was not started", domain)
         try:
             db.rollback()
-        except Exception:
-            pass
-        return {"success": False, "error": str(exc)}
+        except Exception:  # noqa: BLE001 - logged; the answer below still goes back
+            logger.exception("[scan_business_site] the session could not be rolled back")
+        return {"success": False, "error": SCAN_NOT_STARTED}
 
 
+@read_as_a_key_reads_it  # PRD-299: a server key reads a scan's state and counts only
 async def get_intake_status(
     db: Session, workspace_id: Any, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -96,4 +103,14 @@ async def get_intake_status(
     if not profile:
         return {"success": False, "error": "intake profile not found"}
 
-    return {"success": True, "data": _summarize_profile(profile)}
+    summary = _summarize_profile(profile)
+    if _said_true(params.get("include_profile")):  # PRD-299 W4: the profile the scan built, on asking
+        from modules.intake.wizard_steps import profile_fields
+
+        summary = {**summary, "profile": profile_fields(profile)}
+    return {"success": True, "data": summary}
+
+
+def _said_true(value: Any) -> bool:
+    """A flag the call set: true, or the text 'true'."""
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")

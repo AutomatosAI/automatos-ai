@@ -24,7 +24,7 @@ from __future__ import annotations
 import functools
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 from uuid import UUID, uuid4
 
 import anyio
@@ -43,6 +43,7 @@ WEEKLY_TRIGGER = "socials_plan_research"
 EXECUTION_TYPE = "socials_plan_research"
 RESEARCH_LEAD = timedelta(days=7)  # research starts this long before the plan's first day
 NO_PLAYBOOK = "Research needs this workspace's Content bank research playbook: Research again puts it back."
+ENDED_NOT_RESEARCHED = "An ended plan is not researched"
 UNAVAILABLE_EVENT = ("social_plan_research_unavailable", "Research could not run: ", "error")
 
 
@@ -96,8 +97,10 @@ def research_due(plan: SocialCampaign, now: datetime) -> bool:
     return last is None or last < last_weekly_moment(plan, now)
 
 
-def launch(db: Any, plan: SocialCampaign, *, triggered_by: str, now: datetime) -> str:
+def launch(db: Any, plan: SocialCampaign, *, triggered_by: str, now: datetime,
+           metadata: Optional[Mapping[str, Any]] = None) -> str:
     """Start the plan's research run (committed first, as the engine expects); its execution id.
+    ``metadata``: more of the run's metadata (a server key's run names the key, PRD-299 Wave 4).
 
     Runs on a worker thread (a plain-``def`` route, the plan tick): the engine's task
     starts on the event loop from there.
@@ -112,7 +115,8 @@ def launch(db: Any, plan: SocialCampaign, *, triggered_by: str, now: datetime) -
     db.add(RecipeExecution(
         execution_id=execution_id, recipe_id=playbook.id, workspace_id=plan.workspace_id, status="pending",
         input_data=inputs, triggered_by=triggered_by,
-        execution_metadata={"execution_type": EXECUTION_TYPE, "total_steps": len(playbook.steps or []), "plan_id": str(plan.id)},
+        execution_metadata={**dict(metadata or {}), "execution_type": EXECUTION_TYPE,
+                            "total_steps": len(playbook.steps or []), "plan_id": str(plan.id)},
     ))
     plan.research = {**(plan.research or {}), "last_run_at": now.isoformat(), "last_run_id": execution_id}
     db.commit()
@@ -122,6 +126,21 @@ def launch(db: Any, plan: SocialCampaign, *, triggered_by: str, now: datetime) -
     ))
     logger.info("[Socials] plan %s: research %s started (%s)", plan.id, execution_id, triggered_by)
     return execution_id
+
+
+def research_now(db: Any, plan: SocialCampaign, *, triggered_by: str, now: datetime,
+                 metadata: Optional[Mapping[str, Any]] = None) -> str:
+    """Research again (US-B204): the plan's research run, started now; its execution id. An ended plan is
+    refused (``plans.InvalidPlan``), and a missing research playbook is put back from the marketplace first
+    (``socials_research_setup.restore``, US-C102; ``ResearchUnavailable`` when it cannot be). What
+    ``POST /api/socials/plans/{plan_id}/research`` and ``platform_run_social_plan_research`` both run, on a
+    worker thread (PRD-299 Wave 4)."""
+    from services import socials_research_setup
+
+    if plan.status == plans.ENDED:
+        raise plans.InvalidPlan(ENDED_NOT_RESEARCHED)
+    socials_research_setup.restore(db, plan.workspace_id, now)
+    return launch(db, plan, triggered_by=triggered_by, now=now, metadata=metadata)
 
 
 def background_allowed(workspace: Optional[Workspace]) -> bool:

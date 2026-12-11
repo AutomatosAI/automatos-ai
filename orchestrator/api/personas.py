@@ -12,13 +12,11 @@ Provides REST APIs for persona CRUD operations and agent persona assignment:
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import List, Optional
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import asc, or_
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
@@ -26,11 +24,14 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_agent import workspace_agent_or_404
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from services.orchestrator_auto_agent import mark_soul_custom
+from services import agent_persona, personas
+from services.agent_persona import agent_persona_view
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["Personas"])
+
+NOT_A_WORKSPACE_PERSONA = "Persona not found or not a workspace persona"
 
 
 # ===================================================================
@@ -114,51 +115,14 @@ class AgentPersonaOut(BaseModel):
 # Helper
 # ===================================================================
 
-def _slugify(name: str) -> str:
-    """Generate a slug from a name."""
-    import re
-    slug = name.lower().strip()
-    slug = re.sub(r"[^a-z0-9\s-]", "", slug)
-    slug = re.sub(r"[\s-]+", "-", slug)
-    return slug[:100]
-
-
 def _persona_to_out(p) -> PersonaOut:
     """Convert a Persona model instance to PersonaOut."""
-    return PersonaOut(
-        id=str(p.id),
-        slug=p.slug,
-        name=p.name,
-        description=p.description,
-        system_prompt=p.system_prompt,
-        voice_description=p.voice_description,
-        category=p.category,
-        tags=p.tags or [],
-        suggested_temperature=p.suggested_temperature or 0.7,
-        suggested_models=p.suggested_models or [],
-        source=p.source,
-        source_url=p.source_url,
-        scope=p.scope or "global",
-        workspace_id=str(p.workspace_id) if p.workspace_id else None,
-        is_active=p.is_active if p.is_active is not None else True,
-        created_at=p.created_at.isoformat() if p.created_at else None,
-        updated_at=p.updated_at.isoformat() if p.updated_at else None,
-    )
+    return PersonaOut(**personas.persona_out(p))
 
 
 def _persona_to_summary(p) -> PersonaSummaryOut:
     """Convert a Persona model instance to PersonaSummaryOut."""
-    return PersonaSummaryOut(
-        id=str(p.id),
-        slug=p.slug,
-        name=p.name,
-        description=p.description,
-        voice_description=p.voice_description,
-        category=p.category,
-        suggested_temperature=p.suggested_temperature or 0.7,
-        scope=p.scope or "global",
-        is_active=p.is_active if p.is_active is not None else True,
-    )
+    return PersonaSummaryOut(**personas.persona_summary(p))
 
 
 # ===================================================================
@@ -174,37 +138,10 @@ def list_personas(
 ):
     """List available personas (global + workspace-custom filtered by user's workspace)."""
     try:
-        from core.models.personas import Persona
-
-        query = db.query(Persona).filter(Persona.is_active == True)
-
-        # Scope filtering
-        if scope == "global":
-            query = query.filter(Persona.scope == "global")
-        elif scope == "workspace":
-            query = query.filter(
-                Persona.scope == "workspace",
-                Persona.workspace_id == ctx.workspace_id,
-            )
-        else:
-            # Default: show global + user's workspace personas
-            query = query.filter(
-                or_(
-                    Persona.scope == "global",
-                    Persona.workspace_id == ctx.workspace_id,
-                )
-            )
-
-        # Category filter
-        if category:
-            query = query.filter(Persona.category == category)
-
-        query = query.order_by(asc(Persona.category), asc(Persona.name))
-        personas = query.all()
-
+        found = personas.list_personas(db, ctx.workspace_id, category, scope)
         return {
-            "items": [_persona_to_summary(p).model_dump() for p in personas],
-            "total": len(personas),
+            "items": [_persona_to_summary(p).model_dump() for p in found],
+            "total": len(found),
         }
 
     except HTTPException:
@@ -222,22 +159,12 @@ def get_persona(
 ):
     """Get persona details including full system_prompt."""
     try:
-        from core.models.personas import Persona
-
-        persona = db.query(Persona).filter(
-            Persona.id == persona_id,
-            Persona.is_active == True,
-        ).first()
-
-        if not persona:
-            raise HTTPException(status_code=404, detail="Persona not found")
-
+        return _persona_to_out(personas.get_persona(db, ctx.workspace_id, persona_id))
+    except personas.PersonaNotFound:
+        raise HTTPException(status_code=404, detail="Persona not found") from None
+    except personas.PersonaElsewhere:
         # Workspace personas only visible to that workspace
-        if persona.scope == "workspace" and persona.workspace_id != ctx.workspace_id:
-            raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
-
-        return _persona_to_out(persona)
-
+        raise HTTPException(status_code=403, detail="Access denied: workspace mismatch") from None
     except HTTPException:
         raise
     except Exception as e:
@@ -257,56 +184,13 @@ def create_workspace_persona(
         raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
 
     try:
-        from core.models.personas import Persona
-
-        # Generate slug from name
-        slug = _slugify(body.name)
-        # Ensure uniqueness by appending short uuid if needed
-        existing = db.query(Persona).filter(Persona.slug == slug).first()
-        if existing:
-            slug = f"{slug}-{uuid4().hex[:8]}"
-
-        persona = Persona(
-            slug=slug,
-            name=body.name,
-            description=body.description,
-            system_prompt=body.system_prompt,
-            voice_description=body.voice_description,
-            category=body.category,
-            suggested_temperature=body.suggested_temperature,
-            source="workspace",
-            scope="workspace",
-            workspace_id=workspace_id,
-        )
-        db.add(persona)
-        db.commit()
-        db.refresh(persona)
-
-        return _persona_to_out(persona)
-
+        return _persona_to_out(personas.create_workspace_persona(db, workspace_id, body.model_dump()))
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error creating workspace persona: %s", e)
         db.rollback()
         raise HTTPException(status_code=500, detail="Internal server error")
-
-
-def _update_workspace_persona_fields(persona, body: UpdatePersonaBody) -> None:
-    """Set the fields the edit provides on the persona; the others keep their values."""
-    # Apply updates (only set provided fields)
-    if body.name is not None:
-        persona.name = body.name
-    if body.description is not None:
-        persona.description = body.description
-    if body.system_prompt is not None:
-        persona.system_prompt = body.system_prompt
-    if body.voice_description is not None:
-        persona.voice_description = body.voice_description
-    if body.category is not None:
-        persona.category = body.category
-    if body.suggested_temperature is not None:
-        persona.suggested_temperature = body.suggested_temperature
 
 
 @router.put("/workspaces/{workspace_id}/personas/{persona_id}", response_model=PersonaOut, dependencies=[Depends(require_workspace_permission("agents:update"))])
@@ -322,27 +206,10 @@ def update_workspace_persona(
         raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
 
     try:
-        from core.models.personas import Persona
-
-        persona = db.query(Persona).filter(
-            Persona.id == persona_id,
-            Persona.scope == "workspace",
-            Persona.workspace_id == workspace_id,
-        ).first()
-
-        if not persona:
-            raise HTTPException(
-                status_code=404,
-                detail="Persona not found or not a workspace persona",
-            )
-
-        _update_workspace_persona_fields(persona, body)
-
-        db.commit()
-        db.refresh(persona)
-
-        return _persona_to_out(persona)
-
+        changed = personas.update_workspace_persona(db, workspace_id, persona_id, body.model_dump())
+        return _persona_to_out(changed)
+    except personas.PersonaNotFound:
+        raise HTTPException(status_code=404, detail=NOT_A_WORKSPACE_PERSONA) from None
     except HTTPException:
         raise
     except Exception as e:
@@ -363,40 +230,14 @@ def delete_workspace_persona(
         raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
 
     try:
-        from core.models.personas import Persona
-
-        persona = db.query(Persona).filter(
-            Persona.id == persona_id,
-            Persona.scope == "workspace",
-            Persona.workspace_id == workspace_id,
-        ).first()
-
-        if not persona:
-            raise HTTPException(
-                status_code=404,
-                detail="Persona not found or not a workspace persona",
-            )
-
-        # Clear persona references from agents in this workspace
-        from core.models.core import Agent
-
-        db.query(Agent).filter(
-            Agent.workspace_id == workspace_id,
-            Agent.persona_id == persona_id,
-        ).update(
-            {"persona_id": None, "use_custom_persona": False},
-            synchronize_session="fetch",
-        )
-
-        db.delete(persona)
-        db.commit()
-
+        deleted = personas.delete_workspace_persona(db, workspace_id, persona_id)
         return {
             "success": True,
-            "message": f"Persona '{persona.name}' deleted",
+            "message": f"Persona '{deleted.name}' deleted",
             "persona_id": str(persona_id),
         }
-
+    except personas.PersonaNotFound:
+        raise HTTPException(status_code=404, detail=NOT_A_WORKSPACE_PERSONA) from None
     except HTTPException:
         raise
     except Exception as e:
@@ -407,21 +248,7 @@ def delete_workspace_persona(
 
 def _agent_persona_out(db: Session, agent) -> AgentPersonaOut:
     """The agent's persona as the API returns it: the assigned persona's details, if any."""
-    from core.models.personas import Persona
-
-    persona = None
-    if agent.persona_id:
-        persona = db.query(Persona).filter(Persona.id == agent.persona_id).first()
-    return AgentPersonaOut(
-        agent_id=agent.id,
-        persona_id=str(agent.persona_id) if agent.persona_id else None,
-        persona_name=persona.name if persona else None,
-        persona_slug=persona.slug if persona else None,
-        system_prompt=persona.system_prompt if persona else None,
-        voice_description=persona.voice_description if persona else None,
-        custom_persona_prompt=agent.custom_persona_prompt,
-        use_custom_persona=agent.use_custom_persona or False,
-    )
+    return AgentPersonaOut(**agent_persona_view(db, agent))
 
 
 @router.put("/agents/{agent_id}/persona", response_model=AgentPersonaOut, dependencies=[Depends(require_workspace_permission("agents:update"))])
@@ -436,33 +263,14 @@ def set_agent_persona(
     installs copy a marketplace agent's persona into every installing workspace."""
     try:
         agent = workspace_agent_or_404(db, agent_id, ctx.workspace_id)
-
-        # Validate persona_id if provided
-        if body.persona_id:
-            from core.models.personas import Persona
-
-            persona = db.query(Persona).filter(
-                Persona.id == body.persona_id,
-                Persona.is_active == True,
-            ).first()
-
-            if not persona:
-                raise HTTPException(status_code=404, detail="Persona not found")
-
-            # Workspace personas only assignable to same workspace agents
-            if persona.scope == "workspace" and persona.workspace_id != ctx.workspace_id:
-                raise HTTPException(status_code=403, detail="Cannot assign workspace persona from another workspace")
-
-        agent.persona_id = body.persona_id
-        agent.custom_persona_prompt = body.custom_prompt
-        agent.use_custom_persona = body.use_custom
-        if body.use_custom:
-            mark_soul_custom(agent)  # Auto's own row: Settings shows the soul the chat speaks with
-
-        db.commit()
-        db.refresh(agent)
+        agent = agent_persona.set_agent_persona(db, ctx.workspace_id, agent, body.persona_id, body.custom_prompt,
+                                                body.use_custom)
         return _agent_persona_out(db, agent)
-
+    except personas.PersonaNotFound:
+        raise HTTPException(status_code=404, detail="Persona not found") from None
+    except personas.PersonaElsewhere:
+        # Workspace personas only assignable to same workspace agents
+        raise HTTPException(status_code=403, detail="Cannot assign workspace persona from another workspace") from None
     except HTTPException:
         raise
     except Exception as e:
@@ -477,17 +285,10 @@ def get_agent_persona(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Get agent's current persona info."""
+    """The persona of one of the caller's workspace's agents. Any other agent, a
+    marketplace or global one (no workspace) included, is a 404, as for the PUT."""
     try:
-        from core.models.core import Agent
-
-        agent = db.query(Agent).filter(Agent.id == agent_id).first()
-        if not agent:
-            raise HTTPException(status_code=404, detail="Agent not found")
-
-        if agent.workspace_id and agent.workspace_id != ctx.workspace_id:
-            raise HTTPException(status_code=403, detail="Access denied: workspace mismatch")
-
+        agent = workspace_agent_or_404(db, agent_id, ctx.workspace_id)
         return _agent_persona_out(db, agent)
 
     except HTTPException:

@@ -16,6 +16,11 @@ With no plan named it reads every active or paused plan. At most :data:`MAX_LINE
 how many more and how to narrow it, which keeps the answer near 1,200 tokens. The separator is
 ASCII: the chat's formatter writes JSON with non-ASCII escaped (a middle dot becomes a 6-character
 escape of about five tokens, three a line).
+
+PRD-299 US-301: on a server key's turn a made slot's why is read from the history a key reads of its post
+(``social_post_key_view.history_for_this_turn``), so a failed render's line says it failed with no stored
+text, and a waiting line gives a why only where the key reads that entry's comment. Any other turn reads
+the history as stored.
 """
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from modules.socials import plan_store, plans, service, slot_phases
+from modules.tools.discovery.social_post_key_view import history_for_this_turn
 
 DEFAULT_DAYS, MAX_DAYS, MAX_LINES = 7, 14, 40
 READ_STATUSES = (plans.ACTIVE, plans.PAUSED)
@@ -115,7 +121,7 @@ def _plan_lines(db: Any, plan: Any, first: Optional[date], days: int, now: datet
     start = plans.local_to_utc(start_day, "00:00", zone)
     end = plans.local_to_utc(start_day + timedelta(days=days), "00:00", zone)
     facts = plan_store.slot_facts(db, plan)
-    rows = plan_store.plan_slots(db, plan, start, end, now, facts)
+    rows = plan_store.plan_slots(db, plan, start, end, now, facts, history_for_this_turn())
     batch = batch_line(plan, slot_phases.current_batch(plan, now, facts))
     return ([batch] if batch else []) + [slot_line(plan, row) for row in rows]
 

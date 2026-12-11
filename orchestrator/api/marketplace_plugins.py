@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
+from services.marketplace_plugin_reads import plugin_categories, plugin_detail, plugin_files
 
 logger = logging.getLogger(__name__)
 
@@ -131,38 +132,6 @@ class PluginContentOut(BaseModel):
 # ===================================================================
 # Helpers
 # ===================================================================
-
-def _extract_content_items(manifest: Optional[Dict], key: str) -> List[PluginContentItem]:
-    """Extract named content items (skills, commands, agents) from a manifest dict.
-
-    Items in the manifest can be plain strings (filenames) or dicts with name/description.
-    We normalise them all into PluginContentItem objects with human-friendly names.
-    """
-    if not manifest:
-        return []
-    contents = manifest.get("contents", {})
-    items = contents.get(key, [])
-    if not isinstance(items, list):
-        return []
-
-    result: List[PluginContentItem] = []
-    for item in items:
-        if isinstance(item, dict):
-            name = item.get("name", item.get("slug", ""))
-            desc = item.get("description")
-        elif isinstance(item, str):
-            # Strip file extension and convert kebab-case to title
-            name = item.rsplit(".", 1)[0] if "." in item else item
-            desc = None
-        else:
-            continue
-        if name:
-            result.append(PluginContentItem(
-                name=name.replace("-", " ").replace("_", " ").title(),
-                description=desc,
-            ))
-    return result
-
 
 def _list_plugins_apply_filters(
     db: Session, query, category: Optional[str], search: Optional[str], tags: Optional[List[str]], sort: str
@@ -301,25 +270,7 @@ def list_categories(
 ):
     """List all plugin categories."""
     try:
-        from core.models.marketplace_plugins import PluginCategory
-
-        categories = db.query(PluginCategory).order_by(
-            asc(PluginCategory.sort_order),
-            asc(PluginCategory.name),
-        ).all()
-
-        return [
-            CategoryOut(
-                id=str(c.id),
-                slug=c.slug,
-                name=c.name,
-                description=c.description,
-                icon=c.icon,
-                sort_order=c.sort_order or 0,
-                parent_id=str(c.parent_id) if c.parent_id else None,
-            )
-            for c in categories
-        ]
+        return [CategoryOut(**category) for category in plugin_categories(db)]
 
     except Exception as e:
         logger.error("Error listing categories: %s", e)
@@ -334,68 +285,20 @@ async def get_plugin_detail(
 ):
     """Get full plugin details including contents manifest from S3."""
     try:
-        from core.models.marketplace_plugins import MarketplacePlugin, PluginCategory
+        from core.models.marketplace_plugins import MarketplacePlugin
 
-        # Admins can view any plugin (pending, blocked, etc.) for review.
-        # Regular users only see approved plugins.
+        # Admins can view any plugin (pending, blocked, deactivated) for review.
+        # Regular users only see approved, active plugins, as the content route does.
         query = db.query(MarketplacePlugin).filter(MarketplacePlugin.id == plugin_id)
         if not _is_admin(ctx):
-            query = query.filter(MarketplacePlugin.approval_status == "approved")
+            query = query.filter(MarketplacePlugin.approval_status == "approved",
+                                 MarketplacePlugin.is_active.is_(True))
         plugin = query.first()
 
         if not plugin:
             raise HTTPException(status_code=404, detail="Plugin not found")
 
-        # Get category name
-        cat_name = None
-        if plugin.category_id:
-            cat = db.query(PluginCategory).filter(
-                PluginCategory.id == plugin.category_id,
-            ).first()
-            if cat:
-                cat_name = cat.name
-
-        # Try to load manifest from S3
-        manifest = None
-        try:
-            from core.services.marketplace_s3 import MarketplaceS3Service
-            s3 = MarketplaceS3Service()
-            manifest = await s3.get_manifest(plugin.slug, plugin.version)
-        except Exception as manifest_err:
-            logger.warning("Could not load manifest for %s@%s: %s", plugin.slug, plugin.version, manifest_err)
-
-        return PluginDetailOut(
-            id=str(plugin.id),
-            slug=plugin.slug,
-            name=plugin.name,
-            version=plugin.version,
-            description=plugin.description,
-            long_description=plugin.long_description,
-            category_id=str(plugin.category_id) if plugin.category_id else None,
-            category_name=cat_name,
-            tags=plugin.tags or [],
-            skills_count=plugin.skills_count or 0,
-            commands_count=plugin.commands_count or 0,
-            agents_count=plugin.agents_count or 0,
-            hooks_count=plugin.hooks_count or 0,
-            token_estimate=plugin.token_estimate or 0,
-            recommended_models=plugin.recommended_models or [],
-            enable_count=plugin.enable_count or 0,
-            is_featured=plugin.is_featured or False,
-            is_active=plugin.is_active if plugin.is_active is not None else True,
-            approval_status=plugin.approval_status,
-            security_status=plugin.security_status,
-            source_type=plugin.source_type,
-            source_url=plugin.source_url,
-            original_author=plugin.original_author,
-            license=plugin.license,
-            created_at=plugin.created_at.isoformat() if plugin.created_at else None,
-            updated_at=plugin.updated_at.isoformat() if plugin.updated_at else None,
-            manifest=manifest,
-            skills=_extract_content_items(manifest, "skills"),
-            commands=_extract_content_items(manifest, "commands"),
-            agents=_extract_content_items(manifest, "agents"),
-        )
+        return PluginDetailOut(**await plugin_detail(db, plugin))
 
     except HTTPException:
         raise
@@ -426,28 +329,12 @@ async def get_plugin_content(
         if not plugin:
             raise HTTPException(status_code=404, detail="Plugin not found")
 
-        # Load all files from S3
-        from core.services.marketplace_s3 import MarketplaceS3Service
-        s3 = MarketplaceS3Service()
-
-        file_keys = await s3.list_plugin_files(plugin.slug, plugin.version)
-
-        files: Dict[str, str] = {}
-        prefix = f"plugins/{plugin.slug}/{plugin.version}/"
-        for key in file_keys:
-            try:
-                content = await s3.get_file(key)
-                # Store with relative path (strip the prefix)
-                relative_path = key[len(prefix):] if key.startswith(prefix) else key
-                files[relative_path] = content
-            except Exception as file_err:
-                logger.warning("Could not read file %s: %s", key, file_err)
-
+        read = await plugin_files(plugin)
         return PluginContentOut(
             plugin_id=str(plugin.id),
             slug=plugin.slug,
             version=plugin.version,
-            files=files,
+            files=read["files"],
         )
 
     except HTTPException:

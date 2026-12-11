@@ -262,30 +262,20 @@ async def make_document(db: Session, request: DocumentRequest, agent: Any, works
                         card_id: Optional[int] = None) -> Dict[str, Any]:
     """Render the document, register it as a Deliverable (the card's, when it works one)
     and answer with its links."""
-    from modules.documents.generation_service import DocumentGenerationService
+    from modules.documents.generate_registered import MadeBy, generate_and_register
 
     logger.info("[generate_document] %s document: %r", request.fmt.upper(), request.title)
-    service = DocumentGenerationService(db, workspace_id)
     # No user_id: no person makes an agent's call, so {{user.*}} is the workspace owner's (F344).
-    result = await service.generate(
-        title=request.title,
-        format=request.fmt,
-        data=request.data,
-        workspace_id=workspace_id,
-        template_name=request.template_name,
-        template_id=request.template_id,
+    # PRD-167 S6: the rendered document is a Deliverable with source attribution (one path with the route's).
+    made = await generate_and_register(
+        db, workspace_id, title=request.title, format=request.fmt, data=request.data,
+        template_name=request.template_name, template_id=request.template_id, tags=request.tags,
+        made_by=MadeBy(source_type=CARD_SOURCE_TYPE if card_id is not None else AGENT_OUTPUT_SOURCE_TYPE,
+                       source_id=str(card_id) if card_id is not None else None,
+                       agent_id=getattr(agent, "id", None), agent_name=getattr(agent, "name", None)),
+        records_the_template_used=False,
     )
-    # PRD-167 S6: the rendered document is a Deliverable with source attribution.
-    registration = service.register_as_deliverable(
-        result,
-        title=request.title,
-        source_type=CARD_SOURCE_TYPE if card_id is not None else AGENT_OUTPUT_SOURCE_TYPE,
-        source_id=str(card_id) if card_id is not None else None,
-        agent_id=getattr(agent, "id", None),
-        agent_name=getattr(agent, "name", None),
-        template_id=request.template_id,
-        tags=request.tags,
-    ) or {}
+    service, result, registration = made.service, made.result, made.registration
     await _ingest(db, workspace_id, result, request.title, agent, registration)
     return ToolResultFormatter.standardize_result(
         {"success": True, "results": [_answer(service, result, registration)]}, TOOL_NAME

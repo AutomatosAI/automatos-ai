@@ -74,15 +74,13 @@ WORKSPACE = [_fact("ws-09", "Refunds go out on Fridays.", "decision"),
 def memory(monkeypatch):
     read = []
 
-    async def get_all_memories_scoped(user_id, limit=100, workspace_id=None):
+    async def get_all(user_id, limit=100, workspace_id=None):  # the store's own read
+        if user_id == f"mem:{workspace_id}":  # the workspace's namespace
+            return [dict(m) for m in WORKSPACE]
         read.append(user_id)
         return [dict(m) for m in THEIRS] if user_id.endswith(":end_user:shopper-7") else [_fact("other-12", "x", "decision")]
 
-    async def get_all_memories(workspace_id, agent_id=None, limit=100):
-        return [dict(m) for m in WORKSPACE]
-
-    service = SimpleNamespace(is_durable_configured=True, get_all_memories_scoped=get_all_memories_scoped,
-                              get_all_memories=get_all_memories)
+    service = SimpleNamespace(is_durable_configured=True, _durable=SimpleNamespace(get_all=get_all))
     monkeypatch.setattr("modules.memory.unified_memory_service.get_unified_memory_service", lambda: service)
     return read
 
@@ -156,3 +154,30 @@ def test_an_unknown_end_user_is_not_found_and_one_being_erased_is_refused(new_se
         _resume(new_session, key, "shopper-7")
     assert erasing.value.status_code == 409 and memory == []
 
+
+
+@pytest.mark.parametrize("unreadable", [":end_user:shopper-7", ""])
+def test_a_store_that_cannot_be_read_is_a_503_never_an_empty_resume(new_session, workspace, monkeypatch, unreadable):
+    """The store fails on the end user's namespace or the workspace's; the service's own ``get_all_memories*``
+    would log that and answer none, so the resume reads the store itself. The workspace's own resume (a member's,
+    the resume tool) still answers a failed read as no memories."""
+    from config import config
+    from modules.memory import unified_memory_service as ums
+    from modules.memory.resume_context import _load_typed_memories
+
+    async def get_all(user_id, limit=100, workspace_id=None):
+        if user_id == f"mem:{workspace_id}{unreadable}":
+            raise RuntimeError("the store did not answer")
+        return []
+
+    monkeypatch.setattr(config, "QDRANT_URL", "http://qdrant.test")
+    service = ums.UnifiedMemoryService.__new__(ums.UnifiedMemoryService)
+    service._durable = SimpleNamespace(get_all=get_all)
+    monkeypatch.setattr(ums, "get_unified_memory_service", lambda: service)
+    key = _key(new_session, workspace)
+    _setup(new_session, workspace, key)
+    with pytest.raises(HTTPException) as unread:
+        _resume(new_session, key, "shopper-7")
+    assert unread.value.status_code == 503
+    assert unread.value.detail["code"] == "memory_unavailable"
+    assert asyncio.run(_load_typed_memories(workspace)) == []

@@ -313,9 +313,9 @@ def test_the_setup_manifest_carries_the_questions_connects_guide_steps_and_repor
 
 
 def _search(monkeypatch, signals: dict) -> dict:
-    instances = [MarketplacePackage(**dict(pkg)) for pkg in PACKAGES]
-    monkeypatch.setattr("services.marketplace_packages.list_packages", lambda db: instances)
+    monkeypatch.setattr("services.marketplace_packages.list_packages", lambda db: [MarketplacePackage(**dict(pkg)) for pkg in PACKAGES])
     monkeypatch.setattr(hp, "_load_workspace", lambda db, workspace_id: None)
+    monkeypatch.setattr("services.marketplace_packages.socials_package_hidden", lambda db, workspace_id: False)  # Socials on
     return asyncio.run(hp.search_packages(SimpleNamespace(), "ws-1", signals))
 
 
@@ -404,10 +404,10 @@ def test_a_template_id_is_unique_across_workspaces_not_only_within_one():
 
 
 def test_the_standalone_playbook_install_takes_its_template_id_the_same_way():
-    # The marketplace Playbooks tab installs one Playbook through its own route;
-    # its per-workspace counter collided on the second workspace (unique index).
-    source = (_ORCH / "api" / "workflow_recipes.py").read_text(encoding="utf-8")
-    assert "free_template_id(db, base_template_id, ctx.workspace_id)" in source
+    # The marketplace Playbooks tab's route (and the action, PRD-299 W4) share one install; its
+    # per-workspace counter collided on the second workspace (unique index).
+    source = (_ORCH / "services" / "playbook_marketplace.py").read_text(encoding="utf-8")
+    assert 'free_template_id(db, listing.template_id.replace("marketplace-", ""), workspace_id)' in source
 
 
 class _Rows:

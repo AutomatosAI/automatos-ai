@@ -26,8 +26,10 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.handlers_board_tasks import update_board_task_status as _move_status
+from modules.tools.discovery.key_ticket_changes import a_keys_move
 
 
+@a_keys_move  # PRD-299 wave 2: a server key's move is never a person's decision, and its note is the key's
 async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """The status move (``handlers_board_tasks``), then the report of every ticket it
     moved to done."""

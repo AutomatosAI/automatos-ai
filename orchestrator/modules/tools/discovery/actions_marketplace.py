@@ -90,7 +90,8 @@ def register_marketplace_actions(registry: ActionRegistry) -> None:
             "Browse global skills catalog for skills to ADD. "
             "Use when discovering or searching for new skills to install. "
             "For skills already enabled, use platform_list_workspace_skills instead. "
-            "Returns name, description, category, token cost, and install status."
+            "Filter by search, category, source and tags; page with limit and offset (total counts every match). "
+            "Returns name, description, category, tags, version, source, its files, token cost, and install status."
         ),
         category="marketplace",
         parameters={
@@ -104,9 +105,26 @@ def register_marketplace_actions(registry: ActionRegistry) -> None:
                     "type": "string",
                     "description": "Category to filter by (e.g., 'cognitive', 'technical').",
                 },
+                "source": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "description": "Only skills from this source, matched exactly (a skill's skill_source).",
+                },
+                "tags": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {"type": "string", "maxLength": 64},
+                    "description": "Only skills carrying every one of these tags.",
+                },
                 "limit": {
                     "type": "integer",
-                    "description": "Max results to return. Defaults to 20.",
+                    "description": "Max results to return. Defaults to 20, at most 50.",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000,
+                    "description": "How many skills to skip, for the next page. Defaults to 0.",
                 },
             },
             "required": [],
@@ -151,10 +169,12 @@ def register_marketplace_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_list_workspace_skills",
         description=(
-            "List skills already ENABLED in this workspace. "
-            "Use when the user asks what skills they have or what's installed. "
+            "List the skills this workspace can use: its own skills (origin 'workspace', with the "
+            "Marketplace skill a fork came from) and the Marketplace skills ENABLED in it (origin "
+            "'marketplace'). Use when the user asks what skills they have or what's installed. "
             "For browsing new skills to install, use platform_browse_marketplace_skills instead. "
-            "Returns name, description, category, token cost, and enabled date."
+            "Returns name, description, category, token cost, enabled date, version, tags, source, "
+            "how many agents hold each, and how many skills the Marketplace holds."
         ),
         category="workspace",
         parameters={
@@ -266,7 +286,7 @@ def register_marketplace_actions(registry: ActionRegistry) -> None:
         },
         permission_level="destructive",
         requires_confirmation=True,
-        admin_only=True,  # F151: REST: workspace:manage
+        admin_only=True,  # F151: admin-only here; REST's enable and disable routes both ask agents:update
         tags=["marketplace", "plugins", "disable", "uninstall"],
         examples=[
             "disable the shopify plugin",

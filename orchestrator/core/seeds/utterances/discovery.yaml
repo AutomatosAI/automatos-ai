@@ -120,6 +120,8 @@ actions:
     source: authored
   - text: cheapest reasoning-capable model
     source: authored
+  - text: is this workspace limited to chosen models?
+    source: example
   platform_list_tools:
   - text: what tools can I use?
     source: example

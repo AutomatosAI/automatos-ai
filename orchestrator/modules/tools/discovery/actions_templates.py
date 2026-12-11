@@ -82,7 +82,8 @@ def _register_get_template_schema(registry: ActionRegistry) -> None:
             "(user/company/brand/date), the data.* fields you must supply, each table's "
             "columns, which fields are required and which fill themselves (fallbacks), "
             "plus sample data. Name the template by id or by name. Use this after "
-            "platform_list_templates and before generate_document so you fill it correctly."
+            "platform_list_templates and before generate_document so you fill it correctly. "
+            "include_blocks=true adds its blocks and template_content."
         ),
         category="documents",
         parameters={
@@ -95,6 +96,13 @@ def _register_get_template_schema(registry: ActionRegistry) -> None:
                 "template_name": {
                     "type": "string",
                     "description": "The template's name, instead of its id (e.g. 'Branded Invoice').",
+                },
+                "include_blocks": {
+                    "type": "boolean",
+                    "description": (
+                        "true = also return the template's blocks and template_content (default false), "
+                        "to change it with platform_update_template."
+                    ),
                 },
             },
             "required": [],

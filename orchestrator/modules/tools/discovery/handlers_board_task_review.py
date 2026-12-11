@@ -83,7 +83,14 @@ def _with_review_meaning(result: Dict[str, Any], kept_for_owner: bool) -> Dict[s
 
 
 async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Create a board task (``platform_create_task``), keeping the owner's review."""
+    """Create a board task (``platform_create_task``), keeping the owner's review. On a server key's turn
+    it is the ticket ``POST /api/v1/tasks`` files for the key (PRD-299 wave 2, ``key_ticket_filing``)."""
+    from core.security.surface import server_key_turn
+
+    if server_key_turn():
+        from modules.tools.discovery.key_ticket_filing import file_as_the_key
+
+        return await file_as_the_key(db, workspace_id, params)
     asked = owner_asked_to_review(owner_words(db, workspace_id, _origin_chat_id(params)))
     kept_for_owner = asked and params.get("review_mode") != REVIEW_BY_OWNER
     if asked:

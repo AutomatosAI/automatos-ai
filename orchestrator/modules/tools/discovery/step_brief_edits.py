@@ -76,10 +76,22 @@ def edit_started_steps(db: Session, workspace_id: Any, run: Any, named: List[Dic
     briefs = [{key: value for key, value in edit.items() if key == "task_id" or key in BRIEF_FIELDS} for edit in named]
     run.plan, _changed = apply_plan_task_edits([task for task, _ in steps], run.plan, briefs)
     _onto_the_cards(db, workspace_id, briefs)
-    db.commit()
+    _done(db)
     labels = ", ".join(_label(*by_id[edit["task_id"]]) for edit in named)
     return {"success": True, "mission_id": str(run.id), "state": run.state,
             "message": EDITED.format(labels=labels[0].upper() + labels[1:], mission=mission)}
+
+
+def _done(db: Session) -> None:
+    """The edits are committed, except on a server key's turn: there the key's write commits them with
+    the Mission's plan put back to wait for a person (PRD-299 Wave 2, ``mission_key_writes``), so no step
+    starts on a brief a key changed before a person approves it."""
+    from core.security.surface import server_key_turn
+
+    if server_key_turn():
+        db.flush()
+        return
+    db.commit()
 
 
 def _why_not(step: Tuple[Any, Optional[str]], edit: Dict[str, Any], mission: str) -> Optional[str]:

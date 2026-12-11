@@ -277,7 +277,8 @@ def _clone_recipe_to_workspace(db: Any, workspace_id: UUID, marketplace_recipe: 
     owner swapped to the workspace (D3). Mirrors ``clone_agent_to_workspace`` and
     the recipe API's inline clone; column values are copied reflectively so new
     recipe columns are preserved without edits here, and deep-copied so the clone
-    never shares its steps with the marketplace row.
+    never shares its steps with the marketplace row. ``schedule_config`` is the
+    exception: the copy starts with none, as an install from a listing does.
     """
     from sqlalchemy import inspect as sa_inspect
 
@@ -314,6 +315,7 @@ def _clone_recipe_to_workspace(db: Any, workspace_id: UUID, marketplace_recipe: 
     cloned.owner_id = str(workspace_id)
     cloned.cloned_from_id = marketplace_recipe.id
     cloned.created_by_user_id = user_id
+    cloned.schedule_config = None  # the copy starts with no trigger or schedule; the person sets one
     cloned.install_count = 0
     cloned.use_count = 0
     db.add(cloned)

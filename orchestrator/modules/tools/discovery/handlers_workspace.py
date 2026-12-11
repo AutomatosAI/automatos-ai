@@ -17,6 +17,7 @@ from modules.tools.discovery.memory_off import (
     memory_off_answer,
     off_when_nothing_is_found,
 )
+from modules.tools.discovery.memory_key_writes import MEMORY_NOT_SAVED, stores_as_the_key
 from modules.tools.discovery.memory_owner import DRIVER, owned_by_the_driver
 from modules.tools.discovery.memory_source import defaults_the_source_type
 from modules.tools.discovery.memory_write import memory_metadata, memory_params_refusal, owner_turns, rule_answer
@@ -65,6 +66,8 @@ def _resolve_owner_subject(db: Session, raw_user_id: Any) -> Optional[str]:
 
 
 async def get_workspace_info(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """The workspace's name, plan and counts. On a server key's turn ``document_count`` counts only the
+    documents a key can read (``document_counts_key_view``)."""
     from core.models.workspaces import Workspace
 
     ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
@@ -73,8 +76,9 @@ async def get_workspace_info(db: Session, workspace_id: UUID, params: Dict[str, 
 
     # Count resources
     from core.models import Agent, Document
+    from modules.tools.discovery.document_counts_key_view import counted_for_the_turn  # a key counts what it reads
     agent_count = db.query(Agent).filter(Agent.workspace_id == workspace_id).count()
-    doc_count = db.query(Document).filter(Document.workspace_id == workspace_id).count()
+    doc_count = counted_for_the_turn(db.query(Document).filter(Document.workspace_id == workspace_id)).count()
 
     return {
         "success": True,
@@ -264,6 +268,7 @@ async def list_connected_apps(db: Session, workspace_id: UUID, params: Dict[str,
     return _connected_apps_answer([_listed_app(c, agents) for c in listed_rows], waiting)
 
 
+@stores_as_the_key  # PRD-299 US-201: a key's write is a bounded text, to the shared tier, as the key's
 @defaults_the_source_type  # PRD-256 FX-013: source_type is optional; the turn's driver sets its default
 @owned_by_the_driver  # PRD-256 FX-015: no Clerk id (the local edition), the driving person owns it
 @retires_what_it_replaces  # P256-FIX-N15-9 (F429): the owner's new rule retires the one it replaces
@@ -321,7 +326,7 @@ async def store_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         }
     except Exception as e:
         logger.warning(f"[PlatformExecutor] Memory store failed: {e}", exc_info=True)
-        return {"success": False, "error": "Memory NOT saved — the memory service failed. Tell the owner it was not stored."}
+        return {"success": False, "error": MEMORY_NOT_SAVED}
 
 
 @owned_by_the_driver  # PRD-256 FX-015: on the local edition the driving person is the viewer

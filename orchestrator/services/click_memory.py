@@ -153,7 +153,8 @@ def owner_of(grant: Any, decision: str) -> Optional[str]:
 
 def _a_calls_card(db: Any, workspace_id: Any, grant_id: Any) -> Any:
     """The grant, in this workspace only, when it is a call's approval card (not a question)
-    for a call that is remembered (not a HARNESS change's, PRD-263 US-055; not a room's, PRD-289)."""
+    for a call that is remembered (not a HARNESS change's, PRD-263 US-055; not a room's, PRD-289;
+    not one a server key asked for, PRD-299)."""
     from core.models.approval_grants import KIND_QUESTION, SUBJECT_TOOL_CALL, ApprovalGrant
 
     if db is None or workspace_id is None or grant_id is None:
@@ -162,7 +163,15 @@ def _a_calls_card(db: Any, workspace_id: Any, grant_id: Any) -> Any:
              .filter(ApprovalGrant.id == int(grant_id), ApprovalGrant.workspace_id == workspace_id).first())
     if grant is None or grant.kind == KIND_QUESTION or grant.subject_type != SUBJECT_TOOL_CALL:
         return None
-    return None if _a_harness_change(grant) or _a_rooms_card(db, grant) else grant
+    return None if _a_harness_change(grant) or _a_keys_card(grant) or _a_rooms_card(db, grant) else grant
+
+
+def _a_keys_card(grant: Any) -> bool:
+    """PRD-299 section 5.5: whether a server key asked for the card. Its words and the names in its outcome
+    are what a key sent, so deciding it stores no memory in the owner's name; the approval is its record."""
+    from modules.tools.execution.key_asks import asking_key_of
+
+    return asking_key_of(grant) is not None
 
 
 def _a_rooms_card(db: Any, grant: Any) -> bool:

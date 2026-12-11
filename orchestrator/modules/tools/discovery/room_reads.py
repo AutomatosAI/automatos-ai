@@ -61,6 +61,7 @@ import json
 import logging
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
+from modules.tools.discovery import room_route_actions as wave4
 from modules.tools.discovery.room_schedules import kept_to_this_rooms_work
 from modules.tools.discovery.room_ticket_rule import ticket_call_refused
 
@@ -310,6 +311,18 @@ READ_IN_A_LATER_RUN = frozenset({
 })
 NOT_READABLE = ("That call's details could not be read as named values, so it is not run in a room. Nothing ran. "
                 "Send them as an object.")
+
+# PRD-299 Wave 4: the actions written so every route has one join the class each is given in
+# room_route_actions.py; the rule of each class is the one written beside it above.
+ALLOWED_IN_A_ROOM |= wave4.ROUTE_ALLOWED
+NARROWED_IN_A_ROOM |= wave4.ROUTE_NARROWED
+STARTED_FROM_A_LIVE_TURN |= wave4.ROUTE_LIVE_TURN_ONLY
+KEPT_OUT_OF_A_ROOM |= wave4.ROUTE_KEPT_OUT
+READS_ACROSS_THE_ROOM |= wave4.ROUTE_READS_ACROSS
+STARTS_WORK_ELSEWHERE |= wave4.ROUTE_STARTS_ELSEWHERE
+KEPT_FOR_LATER_RUNS |= wave4.ROUTE_KEPT_FOR_LATER
+RUNS_ON_THE_WORKSPACE |= wave4.ROUTE_ON_THE_WORKSPACE
+READ_IN_A_LATER_RUN |= wave4.ROUTE_READ_IN_A_LATER_RUN
 
 # Each class by name, the allowed ones first (the classification test reads it).
 ROOM_CLASSES = {

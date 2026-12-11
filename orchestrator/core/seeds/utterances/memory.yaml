@@ -336,3 +336,268 @@ actions:
     source: authored
   - text: remember that the client approved the budget
     source: authored
+  platform_browse_end_user_memories:
+  - text: "what do we remember about customer shopper-7"
+    source: example
+  - text: "search end user player-9's memory for refunds"
+    source: example
+  - text: "what do we remember about end user shopper-7"
+    source: authored
+  - text: "show the memories of end user learner-12"
+    source: authored
+  - text: "list what we know about customer shopper-3"
+    source: authored
+  - text: "browse the memory of end user shopper-7"
+    source: authored
+  - text: "what facts do we hold for end user guest@42?"
+    source: authored
+  - text: "look up end user learner-5's memory for delivery"
+    source: authored
+  - text: "show me the newest facts about player-9"
+    source: authored
+  - text: "read the stored facts for end user buyer_88"
+    source: authored
+  - text: "what has the product remembered about shopper-7?"
+    source: authored
+  - text: "find anything about billing in end user learner-12's memories"
+    source: authored
+  - text: "show the first 20 facts of end user shopper-3"
+    source: authored
+  - text: "which facts are stored for customer player-2?"
+    source: authored
+  - text: "search shopper-7's memories for evening"
+    source: authored
+  - text: "give me the memories for end user client.17"
+    source: authored
+  - text: "what do we know about this end user shopper-7"
+    source: authored
+  - text: "check the end user's memory for a preference on language"
+    source: authored
+  - text: "list facts we kept for end user member-301"
+    source: authored
+  platform_delete_end_user_memory:
+  - text: "delete that memory of shopper-7"
+    source: example
+  - text: "delete one memory of end user shopper-7"
+    source: authored
+  - text: "remove that fact from learner-12's memory"
+    source: authored
+  - text: "forget a single fact about player-9"
+    source: authored
+  - text: "delete memory 41 for end user shopper-3"
+    source: authored
+  - text: "remove one stored fact from the end user's memory"
+    source: authored
+  - text: "delete the memory about delivery times for shopper-7"
+    source: authored
+  - text: "take one fact out of customer buyer_88's memory"
+    source: authored
+  - text: "drop the wrong fact we stored about player-2"
+    source: authored
+  - text: "delete that one memory, not the whole person"
+    source: authored
+  - text: "remove a fact from end user learner-5's memory by its id"
+    source: authored
+  - text: "please forget the note that shopper-7 likes mornings"
+    source: authored
+  - text: "delete a memory of end user client.17"
+    source: authored
+  - text: "that fact about shopper-3 is wrong, delete it"
+    source: authored
+  - text: "erase one fact from member-301's memory"
+    source: authored
+  - text: "delete memory abc123 of end user shopper-7"
+    source: authored
+  - text: "remove a single remembered fact for this end user"
+    source: authored
+  - text: "get rid of one memory belonging to learner-12"
+    source: authored
+  platform_erase_end_user:
+  - text: "erase end user shopper-7 (GDPR request)"
+    source: example
+  - text: "erase end user shopper-7"
+    source: authored
+  - text: "delete everything we hold about end user learner-12"
+    source: authored
+  - text: "wipe end user player-9 completely"
+    source: authored
+  - text: "a customer asked to be forgotten, erase shopper-3"
+    source: authored
+  - text: "remove end user buyer_88 and all their data"
+    source: authored
+  - text: "erase this end user and their conversations"
+    source: authored
+  - text: "forget end user shopper-7 entirely"
+    source: authored
+  - text: "finish the erase of end user client.17"
+    source: authored
+  - text: "handle a data-protection erasure for end user member-301"
+    source: authored
+  - text: "delete the end user shopper-3, their memories, sessions and consent"
+    source: authored
+  - text: "erase all data of end user learner-5"
+    source: authored
+  - text: "the person with id player-2 wants all their data deleted"
+    source: authored
+  - text: "run an erasure request for shopper-7"
+    source: authored
+  - text: "I need to wipe a customer from memory, id guest@42"
+    source: authored
+  - text: "remove every trace of end user shopper-9"
+    source: authored
+  - text: "erase end user learner-12 again, the last one stopped half way"
+    source: authored
+  - text: "fully delete an end user of the product"
+    source: authored
+  platform_list_memory_profiles:
+  - text: "what memory profiles can we use"
+    source: example
+  - text: "what does the support memory profile keep"
+    source: example
+  - text: "list the memory profiles"
+    source: authored
+  - text: "what memory profiles are there?"
+    source: authored
+  - text: "show all memory profiles"
+    source: authored
+  - text: "which memory profiles can an agent use?"
+    source: authored
+  - text: "what does the sales memory profile keep?"
+    source: authored
+  - text: "what counts as a fact under the default memory profile?"
+    source: authored
+  - text: "show the memory profiles our workspace added"
+    source: authored
+  - text: "are memory profiles switched on?"
+    source: authored
+  - text: "list memory profile slugs"
+    source: authored
+  - text: "which memory profile skips small talk?"
+    source: authored
+  - text: "what does each memory profile keep and skip?"
+    source: authored
+  - text: "memory profiles please"
+    source: authored
+  - text: "show me the profile for support memory"
+    source: authored
+  - text: "which memory profiles can I pick for an agent?"
+    source: authored
+  - text: "what is the difference between the memory profiles?"
+    source: authored
+  - text: "give me the memory profile list with examples"
+    source: authored
+  - text: "tell me about the seeded memory profiles"
+    source: authored
+  platform_record_end_user_consent:
+  - text: "record consent for end user shopper-7"
+    source: example
+  - text: "record consent for end user shopper-7 with default retention"
+    source: authored
+  - text: "log that learner-12 agreed to be remembered"
+    source: authored
+  - text: "the product has consent from player-9, save it"
+    source: authored
+  - text: "store consent for end user shopper-3, keep 90 days"
+    source: authored
+  - text: "record consent for shopper-7 and keep memories until erased"
+    source: authored
+  - text: "end user buyer_88 said yes to being remembered, record it"
+    source: authored
+  - text: "add a consent record for client.17 with 365 days retention"
+    source: authored
+  - text: "note consent for end user member-301"
+    source: authored
+  - text: "set retention to 30 days for end user learner-5"
+    source: authored
+  - text: "register consent so I can store facts about shopper-7"
+    source: authored
+  - text: "mark end user player-2 as having given consent"
+    source: authored
+  - text: "record that guest@42 consented, default retention"
+    source: authored
+  - text: "keep memories of shopper-9 for 180 days, they gave consent"
+    source: authored
+  - text: "consent given by end user shopper-3, keep until erased"
+    source: authored
+  - text: "I need to record consent before remembering anything about learner-12"
+    source: authored
+  - text: "save consent for this end user of the product"
+    source: authored
+  - text: "update the retention days for shopper-7's consent to 60"
+    source: authored
+  platform_resume_end_user:
+  - text: "where did customer shopper-7 leave off"
+    source: example
+  - text: "resume end user learner-12"
+    source: example
+  - text: "where did end user shopper-7 leave off"
+    source: authored
+  - text: "resume the session of end user learner-12"
+    source: authored
+  - text: "pick up where end user player-9 stopped"
+    source: authored
+  - text: "what was shopper-3 working on last time?"
+    source: authored
+  - text: "show the last conversations of end user buyer_88"
+    source: authored
+  - text: "what are the open loops for end user shopper-7?"
+    source: authored
+  - text: "catch me up on end user client.17"
+    source: authored
+  - text: "what did learner-5 decide in their last session?"
+    source: authored
+  - text: "next steps for end user member-301"
+    source: authored
+  - text: "give me the recap of end user player-2's last chats"
+    source: authored
+  - text: "where was shopper-9 up to?"
+    source: authored
+  - text: "remind me where this end user left off"
+    source: authored
+  - text: "summarise end user shopper-7's latest conversations"
+    source: authored
+  - text: "what are the pending items for learner-12?"
+    source: authored
+  - text: "show the checkpoint summaries for end user shopper-3"
+    source: authored
+  - text: "what should we continue with for end user guest@42?"
+    source: authored
+  - text: "get the resume view for end user shopper-7"
+    source: authored
+  platform_store_end_user_memory:
+  - text: "remember that shopper-7 prefers evening delivery"
+    source: example
+  - text: "remember that shopper-7 likes evening delivery"
+    source: authored
+  - text: "store a fact about end user learner-12: likes short answers"
+    source: authored
+  - text: "save a note for player-9, they speak Portuguese"
+    source: authored
+  - text: "remember for end user shopper-3 that they are on the yearly plan"
+    source: authored
+  - text: "add a memory to buyer_88: wants invoices by email"
+    source: authored
+  - text: "note that end user client.17 dislikes phone calls"
+    source: authored
+  - text: "keep this fact about member-301: uses the mobile app daily"
+    source: authored
+  - text: "store in shopper-7's memory that they asked for a refund last week"
+    source: authored
+  - text: "remember that learner-5 is preparing for an exam in June"
+    source: authored
+  - text: "write down that guest@42 prefers metric units"
+    source: authored
+  - text: "add a fact to end user player-2's memory with the tag preferences"
+    source: authored
+  - text: "remember about shopper-9 that their favourite colour is green"
+    source: authored
+  - text: "save to end user learner-12's memory that they finished level two"
+    source: authored
+  - text: "tell the product to remember shopper-3 likes morning updates"
+    source: authored
+  - text: "store one fact for this end user"
+    source: authored
+  - text: "remember that customer shopper-7 has a dog called Rex"
+    source: authored
+  - text: "log a memory for end user member-301: needs large print"
+    source: authored

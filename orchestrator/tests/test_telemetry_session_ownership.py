@@ -132,10 +132,19 @@ def test_signatures_accept_no_session():
         assert positional == [], f"{fn.__name__} must be keyword-only"
 
 
+async def _until(happened, seconds: float = 5.0) -> None:
+    """Wait for the background write, which runs on another thread: poll for it, never one fixed sleep
+    (a busy runner took longer than 50 ms between the row's add and the session's close)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while not happened() and loop.time() < deadline:
+        await asyncio.sleep(0.01)
+
+
 @pytest.mark.asyncio
 async def test_fire_telemetry_background_write_lands_on_factory_session():
     own = MagicMock()
     telemetry_mod.fire_telemetry(session_factory=lambda: own, **_kwargs())
-    await asyncio.sleep(0.05)
+    await _until(lambda: own.close.called)
     assert own.add.call_count == 1
     own.close.assert_called_once()

@@ -21,6 +21,11 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 EARLIER = "From an earlier conversation"
+# PRD-299 US-201: a memory a server key stored (through POST /api/memory or the MCP route) was said in no
+# conversation. The metadata key is modules.memory.injection_filter.WRITTEN_BY_KEY's (this module may not import
+# modules.memory: .importlinter); only the platform writes it, from the key's own name.
+BY_A_KEY = "Stored through an API key"
+WRITTEN_BY = "written_by"
 # The SmartMemoryManager block's limits (moved here with its formatting, unchanged).
 GLOBAL_LINES = 5
 AGENT_LINES = 4
@@ -49,10 +54,18 @@ def _day(mem: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _stored_by_a_key(mem: Dict[str, Any]) -> bool:
+    """A server key stored the memory (its ``written_by`` names the key; only the platform writes it)."""
+    meta = mem.get("metadata")
+    return isinstance(meta, dict) and bool(meta.get(WRITTEN_BY))
+
+
 def label(mem: Dict[str, Any]) -> str:
-    """Where a recalled memory comes from, as the model reads it: "From an earlier conversation on 11 Oct"."""
+    """Where a recalled memory comes from, as the model reads it: "From an earlier conversation on 11 Oct",
+    or "Stored through an API key on 11 Oct" for one a key stored (PRD-299 US-201: no person said it)."""
+    source = BY_A_KEY if _stored_by_a_key(mem) else EARLIER
     day = _day(mem)
-    return f"{EARLIER} on {day}" if day else EARLIER
+    return f"{source} on {day}" if day else source
 
 
 def recalled(mem: Dict[str, Any], text: str) -> str:
@@ -120,4 +133,4 @@ def labels_the_bundle(format_bundle: Format) -> Format:
     return wrapped
 
 
-__all__ = ["EARLIER", "label", "labelled", "labels_the_bundle", "recalled", "recalled_block"]
+__all__ = ["BY_A_KEY", "EARLIER", "label", "labelled", "labels_the_bundle", "recalled", "recalled_block"]

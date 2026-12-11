@@ -84,6 +84,8 @@ def _register_get_mission(registry: ActionRegistry) -> None:
             "type": "object",
             "properties": {
                 "mission_id": {"type": "string", "description": MISSION_REF_TEXT},
+                "include_cost": {"type": "boolean", "description": (
+                    "true: also each step's tokens, their total and the estimated cost. Default false.")},
             },
             "required": ["mission_id"],
         },

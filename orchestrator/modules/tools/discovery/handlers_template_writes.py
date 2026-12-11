@@ -16,6 +16,19 @@ studio's block format. Both tools save through the studio's own rules:
   the call), never from a parameter; a ``made-by:`` tag the call sends is dropped,
   and an update keeps the template's own.
 * **The caller's workspace only.** Another workspace's template answers "not found".
+* **A server key's template** (PRD-299 Wave 2, ``documents:write``) is made and tagged as the key's
+  (``created_by`` and ``made-by:`` name its ``sdk:<key id>``). A template a key changes keeps its
+  ``made-by:`` tag and gains one ``changed-by:<sdk:key id>`` tag, once per key however often it changes it;
+  a ``changed-by:`` tag a key sends, on a create or an update, is dropped, and the template's own are kept.
+  A key's template shows no image read from the
+  workspace's files. The Word renderer reads an image from storage whenever its ``src`` is not a web address
+  or inline data (``blocks/docx_renderer._safe_image_bytes``), whatever ``source`` the block declares, and a
+  key reads no workspace file. So a key's image block is the brand's logo, or its ``src`` begins ``http://``,
+  ``https://`` or ``data:``; any other is refused, the same way every time, whether sent or copied. A web
+  address is fetched at render only through the platform's guarded outbound fetch
+  (``modules/documents/pinned_fetch.py``, ``core.security.web_access.resolve_outbound``). Nothing else a key could set runs code or is an owner's
+  setting: the tools take only a name, a description, a category, a document format, the block tree, the
+  sample data and tags.
 """
 from __future__ import annotations
 
@@ -25,9 +38,13 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from core.security.surface import server_key_principal
+
 logger = logging.getLogger(__name__)
 
 MADE_BY_PREFIX = "made-by:"
+CHANGED_BY_PREFIX = "changed-by:"  # PRD-299: a server key that changed a template someone else made
+SERVER_TAG_PREFIXES = (MADE_BY_PREFIX, CHANGED_BY_PREFIX)
 AGENT_CREATOR = "agent"
 DEFAULT_CATEGORY = "general"
 COPY_SUFFIX = " (copy)"
@@ -66,6 +83,14 @@ CREATED_NOTE = (
     "before you report."
 )
 UPDATED_NOTE = "Saved. Look at it again with render_preview(template_id={id!r})."
+KEY_READS_NO_FILE = (
+    "A server key's template shows no image read from the workspace's files: give each image block a src "
+    "that begins http:// or https://, or use source 'brand_logo'. Nothing was saved."
+)
+IMAGE_BLOCK = "image"
+BRAND_LOGO_SOURCE = "brand_logo"
+# What the renderers take as an address or as inline data; anything else they read from storage.
+NOT_A_FILE_PREFIXES = ("http://", "https://", "data:")
 
 
 class Refused(ValueError):
@@ -153,6 +178,9 @@ def maker_tag(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> str:
     """``made-by:<agent>``: the calling agent's slug (else its name), as the server minted it."""
     from core.models import Agent
 
+    key = server_key_principal()  # PRD-299: a server key's template is tagged as the key's
+    if key:
+        return f"{MADE_BY_PREFIX}{key}"
     agent_id = _agent_id(params)
     agent = None
     if agent_id is not None:
@@ -173,20 +201,44 @@ def _agent_id(params: Dict[str, Any]) -> Optional[int]:
 
 
 def _creator(params: Dict[str, Any]) -> str:
-    """``created_by`` for an agent's template: never ``STARTER_CREATOR``, so it is the workspace's own."""
+    """``created_by`` for an agent's template, a server key's ``sdk:<key id>`` on its turn: never
+    ``STARTER_CREATOR``, so it is the workspace's own."""
+    key = server_key_principal()
+    if key:
+        return key
     agent_id = _agent_id(params)
     return f"{AGENT_CREATOR}:{agent_id}" if agent_id else AGENT_CREATOR
 
 
 def _validated(fmt: str, blocks: Any) -> Any:
-    """The block tree through the studio's own check (``template_validation``), or the refusal."""
+    """The block tree through the studio's own check (``template_validation``), or the refusal. On a server
+    key's turn, a tree with an image read from the workspace's files is refused too."""
     from modules.documents.blocks import BlockValidationError
     from modules.documents.template_validation import INVALID_BLOCKS, validated_blocks
 
     try:
-        return validated_blocks(fmt, blocks)
+        checked = validated_blocks(fmt, blocks)
     except BlockValidationError as e:
         raise Refused(INVALID.format(message=INVALID_BLOCKS), e.errors) from None
+    if server_key_principal() and _reads_a_workspace_file(checked):
+        raise Refused(KEY_READS_NO_FILE)
+    return checked
+
+
+def _reads_a_workspace_file(tree: Any) -> bool:
+    """Whether a checked block tree (``{"version", "blocks"}``) holds an image block, at any depth of its
+    sections, that a renderer would read from storage."""
+    blocks = tree.get("blocks") if isinstance(tree, dict) else tree
+    return any(_a_workspace_file_image(block) for block in blocks or [])
+
+
+def _a_workspace_file_image(block: Any) -> bool:
+    if not isinstance(block, dict):
+        return False
+    if block.get("type") == IMAGE_BLOCK and block.get("source") != BRAND_LOGO_SOURCE:
+        if not str(block.get("src") or "").startswith(NOT_A_FILE_PREFIXES):  # the renderers' own test
+            return True
+    return any(_a_workspace_file_image(child) for child in block.get("children") or [])
 
 
 def _saved(db: Session, name: str, save: Callable[[], Any]) -> Any:
@@ -263,7 +315,7 @@ async def create_template(db: Session, workspace_id: UUID, params: Dict[str, Any
     try:
         fields = create_fields(db, workspace_id, params)
         _name_free(db, workspace_id, fields["name"])
-        tags = list(dict.fromkeys([*fields.get("tags", []), maker_tag(db, workspace_id, params)]))
+        tags = list(dict.fromkeys([*_unmarked(fields.get("tags", [])), maker_tag(db, workspace_id, params)]))
         template = _saved(db, fields["name"], lambda: DocumentTemplateService(db).create_template(
             workspace_id=workspace_id,
             name=fields["name"],
@@ -291,10 +343,35 @@ def update_fields(template: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         raise Refused(NOTHING_TO_CHANGE)
     if "blocks" in updates:
         updates["blocks"] = _validated(template.format, updates["blocks"])
-    if "tags" in updates:
-        made_by = [t for t in (template.tags or []) if str(t).casefold().startswith(MADE_BY_PREFIX)]
-        updates["tags"] = list(dict.fromkeys([*updates["tags"], *made_by]))
-    return updates
+    tags = _updated_tags(template, updates.get("tags"))
+    return updates if tags is None else {**updates, "tags": tags}
+
+
+def _unmarked(tags: List[str]) -> List[str]:
+    """A new template's tags: on a server key's turn without a ``changed-by:`` tag, which only the server
+    writes; any other turn's as they are."""
+    if not server_key_principal():
+        return tags
+    return [tag for tag in tags if not tag.casefold().startswith(CHANGED_BY_PREFIX)]
+
+
+def _updated_tags(template: Any, sent: Optional[List[str]]) -> Optional[List[str]]:
+    """The template's tags after an update; None when they stay as they are. The caller's (``sent``, None when
+    it sends none) with the template's own ``made-by:`` tag kept. On a server key's turn the template's
+    ``changed-by:`` tags are kept too, a ``changed-by:`` tag the key sends is dropped, and one naming the key
+    is added once, whether or not the call sends tags."""
+    current = [str(tag) for tag in template.tags or []]
+    key = server_key_principal()
+    if not key:
+        if sent is None:
+            return None
+        return list(dict.fromkeys([*sent, *(t for t in current if t.casefold().startswith(MADE_BY_PREFIX))]))
+    if sent is None:
+        base = current
+    else:
+        own = [t for t in current if t.casefold().startswith(SERVER_TAG_PREFIXES)]
+        base = [*(t for t in sent if not t.casefold().startswith(CHANGED_BY_PREFIX)), *own]
+    return list(dict.fromkeys([*base, f"{CHANGED_BY_PREFIX}{key}"]))
 
 
 async def update_template(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -316,4 +393,4 @@ async def update_template(db: Session, workspace_id: UUID, params: Dict[str, Any
     return _summary(saved, UPDATED_NOTE)
 
 
-__all__ = ["MADE_BY_PREFIX", "create_fields", "create_template", "maker_tag", "update_fields", "update_template"]
+__all__ = ["CHANGED_BY_PREFIX", "MADE_BY_PREFIX", "create_fields", "create_template", "maker_tag", "update_fields", "update_template"]

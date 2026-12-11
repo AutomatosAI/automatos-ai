@@ -38,7 +38,7 @@ export interface MarketplaceItem {
   type: string
   name: string
   description: string
-  creator_name: string
+  creator_name: string | null  // a display name; null when the creator has none
   icon?: string
   category?: string
   tags: string[]
@@ -194,7 +194,7 @@ function RecommendationsRail({ items, title, onItemClick }: { items: Marketplace
                 {item.icon && <span className="text-2xl">{item.icon}</span>}
                 <div className="min-w-0">
                   <p className="font-medium text-sm truncate">{item.name}</p>
-                  <p className="text-xs text-muted-foreground">{item.creator_name}</p>
+                  <p className="text-xs text-muted-foreground">{item.creator_name || 'Unknown'}</p>
                 </div>
               </div>
               <p className="text-xs text-muted-foreground line-clamp-2 mb-2">{item.description}</p>

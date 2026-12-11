@@ -115,6 +115,9 @@ export function linkFor(row: NotificationRow): string | null {
     case 'model_key':
     case 'model':
       return SETTINGS_MODELS_PATH
+    // PRD-299 Wave 3: a server key's message to the owner → Settings → API keys, where the key is kept.
+    case 'server_key':
+      return settingsSectionHref('api-keys')
     default:
       return null
   }

@@ -30,8 +30,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
-from core.llm.no_key import provider_label
-from services import model_limit, model_limit_call
+from services import model_limit_call
 from services import model_limit_changes as changes
 from services import model_limit_list as listing
 
@@ -129,20 +128,12 @@ def _workspace(ctx: RequestContext) -> Any:
 
 
 def _limit_out(db: Session, ctx: RequestContext) -> LimitOut:
-    """The caller's workspace's switch, list and default, read now."""
-    from services.workspace_default_model import workspace_default_route
+    """The caller's workspace's switch, list and default, read now (``services.model_limit_view``, which
+    platform_list_llms reads too), and whether the caller may change them."""
+    from services.model_limit_view import limit_view
 
-    rows = model_limit.listed_rows(db, ctx.workspace_id)
-    provider, model_id = model_limit.route_of(*workspace_default_route(db, ctx.workspace_id))
-    listed = {(model.serving_provider, model.model_id) for _row, model in rows}
-    return LimitOut(
-        limited=model_limit.is_limited(db, ctx.workspace_id),
-        can_change=workspace_permission_granted(db, ctx, MANAGE_PERMISSION),
-        models=[ListedModelOut(provider=model.serving_provider, provider_label=provider_label(model.serving_provider),
-                               model_id=model.model_id, display_name=model.display_name or model.model_id)
-                for _row, model in rows],
-        default=DefaultOut(provider=provider, model_id=model_id, inside=(provider, model_id) in listed),
-    )
+    return LimitOut(**limit_view(db, ctx.workspace_id),
+                    can_change=workspace_permission_granted(db, ctx, MANAGE_PERMISSION))
 
 
 def _change_out(db: Session, ctx: RequestContext, plan: changes.Plan, done: bool,

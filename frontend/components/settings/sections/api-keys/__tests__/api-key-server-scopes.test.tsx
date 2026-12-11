@@ -1,29 +1,26 @@
 /**
  * The create-key form's scopes (Settings › API keys).
  *
- * The server accepts six scopes for a product's own backend (orchestrator/api/api_keys.py
- * `VALID_PERMISSIONS`: tasks:read, tasks:write, memory:read, memory:write, agents:chat,
- * reports:write), and the form listed none of them, so such a key could only be minted by
- * calling the API. The form now
- * offers them for a server key only, each ticked on its own: Select All leaves them out, and a
- * public key is never sent one.
+ * A server key is offered the scopes for a product's own backend beyond the common ones, and since PRD-299
+ * US-204 the form keeps no list of them: they are the scope route's answer (`GET /api/api-keys/scopes`,
+ * orchestrator/services/key_scope_choices.py), shown with the route's label and description. Each is ticked on
+ * its own: Select All leaves them out, and a public key is never sent one.
  *
- * The fields run on the dialog's real `useCreateKeyForm`, and what would be sent is the real
- * `buildCreatePayload`. No key is minted. The Radix `<Select>` is a native `<select>` (the
- * api-keys-step-up.test.tsx precedent), and `@clerk/nextjs` is a stub because the form's
- * module imports the step-up hook.
+ * The fields run on the dialog's real `useCreateKeyForm`, given the route's answer as `useKeyScopesRead` hands it
+ * over (key-scopes-fixture.ts); what would be sent is the real `buildCreatePayload`. No key is minted. The Radix
+ * `<Select>` is a native `<select>` (the api-keys-step-up.test.tsx precedent), and `@clerk/nextjs` is a stub
+ * because the form's module imports the step-up hook.
  */
 import React from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  COMMON_PERMISSIONS,
-  SERVER_KEY_PERMISSIONS,
-  type Permission,
-} from '@/components/settings/api-keys/api-key-types'
+import { COMMON_PERMISSIONS, type Permission } from '@/components/settings/api-keys/api-key-types'
+import { SCOPES_FAILED, SCOPES_READING } from '../copy'
 import { KeyPermissionsField, KeyTypeField } from '../create-key-fields'
 import { buildCreatePayload, createFormError } from '../create-key-payload'
 import { useCreateKeyForm } from '../use-create-key'
+import type { KeyScopesRead } from '../use-key-scopes-read'
+import { SERVER_ONLY_LABELS, scopeChoices } from './key-scopes-fixture'
 
 vi.mock('@clerk/nextjs', () => ({ useReverification: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -41,24 +38,18 @@ vi.mock('@/components/ui/select', () => ({
   SelectItem: ({ value, children }: WrapperProps & { value: string }) => <option value={value}>{children}</option>,
 }))
 
-// orchestrator/api/api_keys.py VALID_PERMISSIONS, the PRD-274 scopes and the board's read scope.
-const SERVER_KEY_SCOPES: Permission[] = [
-  'tasks:read', 'tasks:write', 'memory:read', 'memory:write', 'agents:chat', 'reports:write',
-]
-const SERVER_KEY_LABELS = [
-  'Tasks: Read', 'Tasks: Write', 'Memory: Read', 'Memory: Write', 'Agents: Chat', 'Reports: Write',
-]
+const ANSWERED: KeyScopesRead = { data: scopeChoices(), isError: false }
 const COMMON_SCOPES = COMMON_PERMISSIONS.map((option) => option.value)
 const NO_PERMISSION = 'Select at least one permission'
 
 /** The key type and permissions fields, with what Create Key would send and why it would not. */
-function Form() {
+function Form({ scopes = ANSWERED }: { scopes?: KeyScopesRead }) {
   const form = useCreateKeyForm()
   const filled = { ...form, formName: 'CI', formDomains: 'example.com' }
   return (
     <>
       <KeyTypeField form={form} />
-      <KeyPermissionsField form={form} />
+      <KeyPermissionsField form={form} scopes={scopes} />
       <output data-testid="sent">{JSON.stringify(buildCreatePayload(filled).permissions)}</output>
       <output data-testid="refusal">{createFormError(filled) ?? ''}</output>
     </>
@@ -76,31 +67,58 @@ afterEach(() => {
   cleanup()
 })
 
-describe('the create-key form: server-key scopes', () => {
-  it('lists the six scopes the server accepts for a backend, apart from the common ones', () => {
-    expect(SERVER_KEY_PERMISSIONS.map((option) => option.value)).toEqual(SERVER_KEY_SCOPES)
-    expect(COMMON_SCOPES.filter((scope) => SERVER_KEY_SCOPES.includes(scope))).toEqual([])
-  })
-
-  it('offers each one for a server key, the default type, unticked', () => {
+describe('the create-key form: the server-key scopes listed', () => {
+  it('lists the scopes the route answers beyond the common ones, unticked, and never mcp:connect', () => {
     render(<Form />)
 
-    for (const label of SERVER_KEY_LABELS) {
+    for (const label of SERVER_ONLY_LABELS) {
       expect(screen.getByLabelText(label)).toHaveAttribute('aria-checked', 'false')
     }
+    expect(screen.queryByLabelText('MCP: Connect')).toBeNull()
     expect(sent()).toEqual([])
     expect(refusal()).toBe(NO_PERMISSION)
   })
 
-  it('says under each one what a key could do with it', () => {
+  it('lists a scope the route adds, and none the route does not answer', () => {
+    const answer = scopeChoices()
+    const widened = {
+      ...answer,
+      categories: [
+        ...answer.categories.filter((category) => category.category !== 'reports'),
+        { category: 'notes', label: 'Notes', scopes: [{ ...answer.categories[3].scopes[0], scope: 'notes:read', label: 'Notes: Read' }] },
+      ],
+    }
+    render(<Form scopes={{ data: widened, isError: false }} />)
+
+    expect(screen.getByLabelText('Notes: Read')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Reports: Write')).toBeNull()
+  })
+
+  it('says under each one what the route says a key could do with it', () => {
     render(<Form />)
 
-    for (const option of SERVER_KEY_PERMISSIONS) {
-      expect(option.hint).toBeTruthy()
-      expect(screen.getByLabelText(option.label)).toHaveAccessibleDescription(option.hint as string)
+    for (const category of ANSWERED.data?.categories ?? []) {
+      for (const choice of category.scopes) {
+        if (!SERVER_ONLY_LABELS.includes(choice.label)) continue
+        expect(screen.getByLabelText(choice.label)).toHaveAccessibleDescription(choice.description)
+      }
     }
   })
 
+  it('says so while the scopes are read, and when they could not be read', () => {
+    render(<Form scopes={{ data: undefined, isError: false }} />)
+    expect(screen.getByTestId('key-scopes-state')).toHaveTextContent(SCOPES_READING)
+    cleanup()
+
+    render(<Form scopes={{ data: undefined, isError: true }} />)
+    expect(screen.getByRole('alert')).toHaveTextContent(SCOPES_FAILED)
+    expect(screen.queryByLabelText('Tasks: Write')).toBeNull()
+    expect(screen.getByLabelText('Chat')).toBeInTheDocument()
+  })
+
+})
+
+describe('the create-key form: ticking a server-key scope', () => {
   it('sends the one that was ticked, and nothing else', () => {
     render(<Form />)
 
@@ -117,7 +135,7 @@ describe('the create-key form: server-key scopes', () => {
     press('Select All')
 
     expect(sent()).toEqual(COMMON_SCOPES)
-    for (const label of SERVER_KEY_LABELS) {
+    for (const label of SERVER_ONLY_LABELS) {
       expect(screen.getByLabelText(label)).toHaveAttribute('aria-checked', 'false')
     }
   })
@@ -141,7 +159,7 @@ describe('the create-key form: a public key', () => {
 
     chooseKeyType('public')
 
-    for (const label of SERVER_KEY_LABELS) {
+    for (const label of SERVER_ONLY_LABELS) {
       expect(screen.queryByLabelText(label)).not.toBeInTheDocument()
     }
     expect(screen.getByLabelText('Chat')).toBeInTheDocument()
@@ -161,7 +179,7 @@ describe('the create-key form: a public key', () => {
   it('with only server-key scopes ticked has no permission, and says so', () => {
     render(<Form />)
 
-    tick('Memory: Read')
+    tick('Tasks: Read')
     expect(refusal()).toBe('')
 
     chooseKeyType('public')
@@ -173,11 +191,11 @@ describe('the create-key form: a public key', () => {
   it('gets them back, still ticked, when the type returns to server', () => {
     render(<Form />)
 
-    tick('Memory: Write')
+    tick('Agents: Write')
     chooseKeyType('public')
     chooseKeyType('server')
 
-    expect(screen.getByLabelText('Memory: Write')).toHaveAttribute('aria-checked', 'true')
-    expect(sent()).toEqual(['memory:write'])
+    expect(screen.getByLabelText('Agents: Write')).toHaveAttribute('aria-checked', 'true')
+    expect(sent()).toEqual(['agents:write'])
   })
 })

@@ -55,7 +55,7 @@ def test_the_usage_and_feed_routes_are_plain_defs():
 
 
 def test_a_usage_row_keeps_its_key_and_facts_per_grouping():
-    from api.llm_analytics import _usage_key_and_facts
+    from services.llm_usage.reads import usage_key_and_facts as _usage_key_and_facts
 
     agents = {"7": {"label": "Writer"}}
     assert _usage_key_and_facts(("m-1",), "model", agents) == ("m-1", {"model_id": "m-1", "label": "m-1"})

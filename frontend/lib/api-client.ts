@@ -2928,7 +2928,7 @@ class ApiClient {
 
   async reprocessAllDocuments() {
     try {
-      return await this.request('/api/documents/processing/reprocess-all', {
+      return await this.request('/api/documents/reprocess-all', {
         method: 'POST'
       })
     } catch {

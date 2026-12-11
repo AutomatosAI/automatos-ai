@@ -53,9 +53,10 @@ def register_tools_llms_actions(registry: ActionRegistry) -> None:
             "can do. Under the owner's limit it lists only the models on the workspace's list. Filter by "
             "capability, price tier, provider, who pays or a search word; the answer says when more models "
             "match. Ask what_a_key_would_add to also list the providers a key would open, and how many "
-            "models each would add. Use it before naming a model for an agent or for Auto, and when the "
-            "person asks which models they have or what they cost. Nothing is installed: a model the "
-            "workspace can call is ready to choose."
+            "models each would add. Ask show_limit for the owner's limit: whether it is on, the models on "
+            "the list (callable or not) and the workspace's default. Use it before naming a model for an "
+            "agent or for Auto, and when the person asks which models they have or what they cost. Nothing "
+            "is installed: a model the workspace can call is ready to choose."
         ),
         category="discovery",
         parameters={
@@ -103,6 +104,12 @@ def register_tools_llms_actions(registry: ActionRegistry) -> None:
                     "type": "boolean",
                     "description": "Also list the providers a key would open, and how many models each adds.",
                 },
+                "show_limit": {
+                    "type": "boolean",
+                    "description": "Also give the owner's limit as it stands (model_limit): whether the "
+                                   "workspace is limited to chosen models, every model on its list (callable "
+                                   "or not) and the workspace's default model with whether the list holds it.",
+                },
             },
             "required": [],
         },
@@ -115,6 +122,7 @@ def register_tools_llms_actions(registry: ActionRegistry) -> None:
             "show models with vision capability",
             "which models can I use?",
             "what would an OpenAI key add?",
+            "is this workspace limited to chosen models?",
         ],
     ))
 

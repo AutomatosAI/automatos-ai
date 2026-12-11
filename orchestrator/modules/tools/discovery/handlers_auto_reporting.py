@@ -8,6 +8,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.auto_reporting_key_writes import a_keys_reporting_change
+
 logger = logging.getLogger(__name__)
 
 PREFS_READ_FAILED = "The reporting preferences could not be read. Try again."
@@ -17,18 +19,21 @@ PREFS_SAVE_FAILED = "The reporting preferences could not be saved. Try again."
 async def get_auto_reporting_prefs(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
-    """Return effective auto_reporting settings (defaults merged with overrides)."""
+    """Return effective auto_reporting settings (defaults merged with overrides). A server key reads the
+    setting's documented shape alone (``auto_reporting_key_view``)."""
     from core.services.auto_reporting import load_auto_reporting_settings
+    from modules.tools.discovery.auto_reporting_key_view import prefs_as_a_key_reads_them
 
     try:
         settings = load_auto_reporting_settings(db, workspace_id)
-        return {"success": True, "data": settings}
+        return {"success": True, "data": prefs_as_a_key_reads_them(settings)}
     except Exception as exc:
         db.rollback()
         logger.error("[auto_reporting] get prefs failed: %s", exc, exc_info=True)
         return {"success": False, "error": PREFS_READ_FAILED}
 
 
+@a_keys_reporting_change  # PRD-299 wave 3: a server key changes only what is not where the owner is reached
 async def update_auto_reporting_prefs(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:

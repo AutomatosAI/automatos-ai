@@ -294,7 +294,7 @@ def test_describe_usage_provider_covers_apis_and_runtimes(slug, label, billing):
 
 
 def test_route_keys_keep_free_and_paid_routes_apart():
-    from api.llm_analytics import route_facts, route_key
+    from services.llm_usage.reads import route_facts, route_key
     free = route_facts("moonshotai/kimi-k3", "nvidia")
     paid = route_facts("moonshotai/kimi-k3", "openrouter")
     assert free["key"] != paid["key"] and free["billing"] == "free" and paid["billing"] == "metered"

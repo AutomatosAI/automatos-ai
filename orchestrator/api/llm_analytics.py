@@ -4,17 +4,22 @@ LLM Analytics & Usage Tracking API (PRD-54)
 
 Usage tracking, cost analytics, optimization recommendations,
 and OpenRouter integration (credits, key info, activity sync).
+
+The workspace's reads (usage, summary, daily cost by route, comparison,
+projections, recommendations) live in ``services.llm_usage``, which the
+analytics platform actions call too (PRD-299 wave 4): a route and its
+action give the same numbers for the same rows.
 """
 
 import asyncio
 import logging
-from typing import List, Optional, Dict, Any, Tuple
-from datetime import datetime, timedelta
+from typing import List, Literal, Optional, Dict, Any, get_args
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from sqlalchemy import func, desc, and_, case
+from sqlalchemy import func, desc
 
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
@@ -22,94 +27,40 @@ from core.auth.super_admin import require_super_admin
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.models.core import LLMUsage, Agent, RecipeExecution
-from core.llm.model_size import route_row
 from core.models import WorkflowTemplate as WorkflowRecipe
 from core.models.workspaces import Workspace
 from core import editions
 from core.llm.providers import describe_usage_provider
 from config import config
+from services.llm_usage.reads import (
+    ACTIVITY_SYNC_REQUEST_TYPE,
+    PERIOD_MAP,
+    UsageGrouping,
+    UsagePeriod,
+    daily_cost_by_route,
+    per_call_rows,
+    period_start,
+    route_facts,
+    usage_groups,
+    usage_summary,
+)
+from services.llm_usage.shapes import (
+    CostProjectionResponse,
+    ModelComparisonItem,
+    Recommendation,
+    UsageGroup,
+    UsageSummary,
+)
+from services.llm_usage.spend import cost_projections, cost_recommendations, model_comparison
 
 logger = logging.getLogger(__name__)
 
-# Rows the OpenRouter activity sync copies from OpenRouter's own daily report.
-# They are a RECONCILIATION source (what OpenRouter says it charged), not
-# calls — summing them with the per-call rows counted every dollar twice.
-ACTIVITY_SYNC_REQUEST_TYPE = "activity_sync"
-ROUTE_KEY_SEPARATOR = "@"
-
-
-def route_key(model_id: Optional[str], provider: Optional[str]) -> str:
-    """One key per ROUTE — the same vendor model served by two providers (Kimi
-    K3 on NVIDIA for free, on OpenRouter for $3/M) is two lines, never one."""
-    return f"{model_id or 'unknown'}{ROUTE_KEY_SEPARATOR}{provider or 'unknown'}"
-
-
-def route_facts(model_id: Optional[str], provider: Optional[str]) -> Dict[str, Any]:
-    facts = describe_usage_provider(provider)
-    return {
-        "key": route_key(model_id, provider),
-        "model_id": model_id or "unknown",
-        "provider": facts["slug"],
-        "provider_label": facts["label"],
-        "billing": facts["billing"],
-        "label": f"{model_id or 'unknown'} · {facts['label']}",
-    }
-
-
-def _agent_facts(db: Session, workspace_id, since: datetime, agent_ids: List[Any]) -> Dict[str, Dict[str, Any]]:
-    """Per agent: its NAME (the system agent Auto and a deleted agent are not in
-    the workspace's agent list, and used to render as "Agent #1 · deleted") and
-    the ROUTE it used most in the period — what it actually ran on, not what
-    its configuration says."""
-    if not agent_ids:
-        return {}
-    names = {
-        a.id: a.name
-        for a in db.query(Agent.id, Agent.name).filter(Agent.id.in_(agent_ids)).all()
-    }
-    # F049: a deleted agent's name, stamped on its usage rows when it was deleted.
-    stamped = {
-        r.agent_id: r.agent_name
-        for r in _calls(db, workspace_id, since)
-        .filter(LLMUsage.agent_id.in_(agent_ids), LLMUsage.agent_name.isnot(None))
-        .with_entities(LLMUsage.agent_id, func.max(LLMUsage.agent_name).label("agent_name"))
-        .group_by(LLMUsage.agent_id)
-        .all()
-    }
-    dominant = (
-        _calls(db, workspace_id, since)
-        .filter(LLMUsage.agent_id.in_(agent_ids))
-        .with_entities(
-            LLMUsage.agent_id,
-            LLMUsage.model_id,
-            LLMUsage.provider,
-            func.count(LLMUsage.id).label("cnt"),
-            func.sum(LLMUsage.total_tokens).label("tokens"),
-        )
-        .group_by(LLMUsage.agent_id, LLMUsage.model_id, LLMUsage.provider)
-        .order_by(LLMUsage.agent_id, desc("cnt"), desc("tokens"))
-        .all()
-    )
-    out: Dict[str, Dict[str, Any]] = {}
-    for row in dominant:
-        key = str(row.agent_id)
-        if key in out:
-            continue
-        facts = route_facts(row.model_id, row.provider)
-        facts["label"] = names.get(row.agent_id) or stamped.get(row.agent_id) or f"Agent #{row.agent_id}"
-        out[key] = facts
-    for agent_id, name in names.items():
-        out.setdefault(str(agent_id), {"label": name})
-    return out
-
-
-def _calls(db: Session, workspace_id, since: datetime):
-    """Every per-call row of the workspace in the period — never the sync copies."""
-    return db.query(LLMUsage).filter(
-        LLMUsage.workspace_id == workspace_id,
-        LLMUsage.created_at >= since,
-        LLMUsage.request_type != ACTIVITY_SYNC_REQUEST_TYPE,
-    )
+# The most models one comparison compares.
+MAX_COMPARED_MODELS = 4
+# GET /costs's ``breakdown``, each with the column it sums by; anything else is answered 422, never defaulted.
+COST_BREAKDOWN_COLUMNS = {"model": LLMUsage.model_id, "provider": LLMUsage.provider, "agent": LLMUsage.agent_id,
+                          "is_byok": LLMUsage.is_byok, "daily": func.date(LLMUsage.created_at)}
+CostBreakdownBy = Literal["model", "provider", "agent", "is_byok", "daily"]
 
 
 def _platform_calls(db: Session, since: datetime):
@@ -147,25 +98,6 @@ sync_router = APIRouter(
 
 # ── Pydantic schemas ─────────────────────────────────────────────────
 
-class UsageGroup(BaseModel):
-    key: str
-    request_count: int
-    input_tokens: int
-    output_tokens: int
-    total_tokens: int
-    total_cost: float
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
-    error_count: int = 0
-    avg_latency_ms: Optional[float] = None
-    # Route facts (group_by=route / model / provider): who served it, what it costs
-    model_id: Optional[str] = None
-    provider: Optional[str] = None
-    provider_label: Optional[str] = None
-    billing: Optional[str] = None
-    label: Optional[str] = None
-
-
 class CostBreakdown(BaseModel):
     key: str
     input_cost: float
@@ -174,132 +106,13 @@ class CostBreakdown(BaseModel):
     request_count: int
 
 
-class ProviderUsage(BaseModel):
-    provider: str
-    label: str
-    billing: str
-    kind: str
-    request_count: int
-    total_tokens: int
-    total_cost: float
-    error_count: int = 0
-
-
-class UsageSummary(BaseModel):
-    total_requests: int
-    total_tokens: int
-    total_cost: float
-    avg_latency_ms: Optional[float]
-    error_rate: float
-    top_models: List[Dict[str, Any]]
-    cost_trend: List[Dict[str, Any]]
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
-    by_provider: List[ProviderUsage] = Field(default_factory=list)
-
-
-class Recommendation(BaseModel):
-    type: str  # cost_optimization, model_switch, quota_warning
-    title: str
-    description: str
-    potential_savings: Optional[float] = None
-    affected_agent_ids: List[int] = Field(default_factory=list)
-
-
-# ── Helpers ───────────────────────────────────────────────────────────
-
-PERIOD_MAP = {
-    "1h": timedelta(hours=1),
-    "24h": timedelta(hours=24),
-    "7d": timedelta(days=7),
-    "30d": timedelta(days=30),
-    "90d": timedelta(days=90),
-}
-
-
-def _period_start(period: str) -> datetime:
-    delta = PERIOD_MAP.get(period, timedelta(days=7))
-    return datetime.utcnow() - delta
-
-
 # ── Endpoints ─────────────────────────────────────────────────────────
-
-# The columns GET /usage groups by, per ``group_by`` (model when unknown).
-USAGE_GROUP_COLUMNS = {
-    "model": (LLMUsage.model_id,),
-    "route": (LLMUsage.model_id, LLMUsage.provider),
-    "provider": (LLMUsage.provider,),
-    "agent": (LLMUsage.agent_id,),
-    "tier": (LLMUsage.tier,),
-    "is_byok": (LLMUsage.is_byok,),
-    "request_type": (LLMUsage.request_type,),
-    "execution": (LLMUsage.execution_id,),
-}
-
-
-def _usage_rows(db: Session, workspace_id, since: datetime, group_cols: Tuple[Any, ...]):
-    """The workspace's per-group call totals in the period, costliest first, then by tokens."""
-    return (
-        _calls(db, workspace_id, since)
-        .with_entities(
-            *group_cols,
-            func.count(LLMUsage.id).label("request_count"),
-            func.sum(LLMUsage.input_tokens).label("input_tokens"),
-            func.sum(LLMUsage.output_tokens).label("output_tokens"),
-            func.sum(LLMUsage.total_tokens).label("total_tokens"),
-            func.sum(LLMUsage.total_cost).label("total_cost"),
-            func.sum(LLMUsage.cache_read_tokens).label("cache_read_tokens"),
-            func.sum(LLMUsage.cache_write_tokens).label("cache_write_tokens"),
-            func.sum(case((LLMUsage.status == "error", 1), else_=0)).label("error_count"),
-            func.avg(LLMUsage.latency_ms).label("avg_latency_ms"),
-        )
-        .group_by(*group_cols)
-        .order_by(desc("total_cost"), desc("total_tokens"))
-        .all()
-    )
-
-
-def _usage_key_and_facts(
-    values: Tuple[Any, ...], group_by: str, agent_facts: Dict[str, Dict[str, Any]],
-) -> Tuple[str, Dict[str, Any]]:
-    """A usage row's key and its route, model or agent facts, for ``group_by``."""
-    if group_by == "route":
-        facts = route_facts(values[0], values[1])
-        return facts["key"], facts
-    if group_by == "provider":
-        facts = route_facts(None, values[0])
-        return facts["provider"], {**facts, "label": facts["provider_label"]}
-    if group_by == "model":
-        return str(values[0] or "unknown"), {"model_id": values[0] or "unknown", "label": values[0] or "unknown"}
-    key = str(values[0] if values[0] is not None else "unknown")
-    return key, (agent_facts.get(key, {}) if group_by == "agent" else {})
-
-
-def _usage_group(row: Any, key: str, facts: Dict[str, Any]) -> UsageGroup:
-    """One usage row as the API answers it."""
-    return UsageGroup(
-        key=key,
-        request_count=row.request_count,
-        input_tokens=int(row.input_tokens or 0),
-        output_tokens=int(row.output_tokens or 0),
-        total_tokens=int(row.total_tokens or 0),
-        total_cost=float(row.total_cost or 0),
-        cache_read_tokens=int(row.cache_read_tokens or 0),
-        cache_write_tokens=int(row.cache_write_tokens or 0),
-        error_count=int(row.error_count or 0),
-        avg_latency_ms=float(row.avg_latency_ms) if row.avg_latency_ms is not None else None,
-        model_id=facts.get("model_id"),
-        provider=facts.get("provider"),
-        provider_label=facts.get("provider_label"),
-        billing=facts.get("billing"),
-        label=facts.get("label"),
-    )
 
 
 @router.get("/usage", response_model=List[UsageGroup])
 def get_usage(
-    period: str = Query("7d", description="1h|24h|7d|30d|90d"),
-    group_by: str = Query("model", description="model|route|provider|agent|tier|is_byok|request_type|execution"),
+    period: UsagePeriod = Query("7d", description="1h|24h|7d|30d|90d"),
+    group_by: UsageGrouping = Query("model", description=" | ".join(get_args(UsageGrouping))),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -312,26 +125,13 @@ def get_usage(
     """
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
-
-    since = _period_start(period)
-    group_cols = USAGE_GROUP_COLUMNS.get(group_by, (LLMUsage.model_id,))
-    rows = _usage_rows(db, ctx.workspace_id, since, group_cols)
-
-    agent_facts: Dict[str, Dict[str, Any]] = {}
-    if group_by == "agent":
-        agent_facts = _agent_facts(db, ctx.workspace_id, since, [r[0] for r in rows if r[0] is not None])
-
-    out: List[UsageGroup] = []
-    for r in rows:
-        key, facts = _usage_key_and_facts(tuple(r)[: len(group_cols)], group_by, agent_facts)
-        out.append(_usage_group(r, key, facts))
-    return out
+    return usage_groups(db, ctx.workspace_id, period_start(period), group_by)
 
 
 @router.get("/costs", response_model=List[CostBreakdown])
 def get_costs(
-    period: str = Query("7d"),
-    breakdown: str = Query("model", description="model|provider|agent|daily"),
+    period: UsagePeriod = Query("7d"),
+    breakdown: CostBreakdownBy = Query("model", description="model|provider|agent|is_byok|daily"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -339,21 +139,11 @@ def get_costs(
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
-    since = _period_start(period)
-
-    if breakdown == "daily":
-        group_col = func.date(LLMUsage.created_at)
-    else:
-        col_map = {
-            "model": LLMUsage.model_id,
-            "provider": LLMUsage.provider,
-            "agent": LLMUsage.agent_id,
-            "is_byok": LLMUsage.is_byok,
-        }
-        group_col = col_map.get(breakdown, LLMUsage.model_id)
+    since = period_start(period)
+    group_col = COST_BREAKDOWN_COLUMNS[breakdown]
 
     rows = (
-        _calls(db, ctx.workspace_id, since)
+        per_call_rows(db, ctx.workspace_id, since)
         .with_entities(
             group_col.label("key"),
             func.sum(LLMUsage.input_cost).label("input_cost"),
@@ -378,117 +168,16 @@ def get_costs(
     ]
 
 
-# The summary's top routes: the five that cost most (then carried most tokens).
-TOP_ROUTES_LIMIT = 5
-
-
-def _summary_totals(base):
-    """The period's totals: calls, tokens, cost, latency, cache tokens and errors."""
-    return base.with_entities(
-        func.count(LLMUsage.id).label("cnt"),
-        func.sum(LLMUsage.total_tokens).label("tokens"),
-        func.sum(LLMUsage.total_cost).label("cost"),
-        func.avg(LLMUsage.latency_ms).label("latency"),
-        func.sum(LLMUsage.cache_read_tokens).label("cache_read"),
-        func.sum(LLMUsage.cache_write_tokens).label("cache_write"),
-        func.sum(case((LLMUsage.status == "error", 1), else_=0)).label("errors"),
-    ).first()
-
-
-def _top_routes(base) -> List[Dict[str, Any]]:
-    """Top ROUTES by cost, then by tokens (a free route that carried the work
-    still shows up — cost alone would hide every NVIDIA and subscription call)."""
-    top = (
-        base.with_entities(
-            LLMUsage.model_id,
-            LLMUsage.provider,
-            func.sum(LLMUsage.total_cost).label("cost"),
-            func.sum(LLMUsage.total_tokens).label("tokens"),
-            func.count(LLMUsage.id).label("cnt"),
-        )
-        .group_by(LLMUsage.model_id, LLMUsage.provider)
-        .order_by(desc("cost"), desc("tokens"))
-        .limit(TOP_ROUTES_LIMIT)
-        .all()
-    )
-    return [
-        {
-            **route_facts(m.model_id, m.provider),
-            "total_cost": float(m.cost or 0),
-            "total_tokens": int(m.tokens or 0),
-            "request_count": m.cnt,
-        }
-        for m in top
-    ]
-
-
-def _usage_by_provider(base) -> List[ProviderUsage]:
-    """The period's calls, tokens, cost and errors per serving provider, costliest first."""
-    rows = (
-        base.with_entities(
-            LLMUsage.provider,
-            func.count(LLMUsage.id).label("cnt"),
-            func.sum(LLMUsage.total_tokens).label("tokens"),
-            func.sum(LLMUsage.total_cost).label("cost"),
-            func.sum(case((LLMUsage.status == "error", 1), else_=0)).label("errors"),
-        )
-        .group_by(LLMUsage.provider)
-        .order_by(desc("cost"), desc("tokens"))
-        .all()
-    )
-    by_provider = []
-    for r in rows:
-        facts = describe_usage_provider(r.provider)
-        by_provider.append(ProviderUsage(
-            provider=facts["slug"], label=facts["label"], billing=facts["billing"], kind=facts["kind"],
-            request_count=r.cnt or 0, total_tokens=int(r.tokens or 0), total_cost=float(r.cost or 0),
-            error_count=int(r.errors or 0),
-        ))
-    return by_provider
-
-
-def _cost_trend(base) -> List[Dict[str, Any]]:
-    """The period's cost per day, oldest first."""
-    trend = (
-        base.with_entities(
-            func.date(LLMUsage.created_at).label("day"),
-            func.sum(LLMUsage.total_cost).label("cost"),
-        )
-        .group_by(func.date(LLMUsage.created_at))
-        .order_by("day")
-        .all()
-    )
-    return [{"date": str(t.day), "cost": float(t.cost or 0)} for t in trend]
-
-
 @router.get("/summary", response_model=UsageSummary)
 def get_summary(
-    period: str = Query("7d"),
+    period: UsagePeriod = Query("7d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
     """Dashboard summary: totals, cache share, top routes, per-provider split, cost trend."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
-
-    base = _calls(db, ctx.workspace_id, _period_start(period))
-    agg = _summary_totals(base)
-    total_requests = agg.cnt or 0
-    error_count = int(agg.errors or 0)
-    error_rate = error_count / total_requests if total_requests > 0 else 0.0
-
-    return UsageSummary(
-        total_requests=total_requests,
-        total_tokens=int(agg.tokens or 0),
-        total_cost=float(agg.cost or 0),
-        avg_latency_ms=float(agg.latency) if agg.latency else None,
-        error_rate=round(error_rate, 4),
-        cache_read_tokens=int(agg.cache_read or 0),
-        cache_write_tokens=int(agg.cache_write or 0),
-        by_provider=_usage_by_provider(base),
-        top_models=_top_routes(base),
-        cost_trend=_cost_trend(base),
-    )
+    return usage_summary(db, ctx.workspace_id, period_start(period))
 
 
 @router.get("/recommendations", response_model=List[Recommendation])
@@ -496,60 +185,10 @@ def get_recommendations(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """AI-generated cost optimization suggestions based on usage patterns."""
+    """Rule-based cost optimization suggestions from the last 30 days of usage."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
-
-    since = _period_start("30d")
-    recs: List[Recommendation] = []
-
-    # Find agents using expensive models for simple tasks
-    agent_usage = (
-        db.query(
-            LLMUsage.agent_id,
-            LLMUsage.model_id,
-            func.count(LLMUsage.id).label("cnt"),
-            func.sum(LLMUsage.total_cost).label("cost"),
-            func.avg(LLMUsage.output_tokens).label("avg_output"),
-        )
-        .filter(
-            LLMUsage.workspace_id == ctx.workspace_id,
-            LLMUsage.created_at >= since,
-            LLMUsage.request_type != ACTIVITY_SYNC_REQUEST_TYPE,
-            LLMUsage.agent_id.isnot(None),
-        )
-        .group_by(LLMUsage.agent_id, LLMUsage.model_id)
-        .having(func.count(LLMUsage.id) >= 10)
-        .all()
-    )
-
-    premium_models = {m.strip() for m in config.PREMIUM_MODELS.split(",") if m.strip()}
-    budget_suggestions = config.BUDGET_MODELS
-    savings_ratio = config.PREMIUM_TO_BUDGET_SAVINGS_RATIO
-
-    for row in agent_usage:
-        if row.model_id in premium_models and (row.avg_output or 0) < 200:
-            potential = float(row.cost or 0) * savings_ratio
-            recs.append(Recommendation(
-                type="cost_optimization",
-                title=f"Switch Agent {row.agent_id} to a cheaper model",
-                description=(
-                    f"Agent {row.agent_id} used {row.model_id} for {row.cnt} requests "
-                    f"with avg {int(row.avg_output or 0)} output tokens. "
-                    f"Consider {budget_suggestions} for simple outputs."
-                ),
-                potential_savings=round(potential, 2),
-                affected_agent_ids=[row.agent_id] if row.agent_id else [],
-            ))
-
-    if not recs:
-        recs.append(Recommendation(
-            type="info",
-            title="No optimization suggestions",
-            description="Your model usage looks well-optimized. Keep it up!",
-        ))
-
-    return recs
+    return cost_recommendations(db, ctx.workspace_id)
 
 
 # ── Daily Cost by Model (for multi-line chart) ──────────────────────
@@ -557,7 +196,7 @@ def get_recommendations(
 
 @router.get("/costs/daily-by-model")
 def get_daily_costs_by_model(
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -569,75 +208,16 @@ def get_daily_costs_by_model(
     """
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
-
-    since = _period_start(period)
-
-    rows = (
-        _calls(db, ctx.workspace_id, since)
-        .with_entities(
-            func.date(LLMUsage.created_at).label("day"),
-            LLMUsage.model_id,
-            LLMUsage.provider,
-            func.sum(LLMUsage.total_cost).label("cost"),
-            func.sum(LLMUsage.total_tokens).label("tokens"),
-            func.count(LLMUsage.id).label("requests"),
-        )
-        .group_by(func.date(LLMUsage.created_at), LLMUsage.model_id, LLMUsage.provider)
-        .order_by("day")
-        .all()
-    )
-
-    date_map: Dict[str, Dict[str, float]] = {}
-    routes: Dict[str, Dict[str, Any]] = {}
-    for r in rows:
-        facts = route_facts(r.model_id, r.provider)
-        key = facts["key"]
-        routes.setdefault(key, {**facts, "total_cost": 0.0, "total_tokens": 0, "request_count": 0})
-        routes[key]["total_cost"] += float(r.cost or 0)
-        routes[key]["total_tokens"] += int(r.tokens or 0)
-        routes[key]["request_count"] += int(r.requests or 0)
-        date_map.setdefault(str(r.day), {})[key] = round(float(r.cost or 0), 6)
-
-    ordered = sorted(routes.values(), key=lambda f: (-f["total_cost"], -f["total_tokens"], f["key"]))
-    keys = [f["key"] for f in ordered]
-    series = []
-    for day_str in sorted(date_map.keys()):
-        entry: Dict[str, Any] = {"date": day_str}
-        for k in keys:
-            entry[k] = date_map[day_str].get(k, 0)
-        series.append(entry)
-
-    return {
-        "models": keys,
-        "routes": [{**f, "total_cost": round(f["total_cost"], 6)} for f in ordered],
-        "series": series,
-    }
+    return daily_cost_by_route(db, ctx.workspace_id, period_start(period))
 
 
 # ── Model Comparison ─────────────────────────────────────────────────
 
 
-class ModelComparisonItem(BaseModel):
-    model_id: str
-    display_name: str
-    provider: str
-    provider_label: Optional[str] = None
-    billing: Optional[str] = None
-    input_cost_per_1k: Optional[float] = None
-    output_cost_per_1k: Optional[float] = None
-    context_window: Optional[int] = None
-    total_requests: int = 0
-    total_tokens: int = 0
-    total_cost: float = 0.0
-    avg_latency_ms: Optional[float] = None
-    error_rate: float = 0.0
-    success_rate: float = 1.0
-
-
 @router.get("/comparison", response_model=List[ModelComparisonItem])
 def get_model_comparison(
     model_ids: str = Query(..., description="Comma-separated model IDs (max 4)"),
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -646,219 +226,26 @@ def get_model_comparison(
         raise HTTPException(400, "Workspace context required")
 
     ids = [m.strip() for m in model_ids.split(",") if m.strip()]
-    if len(ids) > 4:
+    if len(ids) > MAX_COMPARED_MODELS:
         raise HTTPException(400, "Maximum 4 models for comparison")
     if not ids:
         raise HTTPException(400, "At least one model_id required")
-
-    since = _period_start(period)
-    return [_comparison_item(db, ctx.workspace_id, since, raw) for raw in ids]
-
-
-def _compared_route(db: Session, workspace_id: Any, since: datetime, raw: str) -> Tuple[str, Optional[str], Any]:
-    """(model id, serving provider, catalogue row or None) for one comparison entry.
-
-    A route key (``model@provider``) pins the serving provider; a bare model id
-    compares the route that served most of its usage.
-    """
-    mid, _, wanted_provider = raw.partition(ROUTE_KEY_SEPARATOR)
-    served = (
-        _calls(db, workspace_id, since)
-        .filter(LLMUsage.model_id == mid)
-        .with_entities(LLMUsage.provider, func.count(LLMUsage.id).label("cnt"))
-        .group_by(LLMUsage.provider)
-        .order_by(desc("cnt"))
-        .first()
-    )
-    provider_slug = wanted_provider or (served.provider if served else None)
-
-    # PRD-285 §5.4: the route's row (on own_server, this workspace's server's), else a row by name
-    # that is never one server's own_server row.
-    registry = route_row(db, mid, provider_slug, workspace_id)
-    return mid, provider_slug or (registry.serving_provider if registry else None), registry
-
-
-def _comparison_item(db: Session, workspace_id: Any, since: datetime, raw: str) -> ModelComparisonItem:
-    """One model's side of the comparison: its catalogue facts and its usage in the period."""
-    mid, provider_slug, registry = _compared_route(db, workspace_id, since, raw)
-    facts = describe_usage_provider(provider_slug)
-
-    usage_q = _calls(db, workspace_id, since).filter(LLMUsage.model_id == mid)
-    if provider_slug:
-        usage_q = usage_q.filter(LLMUsage.provider == provider_slug)
-    usage = usage_q.with_entities(
-        func.count(LLMUsage.id).label("total_requests"),
-        func.sum(LLMUsage.total_tokens).label("total_tokens"),
-        func.sum(LLMUsage.total_cost).label("total_cost"),
-        func.avg(LLMUsage.latency_ms).label("avg_latency_ms"),
-        func.sum(case((LLMUsage.status == "error", 1), else_=0)).label("errors"),
-    ).first()
-
-    total_requests = usage.total_requests or 0 if usage else 0
-    error_count = int(usage.errors or 0) if usage else 0
-    error_rate = error_count / total_requests if total_requests > 0 else 0.0
-    success_rate = 1.0 - error_rate
-
-    return ModelComparisonItem(
-        model_id=mid,
-        display_name=registry.display_name if registry else mid,
-        provider=facts["slug"],
-        provider_label=facts["label"],
-        billing=facts["billing"],
-        input_cost_per_1k=registry.input_cost_per_1k_tokens if registry else None,
-        output_cost_per_1k=registry.output_cost_per_1k_tokens if registry else None,
-        context_window=registry.context_window if registry else None,
-        total_requests=total_requests,
-        total_tokens=int(usage.total_tokens or 0) if usage else 0,
-        total_cost=float(usage.total_cost or 0) if usage else 0.0,
-        avg_latency_ms=float(usage.avg_latency_ms) if usage and usage.avg_latency_ms else None,
-        error_rate=round(error_rate, 4),
-        success_rate=round(success_rate, 4),
-    )
+    return model_comparison(db, ctx.workspace_id, period_start(period), ids)
 
 
 # ── Cost Projections ─────────────────────────────────────────────────
 
 
-class ProjectedItem(BaseModel):
-    key: str
-    projected_monthly_cost: float
-    current_period_cost: float
-    label: Optional[str] = None
-    model_id: Optional[str] = None
-    provider: Optional[str] = None
-    provider_label: Optional[str] = None
-    billing: Optional[str] = None
-    current_period_tokens: int = 0
-
-
-class CostProjectionResponse(BaseModel):
-    current_period_cost: float
-    daily_average: float
-    projected_monthly: float
-    change_percent: Optional[float] = None
-    projected_by_model: List[ProjectedItem] = Field(default_factory=list)
-    projected_by_provider: List[ProjectedItem] = Field(default_factory=list)
-
-
-# A projected month: the average day's cost × this many days.
-PROJECTION_DAYS = 30
-
-
-def _per_day(cost: float, days_with_data: int) -> float:
-    """``cost`` spread over the days that had calls (0.0 with none)."""
-    return cost / days_with_data if days_with_data > 0 else 0.0
-
-
-def _previous_period_cost(db: Session, workspace_id, since: datetime, delta: timedelta) -> float:
-    """The workspace's spend in the period of the same length just before ``since``."""
-    return float(
-        db.query(func.sum(LLMUsage.total_cost))
-        .filter(
-            LLMUsage.workspace_id == workspace_id,
-            LLMUsage.created_at >= since - delta,
-            LLMUsage.created_at < since,
-            LLMUsage.request_type != ACTIVITY_SYNC_REQUEST_TYPE,
-        )
-        .scalar() or 0.0
-    )
-
-
-def _projected_routes(base, days_with_data: int) -> List[ProjectedItem]:
-    """Each route's (model × serving provider) projected month, costliest first."""
-    rows = (
-        base.with_entities(
-            LLMUsage.model_id,
-            LLMUsage.provider,
-            func.sum(LLMUsage.total_cost).label("cost"),
-            func.sum(LLMUsage.total_tokens).label("tokens"),
-        )
-        .group_by(LLMUsage.model_id, LLMUsage.provider)
-        .order_by(desc("cost"), desc("tokens"))
-        .all()
-    )
-    projected = []
-    for r in rows:
-        route_cost = float(r.cost or 0)
-        facts = route_facts(r.model_id, r.provider)
-        projected.append(ProjectedItem(
-            key=facts["key"],
-            projected_monthly_cost=round(_per_day(route_cost, days_with_data) * PROJECTION_DAYS, 6),
-            current_period_cost=round(route_cost, 6),
-            current_period_tokens=int(r.tokens or 0),
-            label=facts["label"],
-            model_id=facts["model_id"],
-            provider=facts["provider"],
-            provider_label=facts["provider_label"],
-            billing=facts["billing"],
-        ))
-    return projected
-
-
-def _projected_providers(base, days_with_data: int) -> List[ProjectedItem]:
-    """Each serving provider's projected month, costliest first."""
-    rows = (
-        base.with_entities(
-            LLMUsage.provider.label("key"),
-            func.sum(LLMUsage.total_cost).label("cost"),
-            func.sum(LLMUsage.total_tokens).label("tokens"),
-        )
-        .group_by(LLMUsage.provider)
-        .order_by(desc("cost"), desc("tokens"))
-        .all()
-    )
-    projected = []
-    for r in rows:
-        prov_cost = float(r.cost or 0)
-        facts = describe_usage_provider(r.key)
-        projected.append(ProjectedItem(
-            key=facts["slug"],
-            projected_monthly_cost=round(_per_day(prov_cost, days_with_data) * PROJECTION_DAYS, 6),
-            current_period_cost=round(prov_cost, 6),
-            current_period_tokens=int(r.tokens or 0),
-            label=facts["label"],
-            provider=facts["slug"],
-            provider_label=facts["label"],
-            billing=facts["billing"],
-        ))
-    return projected
-
-
 @router.get("/projections", response_model=CostProjectionResponse)
 def get_cost_projections(
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
     """Projected monthly costs based on current usage trajectory."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
-
-    delta = PERIOD_MAP.get(period, timedelta(days=30))
-    since = datetime.utcnow() - delta
-
-    base = _calls(db, ctx.workspace_id, since)
-    current_cost = float(base.with_entities(func.sum(LLMUsage.total_cost)).scalar() or 0.0)
-
-    # Distinct days with data — the honest daily average for sparse usage
-    days_with_data = (
-        base.with_entities(func.count(func.distinct(func.date(LLMUsage.created_at)))).scalar() or 0
-    )
-    daily_avg = _per_day(current_cost, days_with_data)
-
-    prev_cost = _previous_period_cost(db, ctx.workspace_id, since, delta)
-    change_percent = None
-    if prev_cost > 0:
-        change_percent = round(((current_cost - prev_cost) / prev_cost) * 100, 2)
-
-    return CostProjectionResponse(
-        current_period_cost=round(current_cost, 6),
-        daily_average=round(daily_avg, 6),
-        projected_monthly=round(daily_avg * PROJECTION_DAYS, 6),
-        change_percent=change_percent,
-        projected_by_model=_projected_routes(base, days_with_data),
-        projected_by_provider=_projected_providers(base, days_with_data),
-    )
+    return cost_projections(db, ctx.workspace_id, PERIOD_MAP[period])
 
 
 # ── OpenRouter helpers ────────────────────────────────────────────────
@@ -1177,12 +564,12 @@ def _admin_costs_byok_split(db, since):
 
 @admin_router.get("/costs", response_model=AdminCostAnalyticsResponse)
 def get_admin_cost_analytics(
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
     """Platform-wide cost analytics across all workspaces (super-admin via the router-wide lock)."""
-    delta = PERIOD_MAP.get(period, timedelta(days=30))
+    delta = PERIOD_MAP[period]
     since = datetime.utcnow() - delta
 
     total_platform_cost, total_tokens, total_requests = _admin_costs_totals(db, since)
@@ -1398,7 +785,7 @@ def _admin_dashboard_byok_rows(db, since):
 
 @admin_router.get("/dashboard")
 def get_admin_dashboard(
-    period: str = Query("30d", description="7d|30d|90d"),
+    period: UsagePeriod = Query("30d", description="7d|30d|90d"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -1407,7 +794,7 @@ def get_admin_dashboard(
     platform-wide model usage, daily cost by provider, top models,
     and BYOK cost split.  All in a single call.
     """
-    delta = PERIOD_MAP.get(period, timedelta(days=30))
+    delta = PERIOD_MAP[period]
     since = datetime.utcnow() - delta
 
     total_cost, total_tokens, total_requests = _admin_dashboard_totals(db, since)

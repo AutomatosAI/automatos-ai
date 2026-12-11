@@ -1,7 +1,8 @@
 /**
  * PRD-288 Wave 1 (US-104, US-106) — "Switch on" in Settings › Modules (PRD-293 US-406: the section's list row).
  *
- * - Every scope the key will hold is shown (with the API keys' label and hint, or bare when unknown),
+ * - Every scope the key will hold is shown (with the API keys' label and hint, read from the scope
+ *   route `GET /api/api-keys/scopes` as Settings › API keys reads it, or bare when unknown),
  *   with the permission keys and the parts, before anything is called; confirming sends exactly
  *   those scopes; the key's secret is shown once, with the module's own sentence.
  * - A module with no scopes says no key is made, and shows no secret.
@@ -22,6 +23,7 @@ const api = vi.hoisted(() => ({
   getModuleRecordTypes: vi.fn(),
   deleteModuleRecords: vi.fn(),
   exportModuleRecords: vi.fn(),
+  request: vi.fn(),
 }))
 const clerk = vi.hoisted(() => ({ openReverification: vi.fn() }))
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -63,6 +65,11 @@ import type { ModuleRow } from '@/lib/modules/types'
 import { MODULE_ID, ROWS_BY_STATE, moduleRow } from '@/lib/modules/__tests__/module-row-fixture'
 import { SECRET, refusal } from '@/components/settings/modules/__tests__/modules-fixtures'
 import { renderModules } from './modules-fixtures'
+import {
+  KEY_SCOPES_URL,
+  TASKS_WRITE_DESCRIPTION,
+  scopeChoices,
+} from '@/components/settings/sections/api-keys/__tests__/key-scopes-fixture'
 
 // orchestrator/core/auth/step_up.py step_up_body(10), as theme-fixtures.tsx has it.
 const STEP_UP_BODY = {
@@ -108,6 +115,10 @@ beforeEach(() => {
   toast.success.mockReset()
   toast.error.mockReset()
   api.getModuleRecordTypes.mockResolvedValue(NO_RECORD_TYPES)
+  api.request.mockImplementation(async (url: string) => {
+    if (url === KEY_SCOPES_URL) return scopeChoices()
+    throw new Error(`unexpected ${url}`)
+  })
 })
 
 describe('what the key may do, shown first', () => {
@@ -116,8 +127,8 @@ describe('what the key may do, shown first', () => {
 
     const shown = within(dialog).getByTestId('module-scopes').querySelectorAll('li')
     expect(Array.from(shown).map((item) => item.getAttribute('data-scope'))).toEqual(SCOPES)
-    expect(within(dialog).getByText('Tasks: Write')).toBeInTheDocument()
-    expect(within(dialog).getByText('File a Task, including one assigned to an agent with a prompt.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Tasks: Write')).toBeInTheDocument()
+    expect(within(dialog).getByText(TASKS_WRITE_DESCRIPTION)).toBeInTheDocument()
     expect(within(dialog).getByText('Records: Read')).toBeInTheDocument()
     expect(within(dialog).getByText('calendar:read')).toBeInTheDocument()
     expect(within(dialog).getByText('automatos.example:read')).toBeInTheDocument()
@@ -195,7 +206,7 @@ describe('a refusal', () => {
     const listed = await screen.findByTestId(`module-${MODULE_ID}`)
     fireEvent.click(within(listed).getByRole('button', { name: SWITCH_ON }))
     const fresh = await screen.findByTestId('module-switch-on-dialog')
-    expect(within(fresh).getByText('Tasks: Read')).toBeInTheDocument()
+    expect(await within(fresh).findByText('Tasks: Read')).toBeInTheDocument()
     confirm(fresh)
 
     await waitFor(() => expect(api.switchModuleOn).toHaveBeenLastCalledWith(MODULE_ID, ['tasks:read']))

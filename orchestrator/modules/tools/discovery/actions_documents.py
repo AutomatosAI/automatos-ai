@@ -21,7 +21,8 @@ def register_documents_actions(registry: ActionRegistry) -> None:
             "Use when the user asks about their uploaded documents or files. "
             "search keeps the documents whose name or description contains it; "
             "offset pages past the first results, newest first; the reply's total "
-            "says how many match."
+            "says how many match. document_id lists one document with its delete_impact "
+            "(its chunks, embeddings, times used and the storage freed)."
         ),
         category="documents",
         parameters={
@@ -38,6 +39,10 @@ def register_documents_actions(registry: ActionRegistry) -> None:
                 "offset": {
                     "type": "integer",
                     "description": "Skip this many documents (newest first) to see the next page.",
+                },
+                "document_id": {
+                    "type": "integer",
+                    "description": "Only this document, with delete_impact: what deleting it would remove.",
                 },
             },
             "required": [],

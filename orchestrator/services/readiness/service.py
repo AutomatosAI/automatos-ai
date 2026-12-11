@@ -167,9 +167,10 @@ def _item(result: Result, locale: str, local: bool) -> ReadinessItem:
     )
 
 
-def render(checked: Checked, locale: str) -> Dict[str, Any]:
-    """``Readiness@1`` in ``locale``, for this edition."""
-    local = editions.current().operator_is_user
+def render(checked: Checked, locale: str, show_where: Optional[bool] = None) -> Dict[str, Any]:
+    """``Readiness@1`` in ``locale``. ``show_where`` says whether each detail adds where its probe reached and
+    how long it took; None leaves it to the edition (the local edition shows it, SaaS never does)."""
+    local = editions.current().operator_is_user if show_where is None else show_where
     readiness = Readiness(v=VERSION, checked_at=checked.checked_at.isoformat(),
                           items=[_item(result, locale, local) for result in checked.results])
     return readiness.model_dump(exclude_none=True)
@@ -181,11 +182,11 @@ def _check_and_hold(workspace_id: UUID) -> Checked:
     return checked
 
 
-def check_now(workspace_id: UUID, locale: str) -> Dict[str, Any]:
-    """Check every item now, hold the check, and answer it."""
+def check_now(workspace_id: UUID, locale: str, show_where: Optional[bool] = None) -> Dict[str, Any]:
+    """Check every item now, hold the check, and answer it (``show_where`` as :func:`render` reads it)."""
     with held.checking(workspace_id):
         checked = _check_and_hold(workspace_id)
-    return render(checked, locale)
+    return render(checked, locale, show_where)
 
 
 def held_or_checked(workspace_id: UUID) -> Checked:
@@ -198,6 +199,7 @@ def held_or_checked(workspace_id: UUID) -> Checked:
     return checked
 
 
-def current(workspace_id: UUID, locale: str) -> Dict[str, Any]:
-    """The workspace's last check while it is held, else a check now (one at a time)."""
-    return render(held_or_checked(workspace_id), locale)
+def current(workspace_id: UUID, locale: str, show_where: Optional[bool] = None) -> Dict[str, Any]:
+    """The workspace's last check while it is held, else a check now (one at a time); ``show_where`` as
+    :func:`render` reads it."""
+    return render(held_or_checked(workspace_id), locale, show_where)

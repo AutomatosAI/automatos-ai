@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.deliverable_counts import with_counts
 from modules.tools.execution.shown_reads import deliverable_link, shown_chars, text_to_show
 
 logger = logging.getLogger(__name__)
@@ -115,12 +116,13 @@ async def list_deliverables(
     if not result.get("success"):
         return {"success": False, "error": result.get("error", "list failed")}
 
-    return {
+    listed = {
         "success": True,
         "count": len(result.get("deliverables", [])),
         "total": result.get("total", 0),
         "deliverables": [_compact_row(r) for r in result.get("deliverables", [])],
     }
+    return with_counts(svc, params, listed)  # PRD-299 W4: GET /api/deliverables/stats's counts, asked for
 
 
 async def get_deliverable(

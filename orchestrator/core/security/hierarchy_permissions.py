@@ -10,7 +10,11 @@ The actor gate runs first and fails closed on anything suspicious:
 
 * **No actor** (``actor_agent_id is None``) → DENY. Absence of identity is not
   proof of trust — a trusted system flow must pass an explicit (seeded) actor
-  id, never rely on ambient authority.
+  id, never rely on ambient authority. PRD-299 Wave 2: on a server key's turn
+  (made by no agent), a change to an agent is allowed when the agent is in the
+  key's workspace and not a protected one (``core.security.server_key_agents``).
+  PRD-299 Wave 3: on a server key's turn a skill target is allowed; the skills
+  handlers hold the key's own rules (``modules.tools.discovery.skill_key_writes``).
 * **Unknown actor** (no ``agents`` row) → DENY.
 * **Cross-workspace actor** (actor's ``workspace_id`` ≠ the call's
   ``workspace_id``) → DENY. Blocks cross-tenant IDOR before any reasoning.
@@ -52,6 +56,7 @@ from typing import Any, Mapping, Optional, Set, Tuple
 from sqlalchemy import text
 
 from core.security.driving_user import driver_is_workspace_admin, driving_user_id
+from core.security.playbook_key_targets import a_key_changes_its_playbooks
 from core.security.ticket_targets import reads_the_ticket_named
 
 logger = logging.getLogger(__name__)
@@ -141,6 +146,7 @@ class PermissionDecision:
 # ----------------------------------------------------------------- main API
 
 
+@a_key_changes_its_playbooks(TARGET_PLAYBOOK)  # PRD-299 W2: a server key's Playbook change, by its own rule
 @reads_the_ticket_named(TARGET_TASK)  # 7 Oct: an agent's '#0892' / '892' is the ticket the tools change
 def can_actor_modify(
     db,
@@ -164,9 +170,9 @@ def can_actor_modify(
 
     # --- Actor gate (fail closed on anything suspicious) -----------------
     if actor_agent_id is None:
-        # No ambient authority. Trusted flows must pass an explicit actor id.
-        return _deny("anonymous_actor", target_type, target_id, change_type,
-                     source=source, escalate=False)
+        # No ambient authority. Trusted flows must pass an explicit actor id. PRD-299: a server key's
+        # call is made by no agent; its agents:write scope opened the action, and the target decides.
+        return _without_an_actor(db, ws, target_type, target_id, change_type, source)
 
     actor = _agent_row(db, actor_agent_id)
     if actor is None:
@@ -222,6 +228,27 @@ def can_actor_modify(
 
 
 # ----------------------------------------------------------------- scope helpers
+
+
+def _without_an_actor(db, ws, target_type, target_id, change_type, source) -> PermissionDecision:
+    """A call no agent makes. On a server key's turn (PRD-299 Wave 2) a change to an agent is allowed when
+    the agent is in the key's workspace and not a protected one (``core.security.server_key_agents``):
+    no admin's or agent's standing is lent. PRD-299 Wave 3: on a server key's turn a skill target is
+    allowed too; the skills handlers hold a key to its workspace's own skills and to instructions alone
+    (``modules.tools.discovery.skill_key_writes``). Anything else, and any other turn, is refused."""
+    from core.security.surface import server_key_turn
+
+    if server_key_turn() and target_type == TARGET_SKILL:
+        return _allow("server_key_skill", target_type, target_id, change_type, source=source)
+    if not (server_key_turn() and target_type in _AGENT_TARGETS):
+        return _deny("anonymous_actor", target_type, target_id, change_type, source=source, escalate=False)
+    from core.security.server_key_agents import key_agent_refusal
+
+    refusal = key_agent_refusal(db, ws, target_id)
+    if refusal is not None:
+        reason, message = refusal
+        return _deny(reason, target_type, target_id, change_type, source=source, escalate=False, message=message)
+    return _allow("server_key_in_its_workspace", target_type, target_id, change_type, source=source)
 
 
 def _scope_to_agent(db, actor, actor_id, ws, target_id, target_type, change_type, source) -> PermissionDecision:

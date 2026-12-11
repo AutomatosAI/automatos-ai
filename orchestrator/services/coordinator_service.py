@@ -77,6 +77,7 @@ from services.orchestration_board_bridge import (
     sync_board_status,
 )
 from services.agent_output_scope import ingests_only_when_opted_in  # F305 (night 9)
+from services.mission_key_record import as_the_missions_record, plan_approval, waits_for_a_person, with_the_keys_record
 from services.orchestration_deps import DependencyResolver
 from services.orchestration_state import (
     ConflictError,
@@ -506,24 +507,18 @@ SERVER_OWNED_MISSION_CONFIG = frozenset({
 })
 
 
-# F155: what a widget turn's mission never carries: the owner's settings.
-WIDGET_HELD_MISSION_CONFIG = frozenset({"cost_ceiling", "auto_approve"})
-
-
 def _creator_config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """A new mission's config as its creator may set it: without the keys in
     SERVER_OWNED_MISSION_CONFIG. F155: where it starts from is server-set too
     (stamp_origin: a caller's origin keys are dropped, a widget turn's are
     stamped, so its approval and tasks run under the widget key's restrictions
-    even later on the tick), and a widget turn sets none of the owner's
-    settings (WIDGET_HELD_MISSION_CONFIG)."""
-    from core.security.surface import keyed_turn, stamp_origin
+    even later on the tick), a key's turn sets none of the owner's settings, and
+    no caller sets the record of a server key (services.mission_key_record)."""
+    from core.security.surface import stamp_origin
+    from services.mission_key_record import as_its_creator_may_set
 
-    kept = stamp_origin({key: value for key, value in (config or {}).items()
-                         if key not in SERVER_OWNED_MISSION_CONFIG})
-    if keyed_turn():
-        kept = {key: value for key, value in kept.items() if key not in WIDGET_HELD_MISSION_CONFIG}
-    return kept
+    return as_its_creator_may_set(stamp_origin({key: value for key, value in (config or {}).items()
+                                                if key not in SERVER_OWNED_MISSION_CONFIG}))
 
 WIDGET_SESSION_REFUSAL = (
     "A mission started from the website chat does not run on a Claude Code session."
@@ -822,10 +817,10 @@ async def _store_mission_memory_safe(
     memory (a widget turn stores none, F154); later missions would recall it.
     """
     try:
-        from core.security.surface import key_born
+        from core.security.surface import widget_born
 
         run = db.get(OrchestrationRun, run_id)
-        if run is not None and key_born(run.config):
+        if run is not None and widget_born(run.config):
             return
         from core.services.mission_memory_service import MissionMemoryService
         await MissionMemoryService(db=db).store_mission_summary(
@@ -876,13 +871,13 @@ async def _park_if_the_step_asked(
     output = result.get("result")
     if result.get("status") != "success" or not isinstance(output, str):
         return
-    from core.security.surface import key_born
+    from core.security.surface import widget_born
     from services.clarification_ladder import escalate_clarification, pending_ask_id
     from services.orchestrator_answers import ClarificationSubject
     from services.playbook_owner_ask import owner_question
 
     try:
-        if pending_ask_id(task) is not None or key_born(run.config):
+        if pending_ask_id(task) is not None or widget_born(run.config):
             return
         ask = owner_question(output, result, f"{task.title or ''}\n{task.description or ''}")
         if ask is None:
@@ -946,9 +941,9 @@ class CoordinatorService:
         workspace's shared memory (planners and heartbeat agents recall it
         workspace-wide), and a widget turn stores none (F154).
         """
-        from core.security.surface import key_born
+        from core.security.surface import widget_born
 
-        if key_born(run.config):
+        if widget_born(run.config):
             return None
         field = self._get_field()
         if not field:
@@ -2435,7 +2430,7 @@ class CoordinatorService:
                     task.verification_criteria,
                 )
         else:
-            prompt = MissionDispatcher.build_task_prompt(task, goal=run.goal)
+            prompt = as_the_missions_record(MissionDispatcher.build_task_prompt(task, goal=run.goal), run)
 
         # PRD-178 S1 (F020): bind the agent's field tools to THIS task's run,
         # resolved on the serial DB path. Threaded into execute_with_prompt →
@@ -2548,11 +2543,11 @@ class CoordinatorService:
         under the widget key's restrictions, and never on a Claude Code
         session, which those restrictions cannot reach. F245: it stops when
         the mission is cancelled."""
-        from core.security.surface import key_born
+        from core.security.surface import widget_born
         from modules.coordination.mission_cancel import until_mission_cancelled
 
         if p.get("cli_agent"):
-            if key_born(p.get("origin")):
+            if widget_born(p.get("origin")):
                 return _refuse_widget_session_task()
             work = self._run_cli_ticket(
                 p["task"], p["prompt"], p["agent_id"], p.get("workspace_id"), p.get("run_id"),
@@ -2705,9 +2700,9 @@ class CoordinatorService:
         # record_task_completion transitions to FAILED only when retries are
         # exhausted; re-queued retries stay in QUEUED and should not fire here.
         try:
-            from core.security.surface import key_born
+            from core.security.surface import widget_born
 
-            if task.state == TaskState.FAILED.value and not key_born(run.config):
+            if task.state == TaskState.FAILED.value and not widget_born(run.config):
                 from core.services.mission_memory_service import MissionMemoryService
                 await MissionMemoryService(db=db).store_task_failure(task=task)
         except Exception:
@@ -2829,7 +2824,7 @@ class CoordinatorService:
             PlanValidationError: if planner cannot produce a valid plan.
         """
         # F153: the coordinator's own bookkeeping on run.config is never the caller's to set.
-        mission_config = _creator_config(config)
+        mission_config = with_the_keys_record(_creator_config(config))  # PRD-299: who started it, server-set
         if staffing:
             mission_config["staffing"] = resolve_staffing(staffing, self._active_roster(db, workspace_id))
 
@@ -2914,7 +2909,7 @@ class CoordinatorService:
         # Decompose goal into task DAG. F155: a widget-born mission is planned
         # under its widget key's restrictions (the planning pack's documents,
         # graph and history), even later on the tick.
-        from core.security.surface import origin_surface
+        from core.security.surface import as_the_workspaces_own, origin_surface
         from services.turned_down_plans import turned_down_before, turned_down_block
 
         # F171 (B34): the plans this conversation just turned down, and why.
@@ -2924,8 +2919,8 @@ class CoordinatorService:
             logger.warning("[F171] could not read the turned-down plans for run %s", run.id, exc_info=True)
             owner_feedback = ""
 
-        try:
-            with origin_surface(mission_config):
+        try:  # PRD-299 Wave 2: a server key's planner runs as the workspace's own, with no mark
+            with as_the_workspaces_own(), origin_surface(mission_config):
                 decomposition = await MissionPlanner.decompose(
                     goal=goal,
                     workspace_id=workspace_id,
@@ -3004,7 +2999,7 @@ class CoordinatorService:
         # PRD-163 S3: decide auto-approve vs await-approval via the workspace
         # approval policy ($ ceiling / full_auto + §12.3 gate). plan_only always
         # awaits (S2). A per-request auto_approve from chat is an explicit override.
-        from core.services.approval_policy import evaluate_approval, ApprovalDecision
+        from core.services.approval_policy import ApprovalDecision
 
         estimated_cost = self._estimate_cost_usd(decomposition.token_estimate)
         if mission_config.get("plan_only"):
@@ -3015,13 +3010,10 @@ class CoordinatorService:
         else:
             # F155: a widget-born mission is decided as its widget turn would be
             # (never autonomous), even when planning runs later on the tick.
-            from core.security.surface import origin_surface
-
+            # PRD-299 Wave 2: a plan a server key made waits for a person.
             with origin_surface(mission_config):
-                decision = evaluate_approval(
-                    db, workspace_id, estimated_cost,
-                    override_auto_approve=bool(mission_config.get("auto_approve", False)),
-                )
+                decision = plan_approval(db, workspace_id, estimated_cost, mission_config,
+                                         override_auto_approve=bool(mission_config.get("auto_approve", False)))
 
         # F034: a mission is the single largest way to start spending. The
         # day's ceiling refuses a NEW auto-approved run; one already running is
@@ -3147,7 +3139,7 @@ class CoordinatorService:
         for run in candidates:
             cfg = run.config or {}
             deadline_raw = cfg.get("approval_deadline_at")
-            if not deadline_raw:
+            if not deadline_raw or waits_for_a_person(cfg):  # PRD-299: a key's plan waits for a person
                 continue
             try:
                 deadline = datetime.fromisoformat(deadline_raw)
@@ -3871,9 +3863,9 @@ class CoordinatorService:
         # F245: every unfinished step is skipped and its card cancelled. A Claude
         # Code session's card was stopped by the run's state change (F224).
         from modules.coordination.mission_cancel import MISSION_CANCELLED_REASON, close_open_steps
-        from services.board_consent import actor_from_user_id
+        from services.mission_key_record import steps_closed_by  # PRD-299: a key is no person
 
-        close_open_steps(db, run.id, by=actor_from_user_id(actor_id), reason=MISSION_CANCELLED_REASON)
+        close_open_steps(db, run.id, by=steps_closed_by(actor_id), reason=MISSION_CANCELLED_REASON)
 
         VerificationService.clear_cache(run.id)
         # PRD-227 US-002: narrate the cancel into the launching thread (run-level).
@@ -4031,11 +4023,11 @@ class CoordinatorService:
         )
 
         # Call planner to generate replacement tasks (F155: under a widget-born
-        # mission's origin, as its first plan is).
-        from core.security.surface import origin_surface
+        # mission's origin, as its first plan is; PRD-299: a key's, as the workspace's own).
+        from core.security.surface import as_the_workspaces_own, origin_surface
 
         try:
-            with origin_surface(run.config):
+            with as_the_workspaces_own(), origin_surface(run.config):
                 decomposition = await MissionPlanner.replan(
                     goal=run.goal,
                     workspace_id=run.workspace_id,

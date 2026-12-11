@@ -2,10 +2,10 @@
 
 The committed route manifest (``reports/route-manifest.json``) lists every route the API serves.
 PRD-299 makes a server key able to drive a workspace over MCP, and the owner chose "wide": each
-route has to end up covered by a platform action a key can call, or carry a reason from a closed
-list. ``contracts/mcp-route-parity.json`` holds the rules that say which. A route no rule matches
-is *pending*, and ``contracts/mcp-route-parity-baseline.json`` lists today's pending routes so a
-test can hold the list to shrinking only.
+route is covered by a platform action a key can call, or carries a reason from a closed list.
+``contracts/mcp-route-parity.json`` holds the rules that say which. A route no rule matches is
+*pending*. Wave 4 gave the last pending routes an action or a reason, so no route is pending now
+and a test holds it there: a new route needs its rule in the change that adds it.
 
 A rule is ``{"match": PATTERN, "action": NAME}`` or ``{"match": PATTERN, "reason": REASON}``. A
 pattern is one of:
@@ -25,12 +25,10 @@ rules that tie for a route are an error.
 This file is standard library only and imports nothing from the app, so it runs without the
 app's dependencies, from the ``orchestrator`` directory::
 
-    python3 -m scripts.mcp_route_parity                    # counts, then the pending routes
-    python3 -m scripts.mcp_route_parity --write-baseline   # rewrite the baseline from the rules
+    python3 -m scripts.mcp_route_parity   # counts, then any route no rule matches
 """
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
@@ -42,9 +40,8 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tup
 ORCH_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = ORCH_ROOT / "reports" / "route-manifest.json"
 RULES_PATH = ORCH_ROOT / "contracts" / "mcp-route-parity.json"
-BASELINE_PATH = ORCH_ROOT / "contracts" / "mcp-route-parity-baseline.json"
 
-# PRD-299 §5.7. "pending" is deliberately not here: it lives only in the baseline, which can only shrink.
+# PRD-299 §5.7. "pending" is deliberately not here: a route is pending only while no rule matches it.
 CLOSED_REASONS: Tuple[str, ...] = (
     "a-person-only",
     "platform-admin",
@@ -56,6 +53,12 @@ CLOSED_REASONS: Tuple[str, ...] = (
     "streams",
     "device",
     "apps",
+    "a-modules-own-key",
+    "another-action",
+    "past-a-keys-reads",
+    "file-bytes",
+    "superseded",
+    "not-working",
 )
 
 HTTP_METHODS: FrozenSet[str] = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
@@ -161,12 +164,8 @@ def load_routes(path: Path = MANIFEST_PATH) -> List[Route]:
     return [(entry["method"], entry["path"]) for entry in manifest["routes"]]
 
 
-def load_baseline(path: Path = BASELINE_PATH) -> List[str]:
-    return list(json.loads(path.read_text(encoding="utf-8"))["pending"])
-
-
 def route_label(method: str, path: str) -> str:
-    """The route as the baseline writes it: ``METHOD /path``."""
+    """The route as a report names it: ``METHOD /path``."""
     return f"{method or NO_METHOD} {path}"
 
 
@@ -189,12 +188,6 @@ def pending_routes(rules: Sequence[Rule], routes: Iterable[Route]) -> List[str]:
     return sorted(route_label(m, p) for m, p in routes if winning_rule(rules, m, p) is None)
 
 
-def undecided_routes(rules: Sequence[Rule], routes: Iterable[Route], baseline: Iterable[str]) -> List[str]:
-    """The routes that have neither a rule nor a place in the baseline, sorted."""
-    known = set(baseline)
-    return [label for label in pending_routes(rules, routes) if label not in known]
-
-
 def summarize(rules: Sequence[Rule], routes: Iterable[Route]) -> Tuple[Dict[str, int], int, List[str]]:
     """(routes per reason, routes mapped to an action, pending labels)."""
     by_reason: Counter = Counter()
@@ -210,17 +203,6 @@ def summarize(rules: Sequence[Rule], routes: Iterable[Route]) -> Tuple[Dict[str,
     return {reason: by_reason.get(reason, 0) for reason in CLOSED_REASONS}, mapped, pending_routes(rules, routes)
 
 
-def baseline_document(rules: Sequence[Rule], routes: Iterable[Route]) -> Dict[str, List[str]]:
-    return {"pending": pending_routes(rules, routes)}
-
-
-def write_baseline(rules: Sequence[Rule], routes: Iterable[Route], path: Path = BASELINE_PATH) -> int:
-    """Rewrite the baseline file from the rules; the number of pending routes."""
-    document = baseline_document(rules, routes)
-    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
-    return len(document["pending"])
-
-
 def render_report(by_reason: Dict[str, int], mapped: int, pending: Sequence[str], total: int) -> str:
     lines = [f"routes in the manifest: {total}"]
     lines += [f"  reason {reason}: {count}" for reason, count in by_reason.items()]
@@ -228,15 +210,10 @@ def render_report(by_reason: Dict[str, int], mapped: int, pending: Sequence[str]
     return "\n".join(lines + [f"  {label}" for label in pending])
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="PRD-299 route parity: which action or reason covers each route.")
-    parser.add_argument("--write-baseline", action="store_true", help="rewrite the baseline file from the current rules")
-    args = parser.parse_args(argv)
+def main() -> int:
+    """Print which action or reason covers each route, and any route no rule matches."""
     try:
         rules, routes = load_rules(), load_routes()
-        if args.write_baseline:
-            print(f"Wrote {write_baseline(rules, routes)} pending routes -> {BASELINE_PATH}")
-            return 0
         print(render_report(*summarize(rules, routes), total=len(routes)))
     except RuleError as exc:
         print(f"mcp_route_parity: {exc}", file=sys.stderr)

@@ -3,9 +3,10 @@
 /**
  * The one-time "API Key Created" dialog: the new secret with a copy button and the warning that
  * it will not be shown again. PRD-288: Settings › Modules shows a module's new key through it, with
- * its own title and sentence.
+ * its own title and sentence. PRD-299 US-204: Settings › API keys puts what an AI client is given under
+ * the key (its `children`) when the key holds mcp:connect.
  */
-import { useState } from "react";
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -16,10 +17,10 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Copy, AlertTriangle, Check } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
+import { CopyButton } from "./copy-button";
 
-/** How long the copy button shows its tick after a copy. */
-const COPIED_FEEDBACK_MS = 2000;
+const KEY_COPY_LABEL = "Copy the key";
 const DEFAULT_TITLE = "API Key Created";
 const DEFAULT_DESCRIPTION = "Copy your API key now. It will not be shown again.";
 
@@ -32,6 +33,8 @@ interface CreatedKeyDialogProps {
   title?: string;
   /** The sentence under the title; the API keys one when not given. */
   description?: string;
+  /** Shown under the key, inside the same box (what a client is given for a key with mcp:connect). */
+  children?: ReactNode;
 }
 
 /** Shows a just-created key's secret once, with copy-to-clipboard; Done forgets it. */
@@ -40,35 +43,16 @@ export function CreatedKeyDialog({
   onClose,
   title = DEFAULT_TITLE,
   description = DEFAULT_DESCRIPTION,
+  children,
 }: CreatedKeyDialogProps) {
-  const [copied, setCopied] = useState(false);
-
-  // ---------------------------------------------------------------------------
-  // Copy to clipboard
-  // ---------------------------------------------------------------------------
-
-  // A local install opened over plain http on a LAN has no clipboard: the key stays selectable in the field.
-  function handleCopy(text: string) {
-    if (!navigator.clipboard) return;
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
-    });
-  }
-
-  function close() {
-    onClose();
-    setCopied(false);
-  }
-
   return (
     <Dialog
       open={!!createdKey}
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className={children ? "sm:max-w-lg max-h-[85vh] overflow-y-auto" : "sm:max-w-md"}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Check className="h-5 w-5 text-success" />
@@ -94,27 +78,14 @@ export function CreatedKeyDialog({
               value={createdKey ?? ""}
               className="font-mono text-xs"
             />
-            <Button
-              variant="outline"
-              size="icon"
-              className={`shrink-0 transition-colors ${
-                copied
-                  ? "text-success border-green-500"
-                  : ""
-              }`}
-              onClick={() => createdKey && handleCopy(createdKey)}
-            >
-              {copied ? (
-                <Check className="h-4 w-4" />
-              ) : (
-                <Copy className="h-4 w-4" />
-              )}
-            </Button>
+            <CopyButton text={createdKey ?? ""} label={KEY_COPY_LABEL} />
           </div>
+
+          {children}
         </div>
 
         <DialogFooter>
-          <Button onClick={close}>
+          <Button onClick={onClose}>
             Done
           </Button>
         </DialogFooter>

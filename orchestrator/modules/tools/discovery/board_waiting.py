@@ -36,13 +36,15 @@ TITLE_CHARS = 120
 
 def failed_cards(db: Session, workspace_id: Any, tasks: Iterable[Any]) -> List[Dict[str, Any]]:
     """The cards failed now (not a mission's steps), newest first, by number."""
+    from services.mission_card_key_view import stop_texts_this_turn_reads
     from services.ticket_numbers import ticket_numbers
 
     failed = sorted((t for t in tasks if t.status == FAILED and t.source_type != MISSION_STEP),
                     key=lambda t: t.id, reverse=True)[:LISTED]
     numbers = ticket_numbers(db, workspace_id, failed) if failed else {}
+    errors = stop_texts_this_turn_reads(db, workspace_id, failed)  # a key: a Mission's card reads one sentence
     return [{"id": t.id, "number": numbers.get(t.id), "title": (t.title or "")[:TITLE_CHARS],
-             "error": (t.error_message or "")[:ERROR_CHARS]} for t in failed]
+             "error": (errors[t.id] or "")[:ERROR_CHARS]} for t in failed]
 
 
 def whats_waiting(db: Session, workspace_id: Any) -> Dict[str, Any]:

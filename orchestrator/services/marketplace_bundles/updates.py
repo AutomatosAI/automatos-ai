@@ -33,6 +33,15 @@ from core.models.marketplace_plugins import MarketplacePlugin, WorkspaceEnabledP
 
 AGENT, PLAYBOOK, PLUGIN = "agent", "playbook", "plugin"
 WORKSPACE_OWNER = "workspace"  # a workspace's own row: an installed copy
+HOSTED_NO_CLOUD_ITEMS = "The hosted edition is Automatos Cloud: it holds no items brought from Automatos Cloud to show."
+
+
+def cloud_items_held() -> bool:
+    """Whether this install may hold items brought from Automatos Cloud: every edition but the hosted one, which
+    is Automatos Cloud itself."""
+    from core import editions
+
+    return not editions.current().hosts_automatos_cloud
 
 
 def updates(db: Session, workspace_id: UUID) -> Dict[str, List[Dict[str, Any]]]:
@@ -110,4 +119,5 @@ def available(version: str, revision: str, synced_at: Optional[datetime]) -> Dic
     return {"version": version, "revision": revision, "syncedAt": synced_at.isoformat() if synced_at else None}
 
 
-__all__ = ["AGENT", "PLAYBOOK", "PLUGIN", "WORKSPACE_OWNER", "available", "updates"]
+__all__ = ["AGENT", "HOSTED_NO_CLOUD_ITEMS", "PLAYBOOK", "PLUGIN", "WORKSPACE_OWNER", "available",
+           "cloud_items_held", "updates"]

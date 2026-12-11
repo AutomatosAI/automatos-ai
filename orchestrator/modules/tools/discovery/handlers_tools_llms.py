@@ -1,7 +1,7 @@
 """Tools, LLMs, and datasources discovery handlers for PlatformActionExecutor."""
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, List
 from uuid import UUID
 
 from sqlalchemy import func
@@ -85,79 +85,85 @@ async def list_llms(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
 
 
 async def list_datasources(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List all data sources -- documents (RAG) and databases (NL2SQL)."""
+    """List all data sources -- documents (RAG) and databases (NL2SQL). On a server key's turn the documents
+    are counted as a key reads them, and no database is named (``document_counts_key_view``)."""
+    from modules.tools.discovery.document_counts_key_view import names_databases
+
     ds_type = params.get("type", "all")
     result: Dict[str, Any] = {"success": True}
 
     # RAG document collections
     if ds_type in ("all", "documents"):
-        from core.models import Document
+        result["documents"] = _document_sources(db, workspace_id)
 
-        docs = (
+    # NL2SQL database connections
+    if ds_type in ("all", "databases") and names_databases():
+        result["databases"] = _database_sources(db, workspace_id)
+
+    return result
+
+
+def _document_sources(db: Session, workspace_id: UUID) -> Dict[str, Any]:
+    """The workspace's processed documents: files, chunks and bytes, by file type."""
+    from core.models import Document
+    from modules.tools.discovery.document_counts_key_view import counted_for_the_turn
+
+    processed = (Document.workspace_id == workspace_id, Document.status == "completed")
+    docs = (
+        counted_for_the_turn(
             db.query(
                 Document.file_type,
                 func.count(Document.id).label("count"),
                 func.sum(Document.file_size).label("total_size"),
-            )
-            .filter(
-                Document.workspace_id == workspace_id,
-                Document.status == "completed",
-            )
-            .group_by(Document.file_type)
-            .all()
+            ).filter(*processed)
         )
+        .group_by(Document.file_type)
+        .all()
+    )
 
-        total_chunks = (
-            db.query(func.sum(Document.chunk_count))
-            .filter(
-                Document.workspace_id == workspace_id,
-                Document.status == "completed",
-            )
-            .scalar()
-        ) or 0
+    total_chunks = counted_for_the_turn(db.query(func.sum(Document.chunk_count)).filter(*processed)).scalar() or 0
 
-        result["documents"] = {
-            "total_files": sum(r.count for r in docs),
-            "total_chunks": total_chunks,
-            "by_type": [
-                {
-                    "type": r.file_type,
-                    "count": r.count,
-                    "size_bytes": r.total_size or 0,
-                }
-                for r in docs
-            ],
-        }
-
-    # NL2SQL database connections
-    if ds_type in ("all", "databases"):
-        from core.models.database_knowledge import DatabaseKnowledgeSource
-
-        sources = (
-            db.query(DatabaseKnowledgeSource)
-            .filter(
-                DatabaseKnowledgeSource.workspace_id == workspace_id,
-                DatabaseKnowledgeSource.is_active == True,
-            )
-            .all()
-        )
-
-        result["databases"] = [
+    return {
+        "total_files": sum(r.count for r in docs),
+        "total_chunks": total_chunks,
+        "by_type": [
             {
-                "id": str(s.id),
-                "name": s.name,
-                "dialect": s.dialect,
-                "description": (s.description or "")[:200],
-                "tables_indexed": (
-                    len(s.schema_metadata.get("tables", []))
-                    if s.schema_metadata else 0
-                ),
-                "last_introspected": (
-                    s.last_introspected.isoformat()
-                    if s.last_introspected else None
-                ),
+                "type": r.file_type,
+                "count": r.count,
+                "size_bytes": r.total_size or 0,
             }
-            for s in sources
-        ]
+            for r in docs
+        ],
+    }
 
-    return result
+
+def _database_sources(db: Session, workspace_id: UUID) -> List[Dict[str, Any]]:
+    """The workspace's active NL2SQL database connections."""
+    from core.models.database_knowledge import DatabaseKnowledgeSource
+
+    sources = (
+        db.query(DatabaseKnowledgeSource)
+        .filter(
+            DatabaseKnowledgeSource.workspace_id == workspace_id,
+            DatabaseKnowledgeSource.is_active == True,
+        )
+        .all()
+    )
+
+    return [
+        {
+            "id": str(s.id),
+            "name": s.name,
+            "dialect": s.dialect,
+            "description": (s.description or "")[:200],
+            "tables_indexed": (
+                len(s.schema_metadata.get("tables", []))
+                if s.schema_metadata else 0
+            ),
+            "last_introspected": (
+                s.last_introspected.isoformat()
+                if s.last_introspected else None
+            ),
+        }
+        for s in sources
+    ]

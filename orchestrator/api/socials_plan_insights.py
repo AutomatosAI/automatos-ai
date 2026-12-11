@@ -13,7 +13,7 @@ router, so it takes the Socials router's prefix and gate. Plain ``def`` routes (
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict
 from uuid import UUID
 
@@ -42,8 +42,7 @@ def get_social_plan_proposals(
 ) -> Dict[str, Any]:
     """The plan's proposals: ``{proposals: [{id, kind, title, why, changes}]}``."""
     plan = _plans_api().load_plan(db, ctx, plan_id)
-    since = datetime.now(timezone.utc) - timedelta(days=proposals.LOOKBACK_DAYS)
-    return {"proposals": [item.to_dict() for item in proposals.proposals(plan, proposals.read_posts(db, plan, since))]}
+    return {"proposals": [item.to_dict() for item in proposals.recent(db, plan, datetime.now(timezone.utc))]}
 
 
 @router.get("/plans/{plan_id}/health")

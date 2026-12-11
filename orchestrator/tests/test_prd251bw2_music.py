@@ -31,10 +31,9 @@ _ORCH = Path(__file__).resolve().parents[1]
 if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
 
-import api.socials_templates as templates_api  # noqa: E402
 import tests.test_prd251_api as api_harness  # noqa: E402
 from config import config  # noqa: E402
-from core.media_render_client import MediaRenderUnavailable  # noqa: E402
+from core.media_render_client import MediaRenderClient, MediaRenderUnavailable  # noqa: E402
 from modules.documents import social_starters  # noqa: E402
 from modules.socials import render, service  # noqa: E402
 from modules.socials.music import validate_music, with_music  # noqa: E402
@@ -100,11 +99,11 @@ def test_the_music_library_route(api, monkeypatch):
     async def listed(self):
         return {"tracks": tracks}
 
-    monkeypatch.setattr(templates_api.MediaRenderClient, "music", listed)
+    monkeypatch.setattr(MediaRenderClient, "music", listed)
     assert api.client.get("/api/socials/music").json() == {"tracks": tracks, "available": True}
 
     async def down(self):
         raise MediaRenderUnavailable("unreachable", "media-render did not answer")
 
-    monkeypatch.setattr(templates_api.MediaRenderClient, "music", down)
+    monkeypatch.setattr(MediaRenderClient, "music", down)
     assert api.client.get("/api/socials/music").status_code == 503

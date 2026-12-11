@@ -7,7 +7,6 @@ Collect user feedback on RAG-generated responses and provide quality analytics.
 
 import logging
 from typing import List, Optional
-from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
@@ -19,6 +18,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from modules.rag.feedback_writer import write_rag_feedback
+from services.rag_feedback_stats import feedback_stats
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/rag/feedback", tags=["rag-feedback"])
@@ -88,43 +88,12 @@ def get_feedback_stats(
 ):
     """Get aggregated feedback statistics for the workspace."""
     try:
-        days_map = {"7d": 7, "30d": 30, "90d": 90, "all": 36500}
-        days = days_map.get(time_range, 7)
-        cutoff = datetime.utcnow() - timedelta(days=days)
+        # PRD-299 wave 4: the counts platform_get_rag_feedback_stats gives as well.
+        return feedback_stats(db, ctx.workspace_id, time_range)
 
-        stats_query = text("""
-            SELECT
-                COUNT(*) as total,
-                AVG(rating) as avg_rating,
-                COUNT(*) FILTER (WHERE feedback_type = 'thumbs_up') as thumbs_up,
-                COUNT(*) FILTER (WHERE feedback_type = 'thumbs_down') as thumbs_down,
-                COUNT(*) FILTER (WHERE feedback_type = 'correction') as corrections
-            FROM rag_feedback
-            WHERE workspace_id = :workspace_id
-              AND created_at >= :cutoff
-        """)
-
-        row = db.execute(stats_query, {
-            "workspace_id": str(ctx.workspace_id),
-            "cutoff": cutoff,
-        }).fetchone()
-
-        total = row.total if row else 0
-        thumbs_up = row.thumbs_up if row else 0
-        thumbs_down = row.thumbs_down if row else 0
-
-        return {
-            "total_feedback": total,
-            "avg_rating": round(float(row.avg_rating), 2) if row and row.avg_rating else None,
-            "thumbs_up_pct": round(thumbs_up / total * 100, 1) if total > 0 else 0.0,
-            "thumbs_down_pct": round(thumbs_down / total * 100, 1) if total > 0 else 0.0,
-            "correction_count": row.corrections if row else 0,
-            "time_range": time_range,
-        }
-
-    except Exception as e:
-        logger.error(f"Error getting feedback stats: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+    except Exception:
+        logger.exception("Error getting feedback stats")
+        raise HTTPException(status_code=500, detail="Internal server error") from None
 
 
 @router.get("/recent")

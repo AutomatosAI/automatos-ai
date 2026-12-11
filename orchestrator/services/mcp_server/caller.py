@@ -1,15 +1,17 @@
 """PRD-299: a server key as the MCP wire's ``Caller`` (``services/session_tools_rpc.py``).
 
-The key's tools are ``catalogue.tools_for`` its scopes. The names it may call are the route's own two
-and every offered action (``core.security.server_key_actions.OFFERED``): an offered action its scopes
-do not open still goes to the executor, whose gate refuses it as it refuses any key
-(``SERVER_KEY_REFUSAL``). Any other name, an admin, super-admin or excluded action's among them, is
-answered with this route's own sentence and runs nothing.
+The key's tools are ``catalogue.tools_for`` its scopes. The names it may call are the route's own
+(``find_action``, ``run_action`` and its scoped tools, ``route_tools``) and every offered action
+(``core.security.server_key_actions.OFFERED``): an offered action its scopes do not open still goes to
+the executor, whose gate refuses it as it refuses any key (``SERVER_KEY_REFUSAL``), and a scoped tool
+its scopes do not open is refused by the runner in the same words. Any other name, an admin,
+super-admin or excluded action's among them, is answered with this route's own sentence and runs nothing.
 
-What a key sends is bounded here, before anything runs: a call's arguments are at most
-``MAX_ARGUMENTS_CHARS`` of JSON (every action a key may call today is a read, whose arguments are an id, a
-name, a filter or a query), and run_action's ``action`` has the shape of an action's name, so nothing else
-reaches the executor, its log lines or the tool log.
+What a key sends is bounded here, before anything runs. A read's arguments (an id, a name, a filter or a
+query) are at most ``MAX_ARGUMENTS_CHARS`` of JSON, and so are the route's own tools' and those of a name
+the registry does not hold. A write's are at most ``MAX_WRITE_ARGUMENTS_CHARS`` (PRD-299 Wave 2: a
+document's text, a Playbook's steps, an agent's persona). run_action's ``action`` has the shape of an
+action's name, so nothing else reaches the executor, its log lines or the tool log.
 
 The key's scopes are kept as the key stores them; only the executor's gate reads them.
 """
@@ -17,7 +19,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
@@ -33,7 +35,13 @@ ACTION_NOT_NAMED = "run_action needs the name of the action to run, in action."
 ACTION_NOT_A_NAME = "run_action's action must be an action's name, as find_action gives it."
 PARAMS_NOT_AN_OBJECT = "run_action's params must be an object."
 MAX_ARGUMENTS_CHARS = 8000
-ARGUMENTS_TOO_LONG = f"A call's arguments may be at most {MAX_ARGUMENTS_CHARS} characters of JSON."
+MAX_WRITE_ARGUMENTS_CHARS = 200_000
+ARGUMENTS_BOUND = "A call's arguments may be at most {bound} characters of JSON."
+ARGUMENTS_TOO_LONG = ARGUMENTS_BOUND.format(bound=MAX_ARGUMENTS_CHARS)
+WRITE_ARGUMENTS_TOO_LONG = (
+    f"The arguments of a call that changes something may be at most {MAX_WRITE_ARGUMENTS_CHARS} characters of JSON."
+)
+READ_LEVEL = "read"
 # Every action's name is lower snake case (the longest is 36 characters today).
 ACTION_NAME = re.compile(r"[a-z][a-z0-9_]{0,99}")
 
@@ -61,6 +69,9 @@ class KeyCaller:
     hidden: Tuple[str, ...] = ()
     instructions: str = KEY_INSTRUCTIONS
     refusals: Tuple[type, ...] = (KeyCallRefused,)
+    # The request context the server-key gate built for this request: a scoped tool that runs a REST route's
+    # own function for the key (route_tools: chat_with_agent) runs it as the gate made the key's caller.
+    request_context: Any = field(default=None, compare=False, repr=False)
 
     @property
     def context(self) -> "KeyCaller":
@@ -74,8 +85,9 @@ class KeyCaller:
 
     def offered_tool(self, name: str) -> Optional[KeyTool]:
         from core.security.server_key_actions import OFFERED
+        from services.mcp_server.route_tools import route_tool
 
-        return KeyTool(name) if name in ROUTE_TOOLS or name in OFFERED else None
+        return KeyTool(name) if name in ROUTE_TOOLS or name in OFFERED or route_tool(name) is not None else None
 
     def not_offered_text(self, name: str) -> str:
         return UNKNOWN_TOOL
@@ -86,9 +98,13 @@ class KeyCaller:
         given = {} if arguments is None else arguments
         if not isinstance(given, dict):
             raise KeyCallRefused(ARGUMENTS_NOT_AN_OBJECT)
-        if _json_chars(given) > MAX_ARGUMENTS_CHARS:
-            raise KeyCallRefused(ARGUMENTS_TOO_LONG)
+        chars = _json_chars(given)
+        if chars > MAX_WRITE_ARGUMENTS_CHARS:
+            raise KeyCallRefused(WRITE_ARGUMENTS_TOO_LONG)
+        if _is_a_scoped_tool_within_its_bound(tool.name, chars):
+            return dict(given)
         if tool.name != RUN_ACTION:
+            _within_its_bound(tool.name, chars)
             return dict(given)
         action = given.get("action")
         params = {} if given.get("params") is None else given.get("params")
@@ -98,12 +114,47 @@ class KeyCaller:
             raise KeyCallRefused(ACTION_NOT_A_NAME)
         if not isinstance(params, dict):
             raise KeyCallRefused(PARAMS_NOT_AN_OBJECT)
+        _within_its_bound(action.strip(), chars)
         return {"action": action.strip(), "params": dict(params)}
 
 
 def _json_chars(arguments: Dict[str, Any]) -> int:
     """How long a call's arguments are, written as compact JSON."""
     return len(json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), default=str))
+
+
+def _is_a_scoped_tool_within_its_bound(name: str, chars: int) -> bool:
+    """Whether ``name`` is one of the route's scoped tools (``route_tools``); its arguments past its own
+    bound, or past a read's when it names none, are refused."""
+    from services.mcp_server.route_tools import route_tool
+
+    scoped = route_tool(name)
+    if scoped is None:
+        return False
+    bound = scoped.max_arguments_chars or MAX_ARGUMENTS_CHARS
+    if chars > bound:
+        raise KeyCallRefused(ARGUMENTS_BOUND.format(bound=bound))
+    return True
+
+
+def _within_its_bound(action: str, chars: int) -> None:
+    """Refuse arguments longer than ``action`` may be sent. Only an offered action the registry labels as
+    something other than a read has the write's bound; a read, the route's own tools and any other name
+    keep the read's."""
+    if chars <= MAX_ARGUMENTS_CHARS or _changes_something(action):
+        return
+    raise KeyCallRefused(ARGUMENTS_TOO_LONG)
+
+
+def _changes_something(action: str) -> bool:
+    """Whether ``action`` is an offered action the registry labels as other than a read."""
+    from core.security.server_key_actions import OFFERED
+    from modules.tools.discovery.action_registry import get_action_registry
+
+    if action not in OFFERED:
+        return False
+    definition = get_action_registry().get(action)
+    return definition is not None and definition.permission_level != READ_LEVEL
 
 
 def key_caller(ctx: Any, list_all: bool = False) -> KeyCaller:
@@ -120,7 +171,7 @@ def key_caller(ctx: Any, list_all: bool = False) -> KeyCaller:
     finally:
         db.close()
     return KeyCaller(workspace_id=ctx.workspace_id, scopes=scopes, principal=str(ctx.user.id),
-                     list_all=list_all, hidden=hidden)
+                     list_all=list_all, hidden=hidden, request_context=ctx)
 
 
 def stored_scopes(db: Any, api_key_id: Any, workspace_id: Any) -> Tuple[str, ...]:
@@ -133,4 +184,5 @@ def stored_scopes(db: Any, api_key_id: Any, workspace_id: Any) -> Tuple[str, ...
 
 
 __all__ = ["ACTION_NOT_A_NAME", "ARGUMENTS_TOO_LONG", "FIND_ACTION", "KEY_INSTRUCTIONS", "KeyCallRefused",
-           "KeyCaller", "KeyTool", "MAX_ARGUMENTS_CHARS", "UNKNOWN_TOOL", "key_caller", "stored_scopes"]
+           "KeyCaller", "KeyTool", "MAX_ARGUMENTS_CHARS", "MAX_WRITE_ARGUMENTS_CHARS", "UNKNOWN_TOOL",
+           "WRITE_ARGUMENTS_TOO_LONG", "key_caller", "stored_scopes"]
