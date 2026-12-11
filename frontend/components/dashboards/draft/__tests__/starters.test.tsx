@@ -73,7 +73,7 @@ import { FIGURE, draftAnswerOf, holdTurn, savedChange } from './draft-fixtures'
 
 const AGENTS: Starter = {
   key: 'agents_week',
-  title: 'What the agents did this week',
+  title: 'Your agents, the last 7 days',
   described_as: 'Tasks finished, Deliverables, what waits for you, and spend.',
   apps: [],
   ready: true,

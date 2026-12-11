@@ -314,7 +314,7 @@ Everything here is behind `DASHBOARDS_ENABLED` like the rest, and keeps §5.10's
 | `POST /api/dashboards/{id}/versions/{version_id}/restore` | `{note?}`: saves a new version that holds an older version's document | `workspace:manage` |
 
 - **A draft** goes through the checks a save runs (§5.3, the feeds' structure, and whether the workspace may have each feed), not the note and not the workspace's limit of tool feeds. Then each feed is read once. A tool feed runs through the trial path: it counts as a trial, writes the trial's audit row, and past `DASHBOARD_FEED_TRIES_PER_HOUR` answers the state `unavailable` with a sentence while the draft still answers. The other two kinds are read as the caller. The answer is `{document, messages}` as a read gives them. With `dashboard_id` the surface id is that dashboard's; without it, a fixed draft id.
-- **Starting points** are a closed table in code. Each is `{key, title, described_as, apps: [{app, label, connected}], ready, document}`. One is about the agents' work and reads only core's numbers: it carries a `document`, held to the checks by a test. It also shows Deliverables: how many were made this week against the week before, and the latest five (G9). The others name the apps they need and carry no document: the browser hands `described_as` to Auto. `ready` is true when every app a starting point needs is connected.
+- **Starting points** are a closed table in code. Each is `{key, title, described_as, apps: [{app, label, connected}], ready, document}`. One is about the agents' work and reads only core's numbers: it carries a `document`, held to the checks by a test. It also shows Deliverables: how many were made in the last seven days against the seven before, and the latest five (G9). The others name the apps they need and carry no document: the browser hands `described_as` to Auto. `ready` is true when every app a starting point needs is connected.
 - **Going back** is for a version whose status is `replaced`. It saves through the same act as any save: the same checks, the same approval, and an audit row that names the version it came from. A version of any other status answers 409 with a sentence.
 
 **Opened.** A dashboard read (`GET /api/dashboards/{id}`, never `/data`) writes an audit row "opened" for the person, at most one for each person, dashboard and UTC day. §9's measure needs it.
@@ -520,7 +520,7 @@ The design round ended with questions. These are the owner's answers.
 | # | Decision |
 |---|---|
 | G9 | Dashboards get a source for Deliverables: a count in a period and the latest few, read with the reader's own access. The starting point about the agents' work shows it |
-| G10 | Changing who can see a dashboard is saved at once, as built. Whether widening it should wait for a second manager where approval is on stays open for the approval edition |
+| G10 | Changing who can see a dashboard is saved at once, as built. |
 | G11 | The served menu and every sentence say "Command Center". The menu's label changes in a pull request of its own |
 | G12 | "This week" stays Monday 00:00 UTC, and the product says so wherever it describes a time |
 | G13 | While drafting, Auto says in one sentence when a tile shows its figures only to owners and admins |

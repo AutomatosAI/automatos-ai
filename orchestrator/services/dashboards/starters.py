@@ -4,12 +4,13 @@
 Each has a title and the sentence it is described with, written as a person says it, and the apps it needs.
 
 * ``agents_week`` needs no app: it reads only core's named reads (``feeds/reads.py``), so it carries a document,
-  figures and one chart of the agents' work this week, that a manager can save as it is. A test holds the
-  document to the page check and the feeds' check. Its fourth figure is the Deliverables made this week
-  (``deliverables.recent``, G9) with its change against the week before, and a table of the latest five sits
-  under the chart. A ``value`` shape gives one value, so the figure, its change and the table are three feeds of
-  the same read: ``/total``, ``/change`` and a ``table`` over ``/latest``. The ``Stat`` binds its change to the
-  second; nothing in the checks ties a binding to the component's own ``feed``.
+  figures and one chart of the agents' work in the last seven days, that a manager can save as it is. A test
+  holds the document to the page check and the feeds' check. Its fourth figure is the Deliverables made in the
+  last seven days (``deliverables.recent``, G9) with its change against the seven before, and a table of the
+  latest five sits under the chart. A ``value`` shape gives one value, so the figure, its change and the table
+  are three feeds of the same read: ``/total``, ``/change`` and a ``table`` over ``/latest``. The ``Stat`` binds
+  its change to the second; nothing in the checks ties a binding to the component's own ``feed``. "7d" is the
+  last seven days up to now, so the starting point says "the last 7 days", never "this week" (Monday, G12).
 * The other three name the apps they need and carry no document: the browser hands ``described_as`` to Auto,
   which composes one from the actions the workspace's apps have.
 
@@ -74,7 +75,7 @@ def _deliverables(shape: Dict[str, Any]) -> Dict[str, Any]:
 
 def agents_week_feeds() -> Dict[str, Any]:
     """The feeds of ``agents_week``: tasks done, agents at work, tasks on the board, tasks done by agent, and the
-    Deliverables made, their change against the week before and the latest of them."""
+    Deliverables made, their change against the seven days before and the latest of them."""
     return {
         "tasks_done": _performance({"kind": "sum", "rows": "/agents", "field": "/tasks_completed"}),
         "agents_working": _performance({"kind": "count", "rows": "/agents"}),
@@ -96,9 +97,10 @@ def _stat(component_id: str, label: str, feed: str) -> Dict[str, Any]:
 
 
 def _deliverables_stat() -> Dict[str, Any]:
-    """The Deliverables made this week, with the change against the week before from its own feed."""
+    """The Deliverables made in the last seven days, with the change against the seven days before from its own
+    feed."""
     return {**_stat("deliverables", "Deliverables", DELIVERABLES_MADE),
-            "change": {"@path": f"/feeds/{DELIVERABLES_CHANGE}/data/value"}, "changeLabel": "on last week",
+            "change": {"@path": f"/feeds/{DELIVERABLES_CHANGE}/data/value"}, "changeLabel": "on the 7 days before",
             "good": "up"}
 
 
@@ -115,7 +117,7 @@ def agents_week_document() -> Dict[str, Any]:
     Deliverables. A new dict."""
     components = [
         {"id": "root", "component": "Stack", "children": ["title", "figures", "by_agent", "latest"]},
-        {"id": "title", "component": "Heading", "text": "Your agents this week"},
+        {"id": "title", "component": "Heading", "text": "Your agents, the last 7 days"},
         {"id": "figures", "component": "Columns", "children": ["done", "agents", "board", "deliverables"]},
         _stat("done", "Tasks done", "tasks_done"),
         _stat("agents", "Agents at work", "agents_working"),
@@ -132,7 +134,7 @@ def agents_week_document() -> Dict[str, Any]:
 
 
 STARTERS: Tuple[Starter, ...] = (
-    Starter(AGENTS_WEEK, "Your agents this week",
+    Starter(AGENTS_WEEK, "Your agents, the last 7 days",
             "What my agents got done in the last seven days, and which of them did the most.", (),
             agents_week_document),
     Starter(SHOP_WEEK, "Your shop this week", "Orders and refunds this week, and what sold best.",

@@ -4,7 +4,9 @@
   ``{key, title, described_as, apps, ready, document}``, its apps ``{app, label, connected}``.
 * ``agents_week`` needs no app, is ready, and carries a document built only from core's named reads that passes
   the page check, the feeds' check and the workspace's check for a manager; it draws real figures as a draft.
-* (G9) Its fourth figure is "Deliverables", with its change "on last week" (up is good), and a "Latest
+* Its figures are of the last seven days ("7d"), so its title and heading say "the last 7 days", never "this week"
+  (a week starts on Monday, G12).
+* (G9) Its fourth figure is "Deliverables", with its change "on the 7 days before" (up is good), and a "Latest
   deliverables" table of five sits under the chart; each new binding points at a declared feed of
   ``deliverables.recent`` and at a place that feed's shape fills.
 * The others carry no document; ``ready`` is true only when every app they need is connected. An app is named as
@@ -145,6 +147,16 @@ def _fed_place(document, path):
     return key, place
 
 
+def test_agents_week_says_the_last_7_days_which_is_what_its_figures_are():
+    starter = next(item for item in STARTERS if item.key == "agents_week")
+    document = agents_week_document()
+
+    assert starter.title == "Your agents, the last 7 days"
+    assert _component(document, "title")["text"] == starter.title
+    assert {feed["source"]["params"]["period"] for feed in feeds_of(document).values()} == {"7d"}
+    assert "this week" not in starter.title.lower()
+
+
 def test_agents_week_shows_the_deliverables_figure_and_the_latest_five(db, ws):
     document = agents_week_document()
     feeds = feeds_of(document)
@@ -154,7 +166,7 @@ def test_agents_week_shows_the_deliverables_figure_and_the_latest_five(db, ws):
     assert _component(document, "figures")["children"] == ["done", "agents", "board", "deliverables"]
     assert _component(document, "root")["children"][-2:] == ["by_agent", "latest"]
     assert (figure["component"], figure["label"], figure["changeLabel"], figure["good"]) == (
-        "Stat", "Deliverables", "on last week", "up")
+        "Stat", "Deliverables", "on the 7 days before", "up")
     assert (latest["component"], latest["label"], latest["limit"]) == ("Table", "Latest deliverables", 5)
     assert [column["label"] for column in latest["columns"]] == ["Title", "Kind", "Agent", "Made"]
     for key in (DELIVERABLES_MADE, DELIVERABLES_CHANGE, DELIVERABLES_LATEST):
