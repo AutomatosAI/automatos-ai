@@ -37,13 +37,13 @@ def chat_search_terms(query: str) -> List[str]:
     return [word.translate(_LIKE_SPECIALS) for word in words if word][:CHAT_SEARCH_TERMS]
 
 
+# What a memory tool answers when the store fails: a fixed sentence; the store's own error goes to the log.
+MEMORY_SEARCH_FAILED = "Memory search error: the memory service failed."
+MEMORY_STORE_UNAVAILABLE = "Memory service unavailable."
 # How much of each memory a search answer repeats; how many of the workspace's agents it reads.
 MEMORY_CHARS = 150
 AGENTS_SEARCHED = 5
 AGENT_MEMORIES = 5
-# What a memory tool answers when the store fails: a fixed sentence; the store's own error goes to the log.
-MEMORY_SEARCH_FAILED = "Memory search error: the memory service failed."
-MEMORY_STORE_UNAVAILABLE = "Memory service unavailable."
 
 
 def _bounded(raw: Any, default: int, top: int) -> int:
