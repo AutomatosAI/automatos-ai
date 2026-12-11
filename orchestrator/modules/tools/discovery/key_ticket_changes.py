@@ -1,8 +1,11 @@
 """What a server key holding tasks:write changes on its workspace's board (PRD-299 wave 2).
 
 A key changes the cards of its own workspace: the cards it reads (wave 1: every ticket of the
-workspace, ``tests/test_prd299_w1_key_reads_tasks.py``). A card of another workspace answers as one
-that does not exist, and is never changed: each tool reads the card in the call's workspace only.
+workspace, ``tests/test_prd299_w1_key_reads_tasks.py``). Each card a key's call names is read once, in
+the call's workspace (``key_ticket_refs.cards_named``): these rules judge that card, and the tool is
+handed it as read, so both act on the same card. A reference that names no card of the workspace (a
+card of another workspace among them) answers as a card that does not exist, the tool is not called,
+and nothing is changed; in ``task_ids``, one such entry refuses the whole call.
 
 With ``platform_assign_task``, ``platform_update_task`` and ``platform_update_task_status`` a key
 words, re-prioritises, tags and notes a card, gives it to an agent, starts it, stops it (Blocked),
@@ -120,19 +123,6 @@ def said_status(value: Any) -> Any:
     return STATUS_WORDS.get(said, said)
 
 
-def card_named(db: Session, workspace_id: Any, ref: Any) -> Any:
-    """The card ``ref`` names in this workspace, read as the ticket tools read it; None for none."""
-    from core.models.core import BoardTask
-    from services.ticket_refs import ticket_id_named
-
-    if ref in (None, "") or isinstance(ref, bool):
-        return None
-    task_id, _ = ticket_id_named(db, workspace_id, ref)
-    if task_id is None:
-        return None
-    return db.query(BoardTask).filter(BoardTask.id == task_id, BoardTask.workspace_id == workspace_id).first()
-
-
 def edit_refusal(task: Any, params: Dict[str, Any], key: Optional[str]) -> Optional[str]:
     """Why a key's platform_update_task does not change ``task``; None when every part of it is the key's."""
     from modules.tools.discovery.ticket_edits import WORKED, new_brief
@@ -161,17 +151,10 @@ def _takes_review_away(task: Any, asked: Any) -> bool:
     return mode is not None and mode != HUMAN_REVIEW and mode != task.review_mode
 
 
-def moves_refusal(db: Session, workspace_id: Any, params: Dict[str, Any], key: Optional[str]) -> Optional[str]:
-    """Why a key's platform_update_task_status moves none of its cards; None when every move is the key's. A
-    call over the bulk limit is left to the tool, which refuses it whole."""
-    from modules.tools.discovery.handlers_board_tasks import MAX_BULK_TASK_IDS
-
-    listed = params.get("task_ids")
-    refs = listed if isinstance(listed, list) and listed else [params.get("task_id")]
-    if len(refs) > MAX_BULK_TASK_IDS:
-        return None
+def moves_refusal(cards: List[Any], params: Dict[str, Any], key: Optional[str]) -> Optional[str]:
+    """Why a key's platform_update_task_status moves none of ``cards`` (every card the call names, read by
+    ``key_ticket_refs.cards_named``); None when every move is the key's."""
     new_status = said_status(params.get(STATUS))
-    cards = [card for card in (card_named(db, workspace_id, ref) for ref in refs) if card is not None]
     said = [why for why in (move_refusal(card, new_status, key) for card in cards) if why]
     return " ".join(said) if said else None
 
@@ -196,17 +179,21 @@ def _the_note(params: Dict[str, Any]) -> str:
 
 
 def a_keys_assignment(assign: Handler) -> Handler:
-    """Wrap platform_assign_task: on a server key's turn a card that waits for a person is not given to
-    another agent (see the module); every other turn, and every other card, is the tool's."""
+    """Wrap platform_assign_task: on a server key's turn the card is one of the workspace's, read once and
+    handed to the tool as read, and a card that waits for a person is not given to another agent (see the
+    module); every other turn is the tool's."""
     @functools.wraps(assign)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         from core.security.surface import server_key_turn
+        from modules.tools.discovery.key_ticket_refs import cards_named
 
         if not server_key_turn():
             return await assign(db, workspace_id, params)
-        task = card_named(db, workspace_id, (params or {}).get("task_id"))
-        held = held_for_a_person(task, the_key()) if task is not None else None
-        return _refused(held) if held else await assign(db, workspace_id, params)
+        named = cards_named(db, workspace_id, params)
+        if named.refusal:
+            return _refused(named.refusal)
+        held = next((why for why in (held_for_a_person(card, the_key()) for card in named.cards) if why), None)
+        return _refused(held) if held else await assign(db, workspace_id, named.params)
     return wrapped
 
 
@@ -220,11 +207,13 @@ def a_keys_move(move: Handler) -> Handler:
         if not server_key_turn():
             return await move(db, workspace_id, params)
         from modules.tools.discovery.handlers_board_task_done import moved_to_done
+        from modules.tools.discovery.key_ticket_refs import cards_named
 
-        params, key = params or {}, the_key()
-        refusal = moves_refusal(db, workspace_id, params, key)
+        named, key = cards_named(db, workspace_id, params), the_key()
+        refusal = named.refusal or moves_refusal(named.cards, named.params, key)
         if refusal:
             return _refused(refusal)
+        params = named.params  # the cards as read: the tool reads no reference another way
         note = _the_note(params)
         out = await move(db, workspace_id, {k: v for k, v in params.items() if k != NOTE} if note else params)
         moved = moved_to_done(out) if note and key and isinstance(out, dict) else []
@@ -243,14 +232,17 @@ def a_keys_edit(update: Handler) -> Handler:
 
         if not server_key_turn():
             return await update(db, workspace_id, params)
-        params, key = params or {}, the_key()
-        task = card_named(db, workspace_id, params.get("task_id"))
-        if task is None:  # the tool answers it as not found
-            return await update(db, workspace_id, params)
-        refusal = edit_refusal(task, params, key)
+        from modules.tools.discovery.key_ticket_refs import cards_named
+
+        named, key = cards_named(db, workspace_id, params), the_key()
+        if named.refusal:
+            return _refused(named.refusal)
+        if named.card is None:  # no task_id: the tool says it is required
+            return await update(db, workspace_id, named.params)
+        refusal = edit_refusal(named.card, named.params, key)
         if refusal:
             return _refused(refusal)
-        return await _edited_with_the_keys_note(update, db, workspace_id, params, task.id, key)
+        return await _edited_with_the_keys_note(update, db, workspace_id, named.params, named.card.id, key)
     return wrapped
 
 
@@ -273,6 +265,6 @@ async def _edited_with_the_keys_note(update: Handler, db: Session, workspace_id:
 
 
 __all__ = ["ACCEPTED", "DONE_IS_A_PERSONS", "IN_REVIEW", "NO_LESS_REVIEW", "NO_REBRIEF", "NO_SEND_BACK", "REOPENING", "STOPPED",
-           "WAITS", "a_keys_assignment", "a_keys_edit", "a_keys_move", "card_named", "edit_refusal",
+           "WAITS", "a_keys_assignment", "a_keys_edit", "a_keys_move", "edit_refusal",
            "held_for_a_person", "move_refusal", "moves_refusal", "said_status", "the_key", "who_changes",
            "write_the_keys_note"]
