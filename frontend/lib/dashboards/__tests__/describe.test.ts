@@ -12,7 +12,7 @@ const NEW: DescribeRequest = { sentence: 'Orders this week', chatId: null }
 const CHANGE: DescribeRequest = {
   sentence: 'by week, not by day',
   chatId: 'c-1',
-  dashboard: { id: DASHBOARD_ID, title: 'Orders', tileLabel: 'Orders by day' },
+  dashboard: { id: DASHBOARD_ID, title: 'Orders', tileLabels: ['Orders by day'] },
 }
 const DRAFT = { title: 'Orders', described_as: 'Orders this week', document: WORKED_DOCUMENT, dashboard_id: null }
 
@@ -40,6 +40,13 @@ describe('the turn', () => {
       `Change the dashboard "Orders" (${DASHBOARD_ID}): by week, not by day`,
     )
     expect(describeContext(CHANGE).selected).toEqual({ type: 'dashboard', id: DASHBOARD_ID })
+  })
+
+  it('names every tile attached to the sentence, in order', () => {
+    const two = { ...CHANGE, dashboard: { id: DASHBOARD_ID, title: 'Orders', tileLabels: ['Orders by day', 'Refunds'] } }
+    expect(describeText(two)).toBe(
+      `On the dashboard "Orders" (${DASHBOARD_ID}), change the tiles "Orders by day" and "Refunds": by week, not by day`,
+    )
   })
 
   it('sends a typed turn with the text and the context', async () => {
@@ -84,11 +91,21 @@ describe('what the handlers hear, and the outcome', () => {
   it("says the turn's own sentence when it fails, and when it is stopped", async () => {
     const failed = sender(() => undefined, { kind: 'failed', reason: 'turn', message: 'The model stopped answering.' })
     await expect(describeDashboard(NEW, handlers(), new AbortController().signal, failed)).resolves.toEqual({
-      kind: 'failed', sentence: 'The model stopped answering.',
+      kind: 'failed', sentence: 'The model stopped answering.', failure: 'turn',
     })
     const unreached = sender(() => undefined, { kind: 'failed', reason: 'network', message: null })
     await expect(describeDashboard(NEW, handlers(), new AbortController().signal, unreached)).resolves.toEqual({
-      kind: 'failed', sentence: 'Auto could not be reached. Try again.',
+      kind: 'failed', sentence: 'Auto could not be reached. Try again.', failure: 'unreachable',
+    })
+    const refusedHttp = sender(() => undefined, { kind: 'failed', reason: 'turn', message: null })
+    await expect(describeDashboard(NEW, handlers(), new AbortController().signal, refusedHttp)).resolves.toMatchObject({
+      failure: 'unreachable',
+    })
+    const declined = sender(() => undefined, {
+      kind: 'failed', reason: 'turn', message: 'The agent could not finish this reply.', code: 'provider_failed',
+    })
+    await expect(describeDashboard(NEW, handlers(), new AbortController().signal, declined)).resolves.toEqual({
+      kind: 'failed', sentence: 'The agent could not finish this reply.', failure: 'refused',
     })
     const stopped = sender(() => undefined, { kind: 'aborted' })
     await expect(describeDashboard(NEW, handlers(), new AbortController().signal, stopped)).resolves.toEqual({

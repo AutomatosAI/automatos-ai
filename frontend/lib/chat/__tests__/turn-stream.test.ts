@@ -152,6 +152,20 @@ describe('streamChatTurn', () => {
     expect(outcome).toEqual({ kind: 'failed', reason: 'turn', message: 'The model stopped answering.' })
   })
 
+  it('keeps the e: frame’s code with the failed turn, so a screen can say why in its own words', async () => {
+    const frame = 'e:{"message":"The agent could not finish this reply: the AI provider refused the request.","code":"provider_failed"}\n'
+    vi.stubGlobal('fetch', vi.fn(async () => chatResponse([frame])))
+
+    const outcome = await streamChatTurn(SPOKEN, handlers(), new AbortController().signal)
+
+    expect(outcome).toEqual({
+      kind: 'failed',
+      reason: 'turn',
+      message: 'The agent could not finish this reply: the AI provider refused the request.',
+      code: 'provider_failed',
+    })
+  })
+
   it('ends as a failed turn, with no internals, when the request is refused', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     vi.stubGlobal('fetch', vi.fn(async () => chatResponse(['{"detail":{"code":"credits_exhausted"}}'], 402)))

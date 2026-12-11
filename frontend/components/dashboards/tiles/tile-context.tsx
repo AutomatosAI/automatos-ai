@@ -10,6 +10,12 @@
  */
 import { createContext, useContext, type ReactNode } from 'react'
 
+/**
+ * PRD-300, the "Tell Auto" bar (A3): how a tile is marked while Auto works on it (`changing`), after its answer
+ * (`changed`, `new`, `leaving`) and once kept, not saved (`kept`, `kept_new`).
+ */
+export type TileMark = 'changing' | 'changed' | 'new' | 'leaving' | 'kept' | 'kept_new'
+
 export type TileContextValue = {
   /** The viewer manages this workspace. */
   canManage: boolean
@@ -22,6 +28,14 @@ export type TileContextValue = {
   onHowMade?: (componentId: string) => void
   onChangeTile?: (componentId: string) => void
   onRemoveTile?: (componentId: string) => void
+  /** The "Tell Auto" bar: the tiles attached to the next sentence. */
+  attachedIds?: ReadonlySet<string>
+  /** The "Tell Auto" bar: each marked tile's mark, over `changedIds`. */
+  marks?: ReadonlyMap<string, TileMark>
+  /** The tile menu's "Ask Auto about this tile": attaches the tile to the bar. */
+  onAskAuto?: (componentId: string) => void
+  /** The bar's "Attach a tile" waits for a tile: a click on one (or Enter on it) attaches it. */
+  onPickTile?: (componentId: string) => void
 }
 
 const NOTHING_CHANGED: ReadonlySet<string> = new Set<string>()

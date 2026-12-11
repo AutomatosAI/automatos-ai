@@ -160,6 +160,11 @@ const config: Config = {
             boxShadow: '0 0 30px hsla(var(--primary) / 0.4)',
           },
         },
+        // PRD-300, the "Tell Auto" bar: the sheen that crosses a tile Auto is changing.
+        sheen: {
+          from: { backgroundPosition: '150% 0' },
+          to: { backgroundPosition: '-150% 0' },
+        },
       },
       animation: {
         'accordion-down': 'accordion-down 0.2s ease-out',
@@ -168,6 +173,7 @@ const config: Config = {
         'slide-in': 'slide-in 0.3s ease-out',
         'pulse-glow': 'pulse-glow 2s ease-in-out infinite',
         'glow-pulse': 'glow-pulse 2s ease-in-out infinite',
+        sheen: 'sheen 1.6s linear infinite',
       },
     },
   },
