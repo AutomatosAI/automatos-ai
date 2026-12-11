@@ -17,11 +17,13 @@ _ORCH = Path(__file__).resolve().parents[1]
 if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
 
+import tests.test_prd251_api as api_harness  # noqa: E402
 from core.models.socials import SocialCampaign  # noqa: E402
 from modules.socials import plans  # noqa: E402
 from tests.test_prd251bw2_plans import _create as _create_plan  # noqa: E402
 from tests.test_prd251bw2_plans import bank  # noqa: E402,F401  (the fixture)
 
+api = api_harness.api  # the fixture ``bank`` is built on
 STORED = {"github": True, "website": False, "notes": "Roast dates.", "never_say": ["cheap"]}
 
 
