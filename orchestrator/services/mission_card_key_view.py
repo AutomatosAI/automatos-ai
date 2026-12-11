@@ -1,11 +1,12 @@
-"""What a server key reads on a Mission's card: why it stopped, as one fixed sentence.
+"""What a server key reads on a Mission's card and its step cards: why it stopped, as one fixed sentence.
 
 A Mission's card copies its run's stop detail into ``error_message`` and
-``blocked_reason`` (services/orchestration_board_bridge.py). That text can name the
-person who cancelled it, carry the words a person wrote when they turned its plan
-down, or quote the budget the owner set. A person who reads the board keeps it.
-A server key reading the ticket list or one ticket gets one sentence per kind of
-stop instead, chosen from the run's state and stop reason, never from the text.
+``blocked_reason`` (services/orchestration_board_bridge.py), and a step's card copies
+its step's failure detail there. That text can name the person who cancelled it,
+carry the words a person wrote when they turned its plan down, or quote the budget
+the owner set. A person who reads the board keeps it. A server key reading the
+ticket list or one ticket gets one sentence per kind of stop instead, chosen from
+the Mission's run state and stop reason, never from the text.
 """
 from __future__ import annotations
 
@@ -15,10 +16,12 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.auth.server_key_gate import is_server_key
-from core.models.orchestration import OrchestrationRun
+from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import RunState, StopReason
 
 MISSION_CARD_SOURCE = "orchestration"
+STEP_CARD_SOURCE = "orchestration_task"
+SENTENCE_CARD_SOURCES = (MISSION_CARD_SOURCE, STEP_CARD_SOURCE)
 STOP_TEXT_FIELDS = ("error_message", "blocked_reason")
 
 CANCELLED = "The Mission was cancelled."
@@ -45,22 +48,35 @@ def stop_sentence(run: Optional[OrchestrationRun]) -> str:
 
 def as_the_caller_reads(db: Session, ctx: Any, served: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The served tickets as this caller reads them: unchanged for a person; for a server
-    key, a Mission card's non-empty ``error_message`` and ``blocked_reason`` read as the
-    fixed sentence for its run (other cards and other fields stay as they are)."""
+    key, the non-empty ``error_message`` and ``blocked_reason`` of a Mission's card or of
+    one of its step cards read as the fixed sentence for the Mission's run (other cards
+    and other fields stay as they are)."""
     if not is_server_key(ctx):
         return served
-    cards = [t for t in served if t.get("source_type") == MISSION_CARD_SOURCE]
+    cards = [t for t in served if t.get("source_type") in SENTENCE_CARD_SOURCES]
     if not cards:
         return served
-    runs = _runs_by_id(db, ctx.workspace_id, {t.get("orchestration_run_id") for t in cards})
-    return [_with_stop_sentence(t, runs) if t.get("source_type") == MISSION_CARD_SOURCE else t
-            for t in served]
+    run_of = {**_step_cards_runs(db, cards), **{
+        t.get("id"): t.get("orchestration_run_id") for t in cards if t.get("source_type") == MISSION_CARD_SOURCE}}
+    runs = _runs_by_id(db, ctx.workspace_id, set(run_of.values()))
+    return [_with_stop_sentence(t, runs.get(str(run_of.get(t.get("id")))))
+            if t.get("source_type") in SENTENCE_CARD_SOURCES else t for t in served]
 
 
-def _with_stop_sentence(ticket: Dict[str, Any], runs: Dict[str, OrchestrationRun]) -> Dict[str, Any]:
+def _with_stop_sentence(ticket: Dict[str, Any], run: Optional[OrchestrationRun]) -> Dict[str, Any]:
     """The card with each stored stop text replaced by its run's sentence."""
-    sentence = stop_sentence(runs.get(str(ticket.get("orchestration_run_id"))))
+    sentence = stop_sentence(run)
     return {**ticket, **{f: sentence for f in STOP_TEXT_FIELDS if ticket.get(f)}}
+
+
+def _step_cards_runs(db: Session, cards: List[Dict[str, Any]]) -> Dict[Any, Optional[str]]:
+    """Each step card's Mission run id as text (None when its step is gone), by the card's id."""
+    steps = [t for t in cards if t.get("source_type") == STEP_CARD_SOURCE]
+    wanted = [UUID(str(t["orchestration_task_id"])) for t in steps if t.get("orchestration_task_id")]
+    rows = (db.query(OrchestrationTask.id, OrchestrationTask.run_id)
+            .filter(OrchestrationTask.id.in_(wanted)).all()) if wanted else []
+    run_by_step = {str(task_id): str(run_id) for task_id, run_id in rows}
+    return {t.get("id"): run_by_step.get(str(t.get("orchestration_task_id"))) for t in steps}
 
 
 def _runs_by_id(db: Session, workspace_id: Any, run_ids: Set[Optional[str]]) -> Dict[str, OrchestrationRun]:

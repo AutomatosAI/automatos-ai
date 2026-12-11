@@ -2,8 +2,9 @@
 
 A Mission's card copies its run's stop detail into ``error_message`` and
 ``blocked_reason``: who cancelled it, the words a person wrote when they turned the
-plan down, the budget the owner set. The ticket list and one ticket, read with a
-server key, give one sentence per kind of stop, chosen from the run's state.
+plan down, the budget the owner set. A step's card copies its step's failure detail
+there too. The ticket list and one ticket, read with a server key, give one sentence
+per kind of stop, chosen from the Mission's run state, on both kinds of card.
 """
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ REJECT_TEXT = "Plan rejected: the owner's own words"
 BUDGET_TEXT = "Paused: spent $4.00 of the $5.00 budget"
 FAILED_TEXT = "Step 2 failed: the owner's notes"
 PLAIN_TEXT = "The rota could not be sent"
+STEP_TEXT = "Step stalled: the supplier's reply quoted the owner's notes"
 
 
 def test_the_sentence_comes_from_the_runs_state():
@@ -71,6 +73,18 @@ def _card(s, ws, title, status, *, run=None, error=None, blocked=None, source="o
         {"w": ws, "t": title, "s": status, "src": source, "run": run, "e": error, "b": blocked}).scalar()
 
 
+def _step_card(s, ws, run, title):
+    """A failed step of *run* and its blocked card, carrying the step's failure text."""
+    step = s.execute(text(
+        "INSERT INTO orchestration_tasks (run_id, title, sequence_number, state, state_type) "
+        "VALUES (CAST(:run AS uuid), :t, 1, 'failed', 'terminal') RETURNING id"), {"run": run, "t": title}).scalar()
+    return s.execute(text(
+        "INSERT INTO board_tasks (workspace_id, title, status, source_type, orchestration_task_id, "
+        "error_message, blocked_reason) "
+        "VALUES (CAST(:w AS uuid), :t, 'blocked', 'orchestration_task', CAST(:step AS uuid), :e, :e) RETURNING id"),
+        {"w": ws, "t": title, "step": str(step), "e": STEP_TEXT}).scalar()
+
+
 @pytest.fixture
 def cafe(engine, new_session):
     """A café's Mission cards, one per kind of stop, and one plain ticket that failed."""
@@ -88,6 +102,7 @@ def cafe(engine, new_session):
         "paused": _card(s, ws, "Paused menu", "blocked", run=paused, blocked=BUDGET_TEXT),
         "failed": _card(s, ws, "Failed menu", "failed", run=failed, error=FAILED_TEXT),
         "plain": _card(s, ws, "Rota", "failed", error=PLAIN_TEXT, source="user"),
+        "step": _step_card(s, ws, failed, "Order the bread"),
     }
     s.commit()
     yield NS(ws=uuid.UUID(ws), ids=ids)
@@ -135,3 +150,24 @@ def test_a_key_reading_one_mission_card_gets_the_sentence(cafe, new_session):
 
     assert detail["error_message"] == PLAN_NOT_APPROVED
     assert detail["title"] == "Rejected menu"  # other fields stay
+
+
+def test_a_key_lists_a_step_card_with_its_missions_sentence(cafe, new_session):
+    seen = _listed(cafe, new_session, _key(cafe))
+
+    assert seen[cafe.ids["step"]] == (FAILED, FAILED)  # before: the step's own failure text
+
+
+def test_a_person_lists_a_step_cards_stored_text(cafe, new_session):
+    seen = _listed(cafe, new_session, NS(workspace_id=cafe.ws))
+
+    assert seen[cafe.ids["step"]] == (STEP_TEXT, STEP_TEXT)
+
+
+def test_a_key_reading_one_step_card_gets_the_sentence(cafe, new_session):
+    from api.board_tasks import get_task
+
+    detail = get_task(task_id=cafe.ids["step"], ctx=_key(cafe), db=new_session())
+
+    assert (detail["error_message"], detail["blocked_reason"]) == (FAILED, FAILED)
+    assert detail["title"] == "Order the bread"
