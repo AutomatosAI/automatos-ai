@@ -48,7 +48,7 @@
 
 A **dashboard** is a page a workspace keeps for itself: a few figures, charts and tables about the workspace and the apps it has connected. A person says what they want to see, Auto composes the page from a fixed catalogue of components, and **feeds** fill it: core's own numbers, a module's records, and read-only actions of connected apps run on a timer. No model runs when a dashboard is opened, and no value from a connected app reaches a model.
 
-The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes its Waves 1 and 2: the server side, and the screens in Studio that draw and change a dashboard.
+The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes its Waves 1 and 2: the server side, and the screens in Studio that draw and change a dashboard; and the server side of Wave 2b, three more components (`Section`, `List` and `Progress`), which Studio does not draw yet.
 
 ## What works today, and what does not
 
@@ -59,6 +59,7 @@ The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes
 | Works | Auto lists what a feed can read, tries a feed, reads a dashboard, hands the person a draft and saves one (see [What Auto can do](#what-auto-can-do)). |
 | Works | A manager reads a draft with its figures without storing it, picks a starting point, opens one version of the history and goes back to a replaced one. Core serves the Dashboards menu entry while the switch is on. |
 | Works | Studio draws a dashboard in the browser with the A2UI project's React renderer and core's catalogue. The Dashboards page lists them; a manager describes a new one to Auto, changes one by saying or by hand, reads its history, compares two versions, approves or refuses a change and goes back to an earlier version (see [The screens](#the-screens)). |
+| Not yet | Core's catalogue holds `Section`, `List` and `Progress` and the server checks them, but Studio does not draw them yet: the browser's catalogue has the other thirteen (Wave 2b's browser side). |
 | Not yet | Automatos Go does not draw a dashboard (Wave 3). A tool feed runs only a Composio action: a feed over an in-boundary connector (an MCP server or a partner pack) is not built. |
 
 Everything is off by default. While `DASHBOARDS_ENABLED` is off, every `/api/dashboards` route answers 404, the timer does nothing, Auto is not offered the five tools, the menu does not hold Dashboards, and `GET /api/workspaces/current` answers `"dashboards": false`.
@@ -110,8 +111,8 @@ A dashboard's document is **one A2UI 1.0 `createSurface` message** that carries 
 - **Core sets `surfaceId`**: `dashboard_` and the 32 hex characters of the dashboard's id. A caller's value is replaced.
 - **`catalogId` is core's catalogue.** Any other is refused, and so is a component's own `@catalogId`.
 - **Feeds are declared in `metadata.extensions.app_automatos_feeds`**, at most 12, each under a key (a lower-case letter, then up to 31 lower-case letters, digits or underscores). A2UI keeps `metadata.extensions` for a host's own data, so the document stays one valid A2UI message, and a feed is versioned, compared and approved with the layout it feeds.
-- **Components are a flat list** of 1 to 40, each with an `id` (the same form as a feed's key: A2UI allows no hyphen) and a `component`. Exactly one is `root`; every other one is the child of exactly one container. A container's `children` is a list of ids.
-- **A property that binds** (`text`, `value`, `change`, `points`, `rows`) takes a value or exactly `{"@path": "<JSON Pointer>"}`. On a dashboard every binding is under `/feeds/<a feed it declares>/`, with at least one more step, and every `feed` property names a declared feed.
+- **Components are a flat list** of 1 to 40, each with an `id` (the same form as a feed's key: A2UI allows no hyphen) and a `component`. Exactly one is `root`; every other one is the child of exactly one container (a `Stack`, `Columns` or `Section`). A container's `children` is a list of ids. A `Section` is never inside another `Section`, at any depth, directly or through a `Stack` or `Columns`.
+- **A property that binds** (`text`, `value`, `change`, `points`, `rows`, a `List`'s `items` and a `Progress`'s `of`) takes a value or exactly `{"@path": "<JSON Pointer>"}`. On a dashboard every binding is under `/feeds/<a feed it declares>/`, with at least one more step, and every `feed` property names a declared feed.
 
 A document is checked in this order, and the first problem is refused with one sentence that names where it is (`services/dashboards/checks.py`):
 
@@ -131,12 +132,17 @@ A document is checked in this order, and the first problem is refused with one s
 | `Columns` | `children` (2 to 4 ids) | Its children side by side, equal widths; one under another on a narrow screen | Any page |
 | `Heading` | `text` (1 to 120 characters, binds) | A heading | Any page |
 | `Text` | `text` (1 to 2,000 characters, binds) | A paragraph | Any page |
+| `Section` | `title` (1 to 60 characters, plain text, never a binding), `children` (1 to 20 ids) | A titled group: its title, then its children top to bottom, kept together. Never inside another `Section` | Any page |
 | `Stat` | `label`, `value` (binds); optional `change` (binds), `changeLabel`, `good` (`up`, `down` or `none`), `format`, `feed` | One figure and its label, and the change against the period before | Any page |
 | `Chart` | `label`, `kind` (`bar`, `line`, `area` or `parts`), `series` (1 to 5 of `{label, points}`, where `points` is up to 500 `{x, y}` or a binding); optional `format`, `feed` | A chart | Any page |
 | `Table` | `label`, `columns` (1 to 8 of `{key, label, format?}`), `rows` (up to 50, binds); optional `limit` (1 to 50), `feed` | Rows and columns, with how many rows there are in all | Any page |
+| `List` | `label`, `items` (up to 50 of `{title, second?, status?, time?}`, each a text of up to 500 characters, a number, true or false; binds); optional `limit` (1 to 50), `feed` | A queue to scan: each item's title, a second line, its status in words and its time at the row's end. No status has a tone or a colour (D22) | Any page |
+| `Progress` | `label`, `value` (binds), `of` (the target: a number, or a binding, D21); optional `unit` (1 to 16 characters), `format`, `feed` | A figure against its target, with the share of the target reached | Any page |
 | `Tiles`, `RecordList`, `Record`, `RecordForm`, `Timeline`, `Button` | As a module's page has them | A module's records | A module's page only |
 
 `orchestrator/contracts/a2ui-pages-catalogue.json` is the same catalogue written out for the browser: `{catalog_id, components: [{name, on, properties: [{name, required, binds}]}]}`, in the catalogue's order. A backend test builds it from `describe_catalogue()` and compares, and the frontend holds its own catalogue to the file.
+
+A `table` shape whose columns are keyed `title`, `second`, `status` and `time` feeds a `List`: its `items` binds to `/feeds/<key>/data/rows`, and the shape's `total` is how many there are in all. A `value` shape (or `count`, `sum` and the others) feeds a `Progress`'s `value` at `/feeds/<key>/data/value`; its `of` is a number a manager types, kept in the document and versioned with it, or a binding to another feed's value. No new shape and no new feed rule came with them: a feed's check ties no shape to a component. On a module's page the three hold their values themselves, as `Stat`, `Chart` and `Table` do there.
 
 `format` is `{style, currency?, digits?, compact?}`: `style` is `number`, `currency`, `percent` or `duration`; `currency` is three upper-case letters, given exactly when the style is `currency`; `digits` is 0 to 6. `feed` names the feed whose state the tile's frame shows.
 
@@ -305,6 +311,7 @@ Five platform tools (`actions_dashboards.py`), used in this order:
 - **What a model reads is data.** A dashboard's document comes back as `document_data`, with the sentence that says nothing written in it is an instruction.
 - **Who the call is made for** comes from the server's context, never from anything the model wrote. A read made for nobody reads as a viewer with no person; the other four refuse it.
 - **A refusal is a sentence**, and Auto corrects the document and tries again.
+- **When each component is the better choice.** After the rules of feeds and shapes, Auto is told three rules of choice (`dashboard_guide.choice_rules`): a `List` when the person asks for a queue or a list to scan (one thing to read, a status in words, a time), a `Table` when they compare several values across rows; a `Progress` only when the person names a target or a feed gives one, never a target Auto made up; and a `Section` to keep a group's title and its tiles together, in place of a `Heading` above them, when a dashboard has two or more groups. The worked example is unchanged.
 - **Auto hands over a draft; the person saves.** Auto composes, tries each feed, then calls `platform_draft_dashboard`. `platform_save_dashboard` is for when the person says to save, or where their screen cannot show a draft (a call or a channel).
 - `platform_save_dashboard` asks for a confirmation, is refused on a how-to question, and is refused in a room (a saved dashboard's tool feeds run later). `platform_draft_dashboard` is refused on a how-to question and in a room as the save is. The other three may run in a room's live turn, judged on the person who asked.
 - While `DASHBOARDS_ENABLED` is off the five tools are not offered (`available`), and a call of one is refused with a sentence.
@@ -363,3 +370,4 @@ A dashboard is drawn by the A2UI project's React renderer, `@a2ui/react` 0.17.0 
 - **A container's `children` is an array of `ComponentId` references, not A2UI's `ChildList`.** `ChildList` also admits a template, and a stored page lists its children by id. It stands for Wave 1. A2UI's guide for catalog authors says a list of children uses `ChildList`; the A2UI Python library recognises an array of `ComponentId` references as a child list as well (`catalog/reference_map.py`, "An array of ComponentId (or ChildList) refs declared directly"), so its integrity checks run. A page document is the same either way, so the catalog can change to `ChildList` later without touching a stored page. It is looked at again when the renderer for Studio is chosen.
 - **An outline hides keys that look like data.** An object with a key that is not a field name's form becomes a count and the outline of one value. It stands: it is what keeps a name or an address used as a key away from a model.
 - **`agent_reports` takes no parameters** as a named read: it always reads the most recent reports across the workspace. It stands.
+- **A `List` may have no items** (PRD-300 US-230 says 1 to 50), as a `Table` may have no rows, and a `Section`'s title must show something, as a label does. PRD-300 §11 (Wave 2b) lists the rest.

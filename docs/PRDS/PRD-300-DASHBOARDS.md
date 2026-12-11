@@ -1,6 +1,6 @@
 # PRD-300: Dashboards you describe — pages in A2UI 1.0, and tiles fed by the tools a workspace has connected
 
-**Status:** Wave 1 (the server side: stories US-101 to US-114) is merged, off by default (`DASHBOARDS_ENABLED`). Wave 2 is specified below (§5.13, §5.14, stories US-201 to US-221) and is built in two pull requests: the screens, then the move of a module's pages to A2UI. Wave 2's first pull request, the screens and what they need from the server (US-201 to US-219), is built; it is not merged and none of its tests has been run. Wave 2's second pull request, the move of a module's pages to A2UI (US-220 and US-221), is built on top of it; it is not merged, and none of its tests, nor its migration, has been run. Decisions G9 to G15 (§8) are the owner's answers to the design round's questions, given on 11 Dec 2026; Wave 2b (three more components) is specified and not built. Where the build differs from the design below, §11 says how and why. Decisions G1 to G5 (§8) are the owner's, given on 10 Dec 2026. Decisions D1 to D15 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Status:** Wave 1 (the server side: stories US-101 to US-114) is merged, off by default (`DASHBOARDS_ENABLED`). Wave 2 is specified below (§5.13, §5.14, stories US-201 to US-221) and is built in two pull requests: the screens, then the move of a module's pages to A2UI. Wave 2's first pull request, the screens and what they need from the server (US-201 to US-219), is built; it is not merged and none of its tests has been run. Wave 2's second pull request, the move of a module's pages to A2UI (US-220 and US-221), is built on top of it; it is not merged, and none of its tests, nor its migration, has been run. Decisions G9 to G15 (§8) are the owner's answers to the design round's questions, given on 11 Dec 2026; Wave 2b (three more components): its server side, the three in core's catalogue with their checks, contract file and Auto's rules (US-230 to US-232, server part), is built, not merged and not run; its browser side is not built yet. Where the build differs from the design below, §11 says how and why. Decisions G1 to G5 (§8) are the owner's, given on 10 Dec 2026. Decisions D1 to D15 each carry a recommendation, and the recommendation stands unless the owner changes it.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 9e2a4ed4f`, read on 10 Dec 2026. Also read: the A2UI project (`a2ui-project/a2ui`, Apache-2.0) at its tag `python/a2ui-core/v0.9.0` and at `bc32224`: the 1.0 specification, the basic catalog and the Python and TypeScript libraries.
 **Labels:** **[T]** read in code at `9e2a4ed4f`; **[A]** read in the A2UI repository; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -551,8 +551,8 @@ The design round ended with questions. These are the owner's answers.
 | D18 | The "opened" record | An audit row, at most one a day for each person and dashboard |
 | D19 | How long a package in the old page format is still read | Until `MODULE_PAGES_V1_UNTIL`, 31 Mar 2027 unless the setting says otherwise **[?]** |
 | D20 | Going back | Only to a version that was shown before. It saves a new version, so the history keeps every step |
-| D21 | Where a `Progress` target a manager types is kept | In the document, as the literal `of`. It is then versioned, compared and approved with the page, and needs no new table. A target that should move by itself binds to a feed **[?]** |
-| D22 | What makes a `List` row's status stand out | Nothing in Wave 2b: every status is drawn the same. A tone for a status needs a rule for who chooses it **[?]** |
+| D21 | Where a `Progress` target a manager types is kept | In the document, as the literal `of`. It is then versioned, compared and approved with the page, and needs no new table. A target that should move by itself binds to a feed **[?]** Built in Wave 2b on this recommendation; the owner's word is still to come |
+| D22 | What makes a `List` row's status stand out | Nothing in Wave 2b: every status is drawn the same. A tone for a status needs a rule for who chooses it **[?]** Built in Wave 2b on this recommendation (an item takes no tone or colour); the owner's word is still to come |
 
 ---
 
@@ -648,3 +648,14 @@ Where Wave 2's screens were built otherwise than the design above or the design 
 - **A test helper of PRD-288 (`tests/helpers_prd288_w3_page_versions.py`) now builds A2UI pages** (Wave 2, US-220): its packages shipped the old format, which every test using it would see refused after `MODULE_PAGES_V1_UNTIL`.
 - **The migration reads each stored document as the database driver gives it** (Wave 2, US-220): a `jsonb` value arrives as data, so a document stored as a JSON string stays a string and is left as it is, never decoded into an object.
 - **`orchestrator/config.py` grew past 800 lines** with the one setting `MODULE_PAGES_V1_UNTIL` (Wave 2, US-220). The code-shape check warns on it and does not fail.
+
+### Wave 2b
+
+Where Wave 2b's server side was built otherwise than the stories above, and the build stands.
+
+- **A `List` may have no items** (US-230 says 1 to 50): `items` is up to 50, as a `Table` may have no rows, so a queue that is empty today is a `List` that says so rather than a refused page.
+- **Each of a `List` item's four parts is a table cell's value:** text of up to 500 characters, a number, true or false. The `title` is required, and may be empty text, as a cell may. An item takes no other key, so no tone or colour for a status (D22).
+- **A `Section`'s `title` must show something** (a letter, a digit, a punctuation mark or a symbol) and holds no control character, as a label does, beyond US-232's 1 to 60 characters.
+- **A `Section` inside a `Section` is refused as a problem of the tree** (code `tree`), checked after the tree's other rules, and the sentence names both. The tree's sentence on a component left over now offers "a Stack, Columns or Section".
+- **A `Progress`'s `unit` is plain text of 1 to 16 characters** (US-231 gives no cap), and `of` is required: a `Progress` with no target is refused, and a target of zero is accepted for the browser to say why it draws no bar.
+- **Auto is told how a `List` and a `Progress` bind** (a `List`'s `items` to a `table` shape's rows keyed `title`, `second`, `status` and `time`; a `Progress`'s `of` to a number or another feed's value) beside the three rules of choice, and the worked example is unchanged (US-233 allows either).
