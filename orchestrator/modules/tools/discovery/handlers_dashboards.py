@@ -1,11 +1,11 @@
-"""Dashboard handlers for PlatformActionExecutor (PRD-300 §5.9, US-113).
+"""Dashboard handlers for PlatformActionExecutor (PRD-300 §5.9, US-113; the draft, §5.13, US-206).
 
-All four call the dashboards service (``services.dashboards``), which runs the same checks as the dashboard routes:
+All five call the dashboards service (``services.dashboards``), which runs the same checks as the dashboard routes:
 who may open, make and change a dashboard, the page check, the feeds' checks, the workspace's limits and approval.
 The handlers add none of those rules and remove none. Who the call is made for comes from ``_driving_user_id`` (and
 ``_driving_super_admin``), which the executor sets from the server's context and never from anything the model
-wrote (``role_of_user``, as the module-page tools); all four are driver-aware. A read made for nobody reads as a
-viewer with no person; the other three are a manager's, so a call made for nobody is refused by the service.
+wrote (``role_of_user``, as the module-page tools); all five are driver-aware. A read made for nobody reads as a
+viewer with no person; the others are a manager's, so a call made for nobody is refused by the service.
 
 While ``DASHBOARDS_ENABLED`` is off, every call is refused with a sentence before anything is read. A refusal is
 ``{"success": False, "error": sentence}``, never raised. The database work of a read or a save runs in one
@@ -17,6 +17,13 @@ of the shaped data (``outline_of``: keys, types and lengths), core's own sentenc
 of what came back. An outline shows only keys core knows from outside the answer: of the raw answer, the names the
 action's stored output schema declares (none when it names nothing, and the answer says so); of the shaped data,
 the keys its shape writes. The sources tool lives in ``handlers_dashboard_sources``.
+
+**The draft** (``platform_draft_dashboard`` ``{document, title, described_as?, dashboard_id?}``) runs a draft's
+checks (``services.dashboards.draft.check_draft``, with the title and the sentence checked as a new dashboard's are),
+stores nothing and runs no feed. It answers ``frontend_data: {"dashboard_draft": {title, described_as, document,
+dashboard_id}}``, which the chat turn's ``tool-data`` frame carries (``modules/tools/formatting/dashboard_draft.py``)
+and the model never reads back: the screen asks ``POST /api/dashboards/draft`` for the figures and draws it, and the
+person saves it or asks for a change. The model reads one sentence that says so.
 """
 
 from __future__ import annotations
@@ -33,8 +40,10 @@ from modules.tools.discovery.dashboard_guide import feed_rules, worked_example
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.policy.roles import WorkspaceRole
 from services.a2ui_pages.catalogue import RULES, catalog_document, describe_catalogue
+from services.dashboards.access import as_uuid
+from services.dashboards.draft import check_draft
 from services.dashboards.reading import list_dashboards, read_dashboard
-from services.dashboards.records import NewDashboard, make_dashboard
+from services.dashboards.records import NewDashboard, checked_described_as, checked_title, make_dashboard
 from services.dashboards.shapes.apply import shaped_keys
 from services.dashboards.shapes.outline import outline_of
 from services.dashboards.trial import try_feed
@@ -68,6 +77,10 @@ SAVED_SHOWN = "The new version of the dashboard is saved and shown now."
 SAVED_WAITING = ("The new version of the dashboard is saved and waits for another workspace owner or admin to "
                  "approve it. Until then everyone sees the dashboard as it was.")
 STATUS_OK = "ok"
+DRAFT_KEY = "dashboard_draft"
+HANDED_OVER = ("The draft is on the person's screen now, drawn with its feeds' figures. Nothing is saved: the person "
+               "saves it there, or tells you what to change and you hand over a new draft.")
+NOT_DRAFTED = "The draft could not be checked just now, so nothing was handed over. Try again in a moment."
 
 
 def refusal(sentence: str) -> Dict[str, Any]:
@@ -221,8 +234,26 @@ async def try_dashboard_feed_tool(db: Session, workspace_id: UUID, params: Dict[
     return outlined(answer, feed.get("shape") if isinstance(feed, Mapping) else None)
 
 
+def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
+    """The draft's checks, synchronously, writing nothing (as the read, it neither commits nor rolls back); the
+    draft handed over on the frontend data."""
+    caller = driving_caller(db, workspace_id, params)
+    title = checked_title(params.get("title"))
+    described_as = checked_described_as(params.get("described_as"))
+    dashboard_id = _id_of(params)
+    checked = check_draft(db, caller, params.get("document"), dashboard_id)
+    draft = {"title": title, "described_as": described_as, "document": checked.document,
+             "dashboard_id": str(as_uuid(dashboard_id)) if dashboard_id is not None else None}
+    return {"success": True, "message": HANDED_OVER, "frontend_data": {DRAFT_KEY: draft}}
+
+
+async def draft_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """platform_draft_dashboard: check a draft for the person the call is made for and hand it to their screen."""
+    return switched_off() or await answered_off_loop(_drafted, NOT_DRAFTED, db, workspace_id, params)
+
+
 __all__ = [
-    "DOCUMENT_IS_DATA", "KEYS_HIDDEN", "NOT_RUN_HERE", "OUTLINES_ONLY", "SWITCHED_OFF", "answered_off_loop", "driving_caller",
-    "guide", "outlined", "read_dashboard_tool", "reading_caller", "refusal", "save_dashboard_tool", "switched_off",
-    "try_dashboard_feed_tool",
+    "DOCUMENT_IS_DATA", "HANDED_OVER", "KEYS_HIDDEN", "NOT_DRAFTED", "NOT_RUN_HERE", "OUTLINES_ONLY", "SWITCHED_OFF",
+    "answered_off_loop", "draft_dashboard_tool", "driving_caller", "guide", "outlined", "read_dashboard_tool",
+    "reading_caller", "refusal", "save_dashboard_tool", "switched_off", "try_dashboard_feed_tool",
 ]

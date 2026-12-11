@@ -10,6 +10,8 @@ role gates in ``lib/studio-menu.ts``), with the same results:
 * Settings needs nothing: every member has at least its You group (PRD-293 §4.4).
 * Rooms (PRD-289) needs the install to have rooms switched on (``config.ROOMS_ENABLED``), in every
   edition: while they are off, every ``/api/rooms`` route answers 404, so the menu does not offer it.
+* Dashboards (PRD-300) needs the install to have dashboards switched on (``config.DASHBOARDS_ENABLED``), in
+  every edition, for the same reason.
 
 A plan hides an entry only when its exposure's ``nav`` says ``false`` for the entry's key; a key
 it does not mention hides nothing. The local and enterprise exposure profiles are unrestricted, so
@@ -31,6 +33,7 @@ from core.auth.roles import caller_is_admin
 from core.models.workspaces import Workspace
 from services.core_menu.entries import (
     NEED_ALL_WORKSPACES_ADMIN,
+    NEED_DASHBOARDS,
     NEED_ROOMS,
     NEED_SEVERAL_PEOPLE,
     NEED_SYSTEM_ADMIN,
@@ -52,6 +55,7 @@ class MenuAccess:
     all_workspaces_admin: bool
     hidden_by_plan: FrozenSet[str]
     rooms: bool
+    dashboards: bool
 
 
 _NEED_CHECKS: Mapping[str, Callable[[MenuAccess], bool]] = MappingProxyType({
@@ -59,6 +63,7 @@ _NEED_CHECKS: Mapping[str, Callable[[MenuAccess], bool]] = MappingProxyType({
     NEED_ALL_WORKSPACES_ADMIN: lambda access: access.all_workspaces_admin,
     NEED_SYSTEM_ADMIN: lambda access: access.system_admin,
     NEED_ROOMS: lambda access: access.rooms,
+    NEED_DASHBOARDS: lambda access: access.dashboards,
 })
 
 
@@ -83,6 +88,7 @@ def menu_access(db: Session, ctx: RequestContext) -> MenuAccess:
         all_workspaces_admin=capabilities.all_workspaces_admin,
         hidden_by_plan=hidden_nav_keys(exposure_for_workspace(workspace)),
         rooms=bool(config.ROOMS_ENABLED),
+        dashboards=bool(config.DASHBOARDS_ENABLED),
     )
 
 

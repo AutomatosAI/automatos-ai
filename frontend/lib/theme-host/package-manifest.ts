@@ -59,11 +59,11 @@ export const PAGE_SOURCES: Readonly<Record<string, readonly string[]>> = Object.
 })
 /**
  * PRD §4.4: pages that are always the host's. PRD-264 EUAI-10: /verify, the public AI-content check. PRD-289 D9:
- * /rooms, team chat, which no installed theme replaces.
+ * /rooms, team chat, which no installed theme replaces. PRD-300 US-207: /dashboards, which the app draws itself.
  */
 export const HOST_OWNED_ROUTES: readonly string[] = [
   '/sign-in', '/sign-up', '/auth', '/sso-callback', '/reset-password', '/accept-invitation', '/settings', '/team',
-  '/admin', '/marketplace', '/looks', '/safe-mode', '/x', '/api', '/dev', '/verify', '/rooms',
+  '/admin', '/marketplace', '/looks', '/safe-mode', '/x', '/api', '/dev', '/verify', '/rooms', '/dashboards',
 ]
 
 export const MANIFEST_ERROR_CODES: readonly string[] = [

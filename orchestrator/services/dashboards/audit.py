@@ -8,6 +8,11 @@ The acts of this wave: made, version saved, version waiting, approved, refused, 
 deleted, refresh asked (on the dashboard) and feed tried (on no dashboard: its details name the source, the app
 and the action, never a parameter's value or the answer). ``acts_since`` counts an act's rows in the last seconds,
 by the database's clock: the once-a-minute refresh and the hourly limit of trials are read from them.
+``seconds_since_last`` says how long ago the newest of them was, so a refused refresh can say when to ask again.
+
+Wave 2 (US-204, US-205): a version saved by going back names the version it came from (``restored_from``), and a
+person's read of a dashboard writes "opened" at most once a UTC day (``opened_today``, one query on the index
+``ix_audit_logs_workspace_created``, bound by the dashboard and the person).
 """
 from __future__ import annotations
 
@@ -34,8 +39,13 @@ DASHBOARD_CHANGED = "dashboard:changed"
 DASHBOARD_DELETED = "dashboard:deleted"
 REFRESH_ASKED = "dashboard:refresh_asked"
 FEED_TRIED = "dashboard:feed_tried"
+DASHBOARD_OPENED = "dashboard:opened"
 DASHBOARD_ACTIONS = (DASHBOARD_MADE, VERSION_SAVED, VERSION_WAITING, VERSION_APPROVED, VERSION_REFUSED,
-                     DASHBOARD_CHANGED, DASHBOARD_DELETED, REFRESH_ASKED, FEED_TRIED)
+                     DASHBOARD_CHANGED, DASHBOARD_DELETED, REFRESH_ASKED, FEED_TRIED, DASHBOARD_OPENED)
+RESTORED_FROM = "restored_from"
+UTC_ZONE = "UTC"
+DAY = "day"
+EPOCH = "epoch"
 
 
 def versions_named(rows: Iterable[PageDocument]) -> Dict[str, Any]:
@@ -67,8 +77,33 @@ def acts_since(db: Session, workspace_id: Any, action: str, seconds: int, resour
     return int(rows.scalar() or 0)
 
 
+def seconds_since_last(db: Session, workspace_id: Any, action: str, resource_id: str) -> Optional[float]:
+    """How many seconds ago the newest audit row of ``action`` on ``resource_id`` was written, by the database's
+    clock, or None when there is none."""
+    age = (db.query(func.extract(EPOCH, func.now() - func.max(AuditLog.created_at)))
+           .filter(AuditLog.workspace_id == workspace_id, AuditLog.action == action,
+                   AuditLog.resource_id == resource_id)
+           .scalar())
+    return None if age is None else max(float(age), 0.0)
+
+
+def opened_today(db: Session, caller: PageCaller, dashboard: Dashboard) -> bool:
+    """Whether this person's "opened" row for the dashboard is already written this UTC day. One query: the
+    workspace and the time bound use ``ix_audit_logs_workspace_created``; the dashboard and the person bind it.
+    The bound is this UTC day's midnight as a moment (``timestamptz``): ``created_at`` is written by ``now()`` in
+    the session's time zone, so Postgres reads it in that zone and the day is the UTC day whatever the zone."""
+    start_of_day = func.timezone(UTC_ZONE, func.date_trunc(DAY, func.timezone(UTC_ZONE, func.now())))
+    found = (db.query(AuditLog.id)
+             .filter(AuditLog.workspace_id == dashboard.workspace_id, AuditLog.created_at >= start_of_day,
+                     AuditLog.action == DASHBOARD_OPENED, AuditLog.resource_id == str(dashboard.id),
+                     AuditLog.user_id == caller.user_id)
+             .first())
+    return found is not None
+
+
 __all__ = [
-    "AUDIT_RESOURCE", "DASHBOARD_ACTIONS", "DASHBOARD_CHANGED", "DASHBOARD_DELETED", "DASHBOARD_MADE", "FEED_TRIED",
-    "REFRESH_ASKED", "VERSION_APPROVED", "VERSION_REFUSED", "VERSION_SAVED", "VERSION_WAITING", "acts_since",
-    "audit", "audit_workspace", "versions_named",
+    "AUDIT_RESOURCE", "DASHBOARD_ACTIONS", "DASHBOARD_CHANGED", "DASHBOARD_DELETED", "DASHBOARD_MADE",
+    "DASHBOARD_OPENED", "FEED_TRIED", "REFRESH_ASKED", "RESTORED_FROM", "VERSION_APPROVED", "VERSION_REFUSED",
+    "VERSION_SAVED", "VERSION_WAITING", "acts_since", "audit", "audit_workspace", "opened_today",
+    "seconds_since_last", "versions_named",
 ]

@@ -12,7 +12,9 @@ In this order, the first problem answers 422 with its sentence (``checked_versio
    version in the workspace are at most ``config.DASHBOARD_TOOL_FEEDS_PER_WORKSPACE``.
 
 The same checks run again when a waiting version is approved, because a connection, the deny list or another
-dashboard may have changed while it waited. Nothing here writes.
+dashboard may have changed while it waited. A draft (PRD-300 W2, US-202) runs steps 2 to 4 alone
+(``checked_document``), on the surface id it is given: it has no note and is not stored, so the workspace's
+limit is not its. Nothing here writes.
 """
 from __future__ import annotations
 
@@ -93,14 +95,11 @@ def check_tool_feed_limit(db: Session, workspace_id: Any, dashboard_id: Any, fee
         raise PageProblem(UNFIT, OVER_THE_LIMIT.format(this=this, others=others, total=this + others, limit=limit))
 
 
-def checked_version(db: Session, workspace_id: Any, dashboard_id: Any, document: Any,
-                    note: Optional[str] = None) -> CheckedVersion:
-    """``document`` as a version of the dashboard ``dashboard_id`` that passed every check, in the module
-    docstring's order; 422 with the sentence of the first that fails."""
-    check_note(note)
+def checked_document(db: Session, workspace_id: Any, document: Any, surface_id: str) -> CheckedVersion:
+    """Steps 2 to 4 of the module docstring: ``document`` as a dashboard page on ``surface_id`` whose feeds have
+    a feed's structure and that the workspace may have now; 422 with the sentence of the first that fails."""
     try:
-        page = checked_page(document, kind=DASHBOARD, surface_id=dashboard_surface_id(dashboard_id),
-                            where=DOCUMENT_WHERE)
+        page = checked_page(document, kind=DASHBOARD, surface_id=surface_id, where=DOCUMENT_WHERE)
     except PageRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
     try:
@@ -108,11 +107,21 @@ def checked_version(db: Session, workspace_id: Any, dashboard_id: Any, document:
         check_allowed(db, workspace_id, feeds)
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
-    check_tool_feed_limit(db, workspace_id, dashboard_id, feeds)
     return CheckedVersion(document=page.document, feeds=feeds)
 
 
+def checked_version(db: Session, workspace_id: Any, dashboard_id: Any, document: Any,
+                    note: Optional[str] = None) -> CheckedVersion:
+    """``document`` as a version of the dashboard ``dashboard_id`` that passed every check, in the module
+    docstring's order; 422 with the sentence of the first that fails."""
+    check_note(note)
+    checked = checked_document(db, workspace_id, document, dashboard_surface_id(dashboard_id))
+    check_tool_feed_limit(db, workspace_id, dashboard_id, checked.feeds)
+    return checked
+
+
 __all__ = [
-    "CheckedVersion", "NOTE_TOO_LONG", "OVER_THE_LIMIT", "check_note", "check_tool_feed_limit", "checked_version",
+    "CheckedVersion", "NOTE_TOO_LONG", "OVER_THE_LIMIT", "check_note", "check_tool_feed_limit", "checked_document",
+    "checked_version",
     "shown_tool_feeds_elsewhere", "tool_feeds_in",
 ]

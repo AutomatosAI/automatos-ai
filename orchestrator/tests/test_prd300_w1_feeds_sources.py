@@ -2,7 +2,7 @@
 
 * For a manager: core's eight reads, the module on in the workspace with its record types (names and types, never
   a value), the connected apps each with how many actions a feed may run, and tool feeds available.
-* A viewer is listed core's five reads that are not a manager's.
+* A viewer is listed core's six reads that are not a manager's.
 * An app's actions hold only the reads off the deny list (an action the provider marks as a change, or whose name
   does not begin with a read word, is neither listed nor counted), in name order, at most ``ACTIONS_MAX``, each with its
   input and output schemas and its description cut at 300 characters.
@@ -27,7 +27,7 @@ from tests import helpers_prd288_w3_page_versions as p
 from tests import helpers_prd300_feeds as f
 
 ALL_READS = ["activity.stats", "board.stats", "needs_you", "schedule", "agent_reports", "cost.tracker",
-             "agent.performance", "playbook.metrics"]
+             "agent.performance", "playbook.metrics", "deliverables.recent"]
 INCIDENT_FIELDS = [{"name": "summary", "label": "Summary", "type": "text"},
                    {"name": "severity", "label": "Severity", "type": "choice"},
                    {"name": "status", "label": "Status", "type": "choice"}]
@@ -85,7 +85,7 @@ def test_a_manager_is_listed_every_read_the_module_on_here_and_the_connected_app
 
 def test_a_viewer_is_listed_core_reads_but_not_the_kpi_reads(db, ws):
     answer = list_sources(db, ws, "viewer")
-    assert [read["read"] for read in answer["automatos"]] == ALL_READS[:5]
+    assert [read["read"] for read in answer["automatos"]] == ALL_READS[:5] + ["deliverables.recent"]
 
 
 def test_no_role_is_listed_no_read_and_no_module(db, ws):
