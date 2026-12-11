@@ -159,13 +159,19 @@ def _like_literal(text: str) -> str:
     return escaped.replace("%", _LIKE_ESCAPE + "%").replace("_", _LIKE_ESCAPE + "_")
 
 
-def _skill_named(query, skill_name: str):
+def _skill_named(query, skill_name: str, workspace_id: UUID):
     """The visible skill called ``skill_name``: an exact name (any case) first, then a name
-    that contains it. Either way the workspace's own skill comes before a shared one, then
-    the oldest row, so the same name always reads the same skill."""
-    from core.models.core import Skill
+    that contains it. Either way the workspace's own skill comes first, then a shared one the
+    workspace has enabled, then any other, then the oldest row, so the same name always
+    reads the same skill."""
+    from sqlalchemy import exists
 
-    order = (Skill.workspace_id.isnot(None).desc(), Skill.id)
+    from core.models.core import Skill
+    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+
+    enabled_here = exists().where(
+        WorkspaceEnabledSkill.workspace_id == workspace_id, WorkspaceEnabledSkill.skill_id == Skill.id)
+    order = (Skill.workspace_id.isnot(None).desc(), enabled_here.desc(), Skill.id)
     exact = query.filter(Skill.name.ilike(_like_literal(skill_name), escape=_LIKE_ESCAPE))
     return exact.order_by(*order).first() or query.filter(
         Skill.name.ilike(f"%{skill_name}%")).order_by(*order).first()
@@ -192,7 +198,7 @@ async def get_skill_content(db: Session, workspace_id: UUID, params: Dict[str, A
         (Skill.workspace_id.is_(None)) | (Skill.workspace_id == workspace_id)
     )
 
-    skill = query.filter(Skill.id == skill_id).first() if skill_id else _skill_named(query, str(skill_name))
+    skill = query.filter(Skill.id == skill_id).first() if skill_id else _skill_named(query, str(skill_name), workspace_id)
     if not skill:
         return {"success": False, "error": "Skill not found or not accessible to this workspace"}
 

@@ -1,9 +1,9 @@
 """platform_get_skill_content reads the skill it is named, and a skill is saved only once its content is checked.
 
 * A name matches a skill's exact name (any case) before a longer name that holds it; the
-  workspace's own skill comes before a shared one, then the oldest row. ``%`` and ``_`` in a
-  name are its own characters, not wildcards. Only when no name is exact does a part of a
-  name find the skill, as before.
+  workspace's own skill comes before a shared one it has enabled, then any other, then the
+  oldest row. ``%`` and ``_`` in a name are its own characters, not wildcards. Only when no
+  name is exact does a part of a name find the skill, as before.
 * The content checker ships with every edition: one that cannot be loaded refuses the save
   with a plain sentence, and nothing is written.
 """
@@ -68,6 +68,24 @@ def test_a_part_of_a_name_still_finds_the_skill_when_no_name_is_exact(cafe):
     read = _read(cafe, f"harbour {cafe.tag}")
 
     assert read["success"] is True and read["skill_id"] == shared.id
+
+
+def test_a_part_of_a_name_reads_a_shared_skill_the_workspace_enabled_before_one_it_did_not(cafe):
+    _skill(cafe, f"Tide {cafe.tag} notes", own=False)                  # the older row, not enabled
+    enabled = _skill(cafe, f"Tide {cafe.tag} guide", own=False, enabled=True)
+
+    read = _read(cafe, f"tide {cafe.tag}")
+
+    assert read["success"] is True and read["skill_id"] == enabled.id
+
+
+def test_an_exact_name_still_wins_over_an_enabled_skill_whose_name_holds_it(cafe):
+    exact = _skill(cafe, f"Pier {cafe.tag}", own=False)                # not enabled
+    _skill(cafe, f"Pier {cafe.tag} guide", own=False, enabled=True)
+
+    read = _read(cafe, f"pier {cafe.tag}")
+
+    assert read["success"] is False and exact.name in read["error"]
 
 
 def test_a_skill_whose_content_cannot_be_checked_is_not_saved(monkeypatch):
