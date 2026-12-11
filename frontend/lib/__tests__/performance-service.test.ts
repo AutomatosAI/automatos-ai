@@ -45,7 +45,9 @@ beforeEach(() => {
 })
 
 describe('an answer with no host figures', () => {
-  beforeEach(() => api.getSystemMetrics.mockResolvedValue(NO_FIGURES))
+  beforeEach(() => {
+    api.getSystemMetrics.mockResolvedValue(NO_FIGURES)
+  })
 
   it('is told apart from one with figures', () => {
     expect(hasHostFigures(NO_FIGURES)).toBe(false)
@@ -70,7 +72,9 @@ describe('an answer with no host figures', () => {
 })
 
 describe('a call that fails', () => {
-  beforeEach(() => api.getSystemMetrics.mockRejectedValue(new Error('no answer')))
+  beforeEach(() => {
+    api.getSystemMetrics.mockRejectedValue(new Error('no answer'))
+  })
 
   it('still gives the connection alert', async () => {
     await expect(performanceService.getSystemAlerts()).resolves.toEqual([UNAVAILABLE_ALERT])
@@ -78,7 +82,9 @@ describe('a call that fails', () => {
 })
 
 describe('an answer with host figures', () => {
-  beforeEach(() => api.getSystemMetrics.mockResolvedValue(FIGURES))
+  beforeEach(() => {
+    api.getSystemMetrics.mockResolvedValue(FIGURES)
+  })
 
   it('reads the CPU and memory figures as before', async () => {
     await expect(performanceService.getPerformanceMetrics()).resolves.toEqual({
