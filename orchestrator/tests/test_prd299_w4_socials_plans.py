@@ -8,7 +8,9 @@ Through POST /api/v1/mcp, with real keys and the real handlers (handlers_social_
   row, and no plan yet; approval_mode and a research switch are refused by name, an invalid plan is refused with
   the plan store's words, and nobody is asked;
 - a change of the plan's name or notes runs on the call; a change of when or what it makes waits; the key's
-  sources keep the plan's stored switches; an ended plan does not change;
+  sources keep the plan's stored switches; an ended plan does not change; a null for a stored setting is refused
+  by name and the plan keeps it; in a workspace that never had research, a change waits (its save would install
+  the research Playbook) and nothing is installed;
 - a pause runs on the call; a resume or an end waits; a move the plan cannot make is refused, nobody asked;
 - a delete waits, its card naming the plan, its topics and its posts; another workspace's plan is not found;
 - research waits; an ended plan is not researched; granted, the run is recorded as the key's, started with no mark;
@@ -28,8 +30,16 @@ import pytest
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.socials.plan_store import SLOT_POST_MADE
 from modules.tools.discovery.social_plan_key_view import RESEARCH_NOT_STARTED
-from modules.tools.discovery.social_plan_key_writes import ENDED, NO_APPROVAL_MODE, NO_SWITCH, NOT_RESEARCHED
+from modules.tools.discovery.social_plan_key_writes import (
+    ENDED,
+    NO_APPROVAL_MODE,
+    NO_NULL,
+    NO_SWITCH,
+    NOT_RESEARCHED,
+    key_waits,
+)
 from modules.tools.discovery.social_plan_refs import PLAN_NOT_FOUND
+from services.socials_research_setup import KEY_RESEARCH_INSTALLED_AT
 from tests.helpers_prd299 import drop_workspace, mint_server_key, route_client, tool_text
 from tests.helpers_prd299_w4_socials import (
     GRANTS,
@@ -56,6 +66,9 @@ RESEARCH, MOVE = "platform_run_social_plan_research", "platform_move_social_plan
 PLAN, ENDED_PLAN, PAUSED_PLAN, THEIRS = "Opening month", "Last spring", "On hold", "Elsewhere plan"
 NEW_PLAN = "Spring launch"
 ROW = {"channels": ["linkedin"], "format": "text", "days": ["mon", "wed"], "time": "09:00"}
+# A workspace that had research set up: a plan's save there installs nothing.
+RESEARCH_SET_UP = {"socials": {"enabled": True, KEY_RESEARCH_INSTALLED_AT: "2026-12-01T06:00:00+00:00"}}
+SETTINGS = ("sources", "make", "research", "cadence", "late_policy", "approval_mode")
 
 
 @pytest.fixture(scope="module")
@@ -91,7 +104,8 @@ def desk(new_session, monkeypatch):
 
     switch_on(monkeypatch)
     monkeypatch.setattr(socials_research_setup, "after_plan_save", lambda db, ws, now: None)
-    ws, other = socials_workspace(new_session, "prd299-w4-plan-writes"), socials_workspace(new_session, "prd299-w4-o")
+    ws = socials_workspace(new_session, "prd299-w4-plan-writes", RESEARCH_SET_UP)
+    other = socials_workspace(new_session, "prd299-w4-o")
     key = mint_server_key(new_session, ws, WRITE)
     yield NS(ws=ws, other=other, ids=_seed(new_session, ws, other), key=key["key"], principal=f"sdk:{key['id']}",
              client=route_client(monkeypatch), new_session=new_session)
@@ -193,6 +207,41 @@ def test_a_keys_change_of_when_the_plan_makes_waits_and_changes_nothing(desk):
     reason = _waits(desk, UPDATE, {"plan_id": desk.ids["plan"], "cadence": [{**ROW, "time": "18:00"}]})
     assert f"'{PLAN}' (Socials plan {desk.ids['plan']})" in reason and "changes cadence" in reason
     assert plan_row(desk.new_session, desk.ids["plan"])["cadence"][0]["time"] == "09:00"
+
+
+@pytest.mark.parametrize("field", SETTINGS)
+def test_a_keys_null_for_a_stored_setting_is_refused_by_name_and_the_plan_keeps_it(desk, field):
+    before = plan_row(desk.new_session, desk.ids["plan"])
+    said = NO_APPROVAL_MODE if field == "approval_mode" else NO_NULL.format(field=field)
+    assert _refused(desk, UPDATE, {"plan_id": desk.ids["plan"], field: None}) == said
+    assert _as(desk, "update_social_plan", {"plan_id": desk.ids["plan"], field: None}) == {
+        "success": False, "error": said}
+    after = plan_row(desk.new_session, desk.ids["plan"])
+    assert {key: after[key] for key in SETTINGS} == {key: before[key] for key in SETTINGS}
+
+
+def test_a_keys_change_that_names_a_timed_field_waits_whatever_its_value():
+    assert key_waits(None, None, UPDATE, {"plan_id": "p", "research": None}) is True
+
+
+def test_a_keys_change_where_research_was_never_set_up_waits_and_installs_nothing(desk, monkeypatch):
+    from services import socials_research_setup
+
+    installs = []
+    monkeypatch.setattr(socials_research_setup, "after_plan_save", lambda db, ws, now: installs.append(ws))
+    ws = socials_workspace(desk.new_session, "prd299-w4-no-research")
+    try:
+        s = desk.new_session()
+        plan = seed_plan(s, ws, PLAN)
+        s.commit()
+        s.close()
+        key = mint_server_key(desk.new_session, ws, WRITE)["key"]
+        answer = done(desk.client, key, UPDATE, {"plan_id": plan, "name": "Opening weeks"})
+        assert (answer["waiting_on_a_person"], answer["status"], answer["action"]) == (True, "pending", UPDATE)
+        assert len(grant_reasons(desk.new_session, ws)) == 1
+        assert plan_row(desk.new_session, plan)["name"] == PLAN and installs == []
+    finally:
+        drop_workspace(desk.new_session, ws, TABLES)
 
 
 @pytest.mark.parametrize(("which", "over", "said"), [
