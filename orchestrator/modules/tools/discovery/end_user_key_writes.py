@@ -6,7 +6,7 @@ A key holding ``memory:write`` records an end user's consent and stores, deletes
 - **What a key records is the key's** (W1): a stored fact carries ``written_by``, the turn's ``sdk:<key id>``
   (``written_by``), and a consent record names the key (``api_key_id``, ``the_keys_id``), each from the
   turn's own key, never from a parameter. The platform's own metadata names (``owner``, ``stated_by``,
-  ``written_by``) are taken off what the call sends (``injection_filter.without_server_keys``).
+  ``written_by``) are taken off what the call sends (``without_server_keys``).
 - **A key's fact weighs no more than any other, and every agent may read it** (W2): a pin, an importance, a
   provenance that says the platform checked it (``source_type: platform_verified``) and an audience are each
   refused by name (``key_store_refusal``). Pins and importance are the owner's choice of what weighs more in
