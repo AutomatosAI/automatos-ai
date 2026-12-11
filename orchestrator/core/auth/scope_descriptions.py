@@ -241,7 +241,7 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "and publishes nothing.", True),
     MARKETPLACE_WRITE: ScopeWords(
         "Marketplace: Write",
-        "Switch on a marketplace skill. Installing a plugin or a marketplace agent waits for a person's approval.",
+        "Install a marketplace skill, plugin or agent. Each install waits for a person's approval.",
         True),
     SKILLS_WRITE: ScopeWords(
         "Skills: Write",
