@@ -9,8 +9,9 @@ def register_routing_rule_reads(registry: ActionRegistry) -> None:
         name="platform_list_routing_rules",
         description=(
             "List the workspace's active routing rules, highest priority first: each rule's source pattern, its "
-            "intent keywords, the agent or Playbook it sends matching messages to, and its priority. Use when "
-            "asked how incoming messages are routed."
+            "intent keywords, the agent or Playbook it sends matching messages to, and its priority. total counts "
+            "every active rule and more says the list was cut at limit. Use when asked how incoming messages are "
+            "routed."
         ),
         category="routing",
         parameters={

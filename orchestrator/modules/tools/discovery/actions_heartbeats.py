@@ -42,8 +42,9 @@ def _register_list(registry: ActionRegistry) -> None:
         name="platform_list_agent_heartbeats",
         description=(
             "List every agent of the workspace that has a heartbeat: whether it is on, how often it runs, what it "
-            "checks, whether it acts on what it finds, its active hours, its last run and its next run. Use when "
-            "asked which agents run on their own or when they next run."
+            "checks, whether it acts on what it finds, its active hours, its last run and its next run. total "
+            "counts every agent with a heartbeat and more says the list was cut at limit. Use when asked which "
+            "agents run on their own or when they next run."
         ),
         category="agents",
         parameters={
