@@ -4,6 +4,7 @@ the address names.
 The route found the run by its execution id and the workspace alone and never read ``recipe_id``: a cancel sent
 under one Playbook's address stopped a run of another. It now finds the Playbook and its run as the other run
 routes do (``api.playbook_address``): a run that is not the named Playbook's is not found and keeps running.
+A run named by its number is answered with its own ``execution_id``, not the number it was sent.
 """
 from __future__ import annotations
 
@@ -56,3 +57,19 @@ def test_a_run_of_another_playbook_is_not_found_and_keeps_running(kitchen):
     assert missing.value.status_code == 404
     kitchen.db.refresh(run)
     assert run.status == "running"
+
+
+def test_a_run_cancelled_by_its_number_answers_its_own_execution_id(kitchen, monkeypatch):
+    import services.run_cancel as run_cancel
+    from api.workflow_recipes import cancel_execution
+
+    stopped = []
+    monkeypatch.setattr(run_cancel, "cancel_playbook_run",
+                        lambda db, execution, *, by, reason: stopped.append(execution.execution_id) or True)
+    menu = _playbook(kitchen, "Weekly menu")
+    run = _run(kitchen, menu)
+
+    answer = cancel_execution(menu.template_id, str(run.id), ctx=kitchen.ctx, db=kitchen.db)
+
+    assert answer == {"status": "cancelled", "execution_id": run.execution_id}    # before: the number it was sent
+    assert stopped == [run.execution_id]

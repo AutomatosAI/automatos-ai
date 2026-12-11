@@ -985,7 +985,8 @@ def cancel_execution(
         from services.run_cancel import cancel_playbook_run
 
         cancel_playbook_run(db, execution, by=actor_ref(ctx), reason="Cancelled by user")
-        return {"status": "cancelled", "execution_id": execution_id}
+        # The run's own execution id, also when the address named it by its number.
+        return {"status": "cancelled", "execution_id": execution.execution_id}
 
     except HTTPException:
         raise
