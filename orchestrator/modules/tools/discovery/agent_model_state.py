@@ -117,10 +117,10 @@ def says_if_its_model_runs(handler: Handler) -> Handler:
     not and the fix, or the provider serving it by the fallback."""
     @functools.wraps(handler)
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
 
         result = await handler(db, workspace_id, params)
-        if not isinstance(result, dict) or result.get("success") is not True or widget_turn():
+        if not isinstance(result, dict) or result.get("success") is not True or keyed_turn():
             return result
         agents, agent = result.get("agents"), result.get("agent")
         if isinstance(agents, list) and agents:

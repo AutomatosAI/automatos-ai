@@ -26,8 +26,8 @@ def _visitor_view(agent: Any) -> Dict[str, Any]:
 
 
 def _widget_turn() -> bool:
-    from core.security.surface import widget_turn
-    return widget_turn()
+    from core.security.surface import keyed_turn
+    return keyed_turn()
 
 
 @lists_the_team  # F244: whether each can run now; FX-012: who made it, and when

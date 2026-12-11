@@ -1,9 +1,9 @@
 # PRD-299: Automatos over MCP — a server key drives a workspace from an outside AI client
 
-**Status:** Draft for review, 10 Dec 2026. Nothing is built. Decisions D1 to D3 (§8) are the owner's, of 10 Dec 2026. D4 to D13 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Status:** Accepted, 10 Dec 2026. Wave 1 is in build. The floor a server key's turn runs on is built (§5.4); no route exists yet, so nothing can start such a turn. Decisions D1 to D3 (§8) are the owner's, of 10 Dec 2026. D4 to D13 each carry a recommendation, and the recommendation stands unless the owner changes it.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 9e2a4ed4f`, read on 10 Dec 2026. 299 is the next free number: 298 is held by open pull request #1853, and no open pull request, remote branch or worktree holds 299.
-**Labels:** **[T]** read in code at `9e2a4ed4f`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
+**Labels:** **[T]** read in code at `9e2a4ed4f`; **[I]** intended, to be confirmed during build; **[?]** open for decision. Lines marked "corrected" were read again at `main @ 002c0dca1` while wave 1 was built, on 10 Dec 2026.
 **Relates to:** `PRD-245` (the session tools bridge, the MCP server a ticket's session uses), `PRD-274` (server keys and their scopes), `PRD-64` (platform actions and their dispatcher), `PRD-295` (MCP out: agents calling other people's servers), `PRD-193` (the confirmation gate and approval grants).
 **Type:** Extension. The protocol code, the key model, the platform actions and their gates all exist. This PRD joins them behind one new route and adds the two lists that keep the result complete.
 
@@ -13,7 +13,7 @@
 
 A person who plans and writes in an AI client (Claude Code, Cursor, an editor's assistant) has to leave it to reach their workspace: its board, its agents, its Playbooks, its documents. The work is in Automatos and the person is somewhere else.
 
-Automatos already speaks the protocol those clients use. It does so for one caller only: a ticket's own coding session, on the local edition. It already has keys with scopes for callers that are not people. And it already has a catalogue of 227 operations with names, descriptions and schemas written for a model to read, because Auto and every agent use them.
+Automatos already speaks the protocol those clients use. It does so for one caller only: a ticket's own coding session, on the local edition. It already has keys with scopes for callers that are not people. And it already has a catalogue of 241 operations with names, descriptions and schemas written for a model to read, because Auto and every agent use them.
 
 This PRD opens that catalogue to a server key over MCP. The owner chose the wide version (D1): every operation is offered, or it is on a list that says why not, and CI holds the list.
 
@@ -27,8 +27,10 @@ This PRD opens that catalogue to a server key over MCP. The owner chose the wide
 | The protocol | `initialize`, notifications, `tools/list`, `tools/call`, `ping`, in 268 lines. A tool's failure is a result, not a protocol error. It is written against a session's context | `services/session_tools_rpc.py` **[T]** |
 | What a session is offered | Eleven fixed tools, each with its scope forced to the ticket. The list never varies, so a client's prompt cache holds | `services/session_tools.py` **[T]** |
 | How a session's call runs | Through the executor every agent's call uses, by the `platform_execute` dispatcher. The policy gate, registry validation, admin gating and tool telemetry apply. There is no second path | `services/session_tools.py`, `modules/tools/execution/unified_executor.py` **[T]** |
-| Platform actions | 227 definitions, counted by text in `discovery/actions_*.py`: 120 read, 98 write, 9 destructive. 16 ask for confirmation, 26 are for admins, 8 for the super admin, 64 are promoted. 41 categories. Each has a name, a description, a parameter schema and a permission level. Every agent is offered them | `modules/tools/discovery/action_registry.py` **[T]** |
+| Platform actions | 241 definitions (corrected: counted from the source's syntax tree, not by text): 227 in `discovery/actions_*.py`, 8 workspace actions and 6 sandbox tools. 126 read, 106 write, 9 destructive. 18 ask for confirmation, 18 are for admins, 8 for the super admin, 78 are promoted. 46 categories. Each has a name, a description, a parameter schema and a permission level. Every agent is offered them | `modules/tools/discovery/action_registry.py`, `discovery/workspace_actions.py`, `modules/tools/sandbox_tools.py` **[T]** |
+| A catalogue search and a dispatcher | `platform_find_tools` searches the catalogue by words and `platform_execute` runs an action by name. Auto is offered both in place of every schema (corrected: the first draft did not name them) | `discovery/actions_capabilities.py`, `modules/tools/execution/unified_executor.py` **[T]** |
 | The gates an action clears | A registered definition, then the super admin gate, the admin gate and the confirmation gate, failing closed | `PlatformActionExecutor.clear`, `discovery/platform_executor.py` **[T]** |
+| A turn made by nobody | A public widget visitor's turn carries a mark for its whole length, and so does work it starts that runs later. About 100 places read the mark. They decide who the turn is made for (nobody: never an admin, never autonomous, never the person whose instruction approves a card), what a handler shows a visitor, what the prompt holds, and what later work may do. A widget key's scopes map to the actions it may call, and the executor refuses anything else on the resolved action, before the policy gate (corrected: the first draft named the file and not what it already does) | `core/security/surface.py`, `core/security/widget_scopes.py`, `UnifiedToolExecutor._widget_gate` **[T]** |
 | Who counts as an admin there | The driving person, if they are an owner or admin. Also any caller when the workspace is on full autonomy, and an agent's inherited standing when the call carries no caller context | `_caller_is_admin`, same file **[T]** |
 | Server keys | `ak_srv_` keys with a list of scopes, requests and tokens a minute, allowed addresses, a model list and a service user of their own. 20 scopes exist. A route accepts a key only where it names a scope: 24 places in `api/` do | `core/auth/server_key_gate.py`, `core/auth/scopes.py`, `core/models/sdk_api_keys.py`, `services/key_limits.py` **[T]** |
 | A key's chat | With a lean agent of its own workspace, named by public id. Auto, mission, plan and spoken modes are a person's | `api/chat_server_key.py` **[T]** |
@@ -44,7 +46,7 @@ This PRD opens that catalogue to a server key over MCP. The owner chose the wide
 
 1. **No door for an outside client.** The one MCP route answers a ticket's session and nothing else, and it does not exist on the hosted edition.
 2. **A key reaches 24 places.** It can file a ticket, run an agent, start a Playbook, chat with a lean agent, and read and write documents and memory. It cannot list agents, read a Playbook's run, see the board's summary or do most of what Studio does.
-3. **The catalogue is closed to keys.** The 227 platform actions run for Auto and for agents. Nothing runs one for a key.
+3. **The catalogue is closed to keys.** The 241 platform actions run for Auto and for agents. Nothing runs one for a key.
 4. **Nothing says what is missing.** No list records which operations an outside caller can reach, which it cannot, and why.
 
 ---
@@ -92,6 +94,13 @@ No key that exists today lists `mcp:connect`, so no key gains anything when this
 
 **Scopes follow the catalogue (D7).** An action's scope is its category and whether it reads or writes: `<category>:read` for a read, `<category>:write` for anything else. Where a scope of that name exists (`documents:read`, `agents:read`, `missions:read`, `playbooks:read`, `tasks:read`, `tasks:write`, `memory:read`, `memory:write`, `documents:write`) it is the same scope. The scope list is built from the registry's categories, and a test fails when a category has no scopes.
 
+**Two cases the rule does not settle [?].** Each is settled before its category is opened, and none is in wave 1.
+
+- *The same word, another meaning.* `reports:write` exists and means reporting an agent's reply in the key's own chat. The registry's `reports` category is agents' reports. Giving both one scope would widen a key that holds it. Recommended: the category takes a word of its own, `agent_reports`.
+- *Another word, the same meaning.* `data:query` already grants `platform_query_data` to a widget key, and the category rule would name it `database:read`. `playbooks:execute` and `missions:execute` already name starting a run, and the rule would put those actions under `playbooks:write` and `missions:write` with create, edit and delete. Recommended: where a scope already grants exactly that action, the action keeps that scope.
+
+`records:read` and `records:write` are not such a case. They reach only the records of the module a key was minted for, so the `modules` category keeps scopes of its own.
+
 A key with `mcp:connect` and nothing else is offered nothing.
 
 ### 5.3 What a client is offered (Wave 1)
@@ -104,6 +113,8 @@ The tools are the platform actions (D4), under the names the registry gives them
 - `find_action`: search the catalogue by words, and get back the names and schemas the key may use;
 - `run_action`: run one by name, through the PRD-64 dispatcher.
 
+`find_action` and `run_action` are the search and the dispatcher Auto already has (§2), narrowed to the key's scopes, as the widget's dispatcher is narrowed to its key's (`core/security/widget_scopes.narrowed_dispatcher`). Auto's own `platform_find_tools` is not offered: it does not know a key's scopes.
+
 That is how Auto is offered the same catalogue, and for the same reason: listing every schema on every turn is expensive. PRD-295 measured about 13,000 schema tokens for a wide tool list against about 1,000 to 1,500 for a short one. A key may be set to list everything it is allowed instead (D8).
 
 - **The list is stable.** For one key with one set of scopes the tools, their order and their text do not vary between calls, as PRD-245 requires for the prompt cache.
@@ -114,12 +125,30 @@ That is how Auto is offered the same catalogue, and for the same reason: listing
 
 Through `UnifiedToolExecutor.execute_tool` and the `platform_execute` dispatcher, as a session's call does. No second path.
 
-A key's call is marked as a key's, the way a widget's turn is marked (`core/security/surface.py`). That mark sets four rules **[I]**:
+A key's call is marked as a key's, the way a widget's turn is marked (`core/security/surface.py`: `SERVER_KEY`, beside `WIDGET`). That mark sets four rules. Rules 1 to 3 are built and tested in the floor below **[T]**; rule 4 comes with the route **[I]**:
 
 1. **Never an admin's.** The admin gate refuses, including when the workspace is on full autonomy. That dial is an owner's grant to their own agents. It is not a grant to a key.
 2. **Never an instruction that counts as approval.** A key's call carries no conversation and no driving person.
 3. **The dial never skips a confirmation for a key.**
 4. **It is recorded as the key's.** The key's service user is the actor. A ticket it files carries `created_by_type = api_key`, as PRD-274 does today.
+
+**The floor (built first, before the route).** Until a category is opened on purpose, a server key's turn is treated at least as strictly as a public widget visitor's. `keyed_turn()` is true for both, and the readers of the widget's mark were sorted one by one:
+
+| What | On a server key's turn |
+|---|---|
+| Standing | Nobody's: no driving person, never an admin or a super admin, never autonomous, no bypass for a system agent, and no instruction that approves a card or a Mission |
+| What it may call | Only what its key's scopes grant, judged on the resolved action before the policy gate (`core/security/server_key_scopes.py`). The list is empty until the route supplies it, so every call is refused |
+| What a handler shows | What it shows a visitor: a status in place of contents, counts in place of names |
+| The prompt of an agent run on it | A visitor's: none of the owner's memory, rules, skills, plugins, connected apps or onboarding |
+| Documents and the graph | Only what no team limits and no person keeps (`reads_only_the_shared()`), on every read path a room's turn is narrowed on |
+| The memory tool the tool loop runs itself | Refused |
+| Work it starts that runs later | Carries the key's mark and scopes on its config and runs under them again. It is nobody's then as well, is never handed to a Claude Code session, and stores no memory |
+
+The widget's own scope map, team lock and agent lock are left as they are: they belong to a widget key.
+
+Opening a category means replacing the visitor's view with the key's view for that category's data, with a test. A key that holds `tasks:read` reads its tickets; it does not read a visitor's summary of them.
+
+**Later work, open for wave 2 [?].** A Playbook a key starts through the REST route today runs as a trigger's run does: it is recorded as started by a key (`triggered_by = api_key`, `services/playbook_given.py`), its details are not read as the owner's words, and its steps run as the workspace's own agents, with no surface mark. On the floor, a Playbook or a Mission started over MCP runs under the key's mark, so its steps may call only what the key's scopes grant. That is the safe default, and it is stricter than the REST route. Wave 2 decides which it should be before it offers an action that starts later work.
 
 **What a key reads.** A key has no person, so it reads only what no team limits and nothing private to a person. PRD-274 set that rule for documents (`services/document_key_access.py`) and memory. Each category opened in this PRD states the rule for its own data and has a test for it. This is where the work of "wide" is: not in offering a tool, but in proving what it returns to a caller with no person.
 
@@ -127,7 +156,7 @@ A key's call is marked as a key's, the way a widget's turn is marked (`core/secu
 
 ### 5.5 Actions that ask a person (Wave 2)
 
-16 actions ask for confirmation and 9 are destructive. For a key, none of them runs on the call.
+18 actions ask for confirmation and 9 are destructive. For a key, none of them runs on the call.
 
 - The call raises the approval the action would raise on any lane nobody is instructing, and answers "waiting on a person", naming the approval.
 - A person decides in Studio, as today.
@@ -205,7 +234,7 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
   - [ ] Each category's read actions run through the executor with the key's mark.
   - [ ] Each returns nothing a team limits and nothing private to a person, with a test for each category.
 - **US-104 · S.** As a maintainer, I am sure a key is never an admin.
-  - [ ] A key's call is refused at the admin gate with full autonomy on, and with no caller context.
+  - [x] A key's call is refused at the admin gate with full autonomy on, and with no caller context. Built in the floor (§5.4), `orchestrator/tests/test_prd299_w1_server_key_surface.py`.
   - [ ] A key's call is never recorded as directed by a person.
 - **US-105 · M.** As a maintainer, CI tells me when an action or a route has no decision.
   - [ ] The action list matches the registry in both directions.
@@ -249,7 +278,7 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
 
 ## 7. Changes that need the maintainer's yes
 
-- **Authentication and permissions.** A server key reaches platform actions for the first time. New scopes are added. The security review is before wave 1 merges, and it reads §5.4's four rules against the executor.
+- **Authentication and permissions.** A server key reaches platform actions for the first time. New scopes are added. The security review is before wave 1 merges, and it reads §5.4's four rules against the executor. The floor had its review on 10 Dec 2026, before its pull request was opened. It found nothing critical or high, and its three medium findings (the memory tool, later work, and the prompt and document reads) were fixed in the same change. The route has a review of its own.
 - **A new setting,** `MCP_SERVER_ENABLED`, off by default. Its name goes in `orchestrator/reports/config-surface.json`.
 - **A new route,** `POST /api/v1/mcp`, added to `orchestrator/reports/route-manifest.json`. The route list of §5.7 gives it the reason `plumbing`.
 - **A shared file changes.** `services/session_tools_rpc.py` is PRD-245's, and wave 1 changes its signature.
@@ -264,7 +293,7 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
 | D1 | Narrow or wide | **Decided by the owner, 10 Dec 2026: wide.** Every operation is offered or is listed with a reason, and a test holds it |
 | D2 | Whether a key reaches Auto | **Decided by the owner, 10 Dec 2026: a lean agent only.** Auto stays a signed-in person's |
 | D3 | Whether a key decides an approval | **Decided by the owner, 10 Dec 2026: it lists them and never decides one** |
-| D4 | What a tool is | A platform action, not a route. 227 actions already have names, schemas, permission levels and gates written for a model. 1,137 routes have none of that. Routes are covered through actions (§5.7) |
+| D4 | What a tool is | A platform action, not a route. 241 actions already have names, schemas, permission levels and gates written for a model. 1,137 routes have none of that. Routes are covered through actions (§5.7) |
 | D5 | Keys or sign-in | Keys only here. OAuth touches sign-in and waits for the owner's word |
 | D6 | Which keys may connect | Only a key that lists `mcp:connect`. No key that exists gains anything |
 | D7 | The shape of the scopes | The registry's categories, read and write. One vocabulary with the scopes that exist |
@@ -299,4 +328,7 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
 - **Which clients take a key in a header.** Not tested here. Clients that take OAuth only are outside this PRD.
 - **How long a lean chat turn takes** against a client's limit on one tool call.
 - **The token cost of our own lists.** PRD-295's numbers are for another server. US-502 measures ours.
-- **The count of 227** is by text match in `discovery/actions_*.py`. A module's built-in tools (PRD-297) register elsewhere and were not counted.
+- **The count of 241** is from the source's syntax tree at `002c0dca1`. The action list's test reads the live registry in CI, and that is the proof. A module's built-in tools (PRD-297) are registered only when a deployment names the module, and are not counted.
+- **The words a key is refused in.** Some refusals and notes a key's turn can meet still speak of the website chat, because they are the widget's. None can be reached until its action is offered. Each is given the key's own words when its category opens.
+- **A test for every reader.** The floor changed about 75 readers of the mark. Standing, the gates, the handler views, the prompt, document reads and later work are tested. The thin wrappers that add a number or a timer to an answer are covered only through the handlers that use them.
+- **The floor has not met a real call.** No route starts a server key's turn yet. The first one that does is the proof that no reader was missed.

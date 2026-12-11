@@ -443,9 +443,9 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
     A Clerk principal keeps the Clerk path, unchanged. On SaaS a turn with no Clerk
     id (a failed lookup, a row never linked to Clerk) keeps the ask, as before.
     """
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn() or no_instruction_is_approval():  # F155: a widget visitor's, PRD-289: a room's, is none
+    if keyed_turn() or no_instruction_is_approval():  # F155, PRD-299: a key's turn, PRD-289: a room's, is none
         return False
     ctx = caller_context if isinstance(caller_context, dict) else {}
     if not ctx.get("conversation_id"):
@@ -610,11 +610,11 @@ class PlatformActionExecutor:
         non-admin. Full autonomy is the owner's explicit grant. With no caller
         context, only the plane's opt-in inheritance applies.
         """
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
         from services.rooms.ticket_handoff import is_room_handoff_context
 
-        if widget_turn() or in_a_room_turn():  # F155: a widget's visitor never is; PRD-289: in a room, the asker
-            return not widget_turn() and asker_is_an_admin(self.db, self.workspace_id, caller_context)
+        if keyed_turn() or in_a_room_turn():  # F155, PRD-299: a key's turn never is; PRD-289: in a room, the asker
+            return not keyed_turn() and asker_is_an_admin(self.db, self.workspace_id, caller_context)
         if is_room_handoff_context(caller_context):
             from core.security.driving_user import driver_is_workspace_admin
 

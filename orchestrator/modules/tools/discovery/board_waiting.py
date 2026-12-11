@@ -59,10 +59,10 @@ def with_whats_waiting(handler: Handler) -> Handler:
     """``handler``'s board answer with ``waiting_for_you`` (never on a widget turn)."""
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
 
         result = await handler(db, workspace_id, params)
-        if widget_turn() or not (isinstance(result, dict) and result.get("success")):
+        if keyed_turn() or not (isinstance(result, dict) and result.get("success")):
             return result
         try:
             return {**result, "waiting_for_you": whats_waiting(db, workspace_id)}

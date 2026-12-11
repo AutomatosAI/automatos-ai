@@ -149,9 +149,9 @@ def helpers_sentence(names: List[str]) -> str:
 
 def product_facts(db: Any, workspace_id: Any) -> str:
     """The section's text; empty on a public widget turn (F155)."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():
+    if keyed_turn():
         return ""
     lines = ["## Automatos itself", edition_facts(), UNSURE]
     if db is not None and workspace_id:

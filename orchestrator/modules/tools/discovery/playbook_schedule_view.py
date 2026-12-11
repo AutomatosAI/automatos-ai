@@ -30,10 +30,10 @@ def adds_each_timer(handler: Handler) -> Handler:
     carries its own "timer" (see the module)."""
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
 
         result = await handler(db, workspace_id, params)
-        if widget_turn() or not (isinstance(result, dict) and result.get("success")):
+        if keyed_turn() or not (isinstance(result, dict) and result.get("success")):
             return result
         return _with_timers(db, workspace_id, result)
     return wrapped

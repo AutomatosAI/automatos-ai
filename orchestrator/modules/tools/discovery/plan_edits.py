@@ -157,9 +157,9 @@ def _by_its_index(edit: Dict[str, Any]) -> bool:
 
 
 def _a_visitors_turn() -> bool:
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    return widget_turn()
+    return keyed_turn()
 
 
 def _step_named(said: Any, steps: List[Tuple[Any, Optional[str]]]) -> Any:

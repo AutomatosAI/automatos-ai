@@ -38,10 +38,10 @@ def _numbered(row: Dict[str, Any], numbers: Dict[int, Any]) -> Dict[str, Any]:
 def with_board_task_numbers(db: Session, workspace_id: Any, answer: Any) -> Any:
     """``answer`` with each ticket it names by ``board_task_id`` carrying its number (a new dict)."""
     from core.models.core import BoardTask
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
     from services.ticket_numbers import ticket_numbers
 
-    if not isinstance(answer, dict) or widget_turn():
+    if not isinstance(answer, dict) or keyed_turn():
         return answer
     ids = {row[KEY] for row in _named(answer)}
     if not ids:

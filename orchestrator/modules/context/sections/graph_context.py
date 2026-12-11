@@ -64,9 +64,9 @@ class GraphSection(BaseSection):
 
     async def _build(self, ctx: SectionContext) -> str:
         # F155: a widget turn reads the graph only with its key's documents:read.
-        from core.security.surface import widget_scopes, widget_turn
+        from core.security.surface import keyed_turn, widget_scopes
 
-        if widget_turn() and "documents:read" not in widget_scopes():
+        if keyed_turn() and "documents:read" not in widget_scopes():
             return ""
 
         # 1. Extract current message
@@ -108,10 +108,10 @@ class GraphSection(BaseSection):
     def _route_line(ctx: SectionContext, graph: nx.Graph) -> str:
         """F312: on Auto's own chat turns, the line naming the graph and what it answers.
         A widget turn is left out: its key's scopes decide what it may call (F155)."""
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
         from modules.context.modes import ContextMode
 
-        if ctx.context_mode != ContextMode.CHATBOT or widget_turn():
+        if ctx.context_mode != ContextMode.CHATBOT or keyed_turn():
             return ""
         return GRAPH_ROUTE_LINE.format(nodes=graph.number_of_nodes())
 

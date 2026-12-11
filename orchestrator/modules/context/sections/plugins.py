@@ -47,10 +47,10 @@ class PluginsSection(BaseSection):
 
     async def render(self, ctx: SectionContext) -> str:
         """Render plugin tier-1 + tier-2 blocks."""
-        from core.security.surface import widget_agent_lock, widget_turn
+        from core.security.surface import keyed_turn, widget_agent_lock
 
         lock = widget_agent_lock()
-        if widget_turn() and (lock is None or lock != getattr(ctx.agent, "id", None)):
+        if keyed_turn() and (lock is None or lock != getattr(ctx.agent, "id", None)):
             # F155: on a widget turn, only the agent the key is locked to brings
             # its own plugins; none when any agent (Auto included) may answer it.
             return ""
