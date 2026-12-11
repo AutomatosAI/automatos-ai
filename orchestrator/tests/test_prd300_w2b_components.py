@@ -19,7 +19,7 @@ Pure, no database. Pinned:
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import pytest
 
@@ -72,15 +72,17 @@ def _text(component_id: str) -> Dict[str, Any]:
     return {"id": component_id, "component": "Text", "text": "A note."}
 
 
-def _page(*components: Dict[str, Any], feeds: Dict[str, Any] = FEEDS) -> Dict[str, Any]:
-    """A dashboard whose root Stack holds ``components`` (and what a Section names), with ``feeds`` declared."""
+def _page(*components: Dict[str, Any], feeds: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A dashboard whose root Stack holds ``components`` (and a Text for each child named and not given), with
+    ``feeds`` declared (``FEEDS`` when none are given; ``{}`` declares none)."""
+    declared = FEEDS if feeds is None else feeds
     items = [copy.deepcopy(item) for item in components]
     named = {child for item in items for child in item.get("children", ())}
     present = {item["id"] for item in items}
     texts = [_text(child) for child in sorted(named - present)]
     top = [item["id"] for item in items if item["id"] not in named]
     root = {"id": "root", "component": "Stack", "children": top}
-    return h.message([root, *items, *texts], {"app_automatos_feeds": copy.deepcopy(feeds)} if feeds else {})
+    return h.message([root, *items, *texts], {"app_automatos_feeds": copy.deepcopy(declared)} if declared else {})
 
 
 def _checked(document: Dict[str, Any], kind: str = DASHBOARD):
