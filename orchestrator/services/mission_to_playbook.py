@@ -26,7 +26,8 @@ logger = logging.getLogger(__name__)
 
 NOT_FOUND = "Mission not found"
 NOT_COMPLETED = "Mission is in '{state}' state, expected 'completed'"
-NO_TASKS = "Mission has no tasks to convert into a routine"
+NO_TASKS = "Mission has no tasks to convert into a Playbook"
+DEFAULT_DESCRIPTION = "Playbook created from Mission: {goal}"
 PROMPT_TOO_LONG = ("Step {sequence} of this Mission is longer than a Playbook step a key may save ({limit:,} "
                    "characters), so nothing was saved.")
 HTTP_NOT_FOUND, HTTP_BAD_REQUEST = 404, 400
@@ -109,7 +110,7 @@ def build_playbook(workspace_id: Any, run: Any, template_def: Dict[str, Any], ma
     goal = run.goal or ""
     return WorkflowTemplate(
         template_id=template_def["id"], name=made["name"],
-        description=made.get("description") or f"Routine created from mission: {goal[:GOAL_IN_DESCRIPTION]}",
+        description=made.get("description") or DEFAULT_DESCRIPTION.format(goal=goal[:GOAL_IN_DESCRIPTION]),
         workspace_id=workspace_id, owner_type=OWNER_TYPE, owner_id=str(workspace_id),
         created_by_user_id=made.get("created_by_user_id"), tags=list(made.get("tags") or []),
         template_definition=template_def, steps=_steps(template_def), inputs=dict(GOAL_INPUT),
@@ -177,5 +178,5 @@ def save_mission_as_playbook(db: Session, workspace_id: Any, run_id: UUID, made:
             "task_count": len(tasks)}
 
 
-__all__ = ["EXECUTION_CONFIG", "NOT_COMPLETED", "NOT_FOUND", "NO_TASKS", "PROMPT_TOO_LONG", "build_playbook",
-           "extract_routine_template", "save_mission_as_playbook", "slugify", "unique_slug"]
+__all__ = ["DEFAULT_DESCRIPTION", "EXECUTION_CONFIG", "NOT_COMPLETED", "NOT_FOUND", "NO_TASKS", "PROMPT_TOO_LONG",
+           "build_playbook", "extract_routine_template", "save_mission_as_playbook", "slugify", "unique_slug"]
