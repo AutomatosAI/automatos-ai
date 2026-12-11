@@ -8,7 +8,13 @@ Both run on the key's call; neither waits for a person.
   persistent), the set a room's Watch keeps to. Any other policy, ``score_and_improve`` among them, is refused
   by name (``POLICY_REFUSED``). It has no action budget and names no allowed actions: either field set on the
   call is refused by name (``ACTION_BUDGET_REFUSED``, ``ALLOWED_ACTIONS_REFUSED``); the row is stored with a
-  budget of 0 and no allowed actions.
+  budget of 0 and an empty allowed-actions list.
+- **What keeps it from acting** is its report-only policy (``services.watch_decider.POLICY_TABLE``: none of the
+  three acts on a low score or a failure) and its action budget of 0 (``WatchService.record_action`` refuses an
+  action once the actions taken reach the budget). The empty allowed-actions list adds nothing: the decision
+  step reads an empty list as the target kind's default actions (``WatchDecider.allowed_actions``). A
+  run_and_report or watch_change Watch still has its work's output scored by the judge model once, when the
+  work reaches its final state, on the workspace's spend; a persistent one is not scored.
 - **Its target is work the key reads**: the target kind's read scope (``watch_key_view.TARGET_SCOPE``) held, else
   ``TARGET_NOT_READ``; and in the key's workspace, which the handler's own lookup already holds.
 - **It is the key's**: the key's principal (``sdk:<key id>``, ``server_key_principal``) is written into the row's

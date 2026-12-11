@@ -7,7 +7,8 @@ key's Watch may be. Through POST /api/v1/mcp with real keys, real handlers and t
   card's number only with tasks:read; nobody is named as a Watch's maker, only whether this key set it;
 - a key's Watch runs on the call, only reports, has no action budget and names no allowed actions (each asked
   for is refused by name), watches only work the key reads, is recorded as the key's, and posts into no
-  person's chat; at most ``LIVE_WATCHES_PER_KEY`` of a key's Watches are live at once;
+  person's chat; at most ``LIVE_WATCHES_PER_KEY`` of a key's Watches are live at once; the decision step takes
+  no action on it (its report-only policy and its action budget of 0);
 - a key cancels only a Watch it set; another workspace's Watch answers as one not found;
 - a key without the scope is refused, and off a key's turn the handler runs as before.
 """
@@ -175,19 +176,69 @@ def test_a_keys_watch_runs_on_the_call_only_reports_and_is_recorded_as_the_keys(
                                                                yard.seeded.persons: False}
 
 
-def test_a_policy_that_acts_an_action_budget_and_allowed_actions_are_refused_by_name(yard):
-    from modules.tools.discovery.watch_key_writes import (
-        ACTION_BUDGET_REFUSED,
-        ALLOWED_ACTIONS_REFUSED,
-        POLICY_REFUSED,
-    )
+def test_a_policy_that_acts_and_an_action_budget_are_refused_by_name(yard):
+    from modules.tools.discovery.watch_key_writes import ACTION_BUDGET_REFUSED, POLICY_REFUSED
 
     assert _said(yard, yard.full, CREATE, {**_on(yard, 1), "policy": "score_and_improve"}) == POLICY_REFUSED
     assert _said(yard, yard.full, CREATE, {**_on(yard, 1), "action_budget": 3}) == ACTION_BUDGET_REFUSED
-    assert _said(yard, yard.full, CREATE, {**_on(yard, 1), "allowed_actions": ["rerun"]}) == ALLOWED_ACTIONS_REFUSED
     assert _watches(yard) == 1
     persistent = _ok(yard, yard.full, CREATE, {**_on(yard, 1), "policy": "persistent"})
     assert _row(yard, persistent["watch"]["id"]).policy == "persistent"
+
+
+def test_allowed_actions_on_a_keys_watch_are_refused_by_name_by_the_rule():
+    """The action's schema does not take allowed_actions, so the executor turns it away before any rule; the
+    key's rule names it too, from the call alone."""
+    from modules.tools.discovery.watch_key_writes import ALLOWED_ACTIONS_REFUSED, shape_refusal
+
+    refusal = shape_refusal({**{"target_type": "board_task", "target_id": "1"}, "allowed_actions": ["rerun"]})
+    assert refusal == {"success": False, "error": ALLOWED_ACTIONS_REFUSED, "refused_field": "allowed_actions"}
+
+
+def _decided_on(watch_id, monkeypatch):
+    """The decision step run on the Watch as its target failed: what it decided, and the actions it took."""
+    import services.watch_actions as watch_actions
+    import services.watch_notifications as watch_notifications
+    from core.database.database import SessionLocal
+    from core.models.watches import Watch
+    from services.watch_decider import WatchDecider
+
+    acted = []
+
+    async def _act(db, watch, action, **kwargs):
+        acted.append(action)
+
+    async def _told(db, watch, **kwargs):
+        return None
+
+    async def _unscored(self, db, watch):
+        return None
+
+    monkeypatch.setattr(watch_actions, "run_board_task_action", _act)
+    monkeypatch.setattr(watch_notifications, "notify_watch_verdict", _told)
+    monkeypatch.setattr(WatchDecider, "_score", _unscored)
+    db = SessionLocal()
+    try:
+        watch = db.get(Watch, uuid.UUID(watch_id))
+        decided = asyncio.run(WatchDecider().decide_terminal(db, watch, "failed", None))
+        db.rollback()
+    finally:
+        db.close()
+    return decided, acted
+
+
+def test_the_decision_step_takes_no_action_on_a_keys_watch(yard, monkeypatch):
+    """Its report-only policy acts on nothing and its action budget is 0."""
+    from services.rooms.watches import REPORT_ONLY
+    from services.watch_decider import DECIDED_FAILED, WatchDecider
+
+    for policy in REPORT_ONLY:
+        flags = WatchDecider.policy_flags(policy)
+        assert (flags["acts_on_low_score"], flags["acts_on_failure"]) == (False, False)
+    made = _ok(yard, yard.full, CREATE, _on(yard, 1))["watch"]["id"]
+    row = _row(yard, made)
+    assert (row.action_budget, row.policy) == (0, "run_and_report")
+    assert _decided_on(made, monkeypatch) == (DECIDED_FAILED, [])
 
 
 def test_a_key_watches_only_work_it_reads_in_its_own_workspace(yard):
