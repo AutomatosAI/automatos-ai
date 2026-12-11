@@ -216,8 +216,9 @@ async def link_report_to_task(
 
 @reads_the_latest_as_a_key  # PRD-299 US-301: no figures, no paths, an agent named only with agents:read
 async def get_latest_report(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Get the most recent report from a specific agent, with the text files of the tickets
-    it came from (``services.report_linked_files``: a session's digest is a file its report
+    """Get the most recent report from a specific agent (or, PRD-299 wave 4, one report by
+    ``report_id``), with the text files of the tickets it came from
+    (``services.report_linked_files``: a session's digest is a file its report
     only points at, in a folder no other session can open)."""
     from services.report_linked_files import with_linked_files
     from services.report_service import ReportService
@@ -225,19 +226,43 @@ async def get_latest_report(db: Session, workspace_id: UUID, params: Dict[str, A
     agent_name = params.get("agent_name")
     agent_id = params.get("agent_id")
     report_type = params.get("report_type")
+    report_id = params.get("report_id")
 
-    if not agent_name and not agent_id:
-        return {"success": False, "error": "Provide agent_name or agent_id"}
+    if report_id in (None, "") and not agent_name and not agent_id:
+        return {"success": False, "error": "Provide report_id, agent_name or agent_id"}
 
     svc = ReportService(db, workspace_id)
-    found = await svc.get_latest_report(
-        agent_name=agent_name,
-        agent_id=agent_id,
-        report_type=report_type,
-    )
+    if report_id not in (None, ""):  # PRD-299 wave 4: one report by its id (GET /api/reports/{report_id})
+        found = await _one_report(svc, report_id)
+    else:
+        found = await svc.get_latest_report(
+            agent_name=agent_name,
+            agent_id=agent_id,
+            report_type=report_type,
+        )
     if not reads_linked_files():  # PRD-299: a key reads the tickets' files only with deliverables:read
         return found
     return await with_linked_files(workspace_id, found)
+
+
+# A report's grading is a person's (who graded it, and their words): the super admin's report routes give it,
+# this action never does.
+GRADERS_FIELDS = ("grade_notes", "graded_by")
+REPORT_NOT_FOUND = "Report not found"
+
+
+async def _one_report(svc: Any, report_id: Any) -> Dict[str, Any]:
+    """The report ``report_id`` names in the service's workspace, with its text, without who graded it and their
+    words; ``REPORT_NOT_FOUND`` for an id that is not a UUID (it never reaches the query)."""
+    try:
+        said = str(UUID(str(report_id)))
+    except (TypeError, ValueError, AttributeError):
+        return {"success": False, "error": REPORT_NOT_FOUND}
+    found = await svc.get_report(said, include_content=True)
+    report = found.get("report")
+    if not found.get("success") or not isinstance(report, dict):
+        return found
+    return {**found, "report": {k: v for k, v in report.items() if k not in GRADERS_FIELDS}}
 
 
 @browses_as_a_key_reads  # PRD-299 US-301: no cost, tokens, calls or model for a key

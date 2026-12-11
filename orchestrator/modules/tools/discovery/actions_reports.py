@@ -129,11 +129,11 @@ def _register_get_latest_report(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_get_latest_report",
         description=(
-            "Read the most recent report from a specific agent. Use to check another "
-            "agent's latest output before taking action (e.g. reading research before "
-            "writing a newsletter). For historical reports, this returns only the latest one. "
+            "Read the most recent report from a specific agent, or one report by report_id. Use to "
+            "check another agent's latest output before taking action (e.g. reading research before "
+            "writing a newsletter). Without report_id, this returns only the latest one. "
             "The text files the report's ticket saved come with it, under files. "
-            "Provide agent_name or agent_id."
+            "Provide report_id, agent_name or agent_id."
         ),
         category="reports",
         parameters={
@@ -151,6 +151,12 @@ def _register_get_latest_report(registry: ActionRegistry) -> None:
                     "type": "string",
                     "enum": ["standup", "research", "incident", "summary", "delivery", "audit"],
                     "description": "Filter by report type (optional).",
+                },
+                "report_id": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": ("One report by its id, as platform_browse_reports lists it "
+                                    "(alternative to agent_name or agent_id)."),
                 },
             },
             "required": [],
