@@ -25,9 +25,10 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core.security.room_turn import in_a_later_room_run
+from core.security.surface import as_the_workspaces_own
 from services.schedule_util import next_run as _util_next_run
 from services.scheduled_task_steps import (  # noqa: F401 — DELIVER_* and DELIVERY_MODES are imported from here
-    DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, count_the_run, one_shot_time,
+    DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, count_the_run, made_by_a_key, one_shot_time,
     request_error, schedule_error, scheduled_message, skipped_for_credits, skipped_while_paused, tell_the_chat,
     ticket_for,
 )
@@ -171,8 +172,8 @@ class ScheduledTaskService:
             created_by_user_id=created_by_user_id,
         )
 
-        # Register with APScheduler
-        self._register_with_scheduler(task_id, task_type, schedule, target_agent_id)
+        with as_the_workspaces_own():  # PRD-299: the timer, and every fire on it, carry no key's mark
+            self._register_with_scheduler(task_id, task_type, schedule, target_agent_id)
 
         target_name = names.get(target_agent_id)
         logger.info(
@@ -526,7 +527,7 @@ class ScheduledTaskService:
         ticket = ticket_for(task, task_id)
         db.add(ticket)
         db.flush()  # the id the consent and the notice carry
-        if created_by_user_id:
+        if created_by_user_id and not made_by_a_key(created_by_user_id):  # PRD-299: a key is no operator
             consent_for_created_ticket(
                 db, workspace_id=task.workspace_id, task=ticket,
                 actor=actor_from_user_id(created_by_user_id), why=WHY_SCHEDULED_AND_ASSIGNED, commit=False,
