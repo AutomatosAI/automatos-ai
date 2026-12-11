@@ -8,6 +8,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.auto_reporting_key_writes import a_keys_reporting_change
+
 logger = logging.getLogger(__name__)
 
 
@@ -27,6 +29,7 @@ async def get_auto_reporting_prefs(
         return {"success": False, "error": str(exc)}
 
 
+@a_keys_reporting_change  # PRD-299 wave 3: a server key changes only what is not where the owner is reached
 async def update_auto_reporting_prefs(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
