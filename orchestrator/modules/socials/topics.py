@@ -249,6 +249,27 @@ def pin(topic: SocialTopic, day: Optional[date]) -> SocialTopic:
     return topic
 
 
+def update_with_pin(db: Any, plan: SocialCampaign, topic_id: UUID, fields: Mapping[str, Any]) -> SocialTopic:
+    """The plan's topic ``topic_id`` with ``fields`` changed (:func:`update_topic`) and, when ``pinned_on`` is
+    sent and differs, pinned to that day or unpinned (:func:`pin`): what ``PUT .../topics/{topic_id}`` and
+    ``platform_update_social_topic`` both do (PRD-299 Wave 4). Not committed."""
+    topic = get_topic(db, plan, topic_id)
+    changes = {key: value for key, value in fields.items() if key != "pinned_on"}
+    pinned = fields.get("pinned_on", topic.pinned_on)
+    update_topic(db, plan, topic, changes)
+    if pinned != topic.pinned_on:
+        pin(topic, pinned)
+    return topic
+
+
+def delete_topic(db: Any, plan: SocialCampaign, topic_id: UUID) -> SocialTopic:
+    """Delete the plan's topic ``topic_id`` (``TopicNotFound`` when the plan has none): what ``DELETE
+    .../topics/{topic_id}`` and ``platform_delete_social_topic`` both do. Not committed; the deleted topic."""
+    topic = get_topic(db, plan, topic_id)
+    db.delete(topic)
+    return topic
+
+
 def get_topic(db: Any, plan: SocialCampaign, topic_id: UUID) -> SocialTopic:
     topic = db.query(SocialTopic).filter(SocialTopic.id == topic_id, SocialTopic.campaign_id == plan.id).first()
     if topic is None:
