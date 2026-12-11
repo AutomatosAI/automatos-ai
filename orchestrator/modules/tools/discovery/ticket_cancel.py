@@ -59,11 +59,10 @@ def stops_what_it_cancels(handler: Handler) -> Handler:
 
 
 def _as_id(ref: Any) -> Optional[int]:
-    if isinstance(ref, bool):
-        return None
-    if isinstance(ref, int):
-        return ref
-    return int(ref) if isinstance(ref, str) and ref.strip().isdigit() else None
+    """The ticket id ``ref`` gives, read as the handler reads it (``ticket_numbers.card_id``)."""
+    from services.ticket_numbers import card_id
+
+    return card_id(ref)
 
 
 def _run_cards(db: Session, workspace_id: Any, ids: List[Optional[int]]) -> Dict[int, Any]:
