@@ -22,7 +22,6 @@ import shutil
 from pathlib import Path
 import zipfile
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.session_lane import SESSION_AUTH_TYPE
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from core.security.git_sanitizer import validate_branch
@@ -38,7 +37,7 @@ from sqlalchemy import text, or_
 from pydantic import BaseModel, Field
 from enum import Enum
 from modules.agents.services.skill_loader import get_skill_loader
-from api.skill_source_view import source_for_caller
+from api.skill_source_view import ADMIN_LANES, source_for_caller
 # PRD-22: Keep recommendations local to skills API to avoid coupling to agent factory
 
 # Minimal PRD-22 request/response types (inlined to avoid external dependency)
@@ -160,11 +159,12 @@ router = APIRouter(prefix="/api/v1/skills", tags=["skills-prd22"])
 
 
 def _assert_admin(ctx: RequestContext) -> None:
-    """Raise 403 if the current user is not an admin."""
-    if ctx.auth_type in ("clerk", SESSION_AUTH_TYPE):
-        role = getattr(ctx.user, "system_role", None) or getattr(ctx.user, "role", None)
-        if role not in ("admin", "super_admin"):
-            raise HTTPException(status_code=403, detail="Admin access required")
+    """Raise 403 unless the caller is an admin: a lane in ``ADMIN_LANES`` or an admin role, on any other lane."""
+    if ctx.auth_type in ADMIN_LANES:
+        return
+    role = getattr(ctx.user, "system_role", None) or getattr(ctx.user, "role", None)
+    if role not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Admin access required")
 
 
 # ---------------------------------------------------------------------------

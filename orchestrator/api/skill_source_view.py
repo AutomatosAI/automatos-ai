@@ -14,6 +14,11 @@ from sqlalchemy import inspect as sa_inspect
 
 ADMIN_ONLY_FIELDS = ("local_cache_path", "last_sync_error")
 
+# The lanes that are an admin's by themselves: the install's admin API key (``api_key``) and the
+# anonymous lane the local edition's operator signs in on. A caller on any other lane (a person,
+# a paired device, a server key) is an admin only by its role.
+ADMIN_LANES = ("api_key", "anonymous")
+
 
 def _without_admin_fields(source: Any) -> Dict[str, Any]:
     """The source's column values as a new dict, with the admin-only fields set to None."""
