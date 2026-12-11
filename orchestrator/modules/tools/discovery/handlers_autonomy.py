@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 AUTONOMY_READ_FAILED = "The autonomy level could not be read. Try again."
+AUTONOMY_SAVE_FAILED = "The autonomy level could not be saved. Try again."
 
 _LEVEL_MEANING: Dict[str, str] = {
     "standard": (
@@ -43,6 +44,7 @@ async def get_autonomy_level(
             "data": {"level": level, "meaning": _LEVEL_MEANING.get(level, "")},
         }
     except Exception as exc:
+        db.rollback()
         logger.error("[autonomy] get level failed: %s", exc, exc_info=True)
         return {"success": False, "error": AUTONOMY_READ_FAILED}
 
@@ -94,4 +96,4 @@ async def set_autonomy_level(
     except Exception as exc:
         logger.error("[autonomy] set level failed: %s", exc, exc_info=True)
         db.rollback()
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": AUTONOMY_SAVE_FAILED}

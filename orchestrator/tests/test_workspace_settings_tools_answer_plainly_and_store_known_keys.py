@@ -1,5 +1,6 @@
-"""The workspace settings tools answer a fixed sentence when a read fails, and the reporting
-preferences store only the keys a workspace has, each with a value of the default's kind.
+"""The workspace settings tools answer a fixed sentence when a read or a save fails, rolling the
+session back, and the reporting preferences store only the keys a workspace has, each with a value
+of the default's kind (a whole-object key set to null is refused too).
 
 No database: a session stand-in either raises on every query or hands back one workspace.
 """
@@ -13,11 +14,22 @@ import pytest
 from core.services.auto_reporting import DEFAULTS, update_auto_reporting_settings
 from modules.tools.discovery.handlers_auto_reporting import (
     PREFS_READ_FAILED,
+    PREFS_SAVE_FAILED,
     get_auto_reporting_prefs,
     update_auto_reporting_prefs,
 )
-from modules.tools.discovery.handlers_autonomy import AUTONOMY_READ_FAILED, get_autonomy_level
-from modules.tools.discovery.handlers_power import POWER_MODE_READ_FAILED, get_power_mode
+from modules.tools.discovery.handlers_autonomy import (
+    AUTONOMY_READ_FAILED,
+    AUTONOMY_SAVE_FAILED,
+    get_autonomy_level,
+    set_autonomy_level,
+)
+from modules.tools.discovery.handlers_power import (
+    POWER_MODE_READ_FAILED,
+    POWER_MODE_SAVE_FAILED,
+    get_power_mode,
+    set_power_mode,
+)
 
 _DRIVER_TEXT = "connection to server at db-host failed"
 
@@ -68,8 +80,22 @@ class _Workspace:
     (get_auto_reporting_prefs, PREFS_READ_FAILED),
 ])
 def test_a_failed_settings_read_answers_a_fixed_sentence(handler, sentence):
-    out = asyncio.run(handler(_Session(fail=True), uuid.uuid4(), {}))
+    db = _Session(fail=True)
+    out = asyncio.run(handler(db, uuid.uuid4(), {}))
     assert out == {"success": False, "error": sentence}
+    assert db.rolled_back is True
+
+
+@pytest.mark.parametrize("handler, params, sentence", [
+    (set_power_mode, {"power_mode": "max"}, POWER_MODE_SAVE_FAILED),
+    (set_autonomy_level, {"level": "full"}, AUTONOMY_SAVE_FAILED),
+    (update_auto_reporting_prefs, {"enabled": False}, PREFS_SAVE_FAILED),
+])
+def test_a_failed_settings_save_rolls_back_and_answers_a_fixed_sentence(handler, params, sentence):
+    db = _Session(fail=True)
+    out = asyncio.run(handler(db, uuid.uuid4(), params))
+    assert out == {"success": False, "error": sentence}
+    assert db.rolled_back is True and db.committed is False
 
 
 @pytest.mark.parametrize("partial, problem", [
@@ -80,6 +106,7 @@ def test_a_failed_settings_read_answers_a_fixed_sentence(handler, sentence):
     ({"quiet_hours": {"enabled": 1}}, "quiet_hours.enabled must be true or false"),
     ({"quiet_hours": {"window": "night"}}, "quiet_hours.window is not a reporting setting"),
     ({"routes": {"agent_error": ["telegram"]}}, "routes.agent_error must be text"),
+    ({"routes": None}, "routes must be an object"),
 ])
 def test_reporting_preferences_refuse_an_unknown_key_or_a_value_of_another_kind(partial, problem):
     ws = _Workspace({"branding": {"name": "X"}})

@@ -26,6 +26,7 @@ _VALID_POWER_MODES = ("light", "standard", "max")
 _DEFAULT_POWER_MODE = "standard"
 
 POWER_MODE_READ_FAILED = "The power mode could not be read. Try again."
+POWER_MODE_SAVE_FAILED = "The power mode could not be saved. Try again."
 
 
 async def set_power_mode(
@@ -67,7 +68,7 @@ async def set_power_mode(
     except Exception as exc:
         db.rollback()
         logger.error("[power] set_power_mode failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": POWER_MODE_SAVE_FAILED}
 
 
 async def get_power_mode(
@@ -99,5 +100,6 @@ async def get_power_mode(
             "valid_modes": list(_VALID_POWER_MODES),
         }
     except Exception as exc:
+        db.rollback()
         logger.error("[power] get_power_mode failed: %s", exc, exc_info=True)
         return {"success": False, "error": POWER_MODE_READ_FAILED}
