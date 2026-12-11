@@ -488,9 +488,12 @@ async def handle_graph_stats(
     Reads /graph/meta.json via GraphifyService.get_meta(). A team-scoped call
     (a widget key's team lock, or the agent's team, PRD-124) counts only the
     nodes that team can see and names only its visible god nodes (F155).
+    PRD-299: a server key's call counts the shared view the same way (graph_key_view).
 
     Params: (none required)
     """
+    from modules.tools.discovery.graph_key_view import counts_the_view
+
     try:
         svc = _get_service()
         meta = await svc.get_meta(str(workspace_id))
@@ -501,7 +504,7 @@ async def handle_graph_stats(
             }
 
         team = _resolve_agent_team(db, params.get("_agent_id"))
-        if team is not None:
+        if counts_the_view(team):
             graph = await svc.load_graph(str(workspace_id))
             if graph is None:
                 return {"success": False, "error": "The knowledge graph could not be read."}
