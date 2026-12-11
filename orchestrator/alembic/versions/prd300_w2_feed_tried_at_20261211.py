@@ -12,13 +12,13 @@ changes nothing. It writes no row and changes no existing value; ``lock_timeout`
 lock. The downgrade removes the column.
 
 Revision ID: prd300_w2_feed_tried_at_20261211
-Revises: prd300_w1_dashboards_20261210
+Revises: agents_slug_per_workspace_20261211
 Create Date: 2026-12-11
 """
 from alembic import op
 
 revision = "prd300_w2_feed_tried_at_20261211"
-down_revision = "prd300_w1_dashboards_20261210"
+down_revision = "agents_slug_per_workspace_20261211"
 branch_labels = None
 depends_on = None
 

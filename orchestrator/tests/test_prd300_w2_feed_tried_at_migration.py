@@ -1,6 +1,7 @@
 """PRD-300 Wave 2 (US-201): prd300_w2_feed_tried_at_20261211, the wave's one migration.
 
-* The revision chains onto ``prd300_w1_dashboards_20261210`` and sits under the one head; both head pins name it.
+* The revision chains onto ``agents_slug_per_workspace_20261211`` (the revision main gained beside it, itself on Wave 1's)
+  and sits under the one head; both head pins name it.
 * Its upgrade adds ``dashboard_feed_values.tried_at`` only when missing and writes no row; its downgrade removes
   exactly that column. The model declares the same column, nullable, with its zone.
 * On Postgres, inside a transaction rolled back at the end: the upgrade twice over ``create_all``'s table changes
@@ -30,7 +31,7 @@ from tests import helpers_prd300_runtime as r
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd300_w2_feed_tried_at_20261211", "prd300_w1_dashboards_20261210"
+REVISION, PARENT = "prd300_w2_feed_tried_at_20261211", "agents_slug_per_workspace_20261211"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 ADD = "ALTER TABLE dashboard_feed_values ADD COLUMN IF NOT EXISTS tried_at TIMESTAMP WITH TIME ZONE;"
 DROP = "ALTER TABLE dashboard_feed_values DROP COLUMN IF EXISTS tried_at;"
@@ -70,7 +71,7 @@ def _assigned() -> dict:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_wave_1_and_both_head_pins_name_it():
+def test_the_revision_chains_onto_its_parent_and_both_head_pins_name_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
