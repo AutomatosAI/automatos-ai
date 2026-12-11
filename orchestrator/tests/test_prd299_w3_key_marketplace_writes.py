@@ -4,9 +4,10 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
 
 - marketplace:read: platform_browse_marketplace_agents lists a key only the listings the Marketplace approved;
   called off a key's turn, the handler lists as before;
-- marketplace:write: platform_install_skill switches on an approved Marketplace skill named by its id, on the
-  call; a name is refused by name, and a workspace's own skill, another workspace's, an inactive one and one a
-  pending plugin brought answer as one that is not there;
+- marketplace:write: platform_install_skill waits for a person, its card naming the stored skill, and switches
+  nothing on; a name is refused by name, and a workspace's own skill, another workspace's, an inactive one and
+  one a pending plugin brought answer as one that is not there, and nobody is asked; one already switched on is
+  answered so. Granted, it switches the skill on, and a skill retired since the ask is refused;
 - platform_install_plugin and platform_install_marketplace_agent wait for a person: the call makes one approval
   whose card names the plugin or the listing, and installs nothing. A call the key's rule refuses makes no
   approval: a malformed id, a pending plugin or listing, a listing named by name, an Automatos Cloud item. A
@@ -148,24 +149,65 @@ def test_a_key_browses_only_the_listings_the_marketplace_approved(shop):
     assert shop.listings["pending"] in {row["id"] for row in as_before["agents"]}  # off a key's turn, unchanged
 
 
-def test_a_key_switches_on_an_approved_marketplace_skill_by_its_id(shop):
-    answer = _done(shop, WRITE, INSTALL_SKILL, {"skill_id": shop.skills["free"]})
-    assert answer["skill"]["id"] == shop.skills["free"]
-    assert count(shop.new_session, SKILLS_ON, w=shop.ws) == 1
+def test_a_skills_install_waits_for_a_person_and_its_card_names_the_stored_skill(shop):
+    free = shop.skills["free"]
+    reason = _waits(shop, WRITE, INSTALL_SKILL, {"skill_id": free})
+    assert f"'plating-{shop.tag}' (Marketplace skill #{free})" in reason
+    assert count(shop.new_session, SKILLS_ON, w=shop.ws) == 0  # nothing switched on before a person's yes
 
 
-def test_a_skill_named_by_name_is_refused_by_name_and_nothing_is_switched_on(shop):
-    reply = _run(shop, WRITE, INSTALL_SKILL, {"skill_name": f"plating-{shop.tag}"})
-    assert (reply["isError"], tool_text(reply)) == (True, said.NAME_THE_SKILL)
+def test_a_skill_named_by_name_is_refused_by_name_and_nobody_is_asked(shop):
+    assert _refused(shop, WRITE, INSTALL_SKILL, {"skill_name": f"plating-{shop.tag}"}) == said.NAME_THE_SKILL
     assert count(shop.new_session, SKILLS_ON, w=shop.ws) == 0
 
 
 @pytest.mark.parametrize("which", ["own", "theirs", "dead", "held"])
-def test_a_skill_no_key_may_switch_on_answers_as_one_that_is_not_there(shop, which):
-    reply = _run(shop, WRITE, INSTALL_SKILL, {"skill_id": shop.skills[which]})
-    missing = _run(shop, WRITE, INSTALL_SKILL, {"skill_id": 2_147_480_000})
-    assert tool_text(reply) == tool_text(missing) == said.SKILL_NOT_FOUND
+def test_a_skill_no_key_may_switch_on_answers_as_one_that_is_not_there_and_nobody_is_asked(shop, which):
+    reply = _refused(shop, WRITE, INSTALL_SKILL, {"skill_id": shop.skills[which]})
+    missing = _refused(shop, WRITE, INSTALL_SKILL, {"skill_id": 2_147_480_000})
+    assert reply == missing == said.SKILL_NOT_FOUND
     assert count(shop.new_session, SKILLS_ON, w=shop.ws) == 0
+
+
+def test_a_skill_already_switched_on_is_answered_so_and_nobody_is_asked(shop):
+    free = shop.skills["free"]
+    s = shop.new_session()
+    switch_on(s, shop.ws, skill_id=free)
+    s.commit()
+    s.close()
+    answer = _done(shop, WRITE, INSTALL_SKILL, {"skill_id": free})
+    assert (answer["already_enabled"], answer["skill"]["id"]) == (True, free)
+    assert grants(shop.new_session, shop.ws) == 0 and count(shop.new_session, SKILLS_ON, w=shop.ws) == 1
+
+
+def test_the_granted_skill_install_switches_it_on_and_checks_the_skill_again(shop):
+    from sqlalchemy import text
+
+    from modules.tools.discovery.handlers_marketplace import install_skill
+
+    free, retired = shop.skills["free"], _new_catalogue_skill(shop, f"soon-retired-{shop.tag}")
+    _waits(shop, WRITE, INSTALL_SKILL, {"skill_id": retired})
+    s = shop.new_session()
+    s.execute(text("UPDATE skills SET is_active = false WHERE id = :s"), {"s": retired})
+    s.commit()
+    s.close()
+    refused = _on_a_keys_turn(shop, install_skill, {"skill_id": retired})
+    assert (refused["success"], refused["error"]) == (False, said.SKILL_NOT_FOUND)
+    assert count(shop.new_session, SKILLS_ON, w=shop.ws) == 0
+    done = _on_a_keys_turn(shop, install_skill, {"skill_id": free})
+    assert (done["success"], done["skill"]["id"]) == (True, free)
+    assert count(shop.new_session, SKILLS_ON, w=shop.ws) == 1
+
+
+def _new_catalogue_skill(shop, name):
+    """A global skill made for one test, removed with the rest by ``drop_catalogue`` (its name carries the tag)."""
+    s = shop.new_session()
+    try:
+        made = catalogue_skill(s, name)
+        s.commit()
+        return made
+    finally:
+        s.close()
 
 
 def test_a_plugins_install_waits_for_a_person_and_its_card_names_the_plugin(shop):

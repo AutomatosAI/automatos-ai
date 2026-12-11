@@ -175,7 +175,8 @@ SPENDS_OUTSIDE = {"platform_codegraph_index", "platform_codegraph_reindex", "pla
 # sets work running on a timer.
 ASKS_FIRST = {"platform_assign_plugin_to_agent", "platform_create_blueprint", "platform_delete_workspace_skill",
               "platform_generate_cover_image", "platform_install_marketplace_agent", "platform_install_plugin",
-              "platform_run_skill_script", "platform_schedule_task", "platform_update_blueprint"}
+              "platform_install_skill", "platform_run_skill_script", "platform_schedule_task",
+              "platform_update_blueprint"}
 VOLUME_SCOPES = ("workspace_files:", "workspace_exec:", "workspace_git:", "workspace_render:", "coding_sandbox:")
 
 

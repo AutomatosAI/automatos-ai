@@ -102,6 +102,7 @@ RULE_HOMES: Mapping[str, str] = {
     "platform_update_blog_post": BLOG,  # as above
     "platform_install_marketplace_agent": MARKETPLACE,
     "platform_install_plugin": MARKETPLACE,
+    "platform_install_skill": MARKETPLACE,
     "platform_delete_workspace_skill": SKILLS,
     "platform_run_skill_script": SKILLS,
     "platform_create_blueprint": GOVERNANCE,

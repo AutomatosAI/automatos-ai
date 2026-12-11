@@ -747,7 +747,7 @@ WAITS_FOR_A_PERSON: FrozenSet[str] = frozenset({
     "platform_delete_workspace_skill",
     "platform_generate_cover_image",
     "platform_install_marketplace_agent",
-    "platform_install_plugin",
+    "platform_install_plugin", "platform_install_skill",
     "platform_run_skill_script",
     "platform_schedule_task",
     "platform_update_blueprint",

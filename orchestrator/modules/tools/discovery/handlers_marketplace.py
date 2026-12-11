@@ -430,7 +430,7 @@ async def uninstall_plugin(db: Session, workspace_id: UUID, params: Dict[str, An
     }
 
 
-@a_keys_install(INSTALL_SKILL)  # PRD-299 Wave 3: a key switches on an approved skill by its id
+@a_keys_install(INSTALL_SKILL)  # PRD-299 Wave 3: a key's install of an approved skill, after a person's yes
 async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace skill for this workspace."""
     from core.models.core import Skill

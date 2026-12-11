@@ -1,9 +1,11 @@
 """PRD-299 Wave 3 (marketplace): what a server key holding ``marketplace:write`` installs, and how.
 
-- ``platform_install_skill`` runs on the key's call. It switches on, for the key's workspace, one
-  Marketplace skill named by its integer ``skill_id``: global, active and approved
-  (``catalogue_key_lookups.catalogue_skill_named``). ``skill_name`` is refused by name: the handler reads a
-  name as any skill whose name contains it, first row wins.
+- ``platform_install_skill`` waits for a person, as every Marketplace install does: the skill becomes
+  instructions every agent of the workspace may be given. Its rule for a key (``key_rule``): the call names
+  one Marketplace skill by its integer ``skill_id``, global, active and approved
+  (``catalogue_key_lookups.catalogue_skill_named``); one the workspace has already switched on is answered
+  so, and nobody is asked. ``skill_name`` is refused by name: the handler reads a name as any skill whose
+  name contains it, first row wins. The card names the stored skill (``catalogue_key_cards``).
 - ``platform_install_plugin`` waits for a person (a key cannot switch a plugin off again). Its rule for a key
   (``key_rule``, asked before anybody is: ``modules.tools.execution.key_pre_ask``): the call names the plugin
   by ``plugin_slug`` or a well-formed ``plugin_id``, and it is approved and active; one the workspace has
@@ -63,6 +65,7 @@ FROM_THE_CLOUD = ("This item comes from Automatos Cloud: a person installs it fr
                   "where its card shows what it will use. A key does not install it.")
 COULD_NOT_CHECK = "This install could not be checked, so nothing was asked or installed. Try again."
 ALREADY_ON = "Plugin '{name}' is already enabled for this workspace."
+SKILL_ALREADY_ON = "Skill '{name}' is already enabled for this workspace."  # install_skill's own words
 CLONED = "cloned"
 
 # Set while a key's install runs, so an install inside it (an agent's skills and plugins) runs as it would
@@ -82,16 +85,40 @@ async def key_rule(db: Any, workspace_id: Any, action: str, params: Dict[str, An
 
 
 def _before_the_ask(db: Any, workspace_id: Any, action: str, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """``rule`` for a call about to be asked about, and a plugin already switched on answered so."""
+    """``rule`` for a call about to be asked about, and a plugin or a skill already switched on answered so."""
     refusal = rule(db, action, params)
-    if refusal is not None or action != INSTALL_PLUGIN:
+    if refusal is not None:
         return refusal
-    plugin = lookups.plugin_named(db, as_sent(params))
+    if action == INSTALL_PLUGIN:
+        return _plugin_already_on(db, workspace_id, as_sent(params))
+    if action == INSTALL_SKILL:
+        return _skill_already_on(db, workspace_id, as_sent(params))
+    return None
+
+
+def _plugin_already_on(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    plugin = lookups.plugin_named(db, params)
     if plugin is not None and lookups.is_switched_on(db, workspace_id, plugin):
         return {"success": True, "already_enabled": True,
                 "plugin": {"id": str(plugin.id), "slug": plugin.slug, "name": plugin.name},
                 "message": ALREADY_ON.format(name=plugin.name)}
     return None
+
+
+def _skill_already_on(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The handler's own answer for a Marketplace skill the workspace has already switched on; None otherwise."""
+    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+
+    skill = lookups.catalogue_skill_named(db, params.get(SKILL_ID))
+    if skill is None:
+        return None
+    on = (db.query(WorkspaceEnabledSkill.skill_id)
+          .filter(WorkspaceEnabledSkill.workspace_id == workspace_id, WorkspaceEnabledSkill.skill_id == skill.id)
+          .first())
+    if on is None:
+        return None
+    return {"success": True, "already_enabled": True, "skill": {"id": skill.id, "name": skill.name},
+            "message": SKILL_ALREADY_ON.format(name=skill.name)}
 
 
 def rule(db: Any, action: str, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
@@ -190,4 +217,4 @@ def _refused(sentence: str) -> Dict[str, Any]:
 
 __all__ = ["ALREADY_ON", "COULD_NOT_CHECK", "FROM_THE_CLOUD", "INSTALL_AGENT", "INSTALL_PLUGIN", "INSTALL_SKILL",
            "LISTING_NOT_FOUND", "NAME_THE_LISTING", "NAME_THE_SKILL", "PLUGIN_NOT_FOUND", "REFUSED_FIELDS",
-           "SKILL_NOT_FOUND", "a_keys_install", "as_sent", "key_rule", "rule"]
+           "SKILL_ALREADY_ON", "SKILL_NOT_FOUND", "a_keys_install", "as_sent", "key_rule", "rule"]

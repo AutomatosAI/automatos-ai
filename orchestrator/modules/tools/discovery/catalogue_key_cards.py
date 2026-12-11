@@ -7,6 +7,7 @@ those ids do not reach, so on a server key's turn their card is given its names 
 - ``platform_install_plugin``: the plugin, by its name and slug;
 - ``platform_install_marketplace_agent``: the Marketplace listing, by its name and id. Its ``agent_id`` is a
   listing the Marketplace owns, not an agent of the workspace, so it is not looked up as one;
+- ``platform_install_skill``: the Marketplace skill, by its stored name and id;
 - ``platform_assign_plugin_to_agent``: the plugin, beside the agent the card already names;
 - ``platform_delete_workspace_skill``: the skill, by its name and id;
 - ``platform_run_skill_script``: the skill, the script and its arguments.
@@ -29,11 +30,12 @@ Targets = Tuple[List[Any], List[Any]]
 
 INSTALL_PLUGIN = "platform_install_plugin"
 INSTALL_AGENT = "platform_install_marketplace_agent"
+INSTALL_SKILL = "platform_install_skill"
 ASSIGN_PLUGIN = "platform_assign_plugin_to_agent"
 DELETE_SKILL = "platform_delete_workspace_skill"
 RUN_SCRIPT = "platform_run_skill_script"
 AGENT_ID, SKILL_ID = "agent_id", "skill_id"
-PLUGIN, LISTING, SKILL = "plugin", "Marketplace listing", "skill"
+PLUGIN, LISTING, SKILL, CATALOGUE_SKILL = "plugin", "Marketplace listing", "skill", "Marketplace skill"
 COULD_NOT_NAME = "What this call acts on could not be read, so nothing was asked or done. Try again."
 SHOWN = 80  # characters of a name, a script or its arguments on the card (subject_targets.NAME_CHARS)
 
@@ -79,6 +81,17 @@ def _install_agent(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any]
     return [*found, _target(AGENT_ID, listing.id, LISTING, listing.name)], missing
 
 
+def _install_skill(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    """The Marketplace skill by its stored name, never the call's words for it."""
+    from modules.tools.discovery.marketplace_key_writes import SKILL_NOT_FOUND
+
+    said = params.get(SKILL_ID)
+    skill = lookups.catalogue_skill_named(db, said)
+    if skill is None:
+        return found, [*missing, _target(SKILL_ID, said, CATALOGUE_SKILL, why=SKILL_NOT_FOUND)]
+    return [*found, _target(SKILL_ID, skill.id, CATALOGUE_SKILL, skill.name)], missing
+
+
 def _delete_skill(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
     from modules.tools.discovery.skill_key_writes import NOT_FOUND
 
@@ -109,6 +122,7 @@ def _run_script(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], m
 NAMERS: Dict[str, Callable[..., Targets]] = {
     INSTALL_PLUGIN: _install_plugin,
     INSTALL_AGENT: _install_agent,
+    INSTALL_SKILL: _install_skill,
     ASSIGN_PLUGIN: _assign_plugin,
     DELETE_SKILL: _delete_skill,
     RUN_SCRIPT: _run_script,
