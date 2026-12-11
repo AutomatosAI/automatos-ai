@@ -1,9 +1,10 @@
-"""A Playbook submitted to the Marketplace, and the copy a workspace installs from a listing, carry no trigger
-address, no signing secret and no schedule from the Playbook they were made from: ``schedule_config`` starts
-empty on both. The rest of the Playbook still travels.
+"""A Playbook submitted to the Marketplace, and the copy a workspace installs from a listing or from a
+package, carry no trigger address, no signing secret and no schedule from the Playbook they were made from:
+``schedule_config`` starts empty on each. The rest of the Playbook still travels.
 
-Database-free: ``_submit_recipe_clone`` only builds the row, and ``_clone_recipe_row`` is driven with a stand-in
-session and a stand-in for the free-template-id lookup (its own subject is tested elsewhere).
+Database-free: ``_submit_recipe_clone`` only builds the row, and ``_clone_recipe_row`` and the package
+installer's ``_clone_recipe_to_workspace`` are driven with a stand-in session and a stand-in for the
+free-template-id lookup (its own subject is tested elsewhere).
 """
 from __future__ import annotations
 
@@ -52,6 +53,18 @@ def test_an_install_from_a_listing_starts_with_no_trigger_or_schedule_of_its_own
     workspace_id = uuid.uuid4()
 
     copy = workflow_recipes._clone_recipe_row(MagicMock(), _ctx(workspace_id), listing, "Inbox triage", None)
+
+    assert copy.schedule_config is None
+    assert copy.steps == STEPS and copy.workspace_id == workspace_id and copy.owner_type == "workspace"
+    assert listing.schedule_config == TRIGGERED
+
+
+def test_a_package_playbook_installs_with_no_trigger_or_schedule_of_its_own(monkeypatch):
+    monkeypatch.setattr(package_installer, "free_template_id", lambda db, base, workspace_id: base)
+    listing = _playbook(template_id="marketplace-inbox-triage-2", owner_type="marketplace")
+    workspace_id = uuid.uuid4()
+
+    copy, _name = package_installer._clone_recipe_to_workspace(MagicMock(), workspace_id, listing)
 
     assert copy.schedule_config is None
     assert copy.steps == STEPS and copy.workspace_id == workspace_id and copy.owner_type == "workspace"
