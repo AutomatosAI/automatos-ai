@@ -51,10 +51,10 @@ from services.module_host.ids import is_module_id
 from services.module_host.install_request import InstallRequestRefused, request_install
 from services.module_host.key_rotation import KeyRotationRefused, revoke_previous_keys, rotate_key
 from services.module_host.module_defaults import DefaultRefused
-from services.module_host.packages import Actor, package_of
+from services.module_host.packages import Actor
 from services.module_host.replacing import replace_with_default
 from services.module_host.rows import module_row
-from services.module_host.states import ModuleState, state_of, states_for_workspace
+from services.module_host.states import ModuleState, state_for, states_for_workspace
 from services.module_host.switching import (
     PackageGone, SwitchRefused, switch_off, switch_off_without_package, switch_on,
 )
@@ -73,8 +73,7 @@ REPLACEABLE_KINDS = "^(agent|playbook)$"
 
 def module_state(db: Session, ctx: RequestContext, module_id: str) -> Optional[ModuleState]:
     """The module's state for the caller's workspace; None when the install holds no readable package for it."""
-    package = package_of(db, module_id) if is_module_id(module_id) else None
-    return state_of(db, ctx.workspace_id, package) if package is not None else None
+    return state_for(db, ctx.workspace_id, module_id)
 
 
 def module_state_or_404(db: Session, ctx: RequestContext, module_id: str) -> ModuleState:
