@@ -8,11 +8,13 @@ enters it:
   listed; off a key's turn the listing answers as before (with the account id);
 - a key holding team:write that asks to remove a member waits for a person: one approval, its card naming the
   member by name and role (not their email), and the member is still active with no audit row written;
-- the rule refuses, before anybody is asked, a call naming no member, a member id that is no number, the
-  owner, another workspace's member and one who left: each in the handler's own sentence, no approval made;
+- the rule refuses, before anybody is asked, a call naming no member, a member id that is no number (a
+  fraction, or a whole number written as one, too), the owner, another workspace's member and one who left:
+  each in the handler's own sentence (the owner's in the people service's), no approval made;
 - the handler entered on a key's turn (the granted run) removes the member, answers without the account id,
   says what changed, and its audit row names the key, not the owner; it still refuses the owner and another
-  workspace's member, changing nothing; off a key's turn the audit row is the owner's, as before;
+  workspace's member, changing nothing; off a key's turn the audit row names who the call is made for, else
+  the owner; on every turn the membership ends through the people service, as the Team page's removal does;
 - a key without the scope is refused each action.
 """
 from __future__ import annotations
@@ -28,8 +30,9 @@ from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery.team_key_view import MEMBER_FIELDS
+from core.auth.people import OWNER_NOT_REMOVABLE_MESSAGE as OWNER_NOT_REMOVABLE
 from modules.tools.discovery.team_key_writes import (KEY_ACTOR, MEMBER_ID_REQUIRED, MEMBER_NOT_FOUND, NOT_A_NUMBER,
-                                                     OWNER_NOT_REMOVABLE, REMOVED_HERE)
+                                                     REMOVED_HERE)
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, \
     tool_text
 from tests.helpers_prd299_w2_playbooks import no_redis
@@ -70,9 +73,11 @@ def _member(s, ws, person, role, active=True):
 
 
 def _seed(new_session, ws, other):
-    """The owner, an editor and a viewer who left, in ``ws``; one member of ``other``."""
+    """The owner, an editor and a viewer who left, in ``ws``; one member of ``other``; a person a call can be
+    made for."""
     s = new_session()
-    people = {name: _person(s, name) for name in ("Olive Owner", "Ed Editor", "Lee Left", "Elsa Elsewhere")}
+    people = {name: _person(s, name) for name in ("Olive Owner", "Ed Editor", "Lee Left", "Elsa Elsewhere",
+                                                  "Dee Driver")}
     ids = {"owner": _member(s, ws, people["Olive Owner"], "owner"),
            "editor": _member(s, ws, people["Ed Editor"], "editor"),
            "left": _member(s, ws, people["Lee Left"], "viewer", active=False),
@@ -200,6 +205,16 @@ def test_a_removal_the_rule_refuses_is_answered_in_its_sentence_and_nobody_is_as
     assert _active(team, team.ids["elsewhere"]) is True
 
 
+def test_a_member_id_that_is_not_a_whole_number_is_refused_before_anybody_is_asked(team):
+    key = mint_server_key(team.new_session, team.ws, WRITE)["key"]
+    editor = team.ids["editor"]
+    for said in (editor + 0.9, float(editor), f"{editor}.0", f" {editor}"):
+        reply = _run(team, key, REMOVE, {"member_id": said})
+        assert (reply["isError"], tool_text(reply)) == (True, NOT_A_NUMBER.format(said=said)), said
+    assert _count(team.new_session, GRANTS, w=team.ws) == 0
+    assert _active(team, editor) is True
+
+
 def test_a_key_without_the_scope_is_refused_each_action(team):
     key = mint_server_key(team.new_session, team.ws, OTHER)["key"]
     for action, params in ((LIST, {}), (REMOVE, {"member_id": team.ids["editor"]})):
@@ -256,3 +271,48 @@ def test_off_a_keys_turn_the_removal_is_recorded_as_the_owners_as_before(team):
     row = _one(team.new_session, "SELECT user_id, actor_type FROM audit_logs WHERE workspace_id = CAST(:w AS uuid) "
                "AND action = 'member:removed'", w=team.ws)
     assert (row.user_id, row.actor_type) == (team.people["Olive Owner"], "user")
+
+
+def _off_a_keys_turn(team, params):
+    from modules.tools.discovery.handlers_members import remove_member
+
+    s = team.new_session()
+    try:
+        return asyncio.run(remove_member(s, UUID(team.ws), params))
+    finally:
+        s.close()
+
+
+def test_off_a_keys_turn_the_removal_names_who_the_call_is_made_for(team):
+    driver = team.people["Dee Driver"]
+    answer = _off_a_keys_turn(team, {"member_id": team.ids["editor"], "_driving_user_id": driver})
+    assert answer["success"] is True and _active(team, team.ids["editor"]) is False
+    row = _one(team.new_session, "SELECT user_id FROM audit_logs WHERE workspace_id = CAST(:w AS uuid) "
+               "AND action = 'member:removed'", w=team.ws)
+    assert row.user_id == driver
+
+
+def test_the_executor_stamps_who_a_removal_is_made_for_and_never_takes_it_from_the_caller():
+    from modules.tools.discovery.platform_executor import _DRIVER_AWARE_ACTIONS
+
+    assert REMOVE in _DRIVER_AWARE_ACTIONS
+
+
+def test_every_turns_removal_ends_the_membership_through_the_people_service(team, monkeypatch):
+    from core.auth import people
+
+    ended = []
+    real = people.end_membership
+
+    def end_membership(db, workspace_id, member_id):
+        ended.append(member_id)
+        return real(db, workspace_id, member_id)
+
+    monkeypatch.setattr(people, "end_membership", end_membership)
+    assert _granted(team, team.ws, team.ids["editor"])["success"] is True
+    s = team.new_session()
+    s.execute(text("UPDATE workspace_members SET is_active = true WHERE id = :id"), {"id": team.ids["editor"]})
+    s.commit()
+    s.close()
+    assert _off_a_keys_turn(team, {"member_id": team.ids["editor"]})["success"] is True
+    assert ended == [team.ids["editor"], team.ids["editor"]] and _active(team, team.ids["editor"]) is False
