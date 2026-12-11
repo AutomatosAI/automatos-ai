@@ -30,6 +30,10 @@ from api.shopify import _product_sync_impl
 
 logger = logging.getLogger(__name__)
 
+# What a failed call answers: the detail goes to the log, never to the caller.
+SYNC_NOT_RUN = "The catalogue sync could not be run. Check that Shopify is connected, then try again."
+SYNC_STATUS_NOT_READ = "The catalogue sync status could not be read. Try again in a moment."
+
 
 async def shopify_sync_catalog(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
@@ -54,7 +58,7 @@ async def shopify_sync_catalog(
         }
     except Exception as e:  # noqa: BLE001 — surface a clean tool error
         logger.error("[shopify] shopify_sync_catalog failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": SYNC_NOT_RUN}
 
 
 async def shopify_sync_status(
@@ -77,4 +81,4 @@ async def shopify_sync_status(
         return {"success": True, **state}
     except Exception as e:  # noqa: BLE001
         logger.error("[shopify] shopify_sync_status failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": SYNC_STATUS_NOT_READ}
