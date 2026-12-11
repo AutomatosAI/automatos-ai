@@ -40,6 +40,8 @@ _IMPACT_RELATIONS: Set[str] = _DIRECTIONAL_RELATIONS | _BIDIRECTIONAL_RELATIONS 
 
 # PRD-289 §5.6: the scope a room's turn reads the graph in; no node is limited to it.
 ROOM_SCOPE = "\u0000a-room"
+# What a graph read that failed answers; the detail is in the log.
+GRAPH_READ_FAILED = "The Knowledge Graph could not be read just now. Try again later."
 
 # ------------------------------------------------------------------
 # Helpers
@@ -209,7 +211,7 @@ async def handle_query_graph(
 
     except Exception as e:
         logger.error("handle_query_graph failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
@@ -271,7 +273,7 @@ async def handle_graph_neighbors(
 
     except Exception as e:
         logger.error("handle_graph_neighbors failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
@@ -377,7 +379,7 @@ async def handle_graph_communities(
 
     except Exception as e:
         logger.error("handle_graph_communities failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
@@ -472,7 +474,7 @@ async def handle_graph_impact(
 
     except Exception as e:
         logger.error("handle_graph_impact failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
@@ -529,7 +531,7 @@ async def handle_graph_stats(
 
     except Exception as e:
         logger.error("handle_graph_stats failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
 
 
 # ------------------------------------------------------------------
@@ -590,4 +592,4 @@ async def handle_graph_path(
 
     except Exception as e:
         logger.error("handle_graph_path failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GRAPH_READ_FAILED}
