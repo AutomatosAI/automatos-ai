@@ -273,7 +273,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd297_w3_room_kind_crews_20261210 — chat_members.last_read_at (nullable TIMESTAMPTZ).
 # 2026-12-10 (PRD-300 Wave 1): prd300_w1_dashboards_20261210 chains onto
 # rooms_member_last_read_at_20261210 — the tables of dashboards and of their stored feed values
-EXPECTED_HEAD = "prd300_w1_dashboards_20261210"
+# 2026-12-11 (PRD-274): agents_slug_per_workspace_20261211 chains onto
+# prd300_w1_dashboards_20261210 — the table-wide slug index goes, so agent slugs are unique per workspace everywhere
+EXPECTED_HEAD = "agents_slug_per_workspace_20261211"
 
 
 def _literal(node: ast.AST):
