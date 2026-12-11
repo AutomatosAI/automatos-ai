@@ -31,7 +31,7 @@ RUN_NOW_LIMITED = ("Run now is limited to {runs} runs every {seconds} seconds in
                    "Try again in {reset} seconds.")
 RUN_NOW_UNCHECKED = ("The workspace's Run now allowance could not be checked just now, so the heartbeat was not "
                      "run. Try again in a minute.")
-FAILED_CHECKS = ("error", "llm_error")
+FAILED_CHECKS = ("error", "llm_error", "exec_error")
 ERROR_CHARS = 500
 HISTORY_FIELDS = ("id", "status", "findings", "actions_taken", "tokens_used", "cost", "created_at")
 EXECUTION_FIELDS = ("id", "status", "started_at", "completed_at", "duration_seconds", "tokens_used", "cost",

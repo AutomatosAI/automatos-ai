@@ -3,7 +3,8 @@
 - ``ensure_end_user_tables``: the ``end_users`` table and its erase mark, on a test database built before them
   (as tests/test_afp_w3_end_user_subject.py makes them);
 - ``FakeStore``: the durable memory store the end-user service reads and writes, in memory, recording each call
-  (patched in as ``api.widget_memory._get_memory_service``);
+  (patched in as ``api.widget_memory._get_memory_service``); its ``get_all`` raises when the store fails, and its
+  ``get_all_memories_scoped`` answers none then, as the service's wrapper does;
 - ``seed`` / ``drop``: two workspaces, end users with consent, people with workspace roles, and conversations;
   everything the tests leave, children first;
 - ``as_a_key``: a block run on a server key's turn, as the run after a person's yes enters a handler;
@@ -62,11 +63,18 @@ class FakeStore:
         self.calls.append(("store", user_id, dict(metadata or {}), messages[0]["content"]))
         return {"success": True, "id": self.stored_id}
 
-    async def get_all_memories_scoped(self, user_id, limit=100, workspace_id=None):
+    async def get_all(self, user_id, limit=100, workspace_id=None):
         self.calls.append(("list", user_id, limit))
         if self.fails:
             raise ConnectionError("store at 10.0.0.9 refused the read")
         return self._held(user_id)[:limit]
+
+    async def get_all_memories_scoped(self, user_id, limit=100, workspace_id=None):
+        """As the service's wrapper does: a read that fails is logged and answered with none."""
+        try:
+            return await self.get_all(user_id, limit, workspace_id)
+        except ConnectionError:
+            return []
 
     async def search(self, query, user_id, limit=5, workspace_id=None, also_namespaces=()):
         self.calls.append(("search", user_id, tuple(also_namespaces), query, limit))

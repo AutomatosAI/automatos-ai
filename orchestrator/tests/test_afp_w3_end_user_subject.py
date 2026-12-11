@@ -67,7 +67,7 @@ class _Store:
         self.calls.append(("store", user_id, metadata))
         return {"success": True, "id": "m-1"}
 
-    async def get_all_memories_scoped(self, user_id, limit=100, workspace_id=None):
+    async def get_all(self, user_id, limit=100, workspace_id=None):  # the store's own read, as a list reads it
         self.calls.append(("list", user_id))
         return [dict(r) for r in ROWS]
 
