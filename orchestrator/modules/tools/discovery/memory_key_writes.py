@@ -7,8 +7,10 @@ A key holding ``memory:write`` stores and deletes the workspace's memory as ``PO
   gives the call an owner, a chat or an agent (it strips ``_user_id``, ``_origin_chat_id``, ``_driving_user_id``
   and ``agent_id``, and a key's caller context names none), so the memory is no person's and no standing rule.
   A call asking for a person's private tier (``scope: private``) is refused with a plain sentence, and so is a
-  pin (the owner's choice, which doubles a memory's weight in every recall) and a provenance that says a person
-  said it or the platform checked it (``source_type: platform_verified``). What it stores carries
+  pin (the owner's choice, which doubles a memory's weight in every recall), an ``importance`` (the owner's
+  choice of what weighs more in recall: a key's memory takes the default) and a provenance that says a person
+  said it or the platform checked it (``source_type: platform_verified``). An ``evidence_uri`` is at most
+  ``EVIDENCE_URI_MAX`` characters. What it stores carries
   ``written_by``, the key's ``sdk:<key id>`` from the turn (``server_key_principal``), as the REST route's
   writes do: never from a parameter. It is recalled as any memory is, labelled as stored through a key
   (``modules.context.earlier_conversations``), never as the owner's words.
@@ -38,6 +40,12 @@ TOO_LONG = (f"A memory is at most {MEMORY_TEXT_MAX:,} characters. Store the fact
 SHARED_ONLY = ("A key stores memories in the workspace's shared memory only: leave scope out or set it to "
                "workspace. A memory private to a person is stored by that person.")
 NO_PIN = "A key cannot pin a memory: pinning is the owner's choice. Store it without pinned."
+NO_IMPORTANCE = ("A key does not set a memory's importance: what weighs more in recall is the owner's choice. "
+                 "Store it without importance.")
+# A web address longer than this is refused for a key's evidence_uri (the length browsers and servers commonly
+# accept for a URL).
+EVIDENCE_URI_MAX = 2_048
+EVIDENCE_TOO_LONG = f"A memory's evidence_uri is at most {EVIDENCE_URI_MAX:,} characters."
 NOT_VERIFIED = ("A key's memory is never recorded as checked by the platform or said by a person: leave "
                 "source_type out, or use claude_reports, current_status or inference.")
 MEMORY_ID_REQUIRED = "memory_id is required"
@@ -59,25 +67,31 @@ def beyond_the_bound(params: Dict[str, Any]) -> Optional[str]:
 
 
 def key_store_refusal(params: Dict[str, Any]) -> Optional[str]:
-    """On a server key's turn, why the store is refused: a text past the bound, a person's private tier, a pin,
-    or a provenance that says a person said it; None otherwise and on every other turn."""
+    """On a server key's turn, why the store is refused: a text or an evidence_uri past its bound, a person's
+    private tier, a pin, an importance, or a provenance that says a person said it; None otherwise and on every
+    other turn."""
     if not _server_key_turn():
         return None
     too_long = beyond_the_bound(params)
     if too_long:
         return too_long
+    if params.get("evidence_uri") is not None and len(str(params["evidence_uri"])) > EVIDENCE_URI_MAX:
+        return EVIDENCE_TOO_LONG
     if str(params.get("scope") or "").strip() == PRIVATE_SCOPE:
         return SHARED_ONLY
     if bool(params.get("pinned")):
         return NO_PIN
+    if params.get("importance") is not None:
+        return NO_IMPORTANCE
     if str(params.get("source_type") or "").strip() == VERIFIED_SOURCE:
         return NOT_VERIFIED
     return None
 
 
 def stores_as_the_key(handler: Handler) -> Handler:
-    """Wrap ``store_memory``: on a server key's turn a text past the bound, and a call naming another tier, a
-    pin or a person's provenance, is refused before anything is stored. Every other turn passes through."""
+    """Wrap ``store_memory``: on a server key's turn a text or an evidence_uri past its bound, and a call naming
+    another tier, a pin, an importance or a person's provenance, is refused before anything is stored. Every
+    other turn passes through."""
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         given = params or {}
@@ -133,6 +147,7 @@ async def forget_refusal_before_the_ask(workspace_id: Any, params: Dict[str, Any
         return MEMORY_UNREAD
 
 
-__all__ = ["MEMORY_ID_REQUIRED", "MEMORY_TEXT_MAX", "MEMORY_UNREAD", "NOT_VERIFIED", "NO_PIN", "SHARED_ONLY",
+__all__ = ["EVIDENCE_TOO_LONG", "EVIDENCE_URI_MAX", "MEMORY_ID_REQUIRED", "MEMORY_TEXT_MAX", "MEMORY_UNREAD",
+           "NOT_VERIFIED", "NO_IMPORTANCE", "NO_PIN", "SHARED_ONLY",
            "TOO_LONG", "a_key_may_forget", "beyond_the_bound", "forget_refusal_before_the_ask", "key_store_refusal",
            "stores_as_the_key", "written_by_the_key"]

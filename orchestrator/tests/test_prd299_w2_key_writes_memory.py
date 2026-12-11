@@ -6,13 +6,14 @@ Through POST /api/v1/mcp, and on a server key's turn (modules/tools/discovery/me
   key's ``sdk:<id>`` from the turn), with no owner, no chat, no agent and no standing rule, whatever the call
   names; platform_search_memory and platform_browse_memories read it back, and the prompt's recall labels it as
   stored through a key, never as an earlier conversation;
-- a person's private tier, a pin and a provenance that says a person said it are refused in a plain sentence,
-  and so is a text past MEMORY_TEXT_MAX; nothing is stored for any of them;
+- a person's private tier, a pin, an importance and a provenance that says a person said it are refused in a
+  plain sentence, and so is a text past MEMORY_TEXT_MAX and an evidence_uri past EVIDENCE_URI_MAX; nothing is
+  stored for any of them;
 - platform_delete_memory (which waits for a person on the route: that flow is the approvals tests') run on a
   key's turn deletes a shared memory and answers every other one (a person's, a person's standing rule shared
   with the workspace, an agent's, one an audience limits, a retired one, another workspace's) exactly as a memory that does not exist, leaving it in place;
-- the read scope alone opens neither write; a widget turn reaches neither; a member's turn stores and deletes
-  as before.
+- the read scope alone opens neither write; a widget turn reaches neither; a member's turn stores (an
+  importance and a long evidence_uri included) and deletes as before.
 
 The memory store is stood in for at ``get_unified_memory_service``, as tests/test_prd299_w1_key_reads_memory.py
 does: CI has no vector store and no embedding provider. The delete runs the real ``DurableMemoryStore`` over a
@@ -45,6 +46,8 @@ WRITE_ACTIONS = ("platform_store_memory", "platform_delete_memory")
 STORED_AT = "2026-12-11T09:00:00+00:00"
 OWNER = "user:42"
 AGENT = 7
+DEFAULT_IMPORTANCE = 0.5  # build_memory_metadata's, for a memory that names none
+EVIDENCE = "https://example.com/deliveries"
 
 FACT = "Deliveries to the Lisbon shop arrive on Thursday mornings."
 SHARED = "The shop opens at nine on Saturdays."
@@ -186,14 +189,14 @@ def _delete_on_a_keys_turn(memory, memory_id, ws=None):
 # ── platform_store_memory ─────────────────────────────────────────────────────
 
 def test_a_key_stores_in_the_shared_tier_as_the_keys(memory):
-    reply = _store(memory, {"content": FACT, "type": "user_fact", "importance": 0.7})
+    reply = _store(memory, {"content": FACT, "type": "user_fact"})
     assert reply["isError"] is False, tool_text(reply)
     assert tool_json(reply)["standing_rule"] is False
     [stored] = memory.store.stored
     assert (stored.workspace, stored.agent_id, stored.subject_id) == (memory.ws, None, None)
     metadata = stored.row["metadata"]
     assert metadata["written_by"] == memory.principal and metadata["scope"] == "workspace"
-    assert metadata["source_type"] == "claude_reports" and metadata["importance"] == 0.7
+    assert metadata["source_type"] == "claude_reports" and metadata["importance"] == DEFAULT_IMPORTANCE
     assert not {"owner", "stated_by", "chat_id", "pinned"} & set(metadata)
 
 
@@ -239,6 +242,8 @@ def test_a_keys_memory_is_recalled_as_stored_through_a_key(memory):
 @pytest.mark.parametrize("arguments, sentence", [
     ({"scope": "private"}, "SHARED_ONLY"),
     ({"pinned": True}, "NO_PIN"),
+    ({"importance": 1.0}, "NO_IMPORTANCE"),
+    ({"importance": 0.0}, "NO_IMPORTANCE"),
     ({"source_type": "platform_verified"}, "NOT_VERIFIED"),
 ])
 def test_a_key_is_refused_a_persons_tier_a_pin_and_a_persons_provenance(memory, arguments, sentence):
@@ -255,6 +260,16 @@ def test_a_memory_past_the_bound_is_refused(memory):
     reply = _store(memory, {"content": "x" * (MEMORY_TEXT_MAX + 1)})
     assert _refused_with(reply, TOO_LONG) and memory.store.stored == []
     assert _store(memory, {"content": "y" * MEMORY_TEXT_MAX})["isError"] is False
+
+
+def test_an_evidence_uri_past_its_bound_is_refused_and_one_within_it_is_stored(memory):
+    from modules.tools.discovery.memory_key_writes import EVIDENCE_TOO_LONG, EVIDENCE_URI_MAX
+
+    too_long = EVIDENCE + "/" + "x" * EVIDENCE_URI_MAX
+    reply = _store(memory, {"content": FACT, "evidence_uri": too_long})
+    assert _refused_with(reply, EVIDENCE_TOO_LONG) and memory.store.stored == []
+    assert _store(memory, {"content": FACT, "evidence_uri": EVIDENCE})["isError"] is False
+    assert memory.store.stored[0].row["metadata"]["evidence_uri"] == EVIDENCE
 
 
 # ── platform_delete_memory, run on a key's turn ───────────────────────────────
@@ -318,3 +333,15 @@ def test_a_members_turn_stores_and_deletes_as_before(memory):
     assert "written_by" not in metadata
     deleted = asyncio.run(delete_memory(None, UUID(memory.ws), {"memory_id": memory.ids["agents"]}))
     assert deleted["success"] is True and memory.qdrant.deleted == [memory.ids["agents"]]
+
+
+def test_a_members_turn_still_sets_importance_and_a_long_evidence_uri(memory):
+    from modules.tools.discovery.handlers_workspace import store_memory
+    from modules.tools.discovery.memory_key_writes import EVIDENCE_URI_MAX
+
+    evidence = EVIDENCE + "/" + "x" * EVIDENCE_URI_MAX
+    stored = asyncio.run(store_memory(None, UUID(memory.ws), {"content": SHARED, "importance": 1.0,
+                                                              "evidence_uri": evidence, "_user_id": "42"}))
+    assert stored["success"] is True, stored
+    metadata = memory.store.stored[0].row["metadata"]
+    assert (metadata["importance"], metadata["evidence_uri"]) == (1.0, evidence)
