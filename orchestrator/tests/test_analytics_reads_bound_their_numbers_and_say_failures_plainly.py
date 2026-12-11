@@ -9,6 +9,7 @@ what the calling turn reaches.
 * A failed enhanced analytics read answers ``ANALYTICS_READ_FAILED``; the detail goes to the log.
 * platform_workspace_stats, in a room's turn only, counts no document a team limits or a person keeps;
   every other turn counts every document in the workspace.
+* platform_get_activity_feed reads its ``limit`` as a whole number from 1 to its maximum.
 
 Real Postgres through ``db_session`` (rolled back after each test) where rows are read.
 """
@@ -198,3 +199,32 @@ def test_a_rooms_turn_counts_only_the_documents_it_reaches(db_session, seed_work
     assert documents() == 4
     with room_turn(RoomTurn(room_id="room-example", workspace_id=str(ws), asker_id=1)):
         assert documents() == 2
+
+
+# ── the activity feed ────────────────────────────────────────────────────────
+
+@pytest.fixture
+def feed_limits(monkeypatch):
+    """The limit each activity feed read was given; the feed itself is a stand-in."""
+    import services.activity_service as activity_service
+
+    asked: list = []
+
+    class _Feed:
+        def __init__(self, db, workspace_id):
+            pass
+
+        def get_feed(self, **kwargs):
+            asked.append(kwargs["limit"])
+            return {"items": [], "total": 0}
+
+    monkeypatch.setattr(activity_service, "ActivityService", _Feed)
+    return asked
+
+
+def test_the_activity_feed_lists_from_one_to_its_maximum_items(feed_limits):
+    from modules.tools.discovery.handlers_activity import get_activity_feed
+
+    for limit in ("many", 0, -5, 10 ** 6, 7):
+        assert _run(get_activity_feed, None, UUID(int=1), {"limit": limit})["success"] is True
+    assert feed_limits == [20, 1, 1, 50, 7]
