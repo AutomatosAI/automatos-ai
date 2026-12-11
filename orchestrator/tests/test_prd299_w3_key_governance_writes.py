@@ -4,8 +4,9 @@
 (``WAITS_FOR_A_PERSON``). ``modules/tools/discovery/governance_key_writes.py`` holds the rule a key's call meets
 before anybody is asked, and again on the run after the yes. Here, through POST /api/v1/mcp with real keys:
 
-- a call the rule passes waits for a person: one approval row, its card names the blueprint, and no blueprint is
-  made or changed;
+- a call the rule passes waits for a person: one approval row, its card says what is approved (the blueprint's
+  name, the tags it will require, a rename's new name), and no blueprint is made or changed; an agent's turn's
+  card is as before;
 - is_default and each owner's limit (enforce_mode, allowed_models, max_budget_per_run, min_tools,
   require_system_prompt) are refused by name, any other rules key by its sentence, and nobody is asked;
 - the workspace's default blueprint, and another workspace's, are never asked about;
@@ -113,17 +114,38 @@ def _waits(house, action, params):
         s.close()
 
 
-def test_a_new_blueprint_waits_for_a_person_and_its_card_names_it_with_its_rules(house):
-    grant = _waits(house, CREATE, {"name": "Bakery standard", "rules": {"required_tags": ["bread"]}})
-    assert "Bakery standard" in grant.reason
-    assert grant.details["params"]["rules"] == {"required_tags": ["bread"]}
+def test_a_new_blueprint_waits_for_a_person_and_its_card_names_it_with_its_tags(house):
+    grant = _waits(house, CREATE, {"name": "Bakery standard", "rules": {"required_tags": ["bread", "rye"]}})
+    assert " on 'Bakery standard' (a new blueprint), required tags: bread, rye: " in grant.reason
+    assert grant.details["params"]["rules"] == {"required_tags": ["bread", "rye"]}
     assert count(house.new_session, BLUEPRINTS, w=house.ws) == 2  # nothing made before the yes
 
 
-def test_a_change_waits_for_a_person_and_its_card_names_the_stored_blueprint(house):
-    grant = _waits(house, UPDATE, {"blueprint_id": house.ids.side, "rules": {"required_tags": ["cake"]}})
-    assert SIDE_NAME in grant.reason
+def test_a_new_blueprint_without_tags_says_so_on_its_card(house):
+    grant = _waits(house, CREATE, {"name": "Bakery standard"})
+    assert " on 'Bakery standard' (a new blueprint), required tags: none: " in grant.reason
+
+
+def test_a_change_waits_for_a_person_and_its_card_names_the_stored_blueprint_its_new_name_and_tags(house):
+    grant = _waits(house, UPDATE, {"blueprint_id": house.ids.side, "name": "Cake standard",
+                                   "rules": {"required_tags": ["cake"]}})
+    said = f" on '{SIDE_NAME}' (blueprint #{house.ids.side}), renamed to 'Cake standard', required tags: cake: "
+    assert said in grant.reason
     assert _stored(house.new_session, house.ids.side).rules == OWNERS  # unchanged before the yes
+    assert _stored(house.new_session, house.ids.side).name == SIDE_NAME
+
+
+def test_an_agents_turn_card_for_a_blueprint_is_as_before(house):
+    """Off a server key's turn the blueprint call's card names nothing of its own and refuses no id."""
+    from modules.tools.execution.subject_targets import resolve_targets
+
+    s = house.new_session()
+    try:
+        for raw in (house.ids.side, str(uuid.uuid4()), "not-an-id"):
+            assert resolve_targets(s, uuid.UUID(house.ws), {"blueprint_id": raw, "name": "Renamed"}, UPDATE) == ([], [])
+        assert resolve_targets(s, uuid.UUID(house.ws), {"name": "Bakery", "rules": {}}, CREATE) == ([], [])
+    finally:
+        s.close()
 
 
 def test_is_default_and_each_owners_limit_are_refused_by_name_and_nobody_is_asked(house):

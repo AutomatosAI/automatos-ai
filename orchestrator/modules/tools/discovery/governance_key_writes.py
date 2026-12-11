@@ -25,10 +25,13 @@ What a key may ask for:
   key sends are laid over the stored ones (``_as_the_key_sends_it``), so an update never drops a limit the
   owner set.
 
-The card a person sees names the blueprint: a new one by the name the call gives it, an update by the stored
-blueprint its id names (``blueprint_targets``, read by ``subject_targets.resolve_targets``), and it carries
-the call's rules. A blueprint has no column for who made it, so the key is recorded by its call: the tool log
-names the key, and the approval names the key that asked (``key_asks.asked_by``).
+The card a person sees says what they approve (``blueprint_targets``, read by
+``subject_targets.resolve_targets``, its own card subject as the catalogue's cards have): a new blueprint by the
+name the call gives it and the tags it will require ("required tags: none" when it sets none); a change by the
+stored blueprint its id names, the new name when the call renames it, and the tags it will require when the call
+sets them. An id that names no blueprint of the workspace raises no card. On any other turn the card is as
+before. A blueprint has no column for who made it, so the key is recorded by its call: the tool log names the
+key, and the approval names the key that asked (``key_asks.asked_by``).
 
 The rule reads only the key's workspace, and fails closed: an error inside it is logged and refuses with
 ``UNREAD``. Any other turn runs each handler as before.
@@ -59,6 +62,10 @@ MAX_TAG_CHARS = 64
 NAME_CHARS = 255  # agent_blueprints.name
 DESCRIPTION_CHARS = 2000
 BLUEPRINT_NOUN = "blueprint"
+# The card's words (``blueprint_targets``).
+NEW_BLUEPRINT, NEW_NAME, TAGS_NOUN = "a new blueprint", "new name", "required tags"
+RENAMED, TAGS_CALLED, NO_TAGS = "renamed to '{name}'", "required tags: {tags}", "none"
+CARD_CHARS = 80  # characters of a name on the card (subject_targets.NAME_CHARS)
 
 OWNERS_LIMITS: Mapping[str, str] = MappingProxyType({
     "enforce_mode": ("A key does not set whether a blueprint stops an agent's work (enforce_mode): that is the "
@@ -227,22 +234,57 @@ def a_keys_blueprint_write(action: str) -> Callable[[Handler], Handler]:
     return wrap
 
 
-def blueprint_targets(db: Any, workspace_id: Any, params: Any, action: Optional[str]) -> Tuple[List[Any], List[Any]]:
-    """``(found, missing)`` for the blueprint an update's card acts on, named by its stored name; nothing for
-    any other action or a call that names none."""
+def _tags_on_the_card(params: Mapping[str, Any], always: bool) -> List[Any]:
+    """The tags the call makes the blueprint require; on a change, only when the call sets them."""
     from modules.tools.execution.subject_targets import Target
 
-    if action != UPDATE or not isinstance(params, Mapping) or not params.get(ID_FIELD):
+    rules = params.get(RULES_FIELD)
+    tags = rules.get(TAGS_RULE) if isinstance(rules, Mapping) else None
+    if not isinstance(tags, list) and not always:
+        return []
+    said = ", ".join(str(tag) for tag in tags or []) or NO_TAGS
+    return [Target(TAGS_RULE, said, TAGS_NOUN, label=TAGS_CALLED.format(tags=said))]
+
+
+def _new_on_the_card(params: Mapping[str, Any]) -> Tuple[List[Any], List[Any]]:
+    from modules.tools.execution.subject_targets import Target
+
+    name = params.get(NAME_FIELD)
+    named = [Target(NAME_FIELD, name, BLUEPRINT_NOUN, name[:CARD_CHARS], NEW_BLUEPRINT)] if isinstance(
+        name, str) and name else []
+    return [*named, *_tags_on_the_card(params, True)], []
+
+
+def _change_on_the_card(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Tuple[List[Any], List[Any]]:
+    from modules.tools.execution.subject_targets import Target
+
+    raw = params.get(ID_FIELD)
+    if not raw:
         return [], []
-    raw = params[ID_FIELD]
-    try:
-        blueprint = the_blueprint(db, workspace_id, raw)
-    except Exception:  # noqa: BLE001 — cannot tell: the card is staged unnamed, as subject_targets does
-        logger.exception("[governance] could not look up blueprint %s for its card", raw)
-        return [], []
+    blueprint = the_blueprint(db, workspace_id, raw)
     if blueprint is None:
         return [], [Target(ID_FIELD, raw, BLUEPRINT_NOUN)]
-    return [Target(ID_FIELD, str(blueprint.id), BLUEPRINT_NOUN, str(blueprint.name or "")[:NAME_CHARS] or None)], []
+    stored, new = str(blueprint.name or ""), params.get(NAME_FIELD)
+    named = [Target(ID_FIELD, str(blueprint.id), BLUEPRINT_NOUN, stored[:CARD_CHARS] or None)]
+    if isinstance(new, str) and new and new != stored:
+        named.append(Target(NAME_FIELD, new, NEW_NAME, label=RENAMED.format(name=new[:CARD_CHARS])))
+    return [*named, *_tags_on_the_card(params, False)], []
+
+
+def blueprint_targets(db: Any, workspace_id: Any, params: Any, action: Optional[str]) -> Tuple[List[Any], List[Any]]:
+    """``(found, missing)`` for a server key's blueprint card: what the person approves (see the module).
+    Nothing on any other turn, for any other action, or for a call that names nothing. Fails closed: a lookup
+    that fails raises no card."""
+    from core.security.surface import server_key_turn
+    from modules.tools.execution.subject_targets import Target
+
+    if action not in (CREATE, UPDATE) or not server_key_turn() or not isinstance(params, Mapping):
+        return [], []
+    try:
+        return _new_on_the_card(params) if action == CREATE else _change_on_the_card(db, workspace_id, params)
+    except Exception:  # noqa: BLE001 — logged; a card that cannot say what it asks about is not raised
+        logger.exception("[governance] could not name the blueprint a server key's %s acts on", action)
+        return [], [Target(ID_FIELD, params.get(ID_FIELD), BLUEPRINT_NOUN, why=UNREAD)]
 
 
 __all__ = [
