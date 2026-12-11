@@ -22,6 +22,19 @@ from core.models import WorkflowTemplate
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from config import config
+
+
+def _switch_off_what_fires_it(template: WorkflowTemplate, db: Session) -> None:
+    """Before a template goes, its trigger subscriptions are switched off and its cron job taken off the
+    scheduler, as the Playbook delete does (``api.workflow_recipes.delete_workflow_recipe``)."""
+    from api.workflow_recipes import _cleanup_trigger_subscriptions
+
+    if config.RECIPE_SCHEDULER_ENABLED:
+        from services.playbook_scheduler import get_playbook_scheduler
+
+        get_playbook_scheduler().unschedule_playbook(template.id)
+    _cleanup_trigger_subscriptions(template.id, db)
 
 
 def _list_workflow_templates_sorted(query, sort_by: str):
@@ -168,6 +181,7 @@ def create_workflow_template(
         
         # Create template
         template = WorkflowTemplate(
+            workspace_id=ctx.workspace_id,  # the reads, the edit and the delete find it by the caller's workspace
             template_id=template_data['template_id'],
             name=template_data['name'],
             description=template_data['description'],
@@ -282,7 +296,8 @@ def delete_workflow_template(
                 status_code=403,
                 detail="System templates cannot be deleted"
             )
-        
+
+        _switch_off_what_fires_it(template, db)
         db.delete(template)
         db.commit()
         
