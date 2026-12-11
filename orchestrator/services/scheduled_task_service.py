@@ -400,7 +400,8 @@ class ScheduledTaskService:
 
     def _reschedule(self, task_id: int, new_status: str) -> None:
         """The scheduler follows the task's status: a cancelled or paused task's job
-        is removed, an active one's is registered again."""
+        is removed, an active one's is registered again, as the workspace's own
+        (PRD-299 wave 4: a resume on a server key's turn registers no key's mark)."""
         job_id = f"scheduled_task_{task_id}"
         try:
             from apscheduler.jobstores.base import JobLookupError
@@ -422,7 +423,7 @@ class ScheduledTaskService:
                     {"id": task_id},
                 ).fetchone()
                 if task:
-                    self._register_with_scheduler(
+                    self._register_as_the_workspaces_own(
                         task.id, task.task_type, task.schedule, task.target_agent_id,
                     )
         except Exception as e:

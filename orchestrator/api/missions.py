@@ -32,7 +32,7 @@ import asyncio
 import logging
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
@@ -49,16 +49,14 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from core.models.core import Agent, BoardTask, WorkflowTemplate
+from core.models.core import Agent, WorkflowTemplate
 from core.models.orchestration import (
-    OrchestrationArchive,
     OrchestrationEvent,
     OrchestrationRun,
     OrchestrationTask,
     OrchestrationTaskDependency,
 )
 from core.models.orchestration_enums import (
-    EventType,
     RunState,
     TaskState,
     TERMINAL_RUN_STATES,
@@ -70,6 +68,9 @@ from services.coordinator_service import StaffingError, get_coordinator_service
 # A Mission's row (services/mission_view.py); the routes, and the tests that patch it,
 # still call it _run_to_response.
 from services.mission_view import mission_dict as _run_to_response
+# An event as the Missions API serves it (services/mission_events.py); the routes, and the tests that read it,
+# still call it _event_to_response.
+from services.mission_events import event_dict as _event_to_response
 from services.orchestration_state import (
     ConflictError,
     InvalidTransitionError,
@@ -411,21 +412,6 @@ def _task_to_response(task: OrchestrationTask, depends_on: Optional[List[str]] =
     }
 
 
-def _event_to_response(event: OrchestrationEvent) -> dict:
-    """Convert an OrchestrationEvent ORM object to an EventResponse dict."""
-    return {
-        "id": str(event.id),
-        "event_type": event.event_type,
-        "actor_type": event.actor_type,
-        "actor_id": event.actor_id,
-        "old_state": event.old_state,
-        "new_state": event.new_state,
-        "task_id": str(event.task_id) if event.task_id else None,
-        "stop_detail": (event.payload or {}).get("stop_detail"),
-        "created_at": event.created_at,
-    }
-
-
 def _get_run_for_workspace(
     db: Session,
     run_id: UUID,
@@ -651,211 +637,22 @@ def list_missions(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-def _get_mission_stats_averages(db: Session, base_filter: list):
-    """Returns (avg_duration_minutes, avg_tokens_used): completed-mission duration and token averages."""
-    # Average duration (completed missions only)
-    avg_duration_row = (
-        db.query(
-            func.avg(
-                func.extract("epoch", OrchestrationRun.completed_at)
-                - func.extract("epoch", OrchestrationRun.started_at)
-            )
-        )
-        .filter(
-            *base_filter,
-            OrchestrationRun.state == RunState.COMPLETED.value,
-            OrchestrationRun.started_at.isnot(None),
-            OrchestrationRun.completed_at.isnot(None),
-        )
-        .scalar()
-    )
-    avg_duration_minutes = round(float(avg_duration_row) / 60.0, 2) if avg_duration_row else None
-
-    # Average tokens used
-    avg_tokens = (
-        db.query(func.avg(OrchestrationRun.tokens_used))
-        .filter(*base_filter)
-        .scalar()
-    )
-    avg_tokens_used = round(float(avg_tokens), 2) if avg_tokens else 0.0
-    return avg_duration_minutes, avg_tokens_used
-
-
-def _get_mission_stats_summary(db: Session, base_filter: list):
-    """Headline numbers: totals, success rate, average duration/tokens/tasks."""
-    # Total missions
-    total_missions = (
-        db.query(func.count(OrchestrationRun.id))
-        .filter(*base_filter)
-        .scalar()
-    ) or 0
-
-    # Success rate
-    completed_count = (
-        db.query(func.count(OrchestrationRun.id))
-        .filter(*base_filter, OrchestrationRun.state == RunState.COMPLETED.value)
-        .scalar()
-    ) or 0
-
-    terminal_count = (
-        db.query(func.count(OrchestrationRun.id))
-        .filter(
-            *base_filter,
-            OrchestrationRun.state.in_(
-                [s.value for s in TERMINAL_RUN_STATES]
-            ),
-        )
-        .scalar()
-    ) or 0
-
-    success_rate = round(completed_count / terminal_count, 4) if terminal_count > 0 else 0.0
-
-    avg_duration_minutes, avg_tokens_used = _get_mission_stats_averages(db, base_filter)
-
-    # Average tasks per mission
-    task_counts = (
-        db.query(func.count(OrchestrationTask.id))
-        .join(OrchestrationRun, OrchestrationTask.run_id == OrchestrationRun.id)
-        .filter(*base_filter)
-        .scalar()
-    ) or 0
-    avg_tasks_per_mission = round(task_counts / total_missions, 2) if total_missions > 0 else 0.0
-    return (
-        total_missions,
-        success_rate,
-        avg_duration_minutes,
-        avg_tokens_used,
-        avg_tasks_per_mission,
-    )
-
-
-def _get_mission_stats_top_agents(db: Session, task_filter: list) -> list:
-    """Top agents by tasks completed in verified state."""
-    top_agent_rows = (
-        db.query(
-            OrchestrationTask.assigned_agent_id,
-            Agent.name,
-            func.count(OrchestrationTask.id).label("tasks_completed"),
-            func.avg(OrchestrationTask.tokens_used).label("avg_tokens"),
-        )
-        .join(OrchestrationRun, OrchestrationTask.run_id == OrchestrationRun.id)
-        .join(Agent, OrchestrationTask.assigned_agent_id == Agent.id)
-        .filter(
-            *task_filter,
-            OrchestrationTask.state == TaskState.VERIFIED.value,
-            OrchestrationTask.assigned_agent_id.isnot(None),
-        )
-        .group_by(OrchestrationTask.assigned_agent_id, Agent.name)
-        .order_by(func.count(OrchestrationTask.id).desc())
-        .limit(5)
-        .all()
-    )
-
-    top_agents = [
-        TopAgentStats(
-            agent_id=row[0],
-            agent_name=row[1],
-            tasks_completed=row[2],
-            avg_tokens_per_task=round(float(row[3] or 0), 2),
-        )
-        for row in top_agent_rows
-    ]
-    return top_agents
-
-
-def _get_mission_stats_failures(db: Session, task_filter: list) -> dict:
-    """Common failure reasons across tasks."""
-    failure_rows = (
-        db.query(
-            OrchestrationTask.failure_reason_code,
-            func.count(OrchestrationTask.id),
-        )
-        .join(OrchestrationRun, OrchestrationTask.run_id == OrchestrationRun.id)
-        .filter(
-            *task_filter,
-            OrchestrationTask.state == TaskState.FAILED.value,
-            OrchestrationTask.failure_reason_code.isnot(None),
-        )
-        .group_by(OrchestrationTask.failure_reason_code)
-        .order_by(func.count(OrchestrationTask.id).desc())
-        .limit(10)
-        .all()
-    )
-    common_failure_reasons = {row[0]: row[1] for row in failure_rows}
-    return common_failure_reasons
-
-
 @router.get("/stats")
 def get_mission_stats(
     period: str = Query("30d", pattern="^(7d|30d|90d|all)$", description="Stats period"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Aggregate mission statistics for the current workspace."""
+    """Aggregate mission statistics for the current workspace (services/mission_stats.py)."""
+    from services.mission_stats import mission_stats
+
     try:
-        # Determine date cutoff
-        period_days = {"7d": 7, "30d": 30, "90d": 90, "all": None}
-        days = period_days.get(period)
-
-        base_filter = [OrchestrationRun.workspace_id == ctx.workspace_id]
-        if days is not None:
-            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-            base_filter.append(OrchestrationRun.created_at >= cutoff)
-
-        (
-            total_missions,
-            success_rate,
-            avg_duration_minutes,
-            avg_tokens_used,
-            avg_tasks_per_mission,
-        ) = _get_mission_stats_summary(db, base_filter)
-
-        # Top agents (by tasks completed in verified state)
-        task_filter = [OrchestrationRun.workspace_id == ctx.workspace_id]
-        if days is not None:
-            task_filter.append(OrchestrationTask.created_at >= cutoff)
-
-        top_agents = _get_mission_stats_top_agents(db, task_filter)
-
-        # Common failure reasons
-        common_failure_reasons = _get_mission_stats_failures(db, task_filter)
-
-        return MissionStatsResponse(
-            total_missions=total_missions,
-            success_rate=success_rate,
-            avg_duration_minutes=avg_duration_minutes,
-            avg_tokens_used=avg_tokens_used,
-            avg_tasks_per_mission=avg_tasks_per_mission,
-            top_agents=top_agents,
-            common_failure_reasons=common_failure_reasons,
-            period=period,
-        )
-
+        return MissionStatsResponse(**mission_stats(db, ctx.workspace_id, period))
     except HTTPException:
         raise
     except Exception as exc:
         logger.error("Failed to get mission stats: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-def _list_archived_missions_item(a: OrchestrationArchive) -> dict:
-    """Summary row for one archived mission."""
-    return {
-        "id": str(a.id),
-        "original_run_id": str(a.original_run_id),
-        "goal": a.goal,
-        "state": a.state,
-        "created_by": a.created_by,
-        "created_at": a.created_at.isoformat() if a.created_at else None,
-        "completed_at": a.completed_at.isoformat() if a.completed_at else None,
-        "archived_at": a.archived_at.isoformat() if a.archived_at else None,
-        "task_count": len(a.archive_data.get("tasks", [])) if a.archive_data else 0,
-        "tokens_used": (
-            a.archive_data.get("run", {}).get("tokens_used", 0)
-            if a.archive_data
-            else 0
-        ),
-    }
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
 
 
 @router.get("/archive")
@@ -867,49 +664,18 @@ def list_archived_missions(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List archived missions for the current workspace, with optional search and state filter."""
+    """List archived missions for the current workspace, with optional search and state filter
+    (services/mission_archive_reads.py)."""
+    from services.mission_archive_reads import list_archived
+
     try:
-        query = db.query(OrchestrationArchive).filter(
-            OrchestrationArchive.workspace_id == ctx.workspace_id,
-        )
-
-        if state:
-            try:
-                RunState(state)
-            except ValueError:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Invalid state: '{state}'. Valid terminal states: completed, failed, cancelled",
-                )
-            query = query.filter(OrchestrationArchive.state == state)
-
-        if search:
-            query = query.filter(
-                OrchestrationArchive.goal.ilike(f"%{search}%"),
-            )
-
-        total = query.count()
-
-        archives = (
-            query
-            .order_by(OrchestrationArchive.archived_at.desc())
-            .offset(offset)
-            .limit(limit)
-            .all()
-        )
-
-        return {
-            "archives": [_list_archived_missions_item(a) for a in archives],
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-        }
-
-    except HTTPException:
-        raise
+        found = list_archived(db, ctx.workspace_id, search, state, limit, offset)
     except Exception as exc:
         logger.error("Failed to list archived missions: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
+    if not found["success"]:
+        raise HTTPException(status_code=found["status"], detail=found["error"])
+    return {key: value for key, value in found.items() if key != "success"}
 
 
 @router.get("/archive/{archive_id}")
@@ -918,38 +684,17 @@ def get_archived_mission(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Get full archived mission detail including the complete snapshot."""
+    """Get full archived mission detail including the complete snapshot (services/mission_archive_reads.py)."""
+    from services.mission_archive_reads import get_archived
+
     try:
-        archive = (
-            db.query(OrchestrationArchive)
-            .filter(
-                and_(
-                    OrchestrationArchive.id == archive_id,
-                    OrchestrationArchive.workspace_id == ctx.workspace_id,
-                )
-            )
-            .first()
-        )
-        if archive is None:
-            raise HTTPException(status_code=404, detail="Archived mission not found")
-
-        return {
-            "id": str(archive.id),
-            "original_run_id": str(archive.original_run_id),
-            "goal": archive.goal,
-            "state": archive.state,
-            "created_by": archive.created_by,
-            "created_at": archive.created_at.isoformat() if archive.created_at else None,
-            "completed_at": archive.completed_at.isoformat() if archive.completed_at else None,
-            "archived_at": archive.archived_at.isoformat() if archive.archived_at else None,
-            "archive_data": archive.archive_data,
-        }
-
-    except HTTPException:
-        raise
+        found = get_archived(db, ctx.workspace_id, archive_id)
     except Exception as exc:
         logger.error("Failed to get archived mission %s: %s", archive_id, exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
+    if not found["success"]:
+        raise HTTPException(status_code=found["status"], detail=found["error"])
+    return {key: value for key, value in found.items() if key != "success"}
 
 
 # ---------------------------------------------------------------------------
@@ -1117,47 +862,17 @@ def get_mission_events(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Paginated events for a mission run, optionally filtered by event_type."""
+    """Paginated events for a mission run, optionally filtered by event_type (services/mission_events.py)."""
+    from services.mission_events import mission_events
+
     try:
-        # Validate mission belongs to workspace
-        _get_run_for_workspace(db, mission_id, ctx.workspace_id)
-
-        query = db.query(OrchestrationEvent).filter(
-            OrchestrationEvent.run_id == mission_id,
-        )
-
-        if event_type:
-            # Validate event_type value
-            valid_types = {e.value for e in EventType}
-            if event_type not in valid_types:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Invalid event_type: '{event_type}'. Valid types: {sorted(valid_types)}",
-                )
-            query = query.filter(OrchestrationEvent.event_type == event_type)
-
-        total = query.count()
-
-        events = (
-            query
-            .order_by(OrchestrationEvent.created_at.desc())
-            .offset(offset)
-            .limit(limit)
-            .all()
-        )
-
-        return PaginatedEventsResponse(
-            events=[_event_to_response(e) for e in events],
-            total=total,
-            limit=limit,
-            offset=offset,
-        )
-
-    except HTTPException:
-        raise
+        found = mission_events(db, ctx.workspace_id, mission_id, event_type, limit, offset)
     except Exception as exc:
         logger.error("Failed to get events for mission %s: %s", mission_id, exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
+    if not found["success"]:
+        raise HTTPException(status_code=found["status"], detail=found["error"])
+    return PaginatedEventsResponse(**{key: value for key, value in found.items() if key != "success"})
 
 
 @router.get("/{mission_id}/cost")
@@ -1166,49 +881,17 @@ def get_mission_cost(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Token usage breakdown and estimated cost for a mission."""
+    """Token usage breakdown and estimated cost for a mission (services/mission_cost.py)."""
+    from services.mission_cost import mission_cost
+
     try:
         run = _get_run_for_workspace(db, mission_id, ctx.workspace_id)
-
-        tasks = (
-            db.query(OrchestrationTask)
-            .filter(OrchestrationTask.run_id == run.id)
-            .order_by(OrchestrationTask.sequence_number)
-            .all()
-        )
-
-        task_breakdowns = [
-            TaskCostBreakdown(
-                task_id=str(t.id),
-                title=t.title,
-                tokens_used=t.tokens_used or 0,
-            )
-            for t in tasks
-        ]
-
-        total_tokens = sum(tb.tokens_used for tb in task_breakdowns)
-        # PRD-192 S3 (F059 finish): priced through modules.policy.pricing — the
-        # ONE pricing source. A mission's tasks span models, so the read-out
-        # uses pricing's documented flat last-resort rate (same number the
-        # ceiling/admission math uses; llm_usage stays the ledger of record).
-        from modules.policy import pricing as _pricing
-
-        cost_rate = _pricing.flat_rate_per_1k()
-        estimated_cost = _pricing.price_total_tokens_usd(db, None, total_tokens)
-
-        return MissionCostResponse(
-            mission_id=str(run.id),
-            total_tokens=total_tokens,
-            estimated_cost=estimated_cost,
-            cost_per_1k_tokens=cost_rate,
-            tasks=task_breakdowns,
-        )
-
+        return MissionCostResponse(**mission_cost(db, run))
     except HTTPException:
         raise
     except Exception as exc:
         logger.error("Failed to get cost for mission %s: %s", mission_id, exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
 
 
 class MissionFieldQueryRequest(BaseModel):
@@ -1963,41 +1646,22 @@ def delete_mission(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Delete a mission. Only allowed for terminal-state missions."""
+    """Delete a mission. Only allowed for terminal-state missions (services/mission_delete.py)."""
+    from services.mission_delete import delete_finished_mission
+
     try:
-        run = _get_run_for_workspace(db, mission_id, ctx.workspace_id)
-
-        if RunState(run.state) not in TERMINAL_RUN_STATES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Cannot delete mission in state '{run.state}'. Cancel it first.",
-            )
-
-        # Clean up linked board tasks
-        db.query(BoardTask).filter(
-            BoardTask.orchestration_run_id == run.id,
-        ).delete(synchronize_session="fetch")
-        db.query(BoardTask).filter(
-            BoardTask.orchestration_task_id.in_(
-                db.query(OrchestrationTask.id).filter(
-                    OrchestrationTask.run_id == run.id
-                )
-            ),
-        ).delete(synchronize_session="fetch")
-
-        # Delete run (cascades to tasks, events, dependencies, archives)
-        db.delete(run)
+        deleted = delete_finished_mission(db, ctx.workspace_id, mission_id)
+        if not deleted["success"]:
+            raise HTTPException(status_code=deleted["status"], detail=deleted["error"])
         db.commit()
-
         logger.info("Deleted mission %s by user %s", mission_id, ctx.user.id)
         return None
-
     except HTTPException:
         raise
     except Exception as exc:
         db.rollback()
         logger.error("Failed to delete mission %s: %s", mission_id, exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
 
 
 # ---------------------------------------------------------------------------
