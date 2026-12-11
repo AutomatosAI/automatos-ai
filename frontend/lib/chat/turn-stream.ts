@@ -17,6 +17,7 @@
 import { apiClient } from '@/lib/api-client'
 import { withoutNarration } from '@/lib/chat/narration'
 import { parseChatLine, type ChatFrame } from '@/lib/chat/turn-frames'
+import type { PageContext } from '@/lib/page-context'
 
 export interface ChatTurnRequest {
   /** The conversation; null starts a new one, whose id arrives through onChatId. */
@@ -26,6 +27,8 @@ export interface ChatTurnRequest {
   readonly spokenMode: boolean
   /** The person's language and region (BCP 47, e.g. pt-BR): Auto replies in that variant. Left out when unknown. */
   readonly locale?: string | null
+  /** PRD-300: where the person is (lib/page-context.ts), as useChat sends it; left out when not given. */
+  readonly context?: PageContext
 }
 
 export interface ChatTurnHandlers {
@@ -34,6 +37,12 @@ export interface ChatTurnHandlers {
   readonly onText: (textSoFar: string) => void
   /** The answering agent's name, when the turn names it. */
   readonly onAgent: (name: string) => void
+  /** PRD-300: a progress line from inside a tool call, as it arrives. Optional: a spoken turn does not show them. */
+  readonly onProgress?: (text: string) => void
+  /** PRD-300: a line of narration (what Auto says it is doing), as it leaves the answer. */
+  readonly onNarration?: (text: string) => void
+  /** PRD-300: a tool's structured payload (a `tool-data` frame), as it arrives. */
+  readonly onToolData?: (data: Readonly<Record<string, unknown>>) => void
 }
 
 export type ChatTurnOutcome =
@@ -59,7 +68,7 @@ const LOG_PREFIX = '[chat-turn]'
 const FINISHED: ChatTurnOutcome = Object.freeze({ kind: 'finished' })
 const ABORTED: ChatTurnOutcome = Object.freeze({ kind: 'aborted' })
 
-/** The JSON body of POST /api/chat for one text turn, as useChat sends it, with spokenMode and locale when given. */
+/** The JSON body of POST /api/chat for one text turn, as useChat sends it, with spokenMode, locale and context. */
 export function chatTurnBody(request: ChatTurnRequest): Readonly<Record<string, unknown>> {
   return Object.freeze({
     id: request.chatId ?? '',
@@ -67,6 +76,7 @@ export function chatTurnBody(request: ChatTurnRequest): Readonly<Record<string, 
     selectedVisibilityType: 'private',
     ...(request.spokenMode ? { spokenMode: true } : {}),
     ...(request.locale ? { locale: request.locale } : {}),
+    ...(request.context ? { context: request.context } : {}),
   })
 }
 
@@ -75,6 +85,7 @@ function foldFrame(state: ReadState, frame: ChatFrame, handlers: ChatTurnHandler
     case 'text':
     case 'narration': {
       const answer = frame.kind === 'text' ? state.answer + frame.text : withoutNarration(state.answer, frame.text)
+      if (frame.kind === 'narration') handlers.onNarration?.(frame.text)
       handlers.onText(answer)
       return { ...state, answer }
     }
@@ -84,12 +95,16 @@ function foldFrame(state: ReadState, frame: ChatFrame, handlers: ChatTurnHandler
     case 'agent':
       handlers.onAgent(frame.name)
       return state
+    case 'progress':
+      handlers.onProgress?.(frame.text)
+      return state
+    case 'tool-data':
+      handlers.onToolData?.(frame.data)
+      return state
     case 'room-turn':
     case 'reasoning':
-    case 'progress':
-    case 'tool-data':
     case 'receipts':
-      // Spoken turns only read text, narration, chat-id, agent, and error frames.
+      // A turn sent outside React reads text, narration, progress, tool data, chat-id, agent and error frames.
       return state
     case 'error':
       return { ...state, errorMessage: frame.message }

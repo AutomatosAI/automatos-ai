@@ -34,8 +34,13 @@
  *
  * PRD-287 D12: the providers an assistant message asked the person to add a key for (its live `modelKeys`, else its
  * `model_key@1` parts) go to ThreadCards as the shared key card, one each, in order; none on a read-only chat.
+ *
+ * PRD-300 US-213: a dashboard Auto drafted in the turn (its live `dashboardDraft`) is offered under the reply as a card
+ * that opens it (components/dashboards/draft/draft-card.tsx: a manager's, while dashboards are on); none on a
+ * read-only chat.
  */
 import { useMemo } from 'react'
+import { DashboardDraftCard } from '@/components/dashboards/draft/draft-card'
 import { Message, type MessageProps } from './message'
 import { ReceiptsBlock } from './receipts-block'
 import { receiptsOf } from '@/lib/chat/receipts'
@@ -111,6 +116,9 @@ export function MessageWithReceipts(props: MessageProps) {
         connectApps={threadConnectApps(props)}
         modelKeys={threadModelKeys(props)}
       />
+      {props.message.dashboardDraft && !props.isReadonly && (
+        <DashboardDraftCard draft={props.message.dashboardDraft} chatId={props.chatId} />
+      )}
     </>
   )
 }

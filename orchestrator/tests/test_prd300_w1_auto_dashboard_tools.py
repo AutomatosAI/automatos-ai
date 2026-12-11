@@ -1,11 +1,12 @@
-"""PRD-300 Wave 1 (US-113): Auto's four dashboard tools, without a database.
+"""PRD-300 Wave 1 (US-113): Auto's dashboard tools, without a database (Wave 2's draft tool, US-206, joins the
+lists; its own tests are in test_prd300_w2_draft_tool.py).
 
 * Each is registered with its level, ``admin_only`` and confirmation; the save tool is a manager's write that asks
   first, is refused on a how-to question and is refused in a room; every tool has a handler, is driver-aware and
-  is in exactly one room class. Every parameter has a description, and the descriptions say the order of the
+  is in exactly one room class; so is the draft, a manager's tool that does not ask. Every parameter has a description, and the descriptions say the order of the
   calls and what a document is.
 * While ``DASHBOARDS_ENABLED`` is off no tool is offered and a call of any is refused with a sentence before the
-  service is called; on, all four are offered.
+  service is called; on, all five are offered.
 * The worked example passes ``checked_page(kind=DASHBOARD)`` and ``checked_feeds``, with a Stat, a Chart and a
   Table fed by one tool feed and one automatos feed; the guide carries the catalog document, the words, the rules
   and the example.
@@ -13,7 +14,7 @@
   sentence that says so, read as the driving person (a viewer with no person when nobody drives the call); the
   save tool makes a dashboard marked as made by Auto, or saves a version, commits once, and says whether it is
   shown or waits; a refusal of the service comes back as its sentence and nothing is committed.
-* With the real service: a viewer, an editor and a call made for nobody are refused by the three manager tools,
+* With the real service: a viewer, an editor and a call made for nobody are refused by the four manager tools,
   before the database is read.
 * The model cannot name the acting person.
 
@@ -43,8 +44,9 @@ SOURCES = "platform_list_dashboard_sources"
 TRY = "platform_try_dashboard_feed"
 READ = "platform_read_dashboard"
 SAVE = "platform_save_dashboard"
-TOOLS = (SOURCES, TRY, READ, SAVE)
-MANAGER_TOOLS = (SOURCES, TRY, SAVE)
+DRAFT = "platform_draft_dashboard"
+TOOLS = (SOURCES, TRY, READ, SAVE, DRAFT)
+MANAGER_TOOLS = (SOURCES, TRY, SAVE, DRAFT)
 WORKSPACE = uuid.UUID(int=11)
 DASHBOARD_ID = "6f1c0d2a-b4e8-4c57-a0d3-9b2f5e7a1c44"
 DOCUMENT = dashboard_guide.worked_example()
@@ -79,7 +81,7 @@ def _member(monkeypatch, role):
 
 @pytest.mark.parametrize("name, level, admin_only, asks", [
     (SOURCES, "read", False, False), (READ, "read", False, False),
-    (TRY, "write", False, False), (SAVE, "write", True, True)])
+    (TRY, "write", False, False), (SAVE, "write", True, True), (DRAFT, "write", False, False)])
 def test_each_tool_is_registered_with_its_level_and_flags(name, level, admin_only, asks):
     action = _definition(name)
     assert (action.permission_level, action.admin_only, action.requires_confirmation) == (level, admin_only, asks)
@@ -92,6 +94,8 @@ def test_the_required_parameters():
     assert _definition(TRY).parameters["required"] == ["feed"]
     assert _definition(SAVE).parameters["required"] == ["document"]
     assert _definition(SAVE).parameters["properties"]["document"]["type"] == "object"
+    assert _definition(DRAFT).parameters["required"] == ["document", "title"]
+    assert _definition(DRAFT).parameters["properties"]["document"]["type"] == "object"
 
 
 @pytest.mark.parametrize("name", TOOLS)
@@ -128,13 +132,14 @@ def test_every_tool_has_its_handler_and_is_driver_aware():
     assert PLATFORM_HANDLERS[TRY] is handlers.try_dashboard_feed_tool
     assert PLATFORM_HANDLERS[READ] is handlers.read_dashboard_tool
     assert PLATFORM_HANDLERS[SAVE] is handlers.save_dashboard_tool
+    assert PLATFORM_HANDLERS[DRAFT] is handlers.draft_dashboard_tool
     assert set(TOOLS) <= set(_DRIVER_AWARE_ACTIONS)
 
 
 def test_the_save_tool_is_refused_on_a_how_to_question():
     from modules.tools.discovery.question_turns import REFUSED_ON_A_QUESTION
 
-    assert SAVE in REFUSED_ON_A_QUESTION
+    assert SAVE in REFUSED_ON_A_QUESTION and DRAFT in REFUSED_ON_A_QUESTION
     assert not {SOURCES, TRY, READ} & REFUSED_ON_A_QUESTION
 
 
@@ -145,7 +150,7 @@ def test_each_tool_is_in_exactly_one_room_class(name):
 
 
 def test_in_a_room_the_save_is_refused_and_the_others_are_allowed():
-    assert SAVE in KEPT_FOR_LATER_RUNS
+    assert SAVE in KEPT_FOR_LATER_RUNS and DRAFT in KEPT_FOR_LATER_RUNS
     for name in (SOURCES, TRY, READ):
         assert ROOM_CLASSES["allowed"] >= {name}, name
 
@@ -166,13 +171,14 @@ def test_while_the_switch_is_off_no_tool_is_offered(monkeypatch):
     assert not set(TOOLS) & set(_enum())
 
 
-def test_while_the_switch_is_on_all_four_are_offered(switched_on):
+def test_while_the_switch_is_on_all_five_are_offered(switched_on):
     assert all(_definition(name).is_available() for name in TOOLS)
     assert set(TOOLS) <= set(_enum())
 
 
 @pytest.mark.parametrize("handler", [sources.list_dashboard_sources_tool, handlers.try_dashboard_feed_tool,
-                                     handlers.read_dashboard_tool, handlers.save_dashboard_tool])
+                                     handlers.read_dashboard_tool, handlers.save_dashboard_tool,
+                                     handlers.draft_dashboard_tool])
 def test_while_the_switch_is_off_a_call_is_refused_with_a_sentence(monkeypatch, handler):
     monkeypatch.setattr(config, "DASHBOARDS_ENABLED", False)
     monkeypatch.setattr(handlers, "role_of_user", lambda *a: pytest.fail("nothing may be read"))
@@ -354,7 +360,7 @@ def _manager_call(name):
                        "shape": {"kind": "value", "field": "/total_tasks"}},
               "document": DOCUMENT, "title": "Orders", "app": "SHOP"}
     handler = {SOURCES: sources.list_dashboard_sources_tool, TRY: handlers.try_dashboard_feed_tool,
-               SAVE: handlers.save_dashboard_tool}[name]
+               SAVE: handlers.save_dashboard_tool, DRAFT: handlers.draft_dashboard_tool}[name]
     return handler, params
 
 

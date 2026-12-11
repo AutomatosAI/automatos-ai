@@ -43,6 +43,25 @@
       ]
     },
     {
+      "key": "dashboards",
+      "route": "/dashboards",
+      "title": "Dashboards",
+      "purpose": "Pages of live figures from the workspace's apps, agents and board: open one, or ask Auto to draft, change or save one.",
+      "entities": ["dashboards", "dashboard_feed_values", "page_documents"],
+      "tabs": [],
+      "actions": [
+        "platform_read_dashboard",
+        "platform_list_dashboard_sources",
+        "platform_try_dashboard_feed",
+        "platform_draft_dashboard",
+        "platform_save_dashboard"
+      ],
+      "quick_prompts": [
+        {"text": "What dashboards do we have?"},
+        {"text": "Draft me a dashboard of this week's work", "admin_only": true}
+      ]
+    },
+    {
       "key": "missions",
       "route": "/missions",
       "title": "Missions",

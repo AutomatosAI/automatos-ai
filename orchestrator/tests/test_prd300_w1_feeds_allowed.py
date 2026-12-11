@@ -251,7 +251,7 @@ def test_an_unknown_read_is_refused_naming_the_reads(db, ws):
     assert _problem(db, ws, f.automatos_feed("board.statz")) == (
         "failed", "The feed 'board' names the read \"board.statz\", which is not one of core's reads: use one of "
                   "activity.stats, board.stats, needs_you, schedule, agent_reports, cost.tracker, "
-                  "agent.performance or playbook.metrics.")
+                  "agent.performance, playbook.metrics or deliverables.recent.")
 
 
 def test_a_parameter_the_read_does_not_take_is_refused(db, ws):

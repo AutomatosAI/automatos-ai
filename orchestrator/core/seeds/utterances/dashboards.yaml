@@ -19,7 +19,8 @@
 #                  legacy recipe->playbook remap)
 #     authored   — written for this corpus (colloquial / terse / verbose /
 #                  register variants: dashboard·board of figures·view,
-#                  figure·number·stat, feed·source, try·test·check)
+#                  figure·number·stat, feed·source, try·test·check,
+#                  draft·sketch·mock up·preview)
 #
 # Regenerate/lint:  cd orchestrator && python -m scripts.generate_utterance_corpus
 # super_admin_only actions are EXCLUDED (fail-closed, read from the registry flag).
@@ -148,5 +149,36 @@ actions:
     source: authored
   - text: add a figure for open invoices to our dashboard
     source: authored
+  - text: save the dashboard once i say yes
+    source: authored
+  platform_draft_dashboard:
+  - text: draft me a dashboard of this week's orders
+    source: example
+  - text: sketch a page of our open tickets for me to look at
+    source: example
   - text: draft a dashboard for the ops review
+    source: authored
+  - text: show me a draft of the sales dashboard before we save
+    source: authored
+  - text: let me see the dashboard with real numbers first
+    source: authored
+  - text: put together a draft view of our weekly figures
+    source: authored
+  - text: mock up a dashboard of open invoices
+    source: authored
+  - text: draft dashboard, signups per day
+    source: authored
+  - text: show the new tiles on my screen so i can check them
+    source: authored
+  - text: compose a dashboard and let me look before saving
+    source: authored
+  - text: a quick draft of the support queue figures
+    source: authored
+  - text: lay out a page of this month's revenue for me
+    source: authored
+  - text: draft the changes to the ops dashboard
+    source: authored
+  - text: preview the whole dashboard with its numbers
+    source: authored
+  - text: give me a first cut of a team dashboard
     source: authored

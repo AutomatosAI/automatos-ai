@@ -35,8 +35,10 @@ from services.dashboards import access, audit, history, records, versions
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_dashboards as d
 
-ANSWER_KEYS = ["dashboard", "can_change", "needs_approval", "waiting", "document", "catalogue"]
-RECORD_KEYS = ["id", "title", "described_as", "audience", "made_by_auto", "created_at", "updated_at"]
+# PRD-300 W2 (US-201): a read answers can_approve, and the record names who made and last changed it.
+ANSWER_KEYS = ["dashboard", "can_change", "needs_approval", "can_approve", "waiting", "document", "catalogue"]
+RECORD_KEYS = ["id", "title", "described_as", "audience", "made_by_auto", "created_at", "updated_at",
+               "created_by_name", "updated_by_name"]
 BOARD = {"board": d.board_feed()}
 
 
@@ -147,7 +149,8 @@ def test_a_refused_document_makes_nothing(db, ws, manager):
 
 
 def test_a_body_with_a_key_it_does_not_take_is_refused(manager):
-    answer = manager.post(d.DASHBOARDS, json={"title": d.TITLE, "document": d.document(), "made_by_auto": True})
+    # PRD-300 W2 (US-201): the body takes made_by_auto now, so a key it never takes stands in.
+    answer = manager.post(d.DASHBOARDS, json={"title": d.TITLE, "document": d.document(), "made_by_hand": True})
     assert answer.status_code == 422
 
 
@@ -160,7 +163,7 @@ def test_the_list_holds_what_the_caller_may_open_newest_change_first(db, ws, man
 
     listed = manager.get(d.DASHBOARDS).json()["dashboards"]
     assert [item["id"] for item in listed] == [for_everyone, for_managers]
-    assert set(listed[0]) == set(RECORD_KEYS) | {"shown", "waiting"}
+    assert set(listed[0]) == set(RECORD_KEYS) | {"shown", "waiting", "can_approve"}
     assert (listed[0]["shown"], listed[0]["waiting"]) == (True, False)
 
     assert manager.patch(d.url(for_managers), json={"title": "Managers only"}).status_code == 200
