@@ -272,7 +272,7 @@ export function AgentGridCard({ agent, iconMappings, isAdmin, admin, installStat
                 <h3 className="font-semibold text-foreground line-clamp-1">{agent.name}</h3>
                 {isAdmin && !agent.is_approved && <PendingBadge />}
               </div>
-              <p className="text-xs text-muted-foreground">by {agent.creator_name}</p>
+              <p className="text-xs text-muted-foreground">by {agent.creator_name || 'Unknown'}</p>
             </div>
           </div>
           {isAdmin && <AgentCardAdminMenu agent={agent} admin={admin} />}

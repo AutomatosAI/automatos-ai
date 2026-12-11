@@ -28,6 +28,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.core import Agent, Skill, User as UserModel, WorkflowTemplate as WorkflowRecipe
 from api.agent_session_tools import with_session_tool_gaps  # PRD-256 F430
+from api.marketplace_listing_fields import card_schedule_config, creator_display_name
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,7 @@ class MarketplaceItemOut(BaseModel):
     type: str  # 'agent', 'recipe', 'skill', 'llm', 'tool'
     name: str
     description: str
-    creator_name: str
+    creator_name: Optional[str] = None  # a display name, never an email address
     icon: Optional[str] = None
     category: Optional[str] = None
     tags: List[str] = Field(default_factory=list)
@@ -150,12 +151,7 @@ class UpdateInfo(BaseModel):
 
 def _list_items_agent_out(db, agent):
     """Build the marketplace card for one agent."""
-    # Get creator name
-    creator_name = agent.created_by or "Unknown"
-    if agent.original_creator_id:
-        creator = db.query(UserModel).filter(UserModel.id == agent.original_creator_id).first()
-        if creator:
-            creator_name = creator.name or creator.email or f"User {creator.id}"
+    creator_name = creator_display_name(db, agent.original_creator_id, fallback=agent.created_by)
 
     # Get tool names and icons for the card
     tool_names = []
@@ -202,12 +198,7 @@ def _list_items_agent_out(db, agent):
 
 def _list_items_recipe_out(db, recipe):
     """Build the marketplace card for one recipe."""
-    # Get creator name
-    creator_name = "Unknown"
-    if recipe.original_creator_id:
-        creator = db.query(UserModel).filter(UserModel.id == recipe.original_creator_id).first()
-        if creator:
-            creator_name = creator.email or f"User {creator.id}"
+    creator_name = creator_display_name(db, recipe.original_creator_id)
 
     return MarketplaceItemOut(
         id=recipe.id,
@@ -227,7 +218,7 @@ def _list_items_recipe_out(db, recipe):
         inputs=recipe.inputs,
         outputs=recipe.outputs,
         execution_config=recipe.execution_config,
-        schedule_config=recipe.schedule_config,
+        schedule_config=card_schedule_config(recipe.schedule_config),  # no trigger address
         metadata={
             'required_tools': recipe.required_tools or [],
             'recommended_agents': recipe.recommended_agents or [],
@@ -442,12 +433,7 @@ def get_item(
 
 def _build_agent_detail(agent: Agent, db: Session) -> MarketplaceItemDetail:
     """Build a MarketplaceItemDetail from an Agent model."""
-    # Get creator name
-    creator_name = agent.created_by or "Unknown"
-    if agent.original_creator_id:
-        creator = db.query(UserModel).filter(UserModel.id == agent.original_creator_id).first()
-        if creator:
-            creator_name = creator.name or creator.email or f"User {creator.id}"
+    creator_name = creator_display_name(db, agent.original_creator_id, fallback=agent.created_by)
 
     # Build dependencies info
     dependencies: Dict[str, Any] = {}
@@ -517,12 +503,7 @@ def _build_agent_detail(agent: Agent, db: Session) -> MarketplaceItemDetail:
 
 def _build_recipe_detail(recipe: WorkflowRecipe, db: Session) -> MarketplaceItemDetail:
     """Build a MarketplaceItemDetail from a WorkflowRecipe model."""
-    # Get creator name
-    creator_name = "Unknown"
-    if recipe.original_creator_id:
-        creator = db.query(UserModel).filter(UserModel.id == recipe.original_creator_id).first()
-        if creator:
-            creator_name = creator.email or f"User {creator.id}"
+    creator_name = creator_display_name(db, recipe.original_creator_id)
 
     return MarketplaceItemDetail(
         id=recipe.id,
@@ -694,12 +675,7 @@ def get_featured(
 
         items = []
         for agent in agents:
-            # Get creator name
-            creator_name = "Unknown"
-            if agent.original_creator_id:
-                creator = db.query(UserModel).filter(UserModel.id == agent.original_creator_id).first()
-                if creator:
-                    creator_name = creator.email or f"User {creator.id}"
+            creator_name = creator_display_name(db, agent.original_creator_id)
 
             items.append(MarketplaceItemOut(
                 id=agent.id,
