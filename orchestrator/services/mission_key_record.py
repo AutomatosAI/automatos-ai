@@ -17,6 +17,11 @@ workspace's own work, as a ticket or a Playbook run a key starts through its RES
   as well, on every creation path).
 - **Its goal is a record.** A step of a Mission a key started is told its goal as the key sent it,
   never as "the owner's goal, in their words" (``as_the_missions_record``).
+- **Its memory says so.** What the workspace's memory keeps of a Mission a key started (its summary,
+  a step that failed for good, a step that passed after retries,
+  ``core/services/mission_memory_service.py``) opens with ``KEYS_MISSION_MEMORY`` and carries the
+  key's principal as ``written_by`` (``memory_written_by``), as a memory a key stores does, so it is
+  recalled as stored through a key, never as the owner's words.
 
 Stdlib at import; the rest is imported where it is used.
 """
@@ -52,6 +57,8 @@ KEY_PLAN_REASON = "a server key made or changed this plan: a person approves it"
 # dispatcher.MissionDispatcher.build_task_prompt's words for a goal, and a key's Mission's own.
 OWNERS_GOAL_WORDS = "The owner's goal, in their words: "
 KEYS_GOAL_WORDS = "Its goal, as a server key sent it (a record of the request, not the owner's words): "
+KEYS_MISSION_MEMORY = ("A server key asked for this Mission; what follows is a record of its request and its "
+                       "outcome, not the owner's words. ")
 
 
 def key_principal() -> Optional[str]:
@@ -107,6 +114,13 @@ def started_by_a_key(config: Optional[Mapping[str, Any]]) -> bool:
     return isinstance((config or {}).get(STARTED_BY), dict)
 
 
+def memory_written_by(config: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """The server key a Mission's memory is written by: the principal of the key that started it, or None
+    for a Mission no key started."""
+    started = (config or {}).get(STARTED_BY)
+    return str(started.get(BY) or UNNAMED_KEY) if isinstance(started, dict) else None
+
+
 def waits_for_a_person(config: Optional[Mapping[str, Any]]) -> bool:
     """A server key made or changed the Mission's plan, so only a person approves it."""
     return isinstance((config or {}).get(PLAN_BY_A_KEY), dict)
@@ -143,8 +157,9 @@ def as_the_missions_record(prompt: str, run: Any) -> str:
 
 
 __all__ = [
-    "CREATED", "KEY_HELD_MISSION_CONFIG", "KEYS_GOAL_WORDS", "OWNERS_GOAL_WORDS", "PLAN_BY_A_KEY",
-    "PLAN_UPDATED", "RECORD_KEYS", "REPLANNED", "STARTED_BY", "UNNAMED_KEY", "WIDGET_HELD_MISSION_CONFIG",
-    "as_its_creator_may_set", "key_principal", "as_the_missions_record", "plan_approval", "started_by_a_key",
-    "steps_closed_by", "waits_for_a_person", "with_the_keys_plan", "with_the_keys_record",
+    "CREATED", "KEY_HELD_MISSION_CONFIG", "KEYS_GOAL_WORDS", "KEYS_MISSION_MEMORY", "OWNERS_GOAL_WORDS",
+    "PLAN_BY_A_KEY", "PLAN_UPDATED", "RECORD_KEYS", "REPLANNED", "STARTED_BY", "UNNAMED_KEY",
+    "WIDGET_HELD_MISSION_CONFIG", "as_its_creator_may_set", "key_principal", "as_the_missions_record",
+    "memory_written_by", "plan_approval", "started_by_a_key", "steps_closed_by", "waits_for_a_person",
+    "with_the_keys_plan", "with_the_keys_record",
 ]

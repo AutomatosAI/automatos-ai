@@ -11,6 +11,7 @@ Through POST /api/v1/mcp, with real keys:
 - a step edit holds only the keys a key's edit may hold (a pin of an agent never), and whatever the handler
   changes in the plan makes it the key's;
 - a plan edit or a replan never takes a paused Mission out of its wait for a person;
+- what the workspace's memory keeps of a key's Mission says a key asked for it;
 - a key is told a plain sentence when a Mission tool fails, never what failed;
 - staffing is never a key's to set on a replan;
 - another workspace's Mission answers as not found and is never changed;
@@ -21,6 +22,8 @@ How a key starts a Mission is in tests/test_prd299_w2_key_writes_missions.py.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -39,7 +42,7 @@ from modules.tools.discovery.mission_key_writes import (
     STEP_WAITS,
     WAITS_AGAIN,
 )
-from services.mission_key_record import PLAN_BY_A_KEY
+from services.mission_key_record import KEYS_MISSION_MEMORY, PLAN_BY_A_KEY, STARTED_BY
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_text
 from tests.helpers_prd299_w2_missions import (
     TABLES,
@@ -289,6 +292,63 @@ def test_a_key_never_takes_a_paused_mission_out_of_its_wait_for_a_person(desk, n
     assert mission.state == "paused" and PLAN_BY_A_KEY not in mission.config
     assert steps_of(desk["new_session"], run) == [(title, state) for title, state, _ in steps]
     assert desk["planner"] == []
+
+
+def _memory_stand_in(monkeypatch):
+    """The workspace's memory store, which CI does not have: what the Mission memory service hands it."""
+    import core.services.mission_memory_service as memory
+
+    store = NS(store_long_term_messages=AsyncMock(return_value={}), store_short_term=AsyncMock(return_value="l2"))
+    monkeypatch.setattr(memory, "get_unified_memory_service", lambda: store)
+    return store
+
+
+def test_a_keys_mission_is_remembered_as_a_keys_request_and_a_persons_as_before(desk, monkeypatch):
+    from services.coordinator_service import _store_mission_memory_safe
+
+    store = _memory_stand_in(monkeypatch)
+    keys = _seed(desk, "completed", DONE_AND_NEXT, card_seq=101,
+                 config={STARTED_BY: {"kind": "api_key", "id": desk["principal"]}})
+    persons = _seed(desk, "completed", DONE_AND_NEXT, card_seq=102)
+    s = desk["new_session"]()
+    try:
+        for run in (keys, persons):  # as a Mission's completion stores it
+            asyncio.run(_store_mission_memory_safe(s, UUID(run), outcome="completed"))
+    finally:
+        s.close()
+    keys_l3, persons_l3 = [call.kwargs for call in store.store_long_term_messages.call_args_list]
+    keys_l2, persons_l2 = [call.kwargs for call in store.store_short_term.call_args_list]
+    assert keys_l3["metadata"]["written_by"] == keys_l2["metadata"]["written_by"] == desk["principal"]
+    assert keys_l3["messages"][0]["content"].startswith(f"{KEYS_MISSION_MEMORY}Mission: Hire the new head chef")
+    assert keys_l2["content"].startswith(f"{KEYS_MISSION_MEMORY}Mission completed: ")
+    assert "written_by" not in persons_l3["metadata"] and "written_by" not in persons_l2["metadata"]
+    assert persons_l3["messages"][0]["content"].startswith("Mission: Hire the new head chef")
+    assert persons_l2["content"].startswith("Mission completed: ")
+
+
+def test_a_failed_or_retried_step_of_a_keys_mission_is_remembered_as_a_keys_request(desk, monkeypatch):
+    from core.models.orchestration import OrchestrationTask
+    from core.services.mission_memory_service import MissionMemoryService
+
+    store = _memory_stand_in(monkeypatch)
+    run = _seed(desk, "failed", FAILED_AT_TWO, config={STARTED_BY: {"kind": "api_key", "id": desk["principal"]}})
+    s = desk["new_session"]()
+    try:
+        step = s.query(OrchestrationTask).filter(OrchestrationTask.run_id == UUID(run),
+                                                 OrchestrationTask.state == "failed").one()
+        step.attempt_number = 1
+        asyncio.run(MissionMemoryService(db=s).store_task_failure(task=step))
+        asyncio.run(MissionMemoryService(db=s).store_retry_recovery(task=step))
+    finally:
+        s.rollback()
+        s.close()
+    long_term = store.store_long_term_messages.call_args.kwargs
+    short_term = [call.kwargs for call in store.store_short_term.call_args_list]
+    assert long_term["metadata"]["written_by"] == desk["principal"]
+    assert long_term["messages"][0]["content"].startswith(f"{KEYS_MISSION_MEMORY}Task failed: ")
+    assert len(short_term) == 2
+    assert all(kept["metadata"]["written_by"] == desk["principal"] and kept["content"].startswith(KEYS_MISSION_MEMORY)
+               for kept in short_term)
 
 
 def test_a_key_is_told_a_plain_sentence_when_a_mission_tool_fails(desk, monkeypatch):
