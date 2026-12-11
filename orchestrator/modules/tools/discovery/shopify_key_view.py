@@ -15,6 +15,12 @@ the download, the graph import), kept as raised, so it may carry a store's addre
 key reads ``SYNC_FAILED`` in its place. When the tool itself cannot read the block, a key reads
 ``STATUS_UNAVAILABLE`` and the detail stays in the log.
 
+With ``sync`` set to ``orders`` the tool answers the ``orders_sync`` block the orders sync stores
+(``api.shopify._orders_sync_impl``) instead. A key reads its state, its counts (the objects read, the window in
+days, the support threshold, the frequently-bought-together edges added and the stale ones removed, the orders
+analysed, and the check of those edges) and its times; not the bulk operation id or the file's size, and a
+failed sync's text reads as ``ORDERS_SYNC_FAILED`` (``ORDERS_STATUS_UNAVAILABLE`` when the block cannot be read).
+
 Any other turn reads the block, and a failure, exactly as before. Pure: a new dict, built from the one given.
 """
 from __future__ import annotations
@@ -31,6 +37,17 @@ INTEGRITY_FIELD = "fbt_integrity"
 INTEGRITY_FIELDS = ("reported", "present", "drift", "ok")
 SYNC_FAILED = "The last catalog sync failed. Its reason is not given to a server key."
 STATUS_UNAVAILABLE = "The catalog sync's status could not be read."
+# The two syncs a call names (``sync``): the catalog's (the default) and the orders'.
+CATALOG, ORDERS = "catalog", "orders"
+SYNCS = (CATALOG, ORDERS)
+ORDERS_COUNT_FIELDS = ("object_count", "days", "min_support", "fbt_edges_added", "stale_fbt_removed",
+                       "total_orders_analysed")
+ORDERS_SYNC_FAILED = "The last orders sync failed. Its reason is not given to a server key."
+ORDERS_STATUS_UNAVAILABLE = "The orders sync's status could not be read."
+# What a key reads of each sync: its counts, and the sentences for its failed run and an unread block.
+_COUNTS = {CATALOG: COUNT_FIELDS, ORDERS: ORDERS_COUNT_FIELDS}
+_FAILED = {CATALOG: SYNC_FAILED, ORDERS: ORDERS_SYNC_FAILED}
+_UNREAD = {CATALOG: STATUS_UNAVAILABLE, ORDERS: ORDERS_STATUS_UNAVAILABLE}
 
 
 def _on_a_keys_turn() -> bool:
@@ -64,25 +81,27 @@ def _status_of(block: Mapping[str, Any]) -> Dict[str, Any]:
     return {STATUS_FIELD: status} if status in KNOWN_STATUSES else {}
 
 
-def sync_state_as_seen(state: Mapping[str, Any]) -> Dict[str, Any]:
-    """``state`` (the stored ``product_sync`` block) as this turn reads it: on a server key's turn its state,
-    counts and times, with ``SYNC_FAILED`` for a failed sync's text (see the module); on any other turn as it is."""
+def sync_state_as_seen(state: Mapping[str, Any], sync: str = CATALOG) -> Dict[str, Any]:
+    """``state`` (the stored ``product_sync`` block, or ``orders_sync`` when ``sync`` is ``orders``) as this turn
+    reads it: on a server key's turn its state, counts and times, with the sync's own fixed sentence for a failed
+    run's text (see the module); on any other turn as it is."""
     if not _on_a_keys_turn():
         return dict(state)
     integrity = _integrity_of(state.get(INTEGRITY_FIELD))
     failed = state.get(STATUS_FIELD) == ERROR_STATUS or ERROR_FIELD in state
     return {
         **_status_of(state),
-        **_numbers_of(state, COUNT_FIELDS + TIME_FIELDS),
+        **_numbers_of(state, _COUNTS.get(sync, COUNT_FIELDS) + TIME_FIELDS),
         **({INTEGRITY_FIELD: integrity} if integrity is not None else {}),
-        **({ERROR_FIELD: SYNC_FAILED} if failed else {}),
+        **({ERROR_FIELD: _FAILED.get(sync, SYNC_FAILED)} if failed else {}),
     }
 
 
-def failure_as_seen(detail: str) -> str:
-    """What the tool's own failure answers: on a server key's turn ``STATUS_UNAVAILABLE`` (the caller logs the
-    detail); on any other turn ``detail``, as before."""
-    return STATUS_UNAVAILABLE if _on_a_keys_turn() else detail
+def failure_as_seen(detail: str, sync: str = CATALOG) -> str:
+    """What the tool's own failure answers: on a server key's turn the sync's ``..._UNAVAILABLE`` sentence (the
+    caller logs the detail); on any other turn ``detail``, as before."""
+    return _UNREAD.get(sync, STATUS_UNAVAILABLE) if _on_a_keys_turn() else detail
 
 
-__all__ = ["SYNC_FAILED", "STATUS_UNAVAILABLE", "failure_as_seen", "sync_state_as_seen"]
+__all__ = ["CATALOG", "ORDERS", "ORDERS_COUNT_FIELDS", "ORDERS_STATUS_UNAVAILABLE", "ORDERS_SYNC_FAILED", "SYNCS",
+           "SYNC_FAILED", "STATUS_UNAVAILABLE", "failure_as_seen", "sync_state_as_seen"]
