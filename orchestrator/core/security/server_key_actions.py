@@ -49,6 +49,13 @@ KEEPS_ITS_SCOPE: Mapping[str, str] = MappingProxyType({
     "platform_execute_playbook": "playbooks:execute",
 })
 
+# PRD-299 section 5.2: a category whose own name is already a scope's word with another meaning takes a word
+# of its own. reports:write reports an agent's reply in the key's own chats (PRD-274), so the reports
+# category, which is the reports agents file, is agent_reports: a key holding reports:write gains nothing here.
+ITS_OWN_WORD: Mapping[str, str] = MappingProxyType({
+    "reports": "agent_reports",
+})
+
 # The scope that will allow each action a key may one day be offered, by category.
 SCOPE_OF: Mapping[str, str] = MappingProxyType({
     # agents
@@ -181,8 +188,8 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_update_playbook": "playbooks:write",
     "platform_update_playbook_step": "playbooks:write",
     # reports
-    "platform_browse_reports": "reports:read",
-    "platform_get_latest_report": "reports:read",
+    "platform_browse_reports": "agent_reports:read",  # ITS_OWN_WORD
+    "platform_get_latest_report": "agent_reports:read",  # ITS_OWN_WORD
     # scheduling
     "platform_get_schedule": "scheduling:read",
     "platform_list_scheduled_tasks": "scheduling:read",
@@ -539,7 +546,8 @@ OFFERED_TEAM = (
     "platform_list_members",
 )
 OFFERED_REPORTS = (
-    # The reports the workspace's agents filed, without their cost figures (those are analytics:read's).
+    # The reports the workspace's agents filed, without their cost figures (those are analytics:read's). The
+    # scope is agent_reports:read (ITS_OWN_WORD).
     "platform_browse_reports",
     "platform_get_latest_report",
 )
@@ -717,7 +725,7 @@ OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "web:read": OFFERED_WEB,
     "onboarding:read": OFFERED_ONBOARDING,
     "team:read": OFFERED_TEAM,
-    "reports:read": OFFERED_REPORTS,
+    "agent_reports:read": OFFERED_REPORTS,
     "workspace_files:read": OFFERED_WORKSPACE_FILES,
     "coding_sandbox:read": OFFERED_CODING_SANDBOX,
     "tasks:write": WRITES_TASKS,

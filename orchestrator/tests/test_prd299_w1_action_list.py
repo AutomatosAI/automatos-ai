@@ -19,6 +19,7 @@ import pytest
 
 from core.security.server_key_actions import (
     EXCLUDED,
+    ITS_OWN_WORD,
     KEEPS_ITS_SCOPE,
     OFFERED,
     OFFERED_BY_SCOPE,
@@ -77,14 +78,15 @@ def test_no_action_is_both_scoped_and_excluded():
 
 def test_each_scope_is_the_actions_own_category_and_level(actions):
     """D7: '<category>:read' for a read, '<category>:write' for anything else; an action a scope already
-    grants exactly keeps that scope (KEEPS_ITS_SCOPE, section 5.2)."""
+    grants exactly keeps that scope (KEEPS_ITS_SCOPE, section 5.2), and a category whose name is already
+    another scope's word takes its own (ITS_OWN_WORD, section 5.2)."""
     wrong = {}
     for name, scope in SCOPE_OF.items():
         action = actions.get(name)
         if action is None:
             continue  # reported by test_every_entry_names_a_registered_action
         suffix = READ_SUFFIX if action.permission_level == READ_LEVEL else WRITE_SUFFIX
-        expected = KEEPS_ITS_SCOPE.get(name, f"{action.category}{suffix}")
+        expected = KEEPS_ITS_SCOPE.get(name, f"{ITS_OWN_WORD.get(action.category, action.category)}{suffix}")
         if scope != expected:
             wrong[name] = (scope, expected)
     assert not wrong, f"scopes that are not the action's category and level (given, expected): {wrong}"
@@ -101,6 +103,18 @@ def test_the_one_action_that_keeps_its_scope_is_starting_a_playbooks_run(actions
         assert action.permission_level != READ_LEVEL
         assert scope in VALID_PERMISSIONS and not scope.endswith(READ_SUFFIX)
         assert scope.split(":", 1)[0] == action.category
+
+
+def test_the_one_category_with_a_word_of_its_own_is_the_agents_reports():
+    """Section 5.2: the words are a closed list. reports:write reports an agent's reply (PRD-274), so no
+    action of the reports category is under a scope that begins 'reports:', and a key holding reports:write
+    is offered none of them."""
+    from core.auth.scopes import REPORTS_WRITE, VALID_PERMISSIONS
+
+    assert dict(ITS_OWN_WORD) == {"reports": "agent_reports"}
+    assert not [scope for scope in OFFERED_BY_SCOPE if scope.startswith("reports:")]
+    assert "reports:read" not in VALID_PERMISSIONS and REPORTS_WRITE in VALID_PERMISSIONS
+    assert REPORTS_WRITE not in set(SCOPE_OF.values())
 
 
 def test_no_admin_or_super_admin_action_has_a_scope(actions):

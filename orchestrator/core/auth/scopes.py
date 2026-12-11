@@ -94,8 +94,8 @@ SKILLS_READ = "skills:read"
 CHANNELS_READ = "channels:read"
 SHOPIFY_READ = "shopify:read"
 # PRD-299 Wave 3, second part: the categories that needed a decision. Each opens only the actions
-# core/security/server_key_actions.py offers under it. reports:read reads the reports agents filed; it is
-# no part of reports:write above, which reports an agent's reply.
+# core/security/server_key_actions.py offers under it. agent_reports:read reads the reports agents filed: a
+# word of its own (PRD-299 section 5.2), because reports:write above reports an agent's reply.
 WEB_READ = "web:read"
 ONBOARDING_READ = "onboarding:read"
 ONBOARDING_WRITE = "onboarding:write"
@@ -104,7 +104,7 @@ TEAM_READ = "team:read"
 TEAM_WRITE = "team:write"
 NOTIFICATIONS_WRITE = "notifications:write"
 GOVERNANCE_WRITE = "governance:write"
-REPORTS_READ = "reports:read"
+AGENT_REPORTS_READ = "agent_reports:read"
 # The workspace's volume and its coding sandboxes: every action under these waits for a person on a key's
 # call, the reads included (server_key_actions.WAITS_FOR_A_PERSON).
 WORKSPACE_FILES_READ = "workspace_files:read"
@@ -171,7 +171,7 @@ VALID_PERMISSIONS: List[str] = [
     TEAM_WRITE,
     NOTIFICATIONS_WRITE,
     GOVERNANCE_WRITE,
-    REPORTS_READ,
+    AGENT_REPORTS_READ,
     WORKSPACE_FILES_READ,  # the volume and the sandboxes: every call waits for a person
     WORKSPACE_FILES_WRITE,
     WORKSPACE_EXEC_WRITE,

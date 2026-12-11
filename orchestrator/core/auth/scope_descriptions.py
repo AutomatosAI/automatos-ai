@@ -17,6 +17,7 @@ from types import MappingProxyType
 from typing import FrozenSet, Mapping
 
 from core.auth.scopes import (
+    AGENT_REPORTS_READ,
     AGENTS_CHAT,
     AGENTS_EXECUTE,
     AGENTS_READ,
@@ -51,7 +52,6 @@ from core.auth.scopes import (
     PLAYBOOKS_WRITE,
     RECORDS_READ,
     RECORDS_WRITE,
-    REPORTS_READ,
     REPORTS_WRITE,
     SCHEDULING_READ,
     SETTINGS_READ,
@@ -191,8 +191,8 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         True),
     GOVERNANCE_WRITE: ScopeWords(
         "Governance: Write", "Put a question to a person on a Task's card. It needs Tasks: Write as well.", True),
-    REPORTS_READ: ScopeWords(
-        "Reports: Read", "Read the reports the workspace's agents filed, without their cost figures.", False),
+    AGENT_REPORTS_READ: ScopeWords(
+        "Agent reports: Read", "Read the reports the workspace's agents filed, without their cost figures.", False),
     WORKSPACE_FILES_READ: ScopeWords(
         "Workspace files: Read",
         f"Ask to list, read or search the files on the workspace's volume. {EVERY_CALL_WAITS}", False),
