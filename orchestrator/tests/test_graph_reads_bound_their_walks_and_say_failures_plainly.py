@@ -4,7 +4,8 @@
   as whole numbers from 1 to a named maximum; one that is absent or not a number reads as the default.
 * A read that fails answers ``GRAPH_READ_FAILED``; the exception's own text goes to the log only.
 * An agent whose team cannot be looked up reads the graph as a room's turn reads it (``ROOM_SCOPE``,
-  the room's view), never as an agent no team limits; the failed lookup is logged as a warning.
+  the room's view), never as an agent no team limits; on a website visitor's turn the key's team lock
+  holds. The failed lookup is logged as a warning.
 
 No database: the graph service is a stand-in at its one seam, as the other graph tool tests do.
 """
@@ -134,3 +135,12 @@ def test_the_rooms_scope_shows_nothing_a_team_limits_or_no_document_names():
 
     assert sorted(handlers_graph._get_filtered_graph(graph, ROOM_SCOPE).nodes) == ["roster"]
     assert sorted(handlers_graph._get_filtered_graph(graph, None).nodes) == ["margins", "older", "roster"]
+
+
+def test_a_visitor_key_keeps_its_team_lock_when_the_agents_team_cannot_be_read():
+    from core.security.surface import WIDGET, turn_surface
+
+    db = MagicMock()
+    db.query.side_effect = RuntimeError(DETAIL)
+    with turn_surface(WIDGET, ("chat", "documents:read"), "Franchise-A"):
+        assert handlers_graph._resolve_agent_team(db, 7) == "franchise-a"

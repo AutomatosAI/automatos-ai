@@ -85,10 +85,12 @@ def _resolve_agent_team(db: Session, agent_id: Optional[int]) -> Optional[str]:
         agent = db.query(Agent.team).filter(Agent.id == agent_id).first()
         return retrieval_team(agent.team if agent else None)
     except Exception:
-        # Read as a room's turn reads: nothing a team limits or a person keeps, never "no team limit".
-        logger.warning("_resolve_agent_team: failed for agent_id=%s; reading the room's view", agent_id,
-                       exc_info=True)
-        return ROOM_SCOPE
+        # A website visitor's key keeps its team lock; any other turn reads as a room's turn reads:
+        # nothing a team limits or a person keeps, never "no team limit".
+        logger.warning("_resolve_agent_team: failed for agent_id=%s; reading the visitor key's team or the "
+                       "room's view", agent_id, exc_info=True)
+        visitor_team = retrieval_team(None)
+        return visitor_team if visitor_team is not None else ROOM_SCOPE
 
 
 def _get_filtered_graph(graph, agent_team: Optional[str]):
@@ -295,6 +297,15 @@ async def handle_graph_neighbors(
 # ------------------------------------------------------------------
 
 
+def _members_in_view(communities: List[Dict[str, Any]], view) -> List[Dict[str, Any]]:
+    """Each community as a new dict holding only the members ``view`` holds, and their count."""
+    seen = []
+    for community in communities:
+        members = [m for m in community.get("members", []) if m in view]
+        seen.append({**community, "members": members, "member_count": len(members)})
+    return seen
+
+
 async def handle_graph_communities(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -338,21 +349,15 @@ async def handle_graph_communities(
             )
             return {"success": False, "error": "Corrupt communities data."}
 
-        # PRD-124: filter community members by team visibility. A graph a
-        # team-scoped call cannot read is an error, never the unfiltered list.
+        # PRD-124: a community's members are those in the view the other graph
+        # reads use (a team's, or a room's). A graph a scoped call cannot read
+        # is an error, never the unfiltered list.
         if agent_team is not None:
             svc = _get_service()
             graph = await svc.load_graph(str(workspace_id))
             if graph is None:
                 return {"success": False, "error": "The knowledge graph could not be read."}
-            from modules.knowledge.graph_service import node_is_visible
-            for c in communities:
-                members = c.get("members", [])
-                c["members"] = [
-                    m for m in members
-                    if node_is_visible(graph, m, agent_team)
-                ]
-                c["member_count"] = len(c["members"])
+            communities = _members_in_view(communities, _get_filtered_graph(graph, agent_team))
 
         # Filter to specific community if requested. F155: a community none of
         # whose members the caller's team can see is not found (its title and
