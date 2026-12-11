@@ -59,6 +59,7 @@
     --success-foreground: 0 0% 98%;
     --warning: 43 96% 56%;
     --warning-foreground: 0 0% 10%;
+    --warn-ink: 38 78% 27%;          /* warning words and icons: --warning is a fill */
     --info: 217 91% 60%;
     --info-foreground: 0 0% 98%;
     --running: 217 91% 60%;          /* PRD-268 K13: Classic draws working in its --info */
@@ -131,6 +132,7 @@
     --success-foreground: 0 0% 98%;
     --warning: 43 96% 56%;
     --warning-foreground: 0 0% 10%;
+    --warn-ink: 43 96% 56%;          /* on a dark ground the ink is the --warning fill */
     --info: 217 91% 60%;
     --info-foreground: 0 0% 98%;
     --running: 217 91% 60%;          /* PRD-268 K13: Classic draws working in its --info */

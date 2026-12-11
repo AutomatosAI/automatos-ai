@@ -83,6 +83,7 @@ const config: Config = {
         warning: {
           DEFAULT: 'hsl(var(--warning))',
           foreground: 'hsl(var(--warning-foreground))',
+          ink: 'hsl(var(--warn-ink))',
         },
         info: {
           DEFAULT: 'hsl(var(--info))',
