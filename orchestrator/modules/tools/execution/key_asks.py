@@ -17,7 +17,8 @@ rules that ask follows:
 - **A cap.** A key holds at most ``MAX_PENDING_ASKS_PER_KEY`` pending asks; the next new one is refused
   and makes no grant (``refused_over_the_cap``). Asking again for a call already waiting is that same ask.
   One key's asks are counted one at a time (``ONE_KEYS_ASKS``, a lock held to the end of the call's
-  transaction), so two of its calls at once cannot both pass a count that only one of them fits under.
+  transaction), so two of its calls at once cannot both pass a count that only one of them fits under:
+  the call that finds another of its key's asks being counted is told to try again, and waits for nothing.
 """
 from __future__ import annotations
 
@@ -29,8 +30,8 @@ from uuid import UUID
 logger = logging.getLogger(__name__)
 
 MAX_PENDING_ASKS_PER_KEY = 20
-# One key's asks, one at a time: a transaction lock named for the key, as core/jobs/queue.py takes its turn.
-ONE_KEYS_ASKS = "SELECT pg_advisory_xact_lock(hashtext(:key))"
+# One key's asks, one at a time: a transaction lock named for the key, taken only if it is free.
+ONE_KEYS_ASKS = "SELECT pg_try_advisory_xact_lock(hashtext(:key))"
 ASKS_LOCK_KEY = "key-asks:{principal}"
 ASKED_BY = "asked_by"
 KEY_LANE = "api_key"  # the grant's ``details.lane`` for a key's ask
@@ -167,11 +168,12 @@ def refused_over_the_cap(db: Any, workspace_id: Any, action: str, params: Any) -
 
         from modules.tools.execution.tool_grants import tool_call_subject_id
 
-        db.execute(text(ONE_KEYS_ASKS), {"key": ASKS_LOCK_KEY.format(principal=principal)})
-        waiting = pending_subjects(db, workspace_id, principal)
-        if len(waiting) < MAX_PENDING_ASKS_PER_KEY or tool_call_subject_id(workspace_id, action, params) in waiting:
+        mine = db.execute(text(ONE_KEYS_ASKS), {"key": ASKS_LOCK_KEY.format(principal=principal)}).scalar()
+        waiting = pending_subjects(db, workspace_id, principal) if mine else frozenset()
+        if mine and (len(waiting) < MAX_PENDING_ASKS_PER_KEY
+                     or tool_call_subject_id(workspace_id, action, params) in waiting):
             return None
-        reason = OVER_THE_CAP
+        reason = OVER_THE_CAP if mine else CAP_UNREAD
     except Exception:  # noqa: BLE001 — logged, and the call answers plainly; nothing is asked
         logger.exception("[key-asks] could not count the pending asks of %s; nothing asked", principal)
         reason = CAP_UNREAD

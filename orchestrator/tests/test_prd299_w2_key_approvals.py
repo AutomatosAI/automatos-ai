@@ -24,7 +24,6 @@ row (each its own store, not the code under test).
 from __future__ import annotations
 
 import asyncio
-import threading
 import uuid
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -34,7 +33,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from modules.tools.execution.key_asks import MAX_PENDING_ASKS_PER_KEY, OVER_THE_CAP
+from modules.tools.execution.key_asks import CAP_UNREAD, MAX_PENDING_ASKS_PER_KEY, OVER_THE_CAP
 from services.mcp_server.approvals import DID_NOT_RUN, KEY_OFF, NOT_OPENED, ROUTE_OFF, WAITING
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, \
     tool_text
@@ -225,21 +224,21 @@ def test_one_keys_asks_are_counted_one_at_a_time(shop):
     from core.security.surface import SERVER_KEY, turn_surface
     from modules.tools.execution import key_asks
 
-    key, params = _key(shop), {"document_id": 1}
-    first, second, counted = shop.new_session(), shop.new_session(), threading.Event()
+    key, other, params = _key(shop), _key(shop), {"document_id": 1}
+    first, second = shop.new_session(), shop.new_session()
 
-    def count_again():
-        with turn_surface(SERVER_KEY, WRITER, key=key.principal):
-            key_asks.refused_over_the_cap(second, shop.ws, DELETE, params)
-        counted.set()
+    def asks(session, asker):
+        with turn_surface(SERVER_KEY, WRITER, key=asker.principal):
+            return key_asks.refused_over_the_cap(session, shop.ws, DELETE, params)
 
     try:
-        with turn_surface(SERVER_KEY, WRITER, key=key.principal):
-            assert key_asks.refused_over_the_cap(first, shop.ws, DELETE, params) is None
-        threading.Thread(target=count_again, daemon=True).start()
-        assert not counted.wait(0.5)  # the key's second call waits for the first call's transaction to end
+        assert asks(first, key) is None  # the key's first call is counting, its transaction still open
+        assert asks(second, key) == {"success": False, "error": CAP_UNREAD, "action": DELETE}
+        second.rollback()
+        assert asks(second, other) is None  # another key's asks are its own
+        second.rollback()
         first.rollback()
-        assert counted.wait(10)
+        assert asks(second, key) is None  # the first call ended, so the next one is counted
     finally:
         first.close()
         second.close()
