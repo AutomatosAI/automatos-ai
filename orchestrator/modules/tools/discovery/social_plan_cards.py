@@ -4,8 +4,10 @@ A card names what a call acts on (F091) from the ids it carries (``subject_targe
 and a topic's ids are not rows it looks up, so the plan actions' cards are given their names here:
 
 - ``platform_create_social_plan``: the new plan by the name the call gives it, its dates and timezone, each
-  cadence row (format, channels, days and time) and when its weekly research runs;
-- ``platform_update_social_plan``: the stored plan by its name and id, and each field the call changes;
+  cadence row (format, channels, days and time, and the row's own visual source and toolkit), how it makes its
+  posts (its rhythm, its visual mix and its daily cap) and when its weekly research runs;
+- ``platform_update_social_plan``: the stored plan by its name and id, each field the call changes with its new
+  value (cut to ``CHANGE_SHOWN`` characters), and that the save sets research up in a workspace that never had it;
 - ``platform_set_social_plan_status``: the plan, and whether it is paused, resumed (its timed posts and research
   start again) or ended for good;
 - ``platform_delete_social_plan``: the plan, how many topics its bank loses and how many posts stay, unlinked;
@@ -41,7 +43,15 @@ NO_RESEARCH = "no weekly research"
 WEEKLY_RESEARCH = "researches weekly on {day} at {time}"
 DATES = "runs {starts} to {ends}, {zone}"
 ROW = "{format} to {channels} on {days} at {time}"
-CHANGES = "changes {fields}"
+ROW_VISUAL = ", its visuals from {source}"
+ROW_TOOLKIT = " made with {toolkit}"
+MAKES = "makes its posts {rhythm}, visuals from {mix}"
+PER_DAY = ", at most {most} a day"
+CHANGE = "changes {field} to {value}"
+CHANGE_SHOWN = 240  # characters of one changed field and its new value on the card
+NOTHING_CHANGES = "changes nothing"
+SETS_UP_RESEARCH = ("sets research up in this workspace, which never had it: installs the research Playbook and its "
+                    "weekly timer")
 DELETED = "deletes it and the {topics} topics of its bank; its {posts} posts stay as ordinary posts, unlinked"
 USED, UNUSED = "a post was made from it", "no post was made from it"
 COULD_NOT_NAME = "What this call acts on could not be read, so nothing was asked or done. Try again."
@@ -60,6 +70,27 @@ def _said(value: Any) -> str:
     return str(value)[:SHOWN]
 
 
+def _scalar(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _value(value: Any) -> str:
+    """A value the call sends, as the card says it: an object's keys with their values, a list's items."""
+    if isinstance(value, Mapping):
+        return ", ".join(f"{key} {_inner(item)}" for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_inner(item) for item in value)
+    return _scalar(value)
+
+
+def _inner(value: Any) -> str:
+    return f"({_value(value)})" if isinstance(value, (Mapping, list, tuple)) else _scalar(value)
+
+
 def _plan(db: Any, ws: Any, params: Mapping[str, Any]) -> Tuple[Any, Targets]:
     plan, problem = plan_named(db, ws, params.get(PLAN_ID))
     if problem:
@@ -71,15 +102,31 @@ def _with(found: Targets, label: str, param: str) -> Targets:
     return [*found[0], _target(param, None, param, label=label)], found[1]
 
 
+def _new_make(params: Mapping[str, Any]) -> Dict[str, Any]:
+    """A new plan's make settings: what the call sends over what the plan store gives a new plan."""
+    from modules.socials import plans
+
+    sent = params.get("make") if isinstance(params.get("make"), Mapping) else {}
+    base = {"rhythm": plans.DAILY} if sent.get("rhythm") == plans.DAILY else plans.NEW_PLAN_MAKE
+    return plans.validate_make({**base, **sent})
+
+
+def _make_line(params: Mapping[str, Any]) -> str:
+    """How a new plan makes its posts: its rhythm, where its visuals come from (AI images and footage spend
+    credits) and its daily cap."""
+    make = _new_make(params)
+    mix = ", ".join(f"{source} {share}%" for source, share in make["visual_mix"].items())
+    most = make["max_per_day"]
+    return MAKES.format(rhythm=make["rhythm"], mix=mix) + (PER_DAY.format(most=most) if most else "")
+
+
 def _research_line(params: Mapping[str, Any]) -> str:
     """When a new plan's weekly research runs: what the call says, else what the plan store gives a new plan (a
     weekly plan researches the day before its batch day)."""
     from modules.socials import plans
 
-    sent_make = params.get("make") if isinstance(params.get("make"), Mapping) else {}
     sent = params.get("research") if isinstance(params.get("research"), Mapping) else {}
-    base = {"rhythm": plans.DAILY} if sent_make.get("rhythm") == plans.DAILY else plans.NEW_PLAN_MAKE
-    make = plans.validate_make({**base, **sent_make})
+    make = _new_make(params)
     research = plans.validate_research(sent)
     if not research["enabled"]:
         return NO_RESEARCH
@@ -88,9 +135,22 @@ def _research_line(params: Mapping[str, Any]) -> str:
 
 
 def _row_line(row: Any) -> str:
+    """A cadence row as the card says it, with the row's own visual source and toolkit when it names one."""
     row = row if isinstance(row, Mapping) else {}
-    return ROW.format(format=_said(row.get("format")), channels=_said(row.get("channels") or []),
+    line = ROW.format(format=_said(row.get("format")), channels=_said(row.get("channels") or []),
                       days=_said(row.get("days") or []), time=_said(row.get("time")))
+    visual = row.get("visual") if isinstance(row.get("visual"), Mapping) else {}
+    if visual.get("source"):
+        line += ROW_VISUAL.format(source=_said(visual["source"]))
+        line += ROW_TOOLKIT.format(toolkit=_said(visual["toolkit"])) if visual.get("toolkit") else ""
+    return line
+
+
+def _change_line(field: str, value: Any) -> str:
+    """One field a change sends and its new value, cut to ``CHANGE_SHOWN`` characters."""
+    rows = field == "cadence" and isinstance(value, list)
+    said = "; ".join(_row_line(row) for row in value) if rows else _value(value)
+    return CHANGE.format(field=field, value=said)[:CHANGE_SHOWN]
 
 
 def _create(db: Any, ws: Any, params: Mapping[str, Any]) -> Targets:
@@ -101,15 +161,21 @@ def _create(db: Any, ws: Any, params: Mapping[str, Any]) -> Targets:
                                                                 zone=_said(params.get("timezone"))))]
     rows = params.get("cadence") if isinstance(params.get("cadence"), list) else []
     found += [_target("cadence", n, "cadence row", label=f"posts {_row_line(row)}") for n, row in enumerate(rows)]
-    return [*found, _target("research", None, "research", label=_research_line(params))], []
+    return [*found, _target("make", None, "make", label=_make_line(params)),
+            _target("research", None, "research", label=_research_line(params))], []
 
 
 def _update(db: Any, ws: Any, params: Mapping[str, Any]) -> Targets:
-    from modules.tools.discovery.social_plan_key_writes import plan_fields
+    from modules.tools.discovery.social_plan_key_writes import plan_fields, sets_up_research
 
     plan, named = _plan(db, ws, params)
-    changed = sorted(plan_fields(params))
-    return _with(named, CHANGES.format(fields=", ".join(changed) or "nothing"), "changes") if plan else named
+    if plan is None:
+        return named
+    changed = sorted(plan_fields(params).items())
+    found = [_target(field, None, field, label=_change_line(field, value)) for field, value in changed] or [
+        _target("changes", None, "changes", label=NOTHING_CHANGES)]
+    setup = [_target("research_setup", None, "research", label=SETS_UP_RESEARCH)] if sets_up_research(db, ws) else []
+    return [*named[0], *found, *setup], named[1]
 
 
 def _status(db: Any, ws: Any, params: Mapping[str, Any]) -> Targets:
@@ -166,4 +232,4 @@ def plan_card_targets(db: Any, workspace_id: Any, action: Optional[str], params:
         return [], [_target("", None, "item", why=COULD_NOT_NAME)]
 
 
-__all__ = ["COULD_NOT_NAME", "NAMERS", "plan_card_targets"]
+__all__ = ["CHANGE_SHOWN", "COULD_NOT_NAME", "NAMERS", "SETS_UP_RESEARCH", "plan_card_targets"]
