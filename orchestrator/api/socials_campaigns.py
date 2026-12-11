@@ -10,7 +10,8 @@ Campaigns and their series approval (``modules/socials/campaigns.py``):
   ``PATCH`` renames it or changes its ``approval_mode``.
 * ``POST`` / ``DELETE /api/socials/campaigns/{campaign_id}/posts/{post_id}``: put a
   post in the campaign, or take it out (sets or clears its ``campaign_id``; either clears
-  its plan slot, ``slot_key``).
+  its plan slot, ``slot_key``). A post in a plan that has ended is not moved: 409, its
+  plan is read-only as ``plan_store.update_plan`` keeps it.
 * ``PATCH`` and the two post routes answer 404 for a plan's id: a plan changes through
   ``api/socials_plans.py``, where an ended plan cannot change. The reads and the series
   approval take a plan's id too (the Queue reads a plan's week through them).
@@ -47,7 +48,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.socials import SocialCampaign, SocialPost
-from modules.socials import campaigns, service, workspace_copies
+from modules.socials import campaigns, plans, service, workspace_copies
 
 router = APIRouter()
 
@@ -56,6 +57,7 @@ CAN_UPDATE = Depends(require_workspace_permission("documents:update"))
 CAN_REVIEW = Depends(require_workspace_permission("socials:approve"))
 
 CAMPAIGN_NOT_FOUND = "Campaign not found"
+IN_AN_ENDED_PLAN = "This post is in a plan that has ended, so it stays in that plan. Nothing was changed."
 
 
 class _Strict(BaseModel):
@@ -107,6 +109,15 @@ def _load(db: Session, ctx: RequestContext, campaign_id: UUID, kind: Optional[st
     if campaign is None:
         raise HTTPException(status_code=404, detail=CAMPAIGN_NOT_FOUND)
     return campaign
+
+
+def _refuse_from_an_ended_plan(db: Session, ctx: RequestContext, post: SocialPost) -> None:
+    """409 when ``post`` is in a plan that has ended: an ended plan cannot change (``plan_store.update_plan``)."""
+    if post.campaign_id is None:
+        return
+    current = campaigns.get_campaign(db, ctx.workspace_id, post.campaign_id, kind=plans.PLAN)
+    if current is not None and current.status == plans.ENDED:
+        raise HTTPException(status_code=409, detail=IN_AN_ENDED_PLAN)
 
 
 def _saved_post(db: Session, post: SocialPost) -> Dict[str, Any]:
@@ -183,10 +194,11 @@ def add_social_campaign_post(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
-    """Put the post in the campaign (moving it from another). Its approval is untouched:
-    a series approval given before it joined does not cover it."""
+    """Put the post in the campaign (moving it from another, or from a plan that has not ended). Its
+    approval is untouched: a series approval given before it joined does not cover it."""
     campaign = _load(db, ctx, campaign_id, campaigns.CAMPAIGN)
     post = _posts_api()._load(db, ctx, post_id)
+    _refuse_from_an_ended_plan(db, ctx, post)
     try:
         campaigns.add_post(campaign, post)
     except service.SocialsError as exc:

@@ -4,7 +4,8 @@ A plan is a ``social_campaigns`` row of kind ``plan``. The campaign routes loade
 ``PATCH /api/socials/campaigns/{plan_id}`` renamed an ended plan (the plan routes refuse it), the post routes put a
 post into a plan with no slot or took one out leaving its ``slot_key`` behind. Now the three writes answer 404 for a
 plan's id, and moving a post into a campaign, or out of one, clears its slot. The reads and the series approval
-still take a plan's id (the Queue reads a plan's week through them).
+still take a plan's id (the Queue reads a plan's week through them). A post in a plan that has ended is not
+moved into a campaign (409): an ended plan cannot change. A live plan's post still moves.
 
 The S0.3b SQLite harness (``tests/test_prd251_api.py``) with the plans' table, as test_prd251bw2_plans runs it.
 """
@@ -19,6 +20,7 @@ if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
 
 import tests.test_prd251_api as api_harness  # noqa: E402
+from api import socials_campaigns as api_campaigns  # noqa: E402
 from core.models.socials import SocialPost  # noqa: E402
 from tests.test_prd251_api import WS_A, _create  # noqa: E402
 from tests.test_prd251bw2_plans import _create as _create_plan  # noqa: E402
@@ -81,3 +83,14 @@ def test_a_post_moved_into_a_campaign_or_out_of_one_leaves_its_slot_behind(bank)
     assert taken.status_code == 200, taken.text
     assert (taken.json()["campaign_id"], taken.json()["slot_key"]) == (None, None)  # before: slot_key kept
     assert _stored(bank, post_id) == (None, None)
+
+
+def test_a_post_in_a_plan_that_has_ended_is_not_moved_into_a_campaign(bank):  # noqa: F811
+    plan = _create_plan(bank)
+    campaign = bank.client.post(CAMPAIGNS, json={"name": "Web Summit countdown"}).json()
+    post_id = _plan_post(bank, plan["id"])
+    assert bank.client.post(f"/api/socials/plans/{plan['id']}/end").status_code == 200
+
+    moved = bank.client.post(f"{CAMPAIGNS}/{campaign['id']}/posts/{post_id}")
+    assert (moved.status_code, moved.json()) == (409, {"detail": api_campaigns.IN_AN_ENDED_PLAN})  # before: 200
+    assert _stored(bank, post_id) == (plan["id"], SLOT)
