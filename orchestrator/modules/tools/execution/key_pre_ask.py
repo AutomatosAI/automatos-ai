@@ -69,6 +69,12 @@ KEY_RULE = "key_rule"
 WORKSPACE_VOLUME = "modules.tools.execution.workspace_key_rules"
 CODING_SANDBOX = "modules.tools.execution.sandbox_key_rules"
 CODE_GRAPH = "modules.tools.discovery.codegraph_key_writes"
+BLOG = "modules.tools.discovery.blog_key_writes"
+MARKETPLACE = "modules.tools.discovery.marketplace_key_writes"
+SKILLS = "modules.tools.discovery.skill_key_writes"
+GOVERNANCE = "modules.tools.discovery.governance_key_writes"
+SCHEDULING = "modules.tools.discovery.scheduling_key_writes"
+ASSIGN_PLUGIN = "platform_assign_plugin_to_agent"
 # PRD-299 Wave 3: the module whose ``key_rule(db, workspace_id, action, params)`` is a waiting action's rule
 # for a key: None when the call may go on to be asked about, or the refusal that is the call's answer.
 RULE_HOMES: Mapping[str, str] = {
@@ -91,6 +97,18 @@ RULE_HOMES: Mapping[str, str] = {
     "platform_codegraph_set_auto_reindex": CODE_GRAPH,
     "platform_scan_business_site": "modules.tools.discovery.intake_key_writes",
     "platform_remove_member": "modules.tools.discovery.team_key_writes",
+    "platform_generate_cover_image": BLOG,
+    "platform_publish_blog_post": BLOG,  # waits only when its call says so (key_waits.py); its rule holds every call
+    "platform_update_blog_post": BLOG,  # as above
+    "platform_install_marketplace_agent": MARKETPLACE,
+    "platform_install_plugin": MARKETPLACE,
+    "platform_delete_workspace_skill": SKILLS,
+    "platform_run_skill_script": SKILLS,
+    "platform_create_blueprint": GOVERNANCE,
+    "platform_update_blueprint": GOVERNANCE,
+    "platform_cancel_scheduled_task": SCHEDULING,
+    "platform_schedule_task": SCHEDULING,
+    "platform_update_auto_reporting_prefs": "modules.tools.discovery.auto_reporting_key_writes",
 }
 
 
@@ -102,7 +120,7 @@ def _in_its_home(home: str) -> Rule:
 
 
 RULES: Mapping[str, Rule] = {DELETE_AGENT: _agents, HEARTBEAT: _agents, DELETE_PLAYBOOK: _playbooks,
-                             SCHEDULE_PLAYBOOK: _playbooks, DELETE_MEMORY: _memory,
+                             SCHEDULE_PLAYBOOK: _playbooks, DELETE_MEMORY: _memory, ASSIGN_PLUGIN: _agents,
                              **{action: _in_its_home(home) for action, home in RULE_HOMES.items()}}
 
 

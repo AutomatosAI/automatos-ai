@@ -59,6 +59,7 @@ def asks_at_the_confirmation_gate(clear: Callable[..., Any]) -> Callable[..., An
         call = _Call(self.db, self.workspace_id, action_name, params, caller_context)
         try:
             passed = _the_gate(call, cleared, card_subject) if _the_gate_asks(cleared, caller_context) else cleared
+            passed = _a_keys_call_that_says_so(call, passed, card_subject)  # PRD-299: waits when its call says so
             passed = cloud_install_asks(call, passed)  # PRD-270 US-270-14g: a Cloud item's install asks first
             return room_ticket_asks(call, passed)  # PRD-297 US-401: handing a ticket to a room agent asks first
         except Exception:
@@ -83,6 +84,19 @@ def _the_gate_asks(cleared: Any, caller_context: Optional[Dict[str, Any]] = None
         and _dial_skips_the_card(action_def, cleared.full_autonomy)
     )
     return bool(action_def and action_def.requires_confirmation and not dial_skips and not cleared.human_directed)
+
+
+def _a_keys_call_that_says_so(call: _Call, cleared: Any, card_subject: str) -> Any:
+    """PRD-299 Wave 3 (section 5.5): on a server key's turn, an action that waits for a person only when its
+    call says so (``key_waits.this_call_waits``: a post that goes live, a change to a post already public)
+    meets the gate on that call, as an action that always waits does. Every other call passes as it came."""
+    from modules.tools.execution.key_waits import this_call_waits
+
+    if isinstance(cleared, dict) or cleared.approved_via_grant_id is not None:
+        return cleared
+    if not this_call_waits(call.db, call.workspace_id, call.action, call.params):
+        return cleared
+    return _the_gate(call, cleared, card_subject)
 
 
 def _the_gate(call: _Call, cleared: Any, card_subject: str) -> Any:

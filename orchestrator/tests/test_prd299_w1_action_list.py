@@ -39,10 +39,10 @@ READ_LEVEL = "read"
 # The actions a key may one day be offered and is not offered yet (SCOPE_OF minus OFFERED). This number may
 # only fall: a later change that opens a category moves its actions into OFFERED. A rise means an action was
 # added to SCOPE_OF, which is a decision for review, never a drift.
-# 178 had a scope after wave 2. Wave 3 listed 14 of them with a reason, which left 164; of those, the 24 reads
-# of US-103, the 31 writes of US-201, the 52 reads of US-301's first part and the 28 of its second part's
-# first change are offered.
-NOT_YET_OFFERED = 29
+# 178 had a scope after wave 2. Wave 3 listed 14 of them with a reason, which left 164, and every one of
+# those is offered: the 24 reads of US-103, the 31 writes of US-201, the 52 reads of US-301's first part and
+# the 57 of its second part. An action added to SCOPE_OF without being offered fails here.
+NOT_YET_OFFERED = 0
 
 
 @pytest.fixture(scope="module")
@@ -171,6 +171,11 @@ def test_a_read_scope_opens_reads_alone_and_no_read_needs_a_write_scope(actions)
 TIMERS = {"platform_configure_agent_heartbeat", "platform_schedule_playbook"}
 SPENDS_OUTSIDE = {"platform_codegraph_index", "platform_codegraph_reindex", "platform_codegraph_set_auto_reindex",
                   "platform_scan_business_site"}
+# What installs or widens what an agent may run, deletes, pays per call, sets the workspace's own rules, or
+# sets work running on a timer.
+ASKS_FIRST = {"platform_assign_plugin_to_agent", "platform_create_blueprint", "platform_delete_workspace_skill",
+              "platform_generate_cover_image", "platform_install_marketplace_agent", "platform_install_plugin",
+              "platform_run_skill_script", "platform_schedule_task", "platform_update_blueprint"}
 VOLUME_SCOPES = ("workspace_files:", "workspace_exec:", "workspace_git:", "workspace_render:", "coding_sandbox:")
 
 
@@ -180,7 +185,7 @@ def test_what_waits_for_a_person_is_an_offered_action_the_registry_does_not_alre
     without being named here). The reads on it are a closed list of their own."""
     on_the_volume = {name for name, scope in SCOPE_OF.items() if scope.startswith(VOLUME_SCOPES)}
     assert len(on_the_volume) == 14
-    assert WAITS_FOR_A_PERSON == TIMERS | SPENDS_OUTSIDE | {
+    assert WAITS_FOR_A_PERSON == TIMERS | SPENDS_OUTSIDE | ASKS_FIRST | {
         name for name in on_the_volume if not actions[name].requires_confirmation}
     assert WAITS_FOR_A_PERSON <= OFFERED
     for name in WAITS_FOR_A_PERSON:

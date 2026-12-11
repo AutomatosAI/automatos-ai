@@ -114,6 +114,18 @@ WORKSPACE_GIT_WRITE = "workspace_git:write"
 WORKSPACE_RENDER_WRITE = "workspace_render:write"
 CODING_SANDBOX_READ = "coding_sandbox:read"
 CODING_SANDBOX_WRITE = "coding_sandbox:write"
+# Drafts, the workspace's own skills, Watches that only report, and what waits for a person: publishing,
+# installing, deleting, a timer and the workspace's own rules (server_key_actions.WAITS_FOR_A_PERSON).
+BLOG_WRITE = "blog:write"
+SOCIALS_WRITE = "socials:write"
+MARKETPLACE_WRITE = "marketplace:write"
+SKILLS_WRITE = "skills:write"
+WATCHES_READ = "watches:read"
+WATCHES_WRITE = "watches:write"
+SCHEDULING_WRITE = "scheduling:write"
+SETTINGS_WRITE = "settings:write"
+WIDGETS_READ = "widgets:read"
+WIDGETS_WRITE = "widgets:write"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -179,4 +191,14 @@ VALID_PERMISSIONS: List[str] = [
     WORKSPACE_RENDER_WRITE,
     CODING_SANDBOX_READ,
     CODING_SANDBOX_WRITE,
+    BLOG_WRITE,  # drafts freely; what publishes, installs, deletes or runs on a timer waits for a person
+    SOCIALS_WRITE,
+    MARKETPLACE_WRITE,
+    SKILLS_WRITE,
+    WATCHES_READ,
+    WATCHES_WRITE,
+    SCHEDULING_WRITE,
+    SETTINGS_WRITE,
+    WIDGETS_READ,
+    WIDGETS_WRITE,
 ]

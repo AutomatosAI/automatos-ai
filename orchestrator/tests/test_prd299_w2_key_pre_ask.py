@@ -101,7 +101,7 @@ def _waits(place, action, params):
 
 def test_every_waiting_action_a_key_is_offered_is_checked_before_anything_is_asked():
     """A waiting action offered later without its rule fails here, not in front of a person."""
-    from core.security.server_key_actions import OFFERED, WAITS_FOR_A_PERSON
+    from core.security.server_key_actions import OFFERED, WAITS_FOR_A_PERSON, WAITS_WHEN_ITS_CALL_SAYS
     from modules.tools.discovery.action_registry import ActionRegistry
     from modules.tools.discovery.platform_actions import register_all_actions
 
@@ -109,7 +109,8 @@ def test_every_waiting_action_a_key_is_offered_is_checked_before_anything_is_ask
     register_all_actions(registry)
     registry._initialized = True
     waits = {action.name for action in registry.get_all()
-             if action.name in OFFERED and (action.requires_confirmation or action.name in WAITS_FOR_A_PERSON)}
+             if action.name in OFFERED and (action.requires_confirmation or action.name in WAITS_FOR_A_PERSON
+                                            or action.name in WAITS_WHEN_ITS_CALL_SAYS)}
     assert waits == set(RULES) | ASKED_BY_ITS_TARGET
     assert not set(RULES) & ASKED_BY_ITS_TARGET
 
@@ -126,6 +127,25 @@ def test_every_rule_kept_in_its_categorys_module_is_there():
     for action, home in sorted(RULE_HOMES.items()):
         rule = getattr(importlib.import_module(home), KEY_RULE, None)
         assert inspect.iscoroutinefunction(rule), f"{action}: {home} has no async {KEY_RULE}"
+
+
+def test_every_action_that_waits_when_its_call_says_so_has_its_judge():
+    """Wave 3: an action on ``WAITS_WHEN_ITS_CALL_SAYS`` is judged call by call in its category's module.
+    Each is an offered write that does not already wait on every call; off a key's turn nothing waits."""
+    import importlib
+
+    from core.security.server_key_actions import OFFERED, WAITS_FOR_A_PERSON, WAITS_WHEN_ITS_CALL_SAYS
+    from modules.tools.discovery.action_registry import get_action_registry
+    from modules.tools.execution.key_waits import KEY_WAITS, WHEN_HOMES, this_call_waits
+
+    assert set(WHEN_HOMES) == WAITS_WHEN_ITS_CALL_SAYS <= OFFERED
+    assert not WAITS_WHEN_ITS_CALL_SAYS & WAITS_FOR_A_PERSON
+    for action, home in sorted(WHEN_HOMES.items()):
+        definition = get_action_registry().get(action)
+        assert definition is not None and not definition.requires_confirmation, action
+        assert definition.permission_level != "read", action
+        assert callable(getattr(importlib.import_module(home), KEY_WAITS, None)), f"{action}: {home}"
+        assert this_call_waits(None, UUID(int=299), action, {"publish_immediately": True}) is False, action
 
 
 def test_a_heartbeat_that_sets_the_owners_dial_is_refused_and_nobody_is_asked(kitchen):

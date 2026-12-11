@@ -465,8 +465,10 @@ OFFERED_CODEGRAPH = (
     "platform_codegraph_search",
 )
 OFFERED_GOVERNANCE = (
-    # The workspace's blueprints and an agent's check against one. platform_check_budget stays in SCOPE_OF: it
-    # gives a Mission's cost ceiling, the owner's setting missions:read withholds.
+    # The workspace's blueprints and an agent's check against one. platform_check_budget gives a Mission's
+    # spend and whether it is near or past its budget, never the ceiling the owner set (missions:read
+    # withholds that too).
+    "platform_check_budget",
     "platform_get_blueprint",
     "platform_list_blueprints",
     "platform_validate_agent",
@@ -511,8 +513,8 @@ OFFERED_SOCIALS = (
     "platform_list_social_posts",
 )
 OFFERED_MARKETPLACE = (
-    # platform_browse_marketplace_agents stays in SCOPE_OF: it is opened with platform_install_marketplace_agent,
-    # the action its listing is for.
+    # platform_browse_marketplace_agents lists to a key only the agents the marketplace approved.
+    "platform_browse_marketplace_agents",
     "platform_browse_marketplace_plugins",
     "platform_browse_marketplace_skills",
     "platform_search_packages",
@@ -563,6 +565,14 @@ OFFERED_CODING_SANDBOX = (
     "sandbox_read_artifacts",
     "sandbox_sync_repo",
 )
+OFFERED_WATCHES = (
+    "platform_get_watch",
+    "platform_list_watches",
+)
+OFFERED_WIDGETS = (
+    # The chat widget's visitor settings, without where its callbacks go.
+    "platform_get_widget_config",
+)
 
 
 # PRD-299 Wave 2 (US-201): what a key changes, one tuple per write scope. A call that asks for confirmation
@@ -575,9 +585,10 @@ WRITES_TASKS = (
     "platform_update_task",
     "platform_update_task_status",
 )
-# platform_assign_plugin_to_agent is held back: a plugin brings commands, hooks, agents and skills with scripts,
-# which widen what an agent may run (rule W2: never the owner's settings). It keeps its scope in SCOPE_OF.
+# platform_assign_plugin_to_agent waits for a person (WAITS_FOR_A_PERSON): a plugin brings commands, hooks,
+# agents and skills with scripts, which widen what an agent may run.
 WRITES_AGENTS = (
+    "platform_assign_plugin_to_agent",
     "platform_assign_skill_to_agent",
     "platform_configure_agent_heartbeat",
     "platform_create_agent",
@@ -635,8 +646,53 @@ WRITES_NOTIFICATIONS = (
     "platform_notify_owner",
 )
 WRITES_GOVERNANCE = (
-    # platform_ask_human puts a question on a Task's card, so the key holds tasks:write as well.
+    # platform_ask_human puts a question on a Task's card, so the key holds tasks:write as well. A blueprint
+    # is made or changed only after a person approves, and never with the limits an owner sets.
     "platform_ask_human",
+    "platform_create_blueprint",
+    "platform_update_blueprint",
+)
+WRITES_BLOG = (
+    # A draft freely; what goes live, changes a post already public, or pays for an image waits for a person.
+    "platform_create_blog_post",
+    "platform_generate_cover_image",
+    "platform_publish_blog_post",
+    "platform_update_blog_post",
+)
+WRITES_SOCIALS = (
+    # Topics and drafts, and a draft sent to a person's review. Nothing here renders, approves or publishes.
+    "platform_add_social_topics",
+    "platform_create_social_post",
+    "platform_submit_social_post",
+    "platform_update_social_post",
+)
+WRITES_MARKETPLACE = (
+    "platform_install_marketplace_agent",
+    "platform_install_plugin",
+    "platform_install_skill",
+)
+WRITES_SKILLS = (
+    # The workspace's own skills, instructions only.
+    "platform_create_workspace_skill",
+    "platform_delete_workspace_skill",
+    "platform_run_skill_script",
+    "platform_update_skill",
+)
+WRITES_WATCHES = (
+    # A Watch that reports and acts on nothing; a key cancels only a Watch it set.
+    "platform_cancel_watch",
+    "platform_create_watch",
+)
+WRITES_SCHEDULING = (
+    "platform_cancel_scheduled_task",
+    "platform_schedule_task",
+)
+WRITES_SETTINGS = (
+    "platform_update_auto_reporting_prefs",
+)
+WRITES_WIDGETS = (
+    # The chat widget's two visitor settings; its callback and its AI notice stay the owner's.
+    "platform_update_widget_config",
 )
 WRITES_WORKSPACE_FILES = (
     "workspace_get_public_url",
@@ -684,6 +740,25 @@ WAITS_FOR_A_PERSON: FrozenSet[str] = frozenset({
     "workspace_list_dir",
     "workspace_read_file",
     "workspace_write_file",
+    # Wave 3: what installs or widens what an agent may run, deletes, pays per call, sets the workspace's own
+    # rules, or sets work running on a timer.
+    "platform_assign_plugin_to_agent",
+    "platform_create_blueprint",
+    "platform_delete_workspace_skill",
+    "platform_generate_cover_image",
+    "platform_install_marketplace_agent",
+    "platform_install_plugin",
+    "platform_run_skill_script",
+    "platform_schedule_task",
+    "platform_update_blueprint",
+})
+
+# On a key's turn these wait for a person only when the call itself says so: a post that goes live, a change
+# to a post already public. Each one's category module judges the call
+# (modules/tools/execution/key_waits.py); a draft runs on the call.
+WAITS_WHEN_ITS_CALL_SAYS: FrozenSet[str] = frozenset({
+    "platform_publish_blog_post",
+    "platform_update_blog_post",
 })
 
 # The reads on WAITS_FOR_A_PERSON, a closed list: every other name there changes something. A read that
@@ -728,6 +803,8 @@ OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "agent_reports:read": OFFERED_REPORTS,
     "workspace_files:read": OFFERED_WORKSPACE_FILES,
     "coding_sandbox:read": OFFERED_CODING_SANDBOX,
+    "watches:read": OFFERED_WATCHES,
+    "widgets:read": OFFERED_WIDGETS,
     "tasks:write": WRITES_TASKS,
     "agents:write": WRITES_AGENTS,
     "playbooks:write": WRITES_PLAYBOOKS,
@@ -745,6 +822,14 @@ OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "workspace_git:write": WRITES_WORKSPACE_GIT,
     "workspace_render:write": WRITES_WORKSPACE_RENDER,
     "coding_sandbox:write": WRITES_CODING_SANDBOX,
+    "blog:write": WRITES_BLOG,
+    "socials:write": WRITES_SOCIALS,
+    "marketplace:write": WRITES_MARKETPLACE,
+    "skills:write": WRITES_SKILLS,
+    "watches:write": WRITES_WATCHES,
+    "scheduling:write": WRITES_SCHEDULING,
+    "settings:write": WRITES_SETTINGS,
+    "widgets:write": WRITES_WIDGETS,
 })
 
 OFFERED: FrozenSet[str] = frozenset(name for names in OFFERED_BY_SCOPE.values() for name in names)
