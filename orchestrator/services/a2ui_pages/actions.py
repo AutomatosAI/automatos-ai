@@ -1,7 +1,7 @@
 """PRD-300 §5.2 and §5.12: a ``Button``'s ``action``, A2UI's own ``Action`` in its event form only.
 
 ``{"event": {"name": <one of BUTTON_EVENTS>, "context": {...}}}``. The four names are the four forms the
-``automatos-page/v1`` Button had (``described_pages.catalogue``), and each context carries exactly the names that
+``automatos-page/v1`` Button had (the format before PRD-300 Wave 2), and each context carries exactly the names that
 form carried, as literals:
 
 * ``record_action`` ``{"action": <an action of the module>}``: v1 ``"action": <name>``, run on the record the

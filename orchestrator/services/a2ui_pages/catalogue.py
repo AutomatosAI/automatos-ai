@@ -10,7 +10,7 @@ sentence that tells a person or Auto what it is. From this one table come:
 * core's own check of a page's components (``shape.py``).
 
 The four layout components and the six record components keep the names and properties ``automatos-page/v1`` gave
-them (``services.described_pages.catalogue``); ``Stat``, ``Chart`` and ``Table`` are new; ``Columns`` takes 2 to 4
+them (the format a module's pages had before PRD-300 Wave 2); ``Stat``, ``Chart`` and ``Table`` are new; ``Columns`` takes 2 to 4
 children (D14). A Button's ``action`` is A2UI's own ``Action`` (``actions.py``). The catalogue lists no functions,
 so nothing in a page is ever run.
 """

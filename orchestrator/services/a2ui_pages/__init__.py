@@ -11,5 +11,8 @@ route, nothing stored.
   helpers (``digest_of``, ``dashboard_surface_id``, ``components_of``, ``feeds_of``, ``with_data_model``,
   ``data_model_update``);
 * ``compare.py``: what changed between two versions (``changes_between``);
-* ``convert.py``: a page in ``automatos-page/v1`` as an A2UI message (``from_page_v1``).
+* ``convert.py``: a page in ``automatos-page/v1`` as an A2UI message (``from_page_v1``): a module's page that is
+  still in the old format is read through it (``module_host.page_format``).
+
+A module's page is checked here and then against its module (``module_host.page_format.checked_module_page``).
 """
