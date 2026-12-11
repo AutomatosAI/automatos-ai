@@ -23,6 +23,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.workspaces.owner import owner_member_user_id
+from modules.tools.discovery.team_key_view import lists_as_a_key_reads
+from modules.tools.discovery.team_key_writes import recorded_as_the_key, removes_as_the_key
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,7 @@ def _audit(db: Session, workspace_id: UUID, user_id: Optional[int], action: str,
         logger.error("[members] audit write failed for %s: %s", action, exc)
 
 
+@lists_as_a_key_reads  # PRD-299 US-301: a key reads no internal account id
 async def list_members(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """List active members of this workspace with their roles."""
     try:
@@ -199,6 +202,7 @@ async def set_member_role(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": False, "error": str(exc)}
 
 
+@removes_as_the_key  # PRD-299 US-302: a key's removal is put to its rule again, and answered as a key reads it
 async def remove_member(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Deactivate a member's workspace membership. The owner can never be removed."""
     member_id = params.get("member_id")
@@ -230,11 +234,12 @@ async def remove_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
         member.is_active = False
         db.commit()
 
-        _audit(
-            db, workspace_id, owner_member_user_id(db, workspace_id),
-            "member:removed", resource_id=member.id,
-            details={"removed_user_id": member.user_id},
-        )
+        if not recorded_as_the_key(db, workspace_id, member):  # PRD-299: a key's removal is the key's
+            _audit(
+                db, workspace_id, owner_member_user_id(db, workspace_id),
+                "member:removed", resource_id=member.id,
+                details={"removed_user_id": member.user_id},
+            )
 
         return {"success": True, "member_id": member.id, "removed_user_id": member.user_id}
     except Exception as exc:
