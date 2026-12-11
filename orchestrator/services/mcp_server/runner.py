@@ -30,7 +30,9 @@ leaves nothing behind but its row in the tool log.
 PRD-299 US-202: a call that waits for a person (an action that asks for confirmation, or one on
 ``WAITS_FOR_A_PERSON``) raises its approval at the executor's gate and is answered as waiting on a person
 (``approvals``). When a person grants it, the call runs on the key's turn again (``resume_for_key``), entered
-here as every key's turn is.
+here as every key's turn is. PRD-299 Wave 3: a read may wait for a person too (``READS_THAT_WAIT``, the
+workspace's volume and its sandboxes). Such a read's call keeps its approval and nothing else; granted, it
+runs as a read.
 """
 from __future__ import annotations
 
@@ -48,6 +50,7 @@ PLATFORM_DISPATCHER = "platform_execute"
 NO_AGENT = 0
 TRACE = "mcp:{principal}:{name}"
 KEY_CALL_SOURCE = "server_key"  # tool_execution_logs.telemetry_source of a key's call
+WAITING_ON_A_PERSON = "waiting_on_a_person"  # the answer of a call whose approval was raised (approvals.py)
 FIND_NOTE = "Call a match as its own tool, or with run_action and its name. Nothing relevant? Rephrase the query."
 
 
@@ -93,7 +96,7 @@ async def _execute(action: str, params: Dict[str, Any], caller: KeyCaller) -> Di
     """The action through the executor's dispatcher, on a session of its own, closed off the loop. A call
     that waits for a person answers so (``approvals.waiting_on_a_person``). What a call that may change
     something did is committed when it succeeded or raised its approval; anything else is rolled back
-    when the session closes, and a read commits nothing."""
+    when the session closes. A read commits nothing but the approval it raised, when it is one that waits."""
     from core.database.database import SessionLocal
     from services.mcp_server.approvals import waiting_on_a_person
 
@@ -141,12 +144,16 @@ async def _dispatch(db: Any, action: str, params: Dict[str, Any], caller: KeyCal
 
 def _keeps_its_work(action: str, answer: Any) -> bool:
     """Whether a key's call is committed: one the registry labels as other than a read, that succeeded or
-    waits for a person (its approval is kept)."""
+    waits for a person (its approval is kept); and a read that waits for a person, whose approval is all
+    its call wrote (it ran under ``reading_only``, and its handler has not run)."""
     from modules.tools.discovery.action_registry import get_action_registry
 
+    if not (isinstance(answer, dict) and answer.get("success") is True):
+        return False
+    if answer.get(WAITING_ON_A_PERSON) is True:
+        return True
     definition = get_action_registry().get(action)
-    changes = definition is not None and definition.permission_level != READ_LEVEL
-    return changes and isinstance(answer, dict) and answer.get("success") is True
+    return definition is not None and definition.permission_level != READ_LEVEL
 
 
 @contextmanager

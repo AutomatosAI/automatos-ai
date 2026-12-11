@@ -31,7 +31,13 @@ KEYS_AND_SECRETS = "keys-and-secrets"
 MONEY = "money"
 APPS = "apps"
 PLUMBING = "plumbing"
-REASONS: FrozenSet[str] = frozenset({A_PERSON_ONLY, PLATFORM_ADMIN, KEYS_AND_SECRETS, MONEY, APPS, PLUMBING})
+# Wave 3 added three: what only a module's own key reaches (PRD-288 D44), what an offered action already gives a
+# key, and what is drawn from more than a key may read.
+A_MODULES_OWN_KEY = "a-modules-own-key"
+ANOTHER_ACTION = "another-action"
+PAST_A_KEYS_READS = "past-a-keys-reads"
+REASONS: FrozenSet[str] = frozenset({A_PERSON_ONLY, PLATFORM_ADMIN, KEYS_AND_SECRETS, MONEY, APPS, PLUMBING,
+                                     A_MODULES_OWN_KEY, ANOTHER_ACTION, PAST_A_KEYS_READS})
 
 READ_SUFFIX = ":read"
 WRITE_SUFFIX = ":write"
@@ -102,8 +108,6 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "sandbox_exec": "coding_sandbox:write",
     # configuration
     "platform_get_power_mode": "configuration:read",
-    # database
-    "platform_query_data": "database:read",
     # deliverables
     "platform_get_deliverable": "deliverables:read",
     "platform_list_deliverables": "deliverables:read",
@@ -132,7 +136,6 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_create_blueprint": "governance:write",
     "platform_update_blueprint": "governance:write",
     # graph
-    "platform_graph_communities": "graph:read",
     "platform_graph_impact": "graph:read",
     "platform_graph_neighbors": "graph:read",
     "platform_graph_path": "graph:read",
@@ -148,7 +151,6 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_install_skill": "marketplace:write",
     # memory
     "platform_browse_memories": "memory:read",
-    "platform_get_memory_stats": "memory:read",
     "platform_search_memory": "memory:read",
     "platform_delete_memory": "memory:write",
     "platform_store_memory": "memory:write",
@@ -161,15 +163,8 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_replan_mission": "missions:write",
     "platform_resume_mission": "missions:write",
     "platform_update_mission_plan": "missions:write",
-    # modules
-    "platform_get_module_record": "modules:read",
-    "platform_list_module_records": "modules:read",
-    "platform_read_module_page": "modules:read",
-    "platform_change_module_record": "modules:write",
-    "platform_create_module_record": "modules:write",
     # notifications
     "platform_notify_owner": "notifications:write",
-    "platform_send_notification": "notifications:write",
     # onboarding
     "platform_get_intake_status": "onboarding:read",
     "platform_scan_business_site": "onboarding:write",
@@ -188,9 +183,6 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     # reports
     "platform_browse_reports": "reports:read",
     "platform_get_latest_report": "reports:read",
-    "platform_acknowledge_report": "reports:write",
-    "platform_link_report_to_task": "reports:write",
-    "platform_submit_report": "reports:write",
     # scheduling
     "platform_get_schedule": "scheduling:read",
     "platform_list_scheduled_tasks": "scheduling:read",
@@ -204,7 +196,6 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_shopify_sync_status": "shopify:read",
     # skills
     "platform_get_skill_content": "skills:read",
-    "platform_load_skill": "skills:read",
     "platform_create_workspace_skill": "skills:write",
     "platform_delete_workspace_skill": "skills:write",
     "platform_run_skill_script": "skills:write",
@@ -224,7 +215,6 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_board_summary": "tasks:read",
     "platform_get_task": "tasks:read",
     "platform_list_tasks": "tasks:read",
-    "platform_wait_for_task": "tasks:read",
     "platform_assign_task": "tasks:write",
     "platform_create_task": "tasks:write",
     "platform_update_task": "tasks:write",
@@ -303,6 +293,7 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     # money: plans, billing and quotas.
     "platform_update_onboarding": MONEY,  # sets the workspace's plan and plan limits, as well as the onboarding stage
     # a-person-only: a person's chat or room turn with Auto, a card, a click, or deciding an approval (D2, D3).
+    "platform_acknowledge_report": A_PERSON_ONLY,  # the owner's approval of an agent's report, which files it as approved knowledge; a key never decides one (D3)
     "platform_approve_mission": A_PERSON_ONLY,  # decides a Mission plan's approval; a key never decides one (D3)
     "platform_ask_agent": A_PERSON_ONLY,  # only in a room's live turn (its mark), for the person the chain acts for; refused elsewhere
     "platform_ask_orchestrator": A_PERSON_ONLY,  # asks Auto mid-run, bound to the calling run's server-set task; Auto stays a person's (D2)
@@ -336,16 +327,32 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_harness_history": PLUMBING,  # the HARNESS job's own run records (iterations, coverage, convergence)
     "platform_harness_status": PLUMBING,  # the state of the weekly HARNESS review job (running, failed, scheduled)
     "platform_harness_trigger": PLUMBING,  # schedules the background HARNESS job now
+    "platform_link_report_to_task": PLUMBING,  # the agents' own record of their work: a report linked to a finished ticket is filed as approved knowledge
     "platform_render_preview": PLUMBING,  # draws a page into a ticket session's folder; a key's call has no session, and it refuses
+    "platform_send_notification": PLUMBING,  # raises the platform's own events (an approval waiting, a failed payment); a key's message to the owner is platform_notify_owner
+    "platform_submit_report": PLUMBING,  # an agent's own report, filed under that agent's name into the knowledge Auto quotes; a key is no agent
+    # a-modules-own-key: a module's records and its page. The module's own key reads and writes its own module's
+    # records over the records routes (records:read, records:write, PRD-288 D44), and those routes refuse every
+    # other key; this route is no wider.
+    "platform_change_module_record": A_MODULES_OWN_KEY,
+    "platform_create_module_record": A_MODULES_OWN_KEY,
+    "platform_get_module_record": A_MODULES_OWN_KEY,
+    "platform_list_module_records": A_MODULES_OWN_KEY,
+    "platform_read_module_page": A_MODULES_OWN_KEY,
+    # another-action: an offered action already gives a key what this one would.
+    "platform_get_memory_stats": ANOTHER_ACTION,  # platform_browse_memories and platform_search_memory give a key its facts; these counts sample every tier, agents' and private facts included
+    "platform_load_skill": ANOTHER_ACTION,  # platform_get_skill_content gives a key a skill's text, and only of a skill the workspace owns or switched on
+    "platform_wait_for_task": ANOTHER_ACTION,  # platform_get_task reads the same ticket; this one holds the call, and one of the route's slots, for up to a minute and a half
+    # past-a-keys-reads: the answer is drawn from more than a key may read, and no rule holds it to the key's share.
+    "platform_graph_communities": PAST_A_KEYS_READS,  # a community's title and summary were written from every document in it, the ones a key cannot read included
+    "platform_query_data": PAST_A_KEYS_READS,  # runs SQL on every database the workspace connected; a key carries no list of which it may reach
 })
 
 # The actions a key may call today, one tuple per category (PRD-299 US-102). A category opens by filling its
 # tuple from SCOPE_OF; each name keeps the scope SCOPE_OF gives it (core.security.server_key_scopes.ACTION_SCOPES).
 OFFERED_TASKS = (
     # US-103: the board, as GET /api/v1/tasks and GET /api/v1/tasks/{id} give it to a key.
-    # platform_wait_for_task stays in SCOPE_OF: it holds the call (and one of the route's slots) for up to
-    # a minute and a half, past what a client waits for one call, and its "still running" answer promises a
-    # report that only an agent's chat receives. A key reads the ticket again with platform_get_task.
+    # platform_wait_for_task is never offered (EXCLUDED): a key reads the ticket again with platform_get_task.
     "platform_board_snapshot",
     "platform_board_summary",
     "platform_get_task",
@@ -401,8 +408,8 @@ OFFERED_DELIVERABLES = (
 )
 OFFERED_MEMORY = (
     # US-103: the workspace's own tier, less what an audience limits and what is private to a person, as
-    # GET /api/memory gives a key (modules/tools/discovery/memory_key_reads.py). platform_get_memory_stats
-    # stays out: it samples every tier, agents' and private facts included, and no keyed route gives counts.
+    # GET /api/memory gives a key (modules/tools/discovery/memory_key_reads.py). platform_get_memory_stats is
+    # never offered (EXCLUDED).
     "platform_browse_memories",
     "platform_search_memory",
 )
@@ -413,7 +420,9 @@ OFFERED_MEMORY = (
 OFFERED_ANALYTICS = (
     # What the workspace's models cost and how its runs went, as counts and sums. platform_workspace_stats
     # counts only the documents a key can read; platform_get_agent_ranking names an agent only with agents:read.
-    # platform_get_activity_feed stays in SCOPE_OF: it quotes the first words of visitors' and end users' chats.
+    # platform_get_activity_feed gives each kind of entry (a ticket, a Playbook's run, an agent's routine) only
+    # where the key also holds that kind's read scope, and a chat by its title alone, never its words.
+    "platform_get_activity_feed",
     "platform_get_agent_ranking",
     "platform_get_bottlenecks",
     "platform_get_completion_time",
@@ -432,8 +441,7 @@ OFFERED_ANALYTICS = (
 OFFERED_GRAPH = (
     # The Knowledge Graph as a key's document reads see it: only what comes from documents no team limits and
     # no person keeps (core.security.surface.reads_only_the_shared). platform_graph_stats counts that view.
-    # platform_graph_communities stays in SCOPE_OF: a community's title and summary were written from every
-    # member's document, the ones a key cannot read included.
+    # platform_graph_communities is never offered (EXCLUDED).
     "platform_graph_impact",
     "platform_graph_neighbors",
     "platform_graph_path",
@@ -504,8 +512,7 @@ OFFERED_MARKETPLACE = (
 )
 OFFERED_SKILLS = (
     # A skill of the marketplace's catalogue the workspace switched on, or one the workspace owns.
-    # platform_load_skill stays in SCOPE_OF: it puts a skill's text into an agent's working context, and a key
-    # reads the same text with platform_get_skill_content.
+    # platform_load_skill is never offered (EXCLUDED).
     "platform_get_skill_content",
 )
 OFFERED_CHANNELS = (
@@ -514,6 +521,39 @@ OFFERED_CHANNELS = (
 OFFERED_SHOPIFY = (
     # The last sync's state, counts and times; a failed sync's stored error text is not given.
     "platform_shopify_sync_status",
+)
+
+# PRD-299 Wave 3, second part (US-301): the reads that needed a decision. PRD-299 section 5.4 says what each
+# gives a key.
+OFFERED_WEB = (
+    # A search of the web and a fetch of one public page, through the install, inside the key's rate limit.
+    "platform_web_fetch",
+    "platform_web_search",
+)
+OFFERED_ONBOARDING = (
+    # A business site scan's state and counts; a failed scan's stored text is not given.
+    "platform_get_intake_status",
+)
+OFFERED_TEAM = (
+    # The workspace's members: name, email, role and joining date.
+    "platform_list_members",
+)
+OFFERED_REPORTS = (
+    # The reports the workspace's agents filed, without their cost figures (those are analytics:read's).
+    "platform_browse_reports",
+    "platform_get_latest_report",
+)
+# The workspace's volume and its coding sandboxes. Every action here waits for a person on a key's call, the
+# reads too (WAITS_FOR_A_PERSON, READS_THAT_WAIT): the volume holds what no scope narrows.
+OFFERED_WORKSPACE_FILES = (
+    "workspace_grep",
+    "workspace_list_dir",
+    "workspace_read_file",
+)
+OFFERED_CODING_SANDBOX = (
+    "sandbox_list",
+    "sandbox_read_artifacts",
+    "sandbox_sync_repo",
 )
 
 
@@ -569,13 +609,84 @@ WRITES_MEMORY = (
     "platform_store_memory",
 )
 
-# PRD-299 Wave 2 (section 5.5): on a key's turn these raise their approval and wait for a person, as an
-# action that asks for confirmation does, though the registry asks none of an agent. Each sets work running
-# on a timer of its own, so what the key wrote would run again and again with nobody asking for a run. A
-# key's one run (a ticket, a Playbook's run) is not here: that is what its scope is for.
+# PRD-299 Wave 3, second part (US-302): what a key changes in the catalogue's other categories. PRD-299
+# section 5.5 says which of them wait for a person, and what each one's rule for a key is.
+WRITES_CODEGRAPH = (
+    "platform_codegraph_index",
+    "platform_codegraph_reindex",
+    "platform_codegraph_set_auto_reindex",
+)
+WRITES_ONBOARDING = (
+    "platform_scan_business_site",
+)
+WRITES_TEAM = (
+    "platform_remove_member",
+)
+WRITES_NOTIFICATIONS = (
+    # A message to the workspace's owner, where the workspace set one up to be reached.
+    "platform_notify_owner",
+)
+WRITES_GOVERNANCE = (
+    # platform_ask_human puts a question on a Task's card, so the key holds tasks:write as well.
+    "platform_ask_human",
+)
+WRITES_WORKSPACE_FILES = (
+    "workspace_get_public_url",
+    "workspace_write_file",
+)
+WRITES_WORKSPACE_EXEC = (
+    "workspace_exec",
+)
+WRITES_WORKSPACE_GIT = (
+    "workspace_git",
+)
+WRITES_WORKSPACE_RENDER = (
+    "workspace_html_to_png",
+)
+WRITES_CODING_SANDBOX = (
+    "sandbox_create",
+    "sandbox_destroy",
+    "sandbox_exec",
+)
+
+# PRD-299 section 5.5: on a key's turn these raise their approval and wait for a person, as an action that
+# asks for confirmation does, though the registry asks none of an agent. A key's one run (a ticket, a
+# Playbook's run) is not here: that is what its scope is for.
 WAITS_FOR_A_PERSON: FrozenSet[str] = frozenset({
+    # Wave 2: each sets work running on a timer of its own, so what the key wrote would run again and again
+    # with nobody asking for a run.
     "platform_configure_agent_heartbeat",
     "platform_schedule_playbook",
+    # Wave 3: each spends on an outside service or a model with nobody asking, now or on every later push.
+    "platform_codegraph_index",
+    "platform_codegraph_reindex",
+    "platform_codegraph_set_auto_reindex",
+    "platform_scan_business_site",
+    # Wave 3: code, git and files on the workspace's volume, and its coding sandboxes. A person sees every
+    # call before it runs, a read's too (sandbox_create, sandbox_exec and workspace_get_public_url already
+    # ask for confirmation).
+    "sandbox_destroy",
+    "sandbox_list",
+    "sandbox_read_artifacts",
+    "sandbox_sync_repo",
+    "workspace_exec",
+    "workspace_git",
+    "workspace_grep",
+    "workspace_html_to_png",
+    "workspace_list_dir",
+    "workspace_read_file",
+    "workspace_write_file",
+})
+
+# The reads on WAITS_FOR_A_PERSON, a closed list: every other name there changes something. A read that
+# waits keeps its approval and nothing else (services/mcp_server/runner.py).
+READS_THAT_WAIT: FrozenSet[str] = frozenset({
+    "sandbox_list",
+    "sandbox_read_artifacts",
+    "sandbox_sync_repo",
+    "workspace_grep",
+    "workspace_list_dir",
+    "workspace_read_file",
 })
 
 # Each tuple under the one scope that opens it. A tuple holds only actions SCOPE_OF gives that scope
@@ -603,6 +714,12 @@ OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "skills:read": OFFERED_SKILLS,
     "channels:read": OFFERED_CHANNELS,
     "shopify:read": OFFERED_SHOPIFY,
+    "web:read": OFFERED_WEB,
+    "onboarding:read": OFFERED_ONBOARDING,
+    "team:read": OFFERED_TEAM,
+    "reports:read": OFFERED_REPORTS,
+    "workspace_files:read": OFFERED_WORKSPACE_FILES,
+    "coding_sandbox:read": OFFERED_CODING_SANDBOX,
     "tasks:write": WRITES_TASKS,
     "agents:write": WRITES_AGENTS,
     "playbooks:write": WRITES_PLAYBOOKS,
@@ -610,6 +727,16 @@ OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "missions:write": WRITES_MISSIONS,
     "documents:write": WRITES_DOCUMENTS,
     "memory:write": WRITES_MEMORY,
+    "codegraph:write": WRITES_CODEGRAPH,
+    "onboarding:write": WRITES_ONBOARDING,
+    "team:write": WRITES_TEAM,
+    "notifications:write": WRITES_NOTIFICATIONS,
+    "governance:write": WRITES_GOVERNANCE,
+    "workspace_files:write": WRITES_WORKSPACE_FILES,
+    "workspace_exec:write": WRITES_WORKSPACE_EXEC,
+    "workspace_git:write": WRITES_WORKSPACE_GIT,
+    "workspace_render:write": WRITES_WORKSPACE_RENDER,
+    "coding_sandbox:write": WRITES_CODING_SANDBOX,
 })
 
 OFFERED: FrozenSet[str] = frozenset(name for names in OFFERED_BY_SCOPE.values() for name in names)

@@ -114,6 +114,20 @@ def test_every_waiting_action_a_key_is_offered_is_checked_before_anything_is_ask
     assert not set(RULES) & ASKED_BY_ITS_TARGET
 
 
+def test_every_rule_kept_in_its_categorys_module_is_there():
+    """Wave 3: a waiting action's rule may live in its category's own module (``RULE_HOMES``). Each such
+    module loads and holds the rule, so a call never finds its rule missing."""
+    import importlib
+    import inspect
+
+    from modules.tools.execution.key_pre_ask import KEY_RULE, RULE_HOMES
+
+    assert set(RULE_HOMES) <= set(RULES)
+    for action, home in sorted(RULE_HOMES.items()):
+        rule = getattr(importlib.import_module(home), KEY_RULE, None)
+        assert inspect.iscoroutinefunction(rule), f"{action}: {home} has no async {KEY_RULE}"
+
+
 def test_a_heartbeat_that_sets_the_owners_dial_is_refused_and_nobody_is_asked(kitchen):
     from modules.tools.discovery.agent_key_writes import REFUSED_FIELDS
 

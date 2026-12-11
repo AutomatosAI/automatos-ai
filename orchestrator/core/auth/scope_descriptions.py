@@ -26,12 +26,16 @@ from core.auth.scopes import (
     BLOG_READ,
     CHANNELS_READ,
     CODEGRAPH_READ,
+    CODEGRAPH_WRITE,
+    CODING_SANDBOX_READ,
+    CODING_SANDBOX_WRITE,
     CONFIGURATION_READ,
     DELIVERABLES_READ,
     DISCOVERY_READ,
     DOCUMENTS_READ,
     DOCUMENTS_WRITE,
     GOVERNANCE_READ,
+    GOVERNANCE_WRITE,
     GRAPH_READ,
     MARKETPLACE_READ,
     MCP_CONNECT,
@@ -39,11 +43,15 @@ from core.auth.scopes import (
     MEMORY_WRITE,
     MISSIONS_READ,
     MISSIONS_WRITE,
+    NOTIFICATIONS_WRITE,
+    ONBOARDING_READ,
+    ONBOARDING_WRITE,
     PLAYBOOKS_EXECUTE,
     PLAYBOOKS_READ,
     PLAYBOOKS_WRITE,
     RECORDS_READ,
     RECORDS_WRITE,
+    REPORTS_READ,
     REPORTS_WRITE,
     SCHEDULING_READ,
     SETTINGS_READ,
@@ -52,7 +60,15 @@ from core.auth.scopes import (
     SOCIALS_READ,
     TASKS_READ,
     TASKS_WRITE,
+    TEAM_READ,
+    TEAM_WRITE,
+    WEB_READ,
+    WORKSPACE_EXEC_WRITE,
+    WORKSPACE_FILES_READ,
+    WORKSPACE_FILES_WRITE,
+    WORKSPACE_GIT_WRITE,
     WORKSPACE_READ,
+    WORKSPACE_RENDER_WRITE,
 )
 
 # Scopes core accepts on a key that the key screen does not offer: records:read and records:write
@@ -62,6 +78,7 @@ BLOG = "blog"
 NOT_ON_THE_KEY_SCREEN: FrozenSet[str] = frozenset({RECORDS_READ, RECORDS_WRITE, BLOG})
 
 NOT_CHECKED_FOR_A_KEY = "Accepted on a key; no route checks it for a key today."
+EVERY_CALL_WAITS = "Every call waits for a person's approval."
 
 
 @dataclass(frozen=True)
@@ -154,6 +171,50 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "Channels: Read", "List the workspace's messaging channels and their state. No address and no secret.", False),
     SHOPIFY_READ: ScopeWords(
         "Shopify: Read", "Read the state and counts of the connected store's last product sync.", False),
+    WEB_READ: ScopeWords(
+        "Web: Read",
+        "Search the web and fetch a public page through this install. A search may spend the workspace's credits.",
+        False),
+    ONBOARDING_READ: ScopeWords("Onboarding: Read", "Read the state and counts of a business site scan.", False),
+    ONBOARDING_WRITE: ScopeWords(
+        "Onboarding: Write", "Ask for a scan of a business site. Each scan waits for a person's approval.", True),
+    CODEGRAPH_WRITE: ScopeWords(
+        "Code graph: Write",
+        "Ask to index a repository, index one again, or index on every push. Each waits for a person's approval.",
+        True),
+    TEAM_READ: ScopeWords(
+        "Team: Read", "List the workspace's members: name, email, role and joining date.", False),
+    TEAM_WRITE: ScopeWords("Team: Write", "Ask to remove a member. It waits for a person's approval.", True),
+    NOTIFICATIONS_WRITE: ScopeWords(
+        "Notifications: Write",
+        "Send the workspace's owner a message: in the app, or by Telegram or Slack where the workspace set one up.",
+        True),
+    GOVERNANCE_WRITE: ScopeWords(
+        "Governance: Write", "Put a question to a person on a Task's card. It needs Tasks: Write as well.", True),
+    REPORTS_READ: ScopeWords(
+        "Reports: Read", "Read the reports the workspace's agents filed, without their cost figures.", False),
+    WORKSPACE_FILES_READ: ScopeWords(
+        "Workspace files: Read",
+        f"Ask to list, read or search the files on the workspace's volume. {EVERY_CALL_WAITS}", False),
+    WORKSPACE_FILES_WRITE: ScopeWords(
+        "Workspace files: Write",
+        f"Ask to write a file on the workspace's volume, or to make one of its images public. {EVERY_CALL_WAITS}",
+        True),
+    WORKSPACE_EXEC_WRITE: ScopeWords(
+        "Workspace commands: Write", f"Ask to run a command on the workspace's volume. {EVERY_CALL_WAITS}", True),
+    WORKSPACE_GIT_WRITE: ScopeWords(
+        "Workspace git: Write",
+        f"Ask to run git on the workspace's volume, with the workspace's own git connection. {EVERY_CALL_WAITS}",
+        True),
+    WORKSPACE_RENDER_WRITE: ScopeWords(
+        "Workspace render: Write",
+        f"Ask to draw a page to a picture on the workspace's volume. {EVERY_CALL_WAITS}", True),
+    CODING_SANDBOX_READ: ScopeWords(
+        "Coding sandbox: Read",
+        f"Ask to list the coding sandboxes, read one's files or fetch its repository. {EVERY_CALL_WAITS}", False),
+    CODING_SANDBOX_WRITE: ScopeWords(
+        "Coding sandbox: Write", f"Ask to start a coding sandbox, run code in one or remove one. {EVERY_CALL_WAITS}",
+        True),
 })
 
 

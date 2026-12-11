@@ -24,6 +24,7 @@ from core.security.server_key_actions import (
     OFFERED_BY_SCOPE,
     OFFERED_TASKS,
     READ_SUFFIX,
+    READS_THAT_WAIT,
     REASONS,
     SCOPE_OF,
     WAITS_FOR_A_PERSON,
@@ -37,8 +38,10 @@ READ_LEVEL = "read"
 # The actions a key may one day be offered and is not offered yet (SCOPE_OF minus OFFERED). This number may
 # only fall: a later change that opens a category moves its actions into OFFERED. A rise means an action was
 # added to SCOPE_OF, which is a decision for review, never a drift.
-# 178 with a scope, less the 24 reads of US-103, the 31 writes of US-201 and the 52 reads of US-301's first part.
-NOT_YET_OFFERED = 71
+# 178 had a scope after wave 2. Wave 3 listed 14 of them with a reason, which left 164; of those, the 24 reads
+# of US-103, the 31 writes of US-201, the 52 reads of US-301's first part and the 28 of its second part's
+# first change are offered.
+NOT_YET_OFFERED = 29
 
 
 @pytest.fixture(scope="module")
@@ -131,10 +134,13 @@ def test_each_scopes_offered_tuple_holds_only_the_actions_that_scope_opens():
 
 
 def test_the_board_offers_its_reads_and_not_the_wait():
-    """US-103: the four board reads; platform_wait_for_task keeps its scope and is not offered."""
+    """US-103: the four board reads. platform_wait_for_task is never offered: platform_get_task reads the
+    same ticket (wave 3 listed it with that reason)."""
+    from core.security.server_key_actions import ANOTHER_ACTION
+
     assert OFFERED_TASKS == (
         "platform_board_snapshot", "platform_board_summary", "platform_get_task", "platform_list_tasks")
-    assert "platform_wait_for_task" in SCOPE_OF and "platform_wait_for_task" not in OFFERED
+    assert EXCLUDED["platform_wait_for_task"] == ANOTHER_ACTION and "platform_wait_for_task" not in OFFERED
 
 
 def test_a_read_scope_opens_reads_alone_and_no_read_needs_a_write_scope(actions):
@@ -146,16 +152,40 @@ def test_a_read_scope_opens_reads_alone_and_no_read_needs_a_write_scope(actions)
         f"writes under a read scope: {sorted(under_read - reads)}; reads under another: {sorted(reads - under_read)}")
 
 
-def test_what_waits_for_a_person_is_an_offered_write_the_registry_does_not_already_hold(actions):
+# Section 5.5, as decided: the timers of wave 2; what spends on an outside service or a model with nobody
+# asking; and every action on the workspace's volume and its coding sandboxes, the reads included.
+TIMERS = {"platform_configure_agent_heartbeat", "platform_schedule_playbook"}
+SPENDS_OUTSIDE = {"platform_codegraph_index", "platform_codegraph_reindex", "platform_codegraph_set_auto_reindex",
+                  "platform_scan_business_site"}
+VOLUME_SCOPES = ("workspace_files:", "workspace_exec:", "workspace_git:", "workspace_render:", "coding_sandbox:")
+
+
+def test_what_waits_for_a_person_is_an_offered_action_the_registry_does_not_already_hold(actions):
     """Section 5.5: the list adds to what the registry already holds for confirmation. Each name is an
-    offered action that is not a read, and none is listed twice over (one the registry already asks
-    confirmation for waits without being named here)."""
-    assert WAITS_FOR_A_PERSON == {"platform_configure_agent_heartbeat", "platform_schedule_playbook"}
+    offered action, and none is listed twice over (one the registry already asks confirmation for waits
+    without being named here). The reads on it are a closed list of their own."""
+    on_the_volume = {name for name, scope in SCOPE_OF.items() if scope.startswith(VOLUME_SCOPES)}
+    assert len(on_the_volume) == 14
+    assert WAITS_FOR_A_PERSON == TIMERS | SPENDS_OUTSIDE | {
+        name for name in on_the_volume if not actions[name].requires_confirmation}
     assert WAITS_FOR_A_PERSON <= OFFERED
     for name in WAITS_FOR_A_PERSON:
-        action = actions[name]
-        assert action.permission_level != READ_LEVEL, name
-        assert not action.requires_confirmation, f"{name}: the registry already asks; remove it from the list"
+        assert not actions[name].requires_confirmation, f"{name}: the registry already asks; remove it from the list"
+    assert {name for name in WAITS_FOR_A_PERSON if actions[name].permission_level == READ_LEVEL} == READS_THAT_WAIT
+
+
+def test_every_action_on_the_volume_waits_for_a_person_and_only_its_reads_wait_among_reads(actions):
+    """As decided for wave 3: a key's call on the workspace's volume or a coding sandbox never runs before
+    a person has seen it, whether it reads or writes. No other read waits: a read scope elsewhere opens
+    reads that answer on the call."""
+    on_the_volume = {name for name, scope in SCOPE_OF.items() if scope.startswith(VOLUME_SCOPES)}
+    assert on_the_volume <= OFFERED
+    for name in sorted(on_the_volume):
+        assert actions[name].requires_confirmation or name in WAITS_FOR_A_PERSON, name
+    assert READS_THAT_WAIT == {name for name in on_the_volume if actions[name].permission_level == READ_LEVEL}
+    waiting_reads = {name for name in OFFERED if actions[name].permission_level == READ_LEVEL
+                     and (actions[name].requires_confirmation or name in WAITS_FOR_A_PERSON)}
+    assert waiting_reads == READS_THAT_WAIT
 
 
 def test_the_count_not_yet_offered_is_pinned():

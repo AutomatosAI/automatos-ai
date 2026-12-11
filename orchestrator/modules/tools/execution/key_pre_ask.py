@@ -8,7 +8,8 @@ call is put to those same rules first, before any gate, and a refusal is the cal
 raised. Each rule is its category's own function; nothing is decided here, and the handler keeps its rule for
 the run after the yes.
 
-``RULES`` names the rule of each waiting action. ``ASKED_BY_ITS_TARGET`` names the waiting actions that need
+``RULES`` names the rule of each waiting action: one written here (wave 2), or the ``key_rule`` of the
+category's own module (``RULE_HOMES``, wave 3). ``ASKED_BY_ITS_TARGET`` names the waiting actions that need
 none: the one thing their call names is looked up when the card is made
 (``subject_targets.resolve_targets``), and a target the key may not reach is never asked about. A waiting
 action a key is offered is in one or the other (tests/test_prd299_w2_key_pre_ask.py), so one added later
@@ -19,6 +20,7 @@ untouched.
 """
 from __future__ import annotations
 
+import importlib
 import logging
 from typing import Any, Awaitable, Callable, Dict, FrozenSet, Mapping, Optional
 
@@ -63,8 +65,45 @@ async def _memory(db: Any, workspace_id: Any, action: str, params: Dict[str, Any
     return _failed(said) if said else None
 
 
+KEY_RULE = "key_rule"
+WORKSPACE_VOLUME = "modules.tools.execution.workspace_key_rules"
+CODING_SANDBOX = "modules.tools.execution.sandbox_key_rules"
+CODE_GRAPH = "modules.tools.discovery.codegraph_key_writes"
+# PRD-299 Wave 3: the module whose ``key_rule(db, workspace_id, action, params)`` is a waiting action's rule
+# for a key: None when the call may go on to be asked about, or the refusal that is the call's answer.
+RULE_HOMES: Mapping[str, str] = {
+    "workspace_exec": WORKSPACE_VOLUME,
+    "workspace_get_public_url": WORKSPACE_VOLUME,
+    "workspace_git": WORKSPACE_VOLUME,
+    "workspace_grep": WORKSPACE_VOLUME,
+    "workspace_html_to_png": WORKSPACE_VOLUME,
+    "workspace_list_dir": WORKSPACE_VOLUME,
+    "workspace_read_file": WORKSPACE_VOLUME,
+    "workspace_write_file": WORKSPACE_VOLUME,
+    "sandbox_create": CODING_SANDBOX,
+    "sandbox_destroy": CODING_SANDBOX,
+    "sandbox_exec": CODING_SANDBOX,
+    "sandbox_list": CODING_SANDBOX,
+    "sandbox_read_artifacts": CODING_SANDBOX,
+    "sandbox_sync_repo": CODING_SANDBOX,
+    "platform_codegraph_index": CODE_GRAPH,
+    "platform_codegraph_reindex": CODE_GRAPH,
+    "platform_codegraph_set_auto_reindex": CODE_GRAPH,
+    "platform_scan_business_site": "modules.tools.discovery.intake_key_writes",
+    "platform_remove_member": "modules.tools.discovery.team_key_writes",
+}
+
+
+def _in_its_home(home: str) -> Rule:
+    """The ``key_rule`` of the module ``home`` names, read when a call first needs it."""
+    async def rule(db: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        return await getattr(importlib.import_module(home), KEY_RULE)(db, workspace_id, action, params)
+    return rule
+
+
 RULES: Mapping[str, Rule] = {DELETE_AGENT: _agents, HEARTBEAT: _agents, DELETE_PLAYBOOK: _playbooks,
-                             SCHEDULE_PLAYBOOK: _playbooks, DELETE_MEMORY: _memory}
+                             SCHEDULE_PLAYBOOK: _playbooks, DELETE_MEMORY: _memory,
+                             **{action: _in_its_home(home) for action, home in RULE_HOMES.items()}}
 
 
 async def refused_before_the_ask(db: Any, workspace_id: Any, action: str, params: Any) -> Optional[Dict[str, Any]]:
@@ -83,4 +122,4 @@ async def refused_before_the_ask(db: Any, workspace_id: Any, action: str, params
     return refusal
 
 
-__all__ = ["ASKED_BY_ITS_TARGET", "RULES", "refused_before_the_ask"]
+__all__ = ["ASKED_BY_ITS_TARGET", "KEY_RULE", "RULES", "RULE_HOMES", "refused_before_the_ask"]
