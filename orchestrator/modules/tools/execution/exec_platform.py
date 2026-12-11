@@ -117,8 +117,12 @@ async def execute_platform_action(
 
     try:
         from modules.tools.discovery.platform_executor import PlatformActionExecutor
+        from modules.tools.execution.key_pre_ask import refused_before_the_ask
         from modules.tools.execution.turn_owner_words import owner_words_held
 
+        refused = await refused_before_the_ask(executor.db, workspace_id, tool_name, parameters)
+        if refused is not None:  # PRD-299 US-202: a key's own rules refuse it, so nobody is asked about it
+            return refused
         executor_inst = PlatformActionExecutor(db=executor.db, workspace_id=workspace_id)
         with owner_words_held(caller_context):  # F302: the turn's words reach platform_query_data's NL2SQL
             result = await executor_inst.execute(tool_name, parameters, caller_context=caller_context)

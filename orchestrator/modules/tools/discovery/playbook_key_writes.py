@@ -73,7 +73,7 @@ async def _on_the_keys_turn(action: str, handler: Handler, db: Any, workspace_id
     """The rule for ``action``, then the handler; what it made recorded as the key's and committed."""
     from core.security.surface import server_key_principal
 
-    refusal = _RULES[action](db, workspace_id, params)
+    refusal = refused_by_the_keys_rule(action, db, workspace_id, params)
     if refusal is not None:
         logger.info("[prd299-playbooks] %s refused %s: %s", server_key_principal(), action, refusal.get("error"))
         return refusal
@@ -84,6 +84,14 @@ async def _on_the_keys_turn(action: str, handler: Handler, db: Any, workspace_id
         db.commit()
         return {**out, TOOK_WITH_IT: takes} if takes else out
     return out
+
+
+def refused_by_the_keys_rule(action: str, db: Any, workspace_id: Any,
+                             params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Why a key's call of ``action`` does not run, by its rule; None when it may. The handler's wrapper asks
+    it, and so does the check made before a person is asked (``modules.tools.execution.key_pre_ask``), so
+    nobody is asked about a call the rule refuses."""
+    return _RULES[action](db, workspace_id, dict(params or {}))
 
 
 def what_a_delete_takes(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Optional[str]:
@@ -260,4 +268,4 @@ _RECORDS = {CREATE: _created_by_the_key, SCHEDULE: _timer_set_by_the_key}
 
 __all__ = ["ADD_STEP", "CREATE", "DELETE", "DELETE_STEP", "DELETE_TAKES", "NO_PLAYBOOK_CALLED",
            "NO_PLAYBOOK_NUMBERED", "PLAYBOOK_NOT_FOUND", "RUN", "SCHEDULE", "SET_BY", "TOOK_WITH_IT", "UPDATE",
-           "UPDATE_STEP", "keys_rules", "what_a_delete_takes"]
+           "UPDATE_STEP", "keys_rules", "refused_by_the_keys_rule", "what_a_delete_takes"]

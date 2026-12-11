@@ -113,14 +113,9 @@ def a_keys_agent_write(action: str) -> Callable[[Handler], Handler]:
 
 async def _as_a_key(action: str, handler: Handler, db: Any, workspace_id: Any,
                     params: Dict[str, Any]) -> Dict[str, Any]:
-    """The key's call: refused before anything is read when it sets what no key sets, then refused for a
-    protected agent or a skill that brings more than instructions, else run, recorded and committed."""
-    if action == ASSIGN_PLUGIN:
-        refusal: Optional[Dict[str, Any]] = _refused(PLUGIN_HELD)
-    else:
-        refusal = field_refusal(action, params) or _value_refusal(action, params)
-    if refusal is None:
-        refusal = await run_in_threadpool(_target_refusal, db, workspace_id, action, params)
+    """The key's call: refused by the key's rules (``refusal_on_a_keys_turn``), else run, recorded and
+    committed."""
+    refusal = await refusal_on_a_keys_turn(db, workspace_id, action, params)
     if refusal is not None:
         logger.info("[agents] a server key's %s refused: %s", action, refusal["error"])
         return refusal
@@ -130,6 +125,20 @@ async def _as_a_key(action: str, handler: Handler, db: Any, workspace_id: Any,
 
         await run_in_threadpool(_recorded, db, workspace_id, action, result, server_key_principal())
     return result
+
+
+async def refusal_on_a_keys_turn(db: Any, workspace_id: Any, action: str,
+                                 params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Why a key's call of ``action`` does not run: refused before anything is read when it sets what no key
+    sets, then for a protected agent or a skill that brings more than instructions; None when it may run.
+    The handler's wrapper asks it, and so does the check made before a person is asked
+    (``modules.tools.execution.key_pre_ask``), so nobody is asked about a call these rules refuse."""
+    if action == ASSIGN_PLUGIN:
+        return _refused(PLUGIN_HELD)
+    refusal = field_refusal(action, params) or _value_refusal(action, params)
+    if refusal is None:
+        refusal = await run_in_threadpool(_target_refusal, db, workspace_id, action, params)
+    return refusal
 
 
 def field_refusal(action: str, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
@@ -281,4 +290,4 @@ def _refused(sentence: str) -> Dict[str, Any]:
 __all__ = ["ASSIGN_PLUGIN", "ASSIGN_SKILL", "CONFIGURED_BY", "CREATE", "DELETE", "HEARTBEAT", "KEY_FIELDS",
            "NAME_TAKEN", "NOT_A_KEYS_FIELD", "PLUGIN_HELD", "REFUSED_FIELDS", "SESSION_REFUSAL", "SKILL_BRINGS_MORE",
            "STATUS_REFUSAL", "TYPE_REFUSAL", "UNASSIGN_SKILL", "UPDATE", "a_keys_agent_write", "as_configured",
-           "brings_more_than_instructions", "field_refusal"]
+           "brings_more_than_instructions", "field_refusal", "refusal_on_a_keys_turn"]

@@ -107,5 +107,5 @@ def _the_keys_decision(db: Any, call: Any) -> Any:
                               message=None if allowed else SAYS[reason])
 
 
-__all__ = ["PLAYBOOKS_TABLE", "a_key_changes_its_playbooks", "key_may_change", "out_of_a_keys_reach",
-           "playbook_number"]
+__all__ = ["NO_TARGET", "PLAYBOOKS_TABLE", "SAYS", "a_key_changes_its_playbooks", "key_may_change",
+           "out_of_a_keys_reach", "playbook_number"]

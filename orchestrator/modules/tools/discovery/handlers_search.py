@@ -210,11 +210,11 @@ async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
     old check looked for the id among the first 500 rows and missed every newer one); a private
     memory is deleted only for its owner (the server's ``_driving_user_id``, never the model's)."""
     from modules.memory.forget import NOT_FOUND_ERROR, forget, subject_of
-    from modules.tools.discovery.memory_key_writes import a_key_may_forget
+    from modules.tools.discovery.memory_key_writes import MEMORY_ID_REQUIRED, a_key_may_forget
 
     memory_id = params.get("memory_id")
     if not memory_id:
-        return {"success": False, "error": "memory_id is required"}
+        return {"success": False, "error": MEMORY_ID_REQUIRED}
     try:
         from modules.memory.unified_memory_service import get_unified_memory_service
 

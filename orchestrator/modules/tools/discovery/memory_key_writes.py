@@ -40,6 +40,8 @@ SHARED_ONLY = ("A key stores memories in the workspace's shared memory only: lea
 NO_PIN = "A key cannot pin a memory: pinning is the owner's choice. Store it without pinned."
 NOT_VERIFIED = ("A key's memory is never recorded as checked by the platform or said by a person: leave "
                 "source_type out, or use claude_reports, current_status or inference.")
+MEMORY_ID_REQUIRED = "memory_id is required"
+MEMORY_UNREAD = "Memory could not be read just now, so nothing was asked or deleted. Try again later."
 PRIVATE_SCOPE = "private"
 VERIFIED_SOURCE = "platform_verified"
 
@@ -113,5 +115,24 @@ async def a_key_may_forget(memory_id: Any, workspace_id: Any) -> bool:
     return isinstance(row, dict) and not (is_retired(row) or is_standing_rule(row)) and a_key_may_read(row)
 
 
-__all__ = ["MEMORY_TEXT_MAX", "NOT_VERIFIED", "NO_PIN", "SHARED_ONLY", "TOO_LONG", "a_key_may_forget",
-           "beyond_the_bound", "key_store_refusal", "stores_as_the_key", "written_by_the_key"]
+async def forget_refusal_before_the_ask(workspace_id: Any, params: Dict[str, Any]) -> Optional[str]:
+    """On a server key's turn, why a delete is refused before a person is asked about it: it names no memory,
+    or one the key may not forget (answered as a memory that does not exist), or the store could not be read
+    (logged; the key is told only that). None when the delete may go on to its approval."""
+    import logging
+
+    from modules.memory.forget import NOT_FOUND_ERROR
+
+    memory_id = params.get("memory_id")
+    if not memory_id:
+        return MEMORY_ID_REQUIRED
+    try:
+        return None if await a_key_may_forget(memory_id, workspace_id) else NOT_FOUND_ERROR
+    except Exception:  # noqa: BLE001 — logged; fails closed: nothing is asked about a memory that was not read
+        logging.getLogger(__name__).exception("[memory] a key's delete could not read the memory it names")
+        return MEMORY_UNREAD
+
+
+__all__ = ["MEMORY_ID_REQUIRED", "MEMORY_TEXT_MAX", "MEMORY_UNREAD", "NOT_VERIFIED", "NO_PIN", "SHARED_ONLY",
+           "TOO_LONG", "a_key_may_forget", "beyond_the_bound", "forget_refusal_before_the_ask", "key_store_refusal",
+           "stores_as_the_key", "written_by_the_key"]
