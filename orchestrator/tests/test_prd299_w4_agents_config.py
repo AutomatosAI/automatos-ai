@@ -13,7 +13,8 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
 - platform_set_agent_plugins runs on the call when it adds no plugin the agent lacks; one that adds a plugin
   waits for a person, its card naming each plugin added and taken away by name and slug and the skills it
   switches on, and changes nothing. A plugin the workspace has not switched on, and Auto, are refused before
-  anybody is asked. Granted, the agent holds the new list;
+  anybody is asked; a plugin the agent holds already is not judged, so a reorder keeps one withdrawn since.
+  Granted, the agent holds the new list;
 - platform_get_agent with include ['persona', 'plugins'] adds the agent's persona and its plugins; a persona of
   another workspace is not read into it, a visitor's view gets neither, and an unknown choice is refused;
 - a key without agents:write is refused each, in the gate's words.
@@ -244,6 +245,20 @@ def test_a_plugin_set_that_adds_none_runs_on_the_call(kitchen):
     assert done["plugin_ids"] == [held] and grants(kitchen.new_session, kitchen.ws) == 0
     emptied = _done(kitchen, WRITE, PLUGINS, {"agent_id": baker, "plugin_ids": []})
     assert emptied["plugin_ids"] == [] and count(kitchen.new_session, HELD, a=baker) == 0
+
+
+def test_a_key_reorders_plugins_the_agent_holds_though_one_was_withdrawn_since(kitchen):
+    from sqlalchemy import text
+
+    baker, also, held = kitchen.agents["baker"], kitchen.plugins["also"], kitchen.plugins["held"]
+    s = kitchen.new_session()
+    hold_plugin(s, baker, also, priority=1)
+    s.execute(text("UPDATE marketplace_plugins SET is_active = false WHERE id = CAST(:p AS uuid)"), {"p": held})
+    s.commit()
+    s.close()
+    done = _done(kitchen, WRITE, PLUGINS, {"agent_id": baker, "plugin_ids": [also, held]})
+    assert done["plugin_ids"] == [also, held] and grants(kitchen.new_session, kitchen.ws) == 0
+    assert count(kitchen.new_session, HELD, a=baker) == 2
 
 
 def test_a_plugin_set_that_adds_one_waits_and_its_card_names_what_changes(kitchen):

@@ -11,9 +11,10 @@ not there. So a key never changes Auto's soul through a persona. Besides:
 - ``platform_set_agent_model_config``: never a session agent (``agent_key_writes.SESSION_REFUSAL``: a session
   runs on a person's paired machine). The model passes the route's own checks (``checked_model_config``: the
   catalogue, the policy, the owner's limit) and ``max_tokens`` the model's output limit, in the handler;
-- ``platform_set_agent_plugins``: each plugin is approved, active and switched on for the workspace
-  (``catalogue_key_lookups.plugin_switched_on``, as ``platform_assign_plugin_to_agent``'s key rule reads it); one
-  that is not refuses the whole call. The call waits for a person when it gives the agent a plugin it does not
+- ``platform_set_agent_plugins``: each plugin the agent does not hold now is approved, active and switched on for
+  the workspace (``catalogue_key_lookups.plugin_switched_on``, as ``platform_assign_plugin_to_agent``'s key rule
+  reads it); one that is not refuses the whole call. A plugin the agent holds already may be kept, reordered or
+  taken away though it was withdrawn since. The call waits for a person when it gives the agent a plugin it does not
   hold now (``key_waits``): a plugin widens what the agent may run and switches its skills on for the workspace.
   A call that only removes or reorders runs on the call. Before anybody is asked the call is put to ``key_rule``
   (``modules.tools.execution.key_pre_ask``), and the handler holds the same rule again on the run after the yes.
@@ -67,13 +68,17 @@ def _agent(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Any:
 
 
 def _plugins_refusal(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Optional[str]:
-    """Why a plugin of the call is not one a key may give: not approved, active and switched on."""
+    """Why a plugin the call gives the agent is not one a key may give: not approved, active and switched on.
+    Only a plugin the agent does not hold now is judged (the set ``key_waits`` reads), so a call that keeps or
+    reorders a plugin withdrawn since is not refused for it."""
     from modules.tools.discovery.agent_config_fields import plugin_ids
     from modules.tools.discovery.agent_key_writes import PLUGIN_NOT_ON
     from modules.tools.discovery.catalogue_key_lookups import PLUGIN_ID, plugin_switched_on
 
+    agent = _agent(db, workspace_id, params)
+    now = held_now(db, agent.id) if agent is not None else set()
     for wanted in plugin_ids(params):
-        if plugin_switched_on(db, workspace_id, {PLUGIN_ID: str(wanted)}) is None:
+        if str(wanted) not in now and plugin_switched_on(db, workspace_id, {PLUGIN_ID: str(wanted)}) is None:
             return PLUGIN_NOT_ON
     return None
 
