@@ -62,6 +62,7 @@ from modules.intake.progress import (
     stream as progress_stream,
 )
 from modules.intake.schemas import pick_schema_for_url
+from modules.tools.discovery.intake_profile_key_writes import launch_failure
 from modules.tools.discovery.intake_scrape_key_writes import pages_refusal
 
 logger = logging.getLogger(__name__)
@@ -468,25 +469,13 @@ async def generate_plan(
         launched = await wizard_steps.launch_onboarding_build(
             db, ctx.workspace_id, profile, ctx.user.id or "unknown"
         )
-    except PlanValidationError as exc:
-        logger.exception("wizard.plan coordinator rejected plan: %s", exc)
-        await progress_emit(
-            profile_id, STAGE_FAILED,
-            f"Mission planning failed: {exc}", level="error",
-        )
-        raise HTTPException(
-            status_code=422,
-            detail=f"Mission planning failed: {exc}",
-        ) from exc
     except HTTPException:
         raise
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("wizard.plan mission creation failed: %s", exc)
-        await progress_emit(
-            profile_id, STAGE_FAILED,
-            f"Mission launch failed: {exc}", level="error",
-        )
-        raise HTTPException(status_code=500, detail=f"Mission launch failed: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 — logged; the caller reads the planner's reason or one plain sentence
+        logger.exception("wizard.plan the onboarding build of profile %s was not launched", profile_id)
+        said = launch_failure(exc)  # as platform_plan_intake_build says it
+        await progress_emit(profile_id, STAGE_FAILED, said, level="error")
+        raise HTTPException(status_code=422 if isinstance(exc, PlanValidationError) else 500, detail=said) from exc
 
     await progress_emit(
         profile_id, STAGE_PLAN, "Onboarding build launched",
