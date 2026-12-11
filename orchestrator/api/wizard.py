@@ -37,6 +37,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db, get_db_session
 from core.models.business_profiles import BusinessProfile
+from core.security.surface import as_the_workspaces_own
 from core.utils.exception_telemetry import record_error
 from core.utils.background_tasks import launch_guarded
 
@@ -229,21 +230,15 @@ async def start_business_scan(
     profile.status = "scraping"
     db.commit()
 
-    # Launch the same background pipeline the interactive /scrape endpoint uses.
-    launch_guarded(
-        _run_scrape_pipeline(
-            profile_id=profile_id,
-            workspace_id=str(workspace_id),
-            domain=norm,
-            archetype_slug=archetype_slug,
-            selected_urls=selected,
-            user_goals=list(goals or []),
-        ),
-        subsystem="wizard",
-        operation="scan_business_site_tool",
-        workspace_id=str(workspace_id),
-        extra={"profile_id": profile_id, "domain": norm},
-    )
+    # Launch the same background pipeline the interactive /scrape endpoint uses. PRD-299: a server key's scan
+    # (after a person's yes) starts it as the workspace's own later work, with no mark of the key's turn.
+    with as_the_workspaces_own():
+        launch_guarded(
+            _run_scrape_pipeline(profile_id=profile_id, workspace_id=str(workspace_id), domain=norm,
+                                 archetype_slug=archetype_slug, selected_urls=selected, user_goals=list(goals or [])),
+            subsystem="wizard", operation="scan_business_site_tool", workspace_id=str(workspace_id),
+            extra={"profile_id": profile_id, "domain": norm},
+        )
 
     logger.info(
         "wizard.tool.scan_started workspace=%s profile=%s domain=%s urls=%d archetype=%s",

@@ -14,6 +14,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from config import config
+from modules.tools.discovery.intake_key_view import read_as_a_key_reads_it
+from modules.tools.discovery.intake_key_writes import held_to_the_keys_rule
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,7 @@ def _summarize_profile(profile: Any) -> Dict[str, Any]:
     }
 
 
+@held_to_the_keys_rule  # PRD-299: a server key's scan meets its rule again, and reads no failure text
 async def scan_business_site(
     db: Session, workspace_id: Any, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -67,6 +70,7 @@ async def scan_business_site(
         return {"success": False, "error": str(exc)}
 
 
+@read_as_a_key_reads_it  # PRD-299: a server key reads a scan's state and counts only
 async def get_intake_status(
     db: Session, workspace_id: Any, params: Dict[str, Any]
 ) -> Dict[str, Any]:
