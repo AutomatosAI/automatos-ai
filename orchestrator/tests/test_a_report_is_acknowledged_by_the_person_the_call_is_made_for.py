@@ -3,7 +3,9 @@
 ``platform_acknowledge_report`` stamped ``agent_reports.acknowledged_by`` with the
 ``user_id`` the call supplied. It now records the person the executor sets on the call
 (``_driving_user_id``, from the server-built caller context); a supplied ``user_id`` is
-ignored, and with no such person the column is left as it is.
+ignored, and with no such person the column is left as it is. The action no longer declares a
+``user_id``, so a call that names one is refused before it runs, and its description names the person
+the call is made for.
 
 Pure: the session is a stand-in that keeps the values the UPDATE is bound with.
 """
@@ -67,3 +69,14 @@ def test_the_executor_sets_the_person_on_the_call():
     from modules.tools.discovery.platform_executor import _DRIVER_AWARE_ACTIONS
 
     assert "platform_acknowledge_report" in _DRIVER_AWARE_ACTIONS
+
+
+def test_the_action_takes_no_user_id_and_says_whose_acknowledgement_it_records():
+    from modules.tools.discovery.action_registry import get_action_registry
+    from modules.tools.execution.unified_executor import undeclared_params
+
+    action = get_action_registry().get("platform_acknowledge_report")
+
+    assert "user_id" not in action.parameters["properties"]
+    assert undeclared_params(action, {"report_id": REPORT_ID, "user_id": NAMED}) == ["user_id"]
+    assert "named user" not in action.description and "the person the call is made for" in action.description
