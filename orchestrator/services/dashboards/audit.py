@@ -89,8 +89,10 @@ def seconds_since_last(db: Session, workspace_id: Any, action: str, resource_id:
 
 def opened_today(db: Session, caller: PageCaller, dashboard: Dashboard) -> bool:
     """Whether this person's "opened" row for the dashboard is already written this UTC day. One query: the
-    workspace and the time bound use ``ix_audit_logs_workspace_created``; the dashboard and the person bind it."""
-    start_of_day = func.date_trunc(DAY, func.timezone(UTC_ZONE, func.now()))
+    workspace and the time bound use ``ix_audit_logs_workspace_created``; the dashboard and the person bind it.
+    The bound is this UTC day's midnight as a moment (``timestamptz``): ``created_at`` is written by ``now()`` in
+    the session's time zone, so Postgres reads it in that zone and the day is the UTC day whatever the zone."""
+    start_of_day = func.timezone(UTC_ZONE, func.date_trunc(DAY, func.timezone(UTC_ZONE, func.now())))
     found = (db.query(AuditLog.id)
              .filter(AuditLog.workspace_id == dashboard.workspace_id, AuditLog.created_at >= start_of_day,
                      AuditLog.action == DASHBOARD_OPENED, AuditLog.resource_id == str(dashboard.id),

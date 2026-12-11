@@ -2,7 +2,8 @@
 
 * ``GET /api/dashboards/{id}`` writes one "opened" row for the person, at most one for each person, dashboard and
   UTC day: a second read the same day writes none, another person's read writes theirs, and yesterday's row does
-  not count for today. ``GET …/data`` never writes one. A read whose row cannot be written still answers.
+  not count for today. A read while another read of the same person still holds its lock writes none, and the
+  day is the UTC day whatever the database session's time zone. ``GET …/data`` never writes one. A read whose row cannot be written still answers.
 * "Already written today" is one query, bound by the workspace, the time, the action, the dashboard and the
   person (``ix_audit_logs_workspace_created`` serves the workspace and the time).
 * A refresh answers ``next_tick_seconds``; a second one inside the minute is 429 with ``Retry-After`` and the
@@ -20,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from config import config
 from core.models.dashboards import Dashboard
-from services.dashboards import audit, live, opened
+from services.dashboards import audit, live, locks, opened
 from services.module_host.module_pages import PageCaller
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_dashboards as d
@@ -91,6 +92,38 @@ def test_yesterdays_row_does_not_count_for_today(db, ws, owner, client_for, dash
     client_for(owner[0]).get(d.url(dashboard_id))
 
     assert s.opened_rows(db, ws) == [(dashboard_id, owner[1])] * 2
+
+
+def test_a_read_while_the_same_persons_other_read_is_open_writes_no_second_row(db, ws, owner, dashboard_id,
+                                                                              test_engine):
+    dashboard = db.get(Dashboard, uuid.UUID(dashboard_id))
+    caller = PageCaller(workspace_id=ws, user_id=owner[1], role="owner")
+    other = test_engine.connect()
+    held = other.begin()
+    try:
+        other.execute(text("SELECT pg_advisory_xact_lock(:namespace, hashtext(:key))"),
+                      {"namespace": locks.OPENED_LOCK_NAMESPACE, "key": opened.opened_key(dashboard, owner[1])})
+        opened.note_opened(db, caller, dashboard)
+        assert s.opened_rows(db, ws) == []
+    finally:
+        held.rollback()
+        other.close()
+
+    opened.note_opened(db, caller, dashboard)
+    assert s.opened_rows(db, ws) == [(dashboard_id, owner[1])]
+
+
+def test_today_is_the_utc_day_whatever_the_sessions_time_zone(db, ws, owner, dashboard_id):
+    db.execute(text("SET LOCAL TIME ZONE 'Etc/GMT+12'"))
+    db.execute(text("INSERT INTO audit_logs (workspace_id, user_id, actor_type, action, resource_type, resource_id, "
+                    "resource_name, details, created_at) VALUES (CAST(:ws AS uuid), :user, 'user', :action, "
+                    "'dashboard', :id, 'Midnight', '{}', "
+                    "date_trunc('day', timezone('UTC', now())) AT TIME ZONE 'UTC')"),
+               {"ws": str(ws), "user": owner[1], "action": audit.DASHBOARD_OPENED, "id": dashboard_id})
+    dashboard = db.get(Dashboard, uuid.UUID(dashboard_id))
+    caller = PageCaller(workspace_id=ws, user_id=owner[1], role="owner")
+
+    assert audit.opened_today(db, caller, dashboard) is True
 
 
 def test_the_data_read_writes_no_opened_row(db, ws, owner, client_for, dashboard_id):
