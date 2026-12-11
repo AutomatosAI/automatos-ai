@@ -9,9 +9,10 @@
  */
 import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ post: vi.fn() }))
+const api = vi.hoisted(() => ({ post: vi.fn(), request: vi.fn() }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -47,8 +48,19 @@ import { buildCreatePayload } from '../create-key-payload'
 import { CreateKeyDialog } from '../create-key-dialog'
 import { KEY_MODELS_LABEL } from '../create-key-fields'
 import type { CreateKeyFormValues, Permission } from '@/components/settings/api-keys/api-key-types'
+import { scopeChoices } from './key-scopes-fixture'
 
 const CHOSEN = [{ provider: 'openrouter', model_id: 'gpt-x' }]
+
+/** The create dialog, open, inside a query client of its own. */
+function renderDialog() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <CreateKeyDialog open setOpen={vi.fn()} onCreated={vi.fn()} refresh={vi.fn().mockResolvedValue(undefined)} />
+    </QueryClientProvider>,
+  )
+}
 
 function values(changes: Partial<CreateKeyFormValues>): CreateKeyFormValues {
   return {
@@ -59,6 +71,8 @@ function values(changes: Partial<CreateKeyFormValues>): CreateKeyFormValues {
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  api.request.mockReset()
+  api.request.mockResolvedValue(scopeChoices())
   api.post.mockReset()
   api.post.mockResolvedValue({ id: 'k1', name: 'Backend', key: 'shown-once', key_type: 'server', permissions: ['chat'], created_at: null })
 })
@@ -70,7 +84,7 @@ afterEach(() => {
 
 describe('a server key’s allowed models', () => {
   it('Create Key sends the chosen list with POST /api/api-keys', async () => {
-    render(<CreateKeyDialog open setOpen={vi.fn()} onCreated={vi.fn()} refresh={vi.fn().mockResolvedValue(undefined)} />)
+    renderDialog()
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Backend' } })
     fireEvent.click(screen.getByLabelText('Chat'))
     expect(screen.getByRole('group', { name: KEY_MODELS_LABEL })).toBeInTheDocument()
@@ -83,7 +97,7 @@ describe('a server key’s allowed models', () => {
   })
 
   it('a public key offers no list', () => {
-    render(<CreateKeyDialog open setOpen={vi.fn()} onCreated={vi.fn()} refresh={vi.fn().mockResolvedValue(undefined)} />)
+    renderDialog()
     fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'public' } })
     expect(screen.queryByRole('group', { name: KEY_MODELS_LABEL })).toBeNull()
   })

@@ -12,10 +12,18 @@ import type {
   CreateKeyPayload,
   CreateKeyResponse,
   ExpiryOption,
+  KeyScopeChoices,
   KeyType,
   Permission,
 } from "@/components/settings/api-keys/api-key-types";
+import { connectTargetOf, type ConnectTarget } from "./connect-client-model";
 import { buildCreatePayload, createFormError } from "./create-key-payload";
+
+/** A key just made: its value, shown once, and for a key with mcp:connect where its AI client connects. */
+export interface CreatedKey {
+  readonly secret: string;
+  readonly connect: ConnectTarget | null;
+}
 
 /**
  * PRD-261 A-07f (#1157): a new key is a standing credential, so in SaaS minting one needs a
@@ -84,8 +92,10 @@ export type CreateKeyForm = ReturnType<typeof useCreateKeyForm>;
 interface CreateKeyOptions {
   /** The dialog's form (`useCreateKeyForm`). */
   form: CreateKeyForm;
-  /** Shows the new key's secret, once. */
-  onCreated: (key: string) => void;
+  /** Shows the new key's secret, once (with what its AI client is given, for a key with mcp:connect). */
+  onCreated: (created: CreatedKey) => void;
+  /** The MCP route as the scope route answers it (PRD-299 US-204); undefined until it is read. */
+  mcp?: KeyScopeChoices["mcp"];
   /** Closes the create dialog. */
   close: () => void;
   /** Reloads the key list. */
@@ -94,9 +104,9 @@ interface CreateKeyOptions {
 
 /**
  * `handleCreate` checks the form, mints the key through `useStepUp(postApiKey)`, then shows the
- * secret, closes and resets the dialog and reloads the list; `createLoading` is true meanwhile.
+ * secret (and, for a key with mcp:connect, where its client connects), closes and resets the dialog and reloads the list; `createLoading` is true meanwhile.
  */
-export function useCreateKey({ form, onCreated, close, refresh }: CreateKeyOptions) {
+export function useCreateKey({ form, onCreated, mcp, close, refresh }: CreateKeyOptions) {
   const [createLoading, setCreateLoading] = useState(false);
   const createKey = useStepUp(postApiKey);
 
@@ -111,7 +121,7 @@ export function useCreateKey({ form, onCreated, close, refresh }: CreateKeyOptio
     try {
       const payload = buildCreatePayload(form);
       const data = await createKey(payload);
-      onCreated(data.key);
+      onCreated({ secret: data.key, connect: connectTargetOf(data.permissions ?? [], mcp) });
       close();
       form.resetForm();
       await refresh();

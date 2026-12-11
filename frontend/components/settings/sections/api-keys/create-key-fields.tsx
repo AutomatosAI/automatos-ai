@@ -3,7 +3,8 @@
 /**
  * The create-key form's fields: name, key type, permissions, allowed domains (public keys),
  * a server key's allowed models, rate limit and expiry. Each reads and writes the dialog's
- * `useCreateKeyForm` state.
+ * `useCreateKeyForm` state. A server key's own scopes come from the scope route's answer
+ * (`GET /api/api-keys/scopes`, PRD-299 US-204), never from a list kept here.
  */
 import { AllowedModelsField } from "@/components/models/allowed-models-field";
 import { Button } from "@/components/ui/button";
@@ -22,12 +23,15 @@ import { cn } from "@/lib/utils";
 import {
   COMMON_PERMISSIONS,
   EXPIRY_OPTIONS,
-  SERVER_KEY_PERMISSIONS,
   type ExpiryOption,
+  type KeyScopeChoice,
   type KeyType,
   type PermissionOption,
 } from "@/components/settings/api-keys/api-key-types";
+import { serverOnlyScopes } from "./connect-client-model";
+import { SCOPES_FAILED, SCOPES_READING, SERVER_SCOPES_LINE, SERVER_SCOPES_TITLE } from "./copy";
 import type { CreateKeyForm } from "./use-create-key";
+import type { KeyScopesRead } from "./use-key-scopes-read";
 
 interface FieldProps {
   form: CreateKeyForm;
@@ -121,21 +125,46 @@ function PermissionCheckbox({ form, option }: PermissionCheckboxProps) {
   );
 }
 
-/** The scopes for a product's own backend, each ticked on its own. Shown for a server key only. */
-function ServerKeyPermissions({ form }: FieldProps) {
+interface ScopesFieldProps extends FieldProps {
+  /** What a server key may be given, as the scope route answers it. */
+  scopes: KeyScopesRead;
+}
+
+/** A scope of the route's answer as one checkbox: its label, and its description underneath. */
+function optionOf(choice: KeyScopeChoice, group: string): PermissionOption {
+  return { value: choice.scope, label: choice.label, group, hint: choice.description };
+}
+
+/** Reading the route's answer, or the sentence that it could not be read; null once it is in. */
+export function ScopesReadState({ scopes }: { scopes: KeyScopesRead }) {
+  if (scopes.data) return null;
   return (
-    <div className="space-y-3 rounded-md border border-border p-3">
+    <p className="text-xs text-muted-foreground" role={scopes.isError ? "alert" : undefined} data-testid="key-scopes-state">
+      {scopes.isError ? SCOPES_FAILED : SCOPES_READING}
+    </p>
+  );
+}
+
+/**
+ * The scopes for a product's own backend beyond the common ones, from the route's answer, each ticked on its own.
+ * Shown for a server key only.
+ */
+function ServerKeyPermissions({ form, scopes }: ScopesFieldProps) {
+  const choices = scopes.data;
+  return (
+    <div className="space-y-3 rounded-md border border-border p-3" data-testid="server-key-scopes">
       <div className="space-y-1">
-        <p className="text-sm font-medium">Server key only</p>
-        <p className="text-xs text-muted-foreground">
-          For your own backend. Tick each one this key needs: Select All leaves these out.
-        </p>
+        <p className="text-sm font-medium">{SERVER_SCOPES_TITLE}</p>
+        <p className="text-xs text-muted-foreground">{SERVER_SCOPES_LINE}</p>
       </div>
-      <div className="space-y-2">
-        {SERVER_KEY_PERMISSIONS.map((option) => (
-          <PermissionCheckbox key={option.value} form={form} option={option} />
-        ))}
-      </div>
+      <ScopesReadState scopes={scopes} />
+      {choices && (
+        <div className="space-y-2">
+          {serverOnlyScopes(choices).map((choice) => (
+            <PermissionCheckbox key={choice.scope} form={form} option={optionOf(choice, SERVER_SCOPES_TITLE)} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -143,9 +172,9 @@ function ServerKeyPermissions({ form }: FieldProps) {
 /**
  * One checkbox per permission. Select All ticks the scopes either kind of key is offered and
  * keeps what is already ticked; Clear All unticks everything. A server key also gets its own
- * scopes underneath.
+ * scopes underneath, from the scope route's answer.
  */
-export function KeyPermissionsField({ form }: FieldProps) {
+export function KeyPermissionsField({ form, scopes }: ScopesFieldProps) {
   const { formKeyType, setFormPermissions } = form;
   return (
     <div className="space-y-3">
@@ -179,7 +208,7 @@ export function KeyPermissionsField({ form }: FieldProps) {
           Clear All
         </Button>
       </div>
-      {formKeyType === "server" && <ServerKeyPermissions form={form} />}
+      {formKeyType === "server" && <ServerKeyPermissions form={form} scopes={scopes} />}
     </div>
   );
 }

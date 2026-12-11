@@ -3,7 +3,7 @@
  * so the create hook only sequences the request.
  */
 import {
-  SERVER_KEY_PERMISSIONS,
+  COMMON_PERMISSIONS,
   type CreateKeyFormValues,
   type CreateKeyPayload,
   type ExpiryOption,
@@ -19,18 +19,20 @@ const EXPIRY_DAYS: Record<string, number> = {
 
 const MS_PER_DAY = 86400000;
 
-const SERVER_KEY_ONLY: ReadonlySet<Permission> = new Set(SERVER_KEY_PERMISSIONS.map((p) => p.value));
+/** The scopes a public key may be given: the common ones, the only ones its form shows. */
+const PUBLIC_KEY_SCOPES: ReadonlySet<Permission> = new Set(COMMON_PERMISSIONS.map((p) => p.value));
 
 /**
- * The ticked scopes the key will be given. A public key takes none of the server-key scopes:
- * the form hides them once the type is public, and one ticked before the switch is left behind.
+ * The ticked scopes the key will be given. A public key takes only the common scopes: the form
+ * hides the server key's own (the scope route's, and mcp:connect) once the type is public, and one
+ * ticked before the switch is left behind.
  */
 export function grantedPermissions(
   values: Pick<CreateKeyFormValues, "formKeyType" | "formPermissions">,
 ): Permission[] {
   const ticked = Array.from(values.formPermissions);
   if (values.formKeyType === "server") return ticked;
-  return ticked.filter((permission) => !SERVER_KEY_ONLY.has(permission));
+  return ticked.filter((permission) => PUBLIC_KEY_SCOPES.has(permission));
 }
 
 /** Why the form cannot be sent yet (the toast's text), or null when it can. */

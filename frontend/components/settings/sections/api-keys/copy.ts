@@ -82,3 +82,41 @@ export function inUseLine(server: number, publicKeys: number): string {
 export function stoppedLine(count: number): string | null {
   return count === 0 ? null : `${plural(count, "key")} revoked or expired.`;
 }
+
+/** PRD-299 US-204 — the create form's server-key scopes, read from `GET /api/api-keys/scopes`. */
+export const SERVER_SCOPES_TITLE = "Server key only";
+export const SERVER_SCOPES_LINE = "For your own backend. Tick each one this key needs: Select All leaves these out.";
+export const SCOPES_READING = "Reading the scopes a server key may be given…";
+export const SCOPES_FAILED = "The scopes a server key may be given could not be read. Close this box and open it again to retry.";
+
+/** PRD-299 US-204 — "Connect an AI client": a server key with mcp:connect, and the scopes it is given by category. */
+export const CONNECT_TITLE = "Connect an AI client";
+export const CONNECT_LINE =
+  "Gives this key mcp:connect, so an AI client can work this workspace over MCP. The client may call only the actions the scopes below open.";
+export const CONNECT_SERVER_OFF =
+  "The MCP server is off on this install: an admin turns it on with MCP_SERVER_ENABLED. You can still make the key now.";
+export const PRESET_READ_EVERYTHING = "Read everything";
+export const PRESET_READ_AND_WRITE = "Read and write";
+export const WAITS_FOR_A_PERSON = "Waits for a person to approve it.";
+export const DESTRUCTIVE_ACTION = "Cannot be undone.";
+
+/** "Opens 4 actions", under each scope of the connect section. */
+export function opensLine(count: number): string {
+  return count === 1 ? "Opens 1 action" : `Opens ${count} actions`;
+}
+
+/** The accessible name of a scope's box in the connect section, apart from the same scope's box above it. */
+export function connectScopeLabel(label: string): string {
+  return `${label}, for the AI client`;
+}
+
+/** PRD-299 US-204 — what the client is given once a key with mcp:connect is made. */
+export const CLIENT_ADDRESS_LABEL = "Address to give the client";
+export const CLIENT_JSON_LABEL = "For a client set up with a JSON file";
+export const CLIENT_COMMAND_LABEL = "For Claude Code";
+export const CLIENT_LINES_NOTE = "Each holds this key: keep it where only you can read it.";
+export const COPY = "Copy";
+
+export function copyLabel(what: string): string {
+  return `Copy: ${what}`;
+}
