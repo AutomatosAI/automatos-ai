@@ -1,4 +1,5 @@
-"""PRD-299 US-301 (governance): what a server key's turn reads through ``platform_validate_agent``.
+"""PRD-299 US-301 (governance): what a server key's turn reads through ``platform_validate_agent`` and
+``platform_check_budget``.
 
 A key holding ``governance:read`` reads the workspace's blueprints and checks one of its agents against
 one. The check's answer is governance's own: whether the agent passes, what it fails and what it is warned
@@ -7,16 +8,40 @@ given only where the key also holds ``agents:read``, as the agent ranking gives 
 (``modules.tools.discovery.analytics_key_reads``). The key named the agent by its id, and reads the check
 by that id.
 
-Any other turn reads the answer exactly as before.
+``platform_check_budget`` gives a key one Mission of its workspace's spend, and where that spend stands against
+the budget the owner set, never the budget itself. The ceilings (``budget_config``) are the owner's setting,
+which ``missions:read`` withholds too, and so is anything that gives them back: ``remaining_cost`` and
+``remaining_tokens`` (spend plus what remains is the ceiling), and the alert's own words, which quote both
+figures and the share used. On a server key's turn the answer is the Mission's id, its ``state``
+(``BUDGET_STATES``: within, near or over its budget; a Mission with no budget set reads as within, so the
+answer does not say whether a ceiling exists), its spend in the documented shape (``SPENT_KEYS``) and its
+``alert``, one fixed sentence per state (``BUDGET_ALERTS``) or None. A ``run_id`` that is not a Mission's id
+answers as one not found; any other failure is one fixed sentence (``BUDGET_UNREAD``), never the handler's
+error text.
+
+Any other turn reads each answer exactly as before.
 """
 from __future__ import annotations
 
 import functools
-from typing import Any, Awaitable, Callable, Dict, Mapping
+from types import MappingProxyType
+from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
+from uuid import UUID
 
 Handler = Callable[..., Awaitable[Dict[str, Any]]]
 
 AGENT_NAME = "agent_name"  # the agents category's, in the check's answer
+RUN_ID = "run_id"
+RUN_ID_REQUIRED = "run_id is required"  # the handler's own words
+MISSION_NOT_FOUND = "Mission not found"
+BUDGET_UNREAD = "This Mission's budget could not be read just now."
+# ``blueprint_validator.check_mission_budget``'s status, as a key reads it.
+BUDGET_STATES: Mapping[str, str] = MappingProxyType({"ok": "within", "warning": "near", "exceeded": "over"})
+BUDGET_ALERTS: Mapping[str, str] = MappingProxyType({
+    "near": "This Mission's spend is near its budget.",
+    "over": "This Mission's spend is over its budget.",
+})
+SPENT_KEYS = ("cost", "tokens")  # ``orchestration_runs.budget_spent``'s documented spend
 
 
 def _names_agents() -> bool:
@@ -44,4 +69,60 @@ def agent_named_by_scope(handler: Handler) -> Handler:
     return wrapped
 
 
-__all__ = ["agent_named_by_scope", "check_as_a_key_reads_it"]
+def _server_key_turn() -> bool:
+    from core.security.surface import server_key_turn
+
+    return server_key_turn()
+
+
+def _spent(stored: Any) -> Dict[str, Any]:
+    """The Mission's spend in its documented shape: each of ``SPENT_KEYS`` that holds a number."""
+    if not isinstance(stored, Mapping):
+        return {}
+    return {key: stored[key] for key in SPENT_KEYS
+            if isinstance(stored.get(key), (int, float)) and not isinstance(stored.get(key), bool)}
+
+
+def _a_mission_id(raw: Any) -> bool:
+    try:
+        UUID(str(raw))
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def budget_as_a_key_reads_it(answer: Any, run_id: Any) -> Dict[str, Any]:
+    """``answer`` (``platform_check_budget``'s) as a server key reads it (see the module), a new dict."""
+    if not isinstance(answer, Mapping) or answer.get("success") is not True:
+        return {"success": False, "error": BUDGET_UNREAD}
+    state = BUDGET_STATES.get(str(answer.get("status")))
+    if state is None:  # the service's own "Mission not found", status "error"
+        return {"success": False, "error": MISSION_NOT_FOUND}
+    return {"success": True, RUN_ID: str(run_id), "state": state, "spent": _spent(answer.get("budget_spent")),
+            "alert": BUDGET_ALERTS.get(state)}
+
+
+def _refused_before_the_read(params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """A key's call that names no Mission (the handler's own words) or an id no Mission has (not found)."""
+    raw = params.get(RUN_ID)
+    if not raw:
+        return {"success": False, "error": RUN_ID_REQUIRED}
+    return None if _a_mission_id(raw) else {"success": False, "error": MISSION_NOT_FOUND}
+
+
+def budget_read_by_a_key(handler: Handler) -> Handler:
+    """Wrap ``handler`` (the budget check) so a server key's turn reads it as ``budget_as_a_key_reads_it``
+    gives it; any other turn as before."""
+    @functools.wraps(handler)
+    async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        if not _server_key_turn():
+            return await handler(db, workspace_id, params)
+        refused = _refused_before_the_read(params)
+        if refused is not None:
+            return refused
+        return budget_as_a_key_reads_it(await handler(db, workspace_id, params), params.get(RUN_ID))
+    return wrapped
+
+
+__all__ = ["BUDGET_ALERTS", "BUDGET_STATES", "BUDGET_UNREAD", "MISSION_NOT_FOUND", "agent_named_by_scope",
+           "budget_as_a_key_reads_it", "budget_read_by_a_key", "check_as_a_key_reads_it"]

@@ -8,7 +8,9 @@ Blueprints are the workspace's own readiness rules for its agents: a blueprint h
 - platform_validate_agent checks one of the workspace's own agents against a blueprint (the default, or one
   named by id); another workspace's agent answers as one not found, and another workspace's blueprint is
   never used or named; the agent's name is given only to a key that also holds agents:read;
-- platform_check_budget is not offered: it gives a Mission's cost ceiling, which missions:read withholds;
+- platform_check_budget gives one of the workspace's Missions' spend, whether it is within, near or over its
+  budget, and a fixed sentence when an alert stands: never the ceilings, what remains, or the alert's figures;
+  another workspace's Mission answers as one not found;
 - a key without governance:read is listed none of these and is refused each.
 
 The pattern is tests/test_prd299_w1_key_reads_tasks.py: the route, real keys, real handlers and the real
@@ -16,14 +18,15 @@ database, with a second workspace beside the key's own. Nothing is stood in for.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import uuid
 from types import SimpleNamespace as NS
 
 import pytest
 from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
-from services.mcp_server.caller import UNKNOWN_TOOL
 from tests.helpers_prd299 import (
     call_tool,
     drop_workspace,
@@ -37,9 +40,12 @@ from tests.helpers_prd299 import (
 
 GOVERNANCE = ("mcp:connect", "governance:read")
 BOARD_ONLY = ("mcp:connect", "tasks:read")
-OFFERED_HERE = ("platform_get_blueprint", "platform_list_blueprints", "platform_validate_agent")
-NOT_OFFERED_HERE = ("platform_check_budget",)
-TABLES = ("tool_execution_logs", "agent_blueprints", "agents", "sdk_api_keys")
+OFFERED_HERE = ("platform_check_budget", "platform_get_blueprint", "platform_list_blueprints",
+                "platform_validate_agent")
+TABLES = ("tool_execution_logs", "orchestration_runs", "agent_blueprints", "agents", "sdk_api_keys")
+CEILING = {"max_cost": 7.0, "max_tokens": 900000, "alert_at_pct": 80}
+NEAR_SPEND = {"cost": 6.0, "tokens": 1000, "api_calls": 3}
+BUDGET_KEYS = {"run_id", "state", "spent", "alert"}
 OWN_BLUEPRINT = "Kitchen standard"
 OTHER_BLUEPRINT = "Harbour standard"
 OWN_AGENT = "Menu writer"
@@ -81,6 +87,21 @@ def _seed(new_session, ws, blueprint, agent):
     return str(blueprint_id), int(agent_id)
 
 
+def _mission(new_session, ws, spent, config=CEILING):
+    """A running Mission of ``ws`` with the owner's budget ``config`` and its spend; its id."""
+    s = new_session()
+    try:
+        run_id = s.execute(text(
+            "INSERT INTO orchestration_runs (workspace_id, goal, state, created_by, budget_config, budget_spent) "
+            "VALUES (CAST(:w AS uuid), 'Cost the menu', 'running', 'user_owner', "
+            "CAST(:c AS jsonb), CAST(:s AS jsonb)) RETURNING id"),
+            {"w": ws, "c": json.dumps(config) if config is not None else None, "s": json.dumps(spent)}).scalar()
+        s.commit()
+    finally:
+        s.close()
+    return str(run_id)
+
+
 @pytest.fixture
 def rules(new_session, monkeypatch):
     ws, other = make_workspace(new_session, "prd299-governance"), make_workspace(new_session, "prd299-governance-b")
@@ -103,9 +124,9 @@ def _run(rules, name, params=None):
     return _call(rules, "run_action", {"action": name, "params": params or {}})
 
 
-def test_a_key_holding_governance_read_is_listed_its_reads_and_not_the_budget_check(rules):
+def test_a_key_holding_governance_read_is_listed_its_reads_and_the_budget_check(rules):
     listed = {tool["name"] for tool in list_tools(rules.client, rules.key, list_all=True)}
-    assert set(OFFERED_HERE) <= listed and listed.isdisjoint(NOT_OFFERED_HERE)
+    assert set(OFFERED_HERE) <= listed
 
 
 def test_a_key_lists_its_own_workspaces_blueprints_only(rules):
@@ -155,12 +176,49 @@ def test_another_workspaces_agent_and_blueprint_are_never_checked_or_named(rules
         assert OTHER_AGENT not in json.dumps(answer) and OTHER_BLUEPRINT not in json.dumps(answer)
 
 
-def test_the_budget_check_is_not_offered(rules):
-    params = {"run_id": rules.blueprint}
-    by_name = call_tool(rules.client, rules.key, "platform_check_budget", params)
-    assert (by_name["isError"], tool_text(by_name)) == (True, UNKNOWN_TOOL)
-    via_run = call_tool(rules.client, rules.key, "run_action", {"action": "platform_check_budget", "params": params})
-    assert (via_run["isError"], tool_text(via_run)) == (True, SERVER_KEY_REFUSAL)
+def test_a_key_reads_a_missions_spend_and_state_and_never_its_ceilings(new_session, rules):
+    near = _mission(new_session, rules.ws, NEAR_SPEND)
+    for read in (_call(rules, "platform_check_budget", {"run_id": near}),
+                 _run(rules, "platform_check_budget", {"run_id": near})):
+        assert set(read) == BUDGET_KEYS and (read["run_id"], read["state"]) == (near, "near")
+        assert read["spent"] == {"cost": 6.0, "tokens": 1000}
+        assert read["alert"] == "This Mission's spend is near its budget."
+        said = json.dumps(read)
+        assert "7.0" not in said and "900000" not in said and "remaining" not in said and "%" not in said
+
+
+def test_a_mission_over_or_within_its_budget_reads_so_and_one_with_none_reads_as_within(new_session, rules):
+    over = _mission(new_session, rules.ws, {"cost": 9.5, "tokens": 10})
+    unset = _mission(new_session, rules.ws, {"cost": 1.0}, config=None)
+    read = _call(rules, "platform_check_budget", {"run_id": over})
+    assert (read["state"], read["alert"]) == ("over", "This Mission's spend is over its budget.")
+    assert "9.5" in json.dumps(read["spent"]) and "7.0" not in json.dumps(read)
+    assert _call(rules, "platform_check_budget", {"run_id": unset}) == {
+        "run_id": unset, "state": "within", "spent": {"cost": 1.0}, "alert": None}
+
+
+def test_another_workspaces_mission_and_an_id_that_names_none_answer_as_not_found(new_session, rules):
+    other = make_workspace(new_session, "prd299-governance-c")
+    try:
+        theirs = _mission(new_session, other, NEAR_SPEND)
+        for run_id in (theirs, "not-a-mission"):
+            reply = call_tool(rules.client, rules.key, "platform_check_budget", {"run_id": run_id})
+            assert (reply["isError"], tool_text(reply)) == (True, "Mission not found"), run_id
+    finally:
+        drop_workspace(new_session, other, TABLES)
+
+
+def test_the_budget_check_off_a_keys_turn_answers_as_before(new_session, rules):
+    from core.database.database import SessionLocal
+    from modules.tools.discovery.handlers_governance import check_budget_handler
+
+    near = _mission(new_session, rules.ws, NEAR_SPEND)
+    db = SessionLocal()
+    try:
+        answer = asyncio.run(check_budget_handler(db, uuid.UUID(rules.ws), {"run_id": near}))
+    finally:
+        db.close()
+    assert (answer["status"], answer["budget_config"], answer["remaining_cost"]) == ("warning", CEILING, 1.0)
 
 
 def test_a_key_without_governance_read_is_listed_none_and_refused_each(new_session, rules):
@@ -168,7 +226,8 @@ def test_a_key_without_governance_read_is_listed_none_and_refused_each(new_sessi
     listed = {tool["name"] for tool in list_tools(rules.client, board, list_all=True)}
     assert listed.isdisjoint(OFFERED_HERE)
     declared = {"platform_get_blueprint": {"blueprint_id": rules.blueprint}, "platform_list_blueprints": {},
-                "platform_validate_agent": {"agent_id": rules.agent}}
+                "platform_validate_agent": {"agent_id": rules.agent},
+                "platform_check_budget": {"run_id": _mission(new_session, rules.ws, NEAR_SPEND)}}
     for name in OFFERED_HERE:
         by_name = call_tool(rules.client, board, name, declared[name])
         assert (by_name["isError"], tool_text(by_name)) == (True, SERVER_KEY_REFUSAL), name
