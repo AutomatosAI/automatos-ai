@@ -2,7 +2,7 @@
 
 ``services.marketplace_packages.list_packages``, less what a brand-new workspace would not be shown, in
 the member Packages tab's order (showcased first, then by name; the slug as the last tie). The one rule
-the member route applies per workspace is Socials (``api/marketplace.py`` ``_visible_packages``,
+the member route applies per workspace is Socials (``services.marketplace_packages.visible_packages``,
 PRD-251B US-B106): the Socials package is listed only while Socials is on. A brand-new workspace has
 no ``socials`` setting, so it takes ``SOCIALS_ENABLED_DEFAULT``; the visitor's answer is therefore the
 platform's master switch AND that default (``modules.socials.settings``), and a master switch that can't

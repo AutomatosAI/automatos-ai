@@ -318,16 +318,9 @@ def list_categories(
     db: Session = Depends(get_db),
 ):
     """List distinct categories from published widgets with counts."""
-    rows = db.execute(
-        text("""
-            SELECT cat, COUNT(*) AS cnt
-            FROM marketplace_widgets, unnest(categories) AS cat
-            WHERE status = 'published'
-            GROUP BY cat
-            ORDER BY cnt DESC, cat
-        """)
-    ).fetchall()
-    return [CategoryOut(name=r[0], count=r[1]) for r in rows]
+    from services.widget_marketplace_reads import widget_categories
+
+    return [CategoryOut(**category) for category in widget_categories(db)]
 
 
 # ===================================================================

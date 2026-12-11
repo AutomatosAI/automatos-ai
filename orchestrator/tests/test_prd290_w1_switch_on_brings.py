@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 import services.agent_install_model as aim
-from api import marketplace as marketplace_api
+from services import marketplace_items
 from api import modules as modules_api
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
@@ -165,8 +165,8 @@ def test_source_rows_are_the_module_s_and_in_no_marketplace_list(db, ws, auto, c
         MarketplaceCloudItem.agent_id.in_([row.id for row in sources.values()])).count() == 0
     assert db.query(MarketplaceCloudItem).filter(MarketplaceCloudItem.recipe_id == playbook.id).count() == 0
     for name in ("Watchkeeper", "Mate"):
-        assert marketplace_api._list_items_agents(db, True, None, name, None, False, 50, 0) == []
-    assert marketplace_api._list_items_recipes(db, True, None, "Morning watch", None, False, 50, 0) == []
+        assert marketplace_items.listed_agents(db, True, None, name, None, False, 50, 0) == []
+    assert marketplace_items.listed_recipes(db, True, None, "Morning watch", None, False, 50, 0) == []
 
 
 def test_the_module_row_lists_what_switching_on_adds_before_it_is_on(db, ws, crew):
