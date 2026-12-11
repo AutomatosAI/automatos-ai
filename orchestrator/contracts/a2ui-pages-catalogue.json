@@ -184,6 +184,11 @@
           "binds": false
         },
         {
+          "name": "tones",
+          "required": false,
+          "binds": false
+        },
+        {
           "name": "feed",
           "required": false,
           "binds": false

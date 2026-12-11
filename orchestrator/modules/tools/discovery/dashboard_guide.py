@@ -15,7 +15,8 @@ their figures only to a workspace owner or admin, to say so when a draft holds o
 
 ``choice_rules()`` are the rules of choice for the three components of Wave 2b (G14), one sentence each: a ``List``
 or a ``Table``, a ``Progress`` only with a target the person or a feed gives, a ``Section`` in place of a ``Heading``
-above a group. What each component takes is the catalogue's own words, from its table.
+above a group; and which of a ``List``'s status words to give a tone (D22, the owner's decision of 11 Dec 2026). What
+each component takes is the catalogue's own words, from its table.
 """
 from __future__ import annotations
 
@@ -49,6 +50,9 @@ PROGRESS_RULE = ("Use a Progress only when the person names a target or a feed g
                  "you made up.")
 SECTION_RULE = ("When a dashboard has two or more groups, keep each group's title and its tiles together in a "
                 "Section, in place of a Heading above them.")
+TONES_RULE = ("Give a List's tones only for a status word whose meaning for the person is plain (done or paid is "
+              "good; overdue or failed is bad; waiting too long is warn), leave a word out when it is neutral or when "
+              "you are unsure, and never mark every word.")
 
 _ORDERS_FEED: Mapping[str, Any] = MappingProxyType({
     "source": {"kind": "tool", "app": EXAMPLE_APP, "action": EXAMPLE_ACTION,
@@ -150,8 +154,10 @@ def _shape_rules() -> List[str]:
         f"A tile binds to its feed's shaped data under /{FEEDS_ROOT}/<key>/data/: a Stat's value to .../data/value "
         "(or .../data/total of a table), its change to .../data/change, a Chart series' points to .../data/points, "
         "a Table's rows to .../data/rows. A List's items bind to .../data/rows of a table shape whose columns are "
-        "keyed title, second, status and time; a Progress's value to .../data/value, and its of to a number or to "
-        "another feed's .../data/value. Set the tile's feed to the same key.",
+        "keyed title, second, status and time, and its tones are never bound: they are written on the List as "
+        "tones: [{status, tone}], tone good, warn or bad, and an item takes the tone of its status word; a "
+        "Progress's value to .../data/value, and its of to a number or to another feed's .../data/value. Set the "
+        "tile's feed to the same key.",
         "Try each feed with platform_try_dashboard_feed before saving: it answers the outline of what came back and "
         "of the shaped data, never a value. Change the shape until the shaped data has what the tile binds to.",
         "When every feed fits, hand the whole document to the person with platform_draft_dashboard: their screen "
@@ -166,8 +172,9 @@ def _shape_rules() -> List[str]:
 
 
 def choice_rules() -> List[str]:
-    """The rules of choice for a List, a Progress and a Section (module docstring). A new list on every call."""
-    return [LIST_RULE, PROGRESS_RULE, SECTION_RULE]
+    """The rules of choice for a List, a Progress and a Section, and for a List's tones (module docstring). A new
+    list on every call."""
+    return [LIST_RULE, PROGRESS_RULE, SECTION_RULE, TONES_RULE]
 
 
 def feed_rules() -> List[str]:
@@ -178,5 +185,5 @@ def feed_rules() -> List[str]:
 
 __all__ = [
     "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
-    "TIME_WORDS_RULE", "choice_rules", "feed_rules", "managers_only_rule", "worked_example",
+    "TIME_WORDS_RULE", "TONES_RULE", "choice_rules", "feed_rules", "managers_only_rule", "worked_example",
 ]

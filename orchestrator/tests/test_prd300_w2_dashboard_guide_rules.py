@@ -10,6 +10,9 @@
   is better than a ``Table``, that a ``Progress`` takes only a target the person or a feed gives, and that a
   ``Section`` keeps a group's title and tiles together in place of a ``Heading``; and how a ``List`` and a
   ``Progress`` bind to a ``table`` and a ``value`` shape.
+* A ``List``'s tones (D22, the owner's decision of 11 Dec 2026): one more rule of choice says to give a tone only to
+  a status word whose meaning is plain, to leave a neutral or unsure word out and never to mark every word; the
+  binding sentence says tones are written on the ``List`` as ``tones: [{status, tone}]`` and never bound.
 
 No database, model or network.
 """
@@ -73,11 +76,12 @@ def test_a_managers_only_read_added_to_the_list_appears_in_the_paragraph(monkeyp
     assert "team.notes" not in paragraph
 
 
-def test_the_rules_end_with_the_three_rules_of_choice_one_sentence_each():
+def test_the_rules_end_with_the_four_rules_of_choice_one_sentence_each():
     rules = dashboard_guide.feed_rules()
-    choices = [dashboard_guide.LIST_RULE, dashboard_guide.PROGRESS_RULE, dashboard_guide.SECTION_RULE]
+    choices = [dashboard_guide.LIST_RULE, dashboard_guide.PROGRESS_RULE, dashboard_guide.SECTION_RULE,
+               dashboard_guide.TONES_RULE]
 
-    assert rules[-3:] == choices == dashboard_guide.choice_rules()
+    assert rules[-4:] == choices == dashboard_guide.choice_rules()
     for rule in choices:
         assert rule.count(".") == 1 and rule.endswith("."), rule
         assert rules.count(rule) == 1
@@ -105,6 +109,22 @@ def test_a_section_keeps_a_group_together_in_place_of_a_heading():
     assert "in a Section, in place of a Heading above them" in rule
 
 
+def test_a_list_s_tones_are_for_plain_status_words_only_and_never_every_word():
+    rule = dashboard_guide.TONES_RULE
+
+    assert "Give a List's tones only for a status word whose meaning for the person is plain" in rule
+    assert "done or paid is good; overdue or failed is bad; waiting too long is warn" in rule
+    assert "leave a word out when it is neutral or when you are unsure" in rule
+    assert "never mark every word" in rule
+
+
+def test_the_rules_say_how_a_list_s_tones_are_written_and_that_they_never_bind():
+    (binding,) = [rule for rule in dashboard_guide.feed_rules() if rule.startswith("A tile binds to its feed's")]
+
+    assert "its tones are never bound: they are written on the List as tones: [{status, tone}], tone good, warn or " \
+           "bad, and an item takes the tone of its status word" in binding
+
+
 def test_the_rules_say_how_a_list_and_a_progress_bind_to_their_shapes():
     (binding,) = [rule for rule in dashboard_guide.feed_rules() if rule.startswith("A tile binds to its feed's")]
 
@@ -116,4 +136,4 @@ def test_the_rules_say_how_a_list_and_a_progress_bind_to_their_shapes():
 def test_the_rules_of_choice_are_a_new_list_on_every_call():
     first = dashboard_guide.choice_rules()
     first.clear()
-    assert len(dashboard_guide.choice_rules()) == 3
+    assert len(dashboard_guide.choice_rules()) == 4

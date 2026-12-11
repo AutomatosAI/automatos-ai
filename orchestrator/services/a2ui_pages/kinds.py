@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from services.described_pages.labels import HOLDS_CONTROL, label_problem
 from services.marketplace_bundles.schema import is_plain_text
@@ -281,6 +281,36 @@ class MapOf:
                 "additionalProperties": self.values.schema(), "maxProperties": self.max_entries}
 
 
+def folded_word(text: str) -> str:
+    """``text`` as two words are compared: spaces trimmed from both ends, then lower-cased with ``str.lower``. The
+    browser folds a status word the same way (``trim`` then ``toLowerCase``), so the two agree on plain ASCII."""
+    return text.strip().lower()
+
+
+@dataclass(frozen=True)
+class Distinct:
+    """A list of ``items``' kind (a ``ListOf`` of ``Fields``) in which no two entries share the text of ``key``,
+    compared as ``folded_word`` folds it. ``what`` names the key in the refusal ("status word"). JSON Schema cannot
+    say "no two alike after folding", so the catalog document writes the list's own schema and core checks the rest."""
+
+    items: ListOf
+    key: str
+    what: str
+
+    def check(self, value: Any, path: str) -> None:
+        self.items.check(value, path)
+        seen: FrozenSet[str] = frozenset()
+        for entry in value:
+            folded = folded_word(entry[self.key])
+            if folded in seen:
+                raise ValueOff(path, f"lists the {self.what} {shown(entry[self.key])} twice: each {self.what} is "
+                                     "listed once, whatever its capitals or the spaces around it")
+            seen = seen | {folded}
+
+    def schema(self) -> Dict[str, Any]:
+        return self.items.schema()
+
+
 def is_binding(value: Any) -> bool:
     """Whether ``value`` is written as a binding: an object with the key ``@path``."""
     return isinstance(value, dict) and PATH_KEY in value
@@ -341,6 +371,8 @@ def may_bind(kind: Any) -> bool:
         return may_bind(kind.values)
     if isinstance(kind, Fields):
         return any(may_bind(field.kind) for field in kind.fields)
+    if isinstance(kind, Distinct):
+        return may_bind(kind.items)
     return False
 
 
@@ -357,7 +389,7 @@ def binding_paths(value: Any, path: str = "") -> List[Tuple[str, Any]]:
 
 
 __all__ = [
-    "Bindable", "COMMON_TYPES", "COMPONENT_ID_REF", "Children", "Choice", "DATA_BINDING_REF", "Field", "Fields",
-    "Flag", "ListOf", "MapOf", "NUMBER_LIMIT", "Number", "PATH_KEY", "POINTER_MAX", "Scalar", "Text", "ValueOff",
-    "binding_paths", "is_binding", "is_pointer", "may_bind",
+    "Bindable", "COMMON_TYPES", "COMPONENT_ID_REF", "Children", "Choice", "DATA_BINDING_REF", "Distinct", "Field",
+    "Fields", "Flag", "ListOf", "MapOf", "NUMBER_LIMIT", "Number", "PATH_KEY", "POINTER_MAX", "Scalar", "Text",
+    "ValueOff", "binding_paths", "folded_word", "is_binding", "is_pointer", "may_bind",
 ]

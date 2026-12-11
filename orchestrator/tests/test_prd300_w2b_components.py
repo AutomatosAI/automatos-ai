@@ -14,7 +14,11 @@ Pure, no database. Pinned:
 * a ``Section`` inside a ``Section`` is refused, directly and through a ``Stack`` or a ``Columns``, after the tree's
   other rules; a ``Section`` holds each kind a ``Stack`` may hold on a dashboard;
 * on a module's page the three hold their values themselves: accepted through the module's own check, and a binding
-  or a feed is refused as for a ``Stat``.
+  or a feed is refused as for a ``Stat``;
+* a ``List``'s ``tones`` (D22, the owner's decision of 11 Dec 2026): up to 12 ``{status, tone}``, a tone one of good,
+  warn or bad, accepted on a dashboard and on a module's page; never a binding, neither the list nor a field of an
+  entry; each status word once, compared trimmed and without regard to case, the refusal naming the word. An item
+  still takes no tone of its own.
 """
 from __future__ import annotations
 
@@ -24,7 +28,7 @@ from typing import Any, Dict, Optional, Tuple
 import pytest
 
 from services.a2ui_pages import tree
-from services.a2ui_pages.catalogue import DASHBOARD, MODULE_PAGE
+from services.a2ui_pages.catalogue import DASHBOARD, MODULE_PAGE, STATUS_TONES, catalog_document, describe_catalogue
 from services.a2ui_pages.document import PageRefused, checked_page, components_of
 from services.a2ui_pages.library import check_with_library
 from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_TOOL, checked_feeds
@@ -52,9 +56,11 @@ SMALLEST: Dict[str, Dict[str, Any]] = {
     "Progress": {"id": "goal", "component": "Progress", "label": "Done", "value": 0, "of": 0},
     "Section": {"id": "group", "component": "Section", "title": "W", "children": ["note"]},
 }
+TONES = [{"status": "Sent", "tone": "good"}, {"status": "Waiting a week", "tone": "warn"},
+         {"status": "Failed", "tone": "bad"}]
 FULLEST: Dict[str, Dict[str, Any]] = {
     "List": {"id": "queue", "component": "List", "label": "Orders not yet sent",
-             "items": {"@path": "/feeds/queue_feed/data/rows"}, "limit": 50, "feed": "queue_feed"},
+             "items": {"@path": "/feeds/queue_feed/data/rows"}, "limit": 50, "tones": TONES, "feed": "queue_feed"},
     "Progress": {"id": "goal", "component": "Progress", "label": "Tasks done this week",
                  "value": {"@path": "/feeds/done/data/value"}, "of": {"@path": "/feeds/plan/data/value"},
                  "unit": "u" * 16, "format": {"style": "number", "digits": 0, "compact": True}, "feed": "done"},
@@ -165,6 +171,31 @@ CAP_REFUSALS: Dict[str, Tuple[Dict[str, Any], str]] = {
     "an empty unit": (_with("Progress", unit=""), f"unit {GOAL} is empty."),
     "a target in words": (_with("Progress", of="twenty"), f"of {GOAL} has the wrong type: it is a number."),
     "no target": ({k: v for k, v in FULLEST["Progress"].items() if k != "of"}, f"of {GOAL} is missing."),
+    "13 tones": (_with("List", tones=[{"status": f"Word {n}", "tone": "good"} for n in range(13)]),
+                 f"tones {QUEUE} has more than 12 entries."),
+    "a tone with an empty word": (_with("List", tones=[{"status": "", "tone": "good"}]),
+                                  f"tones[0].status {QUEUE} is empty."),
+    "a tone with a word of spaces": (_with("List", tones=[{"status": "   ", "tone": "good"}]),
+                                     f"tones[0].status {QUEUE} is empty or shows nothing"),
+    "a tone with a word over 60": (_with("List", tones=[{"status": "w" * 61, "tone": "good"}]),
+                                   f"tones[0].status {QUEUE} is longer than 60 characters."),
+    "a tone that is not one of the three": (_with("List", tones=[{"status": "Late", "tone": "warning"}]),
+                                            f"tones[0].tone {QUEUE} is not one of good, warn, bad."),
+    "a tone with no tone": (_with("List", tones=[{"status": "Late"}]), f"tones[0].tone {QUEUE} is missing."),
+    "a tone with an extra key": (_with("List", tones=[{"status": "Late", "tone": "bad", "colour": "red"}]),
+                                 f'tones[0] {QUEUE} has the key "colour", which it does not take: it takes status, '
+                                 "tone."),
+    "tones that bind": (_with("List", tones={"@path": "/feeds/queue_feed/data/rows"}),
+                        f"tones {QUEUE} has the wrong type: it is a list."),
+    "a tone's word that binds": (_with("List", tones=[{"status": {"@path": "/feeds/queue_feed/data/total"},
+                                                       "tone": "bad"}]),
+                                 f"tones[0].status {QUEUE} has the wrong type: it is text."),
+    "a tone's tone that binds": (_with("List", tones=[{"status": "Late", "tone": {"@path": "/feeds/done/data/value"}}]),
+                                 f"tones[0].tone {QUEUE} is not one of good, warn, bad."),
+    "the same word twice in another case": (_with("List", tones=[{"status": "Paid", "tone": "good"},
+                                                                 {"status": " PAID ", "tone": "bad"}]),
+                                            f'tones {QUEUE} lists the status word " PAID " twice: each status word is '
+                                            "listed once, whatever its capitals or the spaces around it."),
     "a progress with a tone": (_with("Progress", tone="good"),
                                f'{WHERE}: the component "goal" has the key "tone", which a Progress does not take: '
                                "it takes id, component, label, value, of, unit, format, feed."),
@@ -316,7 +347,8 @@ def _module_page(*components: Dict[str, Any]) -> Dict[str, Any]:
     return w2.page_of([root, group, *components])
 
 
-MODULE_LIST = {"id": "queue", "component": "List", "label": "Waiting", "items": LITERAL_ITEMS, "limit": 2}
+MODULE_LIST = {"id": "queue", "component": "List", "label": "Waiting", "items": LITERAL_ITEMS, "limit": 2,
+               "tones": [{"status": "Not sent", "tone": "warn"}]}
 MODULE_PROGRESS = {"id": "goal", "component": "Progress", "label": "Checks done", "value": 12, "of": 20,
                    "unit": "checks", "format": {"style": "percent", "digits": 1}}
 MODULE_RECORD = {"id": "one", "component": "Record", "type": "incident", "fields": ["summary"]}
@@ -330,6 +362,7 @@ def test_the_three_hold_their_values_on_a_module_s_page_beside_a_record_componen
     assert [item["component"] for item in components_of(page.document)] == [
         "Stack", "Section", "List", "Progress", "Record"]
     assert h.component(page.document, "queue")["items"] == LITERAL_ITEMS
+    assert h.component(page.document, "queue")["tones"] == [{"status": "Not sent", "tone": "warn"}]
     assert page.feeds == {}
 
 
@@ -367,3 +400,41 @@ def test_a_section_inside_a_section_is_refused_on_a_module_s_page_too():
 
     assert refused.code == "tree"
     assert refused.message == tree.SECTION_IN_SECTION.format(where=WHERE, inner='"inner"', outer='"group"')
+
+
+# --------------------------------------------------------------------------- a List's tones (D22)
+
+
+def test_a_list_s_tones_are_kept_on_a_dashboard_with_items_written_out():
+    tones = [{"status": " Not sent ", "tone": "warn"}, {"status": "Sent", "tone": "good"}]
+
+    page = _checked(_page(_with("List", items=LITERAL_ITEMS, tones=tones)))
+
+    assert h.component(page.document, "queue")["tones"] == tones
+
+
+def test_no_tones_and_twelve_tones_are_both_accepted():
+    twelve = [{"status": f"Word {n}", "tone": STATUS_TONES[n % 3]} for n in range(12)]
+
+    assert h.component(_checked(_page(_with("List", tones=[]))).document, "queue")["tones"] == []
+    assert h.component(_checked(_page(_with("List", tones=twelve))).document, "queue")["tones"] == twelve
+
+
+def test_two_different_words_with_the_same_tone_pass():
+    tones = [{"status": "Paid", "tone": "good"}, {"status": "Paid in full", "tone": "good"}]
+    assert h.component(_checked(_page(_with("List", tones=tones))).document, "queue")["tones"] == tones
+
+
+def test_the_tones_are_named_once_and_never_bind_in_the_catalogue():
+    assert STATUS_TONES == ("good", "warn", "bad")
+    (entry,) = [item for item in describe_catalogue()["components"] if item["name"] == "List"]
+    assert [prop["name"] for prop in entry["properties"]] == ["label", "items", "limit", "tones", "feed"]
+    (tones,) = [prop for prop in entry["properties"] if prop["name"] == "tones"]
+    assert (tones["required"], tones["binds"]) == (False, False)
+
+    schema = catalog_document()["components"]["List"]["properties"]["tones"]
+    assert (schema["type"], schema["minItems"], schema["maxItems"]) == ("array", 0, 12)
+    entry_schema = schema["items"]
+    assert entry_schema["required"] == ["status", "tone"] and entry_schema["additionalProperties"] is False
+    assert entry_schema["properties"]["tone"]["enum"] == list(STATUS_TONES)
+    assert entry_schema["properties"]["status"]["maxLength"] == 60

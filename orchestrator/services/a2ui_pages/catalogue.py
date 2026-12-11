@@ -25,7 +25,7 @@ from services.a2ui_pages.actions import BUTTON_ACTION, EVENT_NAMES, NAME, PAGE, 
 from services.a2ui_pages.catalog_json import document_of
 from services.a2ui_pages.formats import FORMAT, FORMAT_STYLES
 from services.a2ui_pages.kinds import (
-    Bindable, Children, Choice, Field, Fields, ListOf, MapOf, Number, Scalar, Text, may_bind,
+    Bindable, Children, Choice, Distinct, Field, Fields, ListOf, MapOf, Number, Scalar, Text, may_bind,
 )
 from services.marketplace_bundles.schema import MODULE_PAGE_LABEL_MAX, SCALAR_TEXT_MAX
 
@@ -82,6 +82,10 @@ SECTION_CHILDREN_MIN, SECTION_CHILDREN_MAX = 1, 20
 LIST_ITEMS_MAX = TABLE_ROWS_MAX
 LIST_LIMIT_MIN, LIST_LIMIT_MAX = TABLE_LIMIT_MIN, TABLE_LIMIT_MAX
 UNIT_MAX = 16
+# A List's status colours (D22, decided by the owner, 11 Dec 2026): which status words are good, a warning or bad.
+STATUS_TONES: Tuple[str, ...] = ("good", "warn", "bad")
+TONES_MAX = 12
+STATUS_WORD_MAX = 60
 CHART_KINDS: Tuple[str, ...] = ("bar", "line", "area", "parts")
 GOOD_DIRECTIONS: Tuple[str, ...] = ("up", "down", "none")
 TILES_MIN, TILES_MAX = 1, 8
@@ -165,13 +169,24 @@ TABLE_COLUMN = Fields((
     Field("format", FORMAT, required=False),
 ))
 ROW = MapOf(RECORD_NAME_PATTERN, RECORD_NAME_FORM, Scalar(CELL_TEXT_MAX), TABLE_COLUMNS_MAX)
-# A List's item: four scalars, each as a Table's cell; only the title is required. No tone or colour (D22).
+# A List's item: four scalars, each as a Table's cell; only the title is required. An item takes no tone: the List's
+# own tones say what a status word means (D22).
 LIST_ITEM = Fields((
     Field("title", Scalar(CELL_TEXT_MAX)),
     Field("second", Scalar(CELL_TEXT_MAX), required=False),
     Field("status", Scalar(CELL_TEXT_MAX), required=False),
     Field("time", Scalar(CELL_TEXT_MAX), required=False),
 ))
+# A List's tones (D22): each status word once, compared trimmed and without regard to case, with its tone. Never a
+# binding, neither the list nor a field of an entry: a feed supplies only the status word, never what it means.
+STATUS_TONE = Fields((
+    Field("status", Text(STATUS_WORD_MAX, label=True)),
+    Field("tone", Choice(STATUS_TONES)),
+))
+TONES_PROP = Prop("tones", Distinct(ListOf(STATUS_TONE, 0, TONES_MAX), "status", "status word"), False,
+                  f"Up to {TONES_MAX} entries, each {{status, tone}}, never a binding: status is a status word of 1 to "
+                  f"{STATUS_WORD_MAX} characters, each listed once; tone is one of {', '.join(STATUS_TONES)}. An "
+                  "item whose status is that word, trimmed and in any case, is drawn in that tone.")
 # A Progress's target (D21). Its own constant: the record components' "of" (OF_PROP) is a field, not a number.
 TARGET_PROP = Prop("of", Bindable(Number()), True,
                    "The target the figure is measured against: a number, or a binding to one in the page's data. A "
@@ -257,8 +272,10 @@ FEED: Tuple[Component, ...] = (
              f"{CELL_TEXT_MAX} characters, a number, true or false; or a binding to them."),
         Prop("limit", Number(LIST_LIMIT_MIN, LIST_LIMIT_MAX, integer=True), False,
              f"How many items to show, {LIST_LIMIT_MIN} to {LIST_LIMIT_MAX}."),
+        TONES_PROP,
         FEED_PROP,
-    ), "A queue to scan: each item's title, a second line, its status in words and its time at the row's end."),
+    ), "A queue to scan: each item's title, a second line, its status in words (in the tone its tones give the "
+       "word) and its time at the row's end."),
     Component("Progress", (
         _label(True, "what the figure is"),
         Prop("value", Bindable(Number()), True, "The figure: a number, or a binding to one in the page's data."),
@@ -385,5 +402,5 @@ __all__ = [
     "DOCUMENT_MAX_BYTES", "FEED_COMPONENTS", "FEED_KEY", "FEED_KEY_PATTERN", "FEEDS_EXTENSION", "FEEDS_MAX",
     "FEEDS_ROOT", "ID_KEY", "LAYOUT_COMPONENTS", "LOCKED_KEY", "MODULE_PAGE", "ON_ANY",
     "ON_MODULE", "PAGE_EXTENSION", "PAGE_KINDS", "Prop", "RECORD_COMPONENTS", "ROOT_ID", "RULES", "SECTION",
-    "catalog_document", "component_named", "describe_catalogue", "either",
+    "STATUS_TONES", "TONES_MAX", "catalog_document", "component_named", "describe_catalogue", "either",
 ]
