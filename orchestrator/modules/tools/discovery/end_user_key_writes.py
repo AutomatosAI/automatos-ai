@@ -7,11 +7,12 @@ A key holding ``memory:write`` records an end user's consent and stores, deletes
   (``written_by``), and a consent record names the key (``api_key_id``, ``the_keys_id``), each from the
   turn's own key, never from a parameter. The platform's own metadata names (``owner``, ``stated_by``,
   ``written_by``) are taken off what the call sends (``without_server_keys``).
-- **A key's fact weighs no more than any other, and every agent may read it** (W2): a pin, an importance, a
-  provenance that says the platform checked it (``source_type: platform_verified``) and an audience are each
-  refused by name (``key_store_refusal``). Pins and importance are the owner's choice of what weighs more in
-  recall, and an audience the owner's choice of which agents read a fact. A key can read back every fact it
-  stores.
+- **A key's fact weighs no more than any other, and every agent may read it** (W2): a fact private to a person
+  (``metadata.scope: private``), a pin, an importance, a provenance that says the platform checked it
+  (``source_type: platform_verified``) and an audience are each refused by name (``key_store_refusal``), as
+  ``platform_store_memory`` refuses them for a key. Pins and importance are the owner's choice of what weighs
+  more in recall, and an audience the owner's choice of which agents read a fact. A key can read back every fact
+  it stores.
 - **A delete and an erase wait for a person** (W3: they cannot be undone): each asks for confirmation in the
   registry. Before anybody is asked, the call is put to ``key_rule``
   (``modules.tools.execution.key_pre_ask``): the end user must be one of the key's workspace, and a delete must
@@ -39,10 +40,12 @@ logger = logging.getLogger(__name__)
 
 NO_AUDIENCE = ("A key does not set a fact's audience: which agents read a fact is the owner's choice. Store it "
                "without metadata.audience.")
+NOT_PRIVATE = ("A key does not store an end user's fact as private: what a key stores is read as every other fact "
+               "of theirs is. Store it without metadata.scope private.")
 RULE_UNREAD = "The end user's memory could not be read just now, so nobody was asked. Try again later."
 ERASE_CARD = "all their memories, their {chats} conversation(s) and their consent record (cannot be undone)"
 FACT_NOUN, END_USER_NOUN = "memory", "end user"
-PINNED, IMPORTANCE, SOURCE_TYPE, AUDIENCE = "pinned", "importance", "source_type", "audience"
+PINNED, IMPORTANCE, SOURCE_TYPE, AUDIENCE, SCOPE = "pinned", "importance", "source_type", "audience", "scope"
 VERIFIED_SOURCE = "platform_verified"
 
 # The text of the fact a key's delete names, read by ``key_rule`` before the ask, for the card the gate makes
@@ -76,13 +79,16 @@ def the_keys_id() -> Optional[UUID]:
 
 
 def key_store_refusal(params: Dict[str, Any]) -> Optional[str]:
-    """On a server key's turn, why a store is refused: its metadata pins the fact, gives it an importance, says
-    the platform checked it or names an audience (module docstring); None otherwise and on every other turn."""
-    from modules.tools.discovery.memory_key_writes import NO_IMPORTANCE, NO_PIN, NOT_VERIFIED
+    """On a server key's turn, why a store is refused: its metadata makes the fact private to a person, pins it,
+    gives it an importance, says the platform checked it or names an audience (module docstring); None otherwise
+    and on every other turn."""
+    from modules.tools.discovery.memory_key_writes import NO_IMPORTANCE, NO_PIN, NOT_VERIFIED, PRIVATE_SCOPE
 
     metadata = params.get(METADATA)
     if not _server_key_turn() or not isinstance(metadata, dict):
         return None
+    if str(metadata.get(SCOPE) or "").strip() == PRIVATE_SCOPE:
+        return NOT_PRIVATE
     if bool(metadata.get(PINNED)):
         return NO_PIN
     if metadata.get(IMPORTANCE) is not None:
@@ -177,5 +183,5 @@ def card_targets(db: Any, workspace_id: Any, params: Any, action: Optional[str])
         return []
 
 
-__all__ = ["ERASE_CARD", "NO_AUDIENCE", "RULE_UNREAD", "card_targets", "key_rule", "key_store_refusal",
+__all__ = ["ERASE_CARD", "NOT_PRIVATE", "NO_AUDIENCE", "RULE_UNREAD", "card_targets", "key_rule", "key_store_refusal",
            "the_keys_id", "written_by"]
