@@ -45,6 +45,7 @@ const BACKEND_NOTIFICATION_LINK_TYPES = [
   'app_connection', // PRD-286 US-505: core/composio/expiry_notice.py (a sign-in expired; link_id = the app, lower case)
   'model_key', // PRD-287 US-406: core/llm/model_notice.py (a key in use stopped working; link_id = the provider)
   'model', // PRD-287 US-406: core/llm/model_notice.py (a model agents are on was retired; link_id = the provider)
+  'server_key', // PRD-299 Wave 3: modules/tools/discovery/notify_key_writes.py (a server key's message; link_id = the key)
 ] as const
 
 function row(link_type: string | null, link_id: string | null = null): NotificationRow {
@@ -111,6 +112,11 @@ describe('PRD-227 US-003 — bell deep-link drift guard', () => {
     expect(linkFor(row('model_key', 'openai'))).toBe('/settings/models')
     expect(linkFor(row('model', 'anthropic'))).toBe('/settings/models')
     expect(linkFor(row('model_key'))).toBe('/settings/models')
+  })
+
+  it("PRD-299 Wave 3: a server key's message opens Settings → API keys, where the key is kept", () => {
+    expect(linkFor(row('server_key', 'sdk:0d9f2c51-7a43-4b8e-9c61-2e5f7a1b3c4d'))).toBe('/settings/api-keys')
+    expect(linkFor(row('server_key'))).toBe('/settings/api-keys')
   })
 
   it("PRD-293 §4.3: the footer's notification settings open Settings → Notifications at its own address", () => {
