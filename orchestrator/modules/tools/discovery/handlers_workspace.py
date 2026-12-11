@@ -265,7 +265,7 @@ async def list_connected_apps(db: Session, workspace_id: UUID, params: Dict[str,
     return _connected_apps_answer([_listed_app(c, agents) for c in listed_rows], waiting)
 
 
-@stores_as_the_key  # PRD-299 US-201: a bounded text; a key's write is to the shared tier, as the key's
+@stores_as_the_key  # PRD-299 US-201: a key's write is a bounded text, to the shared tier, as the key's
 @defaults_the_source_type  # PRD-256 FX-013: source_type is optional; the turn's driver sets its default
 @owned_by_the_driver  # PRD-256 FX-015: no Clerk id (the local edition), the driving person owns it
 @retires_what_it_replaces  # P256-FIX-N15-9 (F429): the owner's new rule retires the one it replaces

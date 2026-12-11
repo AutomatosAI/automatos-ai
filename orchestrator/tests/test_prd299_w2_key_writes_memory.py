@@ -7,7 +7,7 @@ Through POST /api/v1/mcp, and on a server key's turn (modules/tools/discovery/me
   names; platform_search_memory and platform_browse_memories read it back, and the prompt's recall labels it as
   stored through a key, never as an earlier conversation;
 - a person's private tier, a pin and a provenance that says a person said it are refused in a plain sentence,
-  and a text past MEMORY_TEXT_MAX is refused for every caller; nothing is stored for any of them;
+  and so is a text past MEMORY_TEXT_MAX; nothing is stored for any of them;
 - platform_delete_memory (which waits for a person on the route: that flow is the approvals tests') run on a
   key's turn deletes a shared memory and answers every other one (a person's, a person's standing rule shared
   with the workspace, an agent's, one an audience limits, a retired one, another workspace's) exactly as a memory that does not exist, leaving it in place;

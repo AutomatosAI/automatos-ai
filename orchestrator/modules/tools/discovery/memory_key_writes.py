@@ -18,8 +18,9 @@ A key holding ``memory:write`` stores and deletes the workspace's memory as ``PO
   agent's tier, a person's private memory or rule, another workspace's) answers exactly as a memory that does
   not exist, and is left as it is.
 
-Every caller: a memory's text is at most ``MEMORY_TEXT_MAX`` characters, the bound ``POST /api/memory`` sets.
-A widget's turn reaches neither tool (``core.security.widget_scopes``) and is unchanged.
+On a key's turn a memory's text is at most ``MEMORY_TEXT_MAX`` characters, the bound ``POST /api/memory`` sets
+for the same key. Every other turn stores as before, and a widget's turn reaches neither tool
+(``core.security.widget_scopes``).
 """
 from __future__ import annotations
 
@@ -56,10 +57,13 @@ def beyond_the_bound(params: Dict[str, Any]) -> Optional[str]:
 
 
 def key_store_refusal(params: Dict[str, Any]) -> Optional[str]:
-    """On a server key's turn, why the store is refused: a person's private tier, a pin, or a provenance that
-    says a person said it; None otherwise and on every other turn."""
+    """On a server key's turn, why the store is refused: a text past the bound, a person's private tier, a pin,
+    or a provenance that says a person said it; None otherwise and on every other turn."""
     if not _server_key_turn():
         return None
+    too_long = beyond_the_bound(params)
+    if too_long:
+        return too_long
     if str(params.get("scope") or "").strip() == PRIVATE_SCOPE:
         return SHARED_ONLY
     if bool(params.get("pinned")):
@@ -70,12 +74,12 @@ def key_store_refusal(params: Dict[str, Any]) -> Optional[str]:
 
 
 def stores_as_the_key(handler: Handler) -> Handler:
-    """Wrap ``store_memory``: a text past the bound, and on a server key's turn a call naming another tier, a
-    pin or a person's provenance, is refused before anything is stored."""
+    """Wrap ``store_memory``: on a server key's turn a text past the bound, and a call naming another tier, a
+    pin or a person's provenance, is refused before anything is stored. Every other turn passes through."""
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         given = params or {}
-        refusal = beyond_the_bound(given) or key_store_refusal(given)
+        refusal = key_store_refusal(given)
         if refusal:
             return {"success": False, "error": refusal}
         return await handler(db, workspace_id, given)
