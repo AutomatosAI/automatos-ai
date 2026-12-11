@@ -1,4 +1,8 @@
-"""Module-page handlers for PlatformActionExecutor (PRD-288 D43).
+"""Module-page handlers for PlatformActionExecutor (PRD-288 D43; A2UI since PRD-300 Wave 2, US-220).
+
+The read answers the page's document as one A2UI 1.0 ``createSurface`` message and core's A2UI catalogue in plain
+words (``a2ui_pages.catalogue.describe_catalogue``); the change takes the whole new document in the same form, and the
+service refuses one in the old format, ``automatos-page/v1``, with a sentence.
 
 Both tools call the module host's page service (``services.module_host.module_pages``), which runs the same
 checks as the page routes: who may read or change a page, the lock, the catalogue and the module's own types. The
@@ -24,8 +28,8 @@ from modules.policy.roles import WorkspaceRole
 from services.module_host.module_pages import PageCaller, PageProblem, read_page, save_page_version
 from services.module_host.packages import package_of
 from services.module_host.records.declared import declared_for
+from services.a2ui_pages.catalogue import describe_catalogue
 from services.module_host.records.store import type_view
-from services.described_pages.catalogue import describe_catalogue
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +37,7 @@ logger = logging.getLogger(__name__)
 NOT_READ = "The page could not be read just now, so nothing was changed. Try again in a moment."
 NOT_SAVED = "The page could not be saved just now, so nothing was changed. Try again in a moment."
 NEEDS_IDS = "Both module_id and page_id are required: the module's id and the page's id."
-NEEDS_DOCUMENT = "document is required and must be the whole page document as an object."
+NEEDS_DOCUMENT = "document is required and must be the whole page document, one A2UI createSurface message, as an object."
 NOTHING_SAVED = " Nothing was saved."
 # The role a read is made with when the call is made for nobody (no person drives it).
 NOBODY_READS_AS = WorkspaceRole.VIEWER.value
