@@ -278,7 +278,7 @@ class PerformanceService {
   async getSystemAlerts(): Promise<SystemAlert[]> {
     try {
       const systemMetrics = await apiClient.getSystemMetrics();
-      if (!hasHostFigures(systemMetrics)) return [{ ...METRICS_UNAVAILABLE_ALERT }];
+      if (!hasHostFigures(systemMetrics)) return []; // the answer arrived: no figures to raise an alert from
       const alerts: SystemAlert[] = [];
       
       // Generate alerts based on real system conditions

@@ -1,8 +1,8 @@
 /**
  * The performance service (`lib/performance-service.ts`) reads `GET /api/system/metrics`. That route answers
  * the host's figures to a system admin only: any other caller gets the same keys with every figure null.
- * With no figure, each reader shows what it shows when the call fails, and never throws; with figures, it
- * reads them as before.
+ * With no figure, each reader shows its empty state (zeros, no rows, no alert) and never throws; the
+ * connection alert is for a call that fails. With figures, it reads them as before.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -64,7 +64,15 @@ describe('an answer with no host figures', () => {
     await expect(performanceService.getAgentUtilizationData()).resolves.toEqual([])
   })
 
-  it('gives the alert the service gives when the call fails', async () => {
+  it('raises no alert: the answer arrived, and it has no figure to raise one from', async () => {
+    await expect(performanceService.getSystemAlerts()).resolves.toEqual([])
+  })
+})
+
+describe('a call that fails', () => {
+  beforeEach(() => api.getSystemMetrics.mockRejectedValue(new Error('no answer')))
+
+  it('still gives the connection alert', async () => {
     await expect(performanceService.getSystemAlerts()).resolves.toEqual([UNAVAILABLE_ALERT])
   })
 })
