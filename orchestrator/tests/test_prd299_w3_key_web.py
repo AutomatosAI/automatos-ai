@@ -137,7 +137,8 @@ def test_a_keys_fetch_answers_the_page_inside_the_fence_for_outside_text(web):
     data = answer["data"]
     assert _fenced(data["content"]) and PAGE_WORDS in data["content"] and "# Bread" in data["content"]
     assert _fenced(data["title"]) and "Acme Bakery" in data["title"]
-    assert data["status_code"] == 200 and _fenced(data["final_url"]) and "https://acme-bakery.test/" in data["final_url"]
+    assert data["status_code"] == 200 and _fenced(data["final_url"])
+    assert data["final_url"].splitlines().count("https://acme-bakery.test/") == 1  # the address, on a line of its own
     assert [request.headers["host"] for request in web.sent] == ["acme-bakery.test"]
 
 
