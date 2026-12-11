@@ -37,6 +37,8 @@ DOCUMENT = dashboard_guide.worked_example()
 CHECKED = {"version": "v1.0", "createSurface": {"surfaceId": "dashboard_draft"}}
 DRAFT = {"title": "Orders", "described_as": "Orders this week.", "document": CHECKED, "dashboard_id": None}
 HANDED = {"success": True, "message": handlers.HANDED_OVER, "frontend_data": {"dashboard_draft": DRAFT}}
+# A document a workspace with nothing connected may have: its one feed reads core's board numbers, no app.
+BOARD_ONLY = d.document({"board": d.board_feed()})
 
 
 def _run(coro):
@@ -174,7 +176,8 @@ def test_a_draft_stores_nothing(db, ws):
     made = d.make_one(d.client_factory(db)(_ctx))["dashboard"]["id"]
     before, audited = s.stored_counts(db, ws), d.audit_rows(db, ws)
 
-    answer = _run(handlers.draft_dashboard_tool(db, ws, _params(_driving_user_id=owner, dashboard_id=made)))
+    params = _params(_driving_user_id=owner, dashboard_id=made, document=BOARD_ONLY)
+    answer = _run(handlers.draft_dashboard_tool(db, ws, params))
 
     assert answer["success"] is True, answer
     assert answer["frontend_data"]["dashboard_draft"]["dashboard_id"] == made

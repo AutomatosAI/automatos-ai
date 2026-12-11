@@ -69,7 +69,7 @@ import { toolsAppPath } from '@/lib/tools/links'
 
 import { DashboardsHome } from '../../page/dashboards-home'
 import { useSavedOutcomeStore } from '../saved-outcome'
-import { FIGURE, draftAnswerOf, holdTurn, savedChange } from './draft-fixtures'
+import { FIGURE, draftAnswerOf, holdTurn, savedChange, settled } from './draft-fixtures'
 
 const AGENTS: Starter = {
   key: 'agents_week',
@@ -113,8 +113,10 @@ beforeEach(() => {
   api.draftDashboard.mockResolvedValue(draftAnswerOf())
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  // A test may end while a turn is open: the unmount stops it, and its ending runs before the store is cleared.
+  await settled()
   for (const mock of Object.values(api)) mock.mockReset()
   describeTurn.mockReset()
   router.push.mockReset()

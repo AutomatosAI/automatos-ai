@@ -51,6 +51,7 @@ import {
   NO_DRAFT,
   SAVE_VERSION,
   SHOWN_NOW_OUTCOME,
+  STOP,
   TILE_CHANGE_NOTE,
   WAITING_BY_YOU,
   WHAT_SHOULD_CHANGE,
@@ -72,6 +73,7 @@ import {
   draftAnswerOf,
   holdTurn,
   savedChange,
+  settled,
   type HeldTurn,
 } from './draft-fixtures'
 
@@ -128,8 +130,10 @@ beforeEach(() => {
   api.draftDashboard.mockImplementation(async (document: PageMessage) => draftAnswerOf(document, CHANGE_FIGURE))
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  // A test may end while a turn is open: the unmount stops it, and its ending runs before the store is cleared.
+  await settled()
   vi.unstubAllGlobals()
   for (const mock of Object.values(api)) mock.mockReset()
   describeTurn.mockReset()
@@ -198,6 +202,19 @@ describe('the change that comes back', () => {
     fireEvent.click(within(row).getByRole('button', { name: SAVE_VERSION }))
     expect(await screen.findByTestId('saved-outcome')).toHaveTextContent(WAITING_BY_YOU)
     expect(api.saveDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, BY_WEEK, undefined)
+  })
+
+  it('Discard while another change is being drafted stops that turn, and nothing brings the change back', async () => {
+    const turn = holdTurn(describeTurn)
+    await changed(turn)
+    say(WHAT_SHOULD_CHANGE, 'Add the refunds')
+    expect(turn.requests()).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: DISCARD }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: STOP })).toBeNull())
+    await settled()
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+    expect(await screen.findByText(`figure ${FIGURE}`)).toBeInTheDocument()
+    expect(useDraftStore.getState().held).toBeNull()
   })
 
   it('Discard returns to the shown version and saves nothing', async () => {

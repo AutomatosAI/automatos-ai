@@ -6,8 +6,9 @@
  * draft". The action puts the draft in Data's store with the chat it came from (so the next change continues that chat
  * and a save marks it as made by Auto) and opens it: on the Dashboards page, or on its dashboard when it carries one.
  *
- * Drawn only for a manager of the workspace and only while the install has dashboards on; otherwise nothing. The
- * card shows no figure: a draft holds none.
+ * Drawn only for a manager of the workspace, only while the install has dashboards on, and only while the current
+ * workspace is the one the draft was made in (its stamp); otherwise nothing. A draft with no stamp is never drawn. The
+ * draft is held for the workspace it was made in, never another. The card shows no figure: a draft holds none.
  */
 import Link from 'next/link'
 import { LayoutDashboard } from 'lucide-react'
@@ -18,12 +19,13 @@ import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import { DRAFT_BAND, DRAFT_CARD_LABEL, OPEN_THE_DRAFT } from '@/lib/dashboards/labels'
-import type { DashboardDraft } from '@/lib/dashboards/types'
+import type { ChatDashboardDraft } from '@/types'
 
 import { draftHref } from './held-elsewhere'
 
 export interface DashboardDraftCardProps {
-  readonly draft: DashboardDraft
+  /** The draft, stamped with the workspace it was made in. */
+  readonly draft: ChatDashboardDraft
   /** The conversation the draft came from. */
   readonly chatId: string
 }
@@ -31,10 +33,11 @@ export interface DashboardDraftCardProps {
 export function DashboardDraftCard({ draft, chatId }: DashboardDraftCardProps) {
   const workspace = useWorkspaceOptional()?.workspace
   const hold = useDraftStore((state) => state.hold)
+  const { workspaceId: madeIn, ...plain } = draft
   if (workspace === undefined || workspace === null || workspace.dashboards !== true || !isWorkspaceManager(workspace.role)) {
     return null
   }
-  const workspaceId = workspace.id
+  if (madeIn === undefined || madeIn !== workspace.id) return null
   return (
     <div className="pl-11" data-testid="dashboard-draft-card">
       <div className="flex max-w-[92%] flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
@@ -45,7 +48,7 @@ export function DashboardDraftCard({ draft, chatId }: DashboardDraftCardProps) {
           <p className="text-[12.5px] text-muted-foreground">{DRAFT_BAND}</p>
         </div>
         <Button asChild size="sm" className={BAR_BUTTON}>
-          <Link href={draftHref(draft.dashboard_id)} onClick={() => hold({ workspaceId, draft, chatId })}>
+          <Link href={draftHref(draft.dashboard_id)} onClick={() => hold({ workspaceId: madeIn, draft: plain, chatId })}>
             {OPEN_THE_DRAFT}
           </Link>
         </Button>

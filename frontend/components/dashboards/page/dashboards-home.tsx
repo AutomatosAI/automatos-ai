@@ -8,6 +8,8 @@
  * The one place the page's parts are mounted. A manager's list is drawn inside what they use to make a dashboard
  * (../draft/new-dashboard.tsx: the description box with the line of connected apps under it, the starting points on a
  * first visit, and a draft in place of the list); anyone else gets the list alone and no way to make or change one.
+ * It is keyed by the workspace, so what it keeps (the chat a draft continues, Auto's note) starts afresh when the
+ * workspace changes.
  */
 import Link from 'next/link'
 
@@ -32,7 +34,8 @@ function ComponentsLink() {
 }
 
 export function DashboardsHome() {
-  const workspace = useWorkspace().workspace?.name ?? ''
+  const current = useWorkspace().workspace
+  const workspace = current?.name ?? ''
   const manager = useIsWorkspaceManager()
   return (
     <div className="flex w-full max-w-[1240px] flex-col gap-4" data-testid="dashboards-home">
@@ -43,7 +46,7 @@ export function DashboardsHome() {
         actions={manager ? <ComponentsLink /> : undefined}
       />
       {manager ? (
-        <NewDashboard rest={<DashboardList manager workspace={workspace} />} />
+        <NewDashboard key={current?.id ?? ''} rest={<DashboardList manager workspace={workspace} />} />
       ) : (
         <DashboardList manager={false} workspace={workspace} />
       )}

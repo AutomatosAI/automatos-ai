@@ -6,7 +6,8 @@
  * - A sentence goes to Auto as one chat turn naming the dashboard by its title and id and, from the panel, the tile
  *   by its label (Data's `describeDashboard` writes the text). The next sentence continues the same chat.
  * - The draft that comes back carries the dashboard's id and is held in Data's store for it; Stop puts back what was
- *   held before. With no draft, Auto's words go in the note with "Nothing was added".
+ *   held before. With no draft, Auto's words go in the note with "Nothing was added". Discarding or saving the
+ *   change while another is being drafted stops that turn, and nothing puts the dropped change back.
  * - Remove (in the panel) removes the tile from the document shown, or from the change already held, by Data's edit,
  *   and holds the result as a change like any other.
  * - The outcome of a save is said once: a draft saved on the Dashboards page leaves it in the saved-outcome store for
@@ -76,7 +77,10 @@ export function useDashboardChanges(answer: DashboardAnswer): DashboardChanges {
     setFailure(null)
     setOutcome(null)
     const dashboard = { id, title, tileLabel }
+    const since = holding.mark()
     const end = await turn.start({ sentence, chatId: held?.chatId ?? chatId, dashboard }, holding.put)
+    // Discarded or saved while the turn ran: the turn was stopped, and its ending changes nothing.
+    if (holding.mark() !== since) return end.outcome.kind
     setChatId(end.chatId)
     if (end.outcome.kind === 'stopped') holding.restore(storedBefore)
     else if (end.outcome.kind === 'failed') setFailure(end.outcome.sentence)
@@ -97,9 +101,12 @@ export function useDashboardChanges(answer: DashboardAnswer): DashboardChanges {
     holding.put({ title, described_as, document: edited.message, dashboard_id: id }, held?.chatId ?? chatId)
   }
 
-  const discard = () => holding.clear()
-  const saved = (sentence: string) => {
+  const discard = () => {
+    turn.stop()
     holding.clear()
+  }
+  const saved = (sentence: string) => {
+    discard()
     setOutcome(sentence)
   }
 

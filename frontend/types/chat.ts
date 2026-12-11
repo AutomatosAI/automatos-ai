@@ -228,7 +228,16 @@ export type ChatMessage = UIMessage<MessageMetadata> & {
   modelKeys?: TurnModelKey[]
   /** PRD-300 US-213: the dashboard Auto drafted in this turn, live from its `tool-data` frame (not saved); the reply
    * offers it as a card that opens it (lib/chat/dashboard-draft.ts). */
-  dashboardDraft?: DashboardDraft
+  dashboardDraft?: ChatDashboardDraft
+}
+
+/**
+ * PRD-300 US-213: a draft Auto handed over in a chat, stamped with the id of the workspace current when it arrived
+ * (none when no workspace was known). The card offers it only while that workspace is the current one, and holds it
+ * for that workspace.
+ */
+export interface ChatDashboardDraft extends DashboardDraft {
+  readonly workspaceId?: string
 }
 
 /**
