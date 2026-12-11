@@ -41,6 +41,7 @@ HELD = "SELECT count(*) FROM agent_assigned_plugins WHERE agent_id = :a"
 HOLDS = "SELECT count(*) FROM agent_assigned_plugins WHERE agent_id = :a AND plugin_id = CAST(:p AS uuid)"
 HAS_PERSONA = "SELECT count(*) FROM agents WHERE id = :a AND persona_id = CAST(:p AS uuid)"
 MODEL_IS = "SELECT count(*) FROM agents WHERE id = :a AND model_config->>'model_id' = :m"
+PROMPT_IS = "SELECT count(*) FROM agents WHERE id = :a AND custom_persona_prompt = :p"
 GPT = "openai/gpt-4.1-mini"
 
 
@@ -126,7 +127,9 @@ def test_a_key_never_sets_the_persona_of_auto_or_an_agent_only_a_role_sees(kitch
 
     for who in ("auto", "admins"):
         params = {"agent_id": kitchen.agents[who], "custom_prompt": "Be mine.", "use_custom": True}
-        assert _refused(kitchen, WRITE, SET_PERSONA, params) == PROTECTED_REFUSAL, who
+        # the executor's agent gate answers first, its sentence after the action's name and reason
+        assert PROTECTED_REFUSAL in _refused(kitchen, WRITE, SET_PERSONA, params), who
+        assert count(kitchen.new_session, PROMPT_IS, a=kitchen.agents[who], p="Be mine.") == 0, who
 
 
 def test_the_persona_bounds_hold_on_every_turn(kitchen):
@@ -194,7 +197,10 @@ def test_a_key_never_sets_the_model_of_a_session_agent_or_auto(kitchen, monkeypa
     _passes_the_routes_checks(monkeypatch)
     params = {"provider": "openai", "model_id": GPT}
     assert _refused(kitchen, WRITE, MODEL, {"agent_id": kitchen.agents["writer"], **params}) == SESSION_REFUSAL
-    assert _refused(kitchen, WRITE, MODEL, {"agent_id": kitchen.agents["auto"], **params}) == PROTECTED_REFUSAL
+    # the executor's agent gate answers first, its sentence after the action's name and reason
+    assert PROTECTED_REFUSAL in _refused(kitchen, WRITE, MODEL, {"agent_id": kitchen.agents["auto"], **params})
+    for who in ("writer", "auto"):
+        assert count(kitchen.new_session, MODEL_IS, a=kitchen.agents[who], m=GPT) == 0, who
 
 
 def test_the_model_bounds_hold_on_every_turn(kitchen):

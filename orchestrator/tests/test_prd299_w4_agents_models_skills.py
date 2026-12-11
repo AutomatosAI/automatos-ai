@@ -113,6 +113,10 @@ def test_on_a_keys_turn_the_fix_offers_no_key_card(world):
 def test_where_the_install_keeps_keys_the_listing_still_filters(world, monkeypatch):
     monkeypatch.setattr(config, "WORKSPACE_KEYS_ALLOWED", False)
     team = _team(world)
+    # the workspace's own Anthropic key is not read here, so Fine cannot run either
+    stopped = _listed(world, team.values(), {"model_state": "cannot_run"})
+    assert [a["name"] for a in stopped["agents"]] == ["Writer", "Fine"]
+    install_key(monkeypatch, ANTHROPIC)  # the install's own key serves Fine
     assert [a["name"] for a in _listed(world, team.values(), {"model_state": "cannot_run"})["agents"]] == ["Writer"]
 
 
