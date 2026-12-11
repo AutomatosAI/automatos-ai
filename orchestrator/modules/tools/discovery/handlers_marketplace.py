@@ -11,6 +11,8 @@ from modules.tools.discovery.marketplace_key_writes import INSTALL_PLUGIN, INSTA
 
 logger = logging.getLogger(__name__)
 
+DESCRIPTION_CHARS = 200  # a listed skill's description (PRD-299 5.4, workspace:read)
+
 
 async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Browse/search approved marketplace plugins."""
@@ -254,33 +256,38 @@ async def list_workspace_plugins(db: Session, workspace_id: UUID, params: Dict[s
 
 
 async def list_workspace_skills(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List skills enabled for this workspace."""
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    """List the skills this workspace can use, as ``GET /api/workspaces/{id}/skills`` lists them
+    (``services.workspace_skill_listing``): its own skills (``origin`` ``workspace``, with the Marketplace skill a
+    fork came from) and the Marketplace skills it switched on (``origin`` ``marketplace``), each with how many of
+    its agents hold it, and the Marketplace's size. A description is its first 200 characters; a skill's text is
+    ``platform_get_skill_content``'s."""
+    from services.workspace_skill_listing import listed_skills, marketplace_total
 
-    rows = (
-        db.query(WorkspaceEnabledSkill, Skill)
-        .join(Skill, WorkspaceEnabledSkill.skill_id == Skill.id)
-        .filter(WorkspaceEnabledSkill.workspace_id == workspace_id)
-        .order_by(WorkspaceEnabledSkill.enabled_at.desc())
-        .all()
-    )
-
+    listed = listed_skills(db, workspace_id)
     return {
         "success": True,
-        "skills": [
-            {
-                "id": skill.id,
-                "name": skill.name,
-                "description": (skill.description or "")[:200],
-                "category": skill.category,
-                "skill_type": skill.skill_type,
-                "estimated_tokens": len(skill.prompt_template or "") // 4,
-                "enabled_at": wes.enabled_at.isoformat() if wes.enabled_at else None,
-            }
-            for wes, skill in rows
-        ],
-        "count": len(rows),
+        "skills": [_workspace_skill_line(out, skill) for out, skill in listed],
+        "count": len(listed),
+        "marketplace_total": marketplace_total(db),
+    }
+
+
+def _workspace_skill_line(out: Any, skill: Any) -> Dict[str, Any]:
+    """One skill as the action lists it: the route's entry, its id as ``id``, its type, a short description."""
+    return {
+        "id": out.skill_id,
+        "name": out.name,
+        "description": (out.description or "")[:DESCRIPTION_CHARS],
+        "category": out.category,
+        "skill_type": skill.skill_type,
+        "estimated_tokens": out.estimated_tokens,
+        "enabled_at": out.enabled_at,
+        "origin": out.origin,
+        "forked_from_skill_id": out.forked_from_skill_id,
+        "assigned_agent_count": out.assigned_agent_count,
+        "skill_version": out.skill_version,
+        "tags": out.tags,
+        "skill_source": out.skill_source,
     }
 
 
