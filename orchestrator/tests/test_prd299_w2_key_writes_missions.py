@@ -11,6 +11,8 @@ Through POST /api/v1/mcp, with real keys:
   tick, where no key's turn holds it back), a call's ``auto_approve`` or the policy's countdown, and an agent
   with no person behind it cannot approve it;
 - the owner's settings are refused by name, and nothing is created, and so is a config past its bound;
+- a copy of a Mission still waiting is refused only against the key's own Missions, named by its id: another
+  caller's waiting Mission never refuses it and never shows in its answer;
 - a key holding missions:read alone is offered none of the six writes and is refused each;
 - a step of a key's Mission is told its goal as the key's request on record.
 
@@ -299,3 +301,20 @@ def test_a_config_past_its_bound_is_refused_and_creates_nothing(desk):
     assert TOO_LONG.format(field="config", limit=MAX_CONFIG_CHARS) in tool_text(reply)
     assert missions_in(desk["new_session"], desk["ws"]) == []
 
+
+def test_a_persons_waiting_mission_never_refuses_a_keys_create_nor_shows_in_its_answer(desk):
+    """Every word of "mission" is a common one, so its overlap with any goal is whole."""
+    persons = seed_mission(desk["new_session"], desk["ws"], "awaiting_approval", card_seq=101)
+    reply = _create(desk, goal="mission")
+    said = tool_text(reply)
+    assert reply["isError"] is False, said
+    assert persons not in said and "0101" not in said and "chef" not in said.lower()
+    assert len(missions_in(desk["new_session"], desk["ws"])) == 2
+
+
+def test_a_keys_own_waiting_mission_refuses_a_copy_naming_it_by_its_id(desk):
+    _, first = _created(desk)
+    reply = _create(desk)
+    said = tool_text(reply)
+    assert reply["isError"] is True and str(first.id) in said and "#" not in said
+    assert [mission.id for mission in missions_in(desk["new_session"], desk["ws"])] == [first.id]
