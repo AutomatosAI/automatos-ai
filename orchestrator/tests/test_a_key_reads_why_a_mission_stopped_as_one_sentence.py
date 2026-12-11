@@ -4,11 +4,16 @@ A Mission's card copies its run's stop detail into ``error_message`` and
 ``blocked_reason``: who cancelled it, the words a person wrote when they turned the
 plan down, the budget the owner set. A step's card copies its step's failure detail
 there too. The ticket list and one ticket, read with a server key, give one sentence
-per kind of stop, chosen from the Mission's run state, on both kinds of card.
+per kind of stop, chosen from the Mission's run state, on both kinds of card. The
+ticket tools a key calls (``platform_list_tasks``, ``platform_get_task`` and
+``platform_board_summary``) give it the same sentence; Auto's own turn reads the
+stored text.
 """
 from __future__ import annotations
 
+import asyncio
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 
@@ -171,3 +176,62 @@ def test_a_key_reading_one_step_card_gets_the_sentence(cafe, new_session):
 
     assert (detail["error_message"], detail["blocked_reason"]) == (FAILED, FAILED)
     assert detail["title"] == "Order the bread"
+
+
+# ── the ticket tools a key calls ─────────────────────────────────────────────
+
+@contextmanager
+def _a_keys_turn():
+    from core.security.surface import SERVER_KEY, turn_surface
+
+    with turn_surface(SERVER_KEY, ("mcp:connect", "tasks:read"), key="sdk:example"):
+        yield
+
+
+def _tool(cafe, new_session, handler, params):
+    s = new_session()
+    try:
+        return asyncio.run(handler(s, cafe.ws, params))
+    finally:
+        s.close()
+
+
+def _tool_lists(cafe, new_session):
+    from modules.tools.discovery.board_task_list import list_board_tasks
+
+    return {t["id"]: t["error_message"] for t in _tool(cafe, new_session, list_board_tasks, {"limit": 100})["tasks"]}
+
+
+def _tool_reads(cafe, new_session, which):
+    from modules.tools.discovery.handlers_board_tasks import get_board_task
+    from services.ticket_numbers import TicketId
+
+    return _tool(cafe, new_session, get_board_task, {"task_id": TicketId(cafe.ids[which])})["task"]["error_message"]
+
+
+def _tool_sums_up(cafe, new_session):
+    from modules.tools.discovery.handlers_analytics import board_summary
+
+    return {t["id"]: t["error"] for t in _tool(cafe, new_session, board_summary, {})["failed_tasks"]}
+
+
+def test_a_keys_ticket_tools_give_the_sentence_the_routes_give(cafe, new_session):
+    with _a_keys_turn():
+        listed = _tool_lists(cafe, new_session)
+        one, step = _tool_reads(cafe, new_session, "rejected"), _tool_reads(cafe, new_session, "step")
+        summed = _tool_sums_up(cafe, new_session)
+
+    assert listed[cafe.ids["cancelled"]] == CANCELLED and listed[cafe.ids["rejected"]] == PLAN_NOT_APPROVED
+    assert listed[cafe.ids["failed"]] == FAILED and listed[cafe.ids["step"]] == FAILED
+    assert listed[cafe.ids["paused"]] is None  # no error text stored, so none is answered
+    assert listed[cafe.ids["plain"]] == PLAIN_TEXT  # a ticket no Mission made keeps its text
+    assert (one, step) == (PLAN_NOT_APPROVED, FAILED)
+    assert summed == {cafe.ids["failed"]: FAILED, cafe.ids["plain"]: PLAIN_TEXT}  # a step is its Mission's to count
+
+
+def test_autos_own_turn_reads_the_stored_text_through_the_ticket_tools(cafe, new_session):
+    listed = _tool_lists(cafe, new_session)
+
+    assert listed[cafe.ids["cancelled"]] == CANCEL_TEXT and listed[cafe.ids["step"]] == STEP_TEXT
+    assert _tool_reads(cafe, new_session, "rejected") == REJECT_TEXT
+    assert _tool_sums_up(cafe, new_session)[cafe.ids["failed"]] == FAILED_TEXT

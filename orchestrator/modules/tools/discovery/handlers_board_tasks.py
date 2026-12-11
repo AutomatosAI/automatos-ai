@@ -14,6 +14,7 @@ from modules.tools.discovery.ticket_edits import briefs_like_the_board, notes_sa
 from services import ticket_redo
 from modules.tools.discovery.card_files import with_its_files
 from services.ticket_refs import by_ticket_number
+from services.mission_card_key_view import stop_texts_this_turn_reads
 from services.ticket_numbers import NOT_A_CARD_ID, card_id
 from services.module_host.module_keys import without_host_tags
 from modules.tools.discovery.ticket_id_reads import moved_ticket_or_refusal, ticket_id_or_refusal
@@ -419,7 +420,7 @@ async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]
             "assigned_agent": agent_name or "unassigned",
             "tags": task.tags or [],
             "result": str(task.result)[:2000] if task.result else None,
-            "error_message": task.error_message,
+            "error_message": stop_texts_this_turn_reads(db, workspace_id, [task])[task.id],  # a key: one sentence
             "created_at": str(task.created_at) if task.created_at else None,
             "started_at": str(task.started_at) if task.started_at else None,
             "completed_at": str(task.completed_at) if task.completed_at else None,

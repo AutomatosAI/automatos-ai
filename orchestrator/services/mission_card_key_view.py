@@ -6,11 +6,13 @@ its step's failure detail there. That text can name the person who cancelled it,
 carry the words a person wrote when they turned its plan down, or quote the budget
 the owner set. A person who reads the board keeps it. A server key reading the
 ticket list or one ticket gets one sentence per kind of stop instead, chosen from
-the Mission's run state and stop reason, never from the text.
+the Mission's run state and stop reason, never from the text: through the REST
+routes (``as_the_caller_reads``) and through the ticket tools a key calls
+(``stop_texts_this_turn_reads``) alike.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Set
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -56,16 +58,42 @@ def as_the_caller_reads(db: Session, ctx: Any, served: List[Dict[str, Any]]) -> 
     cards = [t for t in served if t.get("source_type") in SENTENCE_CARD_SOURCES]
     if not cards:
         return served
-    run_of = {**_step_cards_runs(db, cards), **{
-        t.get("id"): t.get("orchestration_run_id") for t in cards if t.get("source_type") == MISSION_CARD_SOURCE}}
-    runs = _runs_by_id(db, ctx.workspace_id, set(run_of.values()))
-    return [_with_stop_sentence(t, runs.get(str(run_of.get(t.get("id")))))
+    sentences = _sentences(db, ctx.workspace_id, cards)
+    return [_with_stop_sentence(t, sentences[t.get("id")])
             if t.get("source_type") in SENTENCE_CARD_SOURCES else t for t in served]
 
 
-def _with_stop_sentence(ticket: Dict[str, Any], run: Optional[OrchestrationRun]) -> Dict[str, Any]:
+def stop_texts_this_turn_reads(db: Session, workspace_id: Any, cards: Iterable[Any]) -> Dict[Any, Optional[str]]:
+    """By card id, the ``error_message`` the ticket tools answer on this turn for ``cards`` (board rows): the
+    stored text, except on a server key's turn, where a Mission's card or step card that has one reads its
+    run's fixed sentence, as the key reads it through the REST routes."""
+    from core.security.surface import server_key_turn
+
+    cards = list(cards)
+    stored = {card.id: card.error_message for card in cards}
+    if not server_key_turn():
+        return stored
+    told = [_as_served(card) for card in cards
+            if card.error_message and card.source_type in SENTENCE_CARD_SOURCES]
+    return {**stored, **_sentences(db, workspace_id, told)} if told else stored
+
+
+def _as_served(card: Any) -> Dict[str, Any]:
+    """A board row's fields the sentence is chosen from, named as the REST routes serve them."""
+    return {"id": card.id, "source_type": card.source_type, "orchestration_run_id": card.orchestration_run_id,
+            "orchestration_task_id": card.orchestration_task_id}
+
+
+def _sentences(db: Session, workspace_id: Any, cards: List[Dict[str, Any]]) -> Dict[Any, str]:
+    """By card id, the fixed sentence for the run of each Mission card and step card in ``cards``."""
+    run_of = {**_step_cards_runs(db, cards), **{
+        t.get("id"): t.get("orchestration_run_id") for t in cards if t.get("source_type") == MISSION_CARD_SOURCE}}
+    runs = _runs_by_id(db, workspace_id, set(run_of.values()))
+    return {t.get("id"): stop_sentence(runs.get(str(run_of.get(t.get("id"))))) for t in cards}
+
+
+def _with_stop_sentence(ticket: Dict[str, Any], sentence: str) -> Dict[str, Any]:
     """The card with each stored stop text replaced by its run's sentence."""
-    sentence = stop_sentence(run)
     return {**ticket, **{f: sentence for f in STOP_TEXT_FIELDS if ticket.get(f)}}
 
 
