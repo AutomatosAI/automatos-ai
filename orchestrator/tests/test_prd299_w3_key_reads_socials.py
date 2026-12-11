@@ -4,18 +4,24 @@ A post records people: created_by and approved_by hold a member's sign-in id or 
 (review_log) entry names its maker and may carry that maker's comment. A key has no person
 (modules/tools/discovery/social_post_key_view.py). Through POST /api/v1/mcp:
 
-- platform_get_social_post gives no created_by and no approved_by. An entry an agent or a key made is
-  whole; every other entry, a person's or a platform job's, gives what was decided and when, never who
-  and never the comment, and the post's render state and what it needs are read from that history;
+- platform_get_social_post gives no created_by and no approved_by. An entry a key made is whole; an
+  entry an agent made gives its agent's name and its comment only to a key that also holds agents:read,
+  and keeps the rest (its maker's id, what it asks the owner); an entry that ends a render in failure
+  gives what was decided, when and, for an agent's or a key's, by whom, never the stored text; every
+  other entry, a person's or a platform job's, gives what was decided and when, never who and never the
+  comment, and the post's render state and what it needs are read from that history;
+- every stored failure's text on a post (a channel target's, the preview's, an AI-options slot's) is one
+  fixed sentence to a key;
 - platform_list_social_posts' rows are read from the same history, so a reviewer's words are not in
   what a post needs;
-- platform_get_social_history, platform_get_social_plan and platform_get_social_plan_slots are read as
-  they are: none of them answers a person's id, email or words;
+- platform_get_social_history and platform_get_social_plan are read as they are: neither answers a
+  person's id, email or words; platform_get_social_plan_slots reads a made slot's why from the history a
+  key reads, so a failed render's or a person's words are not in a key's slot lines;
 - another workspace's posts and plans are never listed or read by id;
 - a key without socials:read is listed none of the five and is refused each;
 - in a workspace with Socials off the five are not listed, and each is refused in the Socials tools' own
   words;
-- a member's read of a post and of the list is as before, people and comments included.
+- a member's read of a post, of the list and of the slot lines is as before, people and comments included.
 
 The Socials switches are the real ones; only the platform's master switch (a system setting) is stood in
 for, as tests/test_prd251w3_calendar.py does. The pattern is tests/test_prd299_w1_key_reads_tasks.py:
@@ -46,6 +52,7 @@ from tests.helpers_prd299 import (
 )
 
 SOCIALS = ("mcp:connect", "socials:read")
+SOCIALS_AND_AGENTS = ("mcp:connect", "socials:read", "agents:read")
 BOARD_ONLY = ("mcp:connect", "tasks:read")
 OFFERED_HERE = ("platform_get_social_history", "platform_get_social_plan", "platform_get_social_plan_slots",
                 "platform_get_social_post", "platform_list_social_posts")
@@ -72,8 +79,10 @@ PERSON_ASKS = {"at": "2026-12-02T10:00:00+00:00", "by": PERSON, "action": "reque
 PERSON_MOVES = {"at": "2026-12-02T10:05:00+00:00", "by": PERSON_EMAIL, "action": "reslot", "comment": None,
                 "planned_for": "2026-12-09T09:00:00+00:00"}
 LAUNCH_LOG = [AGENT_DRAFT, KEY_SUBMIT, JOB_SLOT, PERSON_ASKS, PERSON_MOVES]
+AGENT_NAME = AGENT_DRAFT["agent"]
+AGENT_DRAFT_AS_A_KEY_READS = {"at": AGENT_DRAFT["at"], "by": "agent:7", "action": "draft"}  # no agents:read
 LAUNCH_AS_A_KEY_READS = [
-    AGENT_DRAFT, KEY_SUBMIT,
+    AGENT_DRAFT_AS_A_KEY_READS, KEY_SUBMIT,
     {"at": JOB_SLOT["at"], "action": "slot_passed", "planned_for": JOB_SLOT["planned_for"]},
     {"at": PERSON_ASKS["at"], "action": "request_changes"},
     {"at": PERSON_MOVES["at"], "action": "reslot", "planned_for": PERSON_MOVES["planned_for"]},
@@ -84,6 +93,23 @@ RENDER_STARTED = {"at": "2026-12-04T09:00:00+00:00", "by": PERSON, "action": "re
 RENDER_FAILED = {"at": "2026-12-04T09:10:00+00:00", "by": PERSON, "action": "render_failed", "comment": RENDER_WHY}
 APPROVED_AT = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
 CHANGES_ASKED = "the changes a reviewer asked for"
+
+# Posts only some tests seed: an agent's render that failed with a stored reason, an agent's ask for input,
+# and a person's ask for input on a plan's post.
+REEL, ASKS, SLOT_FAILED, SLOT_WAITS = "Winter reel", "Price card", "Plan reel", "Plan price card"
+AGENT_RENDER_WHY = "media-render answered 502 from render-1.example.invalid for job 77"
+FOOTAGE_WHY = "The generation service refused account 42 at https://gen.example.invalid/v1/images"
+AGENT_RENDER = {"at": "2026-12-06T09:00:00+00:00", "by": "agent:7", "action": "render", "comment": None,
+                "gives_up_at": "2026-12-06T09:25:00+00:00"}
+AGENT_RENDER_FAILED = {"at": "2026-12-06T09:12:00+00:00", "by": "agent:7", "action": "render_failed",
+                       "comment": AGENT_RENDER_WHY, "report": {"errors": [{"message": AGENT_RENDER_WHY}]}}
+AGENT_ASKS = {"at": "2026-12-06T10:00:00+00:00", "by": "agent:7", "action": "needs_input",
+              "comment": "Social Media Director could not find the launch price.", "fields": ["Big number"],
+              "questions": ["What is the launch price?"], "warnings": ["The photo is dark."]}
+AGENT_ASKS_AS_A_KEY_READS = {key: value for key, value in AGENT_ASKS.items() if key != "comment"}
+PERSON_INPUT_NOTE = "Waiting on the roastery's confirmed price from the reviewer."
+PERSON_INPUT = {"at": "2026-12-06T11:00:00+00:00", "by": PERSON, "action": "needs_input",
+                "comment": PERSON_INPUT_NOTE, "fields": []}
 
 
 @pytest.fixture(scope="module")
@@ -178,6 +204,21 @@ def _call(socials, name, arguments=None, key=None):
     return tool_json(reply)
 
 
+def _more_posts(socials, *posts):
+    """Posts only this test needs, in the key's workspace, as (title, fields): {title: id}."""
+    s = socials.new_session()
+    try:
+        ids = {title: _post(s, socials.ws, title, PERSON, **fields) for title, fields in posts}
+        s.commit()
+        return ids
+    finally:
+        s.close()
+
+
+def _key_reading_agents(socials):
+    return mint_server_key(socials.new_session, socials.ws, SOCIALS_AND_AGENTS)["key"]
+
+
 def _shows_no_person(answer):
     shown = json.dumps(answer)
     return not any(words in shown for words in NEVER_TO_A_KEY)
@@ -220,7 +261,7 @@ def test_a_key_holding_socials_read_is_listed_every_socials_read(socials):
     assert set(OFFERED_HERE) <= listed
 
 
-def test_a_post_names_no_person_and_keeps_an_agents_and_a_keys_entries_whole(socials):
+def test_a_post_names_no_person_keeps_a_keys_entry_whole_and_an_agents_without_its_name(socials):
     post = _call(socials, "platform_get_social_post", {"post_id": socials.ids[LAUNCH]})["post"]
     assert "created_by" not in post and "approved_by" not in post
     assert (post["id"], post["title"], post["status"]) == (socials.ids[LAUNCH], LAUNCH, "changes_requested")
@@ -233,7 +274,7 @@ def test_an_approved_post_gives_when_it_was_approved_never_who_or_their_note(soc
                                          "params": {"post_id": socials.ids[APPROVED]}})["post"]
     assert "approved_by" not in post and "created_by" not in post
     assert post["status"] == "approved" and datetime.fromisoformat(post["approved_at"]) == APPROVED_AT
-    assert post["review_log"] == [AGENT_DRAFT, {"at": PERSON_APPROVES["at"], "action": "approve"}]
+    assert post["review_log"] == [AGENT_DRAFT_AS_A_KEY_READS, {"at": PERSON_APPROVES["at"], "action": "approve"}]
     assert _shows_no_person(post)
 
 
@@ -256,6 +297,87 @@ def test_a_channels_stored_failure_is_one_fixed_sentence_to_a_key():
     assert [target["error"] for target in seen["targets"]] == [PUBLISH_FAILED, None]
     assert "example.invalid" not in str(seen)
     assert post["targets"][0]["error"] == stored  # the post itself is not changed
+
+
+def test_an_agents_name_and_words_go_only_to_a_key_that_also_reads_agents(socials):
+    ids = _more_posts(socials, (ASKS, {"status": "draft", "review_log": [AGENT_DRAFT, AGENT_ASKS]}))
+    plain = _call(socials, "platform_get_social_post", {"post_id": ids[ASKS]})["post"]
+    assert plain["review_log"] == [AGENT_DRAFT_AS_A_KEY_READS, AGENT_ASKS_AS_A_KEY_READS]
+    assert plain["render"]["state"] == "waiting" and plain["render"]["why"] is None
+    assert AGENT_NAME not in json.dumps(plain)
+    agents = _key_reading_agents(socials)
+    both = _call(socials, "platform_get_social_post", {"post_id": ids[ASKS]}, key=agents)["post"]
+    assert both["review_log"] == [AGENT_DRAFT, AGENT_ASKS] and both["render"]["why"] == AGENT_ASKS["comment"]
+    launch = _call(socials, "platform_get_social_post", {"post_id": socials.ids[LAUNCH]}, key=agents)["post"]
+    assert launch["review_log"] == [AGENT_DRAFT, *LAUNCH_AS_A_KEY_READS[1:]] and _shows_no_person(launch)
+
+
+def test_a_render_an_agent_started_and_failed_reads_failed_with_no_stored_text(socials):
+    from modules.socials.ai_options import ERROR_KEY
+    from modules.tools.discovery.social_post_key_view import OPTIONS_FAILED
+
+    footage = {"hook": {"prompt": "Steam over a cup", "options": [], ERROR_KEY: FOOTAGE_WHY}}
+    ids = _more_posts(socials, (REEL, {"status": "failed", "review_log": [AGENT_RENDER, AGENT_RENDER_FAILED],
+                                       "footage": footage}))
+    for key in (socials.key, _key_reading_agents(socials)):
+        post = _call(socials, "platform_get_social_post", {"post_id": ids[REEL]}, key=key)["post"]
+        assert post["render"] == {"state": "failed", "started_at": AGENT_RENDER["at"],
+                                  "gives_up_at": AGENT_RENDER["gives_up_at"],
+                                  "finished_at": AGENT_RENDER_FAILED["at"], "why": None}
+        assert post["review_log"][-1] == {"at": AGENT_RENDER_FAILED["at"], "by": "agent:7", "action": "render_failed"}
+        assert post["footage"]["hook"] == {**footage["hook"], ERROR_KEY: OPTIONS_FAILED}
+        listed = _call(socials, "platform_list_social_posts", key=key)
+        for shown in (json.dumps(post), json.dumps(listed)):
+            assert AGENT_RENDER_WHY not in shown and FOOTAGE_WHY not in shown
+    member = _member(socials, "get_social_post", {"post_id": ids[REEL]})["post"]
+    assert member["render"]["why"] == AGENT_RENDER_WHY and member["footage"] == footage
+
+
+def test_a_keys_own_entry_is_whole_and_a_failed_render_gives_what_when_and_who_only():
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.discovery.social_post_key_view import entry_as_a_key_reads
+
+    key_failed = {**AGENT_RENDER_FAILED, "by": KEY_SUBMIT["by"]}
+    with turn_surface(SERVER_KEY, SOCIALS_AND_AGENTS, key="sdk:test"):
+        assert entry_as_a_key_reads(KEY_SUBMIT) == KEY_SUBMIT
+        assert entry_as_a_key_reads(key_failed) == {"at": key_failed["at"], "by": KEY_SUBMIT["by"],
+                                                    "action": "render_failed"}
+        assert entry_as_a_key_reads(RENDER_FAILED) == {"at": RENDER_FAILED["at"], "action": "render_failed"}
+
+
+def test_every_stored_failure_on_a_post_and_its_kept_entries_is_a_fixed_sentence_to_a_key():
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.socials import ai_options, service
+    from modules.tools.discovery.social_post_key_view import (
+        FAILURE_ACTIONS,
+        OPTIONS_FAILED,
+        PREVIEW_FAILED,
+        PUBLISH_FAILED,
+        post_as_a_key_reads,
+    )
+
+    assert set(FAILURE_ACTIONS) == {service.ACTION_RENDER_FAILED, service.ACTION_PUBLISH_FAILED}
+    stored = "HTTPError: 502 from https://channel.example.invalid/v2/posts/77"
+    outcome = [{"channel": "linkedin post", "status": "failed", "error": stored},
+               {"channel": "x post", "status": "published", "error": None}]
+    partly = {"at": "2026-12-07T09:00:00+00:00", "by": "agent:7", "action": service.ACTION_PARTIALLY_PUBLISHED,
+              "comment": "Published to 1 of 2 channels; retry the others.", "targets": outcome}
+    nothing = {"at": "2026-12-07T10:00:00+00:00", "by": KEY_SUBMIT["by"], "action": service.ACTION_PUBLISH_FAILED,
+               "comment": f"Nothing was published: linkedin post: {stored}", "targets": outcome}
+    post = {"id": 9, "status": "partially_published", "preview": {"status": "failed", "error": stored, "files": []},
+            "footage": {"hook": {"prompt": "Steam", ai_options.ERROR_KEY: stored},
+                        "broll": {"prompt": "Beans", "status": "done"}},
+            "targets": [{"toolkit": "linkedin", "status": "failed", "error": stored}], "review_log": [partly, nothing]}
+    with turn_surface(SERVER_KEY, SOCIALS_AND_AGENTS, key="sdk:test"):
+        seen = post_as_a_key_reads(post)
+    assert stored not in json.dumps(seen)
+    assert seen["preview"] == {"status": "failed", "error": PREVIEW_FAILED, "files": []}
+    assert seen["footage"] == {"hook": {"prompt": "Steam", ai_options.ERROR_KEY: OPTIONS_FAILED},
+                               "broll": post["footage"]["broll"]}
+    assert seen["targets"][0]["error"] == PUBLISH_FAILED
+    assert seen["review_log"][0] == {**partly, "targets": [{**outcome[0], "error": PUBLISH_FAILED}, outcome[1]]}
+    assert seen["review_log"][1] == {"at": nothing["at"], "by": KEY_SUBMIT["by"], "action": "publish_failed"}
+    assert post["preview"]["error"] == stored and post["review_log"][0]["targets"][0]["error"] == stored
 
 
 def test_a_members_read_of_a_post_is_as_before(socials):
@@ -311,6 +433,26 @@ def test_a_key_reads_its_workspaces_plan_slots_as_they_are(socials):
     for answer in (one, every):
         assert any(f" | {PLAN} | r1 | " in line for line in answer["lines"]), answer
         assert THEIR_PLAN not in json.dumps(answer) and _shows_no_person(answer)
+
+
+def test_a_keys_slot_lines_give_no_stored_why_and_a_members_still_do(socials):
+    today = datetime.now(timezone.utc).date()
+    plan = UUID(socials.ids[PLAN])
+    _more_posts(socials,
+                (SLOT_FAILED, {"status": "failed", "campaign_id": plan, "slot_key": f"r1|{today.isoformat()}|09:00",
+                               "review_log": [AGENT_RENDER, AGENT_RENDER_FAILED]}),
+                (SLOT_WAITS, {"status": "draft", "campaign_id": plan,
+                              "slot_key": f"r1|{(today + timedelta(days=1)).isoformat()}|09:00",
+                              "review_log": [PERSON_INPUT]}))
+    params = {"plan_id": socials.ids[PLAN], "from": today.isoformat(), "days": 2}
+    for key in (socials.key, _key_reading_agents(socials)):
+        lines = _call(socials, "platform_get_social_plan_slots", params, key=key)["lines"]
+        assert any(line.endswith(f" | {PLAN} | r1 | made (failed)") for line in lines), lines
+        assert any(line.endswith(f" | {PLAN} | r1 | made (draft)") for line in lines), lines
+        assert AGENT_RENDER_WHY not in json.dumps(lines) and PERSON_INPUT_NOTE not in json.dumps(lines)
+    member = _member(socials, "get_social_plan_slots", params)["lines"]
+    assert any(line.endswith(f"made (failed): its render failed: {AGENT_RENDER_WHY}") for line in member), member
+    assert any(line.endswith(f"made (draft): it waits for you: {PERSON_INPUT_NOTE}") for line in member), member
 
 
 def test_another_workspaces_post_and_plan_are_never_read_by_id(socials):

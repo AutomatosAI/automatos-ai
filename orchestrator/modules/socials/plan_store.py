@@ -212,11 +212,13 @@ def slot_facts(db: Any, plan: SocialCampaign) -> slot_phases.SlotFacts:
 
 
 def plan_slots(db: Any, plan: SocialCampaign, start: datetime, end: datetime, now: datetime,
-               facts: Optional[slot_phases.SlotFacts] = None) -> List[Dict[str, Any]]:
+               facts: Optional[slot_phases.SlotFacts] = None,
+               read_history: slot_phases.HistoryReader = None) -> List[Dict[str, Any]]:
     """The plan's slots in [start, end): each ``planned`` (no post yet, with the topic
     pinned to its day, if any) or ``made`` (with its post), and (P256-FIX-SOC-5) its ``phase``,
     ``why`` and ``batch`` at ``now`` (``slot_phases.slot_phase``; ``facts`` when the caller read
-    them already). ``state`` stays made or planned."""
+    them already; ``read_history``, PRD-299, how this turn reads a made post's history, as stored
+    when None). ``state`` stays made or planned."""
     slots = plans.expand_slots(plan, start, end)
     made = made_posts(db, plan, [slot.key for slot in slots])
     pinned = pinned_topics(db, plan)
@@ -225,7 +227,7 @@ def plan_slots(db: Any, plan: SocialCampaign, start: datetime, end: datetime, no
     for slot in slots:
         post = made.get(slot.key)
         topic = pinned.get(slot.local_date.isoformat())
-        phase, why, batch = slot_phases.slot_phase(plan, slot, now, post, facts)
+        phase, why, batch = slot_phases.slot_phase(plan, slot, now, post, facts, read_history)
         rows.append({
             **slot.to_dict(),
             "state": "made" if post is not None else "planned",
