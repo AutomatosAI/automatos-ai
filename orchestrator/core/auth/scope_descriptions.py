@@ -21,23 +21,40 @@ from core.auth.scopes import (
     AGENTS_EXECUTE,
     AGENTS_READ,
     AGENTS_WRITE,
+    ANALYTICS_READ,
     APPROVALS_READ,
+    BLOG_READ,
+    CHANNELS_READ,
+    CODEGRAPH_READ,
+    CONFIGURATION_READ,
     DELIVERABLES_READ,
+    DISCOVERY_READ,
     DOCUMENTS_READ,
     DOCUMENTS_WRITE,
+    GOVERNANCE_READ,
+    GRAPH_READ,
+    MARKETPLACE_READ,
     MCP_CONNECT,
     MEMORY_READ,
     MEMORY_WRITE,
     MISSIONS_READ,
     MISSIONS_WRITE,
+    ONBOARDING_READ,
     PLAYBOOKS_EXECUTE,
     PLAYBOOKS_READ,
     PLAYBOOKS_WRITE,
     RECORDS_READ,
     RECORDS_WRITE,
     REPORTS_WRITE,
+    SCHEDULING_READ,
+    SETTINGS_READ,
+    SHOPIFY_READ,
+    SKILLS_READ,
+    SOCIALS_READ,
     TASKS_READ,
     TASKS_WRITE,
+    WIDGETS_READ,
+    WORKSPACE_READ,
 )
 
 # Scopes core accepts on a key that the key screen does not offer: records:read and records:write
@@ -63,7 +80,7 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
     "chat": ScopeWords("Chat", "Chat with the workspace's agents through the widget's chat.", True),
     DOCUMENTS_READ: ScopeWords(
         "Documents: Read",
-        "List, read and search knowledge documents no team limits and no person keeps, and read templates.",
+        "List, read, search and grep knowledge documents no team limits and no person keeps, and read templates.",
         False),
     DOCUMENTS_WRITE: ScopeWords(
         "Documents: Write", "Upload, change and delete knowledge documents and templates, and write a Deliverable.",
@@ -105,6 +122,42 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "Approvals: Read",
         "List the workspace's approvals and read one's state; what was asked only when this key asked. It decides none.",
         False),
+    ANALYTICS_READ: ScopeWords(
+        "Analytics: Read",
+        "Read what the workspace's models cost and how its runs went: usage, cost, success, speed and ranking.",
+        False),
+    GRAPH_READ: ScopeWords(
+        "Knowledge Graph: Read",
+        "Read the Knowledge Graph built from documents no team limits and no person keeps.", False),
+    CODEGRAPH_READ: ScopeWords(
+        "Code graph: Read", "Read the code projects the workspace indexed: their symbols, calls and source.", False),
+    GOVERNANCE_READ: ScopeWords(
+        "Governance: Read", "Read the workspace's agent blueprints and check an agent against one.", False),
+    SETTINGS_READ: ScopeWords(
+        "Settings: Read", "Read the workspace's autonomy level and where Auto reports. It changes neither.", False),
+    CONFIGURATION_READ: ScopeWords("Configuration: Read", "Read the workspace's power mode.", False),
+    DISCOVERY_READ: ScopeWords(
+        "Discovery: Read", "List the models the workspace can call and count the documents a key can read.", False),
+    WORKSPACE_READ: ScopeWords(
+        "Workspace: Read", "Read the workspace's name, plan and counts, and the plugins and skills it switched on.",
+        False),
+    SCHEDULING_READ: ScopeWords(
+        "Scheduling: Read",
+        "Read the workspace's scheduled tasks and its calendar; each other kind of entry only with that kind's scope.",
+        False),
+    BLOG_READ: ScopeWords("Blog: Read", "Read the workspace's blog posts, drafts included.", False),
+    SOCIALS_READ: ScopeWords(
+        "Socials: Read", "Read the workspace's social posts, plans and what went out. Names no person.", False),
+    MARKETPLACE_READ: ScopeWords(
+        "Marketplace: Read", "Browse the marketplace's plugins, skills and packages.", False),
+    SKILLS_READ: ScopeWords("Skills: Read", "Read a skill's instructions.", False),
+    CHANNELS_READ: ScopeWords(
+        "Channels: Read", "List the workspace's messaging channels and their state. No address and no secret.", False),
+    WIDGETS_READ: ScopeWords(
+        "Widgets: Read", "Read the widget settings every visitor's browser is given.", False),
+    ONBOARDING_READ: ScopeWords("Onboarding: Read", "Read how far a business site's scan has got, by its id.", False),
+    SHOPIFY_READ: ScopeWords(
+        "Shopify: Read", "Read the state and counts of the connected store's last product sync.", False),
 })
 
 

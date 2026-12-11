@@ -75,6 +75,26 @@ MISSIONS_WRITE = "missions:write"
 # PRD-299 Wave 2 (D3): a server key lists the workspace's approvals and reads one over MCP
 # (services/mcp_server/approvals.py). It never grants, denies, answers or revokes one.
 APPROVALS_READ = "approvals:read"
+# PRD-299 Wave 3 (US-301): the reads of the catalogue's other categories, each under its own category's
+# read scope (D7). Each opens only the actions core/security/server_key_actions.py offers under it, and
+# changes nothing. documents:read also opens platform_grep_documents from this wave.
+ANALYTICS_READ = "analytics:read"
+GRAPH_READ = "graph:read"
+CODEGRAPH_READ = "codegraph:read"
+GOVERNANCE_READ = "governance:read"
+SETTINGS_READ = "settings:read"
+CONFIGURATION_READ = "configuration:read"
+DISCOVERY_READ = "discovery:read"
+WORKSPACE_READ = "workspace:read"
+SCHEDULING_READ = "scheduling:read"
+BLOG_READ = "blog:read"
+SOCIALS_READ = "socials:read"
+MARKETPLACE_READ = "marketplace:read"
+SKILLS_READ = "skills:read"
+CHANNELS_READ = "channels:read"
+WIDGETS_READ = "widgets:read"
+ONBOARDING_READ = "onboarding:read"
+SHOPIFY_READ = "shopify:read"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -109,4 +129,21 @@ VALID_PERMISSIONS: List[str] = [
     PLAYBOOKS_WRITE,
     MISSIONS_WRITE,
     APPROVALS_READ,  # PRD-299 Wave 2: a server key lists approvals and reads one; it decides none
+    ANALYTICS_READ,  # PRD-299 Wave 3: the reads of the catalogue's other categories, over MCP
+    GRAPH_READ,
+    CODEGRAPH_READ,
+    GOVERNANCE_READ,
+    SETTINGS_READ,
+    CONFIGURATION_READ,
+    DISCOVERY_READ,
+    WORKSPACE_READ,
+    SCHEDULING_READ,
+    BLOG_READ,
+    SOCIALS_READ,
+    MARKETPLACE_READ,
+    SKILLS_READ,
+    CHANNELS_READ,
+    WIDGETS_READ,
+    ONBOARDING_READ,
+    SHOPIFY_READ,
 ]

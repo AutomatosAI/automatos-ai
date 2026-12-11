@@ -117,17 +117,12 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_list_documents": "documents:read",
     "platform_list_templates": "documents:read",
     "platform_read_document": "documents:read",
-    "platform_render_preview": "documents:read",
     "platform_search_documents": "documents:read",
     "platform_create_template": "documents:write",
     "platform_delete_document": "documents:write",
     "platform_reprocess_document": "documents:write",
     "platform_update_template": "documents:write",
     "platform_upload_document": "documents:write",
-    # field
-    "platform_field_stability": "field:read",
-    "platform_field_inject": "field:write",
-    "platform_field_query": "field:write",
     # governance
     "platform_check_budget": "governance:read",
     "platform_get_blueprint": "governance:read",
@@ -331,12 +326,17 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_search_chat_history": A_PERSON_ONLY,  # the asking person's own chats, or the room of the turn; with no person it reads nothing
     "platform_suggest_next_step": A_PERSON_ONLY,  # a check-in's suggestion card for a person; refused without a check-in's server-set run
     "platform_try_dashboard_feed": A_PERSON_ONLY,  # a dashboard is a person's (PRD-300), as above
-    # plumbing: the platform's own jobs, telemetry and Auto's own catalogue search.
+    # plumbing: the platform's own jobs, telemetry and Auto's own catalogue search, and what only a run's own
+    # agents or a ticket session's folder can use.
+    "platform_field_inject": PLUMBING,  # writes into a Mission's shared field, its agents' own working memory; a key has no Mission run
+    "platform_field_query": PLUMBING,  # reads a Mission's shared field, as above; a key reads a Mission through missions:read
+    "platform_field_stability": PLUMBING,  # measures a Mission's shared field, as above
     "platform_find_tools": PLUMBING,  # Auto's catalogue search for platform_execute; a key searches with find_action, by its scopes
     "platform_get_workspace_errors": PLUMBING,  # raw error text of failed LLM calls and tool runs, the platform's own telemetry
     "platform_harness_history": PLUMBING,  # the HARNESS job's own run records (iterations, coverage, convergence)
     "platform_harness_status": PLUMBING,  # the state of the weekly HARNESS review job (running, failed, scheduled)
     "platform_harness_trigger": PLUMBING,  # schedules the background HARNESS job now
+    "platform_render_preview": PLUMBING,  # draws a page into a ticket session's folder; a key's call has no session, and it refuses
 })
 
 # The actions a key may call today, one tuple per category (PRD-299 US-102). A category opens by filling its
@@ -383,12 +383,11 @@ OFFERED_MISSIONS = (
 OFFERED_DOCUMENTS = (
     # US-103: the knowledge documents no team limits and no person keeps (services/document_key_access.py, the
     # rule GET /api/documents and POST /api/documents/search hold a key to), the templates and the brand kit.
-    # platform_render_preview stays in SCOPE_OF: it draws a page in a child process and writes the picture into
-    # a ticket session's folder, and a key's call has no session, so it refuses and draws nothing.
-    # platform_grep_documents stays in SCOPE_OF for now: a key finds a document's text with
-    # platform_search_documents and reads it with platform_read_document.
+    # platform_grep_documents (wave 3) matches only those documents' stored text, with its pattern's length and
+    # its search's time bounded.
     "platform_get_brand_kit",
     "platform_get_template_schema",
+    "platform_grep_documents",
     "platform_list_documents",
     "platform_list_templates",
     "platform_read_document",
@@ -406,6 +405,119 @@ OFFERED_MEMORY = (
     # stays out: it samples every tier, agents' and private facts included, and no keyed route gives counts.
     "platform_browse_memories",
     "platform_search_memory",
+)
+
+# PRD-299 Wave 3 (US-301): the reads of the catalogue's other categories. Each tuple holds the reads of its
+# category whose answer is the workspace's own and no person's; a read that stays in SCOPE_OF has its reason
+# beside its tuple, and PRD-299 section 5.4 says what each offered read gives a key.
+OFFERED_ANALYTICS = (
+    # What the workspace's models cost and how its runs went, as counts and sums. platform_workspace_stats
+    # counts only the documents a key can read; platform_get_agent_ranking names an agent only with agents:read.
+    # platform_get_activity_feed stays in SCOPE_OF: it quotes the first words of visitors' and end users' chats.
+    "platform_get_agent_ranking",
+    "platform_get_bottlenecks",
+    "platform_get_completion_time",
+    "platform_get_cost_breakdown",
+    "platform_get_cost_per_execution",
+    "platform_get_efficiency_score",
+    "platform_get_error_rates",
+    "platform_get_llm_usage",
+    "platform_get_peak_hours",
+    "platform_get_predictive_alerts",
+    "platform_get_queue_depth",
+    "platform_get_sla_compliance",
+    "platform_get_success_rate",
+    "platform_workspace_stats",
+)
+OFFERED_GRAPH = (
+    # The Knowledge Graph as a key's document reads see it: only what comes from documents no team limits and
+    # no person keeps (core.security.surface.reads_only_the_shared). platform_graph_stats counts that view.
+    # platform_graph_communities stays in SCOPE_OF: a community's title and summary were written from every
+    # member's document, the ones a key cannot read included.
+    "platform_graph_impact",
+    "platform_graph_neighbors",
+    "platform_graph_path",
+    "platform_graph_stats",
+    "platform_query_graph",
+)
+OFFERED_CODEGRAPH = (
+    # The code projects the workspace indexed: no project is a team's or a person's.
+    "platform_codegraph_architecture",
+    "platform_codegraph_call_graph",
+    "platform_codegraph_dependencies",
+    "platform_codegraph_get_symbol",
+    "platform_codegraph_list_projects",
+    "platform_codegraph_search",
+)
+OFFERED_GOVERNANCE = (
+    # The workspace's blueprints and an agent's check against one. platform_check_budget stays in SCOPE_OF: it
+    # gives a Mission's cost ceiling, the owner's setting missions:read withholds.
+    "platform_get_blueprint",
+    "platform_list_blueprints",
+    "platform_validate_agent",
+)
+OFFERED_SETTINGS = (
+    # Two of the workspace's own settings, read only; no person's preferences.
+    "platform_get_auto_reporting_prefs",
+    "platform_get_autonomy_level",
+)
+OFFERED_CONFIGURATION = (
+    "platform_get_power_mode",
+)
+OFFERED_DISCOVERY = (
+    # platform_list_datasources counts only the documents a key can read, and names no connected database:
+    # those are the database category's.
+    "platform_list_datasources",
+    "platform_list_llms",
+)
+OFFERED_WORKSPACE = (
+    # platform_get_workspace_info counts only the documents a key can read.
+    "platform_get_workspace_info",
+    "platform_list_workspace_plugins",
+    "platform_list_workspace_skills",
+)
+OFFERED_SCHEDULING = (
+    # The workspace's scheduled tasks, less who made each. platform_get_schedule gives each other kind of
+    # entry (a routine, a Playbook's timer, a Mission's or a ticket's deadline, a social post) only where the
+    # key also holds that kind's read scope.
+    "platform_get_schedule",
+    "platform_list_scheduled_tasks",
+)
+OFFERED_BLOG = (
+    "platform_get_blog_post",
+    "platform_list_blog_posts",
+)
+OFFERED_SOCIALS = (
+    # platform_get_social_post names no person: not who made or approved the post, and not a reviewer.
+    "platform_get_social_history",
+    "platform_get_social_plan",
+    "platform_get_social_plan_slots",
+    "platform_get_social_post",
+    "platform_list_social_posts",
+)
+OFFERED_MARKETPLACE = (
+    # platform_browse_marketplace_agents stays in SCOPE_OF: it is opened with platform_install_marketplace_agent,
+    # the action its listing is for.
+    "platform_browse_marketplace_plugins",
+    "platform_browse_marketplace_skills",
+    "platform_search_packages",
+)
+OFFERED_SKILLS = (
+    "platform_get_skill_content",
+    "platform_load_skill",
+)
+OFFERED_CHANNELS = (
+    "platform_list_channels",
+)
+OFFERED_WIDGETS = (
+    "platform_get_widget_config",
+)
+OFFERED_ONBOARDING = (
+    "platform_get_intake_status",
+)
+OFFERED_SHOPIFY = (
+    # The last sync's state, counts and times; a failed sync's stored error text is not given.
+    "platform_shopify_sync_status",
 )
 
 
@@ -480,6 +592,23 @@ OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "documents:read": OFFERED_DOCUMENTS,
     "deliverables:read": OFFERED_DELIVERABLES,
     "memory:read": OFFERED_MEMORY,
+    "analytics:read": OFFERED_ANALYTICS,
+    "graph:read": OFFERED_GRAPH,
+    "codegraph:read": OFFERED_CODEGRAPH,
+    "governance:read": OFFERED_GOVERNANCE,
+    "settings:read": OFFERED_SETTINGS,
+    "configuration:read": OFFERED_CONFIGURATION,
+    "discovery:read": OFFERED_DISCOVERY,
+    "workspace:read": OFFERED_WORKSPACE,
+    "scheduling:read": OFFERED_SCHEDULING,
+    "blog:read": OFFERED_BLOG,
+    "socials:read": OFFERED_SOCIALS,
+    "marketplace:read": OFFERED_MARKETPLACE,
+    "skills:read": OFFERED_SKILLS,
+    "channels:read": OFFERED_CHANNELS,
+    "widgets:read": OFFERED_WIDGETS,
+    "onboarding:read": OFFERED_ONBOARDING,
+    "shopify:read": OFFERED_SHOPIFY,
     "tasks:write": WRITES_TASKS,
     "agents:write": WRITES_AGENTS,
     "playbooks:write": WRITES_PLAYBOOKS,
