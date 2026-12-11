@@ -10,12 +10,26 @@ export const DASHBOARD_COMPONENT_NAMES = ['Stack', 'Columns', 'Heading', 'Text',
 export const TILE_COMPONENT_NAMES = ['Stat', 'Chart', 'Table'] as const
 /** The two that hold children. */
 export const CONTAINER_NAMES = ['Stack', 'Columns'] as const
+/** The six that show a module's records: only on a module's page (catalogue.py RECORD_COMPONENTS). */
+export const RECORD_COMPONENT_NAMES = ['Tiles', 'RecordList', 'Record', 'RecordForm', 'Timeline', 'Button'] as const
+/** Every component a module's page may hold (by_kind.py: a module's page may use every component). */
+export const MODULE_PAGE_COMPONENT_NAMES = [...DASHBOARD_COMPONENT_NAMES, ...RECORD_COMPONENT_NAMES] as const
+/** The four events a `Button` raises (actions.py BUTTON_EVENTS), each with the one name its context carries. */
+export const BUTTON_EVENTS = {
+  record_action: 'action',
+  open_page: 'page',
+  open_room: 'field',
+  open_ticket: 'field',
+} as const
 
 export const CHART_KINDS = ['bar', 'line', 'area', 'parts'] as const
 export const GOOD_DIRECTIONS = ['up', 'down', 'none'] as const
 export const FORMAT_STYLES = ['number', 'currency', 'percent', 'duration'] as const
 
 export type DashboardComponentName = (typeof DASHBOARD_COMPONENT_NAMES)[number]
+export type RecordComponentName = (typeof RECORD_COMPONENT_NAMES)[number]
+export type ModulePageComponentName = (typeof MODULE_PAGE_COMPONENT_NAMES)[number]
+export type ButtonEventName = keyof typeof BUTTON_EVENTS
 export type TileComponentName = (typeof TILE_COMPONENT_NAMES)[number]
 export type ChartKind = (typeof CHART_KINDS)[number]
 export type GoodDirection = (typeof GOOD_DIRECTIONS)[number]
@@ -41,8 +55,24 @@ export const NUMBER_LIMIT = 10 ** 15
 export const NAME_PATTERN = /^[a-z][a-z0-9_]{0,31}$/
 export const NAME_MAX = 32
 export const CURRENCY_PATTERN = /^[A-Z]{3}$/
+/** A page of a module, as its manifest names it: a page's id is not a component's, so it keeps its hyphens. */
+export const PAGE_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
+export const PAGE_ID_MAX = 32
+
+/** The caps of the record components (catalogue.py). */
+export const TILES = { min: 1, max: 8 } as const
+export const LIST_COLUMNS = { min: 1, max: 8 } as const
+export const FILTERS_MAX = 6
+export const RECORD_FIELDS = { min: 1, max: 40 } as const
+/** A `where`: up to 40 fields, each to a plain value; text of up to 4,096 characters (SCALAR_TEXT_MAX). */
+export const WHERE_MAX = 40
+export const WHERE_TEXT_MAX = 4096
+export const SORT_ORDERS = ['asc', 'desc'] as const
 
 export const ROOT_ID = 'root'
+/** Where a module's page keeps its lock: `createSurface.metadata.extensions.app_automatos_page.locked`. */
+export const PAGE_EXTENSION = 'app_automatos_page'
+export const LOCKED_KEY = 'locked'
 export const COMPONENTS_MAX = 40
 export const FEEDS_MAX = 12
 /** Where a dashboard declares its feeds: `createSurface.metadata.extensions.app_automatos_feeds`. */

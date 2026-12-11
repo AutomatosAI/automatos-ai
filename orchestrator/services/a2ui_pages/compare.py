@@ -1,6 +1,7 @@
 """PRD-300 §5.4 (US-108): what changed between two versions of a page in A2UI 1.0, component by component.
 
-As ``services.described_pages.compare.changes_between``, on two A2UI page documents. By component id:
+As ``automatos-page/v1``'s compare was, on two A2UI page documents: a dashboard's versions and a module's page's.
+By component id:
 
 * ``added``: a component only ``right`` has; ``removed``: one only ``left`` has; ``props`` is empty for both;
 * ``changed``: a component both have, different; ``props`` lists, sorted, the names of the properties whose values

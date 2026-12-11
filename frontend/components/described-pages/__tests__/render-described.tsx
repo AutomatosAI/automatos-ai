@@ -1,8 +1,8 @@
 /**
- * PRD-288 §11.7 — draws a described page for the tests: the page answer around a document and the records
+ * PRD-288 §11.7: draws a described page for the tests: the page answer around a page message and the records
  * answer, served by the test file's mocked apiClient, then DescribedPage under a fresh query client. Each
  * test file mocks the modules itself (see described-page.test.tsx), so every mock returns the same object
- * on every call.
+ * on every call; a file that draws the page mocks `next/dynamic` to hand over the live surface at once.
  */
 import type { Mock } from 'vitest'
 
@@ -14,7 +14,8 @@ import {
   pageAnswer,
   rowWithDescribedPages,
 } from '@/lib/described-pages/__tests__/page-fixtures'
-import type { PageDocument, RecordsAnswer } from '@/lib/described-pages/types'
+import type { PageMessage } from '@/lib/dashboards/types'
+import type { RecordsAnswer } from '@/lib/described-pages/types'
 import type { ModuleRow } from '@/lib/modules/types'
 
 /** The apiClient methods every described page test serves. */
@@ -31,7 +32,7 @@ export interface DescribedOptions {
   readonly servePage?: boolean
 }
 
-export function renderDescribed(api: DescribedApi, document: PageDocument, options: DescribedOptions = {}) {
+export function renderDescribed(api: DescribedApi, document: PageMessage, options: DescribedOptions = {}) {
   const pageId = options.pageId ?? 'incidents'
   const page = DESCRIBED_PAGES.find((candidate) => candidate.id === pageId) ?? DESCRIBED_PAGES[0]
   if (options.servePage !== false) api.getModulePage.mockResolvedValue(pageAnswer(document, page.id))

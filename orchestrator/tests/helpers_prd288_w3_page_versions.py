@@ -4,8 +4,10 @@
   ``incident`` (and the action ``close``), and a ``screens`` part listing two described pages, ``incidents``
   (a list of incidents, the module's own page) and ``incident`` (one incident), each with its document.
   ``records_file``, ``list_page`` and ``one_page`` build the three files, so a test changes one of them to make
-  an upgrade, an evidence type or a locked page. ``records_file(audit=True)`` adds a second type, ``audit``,
-  marked evidence, which the default pages do not show; ``with_audit_list`` adds a list of it to a page.
+  an upgrade, an evidence type or a locked page. Since PRD-300 Wave 2 the two pages are A2UI 1.0 messages, shipped
+  with no surface id; ``served`` is a page as the routes answer it, with core's surface id.
+  ``records_file(audit=True)`` adds a second type, ``audit``, marked evidence, which the default pages do not
+  show; ``with_audit_list`` adds a list of it to a page.
 * ``store_package`` stores (or replaces) the package with every file, so it is checked and present;
   ``install_on`` stores a new module and switches it on in a workspace, as a workspace's owner does.
 * ``client_for`` is a small app with the page routes, ``ctx`` standing in for the request context.
@@ -22,6 +24,7 @@ from api import module_pages as pages_api
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from services.module_host import switching
+from services.module_host.page_format import module_surface_id
 from services.module_host.packages import Actor, PackageRequest, add_package
 from tests import helpers_prd288_w1_modules as h
 
@@ -31,6 +34,7 @@ ONE_PATH = "pages/incident.json"
 LIST_PAGE, ONE_PAGE = "incidents", "incident"
 LIST_COLUMNS = ("summary", "severity", "status")
 MODULES = "/api/modules"
+CATALOG_ID = "https://automatos.app/a2ui/catalogs/pages/v1/catalog.json"
 
 
 AUDIT_TYPE = "audit"
@@ -56,35 +60,52 @@ def records_file(*, evidence: bool = False, severity: bool = True, audit: bool =
                          "confirm": "Close this incident?"}]}
 
 
+def page(components: Sequence[Mapping[str, Any]], locked: Optional[bool] = None) -> Dict[str, Any]:
+    """An A2UI page of ``components`` on core's catalogue, with no surface id (core sets it), saying ``locked`` in
+    its extension when given."""
+    create: Dict[str, Any] = {"catalogId": CATALOG_ID, "components": [dict(item) for item in components]}
+    if locked is not None:
+        create["metadata"] = {"extensions": {"app_automatos_page": {"locked": locked}}}
+    return {"version": "1.0", "createSurface": create}
+
+
+def components_of(document: Mapping[str, Any]) -> list:
+    """The components of an A2UI page."""
+    return document["createSurface"]["components"]
+
+
 def list_page(columns: Sequence[str] = LIST_COLUMNS, heading: str = "Incidents",
               locked: Optional[bool] = None) -> Dict[str, Any]:
     """The ``incidents`` page: a heading over a list of incidents that opens the ``incident`` page."""
-    document: Dict[str, Any] = {"format": "automatos-page/v1", "components": [
+    return page([
         {"id": "root", "component": "Stack", "children": ["title", "open"]},
         {"id": "title", "component": "Heading", "text": heading},
         {"id": "open", "component": "RecordList", "type": "incident", "columns": list(columns),
          "filters": ["status"], "open": ONE_PAGE},
-    ]}
-    if locked is not None:
-        document["locked"] = locked
-    return document
+    ], locked)
 
 
 def with_audit_list(document: Mapping[str, Any]) -> Dict[str, Any]:
     """``document`` (a page whose root is a Stack) with a list of ``audit`` entries added under its root."""
-    components = [dict(item) for item in document["components"]]
+    components = [dict(item) for item in components_of(document)]
     root = next(item for item in components if item["id"] == "root")
     root["children"] = [*root["children"], "audits"]
     components.append({"id": "audits", "component": "RecordList", "type": AUDIT_TYPE, "columns": ["summary"]})
-    return {**document, "components": components}
+    return {**document, "createSurface": {**document["createSurface"], "components": components}}
 
 
 def one_page() -> Dict[str, Any]:
     """The ``incident`` page: one incident's summary and status."""
-    return {"format": "automatos-page/v1", "components": [
+    return page([
         {"id": "root", "component": "Stack", "children": ["one"]},
         {"id": "one", "component": "Record", "type": "incident", "fields": ["summary", "status"]},
-    ]}
+    ])
+
+
+def served(document: Mapping[str, Any], mid: str, page_id: str = LIST_PAGE) -> Dict[str, Any]:
+    """``document`` (an A2UI page) as the page routes answer it: with core's surface id for the module's page."""
+    create = {key: item for key, item in document["createSurface"].items() if key != "surfaceId"}
+    return {**document, "createSurface": {"surfaceId": module_surface_id(mid, page_id), **create}}
 
 
 def texts(records: Mapping[str, Any], listed: Mapping[str, Any], one: Mapping[str, Any]) -> Dict[str, str]:

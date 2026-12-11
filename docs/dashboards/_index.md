@@ -59,7 +59,7 @@ The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes
 | Works | Auto lists what a feed can read, tries a feed, reads a dashboard, hands the person a draft and saves one (see [What Auto can do](#what-auto-can-do)). |
 | Works | A manager reads a draft with its figures without storing it, picks a starting point, opens one version of the history and goes back to a replaced one. Core serves the Dashboards menu entry while the switch is on. |
 | Works | Studio draws a dashboard in the browser with the A2UI project's React renderer and core's catalogue. The Dashboards page lists them; a manager describes a new one to Auto, changes one by saying or by hand, reads its history, compares two versions, approves or refuses a change and goes back to an earlier version (see [The screens](#the-screens)). |
-| Not yet | A module's pages still use `automatos-page/v1` (see [Module host](../module-host/_index.md#described-pages)). Automatos Go does not draw a dashboard (Wave 3). A tool feed runs only a Composio action: a feed over an in-boundary connector (an MCP server or a partner pack) is not built. |
+| Not yet | Automatos Go does not draw a dashboard (Wave 3). A tool feed runs only a Composio action: a feed over an in-boundary connector (an MCP server or a partner pack) is not built. |
 
 Everything is off by default. While `DASHBOARDS_ENABLED` is off, every `/api/dashboards` route answers 404, the timer does nothing, Auto is not offered the five tools, the menu does not hold Dashboards, and `GET /api/workspaces/current` answers `"dashboards": false`.
 
@@ -139,6 +139,16 @@ A document is checked in this order, and the first problem is refused with one s
 `orchestrator/contracts/a2ui-pages-catalogue.json` is the same catalogue written out for the browser: `{catalog_id, components: [{name, on, properties: [{name, required, binds}]}]}`, in the catalogue's order. A backend test builds it from `describe_catalogue()` and compares, and the frontend holds its own catalogue to the file.
 
 `format` is `{style, currency?, digits?, compact?}`: `style` is `number`, `currency`, `percent` or `duration`; `currency` is three upper-case letters, given exactly when the style is `currency`; `digits` is 0 to 6. `feed` names the feed whose state the tile's frame shows.
+
+## A module's pages
+
+A module's pages are stored and served as A2UI 1.0 messages too, on the same catalogue and through the same check, then checked against the module itself: its record types, fields, actions and pages ([Module host](../module-host/_index.md#described-pages)).
+
+- **Their surface id** is `module_<namespace>_<slug>__<page id>`, each hyphen an underscore, as a dashboard's is `dashboard_<its id in hex>`. Core sets it when it reads, checks or serves a page.
+- **What differs from a dashboard:** a module's page may use `Tiles`, `RecordList`, `Record`, `RecordForm`, `Timeline` and `Button`, declares no feed and binds nothing; its only extension is `app_automatos_page`, which says whether the page is locked.
+- **The old form, `automatos-page/v1`,** is converted whenever it is read: in a package stored before `MODULE_PAGES_V1_UNTIL`, or in a workspace's version the database conversion left. It is never saved again.
+- **In the browser** a module's page is drawn by the same renderer (`PageSurface`), with an instance of the catalogue that holds all thirteen components; the dashboards' instance keeps its seven. `Stack`, `Columns`, `Heading` and `Text` keep one implementation each: on a module's page they read the surface's look and keep the look a module's page has always had. A `Button` raises its A2UI event and the page's host acts on it ([Module host](../module-host/_index.md#how-the-page-is-drawn)).
+- **One store.** A dashboard's versions and a module's page's are rows of `page_documents`, told apart by their owner's kind, and read and written through one store (`services/page_documents/store.py`). Compare is the same for both.
 
 ## Feeds
 

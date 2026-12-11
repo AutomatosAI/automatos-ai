@@ -25,7 +25,7 @@ from services.dashboards.answers import plain, version_of
 from services.dashboards.audit import RESTORED_FROM
 from services.dashboards.names import people_names
 from services.dashboards.versions import save_on
-from services.described_pages import store
+from services.page_documents import store
 from services.module_host.module_pages import CONFLICT, NOT_FOUND, PageCaller, PageProblem
 
 NO_VERSION = "This dashboard has no such version."

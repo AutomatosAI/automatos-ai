@@ -1,4 +1,7 @@
-"""The rows of ``page_documents``: a workspace's own versions of one page (PRD-288 §11.6, D41).
+"""The rows of ``page_documents``: a workspace's own versions of one page (PRD-288 §11.6, D41; PRD-300 §5.4).
+
+Both kinds of page keep their versions here: a module's page (``owner_kind`` ``module``, the module host) and a
+dashboard (``owner_kind`` ``dashboard``, ``services.dashboards``). The store knows rows, never a document's format.
 
 Every save is a new row, and no row is ever deleted here: the one shown has status ``shown``, the one
 that waits for approval ``waiting``, and the earlier ones ``replaced``, ``withdrawn`` or ``refused``, with
@@ -124,7 +127,7 @@ def _flush(db: Session, key: PageKey) -> None:
     try:
         db.flush()
     except IntegrityError as error:
-        logger.warning("[described-pages] two changes of page %s of %s at once; the second is refused",
+        logger.warning("[page-documents] two changes of page %s of %s at once; the second is refused",
                        key.page_id, key.owner_id)
         raise PageRaced(key.page_id) from error
 

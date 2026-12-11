@@ -71,6 +71,26 @@ export interface Edited {
   readonly refused: string | null
 }
 
+/**
+ * The sentences that name the page when moving or removing a part is refused. A dashboard's are the default; a
+ * module's page, edited by the same moves (PRD-300 US-221), passes its own.
+ */
+export interface PartWords {
+  readonly notOnPage: string
+  readonly cannotMoveTop: string
+  readonly cannotRemoveTop: string
+  readonly rowKeepsTwo: string
+  readonly topKeepsOne: string
+}
+
+export const DASHBOARD_PART_WORDS: PartWords = Object.freeze({
+  notOnPage: NOT_ON_DASHBOARD,
+  cannotMoveTop: CANNOT_MOVE_ROOT,
+  cannotRemoveTop: CANNOT_REMOVE_ROOT,
+  rowKeepsTwo: ROW_NEEDS_TWO,
+  topKeepsOne: LAST_PART,
+})
+
 const TOOL_SOURCE = 'tool'
 const HEADING_ID = 'heading'
 const TEXT_ID = 'text'
@@ -105,10 +125,10 @@ function textLength(text: string): number {
   return [...text].length
 }
 
-function moveBy(message: PageMessage, id: string, step: number): Edited {
-  if (id === ROOT_ID) return refuse(message, CANNOT_MOVE_ROOT)
+function moveBy(message: PageMessage, id: string, step: number, words: PartWords): Edited {
+  if (id === ROOT_ID) return refuse(message, words.cannotMoveTop)
   const parent = parentOf(message, id)
-  if (parent === undefined) return refuse(message, NOT_ON_DASHBOARD)
+  if (parent === undefined) return refuse(message, words.notOnPage)
   const children = childrenOf(parent)
   const at = children.indexOf(id)
   const to = at + step
@@ -119,13 +139,13 @@ function moveBy(message: PageMessage, id: string, step: number): Edited {
 }
 
 /** Moves a part one place up among its container's parts. */
-export function moveUp(message: PageMessage, id: string): Edited {
-  return moveBy(message, id, -1)
+export function moveUp(message: PageMessage, id: string, words: PartWords = DASHBOARD_PART_WORDS): Edited {
+  return moveBy(message, id, -1, words)
 }
 
 /** Moves a part one place down among its container's parts. */
-export function moveDown(message: PageMessage, id: string): Edited {
-  return moveBy(message, id, 1)
+export function moveDown(message: PageMessage, id: string, words: PartWords = DASHBOARD_PART_WORDS): Edited {
+  return moveBy(message, id, 1, words)
 }
 
 function withFeeds(message: PageMessage, feeds: Readonly<Record<string, FeedDefinition>>): PageMessage {
@@ -150,13 +170,13 @@ function withoutUnusedFeeds(message: PageMessage, keys: readonly string[]): Page
 }
 
 /** Removes a part and every part under it; a row keeps two parts and the dashboard one. */
-export function removePart(message: PageMessage, id: string): Edited {
-  if (id === ROOT_ID) return refuse(message, CANNOT_REMOVE_ROOT)
+export function removePart(message: PageMessage, id: string, words: PartWords = DASHBOARD_PART_WORDS): Edited {
+  if (id === ROOT_ID) return refuse(message, words.cannotRemoveTop)
   const parent = parentOf(message, id)
-  if (parent === undefined) return refuse(message, NOT_ON_DASHBOARD)
+  if (parent === undefined) return refuse(message, words.notOnPage)
   const children = childrenOf(parent).filter((child) => child !== id)
   if (children.length < childRange(parent).min) {
-    return refuse(message, parent.component === 'Columns' ? ROW_NEEDS_TWO : LAST_PART)
+    return refuse(message, parent.component === 'Columns' ? words.rowKeepsTwo : words.topKeepsOne)
   }
   const gone = new Set(partsUnder(message, id))
   const kept = message.createSurface.components

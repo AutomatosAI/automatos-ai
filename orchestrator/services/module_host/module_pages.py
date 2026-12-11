@@ -1,4 +1,10 @@
-"""A workspace's own version of a module's described page (PRD-288 §11.6, D41, D42).
+"""A workspace's own version of a module's described page (PRD-288 §11.6, D41, D42), in A2UI (PRD-300 §5.12).
+
+Every document this file answers is one A2UI 1.0 ``createSurface`` message on core's catalogue, its surface id
+``page_format.module_surface_id``; ``catalogue`` in each answer is that catalogue's id. A stored version still in
+the old format (``automatos-page/v1``: a row the migration left, or one restored from a backup) is converted when it
+is read (``page_format.as_a2ui``); a save in the old format is refused (``OLD_FORMAT_WRITE``), so every row written
+from now on is A2UI.
 
 The document a module ships is the page's default (``page_defaults.default_pages_for``). A workspace manager
 may save the workspace's own version (``save_page_version``), go back to the default (``page_back_to_default``),
@@ -15,18 +21,19 @@ document) to the same transaction.
 
 * **Read** (``read_page``): a caller who may use the module (present, allowed and on, and their role holds one of
   its keys: ``visible.is_visible``). The workspace's ``shown`` row is served when there is one, it still passes
-  ``checked_document`` against the installed module, and the page is not locked; otherwise the default. A row
+  ``checked_module_page`` against the installed module, and the page is not locked; otherwise the default. A row
   that no longer fits is kept, and ``stale`` says why. Only a manager is told about a version that waits.
 * **Locked** (``locked_by`` on the DEFAULT document and the module's types): no workspace version is shown or
-  saved. A workspace's document cannot say ``locked``: only the module decides. Nor may a workspace's version
+  saved. A workspace's document cannot say ``locked`` (its ``app_automatos_page`` extension): only the module
+  decides. Nor may a workspace's version
   show a record type marked ``evidence`` unless the module's default says ``"locked": false`` (409): otherwise a
   version would put the module's evidence on a page the module did not unlock.
 * **Back to the default** needs the module on and not read-only, as a save does, but not an unlocked page: a
   page that became locked can always go back to the module's own.
 * **A default that no longer reads** (a stored package's page document that a later core refuses) is 404 with a
   sentence for every page of the module, and the refusal is logged.
-* **A version is a page document and nothing else**, checked as §11.4 says, so a body that tries to carry a
-  record type, a permission key or an action is refused as a document with a key the format does not have.
+* **A version is a page document and nothing else**, checked as §11.4 and PRD-300 §5.3 say, so a body that tries to
+  carry a record type, a permission key or an action is refused as a document with a key the format does not have.
 """
 from __future__ import annotations
 
@@ -42,19 +49,21 @@ from core.models.module_host import (
     PAGE_REFUSED, PAGE_REPLACED, PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN, PageDocument,
 )
 from modules.policy.roles import workspace_has_permission
-from services.described_pages import store
-from services.described_pages.catalogue import CATALOGUE_ID
-from services.described_pages.compare import changes_between
-from services.described_pages.document import (
-    PageRefused, checked_document, digest_of, evidence_types_named, locked_by,
-)
+from services.a2ui_pages.catalogue import CATALOG_ID, DOCUMENT_MAX_BYTES
+from services.a2ui_pages.compare import changes_between
+from services.a2ui_pages.document import CheckedPage, PageRefused, locked_of
 from services.module_host.errors import ManifestRefused, shown as quoted
 from services.module_host.ids import is_module_id, page_href
 from services.module_host.packages import Actor, audit_row, package_of
 from services.module_host.page_defaults import DefaultPage, default_pages_for
+from services.module_host.page_format import (
+    AS_STORED, OLD_FORMAT_WRITE, as_a2ui, checked_module_page, is_page_v1, module_surface_id, served,
+)
+from services.module_host.page_meaning import evidence_types_named, locked_by
 from services.module_host.records.declared import Declared, declared_for
 from services.module_host.states import NOT_ALLOWED, NOT_PRESENT, ON, READ_ONLY, ModuleState, state_of
 from services.module_host.visible import is_visible, shown_pages
+from services.page_documents import store
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +71,6 @@ NOT_FOUND, FORBIDDEN, CONFLICT, UNFIT = 404, 403, 409, 422
 MANAGE_PERMISSION = "workspace:manage"
 NOTE_MAX = 500
 DOCUMENT_WHERE = "the document"
-LOCKED_KEY = "locked"
 SOURCE_DEFAULT, SOURCE_WORKSPACE = "default", "workspace"
 AGAINST_DEFAULT, AGAINST_WAITING = "default", "waiting"
 NAME_WAITING = "waiting"
@@ -80,7 +88,7 @@ NOT_A_MANAGER = "Only a workspace owner or admin can change a module's page."
 NOT_WRITABLE = "The pages of {module} can't be changed now. {reason}"
 LOCKED = "The module {module} locks the page {page}, so this workspace can't keep its own version of it."
 LOCK_IN_VERSION = ("A workspace's version of a page can't say whether the page is locked: only the module's own "
-                   "page can. Take out the key 'locked'.")
+                   "page can. Take out the extension app_automatos_page.")
 NOTE_TOO_LONG = "The note is {length} characters long; a note is at most 500 characters."
 NO_VERSION = "This workspace has no version of its own of this page."
 NOTHING_WAITS = "No version of this page waits for approval."
@@ -124,10 +132,11 @@ class _Page:
     state: ModuleState
     declared: Declared
     default: DefaultPage
-    default_digest: str  # the sha256 of the default document (``digest_of``)
+    default_digest: str  # the sha256 of the default page's file as the package ships it (``DefaultPage.digest``)
     page_ids: FrozenSet[str]
     locked: bool
     key: store.PageKey
+    surface_id: str  # ``module_surface_id`` of the module and the page
 
 
 @dataclass(frozen=True)
@@ -201,12 +210,13 @@ def compare_page(db: Session, caller: PageCaller, module_id: str, page_id: str, 
     if against == AGAINST_DEFAULT:
         if rows.shown is None:
             raise PageProblem(NOT_FOUND, NO_VERSION)
-        left, right = (SOURCE_DEFAULT, _plain(page.default.document)), (SOURCE_WORKSPACE, _plain(rows.shown.document))
+        left = (SOURCE_DEFAULT, _plain(page.default.document))
+        right = (SOURCE_WORKSPACE, served(rows.shown.document, page.surface_id))
     elif against == AGAINST_WAITING:
         if rows.waiting is None:
             raise PageProblem(NOT_FOUND, NOTHING_WAITS)
         shown = _shown_of(rows.shown, page)
-        left, right = (shown.source, shown.document), (NAME_WAITING, _plain(rows.waiting.document))
+        left, right = (shown.source, shown.document), (NAME_WAITING, served(rows.waiting.document, page.surface_id))
     else:
         raise PageProblem(UNFIT, UNKNOWN_AGAINST)
     return {"left": {"name": left[0], "document": left[1]}, "right": {"name": right[0], "document": right[1]},
@@ -264,8 +274,9 @@ def _page_in(state: ModuleState, caller: PageCaller, page_id: str) -> _Page:
     declared = declared_for(state.package)
     page_ids = frozenset(page.id for part in state.manifest.parts for page in part.pages)
     key = store.PageKey(workspace_id=caller.workspace_id, owner_id=state.module_id, page_id=page_id)
-    return _Page(state=state, declared=declared, default=default, default_digest=digest_of(_plain(default.document)),
-                 page_ids=page_ids, locked=locked_by(default.document, declared), key=key)
+    return _Page(state=state, declared=declared, default=default, default_digest=default.digest, page_ids=page_ids,
+                 locked=locked_by(default.document, declared), key=key,
+                 surface_id=module_surface_id(state.module_id, page_id))
 
 
 def _defaults_of(state: ModuleState) -> Mapping[str, DefaultPage]:
@@ -327,34 +338,40 @@ def _check_changeable(page: _Page) -> None:
 def _check_no_evidence(page: _Page, checked: Mapping[str, Any]) -> None:
     """409 when the version (which has no ``locked`` key) shows a record type marked evidence and the module's
     default does not say ``"locked": false``: only the module unlocks its evidence (§11.6)."""
-    if page.default.document.get(LOCKED_KEY) is False or not locked_by(checked, page.declared):
+    if locked_of(page.default.document) is False or not locked_by(checked, page.declared):
         return
     named = evidence_types_named(checked, page.declared)[0]
     raise PageProblem(CONFLICT, EVIDENCE_IN_VERSION.format(type=quoted(named), module=page.state.module_id))
 
 
 def _checked_version(page: _Page, document: Any, note: Optional[str]) -> Dict[str, Any]:
-    """``document`` as a page document that fits the installed module, or 422 with the sentence: a note longer
-    than ``NOTE_MAX``, a ``locked`` key, or anything ``checked_document`` refuses."""
+    """``document`` as an A2UI page that fits the installed module, its surface id core's, or 422 with the sentence:
+    a note longer than ``NOTE_MAX``, a document in the old format, anything ``checked_module_page`` refuses, or a
+    ``locked`` (the ``app_automatos_page`` extension)."""
     if note is not None and len(note) > NOTE_MAX:
         raise PageProblem(UNFIT, NOTE_TOO_LONG.format(length=len(note)))
-    if isinstance(document, Mapping) and LOCKED_KEY in document:
+    if is_page_v1(document):
+        raise PageProblem(UNFIT, OLD_FORMAT_WRITE)
+    checked = _checked(page, document, DOCUMENT_MAX_BYTES)
+    if checked.locked is not None:
         raise PageProblem(UNFIT, LOCK_IN_VERSION)
+    return _plain(checked.document)
+
+
+def _checked(page: _Page, document: Any, max_bytes: Optional[int]) -> CheckedPage:
+    """``checked_module_page`` of ``document`` (read as A2UI) against the installed module, its size cap
+    ``max_bytes`` (64 KiB for a save, ``AS_STORED`` for a stored version read or approved); 422 with its sentence."""
     try:
-        checked = checked_document(document, page.declared, page.page_ids, where=DOCUMENT_WHERE)
+        return checked_module_page(as_a2ui(document, page.surface_id), page.declared, page.page_ids,
+                                   surface_id=page.surface_id, where=DOCUMENT_WHERE, max_bytes=max_bytes)
     except PageRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
-    return _plain(checked)
 
 
 def _approve(db: Session, caller: PageCaller, page: _Page, rows: store.LiveRows) -> None:
     """Show the waiting version, still checked against the installed module (422) and its evidence rule (409),
     and replace the shown one."""
-    try:
-        checked = checked_document(rows.waiting.document, page.declared, page.page_ids, where=DOCUMENT_WHERE)
-    except PageRefused as refused:
-        raise PageProblem(UNFIT, refused.message) from None
-    _check_no_evidence(page, checked)
+    _check_no_evidence(page, _checked(page, rows.waiting.document, AS_STORED).document)
     try:
         if rows.shown is not None:
             store.retire(db, rows.shown, PAGE_REPLACED, decided_by=caller.user_id)
@@ -392,11 +409,9 @@ def _shown_of(row: Optional[PageDocument], page: _Page) -> _Shown:
     if row is None or page.locked:
         return _Shown(document=default, source=SOURCE_DEFAULT, row=None, stale=None)
     try:
-        document = checked_document(row.document, page.declared, page.page_ids, where=DOCUMENT_WHERE)
+        document = _checked(page, row.document, AS_STORED).document
         _check_no_evidence(page, document)
-    except PageRefused as refused:
-        return _Shown(document=default, source=SOURCE_DEFAULT, row=None, stale=refused.message)
-    except PageProblem as problem:  # it shows evidence the module no longer unlocks (after an upgrade)
+    except PageProblem as problem:  # it no longer fits, or shows evidence the module no longer unlocks
         return _Shown(document=default, source=SOURCE_DEFAULT, row=None, stale=problem.message)
     return _Shown(document=_plain(document), source=SOURCE_WORKSPACE, row=row, stale=None)
 
@@ -421,7 +436,7 @@ def _answer(db: Session, caller: PageCaller, page: _Page) -> Dict[str, Any]:
         "newer_default": shown.row is not None and shown.row.default_digest != page.default_digest,
         "stale": shown.stale,
         "waiting": _waiting_view(rows.waiting, caller) if manager else None,
-        "catalogue": CATALOGUE_ID,
+        "catalogue": CATALOG_ID,
     }
 
 

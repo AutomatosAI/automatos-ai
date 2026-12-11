@@ -25,7 +25,8 @@ from services.themes.contract import echo
 # 'signature'    the signature is missing where it is required, malformed, or not verified
 # 'size'         a package larger than this install takes (``MODULE_PACKAGE_MAX_BYTES``)
 # 'records'      a records file breaks the format automatos-records/v1 or its rules (PRD-288 §11.1)
-# 'page'         a described page's document breaks the format automatos-page/v1 or its rules (PRD-288 §11.4)
+# 'page'         a described page's document is not an A2UI page core takes, or breaks its rules (PRD-288 §11.4,
+#                PRD-300 §5.12), or is in the old format automatos-page/v1 after MODULE_PAGES_V1_UNTIL
 # 'item'         a file of a marketplace-item part is not an agent or Playbook document, or a SKILL.md, a module may
 #                bring (PRD-290 §5.2, services/module_host/brings.py)
 # 'rooms'        a rooms part lists other than one file, or its file breaks the format automatos-room-kinds/v1 or its
