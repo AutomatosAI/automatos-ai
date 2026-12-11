@@ -245,6 +245,10 @@ def test_the_ranking_names_an_agent_only_for_a_key_that_reads_agents(floor, new_
     both = mint_server_key(new_session, floor["ws"], ANALYTICS_AND_AGENTS)["key"]
     named = _call(floor, "platform_get_agent_ranking", {"limit": 10}, key=both)["agent_rankings"][0]
     assert (named["agent_id"], named["name"], named["agent_type"]) == (floor["recruiter"], "Recruiter", OWN_TYPE)
+    # Asked by name, a key that does not read agents is ranked by the default: the order says nothing of a name.
+    by_name = {"limit": 10, "metric": "name"}
+    assert _call(floor, "platform_get_agent_ranking", by_name)["ranked_by"] == "performance_score"
+    assert _call(floor, "platform_get_agent_ranking", by_name, key=both)["ranked_by"] == "name"
 
     from modules.tools.discovery import handlers_analytics_enhanced as enhanced
 

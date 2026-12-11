@@ -6,6 +6,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.governance_key_view import agent_named_by_scope
+
 logger = logging.getLogger(__name__)
 
 
@@ -179,6 +181,7 @@ async def update_blueprint(db: Session, workspace_id: UUID, params: Dict[str, An
         return {"success": False, "error": str(e)}
 
 
+@agent_named_by_scope  # PRD-299: a server key reads the agent's name only with agents:read
 async def validate_agent_handler(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Validate an agent against a blueprint."""
     from services.blueprint_validator import validate_agent

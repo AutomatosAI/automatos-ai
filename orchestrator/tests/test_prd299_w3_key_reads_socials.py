@@ -245,6 +245,19 @@ def test_a_render_a_person_started_gives_its_times_never_the_words_its_entry_hel
     assert _shows_no_person(post)
 
 
+def test_a_channels_stored_failure_is_one_fixed_sentence_to_a_key():
+    from modules.tools.discovery.social_post_key_view import PUBLISH_FAILED, post_as_a_key_reads
+
+    stored = "HTTPError: 500 from https://channel.example.invalid/v2/posts"
+    post = {"id": 7, "status": "failed", "review_log": [], "targets": [
+        {"toolkit": "linkedin", "status": "failed", "error": stored},
+        {"toolkit": "x", "status": "published", "error": None}]}
+    seen = post_as_a_key_reads(post)
+    assert [target["error"] for target in seen["targets"]] == [PUBLISH_FAILED, None]
+    assert "example.invalid" not in str(seen)
+    assert post["targets"][0]["error"] == stored  # the post itself is not changed
+
+
 def test_a_members_read_of_a_post_is_as_before(socials):
     answer = _member(socials, "get_social_post", {"post_id": socials.ids[LAUNCH]})
     assert answer["post"] == _read_view_of(socials, socials.ids[LAUNCH])

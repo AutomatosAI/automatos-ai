@@ -17,6 +17,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.codegraph_key_view import projects_without_their_address
+
 logger = logging.getLogger(__name__)
 
 
@@ -62,6 +64,7 @@ def _stale(project: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 # ------------------------------------------------------------------
 
 
+@projects_without_their_address  # PRD-299: a server key reads a project without its source address
 async def codegraph_list_projects(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:

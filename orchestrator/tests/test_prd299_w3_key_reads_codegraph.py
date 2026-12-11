@@ -4,6 +4,9 @@ A code project is the workspace's own: no team limits it and no person keeps it,
 project by its name in the caller's workspace (modules/codegraph/codegraph_service.py) before it reads a symbol or a
 relationship of it. Through POST /api/v1/mcp, with two workspaces that each indexed a project named "shop":
 
+- platform_codegraph_list_projects lists the key's own workspace's projects, each without the address its code was
+  fetched from (modules/tools/discovery/codegraph_key_view.py); a turn that is not a server key's reads the address
+  as before;
 - platform_codegraph_get_symbol and platform_codegraph_search (by name: ``mode: fuzzy``) find the key's own
   workspace's symbols, with their code, and never the other workspace's;
 - platform_codegraph_call_graph, platform_codegraph_dependencies and platform_codegraph_architecture walk only the
@@ -15,11 +18,12 @@ relationship of it. Through POST /api/v1/mcp, with two workspaces that each inde
 The code graph's service is built as tests/helpers_check_in_seeds.py builds it (handlers_codegraph._service, without
 its parser and embedding set-up), with the embedding model stood in for, so no call leaves the test. The projects,
 symbols and relationships are real rows (scripts/init_test_db.py builds their tables without the vector column, so a
-search by meaning over a project the key does own is not run here). platform_codegraph_list_projects is left out of
-this file.
+search by meaning over a project the key does own is not run here).
 """
 from __future__ import annotations
 
+import asyncio
+import uuid
 from types import SimpleNamespace as NS
 
 import pytest
@@ -41,8 +45,11 @@ CODEGRAPH = ("mcp:connect", "codegraph:read")
 DOCUMENTS_ONLY = ("mcp:connect", "documents:read")
 TABLES = ("tool_execution_logs", "codegraph_query_logs", "codegraph_relationships", "codegraph_symbols",
           "codegraph_files", "codegraph_projects", "sdk_api_keys")
+LISTING = "platform_codegraph_list_projects"
+SOURCE_ADDRESS = "source_url"
+SOURCE_HOST = "github.com"
 OFFERED_HERE = ("platform_codegraph_architecture", "platform_codegraph_call_graph", "platform_codegraph_dependencies",
-                "platform_codegraph_get_symbol", "platform_codegraph_search")
+                "platform_codegraph_get_symbol", LISTING, "platform_codegraph_search")
 CHECKOUT_CODE = "def checkout(cart):\n    return charge(cart.total)"
 CHARGE_CODE = "def charge(amount):\n    return gateway.capture(amount)"
 THEIR_CODE = "def checkout(basket):\n    return refund(basket)"
@@ -87,7 +94,7 @@ def _project(new_session, ws, name, symbols):
         project = s.execute(text(
             "INSERT INTO codegraph_projects (name, source_type, source_url, branch, status, workspace_id, "
             "last_indexed) VALUES (:n, 'github', :url, 'main', 'active', CAST(:w AS uuid), NOW()) RETURNING id"),
-            {"n": name, "url": f"https://github.com/acme/{name}", "w": ws}).scalar()
+            {"n": name, "url": f"https://{SOURCE_HOST}/acme/{name}", "w": ws}).scalar()
         ids = [_symbol(s, ws, project, symbol) for symbol in symbols]
         if len(ids) > 1:
             s.execute(text("INSERT INTO codegraph_relationships (project_id, from_symbol_id, to_symbol_id, "
@@ -146,6 +153,23 @@ def _reads_nothing_of_theirs(answer):
         assert theirs not in str(answer), theirs
 
 
+def test_a_key_lists_its_own_projects_without_the_address_their_code_came_from(new_session, code):
+    from modules.tools.discovery import handlers_codegraph
+
+    for listed in (_call(code, LISTING), _run(code, LISTING)):
+        assert listed["project_count"] == 1 and SOURCE_HOST not in str(listed)
+        (row,) = listed["projects"]
+        assert SOURCE_ADDRESS not in row
+        assert (row["name"], row["source_type"], row["branch"], row["status"]) == ("shop", "github", "main", "active")
+        _reads_nothing_of_theirs(listed)
+    s = new_session()
+    try:
+        owners = asyncio.run(handlers_codegraph.codegraph_list_projects(s, uuid.UUID(code.ws), {}))
+    finally:
+        s.close()
+    assert [row[SOURCE_ADDRESS] for row in owners["projects"]] == [f"https://{SOURCE_HOST}/acme/shop"]
+
+
 def test_a_key_finds_its_own_workspaces_symbols_with_their_code(code):
     found = _call(code, "platform_codegraph_get_symbol", ARGUMENTS["platform_codegraph_get_symbol"])
     assert [(row["qualified_name"], row["code_snippet"]) for row in found["results"]] == [
@@ -190,7 +214,8 @@ def test_a_key_is_listed_the_code_reads_and_a_key_without_codegraph_read_none(ne
     documents = mint_server_key(new_session, code.ws, DOCUMENTS_ONLY)["key"]
     assert {tool["name"] for tool in list_tools(code.client, documents, list_all=True)}.isdisjoint(OFFERED_HERE)
     for name in OFFERED_HERE:
-        by_name = call_tool(code.client, documents, name, ARGUMENTS[name])
+        arguments = ARGUMENTS.get(name, {})  # the listing takes none
+        by_name = call_tool(code.client, documents, name, arguments)
         assert (by_name["isError"], tool_text(by_name)) == (True, SERVER_KEY_REFUSAL), name
-        via_run = call_tool(code.client, documents, "run_action", {"action": name, "params": ARGUMENTS[name]})
+        via_run = call_tool(code.client, documents, "run_action", {"action": name, "params": arguments})
         assert (via_run["isError"], tool_text(via_run)) == (True, SERVER_KEY_REFUSAL), name

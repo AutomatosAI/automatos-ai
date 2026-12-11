@@ -10,7 +10,8 @@ category, and on a server key's turn each is read by that category's rule:
   ``GET /api/documents`` holds a key to), so the count says nothing of a document the key cannot list.
 - ``platform_get_agent_ranking`` names each agent and gives its type. An agent's name and type are the agents
   category's: a key reads them only where it also holds ``agents:read``. Otherwise each row is the agent's id
-  and its numbers, as ``platform_get_cost_breakdown`` and ``platform_workspace_stats`` give an agent.
+  and its numbers, as ``platform_get_cost_breakdown`` and ``platform_workspace_stats`` give an agent, and a
+  ranking asked by name or by type is ranked by the handler's default, so the rows' order says nothing of either.
 
 Any other turn reads both answers exactly as before.
 """
@@ -23,6 +24,7 @@ Handler = Callable[..., Awaitable[Dict[str, Any]]]
 
 AGENT_NAMING_FIELDS = ("name", "agent_type")  # the agents category's, in a ranking row
 RANKED_ROWS = "agent_rankings"
+RANKED_BY = "metric"  # the ranking's parameter naming the field its rows are ordered by
 TOP_ROW = "top_performer"
 NO_FILTERS: Tuple[Any, ...] = ()
 
@@ -70,12 +72,22 @@ def ranking_as_a_key_reads_it(answer: Dict[str, Any]) -> Dict[str, Any]:
     return seen
 
 
+def ranked_by_numbers(params: Dict[str, Any]) -> Dict[str, Any]:
+    """``params`` (the ranking's) as this turn may ask them: on a server key's turn without ``agents:read``, a
+    ranking asked by an agent's name or type is asked by the handler's default instead, in a new dict, so the
+    order of the rows says nothing of either; on any other turn, and for any other field, ``params`` itself."""
+    if _names_agents() or not isinstance(params, Mapping) or params.get(RANKED_BY) not in AGENT_NAMING_FIELDS:
+        return params
+    return {key: value for key, value in params.items() if key != RANKED_BY}
+
+
 def agents_named_by_scope(handler: Handler) -> Handler:
-    """Wrap ``handler`` (the agent ranking) so its answer is read by ``ranking_as_a_key_reads_it``."""
+    """Wrap ``handler`` (the agent ranking) so it is asked by ``ranked_by_numbers`` and its answer is read by
+    ``ranking_as_a_key_reads_it``."""
     @functools.wraps(handler)
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        return ranking_as_a_key_reads_it(await handler(db, workspace_id, params))
+        return ranking_as_a_key_reads_it(await handler(db, workspace_id, ranked_by_numbers(params)))
     return wrapped
 
 
-__all__ = ["agents_named_by_scope", "documents_a_key_counts", "ranking_as_a_key_reads_it"]
+__all__ = ["agents_named_by_scope", "documents_a_key_counts", "ranked_by_numbers", "ranking_as_a_key_reads_it"]

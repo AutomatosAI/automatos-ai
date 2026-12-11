@@ -7,7 +7,7 @@ Blueprints are the workspace's own readiness rules for its agents: a blueprint h
   rules; another workspace's blueprint is never listed, and read by its id it answers as one not found;
 - platform_validate_agent checks one of the workspace's own agents against a blueprint (the default, or one
   named by id); another workspace's agent answers as one not found, and another workspace's blueprint is
-  never used or named;
+  never used or named; the agent's name is given only to a key that also holds agents:read;
 - platform_check_budget is not offered: it gives a Mission's cost ceiling, which missions:read withholds;
 - a key without governance:read is listed none of these and is refused each.
 
@@ -130,15 +130,24 @@ def test_a_key_reads_its_own_blueprint_by_id_and_never_another_workspaces(rules)
 
 def test_a_key_checks_its_own_agent_against_its_own_blueprint(rules):
     checked = _call(rules, "platform_validate_agent", {"agent_id": rules.agent})
-    assert (checked["pass"], checked["agent_name"], checked["blueprint_name"]) == (True, OWN_AGENT, OWN_BLUEPRINT)
+    assert (checked["pass"], checked["blueprint_name"]) == (True, OWN_BLUEPRINT)
     assert checked["failures"] == [] and checked["warnings"] == [f"Missing recommended tags: {REQUIRED_TAG}"]
     named = _run(rules, "platform_validate_agent", {"agent_id": rules.agent, "blueprint_id": rules.blueprint})
     assert named["blueprint_name"] == OWN_BLUEPRINT and named["enforce_mode"] == "advisory"
 
 
+def test_the_check_names_the_agent_only_for_a_key_that_reads_agents(new_session, rules):
+    unnamed = _call(rules, "platform_validate_agent", {"agent_id": rules.agent})
+    assert "agent_name" not in unnamed and OWN_AGENT not in json.dumps(unnamed)
+    both = mint_server_key(new_session, rules.ws, (*GOVERNANCE, "agents:read"))["key"]
+    named = call_tool(rules.client, both, "platform_validate_agent", {"agent_id": rules.agent})
+    assert named["isError"] is False, tool_text(named)
+    assert tool_json(named)["agent_name"] == OWN_AGENT
+
+
 def test_another_workspaces_agent_and_blueprint_are_never_checked_or_named(rules):
     theirs = _call(rules, "platform_validate_agent", {"agent_id": rules.their_agent})
-    assert (theirs["pass"], theirs["failures"], theirs["agent_name"]) == (False, [NO_SUCH_AGENT], "unknown")
+    assert (theirs["pass"], theirs["failures"]) == (False, [NO_SUCH_AGENT])
     by_their_blueprint = _run(rules, "platform_validate_agent",
                               {"agent_id": rules.agent, "blueprint_id": rules.their_blueprint})
     assert by_their_blueprint["blueprint_name"] is None and by_their_blueprint["pass"] is True
