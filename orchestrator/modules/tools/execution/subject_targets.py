@@ -33,6 +33,7 @@ DOCUMENTS = "documents"
 # Where an action's id points when it is not the default table above.
 _ACTION_TARGETS: Dict[str, Dict[str, Tuple[str, str, str]]] = {
     "platform_cancel_scheduled_task": {"task_id": (SCHEDULED_TASKS, "description", "scheduled task")},
+    "platform_update_scheduled_task_status": {"task_id": (SCHEDULED_TASKS, "description", "scheduled task")},
 }
 NAME_CHARS = 80
 TICKETS = "board_tasks"
