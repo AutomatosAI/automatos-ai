@@ -970,15 +970,9 @@ def cancel_execution(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
-    """Cancel a running or pending execution."""
+    """Cancel a running or pending execution: a run of the Playbook the address names, by id or number (F277)."""
     try:
-        execution = db.query(RecipeExecution).filter(
-            RecipeExecution.execution_id == execution_id,
-            RecipeExecution.workspace_id == ctx.workspace_id,
-        ).first()
-
-        if not execution:
-            raise HTTPException(status_code=404, detail="Execution not found")
+        execution = run_of(db, playbook_at(db, ctx.workspace_id, recipe_id), execution_id)
 
         if execution.status in ("completed", "failed", "cancelled"):
             return {"status": execution.status, "message": "Execution already finished"}
