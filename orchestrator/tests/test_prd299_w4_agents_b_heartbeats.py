@@ -13,8 +13,11 @@ stand-in that records each run it is asked for (no model is called):
 - the granted run, entered on a key's turn, holds the rule again, runs the tick as the workspace's own (no key
   mark), and answers what it found with a failed check's words as the fixed sentence and no tokens without
   analytics:read;
-- every caller's run is refused while that agent's tick is running and once the workspace has used its Run now
-  allowance; off a key's turn the answer is whole;
+- every caller's run is refused while that agent's tick is running, once the workspace has used its Run now
+  allowance, and when that allowance cannot be checked; off a key's turn the answer is whole;
+- a key reads a check's detail only where the agent wrote it, and a failed run's words (any check, its reason,
+  what its actions carried) as the fixed sentence; the listing of heartbeats counts every one and says when
+  it was cut; a run whose stored findings are not JSON reads as stored;
 - a key without the scope is refused each, in the gate's words.
 """
 from __future__ import annotations
@@ -111,10 +114,16 @@ class _Service:
 
 
 class _Allowance:
+    """The Run now store: allowed or not, or unreachable (``down``), when the caller's own answer is given as the
+    real store gives it, else the run is let through."""
+
     def __init__(self, allowed=True):
         self.allowed = allowed
+        self.down = False
 
-    def check(self, key, limit, window, label=None):
+    def check(self, key, limit, window, label=None, when_unavailable=None):
+        if self.down:
+            return when_unavailable() if when_unavailable is not None else (True, limit, limit - 1, window)
         return self.allowed, limit, 0, 120
 
 
@@ -341,6 +350,17 @@ def test_a_run_is_refused_while_that_agents_tick_runs_and_once_the_allowance_is_
     refused = _handler(bakery, run_agent_heartbeat, {"agent_id": baker})
     assert refused["success"] is False and "Try again in 120 seconds" in refused["error"]
     assert bakery.service.ran == [] and count(bakery.new_session, RUNS, w=bakery.ws) == 2
+
+
+def test_where_the_allowance_cannot_be_checked_the_action_runs_nothing(bakery):
+    from modules.tools.discovery.handlers_heartbeats import run_agent_heartbeat
+    from services.heartbeat_history import RUN_NOW_UNCHECKED
+
+    bakery.allowance.down = True
+    for scopes in (None, WRITE):
+        answer = _handler(bakery, run_agent_heartbeat, {"agent_id": bakery.ids["baker"]}, scopes=scopes)
+        assert answer == {"success": False, "error": RUN_NOW_UNCHECKED}, scopes
+    assert bakery.service.ran == []
 
 
 def test_an_agent_with_no_heartbeat_is_refused_on_every_turn(bakery):

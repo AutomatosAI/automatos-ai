@@ -9,7 +9,8 @@
   and its next run as the heartbeat service's scheduler holds it; ``workspace_heartbeats_page`` the first
   ``limit`` of them and how many there are in all.
 - ``run_now_refusal``: the Run now allowance of a workspace (``DEFAULT_LIMITS['heartbeat_run_now']``), one count
-  for the orchestrator's heartbeat and every agent's run made now.
+  for the orchestrator's heartbeat and every agent's run made now. The action's check fails closed: where the
+  allowance cannot be checked, its run is refused.
 
 Every query is held to the workspace it is given.
 """
@@ -28,6 +29,8 @@ RUN_NOW_LIMIT = "heartbeat_run_now"
 RUN_NOW_LIMITER_LABEL = "run now rate limiter"
 RUN_NOW_LIMITED = ("Run now is limited to {runs} runs every {seconds} seconds in a workspace. "
                    "Try again in {reset} seconds.")
+RUN_NOW_UNCHECKED = ("The workspace's Run now allowance could not be checked just now, so the heartbeat was not "
+                     "run. Try again in a minute.")
 FAILED_CHECKS = ("error", "llm_error")
 ERROR_CHARS = 500
 HISTORY_FIELDS = ("id", "status", "findings", "actions_taken", "tokens_used", "cost", "created_at")
@@ -155,20 +158,25 @@ def workspace_heartbeats_page(db: Session, workspace_id: Any, limit: int) -> Tup
     return [heartbeat_entry(db, workspace_id, agent, hb) for agent, hb in every[:limit]], len(every)
 
 
-def run_now_refusal(store: Any, workspace_id: Any) -> Optional[Tuple[str, int]]:
+def run_now_refusal(store: Any, workspace_id: Any, fail_closed: bool = False) -> Optional[Tuple[str, int]]:
     """None while the workspace has Run now allowance left (the run is counted); else the refusal's sentence and
     the seconds until a run is allowed again. ``store`` is a ``RateLimitStore``: a synchronous Redis round trip,
-    so a caller on the event loop runs this in a worker thread."""
+    so a caller on the event loop runs this in a worker thread. Where the store cannot be reached it lets the
+    run through (the routes' way); with ``fail_closed`` (``platform_run_agent_heartbeat``) the run is refused
+    in ``RUN_NOW_UNCHECKED`` instead."""
     from core.security.rate_limiter import DEFAULT_LIMITS
 
     runs, seconds = DEFAULT_LIMITS[RUN_NOW_LIMIT]
-    allowed, _limit, _remaining, reset = store.check(f"{RUN_NOW_LIMIT}:{workspace_id}", runs, seconds,
-                                                     label=RUN_NOW_LIMITER_LABEL)
-    if allowed:
+    unchecked = (False, runs, 0, seconds)
+    bounded = {"when_unavailable": lambda: unchecked} if fail_closed else {}
+    said = store.check(f"{RUN_NOW_LIMIT}:{workspace_id}", runs, seconds, label=RUN_NOW_LIMITER_LABEL, **bounded)
+    if said[0]:
         return None
-    return RUN_NOW_LIMITED.format(runs=runs, seconds=seconds, reset=reset), reset
+    if said is unchecked:  # the store answered with ``when_unavailable``'s own tuple: it could not be reached
+        return RUN_NOW_UNCHECKED, seconds
+    return RUN_NOW_LIMITED.format(runs=runs, seconds=seconds, reset=said[3]), said[3]
 
 
-__all__ = ["AGENT_JOB", "RUN_NOW_LIMIT", "RUN_NOW_LIMITED", "RUN_NOW_LIMITER_LABEL", "agent_runs",
-           "execution_entry", "heartbeat_entry", "history_entry", "run_entry", "run_now_refusal",
+__all__ = ["AGENT_JOB", "RUN_NOW_LIMIT", "RUN_NOW_LIMITED", "RUN_NOW_LIMITER_LABEL", "RUN_NOW_UNCHECKED",
+           "agent_runs", "execution_entry", "heartbeat_entry", "history_entry", "run_entry", "run_now_refusal",
            "workspace_heartbeats", "workspace_heartbeats_page"]
