@@ -210,6 +210,30 @@ def test_a_failure_the_platform_did_not_word_reads_to_a_key_as_one_sentence(pres
     assert (reply["isError"], tool_text(reply)) == (True, KEY_NOT_MADE)
 
 
+def test_a_filed_document_whose_maker_cannot_be_recorded_reads_as_made_and_the_session_is_rolled_back(
+        press, monkeypatch, caplog):
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.discovery.handlers_document_generate import MAKER_NOT_RECORDED, generate_document
+
+    def fails(db, workspace_id, deliverable_id):
+        db.execute(text("SELECT CAST('not a number' AS integer)"))
+
+    monkeypatch.setattr("modules.tools.discovery.document_generate_key_view.recorded_as_the_keys", fails)
+    s = press.new_session()
+    try:
+        with turn_surface(SERVER_KEY, WRITER, key=press.principal):
+            out = asyncio.run(generate_document(s, UUID(press.ws), _call(press)))
+        assert s.execute(text("SELECT 1")).scalar() == 1
+    finally:
+        s.close()
+    assert (out["success"], out["note"], out["filename"]) == (True, MAKER_NOT_RECORDED, "invoice.pdf")
+    assert out["deliverable_id"] and not set(LINKS) & set(out)
+    assert _one(press, MADE)[0] == 1
+    extra, _, _ = _one(press, EXTRA, id=out["deliverable_id"])
+    assert "made_by" not in (extra or {})
+    assert "its maker could not be recorded" in caplog.text
+
+
 def test_a_failure_the_platform_worded_reads_as_it_is(press, monkeypatch):
     from modules.documents.template_lookup import TemplateNotFound
 
