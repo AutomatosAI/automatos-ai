@@ -125,10 +125,18 @@ def test_no_credential_is_refused_as_the_key_list_refuses_it(monkeypatch):
 
 
 def test_every_scope_is_one_core_gives_a_key_and_the_screen_offers(monkeypatch):
-    scopes = _scopes(_answer(monkeypatch))
+    answer = _answer(monkeypatch)
+    scopes = _scopes(answer)
     assert set(scopes) <= set(VALID_PERMISSIONS)
     assert set(scopes) == set(VALID_PERMISSIONS) - NOT_ON_THE_KEY_SCREEN
-    assert list(scopes) == [scope for scope in VALID_PERMISSIONS if scope in scopes]
+    # A category stands where its first scope stands in core's list, and holds its scopes in core's order.
+    by_category: dict = {}
+    for scope in VALID_PERMISSIONS:
+        if scope in scopes:
+            by_category.setdefault(scope.split(":", 1)[0], []).append(scope)
+    answered = [[choice["scope"] for choice in category["scopes"]] for category in answer["categories"]]
+    assert answered == list(by_category.values())
+    assert [category["category"] for category in answer["categories"]] == list(by_category)
 
 
 def test_each_scope_has_its_words_and_its_category(monkeypatch):
