@@ -1,7 +1,7 @@
 /**
  * PRD-300 §5.2 and §5.14 (US-221): the catalogue a module's page draws with. It holds exactly what
- * orchestrator/services/a2ui_pages/by_kind.py allows on a module's page (all thirteen components; the dashboards'
- * instance keeps its seven), and the library checks every page against it before anything is drawn, with the strict
+ * orchestrator/services/a2ui_pages/by_kind.py allows on a module's page (all sixteen components; the dashboards'
+ * instance keeps its ten), and the library checks every page against it before anything is drawn, with the strict
  * rules every surface uses (no unknown component, no property its entry does not list, no missing root, no orphan,
  * no dangling child).
  *
@@ -53,7 +53,7 @@ function withPart(part: MessagePart): PageMessage {
 }
 
 const EVERY_COMPONENT: PageMessage = messageOf([
-  { id: 'root', component: 'Stack', children: ['row', 'form', 'events', 'go', 'close', 'room', 'ticket', 'figure'] },
+  { id: 'root', component: 'Stack', children: ['row', 'form', 'events', 'go', 'close', 'room', 'ticket', 'figure', 'group'] },
   { id: 'row', component: 'Columns', children: ['title', 'words', 'one', 'counts'] },
   { id: 'title', component: 'Heading', text: 'Incident' },
   { id: 'words', component: 'Text', text: 'What happened.' },
@@ -66,10 +66,13 @@ const EVERY_COMPONENT: PageMessage = messageOf([
   { id: 'room', component: 'Button', label: 'Room', action: { event: { name: 'open_room', context: { field: 'room' } } } },
   { id: 'ticket', component: 'Button', label: 'Ticket', action: { event: { name: 'open_ticket', context: { field: 'ticket' } } } },
   { id: 'figure', component: 'Stat', label: 'Open', value: 3 },
+  { id: 'group', component: 'Section', title: 'This week', children: ['latest', 'closed'] },
+  { id: 'latest', component: 'List', label: 'Latest', items: [{ title: 'Door left open', status: 'Open' }], limit: 5 },
+  { id: 'closed', component: 'Progress', label: 'Closed', value: 6, of: 8, unit: 'incidents' },
 ])
 
 describe('the module page’s catalogue (US-221)', () => {
-  it('holds all thirteen components, in the catalogue’s order; the dashboards’ instance keeps its seven', () => {
+  it('holds all sixteen components, in the catalogue’s order; the dashboards’ instance keeps its ten', () => {
     expect([...modulePageCatalog.components.keys()]).toEqual([...MODULE_PAGE_COMPONENT_NAMES])
     expect([...dashboardCatalog.components.keys()]).toEqual([...DASHBOARD_COMPONENT_NAMES])
     expect(modulePageCatalog.id).toBe(dashboardCatalog.id)
@@ -99,6 +102,18 @@ describe('the module page’s catalogue (US-221)', () => {
     ['a missing required property', withComponent('open', ({ columns: _columns, ...c }) => c)],
     ['too many columns', withComponent('open', (c) => ({ ...c, columns: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] }))],
     ['an empty Stack', withComponent('root', (c) => ({ ...c, children: [] }))],
+    [
+      'a Section with no title',
+      exampleWith((components) => [
+        { id: 'root', component: 'Stack', children: ['counts', 'open', 'group'] },
+        ...components.filter((component) => component.id !== 'root'),
+        { id: 'group', component: 'Section', title: '', children: ['inner'] },
+        { id: 'inner', component: 'Text', text: 'Inside.' },
+      ]),
+    ],
+    ['a List item with a key it does not list', withPart({ id: 'latest', component: 'List', label: 'Latest', items: [{ title: 'A', link: 'x' }] })],
+    ['a List limit over fifty', withPart({ id: 'latest', component: 'List', label: 'Latest', items: [], limit: 51 })],
+    ['a Progress unit over sixteen characters', withPart({ id: 'closed', component: 'Progress', label: 'Closed', value: 1, of: 2, unit: 'x'.repeat(17) })],
     ['a property of the wrong type', withComponent('open', (c) => ({ ...c, type: 7 }))],
     ['a type name that is a dot segment', withComponent('open', (c) => ({ ...c, type: '..' }))],
     ['a type name with a hyphen', withComponent('open', (c) => ({ ...c, type: 'in-cident' }))],

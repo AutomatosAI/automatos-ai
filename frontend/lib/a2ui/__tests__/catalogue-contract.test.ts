@@ -3,10 +3,10 @@
  * to.
  *
  * orchestrator/contracts/a2ui-pages-catalogue.json lists each component of core's catalogue with its properties in
- * order, which are required and which bind; a backend test holds it to `describe_catalogue()`. Here all thirteen
+ * order, which are required and which bind; a backend test holds it to `describe_catalogue()`. Here all sixteen
  * are held to ./apis.ts: the same names in the same order, the same properties in the same order, the same required
  * ones, and a property binds in the file exactly when its schema here lets a `DataBinding` in (at any depth: a
- * Chart's series hold their points). The seven a dashboard may hold are the file's `on: "any"` ones, and the six a
+ * Chart's series hold their points). The ten a dashboard may hold are the file's `on: "any"` ones, and the six a
  * module's page adds are its `on: "module"` ones.
  */
 import { readFileSync } from 'fs'
@@ -85,8 +85,8 @@ describe('the TypeScript catalogue and the contract file (PRD-300 US-208, US-221
     expect(contract.catalogId).toBe(PAGES_CATALOG_ID)
   })
 
-  it('hold the same thirteen components, in the same order', () => {
-    expect(PAGE_APIS).toHaveLength(13)
+  it('hold the same sixteen components, in the same order', () => {
+    expect(PAGE_APIS).toHaveLength(16)
     expect(PAGE_APIS.map((api) => api.name)).toEqual(contract.components.map((component) => component.name))
   })
 

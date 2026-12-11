@@ -1,7 +1,8 @@
 /**
- * PRD-300 US-218 — the components page's body: every component with sample content and its tokens, then every tile
- * state, drawn from fixed sample messages through `DashboardSurface` with the page's own data model. It calls no
- * route. "How this is made" opens from a sample tile's menu.
+ * PRD-300 US-218, US-233 — the components page's body: every component with sample content and its tokens (the
+ * three of Wave 2b too), then every tile state (states 1 to 9 on a List and a Progress too), drawn from fixed sample
+ * messages through `DashboardSurface` with the page's own data model. It calls no route. "How this is made" opens
+ * from a sample tile's menu.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
@@ -15,8 +16,10 @@ import {
   FOR_A_MANAGER,
   FOR_A_MEMBER,
   HOW_THIS_IS_MADE,
+  ON_A_LIST_AND_A_PROGRESS,
   PART_WORDS,
   STATE_TITLES,
+  perCent,
   tileMenu,
 } from '@/lib/dashboards/labels'
 
@@ -62,7 +65,9 @@ afterEach(() => {
   fetchSpy.mockClear()
 })
 
-const COMPONENTS = ['Stack', 'Columns', 'Heading', 'Text', 'Stat', 'Chart', 'Table'] as const
+const COMPONENTS = ['Stack', 'Columns', 'Heading', 'Text', 'Section', 'Stat', 'Chart', 'Table', 'List', 'Progress'] as const
+/** States 1 to 9 are drawn for a manager and for anyone else on a Stat and a Chart, then on a List and a Progress. */
+const FEED_STATE_SAMPLES = 3
 
 describe('the components page body', () => {
   it('shows each component by name with the tokens it paints from, and calls no route', async () => {
@@ -77,23 +82,48 @@ describe('the components page body', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('shows all twelve states, from the feed for a manager and for anyone else, and from the page', async () => {
+  it('shows all twelve states, from the feed for a manager and for anyone else, on a List and a Progress, and from the page', async () => {
     render(<DashboardComponents />)
     expect(screen.getByRole('heading', { name: COMPONENTS_STATES_TITLE })).toBeInTheDocument()
     expect(screen.getByText(FOR_A_MANAGER)).toBeInTheDocument()
     expect(screen.getByText(FOR_A_MEMBER)).toBeInTheDocument()
     expect(screen.getByText(COMPONENTS_FOCUS_NOTE)).toBeInTheDocument()
     // Each sample draws once its own surface has mounted: wait for the last of them.
-    await waitFor(() => expect(screen.getAllByRole('heading', { name: STATE_TITLES[0] })).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByRole('heading', { name: STATE_TITLES[0] })).toHaveLength(FEED_STATE_SAMPLES))
     await screen.findByRole('heading', { name: STATE_TITLES[11] })
 
     STATE_TITLES.slice(0, 9).forEach((title) => {
-      expect(screen.getAllByRole('heading', { name: title })).toHaveLength(2)
+      expect(screen.getAllByRole('heading', { name: title })).toHaveLength(FEED_STATE_SAMPLES)
     })
+    expect(screen.getByText(ON_A_LIST_AND_A_PROGRESS)).toBeInTheDocument()
+    expect(screen.getAllByRole('region', { name: 'Orders not yet sent' })).toHaveLength(1 + 9)
     STATE_TITLES.slice(9).forEach((title) => {
       expect(screen.getAllByRole('heading', { name: title })).toHaveLength(1)
     })
     expect(screen.getByRole('status', { name: /Being drafted/ })).toBeInTheDocument()
+  })
+
+  it('shows a list, a figure against its target and a section with sample content', async () => {
+    render(<DashboardComponents />)
+    const tasks = await screen.findByRole('region', { name: 'Tasks for today' })
+    expect(within(tasks).getAllByRole('listitem')).toHaveLength(2)
+    const hours = await screen.findByRole('region', { name: 'Hours logged this week' })
+    expect(within(hours).getByRole('progressbar', { name: perCent(130) })).toBeInTheDocument()
+    const money = await screen.findByRole('region', { name: 'Money' })
+    expect(within(money).getByRole('heading', { level: 2, name: 'Money' })).toBeInTheDocument()
+    expect(within(money).getByRole('region', { name: 'Sales this week' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['Tasks for today', PART_WORDS.List],
+    ['Hours logged this week', PART_WORDS.Progress],
+  ])('opens How this is made for %s in its own words', async (label, words) => {
+    render(<DashboardComponents />)
+    const tile = await screen.findByRole('region', { name: label })
+    fireEvent.keyDown(within(tile).getByRole('button', { name: tileMenu(label) }), { key: 'Enter' })
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: HOW_THIS_IS_MADE }))
+    const sheet = await screen.findByRole('dialog', { name: label })
+    expect(within(sheet).getByText(words)).toBeInTheDocument()
   })
 
   it('opens How this is made for a sample tile from its menu', async () => {
