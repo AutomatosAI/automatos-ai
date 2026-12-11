@@ -199,7 +199,7 @@ CAP_REFUSALS: Dict[str, Tuple[Dict[str, Any], str]] = {
                                             "listed once, whatever its capitals or the spaces around it."),
     "a progress with a tone": (_with("Progress", tone="good"),
                                f'{WHERE}: the component "goal" has the key "tone", which a Progress does not take: '
-                               "it takes id, component, label, value, of, unit, format, feed."),
+                               "it takes id, component, label, value, of, unit, format, feed, width."),
     "a title over 60": (_with("Section", title="T" * 61), f"title {GROUP} is longer than 60 characters."),
     "a title that binds": (_with("Section", title={"@path": "/feeds/done/data/value"}),
                            f"title {GROUP} has the wrong type: it is text."),
@@ -445,7 +445,7 @@ def test_a_word_that_differs_by_a_byte_order_mark_at_its_end_is_listed_twice():
 def test_the_tones_are_named_once_and_never_bind_in_the_catalogue():
     assert STATUS_TONES == ("good", "warn", "bad")
     (entry,) = [item for item in describe_catalogue()["components"] if item["name"] == "List"]
-    assert [prop["name"] for prop in entry["properties"]] == ["label", "items", "limit", "tones", "feed"]
+    assert [prop["name"] for prop in entry["properties"]] == ["label", "items", "limit", "tones", "feed", "width"]
     (tones,) = [prop for prop in entry["properties"] if prop["name"] == "tones"]
     assert (tones["required"], tones["binds"]) == (False, False)
 
