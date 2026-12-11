@@ -804,13 +804,13 @@ async def reprocess_document(
                 detail="Document has no file path - cannot reprocess. Upload a new file instead."
             )
 
+        from modules.tools.discovery.document_key_writes import BEING_PROCESSED, claimed
         previous_status = document.status
-        document.status = "processing"
-        db.commit()
+        if not claimed(db, ctx.workspace_id, document.id):  # never two rebuilds of one document's chunks at once
+            raise HTTPException(status_code=409, detail=BEING_PROCESSED.format(id=document.id))
         try:
-            # #835: rebuild THIS document's chunks from its stored source (local or
-            # s3://), the way reprocess-all does — upload_document() would have
-            # made a second document, and never accepted file_type anyway.
+            # #835: rebuild THIS document's chunks from its stored source (local or s3://), the way
+            # reprocess-all does — upload_document() would have made a second document, and never accepted file_type.
             rebuilt = await _reprocess_from_source(
                 get_document_manager(str(ctx.workspace_id)), document.id, document.file_path, document.filename
             )
