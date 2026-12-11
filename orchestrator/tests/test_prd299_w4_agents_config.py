@@ -247,18 +247,41 @@ def test_a_plugin_set_that_adds_none_runs_on_the_call(kitchen):
     assert emptied["plugin_ids"] == [] and count(kitchen.new_session, HELD, a=baker) == 0
 
 
-def test_a_key_reorders_plugins_the_agent_holds_though_one_was_withdrawn_since(kitchen):
+def test_a_key_keeping_a_plugin_withdrawn_since_is_not_refused_and_waits_for_a_person(kitchen):
     from sqlalchemy import text
 
-    baker, also, held = kitchen.agents["baker"], kitchen.plugins["also"], kitchen.plugins["held"]
+    from modules.tools.discovery.agent_config_key_writes import KEPT_OFF
+
+    baker, also, held, tag = kitchen.agents["baker"], kitchen.plugins["also"], kitchen.plugins["held"], kitchen.tag
     s = kitchen.new_session()
     hold_plugin(s, baker, also, priority=1)
     s.execute(text("UPDATE marketplace_plugins SET is_active = false WHERE id = CAST(:p AS uuid)"), {"p": held})
     s.commit()
     s.close()
+    answer = _done(kitchen, WRITE, PLUGINS, {"agent_id": baker, "plugin_ids": [also, held]})
+    assert (answer["waiting_on_a_person"], answer["status"], answer["action"]) == (True, "pending", PLUGINS)
+    (reason,) = grant_reasons(kitchen.new_session, kitchen.ws)
+    assert f"'Kitchen held {tag}' (Marketplace plugin prd299w3b-{tag}-held, {KEPT_OFF})" in reason
+    assert count(kitchen.new_session, HELD, a=baker) == 2  # nothing changes while it waits
+
+
+def test_a_key_reorders_plugins_that_are_still_on_and_drops_a_withdrawn_one_on_the_call(kitchen):
+    from sqlalchemy import text
+
+    baker, also, held = kitchen.agents["baker"], kitchen.plugins["also"], kitchen.plugins["held"]
+    s = kitchen.new_session()
+    hold_plugin(s, baker, also, priority=1)
+    s.commit()
+    s.close()
     done = _done(kitchen, WRITE, PLUGINS, {"agent_id": baker, "plugin_ids": [also, held]})
     assert done["plugin_ids"] == [also, held] and grants(kitchen.new_session, kitchen.ws) == 0
-    assert count(kitchen.new_session, HELD, a=baker) == 2
+    s = kitchen.new_session()
+    s.execute(text("UPDATE marketplace_plugins SET is_active = false WHERE id = CAST(:p AS uuid)"), {"p": held})
+    s.commit()
+    s.close()
+    dropped = _done(kitchen, WRITE, PLUGINS, {"agent_id": baker, "plugin_ids": [also]})
+    assert dropped["plugin_ids"] == [also] and grants(kitchen.new_session, kitchen.ws) == 0
+    assert count(kitchen.new_session, HELD, a=baker) == 1
 
 
 def test_a_plugin_set_that_adds_one_waits_and_its_card_names_what_changes(kitchen):

@@ -41,6 +41,7 @@ Targets = Tuple[List[Any], List[Any]]
 COULD_NOT_CHECK = "This call could not be checked, so nothing was asked or changed. Try again."
 PLUGIN, SKILLS = "plugin", "skills"
 ADDED, REMOVED = "added", "taken away"
+KEPT_OFF = "kept, though withdrawn or switched off since"
 SKILLS_ON = "switches on and gives the skills: {names}"
 NO_SKILLS = "switches on no skill"
 SHOWN = 80  # characters of a name on a card (subject_targets.NAME_CHARS)
@@ -69,8 +70,8 @@ def _agent(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Any:
 
 def _plugins_refusal(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Optional[str]:
     """Why a plugin the call gives the agent is not one a key may give: not approved, active and switched on.
-    Only a plugin the agent does not hold now is judged (the set ``key_waits`` reads), so a call that keeps or
-    reorders a plugin withdrawn since is not refused for it."""
+    Only a plugin the agent does not hold now is judged, so a call that keeps or reorders a plugin withdrawn
+    since is not refused for it: it waits for a person (``key_waits``)."""
     from modules.tools.discovery.agent_config_fields import plugin_ids
     from modules.tools.discovery.agent_key_writes import PLUGIN_NOT_ON
     from modules.tools.discovery.catalogue_key_lookups import PLUGIN_ID, plugin_switched_on
@@ -144,7 +145,9 @@ def held_now(db: Any, agent_id: int) -> Set[str]:
 
 def key_waits(db: Any, workspace_id: Any, action: str, params: Mapping[str, Any]) -> bool:
     """Whether a key's ``platform_set_agent_plugins`` call waits for a person: when it gives the agent a plugin it
-    does not hold now, and when the call cannot be judged (no such agent, a list that is not one)."""
+    does not hold now, when it keeps one that has been withdrawn or switched off since (the new set gives the
+    agent that plugin's skills again), and when the call cannot be judged (no such agent, a list that is not
+    one). A call that only takes plugins away, or reorders ones still on, runs on the call."""
     from modules.tools.discovery.agent_config_fields import plugin_ids, plugins_problem
 
     if action != SET_PLUGINS:
@@ -152,8 +155,15 @@ def key_waits(db: Any, workspace_id: Any, action: str, params: Mapping[str, Any]
     agent = _agent(db, workspace_id, params)
     if agent is None or plugins_problem(params):
         return True
-    now = held_now(db, agent.id)
-    return any(str(wanted) not in now for wanted in plugin_ids(params))
+    now, wanted = held_now(db, agent.id), [str(one) for one in plugin_ids(params)]
+    return any(one not in now for one in wanted) or bool(_kept_though_off(db, workspace_id, wanted, now))
+
+
+def _kept_though_off(db: Any, workspace_id: Any, wanted: List[str], now: Set[str]) -> List[str]:
+    """The plugins of ``wanted`` the agent holds now that are no longer approved, active and switched on."""
+    from modules.tools.discovery.catalogue_key_lookups import PLUGIN_ID, plugin_switched_on
+
+    return [one for one in wanted if one in now and plugin_switched_on(db, workspace_id, {PLUGIN_ID: one}) is None]
 
 
 def _plugin_target(plugin: Any, how: str) -> Any:
@@ -178,9 +188,9 @@ def _skills_target(db: Any, wanted: List[Any]) -> Any:
 
 def plugins_card(db: Any, workspace_id: Any, params: Mapping[str, Any], found: List[Any],
                  missing: List[Any]) -> Targets:
-    """``(found, missing)`` for a key's ``platform_set_agent_plugins`` card: each plugin added and taken away by
-    name and slug, and the skills switched on (the card already names the agent). A plugin the key may not give
-    is missing, in ``PLUGIN_NOT_ON``."""
+    """``(found, missing)`` for a key's ``platform_set_agent_plugins`` card: each plugin added, taken away, or
+    kept though withdrawn since, by name and slug, and the skills switched on (the card already names the agent).
+    A plugin the key may not give is missing, in ``PLUGIN_NOT_ON``."""
     from core.models.marketplace_plugins import MarketplacePlugin
     from modules.tools.discovery.agent_config_fields import plugin_ids
     from modules.tools.discovery.agent_key_writes import PLUGIN_NOT_ON
@@ -194,7 +204,9 @@ def plugins_card(db: Any, workspace_id: Any, params: Mapping[str, Any], found: L
         MarketplacePlugin.id.in_([*wanted, *now])).all()}
     added = [_plugin_target(named[str(one)], ADDED) for one in wanted if str(one) not in now and str(one) in named]
     gone = [_plugin_target(named[one], REMOVED) for one in sorted(now - {str(w) for w in wanted}) if one in named]
-    return [*found, *added, *gone, _skills_target(db, wanted)], missing
+    off = [_plugin_target(named[one], KEPT_OFF)
+           for one in _kept_though_off(db, workspace_id, [str(w) for w in wanted], now) if one in named]
+    return [*found, *added, *gone, *off, _skills_target(db, wanted)], missing
 
 
 __all__ = ["COULD_NOT_CHECK", "a_keys_config_write", "held_now", "key_refusal", "key_rule", "key_waits",
