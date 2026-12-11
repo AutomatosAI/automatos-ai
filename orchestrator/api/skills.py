@@ -22,6 +22,7 @@ import shutil
 from pathlib import Path
 import zipfile
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.roles import caller_is_admin
 from core.auth.session_lane import SESSION_AUTH_TYPE
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
@@ -454,7 +455,6 @@ def _list_skills_query(db, ctx, category, source, search, tags):
     # Workspace-owned skills (forks, custom) are listed via /workspaces/{id}/skills,
     # which already shadows marketplace originals when a fork exists. Admins see all.
     # PRD-174 F043: shared admin check — super_admin ⊇ admin when the plane is on.
-    from core.auth.roles import caller_is_admin
     is_admin = caller_is_admin(ctx.user)
     query = db.query(Skill).filter(Skill.is_active == True)
     if not is_admin:
@@ -537,9 +537,9 @@ def get_skill_details(
     try:
         skill = db.query(Skill).filter(Skill.id == skill_id).first()
 
-        # PRD-172 F002: workspace-owned skills are invisible to other workspaces.
-        # 404 (not 403) so the endpoint doesn't confirm another tenant's skill exists.
-        if not skill or not _skill_visible_to(skill, ctx):
+        # PRD-172 F002: workspace-owned skills are invisible to other workspaces (404, not 403, so the endpoint
+        # doesn't confirm another tenant's skill exists). A deactivated skill reads as not found, as the list leaves it out.
+        if not skill or not _skill_visible_to(skill, ctx) or not (skill.is_active or caller_is_admin(ctx.user)):
             raise HTTPException(status_code=404, detail="Skill not found")
 
         return EnhancedSkillResponse(**skill_record(skill))
