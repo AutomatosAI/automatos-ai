@@ -606,7 +606,7 @@ async def submit_social_post(db: Session, workspace_id: UUID, params: Dict[str, 
 async def get_social_post(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """One post of the workspace, as GET /api/socials/posts/{id} returns it, read for an agent
     (``social_post_results.read_view``, P256-FIX-SOC-4); a server key's as ``social_post_key_view`` gives it."""
-    from modules.tools.discovery.social_post_key_view import read_for_this_turn
+    from modules.tools.discovery.social_post_labels import post_answer  # PRD-299 W4: ai_labels when asked
 
     _, refusal = _open(db, workspace_id)
     if refusal:
@@ -615,7 +615,7 @@ async def get_social_post(db: Session, workspace_id: UUID, params: Dict[str, Any
         post = _post(db, workspace_id, params.get("post_id"))
     except _Refused as exc:
         return _refused(str(exc))
-    return {"success": True, "post": read_for_this_turn(post.to_dict())}
+    return post_answer(post, params)
 
 
 def _statuses(value: Any) -> Optional[List[str]]:

@@ -290,8 +290,17 @@ def submit_properties() -> dict:
 
 
 def get_properties() -> dict:
-    """platform_get_social_post: the post."""
-    return {"post_id": post_id_property()}
+    """platform_get_social_post: the post, and its AI labels when asked (PRD-299 Wave 4)."""
+    return {
+        "post_id": post_id_property(),
+        "ai_labels": {
+            "type": "boolean",
+            "description": (
+                "Also give each channel's AI label line (the one its publish used, or will use), the post's "
+                "AI media and its AI-generated label setting (default false)."
+            ),
+        },
+    }
 
 
 def list_properties() -> dict:
