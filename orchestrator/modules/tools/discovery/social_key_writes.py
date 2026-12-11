@@ -8,6 +8,12 @@ waits for a person. A key's Socials writes never render, approve, schedule or pu
   (``key_asks.the_asking_key``), never an agent, never "agent", and never a signer taken from the call
   (``the_keys_actor``, read by ``handlers_socials._agent``). A topic a key adds to a plan's bank is recorded
   as created by the key.
+- **platform_add_social_topics adds new topics only.** Each topic's title, angle and fact texts keep no claim
+  that the owner said them (``said_instructions.without_unsaid_attributions``, as a key's blog topic). A
+  title the plan's bank already holds is refused (the key never changes a topic someone else put there),
+  and so is a call that would leave the key more than ``KEY_TOPICS_MAX`` unused topics in the workspace,
+  counted from the topics recorded as the key's. The plan maker marks a post made from a key's topic in
+  the post's history (``services.socials_plan_maker``).
 - **platform_create_social_post makes a draft only.** ``render`` true is refused by name (the handler's
   default is true; for a key it is false), and so are ``voice``, ``footage`` and ``music`` (``RENDER_SETTINGS``:
   what a render spends on a connected app), and channel targets (``channels``; ``targets``): where a post
@@ -58,6 +64,13 @@ NO_CHART = ("chart_report fills a post with a report's figures, and this key doe
             "(agent_reports:read). Nothing was saved.")
 NOT_EDITABLE = ("A server key changes a post only while it is a draft, waits for approval or was sent back; this "
                 "one is {status}, so a person changes it in Studio. Nothing was changed.")
+# The most unused topics one key keeps in a workspace's banks, counted from the topics recorded as the key's.
+KEY_TOPICS_MAX = 60
+TOPIC_TEXT_FIELDS = ("title", "angle")
+TITLE_TAKEN = ('The plan\'s bank already holds "{title}", and a server key adds only new topics; a person '
+               "changes that one in Studio. Nothing was added.")
+TOO_MANY_TOPICS = ("A server key keeps at most {most} unused topics in a workspace; this key has {held} and the "
+                   "call sends {sent}. Nothing was added.")
 
 
 def _server_key_turn() -> bool:
@@ -114,7 +127,80 @@ def _status_refused(db: Session, workspace_id: Any, params: Mapping[str, Any]) -
     return NOT_EDITABLE.format(status=post.status)
 
 
+def _plain(text: Any) -> Any:
+    from modules.tools.discovery.said_instructions import without_unsaid_attributions
+
+    return without_unsaid_attributions(text, ()) if isinstance(text, str) else text
+
+
+def _plain_topic(item: Any) -> Any:
+    """A key's topic (a new dict) whose title, angle and fact texts keep no claim the owner said them."""
+    if not isinstance(item, Mapping):
+        return item
+    out = {**item, **{field: _plain(item[field]) for field in TOPIC_TEXT_FIELDS if field in item}}
+    if isinstance(item.get("facts"), list):
+        out["facts"] = [{**fact, "text": _plain(fact.get("text"))} if isinstance(fact, Mapping) else fact
+                        for fact in item["facts"]]
+    return out
+
+
+def _plain_topics(params: Mapping[str, Any]) -> Dict[str, Any]:
+    """The key's topics call (a new dict) with each topic as ``_plain_topic`` writes it."""
+    sent = params.get("topics")
+    return {**params, "topics": [_plain_topic(item) for item in sent]} if isinstance(sent, list) else dict(params)
+
+
+def _unused_topics_of_the_key(db: Session, workspace_id: Any) -> int:
+    from sqlalchemy import func
+
+    from core.models.socials import SocialTopic
+    from services.mission_key_record import key_principal
+
+    return (db.query(func.count(SocialTopic.id))
+            .filter(SocialTopic.workspace_id == workspace_id, SocialTopic.created_by == key_principal(),
+                    SocialTopic.used_at.is_(None)).scalar() or 0)
+
+
+def _key_plan(db: Session, workspace_id: Any, plan_id: Any) -> Any:
+    """The workspace's plan ``plan_id`` names, or None (Socials off, no such plan, another workspace's:
+    the handler answers each in its own words)."""
+    from uuid import UUID
+
+    from core.models.workspaces import Workspace
+    from modules.socials import plan_store
+    from modules.socials.settings import socials_off_reason
+
+    if socials_off_reason(db.get(Workspace, workspace_id)) is not None:
+        return None
+    try:
+        key = UUID(str(plan_id))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return plan_store.get_plan(db, workspace_id, key)
+
+
+def _topics_refused(db: Session, workspace_id: Any, params: Mapping[str, Any]) -> Optional[str]:
+    """Why a key's topics are refused: a title the plan's bank holds, or more unused topics than a key keeps;
+    None otherwise (the handler answers a call it refuses in its own words)."""
+    from modules.socials import topics
+
+    sent = _plain_topics(params).get("topics")
+    plan = _key_plan(db, workspace_id, params.get("plan_id")) if isinstance(sent, list) else None
+    if plan is None:
+        return None
+    titles = [item.get("title") for item in sent if isinstance(item, Mapping)]
+    taken = next((t for t in titles if isinstance(t, str) and t.strip() and topics.has_title(db, plan, t)), None)
+    if taken is not None:
+        return TITLE_TAKEN.format(title=" ".join(taken.split()))
+    held = _unused_topics_of_the_key(db, workspace_id)
+    if held + len(sent) > KEY_TOPICS_MAX:
+        return TOO_MANY_TOPICS.format(most=KEY_TOPICS_MAX, held=held, sent=len(sent))
+    return None
+
+
 def _refused(db: Session, workspace_id: Any, change: str, params: Mapping[str, Any]) -> Optional[str]:
+    if change == TOPICS:
+        return _topics_refused(db, workspace_id, params)
     if change not in (CREATE, UPDATE):
         return None
     said = _field_refused(params)
@@ -125,12 +211,14 @@ def _refused(db: Session, workspace_id: Any, change: str, params: Mapping[str, A
 
 def _as_the_keys_call(db: Session, workspace_id: Any, change: str, params: Mapping[str, Any]) -> Dict[str, Any]:
     """The key's call as its handler gets it (a new dict): no agent, no signer, the key's name server-set,
-    and a create that never renders."""
+    a create that never renders, and topics that keep no claim the owner said them."""
     from modules.tools.execution.key_asks import the_asking_key
 
     asker = the_asking_key(db, workspace_id)
     sent = {key: value for key, value in params.items() if key not in SERVER_SET}
     sent[KEY_NAME] = (asker.name if asker is not None else None) or A_SERVER_KEY
+    if change == TOPICS:
+        return _plain_topics(sent)
     return {**sent, RENDER: False} if change == CREATE else sent
 
 
@@ -162,6 +250,6 @@ def a_keys_social_write(change: str) -> Callable[[Handler], Handler]:
     return decorate
 
 
-__all__ = ["A_SERVER_KEY", "CHANNEL_FIELDS", "CREATE", "KEY_EDITS", "KEY_NAME", "NOT_EDITABLE", "NO_CHANNELS",
-           "NO_CHART", "NO_RENDER", "NO_RENDER_SETTING", "RENDER_SETTINGS", "SUBMIT", "TOPICS", "UPDATE",
-           "a_keys_social_write", "the_keys_actor"]
+__all__ = ["A_SERVER_KEY", "CHANNEL_FIELDS", "CREATE", "KEY_EDITS", "KEY_NAME", "KEY_TOPICS_MAX", "NOT_EDITABLE",
+           "NO_CHANNELS", "NO_CHART", "NO_RENDER", "NO_RENDER_SETTING", "RENDER_SETTINGS", "SUBMIT", "TITLE_TAKEN",
+           "TOO_MANY_TOPICS", "TOPICS", "UPDATE", "a_keys_social_write", "the_keys_actor"]

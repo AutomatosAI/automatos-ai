@@ -12,7 +12,11 @@ Through POST /api/v1/mcp, with real keys (modules/tools/discovery/social_key_wri
   render settings and channel targets are refused as on create;
 - platform_submit_social_post sends a draft or a post sent back to a person's review with the key's note,
   signed by the key and never by a signer in the call, and its post is read as a key reads a post;
-- platform_add_social_topics adds topics recorded as created by the key;
+- platform_add_social_topics adds topics recorded as created by the key, their title, angle and facts with no
+  claim that the owner said them; a title the bank already holds is refused and that topic left as it was; a
+  call that would leave the key more than KEY_TOPICS_MAX unused topics is refused, naming the number;
+- the plan maker's post from a key's topic says in its first history line which key added the topic; one from a
+  person's topic says nothing of the kind;
 - another workspace's post answers as not found and is never changed; a key without socials:write is refused
   each; an agent's turn is unchanged.
 
@@ -284,6 +288,99 @@ def test_a_keys_topics_are_recorded_as_the_keys(socials):
     finally:
         s.close()
     assert made == socials.principal
+
+
+def _topic(s, socials, title, created_by, used=False):
+    """A topic in the plan's bank, recorded as ``created_by``'s (used today when ``used``)."""
+    from core.models.socials import SocialTopic
+
+    topic = SocialTopic(workspace_id=UUID(socials.ws), campaign_id=UUID(socials.ids["plan"]), title=title, facts=[],
+                        formats=[], origin="person" if created_by == PERSON else "research", created_by=created_by, created_at=datetime.now(timezone.utc),
+                        used_at=datetime.now(timezone.utc) if used else None)
+    s.add(topic)
+    return topic
+
+
+def _bank(socials):
+    s = socials.new_session()
+    try:
+        return {row.title: row for row in s.execute(text(
+            "SELECT id, title, angle, facts, created_by FROM social_topics WHERE campaign_id = CAST(:p AS uuid)"),
+            {"p": socials.ids["plan"]})}
+    finally:
+        s.close()
+
+
+def test_a_keys_topic_keeps_no_claim_that_the_owner_said_it(socials):
+    topic = {"title": "Per your instruction, why we rest our beans", "angle": "A week makes the cup, as you asked.",
+             "facts": [{"text": "We rest each roast for a week as instructed.", "source": SOURCE}]}
+    _done(socials, TOPICS, {"plan_id": socials.ids["plan"], "topics": [topic]})
+    made = _bank(socials)["Why we rest our beans"]
+    assert made.created_by == socials.principal and made.angle == "A week makes the cup."
+    assert made.facts[0]["text"] == "We rest each roast for a week."
+
+
+def test_a_title_the_bank_holds_is_refused_and_that_topic_is_left_as_it_was(socials):
+    s = socials.new_session()
+    _topic(s, socials, "Why we rest our beans", PERSON)
+    s.commit()
+    s.close()
+    topic = {"title": "why we REST our beans", "facts": [{"text": "Roasted for 30 days.", "source": SOURCE}]}
+    said = _refused(socials, TOPICS, {"plan_id": socials.ids["plan"], "topics": [topic]})
+    assert said == rules.TITLE_TAKEN.format(title="why we REST our beans")
+    theirs = _bank(socials)["Why we rest our beans"]
+    assert (theirs.facts, theirs.created_by, len(_bank(socials))) == ([], PERSON, 1)
+
+
+def test_a_key_keeps_at_most_its_cap_of_unused_topics(socials):
+    s = socials.new_session()
+    for n in range(rules.KEY_TOPICS_MAX - 1):
+        _topic(s, socials, f"Held idea number {n}", socials.principal)
+    _topic(s, socials, "An idea already made", socials.principal, used=True)  # a used topic is not counted
+    s.commit()
+    s.close()
+    two = [{"title": "Harbour grinder setup"}, {"title": "Meet the roaster"}]
+    said = _refused(socials, TOPICS, {"plan_id": socials.ids["plan"], "topics": two})
+    assert said == rules.TOO_MANY_TOPICS.format(most=rules.KEY_TOPICS_MAX, held=rules.KEY_TOPICS_MAX - 1, sent=2)
+    assert len(_bank(socials)) == rules.KEY_TOPICS_MAX
+    _done(socials, TOPICS, {"plan_id": socials.ids["plan"], "topics": two[:1]})
+    assert "Harbour grinder setup" in _bank(socials)
+
+
+def _claimed(socials, title, slot_key):
+    """The plan maker's claim of the slot ``slot_key`` from the bank's topic ``title``: the post's history."""
+    from core.models.socials import SocialCampaign, SocialTopic
+    from modules.socials import plans
+    from services.socials_plan_maker import claim
+
+    now = datetime.now(timezone.utc)
+    slot = plans.Slot(key=slot_key, row_id="r0", channels=("linkedin",), format="text", length_seconds=None,
+                      template_id=None, local_date=now.date(), local_time="09:00", at=now)
+    s = socials.new_session()
+    try:
+        plan = s.get(SocialCampaign, UUID(socials.ids["plan"]))
+        topic = s.query(SocialTopic).filter(SocialTopic.campaign_id == plan.id, SocialTopic.title == title).one()
+        return list(claim(s, plan, slot, topic, now).review_log)
+    finally:
+        s.close()
+
+
+def test_the_plan_makers_post_from_a_keys_topic_says_a_key_added_it(socials):
+    from services.socials_plan_maker import KEYS_TOPIC_NOTE
+
+    topic = {"title": "Why we rest our beans", "facts": [{"text": "We rest each roast for a week.", "source": SOURCE}]}
+    _done(socials, TOPICS, {"plan_id": socials.ids["plan"], "topics": [topic]})
+    [drafted] = _claimed(socials, "Why we rest our beans", "slot-key")
+    assert drafted["comment"] == f"Drafted by the plan. {KEYS_TOPIC_NOTE.format(key=socials.principal)}"
+
+
+def test_the_plan_makers_post_from_a_persons_topic_says_nothing_of_a_key(socials):
+    s = socials.new_session()
+    _topic(s, socials, "Our new grinder", PERSON)
+    s.commit()
+    s.close()
+    [drafted] = _claimed(socials, "Our new grinder", "slot-person")
+    assert drafted["comment"] == "Drafted by the plan."
 
 
 # ── every turn ──────────────────────────────────────────────────────────────
