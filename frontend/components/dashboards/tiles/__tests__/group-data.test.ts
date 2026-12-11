@@ -11,7 +11,7 @@ import {
   NO_TARGET,
   SHARE_TOO_LARGE,
   TARGET_NOT_ABOVE_ZERO,
-  TARGET_NOT_A_NUMBER,
+  TARGET_SENT_NOT_A_NUMBER,
 } from '@/lib/dashboards/labels'
 
 import { listRowsOf, timeWords } from '../list-data'
@@ -69,7 +69,7 @@ describe('a figure against its target', () => {
     expect(progressOf('1,250', 2500)).toMatchObject({ value: null, target: 2500, share: null, why: FIGURE_NOT_A_NUMBER })
     expect(progressOf(true, 10).why).toBe(FIGURE_NOT_A_NUMBER)
     expect(progressOf('soon', undefined).why).toBe(FIGURE_NOT_A_NUMBER)
-    expect(progressOf(12, 'next month')).toMatchObject({ value: 12, target: null, share: null, why: TARGET_NOT_A_NUMBER })
+    expect(progressOf(12, 'next month')).toMatchObject({ value: 12, target: null, share: null, why: TARGET_SENT_NOT_A_NUMBER })
     expect(progressOf(12, null).why).toBe(NO_TARGET)
     expect(progressOf(null, 10).why).toBe(NO_FIGURE_YET)
   })

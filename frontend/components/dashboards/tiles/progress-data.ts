@@ -11,7 +11,7 @@ import {
   NO_TARGET,
   SHARE_TOO_LARGE,
   TARGET_NOT_ABOVE_ZERO,
-  TARGET_NOT_A_NUMBER,
+  TARGET_SENT_NOT_A_NUMBER,
 } from '@/lib/dashboards/labels'
 
 const WHOLE = 100
@@ -53,7 +53,7 @@ export function progressOf(value: unknown, of: unknown): ProgressFacts {
   if (figure === ABSENT) return unshared(null, target, NO_FIGURE_YET)
   if (figure === NOT_A_NUMBER) return unshared(null, target, FIGURE_NOT_A_NUMBER)
   if (read === ABSENT) return unshared(figure, null, NO_TARGET)
-  if (read === NOT_A_NUMBER) return unshared(figure, null, TARGET_NOT_A_NUMBER)
+  if (read === NOT_A_NUMBER) return unshared(figure, null, TARGET_SENT_NOT_A_NUMBER)
   if (read <= 0) return unshared(figure, read, TARGET_NOT_ABOVE_ZERO)
   const share = Math.round((figure / read) * WHOLE)
   if (!Number.isFinite(share)) return unshared(figure, read, SHARE_TOO_LARGE)

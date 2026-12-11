@@ -301,7 +301,7 @@ export const NO_FIGURE_YET = 'There is no figure yet, so no share of the target 
 export const NO_TARGET = 'There is no target to measure against, so no share is shown.'
 export const TARGET_NOT_ABOVE_ZERO = 'The target is zero or less, so no share of it can be shown.'
 export const FIGURE_NOT_A_NUMBER = 'The figure is not a number, so no share of the target is shown.'
-export const TARGET_NOT_A_NUMBER = 'The target is not a number, so no share is shown.'
+export const TARGET_SENT_NOT_A_NUMBER = 'The target is not a number, so no share is shown.'
 export const SHARE_TOO_LARGE = 'The figure is too large against the target for its share to be shown.'
 export const TARGET_ON_TILE = 'the target is set on the tile by a manager'
 /** Beside a figure: "of 1,500 kg", or "of 1,500" with no unit. */
