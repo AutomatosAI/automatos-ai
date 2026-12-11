@@ -25,6 +25,8 @@ _VALID_POWER_MODES = ("light", "standard", "max")
 # the fallback in ``coordinator_service`` (see _workspace_power_mode_default).
 _DEFAULT_POWER_MODE = "standard"
 
+POWER_MODE_READ_FAILED = "The power mode could not be read. Try again."
+
 
 async def set_power_mode(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
@@ -98,4 +100,4 @@ async def get_power_mode(
         }
     except Exception as exc:
         logger.error("[power] get_power_mode failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": POWER_MODE_READ_FAILED}

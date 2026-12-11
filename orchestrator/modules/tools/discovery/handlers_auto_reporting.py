@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+PREFS_READ_FAILED = "The reporting preferences could not be read. Try again."
+
 
 async def get_auto_reporting_prefs(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
@@ -22,7 +24,7 @@ async def get_auto_reporting_prefs(
         return {"success": True, "data": settings}
     except Exception as exc:
         logger.error("[auto_reporting] get prefs failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": PREFS_READ_FAILED}
 
 
 async def update_auto_reporting_prefs(

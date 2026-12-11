@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+AUTONOMY_READ_FAILED = "The autonomy level could not be read. Try again."
+
 _LEVEL_MEANING: Dict[str, str] = {
     "standard": (
         "Supervised. Admin-only tools need an admin; actions flagged "
@@ -42,7 +44,7 @@ async def get_autonomy_level(
         }
     except Exception as exc:
         logger.error("[autonomy] get level failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": AUTONOMY_READ_FAILED}
 
 
 async def set_autonomy_level(
