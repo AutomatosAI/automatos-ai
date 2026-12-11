@@ -254,7 +254,7 @@ def browse_widgets(
 
 @router.get("/widgets/{widget_id}", response_model=WidgetDetailOut)
 def get_widget_detail(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -393,7 +393,7 @@ def list_installed_widgets(
 
 @router.get("/widgets/{widget_id}/reviews", response_model=ReviewListResponse)
 def list_reviews(
-    widget_id: str,
+    widget_id: uuid.UUID,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=50),
     ctx: RequestContext = Depends(get_request_context_hybrid),
