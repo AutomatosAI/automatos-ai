@@ -21,6 +21,8 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 NOT_MADE = "The document was not made because of a problem on our side (it has been logged). Try again."
+MAKER_NOT_RECORDED = ("The document was made and filed as a Deliverable, but the key could not be recorded as its "
+                      "maker (it has been logged). Do not make it again.")
 
 
 def _failed(error: str) -> Dict[str, Any]:
@@ -63,9 +65,23 @@ def _worded_failures() -> tuple:
             RenderQuotaExceeded)
 
 
+def _maker_note(db: Session, workspace_id: UUID, deliverable_id: Optional[str]) -> Optional[str]:
+    """Record the key as the filed Deliverable's maker; None when that is done (or not a key's turn), else the
+    sentence saying the file was made but its maker was not recorded. The file is filed either way, so a failure
+    here is never read as nothing made: the session is rolled back and the failure logged."""
+    from modules.tools.discovery.document_generate_key_view import recorded_as_the_keys
+
+    try:
+        recorded_as_the_keys(db, workspace_id, deliverable_id)
+    except Exception:  # noqa: BLE001 — logged; the answer says the file was made and its maker not recorded
+        logger.exception("[generate] Deliverable %s was filed but its maker could not be recorded", deliverable_id)
+        db.rollback()
+        return MAKER_NOT_RECORDED
+    return None
+
+
 async def _made(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     from modules.documents.generate_registered import generate_and_register
-    from modules.tools.discovery.document_generate_key_view import recorded_as_the_keys
     from modules.tools.execution.generate_document_tool import document_request
 
     request = document_request(params)
@@ -73,8 +89,9 @@ async def _made(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict
         db, workspace_id, title=request.title, format=request.fmt, data=request.data,
         template_name=request.template_name, template_id=request.template_id, tags=request.tags,
         made_by=_made_by(params))
-    recorded_as_the_keys(db, workspace_id, made.deliverable_id)
-    return _answer(made)
+    note = _maker_note(db, workspace_id, made.deliverable_id)
+    answer = _answer(made)
+    return {**answer, "note": note} if note else answer
 
 
 async def generate_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -96,4 +113,4 @@ async def generate_document(db: Session, workspace_id: UUID, params: Dict[str, A
         return _failed(failure_as_told(said, worded=False))
 
 
-__all__ = ["NOT_MADE", "generate_document"]
+__all__ = ["MAKER_NOT_RECORDED", "NOT_MADE", "generate_document"]

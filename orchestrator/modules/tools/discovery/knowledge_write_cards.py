@@ -1,8 +1,8 @@
 """PRD-299 wave 4: what the approval card of a knowledge write names, for every caller.
 
-The knowledge writes name what they act on by ids the card cannot read for itself (a Deliverable's UUID, a
-template's UUID) or by nothing at all (reprocess every document). ``subject_targets.resolve_targets`` asks this
-module for their ``(found, missing)``, so a card names the thing by its name and says what will happen, and a call
+The knowledge writes name what they act on by ids the card cannot read for itself (a Deliverable's UUID, the
+template a document is made from) or by nothing at all (reprocess every document).
+``subject_targets.resolve_targets`` asks this module for their ``(found, missing)``, so a card names the thing by its name and says what will happen, and a call
 about something that is not there is refused in the handler's own sentence before anybody is asked (F091):
 
 - ``platform_delete_deliverable``: the Deliverable by its title and kind (any kind: a key's own limit on kinds is
@@ -12,7 +12,6 @@ about something that is not there is refused in the handler's own sentence befor
 - ``platform_remove_deliverable_from_knowledge``: each knowledge document that will go, by its file name; none is
   refused as not in the knowledge base, and on a turn that reads only the shared a copy outside it answers the
   Deliverable as not found;
-- ``platform_delete_template``: the template by its name and format;
 - ``platform_reprocess_all_documents``: how many documents will be rebuilt from their sources;
 - ``platform_generate_document`` (asks on a key's turn for a social image or video): the document's title, its
   format and its template.
@@ -98,16 +97,6 @@ def _removed_copies(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Ta
     return [_target(DELIVERABLE_ID, copy.id, KNOWLEDGE_DOCUMENT, copy.filename) for copy in copies], []
 
 
-def _deleted_template(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Targets:
-    from modules.tools.discovery.template_key_deletes import TEMPLATE_ID, live_template, template_refusal
-
-    refused = template_refusal(db, workspace_id, dict(params))
-    template = None if refused else live_template(db, workspace_id, params.get(TEMPLATE_ID))
-    if template is None:
-        return _gone(TEMPLATE_ID, params.get(TEMPLATE_ID), "template", refused or COULD_NOT_NAME)
-    return _one(_target(TEMPLATE_ID, str(template.id), "template", template.name, f"template, {template.format}"))
-
-
 def _rebuilt_documents(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Targets:
     from modules.tools.discovery.document_reprocess_all_writes import NONE_TO_REPROCESS, documents_to_rebuild
 
@@ -118,7 +107,7 @@ def _rebuilt_documents(db: Any, workspace_id: Any, params: Mapping[str, Any]) ->
 
 
 def _generated_document(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Targets:
-    from modules.tools.discovery.template_key_deletes import live_template
+    from modules.tools.discovery.template_named_by_id import live_template
 
     template = live_template(db, workspace_id, params.get("template_id")) if params.get("template_id") else None
     template_name = template.name if template is not None else params.get("template_name")
@@ -131,7 +120,6 @@ NAMERS: Dict[str, Callable[[Any, Any, Mapping[str, Any]], Targets]] = {
     "platform_delete_deliverable": _deleted_deliverable,
     "platform_add_deliverable_to_knowledge": _added_deliverable,
     "platform_remove_deliverable_from_knowledge": _removed_copies,
-    "platform_delete_template": _deleted_template,
     "platform_reprocess_all_documents": _rebuilt_documents,
     "platform_generate_document": _generated_document,
 }

@@ -250,6 +250,19 @@ def test_granted_a_keys_import_runs_once_without_team_access_and_reads_its_own_v
     assert answer == {"success": True, "merged": False, "node_count": 2, "edge_count": 1}  # its view, not the meta
 
 
+def test_a_keys_import_whose_counts_cannot_be_read_answers_as_imported_without_them(house):
+    from modules.knowledge.graph_service import GraphifyService
+
+    async def unreadable(self, workspace_id):
+        raise ValueError("the stored meta could not be read")
+
+    house.monkeypatch.setattr(GraphifyService, "load_graph", unreadable)
+    answer = _call(handlers.handle_import_knowledge_graph, house.ws, {"graph": SENT, "merge": True},
+                   key=f"sdk:{house.key_id}")
+    assert answer == {"success": True, "merged": True}
+    assert len(house.seen.imported) == 1
+
+
 def test_the_owners_import_answers_as_the_route_does(house):
     answer = _call(handlers.handle_import_knowledge_graph, house.ws, {"graph": SENT, "merge": True})
     assert answer["success"] is True and answer["meta"]["community_count"] == 7

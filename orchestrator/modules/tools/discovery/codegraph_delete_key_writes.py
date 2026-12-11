@@ -47,8 +47,11 @@ CODE_PROJECT = "code project"
 DELETE_CALLED = "code project, to be deleted with everything indexed from it"
 RULE_UNREAD = "The code project could not be checked just now, so nothing was asked. Try again later."
 RUN_FAILED = "The code project could not be deleted. Its reason is not given to a server key."
+# A workspace may hold two projects of one name: the most recently indexed is the one the rule, the card and the
+# delete all act on (the order ``CodeGraphService.list_projects`` gives), and of two indexed together the newer row.
 _PROJECT_ROW = ("SELECT id, status FROM codegraph_projects "
-                "WHERE name = :name AND workspace_id = CAST(:ws AS uuid) LIMIT 1")
+                "WHERE name = :name AND workspace_id = CAST(:ws AS uuid) "
+                "ORDER BY last_indexed DESC NULLS LAST, id DESC LIMIT 1")
 
 
 def _failed(error: str) -> Dict[str, Any]:
@@ -68,7 +71,8 @@ def project_said(params: Mapping[str, Any]) -> Any:
 
 
 def project_row(db: Any, workspace_id: Any, project: str) -> Optional[Any]:
-    """The workspace's project named ``project`` (its id and status), or None."""
+    """The workspace's project named ``project`` (its id and status), or None: the one row the key's rule checks,
+    the card names and the handler deletes."""
     from sqlalchemy import text
 
     return db.execute(text(_PROJECT_ROW), {"name": project, "ws": str(workspace_id)}).first()

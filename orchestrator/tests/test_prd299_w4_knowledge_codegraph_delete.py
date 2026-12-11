@@ -168,6 +168,40 @@ def test_on_a_keys_turn_the_answer_names_what_was_removed(repo):
     assert OUR_ADDRESS not in str(answer)
 
 
+def _twin(new_session, ws, status, days_ago):
+    """A second project named 'twin' in ``ws``, indexed ``days_ago`` days ago."""
+    s = new_session()
+    try:
+        s.execute(text("INSERT INTO codegraph_projects (name, source_type, source_url, branch, status, workspace_id, "
+                       "total_files, total_symbols, last_indexed) VALUES ('twin', 'github', :url, 'main', :status, "
+                       "CAST(:w AS uuid), 1, 1, NOW() - make_interval(days => :days))"),
+                  {"url": f"{OUR_ADDRESS}-{status}", "status": status, "w": ws, "days": days_ago})
+        s.commit()
+    finally:
+        s.close()
+
+
+TWIN_STATUS = ("SELECT status FROM codegraph_projects WHERE name = 'twin' AND workspace_id = CAST(:w AS uuid) "
+               "ORDER BY status")
+
+
+def test_of_two_projects_of_one_name_the_rule_checks_the_one_the_delete_would_remove(repo):
+    _twin(repo.new_session, repo.ws, "active", days_ago=3)
+    _twin(repo.new_session, repo.ws, "indexing", days_ago=0)
+    assert _on_the_keys_turn(repo, {"project": "twin"}) == {
+        "success": False, "error": index_rules.BEING_INDEXED.format(project="twin")}
+    assert scalar(repo.new_session, NAMED, n="twin", w=repo.ws) == 2
+
+
+def test_of_two_projects_of_one_name_the_delete_removes_the_one_the_rule_checked(repo):
+    _twin(repo.new_session, repo.ws, "indexing", days_ago=3)
+    _twin(repo.new_session, repo.ws, "active", days_ago=0)
+    answer = _on_the_keys_turn(repo, {"project": "twin"})
+    assert answer["success"] is True and answer["project_name"] == "twin"
+    assert scalar(repo.new_session, TWIN_STATUS, w=repo.ws) == "indexing"
+    assert scalar(repo.new_session, NAMED, n="twin", w=repo.ws) == 1
+
+
 def test_a_key_without_codegraph_write_is_refused(repo):
     reader = mint_server_key(repo.new_session, repo.ws, READ_ONLY)["key"]
     assert refused(run(repo.client, reader, DELETE, {"project": "shop"})) == SERVER_KEY_REFUSAL

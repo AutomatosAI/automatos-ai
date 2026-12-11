@@ -86,7 +86,7 @@ def _tags_problem(raw: Any) -> Optional[str]:
 
 
 def _template_problem(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Optional[str]:
-    from modules.tools.discovery.template_key_deletes import live_template
+    from modules.tools.discovery.template_named_by_id import live_template
 
     said = params.get("template_id")
     if said not in (None, "") and live_template(db, workspace_id, said) is None:
