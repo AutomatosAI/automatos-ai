@@ -7,8 +7,8 @@ Each reads what its REST route reads, through the same function:
   (``GET /api/agents/{id}/mission-history``), with the latest ``limit`` steps (1 to 10, 10 by default);
 - ``get_agent_usage``: ``services.agent_usage_view`` (``GET /api/agents/{id}/model-usage`` and
   ``GET /api/agents/{id}/performance``, in one answer). An agent with no stored figures answers no score
-  (``overall_score`` None), where the performance route answers 85. The in-process runtime status is read as
-  the route reads it, off a server key's turn only.
+  (``overall_score`` None), as the performance route does. The in-process runtime status is read as the route
+  reads it, off a server key's turn only.
 
 The database work runs in the threadpool. A read that fails is logged and answered with one sentence. On a server
 key's turn the Mission history and the usage are read as its key reads them (``mission_history_key_view``,
