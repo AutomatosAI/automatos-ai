@@ -119,29 +119,36 @@ def _like_text(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _reachable_documents(db: Session, workspace_id: UUID):
+    """The workspace's documents this turn reaches: in a room's turn only what no team limits
+    and no person keeps (PRD-289 §5.6); on a widget turn only its key's team's documents and
+    those shared with every team (F155, the PRD-124 rule of TEAM_FILTER_CLAUSE)."""
+    from sqlalchemy import text
+
+    from core.models import Document
+    from core.security.surface import widget_team
+    from services.document_key_access import reachable_by
+
+    query = reachable_by(db.query(Document).filter(Document.workspace_id == workspace_id), None)
+    lock = widget_team()
+    if lock:
+        query = query.filter(text("(documents.team_access = '{}' OR :team = ANY(documents.team_access))")
+                             .bindparams(team=lock))
+    return query
+
+
 async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """F138 (night 4): ``search`` was ignored and only the newest page came back,
     so Auto said a document "might have been deleted" after reading the newest
     20 (B6, B71). ``search`` now filters by name or description, ``offset``
     pages, and ``total`` says how many match."""
-    from sqlalchemy import or_, text
+    from sqlalchemy import or_
 
     from core.models import Document
 
     limit = min(max(_whole_number(params.get("limit"), 50), 1), 200)
     offset = max(_whole_number(params.get("offset"), 0), 0)
-    from services.document_key_access import reachable_by
-
-    # PRD-289 §5.6: a room's turn lists only what no team limits and no person keeps.
-    query = reachable_by(db.query(Document).filter(Document.workspace_id == workspace_id), None)
-    # F155: a widget turn lists only its key's team's documents and those
-    # shared with every team (the PRD-124 rule of TEAM_FILTER_CLAUSE).
-    from core.security.surface import widget_team
-
-    lock = widget_team()
-    if lock:
-        query = query.filter(text("(documents.team_access = '{}' OR :team = ANY(documents.team_access))")
-                             .bindparams(team=lock))
+    query = _reachable_documents(db, workspace_id)
     search = str(params.get("search") or "").strip()
     if search:
         pattern = f"%{_like_text(search)}%"
@@ -171,6 +178,11 @@ async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
         "total": total,
         "offset": offset,
     }
+
+
+# What a delete's clean-up notes say when a step fails; the error itself is logged.
+S3_CLEANUP_FAILED = "The stored file could not be deleted."
+VECTOR_CLEANUP_FAILED = "The document's vector embeddings could not be deleted."
 
 
 async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -211,17 +223,17 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             cleanup_notes.append("S3 file deleted")
         except Exception as e:
             logger.warning("[PlatformExecutor] S3 cleanup failed for doc %d: %s", doc.id, e)
-            cleanup_notes.append(f"S3 cleanup failed: {e}")
+            cleanup_notes.append(S3_CLEANUP_FAILED)
 
     # Phase 2: Vector embedding cleanup (non-fatal)
     try:
         from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
-        backend = S3VectorsBackend()
+        backend = S3VectorsBackend(workspace_id=str(workspace_id))
         deleted = backend.delete_documents(str(doc.id))
         cleanup_notes.append(f"Vector embeddings deleted ({deleted} removed)")
     except Exception as e:
         logger.warning("[PlatformExecutor] Vector cleanup failed for doc %d: %s", doc.id, e)
-        cleanup_notes.append(f"Vector cleanup failed: {e}")
+        cleanup_notes.append(VECTOR_CLEANUP_FAILED)
 
     # Phase 3: DB record (cascades to document_chunks via FK)
     db.delete(doc)
@@ -239,21 +251,17 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
 
 
 async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Re-process a document -- regenerate chunks and vector embeddings."""
+    """Re-process a document -- regenerate chunks and vector embeddings on the same document.
+
+    Reaches only the documents this turn's ``list_documents`` reaches; another answers as
+    not found."""
     from core.models import Document
 
     document_id = params.get("document_id")
     if not document_id:
         return {"success": False, "error": "Missing required parameter: document_id"}
 
-    doc = (
-        db.query(Document)
-        .filter(
-            Document.id == document_id,
-            Document.workspace_id == workspace_id,
-        )
-        .first()
-    )
+    doc = _reachable_documents(db, workspace_id).filter(Document.id == document_id).first()
     if not doc:
         return {"success": False, "error": "Document not found"}
 
@@ -277,47 +285,45 @@ async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, 
     else:
         return {"success": False, "error": "Document has no file_path"}
 
-    # Set status to processing
+    return await _reprocess_in_place(db, workspace_id, doc)
+
+
+REPROCESS_FAILED = "Reprocessing failed."
+REPROCESS_NO_SOURCE = "The document's source file could not be read, so nothing was reprocessed."
+
+
+async def _reprocess_in_place(db: Session, workspace_id: UUID, doc: Any) -> Dict[str, Any]:
+    """Drop the document's chunks and run ingestion again on the SAME row, as
+    ``POST /api/documents/{id}/reprocess`` does (#835). The status is committed
+    first: ingestion writes the row on a connection of its own."""
+    from api.documents import _reprocess_from_source, get_document_manager
+
+    previous_status = doc.status
     doc.status = "processing"
-    db.flush()
-
-    # Re-process via DocumentManager
+    db.commit()
     try:
-        from api.documents import get_document_manager
-
-        dm = get_document_manager(str(workspace_id))
-
-        # For S3 files, download to temp first
-        actual_path = file_path
-        if file_path.startswith("s3://"):
-            import tempfile
-            from core.storage import get_s3_client
-
-            parts = file_path.replace("s3://", "").split("/", 1)
-            bucket, key = parts[0], parts[1] if len(parts) > 1 else ""
-            suffix = "." + key.rsplit(".", 1)[-1] if "." in key else ""
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-            get_s3_client().download_file(bucket, key, tmp.name)
-            actual_path = tmp.name
-
-        new_doc_id = await dm.upload_document(
-            file_path=actual_path,
-            filename=doc.original_filename or doc.filename,
-        )
-
-        logger.info("[PlatformExecutor] Reprocessed document %d -> new doc %s", doc.id, new_doc_id)
-
-        return {
-            "success": True,
-            "document_id": new_doc_id,
-            "original_document_id": doc.id,
-            "message": f"Document '{doc.original_filename or doc.filename}' reprocessed successfully.",
-        }
-    except Exception as e:
+        rebuilt = await _reprocess_from_source(
+            get_document_manager(str(workspace_id)), doc.id, doc.file_path, doc.filename)
+    except Exception:
+        logger.exception("[PlatformExecutor] Reprocess failed for doc %d", doc.id)
         doc.status = "failed"
-        db.flush()
-        logger.error("[PlatformExecutor] Reprocess failed for doc %d: %s", doc.id, e, exc_info=True)
-        return {"success": False, "error": f"Reprocessing failed: {e}"}
+        db.commit()
+        return {"success": False, "error": REPROCESS_FAILED}
+    if not rebuilt:
+        doc.status = previous_status
+        db.commit()
+        return {"success": False, "error": REPROCESS_NO_SOURCE}
+
+    db.refresh(doc)  # the pipeline wrote status and chunk_count to the row itself
+    logger.info("[PlatformExecutor] Reprocessed document %d in place", doc.id)
+    return {
+        "success": True,
+        "document_id": doc.id,
+        "original_document_id": doc.id,
+        "status": doc.status,
+        "chunk_count": doc.chunk_count or 0,
+        "message": f"Document '{doc.original_filename or doc.filename}' reprocessed successfully.",
+    }
 
 
 _TEXT_UPLOAD_EXTENSIONS = {
@@ -392,7 +398,8 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         # the old source kept in its history) — never a second copy beside it.
         from services.document_versions import replace_document, replaceable_document, replaced_message
 
-        replaced = replaceable_document(db, workspace_id, filename, [])
+        # A widget turn replaces only a document of its own team (and, there, none a person keeps).
+        replaced = replaceable_document(db, workspace_id, filename, _widget_team_access())
         if replaced is not None:
             version = await replace_document(
                 db, replaced, workspace_id=workspace_id, file_path=str(file_path), file_size=len(data),
