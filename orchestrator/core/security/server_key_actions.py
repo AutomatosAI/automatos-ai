@@ -1,0 +1,416 @@
+"""PRD-299 Wave 1 (US-105, section 5.7): the action list for a server key.
+
+Every platform action the registry holds (``modules.tools.discovery.platform_actions.register_all_actions``)
+has exactly one entry here:
+
+- ``SCOPE_OF``: an action a key may one day be offered, with the scope that will allow it (D7): the action's
+  own registry category, with ``:read`` when its permission level is read and ``:write`` for anything else
+  (write, internal_write, external_write and destructive alike);
+- ``EXCLUDED``: an action a key is never offered, with its reason from the closed list ``REASONS``.
+
+``OFFERED`` is the actions a key may call today: the union of one tuple per category
+(``OFFERED_BY_SCOPE``), opened one category at a time and only from ``SCOPE_OF``.
+
+orchestrator/tests/test_prd299_w1_action_list.py holds this list equal to the registry in both directions, so
+a new action with no entry fails CI, and so does an entry for an action that is gone. A built-in module's
+tools (PRD-297, ``ModuleHost.add_tool``) are not here: they are registered only when a deployment names the
+module, and are kept out of the registry's core listings.
+
+Pure data: this file imports nothing from the app, as ``core.security.widget_scopes`` does not.
+"""
+from __future__ import annotations
+
+from types import MappingProxyType
+from typing import FrozenSet, Mapping, Tuple
+
+# The closed list of reasons (PRD-299 section 5.7). The route list adds its own reasons for routes.
+A_PERSON_ONLY = "a-person-only"
+PLATFORM_ADMIN = "platform-admin"
+KEYS_AND_SECRETS = "keys-and-secrets"
+MONEY = "money"
+APPS = "apps"
+PLUMBING = "plumbing"
+REASONS: FrozenSet[str] = frozenset({A_PERSON_ONLY, PLATFORM_ADMIN, KEYS_AND_SECRETS, MONEY, APPS, PLUMBING})
+
+READ_SUFFIX = ":read"
+WRITE_SUFFIX = ":write"
+
+# The scope that will allow each action a key may one day be offered, by category.
+SCOPE_OF: Mapping[str, str] = MappingProxyType({
+    # agents
+    "platform_fleet_status": "agents:read",
+    "platform_get_agent": "agents:read",
+    "platform_get_agent_heartbeat": "agents:read",
+    "platform_list_agents": "agents:read",
+    "platform_recommend_agent": "agents:read",
+    "platform_assign_plugin_to_agent": "agents:write",
+    "platform_assign_skill_to_agent": "agents:write",
+    "platform_configure_agent_heartbeat": "agents:write",
+    "platform_create_agent": "agents:write",
+    "platform_delete_agent": "agents:write",
+    "platform_unassign_skill_from_agent": "agents:write",
+    "platform_update_agent": "agents:write",
+    # analytics
+    "platform_get_activity_feed": "analytics:read",
+    "platform_get_agent_ranking": "analytics:read",
+    "platform_get_bottlenecks": "analytics:read",
+    "platform_get_completion_time": "analytics:read",
+    "platform_get_cost_breakdown": "analytics:read",
+    "platform_get_cost_per_execution": "analytics:read",
+    "platform_get_efficiency_score": "analytics:read",
+    "platform_get_error_rates": "analytics:read",
+    "platform_get_llm_usage": "analytics:read",
+    "platform_get_peak_hours": "analytics:read",
+    "platform_get_predictive_alerts": "analytics:read",
+    "platform_get_queue_depth": "analytics:read",
+    "platform_get_sla_compliance": "analytics:read",
+    "platform_get_success_rate": "analytics:read",
+    "platform_workspace_stats": "analytics:read",
+    # blog
+    "platform_get_blog_post": "blog:read",
+    "platform_list_blog_posts": "blog:read",
+    "platform_create_blog_post": "blog:write",
+    "platform_generate_cover_image": "blog:write",
+    "platform_publish_blog_post": "blog:write",
+    "platform_update_blog_post": "blog:write",
+    # channels
+    "platform_list_channels": "channels:read",
+    # codegraph
+    "platform_codegraph_architecture": "codegraph:read",
+    "platform_codegraph_call_graph": "codegraph:read",
+    "platform_codegraph_dependencies": "codegraph:read",
+    "platform_codegraph_get_symbol": "codegraph:read",
+    "platform_codegraph_list_projects": "codegraph:read",
+    "platform_codegraph_search": "codegraph:read",
+    "platform_codegraph_index": "codegraph:write",
+    "platform_codegraph_reindex": "codegraph:write",
+    "platform_codegraph_set_auto_reindex": "codegraph:write",
+    # coding_sandbox
+    "sandbox_list": "coding_sandbox:read",
+    "sandbox_read_artifacts": "coding_sandbox:read",
+    "sandbox_sync_repo": "coding_sandbox:read",
+    "sandbox_create": "coding_sandbox:write",
+    "sandbox_destroy": "coding_sandbox:write",
+    "sandbox_exec": "coding_sandbox:write",
+    # configuration
+    "platform_get_power_mode": "configuration:read",
+    # database
+    "platform_query_data": "database:read",
+    # deliverables
+    "platform_get_deliverable": "deliverables:read",
+    "platform_list_deliverables": "deliverables:read",
+    # discovery
+    "platform_list_datasources": "discovery:read",
+    "platform_list_llms": "discovery:read",
+    # documents
+    "platform_get_brand_kit": "documents:read",
+    "platform_get_template_schema": "documents:read",
+    "platform_grep_documents": "documents:read",
+    "platform_list_documents": "documents:read",
+    "platform_list_templates": "documents:read",
+    "platform_read_document": "documents:read",
+    "platform_render_preview": "documents:read",
+    "platform_search_documents": "documents:read",
+    "platform_create_template": "documents:write",
+    "platform_delete_document": "documents:write",
+    "platform_reprocess_document": "documents:write",
+    "platform_update_template": "documents:write",
+    "platform_upload_document": "documents:write",
+    # field
+    "platform_field_stability": "field:read",
+    "platform_field_inject": "field:write",
+    "platform_field_query": "field:write",
+    # governance
+    "platform_check_budget": "governance:read",
+    "platform_get_blueprint": "governance:read",
+    "platform_list_blueprints": "governance:read",
+    "platform_validate_agent": "governance:read",
+    "platform_ask_human": "governance:write",
+    "platform_create_blueprint": "governance:write",
+    "platform_update_blueprint": "governance:write",
+    # graph
+    "platform_graph_communities": "graph:read",
+    "platform_graph_impact": "graph:read",
+    "platform_graph_neighbors": "graph:read",
+    "platform_graph_path": "graph:read",
+    "platform_graph_stats": "graph:read",
+    "platform_query_graph": "graph:read",
+    # marketplace
+    "platform_browse_marketplace_agents": "marketplace:read",
+    "platform_browse_marketplace_plugins": "marketplace:read",
+    "platform_browse_marketplace_skills": "marketplace:read",
+    "platform_search_packages": "marketplace:read",
+    "platform_install_marketplace_agent": "marketplace:write",
+    "platform_install_plugin": "marketplace:write",
+    "platform_install_skill": "marketplace:write",
+    # memory
+    "platform_browse_memories": "memory:read",
+    "platform_get_memory_stats": "memory:read",
+    "platform_search_memory": "memory:read",
+    "platform_delete_memory": "memory:write",
+    "platform_store_memory": "memory:write",
+    # missions
+    "platform_get_mission": "missions:read",
+    "platform_list_missions": "missions:read",
+    "platform_cancel_mission": "missions:write",
+    "platform_create_mission": "missions:write",
+    "platform_pause_mission": "missions:write",
+    "platform_replan_mission": "missions:write",
+    "platform_resume_mission": "missions:write",
+    "platform_update_mission_plan": "missions:write",
+    # modules
+    "platform_get_module_record": "modules:read",
+    "platform_list_module_records": "modules:read",
+    "platform_read_module_page": "modules:read",
+    "platform_change_module_record": "modules:write",
+    "platform_create_module_record": "modules:write",
+    # notifications
+    "platform_notify_owner": "notifications:write",
+    "platform_send_notification": "notifications:write",
+    # onboarding
+    "platform_get_intake_status": "onboarding:read",
+    "platform_scan_business_site": "onboarding:write",
+    # playbooks
+    "platform_get_playbook": "playbooks:read",
+    "platform_get_playbook_execution": "playbooks:read",
+    "platform_list_playbooks": "playbooks:read",
+    "platform_add_playbook_step": "playbooks:write",
+    "platform_create_playbook": "playbooks:write",
+    "platform_delete_playbook": "playbooks:write",
+    "platform_delete_playbook_step": "playbooks:write",
+    "platform_execute_playbook": "playbooks:write",
+    "platform_schedule_playbook": "playbooks:write",
+    "platform_update_playbook": "playbooks:write",
+    "platform_update_playbook_step": "playbooks:write",
+    # reports
+    "platform_browse_reports": "reports:read",
+    "platform_get_latest_report": "reports:read",
+    "platform_acknowledge_report": "reports:write",
+    "platform_link_report_to_task": "reports:write",
+    "platform_submit_report": "reports:write",
+    # scheduling
+    "platform_get_schedule": "scheduling:read",
+    "platform_list_scheduled_tasks": "scheduling:read",
+    "platform_cancel_scheduled_task": "scheduling:write",
+    "platform_schedule_task": "scheduling:write",
+    # settings
+    "platform_get_auto_reporting_prefs": "settings:read",
+    "platform_get_autonomy_level": "settings:read",
+    "platform_update_auto_reporting_prefs": "settings:write",
+    # shopify
+    "platform_shopify_sync_status": "shopify:read",
+    # skills
+    "platform_get_skill_content": "skills:read",
+    "platform_load_skill": "skills:read",
+    "platform_create_workspace_skill": "skills:write",
+    "platform_delete_workspace_skill": "skills:write",
+    "platform_run_skill_script": "skills:write",
+    "platform_update_skill": "skills:write",
+    # socials
+    "platform_get_social_history": "socials:read",
+    "platform_get_social_plan": "socials:read",
+    "platform_get_social_plan_slots": "socials:read",
+    "platform_get_social_post": "socials:read",
+    "platform_list_social_posts": "socials:read",
+    "platform_add_social_topics": "socials:write",
+    "platform_create_social_post": "socials:write",
+    "platform_submit_social_post": "socials:write",
+    "platform_update_social_post": "socials:write",
+    # tasks
+    "platform_board_snapshot": "tasks:read",
+    "platform_board_summary": "tasks:read",
+    "platform_get_task": "tasks:read",
+    "platform_list_tasks": "tasks:read",
+    "platform_wait_for_task": "tasks:read",
+    "platform_assign_task": "tasks:write",
+    "platform_create_task": "tasks:write",
+    "platform_update_task": "tasks:write",
+    "platform_update_task_status": "tasks:write",
+    # team
+    "platform_list_members": "team:read",
+    "platform_remove_member": "team:write",
+    # watches
+    "platform_get_watch": "watches:read",
+    "platform_list_watches": "watches:read",
+    "platform_cancel_watch": "watches:write",
+    "platform_create_watch": "watches:write",
+    # web
+    "platform_web_fetch": "web:read",
+    "platform_web_search": "web:read",
+    # widgets
+    "platform_get_widget_config": "widgets:read",
+    "platform_update_widget_config": "widgets:write",
+    # workspace
+    "platform_get_workspace_info": "workspace:read",
+    "platform_list_workspace_plugins": "workspace:read",
+    "platform_list_workspace_skills": "workspace:read",
+    # workspace_exec
+    "workspace_exec": "workspace_exec:write",
+    # workspace_files
+    "workspace_grep": "workspace_files:read",
+    "workspace_list_dir": "workspace_files:read",
+    "workspace_read_file": "workspace_files:read",
+    "workspace_get_public_url": "workspace_files:write",
+    "workspace_write_file": "workspace_files:write",
+    # workspace_git
+    "workspace_git": "workspace_git:write",
+    # workspace_render
+    "workspace_html_to_png": "workspace_render:write",
+})
+
+# Never offered to a key, with the reason. A line's comment says why, where the reason needs judgment.
+EXCLUDED: Mapping[str, str] = MappingProxyType({
+    # platform-admin: every admin_only and super_admin_only action (D9), and one read of the install's own settings.
+    "platform_change_module_page": PLATFORM_ADMIN,
+    "platform_configure_channel": PLATFORM_ADMIN,
+    "platform_connect_app": PLATFORM_ADMIN,
+    "platform_connect_channel": PLATFORM_ADMIN,
+    "platform_create_routing_rule": PLATFORM_ADMIN,
+    "platform_disconnect_app": PLATFORM_ADMIN,
+    "platform_get_alerts": PLATFORM_ADMIN,
+    "platform_get_logs": PLATFORM_ADMIN,
+    "platform_get_system_health": PLATFORM_ADMIN,
+    "platform_install_package": PLATFORM_ADMIN,
+    "platform_invite_member": PLATFORM_ADMIN,
+    "platform_list_services": PLATFORM_ADMIN,
+    "platform_list_system_settings": PLATFORM_ADMIN,  # the install's own settings, not the workspace's; only the super admin writes them
+    "platform_query_loki_logs": PLATFORM_ADMIN,
+    "platform_query_prometheus": PLATFORM_ADMIN,
+    "platform_revoke_api_key": PLATFORM_ADMIN,
+    "platform_save_dashboard": PLATFORM_ADMIN,
+    "platform_set_autonomy_level": PLATFORM_ADMIN,
+    "platform_set_member_role": PLATFORM_ADMIN,
+    "platform_set_power_mode": PLATFORM_ADMIN,
+    "platform_set_skill_script_execution": PLATFORM_ADMIN,
+    "platform_show_key_card": PLATFORM_ADMIN,
+    "platform_start_channel": PLATFORM_ADMIN,
+    "platform_stop_channel": PLATFORM_ADMIN,
+    "platform_uninstall_plugin": PLATFORM_ADMIN,
+    "platform_update_brand_kit": PLATFORM_ADMIN,
+    "platform_update_system_setting": PLATFORM_ADMIN,
+    "platform_update_workspace_settings": PLATFORM_ADMIN,
+    # keys-and-secrets: minting, reading or revoking keys and credentials (the admin ones are platform-admin above).
+    "platform_list_api_keys": KEYS_AND_SECRETS,  # lists the workspace's keys and their scopes
+    # apps: Composio and connector actions (D12). Partner packs and MCP-out tools are never registered here.
+    "platform_assign_tool_to_agent": APPS,  # gives an agent a Composio app
+    "platform_list_connected_apps": APPS,  # the workspace's Composio connections
+    "platform_list_tools": APPS,  # half its answer is the Composio app catalogue with the workspace's connections
+    "platform_shopify_sync_catalog": APPS,  # pulls the connected Shopify store through its connection
+    "platform_unassign_tool_from_agent": APPS,  # takes a Composio app from an agent
+    # money: plans, billing and quotas.
+    "platform_update_onboarding": MONEY,  # sets the workspace's plan and plan limits, as well as the onboarding stage
+    # a-person-only: a person's chat or room turn with Auto, a card, a click, or deciding an approval (D2, D3).
+    "platform_approve_mission": A_PERSON_ONLY,  # decides a Mission plan's approval; a key never decides one (D3)
+    "platform_ask_agent": A_PERSON_ONLY,  # only in a room's live turn (its mark), for the person the chain acts for; refused elsewhere
+    "platform_ask_orchestrator": A_PERSON_ONLY,  # asks Auto mid-run, bound to the calling run's server-set task; Auto stays a person's (D2)
+    "platform_cancel_follow_up": A_PERSON_ONLY,  # cancels the person's own follow-up from Auto; refused for no person or not Auto
+    "platform_checkpoint_thread": A_PERSON_ONLY,  # checkpoints the current conversation, by the server-set chat
+    "platform_draft_dashboard": A_PERSON_ONLY,  # hands a draft to the asking person's screen (PRD-300): its service judges that person, and a key has none
+    "platform_find_agent": A_PERSON_ONLY,  # only in a room's live turn (its mark), for the person the chain acts for; refused elsewhere
+    "platform_get_brief": A_PERSON_ONLY,  # the person's brief; a call made for nobody is refused
+    "platform_harness_apply": A_PERSON_ONLY,  # runs only as the resume of the owner's Approve click on a HARNESS card
+    "platform_list_dashboard_sources": A_PERSON_ONLY,  # a dashboard is made and read by a person (PRD-300): its service judges the asking person, and a key has none
+    "platform_list_follow_ups": A_PERSON_ONLY,  # the person's own follow-ups from Auto; refused for no person or not Auto
+    "platform_my_actions": A_PERSON_ONLY,  # what Auto did in the asking person's chats; with no person it reads nothing
+    "platform_offer_replies": A_PERSON_ONLY,  # reply chips under Auto's question in a person's chat; chat only
+    "platform_propose_brand_kit": A_PERSON_ONLY,  # files an approval card on the calling agent's own ticket (server-set); a key has no ticket
+    "platform_read_dashboard": A_PERSON_ONLY,  # a dashboard is a person's (PRD-300), as above
+    "platform_reject_mission": A_PERSON_ONLY,  # declines a Mission plan's approval; a key never decides one (D3)
+    "platform_reply_to_ask": A_PERSON_ONLY,  # only in a room's live turn (its mark), answering an ask addressed to the calling agent
+    "platform_resume_context": A_PERSON_ONLY,  # where the person left off: their threads, by the server-set user
+    "platform_room_summary": A_PERSON_ONLY,  # only in a room's live turn: keeps the summary in that room's field; refused elsewhere
+    "platform_save_approved_brand_kit": A_PERSON_ONLY,  # saves only what the owner's Approve click on that card approved
+    "platform_schedule_follow_up": A_PERSON_ONLY,  # Auto's check-back in the person's own chat; refused for no person or not Auto
+    "platform_search_chat_history": A_PERSON_ONLY,  # the asking person's own chats, or the room of the turn; with no person it reads nothing
+    "platform_suggest_next_step": A_PERSON_ONLY,  # a check-in's suggestion card for a person; refused without a check-in's server-set run
+    "platform_try_dashboard_feed": A_PERSON_ONLY,  # a dashboard is a person's (PRD-300), as above
+    # plumbing: the platform's own jobs, telemetry and Auto's own catalogue search.
+    "platform_find_tools": PLUMBING,  # Auto's catalogue search for platform_execute; a key searches with find_action, by its scopes
+    "platform_get_workspace_errors": PLUMBING,  # raw error text of failed LLM calls and tool runs, the platform's own telemetry
+    "platform_harness_history": PLUMBING,  # the HARNESS job's own run records (iterations, coverage, convergence)
+    "platform_harness_status": PLUMBING,  # the state of the weekly HARNESS review job (running, failed, scheduled)
+    "platform_harness_trigger": PLUMBING,  # schedules the background HARNESS job now
+})
+
+# The actions a key may call today, one tuple per category (PRD-299 US-102). A category opens by filling its
+# tuple from SCOPE_OF; each name keeps the scope SCOPE_OF gives it (core.security.server_key_scopes.ACTION_SCOPES).
+OFFERED_TASKS = (
+    # US-103: the board, as GET /api/v1/tasks and GET /api/v1/tasks/{id} give it to a key.
+    # platform_wait_for_task stays in SCOPE_OF: it holds the call (and one of the route's slots) for up to
+    # a minute and a half, past what a client waits for one call, and its "still running" answer promises a
+    # report that only an agent's chat receives. A key reads the ticket again with platform_get_task.
+    "platform_board_snapshot",
+    "platform_board_summary",
+    "platform_get_task",
+    "platform_list_tasks",
+)
+OFFERED_AGENTS = (
+    # US-103: the workspace's agents as the owner reads them, less a session agent's working directory
+    # (a folder on its person's computer). platform_fleet_status names an agent's work only where the key
+    # also reads that work's category, and counts open questions in place of naming them
+    # (modules/tools/discovery/fleet_key_view.py). platform_recommend_agent embeds the objective once (a
+    # search's embedding) and writes nothing. Every agents read is offered.
+    "platform_fleet_status",
+    "platform_get_agent",
+    "platform_get_agent_heartbeat",
+    "platform_list_agents",
+    "platform_recommend_agent",
+)
+OFFERED_PLAYBOOKS = (
+    # US-103: the workspace's Playbooks as the owner reads them (their steps, inputs and timers) and their
+    # runs' results, the question a run stopped on included (modules/tools/discovery/playbook_key_reads.py).
+    # A run's card number, and finding a run by it, are the board's: only with tasks:read as well.
+    # platform_get_playbook_execution reads a step's whole output from the step's stored log when asked.
+    "platform_get_playbook",
+    "platform_get_playbook_execution",
+    "platform_list_playbooks",
+)
+OFFERED_MISSIONS = (
+    # US-103: the workspace's Missions, their plans, steps and results (a step's question to the owner
+    # included), never what a person keeps of one: who started it, its settings and chat, a replan's notes
+    # (modules/tools/discovery/mission_key_view.py). Its cards' numbers, and naming a Mission by one or by
+    # its title, are the board's: only with tasks:read as well.
+    "platform_get_mission",
+    "platform_list_missions",
+)
+OFFERED_DOCUMENTS = (
+    # US-103: the knowledge documents no team limits and no person keeps (services/document_key_access.py, the
+    # rule GET /api/documents and POST /api/documents/search hold a key to), the templates and the brand kit.
+    # platform_render_preview stays in SCOPE_OF: it draws a page in a child process and writes the picture into
+    # a ticket session's folder, and a key's call has no session, so it refuses and draws nothing.
+    # platform_grep_documents stays in SCOPE_OF for now: a key finds a document's text with
+    # platform_search_documents and reads it with platform_read_document.
+    "platform_get_brand_kit",
+    "platform_get_template_schema",
+    "platform_list_documents",
+    "platform_list_templates",
+    "platform_read_document",
+    "platform_search_documents",
+)
+OFFERED_DELIVERABLES = (
+    # US-103: the workspace's Deliverables as every member's Deliverables page lists them (no row of
+    # v_workspace_outputs is limited to a team or kept by a person), each with its text on request and no link.
+    "platform_get_deliverable",
+    "platform_list_deliverables",
+)
+OFFERED_MEMORY = (
+    # US-103: the workspace's own tier, less what an audience limits and what is private to a person, as
+    # GET /api/memory gives a key (modules/tools/discovery/memory_key_reads.py). platform_get_memory_stats
+    # stays out: it samples every tier, agents' and private facts included, and no keyed route gives counts.
+    "platform_browse_memories",
+    "platform_search_memory",
+)
+
+# Each category's tuple under the one scope that opens it. A tuple holds only actions SCOPE_OF gives that
+# scope (orchestrator/tests/test_prd299_w1_action_list.py), so opening a category never widens another.
+OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
+    "tasks:read": OFFERED_TASKS,
+    "agents:read": OFFERED_AGENTS,
+    "playbooks:read": OFFERED_PLAYBOOKS,
+    "missions:read": OFFERED_MISSIONS,
+    "documents:read": OFFERED_DOCUMENTS,
+    "deliverables:read": OFFERED_DELIVERABLES,
+    "memory:read": OFFERED_MEMORY,
+})
+
+OFFERED: FrozenSet[str] = frozenset(name for names in OFFERED_BY_SCOPE.values() for name in names)

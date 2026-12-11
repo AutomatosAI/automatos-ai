@@ -306,6 +306,14 @@ def _widget_turn() -> bool:
     return keyed_turn()
 
 
+def _visitor_view() -> bool:
+    """A key's turn reads a ticket as a visitor, unless its server key holds tasks:read (PRD-299 US-103)."""
+    from core.auth.scopes import TASKS_READ
+    from core.security.surface import visitor_view
+
+    return visitor_view(TASKS_READ)
+
+
 def _agent_name_for(db: Session, agent_id: Optional[int]) -> Optional[str]:
     if not agent_id:
         return None
@@ -387,7 +395,7 @@ async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]
 
     if not task:
         return {"success": False, "error": f"Task {task_id} not found"}
-    if _widget_turn():
+    if _visitor_view():
         return {"success": True, "task": task_visitor_view(task)}
 
     agent_name = None
@@ -419,7 +427,8 @@ async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]
     }
     if params.get("_driving_user_id"):   # N17-6 (F445): the owner's own chat sees the card's send-backs
         answer["task"] = {**answer["task"], **ticket_redo.send_back_seen(db, workspace_id, task, params["_driving_user_id"])}
-    return with_its_files(db, workspace_id, task, answer)   # F460 (night 18): the card's files, as the worker reads them
+    # F460 (night 18): the card's files, as the worker reads them; PRD-299: a key's only with deliverables:read
+    return with_its_files(db, workspace_id, task, answer)
 
 
 @by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers

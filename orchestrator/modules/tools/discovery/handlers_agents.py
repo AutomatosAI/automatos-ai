@@ -26,9 +26,12 @@ def _visitor_view(agent: Any) -> Dict[str, Any]:
     return {"name": agent.name, "description": (agent.description or "")[:200], "status": agent.status}
 
 
-def _widget_turn() -> bool:
-    from core.security.surface import keyed_turn
-    return keyed_turn()
+def _seen_as_a_visitor() -> bool:
+    """A key's turn reads an agent as a visitor, unless its server key holds agents:read (PRD-299 US-103)."""
+    from core.auth.scopes import AGENTS_READ
+    from core.security.surface import visitor_view
+
+    return visitor_view(AGENTS_READ)
 
 
 @lists_the_team  # F244: whether each can run now; FX-012: who made it, and when
@@ -42,8 +45,13 @@ async def list_agents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
         query = query.filter(Agent.status == status_filter)
 
     agents = query.order_by(Agent.id).all()
-    if _widget_turn():
+    if _seen_as_a_visitor():
         return {"success": True, "agents": [_visitor_view(a) for a in agents], "count": len(agents)}
+    return _owners_rows(db, agents)
+
+
+def _owners_rows(db: Session, agents: List[Any]) -> Dict[str, Any]:
+    """platform_list_agents's answer as the owner reads it: each agent's row."""
     tool_counts, skill_counts = tool_and_skill_counts(db, [a.id for a in agents])
 
     agent_list = []
@@ -63,7 +71,7 @@ async def list_agents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
             # PRD-234: which lane runs this agent — 'cli' = the user's own Claude Code
             # session on their machine, 'api' = a platform-run model.
             "runtime": _runtime_of(cfg),
-            "working_directory": cfg.get("working_directory") if isinstance(cfg, dict) else None,
+            **_where_it_works(cfg),
             "temperature": mc.get("temperature"),
             "tools_count": tool_counts.get(a.id, 0),
             "skills_count": skill_counts.get(a.id, 0),
@@ -80,6 +88,16 @@ async def list_agents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
         "agents": agent_list,
         "count": len(agent_list),
     }
+
+
+def _where_it_works(cfg: Any) -> Dict[str, Any]:
+    """A session agent's working directory, a folder on the computer its CLI host runs on. PRD-299: never
+    on a server key's turn: the path is that computer's, and names its person's account there."""
+    from core.security.surface import server_key_turn
+
+    if server_key_turn():
+        return {}
+    return {"working_directory": cfg.get("working_directory") if isinstance(cfg, dict) else None}
 
 
 @describes_the_agent  # FX-012: who made it and how it runs; N15-6: whether it can run now
@@ -106,7 +124,7 @@ async def get_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
     agent = query.first()
     if not agent:
         return {"success": False, "error": "Agent not found"}
-    if _widget_turn():
+    if _seen_as_a_visitor():
         return {"success": True, "agent": _visitor_view(agent)}
     described = {"success": True, "agent": _described(db, agent)}
     return {**described, "same_name": same_name} if same_name else described

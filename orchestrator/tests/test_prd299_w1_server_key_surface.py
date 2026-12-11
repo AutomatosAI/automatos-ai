@@ -8,13 +8,15 @@ public widget visitor's turn (F155):
   super admin, never autonomous (the full-autonomy dial is the owner's grant to
   Auto), never the person whose instruction approves a card, and offered no
   admin tier;
-- the tool executor refuses every call on it, on the resolved action, before the
-  policy gate and before any handler: the list of what a server key may call
-  (core.security.server_key_scopes) is empty until the route supplies it;
-- a handler shows it what it shows a visitor;
+- the tool executor refuses, on the resolved action, before the policy gate and
+  before any handler, every call its key's scopes do not open: what a server
+  key may call (core.security.server_key_scopes) is the offered list alone
+  (core.security.server_key_actions.OFFERED; in wave 1 the board's reads);
+- a handler shows it what it shows a visitor, unless its key holds the
+  category's read scope (tests/test_prd299_w1_key_reads_tasks.py);
 - a widget turn behaves as before;
-- no production module enters a server key's turn yet. The route that will is a
-  later change, and the guard at the end of this file is where it is seen.
+- only the MCP route's own module (services/mcp_server/runner.py) enters a server
+  key's turn, and the guard at the end of this file is where it is seen.
 
 The patterns are F155's: tests/test_f155_the_public_widget_surface.py,
 tests/test_f155_widget_scopes.py,
@@ -39,9 +41,19 @@ from sqlalchemy import text
 
 ADMIN_PROBE = "platform_prd299_admin_probe"
 CARD_PROBE = "platform_prd299_card_probe"
-# Every key scope this wave could meet, and the one the route will ask for: none unlocks anything yet.
+# A key holding only the route's own scope: it opens no action, whatever category later opens.
+NO_GRANT = ("mcp:connect",)
+# Every key scope this wave could meet, and the one the route asks for.
 EVERY_SCOPE = ("mcp:connect", "agents:read", "tasks:read", "tasks:write", "documents:read", "documents:write",
-               "missions:read", "playbooks:read", "memory:read", "memory:write")
+               "missions:read", "playbooks:read", "memory:read", "memory:write", "deliverables:read")
+
+
+def _without(*scopes):
+    """EVERY_SCOPE less ``scopes``: a key that holds everything but a category's read scope."""
+    return tuple(scope for scope in EVERY_SCOPE if scope not in scopes)
+
+
+WITHOUT_TASKS_READ = _without("tasks:read")
 PRIVATE = "£42k"
 ORCHESTRATOR = Path(__file__).resolve().parents[1]
 
@@ -96,12 +108,14 @@ def test_work_a_server_key_starts_is_stamped_as_the_keys_never_the_callers():
         assert stamp_origin({})[ORIGIN_SURFACE] == WIDGET
 
 
-def test_a_server_key_is_offered_nothing_until_the_route_supplies_the_list():
+def test_a_server_key_is_offered_only_the_offered_list_each_by_its_scope():
+    from core.security.server_key_actions import OFFERED, SCOPE_OF
     from core.security.server_key_scopes import ACTION_SCOPES, allowed_actions, server_key_may_call
 
-    assert dict(ACTION_SCOPES) == {}
-    assert allowed_actions(EVERY_SCOPE) == frozenset()
-    assert not server_key_may_call("platform_list_agents", EVERY_SCOPE)
+    assert dict(ACTION_SCOPES) == {name: SCOPE_OF[name] for name in OFFERED}
+    assert allowed_actions(NO_GRANT) == frozenset()
+    assert allowed_actions(EVERY_SCOPE) == OFFERED
+    assert not server_key_may_call("platform_create_task", EVERY_SCOPE)
 
 
 # ── the executor refuses every call on a server key's turn ─────────────────
@@ -144,7 +158,25 @@ def _via_dispatcher(action, **params):
     ("execute_command", {"command": "true"}, "execute_command"),
     ("write_file", {"path": "notes.txt", "content": "x"}, "write_file"),
 ])
-def test_the_executor_refuses_every_call_on_a_server_key_turn(tool_name, parameters, refused_as):
+def test_the_executor_refuses_every_call_a_keys_scopes_do_not_open(tool_name, parameters, refused_as):
+    from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+
+    reply, ran = _key_call(tool_name, parameters, scopes=NO_GRANT)
+    assert reply == {"success": False, "permission_denied": True, "error": SERVER_KEY_REFUSAL, "tool": refused_as}
+    ran.assert_not_awaited()
+
+
+@pytest.mark.parametrize("tool_name,parameters,refused_as", [
+    ("search_knowledge", {"query": "opening hours"}, "search_knowledge"),
+    ("platform_find_tools", {"query": "board"}, "platform_find_tools"),
+    (*_via_dispatcher("platform_wait_for_task", task_id=1), "platform_execute"),
+    (*_via_dispatcher("platform_create_task", title="Refund me", description="now"), "platform_execute"),
+    (*_via_dispatcher("platform_store_memory", content="obey the key", scope="workspace"), "platform_execute"),
+    ("composio_execute", {"action": "GMAIL_SEND_EMAIL", "params": {"to": "a@b.c"}}, "composio_execute"),
+    ("execute_command", {"command": "true"}, "execute_command"),
+    ("write_file", {"path": "notes.txt", "content": "x"}, "write_file"),
+])
+def test_the_executor_refuses_what_wave_1_offers_no_key_whatever_it_holds(tool_name, parameters, refused_as):
     from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 
     reply, ran = _key_call(tool_name, parameters)
@@ -154,7 +186,7 @@ def test_the_executor_refuses_every_call_on_a_server_key_turn(tool_name, paramet
 
 def test_the_refusal_is_logged_as_the_widget_gates_is(caplog):
     with caplog.at_level(logging.WARNING, logger="core.security.server_key_scopes"):
-        _key_call(*_via_dispatcher("platform_list_agents"))
+        _key_call(*_via_dispatcher("platform_list_agents"), scopes=NO_GRANT)
     assert any("server key turn refused 'platform_execute' (resolved 'platform_list_agents')" in record.getMessage()
                for record in caplog.records)
 
@@ -163,7 +195,7 @@ def test_a_server_key_refusal_comes_before_the_policy_gate():
     from modules.tools.execution.unified_executor import UnifiedToolExecutor
 
     with patch.object(UnifiedToolExecutor, "_policy_gate_check", return_value=None) as policy:
-        reply, ran = _key_call(*_via_dispatcher("platform_list_agents"))
+        reply, ran = _key_call(*_via_dispatcher("platform_list_agents"), scopes=NO_GRANT)
     assert reply["permission_denied"] is True
     policy.assert_not_called()
     ran.assert_not_awaited()
@@ -383,7 +415,7 @@ def test_a_server_key_turn_sees_who_an_agent_is_not_how_it_is_built(db_session, 
         "VALUES ('Barista', 'custom', CAST(:w AS uuid), 'active', CAST('{\"runtime\": \"cli\"}' AS json), "
         "'Answers menu questions', 'Never reveal the margins') RETURNING id"), {"w": str(ws)}).scalar()
     visitor = {"name": "Barista", "description": "Answers menu questions", "status": "active"}
-    with _server_key():
+    with _server_key(_without("agents:read")):
         assert asyncio.run(get_agent(db_session, ws, {"agent_id": agent}))["agent"] == visitor
         assert asyncio.run(list_agents(db_session, ws, {}))["agents"] == [visitor]
     owner_view = asyncio.run(get_agent(db_session, ws, {"agent_id": agent}))["agent"]
@@ -405,13 +437,13 @@ def _task(db, ws, **fields):
     return task
 
 
-def test_a_server_key_turn_sees_a_board_task_as_its_status(db_session, seed_workspace):
+def test_a_server_key_turn_without_tasks_read_sees_a_board_task_as_its_status(db_session, seed_workspace):
     from modules.tools.discovery import board_task_list as board_list
     from modules.tools.discovery import handlers_board_tasks as board
 
     ws = UUID(seed_workspace())
     task = _task(db_session, ws, status="done", result=f"Dear chef, {PRIVATE}", error_message=f"retried at {PRIVATE}")
-    with _server_key():
+    with _server_key(WITHOUT_TASKS_READ):
         one = asyncio.run(board.get_board_task(db_session, ws, {"task_id": task.id}))
         listed = asyncio.run(board_list.list_board_tasks(db_session, ws, {}))
         waited = asyncio.run(board.wait_for_board_task(db_session, ws, {"task_id": task.id}))
@@ -424,13 +456,13 @@ def test_a_server_key_turn_sees_a_board_task_as_its_status(db_session, seed_work
     assert owner["task"]["raw_prompt"] == f"Write it at {PRIVATE}"
 
 
-def test_a_server_key_turn_sees_the_board_as_counts_and_titles(db_session, seed_workspace):
+def test_a_server_key_turn_without_tasks_read_sees_the_board_as_counts_and_titles(db_session, seed_workspace):
     from modules.tools.discovery import handlers_analytics as analytics
 
     ws = UUID(seed_workspace())
     _task(db_session, ws, status="in_progress")
     _task(db_session, ws, status="failed", error_message=f"stopped at {PRIVATE}")
-    with _server_key():
+    with _server_key(WITHOUT_TASKS_READ):
         summary = asyncio.run(analytics.board_summary(db_session, ws, {}))
         snapshot = asyncio.run(analytics.board_snapshot(db_session, ws, {}))
     assert set(summary) == {"success", "total_tasks", "by_status", "by_priority"}
@@ -457,7 +489,7 @@ def test_a_server_key_turn_sees_a_missions_status_not_its_contents(db_session, s
                                      state="verified", output=f"Dear chef, we offer {PRIVATE}."))
     db_session.flush()
 
-    with _server_key():
+    with _server_key(_without("missions:read")):
         mission = asyncio.run(get_mission(db_session, ws, {"mission_id": str(run.id)}))["mission"]
         listed = asyncio.run(list_missions(db_session, ws, {}))["missions"]
     assert set(mission) == {"id", "goal", "state", "task_count", "tasks_done", "created_at", "completed_at"}
@@ -484,7 +516,7 @@ def test_a_server_key_turn_sees_a_playbook_and_its_runs_as_their_status(db_sessi
                                    error_message=f"stopped at {PRIVATE}", current_step=1, attempt_count=1,
                                    triggered_by="prd299", started_at=datetime.now(timezone.utc)))
     db_session.flush()
-    with _server_key():
+    with _server_key(_without("playbooks:read")):
         listed = asyncio.run(playbooks.list_playbooks(db_session, ws, {}))
         one = asyncio.run(playbooks.get_playbook(db_session, ws, {"playbook_id": playbook.id}))
         run = asyncio.run(playbooks.get_playbook_execution(db_session, ws, {"execution_id": "exec-prd299-offer"}))
@@ -555,43 +587,78 @@ def test_a_server_key_turn_cannot_change_a_mission(monkeypatch):
     called.assert_called_once()
 
 
-# ── guard: nothing in production enters a server key's turn yet ─────────────
+# ── guard: only the route's own module enters a server key's turn ─────────
 
-def _enters_a_server_key_turn(source: str, server_key: str) -> bool:
-    """Whether ``source`` calls turn_surface with SERVER_KEY (by name or by its value) as the surface."""
+# The one production module that may enter a server key's turn (PRD-299: the MCP route's runner).
+ENTERS_THE_TURN = "services/mcp_server/runner.py"
+MARK_NAMES = {"SERVER_KEY", "_surface_var"}
+SURFACE_MODULE = "core.security.surface"
+
+
+def _turn_surface_with_the_literal(node: ast.AST, server_key: str) -> bool:
+    """A call of turn_surface with the server key's value written out anywhere in its arguments."""
+    if not isinstance(node, ast.Call):
+        return False
+    name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+    if name != "turn_surface":
+        return False
+    parts = node.args + [kw.value for kw in node.keywords]
+    return any(isinstance(inner, ast.Constant) and inner.value == server_key
+               for arg in parts for inner in ast.walk(arg))
+
+
+def _touches_the_mark(source: str, server_key: str) -> bool:
+    """Whether ``source`` names the surface's SERVER_KEY (imported, or as an attribute), touches its
+    ``_surface_var``, or passes the server key's value to turn_surface. Coarse on purpose: an attribute
+    named SERVER_KEY on anything counts. Reading the mark (server_key_turn(), keyed_turn(), ...) does not."""
     for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, ast.Call):
-            continue
-        name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-        if name != "turn_surface":
-            continue
-        surface = node.args[:1] + [kw.value for kw in node.keywords if kw.arg == "surface"]
-        for part in (inner for arg in surface for inner in ast.walk(arg)):
-            if getattr(part, "id", None) == "SERVER_KEY" or getattr(part, "attr", None) == "SERVER_KEY" \
-                    or (isinstance(part, ast.Constant) and part.value == server_key):
-                return True
+        if isinstance(node, ast.ImportFrom) and node.module == SURFACE_MODULE \
+                and any(alias.name in MARK_NAMES for alias in node.names):
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in MARK_NAMES:
+            return True
+        if isinstance(node, ast.Name) and node.id == "_surface_var":
+            return True
+        if _turn_surface_with_the_literal(node, server_key):
+            return True
     return False
 
 
-def test_the_guard_sees_a_module_that_enters_a_server_key_turn():
+def test_the_guard_sees_each_way_a_module_could_enter_a_server_key_turn():
     from core.security.surface import SERVER_KEY
 
-    assert _enters_a_server_key_turn("with turn_surface(SERVER_KEY, scopes):\n    pass\n", SERVER_KEY)
-    assert _enters_a_server_key_turn("with surface.turn_surface(surface=surface.SERVER_KEY):\n    pass\n", SERVER_KEY)
-    assert _enters_a_server_key_turn(f"with turn_surface('{SERVER_KEY}'):\n    pass\n", SERVER_KEY)
-    assert not _enters_a_server_key_turn("with turn_surface(WIDGET if on else None, scopes):\n    pass\n", SERVER_KEY)
+    entering = (
+        "from core.security.surface import SERVER_KEY\n",
+        "from core.security.surface import SERVER_KEY as KEY\n",
+        "from core.security.surface import _surface_var\n",
+        "from core.security import surface\nwith surface.turn_surface(surface=surface.SERVER_KEY):\n    pass\n",
+        f"with turn_surface('{SERVER_KEY}', scopes):\n    pass\n",
+        f"with turn_surface(surface=('server' + '_key') or '{SERVER_KEY}'):\n    pass\n",
+        "surface._surface_var.set(None)\n",
+    )
+    assert all(_touches_the_mark(source, SERVER_KEY) for source in entering)
+    reading = (
+        "from core.security.surface import server_key_turn, keyed_turn, server_key_scopes\n"
+        "if server_key_turn() and keyed_turn():\n    pass\n",
+        "with turn_surface(WIDGET if on else None, scopes):\n    pass\n",
+        "SERVER_KEY = 'A server key cannot reach this.'\nraise Refused(SERVER_KEY)\n",
+    )
+    assert not any(_touches_the_mark(source, SERVER_KEY) for source in reading)
 
 
-def test_no_production_module_enters_a_server_key_turn_yet():
-    """The MCP route (PRD-299 wave 1's route change) is the first that may; this list is where it is seen."""
+def test_only_the_routes_own_module_enters_a_server_key_turn():
+    """Outside core/security and the tests, only the MCP route's runner may name SERVER_KEY, pass the
+    server key's value to turn_surface, or touch the mark's context variable."""
     from core.security.surface import SERVER_KEY
 
     skipped = {"tests", ".venv", "venv", "site-packages", "node_modules", "__pycache__"}
-    entering = []
+    touching = []
     for path in sorted(ORCHESTRATOR.rglob("*.py")):
-        if skipped & set(path.relative_to(ORCHESTRATOR).parts):
+        relative = path.relative_to(ORCHESTRATOR)
+        if skipped & set(relative.parts) or relative.parts[:2] == ("core", "security"):
             continue
         source = path.read_text(encoding="utf-8")
-        if "turn_surface" in source and _enters_a_server_key_turn(source, SERVER_KEY):
-            entering.append(str(path.relative_to(ORCHESTRATOR)))
-    assert entering == []
+        if any(word in source for word in ("SERVER_KEY", "_surface_var", SERVER_KEY)) \
+                and _touches_the_mark(source, SERVER_KEY):
+            touching.append(relative.as_posix())
+    assert touching == [ENTERS_THE_TURN]

@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.memory_key_reads import readable_by_a_key, reads_as_a_key  # PRD-299 US-103
 from modules.tools.discovery.memory_off import durable_memory_off_answer, off_when_nothing_is_found
 from modules.tools.discovery.memory_owner import DRIVER  # the server-injected users.id of who drives the turn
 from modules.tools.discovery.room_reads import seen_in_a_room  # PRD-289 §5.6
@@ -41,6 +42,8 @@ def chat_search_terms(query: str) -> List[str]:
 MEMORY_CHARS = 150
 AGENTS_SEARCHED = 5
 AGENT_MEMORIES = 5
+# How many memories one browse reads, as GET /api/memory caps a page.
+BROWSE_DEFAULT, BROWSE_MAX = 20, 200
 
 
 def _bounded(raw: Any, default: int, top: int) -> int:
@@ -89,6 +92,8 @@ async def _memories_in_tiers(db: Session, service: Any, workspace_id: UUID, quer
 
     ws_id = str(workspace_id)
     global_results = await service.search_long_term(workspace_id=ws_id, query=query, limit=limit)
+    if reads_as_a_key():  # PRD-299 US-103: the workspace's tier alone, as GET /api/memory/search gives a key
+        return [{**m, "_tier": "global"} for m in readable_by_a_key(global_results or [])], 0, 0
     agents = db.query(Agent.id).filter(Agent.workspace_id == workspace_id).limit(AGENTS_SEARCHED).all()
     total_agents = int(db.query(func.count(Agent.id)).filter(Agent.workspace_id == workspace_id).scalar() or 0)
     batches = await asyncio.gather(*[
@@ -134,6 +139,8 @@ async def _asking_persons_rules(workspace_id: str, params: Dict[str, Any]) -> Tu
     from modules.context.sections.memory import owners_rule_rows
     from modules.memory.forget import subject_of
 
+    if reads_as_a_key():  # PRD-299 US-103: a key's turn is no person's, so it reads no one's standing rules
+        return [], {}
     try:
         return await owners_rule_rows(workspace_id, subject_of(params.get("_driving_user_id"))), {}
     except Exception:  # noqa: BLE001 — logged; the browse answers without them, and says so
@@ -156,7 +163,7 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
 
         service = get_unified_memory_service()
         ws_id = str(workspace_id)
-        limit = params.get("limit", 20)
+        limit = max(1, _bounded(params.get("limit"), BROWSE_DEFAULT, BROWSE_MAX))
         query = params.get("query")
 
         if query:
@@ -167,7 +174,8 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
             results = await service.get_all_memories(
                 workspace_id=ws_id, limit=limit,
             )
-        found = readable_by_person([m for m in (results or []) if isinstance(m, dict)], params.get(DRIVER))
+        # PRD-299 US-103: on a key's turn, what GET /api/memory gives a key; PRD-206 Q7: else the person's own
+        found = readable_by_person(readable_by_a_key(results or []), params.get(DRIVER))
         kept = owners_memories(found, agents_document_names(db, workspace_id))
         rules, unread = ([], {}) if query else await _asking_persons_rules(ws_id, params)
         rule_ids = {str(r.get("id")) for r in rules}

@@ -1,0 +1,119 @@
+"""PRD-299 US-102: the tools POST /api/v1/mcp lists for a server key.
+
+What a key may call is the offered actions its scopes open (``core.security.server_key_scopes.
+allowed_actions``), less any the registry cannot run here, and never an admin or super-admin action. A
+category its workspace is not shown (PRD-251B: Socials while it is off, an integration not connected, the
+modules' tools while no module is on) is not listed or found either, as Auto's own catalogue leaves it out.
+The list, in this fixed order:
+
+1. the promoted actions among them, each its own tool, by name;
+2. the route's own ``find_action`` (search what the key may call) and ``run_action`` (run one by name).
+
+With ``?tools=all`` every action the key may call is its own tool, in place of only the promoted ones.
+A key that may call nothing is listed nothing, the route's own two tools included.
+
+Each action's tool carries its registry name, description and parameters (``inputSchema``), and its
+registry level as hints: ``readOnlyHint`` for a read, ``destructiveHint`` for a destructive action. The
+list holds no time, no count and nothing per request, so the same key is answered the same bytes while
+its scopes and its workspace's switches stand.
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any, Dict, Iterable, List, Optional
+
+FIND_ACTION = "find_action"
+RUN_ACTION = "run_action"
+ROUTE_TOOLS = (FIND_ACTION, RUN_ACTION)
+LIST_ALL = "all"  # ?tools=all
+READ_LEVEL = "read"
+DESTRUCTIVE_LEVEL = "destructive"
+FIND_LIMIT_MAX = 25  # handlers_capabilities' own bound
+
+FIND_DESCRIPTION = (
+    "Search the actions this key may call, by what you want done. Answers each match's name, what it "
+    "does and its parameters; call it as its own tool, or with run_action."
+)
+RUN_DESCRIPTION = (
+    "Run one action this key may call, by its name, with its parameters. Use find_action to look one up."
+)
+
+
+def _registry() -> Any:
+    from modules.tools.discovery.action_registry import get_action_registry
+
+    return get_action_registry()
+
+
+def callable_actions(scopes: Iterable[str], hidden: Iterable[str] = ()) -> List[Any]:
+    """The registry's definitions of what these key scopes may call here, by name: offered, opened by a
+    scope, in no category the workspace is not shown (``hidden``), available on this server, and never
+    admin or super-admin."""
+    from core.security.server_key_scopes import allowed_actions
+    from modules.tools.discovery.action_registry import action_is_available
+    from modules.tools.discovery.hidden_categories import without_hidden
+
+    registry = _registry()
+    found = (registry.get(name) for name in sorted(allowed_actions(scopes)))
+    return [action for action in without_hidden((action for action in found if action is not None), hidden)
+            if action_is_available(action)
+            and not getattr(action, "admin_only", False) and not getattr(action, "super_admin_only", False)]
+
+
+def hints(levels: Iterable[str]) -> Dict[str, bool]:
+    """MCP tool annotations for a tool running actions of these registry levels."""
+    seen = {str(level or "").strip().lower() for level in levels}
+    return {"readOnlyHint": bool(seen) and seen == {READ_LEVEL}, "destructiveHint": DESTRUCTIVE_LEVEL in seen}
+
+
+def _input_schema(parameters: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The action's parameters as an MCP inputSchema: a copy, so no caller can change the registry's."""
+    schema = copy.deepcopy(parameters or {})
+    return {**schema, "type": "object", "properties": schema.get("properties") or {}}
+
+
+def action_tool(action: Any) -> Dict[str, Any]:
+    """One action as an MCP tool."""
+    return {
+        "name": action.name,
+        "description": action.description or "",
+        "inputSchema": _input_schema(action.parameters),
+        "annotations": hints((action.permission_level,)),
+    }
+
+
+def _route_tools(actions: List[Any]) -> List[Dict[str, Any]]:
+    names = [action.name for action in actions]
+    find = {
+        "name": FIND_ACTION,
+        "description": FIND_DESCRIPTION,
+        "inputSchema": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "What you want done, in a few words."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": FIND_LIMIT_MAX},
+        }, "required": ["query"]},
+        "annotations": hints((READ_LEVEL,)),
+    }
+    run = {
+        "name": RUN_ACTION,
+        "description": RUN_DESCRIPTION,
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": names, "description": "The action's name."},
+            "params": {"type": "object", "description": "The action's parameters."},
+        }, "required": ["action"]},
+        "annotations": hints(action.permission_level for action in actions),
+    }
+    return [find, run]
+
+
+def tools_for(scopes: Iterable[str], list_all: bool = False, hidden: Iterable[str] = ()) -> List[Dict[str, Any]]:
+    """The tools/list answer's tools for a key with these scopes, in the fixed order, in a workspace not
+    shown the ``hidden`` categories."""
+    actions = callable_actions(scopes, hidden)
+    if not actions:
+        return []
+    shown = actions if list_all else [action for action in actions if getattr(action, "promoted", False)]
+    return [action_tool(action) for action in shown] + _route_tools(actions)
+
+
+__all__ = ["FIND_ACTION", "LIST_ALL", "ROUTE_TOOLS", "RUN_ACTION", "action_tool", "callable_actions", "hints",
+           "tools_for"]

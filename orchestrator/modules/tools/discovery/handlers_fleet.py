@@ -66,13 +66,15 @@ def _work_phrase(entry: Dict[str, Any]) -> str:
         return "blocked"
     current = entry.get("current")
     if current:
+        # PRD-299: a server key's turn may read the work without its title (fleet_key_view).
+        doing = f"working: {current['title']}" if current.get("title") else "working"
         session = entry.get("session") or {}
         if session:
             # PRD-234 S3: a Claude Code session — say what the user's own claude is doing.
             tool = session.get("live_tool") or session.get("last_event") or "running"
             model = session.get("model") or "claude"
-            return f"working: {current['title']} — Claude Code session ({model}) · {tool}"
-        return f"working: {current['title']}"
+            return f"{doing} — Claude Code session ({model}) · {tool}"
+        return doing
     return "idle"
 
 
@@ -222,6 +224,8 @@ async def fleet_status(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
     """platform_fleet_status — a compact, one-call read of live floor state."""
+    from modules.tools.discovery.fleet_key_view import fleet_as_a_key_reads_it
+
     try:
         state = get_fleet_state(db, workspace_id)
     except Exception as e:  # noqa: BLE001 — a read tool degrades to an honest error
@@ -229,7 +233,7 @@ async def fleet_status(
         return {"success": False, "error": f"Failed to read fleet state: {str(e)[:300]}"}
 
     rendered = _render_fleet(
-        state,
+        fleet_as_a_key_reads_it(state),  # PRD-299 US-103: a server key's turn reads it under agents:read
         now=datetime.now(timezone.utc),
         stall_seconds=config.FLEET_STALL_SECONDS,
     )

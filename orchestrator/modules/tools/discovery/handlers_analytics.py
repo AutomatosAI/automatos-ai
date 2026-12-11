@@ -264,13 +264,16 @@ async def board_snapshot(db: Session, workspace_id: UUID, params: Dict[str, Any]
     a part that fails (a workspace with no scheduled-tasks table) leaves the
     session usable for the rest, Needs you included (F263, night 9b CI).
     """
-    from core.security.surface import keyed_turn
+    from core.auth.scopes import TASKS_READ
+    from core.security.surface import keyed_turn, visitor_view
 
     snapshot: Dict[str, Any] = {"success": True}
     # F155: a widget turn (tasks:read) gets where things stand: the counts and
     # each open or finished ticket's id, title and status. Never who is busiest,
-    # the owner's scheduled routines, or anyone's errors.
-    visitor = keyed_turn()
+    # the owner's scheduled routines, or anyone's errors. PRD-299 US-103: a server
+    # key holding tasks:read reads the board as its REST routes give it; the
+    # schedule is not the board's, so no key's turn reads it here.
+    visitor = visitor_view(TASKS_READ)
 
     summary = await board_summary(db, workspace_id, params)
     snapshot["counts"] = {
@@ -281,7 +284,7 @@ async def board_snapshot(db: Session, workspace_id: UUID, params: Dict[str, Any]
     snapshot["open_tasks"] = open_tasks
     snapshot["open_task_count"] = len(open_tasks)
     snapshot["recently_finished"] = _snapshot_part(db, "recent activity", _recently_finished, workspace_id)
-    if not visitor:
+    if not keyed_turn():
         snapshot["scheduled"] = _snapshot_part(db, "schedule", _scheduled, workspace_id)
     return snapshot
 
@@ -397,11 +400,13 @@ async def board_summary(db: Session, workspace_id: UUID, params: Dict[str, Any])
             for aid, count in sorted_agents
         ]
 
-    from core.security.surface import keyed_turn
+    from core.auth.scopes import TASKS_READ
+    from core.security.surface import visitor_view
 
-    if keyed_turn():
+    if visitor_view(TASKS_READ):
         # F155: a widget turn (tasks:read) gets the counts, never who is busiest
-        # or what failed and why.
+        # or what failed and why. PRD-299 US-103: a server key holding tasks:read
+        # reads both, as GET /api/v1/tasks gives it each card's agent and error.
         return {"success": True, "total_tasks": len(all_tasks), "by_status": by_status, "by_priority": by_priority}
     return {
         "success": True,

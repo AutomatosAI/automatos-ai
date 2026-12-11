@@ -1024,6 +1024,12 @@ class Config:
     # burst waits for a slot holding no pool connection; keep it well under the
     # pool (10 + 20), since each call can hold its own connection plus one more.
     SESSION_TOOL_CONCURRENCY: int = int(os.getenv("SESSION_TOOL_CONCURRENCY", "6"))
+    # PRD-299 US-101: POST /api/v1/mcp, Automatos over MCP for a server key holding mcp:connect.
+    # Off by default: off, the route answers 404. Not edition-gated.
+    MCP_SERVER_ENABLED: bool = os.getenv("MCP_SERVER_ENABLED", "false").strip().lower() in ("true", "1", "yes", "on")
+    # …and how many of its tool calls run at once in this process, through the same slots as
+    # SESSION_TOOL_CONCURRENCY (services/session_tool_slots.py), each setting its own pool.
+    MCP_SERVER_CONCURRENCY: int = int(os.getenv("MCP_SERVER_CONCURRENCY", "6"))
     # Ticket PR fields: a person's Approve merges the ticket's GitHub pull request (services/ticket_pr_merge.py).
     TICKET_APPROVE_MERGES_PR: bool = os.getenv("TICKET_APPROVE_MERGES_PR", "false").lower() == "true"
     TICKET_APPROVE_MERGES_PR_REPOS: str = os.getenv("TICKET_APPROVE_MERGES_PR_REPOS", "").strip()  # owner/repo,…; empty: none

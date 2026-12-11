@@ -1,5 +1,5 @@
 {
-  "route_count": 1157,
+  "route_count": 1158,
   "routes": [
     {
       "method": "GET",
@@ -3648,6 +3648,10 @@
     {
       "method": "POST",
       "path": "/api/v1/jobs/{job_id}/retry"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mcp"
     },
     {
       "method": "GET",

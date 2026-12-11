@@ -34,10 +34,10 @@ def next_run_note(db, playbook_id) -> str:
     return note(db, playbook_id)
 
 
-def _widget_turn() -> bool:
-    from core.security.surface import keyed_turn
+def _seen_as_a_visitor() -> bool:
+    from modules.tools.discovery.playbook_key_reads import seen_as_a_visitor
 
-    return keyed_turn()
+    return seen_as_a_visitor()
 
 
 def _playbook_visitor_view(playbook: Any) -> Dict[str, Any]:
@@ -71,7 +71,7 @@ async def list_playbooks(db: Session, workspace_id: UUID, params: Dict[str, Any]
         query = query.filter(WorkflowTemplate.status == status_filter)
 
     playbooks = query.order_by(WorkflowTemplate.id).all()
-    if _widget_turn():
+    if _seen_as_a_visitor():
         return {"success": True, "playbooks": [_playbook_visitor_view(r) for r in playbooks],
                 "count": len(playbooks)}
 
@@ -113,7 +113,7 @@ async def get_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     playbook = query.first()
     if not playbook:
         return {"success": False, "error": "Playbook not found"}
-    if _widget_turn():
+    if _seen_as_a_visitor():
         return {"success": True, "playbook": _playbook_visitor_view(playbook)}
 
     # Count executions
@@ -892,7 +892,7 @@ async def get_playbook_execution(db: Session, workspace_id: UUID, params: Dict[s
         )
         if not execution:
             return {"success": False, "error": f"Execution '{execution_id}' not found"}
-        if _widget_turn():
+        if _seen_as_a_visitor():
             return {"success": True, "execution": _execution_visitor_view(execution)}
 
         # The steps' results and the final output are added by gives_the_runs_results (F321).
@@ -921,7 +921,7 @@ async def get_playbook_execution(db: Session, workspace_id: UUID, params: Dict[s
             .limit(5)
             .all()
         )
-        if _widget_turn():
+        if _seen_as_a_visitor():
             return {"success": True, "executions": [_execution_visitor_view(e) for e in executions],
                     "count": len(executions)}
 

@@ -1,0 +1,158 @@
+"""PRD-299 US-103 (the board): a server key holding tasks:read reads its workspace's tickets over MCP.
+
+The rule: at least what GET /api/v1/tasks and GET /api/v1/tasks/{id} give the key, and nothing those
+routes hold back, nothing a team limits and nothing private to a person. Through POST /api/v1/mcp:
+
+- platform_get_task answers the ticket as the owner reads it (its brief, prompt, result, error and
+  agent), by its board number; never the card's Deliverable files (deliverables:read's, not
+  tasks:read's), never a send-back's people (a key drives no one), never the linked room;
+- platform_list_tasks answers the owner's rows, each with its number; another workspace's ticket is
+  never listed or read;
+- platform_board_summary and platform_board_snapshot answer the counts with the busiest agents and the
+  failed cards; never the owner's scheduled routines and never what waits for the owner (approvals and
+  questions are approvals:read's, a room's card is its asker's);
+- platform_wait_for_task is not offered: it holds the call for up to a minute and a half;
+- a widget turn holding tasks:read keeps the visitor's view.
+
+The patterns are tests/test_prd299_w1_mcp_route.py (the route, real keys) and
+tests/test_prd299_w1_server_key_surface.py (the board handlers on a key's turn).
+"""
+from __future__ import annotations
+
+import asyncio
+from uuid import UUID
+
+import pytest
+from sqlalchemy import text
+
+from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+from services.mcp_server.caller import UNKNOWN_TOOL
+from tests.helpers_prd299 import (
+    call_tool,
+    drop_workspace,
+    make_workspace,
+    mint_server_key,
+    route_client,
+    tool_json,
+    tool_text,
+)
+
+BOARD = ("mcp:connect", "tasks:read")
+PRIVATE = "£42k"
+OWNER_TASK_KEYS = {"title", "description", "raw_prompt", "status", "priority", "review_mode", "assigned_agent",
+                   "tags", "result", "error_message", "created_at", "started_at", "completed_at", "number"}
+
+
+@pytest.fixture(scope="module")
+def engine():  # conftest's new_session binds to it
+    from sqlalchemy import create_engine
+
+    from core.database.database import get_database_url
+
+    eng = create_engine(get_database_url(), pool_pre_ping=True)
+    yield eng
+    eng.dispose()
+
+
+def _seed(new_session, ws, title="Offer letter"):
+    """An agent and two tickets in ``ws``: #0007 done with its result, #0008 failed with its error."""
+    s = new_session()
+    agent = s.execute(text("INSERT INTO agents (name, agent_type, workspace_id, status) "
+                           "VALUES ('Recruiter', 'custom', CAST(:w AS uuid), 'active') RETURNING id"), {"w": ws}).scalar()
+    ids = {}
+    for seq, status, result, error in ((7, "done", f"Dear chef, {PRIVATE}", None),
+                                       (8, "failed", None, f"stopped at {PRIVATE}")):
+        ids[seq] = s.execute(text(
+            "INSERT INTO board_tasks (workspace_id, title, description, raw_prompt, status, priority, "
+            "assigned_agent_id, result, error_message, workspace_seq, created_by_type, created_by_id) "
+            "VALUES (CAST(:w AS uuid), :title, :d, :p, :status, 'high', :a, :r, :e, :seq, 'api_key', 'sdk:test') "
+            "RETURNING id"),
+            {"w": ws, "title": f"{title} {seq}", "d": f"Offer {PRIVATE}", "p": f"Write it at {PRIVATE}",
+             "status": status, "a": agent, "r": result, "e": error, "seq": seq}).scalar()
+    s.commit()
+    s.close()
+    return ids
+
+
+@pytest.fixture
+def board(new_session, monkeypatch):
+    ws, other = make_workspace(new_session, "prd299-tasks"), make_workspace(new_session, "prd299-tasks-other")
+    ids, elsewhere = _seed(new_session, ws), _seed(new_session, other, title="Elsewhere")
+    key = mint_server_key(new_session, ws, BOARD)
+    yield {"ws": ws, "ids": ids, "elsewhere": elsewhere, "key": key["key"], "client": route_client(monkeypatch)}
+    drop_workspace(new_session, ws)
+    drop_workspace(new_session, other)
+
+
+def _call(board, name, arguments=None):
+    reply = call_tool(board["client"], board["key"], name, arguments)
+    assert reply["isError"] is False, tool_text(reply)
+    return tool_json(reply)
+
+
+def test_a_key_reads_a_ticket_as_the_owner_does_by_its_number(board, monkeypatch):
+    from modules.tools.discovery import card_files
+
+    monkeypatch.setattr(card_files, "card_file_paths", lambda db, ws, card_id: ["sessions/7/offer.md"])
+    answer = _call(board, "platform_get_task", {"task_id": "#0007"})
+    task = answer["task"]
+    assert set(task) == OWNER_TASK_KEYS and task["number"] == "#0007"
+    assert (task["description"], task["raw_prompt"], task["result"]) == (
+        f"Offer {PRIVATE}", f"Write it at {PRIVATE}", f"Dear chef, {PRIVATE}")
+    assert task["assigned_agent"] == "Recruiter" and task["priority"] == "high"
+    assert card_files.FILES_KEY not in task and "linked_room_id" not in str(answer)
+    failed = _call(board, "run_action", {"action": "platform_get_task", "params": {"task_id": "#0008"}})["task"]
+    assert failed["error_message"] == f"stopped at {PRIVATE}"
+
+
+def test_a_key_lists_the_owners_rows_of_its_own_workspace_only(board):
+    listed = _call(board, "run_action", {"action": "platform_list_tasks", "params": {}})
+    rows = sorted(listed["tasks"], key=lambda row: row["number"])
+    assert [row["number"] for row in rows] == ["#0007", "#0008"] and listed["total"] == 2
+    assert rows[0]["description"] == f"Offer {PRIVATE}" and rows[1]["error_message"] == f"stopped at {PRIVATE}"
+    assert {row["assigned_agent"] for row in rows} == {"Recruiter"}
+    assert "Elsewhere" not in str(listed)
+    for ref in (board["elsewhere"][7], f"#{board['elsewhere'][7]:04d}"):
+        other = call_tool(board["client"], board["key"], "platform_get_task", {"task_id": ref})
+        assert "Elsewhere" not in tool_text(other)
+
+
+def test_a_key_reads_the_boards_counts_agents_and_failures_never_the_owners_lists(board):
+    summary = _call(board, "run_action", {"action": "platform_board_summary", "params": {}})
+    assert summary["total_tasks"] == 2 and summary["by_status"] == {"done": 1, "failed": 1}
+    assert summary["busiest_agents"] == [{"agent": "Recruiter", "task_count": 2}]
+    assert [card.get("error") for card in summary["failed_tasks"]] == [f"stopped at {PRIVATE}"]
+    snapshot = _call(board, "run_action", {"action": "platform_board_snapshot", "params": {}})
+    assert [row["number"] for row in snapshot["open_tasks"]] == ["#0008"]
+    assert snapshot["open_tasks"][0]["agent"] == "Recruiter" and "busiest_agents" in snapshot["counts"]
+    for answer in (summary, snapshot):
+        assert "waiting_for_you" not in answer and "scheduled" not in answer
+
+
+def test_waiting_on_a_ticket_is_not_offered(board):
+    by_name = call_tool(board["client"], board["key"], "platform_wait_for_task", {"task_id": "#0007"})
+    assert (by_name["isError"], tool_text(by_name)) == (True, UNKNOWN_TOOL)
+    via_run = call_tool(board["client"], board["key"], "run_action",
+                        {"action": "platform_wait_for_task", "params": {"task_id": "#0007"}})
+    assert (via_run["isError"], tool_text(via_run)) == (True, SERVER_KEY_REFUSAL)
+
+
+def test_a_widget_turn_with_tasks_read_keeps_the_visitors_view(new_session, board):
+    from core.security.surface import WIDGET, turn_surface
+    from modules.tools.discovery import board_task_list as board_list
+    from modules.tools.discovery import handlers_analytics as analytics
+    from modules.tools.discovery import handlers_board_tasks as tasks
+
+    s = new_session()
+    ws = UUID(board["ws"])
+    try:
+        with turn_surface(WIDGET, ("chat", "tasks:read")):
+            one = asyncio.run(tasks.get_board_task(s, ws, {"task_id": board["ids"][7]}))
+            listed = asyncio.run(board_list.list_board_tasks(s, ws, {}))
+            summary = asyncio.run(analytics.board_summary(s, ws, {}))
+    finally:
+        s.close()
+    assert set(one["task"]) == {"id", "title", "status", "created_at", "started_at", "completed_at"}
+    assert all("number" not in row and "description" not in row for row in listed["tasks"])
+    assert set(summary) == {"success", "total_tasks", "by_status", "by_priority"}
+    assert PRIVATE not in str((one, listed, summary))

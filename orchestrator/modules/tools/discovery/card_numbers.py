@@ -21,7 +21,7 @@ from __future__ import annotations
 import functools
 import logging
 import re
-from typing import Any, Awaitable, Callable, Dict, Iterable, List
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -43,6 +43,14 @@ def says_the_mission_cards(handler: Handler) -> Handler:
     return _numbering(handler, _mission_numbers)
 
 
+def reads_the_mission_cards(handler: Handler) -> Handler:
+    """A read of missions names each mission's card, and its steps', by number (a server key's only
+    with missions:read and tasks:read)."""
+    from core.auth.scopes import MISSIONS_READ
+
+    return _numbering(handler, _mission_numbers, reads=MISSIONS_READ)
+
+
 def says_the_run_card(handler: Handler) -> Handler:
     """Starting a playbook run makes its card now, and the answer names it by number."""
     return _numbering(handler, functools.partial(_run_numbers, make=True))
@@ -50,16 +58,35 @@ def says_the_run_card(handler: Handler) -> Handler:
 
 def names_the_run_cards(handler: Handler) -> Handler:
     """Looking a playbook run up names its card by number. It never makes one."""
-    return _numbering(handler, functools.partial(_run_numbers, make=False))
+    from core.auth.scopes import PLAYBOOKS_READ
+
+    return _numbering(handler, functools.partial(_run_numbers, make=False), reads=PLAYBOOKS_READ)
 
 
-def _numbering(handler: Handler, add: Numbering) -> Handler:
+def _unnumbered() -> bool:
+    """A key's turn is given no number (F155): a widget's, and a server key's that writes."""
+    from core.security.surface import keyed_turn
+
+    return keyed_turn()
+
+
+def _unnumbered_read(reads: str) -> bool:
+    """A read's numbers are the board's: a key's turn is given none, unless its server key holds the read's
+    own scope (``reads``) and tasks:read (PRD-299 US-103, as services.ticket_refs numbers a ticket for it).
+    A key without ``reads`` is shown the visitor's view, which stays as a widget is shown it."""
+    from core.auth.scopes import TASKS_READ
+    from core.security.surface import visitor_view
+
+    return visitor_view(reads) or visitor_view(TASKS_READ)
+
+
+def _numbering(handler: Handler, add: Numbering, reads: Optional[str] = None) -> Handler:
+    unnumbered = functools.partial(_unnumbered_read, reads) if reads else _unnumbered
+
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import keyed_turn
-
         result = await handler(db, workspace_id, params)
-        if keyed_turn() or not (isinstance(result, dict) and result.get("success")):
+        if unnumbered() or not (isinstance(result, dict) and result.get("success")):
             return result
         try:
             return add(db, workspace_id, result)
@@ -166,4 +193,4 @@ def _uuids(values: Iterable[Any]) -> List[UUID]:
     return found
 
 
-__all__ = ["names_the_run_cards", "says_the_mission_cards", "says_the_run_card"]
+__all__ = ["names_the_run_cards", "reads_the_mission_cards", "says_the_mission_cards", "says_the_run_card"]

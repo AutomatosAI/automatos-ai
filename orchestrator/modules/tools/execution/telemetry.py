@@ -63,6 +63,10 @@ ASKED_STATUS = "asked"
 # A failed result's own code (the tool-result convention, modules/tools/README.md
 # "Result shape"), cut to tool_execution_logs.error_code's String(100).
 ERROR_CODE_MAX_CHARS = 100
+# PRD-299 US-104: the caller_context keys a server key's call over MCP carries (services/mcp_server/runner.py),
+# and the name the row keeps the key under (router_decision->>'server_key').
+SERVER_KEY_CONTEXT = "server_key"
+SERVER_KEY_ACTION_CONTEXT = "server_key_action"
 
 
 def _coerce_user_id(db: Session, raw: Any) -> Optional[int]:
@@ -199,16 +203,25 @@ def _log_entry(
         error_message=result.get("error") if status == ERROR_STATUS else None,
         error_code=_error_code_of(result, status),
         execution_time_ms=execution_time_ms,
-        router_decision=_build_router_decision(
+        router_decision=_for_a_server_key(ctx, _build_router_decision(
             ctx,
             autonomous=result.get("autonomous") is True,
             approved_via_grant_id=result.get("approved_via_grant_id"),
             human_directed=result.get("human_directed") is True,
-        ),
+        )),
         intent_cluster_id=ctx.get("intent_cluster_id"),
         routing_source=ctx.get("routing_source"),
         telemetry_source=ctx.get("telemetry_source", "production"),
     )
+
+
+def _for_a_server_key(ctx: Dict[str, Any], decision: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """PRD-299 US-104: a server key's call over MCP is recorded as the key's: which key made it and the
+    action it ran (the row's own action_name is the dispatcher's). Any other call's ``decision``, unchanged."""
+    key = ctx.get(SERVER_KEY_CONTEXT)
+    if not key:
+        return decision
+    return {**(decision or {}), SERVER_KEY_CONTEXT: str(key), "action": str(ctx.get(SERVER_KEY_ACTION_CONTEXT) or "")}
 
 
 def _app_name_of(action_name: str) -> str:
@@ -409,11 +422,12 @@ def write_tool_gap(
                 pass
 
 
-def _on_a_visitors_turn() -> bool:
-    """Whether the current turn is a website widget visitor's. Imported here, not at module level."""
-    from core.security.surface import widget_turn
+def _on_a_keyed_turn() -> bool:
+    """Whether the turn is a website widget visitor's or a server key's call over MCP. Imported here, not
+    at module level."""
+    from core.security.surface import keyed_turn
 
-    return widget_turn()
+    return keyed_turn()
 
 
 def fire_tool_gap(
@@ -429,10 +443,16 @@ def fire_tool_gap(
 
     Same discipline as ``fire_telemetry``: schedules ``write_tool_gap`` on the
     running loop; owns its own session; silently skips off-loop. Never fails the
-    turn that recorded the gap. A website widget visitor's turn writes no gap row; that is checked here, before
-    the write is scheduled, because the turn's mark is a context variable the write would not carry.
+    turn that recorded the gap.
+
+    Nothing is written on a website widget visitor's turn or on a server key's turn
+    (PRD-299 US-104). A gap is a model hunting for a capability it was not given; a
+    key's call over MCP is no model's turn, and the words an outside caller sent with
+    a call are not kept as the workspace's gap. It is checked here, before the write
+    is scheduled, because the turn's mark is a context variable the write would not
+    carry.
     """
-    if _on_a_visitors_turn():
+    if _on_a_keyed_turn():
         return
     try:
         loop = asyncio.get_running_loop()

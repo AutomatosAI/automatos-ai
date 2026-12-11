@@ -176,6 +176,10 @@ OWN_AUTH_ROUTES = {
     # else, never a user. Not the shared hybrid dependency, and 404 unless
     # CLI_RUNTIME_ENABLED (local edition only).
     ("POST", "/api/v1/session-tools/mcp"),
+    # PRD-299 US-101 — Automatos over MCP for a product's backend. Its own credential: a
+    # server key holding mcp:connect (core/auth/server_key_gate.server_key_only), never a
+    # person and never the shared hybrid dependency; 404 unless MCP_SERVER_ENABLED.
+    ("POST", "/api/v1/mcp"),
 }
 
 # PRD-274 §5.1: the product's own routes that only read. The sweep above classifies mutating routes only,

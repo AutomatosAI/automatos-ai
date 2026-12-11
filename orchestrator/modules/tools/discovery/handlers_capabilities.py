@@ -10,7 +10,7 @@ through the enum/include_super_admin path instead).
 """
 
 import logging
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -90,9 +90,13 @@ def _for_this_turn(eligible: List[Any]) -> List[Any]:
     return [a for a in eligible if a.name in granted]
 
 
-async def _ranked_matches(query: str, limit: int, eligible: List[Any], hidden: Any) -> Tuple[List[Any], str]:
+async def _ranked_matches(query: str, limit: int, eligible: List[Any], hidden: Any,
+                          pool: Optional[int] = None) -> Tuple[List[Any], str]:
     """Semantic ranking first; the keyword fallback when the ranker cannot answer (an embed
-    time-out, an empty index), so discovery never comes back empty-handed for that."""
+    time-out, an empty index), so discovery never comes back empty-handed for that. ``pool`` is how
+    far down the ranking to read before the cut to ``limit`` (default: ``limit``): a caller whose
+    ``eligible`` is a small part of the catalogue reads all of it, so its own actions are not cut
+    off behind ones it may not call."""
     from modules.tools.discovery.hidden_categories import exclude_kwargs
 
     by_name = {a.name: a for a in eligible}
@@ -102,13 +106,13 @@ async def _ranked_matches(query: str, limit: int, eligible: List[Any], hidden: A
 
         ranked = await get_action_semantic_index().rank_actions(
             query=query,
-            top_k=limit,
+            top_k=pool or limit,
             exclude_admin=True,
             exclude_promoted=False,  # discovery spans the WHOLE catalog
             include_super_admin=False,
             **exclude_kwargs(hidden),
         )
-        matched = [by_name[n] for n, _ in ranked if n in by_name]
+        matched = [by_name[n] for n, _ in ranked if n in by_name][:limit]
     except Exception:
         logger.warning("find_tools: semantic ranking failed — keyword fallback", exc_info=True)
     if matched:
@@ -130,13 +134,39 @@ def _match_row(action: Any, include_params: bool) -> Dict[str, Any]:
     return row
 
 
+async def _search(query: str, params: Dict[str, Any], eligible: List[Any], hidden: Any,
+                  pool: Optional[int] = None) -> Dict[str, Any]:
+    """The search find_tools runs over ``eligible``: its matches, ranked, and how they were ranked."""
+    matched, ranker = await _ranked_matches(query, _find_limit(params), eligible, hidden, pool)
+    include_params = params.get("include_params", True) is not False
+    return {
+        "success": True,
+        "query": query,
+        "ranker": ranker,
+        "matches": [_match_row(action, include_params) for action in matched],
+        "catalog_size": len(eligible),
+    }
+
+
+async def find_among(params: Dict[str, Any], names: FrozenSet[str], hidden: Any) -> Dict[str, Any]:
+    """PRD-299: find_tools' own search, over the discoverable actions ``names`` holds alone (a server key's
+    find_action, over what its scopes open). Never an admin or super-admin action, as find_tools."""
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"success": False, "error": "query parameter is required"}
+    from modules.tools.discovery.action_registry import get_action_registry
+
+    eligible = [a for a in _discoverable(hidden) if a.name in names]
+    if not eligible:  # nothing this caller may call: nothing is ranked, so no query is embedded for it
+        return {"success": True, "query": query, "ranker": "keyword", "matches": [], "catalog_size": 0}
+    return await _search(query, params, eligible, hidden, pool=len(get_action_registry().get_all()))
+
+
 async def find_tools(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Search the full platform action catalog by natural-language intent."""
     query = str(params.get("query") or "").strip()
     if not query:
         return {"success": False, "error": "query parameter is required"}
-    limit = _find_limit(params)
-    include_params = params.get("include_params", True) is not False
 
     from modules.tools.discovery.hidden_categories import hidden_categories_for_workspace
 
@@ -144,13 +174,8 @@ async def find_tools(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
     # off for the workspace) is not discoverable either; the handlers' own refusal stays.
     hidden = hidden_categories_for_workspace(workspace_id, db)
     eligible = _for_this_turn(_discoverable(hidden))
-    matched, ranker = await _ranked_matches(query, limit, eligible, hidden)
     return {
-        "success": True,
-        "query": query,
-        "ranker": ranker,
-        "matches": [_match_row(action, include_params) for action in matched],
-        "catalog_size": len(eligible),
+        **await _search(query, params, eligible, hidden),
         "note": (
             "Call any match via platform_execute with its 'action' name and "
             "required params. Nothing relevant? Rephrase the query — the "

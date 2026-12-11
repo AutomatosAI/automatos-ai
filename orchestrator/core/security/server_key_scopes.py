@@ -7,11 +7,10 @@ core.security.widget_scopes: the tool executor refuses, on the resolved action
 (platform_execute's inner action included), anything this module does not
 allow, before the policy gate and before any handler runs.
 
-Nothing is offered yet. ``ACTION_SCOPES`` maps an action's name to the one
-scope that grants it, and it is empty, so every call on a server key's turn is
-refused. The list of offered actions, each with its scope, arrives with the
-route (PRD-299 section 5.7); that change supplies the mapping and nothing else
-here needs to change.
+``ACTION_SCOPES`` maps each offered action's name to the one scope that grants
+it: ``core.security.server_key_actions.OFFERED``, each with its ``SCOPE_OF``
+scope. An action not offered is refused on every server key's turn, whatever
+the key holds. This module imports nothing from the app but that list.
 """
 from __future__ import annotations
 
@@ -19,11 +18,13 @@ import logging
 from types import MappingProxyType
 from typing import Any, Callable, Dict, FrozenSet, Iterable, Mapping, Optional
 
+from core.security.server_key_actions import OFFERED, SCOPE_OF
+
 logger = logging.getLogger(__name__)
 
 SERVER_KEY_REFUSAL = "That action isn't available to this key."
 
-ACTION_SCOPES: Mapping[str, str] = MappingProxyType({})
+ACTION_SCOPES: Mapping[str, str] = MappingProxyType({name: SCOPE_OF[name] for name in sorted(OFFERED)})
 
 
 def allowed_actions(scopes: Iterable[str]) -> FrozenSet[str]:
