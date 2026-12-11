@@ -46,7 +46,6 @@ from modules.tools.discovery.actions_social_campaigns import register_social_cam
 from modules.tools.discovery.actions_social_plans import register_social_plan_actions
 from modules.tools.discovery.actions_social_post_tools import register_social_post_tool_actions
 from modules.tools.discovery.actions_teams import register_teams_actions
-from modules.tools.discovery.actions_template_deletes import register_template_delete_actions
 from modules.tools.discovery.actions_theme_settings import register_theme_settings_actions
 from modules.tools.discovery.actions_widget_marketplace import register_widget_marketplace_actions
 
@@ -63,7 +62,6 @@ def _register_first_half(registry: ActionRegistry) -> None:
     register_graph_search_actions(registry)
     register_graph_writes_actions(registry)
     register_deliverable_write_actions(registry)
-    register_template_delete_actions(registry)
     register_document_reprocess_all_actions(registry)
     register_document_generate_actions(registry)
     register_marketplace_items_actions(registry)

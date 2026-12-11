@@ -51,7 +51,6 @@ ROUTE_SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_delete_deliverable": "deliverables:write",
     # documents:write
     "platform_add_deliverable_to_knowledge": "documents:write",
-    "platform_delete_template": "documents:write",
     "platform_generate_document": "documents:write",
     "platform_remove_deliverable_from_knowledge": "documents:write",
     "platform_reprocess_all_documents": "documents:write",

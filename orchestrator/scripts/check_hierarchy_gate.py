@@ -228,9 +228,6 @@ ALLOW_LIST: Set[str] = {
     # Destructive, and a person confirms every call on every turn; it deletes one ticket of the workspace and
     # refuses a Mission's card and a ticket in progress on a key's turn
     "platform_delete_task",
-    # A person confirms every call; REST DELETE documents templates is an editor's, and a template is the
-    # workspace's, not an agent's or a ticket's
-    "platform_delete_template",
     # A key (waits for a person), or a person's chat whose person holds knowledge:delete (end_user_callers); it
     # erases one end user of the workspace (their namespace, chats and consent row) and names no agent or ticket
     "platform_erase_end_user",

@@ -125,7 +125,6 @@ RULE_HOMES: Mapping[str, str] = {
     "platform_delete_social_post": "modules.tools.discovery.social_post_tool_key_rules",
     "platform_delete_social_topic": "modules.tools.discovery.social_topic_key_writes",
     "platform_delete_task": "modules.tools.discovery.key_ticket_deletes",
-    "platform_delete_template": "modules.tools.discovery.template_key_deletes",
     "platform_erase_end_user": "modules.tools.discovery.end_user_key_writes",
     "platform_generate_document": "modules.tools.discovery.document_generate_key_view",
     "platform_import_knowledge_graph": "modules.tools.discovery.graph_key_writes",

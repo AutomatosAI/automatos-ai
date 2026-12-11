@@ -807,7 +807,7 @@
     {"match": "DELETE /api/code-graph/projects/{project_id}", "action": "platform_codegraph_delete_project"},
     {"match": "DELETE /api/deliverables/{deliverable_id}", "action": "platform_delete_deliverable"},
     {"match": "DELETE /api/deliverables/{deliverable_id}/knowledge", "action": "platform_remove_deliverable_from_knowledge"},
-    {"match": "DELETE /api/documents/templates/{template_id}", "action": "platform_delete_template"},
+    {"match": "DELETE /api/documents/templates/{template_id}", "reason": "a-person-only"},
     {"match": "DELETE /api/knowledge/graph", "action": "platform_delete_knowledge_graph"},
     {"match": "DELETE /api/memory/end-users/{end_user_id}", "action": "platform_erase_end_user"},
     {"match": "DELETE /api/memory/end-users/{end_user_id}/memories/{memory_id}", "action": "platform_delete_end_user_memory"},

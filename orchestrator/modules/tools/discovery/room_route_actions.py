@@ -67,7 +67,7 @@ ROUTE_KEPT_FOR_LATER: FrozenSet[str] = frozenset({
     "platform_cancel_playbook_execution", "platform_create_persona", "platform_create_site",
     "platform_create_social_campaign", "platform_delete_knowledge_graph", "platform_delete_mission",
     "platform_delete_persona", "platform_delete_social_plan", "platform_delete_social_topic",
-    "platform_delete_task", "platform_delete_template", "platform_import_knowledge_graph",
+    "platform_delete_task", "platform_import_knowledge_graph",
     "platform_install_marketplace_playbook", "platform_move_social_plan_slot",
     "platform_save_mission_as_playbook", "platform_set_agent_model_config", "platform_set_agent_persona",
     "platform_set_agent_plugins", "platform_set_social_post_photo", "platform_submit_marketplace_agent",

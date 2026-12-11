@@ -114,8 +114,8 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
     DOCUMENTS_WRITE: ScopeWords(
         "Documents: Write",
         "Upload, change and delete knowledge documents and templates, and write or generate a Deliverable. Adding "
-        "a Deliverable to knowledge, taking one out, deleting a template, reprocessing every document and "
-        "generating a social image or video each wait for a person's approval.", True),
+        "a Deliverable to knowledge, taking one out, reprocessing every document and generating a social image or "
+        "video each wait for a person's approval.", True),
     "data:query": ScopeWords("Data: Query", "Query the workspace's connected databases.", False),
     "data:execute": ScopeWords("Data: Execute", NOT_CHECKED_FOR_A_KEY, True),
     AGENTS_READ: ScopeWords(
