@@ -39,7 +39,7 @@ from core.utils.background_tasks import on_the_event_loop
 from core.models import Agent
 from core.models.core import PLAYBOOK_DOCUMENT_STEP, RecipeExecution, WorkflowTemplate as WorkflowRecipe
 from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS, GatedRun, answer_for_owner_check, error_handling_of, latest_per_step
-from core.security.surface import origin_surface, widget_scopes, widget_turn
+from core.security.surface import keyed_turn, origin_surface, widget_scopes, widget_turn
 from core.security.widget_scopes import widget_tool_surface
 from core.services.playbook_scratchpad import answer_for_next_step
 from core.services.playbook_step_refs import resolve_step_references, step_values
@@ -391,7 +391,7 @@ async def _execute_step(
 
     from services.cli_ticket_lane import RECIPE_SOURCE_TYPE, is_cli_agent, run_cli_ticket_and_wait
     if is_cli_agent(db, agent.id):
-        if widget_turn():
+        if keyed_turn():
             return {"status": "error", "error": WIDGET_SESSION_REFUSAL,
                     "execution": {"tokens_used": 0, "tool_calls": [], "messages": []}}
         import uuid as _uuid
@@ -477,7 +477,7 @@ async def _execute_step(
     lookup_agent_id = agent.id
     lookup_prompt = prompt_for_hints or clean_prompt
     _composio_enabled = composio_allowed()
-    if not widget_turn() and _composio_enabled:
+    if not keyed_turn() and _composio_enabled:
         try:
             composio_result = await composio_lookup(
                 lambda session: ComposioToolService(session).get_tools_for_step(
@@ -500,7 +500,7 @@ async def _execute_step(
             f"[recipe_step] SDK search: strategy={composio_result.strategy} "
             f"actions={len(composio_result.action_set)} search_ms={composio_result.search_ms}"
         )
-    elif not widget_turn() and _composio_enabled and not composio_timed_out:
+    elif not keyed_turn() and _composio_enabled and not composio_timed_out:
         # Fallback: existing hint service with composio_execute mega-tool
         if composio_result:
             composio_result.strategy = "hint_fallback"
@@ -1333,7 +1333,7 @@ async def _execute_recipe_inner(
         # --- Pre-execution: load Mem0 memories ---
         # F155: none for a run a widget turn started — they are the owner's runs.
         recipe_memories = None
-        if not widget_turn():
+        if not keyed_turn():
             try:
                 from core.services.playbook_memory_service import PlaybookMemoryService
                 memory_svc = PlaybookMemoryService(db=db)
@@ -2079,7 +2079,7 @@ async def _execute_recipe_inner(
         # would recall it.
         post_exec_config = recipe.execution_config or {}
         learning_result = None
-        remembered = not widget_turn()
+        remembered = not keyed_turn()
         if remembered and (post_exec_config.get('auto_learning') or post_exec_config.get('auto_learn', False)):
             try:
                 from core.services.playbook_learning_service import PlaybookLearningService

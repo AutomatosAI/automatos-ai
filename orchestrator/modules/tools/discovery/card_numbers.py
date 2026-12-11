@@ -56,10 +56,10 @@ def names_the_run_cards(handler: Handler) -> Handler:
 def _numbering(handler: Handler, add: Numbering) -> Handler:
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
 
         result = await handler(db, workspace_id, params)
-        if widget_turn() or not (isinstance(result, dict) and result.get("success")):
+        if keyed_turn() or not (isinstance(result, dict) and result.get("success")):
             return result
         try:
             return add(db, workspace_id, result)

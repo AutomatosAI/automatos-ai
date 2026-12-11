@@ -236,9 +236,9 @@ class OnboardingSection(BaseSection):
     max_tokens: Optional[int] = 800
 
     async def render(self, ctx: SectionContext) -> str:
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
 
-        if widget_turn():
+        if keyed_turn():
             # F155: onboarding is the owner's; a widget visitor is never onboarded.
             return ""
         try:

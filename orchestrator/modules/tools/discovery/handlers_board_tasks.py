@@ -298,9 +298,9 @@ def task_visitor_view(task: Any) -> Dict[str, Any]:
 
 
 def _widget_turn() -> bool:
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    return widget_turn()
+    return keyed_turn()
 
 
 def _agent_name_for(db: Session, agent_id: Optional[int]) -> Optional[str]:

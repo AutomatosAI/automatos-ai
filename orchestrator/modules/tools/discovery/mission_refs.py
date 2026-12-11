@@ -81,10 +81,10 @@ def takes_card_numbers(does: str) -> Callable[[Handler], Handler]:
 
         @functools.wraps(handler)
         async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-            from core.security.surface import widget_turn
+            from core.security.surface import keyed_turn
 
             said = (params or {}).get("mission_id")
-            if said in (None, "") or db is None or is_uuid(said) or widget_turn():
+            if said in (None, "") or db is None or is_uuid(said) or keyed_turn():
                 return await handler(db, workspace_id, params)  # no session: the handler's own check refuses
             card, refusal = card_named(db, workspace_id, said)
             named = on_its_mission(db, card, action, does) if card is not None else OnItsMission(None, refusal=refusal)

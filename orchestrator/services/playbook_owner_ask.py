@@ -341,11 +341,11 @@ async def stop_for_owner(db: Session, *, execution: Any, recipe: Any, step_order
     started never reaches the owner's Questions) or when nothing of the stop was
     saved; the caller then fails the run as before. ``inputs`` names the inputs
     the run stopped for (F182), which the answer's rerun is given."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
     from modules.tools.discovery.handlers_asks import stage_question
     from services.cli_host_service import MAX_ASK_QUESTION_KEPT
 
-    if widget_turn():
+    if keyed_turn():
         return False
     question = ask["question"].strip()
     if len(question) > MAX_ASK_QUESTION_KEPT:

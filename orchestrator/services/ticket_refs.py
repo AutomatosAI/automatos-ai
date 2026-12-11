@@ -151,9 +151,9 @@ def _with_numbers(db: Session, workspace_id: Any, result: Any) -> Any:
     """``result`` with each ticket's number beside its id (a new dict). Never on a
     public widget turn (F155): a visitor sees a ticket's status, and a number
     would say how many tickets the business has."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if not isinstance(result, dict) or widget_turn():
+    if not isinstance(result, dict) or keyed_turn():
         return result
     ids = _ticket_ids(result)
     if not ids:

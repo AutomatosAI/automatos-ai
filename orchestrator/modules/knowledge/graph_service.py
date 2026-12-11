@@ -177,9 +177,9 @@ def team_filtered_view(graph: nx.Graph, agent_team: Optional[str]) -> nx.Graph:
     nodes and all edges touching them. PRD-289 §5.6: in a room's turn, whatever
     the team, the view a room may read (``modules.knowledge.room_graph``).
     """
-    from core.security.room_turn import in_a_room_turn
+    from core.security.surface import reads_only_the_shared
 
-    if in_a_room_turn():
+    if reads_only_the_shared():
         from modules.knowledge.room_graph import room_view
 
         return room_view(graph)

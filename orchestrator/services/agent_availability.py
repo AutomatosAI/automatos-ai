@@ -109,10 +109,10 @@ def says_who_can_run(handler: Callable[..., Awaitable[Dict[str, Any]]]) -> Calla
     model however long the team (F362). Never on a public widget turn."""
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
 
         result = await handler(db, workspace_id, params)
-        if not isinstance(result, dict) or not result.get("success") or widget_turn():
+        if not isinstance(result, dict) or not result.get("success") or keyed_turn():
             return result
         agents, agent = result.get("agents"), result.get("agent")
         if isinstance(agents, list) and agents:
