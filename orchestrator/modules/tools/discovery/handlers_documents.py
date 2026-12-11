@@ -17,6 +17,7 @@ from modules.tools.discovery.document_key_writes import (  # PRD-299 Wave 2: a s
     uploader,
     what_a_key_is_told,
 )
+from modules.tools.discovery.brand_kit_references import STYLE_REFERENCES, style_references
 from modules.tools.discovery.read_document_lookup import reads_exactly_the_named_document
 from modules.tools.discovery.search_passages_log import passages_logged
 from modules.tools.execution.shown_reads import document_link, shows_the_owner
@@ -76,6 +77,8 @@ async def get_brand_kit_tool(db: Session, workspace_id: UUID, params: Dict[str, 
         # PRD-251B (US-B303): the style profile read from the kit's references; every image
         # and footage prompt an agent writes follows it. Empty while there is none.
         "style_profile": style_prompt(workspace.settings),
+        # PRD-299 W4: the references, the profile read from them and send_liked, as GET .../references answers.
+        STYLE_REFERENCES: style_references(workspace.settings),
     }
 
 
@@ -130,25 +133,18 @@ def _like_text(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """F138 (night 4): ``search`` was ignored and only the newest page came back,
-    so Auto said a document "might have been deleted" after reading the newest
-    20 (B6, B71). ``search`` now filters by name or description, ``offset``
-    pages, and ``total`` says how many match."""
+def _listed_query(db: Session, workspace_id: UUID, params: Dict[str, Any], one: Optional[int]) -> Any:
+    """The documents ``platform_list_documents`` lists: the caller's reach, then ``search``, then ``one``."""
     from sqlalchemy import or_, text
 
     from core.models import Document
-
-    limit = min(max(_whole_number(params.get("limit"), 50), 1), 200)
-    offset = max(_whole_number(params.get("offset"), 0), 0)
+    from core.security.surface import widget_team
     from services.document_key_access import reachable_by
 
     # PRD-289 §5.6: a room's turn lists only what no team limits and no person keeps.
     query = reachable_by(db.query(Document).filter(Document.workspace_id == workspace_id), None)
     # F155: a widget turn lists only its key's team's documents and those
     # shared with every team (the PRD-124 rule of TEAM_FILTER_CLAUSE).
-    from core.security.surface import widget_team
-
     lock = widget_team()
     if lock:
         query = query.filter(text("(documents.team_access = '{}' OR :team = ANY(documents.team_access))")
@@ -161,10 +157,29 @@ async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
             Document.original_filename.ilike(pattern, escape="\\"),
             Document.description.ilike(pattern, escape="\\"),
         ))
+    # PRD-299 W4: one document by id, found only after the caller's reach (another answers as none).
+    return query.filter(Document.id == one) if one is not None else query
+
+
+async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """F138 (night 4): ``search`` was ignored and only the newest page came back,
+    so Auto said a document "might have been deleted" after reading the newest
+    20 (B6, B71). ``search`` now filters by name or description, ``offset``
+    pages, and ``total`` says how many match. PRD-299 W4: ``document_id`` lists that
+    one document, with what deleting it would remove (``document_one``)."""
+    from core.models import Document
+    from modules.tools.discovery.document_one import document_number, with_delete_impact
+
+    one = document_number(params.get("document_id"))
+    if one is False:
+        return {"success": False, "error": "document_id must be a whole number"}
+    limit = min(max(_whole_number(params.get("limit"), 50), 1), 200)
+    offset = max(_whole_number(params.get("offset"), 0), 0)
+    query = _listed_query(db, workspace_id, params, one)
     total = query.count()
     docs = query.order_by(Document.upload_date.desc(), Document.id.desc()).offset(offset).limit(limit).all()
 
-    return {
+    listed = {
         "success": True,
         "documents": [
             {
@@ -182,6 +197,7 @@ async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
         "total": total,
         "offset": offset,
     }
+    return with_delete_impact(db, docs, one, listed)
 
 
 async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
