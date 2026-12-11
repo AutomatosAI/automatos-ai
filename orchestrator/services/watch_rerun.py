@@ -158,6 +158,7 @@ def create_rerun_execution(
     *,
     step_overrides: Optional[Dict[str, Dict[str, str]]] = None,
     triggered_by: str = TRIGGERED_BY_HUMAN,
+    run_mark: Optional[Dict[str, Any]] = None,
 ) -> RecipeExecution:
     """Stage the copied execution row (flush only -- caller owns commit).
 
@@ -165,7 +166,8 @@ def create_rerun_execution(
     ``step_overrides`` live in ``execution_metadata`` for the executor's
     run-start merge -- the recipe row is untouched. F155: a rerun of a run a
     widget turn started is one too (its input is still the visitor's); PRD-299:
-    a copy of a run a server key started carries the key's mark.
+    a copy of a run a server key started carries the key's mark, and so does a
+    rerun a server key asked for (``run_mark``, PRD-299 wave 4).
     """
     from core.security.surface import origin_of
     from services.watch_key_work import key_mark_of
@@ -176,6 +178,7 @@ def create_rerun_execution(
         "rerun_of": original.execution_id,
         **origin_of(original.execution_metadata),
         **key_mark_of(original),  # PRD-299: a copy of a key's run stays the key's, so its Watch still asks
+        **dict(run_mark or {}),  # PRD-299 W4: a rerun a server key asked for is the key's
     }
     if step_overrides:
         metadata["step_overrides"] = step_overrides
@@ -201,15 +204,18 @@ def launch_execution(execution: RecipeExecution) -> None:
     """Fire the execution through the consolidated PlaybookEngine seam
     (PRD-142 W3-S12: every backend launch site goes through the engine).
     The row MUST be committed before this call (the task opens its own
-    session)."""
+    session). PRD-299 W4: a launch on a server key's turn runs as the
+    workspace's own (``as_the_workspaces_own``); every other turn as before."""
+    from core.security.surface import as_the_workspaces_own
     from services.playbook_engine import get_playbook_engine
 
-    get_playbook_engine().launch(
-        recipe_execution_id=execution.execution_id,
-        recipe_id=execution.recipe_id,
-        workspace_id=UUID(str(execution.workspace_id)),
-        input_data=execution.input_data or {},
-    )
+    with as_the_workspaces_own():
+        get_playbook_engine().launch(
+            recipe_execution_id=execution.execution_id,
+            recipe_id=execution.recipe_id,
+            workspace_id=UUID(str(execution.workspace_id)),
+            input_data=execution.input_data or {},
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -267,6 +273,7 @@ async def request_rerun(
     triggered_by: str = TRIGGERED_BY_HUMAN,
     watch=None,
     override_auto_approve: bool = False,
+    run_mark: Optional[Dict[str, Any]] = None,
 ) -> RerunOutcome:
     """Rerun an execution through the approval policy.
 
@@ -274,7 +281,9 @@ async def request_rerun(
     follows the new execution (lineage repoint -- same watch, one verdict).
     Ask path: stages a PENDING ``SUBJECT_PLAYBOOK_RUN`` grant with the rerun
     spec in details, parks the watch in ``awaiting_approval``, fires the
-    ``approval_pending`` notification. Caller commits.
+    ``approval_pending`` notification. Caller commits. ``run_mark`` (PRD-299
+    W4: the server key that asked) goes on the new run's metadata, and on the
+    grant's spec so the run a person's yes makes carries it too.
     """
     # F155: a rerun of a run a widget turn started is decided as the widget's
     # (never autonomous): its input is still the visitor's.
@@ -297,6 +306,7 @@ async def request_rerun(
             original,
             step_overrides=step_overrides,
             triggered_by=triggered_by,
+            run_mark=run_mark,
         )
         if watch is not None:
             _follow_watch(db, watch, execution, step_overrides, triggered_by)
@@ -360,6 +370,7 @@ async def request_rerun(
             "step_overrides": step_overrides,
             "triggered_by": triggered_by,
             "attempt_count": (original.attempt_count or 1) + 1,
+            **({"run_mark": dict(run_mark)} if run_mark else {}),
         },
     }
     db.flush()
@@ -540,6 +551,7 @@ async def _resume_rerun(db: Session, grant, details: Dict[str, Any]) -> Dict[str
         original,
         step_overrides=spec.get("step_overrides"),
         triggered_by=spec.get("triggered_by") or TRIGGERED_BY_WATCH,
+        run_mark=spec.get("run_mark") if isinstance(spec.get("run_mark"), dict) else None,
     )
 
     if watch is not None:

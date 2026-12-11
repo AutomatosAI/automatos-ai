@@ -33,9 +33,7 @@ from core.auth.server_key_gate import require_workspace_permission_or_server_key
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from api.playbook_address import edits_it_by_number_too, playbook_at, run_of
-from api.playbook_run_start import (
-    refuse_if_it_cannot_run, run_started, runnable_playbook, start_run_row, wait_request,
-)
+from api.playbook_run_start import run_started, runnable_playbook, start_run_row, wait_request
 from services import webhook_dedup
 from config import config
 
@@ -896,49 +894,12 @@ async def rerun_recipe_execution(
     with a step that has no agent is refused before anything changes (F270).
     """
     try:
-        from services.watch_rerun import TRIGGERED_BY_HUMAN, request_rerun, validate_step_overrides
+        from api.playbook_run_start import start_rerun
+        from services.watch_rerun import TRIGGERED_BY_HUMAN
 
-        recipe = playbook_at(db, ctx.workspace_id, recipe_id)
-        original = run_of(db, recipe, execution_id)
-        refuse_if_it_cannot_run(recipe)
-
-        step_overrides, err = validate_step_overrides(recipe, body.get("step_overrides"))
-        if err:
-            raise HTTPException(status_code=422, detail=err)
-
-        # Same admission guard as a fresh execute.
-        from services.concurrency_guard import check_concurrency
-        concurrency = await check_concurrency(ctx.workspace_id, db)
-        if not concurrency.allowed:
-            raise HTTPException(
-                status_code=429,
-                detail={
-                    "error": "concurrency_limit",
-                    "detail": concurrency.refusal,
-                    "limits": concurrency.limits,
-                },
-            )
-
-        # A live watch on the original execution follows the rerun.
-        from services.watch_service import WatchService
-        watch = WatchService.find_live_watch(
-            db,
-            workspace_id=ctx.workspace_id,
-            target_type="playbook_execution",
-            target_id=original.execution_id,
-        )
-
-        outcome = await request_rerun(
-            db,
-            workspace_id=ctx.workspace_id,
-            recipe=recipe,
-            original=original,
-            step_overrides=step_overrides,
-            triggered_by=TRIGGERED_BY_HUMAN,
-            watch=watch,
-        )
-        db.commit()  # ask-path rows (grant / watch park) are flush-only
-        return _rerun_reply(outcome, original.execution_id, recipe_id, step_overrides)
+        rerun = await start_rerun(db, ctx.workspace_id, recipe_id, execution_id, body.get("step_overrides"),
+                                  triggered_by=TRIGGERED_BY_HUMAN)
+        return _rerun_reply(rerun.outcome, rerun.original.execution_id, recipe_id, rerun.step_overrides)
 
     except HTTPException:
         raise

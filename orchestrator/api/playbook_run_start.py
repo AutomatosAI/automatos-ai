@@ -18,13 +18,13 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, NamedTuple, Optional
 from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from api.playbook_address import playbook_at
+from api.playbook_address import playbook_at, run_of
 from core.models.core import RecipeExecution, WorkflowTemplate
 from services.playbook_run_refusal import run_refusal
 from services.playbook_wait import WAIT_FOR_ME
@@ -117,6 +117,50 @@ def _make_its_card(db: Session, playbook: Any, execution: Any) -> None:
     except Exception:  # noqa: BLE001 — the run still starts, and makes its card itself
         db.rollback()
         logger.exception("[playbook-run] the card of run %s was not made at its start", execution.execution_id)
+
+
+class Rerun(NamedTuple):
+    """A rerun asked for: the policy's outcome, the run it repeats and the overrides it carries."""
+
+    outcome: Any
+    original: Any
+    step_overrides: Optional[Dict[str, Any]]
+
+
+async def _admitted(db: Session, workspace_id: Any) -> None:
+    """A 429 carrying the guard's own refusal when the workspace is at its limit of runs, as a fresh run is."""
+    from services.concurrency_guard import check_concurrency
+
+    concurrency = await check_concurrency(workspace_id, db)
+    if not concurrency.allowed:
+        raise HTTPException(status_code=429, detail={"error": "concurrency_limit", "detail": concurrency.refusal,
+                                                     "limits": concurrency.limits})
+
+
+async def start_rerun(db: Session, workspace_id: Any, recipe_address: str, execution_address: str,
+                      raw_overrides: Any, *, triggered_by: str,
+                      run_mark: Optional[Dict[str, Any]] = None) -> Rerun:
+    """Rerun a prior run through the workspace's approval policy (``services.watch_rerun.request_rerun``): the
+    Playbook and the run by id or by number (F277), refused before anything changes when a step has no agent
+    (F270), the overrides checked, the workspace's limit of runs kept, a live watch on the original followed.
+    Raises the route's HTTPException; commits the ask path's rows."""
+    from services.watch_rerun import request_rerun, validate_step_overrides
+    from services.watch_service import WatchService
+
+    recipe = playbook_at(db, workspace_id, recipe_address)
+    original = run_of(db, recipe, execution_address)
+    refuse_if_it_cannot_run(recipe)
+    step_overrides, err = validate_step_overrides(recipe, raw_overrides)
+    if err:
+        raise HTTPException(status_code=422, detail=err)
+    await _admitted(db, workspace_id)
+    watch = WatchService.find_live_watch(db, workspace_id=workspace_id, target_type="playbook_execution",
+                                         target_id=original.execution_id)
+    outcome = await request_rerun(db, workspace_id=workspace_id, recipe=recipe, original=original,
+                                  step_overrides=step_overrides, triggered_by=triggered_by, watch=watch,
+                                  run_mark=run_mark)
+    db.commit()  # ask-path rows (grant / watch park) are flush-only
+    return Rerun(outcome, original, step_overrides)
 
 
 def run_started(db: Session, playbook: Any, execution_id: str) -> Dict[str, Any]:
