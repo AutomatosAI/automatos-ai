@@ -33,7 +33,7 @@ from modules.tools.discovery.handlers_marketplace_items import IN_REVIEW, PUBLIS
 from tests.helpers_prd299 import call_tool, make_workspace, mint_server_key, route_client, tool_json, tool_text
 from tests.helpers_prd299_agents import add_agent, count
 from tests.helpers_prd299_w3_catalogue_writes import grant_reasons, grants, quiet
-from tests.helpers_prd299_w4_marketplace import agent_listing, new_tag, person, sweep
+from tests.helpers_prd299_w4_marketplace import agent_listing, new_tag, person, sweep, widget_tables
 
 WRITE = ("mcp:connect", "marketplace:write")
 READ = ("mcp:connect", "marketplace:read")
@@ -53,6 +53,7 @@ def engine():  # conftest's new_session binds to it
     from core.database.database import get_database_url
 
     eng = create_engine(get_database_url(), pool_pre_ping=True)
+    widget_tables(eng)  # the sweep reads the widgets' table, which create_all does not build
     yield eng
     eng.dispose()
 

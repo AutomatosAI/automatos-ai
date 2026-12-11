@@ -34,6 +34,7 @@ from modules.tools.discovery.widget_marketplace_key_view import REVIEW_WORDS
 from modules.tools.untrusted_output import BEGIN_MARKER, END_MARKER
 from tests.helpers_prd299 import call_tool, make_workspace, mint_server_key, route_client, tool_json, tool_text
 from tests.helpers_prd299_w3_catalogue import sweep
+from tests.helpers_prd299_w4_marketplace import widget_tables
 
 MARKET = ("mcp:connect", "marketplace:read")
 WORKSPACE = ("mcp:connect", "workspace:read")
@@ -52,9 +53,7 @@ def engine():  # conftest's new_session binds to it
     from core.database.database import get_database_url
 
     eng = create_engine(get_database_url(), pool_pre_ping=True)
-    with eng.connect() as conn:
-        if conn.execute(text("SELECT to_regclass('marketplace_widgets')")).scalar() is None:
-            pytest.skip("the widget Marketplace's tables are not in this database")
+    widget_tables(eng)  # create_all does not build them; an install's migrations do
     yield eng
     eng.dispose()
 

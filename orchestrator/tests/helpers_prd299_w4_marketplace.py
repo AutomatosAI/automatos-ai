@@ -7,7 +7,8 @@ test made:
 - ``person``: a users row (its email carries the tag);
 - ``agent_listing`` / ``playbook_listing``: a Marketplace listing (an agent, a Playbook) with its dates set;
 - ``sweep``: the tagged catalogue rows, then each workspace's rows (children first), the workspaces, the tagged
-  plugins, packages and widgets, and the people.
+  plugins, packages and widgets, and the people;
+- ``widget_tables``: the widget Marketplace's three tables, made from their models when the test database has none.
 """
 from __future__ import annotations
 
@@ -97,9 +98,21 @@ def sweep(new_session: Any, workspaces: Iterable[str], tag: str) -> None:
     s.close()
 
 
+def widget_tables(engine: Any) -> None:
+    """The widget Marketplace's tables, made from their models where the test database lacks them: the test
+    database is built by ``create_all`` over ``core.models``, which does not import these three models (an install's
+    migrations make the tables). The three are imported together so their relationships resolve."""
+    from core.models.marketplace_widget import MarketplaceWidget
+    from core.models.widget_installation import WidgetInstallation
+    from core.models.widget_review import WidgetReview
+
+    for model in (MarketplaceWidget, WidgetInstallation, WidgetReview):
+        model.__table__.create(engine, checkfirst=True)
+
+
 def new_tag() -> str:
     """A tag no other test's rows carry."""
     return uuid.uuid4().hex[:10]
 
 
-__all__ = ["NOW", "agent_listing", "new_tag", "person", "playbook_listing", "sweep"]
+__all__ = ["NOW", "agent_listing", "new_tag", "person", "playbook_listing", "sweep", "widget_tables"]

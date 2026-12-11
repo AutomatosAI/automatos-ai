@@ -23,7 +23,7 @@ from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from services.marketplace_bundles.updates import HOSTED_NO_CLOUD_ITEMS
 from tests.helpers_prd299 import call_tool, make_workspace, mint_server_key, route_client, tool_json, tool_text
 from tests.helpers_prd299_w3_catalogue_writes import from_the_cloud
-from tests.helpers_prd299_w4_marketplace import agent_listing, new_tag, sweep
+from tests.helpers_prd299_w4_marketplace import agent_listing, new_tag, sweep, widget_tables
 
 READ = ("mcp:connect", "marketplace:read")
 NAMES = ("mcp:connect", "marketplace:read", "agents:read")
@@ -38,6 +38,7 @@ def engine():  # conftest's new_session binds to it
     from core.database.database import get_database_url
 
     eng = create_engine(get_database_url(), pool_pre_ping=True)
+    widget_tables(eng)  # the sweep reads the widgets' table, which create_all does not build
     yield eng
     eng.dispose()
 

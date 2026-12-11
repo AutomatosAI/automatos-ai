@@ -21,7 +21,7 @@ from sqlalchemy import text
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery import packages_key_view as view
 from tests.helpers_prd299 import call_tool, make_workspace, mint_server_key, route_client, tool_json, tool_text
-from tests.helpers_prd299_w4_marketplace import new_tag, sweep
+from tests.helpers_prd299_w4_marketplace import new_tag, sweep, widget_tables
 
 READ = ("mcp:connect", "marketplace:read")
 OTHER = ("mcp:connect", "analytics:read")
@@ -35,6 +35,7 @@ def engine():  # conftest's new_session binds to it
     from core.database.database import get_database_url
 
     eng = create_engine(get_database_url(), pool_pre_ping=True)
+    widget_tables(eng)  # the sweep reads the widgets' table, which create_all does not build
     yield eng
     eng.dispose()
 
