@@ -15,7 +15,8 @@ describe('formatValue', () => {
   })
 
   it('writes the short form when asked', () => {
-    expect(formatValue(12000, { style: 'number', compact: true }, GB)).toBe('12K')
+    // 12 and the thousand sign, never "12,000". ICU editions differ on the sign's case for en-GB ("12K" or "12k").
+    expect(formatValue(12000, { style: 'number', compact: true }, GB)).toMatch(/^12[Kk]$/)
   })
 
   it('writes a length of time in seconds in the unit that fits', () => {
