@@ -9,7 +9,11 @@ Campaigns and their series approval (``modules/socials/campaigns.py``):
 * ``GET /api/socials/campaigns/{campaign_id}``: the campaign with its posts;
   ``PATCH`` renames it or changes its ``approval_mode``.
 * ``POST`` / ``DELETE /api/socials/campaigns/{campaign_id}/posts/{post_id}``: put a
-  post in the campaign, or take it out (sets or clears its ``campaign_id``).
+  post in the campaign, or take it out (sets or clears its ``campaign_id``; either clears
+  its plan slot, ``slot_key``).
+* ``PATCH`` and the two post routes answer 404 for a plan's id: a plan changes through
+  ``api/socials_plans.py``, where an ended plan cannot change. The reads and the series
+  approval take a plan's id too (the Queue reads a plan's week through them).
 * ``POST /api/socials/campaigns/{campaign_id}/approve`` (``socials:approve``): the
   series approval. The body lists every post the approver was shown, each with
   the ``content_hash`` of the version shown; each still waiting for approval with
@@ -96,8 +100,10 @@ def _raise_for(exc: Exception) -> NoReturn:
     _posts_api()._raise_for(exc)
 
 
-def _load(db: Session, ctx: RequestContext, campaign_id: UUID) -> SocialCampaign:
-    campaign = campaigns.get_campaign(db, ctx.workspace_id, campaign_id)
+def _load(db: Session, ctx: RequestContext, campaign_id: UUID, kind: Optional[str] = None) -> SocialCampaign:
+    """The caller's campaign; with ``kind`` only a row of that kind (a plan's id is a 404 to the writes, which
+    would skip the plan's own rules: a plan changes through its own routes)."""
+    campaign = campaigns.get_campaign(db, ctx.workspace_id, campaign_id, kind=kind)
     if campaign is None:
         raise HTTPException(status_code=404, detail=CAMPAIGN_NOT_FOUND)
     return campaign
@@ -160,7 +166,7 @@ def update_social_campaign(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
     """Rename the campaign or change its approval mode."""
-    campaign = _load(db, ctx, campaign_id)
+    campaign = _load(db, ctx, campaign_id, campaigns.CAMPAIGN)
     try:
         campaigns.update_campaign(campaign, body.model_dump(exclude_unset=True))
     except service.SocialsError as exc:
@@ -179,7 +185,7 @@ def add_social_campaign_post(
 ) -> Dict[str, Any]:
     """Put the post in the campaign (moving it from another). Its approval is untouched:
     a series approval given before it joined does not cover it."""
-    campaign = _load(db, ctx, campaign_id)
+    campaign = _load(db, ctx, campaign_id, campaigns.CAMPAIGN)
     post = _posts_api()._load(db, ctx, post_id)
     try:
         campaigns.add_post(campaign, post)
@@ -196,7 +202,7 @@ def remove_social_campaign_post(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
     """Take the post out of the campaign; a post the campaign does not hold is a 404."""
-    campaign = _load(db, ctx, campaign_id)
+    campaign = _load(db, ctx, campaign_id, campaigns.CAMPAIGN)
     post = _posts_api()._load(db, ctx, post_id)
     try:
         campaigns.remove_post(campaign, post)
