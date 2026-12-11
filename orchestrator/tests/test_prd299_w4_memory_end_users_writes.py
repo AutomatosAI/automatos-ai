@@ -11,7 +11,8 @@ and the handlers entered directly for the turns that are not a key's own MCP cal
   importance, a platform-verified provenance and an audience are each refused by name, and nothing is stored;
 - a key holding memory:read alone is refused both;
 - a person whose role holds knowledge:create stores and records (named as no key); a viewer is refused;
-- inside a key's own chat turn the store keeps nothing and says so, never success.
+- inside a key's own chat turn the store keeps nothing and says so, never success;
+- the bounds on a fact's text and on a retention are the ones the REST routes hold, imported, never copied.
 """
 from __future__ import annotations
 
@@ -211,3 +212,15 @@ def test_the_record_names_the_key_by_its_id():
     assert (the_keys_id(), written_by()) == (None, None)
     with turn_surface(SERVER_KEY, WRITE, key=A_KEY):
         assert the_keys_id() == uuid.UUID(A_KEY.split(":", 1)[1]) and written_by() == A_KEY
+
+
+def test_the_bounds_on_a_facts_text_and_a_retention_are_the_rest_routes_own():
+    from api.widget_memory import MemoryCreate
+    from modules.tools.discovery import end_user_params, memory_key_writes
+    from services import end_user_memory
+
+    content_bound = next(rule.max_length for rule in MemoryCreate.model_fields["content"].metadata
+                         if hasattr(rule, "max_length"))
+    assert end_user_params.MEMORY_TEXT_MAX == content_bound
+    assert end_user_params.MEMORY_TEXT_MAX is memory_key_writes.MEMORY_TEXT_MAX  # one definition, imported
+    assert end_user_params.RETENTION_MAX_DAYS is end_user_memory.RETENTION_MAX_DAYS
