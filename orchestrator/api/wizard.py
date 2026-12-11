@@ -519,14 +519,14 @@ async def _run_scrape_pipeline(
             schema, page_type = pick_schema_for_url(url)
             try:
                 result = await client.scrape(url, schema=schema)
-            except FirecrawlError as exc:
-                logger.warning("wizard.scrape url=%s failed: %s", url, exc)
+            except FirecrawlError:  # the crawler's own text goes to the log only
+                logger.warning("wizard.scrape url=%s failed", url, exc_info=True)
                 failures.append({"url": url, "error": wizard_steps.PAGE_NOT_READ})
                 await progress_emit(
                     profile_id, STAGE_SCRAPE,
-                    f"[{i}/{total}] FAILED {url}: {exc}",
+                    f"[{i}/{total}] FAILED {url}: {wizard_steps.PAGE_NOT_READ}",
                     level="warn",
-                    meta={"index": i, "total": total, "url": url, "error": str(exc)},
+                    meta={"index": i, "total": total, "url": url, "error": wizard_steps.PAGE_NOT_READ},
                 )
                 continue
             except Exception as exc:  # noqa: BLE001 — last-resort, one bad URL must not kill the pipeline
@@ -536,7 +536,7 @@ async def _run_scrape_pipeline(
                     profile_id, STAGE_SCRAPE,
                     f"[{i}/{total}] ERROR {url}: {type(exc).__name__}",
                     level="warn",
-                    meta={"index": i, "total": total, "url": url, "error": str(exc)},
+                    meta={"index": i, "total": total, "url": url, "error": wizard_steps.PAGE_NOT_READ},
                 )
                 continue
             result["page_type"] = page_type
