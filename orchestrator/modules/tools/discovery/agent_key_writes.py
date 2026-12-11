@@ -12,7 +12,8 @@ refused with a sentence naming it, every time, and nothing is changed:
 - a session agent: ``runtime`` other than ``api``, and a session agent's runtime, CLI or model. A session
   runs on a person's paired machine;
 - ``status`` other than ``inactive``: a key may stop an agent; setting one active again is a person's;
-- ``agent_type`` other than the four the tool offers (never ``system``);
+- ``agent_type`` other than the four the tool offers (never ``system``), and a new name another agent of
+  the workspace carries (Auto's among them: a new agent's is refused by the create's own namesake check);
 - a heartbeat's ``auto_act``, ``proactive_level`` and ``notification_channel``: whether and how far it
   acts on its own, and a channel that can reach outside the workspace, are the owner's;
 - any other field the action takes that is not on the key's list (``KEY_FIELDS``).
@@ -79,6 +80,8 @@ NOT_A_KEYS_FIELD = "A key does not set '{field}' on an agent: a person sets it i
 SESSION_REFUSAL = ("A key does not make an agent a session agent, or change a session agent's runtime, CLI or "
                    "model: a session runs on a person's paired machine.")
 STATUS_REFUSAL = "A key may stop an agent (status 'inactive'); setting one active is a person's choice."
+NAME_TAKEN = ("A key does not give an agent another agent's name: '{name}' is already an agent's in this "
+              "workspace.")
 TYPE_REFUSAL = "A key makes an agent of type chatbot, worker, researcher or coder."
 PLUGIN_HELD = ("A key does not give an agent a plugin: a plugin brings commands, hooks, agents and skills with "
                "scripts, which widen what the agent may run. A person gives plugins in Studio.")
@@ -181,11 +184,30 @@ def _target_refusal(db: Any, workspace_id: Any, action: str, params: Mapping[str
         return None
     if is_protected_agent(agent):
         return _refused(PROTECTED_REFUSAL)
-    if action == UPDATE and _touches_a_session(agent, params):
-        return {**_refused(SESSION_REFUSAL), "refused_field": "runtime"}
+    if action == UPDATE:
+        return _update_refusal(db, workspace_id, agent, params)
     if action == ASSIGN_SKILL:
         return _skill_refusal(db, workspace_id, params)
     return None
+
+
+def _update_refusal(db: Any, workspace_id: Any, agent: Any, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The refusal of an update that changes a session agent's runtime, or gives the agent a name another
+    agent of the workspace carries (Auto's among them); None otherwise."""
+    if _touches_a_session(agent, params):
+        return {**_refused(SESSION_REFUSAL), "refused_field": "runtime"}
+    said = str(params.get("new_name") or "").strip()
+    if not said:
+        return None
+    from sqlalchemy import func
+
+    from core.models import Agent
+
+    taken = (db.query(Agent.id)
+             .filter(Agent.workspace_id == workspace_id, Agent.id != agent.id,
+                     func.lower(func.trim(Agent.name)) == said.lower())
+             .first())
+    return {**_refused(NAME_TAKEN.format(name=said)), "refused_field": "new_name"} if taken else None
 
 
 def _touches_a_session(agent: Any, params: Mapping[str, Any]) -> bool:
@@ -257,6 +279,6 @@ def _refused(sentence: str) -> Dict[str, Any]:
 
 
 __all__ = ["ASSIGN_PLUGIN", "ASSIGN_SKILL", "CONFIGURED_BY", "CREATE", "DELETE", "HEARTBEAT", "KEY_FIELDS",
-           "NOT_A_KEYS_FIELD", "PLUGIN_HELD", "REFUSED_FIELDS", "SESSION_REFUSAL", "SKILL_BRINGS_MORE",
+           "NAME_TAKEN", "NOT_A_KEYS_FIELD", "PLUGIN_HELD", "REFUSED_FIELDS", "SESSION_REFUSAL", "SKILL_BRINGS_MORE",
            "STATUS_REFUSAL", "TYPE_REFUSAL", "UNASSIGN_SKILL", "UPDATE", "a_keys_agent_write", "as_configured",
            "brings_more_than_instructions", "field_refusal"]

@@ -9,7 +9,8 @@ never an owner's dial or anything that widens what an agent may use, run or read
 - platform_update_agent changes those and may stop an agent;
 - each field no key sets is refused with a sentence naming it, on create and update, and nothing changes:
   the team (which documents it reads), who it reports to, a session runtime, setting one active, a type
-  of the platform's own; a session agent's runtime, CLI and model are not a key's either;
+  of the platform's own, another agent's name (Auto's among them); a session agent's runtime, CLI and
+  model are not a key's either;
 - Auto and an agent only a role sees are never changed; another workspace's agent answers exactly as one
   that does not exist; a key names the agent it changes by its id;
 - a skill that is instructions alone is a key's to give and take; one that brings tools or a script is
@@ -130,6 +131,18 @@ def test_a_key_neither_starts_an_agent_again_nor_makes_one_of_the_platforms_type
     assert _kept(agent_row(kitchen["new_session"], baker)) == before
     said = _refused(kitchen, "platform_create_agent", {"name": "Ghost system", "agent_type": "system"})
     assert said == TYPE_REFUSAL and count(kitchen["new_session"], NAMED, w=kitchen["ws"], n="Ghost system") == 0
+
+
+def test_a_key_never_gives_an_agent_autos_name_or_another_agents(kitchen):
+    from modules.tools.discovery.agent_key_writes import NAME_TAKEN
+
+    baker = kitchen["ids"]["baker"]
+    for taken in ("Auto", "writer"):
+        said = _refused(kitchen, "platform_update_agent", {"agent_id": baker, "new_name": taken})
+        assert said == NAME_TAKEN.format(name=taken)
+    assert agent_row(kitchen["new_session"], baker).name == "Baker"
+    _call(kitchen, "platform_update_agent", {"agent_id": baker, "new_name": "Elsewhere Baker"})  # another workspace's
+    assert agent_row(kitchen["new_session"], baker).name == "Elsewhere Baker"
 
 
 def test_a_session_agents_runtime_cli_and_model_are_not_a_keys_but_its_persona_is(kitchen):
