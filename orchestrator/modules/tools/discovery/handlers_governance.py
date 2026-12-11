@@ -1,12 +1,40 @@
 """Governance handlers — blueprints CRUD, agent validation, budget checks."""
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from .blueprint_rules import rules_refusal
+
 logger = logging.getLogger(__name__)
+
+LIST_FAILED = "The blueprints could not be listed. Try again."
+GET_FAILED = "The blueprint could not be read. Try again."
+VALIDATE_FAILED = "The agent could not be checked against the blueprint. Try again."
+BUDGET_FAILED = "The mission budget could not be checked. Try again."
+CREATE_FAILED = "The blueprint could not be created. Try again."
+UPDATE_FAILED = "The blueprint could not be updated. Try again."
+
+
+def _parse_uuid(value: Any) -> Optional[UUID]:
+    """``value`` as a UUID, or None when it is not one."""
+    try:
+        return UUID(str(value))
+    except ValueError:
+        return None
+
+
+def _parse_agent_id(value: Any) -> Optional[int]:
+    """``value`` as a whole-number agent id, or None when it is not one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        return int(value)
+    return None
 
 
 async def list_blueprints(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -37,19 +65,22 @@ async def list_blueprints(db: Session, workspace_id: UUID, params: Dict[str, Any
             "total": len(rows),
         }
     except Exception as e:
+        db.rollback()
         logger.error("list_blueprints failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": LIST_FAILED}
 
 
 async def get_blueprint(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Get a single blueprint by ID."""
     from core.models.blueprints import AgentBlueprint
 
-    try:
-        bp_id = params.get("blueprint_id")
-        if not bp_id:
-            return {"success": False, "error": "blueprint_id is required"}
+    if not params.get("blueprint_id"):
+        return {"success": False, "error": "blueprint_id is required"}
+    bp_id = _parse_uuid(params["blueprint_id"])
+    if bp_id is None:
+        return {"success": False, "error": "blueprint_id must be a UUID."}
 
+    try:
         bp = (
             db.query(AgentBlueprint)
             .filter(
@@ -75,8 +106,9 @@ async def get_blueprint(db: Session, workspace_id: UUID, params: Dict[str, Any])
             },
         }
     except Exception as e:
+        db.rollback()
         logger.error("get_blueprint failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": GET_FAILED}
 
 
 async def create_blueprint(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -87,6 +119,8 @@ async def create_blueprint(db: Session, workspace_id: UUID, params: Dict[str, An
         name = params.get("name")
         if not name:
             return {"success": False, "error": "name is required"}
+        if (refusal := rules_refusal(params)) is not None:
+            return refusal
 
         rules = params.get("rules", {})
         is_default = params.get("is_default", False)
@@ -121,18 +155,27 @@ async def create_blueprint(db: Session, workspace_id: UUID, params: Dict[str, An
     except Exception as e:
         db.rollback()
         logger.error("create_blueprint failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": CREATE_FAILED}
+
+
+def _update_refusal(params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The refusal for an update with no blueprint id, an id that is not a UUID, or bad rules."""
+    if not params.get("blueprint_id"):
+        return {"success": False, "error": "blueprint_id is required"}
+    if _parse_uuid(params["blueprint_id"]) is None:
+        return {"success": False, "error": "blueprint_id must be a UUID."}
+    return rules_refusal(params)
 
 
 async def update_blueprint(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update an existing blueprint."""
     from core.models.blueprints import AgentBlueprint
 
-    try:
-        bp_id = params.get("blueprint_id")
-        if not bp_id:
-            return {"success": False, "error": "blueprint_id is required"}
+    if (refusal := _update_refusal(params)) is not None:
+        return refusal
+    bp_id = _parse_uuid(params["blueprint_id"])
 
+    try:
         bp = (
             db.query(AgentBlueprint)
             .filter(
@@ -176,49 +219,56 @@ async def update_blueprint(db: Session, workspace_id: UUID, params: Dict[str, An
     except Exception as e:
         db.rollback()
         logger.error("update_blueprint failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": UPDATE_FAILED}
 
 
 async def validate_agent_handler(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Validate an agent against a blueprint."""
     from services.blueprint_validator import validate_agent
 
+    if not params.get("agent_id"):
+        return {"success": False, "error": "agent_id is required"}
+    agent_id = _parse_agent_id(params["agent_id"])
+    if agent_id is None:
+        return {"success": False, "error": "agent_id must be a whole number."}
+    blueprint_id = _parse_uuid(params["blueprint_id"]) if params.get("blueprint_id") else None
+    if params.get("blueprint_id") and blueprint_id is None:
+        return {"success": False, "error": "blueprint_id must be a UUID."}
+
     try:
-        agent_id = params.get("agent_id")
-        if not agent_id:
-            return {"success": False, "error": "agent_id is required"}
-
-        blueprint_id = params.get("blueprint_id")
-
         result = validate_agent(
             db=db,
             workspace_id=workspace_id,
-            agent_id=int(agent_id),
-            blueprint_id=UUID(blueprint_id) if blueprint_id else None,
+            agent_id=agent_id,
+            blueprint_id=blueprint_id,
         )
 
         return {"success": True, **result}
     except Exception as e:
+        db.rollback()
         logger.error("validate_agent_handler failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": VALIDATE_FAILED}
 
 
 async def check_budget_handler(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Check mission budget status."""
     from services.blueprint_validator import check_mission_budget
 
-    try:
-        run_id = params.get("run_id")
-        if not run_id:
-            return {"success": False, "error": "run_id is required"}
+    if not params.get("run_id"):
+        return {"success": False, "error": "run_id is required"}
+    run_id = _parse_uuid(params["run_id"])
+    if run_id is None:
+        return {"success": False, "error": "run_id must be a UUID."}
 
+    try:
         result = check_mission_budget(
             db=db,
             workspace_id=workspace_id,
-            run_id=UUID(run_id),
+            run_id=run_id,
         )
 
         return {"success": True, **result}
     except Exception as e:
+        db.rollback()
         logger.error("check_budget_handler failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": BUDGET_FAILED}
