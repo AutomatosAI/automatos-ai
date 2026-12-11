@@ -6,6 +6,10 @@
  * the dashboard's own measured width: ./columns-rule.ts), `Heading` (the heading role, 20/26) and `Text` (the text
  * role, 14/22, at most 72 characters a line). No frame, no source line, no menu. A heading's or a paragraph's words
  * are plain text: a text node, never HTML or markdown, whatever a page or a connected app holds.
+ *
+ * PRD-300 US-221: on a module's page (the surface's `look`, ./surface-context.tsx) the same four views keep the look a
+ * module's page always had: `Stack` gap 24, `Columns` one under another and side by side from the window's `md`
+ * width (not the measured one), the page's own heading and paragraph styles.
  */
 import { Fragment, type ReactNode } from 'react'
 
@@ -20,6 +24,13 @@ const GRID_COLUMNS: Readonly<Record<number, string>> = {
   2: 'grid-cols-2',
   3: 'grid-cols-3',
   4: 'grid-cols-4',
+}
+
+/** A module page's `Columns`, by the number of children: literal, so Tailwind keeps them. */
+const MODULE_COLUMNS: Readonly<Record<number, string>> = {
+  2: 'md:grid-cols-2',
+  3: 'md:grid-cols-3',
+  4: 'md:grid-cols-4',
 }
 
 /** The ids among a container's children; anything else the binder hands over is left out. */
@@ -38,15 +49,25 @@ function Children({ ids, buildChild }: { ids: readonly string[]; buildChild: Bui
 }
 
 export function StackView({ ids, buildChild }: { ids: readonly string[]; buildChild: BuildChild }) {
+  const { look } = useSurfaceFacts()
   return (
-    <div className="flex flex-col gap-4">
+    <div className={look === 'module' ? 'space-y-6' : 'flex flex-col gap-4'}>
+      <Children ids={ids} buildChild={buildChild} />
+    </div>
+  )
+}
+
+function ModuleColumnsView({ ids, buildChild }: { ids: readonly string[]; buildChild: BuildChild }) {
+  return (
+    <div className={`grid grid-cols-1 gap-6 ${MODULE_COLUMNS[ids.length] ?? ''}`}>
       <Children ids={ids} buildChild={buildChild} />
     </div>
   )
 }
 
 export function ColumnsView({ ids, buildChild }: { ids: readonly string[]; buildChild: BuildChild }) {
-  const { width } = useSurfaceFacts()
+  const { look, width } = useSurfaceFacts()
+  if (look === 'module') return <ModuleColumnsView ids={ids} buildChild={buildChild} />
   const drawn = columnsFor(ids.length, width)
   return (
     <div data-columns={drawn} className={`grid items-stretch gap-4 ${GRID_COLUMNS[drawn] ?? GRID_COLUMNS[1]}`}>
@@ -61,13 +82,27 @@ function wordsOf(text: unknown): string {
 }
 
 export function HeadingView({ text }: { text: unknown }) {
+  const { look } = useSurfaceFacts()
   const words = wordsOf(text)
+  if (look === 'module') return <h2 className="text-lg font-semibold text-foreground">{words}</h2>
   if (words === '') return null
   return <h2 className="pt-1.5 font-serif text-[20px] font-medium leading-[26px] tracking-[-0.01em]">{words}</h2>
 }
 
 export function TextView({ text }: { text: unknown }) {
+  const { look } = useSurfaceFacts()
   const words = wordsOf(text)
+  if (look === 'module') return <p className="whitespace-pre-line text-sm text-muted-foreground">{words}</p>
   if (words === '') return null
   return <p className="max-w-[72ch] whitespace-pre-line text-sm leading-[1.55] text-foreground">{words}</p>
+}
+
+/**
+ * Marks a part of a module's page with its id (`dp-<id>`), as a module's page always did; a dashboard's parts carry
+ * nothing extra.
+ */
+export function PartMark({ id, children }: { id: string; children: ReactNode }) {
+  const { look } = useSurfaceFacts()
+  if (look !== 'module') return <>{children}</>
+  return <div data-testid={`dp-${id}`}>{children}</div>
 }

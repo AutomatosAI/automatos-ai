@@ -1,11 +1,12 @@
 /**
- * PRD-300 US-208 — small implementations of the seven dashboard components, for the tests of this folder only.
+ * PRD-300 US-208: small implementations of the seven dashboard components, for the tests of this folder only.
  * They draw plain text, so a test can read a figure; the real ones, with the app's look, are the Tiles builder's.
+ * A `Button` (US-221) raises its action when pressed, so a test can see what the surface hands its host.
  */
 import { Fragment, type ReactNode } from 'react'
 import { createComponentImplementation } from '@a2ui/react'
 
-import { ChartApi, ColumnsApi, HeadingApi, StackApi, StatApi, TableApi, TextApi } from '@/lib/a2ui/apis'
+import { ButtonApi, ChartApi, ColumnsApi, HeadingApi, StackApi, StatApi, TableApi, TextApi } from '@/lib/a2ui/apis'
 
 function Children({ ids, buildChild }: { ids: readonly string[]; buildChild: (id: string) => ReactNode }) {
   return (
@@ -39,4 +40,10 @@ const TestTable = createComponentImplementation(TableApi, ({ props }) => (
   <p>{`${props.label}: ${Array.isArray(props.rows) ? props.rows.length : 0} rows`}</p>
 ))
 
-export const TEST_IMPLEMENTATIONS = [TestStack, TestColumns, TestHeading, TestText, TestStat, TestChart, TestTable]
+const TestButton = createComponentImplementation(ButtonApi, ({ props }) => (
+  <button type="button" onClick={() => void props.action()}>
+    {props.label}
+  </button>
+))
+
+export const TEST_IMPLEMENTATIONS = [TestStack, TestColumns, TestHeading, TestText, TestStat, TestChart, TestTable, TestButton]

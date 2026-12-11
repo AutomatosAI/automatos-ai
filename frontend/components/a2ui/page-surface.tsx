@@ -15,13 +15,25 @@
  * told one sentence (lib/dashboards/labels.ts). It never throws to the page. The library's host elements need a
  * DOM: this file, and everything that imports the libraries, runs in the browser only.
  *
+ * A component that raises its action (a module page's `Button`, US-221) reaches `onAction` as a `PageAction`: the
+ * event's name, its context and the id of the component. The surface acts on nothing itself; the page's host does.
+ * The latest `onAction` is the one told, so a new listener does not start the surface again.
+ *
  * The library draws its first frame empty and fills it on the next: a test waits for what it asserts.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { A2uiSurface, type ReactCatalogComponent } from '@a2ui/react'
-import { MessageProcessor, STRICT_VALIDATION, type MessageProcessorOptions, type SurfaceModel } from '@a2ui/web_core'
+import {
+  MessageProcessor,
+  STRICT_VALIDATION,
+  type ActionListener,
+  type ActionPayload,
+  type MessageProcessorOptions,
+  type SurfaceModel,
+} from '@a2ui/web_core'
 
 import type { PagesCatalog } from '@/lib/a2ui/catalog'
+import type { PageAction, PageActionListener } from '@/lib/a2ui/page-action'
 import { FIGURES_REFUSED, SURFACE_REFUSED } from '@/lib/dashboards/labels'
 import type { DataMessage, PageMessage } from '@/lib/dashboards/types'
 
@@ -33,6 +45,8 @@ export interface PageSurfaceProps {
   readonly data?: DataMessage | null
   /** Told one sentence when the library refuses a message. */
   readonly onProblem?: (sentence: string) => void
+  /** Told each action a component raises: the host decides what it does. */
+  readonly onAction?: PageActionListener
 }
 
 interface Drawn {
@@ -48,9 +62,19 @@ function surfaceIdOf(messages: readonly PageMessage[]): string {
   return messages[0]?.createSurface.surfaceId ?? ''
 }
 
+/** The library's action as the host is told it: its name, its context and the component that raised it. */
+export function pageActionOf(payload: ActionPayload): PageAction {
+  return { name: payload.name, context: payload.context, sourceComponentId: payload.sourceComponentId }
+}
+
 /** A processor holding the messages' surface, or null (and the processor disposed) when the library refuses one. */
-function drawnFrom(catalog: PagesCatalog, messages: readonly PageMessage[], surfaceId: string): Drawn | null {
-  const processor = new MessageProcessor<ReactCatalogComponent>([catalog], undefined, OPTIONS)
+function drawnFrom(
+  catalog: PagesCatalog,
+  messages: readonly PageMessage[],
+  surfaceId: string,
+  onAction: ActionListener,
+): Drawn | null {
+  const processor = new MessageProcessor<ReactCatalogComponent>([catalog], onAction, OPTIONS)
   const refused = processor.processMessagesWithErrors(messages)
   const surface = processor.getSurface(surfaceId) ?? null
   if (refused.length > 0 || surface === null) {
@@ -67,10 +91,11 @@ function useLatest<T>(value: T) {
   return ref
 }
 
-export function PageSurface({ catalog, messages, data, onProblem }: PageSurfaceProps) {
+export function PageSurface({ catalog, messages, data, onProblem, onAction }: PageSurfaceProps) {
   const [drawn, setDrawn] = useState<Drawn>(NOTHING)
   const latestMessages = useLatest(messages)
   const latestProblem = useLatest(onProblem)
+  const latestAction = useLatest(onAction)
   const surfaceId = surfaceIdOf(messages)
   const content = useMemo(() => JSON.stringify(messages), [messages])
 
@@ -79,11 +104,12 @@ export function PageSurface({ catalog, messages, data, onProblem }: PageSurfaceP
       setDrawn(NOTHING)
       return undefined
     }
-    const next = drawnFrom(catalog, latestMessages.current, surfaceId)
+    const raised: ActionListener = (payload) => latestAction.current?.(pageActionOf(payload))
+    const next = drawnFrom(catalog, latestMessages.current, surfaceId, raised)
     if (next === null) latestProblem.current?.(SURFACE_REFUSED)
     setDrawn(next ?? NOTHING)
     return () => next?.processor?.dispose()
-  }, [catalog, surfaceId, content, latestMessages, latestProblem])
+  }, [catalog, surfaceId, content, latestMessages, latestProblem, latestAction])
 
   useEffect(() => {
     const processor = drawn.processor

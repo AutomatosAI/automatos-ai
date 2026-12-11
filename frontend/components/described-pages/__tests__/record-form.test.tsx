@@ -40,6 +40,11 @@ vi.mock('next/navigation', async (importOriginal) => ({
 vi.mock('next/link', () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }))
+// The page is drawn by the A2UI renderer in the browser only (PRD-300 US-221): hand over the live surface at once.
+vi.mock('next/dynamic', async () => {
+  const live = await import('../live-module-surface')
+  return { default: () => live.LiveModuleSurface }
+})
 vi.mock('@/components/described-pages/edit/page-change-bar', () => ({
   PageChangeBar: () => <div data-testid="page-change-bar-stub" />,
 }))

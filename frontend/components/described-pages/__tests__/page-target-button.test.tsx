@@ -1,11 +1,13 @@
 /**
- * PRD-290 §5.6 (US-203) — a described page's Button that opens a room or a ticket by a field of the record the page
- * shows. The browser reads the button (`{room: {field}}` or `{ticket: {field}}`, exactly one), asks the server what
- * it opens for this viewer and this record (`GET …/pages/{page_id}/opens?record=<id>`), and draws a link only for a
- * button the answer names: one the viewer may not open (not a member of the room) is not drawn at all.
+ * PRD-290 §5.6 (US-203): a described page's Button that opens a room or a ticket by a field of the record the page
+ * shows. Since PRD-300 Wave 2 (US-221) the button's action is A2UI's event, `open_room` or `open_ticket`, its context
+ * naming the field. The browser asks the server what each button opens for this viewer and this record
+ * (`GET …/pages/{page_id}/opens?record=<id>`, keyed by the button's id), and draws a link only for a button the
+ * answer names: one the viewer may not open (not a member of the room) is not drawn at all. Pressing it raises the
+ * event, and the page's host goes where the server's answer says.
  */
-import type { ReactNode } from 'react'
-import { screen, waitFor } from '@testing-library/react'
+import type { MouseEventHandler, ReactNode } from 'react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
@@ -31,13 +33,19 @@ vi.mock('next/navigation', async (importOriginal) => ({
   useSearchParams: () => navigation.search,
 }))
 vi.mock('next/link', () => ({
-  default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
+  default: ({ href, children, onClick }: { href: string; children: ReactNode; onClick?: MouseEventHandler<HTMLAnchorElement> }) => (
+    <a href={href} onClick={onClick}>{children}</a>
+  ),
 }))
+vi.mock('next/dynamic', async () => {
+  const live = await import('../live-module-surface')
+  return { default: () => live.LiveModuleSurface }
+})
 vi.mock('@/components/described-pages/edit/page-change-bar', () => ({
   PageChangeBar: () => <div data-testid="page-change-bar-stub" />,
 }))
 
-import { parsePageComponent } from '@/lib/described-pages/parse-document'
+import { recordPartOf } from '@/lib/described-pages/record-parts'
 import type { ComponentOf } from '@/lib/described-pages/types'
 import { RECORD_ONE, documentOf } from '@/lib/described-pages/__tests__/page-fixtures'
 import { MODULE_ID } from '@/lib/modules/__tests__/module-row-fixture'
@@ -45,17 +53,27 @@ import { MODULE_ID } from '@/lib/modules/__tests__/module-row-fixture'
 import { renderDescribed } from './render-described'
 
 const ROOM_ID = '7d1c2a4e-5b6f-4a8c-9d0e-1f2a3b4c5d6e'
-const TO_ROOM: ComponentOf<'Button'> = { id: 'to-room', component: 'Button', label: 'Open the room', open: { room: { field: 'room' } } }
-const TO_TICKET: ComponentOf<'Button'> = { id: 'to-ticket', component: 'Button', label: 'Open the ticket', open: { ticket: { field: 'ticket' } } }
+const TO_ROOM: ComponentOf<'Button'> = {
+  id: 'to_room',
+  component: 'Button',
+  label: 'Open the room',
+  action: { event: { name: 'open_room', context: { field: 'room' } } },
+}
+const TO_TICKET: ComponentOf<'Button'> = {
+  id: 'to_ticket',
+  component: 'Button',
+  label: 'Open the ticket',
+  action: { event: { name: 'open_ticket', context: { field: 'ticket' } } },
+}
 
 beforeEach(() => {
-  for (const mock of Object.values(api)) mock.mockReset()
+  for (const mock of [...Object.values(api), ...Object.values(navigation.router)]) mock.mockReset()
   navigation.search = new URLSearchParams(`record=${RECORD_ONE}`)
 })
 
 describe('a room or ticket button', () => {
   it('opens the room and the ticket the server says this viewer may open', async () => {
-    api.get.mockResolvedValue({ opens: { 'to-room': { room: ROOM_ID }, 'to-ticket': { ticket: 42 } } })
+    api.get.mockResolvedValue({ opens: { to_room: { room: ROOM_ID }, to_ticket: { ticket: 42 } } })
     renderDescribed(api, documentOf(TO_ROOM, TO_TICKET), { pageId: 'incident' })
 
     expect(await screen.findByRole('link', { name: 'Open the room' })).toHaveAttribute('href', `/rooms?room=${ROOM_ID}`)
@@ -63,8 +81,18 @@ describe('a room or ticket button', () => {
     expect(api.get).toHaveBeenCalledWith(`/api/modules/${encodeURIComponent(MODULE_ID)}/pages/incident/opens?record=${RECORD_ONE}`)
   })
 
+  it('goes where the server says when the button is pressed', async () => {
+    api.get.mockResolvedValue({ opens: { to_room: { room: ROOM_ID }, to_ticket: { ticket: 42 } } })
+    renderDescribed(api, documentOf(TO_ROOM, TO_TICKET), { pageId: 'incident' })
+
+    fireEvent.click(await screen.findByRole('link', { name: 'Open the ticket' }))
+    await waitFor(() => expect(navigation.router.push).toHaveBeenCalledWith('/command-center/board?task_id=42'))
+    fireEvent.click(screen.getByRole('link', { name: 'Open the room' }))
+    await waitFor(() => expect(navigation.router.push).toHaveBeenLastCalledWith(`/rooms?room=${ROOM_ID}`))
+  })
+
   it('is not drawn for a viewer the server leaves it out for', async () => {
-    api.get.mockResolvedValue({ opens: { 'to-ticket': { ticket: 42 } } })
+    api.get.mockResolvedValue({ opens: { to_ticket: { ticket: 42 } } })
     renderDescribed(api, documentOf(TO_ROOM, TO_TICKET), { pageId: 'incident' })
 
     expect(await screen.findByRole('link', { name: 'Open the ticket' })).toBeTruthy()
@@ -83,18 +111,25 @@ describe('a room or ticket button', () => {
 })
 
 describe('reading a button that opens a room or a ticket', () => {
-  const button = (open: unknown) => parsePageComponent({ id: 'go', component: 'Button', label: 'Go', open })
+  const button = (action: unknown) => recordPartOf({ id: 'go', component: 'Button', label: 'Go', action })
+  const event = (name: string, context: unknown) => ({ event: { name, context } })
 
-  it('takes one target naming a field', () => {
-    expect(button({ room: { field: 'room' } })).toEqual({ id: 'go', component: 'Button', label: 'Go', open: { room: { field: 'room' } } })
-    expect(button({ ticket: { field: 'ticket_ref' } })).not.toBeNull()
+  it('takes one event naming a field', () => {
+    expect(button(event('open_room', { field: 'room' }))).toEqual({
+      id: 'go',
+      component: 'Button',
+      label: 'Go',
+      action: { event: { name: 'open_room', context: { field: 'room' } } },
+    })
+    expect(button(event('open_ticket', { field: 'ticket_ref' }))).not.toBeNull()
   })
 
-  it('refuses two targets, none, an address, or a field off its grammar', () => {
-    expect(button({ room: { field: 'room' }, ticket: { field: 'ticket' } })).toBeNull()
-    expect(button({})).toBeNull()
-    expect(button({ room: { href: '/rooms?room=1' } })).toBeNull()
-    expect(button({ room: { field: 'Room Id' } })).toBeNull()
-    expect(button({ chat: { field: 'room' } })).toBeNull()
+  it('refuses two names, none, an address, a field off its grammar, or another event', () => {
+    expect(button(event('open_room', { field: 'room', page: 'incident' }))).toBeNull()
+    expect(button(event('open_room', {}))).toBeNull()
+    expect(button(event('open_room', { href: '/rooms?room=1' }))).toBeNull()
+    expect(button(event('open_room', { field: 'Room Id' }))).toBeNull()
+    expect(button(event('open_chat', { field: 'room' }))).toBeNull()
+    expect(button({ room: { field: 'room' } })).toBeNull()
   })
 })

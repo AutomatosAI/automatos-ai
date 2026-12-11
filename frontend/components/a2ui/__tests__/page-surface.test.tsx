@@ -1,10 +1,10 @@
 /**
- * PRD-300 US-208 — the worked example of docs/dashboards/_index.md, drawn from its stored message with a data model
+ * PRD-300 US-208: the worked example of docs/dashboards/_index.md, drawn from its stored message with a data model
  * by the A2UI React renderer on core's catalogue. Small test implementations (./test-implementations.tsx) draw
  * plain text. Nothing is mocked: the library's processor checks every message. Its first frame is empty and the
  * next one fills, so each assertion waits for what it reads (`findBy…`).
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { pagesCatalog } from '@/lib/a2ui/catalog'
@@ -93,6 +93,39 @@ describe('PageSurface (PRD-300 US-208)', () => {
 
     expect(await screen.findByRole('heading', { name: 'This week, renamed' })).toBeInTheDocument()
     expect(renamed.createSurface.surfaceId).toBe(SURFACE_ID)
+  })
+
+  it('hands the host the action a component raises: its event, its context and the component', async () => {
+    const onAction = vi.fn()
+    const page = withComponents([
+      { id: 'root', component: 'Stack', children: ['go'] },
+      { id: 'go', component: 'Button', label: 'Open the incident', action: { event: { name: 'open_page', context: { page: 'incident' } } } },
+    ])
+    render(<PageSurface catalog={catalog} messages={[page]} onAction={onAction} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the incident' }))
+
+    await waitFor(() => expect(onAction).toHaveBeenCalledTimes(1))
+    expect(onAction).toHaveBeenCalledWith({ name: 'open_page', context: { page: 'incident' }, sourceComponentId: 'go' })
+  })
+
+  it('tells the latest listener, without drawing the page again', async () => {
+    const first = vi.fn()
+    const latest = vi.fn()
+    const page = withComponents([
+      { id: 'root', component: 'Stack', children: ['close'] },
+      { id: 'close', component: 'Button', label: 'Close', action: { event: { name: 'record_action', context: { action: 'close' } } } },
+    ])
+    const messages = [page]
+    const view = render(<PageSurface catalog={catalog} messages={messages} onAction={first} />)
+    const button = await screen.findByRole('button', { name: 'Close' })
+
+    view.rerender(<PageSurface catalog={catalog} messages={messages} onAction={latest} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    await waitFor(() => expect(latest).toHaveBeenCalledWith({ name: 'record_action', context: { action: 'close' }, sourceComponentId: 'close' }))
+    expect(first).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Close' })).toBe(button)
   })
 
   it('draws nothing while there is no message', () => {

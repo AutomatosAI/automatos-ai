@@ -66,7 +66,18 @@ function children(range: { readonly min: number; readonly max: number }) {
   return z.array(CommonSchemas.ComponentId).min(range.min).max(range.max)
 }
 
-const label = z.string().min(1).max(LABEL_MAX)
+/**
+ * Text of `min` to `max` characters, counted as the server counts them (Python's `len`: code points), so 100 emoji
+ * are 100 and not 200.
+ */
+function text(min: number, max: number) {
+  return z.string().refine((value) => {
+    const length = Array.from(value).length
+    return length >= min && length <= max
+  })
+}
+
+const label = text(1, LABEL_MAX)
 const name = z.string().max(NAME_MAX).regex(NAME_PATTERN)
 const number = z.number().min(-NUMBER_LIMIT).max(NUMBER_LIMIT)
 
@@ -81,10 +92,10 @@ export const FormatSchema = z
   .strict()
   .refine((format) => (format.style === CURRENCY_STYLE) === (format.currency !== undefined))
 
-const PointSchema = z.object({ x: z.union([z.string().max(POINT_X_MAX), number]), y: number }).strict()
+const PointSchema = z.object({ x: z.union([text(0, POINT_X_MAX), number]), y: number }).strict()
 const SeriesSchema = z.object({ label, points: bindable(z.array(PointSchema).max(POINTS_MAX)) }).strict()
 const TableColumnSchema = z.object({ key: name, label, format: FormatSchema.optional() }).strict()
-const CellSchema = z.union([z.string().max(CELL_TEXT_MAX), number, z.boolean()])
+const CellSchema = z.union([text(0, CELL_TEXT_MAX), number, z.boolean()])
 const RowSchema = z
   .record(name, CellSchema)
   .refine((row) => Object.keys(row).length <= TABLE_COLUMNS.max)
@@ -101,12 +112,12 @@ export const ColumnsApi = {
 
 export const HeadingApi = {
   name: 'Heading' as const,
-  schema: z.object({ text: bindable(z.string().min(1).max(HEADING_TEXT_MAX)) }).strict(),
+  schema: z.object({ text: bindable(text(1, HEADING_TEXT_MAX)) }).strict(),
 }
 
 export const TextApi = {
   name: 'Text' as const,
-  schema: z.object({ text: bindable(z.string().min(1).max(TEXT_MAX)) }).strict(),
+  schema: z.object({ text: bindable(text(1, TEXT_MAX)) }).strict(),
 }
 
 export const StatApi = {
@@ -158,7 +169,7 @@ export type DashboardApi = (typeof DASHBOARD_APIS)[number]
 const page = z.string().max(PAGE_ID_MAX).regex(PAGE_ID_PATTERN)
 const names = (range: { readonly min: number; readonly max: number }) => z.array(name).min(range.min).max(range.max)
 const WhereSchema = z
-  .record(name, z.union([z.string().max(WHERE_TEXT_MAX), number, z.boolean()]))
+  .record(name, z.union([text(0, WHERE_TEXT_MAX), number, z.boolean()]))
   .refine((where) => Object.keys(where).length <= WHERE_MAX)
 const TileSchema = z.object({ label, type: name, where: WhereSchema.optional() }).strict()
 const SortSchema = z.object({ by: name, order: z.enum(SORT_ORDERS) }).strict()

@@ -1,12 +1,16 @@
 /**
- * PRD-288 §11.7 — a module's described page at /m/<namespace>/<slug>/<path>.
+ * PRD-288 §11.7: a module's described page at /m/<namespace>/<slug>/<path>.
  *
  * The route finds the described page the row names at that path and draws it under the shell's page
  * header: for a caller who may not use the module, why (nothing is fetched); while the page loads, a
  * loading state; a refusal, the server's sentence and a retry; a page answer the browser cannot read, one
- * sentence and nothing else; otherwise lane E's change bar (mocked here) and the document from `root`
- * down. A part that throws draws the core's page error in its place, and the header stays. Text is plain
+ * sentence and nothing else; otherwise lane E's change bar (mocked here) and the page from `root` down.
+ * A part that throws draws the core's page error in its place, and the header stays. Text is plain
  * text, never markup.
+ *
+ * Since PRD-300 Wave 2 (US-221) the page is one A2UI message drawn by the dashboards' renderer. The live surface is
+ * loaded with `next/dynamic` in the browser only; here the mock hands it over at once, as the dashboards' tests do.
+ * A message the renderer refuses draws one sentence and nothing of the page.
  */
 import type { ReactNode } from 'react'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -49,6 +53,10 @@ vi.mock('next/navigation', async (importOriginal) => ({
 vi.mock('next/link', () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }))
+vi.mock('next/dynamic', async () => {
+  const live = await import('../live-module-surface')
+  return { default: () => live.LiveModuleSurface }
+})
 vi.mock('@/components/layout/main-layout', () => ({
   MainLayout: ({ children }: { children: ReactNode }) => <div data-testid="main-layout">{children}</div>,
 }))
@@ -62,14 +70,14 @@ vi.mock('@/components/described-pages/edit/page-change-bar', () => ({
 import ModulePage from '@/app/m/[namespace]/[slug]/[[...rest]]/page'
 import { PAGE_ERROR_TEST_ID, PAGE_ERROR_TEXT } from '@/components/theme-host/page-boundary'
 import { refusal, renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
-import { DOCUMENT_REFUSED, LOADING_DESCRIBED_PAGE } from '@/lib/described-pages/labels'
-import { parsePageDocument } from '@/lib/described-pages/parse'
-import type { PageDocument } from '@/lib/described-pages/types'
+import type { PageMessage } from '@/lib/dashboards/types'
+import { DOCUMENT_REFUSED, LOADING_DESCRIBED_PAGE, PAGE_SURFACE_REFUSED } from '@/lib/described-pages/labels'
 import {
   EXAMPLE_DOCUMENT,
   INCIDENT_ONE,
   RECORDS,
   documentOf,
+  messageOf,
   pageAnswer,
   rowWithDescribedPages,
 } from '@/lib/described-pages/__tests__/page-fixtures'
@@ -77,8 +85,14 @@ import { MODULE_ID, ROWS_BY_STATE } from '@/lib/modules/__tests__/module-row-fix
 
 import { renderDescribed } from './render-described'
 
-const EXAMPLE = parsePageDocument(EXAMPLE_DOCUMENT) as PageDocument
-const MARKUP: PageDocument = documentOf({ id: 'words', component: 'Text', text: '<b>x</b>' })
+const EXAMPLE: PageMessage = EXAMPLE_DOCUMENT
+const MARKUP: PageMessage = documentOf({ id: 'words', component: 'Text', text: '<b>x</b>' })
+/** A page the renderer cannot draw: a component core's catalogue does not have. */
+const UNDRAWABLE: PageMessage = messageOf([
+  { id: 'root', component: 'Stack', children: ['title', 'gauge'] },
+  { id: 'title', component: 'Heading', text: 'A page with a gauge' },
+  { id: 'gauge', component: 'Gauge', label: 'Speed' },
+])
 const SECRET_DETAIL = 'internal detail that must not reach the screen'
 
 beforeEach(() => {
@@ -95,8 +109,7 @@ afterEach(() => {
 })
 
 describe('the route draws a described page', () => {
-  it("draws the page the row names at the path, from its document, under the shell's header", async () => {
-    expect(EXAMPLE).not.toBeNull()
+  it("draws the page the row names at the path, from its message, under the shell's header", async () => {
     api.getModule.mockResolvedValue(rowWithDescribedPages())
     api.getModulePage.mockResolvedValue(pageAnswer(EXAMPLE))
     api.getModuleRecordTypes.mockResolvedValue(RECORDS)
@@ -179,6 +192,38 @@ describe('a drawn page', () => {
     expect(order.indexOf('page-change-bar-stub')).toBeLessThan(order.indexOf('dp-root'))
     expect(within(screen.getByTestId('dp-root')).getByTestId('dp-counts')).toBeInTheDocument()
     expect(within(screen.getByTestId('dp-root')).getByTestId('dp-open')).toBeInTheDocument()
+  })
+
+  it('draws the page in its own look: a heading and a paragraph as a module page always drew them', async () => {
+    renderDescribed(api, documentOf(
+      { id: 'title', component: 'Heading', text: 'Incidents this week' },
+      { id: 'words', component: 'Text', text: 'Line one\nLine two' },
+    ))
+
+    const heading = await screen.findByRole('heading', { name: 'Incidents this week' })
+    expect(heading.tagName).toBe('H2')
+    expect(heading).toHaveClass('text-lg', 'font-semibold', 'text-foreground')
+    expect(screen.getByTestId('dp-title')).toContainElement(heading)
+    expect(within(screen.getByTestId('dp-words')).getByText(/Line one/)).toHaveClass('whitespace-pre-line', 'text-sm', 'text-muted-foreground')
+    expect(screen.getByTestId('dp-root').firstElementChild).toHaveClass('space-y-6')
+  })
+
+  it('draws a row side by side from the window’s md width, as a module page always did', async () => {
+    renderDescribed(api, documentOf({ id: 'row', component: 'Columns', children: ['a', 'b', 'c'] },
+      { id: 'a', component: 'Text', text: 'A' }, { id: 'b', component: 'Text', text: 'B' }, { id: 'c', component: 'Text', text: 'C' }))
+
+    const row = await screen.findByTestId('dp-row')
+    expect(row.firstElementChild).toHaveClass('grid', 'grid-cols-1', 'gap-6', 'md:grid-cols-3')
+  })
+
+  it('draws one sentence and nothing of the page when the renderer refuses its message', async () => {
+    renderDescribed(api, UNDRAWABLE)
+
+    expect(await screen.findByTestId('described-page-surface-refused')).toHaveTextContent(PAGE_SURFACE_REFUSED)
+    expect(screen.getByRole('alert')).toHaveTextContent(PAGE_SURFACE_REFUSED)
+    expect(screen.queryByText('A page with a gauge')).toBeNull()
+    expect(screen.queryByTestId('dp-root')).toBeNull()
+    expect(screen.getByTestId('page-change-bar-stub')).toBeInTheDocument()
   })
 
   it('shows Text as the characters it holds, never as markup', async () => {
