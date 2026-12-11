@@ -6,6 +6,10 @@ It reads the prepared task's ``origin``. ``_prepare_task``'s session-agent branc
 set it, so the check saw ``None`` and the step ran on a session. This wraps
 ``_prepare_task`` (called as ``(self, db, run, task, agent_id)``) so the session branch's
 prepared task carries the run's config as ``origin``, as the API branch's does.
+
+F155: a widget-born Mission leaves nothing in the workspace's memory. ``born_on_a_widget``
+is the test the reconciler's memory captures share with
+``CoordinatorService._remember_task_failure``.
 """
 from __future__ import annotations
 
@@ -26,4 +30,13 @@ def a_session_step_carries_its_origin(prepare: Prepare) -> Prepare:
     return wrapped
 
 
-__all__ = ["a_session_step_carries_its_origin"]
+def born_on_a_widget(db: Any, task: Any) -> bool:
+    """The Mission ``task`` belongs to was started on a website visitor's turn."""
+    from core.models.orchestration import OrchestrationRun
+    from core.security.surface import widget_born
+
+    run = db.get(OrchestrationRun, task.run_id)
+    return run is not None and widget_born(run.config)
+
+
+__all__ = ["a_session_step_carries_its_origin", "born_on_a_widget"]
