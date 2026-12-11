@@ -220,19 +220,18 @@ def recommend_skills_for_task(
     task_description: str,
     task_type: Optional[str] = None,
     limit: int = 5,
-    db: Session = None
+    db: Session = None,
+    ctx: Optional[RequestContext] = None,
 ) -> List[Dict[str, Any]]:
-    """
-    Recommend relevant skills for a task using a simple lexical scoring approach.
-    Keeps PRD-22 self-contained without depending on agent_factory.
-    """
+    """Recommend skills for a task by simple lexical scoring, from the shared skills
+    and the caller's own workspace's skills only (never another workspace's)."""
     if not db:
         return []
 
     text = (task_description or "").lower()
 
-    # Fetch active skills, optionally filter by category/task_type
-    query = db.query(Skill).filter(Skill.is_active == True)
+    from api.skill_recommend_scope import recommendable_skills_query
+    query = recommendable_skills_query(db, ctx.workspace_id if ctx else None)
     if task_type:
         query = query.filter(Skill.category == task_type)
     skills = query.all()
@@ -1088,7 +1087,7 @@ def recommend_skills(
             task_description=request.task_description,
             task_type=request.task_type,
             limit=request.limit,
-            db=db
+            db=db, ctx=ctx,
         )
         
         return [
