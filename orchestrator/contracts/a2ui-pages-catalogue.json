@@ -46,6 +46,22 @@
       ]
     },
     {
+      "name": "Section",
+      "on": "any",
+      "properties": [
+        {
+          "name": "title",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "children",
+          "required": true,
+          "binds": false
+        }
+      ]
+    },
+    {
       "name": "Stat",
       "on": "any",
       "properties": [
@@ -138,6 +154,73 @@
         },
         {
           "name": "limit",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "feed",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "List",
+      "on": "any",
+      "properties": [
+        {
+          "name": "label",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "items",
+          "required": true,
+          "binds": true
+        },
+        {
+          "name": "limit",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "tones",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "feed",
+          "required": false,
+          "binds": false
+        }
+      ]
+    },
+    {
+      "name": "Progress",
+      "on": "any",
+      "properties": [
+        {
+          "name": "label",
+          "required": true,
+          "binds": false
+        },
+        {
+          "name": "value",
+          "required": true,
+          "binds": true
+        },
+        {
+          "name": "of",
+          "required": true,
+          "binds": true
+        },
+        {
+          "name": "unit",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "format",
           "required": false,
           "binds": false
         },

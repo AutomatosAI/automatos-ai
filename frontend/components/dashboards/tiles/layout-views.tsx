@@ -7,13 +7,17 @@
  * role, 14/22, at most 72 characters a line). No frame, no source line, no menu. A heading's or a paragraph's words
  * are plain text: a text node, never HTML or markdown, whatever a page or a connected app holds.
  *
+ * PRD-300 US-232: `Section` is a `section` element named by its title, the title drawn as the dashboard's heading is,
+ * a rule above it, and its children under it as a `Stack` draws them, so a heading and its tiles stay one group (a
+ * narrow screen never splits the title from its first row). It does not fold on the open dashboard.
+ *
  * PRD-300 US-221: on a module's page (the surface's `look`, ./surface-context.tsx) the same four views keep the look a
  * module's page always had: `Stack` gap 24, `Columns` one under another and side by side from the window's `md`
  * width (not the measured one), the page's own heading and paragraph styles. Space between parts is a flex or grid
  * gap, never a margin on the children: each child is the renderer's own element, drawn with `display: contents`, which
  * has no box for a margin to move.
  */
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useId, type ReactNode } from 'react'
 
 import { columnsFor } from './columns-rule'
 import { useSurfaceFacts } from './surface-context'
@@ -83,12 +87,29 @@ function wordsOf(text: unknown): string {
   return typeof text === 'string' ? text : ''
 }
 
+/** A heading's look: a module page's own, and the dashboard's heading role. */
+const MODULE_HEADING = 'text-lg font-semibold text-foreground'
+const DASHBOARD_HEADING = 'pt-1.5 font-serif text-[20px] font-medium leading-[26px] tracking-[-0.01em]'
+
 export function HeadingView({ text }: { text: unknown }) {
   const { look } = useSurfaceFacts()
   const words = wordsOf(text)
-  if (look === 'module') return <h2 className="text-lg font-semibold text-foreground">{words}</h2>
+  if (look === 'module') return <h2 className={MODULE_HEADING}>{words}</h2>
   if (words === '') return null
-  return <h2 className="pt-1.5 font-serif text-[20px] font-medium leading-[26px] tracking-[-0.01em]">{words}</h2>
+  return <h2 className={DASHBOARD_HEADING}>{words}</h2>
+}
+
+export function SectionView({ title, ids, buildChild }: { title: unknown; ids: readonly string[]; buildChild: BuildChild }) {
+  const { look } = useSurfaceFacts()
+  const titleId = useId()
+  return (
+    <section aria-labelledby={titleId} className="flex flex-col gap-2.5 border-t border-border pt-2.5">
+      <h2 id={titleId} className={look === 'module' ? MODULE_HEADING : DASHBOARD_HEADING}>
+        {wordsOf(title)}
+      </h2>
+      <StackView ids={ids} buildChild={buildChild} />
+    </section>
+  )
 }
 
 export function TextView({ text }: { text: unknown }) {

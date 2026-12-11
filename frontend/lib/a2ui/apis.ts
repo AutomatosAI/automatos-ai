@@ -16,12 +16,20 @@
  *
  * `feed` is plain text: the key of a feed the dashboard declares, read by the tile's frame, never bound.
  *
+ * Wave 2b (US-230 to US-232) adds three: `Section`, a titled group whose `children` are ids as a `Stack`'s, its title
+ * never a binding; `List`, whose `items` bind as a `Table`'s `rows` do, each item `{title, second?, status?, time?}`
+ * of table cells and no tone of its own, and whose optional `tones` (D22) maps up to 12 status words, each once
+ * (compared as ../dashboards/status-tones.ts folds them), to good, warn or bad, never a binding; `Progress`, whose
+ * `value` and target `of` each bind (D21).
+ *
  * A module's six record components (US-221) bind nothing. A `Button`'s `action` is A2UI's own `Action` in its event
  * form only (actions.py): one of four names, each with its closed context. Each form is an object whose one key is
  * `event`, so the library's binder hands the implementation a function that raises the event to the page's host.
  */
 import { z } from 'zod'
 import { CommonSchemas } from '@a2ui/web_core/v1_0'
+
+import { isStatusWord, wordsAreDistinct } from '@/lib/dashboards/status-tones'
 
 import {
   CELL_TEXT_MAX,
@@ -35,6 +43,8 @@ import {
   HEADING_TEXT_MAX,
   LABEL_MAX,
   LIST_COLUMNS,
+  LIST_ITEMS_MAX,
+  LIST_LIMIT,
   NAME_MAX,
   NAME_PATTERN,
   NUMBER_LIMIT,
@@ -43,14 +53,19 @@ import {
   POINTS_MAX,
   POINT_X_MAX,
   RECORD_FIELDS,
+  SECTION_CHILDREN,
+  SECTION_TITLE_MAX,
   SERIES,
   SORT_ORDERS,
   STACK_CHILDREN,
+  STATUS_TONES,
   TABLE_COLUMNS,
   TABLE_LIMIT,
   TABLE_ROWS_MAX,
   TEXT_MAX,
   TILES,
+  TONES_MAX,
+  UNIT_MAX,
   WHERE_MAX,
   WHERE_TEXT_MAX,
 } from './limits'
@@ -99,6 +114,13 @@ const CellSchema = z.union([text(0, CELL_TEXT_MAX), number, z.boolean()])
 const RowSchema = z
   .record(name, CellSchema)
   .refine((row) => Object.keys(row).length <= TABLE_COLUMNS.max)
+/** A List's item: four table cells, only the title required, and no other key (catalogue.py LIST_ITEM). */
+const ListItemSchema = z
+  .object({ title: CellSchema, second: CellSchema.optional(), status: CellSchema.optional(), time: CellSchema.optional() })
+  .strict()
+/** A List's tones: each `{status, tone}`, the word a label's kind of text, each word once; never a binding (catalogue.py TONES_PROP). */
+const ToneSchema = z.object({ status: z.string().refine(isStatusWord), tone: z.enum(STATUS_TONES) }).strict()
+const TonesSchema = z.array(ToneSchema).max(TONES_MAX).refine(wordsAreDistinct)
 
 export const StackApi = {
   name: 'Stack' as const,
@@ -118,6 +140,11 @@ export const HeadingApi = {
 export const TextApi = {
   name: 'Text' as const,
   schema: z.object({ text: bindable(text(1, TEXT_MAX)) }).strict(),
+}
+
+export const SectionApi = {
+  name: 'Section' as const,
+  schema: z.object({ title: text(1, SECTION_TITLE_MAX), children: children(SECTION_CHILDREN) }).strict(),
 }
 
 export const StatApi = {
@@ -161,8 +188,46 @@ export const TableApi = {
     .strict(),
 }
 
-/** The seven components a dashboard may hold, in the catalogue's own order. */
-export const DASHBOARD_APIS = [StackApi, ColumnsApi, HeadingApi, TextApi, StatApi, ChartApi, TableApi] as const
+export const ListApi = {
+  name: 'List' as const,
+  schema: z
+    .object({
+      label,
+      items: bindable(z.array(ListItemSchema).max(LIST_ITEMS_MAX)),
+      limit: z.number().int().min(LIST_LIMIT.min).max(LIST_LIMIT.max).optional(),
+      tones: TonesSchema.optional(),
+      feed: name.optional(),
+    })
+    .strict(),
+}
+
+export const ProgressApi = {
+  name: 'Progress' as const,
+  schema: z
+    .object({
+      label,
+      value: bindable(number),
+      of: bindable(number),
+      unit: text(1, UNIT_MAX).optional(),
+      format: FormatSchema.optional(),
+      feed: name.optional(),
+    })
+    .strict(),
+}
+
+/** The ten components a dashboard may hold, in the catalogue's own order. */
+export const DASHBOARD_APIS = [
+  StackApi,
+  ColumnsApi,
+  HeadingApi,
+  TextApi,
+  SectionApi,
+  StatApi,
+  ChartApi,
+  TableApi,
+  ListApi,
+  ProgressApi,
+] as const
 
 export type DashboardApi = (typeof DASHBOARD_APIS)[number]
 

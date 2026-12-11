@@ -19,12 +19,12 @@ const TOOL_SOURCE = 'tool'
 /** A feed's definition as the page declares it: its `source`, its `shape` and, for a tool feed, its `every`. */
 export type FeedDefinition = Fields
 
-/** True for a `Stack` or a `Columns`: a part that holds others. */
+/** True for a `Stack`, a `Columns` or a `Section`: a part that holds others. */
 export function isContainer(component: PageComponent): boolean {
   return CONTAINER_NAMES.some((name) => name === component.component)
 }
 
-/** True for a `Stat`, a `Chart` or a `Table`: a part with a source. */
+/** True for a `Stat`, a `Chart`, a `Table`, a `List` or a `Progress`: a part with a source. */
 export function isTile(component: PageComponent): component is PageComponent & { readonly component: TileComponentName } {
   return TILE_COMPONENT_NAMES.some((name) => name === component.component)
 }

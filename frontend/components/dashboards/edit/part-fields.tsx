@@ -2,9 +2,12 @@
 
 /**
  * PRD-300 §5.13 (US-215) — one part's fields in the editor, opened from its row: what a person can safely change by
- * hand. A tile: its label; a chart's kind; a figure's direction that is good; a table's rows shown; and, for a source
- * from a connected app, how often it refreshes, with the line that says how many tiles share the source (changing it
- * changes it for all of them). A heading's and a paragraph's words.
+ * hand. A tile: its label; a chart's kind; a figure's direction that is good; a table's rows shown, a list's items
+ * shown and its status colours (./tone-fields.tsx, D22); a figure's target (./group-fields.tsx); and, for a source from a connected app, how often it refreshes, with
+ * the line that says how many tiles share the source (changing it changes it for all of them). A heading's and a
+ * paragraph's words. A section's title, and what is added inside it (./group-fields.tsx).
+ *
+ * A figure against its target has no unit or format to change here, as a figure has none: they are said to Auto.
  *
  * A tile's source is not changed here. The editor says what the tile shows, in the server's words for it (the
  * source's name and what it shows), and that what a tile shows or where it comes from is said to Auto, with the
@@ -14,9 +17,21 @@ import { Info } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { NativeSelect, type SelectOption } from '@/components/described-pages/edit/native-select'
-import { CHART_KINDS, EVERY, GOOD_DIRECTIONS, HEADING_TEXT_MAX, LABEL_MAX, TABLE_LIMIT, TEXT_MAX, type ChartKind, type GoodDirection } from '@/lib/a2ui/limits'
+import {
+  CHART_KINDS,
+  EVERY,
+  GOOD_DIRECTIONS,
+  HEADING_TEXT_MAX,
+  LABEL_MAX,
+  LIST_LIMIT,
+  TABLE_LIMIT,
+  TEXT_MAX,
+  type ChartKind,
+  type GoodDirection,
+} from '@/lib/a2ui/limits'
 import { isTile } from '@/lib/dashboards/document'
-import { setChartKind, setFeedEvery, setGoodDirection, setLabel, setTableLimit, setText } from '@/lib/dashboards/edit'
+import { setChartKind, setFeedEvery, setGoodDirection, setLabel, setListLimit, setTableLimit, setText } from '@/lib/dashboards/edit'
+import { isSection } from '@/lib/dashboards/section-edit'
 import { everyWords } from '@/lib/dashboards/format'
 import {
   CHART_KIND_FIELD,
@@ -25,12 +40,14 @@ import {
   GOOD_FIELD,
   GOOD_WORDS,
   LABEL_FIELD,
+  LIST_LIMIT_FIELD,
   SAY_IT_TO_AUTO,
   SAY_IT_TO_AUTO_LINE,
   TABLE_LIMIT_FIELD,
   WHAT_IT_SHOWS,
   WORDS_FIELD,
   everyChoice,
+  itemsChoice,
   rowsChoice,
   sharedBy,
 } from '@/lib/dashboards/labels'
@@ -41,6 +58,8 @@ import { BAR_BUTTON } from '../open/bar-button'
 import { sourceWhat } from '../tiles/source-line'
 import { sharedSource } from './editor-model'
 import { CommitText, Field, Segmented } from './field-controls'
+import { SectionFields, TargetField } from './group-fields'
+import { ToneFields } from './tone-fields'
 import type { Edit } from './use-dashboard-editor'
 
 /** How often a source may refresh, offered in the editor (seconds). The source's own value is offered too. */
@@ -74,6 +93,7 @@ function TileSettings({ message, component, state, apply }: Omit<PartFieldsProps
   const id = component.id
   const source = sharedSource(message, component, state)
   const limit = typeof component.limit === 'number' ? component.limit : TABLE_LIMIT.max
+  const items = typeof component.limit === 'number' ? component.limit : LIST_LIMIT.max
   return (
     <>
       {component.component === 'Chart' && (
@@ -90,6 +110,14 @@ function TileSettings({ message, component, state, apply }: Omit<PartFieldsProps
             onChange={(value) => apply((doc) => setTableLimit(doc, id, Number(value)))} />
         </Field>
       )}
+      {component.component === 'List' && (
+        <Field label={LIST_LIMIT_FIELD}>
+          <NativeSelect label={LIST_LIMIT_FIELD} value={String(items)} options={choicesWith(ROWS_CHOICES, items, itemsChoice)}
+            onChange={(value) => apply((doc) => setListLimit(doc, id, Number(value)))} />
+        </Field>
+      )}
+      {component.component === 'List' && <ToneFields component={component} apply={apply} />}
+      {component.component === 'Progress' && <TargetField component={component} apply={apply} />}
       {source !== null && (
         <Field label={EVERY_FIELD} under={source.what !== null && (
           <p className="mt-1 font-mono text-[10.5px] leading-normal text-muted-foreground" data-testid="shared-by">{sharedBy(source.tiles, source.what)}</p>
@@ -134,6 +162,7 @@ export function PartFields(props: PartFieldsProps) {
         maxLength={heading ? HEADING_TEXT_MAX : TEXT_MAX} onCommit={(value) => apply((doc) => setText(doc, id, value))} />
     )
   }
+  if (isSection(component)) return <SectionFields component={component} apply={apply} />
   if (!isTile(component)) return null
   const label = isString(component.label) ? component.label : ''
   return (

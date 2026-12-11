@@ -3,8 +3,9 @@
 /**
  * PRD-300 §5.13 (US-216) — "How this is made", opened from a tile's menu, in the app's own sheet. It reads like a
  * label on a tin: the tile's label; Source; Asks for (the server's `describe.asks`); Shows (`describe.shows`);
- * Refreshes; Who can see it; Made by; and the line, always there, that the figure comes straight from its source and
- * no AI model reads it. It is drawn from what it is given (the component's label and kind, its feed's state, the
+ * Refreshes; for a list with status colours, which words are marked and as what, and that the marks are part of the
+ * dashboard (D22); Who can see it; Made by; and the line, always there, that the figure comes straight from its source
+ * and no AI model reads it. It is drawn from what it is given (the component's label and kind, its feed's state, the
  * dashboard's record) and calls nothing.
  */
 import { Shield } from 'lucide-react'
@@ -20,8 +21,11 @@ import {
   SHEET_REFRESHES,
   SHEET_SHOWS,
   SHEET_SOURCE,
+  SHEET_TONES,
   SHEET_WHO,
+  tonesLine,
 } from '@/lib/dashboards/labels'
+import type { ToneEntry } from '@/lib/dashboards/status-tones'
 import type { DashboardRecord, FeedState } from '@/lib/dashboards/types'
 
 import { madeLines, promiseLine, refreshLines, whoLines } from './how-made-lines'
@@ -36,6 +40,8 @@ export interface HowMadeSheetProps {
   /** Its feed's state, or undefined while it has none. */
   readonly feed: FeedState | undefined
   readonly dashboard: DashboardRecord
+  /** A list's status colours; none for any other tile. */
+  readonly tones?: readonly ToneEntry[]
 }
 
 function Line({ term, lines, mono = false }: { term: string; lines: readonly string[]; mono?: boolean }) {
@@ -65,7 +71,9 @@ function FeedLines({ feed, now }: { feed: FeedState; now: Date }) {
   )
 }
 
-export function HowMadeSheet({ open, onOpenChange, label, kind, feed, dashboard }: HowMadeSheetProps) {
+const NO_ENTRIES: readonly ToneEntry[] = []
+
+export function HowMadeSheet({ open, onOpenChange, label, kind, feed, dashboard, tones = NO_ENTRIES }: HowMadeSheetProps) {
   const now = new Date()
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -80,6 +88,7 @@ export function HowMadeSheet({ open, onOpenChange, label, kind, feed, dashboard 
           </div>
           <dl className="m-0">
             {feed && <FeedLines feed={feed} now={now} />}
+            <Line term={SHEET_TONES} lines={tones.length === 0 ? [] : [tonesLine(tones)]} />
             <Line term={SHEET_WHO} lines={whoLines(dashboard, feed)} />
             <Line term={SHEET_MADE_BY} lines={madeLines(dashboard, now)} />
           </dl>

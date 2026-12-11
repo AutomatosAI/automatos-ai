@@ -47,6 +47,6 @@ def test_the_file_names_cores_catalogue_and_every_component_in_order():
 def test_the_dashboard_components_bind_where_the_catalogue_says():
     contract = {component["name"]: component for component in built()["components"]}
     binds = {name: [prop["name"] for prop in contract[name]["properties"] if prop["binds"]]
-             for name in ("Stat", "Chart", "Table", "Heading", "Text")}
-    assert binds == {"Stat": ["value", "change"], "Chart": ["series"], "Table": ["rows"], "Heading": ["text"],
-                     "Text": ["text"]}
+             for name in ("Stat", "Chart", "Table", "List", "Progress", "Heading", "Text", "Section")}
+    assert binds == {"Stat": ["value", "change"], "Chart": ["series"], "Table": ["rows"], "List": ["items"],
+                     "Progress": ["value", "of"], "Heading": ["text"], "Text": ["text"], "Section": []}

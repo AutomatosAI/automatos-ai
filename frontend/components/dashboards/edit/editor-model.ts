@@ -1,7 +1,9 @@
 /**
  * PRD-300 §5.13 (US-215) — what the editor reads from a dashboard's page message, pure:
- * - `editorRows`: every part in order under the root, a row's parts under it, each with its name and kind in the
- *   frame's words ("Row 2", "a row of four"; a tile's label and "Stat"), and whether it can move up or down;
+ * - `editorRows`: every part in order under the root, a row's or a section's parts under it, each with its name and
+ *   kind in the frame's words ("Row 2", "a row of four"; a tile's label and "Stat"; a section's title and
+ *   "Section"), the section it sits in (folding the section hides it), and whether Move up and Move down would move
+ *   it (into or out of a section too: lib/dashboards/section-edit.ts);
  * - `sameDocument`: whether two documents are the same (the editor has changed nothing);
  * - `sharedSource`: the source a tile reads from a connected app, in words, and how many tiles share it;
  * - `figuresFor`: the shown version's figures, when they answer a document changed by hand (it reads no new source).
@@ -9,6 +11,7 @@
  */
 import { ROOT_ID } from '@/lib/a2ui/limits'
 import { childrenOf, componentOf, feedKeyOf, feedsOf, isTile, sourceKindOf, tilesOfFeed } from '@/lib/dashboards/document'
+import { isSection, movePartDown, movePartUp } from '@/lib/dashboards/section-edit'
 import { PART_KIND_WORDS, PART_WORDS, rowName, rowOf } from '@/lib/dashboards/labels'
 import type { DataMessage, FeedState, PageComponent, PageMessage } from '@/lib/dashboards/types'
 import { isString } from '@/lib/described-pages/guards'
@@ -18,8 +21,10 @@ import { sourceWhat } from '../tiles/source-line'
 /** One line of the editor's list. */
 export interface EditorRow {
   readonly component: PageComponent
-  /** 0 for a part of the dashboard itself, 1 for a part inside a row. */
+  /** 0 for a part of the dashboard itself, 1 for a part inside a row or a section, 2 inside a row in a section. */
   readonly depth: number
+  /** The section the part sits in, at any depth, or null. */
+  readonly section: string | null
   readonly name: string
   readonly kind: string
   readonly canMoveUp: boolean
@@ -43,41 +48,50 @@ function kindOf(component: PageComponent): string {
   return words[component.component] ?? component.component
 }
 
+function wordsOf(component: PageComponent): string | null {
+  if (isString(component.label)) return component.label
+  if (isString(component.title)) return component.title
+  return isString(component.text) ? component.text : null
+}
+
 function nameOf(component: PageComponent, rowNumber: number): string {
   if (component.component === COLUMNS) return rowName(rowNumber)
-  const words = isString(component.label) ? component.label : isString(component.text) ? component.text : null
+  const words = wordsOf(component)
   if (words !== null && words !== '') return shortened(words)
   const parts: Readonly<Record<string, string>> = PART_WORDS
   return parts[component.component] ?? component.component
 }
 
-function rowOfPart(component: PageComponent, depth: number, index: number, count: number, rowNumber: number): EditorRow {
-  return {
-    component,
-    depth,
-    name: nameOf(component, rowNumber),
-    kind: kindOf(component),
-    canMoveUp: index > 0,
-    canMoveDown: index < count - 1,
-  }
+interface Placed {
+  readonly component: PageComponent
+  readonly depth: number
+  readonly section: string | null
 }
 
-/** The editor's list: the root's parts in order, each row's parts straight under it. */
+/** `id` and every part under it, depth first, each with its depth and the section it sits in. */
+function placedUnder(message: PageMessage, id: string, depth: number, section: string | null): readonly Placed[] {
+  const component = componentOf(message, id)
+  if (component === undefined) return []
+  const inner = isSection(component) ? id : section
+  return [{ component, depth, section }, ...childrenOf(component).flatMap((child) => placedUnder(message, child, depth + 1, inner))]
+}
+
+/** The editor's list: the root's parts in order, each row's and each section's parts straight under it. */
 export function editorRows(message: PageMessage): readonly EditorRow[] {
   const root = componentOf(message, ROOT_ID)
   if (root === undefined) return []
-  const top = childrenOf(root).flatMap((id) => {
-    const component = componentOf(message, id)
-    return component === undefined ? [] : [component]
-  })
-  return top.flatMap((component, index) => {
-    const rows = top.slice(0, index + 1).filter((part) => part.component === COLUMNS).length
-    const own = rowOfPart(component, 0, index, top.length, rows)
-    const inside = childrenOf(component).flatMap((id, at, all) => {
-      const child = componentOf(message, id)
-      return child === undefined ? [] : [rowOfPart(child, 1, at, all.length, rows)]
-    })
-    return [own, ...inside]
+  const placed = childrenOf(root).flatMap((id) => placedUnder(message, id, 0, null))
+  return placed.map(({ component, depth, section }, index) => {
+    const rows = placed.slice(0, index + 1).filter((part) => part.component.component === COLUMNS).length
+    return {
+      component,
+      depth,
+      section,
+      name: nameOf(component, rows),
+      kind: kindOf(component),
+      canMoveUp: movePartUp(message, component.id).refused === null,
+      canMoveDown: movePartDown(message, component.id).refused === null,
+    }
   })
 }
 

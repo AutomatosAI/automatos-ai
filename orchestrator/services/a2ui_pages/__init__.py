@@ -3,7 +3,7 @@
 A page, stored and served, is one A2UI 1.0 ``createSurface`` message on a catalogue core owns. Pure: no database, no
 route, nothing stored.
 
-* ``catalogue.py``: the one table of the thirteen components; the catalog document (``catalog_document``, written
+* ``catalogue.py``: the one table of the sixteen components; the catalog document (``catalog_document``, written
   by ``catalog_json.py``) and the words (``describe_catalogue``) come from it. Each property's kind is in
   ``kinds.py``, ``formats.py`` (``format``) and ``actions.py`` (a Button's ``action``);
 * ``document.py``: the one check every page document passes (``checked_page``), built on ``envelope.py``,

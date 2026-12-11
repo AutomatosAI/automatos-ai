@@ -4,12 +4,16 @@
  * anywhere, the server included. ./apis.ts builds the component schemas from them.
  */
 
-/** The seven components a dashboard may hold, in the catalogue's own order. */
-export const DASHBOARD_COMPONENT_NAMES = ['Stack', 'Columns', 'Heading', 'Text', 'Stat', 'Chart', 'Table'] as const
-/** The three that read a feed: a tile. */
-export const TILE_COMPONENT_NAMES = ['Stat', 'Chart', 'Table'] as const
-/** The two that hold children. */
-export const CONTAINER_NAMES = ['Stack', 'Columns'] as const
+/** The ten components a dashboard may hold, in the catalogue's own order (Section, List and Progress: Wave 2b). */
+export const DASHBOARD_COMPONENT_NAMES = [
+  'Stack', 'Columns', 'Heading', 'Text', 'Section', 'Stat', 'Chart', 'Table', 'List', 'Progress',
+] as const
+/** The five that read a feed: a tile. */
+export const TILE_COMPONENT_NAMES = ['Stat', 'Chart', 'Table', 'List', 'Progress'] as const
+/** The three that hold children. */
+export const CONTAINER_NAMES = ['Stack', 'Columns', 'Section'] as const
+/** The titled group, which never holds another of its kind at any depth (tree.py SECTION_IN_SECTION). */
+export const SECTION = 'Section'
 /** The six that show a module's records: only on a module's page (catalogue.py RECORD_COMPONENTS). */
 export const RECORD_COMPONENT_NAMES = ['Tiles', 'RecordList', 'Record', 'RecordForm', 'Timeline', 'Button'] as const
 /** Every component a module's page may hold (by_kind.py: a module's page may use every component). */
@@ -24,6 +28,8 @@ export const BUTTON_EVENTS = {
 
 export const CHART_KINDS = ['bar', 'line', 'area', 'parts'] as const
 export const GOOD_DIRECTIONS = ['up', 'down', 'none'] as const
+/** A List's status colours (catalogue.py STATUS_TONES, D22): which status words are good, a warning or bad. */
+export const STATUS_TONES = ['good', 'warn', 'bad'] as const
 export const FORMAT_STYLES = ['number', 'currency', 'percent', 'duration'] as const
 
 export type DashboardComponentName = (typeof DASHBOARD_COMPONENT_NAMES)[number]
@@ -33,6 +39,7 @@ export type ButtonEventName = keyof typeof BUTTON_EVENTS
 export type TileComponentName = (typeof TILE_COMPONENT_NAMES)[number]
 export type ChartKind = (typeof CHART_KINDS)[number]
 export type GoodDirection = (typeof GOOD_DIRECTIONS)[number]
+export type StatusTone = (typeof STATUS_TONES)[number]
 export type FormatStyle = (typeof FORMAT_STYLES)[number]
 
 export const LABEL_MAX = 60
@@ -47,6 +54,15 @@ export const TABLE_COLUMNS = { min: 1, max: 8 } as const
 export const TABLE_ROWS_MAX = 50
 export const TABLE_LIMIT = { min: 1, max: 50 } as const
 export const CELL_TEXT_MAX = 500
+/** Wave 2b (catalogue.py): a Section's title and children, a List's items and limit, a Progress's unit. */
+export const SECTION_TITLE_MAX = 60
+export const SECTION_CHILDREN = { min: 1, max: 20 } as const
+export const LIST_ITEMS_MAX = 50
+export const LIST_LIMIT = { min: 1, max: 50 } as const
+export const UNIT_MAX = 16
+/** A List's tones: at most 12 `{status, tone}`, each status word 1 to 60 characters (catalogue.py). */
+export const TONES_MAX = 12
+export const STATUS_WORD_MAX = 60
 export const DIGITS_MAX = 6
 /** Every number a page carries is within this, either side of zero (kinds.py NUMBER_LIMIT). */
 export const NUMBER_LIMIT = 10 ** 15
