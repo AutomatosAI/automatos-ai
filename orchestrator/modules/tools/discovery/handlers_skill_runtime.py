@@ -30,7 +30,19 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.skill_key_writes import RUN, a_keys_skill_write
+
 logger = logging.getLogger(__name__)
+
+# run_skill_script's own words, which a server key's rule gives before anybody is asked (skill_key_writes).
+NO_SKILL = "Provide the 'skill' whose script to run."
+NO_SCRIPT = "Provide the 'script' filename to run."
+NOT_AVAILABLE = "Skill '{name}' not found or not available to this workspace."
+SCRIPTS_OFF = (
+    "L3 script execution is not enabled for skill '{name}' in this workspace. "
+    "A workspace admin must enable it first (platform_set_skill_script_execution) — "
+    "importing/reading a skill is always allowed, but running its scripts is opt-in."
+)
 
 # F181 (night 6): a script a skill's instructions name — a relative path to a
 # .py, .sh or .js file (scripts/profile.py, tests/run_tests.py).
@@ -169,6 +181,7 @@ def _cap(text: Optional[str], limit: int) -> str:
     return text[:limit] + f"\n…[truncated, {len(text) - limit} more chars]"
 
 
+@a_keys_skill_write(RUN)  # PRD-299 Wave 3: a key's script run, after a person's yes, by the key's rule
 async def run_skill_script(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Run a skill's bundled script in the workspace worker; return OUTPUT only.
 
@@ -192,25 +205,17 @@ async def run_skill_script(db: Session, workspace_id: UUID, params: Dict[str, An
     interpreter = (params.get("interpreter") or "").strip()
 
     if not skill_name:
-        return {"success": False, "error": "Provide the 'skill' whose script to run."}
+        return {"success": False, "error": NO_SKILL}
     if not script:
-        return {"success": False, "error": "Provide the 'script' filename to run."}
+        return {"success": False, "error": NO_SCRIPT}
 
     skill = _resolve_visible_skill(db, workspace_id, name=skill_name)
     if not skill:
-        return {"success": False, "error": f"Skill '{skill_name}' not found or not available to this workspace."}
+        return {"success": False, "error": NOT_AVAILABLE.format(name=skill_name)}
 
     # --- S4 gate: L3 execution must be enabled for this skill in this workspace ---
     if not is_l3_execution_enabled(db, workspace_id, skill.id):
-        return {
-            "success": False,
-            "error": (
-                f"L3 script execution is not enabled for skill '{skill.name}' in this workspace. "
-                "A workspace admin must enable it first (platform_set_skill_script_execution) — "
-                "importing/reading a skill is always allowed, but running its scripts is opt-in."
-            ),
-            "enablement_required": True,
-        }
+        return {"success": False, "error": SCRIPTS_OFF.format(name=skill.name), "enablement_required": True}
 
     bundle = collect_skill_bundle(getattr(skill, "filesystem_path", None))
     if not bundle:

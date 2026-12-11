@@ -1,0 +1,134 @@
+"""PRD-299 Wave 3 (marketplace, skills): what a server key's approval card names, for the catalogue's waits.
+
+A card a key's call raises names what the call acts on (F091), from the ids it carries
+(``modules.tools.execution.subject_targets.resolve_targets``). The catalogue's waiting actions name things
+those ids do not reach, so on a server key's turn their card is given its names here:
+
+- ``platform_install_plugin``: the plugin, by its name and slug;
+- ``platform_install_marketplace_agent``: the Marketplace listing, by its name and id. Its ``agent_id`` is a
+  listing the Marketplace owns, not an agent of the workspace, so it is not looked up as one;
+- ``platform_assign_plugin_to_agent``: the plugin, beside the agent the card already names;
+- ``platform_delete_workspace_skill``: the skill, by its name and id;
+- ``platform_run_skill_script``: the skill, the script and its arguments.
+
+Each is read the way its key rule reads it (``catalogue_key_lookups``, ``skill_key_writes``), so a card
+names only what the rule passed; one the call does not name is refused, and nobody is asked. A lookup that
+fails refuses too: no card asks about what it cannot name. Any other turn and action keeps its card as it
+was.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+
+from modules.tools.discovery import catalogue_key_lookups as lookups
+
+logger = logging.getLogger(__name__)
+
+Targets = Tuple[List[Any], List[Any]]
+
+INSTALL_PLUGIN = "platform_install_plugin"
+INSTALL_AGENT = "platform_install_marketplace_agent"
+ASSIGN_PLUGIN = "platform_assign_plugin_to_agent"
+DELETE_SKILL = "platform_delete_workspace_skill"
+RUN_SCRIPT = "platform_run_skill_script"
+AGENT_ID, SKILL_ID = "agent_id", "skill_id"
+PLUGIN, LISTING, SKILL = "plugin", "Marketplace listing", "skill"
+COULD_NOT_NAME = "What this call acts on could not be read, so nothing was asked or done. Try again."
+SHOWN = 80  # characters of a name, a script or its arguments on the card (subject_targets.NAME_CHARS)
+
+
+def _target(param: str, ident: Any, noun: str, name: Optional[str] = None, label: Optional[str] = None,
+            why: Optional[str] = None) -> Any:
+    from modules.tools.execution.subject_targets import Target
+
+    return Target(param, ident, noun, str(name)[:SHOWN] if name is not None else None, label, why)
+
+
+def _plugin(db: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any], why: str) -> Targets:
+    plugin = lookups.plugin_named(db, params)
+    if plugin is None:
+        return found, [*missing, _target(PLUGIN, None, PLUGIN, why=why)]
+    called = f"Marketplace plugin {str(plugin.slug)[:SHOWN]}"
+    return [*found, _target(PLUGIN, plugin.slug, PLUGIN, plugin.name, called)], missing
+
+
+def _install_plugin(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    from modules.tools.discovery.marketplace_key_writes import PLUGIN_NOT_FOUND
+
+    return _plugin(db, params, found, missing, PLUGIN_NOT_FOUND)
+
+
+def _assign_plugin(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    from modules.tools.discovery.agent_key_writes import PLUGIN_NOT_ON
+
+    if lookups.plugin_switched_on(db, ws, params) is None:
+        return found, [*missing, _target(PLUGIN, None, PLUGIN, why=PLUGIN_NOT_ON)]
+    return _plugin(db, params, found, missing, PLUGIN_NOT_ON)
+
+
+def _install_agent(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    """The listing in place of the workspace agent its ``agent_id`` would otherwise be looked up as."""
+    from modules.tools.discovery.marketplace_key_writes import LISTING_NOT_FOUND
+
+    found = [target for target in found if target.param != AGENT_ID]
+    missing = [target for target in missing if target.param != AGENT_ID]
+    listing = lookups.listing_named(db, params.get(AGENT_ID))
+    if listing is None:
+        return found, [*missing, _target(AGENT_ID, params.get(AGENT_ID), LISTING, why=LISTING_NOT_FOUND)]
+    return [*found, _target(AGENT_ID, listing.id, LISTING, listing.name)], missing
+
+
+def _delete_skill(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    from modules.tools.discovery.skill_key_writes import NOT_FOUND
+
+    said = params.get(SKILL_ID)
+    skill = lookups.own_skill_named(db, ws, said)
+    if skill is None:
+        return found, [*missing, _target(SKILL_ID, said, SKILL, why=NOT_FOUND.format(skill_id=said))]
+    return [*found, _target(SKILL_ID, skill.id, SKILL, skill.name)], missing
+
+
+def _run_script(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    """The skill, the script and its arguments, as the key's rule passed them."""
+    from modules.tools.discovery.handlers_skill_runtime import NOT_AVAILABLE
+    from modules.tools.discovery.skill_key_writes import ARGS, SCRIPT, SKILL_KEYS, runnable_skill
+
+    said = str(next((params[key] for key in SKILL_KEYS if params.get(key)), "")).strip()
+    skill = runnable_skill(db, ws, said) if said else None
+    if skill is None:
+        return found, [*missing, _target(SKILL, said, SKILL, why=NOT_AVAILABLE.format(name=said[:SHOWN]))]
+    script = str(params.get(SCRIPT) or "").strip()[:SHOWN]
+    named = [_target(SKILL, skill.id, SKILL, skill.name), _target(SCRIPT, script, SCRIPT, label=f"script {script}")]
+    args = str(params.get(ARGS) or "").strip()[:SHOWN]
+    if args:
+        named.append(_target(ARGS, args, "arguments", label=f"arguments '{args}'"))
+    return [*found, *named], missing
+
+
+NAMERS: Dict[str, Callable[..., Targets]] = {
+    INSTALL_PLUGIN: _install_plugin,
+    INSTALL_AGENT: _install_agent,
+    ASSIGN_PLUGIN: _assign_plugin,
+    DELETE_SKILL: _delete_skill,
+    RUN_SCRIPT: _run_script,
+}
+
+
+def named_on_a_keys_card(db: Any, workspace_id: Any, params: Any, action: Optional[str], found: List[Any],
+                         missing: List[Any]) -> Targets:
+    """``(found, missing)`` for the card of ``action``'s call: on a server key's turn, for the catalogue's
+    waiting actions, with what the call names given its names (module docstring); otherwise as they came."""
+    from core.security.surface import server_key_turn
+
+    namer = NAMERS.get(action or "")
+    if namer is None or not server_key_turn() or not isinstance(params, Mapping):
+        return found, missing
+    try:
+        return namer(db, workspace_id, params, list(found), list(missing))
+    except Exception:  # noqa: BLE001 — logged; a card that cannot name what it asks about is not raised
+        logger.exception("[catalogue-cards] could not name what a server key's %s acts on; nothing asked", action)
+        return found, [*missing, _target("", None, "item", why=COULD_NOT_NAME)]
+
+
+__all__ = ["COULD_NOT_NAME", "NAMERS", "named_on_a_keys_card"]

@@ -299,7 +299,7 @@ async def assign_skill_to_agent(db: Session, workspace_id: UUID, params: Dict[st
     }
 
 
-@a_keys_agent_write(ASSIGN_PLUGIN)  # PRD-299 Wave 2: held back for a key
+@a_keys_agent_write(ASSIGN_PLUGIN)  # PRD-299 Wave 3: a key's plugin for an agent, after a person's yes
 async def assign_plugin_to_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Assign a marketplace plugin to an agent."""
     from core.models.marketplace_plugins import (

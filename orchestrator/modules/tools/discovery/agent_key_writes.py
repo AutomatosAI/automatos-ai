@@ -18,9 +18,12 @@ refused with a sentence naming it, every time, and nothing is changed:
   acts on its own, and a channel that can reach outside the workspace, are the owner's;
 - any other field the action takes that is not on the key's list (``KEY_FIELDS``).
 
-``platform_assign_plugin_to_agent`` is held back: a plugin brings commands, hooks, agents and skills with
-scripts, which widen what the agent may run. A skill is a key's to give only when it brings no tools
-(``tools_schema``) and no script files (``skill_files``) of its own; taking one away is always a key's.
+``platform_assign_plugin_to_agent`` waits for a person (PRD-299 Wave 3): a plugin brings commands, hooks,
+agents and skills with scripts, which widen what the agent may run. Before anybody is asked, the call is
+refused when the agent is not one a key may change, or when the plugin (named by ``plugin_slug`` or a
+well-formed ``plugin_id``) is not an approved, active plugin the workspace has switched on. A skill is a
+key's to give only when it brings no tools (``tools_schema``) and no script files (``skill_files``) of its
+own; taking one away is always a key's.
 
 A field a key's call sends as null is not sent: the rules judge, and the handler is given, the call without
 it (``as_sent``). So a null never stores or clears what the rules did not judge, such as a heartbeat's
@@ -66,6 +69,7 @@ KEY_FIELDS: Mapping[str, FrozenSet[str]] = {
     UPDATE: MADE | NAMES | {"new_name", "status"},
     DELETE: NAMES,
     ASSIGN_SKILL: NAMES | SKILL,
+    ASSIGN_PLUGIN: NAMES | {"plugin_id", "plugin_slug"},
     UNASSIGN_SKILL: NAMES | SKILL,
     HEARTBEAT: NAMES | {"enabled", "interval_minutes", "prompt", "checklist", "active_hours_start",
                         "active_hours_end"},
@@ -87,8 +91,8 @@ STATUS_REFUSAL = "A key may stop an agent (status 'inactive'); setting one activ
 NAME_TAKEN = ("A key does not give an agent another agent's name: '{name}' is already an agent's in this "
               "workspace.")
 TYPE_REFUSAL = "A key makes an agent of type chatbot, worker, researcher or coder."
-PLUGIN_HELD = ("A key does not give an agent a plugin: a plugin brings commands, hooks, agents and skills with "
-               "scripts, which widen what the agent may run. A person gives plugins in Studio.")
+PLUGIN_NOT_ON = ("A key gives an agent only a plugin the workspace has switched on: no approved plugin by that "
+                 "plugin_id or plugin_slug is. A person switches plugins on in Studio.")
 SKILL_BRINGS_MORE = ("A key gives an agent only a skill that is instructions alone: '{name}' brings tools or "
                      "scripts of its own. A person gives it in Studio.")
 KEY_AGENT_TYPES = frozenset({"chatbot", "worker", "researcher", "coder"})
@@ -97,7 +101,7 @@ API_RUNTIME = "api"
 RUNTIME_KEYS = frozenset({"runtime", "provider", "model"})
 SCRIPT_FILE = "script"
 CONFIGURED_BY = "configured_by"
-AGENT_TARGETS = frozenset({UPDATE, DELETE, ASSIGN_SKILL, UNASSIGN_SKILL, HEARTBEAT})
+AGENT_TARGETS = frozenset({UPDATE, DELETE, ASSIGN_SKILL, UNASSIGN_SKILL, ASSIGN_PLUGIN, HEARTBEAT})
 
 
 def a_keys_agent_write(action: str) -> Callable[[Handler], Handler]:
@@ -135,12 +139,11 @@ async def _as_a_key(action: str, handler: Handler, db: Any, workspace_id: Any,
 async def refusal_on_a_keys_turn(db: Any, workspace_id: Any, action: str,
                                  params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     """Why a key's call of ``action`` does not run: refused before anything is read when it sets what no key
-    sets, then for a protected agent or a skill that brings more than instructions; None when it may run.
-    The handler's wrapper asks it, and so does the check made before a person is asked
-    (``modules.tools.execution.key_pre_ask``), so nobody is asked about a call these rules refuse. Both
-    judge the call as the handler is given it (``as_sent``): a field sent as null is not sent."""
-    if action == ASSIGN_PLUGIN:
-        return _refused(PLUGIN_HELD)
+    sets, then for a protected agent, a skill that brings more than instructions or a plugin the workspace
+    has not switched on; None when it may run. The handler's wrapper asks it, and so does the check made
+    before a person is asked (``modules.tools.execution.key_pre_ask``), so nobody is asked about a call these
+    rules refuse. Both judge the call as the handler is given it (``as_sent``): a field sent as null is not
+    sent."""
     sent = as_sent(params)
     refusal = field_refusal(action, sent) or _value_refusal(action, sent)
     if refusal is None:
@@ -213,7 +216,17 @@ def _target_refusal(db: Any, workspace_id: Any, action: str, params: Mapping[str
         return _update_refusal(db, workspace_id, agent, params)
     if action == ASSIGN_SKILL:
         return _skill_refusal(db, workspace_id, params)
+    if action == ASSIGN_PLUGIN:
+        return _plugin_refusal(db, workspace_id, params)
     return None
+
+
+def _plugin_refusal(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The refusal of a plugin the workspace has not switched on (or one not approved and active, or named in
+    no well-formed way); None for one it has."""
+    from modules.tools.discovery.catalogue_key_lookups import plugin_switched_on
+
+    return None if plugin_switched_on(db, workspace_id, params) is not None else _refused(PLUGIN_NOT_ON)
 
 
 def _update_refusal(db: Any, workspace_id: Any, agent: Any, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
@@ -304,6 +317,6 @@ def _refused(sentence: str) -> Dict[str, Any]:
 
 
 __all__ = ["ASSIGN_PLUGIN", "ASSIGN_SKILL", "CONFIGURED_BY", "CREATE", "DELETE", "HEARTBEAT", "KEY_FIELDS",
-           "NAME_TAKEN", "NOT_A_KEYS_FIELD", "PLUGIN_HELD", "REFUSED_FIELDS", "SESSION_REFUSAL", "SKILL_BRINGS_MORE",
+           "NAME_TAKEN", "NOT_A_KEYS_FIELD", "PLUGIN_NOT_ON", "REFUSED_FIELDS", "SESSION_REFUSAL", "SKILL_BRINGS_MORE",
            "STATUS_REFUSAL", "TYPE_REFUSAL", "UNASSIGN_SKILL", "UPDATE", "a_keys_agent_write", "as_configured",
            "as_sent", "brings_more_than_instructions", "field_refusal", "refusal_on_a_keys_turn"]

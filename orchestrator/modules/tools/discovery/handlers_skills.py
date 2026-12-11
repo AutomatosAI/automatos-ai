@@ -21,6 +21,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.skill_key_writes import CREATE, DELETE, UPDATE, a_keys_skill_write
+
 logger = logging.getLogger(__name__)
 
 
@@ -214,6 +216,7 @@ async def get_skill_content(db: Session, workspace_id: UUID, params: Dict[str, A
     }
 
 
+@a_keys_skill_write(CREATE)  # PRD-299 Wave 3: a key's skill: instructions only, scanned, recorded as the key's
 async def create_workspace_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create a new workspace-owned skill from SKILL.md content."""
     from core.models.core import Skill
@@ -297,6 +300,7 @@ async def create_workspace_skill(db: Session, workspace_id: UUID, params: Dict[s
     return result
 
 
+@a_keys_skill_write(UPDATE)  # PRD-299 Wave 3: a key changes only its workspace's own skill, scanned
 async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update a skill's content. Forks-on-edit if the target is a marketplace skill."""
     from sqlalchemy import and_
@@ -434,6 +438,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     }
 
 
+@a_keys_skill_write(DELETE)  # PRD-299 Wave 3: a key's delete, after a person's yes
 async def delete_workspace_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Delete a workspace-owned skill. Refuses for marketplace skills."""
     from sqlalchemy import and_, delete

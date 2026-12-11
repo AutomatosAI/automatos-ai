@@ -27,6 +27,7 @@ from typing import Any, Dict, List
 from uuid import UUID
 
 from core.read_only_call import only_reading
+from modules.tools.discovery.marketplace_key_writes import INSTALL_AGENT, a_keys_install
 
 logger = logging.getLogger(__name__)
 
@@ -297,6 +298,7 @@ def _install_the_package_instead(package: Any, ref: str) -> Dict[str, Any]:
     }
 
 
+@a_keys_install(INSTALL_AGENT)  # PRD-299 Wave 3: a key's install, after a person's yes, recorded as the key's
 async def install_marketplace_agent_tool(db: Any, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_install_marketplace_agent — install one marketplace agent with its
     full closure (US-005). Provide agent_id or agent_name."""

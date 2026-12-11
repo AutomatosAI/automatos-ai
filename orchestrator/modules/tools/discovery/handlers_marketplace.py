@@ -6,6 +6,9 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.marketplace_key_view import approved_listings_only, listings_this_turn_reads
+from modules.tools.discovery.marketplace_key_writes import INSTALL_PLUGIN, INSTALL_SKILL, a_keys_install
+
 logger = logging.getLogger(__name__)
 
 
@@ -79,6 +82,7 @@ async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Di
     }
 
 
+@approved_listings_only  # PRD-299 Wave 3: a server key reads approved listings only
 async def browse_marketplace_agents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Browse/search marketplace agent templates (owner_type='marketplace')."""
     from core.models.core import Agent, agent_skills, Skill
@@ -87,6 +91,7 @@ async def browse_marketplace_agents(db: Session, workspace_id: UUID, params: Dic
         Agent.owner_type == "marketplace",
         Agent.status == "active",
     )
+    query = listings_this_turn_reads(query)
 
     search = (params.get("search") or "").strip()
     if search:
@@ -279,6 +284,7 @@ async def list_workspace_skills(db: Session, workspace_id: UUID, params: Dict[st
     }
 
 
+@a_keys_install(INSTALL_PLUGIN)  # PRD-299 Wave 3: a key's install, after a person's yes
 async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace plugin for this workspace."""
     from core.models.marketplace_plugins import (
@@ -424,6 +430,7 @@ async def uninstall_plugin(db: Session, workspace_id: UUID, params: Dict[str, An
     }
 
 
+@a_keys_install(INSTALL_SKILL)  # PRD-299 Wave 3: a key switches on an approved skill by its id
 async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace skill for this workspace."""
     from core.models.core import Skill

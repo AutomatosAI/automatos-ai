@@ -104,7 +104,9 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
         else:
             name = str(row[0])[:NAME_CHARS] if row[0] is not None else None
             found.append(Target(param, ident, noun, name, _ticket_called(db, workspace_id, table, ident)))
-    return found, missing
+    from modules.tools.discovery.catalogue_key_cards import named_on_a_keys_card
+
+    return named_on_a_keys_card(db, workspace_id, params, action, found, missing)  # PRD-299 W3: a key's card
 
 
 def _named_on_a_keys_card(action: Optional[str], params: Dict[str, Any]) -> List[Target]:
