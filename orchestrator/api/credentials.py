@@ -606,6 +606,8 @@ async def update_credential(
             connection_error=bridge_result.error if bridge_result else None,
         )
     
+    except HTTPException:
+        raise
     except CredentialNotFoundError as e:
         logger.error(f"Credential {credential_id} not found during update: {e}", exc_info=True)
         raise HTTPException(status_code=404, detail="Credential not found")
@@ -648,6 +650,8 @@ def delete_credential(
         
         return {"message": "Credential deleted successfully", "credential_id": credential_id}
     
+    except HTTPException:
+        raise
     except CredentialNotFoundError as e:
         logger.error(f"Credential {credential_id} not found during deletion: {e}", exc_info=True)
         raise HTTPException(status_code=404, detail="Credential not found")
@@ -683,6 +687,8 @@ async def test_credential(
         result = await store.test_credential(credential_id=credential_id, user_id=user_id)
         return result
     
+    except HTTPException:
+        raise
     except CredentialNotFoundError as e:
         logger.error(f"Credential {credential_id} not found during test: {e}", exc_info=True)
         raise HTTPException(status_code=404, detail="Credential not found")
