@@ -1,8 +1,9 @@
 /**
  * PRD-300 US-213 — a dashboard Auto drafted in an ordinary chat is offered under the reply as a card: its title and
  * one action that opens it through the draft store (on the Dashboards page, or on its dashboard when it carries one),
- * held with the chat it came from. Only for a manager while the workspace has dashboards on; otherwise nothing. The
- * card holds no figure. The workspace is mocked as the neighbouring tests do.
+ * held with the chat it came from. Only for a manager while the workspace has dashboards on, and only in the workspace
+ * the draft was made in (its stamp): under another workspace, or with no stamp, nothing. The draft is held for the
+ * workspace it was made in. The card holds no figure. The workspace is mocked as the neighbouring tests do.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -27,20 +28,25 @@ vi.mock('@/components/workspace-provider', () => ({
 import { DASHBOARD_ID } from '@/lib/dashboards/__tests__/fixtures'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import { DRAFT_BAND, OPEN_THE_DRAFT } from '@/lib/dashboards/labels'
+import type { ChatDashboardDraft } from '@/types'
 
 import { DashboardDraftCard } from '../draft-card'
 import { DRAFT, FIGURE_WORDS } from './draft-fixtures'
+
+/** The draft as a chat hands it over: stamped with the workspace it was made in. */
+const MADE_HERE: ChatDashboardDraft = { ...DRAFT, workspaceId: 'ws-1' }
 
 afterEach(() => {
   cleanup()
   useDraftStore.getState().clear()
   workspaceState.workspace.role = 'owner'
   workspaceState.workspace.dashboards = true
+  workspaceState.workspace.id = 'ws-1'
 })
 
 describe('the draft card in a chat', () => {
   it('offers a manager the draft by its title, and opening it holds it with its chat for the Dashboards page', () => {
-    render(<DashboardDraftCard draft={DRAFT} chatId="chat-3" />)
+    render(<DashboardDraftCard draft={MADE_HERE} chatId="chat-3" />)
     const card = screen.getByTestId('dashboard-draft-card')
     expect(card).toHaveTextContent(DRAFT.title)
     expect(card).toHaveTextContent(DRAFT_BAND)
@@ -52,18 +58,30 @@ describe('the draft card in a chat', () => {
   })
 
   it('opens a change on its own dashboard', () => {
-    render(<DashboardDraftCard draft={{ ...DRAFT, dashboard_id: DASHBOARD_ID }} chatId="chat-3" />)
+    render(<DashboardDraftCard draft={{ ...MADE_HERE, dashboard_id: DASHBOARD_ID }} chatId="chat-3" />)
     expect(screen.getByRole('link', { name: OPEN_THE_DRAFT })).toHaveAttribute('href', `/dashboards/${DASHBOARD_ID}`)
   })
 
   it('draws nothing for anyone who is not a manager', () => {
     workspaceState.workspace.role = 'member'
-    render(<DashboardDraftCard draft={DRAFT} chatId="chat-3" />)
+    render(<DashboardDraftCard draft={MADE_HERE} chatId="chat-3" />)
     expect(screen.queryByTestId('dashboard-draft-card')).toBeNull()
   })
 
   it('draws nothing while the workspace has dashboards off', () => {
     workspaceState.workspace.dashboards = false
+    render(<DashboardDraftCard draft={MADE_HERE} chatId="chat-3" />)
+    expect(screen.queryByTestId('dashboard-draft-card')).toBeNull()
+  })
+
+  it('draws nothing once the current workspace is not the one the draft was made in', () => {
+    workspaceState.workspace.id = 'ws-2'
+    render(<DashboardDraftCard draft={MADE_HERE} chatId="chat-3" />)
+    expect(screen.queryByTestId('dashboard-draft-card')).toBeNull()
+    expect(screen.queryByRole('link', { name: OPEN_THE_DRAFT })).toBeNull()
+  })
+
+  it('draws nothing for a draft that carries no workspace', () => {
     render(<DashboardDraftCard draft={DRAFT} chatId="chat-3" />)
     expect(screen.queryByTestId('dashboard-draft-card')).toBeNull()
   })

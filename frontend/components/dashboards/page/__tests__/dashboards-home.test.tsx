@@ -7,7 +7,8 @@
  * `apiClient` and the workspace are mocked as the neighbouring tests do.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, screen, within } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 
 const api = vi.hoisted(() => ({ listDashboards: vi.fn(), getDashboardStarters: vi.fn(), getDashboardSources: vi.fn() }))
@@ -84,6 +85,7 @@ afterEach(() => {
   api.getDashboardStarters.mockReset()
   api.getDashboardSources.mockReset()
   workspaceState.workspace.role = 'admin'
+  workspaceState.workspace.id = 'ws-1'
 })
 
 describe('a manager’s Dashboards page', () => {
@@ -138,6 +140,20 @@ describe('a manager’s Dashboards page', () => {
     expect(screen.queryByRole('heading', { name: workspaceDashboards('Acme') })).toBeNull()
     expect(screen.queryByText(NOTHING_SHARED)).toBeNull()
     expect(screen.queryByTestId('dashboard-card')).toBeNull()
+  })
+
+  it('starts afresh when the workspace changes: nothing typed or kept for one workspace stays for the next', async () => {
+    const view = renderHome([])
+    const box = await screen.findByLabelText(WHAT_TO_SEE)
+    fireEvent.change(box, { target: { value: 'Orders this week' } })
+    expect(box).toHaveValue('Orders this week')
+    workspaceState.workspace.id = 'ws-2'
+    view.rerender(
+      <QueryClientProvider client={view.client}>
+        <DashboardsHome />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByLabelText(WHAT_TO_SEE)).toHaveValue('')
   })
 
   it('says the list failed to load and offers Retry', async () => {
