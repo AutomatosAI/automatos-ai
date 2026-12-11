@@ -20,7 +20,7 @@ setting the plan reads, so #0410 and #0454 ran start to finish unseen.
   pinned_agent_id is read as agent_id, so it pins only an active agent of the workspace;
   one sent as null clears the step's pin, a change like any other.
 - A step named by the temp_id the plan gave it is that step. An edit by the plan's own
-  task_index names no other step; an index past the plan's steps is refused. A call
+  task_index names no other step; an index past the steps the mission has is refused. A call
   whose edits change no field is refused: nothing in it would change.
 - The check of every step is switched on only once the call's edits have landed.
 
@@ -184,7 +184,7 @@ def _named(edits: List[Dict[str, Any]], steps: List[Tuple[Any, Optional[str]]],
     unknown: List[str] = []
     for edit in edits:
         if _by_its_index(edit):   # the plan's own form, which the coordinator reads as it is
-            if edit[TASK_INDEX] < len(steps):
+            if not steps or edit[TASK_INDEX] < len(steps):   # with no step read, the coordinator decides, as before
                 named.append(dict(edit))
             else:
                 unknown.append(f"{TASK_INDEX} {edit[TASK_INDEX]}")
