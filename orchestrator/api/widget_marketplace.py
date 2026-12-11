@@ -26,6 +26,7 @@ from core.database.database import get_db
 from core.models.marketplace_widget import MarketplaceWidget
 from core.models.widget_installation import WidgetInstallation
 from core.models.widget_review import WidgetReview
+from api.marketplace_listing_fields import creator_display_name, shown_name
 from api.widget_marketplace_people import person_id_for, shown_to
 
 logger = logging.getLogger(__name__)
@@ -631,12 +632,8 @@ def create_widget(
     if existing:
         raise HTTPException(status_code=409, detail="A widget with this name already exists")
 
-    # Resolve developer display name
-    dev_row = db.execute(
-        text("SELECT email FROM users WHERE id = :uid LIMIT 1"),
-        {"uid": str(user_db_id)},
-    ).fetchone()
-    developer_name = dev_row[0] if dev_row else None
+    # The developer's display name, as the catalogue shows it to every workspace (none when the person has none).
+    developer_name = creator_display_name(db, user_db_id)
 
     widget = MarketplaceWidget(
         id=uuid.uuid4(),
@@ -860,7 +857,7 @@ def _widget_to_summary(w: MarketplaceWidget, viewer_id: Any = None) -> WidgetSum
         display_name=w.display_name,
         description=w.description,
         developer_id=person_id_for(w.developer_id, viewer_id),
-        developer_name=w.developer_name,
+        developer_name=shown_name(w.developer_name),
         version=w.version,
         pricing_type=w.pricing_type,
         price_cents=w.price_cents,
@@ -886,7 +883,7 @@ def _widget_to_detail(w: MarketplaceWidget, viewer_id: Any = None) -> WidgetDeta
         description=w.description,
         long_description=w.long_description,
         developer_id=person_id_for(w.developer_id, viewer_id),
-        developer_name=w.developer_name,
+        developer_name=shown_name(w.developer_name),
         version=w.version,
         pricing_type=w.pricing_type,
         price_cents=w.price_cents,

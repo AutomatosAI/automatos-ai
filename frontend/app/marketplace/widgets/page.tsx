@@ -29,7 +29,7 @@ interface WidgetSummary {
   name: string
   display_name: string
   description: string
-  developer_name: string
+  developer_name: string | null  // a display name; null when the developer has none
   icon_url: string | null
   categories: string[]
   pricing_type: 'free' | 'one_time' | 'subscription'
@@ -255,7 +255,7 @@ export default function WidgetMarketplacePage() {
                       )}
                       <div className="min-w-0 flex-1">
                         <h3 className="font-semibold text-sm truncate">{widget.display_name}</h3>
-                        <p className="text-xs text-muted-foreground truncate">{widget.developer_name}</p>
+                        <p className="text-xs text-muted-foreground truncate">{widget.developer_name || 'Unknown'}</p>
                       </div>
                       <Badge className="bg-[hsl(var(--warning))]/20 text-[hsl(var(--warning))] border-[hsl(var(--warning))]/30 shrink-0">
                         <Star className="w-3 h-3 mr-1" />

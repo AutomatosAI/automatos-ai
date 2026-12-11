@@ -1,9 +1,11 @@
 """What a Marketplace listing shows about who made an item and how it starts.
 
 Marketplace listings (``GET /api/marketplace/items``, ``/featured`` and
-``/items/{item_id}``) are read by members of every workspace, so:
+``/items/{item_id}``) and the widget catalogue (``api/widget_marketplace.py``)
+are read by members of every workspace, so:
 
-- the creator is named by display name only, never by an email address;
+- the creator, or a widget's developer, is named by display name only, never
+  by an email address;
 - a Playbook card's ``schedule_config`` carries no trigger address or signing
   secret, so nobody can start the submitter's own Playbook from a listing.
 """
@@ -22,7 +24,7 @@ EMAIL_ADDRESS = re.compile(r"[^@\s<>]+@[^@\s<>]+")
 TRIGGER_ADDRESS_KEYS = ("webhook_id", "webhook_secret")
 
 
-def _shown_name(name: Optional[str]) -> Optional[str]:
+def shown_name(name: Optional[str]) -> Optional[str]:
     """*name* if it reads as a display name; None when empty or when it holds an email address."""
     text = (name or "").strip()
     if not text or EMAIL_ADDRESS.search(text):
@@ -39,8 +41,8 @@ def creator_display_name(db: Session, creator_id: Optional[int], fallback: Optio
     if creator_id:
         creator = db.query(UserModel).filter(UserModel.id == creator_id).first()
         if creator:
-            return _shown_name(creator.name)
-    return _shown_name(fallback)
+            return shown_name(creator.name)
+    return shown_name(fallback)
 
 
 def card_schedule_config(schedule_config: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
