@@ -22,7 +22,6 @@ from services import skill_records
 logger = logging.getLogger(__name__)
 
 SKILL_NOT_FOUND = "No skill of the Marketplace or of this workspace has that id."
-MAX_SKILL_ID = 2_147_483_647  # skills.id is a Postgres integer
 MAX_TASK_CHARS, MAX_TASK_TYPE_CHARS = 4000, 100
 MAX_RECOMMENDED, DEFAULT_RECOMMENDED = 20, 5
 
@@ -48,7 +47,8 @@ async def get_skill_record(db: Session, workspace_id: UUID, params: Dict[str, An
     """One skill's record and files, when it is a Marketplace skill or one of this workspace's own."""
     on_a_keys_turn = _on_a_keys_turn()
     try:
-        skill_id = bounds.whole(params, "skill_id", default=None, low=1, high=MAX_SKILL_ID, strict=on_a_keys_turn)
+        skill_id = bounds.whole(params, "skill_id", default=None, low=1, high=bounds.MAX_ROW_ID,
+                                strict=on_a_keys_turn)
     except bounds.OutOfBounds as refused:
         return _refused(str(refused))
     if skill_id is None:

@@ -6,6 +6,7 @@ rule a submission meets in ``marketplace_submit_key_rule.py``.
 from __future__ import annotations
 
 from .action_registry import ActionDefinition, ActionRegistry
+from .read_bounds import MAX_ROW_ID
 
 BROWSE_PARAMETERS = {
     "type": "object",
@@ -26,7 +27,7 @@ BROWSE_PARAMETERS = {
 GET_PARAMETERS = {
     "type": "object",
     "properties": {
-        "item_id": {"type": "integer", "minimum": 1,
+        "item_id": {"type": "integer", "minimum": 1, "maximum": MAX_ROW_ID,
                     "description": "The listing's id, as platform_browse_marketplace_items gives it."},
         "type": {"type": "string", "enum": ["agent", "playbook"],
                  "description": "The listing's type: an agent and a Playbook may share an id."},
@@ -37,7 +38,7 @@ GET_PARAMETERS = {
 SUBMIT_PARAMETERS = {
     "type": "object",
     "properties": {
-        "agent_id": {"type": "integer", "minimum": 1,
+        "agent_id": {"type": "integer", "minimum": 1, "maximum": MAX_ROW_ID,
                      "description": "The workspace agent to submit, as platform_list_agents gives its id."},
         "category": {"type": "string", "maxLength": 100,
                      "description": "The Marketplace category to list it under. Defaults to the agent's type."},

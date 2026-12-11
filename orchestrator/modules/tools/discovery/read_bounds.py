@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional, Sequence
 
+MAX_ROW_ID = 2_147_483_647  # a Postgres integer id: a larger number names no row
 NOT_WHOLE = "{name} must be a whole number from {low} to {high}; it was {said!r}."
 NOT_WORDS = "{name} must be text of at most {most} characters."
 REQUIRED = "{name} is required."
