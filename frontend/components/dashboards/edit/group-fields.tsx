@@ -15,12 +15,11 @@ import { setSectionTitle } from '@/lib/dashboards/section-edit'
 import type { PageComponent } from '@/lib/dashboards/types'
 import { isString } from '@/lib/described-pages/guards'
 
+import { PLAIN_NUMBER } from '../tiles/progress-data'
 import { AddPart } from './add-part'
 import { CommitText } from './field-controls'
 import type { Edit } from './use-dashboard-editor'
 
-/** A plain number as a person types one: digits, a point, a sign. No thousands separator, no unit. */
-const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/
 /** Room in the field for a target's figures. */
 const TARGET_CHARACTERS = 24
 

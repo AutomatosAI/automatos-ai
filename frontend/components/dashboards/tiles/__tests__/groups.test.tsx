@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { dayWords, timeAt } from '@/lib/dashboards/format'
 import {
+  FIGURE_NOT_A_NUMBER,
   NOTHING_TO_SHOW,
   NO_FIGURE_YET,
   NO_TARGET,
@@ -23,7 +24,7 @@ import {
 import type { PageComponent } from '@/lib/dashboards/types'
 
 import { listSample, progressSample, sectionSample } from '../components-page/sample-groups'
-import { AGO, before, heading, paragraph, sampleMessage } from '../components-page/sample-parts'
+import { AGO, SHOP, before, feedState, heading, paragraph, sampleMessage } from '../components-page/sample-parts'
 import { NOW, drawn, fixClock } from './tile-fixtures'
 
 fixClock()
@@ -159,6 +160,23 @@ describe('Progress', () => {
     expect(within(noTarget).getByText('4')).toBeInTheDocument()
     expect(within(noTarget).getByText(NO_TARGET)).toBeInTheDocument()
     expect(within(noTarget).queryByRole('progressbar')).toBeNull()
+  })
+
+  it('reads a figure a source sends as text, and says so when the text is not a number', async () => {
+    const parts: PageComponent[] = [
+      { id: 'as_text', component: 'Progress', label: 'Paid so far', value: { '@path': '/feeds/paid/data/value' }, of: 2500, feed: 'paid' },
+      { id: 'not_number', component: 'Progress', label: 'Paid by now', value: { '@path': '/feeds/word/data/value' }, of: 2500, feed: 'word' },
+    ]
+    drawn(sampleMessage('sample_text', ['as_text', 'not_number'], parts, {
+      paid: feedState(NOW, { status: 'ok', source: SHOP, data: { value: '1250.00' } }),
+      word: feedState(NOW, { status: 'ok', source: SHOP, data: { value: 'about half' } }),
+    }))
+    const asText = await tile('Paid so far')
+    expect(within(asText).getByRole('progressbar', { name: perCent(50) })).toHaveAttribute('aria-valuenow', '50')
+    expect(within(asText).queryByText(NO_FIGURE_YET)).toBeNull()
+    const notNumber = await tile('Paid by now')
+    expect(within(notNumber).getByText(FIGURE_NOT_A_NUMBER)).toBeInTheDocument()
+    expect(within(notNumber).queryByRole('progressbar')).toBeNull()
   })
 })
 
