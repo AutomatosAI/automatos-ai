@@ -23,6 +23,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from api.agent_model_config import checked_model_config
+from services.agent_model_config_save import save_model_config
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agents", tags=["agent-endpoints"])
@@ -362,26 +363,7 @@ def update_agent_model_config(
 
         # Validated, on the route that serves it, without a refusal stamp (a NEW dict).
         model_config = checked_model_config(db, ctx.workspace_id, agent, model_config)
-        model_id = model_config["model_id"]
-        agent.model_config = model_config
-        
-        # Mark for modification tracking
-        from sqlalchemy.orm import attributes
-        attributes.flag_modified(agent, "model_config")
-        
-        db.commit()
-        
-        logger.info(f"Updated model config for agent {agent_id}: {model_id}")
-
-        # PRD-126: Trigger knowledge graph update on agent roster change
-        try:
-            from modules.knowledge.graph_service import get_graph_service
-            get_graph_service().schedule_incremental_update(
-                str(ctx.workspace_id),
-                [{"type": "roster", "path": agent.name, "id": agent_id}],
-            )
-        except Exception:
-            logger.debug("Graph update skipped — service not available")
+        save_model_config(db, ctx.workspace_id, agent, model_config)
 
         return {
             "status": "success",
