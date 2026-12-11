@@ -5,7 +5,8 @@
  * for the workspace (one without a dashboard id is a new dashboard), what Auto said, and saving or discarding it.
  *
  * - A turn's draft is held as it arrives, so the real tiles replace the placeholders; Stop puts back what was held
- *   before the turn (nothing, on a first turn), so a stopped turn keeps nothing.
+ *   before the turn (nothing, on a first turn), so a stopped turn keeps nothing. Discard while a change is being
+ *   drafted stops that turn too, and nothing puts the discarded draft back.
  * - The note holds Auto's closing words; with no draft, the line that none was made (or that nothing was added to the
  *   draft already there).
  * - The slim box continues the chat the draft came from; a starting point's draft has none, so its first change
@@ -79,6 +80,7 @@ export function useNewDashboard(): NewDashboardState {
   const [note, setNote] = useState<Note | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const drop = () => {
+    turn.stop()
     holding.clear()
     setChatId(null)
     setNote(null)
@@ -91,7 +93,10 @@ export function useNewDashboard(): NewDashboardState {
     setNote(null)
     setFailure(null)
     saving.clearRefused()
+    const since = holding.mark()
     const end = await turn.start({ sentence, chatId: before?.chatId ?? chatId }, holding.put)
+    // Discarded (or saved) while the turn ran: the turn was stopped, and its ending changes nothing.
+    if (holding.mark() !== since) return end.outcome.kind
     setChatId(end.chatId)
     if (end.outcome.kind === 'stopped') holding.restore(storedBefore)
     else if (end.outcome.kind === 'failed') setFailure(end.outcome.sentence)

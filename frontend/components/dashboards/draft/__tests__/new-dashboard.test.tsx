@@ -68,7 +68,7 @@ import {
 
 import { NewDashboard } from '../new-dashboard'
 import { useSavedOutcomeStore } from '../saved-outcome'
-import { DRAFT as AUTO_DRAFT, FIGURE, FIGURE_WORDS, SENTENCE, draftAnswerOf, holdTurn, refusal, savedChange, type HeldTurn } from './draft-fixtures'
+import { DRAFT as AUTO_DRAFT, FIGURE, FIGURE_WORDS, SENTENCE, draftAnswerOf, holdTurn, refusal, savedChange, settled, type HeldTurn } from './draft-fixtures'
 
 const DOING = 'Trying Shop · List orders'
 const LEFT_OUT = 'I left out support tickets: the support app is not connected.'
@@ -103,8 +103,10 @@ beforeEach(() => {
   api.draftDashboard.mockResolvedValue(draftAnswerOf())
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  // A test may end while a turn is open: the unmount stops it, and its ending runs before the store is cleared.
+  await settled()
   for (const mock of Object.values(api)) mock.mockReset()
   describeTurn.mockReset()
   router.push.mockReset()
@@ -262,6 +264,19 @@ describe('saving, and discarding', () => {
     expect(screen.getByRole('region', { name: DRAFT })).toBeInTheDocument()
     expect(router.push).not.toHaveBeenCalled()
     expect(useDraftStore.getState().held?.draft.title).toBe(AUTO_DRAFT.title)
+  })
+
+  it('Discard while a change is being drafted stops that turn, and nothing brings the discarded draft back', async () => {
+    const turn = holdTurn(describeTurn)
+    await drafted(turn)
+    say(WHAT_SHOULD_CHANGE, 'Add the refunds')
+    expect(turn.requests()).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: DISCARD }))
+    expect(await screen.findByRole('button', { name: BUILD })).toBeInTheDocument()
+    await settled()
+    expect(screen.queryByRole('button', { name: STOP })).toBeNull()
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+    expect(useDraftStore.getState().held).toBeNull()
   })
 
   it('Discard drops the draft and stores nothing', async () => {
