@@ -1346,9 +1346,8 @@ def _kept_with_the_memory(
     # of the same names are ALWAYS stripped first (the #565 strip-then-
     # inject hardening) so neither is spoofable via tool args.
     _MEMORY_CONTEXT_ACTIONS = (
-        "platform_store_memory",
-        "platform_checkpoint_thread",
-        "platform_resume_context",
+        "platform_store_memory", "platform_checkpoint_thread", "platform_resume_context",
+        "platform_query_data",  # its query's audit row names the driving user, from the server only
     )
     if action_name in _MEMORY_CONTEXT_ACTIONS:
         params = {
