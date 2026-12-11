@@ -223,7 +223,10 @@ export const TABLE_LIMIT_RANGE = 'A table shows 1 to 50 rows.'
 export const NOT_A_SOURCE = 'That tile has no source of its own.'
 export const EVERY_ONLY_APPS = 'Only a source from a connected app refreshes on a timer.'
 export const EVERY_RANGE = 'A source refreshes between every 5 minutes and once a day.'
-export const NO_NEW_ID = 'There is no free name left for a new part.'
+export const LAST_PART = 'A dashboard keeps at least one part.'
+export const NOT_WORDS = 'Only a heading or a paragraph has words to change.'
+export const HEADING_LENGTH = 'A heading has 1 to 120 characters.'
+export const TEXT_LENGTH = 'A paragraph has 1 to 2,000 characters.'
 
 // ===== History (Part 7) =====
 export const VERSION_STATUS_WORDS: Readonly<Record<VersionStatus, string>> = {
