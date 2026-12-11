@@ -53,7 +53,10 @@ export function LiveSurface({ messages, data, tile, onProblem }: DashboardSurfac
   const width = useElementWidth(box)
   const content = useMemo(() => JSON.stringify(messages), [messages])
   const [problem, setProblem] = useState<Problem | null>(null)
-  const facts = useMemo<SurfaceFacts>(() => ({ width, appOfFeed: appsOfFeeds(messages[0]) }), [width, messages])
+  const facts = useMemo<SurfaceFacts>(
+    () => ({ look: 'dashboard', width, appOfFeed: appsOfFeeds(messages[0]) }),
+    [width, messages],
+  )
 
   const refused = useCallback(
     (sentence: string) => {

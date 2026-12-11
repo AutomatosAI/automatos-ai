@@ -15,13 +15,14 @@ import { toast } from 'sonner'
 import { useWorkspace } from '@/components/workspace-provider'
 import { modulePageKeys } from '@/hooks/use-module-page'
 import { apiClient } from '@/lib/api-client'
-import type { ModulePageAnswer, PageComparison, PageDocument } from '@/lib/described-pages/types'
+import type { PageMessage } from '@/lib/dashboards/types'
+import type { ModulePageAnswer, PageComparison } from '@/lib/described-pages/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
 export type CompareAgainst = 'default' | 'waiting'
 
 export interface SaveVersionInput {
-  readonly document: PageDocument
+  readonly document: PageMessage
   readonly note?: string
 }
 

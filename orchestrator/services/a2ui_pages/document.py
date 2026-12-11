@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from services.a2ui_pages.by_kind import check_by_kind
 from services.a2ui_pages.catalogue import (
-    A2UI_VERSION, DASHBOARD, FEEDS_EXTENSION, LOCKED_KEY, PAGE_EXTENSION, PAGE_KINDS,
+    A2UI_VERSION, DASHBOARD, DOCUMENT_MAX_BYTES, FEEDS_EXTENSION, LOCKED_KEY, PAGE_EXTENSION, PAGE_KINDS,
 )
 from services.a2ui_pages.envelope import (
     COMPONENTS_KEY, CREATE_KEY, SURFACE_KEY, VERSION_KEY, check_envelope, extension,
@@ -53,13 +53,15 @@ class CheckedPage:
     locked: Optional[bool]
 
 
-def checked_page(value: Any, *, kind: str, surface_id: str, where: str = "the document") -> CheckedPage:
+def checked_page(value: Any, *, kind: str, surface_id: str, where: str = "the document",
+                 max_bytes: Optional[int] = DOCUMENT_MAX_BYTES) -> CheckedPage:
     """``value`` as a page document of ``kind`` that passes PRD-300 §5.3 steps 1 to 3, and of step 4 what needs no
-    database (module docstring), with ``surfaceId`` set to ``surface_id``. Never changes ``value``. Raises
-    ``PageRefused``; a ``kind`` that is not one of ``PAGE_KINDS`` is a caller's mistake (``ValueError``)."""
+    database (module docstring), with ``surfaceId`` set to ``surface_id``. ``max_bytes`` is the envelope's size cap
+    (``check_envelope``): 64 KiB unless the caller reads a module's page as it was stored. Never changes ``value``.
+    Raises ``PageRefused``; a ``kind`` that is not one of ``PAGE_KINDS`` is a caller's mistake (``ValueError``)."""
     if kind not in PAGE_KINDS:
         raise ValueError(UNKNOWN_KIND.format(kinds=", ".join(PAGE_KINDS), kind=kind))
-    check_envelope(value, kind=kind, where=where)
+    check_envelope(value, kind=kind, where=where, max_bytes=max_bytes)
     create = value[CREATE_KEY]
     check_components(create.get(COMPONENTS_KEY), where)
     check_tree(create[COMPONENTS_KEY], where)

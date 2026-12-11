@@ -1,7 +1,9 @@
 /**
- * PRD-288 Wave 3 — the bar above a described page: its states, the editor, the comparison, going
+ * PRD-288 Wave 3: the bar above a described page: its states, the editor, the comparison, going
  * back to the default, and approving or refusing a waiting version. `@/lib/api-client` and lane D's
  * `use-module-page` (the query key) are mocked with the shapes the interface sheet gives.
+ *
+ * Since PRD-300 Wave 2 (US-221) the editor edits the page's A2UI message and saves a message.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -24,7 +26,7 @@ vi.mock('sonner', () => ({ toast }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 
 import { refusal, renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
-import { DOCUMENT, INCIDENT, MODULE, RECORDS, pageAnswer } from '@/lib/described-pages/edit/__tests__/page-fixtures'
+import { DOCUMENT, INCIDENT, MODULE, RECORDS, messageOf, pageAnswer, partsOf } from '@/lib/described-pages/edit/__tests__/page-fixtures'
 import {
   BACK_CONFIRM,
   BACK_TO_DEFAULT,
@@ -44,7 +46,9 @@ import {
   WAITING_BY_YOU,
   WAITING_FOR_YOU,
 } from '@/lib/described-pages/edit/labels'
-import type { ModulePageAnswer, PageDocument } from '@/lib/described-pages/types'
+import type { PageMessage } from '@/lib/dashboards/types'
+import { lockedOf } from '@/lib/described-pages/record-parts'
+import type { ModulePageAnswer } from '@/lib/described-pages/types'
 import { PageChangeBar } from '../page-change-bar'
 
 const PAGE_KEY = ['modules', 'ws-1', 'page', MODULE, 'home']
@@ -202,12 +206,9 @@ describe('the editor', () => {
     fireEvent.change(within(editor()).getByRole('textbox', { name: /Note/ }), { target: { value: 'Why' } })
     fireEvent.click(button(SAVE_VERSION))
 
-    const expected: PageDocument = {
-      ...DOCUMENT,
-      components: DOCUMENT.components.map((c) =>
-        c.id === 'open' && c.component === 'RecordList' ? { ...c, columns: ['summary', 'opened_on'] } : c,
-      ),
-    }
+    const expected: PageMessage = messageOf(
+      partsOf(DOCUMENT).map((c) => (c.id === 'open' ? { ...c, columns: ['summary', 'opened_on'] } : c)),
+    )
     await waitFor(() => expect(api.saveModulePageVersion).toHaveBeenCalledWith(MODULE, 'home', expected, 'Why'))
     await waitFor(() => expect(screen.queryByTestId('page-editor')).toBeNull())
     expect((client.getQueryData(PAGE_KEY) as ModulePageAnswer).source).toBe('workspace')
@@ -239,13 +240,10 @@ describe('the editor', () => {
 
   it('disables adding when the page has no room', () => {
     const ids = Array.from({ length: 20 }, (_, i) => `t${i}`)
-    const full: PageDocument = {
-      format: 'automatos-page/v1',
-      components: [
-        { id: 'root', component: 'Stack', children: ids },
-        ...ids.map((id) => ({ id, component: 'Text' as const, text: id })),
-      ],
-    }
+    const full: PageMessage = messageOf([
+      { id: 'root', component: 'Stack', children: ids },
+      ...ids.map((id) => ({ id, component: 'Text', text: id })),
+    ])
     renderBar(pageAnswer({ document: full }))
     open()
     expect(within(editor()).getByRole('button', { name: 'Add' })).toBeDisabled()
@@ -276,14 +274,14 @@ describe('the editor', () => {
     fireEvent.change(within(screen.getByTestId('editor-row-open')).getByRole('combobox', { name: 'Sort by' }), { target: { value: '' } })
     fireEvent.click(button(SAVE_VERSION))
     await waitFor(() => expect(api.saveModulePageVersion).toHaveBeenCalled())
-    const sent = api.saveModulePageVersion.mock.calls[0][2] as PageDocument
-    expect(sent.components.find((c) => c.id === 'counts')).toMatchObject({ tiles: [{ label: 'Still open' }, { label: 'All' }] })
-    expect('sort' in (sent.components.find((c) => c.id === 'open') as object)).toBe(false)
+    const sent: PageMessage = api.saveModulePageVersion.mock.calls[0][2]
+    expect(partsOf(sent).find((c) => c.id === 'counts')).toMatchObject({ tiles: [{ label: 'Still open' }, { label: 'All' }] })
+    expect('sort' in (partsOf(sent).find((c) => c.id === 'open') ?? {})).toBe(false)
   })
 })
 
 describe('the editor keeps to what the server accepts', () => {
-  const render = (records: typeof RECORDS, document: PageDocument = DOCUMENT) =>
+  const render = (records: typeof RECORDS, document: PageMessage = DOCUMENT) =>
     renderWithQuery(<PageChangeBar moduleId={MODULE} answer={pageAnswer({ document })} records={records} />)
   const open = () => fireEvent.click(button(CHANGE_THIS_PAGE))
   const editor = () => screen.getByTestId('page-editor')
@@ -300,16 +298,21 @@ describe('the editor keeps to what the server accepts', () => {
   const optionNames = (select: HTMLElement) =>
     within(select).queryAllByRole('option').map((option) => option.textContent)
 
-  it('saves a default that carries `locked` without that key, and starts with Save off', async () => {
+  it('saves a default that carries the lock without it, and starts with Save off', async () => {
     api.saveModulePageVersion.mockResolvedValue(pageAnswer({ source: 'workspace' }))
-    renderBar(pageAnswer({ document: { ...DOCUMENT, locked: false } }))
+    const locked: PageMessage = {
+      ...DOCUMENT,
+      createSurface: { ...DOCUMENT.createSurface, metadata: { extensions: { app_automatos_page: { locked: false } } } },
+    }
+    renderBar(pageAnswer({ document: locked }))
     open()
     expect(button(SAVE_VERSION)).toBeDisabled()
     fireEvent.change(within(editor()).getByRole('textbox', { name: 'Text' }), { target: { value: 'Changed' } })
     fireEvent.click(button(SAVE_VERSION))
     await waitFor(() => expect(api.saveModulePageVersion).toHaveBeenCalled())
-    const sent = api.saveModulePageVersion.mock.calls[0][2] as PageDocument
-    expect('locked' in sent).toBe(false)
+    const sent: PageMessage = api.saveModulePageVersion.mock.calls[0][2]
+    expect(lockedOf(sent)).toBeUndefined()
+    expect('metadata' in sent.createSurface).toBe(false)
   })
 
   it('does not offer a sensitive field as a filter, the sort or a tile condition, but as a column', () => {
@@ -325,14 +328,13 @@ describe('the editor keeps to what the server accepts', () => {
   })
 
   it('keeps a sensitive field the page already uses, so it can be turned off', () => {
-    const document: PageDocument = {
-      ...DOCUMENT,
-      components: DOCUMENT.components.map((c) => {
-        if (c.id === 'open' && c.component === 'RecordList') return { ...c, filters: ['reporter'], sort: { by: 'cost', order: 'asc' as const } }
-        if (c.id === 'counts' && c.component === 'Tiles') return { ...c, tiles: [{ label: 'Ann', type: 'incident', where: { reporter: 'ann' } }] }
+    const document: PageMessage = messageOf(
+      partsOf(DOCUMENT).map((c) => {
+        if (c.id === 'open') return { ...c, filters: ['reporter'], sort: { by: 'cost', order: 'asc' } }
+        if (c.id === 'counts') return { ...c, tiles: [{ label: 'Ann', type: 'incident', where: { reporter: 'ann' } }] }
         return c
       }),
-    }
+    )
     render(withSensitive, document)
     open()
     const list = screen.getByTestId('editor-row-open')

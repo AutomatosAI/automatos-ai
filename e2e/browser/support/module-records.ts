@@ -7,8 +7,11 @@ import { newLaneModule, sha256Of, type LaneModule } from './modules'
 // with two data parts in place of its one empty `records` part:
 //
 //   records  one file, one `incident` type (summary, severity, status) and one action, `close`
-//   screens  three pages, each a document: `incidents` (the list, in the menu), `incident` (one record)
-//            and `new-incident` (the form)
+//   screens  four pages: `incidents` (the list, in the menu), `incident` (one record) and `new-incident`
+//            (the form), each in the old page format (`automatos-page/v1`), which the server converts to
+//            A2UI when it reads them, so the spec proves an old package's pages still draw; and
+//            `at-a-glance`, in A2UI form (one A2UI 1.0 createSurface message on core's catalogue,
+//            PRD-300 US-221), so the spec proves a page shipped that way draws too
 //
 // Each file's sha256 is computed from its exact text (sha256Of), as the Wave 2 helper does. The package is
 // added, switched on and removed with the helpers of support/modules.ts; this file adds the package's
@@ -23,6 +26,13 @@ const DATA_FORM = 'data'
 const RECORDS_FORMAT = 'automatos-records/v1'
 const PAGE_FORMAT = 'automatos-page/v1'
 const JSON_INDENT = 2
+/** Core's A2UI catalogue, by the id the server gives it, and the protocol version a page message speaks. */
+const PAGES_CATALOG_ID = 'https://automatos.app/a2ui/catalogs/pages/v1/catalog.json'
+const A2UI_VERSION = '1.0'
+/** A module page's surface id: `module_<namespace>_<slug>__<page id>`, each hyphen an underscore (the server's). */
+const SURFACE_PREFIX = 'module_'
+const PAGE_SEPARATOR = '__'
+const MODULE_ID_SEPARATOR = '.'
 
 /** The type, its fields and their values (§11.1). */
 export const INCIDENT_TYPE = 'incident'
@@ -49,6 +59,13 @@ export const FORM_PAGE_ID = 'new-incident'
 const LIST_PAGE_LABEL = 'Incidents'
 const RECORD_PAGE_PATH = 'incident'
 const FORM_PAGE_PATH = 'new'
+/** The page shipped in A2UI form: its id, path, label, and the ids and words the spec reads on it. */
+const GLANCE_PAGE_ID = 'at-a-glance'
+export const GLANCE_PAGE_PATH = 'glance'
+const GLANCE_PAGE_LABEL = 'At a glance'
+export const GLANCE_TITLE_ID = 'glance_title'
+export const GLANCE_TITLE = 'Incidents at a glance'
+export const GLANCE_COUNTS_ID = 'glance_counts'
 
 /** The component ids the documents use (the spec reads `dp-<id>` and `dp-tile-<id>-<index>`). */
 export const COUNTS_ID = 'counts'
@@ -149,13 +166,37 @@ function formDocument(): Record<string, unknown> {
   }
 }
 
+/** The surface id the server gives a module's page (services/module_host/page_format.py module_surface_id). */
+function surfaceIdOf(moduleId: string, pageId: string): string {
+  const separator = moduleId.indexOf(MODULE_ID_SEPARATOR)
+  const namespace = moduleId.slice(0, separator)
+  const slug = moduleId.slice(separator + 1)
+  return `${SURFACE_PREFIX}${namespace}_${slug.replace(/-/g, '_')}${PAGE_SEPARATOR}${pageId.replace(/-/g, '_')}`
+}
+
+/** The page shipped in A2UI form: a heading over one count of every incident. */
+function glanceDocument(moduleId: string): Record<string, unknown> {
+  return {
+    version: A2UI_VERSION,
+    createSurface: {
+      surfaceId: surfaceIdOf(moduleId, GLANCE_PAGE_ID),
+      catalogId: PAGES_CATALOG_ID,
+      components: [
+        { id: ROOT_ID, component: 'Stack', children: [GLANCE_TITLE_ID, GLANCE_COUNTS_ID] },
+        { id: GLANCE_TITLE_ID, component: 'Heading', text: GLANCE_TITLE },
+        { id: GLANCE_COUNTS_ID, component: 'Tiles', tiles: [{ label: 'All incidents', type: INCIDENT_TYPE }] },
+      ],
+    },
+  }
+}
+
 /** A document as the exact text whose sha256 the manifest lists. */
 function textOf(document: Record<string, unknown>): string {
   return JSON.stringify(document, null, JSON_INDENT)
 }
 
 /**
- * A throwaway module with records and three described pages: the id, names and href of a new Wave 2 lane
+ * A throwaway module with records and four described pages: the id, names and href of a new Wave 2 lane
  * module, with its manifest's parts, permissions and files replaced.
  */
 export function newRecordsLaneModule(): LaneModule {
@@ -165,6 +206,7 @@ export function newRecordsLaneModule(): LaneModule {
     'pages/incidents.json': textOf(listDocument()),
     'pages/incident.json': textOf(recordDocument()),
     'pages/new-incident.json': textOf(formDocument()),
+    'pages/at-a-glance.json': textOf(glanceDocument(base.id)),
   }
   const files: Readonly<Record<string, string>> = { [recordsFile]: textOf(recordsDocument()), ...pageFiles }
   const listed = (paths: readonly string[]) => paths.map((path) => ({ path, sha256: sha256Of(files[path]) }))
@@ -172,6 +214,7 @@ export function newRecordsLaneModule(): LaneModule {
     { id: LIST_PAGE_ID, path: '', label: LIST_PAGE_LABEL, menu: true, document: 'pages/incidents.json' },
     { id: RECORD_PAGE_ID, path: RECORD_PAGE_PATH, label: INCIDENT_LABEL, menu: false, document: 'pages/incident.json' },
     { id: FORM_PAGE_ID, path: FORM_PAGE_PATH, label: `New ${INCIDENT_LABEL}`, menu: false, document: 'pages/new-incident.json' },
+    { id: GLANCE_PAGE_ID, path: GLANCE_PAGE_PATH, label: GLANCE_PAGE_LABEL, menu: false, document: 'pages/at-a-glance.json' },
   ]
   const parts = [
     { socket: RECORDS_SOCKET, form: DATA_FORM, files: listed([recordsFile]) },

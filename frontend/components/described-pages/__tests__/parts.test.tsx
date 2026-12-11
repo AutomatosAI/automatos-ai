@@ -1,10 +1,13 @@
 /**
- * PRD-288 §11.4 — the other catalogue components on a described page: `Tiles` (one count per tile, a dash
+ * PRD-288 §11.4: the other catalogue components on a described page: `Tiles` (one count per tile, a dash
  * when a count cannot be read, never a made-up 0), `Record` (labelled values; a sensitive value left out
  * says so), `Timeline` (newest first by its `at` field, for the record the address names), `Button` (a
  * link that keeps the record, or an action that asks first and then runs), and the layout components.
+ *
+ * Since PRD-300 Wave 2 (US-221) each is drawn from the page's A2UI message by the renderer (the live surface is
+ * handed over at once by the `next/dynamic` mock), and a Button raises its event for the page's host to act on.
  */
-import type { ReactNode } from 'react'
+import type { MouseEventHandler, ReactNode } from 'react'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -37,8 +40,14 @@ vi.mock('next/navigation', async (importOriginal) => ({
   useSearchParams: () => navigation.search,
 }))
 vi.mock('next/link', () => ({
-  default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
+  default: ({ href, children, onClick }: { href: string; children: ReactNode; onClick?: MouseEventHandler<HTMLAnchorElement> }) => (
+    <a href={href} onClick={onClick}>{children}</a>
+  ),
 }))
+vi.mock('next/dynamic', async () => {
+  const live = await import('../live-module-surface')
+  return { default: () => live.LiveModuleSurface }
+})
 vi.mock('@/components/described-pages/edit/page-change-bar', () => ({
   PageChangeBar: () => <div data-testid="page-change-bar-stub" />,
 }))
@@ -59,20 +68,26 @@ beforeEach(() => {
   address(null)
 })
 import { ACTION_NEEDS_RECORD, HIDDEN_FROM_YOU, NO_RECORD_IN_ADDRESS } from '@/lib/described-pages/labels'
-import { parsePageDocument } from '@/lib/described-pages/parse'
-import type { ComponentOf, PageComponent, PageDocument } from '@/lib/described-pages/types'
+import type { PageComponent as MessagePart } from '@/lib/dashboards/types'
+import type { ComponentOf } from '@/lib/described-pages/types'
 import {
   EXAMPLE_DOCUMENT,
   INCIDENT_ONE,
   RECORDS,
   RECORD_ONE,
   documentOf,
+  messageOf,
   moduleRecord,
   recordsWith,
 } from '@/lib/described-pages/__tests__/page-fixtures'
 
-const EXAMPLE = parsePageDocument(EXAMPLE_DOCUMENT) as PageDocument
-const CLOSE: ComponentOf<'Button'> = { id: 'close', component: 'Button', label: 'Close incident', action: 'close' }
+const EXAMPLE = EXAMPLE_DOCUMENT
+const CLOSE: ComponentOf<'Button'> = {
+  id: 'close',
+  component: 'Button',
+  label: 'Close incident',
+  action: { event: { name: 'record_action', context: { action: 'close' } } },
+}
 
 describe('Tiles', () => {
   it('asks one count per tile with its where, and shows a dash for a count that cannot be read', async () => {
@@ -196,10 +211,18 @@ describe('Timeline', () => {
 describe('Button', () => {
   it('opens a page of the module, keeping the record the address names', async () => {
     address(RECORD_ONE)
-    const back: ComponentOf<'Button'> = { id: 'edit', component: 'Button', label: 'Edit', open: 'new-incident' }
+    const back: ComponentOf<'Button'> = {
+      id: 'edit',
+      component: 'Button',
+      label: 'Edit',
+      action: { event: { name: 'open_page', context: { page: 'new-incident' } } },
+    }
     renderDescribed(api, documentOf(back), { pageId: 'incident' })
 
-    expect(await screen.findByRole('link', { name: 'Edit' })).toHaveAttribute('href', `/m/automatos/example/incidents/new?record=${RECORD_ONE}`)
+    const link = await screen.findByRole('link', { name: 'Edit' })
+    expect(link).toHaveAttribute('href', `/m/automatos/example/incidents/new?record=${RECORD_ONE}`)
+    fireEvent.click(link)
+    await waitFor(() => expect(navigation.router.push).toHaveBeenCalledWith(`/m/automatos/example/incidents/new?record=${RECORD_ONE}`))
   })
 
   it('asks first with the action’s sentence, then runs it on the record and reloads the records', async () => {
@@ -268,16 +291,12 @@ describe('Button', () => {
 
 describe('the layout components', () => {
   it('draws a heading, plain text and columns, each in its own wrapper', async () => {
-    const parts: readonly PageComponent[] = [
+    const parts: readonly MessagePart[] = [
       { id: 'row', component: 'Columns', children: ['title', 'words'] },
       { id: 'title', component: 'Heading', text: 'Incidents' },
       { id: 'words', component: 'Text', text: 'Everything that went wrong.' },
     ]
-    const document: PageDocument = {
-      format: 'automatos-page/v1',
-      components: [{ id: 'root', component: 'Stack', children: ['row'] }, ...parts],
-    }
-    renderDescribed(api, document)
+    renderDescribed(api, messageOf([{ id: 'root', component: 'Stack', children: ['row'] }, ...parts]))
 
     const row = await screen.findByTestId('dp-row')
     expect(within(row).getByRole('heading', { name: 'Incidents' })).toBeInTheDocument()

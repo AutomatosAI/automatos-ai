@@ -277,7 +277,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd300_w1_dashboards_20261210 — the table-wide slug index goes, so agent slugs are unique per workspace everywhere
 # 2026-12-11 (PRD-300 W2 US-201): prd300_w2_feed_tried_at_20261211 chains onto
 # agents_slug_per_workspace_20261211 — adds dashboard_feed_values.tried_at, when a tool feed last ran
-EXPECTED_HEAD = "prd300_w2_feed_tried_at_20261211"
+# 2026-12-11 (PRD-300 W2 US-220): prd300_w2_module_pages_a2ui_20261211 chains onto
+# prd300_w2_feed_tried_at_20261211 — converts a module's stored page versions from automatos-page/v1 to A2UI 1.0 messages
+EXPECTED_HEAD = "prd300_w2_module_pages_a2ui_20261211"
 
 
 def _literal(node: ast.AST):

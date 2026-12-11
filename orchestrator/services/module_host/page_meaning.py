@@ -1,7 +1,10 @@
-"""PRD-288 §11.4 — a page document checked against its module: every name it uses is one the module has.
+"""PRD-288 §11.4 and §11.6, on an A2UI 1.0 page (PRD-300 §5.3 step 4, US-220): a module's page checked against its
+module, and the page's lock.
 
-Run on a document whose shape and tree passed. ``check_meaning`` refuses the first problem with
-``PageRefused('name', sentence)`` naming where the document is, the component's id, the property and the name:
+Run on the components of a document that passed ``checked_page(kind=MODULE_PAGE)``. ``check_meaning`` refuses the
+first problem with ``PageRefused('name', sentence)`` naming where the document is, the component's id as the
+document writes it, the property and the name. The rules, and their sentences, are the ones ``automatos-page/v1``
+had:
 
 * every ``type`` (a component's, a tile's) is a record type the module declares (§11.1);
 * every field a property names is a field of that type, of a kind the property takes: ``columns`` and ``fields``
@@ -12,34 +15,39 @@ Run on a document whose shape and tree passed. ``check_meaning`` refuses the fir
   value fits its field: a choice is one of its choices, a boolean is true or false, a text is text of up to 500
   characters, a record is a record's id;
 * no property that chooses or orders the records names a ``sensitive`` field: a ``filters`` entry, a key of a
-  ``where`` (a list's or a tile's), ``sort.by``, an ``of`` (a list's or a timeline's: it filters on the field) and
-  a timeline's ``at`` (it orders by the field). The records routes refuse to filter or sort on a sensitive field
-  for a caller who is not served its value, so such a page would fail for that caller. A page may still SHOW a
-  sensitive field (a column, a field of a Record or a RecordForm, a timeline's title or body): the server leaves
-  its value out for whoever may not see it;
-* ``open``, ``create`` and ``then`` are ids of the module's pages; a Button's ``action`` is an action the module
-  declares;
-* a Button's ``open`` that is a target (PRD-290 §5.6), ``{"room": {"field": f}}`` or ``{"ticket": {"field": f}}``,
-  names a field of the record the page shows: the page has a Record or a RecordForm, and ``f`` is a field of each
-  type they show, a text or room field for a room (a room's id) and a text or number field for a ticket (a ticket's
-  id).
+  ``where`` (a list's or a tile's), ``sort.by``, an ``of`` and a timeline's ``at``. A page may still SHOW a
+  sensitive field: the server leaves its value out for whoever may not see it;
+* ``open``, ``create`` and ``then`` are ids of the module's pages;
+* a ``Button``'s ``action`` is A2UI's event (``services.a2ui_pages.actions``): ``record_action`` names an action the
+  module declares; ``open_page`` a page of the module; ``open_room`` and ``open_ticket`` a field of the record the
+  page shows (PRD-290 §5.6): the page has a Record or a RecordForm, and the field is a field of each type they show,
+  a text or room field for a room (a room's id) and a text or number field for a ticket (a ticket's id). A refusal
+  names the property ``action``.
+
+The lock (§11.6), now in ``metadata.extensions.app_automatos_page``: ``locked_by`` is true when the page says
+``locked: true``, false when it says ``locked: false``, and otherwise true exactly when one of its components (or a
+tile) names a record type marked ``evidence`` (``evidence_types_named``). The rules need the module's declared types,
+which ``services.a2ui_pages`` must not know, so they live in the module host.
 """
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Callable, FrozenSet, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, FrozenSet, Iterator, Mapping, Optional, Sequence, Tuple
 
-from services.described_pages.catalogue import (
-    COMPONENT_KEY, FIELD_KEY, ID_KEY, OPEN_KEY, OPEN_ROOM, OPEN_TICKET, RECORD_VIEWS,
+from services.a2ui_pages.actions import (
+    ACTION_KEY, CONTEXT_KEY, EVENT_KEY, FIELD_KEY, NAME_KEY, OPEN_PAGE, OPEN_ROOM, OPEN_TICKET, PAGE_KEY,
+    RECORD_ACTION,
 )
-from services.described_pages.errors import PageRefused
+from services.a2ui_pages.catalogue import COMPONENT_KEY, ID_KEY
+from services.a2ui_pages.document import PageRefused, components_of, locked_of
+from services.a2ui_pages.errors import NAME
 from services.module_host.errors import shown
 from services.module_host.records.declared import Declared, Field, RecordType
 
-NAME = "name"
 TYPE_KEY = "type"
+TILES_KEY = "tiles"
 ANY_KIND: Optional[Tuple[str, ...]] = None
 FILTER_KINDS = ("choice", "boolean")
 SORT_KINDS = ("text", "number", "date", "datetime")
@@ -49,6 +57,8 @@ TITLE_KINDS = ("text",)
 BODY_KINDS = ("text", "long_text")
 OF_KINDS = ("record",)
 WHERE_KINDS = ("choice", "boolean", "record", "text")
+# The components that show the record the address names (?record=<id>): the record a Button's target is read from.
+RECORD_VIEWS: Tuple[str, ...] = ("Record", "RecordForm")
 # The kinds of field a Button's target may name: a room's id is held as text or a room field; a ticket's an integer.
 TARGET_KINDS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     OPEN_ROOM: ("text", "room"),
@@ -105,7 +115,7 @@ def check_meaning(components: Sequence[Mapping[str, Any]], declared: Declared, p
                   where: str) -> None:
     """Every name ``components`` use is the module's (module docstring); ``PageRefused('name')`` otherwise."""
     record_types = tuple(dict.fromkeys(item[TYPE_KEY] for item in components if item[COMPONENT_KEY] in RECORD_VIEWS))
-    scope = _Scope(declared=declared, page_ids=page_ids, where=where, record_types=record_types)
+    scope = _Scope(declared=declared, page_ids=frozenset(page_ids), where=where, record_types=record_types)
     for item in components:
         check = _CHECKS.get(item[COMPONENT_KEY])
         if check is not None:
@@ -186,15 +196,21 @@ def _where(where_map: Optional[Mapping[str, Any]], at: _At, prop: str) -> None:
 
 def _page(item: Mapping[str, Any], at: _At, prop: str) -> None:
     """``item[prop]``, when given, is one of the module's page ids."""
-    if prop in item and item[prop] not in at.scope.page_ids:
-        raise _refuse(at, NO_PAGE, prop=prop, value=shown(item[prop]))
+    if prop in item:
+        _page_named(item[prop], at, prop)
+
+
+def _page_named(page_id: Any, at: _At, prop: str) -> None:
+    """``page_id`` is one of the module's page ids."""
+    if page_id not in at.scope.page_ids:
+        raise _refuse(at, NO_PAGE, prop=prop, value=shown(page_id))
 
 
 # --------------------------------------------------------------------------- each component
 
 
 def _tiles(item: Mapping[str, Any], at: _At) -> None:
-    for index, tile in enumerate(item["tiles"]):
+    for index, tile in enumerate(item[TILES_KEY]):
         typed = _typed(tile, at, f"tiles[{index}].type")
         _where(tile.get("where"), typed, f"tiles[{index}].where")
 
@@ -239,28 +255,39 @@ def _timeline(item: Mapping[str, Any], at: _At) -> None:
 
 
 def _button(item: Mapping[str, Any], at: _At) -> None:
-    if "action" in item and at.scope.declared.action(item["action"]) is None:
-        raise _refuse(at, NO_ACTION, value=shown(item["action"]))
-    if isinstance(item.get(OPEN_KEY), Mapping):
-        _target(item[OPEN_KEY], at)
-        return
-    _page(item, at, OPEN_KEY)
+    """The Button's event names what the module has: its action, its page, or a field of the record shown."""
+    name, context = button_event(item)
+    if name == RECORD_ACTION and at.scope.declared.action(context[ACTION_KEY]) is None:
+        raise _refuse(at, NO_ACTION, value=shown(context[ACTION_KEY]))
+    if name == OPEN_PAGE:
+        _page_named(context[PAGE_KEY], at, ACTION_KEY)
+    if name in TARGET_KINDS:
+        _target(name, context[FIELD_KEY], at)
 
 
-def _target(target: Mapping[str, Any], at: _At) -> None:
-    """The one target names a field, of the kind it takes, of every type the page's Record and RecordForm show."""
-    kind, named = next(iter(target.items()))
-    prop = f"{OPEN_KEY}.{kind}.{FIELD_KEY}"
+def _target(name: str, field_name: str, at: _At) -> None:
+    """The target's field, of the kind it takes, is a field of every type the page's Record and RecordForm show."""
     if not at.scope.record_types:
-        raise _refuse(at, NO_RECORD_SHOWN, prop=prop)
+        raise _refuse(at, NO_RECORD_SHOWN, prop=ACTION_KEY)
     for type_name in at.scope.record_types:
         record_type = at.scope.declared.type(type_name)
         if record_type is not None:  # an undeclared type is refused by its own component's check
-            _field(_At(scope=at.scope, label=at.label, record_type=record_type), prop, named[FIELD_KEY],
-                   TARGET_KINDS[kind])
+            _field(_At(scope=at.scope, label=at.label, record_type=record_type), ACTION_KEY, field_name,
+                   TARGET_KINDS[name])
 
 
-# The components that name something of the module; Stack, Columns, Heading and Text name nothing.
+def button_event(item: Mapping[str, Any]) -> Tuple[Optional[str], Mapping[str, Any]]:
+    """A Button's event name and its context, read from its ``action`` (``{"event": {"name", "context"}}``);
+    ``(None, {})`` for a component that carries no such event."""
+    action = item.get(ACTION_KEY)
+    event = action.get(EVENT_KEY) if isinstance(action, Mapping) else None
+    if not isinstance(event, Mapping) or not isinstance(event.get(NAME_KEY), str):
+        return None, {}
+    context = event.get(CONTEXT_KEY)
+    return event[NAME_KEY], context if isinstance(context, Mapping) else {}
+
+
+# The components that name something of the module; the layout and feed components name nothing.
 _CHECKS: Mapping[str, Callable[[Mapping[str, Any], _At], None]] = MappingProxyType({
     "Tiles": _tiles,
     "RecordList": _record_list,
@@ -271,4 +298,41 @@ _CHECKS: Mapping[str, Callable[[Mapping[str, Any], _At], None]] = MappingProxyTy
 })
 
 
-__all__ = ["FILTER_KINDS", "SORT_BY_CREATED", "SORT_KINDS", "WHERE_KINDS", "check_meaning"]
+# --------------------------------------------------------------------------- the lock
+
+
+def locked_by(document: Mapping[str, Any], declared: Declared) -> bool:
+    """§11.6's lock rule on an A2UI page: true when its ``app_automatos_page`` extension says ``locked: true``, false
+    when it says ``locked: false``, and otherwise true exactly when one of its components (or a tile) names a record
+    type marked ``evidence``."""
+    said = locked_of(document)
+    if isinstance(said, bool):
+        return said
+    return bool(evidence_types_named(document, declared))
+
+
+def evidence_types_named(document: Mapping[str, Any], declared: Declared) -> Tuple[str, ...]:
+    """The record types marked ``evidence`` that the document's components and tiles name, each once, in order."""
+    return tuple(dict.fromkeys(name for name in _types_named(document) if _is_evidence(declared, name)))
+
+
+def _types_named(document: Mapping[str, Any]) -> Iterator[Any]:
+    """Every record type name the document's components and tiles give, in order."""
+    for item in components_of(document):
+        if TYPE_KEY in item:
+            yield item[TYPE_KEY]
+        for tile in item.get(TILES_KEY) or ():
+            if isinstance(tile, Mapping):
+                yield tile.get(TYPE_KEY)
+
+
+def _is_evidence(declared: Declared, name: Any) -> bool:
+    """Whether ``name`` is a record type the module declares with ``evidence`` true."""
+    record_type = declared.type(name) if isinstance(name, str) else None
+    return record_type is not None and record_type.evidence
+
+
+__all__ = [
+    "FILTER_KINDS", "RECORD_VIEWS", "SORT_BY_CREATED", "SORT_KINDS", "WHERE_KINDS", "button_event", "check_meaning",
+    "evidence_types_named", "locked_by",
+]

@@ -1,5 +1,5 @@
 /**
- * PRD-288 §11.3 and §11.6 — the apiClient methods for a module's records and its described pages. Each is
+ * PRD-288 §11.3 and §11.6: the apiClient methods for a module's records and its described pages. Each is
  * a literal `this.request` path under `/api/modules/{id}` (the route-contract check reads only literal first
  * arguments in api-client.ts), with filters on the query string as `where.<field>=<value>`; each reads its
  * answer through lib/described-pages/parse.ts and throws one plain sentence when the answer is off its shape.
@@ -19,6 +19,7 @@ import {
 import {
   EXAMPLE_DOCUMENT,
   INCIDENT_ONE,
+  OLD_FORMAT_DOCUMENT,
   RECORDS,
   pageAnswer,
 } from '@/lib/described-pages/__tests__/page-fixtures'
@@ -27,7 +28,7 @@ const API_CLIENT = path.resolve(__dirname, '..', 'api-client.ts')
 const MODULE = 'automatos.example'
 const BASE = `/api/modules/${MODULE}`
 const RECORD_ID = INCIDENT_ONE.id
-const ANSWER = pageAnswer(EXAMPLE_DOCUMENT as never)
+const ANSWER = pageAnswer(EXAMPLE_DOCUMENT)
 
 /** A JSON copy of a value, as it arrives over the wire. */
 function wire<T>(value: T): unknown {
@@ -142,18 +143,23 @@ describe('the page methods (§11.6)', () => {
     ])
   })
 
-  it('leaves `locked` out of the document it saves', async () => {
+  it('leaves the lock out of the message it saves (PRD-300 US-221)', async () => {
     const spy = answering(wire(ANSWER))
-    await apiClient.saveModulePageVersion(MODULE, 'incidents', { ...ANSWER.document, locked: false })
-    const sent = JSON.parse((spy.mock.calls[0][1] as { body: string }).body) as { document: Record<string, unknown> }
-    expect('locked' in sent.document).toBe(false)
-    expect(sent.document.components).toEqual(wire(ANSWER.document.components))
+    const locked = {
+      ...ANSWER.document,
+      createSurface: { ...ANSWER.document.createSurface, metadata: { extensions: { app_automatos_page: { locked: false } } } },
+    }
+    await apiClient.saveModulePageVersion(MODULE, 'incidents', locked)
+    const sent = JSON.parse((spy.mock.calls[0][1] as { body: string }).body) as { document: { createSurface: Record<string, unknown> } }
+    expect('metadata' in sent.document.createSurface).toBe(false)
+    expect(sent.document).toEqual(wire(ANSWER.document))
   })
 
-  it('refuses a page whose document is off the catalogue with the one sentence a page shows', async () => {
-    const [root, counts, list] = EXAMPLE_DOCUMENT.components
-    const document = { ...EXAMPLE_DOCUMENT, components: [root, { ...counts, component: 'Chart' }, list] }
-    answering({ ...(wire(ANSWER) as Record<string, unknown>), document })
+  it('refuses a page whose document is in the old format, or on another catalogue, with the one sentence a page shows', async () => {
+    answering({ ...(wire(ANSWER) as Record<string, unknown>), document: wire(OLD_FORMAT_DOCUMENT) })
+    await expect(apiClient.getModulePage(MODULE, 'incidents')).rejects.toThrow(DOCUMENT_REFUSED)
+    const elsewhere = { ...EXAMPLE_DOCUMENT, createSurface: { ...EXAMPLE_DOCUMENT.createSurface, catalogId: 'https://example.com/catalog.json' } }
+    answering({ ...(wire(ANSWER) as Record<string, unknown>), document: wire(elsewhere) })
     await expect(apiClient.getModulePage(MODULE, 'incidents')).rejects.toThrow(DOCUMENT_REFUSED)
   })
 

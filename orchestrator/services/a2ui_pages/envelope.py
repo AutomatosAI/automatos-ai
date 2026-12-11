@@ -5,7 +5,7 @@ this order:
 
 1. it nests at most ``DOCUMENT_MAX_DEPTH`` objects and lists deep (read without recursion, so a document nested
    hundreds deep is a refusal, never a fault of the code that copies it), and its canonical JSON is at most
-   ``DOCUMENT_MAX_BYTES``;
+   ``DOCUMENT_MAX_BYTES`` (a module's page read as it was stored passes its own cap, ``check_envelope``);
 2. it is an object with exactly ``version`` (``"1.0"``) and ``createSurface``;
 3. ``createSurface`` is an object with only ``surfaceId``, ``catalogId``, ``components`` and ``metadata``: a
    ``dataModel``, a ``theme`` or a ``sendDataModel`` is refused with the reason, as is any other key;
@@ -69,11 +69,13 @@ KIND_WORDS = {DASHBOARD: "a dashboard"}
 MODULE_WORDS = "a module's page"
 
 
-def check_envelope(value: Any, *, kind: str, where: str) -> None:
+def check_envelope(value: Any, *, kind: str, where: str, max_bytes: Optional[int] = DOCUMENT_MAX_BYTES) -> None:
     """``value`` is one ``createSurface`` message a stored page may be (module docstring); ``PageRefused('shape')``
-    naming ``where`` otherwise."""
+    naming ``where`` otherwise. ``max_bytes`` is the most its canonical JSON may be: ``DOCUMENT_MAX_BYTES`` for a
+    page written now; None for a module's page read as it was taken when it was stored (PRD-300 §5.12), whose size
+    was bounded by what took it then."""
     _check_depth(value, where)
-    _check_size(value, where)
+    _check_size(value, where, max_bytes)
     if not isinstance(value, dict):
         raise PageRefused(SHAPE, NOT_A_MESSAGE.format(where=where))
     extra = next((key for key in value if key not in MESSAGE_KEYS), None)
@@ -100,14 +102,15 @@ def _check_depth(value: Any, where: str) -> None:
         pending.extend((child, depth + 1) for child in children)
 
 
-def _check_size(value: Any, where: str) -> None:
-    """The document's canonical JSON (sorted keys, compact, UTF-8) is at most ``DOCUMENT_MAX_BYTES``."""
+def _check_size(value: Any, where: str, most: Optional[int]) -> None:
+    """The document is JSON, and its canonical JSON (sorted keys, compact, UTF-8) is at most ``most`` bytes (any
+    size when ``most`` is None)."""
     try:
         size = len(canonical_bytes(value))
     except BundleError:
         raise PageRefused(SHAPE, NOT_JSON.format(where=where)) from None
-    if size > DOCUMENT_MAX_BYTES:
-        raise PageRefused(SHAPE, TOO_LARGE.format(where=where, most=DOCUMENT_MAX_BYTES))
+    if most is not None and size > most:
+        raise PageRefused(SHAPE, TOO_LARGE.format(where=where, most=most))
 
 
 def _check_create(create: Any, where: str) -> None:
