@@ -48,10 +48,10 @@ def engine():  # conftest's new_session binds to it
     from sqlalchemy import create_engine
 
     from core.database.database import get_database_url
-    from core.models.routing import RoutingDecision
+    from core.models.routing import RoutingDecisionRecord
 
     eng = create_engine(get_database_url(), pool_pre_ping=True)
-    RoutingDecision.__table__.create(eng, checkfirst=True)  # a test database built before the table
+    RoutingDecisionRecord.__table__.create(eng, checkfirst=True)  # a test database built before the table
     yield eng
     eng.dispose()
 
@@ -120,6 +120,27 @@ def test_auto_reads_todays_counts_of_every_source(desk):
     answer = _direct(desk, list_channels, desk.ws)
     assert answer["today_by_source"] == {"telegram": 2, "slack": 1, "chatbot": 2, "api": 1, "workflow": 1,
                                          "webhook": 1}
+
+
+class _CountFails:
+    """A session whose every statement fails, and which counts its rollbacks."""
+
+    def __init__(self):
+        self.rollbacks = 0
+
+    def execute(self, *args, **kwargs):
+        raise RuntimeError("the routing decisions cannot be read")
+
+    def rollback(self):
+        self.rollbacks += 1
+
+
+def test_a_count_that_cannot_be_read_is_unknown_and_the_session_is_rolled_back():
+    from modules.tools.discovery.handlers_channels import _today_counts
+
+    session = _CountFails()
+    assert _today_counts(session, uuid.uuid4()) is None
+    assert session.rollbacks == 1  # the failed statement is cleared, so the session serves what uses it next
 
 
 def test_the_analytics_route_counts_through_the_same_functions(desk):
