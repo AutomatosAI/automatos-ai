@@ -3,9 +3,10 @@
 Through POST /api/v1/mcp, with real keys, the real handlers and the real database:
 
 - channels:read: platform_list_channels lists the workspace's own channels as Auto's tool does, each with its
-  platform, state, mode, times and counts; never a channel's settings, its inbound address or a credential, and
-  an error's text with the credential and every address's path taken out. A failure that names a database
-  driver is answered the route's fixed sentence;
+  platform, state, mode, times and counts; never a channel's settings, its inbound address or a credential. A
+  channel's stored error is ``LAST_CHECK_FAILED`` to a key, and a read that fails answers it
+  ``CHANNELS_UNAVAILABLE``; Auto reads the stored error (credential and address paths taken out) and the
+  failure's own text as before;
 - shopify:read: platform_shopify_sync_status gives a key the last sync's state, counts and times only; a failed
   sync's stored text is replaced by ``SYNC_FAILED``. Auto, and a widget's turn, read the stored block as before;
 - the shopify category is shown only to a workspace that connected a store: a key in a workspace with none is
@@ -27,8 +28,8 @@ import pytest
 from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+from modules.tools.discovery.channels_key_view import CHANNELS_UNAVAILABLE, LAST_CHECK_FAILED
 from modules.tools.discovery.shopify_key_view import STATUS_UNAVAILABLE, SYNC_FAILED, failure_as_seen
-from services.session_tools_rpc import GENERIC_TOOL_FAILURE
 from tests.helpers_prd299 import (
     call_tool,
     list_tools,
@@ -136,21 +137,42 @@ def test_a_key_lists_its_own_channels_with_no_setting_address_or_credential(desk
     assert answer["count"] == 1 and set(row) == ROW_KEYS
     assert (row["id"], row["platform"], row["status"], row["mode"], row["message_count"]) == (
         desk.ids["own"], "telegram", "error", "webhook", 3)
-    assert row["last_error"].startswith("getMe refused at https://api.telegram.org/")
+    assert row["last_error"] == LAST_CHECK_FAILED
     said = tool_text(call_tool(desk.client, desk.keys["channels"], "platform_list_channels"))
     for hidden in (BOT_TOKEN, INBOUND_PATH, "bot_token", desk.ids["theirs"]):
         assert hidden not in said
 
 
-def test_a_failed_channel_read_answers_the_routes_fixed_sentence(desk, monkeypatch):
+def test_a_failed_channel_read_answers_a_key_one_fixed_sentence(desk, monkeypatch):
     import channels.manager as manager
 
     monkeypatch.setattr(manager, "get_channel_manager",
                         lambda: _Manager(failure=f"psycopg could not reach the server for {BOT_TOKEN}"))
     reply = call_tool(desk.client, desk.keys["channels"], "run_action",
                       {"action": "platform_list_channels", "params": {}})
-    assert reply["isError"] is True and tool_text(reply).startswith(GENERIC_TOOL_FAILURE)
+    assert (reply["isError"], tool_text(reply)) == (True, CHANNELS_UNAVAILABLE)
     assert BOT_TOKEN not in tool_text(reply)
+
+
+def _auto_lists_channels(desk):
+    """Auto's read of the channels: the handler as the executor calls it, on no key's turn."""
+    from modules.tools.discovery import handlers_channels
+
+    s = desk.new_session()
+    try:
+        return asyncio.run(handlers_channels.list_channels(s, UUID(desk.ws), {}))
+    finally:
+        s.close()
+
+
+def test_auto_reads_a_channels_stored_error_and_a_failed_read_as_before(desk, monkeypatch):
+    import channels.manager as manager
+
+    (row,) = _auto_lists_channels(desk)["channels"]
+    assert row["last_error"].startswith("getMe refused at https://api.telegram.org/")
+    assert BOT_TOKEN not in row["last_error"]
+    monkeypatch.setattr(manager, "get_channel_manager", lambda: _Manager(failure="the adapter table is locked"))
+    assert _auto_lists_channels(desk) == {"success": False, "error": "the adapter table is locked"}
 
 
 def test_a_key_reads_the_syncs_state_counts_and_times_only(desk):

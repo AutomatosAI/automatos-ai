@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from channels.facts import clean_error, credential_set_values
+from modules.tools.discovery.channels_key_view import channels_as_seen
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ def _row_dict(r, effective_status: str) -> Dict[str, Any]:
     }
 
 
+@channels_as_seen  # PRD-299: a server key reads no stored failure text (channels_key_view)
 async def list_channels(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """List the workspace's channel connections, reconciled against live adapter state.
 
