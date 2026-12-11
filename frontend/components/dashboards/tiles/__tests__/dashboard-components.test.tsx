@@ -126,6 +126,18 @@ describe('the components page body', () => {
     expect(within(sheet).getByText(words)).toBeInTheDocument()
   })
 
+  it.each([
+    ['Orders not yet sent', PART_WORDS.List],
+    ['Sales this week', PART_WORDS.Stat],
+  ])('opens How this is made for %s itself, not for a tile of another sample', async (label, words) => {
+    render(<DashboardComponents />)
+    const [tile] = await screen.findAllByRole('region', { name: label })
+    fireEvent.keyDown(within(tile).getByRole('button', { name: tileMenu(label) }), { key: 'Enter' })
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: HOW_THIS_IS_MADE }))
+    const sheet = await screen.findByRole('dialog', { name: label })
+    expect(within(sheet).getByText(words)).toBeInTheDocument()
+  })
+
   it('opens How this is made for a sample tile from its menu', async () => {
     render(<DashboardComponents />)
     const tile = await screen.findByRole('region', { name: 'Best sellers this week' })

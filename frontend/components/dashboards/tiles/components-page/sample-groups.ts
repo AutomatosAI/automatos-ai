@@ -34,11 +34,11 @@ function orders(now: Date): readonly Record<string, unknown>[] {
 export function listSample(now: Date): PageMessage {
   const tasks = [{ title: 'Check the stock count' }, { title: 'Call the roaster back', second: 'About the delivery' }]
   return sampleMessage('sample_list', ['lists'], [
-    row('lists', ['waiting', 'todo']),
-    list('waiting', 'Orders not yet sent', 'waiting', 4),
+    row('lists', ['unsent', 'todo']),
+    list('unsent', 'Orders not yet sent', 'unsent', 4),
     list('todo', 'Tasks for today', 'todo', 10),
   ], {
-    waiting: feedState(now, { status: 'ok', source: SHOP, data: { rows: orders(now), total: 6 } }),
+    unsent: feedState(now, { status: 'ok', source: SHOP, data: { rows: orders(now), total: 6 } }),
     todo: feedState(now, { status: 'ok', source: BOARD, data: { rows: tasks } }),
   })
 }
@@ -62,9 +62,9 @@ export function sectionSample(now: Date): PageMessage {
     row('orders_row', ['placed', 'returned']),
     stat('placed', 'Orders this week', 'placed', { good: 'up', changeLabel: ON_LAST_WEEK }),
     stat('returned', 'Returns this week', 'returned', { good: 'down', changeLabel: ON_LAST_WEEK }),
-    section('money', 'Money', ['sales']),
-    stat('sales', 'Sales this week', 'sales', { good: 'up', changeLabel: ON_LAST_WEEK, format: { style: 'currency', currency: 'EUR', digits: 0 } }),
-  ], { placed: ok(186, 14), returned: ok(5, 2), sales: ok(8420, 610) })
+    section('money', 'Money', ['takings']),
+    stat('takings', 'Sales this week', 'takings', { good: 'up', changeLabel: ON_LAST_WEEK, format: { style: 'currency', currency: 'EUR', digits: 0 } }),
+  ], { placed: ok(186, 14), returned: ok(5, 2), takings: ok(8420, 610) })
 }
 
 const LIST_DATA: FeedData = { rows: [{ title: 'Order 1041', status: NOT_SENT }, { title: 'Order 1046', status: NOT_SENT }], total: 2 }
