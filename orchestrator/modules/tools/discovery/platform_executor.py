@@ -387,7 +387,7 @@ _DRIVER_AWARE_ACTIONS = (
     "platform_create_module_record", "platform_change_module_record", "platform_update_system_setting",  # PRD-293 US-109: who set it
     "platform_get_activity_feed", "platform_acknowledge_report",   # PRD-291 D27: the feed's chats are the asker's own and the visitor conversations; who acknowledged a report
     "platform_connect_channel", "platform_configure_channel",   # PRD-293 US-210: who set a channel's credentials
-)
+    "platform_update_widget_config",)   # REST asks workspace:manage of the person who asked
 
 
 def _workspace_role_for_clerk(db, workspace_id, clerk_user_id) -> Optional[str]:
