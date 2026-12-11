@@ -6,7 +6,8 @@ its card's number (#0188) or its title when one Mission has it; on a server key'
 for a key that also holds ``tasks:read``. The call is checked as the route checks its body (a name of at most 255
 characters, a description of at most 2,000, at most 20 tags), and on a key's turn by the key's rule
 (``mission_playbook_key_writes``). The answer is ``{success, template_id, playbook_id, name, task_count}``; a
-failure reads as one fixed sentence (the detail is in the log).
+failure reads as one fixed sentence (the detail is in the log). On a person's chat turn the save waits for their
+click, as ``platform_create_playbook`` does (``owner_only``).
 """
 from __future__ import annotations
 

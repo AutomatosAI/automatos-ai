@@ -12,7 +12,8 @@ workspace with a completed Mission of its own:
 - a card's number names the Mission only for a key that also holds tasks:read.
 
 Off a key's turn the handler records the platform and the person the call is made for; the REST route answers as
-it did and records the signed-in person.
+it did and records the signed-in person. The words a user reads say Playbook: a Playbook saved with no
+description says which Mission it came from, and a Mission with no steps is refused naming a Playbook.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from sqlalchemy import text
 
 from modules.tools.discovery.handlers_mission_playbook import NUMBER_NEEDS_TASKS
 from modules.tools.discovery.mission_playbook_key_writes import NEEDS_MISSIONS_READ
-from services.mission_to_playbook import EXECUTION_CONFIG, NOT_COMPLETED, NOT_FOUND
+from services.mission_to_playbook import DEFAULT_DESCRIPTION, EXECUTION_CONFIG, NO_TASKS, NOT_COMPLETED, NOT_FOUND
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, \
     tool_text
 from tests.helpers_prd299_w2_missions import seed_mission
@@ -160,6 +161,38 @@ def test_off_a_keys_turn_the_playbook_is_the_platforms_made_for_the_caller(floor
     assert answer["success"] is True
     row = _row(floor, answer["playbook_id"])
     assert (row["created_by"], row["created_by_user_id"]) == ("platform", None)
+
+
+def test_the_words_a_user_reads_say_playbook(floor):
+    from modules.tools.discovery.handlers_mission_playbook import save_mission_as_playbook
+
+    empty = seed_mission(floor.new_session, floor.ws, "completed", card_seq=104)
+    s = floor.new_session()
+    try:
+        made = asyncio.run(save_mission_as_playbook(s, UUID(floor.ws), {"mission_id": floor.done, "name": "Chef"}))
+        refused = asyncio.run(save_mission_as_playbook(s, UUID(floor.ws), {"mission_id": empty, "name": "Nothing"}))
+        description = s.execute(text("SELECT description FROM workflow_recipes WHERE id = :id"),
+                                {"id": made["playbook_id"]}).scalar()
+    finally:
+        s.close()
+    assert description == DEFAULT_DESCRIPTION.format(goal="Hire the new head chef 101")
+    assert description == "Playbook created from Mission: Hire the new head chef 101"
+    assert refused == {"success": False, "error": NO_TASKS} and NO_TASKS.endswith("into a Playbook")
+
+
+def test_on_a_persons_chat_the_save_is_owner_only_and_its_card_names_the_mission(floor):
+    from modules.tools.discovery import owner_only
+    from modules.tools.discovery.card_question import READERS
+
+    assert owner_only.is_owner_only(SAVE, {"mission_id": floor.done, "name": "Chef"})
+    assert owner_only.VERBS[SAVE] == "save a mission as a playbook"
+    s = floor.new_session()
+    try:
+        lines = READERS[SAVE](s, UUID(floor.ws), SAVE, {"mission_id": floor.done, "name": "Chef", "tags": ["hiring"]})
+    finally:
+        s.close()
+    assert lines[0].startswith("- mission: 'Hire the new head chef 101'") and "0101" in lines[0]
+    assert lines[1:] == ["- playbook: Chef", "- tags: hiring"]
 
 
 def test_the_rest_route_answers_as_before(floor, monkeypatch):

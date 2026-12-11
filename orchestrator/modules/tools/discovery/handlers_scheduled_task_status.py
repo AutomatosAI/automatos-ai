@@ -4,8 +4,11 @@ The same service call ``PATCH /api/v1/scheduled-tasks/{task_id}/status`` and the
 for a task that is no room's (``ScheduledTaskService.update_task_status``). ``cancelled`` is refused here, naming
 ``platform_cancel_scheduled_task``, which keeps its confirmation. A room's task and a person's follow-up answer
 as a task that is not there (``room_schedules.NOT_FOUND``; the service's UPDATE skips a follow-up). A room's turn
-never reaches it (``room_reads`` refuses the action there). A server key's call is held to its rule first
-(``scheduled_task_status_key_writes``).
+never reaches it (``room_reads`` refuses the action there). Every caller is held to the state rule: a pause
+needs an active task and a resume a paused one, so a task a person cancelled is never turned back on here
+(``state_refusal``; the REST routes keep their own behaviour). On a person's chat turn a resume waits for
+their click, as ``platform_schedule_task`` does, and a pause does not (``owner_only.RESUMES``). A server key's
+call is held to its rule first (``scheduled_task_status_key_writes``).
 """
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.scheduled_task_status_key_writes import (
-    STATUS, TASK_ID, a_keys_status_set, status_refusal,
+    STATUS, TASK_ID, a_keys_status_set, state_refusal, status_refusal,
 )
 
 
@@ -35,6 +38,9 @@ async def update_scheduled_task_status(db: Session, workspace_id: UUID, params: 
     number = task_number(raw)
     if number is None or await run_in_threadpool(a_rooms_task, db, workspace_id, number):
         return not_found(raw)
+    refused = await run_in_threadpool(state_refusal, db, workspace_id, number, status)
+    if refused:
+        return refused
     return await ScheduledTaskService(db, workspace_id).update_task_status(number, status)
 
 

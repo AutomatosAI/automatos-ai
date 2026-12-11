@@ -70,6 +70,9 @@ OWNER_ONLY_ACTIONS = frozenset({
     # PRD-299 Wave 4: the onboarding build (a Mission, beside platform_create_mission) and a blog post's status
     # (live, taken down or archived, beside platform_publish_blog_post).
     "platform_plan_intake_build", "platform_set_blog_post_status",
+    # PRD-299 Wave 4: a Mission made from a plan (beside platform_create_mission), a Mission saved as a Playbook
+    # (beside platform_create_playbook), and a scheduled task resumed (beside platform_schedule_task; RESUMES).
+    "platform_import_mission_plan", "platform_save_mission_as_playbook", "platform_update_scheduled_task_status",
 })
 CARD_MOVES = frozenset({"platform_update_task_status", "platform_update_task"})
 # An update is owner-only only when it sets the playbook's timer (P256-FIX-RVW-14).
@@ -80,6 +83,10 @@ SESSION_CREATES = frozenset({"platform_create_agent"})
 # P256-FIX-N13-7 (F414): a plan edit is owner-only when it changes a mission's steps or checks.
 PLAN_EDITS = frozenset({"platform_update_mission_plan"})
 SCHEDULE_CONFIG = "schedule_config"
+# PRD-299 Wave 4: a status change is owner-only unless it is a pause: a resume registers the timer again, as
+# platform_schedule_task sets one, and a call that cannot be read as a pause waits too. A pause stays open.
+RESUMES = frozenset({"platform_update_scheduled_task_status"})
+PAUSED = "paused"
 # P256-FIX-RVW-40: "closed" is the board's close too (the status tool is the one for "close all …").
 CLOSING_STATUSES = frozenset({"done", "cancelled", "closed"})
 # P256-FIX-T3 (Gerard, 11 Oct): a card its agent has worked on, moved back for rework, is a send-back.
@@ -141,6 +148,9 @@ VERBS = {
     "platform_run_social_plan_research": "research a Socials plan now",
     "platform_plan_intake_build": "launch the onboarding build from a business profile",
     "platform_set_blog_post_status": "change a blog post's status",
+    "platform_import_mission_plan": "start a mission from a plan",
+    "platform_save_mission_as_playbook": "save a mission as a playbook",
+    "platform_update_scheduled_task_status": "resume a scheduled task",
 }
 SEND_VERB = "send, publish or order through"  # P256-FIX-RVW-3: an order asks too
 # P256-FIX-N17-11 (F443, night 16 #2705): a blog call that saves a draft says so, never "publish".
@@ -164,6 +174,9 @@ def is_owner_only(action_name: str, params: Any, *, composio: bool = False, db: 
     if name in TIMED_UPDATES:
         params = params_object(params)
         return isinstance(params, dict) and params.get(SCHEDULE_CONFIG) is not None
+    if name in RESUMES:
+        params = params_object(params)
+        return not (isinstance(params, dict) and params.get("status") == PAUSED)
     if name in SESSION_CREATES:
         from modules.tools.discovery.agent_runtime import creates_a_session_agent
 

@@ -7,7 +7,8 @@ Through POST /api/v1/mcp, with real keys:
   Mission (``created_by``);
 - platform_get_archived_mission gives one archived Mission: its row, the plan's steps and order, each step as a
   live one reads, and its events; never the owner's settings (``run.config``), a plan's notes, a step's
-  ``input_context``, a person's actor id or what a cancel said; another workspace's archive answers not found;
+  ``input_context``, a person's actor id or what a cancel said; a failed step's error reads as one fixed
+  sentence, never what its failure said; another workspace's archive answers not found;
 - a key without missions:read is refused both, and a public widget's turn reads neither.
 
 Off a key's turn an archived Mission is its whole snapshot, as REST gives it, with each step's output cut.
@@ -25,7 +26,7 @@ from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery.handlers_mission_reads import AGENT_TEXT_CHARS, NOT_FOR_A_VISITOR, SEARCH_TOO_LONG
-from modules.tools.discovery.mission_reads_key_view import STOPPED
+from modules.tools.discovery.mission_reads_key_view import STEP_FAILED, STOPPED
 from services.mission_archive_reads import INVALID_STATE, MAX_SEARCH_CHARS, NOT_FOUND
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, tool_text
 from tests.helpers_prd299_w2_missions import OWNER, READS, TABLES
@@ -35,6 +36,8 @@ ALL_TABLES = ("orchestration_archive", *TABLES)
 NO_SCOPE = ("mcp:connect", "agents:read")
 CHAT_SAID = "Cancelled by the owner: the budget is spent on the launch"
 LONG_OUTPUT = "o" * (AGENT_TEXT_CHARS + 500)
+STEP_SAID = f"Cancelled by user {OWNER}: the supplier changed, stop the order"
+STEP_CHAT = "the owner said to keep the price under ten euros"
 
 
 @pytest.fixture(scope="module")
@@ -73,8 +76,9 @@ def _snapshot(goal):
     }
 
 
-def _archived(desk, goal, state="completed", ws=None, days_ago=1):
-    """An archived Mission of ``ws`` (archived ``days_ago`` days ago): its archive id."""
+def _archived(desk, goal, state="completed", ws=None, days_ago=1, snapshot=None):
+    """An archived Mission of ``ws`` (archived ``days_ago`` days ago; ``snapshot``, else ``_snapshot``'s): its
+    archive id."""
     archive_id = str(uuid.uuid4())
     s = desk.new_session()
     s.execute(text(
@@ -83,7 +87,7 @@ def _archived(desk, goal, state="completed", ws=None, days_ago=1):
         "CAST(:w AS uuid), :by, now() - interval '10 days', now() - interval '9 days', CAST(:data AS jsonb), "
         "now() - make_interval(days => :days))"),
         {"id": archive_id, "run": str(uuid.uuid4()), "goal": goal, "state": state, "w": ws or desk.ws, "by": OWNER,
-         "data": json.dumps(_snapshot(goal)), "days": days_ago})
+         "data": json.dumps(snapshot or _snapshot(goal)), "days": days_ago})
     s.commit()
     s.close()
     return archive_id
@@ -162,11 +166,23 @@ def test_a_key_reads_an_archived_mission_without_what_a_person_keeps(desk):
     step = archive["tasks"][0]
     assert (step["title"], step["sequence"], step["tokens_used"]) == ("Draft the menu", 1, 120)
     assert "input_context" not in step and "output_metadata" not in step and len(step["result_summary"]) == 500
+    assert step["error"] is None
     created, cancelled = archive["events"]
     assert created["actor_id"] == "coordinator" and cancelled["actor_id"] is None
     assert cancelled["stop_detail"] == STOPPED and "payload" not in cancelled
     flat = json.dumps(archive)
     assert OWNER not in flat and CHAT_SAID not in flat and "chat-1" not in flat and "user_notes" not in flat
+
+
+def test_a_failed_steps_error_reads_as_one_fixed_sentence(desk):
+    snapshot = _snapshot("Order the flour")
+    failed = {**snapshot["tasks"][0], "state": "failed", "failure_reason_code": "cancelled",
+              "failure_detail": STEP_SAID, "input_context": {"chat_context": STEP_CHAT}}
+    archive_id = _archived(desk, "Order the flour", state="cancelled", snapshot={**snapshot, "tasks": [failed]})
+    archive = _read(desk, GET, {"archive_id": archive_id})["archive"]
+    assert (archive["tasks"][0]["state"], archive["tasks"][0]["error"]) == ("failed", STEP_FAILED)
+    flat = json.dumps(archive)
+    assert STEP_SAID not in flat and STEP_CHAT not in flat and OWNER not in flat and "supplier" not in flat
 
 
 def test_another_workspaces_archive_and_a_malformed_id_are_not_found(desk):

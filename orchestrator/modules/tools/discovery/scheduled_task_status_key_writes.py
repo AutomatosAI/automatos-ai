@@ -118,6 +118,20 @@ def _state_problem(number: int, status: str, now: str) -> Optional[str]:
     return None
 
 
+def state_refusal(db: Any, workspace_id: Any, number: int, status: str) -> Optional[Dict[str, Any]]:
+    """For every caller of the action: a task of the workspace that is no person's follow-up, and the state rule
+    (a pause needs an active task, a resume a paused one, so a cancelled task is never turned back on). None when
+    the call may go on; else its refusal."""
+    from modules.tools.discovery.room_schedules import not_found
+    from services.scheduled_task_steps import DELIVER_FOLLOW_UP
+
+    row = db.execute(_TASK, {"id": number, "ws": str(workspace_id)}).fetchone()
+    if row is None or row.deliver_as == DELIVER_FOLLOW_UP:
+        return not_found(number)
+    problem = _state_problem(number, status, row.status)
+    return _failed(problem) if problem else None
+
+
 def _cap_problem(db: Any, workspace_id: Any, status: str, row: Any, key: Optional[str]) -> Optional[str]:
     """A resume of a task the key made, when the key has its cap of active tasks already. A turn with no key
     is refused: nothing can be counted for it."""
@@ -171,4 +185,4 @@ def card_targets(db: Any, workspace_id: Any, params: Mapping[str, Any], found: L
 
 
 __all__ = ["BAD_STATUS", "NOT_ACTIVE_NOW", "NOT_PAUSED_NOW", "STATUS_SET", "TOO_MANY_TO_RESUME", "USE_CANCEL",
-           "a_keys_status_set", "card_targets", "key_rule", "key_waits", "status_refusal"]
+           "a_keys_status_set", "card_targets", "key_rule", "key_waits", "state_refusal", "status_refusal"]

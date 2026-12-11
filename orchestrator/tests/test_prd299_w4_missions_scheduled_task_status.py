@@ -13,7 +13,8 @@ Through POST /api/v1/mcp, with real keys holding scheduling:write:
 
 The handler entered on a key's turn, as the granted run enters it, resumes the task and registers its timer with
 no key's mark, and holds the rule again. Off a key's turn (Auto, an agent) the handler pauses and resumes, refuses
-'cancelled', and answers a room's task as not found.
+'cancelled', and answers a room's task as not found; it holds the state rule too, so a task a person cancelled is
+never turned back on, and a pause of a paused task changes nothing.
 """
 from __future__ import annotations
 
@@ -273,6 +274,40 @@ def test_off_a_keys_turn_the_handler_pauses_resumes_and_keeps_a_rooms_task(desk)
     assert _off_a_keys_turn(desk, {"task_id": rooms, "status": "active"}) == {"success": False,
                                                                              "error": f"Task {rooms} not found"}
     assert _status(desk, live) == "active" and _status(desk, rooms) == "paused"
+
+
+def test_off_a_keys_turn_a_cancelled_task_is_not_turned_back_on(desk):
+    s = desk.new_session()
+    cancelled = add_task(s, desk.ws, "Count the old stock", agent=desk.ids["agent"], deliver_as="board_task",
+                         created_by_user_id="user_owner")
+    s.execute(text("UPDATE agent_scheduled_tasks SET status = 'cancelled' WHERE id = :id"), {"id": cancelled})
+    s.commit()
+    s.close()
+    out = _off_a_keys_turn(desk, {"task_id": cancelled, "status": "active"})
+    assert out == {"success": False, "error": NOT_PAUSED_NOW.format(task_id=cancelled, status="cancelled")}
+    assert _status(desk, cancelled) == "cancelled" and desk.scheduler.registered == []
+    paused = desk.ids["paused"]
+    out = _off_a_keys_turn(desk, {"task_id": paused, "status": "paused"})
+    assert out == {"success": False, "error": NOT_ACTIVE_NOW.format(task_id=paused, status="paused")}
+    assert desk.scheduler.removed == []
+    out = _off_a_keys_turn(desk, {"task_id": desk.ids["follow_up"], "status": "paused"})
+    assert out == {"success": False, "error": f"Task {desk.ids['follow_up']} not found"}
+
+
+def test_on_a_persons_chat_a_resume_is_owner_only_and_its_card_says_the_change(desk):
+    from modules.tools.discovery import owner_only
+    from modules.tools.discovery.card_question import READERS
+
+    paused = desk.ids["paused"]
+    assert owner_only.is_owner_only(STATUS_SET, {"task_id": paused, "status": "active"})
+    assert not owner_only.is_owner_only(STATUS_SET, {"task_id": paused, "status": "paused"})
+    assert owner_only.VERBS[STATUS_SET] == "resume a scheduled task"
+    s = desk.new_session()
+    try:
+        lines = READERS[STATUS_SET](s, UUID(desk.ws), STATUS_SET, {"task_id": paused, "status": "active"})
+    finally:
+        s.close()
+    assert lines == [f"- schedule: {WEEKLY}", f"- run by agent: {desk.ids['agent']}", "- status: paused → active"]
 
 
 def test_a_resume_waits_and_a_pause_does_not(desk):
