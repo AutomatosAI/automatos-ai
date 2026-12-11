@@ -61,6 +61,7 @@ from modules.intake.progress import (
     emit as progress_emit,
     stream as progress_stream,
 )
+from modules.intake.quality_notes import MAP_FAILED_NOTE, PAGE_FAILED_NOTE, PIPELINE_FAILED_NOTE
 from modules.intake.schemas import pick_schema_for_url
 
 logger = logging.getLogger(__name__)
@@ -327,7 +328,7 @@ async def scan_domain(
     except FirecrawlError as exc:
         logger.error("wizard.scan firecrawl_error: %s", exc, exc_info=True)
         profile.status = "failed"
-        profile.quality_findings = {"errors": [f"Firecrawl map failed: {exc}"]}
+        profile.quality_findings = {"errors": [MAP_FAILED_NOTE]}
         db.commit()
         await progress_emit(
             profile_id, STAGE_FAILED, f"Firecrawl map failed: {exc}", level="error"
@@ -763,7 +764,7 @@ async def _run_scrape_pipeline(
         quality = profile_dict.get("quality_findings") or {"errors": [], "notes": []}
         if failures:
             quality.setdefault("errors", []).extend(
-                f"{f['url']}: {f['error']}" for f in failures
+                f"{f['url']}: {PAGE_FAILED_NOTE}" for f in failures
             )
 
         # Persist profile fields in a fresh DB session
@@ -840,9 +841,7 @@ async def _run_scrape_pipeline(
                 )
                 if profile is not None:
                     profile.status = "failed"
-                    profile.quality_findings = {
-                        "errors": [f"Pipeline failed: {exc}"]
-                    }
+                    profile.quality_findings = {"errors": [PIPELINE_FAILED_NOTE]}
         except Exception:  # noqa: BLE001
             logger.exception("wizard pipeline: failed to mark profile failed")
 
