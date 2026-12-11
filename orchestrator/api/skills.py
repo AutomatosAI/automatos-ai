@@ -414,7 +414,7 @@ def update_git_repository(
         POST /api/v1/skills/sources/1/update
     """
     try:
-        # Get source
+        _assert_admin(ctx)  # a git source serves the whole install: a platform admin's, as its import is
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:
@@ -458,7 +458,7 @@ def rollback_git_repository(
         POST /api/v1/skills/sources/1/rollback?commit_sha=abc123
     """
     try:
-        # Get source
+        _assert_admin(ctx)  # a git source serves the whole install: a platform admin's, as its import is
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:
@@ -495,11 +495,11 @@ def deactivate_skill_source(
 ):
     """
     Deactivate a skill source (soft delete).
-    
     Example:
         DELETE /api/v1/skills/sources/1?deactivate_skills=true
     """
     try:
+        _assert_admin(ctx)  # a git source serves the whole install: a platform admin's, as its import is
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:
