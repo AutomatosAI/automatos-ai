@@ -183,3 +183,22 @@ def test_off_a_keys_turn_a_timer_names_no_key(shelf):
     finally:
         s.rollback()
         s.close()
+
+
+def test_the_person_asked_about_a_keys_delete_is_never_shown_a_playbook_the_key_may_not_change(shelf):
+    """The confirmation card's lookup (``subject_targets``): on a key's turn a system Playbook names nothing,
+    so nothing is asked about it; the key's own Playbook is named; off the key's turn it is as before."""
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.execution.subject_targets import resolve_targets
+
+    ws, action = UUID(shelf["ws"]), "platform_delete_playbook"
+    s = shelf["new_session"]()
+    try:
+        with turn_surface(SERVER_KEY, WRITE, key=KEY):
+            found, missing = resolve_targets(s, ws, {"playbook_id": shelf["house"]}, action)
+            mine, _ = resolve_targets(s, ws, {"playbook_id": shelf["menu"]}, action)
+        owners, _ = resolve_targets(s, ws, {"playbook_id": shelf["house"]}, action)
+    finally:
+        s.close()
+    assert found == [] and [target.ident for target in missing] == [shelf["house"]]
+    assert [target.name for target in mine] == ["Weekly menu"] and [t.name for t in owners] == ["House menu"]
