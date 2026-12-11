@@ -292,8 +292,11 @@ describe('a part’s More', () => {
     await openEditor()
     fireEvent.change(within(await openMore(TABLE)).getByRole('combobox', { name: TABLE_LIMIT_FIELD }), { target: { value: '20' } })
     await expectMarked(TABLE)
-    fireEvent.click(screen.getByRole('button', { name: partMore(FIGURES) }))
-    fireEvent.click(within(await screen.findByTestId('part-more')).getByRole('radio', { name: 'Up' }))
+    // A person closes one More before opening another (a click elsewhere ends it). `fireEvent.click` alone skips that
+    // pointer-down, and the table's popover handing focus back to its button would then dismiss the figure's new one.
+    fireEvent.keyDown(more(), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('part-more')).toBeNull())
+    fireEvent.click(within(await openMore(FIGURES)).getByRole('radio', { name: 'Up' }))
     await expectMarked(FIGURES)
     await waitFor(() => expect(within(more()).getByRole('radio', { name: 'Up' })).toHaveAttribute('aria-checked', 'true'))
   })
