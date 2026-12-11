@@ -9,6 +9,8 @@
   ``wait_for_me`` is this run's own choice, kept on the run where
   ``services.playbook_wait`` reads it when the run makes its card; left out, the
   playbook's own setting decides, as it does for a timer's run and for Auto's.
+  A product's server key may ask a run to wait, but not switch off the wait the
+  owner set on the playbook: its ``false`` counts as left out.
 - What the run is called in the answer (F294, night 8): "Recipe execution started
   (direct mode)" and an exec code, 10 runs of 10, while the owner works by card
   number. The run's card is made as the run is started, as Auto's run tool makes
@@ -66,8 +68,10 @@ def wait_request(body: Optional[Dict[str, Any]]) -> Optional[bool]:
 def start_run_row(db: Session, ctx: Any, playbook: Any, input_data: Dict[str, Any],
                   wants: Optional[bool]) -> str:
     """The run's row, pending, carrying the owner's "wait for me" when they gave
-    one; the playbook's use counted. Committed (the run opens a session of its
-    own). Returns the run's execution id."""
+    one (a server key's ``false`` is not kept: :func:`_kept_wait`); the playbook's
+    use counted. Committed (the run opens a session of its own). Returns the run's
+    execution id."""
+    wants = _kept_wait(ctx, wants)
     execution_id = f"exec-{uuid4().hex[:12]}"
     metadata = {"execution_type": RUN_BUTTON_RUN, "total_steps": len(playbook.steps)}
     execution = RecipeExecution(
@@ -86,6 +90,14 @@ def start_run_row(db: Session, ctx: Any, playbook: Any, input_data: Dict[str, An
     db.commit()
     _make_its_card(db, playbook, execution)
     return execution_id
+
+
+def _kept_wait(ctx: Any, wants: Optional[bool]) -> Optional[bool]:
+    """This run's "wait for me" as kept on the run: a server key's ``False`` is None, so the
+    playbook's own setting decides; a key's ``True`` and anything a person asks stay as given."""
+    from core.auth.server_key_gate import is_server_key
+
+    return None if wants is False and is_server_key(ctx) else wants
 
 
 def _starter(ctx: Any) -> str:

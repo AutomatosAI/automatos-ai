@@ -48,6 +48,7 @@ from modules.coordination.verification import (
 from modules.coordination.unfinished_work import redo_or_fail_unfinished, unfinished_failures
 from modules.coordination.mission_ends import counts_only_its_live_steps, fails_when_nothing_can_move
 from modules.coordination.what_was_asked import checked_against_its_goal
+from modules.coordination.session_step_origin import born_on_a_widget
 from services.orchestration_board_bridge import sync_board_status
 from services.orchestration_state import (
     ConflictError,
@@ -65,31 +66,25 @@ logger = logging.getLogger(__name__)
 
 
 async def _store_task_failure_safe(db: Session, task: OrchestrationTask) -> None:
-    """Store a permanently-failed task into memory. Never raises."""
+    """Store a permanently-failed task into memory. Never raises. None for a widget-born Mission (F155)."""
     try:
         from core.services.mission_memory_service import MissionMemoryService
-        await MissionMemoryService(db=db).store_task_failure(task=task)
+        if not born_on_a_widget(db, task):
+            await MissionMemoryService(db=db).store_task_failure(task=task)
     except Exception:
-        logger.warning(
-            "[Reconciler] Task failure memory capture skipped for task %s",
-            task.id,
-            exc_info=True,
-        )
+        logger.warning("[Reconciler] Task failure memory capture skipped for task %s", task.id, exc_info=True)
 
 
 async def _store_retry_recovery_safe(db: Session, task: OrchestrationTask) -> None:
-    """Store a successful recovery after retry. Never raises. Skips first-attempt wins."""
+    """Store a successful recovery after retry. Never raises. Skips first-attempt wins and widget-born Missions."""
     if (task.attempt_number or 0) <= 0:
         return
     try:
         from core.services.mission_memory_service import MissionMemoryService
-        await MissionMemoryService(db=db).store_retry_recovery(task=task)
+        if not born_on_a_widget(db, task):
+            await MissionMemoryService(db=db).store_retry_recovery(task=task)
     except Exception:
-        logger.warning(
-            "[Reconciler] Retry recovery memory capture skipped for task %s",
-            task.id,
-            exc_info=True,
-        )
+        logger.warning("[Reconciler] Retry recovery memory capture skipped for task %s", task.id, exc_info=True)
 
 
 # ---------------------------------------------------------------------------

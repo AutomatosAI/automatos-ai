@@ -199,7 +199,9 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
     # Recent conversation context for the planner. The UI suggestion-card already
     # attaches context_messages on its API call; the executor path did not. Narrow
     # to the SERVER-injected origin chat only — never a caller-supplied chat_id
-    # (same cross-user concern as the narration target above).
+    # (same cross-user concern as the narration target above). With no origin chat
+    # (an agent's, a key's or a scheduled call) no chat is read: the workspace's
+    # latest messages are other people's conversations.
     # F036 (night 1): a mission's approval gate is the OWNER's policy. An agent's
     # own tool call cannot skip it: auto_approve counts only where the policy
     # already lets missions start without asking (auto_below_budget, full_auto).
@@ -208,8 +210,8 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
     if held_note:
         config = {k: v for k, v in config.items() if k != "auto_approve"}
 
-    if "context_messages" not in config:
-        recent = _recent_chat_context(db, workspace_id, chat_id=str(_origin) if _origin else None)
+    if _origin and "context_messages" not in config:
+        recent = _recent_chat_context(db, workspace_id, chat_id=str(_origin))
         if recent:
             config["context_messages"] = recent
             config.setdefault("source", "chat")

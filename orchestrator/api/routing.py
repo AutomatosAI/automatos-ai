@@ -123,11 +123,14 @@ def list_decisions(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List recent routing decisions with optional filters. Paginated."""
+    """List the workspace's recent routing decisions with optional filters. Paginated.
+
+    The router stores every decision with its envelope's workspace, so a row
+    without one belongs to no caller and is listed for none."""
     try:
-        query = db.query(RoutingDecisionRecord).order_by(
-            RoutingDecisionRecord.created_at.desc()
-        )
+        query = db.query(RoutingDecisionRecord).filter(
+            RoutingDecisionRecord.workspace_id == ctx.workspace_id
+        ).order_by(RoutingDecisionRecord.created_at.desc())
 
         if source is not None:
             query = query.filter(RoutingDecisionRecord.source == source)
@@ -306,15 +309,21 @@ def record_correction(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Record a user correction for a routing decision.
+    """Record a user correction for a routing decision of the caller's workspace.
 
-    Updates the routing_decisions table and feeds back into the cache.
+    Another workspace's decision, or a row stored without a workspace (it
+    belongs to no caller), answers 404 like a missing one, and the corrected
+    agent must be an agent of the workspace. Updates the
+    routing_decisions table and feeds back into the cache.
     """
     try:
-        # Find the original decision
+        # Find the original decision, in this workspace only
         decision = (
             db.query(RoutingDecisionRecord)
-            .filter(RoutingDecisionRecord.request_id == body.request_id)
+            .filter(
+                RoutingDecisionRecord.request_id == body.request_id,
+                RoutingDecisionRecord.workspace_id == ctx.workspace_id,
+            )
             .first()
         )
 
@@ -322,6 +331,10 @@ def record_correction(
             raise HTTPException(
                 status_code=404, detail="Routing decision not found"
             )
+        from core.security.workspace_scope import agent_in_workspace
+
+        if not agent_in_workspace(db, body.correct_agent_id, ctx.workspace_id):
+            raise HTTPException(status_code=400, detail="correct_agent_id is not an agent of this workspace")
 
         # Mark as corrected in DB
         decision.was_corrected = True
@@ -364,9 +377,9 @@ def record_correction(
 async def get_cache_stats(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Return routing cache statistics: size, hits, misses, hit rate, top routes."""
+    """Return the workspace's routing cache statistics: size, hits, misses, hit rate, top routes."""
     try:
-        return get_routing_cache().stats()
+        return get_routing_cache().stats(ctx.workspace_id)
     except Exception as e:
         logger.error("Error getting cache stats: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")

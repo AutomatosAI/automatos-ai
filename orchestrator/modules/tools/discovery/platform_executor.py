@@ -385,7 +385,7 @@ _DRIVER_AWARE_ACTIONS = (
     "platform_save_dashboard", "platform_draft_dashboard",   # US-206: the dashboards service judges the person
     "platform_list_module_records", "platform_get_module_record",   # PRD-290 US-104: records as the person who asked
     "platform_create_module_record", "platform_change_module_record", "platform_update_system_setting",  # PRD-293 US-109: who set it
-    "platform_get_activity_feed",   # PRD-291 D27: the feed's chats are the asker's own and the visitor conversations
+    "platform_get_activity_feed", "platform_acknowledge_report",   # PRD-291 D27: the feed's chats are the asker's own and the visitor conversations; who acknowledged a report
     "platform_connect_channel", "platform_configure_channel",   # PRD-293 US-210: who set a channel's credentials
 )
 
@@ -1346,9 +1346,8 @@ def _kept_with_the_memory(
     # of the same names are ALWAYS stripped first (the #565 strip-then-
     # inject hardening) so neither is spoofable via tool args.
     _MEMORY_CONTEXT_ACTIONS = (
-        "platform_store_memory",
-        "platform_checkpoint_thread",
-        "platform_resume_context",
+        "platform_store_memory", "platform_checkpoint_thread", "platform_resume_context",
+        "platform_query_data",  # its query's audit row names the driving user, from the server only
     )
     if action_name in _MEMORY_CONTEXT_ACTIONS:
         params = {

@@ -56,13 +56,15 @@ def header_colours(design: Optional[Design]) -> Tuple[str, str]:
     return design.palette.header_fill, design.palette.header_text
 
 
-def logo_image(brand: Optional[Mapping[str, Any]], design: Design) -> Optional[Tuple[Any, float]]:
-    """(the logo's bytes, the scale that makes it the kit's letterhead height), or None."""
+def logo_image(brand: Optional[Mapping[str, Any]], design: Design,
+               workspace_id: Optional[Any] = None) -> Optional[Tuple[Any, float]]:
+    """(the logo's bytes, the scale that makes it the kit's letterhead height), or None.
+    A local logo is read only from ``workspace_id``'s own folder of the document store."""
     from modules.documents.blocks.docx_renderer import _safe_image_bytes
     from modules.documents.brand_logo import image_dimensions
 
     source = (brand or {}).get("logo") or ""
-    data = _safe_image_bytes(source) if source else None
+    data = _safe_image_bytes(source, workspace_id) if source else None
     size = image_dimensions(data.getvalue()) if data is not None else None
     if not size or not size[1]:
         return None
@@ -106,9 +108,10 @@ def _formats(workbook: Any, brand: Optional[Mapping[str, Any]], design: Optional
     }
 
 
-def _place_logo(worksheet: Any, brand: Optional[Mapping[str, Any]], design: Design) -> int:
+def _place_logo(worksheet: Any, brand: Optional[Mapping[str, Any]], design: Design,
+                workspace_id: Optional[Any] = None) -> int:
     """Put the logo above the table; the row the table starts on."""
-    logo = logo_image(brand, design)
+    logo = logo_image(brand, design, workspace_id)
     if logo is None:
         return 0
     data, scale = logo
@@ -139,8 +142,10 @@ def sheet_name(title: str) -> str:
     return name or SHEET_NAME_FALLBACK
 
 
-def write_xlsx(path: str, title: str, data: Mapping[str, Any], brand: Optional[Mapping[str, Any]]) -> None:
-    """Write ``data``'s ``columns`` and ``rows`` to ``path`` as one sheet, titled ``data.title`` (else ``title``)."""
+def write_xlsx(path: str, title: str, data: Mapping[str, Any], brand: Optional[Mapping[str, Any]],
+               workspace_id: Optional[Any] = None) -> None:
+    """Write ``data``'s ``columns`` and ``rows`` to ``path`` as one sheet, titled ``data.title`` (else ``title``);
+    a local logo is read only from ``workspace_id``'s own folder of the document store."""
     import xlsxwriter
 
     columns, rows = data.get("columns") or [], data.get("rows") or []
@@ -154,7 +159,7 @@ def write_xlsx(path: str, title: str, data: Mapping[str, Any], brand: Optional[M
     top, branded = 0, None
     if brand:
         branded = branded_formats(workbook, brand, design)
-        top = write_letterhead(worksheet, _place_logo(worksheet, brand, design), title, brand, branded)
+        top = write_letterhead(worksheet, _place_logo(worksheet, brand, design, workspace_id), title, brand, branded)
     for col, name in enumerate(columns):
         worksheet.write(top, col, name, formats["header"])
     _write_rows(worksheet, columns, rows, top, formats, branded)

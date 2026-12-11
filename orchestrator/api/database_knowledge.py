@@ -482,19 +482,19 @@ def delete_database_source(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.get("/templates/list")
+@router.get("/templates/list", dependencies=[Depends(require_workspace_permission("knowledge:read"))])
 def list_query_templates(
     dialect: Optional[str] = None,
     category: Optional[str] = None,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
-    """
-    List available query templates.
-    """
+    """Featured query templates: those of no source, shared by every workspace, and those of a source of the caller's workspace."""
     from core.models.database_knowledge import DatabaseQueryTemplate
-    
-    query = db.query(DatabaseQueryTemplate)
+    from sqlalchemy import or_, select
+    own_sources = select(DatabaseKnowledgeSource.id).where(DatabaseKnowledgeSource.workspace_id == ctx.workspace_id)
+    query = db.query(DatabaseQueryTemplate).filter(
+        or_(DatabaseQueryTemplate.source_id.is_(None), DatabaseQueryTemplate.source_id.in_(own_sources)))
     
     if dialect:
         query = query.filter(DatabaseQueryTemplate.dialect == dialect)
@@ -744,14 +744,13 @@ def execute_validated_sql(
 @router.get("/cache/stats")
 async def get_cache_statistics(
     ctx: RequestContext = Depends(get_request_context_hybrid),
-    tenant_id: int = 1
 ):
     """
-    Get cache statistics for monitoring.
+    The caller's workspace's cache statistics, under the key the schema cache counts them by.
     """
     _, cache, _ = get_services()
 
-    stats = cache.get_cache_stats(tenant_id)
+    stats = cache.get_cache_stats(str(ctx.workspace_id))
 
     return stats
 

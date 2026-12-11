@@ -38,6 +38,9 @@ def chat_search_terms(query: str) -> List[str]:
     return [word.translate(_LIKE_SPECIALS) for word in words if word][:CHAT_SEARCH_TERMS]
 
 
+# What a memory tool answers when the store fails: a fixed sentence; the store's own error goes to the log.
+MEMORY_SEARCH_FAILED = "Memory search error: the memory service failed."
+MEMORY_STORE_UNAVAILABLE = "Memory service unavailable."
 # How much of each memory a search answer repeats; how many of the workspace's agents it reads.
 MEMORY_CHARS = 150
 AGENTS_SEARCHED = 5
@@ -80,7 +83,7 @@ async def search_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return _memory_search_answer(query, kept, limit, (scanned, total_agents), len(found) - len(kept))
     except Exception:
         logger.exception("[PlatformExecutor] Memory search failed")
-        return {"success": False, "error": "Memory search error: the memory service failed."}
+        return {"success": False, "error": MEMORY_SEARCH_FAILED}
 
 
 async def _memories_in_tiers(db: Session, service: Any, workspace_id: UUID, query: str,
@@ -201,7 +204,7 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
         }
     except Exception:
         logger.exception("[PlatformExecutor] browse_memories failed")
-        return {"success": False, "error": "Memory service unavailable."}
+        return {"success": False, "error": MEMORY_STORE_UNAVAILABLE}
 
 
 async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -222,4 +225,4 @@ async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return await forget(str(memory_id), workspace_id, subject_of(params.get("_driving_user_id")))
     except Exception as e:
         logger.error("[PlatformExecutor] delete_memory failed: %s", e, exc_info=True)
-        return {"success": False, "error": "Memory service unavailable."}
+        return {"success": False, "error": MEMORY_STORE_UNAVAILABLE}

@@ -184,11 +184,11 @@ def _find_marketplace_agent(db: Any, ref: str) -> Any:
     cast; the UUID comparison blew up later, inside the driver.
 
     Each candidate column is now only compared when ``ref`` is the right shape
-    for it.
+    for it. Approved agents only, as the Marketplace's own install route finds them.
     """
     from core.models.core import Agent
 
-    q = db.query(Agent).filter(Agent.owner_type == "marketplace")
+    q = db.query(Agent).filter(Agent.owner_type == "marketplace", Agent.is_approved.is_(True))
 
     # Integer primary key.
     try:
