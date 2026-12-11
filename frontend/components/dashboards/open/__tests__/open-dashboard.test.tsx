@@ -3,8 +3,8 @@
  * once, the cache following, the outcome said), Refresh (asked once, then not pressable for the seconds the server
  * allows, the tiles saying "Refreshing"), and Delete after its confirmation, back to the list with its cache
  * corrected, and the box for changing it by saying. Anyone else gets the words and no control, and no box. A tile's menu holds "How this is made" (and, for a manager,
- * "Change", which opens the panel for changing it by saying: tested beside the draft screens), which opens the
- * sheet for that tile. An id the server answers 404 for is the app's not-found. `apiClient` and the workspace are
+ * "Change", which opens the panel for changing it by saying: tested beside the draft screens, and "Remove": tested
+ * beside the editor), which opens the sheet for that tile. An id the server answers 404 for is the app's not-found. `apiClient` and the workspace are
  * mocked as the neighbouring tests do; Tiles' surface is a stand-in that draws one tile's real menu.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -132,11 +132,10 @@ describe('a dashboard, open, for a manager', () => {
     expect(screen.getByLabelText(WHAT_SHOULD_CHANGE)).toBeInTheDocument()
   })
 
-  it('gives a tile’s menu How this is made and Change, and How this is made opens the sheet for that tile', async () => {
+  it('gives a tile’s menu How this is made, Change and Remove, and How this is made opens the sheet for that tile', async () => {
     renderOpen()
     const menu = await openMenu(tileMenu(TILE_LABEL))
-    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE, CHANGE])
-    expect(within(menu).queryByRole('menuitem', { name: REMOVE })).toBeNull()
+    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE, CHANGE, REMOVE])
     fireEvent.click(within(menu).getByRole('menuitem', { name: HOW_THIS_IS_MADE }))
     const sheet = await screen.findByRole('dialog', { name: 'the sheet' })
     expect(sheet).toHaveTextContent(`${TILE_LABEL} · ok · ${RECORD.title}`)
