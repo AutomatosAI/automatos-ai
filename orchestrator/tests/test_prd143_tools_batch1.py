@@ -139,6 +139,26 @@ class _ORMDB:
             obj.id = 4242
 
 
+class _NoSiteQuery:
+    """The Site query of a workspace with no Site: the widget is served from the workspace's own settings."""
+
+    def filter(self, *args, **kwargs):
+        return self
+
+    def order_by(self, *args, **kwargs):
+        return self
+
+    def first(self):
+        return None
+
+
+class _NoSiteDB(_ORMDB):
+    """``_ORMDB`` whose Site query finds none, as the widget-config handlers read a Site first."""
+
+    def query(self, model, *a, **k):
+        return _NoSiteQuery() if getattr(model, "__tablename__", None) == "sites" else self.q
+
+
 def _bound_values(q):
     """Extract literal bind values from captured SQLAlchemy filter expressions."""
     vals = []
@@ -389,7 +409,7 @@ def test_stop_channel_workspace_scoped(monkeypatch):
 def test_get_widget_config_returns_public_slice_only():
     from api.widgets.config import PUBLIC_WIDGET_CONFIG_KEYS
 
-    db = _ORMDB(first=_FakeWorkspace(settings={
+    db = _NoSiteDB(first=_FakeWorkspace(settings={
         "widget_proactive": {"enabled": True},
         "integrations": {"secret": "nope"},
     }))
@@ -410,7 +430,7 @@ def test_get_widget_config_never_shows_the_workspace_name():
     the notice in the tool's widget config is the unnamed line."""
     ws = _FakeWorkspace(settings={"cart_idle": {"enabled": True}})
     ws.name = "jane@example.com's Workspace"
-    out = _run(get_widget_config(_ORMDB(first=ws), _WS, {}))
+    out = _run(get_widget_config(_NoSiteDB(first=ws), _WS, {}))
     assert out["success"] is True
     assert out["widget_config"]["ai_disclosure"] == {
         "badge": "AI", "line": "You are chatting with an AI assistant.", "locale": "en",
@@ -422,7 +442,7 @@ def test_get_widget_config_never_shows_the_workspace_name():
 def test_update_widget_config_happy_path():
     ws = _FakeWorkspace(settings={"cart_idle": {"enabled": False}, "other": 1})
     original_settings = ws.settings
-    db = _ORMDB(first=ws)
+    db = _NoSiteDB(first=ws)
     out = _run(update_widget_config(db, _WS, {
         "key": "cart_idle",
         "config": {"enabled": True, "idle_seconds": 30},
@@ -439,7 +459,7 @@ def test_update_widget_config_happy_path():
 def test_update_widget_config_refuses_an_ai_notice_without_the_term():
     """PRD-264 D17: the AI notice line must say it is an AI, here as in Sites."""
     ws = _FakeWorkspace(settings={"locale": "de-DE"})
-    db = _ORMDB(first=ws)
+    db = _NoSiteDB(first=ws)
     out = _run(update_widget_config(db, _WS, {
         "key": "ai_disclosure",
         "config": {"line": "An AI assistant answers here."},
@@ -451,7 +471,7 @@ def test_update_widget_config_refuses_an_ai_notice_without_the_term():
 
 def test_update_widget_config_stores_an_ai_notice_with_the_term():
     ws = _FakeWorkspace(settings={"locale": "pt-PT"})
-    db = _ORMDB(first=ws)
+    db = _NoSiteDB(first=ws)
     out = _run(update_widget_config(db, _WS, {
         "key": "ai_disclosure",
         "config": {"line": "Olá! Sou o assistente de IA da loja."},
@@ -462,7 +482,7 @@ def test_update_widget_config_stores_an_ai_notice_with_the_term():
 
 
 def test_update_widget_config_rejects_non_whitelisted_key():
-    db = _ORMDB(first=_FakeWorkspace(settings={}))
+    db = _NoSiteDB(first=_FakeWorkspace(settings={}))
     out = _run(update_widget_config(db, _WS, {
         "key": "integrations",
         "config": {"hack": True},

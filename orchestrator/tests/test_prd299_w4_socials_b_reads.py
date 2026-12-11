@@ -11,6 +11,8 @@ Through POST /api/v1/mcp, with real keys:
   searched and is named in not_read, so total counts what it reads; a key holding documents:read reads only the
   documents no team limits and no person keeps; a Deliverable's preview link is never given to a key. An agent's
   search is as before, and a turn that reads only the shared (a room's) reads only the shared documents;
+- a document cited as a post's source resolves as the search finds it: on a turn that reads only the shared, a
+  team's or a person's document does not resolve; on a member's turn every document of the workspace does;
 - platform_get_social_post with ai_labels true adds what GET /api/socials/posts/{id}/ai-labels answers; without it
   the answer is as before;
 - a key without socials:read is refused each.
@@ -180,6 +182,31 @@ def test_a_turn_that_reads_only_the_shared_finds_only_the_shared_documents(desk,
     monkeypatch.setattr("core.security.surface.reads_only_the_shared", lambda: True)
     answer = on_an_agents_turn(desk.new_session, desk.ws, tools.search_social_sources, {"kind": "document", "q": WORD})
     assert [c["ref"] for c in answer["candidates"]] == [desk.ids["shared"]]
+
+
+def _resolved(desk, name):
+    """The document ``name`` cited as a source, resolved in the desk's workspace: its ref, or why it did not."""
+    from modules.socials import sources
+
+    s = desk.new_session()
+    try:
+        return sources.resolve(s, UUID(desk.ws), {"kind": "document", "ref": desk.ids[name]}).ref
+    except sources.SourceNotResolved as exc:
+        return str(exc)
+    finally:
+        s.close()
+
+
+def test_a_turn_that_reads_only_the_shared_resolves_only_the_shared_documents(desk, monkeypatch):
+    monkeypatch.setattr("core.security.surface.reads_only_the_shared", lambda: True)
+    gone = "no document with this id in this workspace"
+    assert [_resolved(desk, name) for name in ("shared", "team", "personal")] == [
+        desk.ids["shared"], gone, gone]  # before: the team's and the person's resolved by id
+
+
+def test_a_members_turn_resolves_every_document_of_the_workspace(desk):
+    assert [_resolved(desk, name) for name in ("shared", "team", "personal")] == [
+        desk.ids["shared"], desk.ids["team"], desk.ids["personal"]]
 
 
 def test_a_deliverables_preview_link_is_never_a_keys(desk):

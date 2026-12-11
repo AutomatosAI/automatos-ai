@@ -24,7 +24,7 @@ export interface MarketplaceItem {
   type: string
   name: string
   description: string
-  creator_name: string
+  creator_name: string | null  // a display name; null when the creator has none
   icon?: string
   category?: string
   tags: string[]

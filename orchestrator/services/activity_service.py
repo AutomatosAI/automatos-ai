@@ -33,6 +33,7 @@ from services.activity_agent_filter import (
 from services.activity_chat_reader import chat_link, chat_reader_filter
 from services.activity_scheduled_task_items import scheduled_task_items
 from services.activity_social_items import social_post_items
+from services import agent_latest_deliverable
 from services.needs_you import EVERY_ASK, Answers, needs_you_counts
 from services.ticket_numbers import ticket_label, ticket_numbers
 from services.schedule_util import interval_to_cron, is_valid_cron, next_run
@@ -1214,24 +1215,8 @@ class ActivityService:
                     last_run = row.created_at.isoformat() if row.created_at else None
                     execution_id = str(row.id)
 
-                # Fetch the latest deliverable file_path for this agent
-                latest_file_path = None
-                try:
-                    fp_row = self.db.execute(
-                        text("""
-                            SELECT file_path FROM deliverables
-                            WHERE workspace_id = :ws_id
-                              AND agent_id = :agent_id
-                              AND deleted_at IS NULL
-                            ORDER BY created_at DESC
-                            LIMIT 1
-                        """),
-                        {"ws_id": self._ws_str, "agent_id": aid},
-                    ).fetchone()
-                    if fp_row:
-                        latest_file_path = fp_row.file_path
-                except Exception:
-                    pass  # Non-critical — card still works without it
+                # The latest deliverable's file_path, in a savepoint: a failed read costs only this path
+                latest_file_path = agent_latest_deliverable.latest_file_path(self.db, self._ws_str, aid)
 
                 reports.append({
                     "agent_id": aid,

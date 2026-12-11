@@ -22,6 +22,7 @@ from apscheduler.triggers.cron import CronTrigger
 from core.best_effort import off_loop
 
 from services.credits.asks import runs_as_an_ask
+from services.heartbeat_outcome import failed_check
 from services.module_host.module_paused import agent_pause_refusal
 from services.heartbeats.orchestrator_schedule import OrchestratorHeartbeatSchedule
 from services.heartbeats.triage_shadow import (
@@ -720,9 +721,7 @@ class HeartbeatService:
                     "[Heartbeat] LLM tick failed for ws=%s, falling back to shallow: %s",
                     workspace_id, llm_err, exc_info=True,
                 )
-                result["findings"].append(
-                    {"check": "llm_error", "detail": f"LLM unavailable: {str(llm_err)[:200]}"}
-                )
+                result["findings"].append(failed_check("llm_error"))
                 await self._orchestrator_tick_shallow(workspace_id, hb_config, result)
 
             await self._store_heartbeat_result(result)
@@ -743,7 +742,7 @@ class HeartbeatService:
                 workspace_id, e, exc_info=True,
             )
             result["status"] = "error"
-            result["findings"].append({"check": "error", "detail": str(e)})
+            result["findings"].append(failed_check("error"))
             await self._store_heartbeat_result(result)
             if _proactive_level != "silent":
                 await self._dispatch_heartbeat_notification(result)
@@ -1099,25 +1098,18 @@ class HeartbeatService:
                         # green 'llm_analysis' finding, so a failing agent looked healthy.
                         llm_text, is_error, error_detail = read_exec_outcome(exec_result)
                         if is_error:
-                            result["status"] = "error"
+                            logger.error("[Heartbeat] Agent run failed for agent=%s: %s", agent_id, error_detail)
+                            result["status"] = "error"  # the factory's answer is worded for the owner (F197)
                             result["findings"].append({"check": "exec_error", "detail": error_detail})
                         else:
                             result["findings"].append(
                                 {"check": "llm_analysis", "detail": llm_text or str(exec_result)[:500]}
                             )
                         result["tokens_used"] = tokens_of(exec_result)
-                    except Exception as exec_err:
-                        logger.warning(
-                            "[Heartbeat] Agent execution failed for agent=%s: %s",
-                            agent_id,
-                            exec_err,
-                        )
-                        result["findings"].append(
-                            {
-                                "check": "exec_error",
-                                "detail": f"Agent execution failed: {str(exec_err)[:200]}",
-                            }
-                        )
+                    except Exception:
+                        logger.exception("[Heartbeat] Agent execution failed for agent=%s", agent_id)
+                        result["status"] = "error"
+                        result["findings"].append(failed_check("exec_error"))
             finally:
                 db.close()
 
@@ -1129,12 +1121,10 @@ class HeartbeatService:
                 "[Heartbeat] Agent tick completed for agent=%s", agent_id
             )
 
-        except Exception as e:
-            logger.error(
-                "[Heartbeat] Agent tick failed for agent=%s: %s", agent_id, e
-            )
+        except Exception:
+            logger.exception("[Heartbeat] Agent tick failed for agent=%s", agent_id)
             result["status"] = "error"
-            result["findings"].append({"check": "error", "detail": str(e)})
+            result["findings"].append(failed_check("error"))
             result["_run_completed_at"] = datetime.utcnow()
             await self._store_heartbeat_result(result)
             await self._dispatch_heartbeat_notification(result)

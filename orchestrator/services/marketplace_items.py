@@ -17,12 +17,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import desc, or_, text
 from sqlalchemy.orm import Session
 
-from core.models.core import Agent, User as UserModel, WorkflowTemplate as WorkflowRecipe
+from api.marketplace_listing_fields import card_schedule_config, creator_display_name
+from core.models.core import Agent, WorkflowTemplate as WorkflowRecipe
 
 AGENT, RECIPE = "agent", "recipe"
 MODELS = {AGENT: Agent, RECIPE: WorkflowRecipe}
 MARKETPLACE_OWNER = "marketplace"
-UNKNOWN_CREATOR = "Unknown"
 CARD_APPS = 3  # the apps a listing's card shows
 
 # The apps an agent uses, with each app's logo, description and display name where the app catalogue has them.
@@ -114,29 +114,18 @@ def count_items(db: Session, *, include_unapproved: bool, item_type: Optional[st
 # ── A listing's card ───────────────────────────────────────────────────────────
 
 
-def _creator(db: Session, creator_id: Optional[int]) -> Optional[Any]:
-    if not creator_id:
-        return None
-    return db.query(UserModel).filter(UserModel.id == creator_id).first()
+def agent_creator_name(db: Session, agent: Any) -> Optional[str]:
+    """Who made an agent listing, by display name: the creator's name, else the agent's ``created_by``; never an
+    email address (``api.marketplace_listing_fields.creator_display_name``), None when there is no such name."""
+    return creator_display_name(db, agent.original_creator_id, fallback=agent.created_by)
 
 
-def agent_creator_name(db: Session, agent: Any) -> str:
-    """Who made an agent listing, as the Marketplace page shows it: the creator's name, else their email."""
-    creator = _creator(db, agent.original_creator_id)
-    if creator is None:
-        return agent.created_by or UNKNOWN_CREATOR
-    return creator.name or creator.email or f"User {creator.id}"
+def recipe_creator_name(db: Session, recipe: Any) -> Optional[str]:
+    """Who made a Playbook listing, by display name; never an email address, None when the creator has no name."""
+    return creator_display_name(db, recipe.original_creator_id)
 
 
-def recipe_creator_name(db: Session, recipe: Any) -> str:
-    """Who made a Playbook listing, as the Marketplace page shows it: the creator's email."""
-    creator = _creator(db, recipe.original_creator_id)
-    if creator is None:
-        return UNKNOWN_CREATOR
-    return creator.email or f"User {creator.id}"
-
-
-def _common(row: Any, item_type: str, creator_name: str) -> Dict[str, Any]:
+def _common(row: Any, item_type: str, creator_name: Optional[str]) -> Dict[str, Any]:
     """The fields every listing carries."""
     return {
         "id": row.id, "type": item_type, "name": row.name, "description": row.description or '',
@@ -165,7 +154,7 @@ def _recipe_fields(recipe: Any) -> Dict[str, Any]:
     return {
         "owner_type": recipe.owner_type, "steps": recipe.steps or [], "inputs": recipe.inputs,
         "outputs": recipe.outputs, "execution_config": recipe.execution_config,
-        "schedule_config": recipe.schedule_config,
+        "schedule_config": card_schedule_config(recipe.schedule_config),  # no trigger address or signing secret
     }
 
 

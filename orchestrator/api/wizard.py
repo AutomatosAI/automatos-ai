@@ -63,6 +63,7 @@ from modules.intake.progress import (
 )
 from modules.intake.quality_notes import MAP_FAILED_NOTE, PAGE_FAILED_NOTE, PIPELINE_FAILED_NOTE
 from modules.intake.schemas import pick_schema_for_url
+from modules.tools.discovery.intake_profile_key_writes import launch_failure
 
 logger = logging.getLogger(__name__)
 
@@ -312,7 +313,7 @@ async def scan_domain(
     try:
         urls = await client.map(profile.domain)
     except FirecrawlError as exc:
-        logger.error("wizard.scan firecrawl_error: %s", exc, exc_info=True)
+        logger.exception("wizard.scan the map of profile %s failed", profile_id)
         profile.status = "failed"
         profile.quality_findings = {"errors": [MAP_FAILED_NOTE]}
         db.commit()
@@ -366,7 +367,6 @@ async def scan_domain(
     "/scrape/{profile_id}",
     response_model=ScrapeAcceptedResponse,
     status_code=202,
-
     dependencies=[Depends(require_workspace_permission("workspace:manage"))],
 )
 async def scrape_selected(
@@ -375,7 +375,8 @@ async def scrape_selected(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> ScrapeAcceptedResponse:
-    """Kick off the scrape→ingest→graphify→profile pipeline in the background.
+    """Kick off the scrape→ingest→graphify→profile pipeline in the background, for pages the scan's map found
+    (``wizard_steps.scrape_refusal``: 422, or 503 with no crawler set up; nothing is read).
 
     Returns 202 immediately so the HTTP connection doesn't have to stay
     open for the 10-20min graphify phase. The frontend watches
@@ -383,13 +384,12 @@ async def scrape_selected(
     ``stage=complete`` event.
     """
     profile = _get_profile_or_404(db, profile_id, ctx.workspace_id)
-    selected = body.selected_urls[: config.FIRECRAWL_MAX_PAGES_PER_SCAN]
-    started = await wizard_steps.start_selected_scrape(db, ctx.workspace_id, profile, selected)
-    return ScrapeAcceptedResponse(
-        profile_id=profile_id,
-        status=started["status"],
-        message=f"Intake pipeline started for {len(selected)} pages",
-    )
+    refused = wizard_steps.scrape_refusal(profile, body.selected_urls)  # the pages the scan's map found
+    if refused:
+        raise HTTPException(status_code=refused.status, detail=refused.detail)
+    started = await wizard_steps.start_selected_scrape(db, ctx.workspace_id, profile, body.selected_urls)
+    return ScrapeAcceptedResponse(profile_id=profile_id, status=started["status"],
+                                  message=f"Intake pipeline started for {len(body.selected_urls)} pages")
 
 
 @router.get("/progress/{profile_id}")
@@ -467,25 +467,13 @@ async def generate_plan(
         launched = await wizard_steps.launch_onboarding_build(
             db, ctx.workspace_id, profile, ctx.user.id or "unknown"
         )
-    except PlanValidationError as exc:
-        logger.exception("wizard.plan coordinator rejected plan: %s", exc)
-        await progress_emit(
-            profile_id, STAGE_FAILED,
-            f"Mission planning failed: {exc}", level="error",
-        )
-        raise HTTPException(
-            status_code=422,
-            detail=f"Mission planning failed: {exc}",
-        ) from exc
     except HTTPException:
         raise
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("wizard.plan mission creation failed: %s", exc)
-        await progress_emit(
-            profile_id, STAGE_FAILED,
-            f"Mission launch failed: {exc}", level="error",
-        )
-        raise HTTPException(status_code=500, detail=f"Mission launch failed: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 — logged; the caller reads the planner's reason or one plain sentence
+        logger.exception("wizard.plan the onboarding build of profile %s was not launched", profile_id)
+        said = launch_failure(exc)  # as platform_plan_intake_build says it
+        await progress_emit(profile_id, STAGE_FAILED, said, level="error")
+        raise HTTPException(status_code=422 if isinstance(exc, PlanValidationError) else 500, detail=said) from exc
 
     await progress_emit(
         profile_id, STAGE_PLAN, "Onboarding build launched",
@@ -532,9 +520,9 @@ async def _run_scrape_pipeline(
             schema, page_type = pick_schema_for_url(url)
             try:
                 result = await client.scrape(url, schema=schema)
-            except FirecrawlError as exc:
-                logger.warning("wizard.scrape url=%s failed: %s", url, exc)
-                failures.append({"url": url, "error": str(exc)})
+            except FirecrawlError:  # the crawler's own text goes to the log only
+                logger.warning("wizard.scrape url=%s failed", url, exc_info=True)
+                failures.append({"url": url, "error": PAGE_FAILED_NOTE})
                 await progress_emit(
                     profile_id, STAGE_SCRAPE,
                     f"[{i}/{total}] FAILED {url}: {PAGE_FAILED_NOTE}",
@@ -542,9 +530,9 @@ async def _run_scrape_pipeline(
                     meta={"index": i, "total": total, "url": url, "error": PAGE_FAILED_NOTE},
                 )
                 continue
-            except Exception as exc:  # noqa: BLE001 — last-resort, one bad URL must not kill the pipeline
+            except Exception:  # noqa: BLE001 — last-resort, one bad URL must not kill the pipeline
                 logger.exception("wizard.scrape url=%s unexpected error", url)
-                failures.append({"url": url, "error": f"{type(exc).__name__}: {exc}"})
+                failures.append({"url": url, "error": PAGE_FAILED_NOTE})
                 await progress_emit(
                     profile_id, STAGE_SCRAPE,
                     f"[{i}/{total}] ERROR {url}: {PAGE_FAILED_NOTE}",

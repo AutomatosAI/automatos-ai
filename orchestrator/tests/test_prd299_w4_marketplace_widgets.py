@@ -12,10 +12,13 @@ for every other turn:
   refused in their own sentences before anything is read;
 - workspace:read: platform_list_workspace_widgets lists the key's own workspace's live installations, never
   another workspace's or an uninstalled one, without who installed each or the workspace's id;
-- off a key's turn the developer and the installer are given as REST gives them; the reviewer's account id is
-  never in an action's answer, on any turn; an unpublished widget answers as not found on every turn;
+- off a key's turn the developer and the installer are given as REST gives them: the developer by display name,
+  and the developer's account id only to the developer, so to no one on an action's call, which names no reader;
+  the reviewer's account id is never in an action's answer, on any turn; an unpublished widget answers as not
+  found on every turn;
 - the REST routes answer through the same service as before: the developer is named, the featured widgets are
-  the first page of the most installed, and the installed widgets name who installed them;
+  the first page of the most installed, the installed widgets name who installed them, and a review's writer
+  reads their own account id on it;
 - a key without the scope is refused each action.
 """
 from __future__ import annotations
@@ -182,7 +185,7 @@ def test_off_a_keys_turn_the_browse_names_the_developer_as_rest_does(market):
     answer = _direct(market, browse_widget_marketplace, {"search": f"prd299w-{market.tag}"})
     assert {widget["developer_name"] for widget in answer["widgets"]} == {DEVELOPER}
     assert {widget["description"] for widget in answer["widgets"]} == {DESCRIPTION} and WIDGET_WORDS not in answer
-    assert {widget["developer_id"] for widget in answer["widgets"]} == {str(market.people["dev"])}
+    assert {widget["developer_id"] for widget in answer["widgets"]} == {None}  # the developer's id: the developer's
 
 
 # ── platform_get_marketplace_widget ──────────────────────────────────────────
@@ -270,19 +273,21 @@ def test_a_limit_past_its_bound_is_refused(market):
 def test_the_rest_routes_answer_as_before(market):
     from api import widget_marketplace as routes
 
+    reviewer = NS(workspace_id=UUID(market.ws), user=NS(id=f"user_prd299w_{market.tag}_reviewer"))  # signed in
     s = market.new_session()
     try:
         listed = routes.browse_widgets(q=f"prd299w-{market.tag}", category=None, pricing=None, sort="popular",
-                                       page=1, page_size=20, ctx=None, db=s)
-        featured = routes.featured_widgets(ctx=None, db=s)
+                                       page=1, page_size=20, ctx=reviewer, db=s)
+        featured = routes.featured_widgets(ctx=reviewer, db=s)
         browsed = routes.browse_widgets(q=None, category=None, pricing=None, sort="popular", page=1, page_size=8,
-                                        ctx=None, db=s)
-        installed = routes.list_installed_widgets(ctx=NS(workspace_id=UUID(market.ws)), db=s)
-        reviews = routes.list_reviews(market.widgets["less"], page=1, page_size=20, ctx=None, db=s)
+                                        ctx=reviewer, db=s)
+        installed = routes.list_installed_widgets(ctx=reviewer, db=s)
+        reviews = routes.list_reviews(market.widgets["less"], page=1, page_size=20, ctx=reviewer, db=s)
     finally:
         s.close()
     assert [w.id for w in listed.widgets] == [market.widgets["more"], market.widgets["less"]]
     assert listed.widgets[0].developer_name == DEVELOPER and listed.total == 2
+    assert listed.widgets[0].developer_id is None  # the reviewer is not the developer
     assert [w.id for w in featured] == [w.id for w in browsed.widgets]
     assert [i.user_id for i in installed] == [str(market.people["installer"])]
     assert reviews.reviews[0].user_id == str(market.people["reviewer"])

@@ -11,7 +11,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, extract, cast, Date
 from sqlalchemy.orm import Session
 
@@ -262,6 +262,8 @@ def get_agent_performance(
 
 # ── Playbook Metrics ─────────────────────────────────────────
 
+PLAYBOOK_METRICS_NOT_LOADED = "The Playbook runs could not be loaded. Try again shortly."
+
 
 @router.get("/playbook-metrics")
 def get_playbook_metrics(
@@ -284,9 +286,10 @@ def get_playbook_metrics(
 
         return {"playbooks": playbooks, "total": len(playbooks), "period": period}
 
-    except Exception as e:
-        logger.error("KPI playbook-metrics failed: %s", e, exc_info=True)
-        return {"playbooks": [], "total": 0, "period": period}
+    except Exception as exc:
+        logger.exception("KPI playbook-metrics failed")
+        # A failure is never a silent "no runs": the widget and a dashboard feed show it as not loaded.
+        raise HTTPException(status_code=500, detail=PLAYBOOK_METRICS_NOT_LOADED) from exc
 
 
 # ── Approval Gates ───────────────────────────────────────────

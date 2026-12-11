@@ -41,6 +41,8 @@ _IMPACT_RELATIONS: Set[str] = _DIRECTIONAL_RELATIONS | _BIDIRECTIONAL_RELATIONS 
 
 # PRD-289 §5.6: the scope a room's turn reads the graph in; no node is limited to it.
 ROOM_SCOPE = "\u0000a-room"
+# What a graph read that failed answers; the detail is in the log.
+GRAPH_READ_FAILED = "The Knowledge Graph could not be read just now. Try again later."
 
 # How far a walk goes and how much text it answers with: the default when none (or no number) is
 # asked, at most the maximum, at least one.

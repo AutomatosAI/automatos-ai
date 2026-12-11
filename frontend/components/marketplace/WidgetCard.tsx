@@ -11,7 +11,7 @@ export interface MarketplaceWidgetSummary {
   name: string
   display_name: string
   description: string
-  developer_name: string
+  developer_name: string | null  // a display name; null when the developer has none
   icon_url: string | null
   categories: string[]
   pricing_type: 'free' | 'one_time' | 'subscription'
@@ -98,7 +98,7 @@ export function WidgetCard({ widget, onClick }: WidgetCardProps) {
             <h3 className="font-semibold text-lg text-foreground line-clamp-1">
               {widget.display_name}
             </h3>
-            <p className="text-sm text-muted-foreground">{widget.developer_name}</p>
+            <p className="text-sm text-muted-foreground">{widget.developer_name || 'Unknown'}</p>
           </div>
         </div>
       </CardHeader>

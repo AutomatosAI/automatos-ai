@@ -271,11 +271,12 @@ def _resolve_report(db: Any, workspace_id: UUID, ref: str, as_of: Optional[datet
 
 
 def _document_row(db: Any, workspace_id: UUID, document_id: int) -> Any:
-    return (
+    """The workspace's document ``document_id``, narrowed as the search is (``_shared_documents_only``): a turn
+    that reads only the shared resolves only a document its search would show."""
+    return _shared_documents_only(
         db.query(Document.id, Document.filename, Document.original_filename, Document.description, Document.upload_date)
         .filter(Document.id == document_id, Document.workspace_id == workspace_id)
-        .first()
-    )
+    ).first()
 
 
 def _document_source(row: Any) -> ResolvedSource:

@@ -142,7 +142,7 @@ class TestListAgentPlugins:
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_403_on_workspace_mismatch(self):
+    async def test_another_workspaces_agent_reads_as_not_found(self):
         from fastapi import HTTPException
 
         agent = _make_agent(workspace_id=uuid4())
@@ -156,7 +156,7 @@ class TestListAgentPlugins:
 
         with pytest.raises(HTTPException) as exc_info:
             list_agent_plugins(agent_id=42, ctx=ctx, db=db)
-        assert exc_info.value.status_code == 403
+        assert exc_info.value.status_code == 404  # the same answer as for an agent that does not exist
 
 
 # ===========================================================================

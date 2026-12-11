@@ -15,6 +15,15 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+LIKE_ESCAPE = "\\"
+QUESTION_MATCH_CHARS = 100  # the longest part of a question the symbol search matches
+
+
+def _contains(words: str) -> str:
+    """An ILIKE pattern matching ``words`` anywhere, LIKE's wildcards and its escape character made literal."""
+    escaped = words.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2).replace("%", LIKE_ESCAPE + "%").replace("_", LIKE_ESCAPE + "_")
+    return f"%{escaped}%"
+
 
 class NLCodeSearch:
     """Natural language interface to the code graph."""
@@ -347,10 +356,11 @@ class NLCodeSearch:
                 SELECT name, qualified_name, file_path, symbol_type, signature, docstring
                 FROM codegraph_symbols
                 WHERE project_id = :pid AND workspace_id = :wid
-                AND (name ILIKE :q OR qualified_name ILIKE :q OR docstring ILIKE :q)
+                AND (name ILIKE :q ESCAPE '\\' OR qualified_name ILIKE :q ESCAPE '\\'
+                     OR docstring ILIKE :q ESCAPE '\\')
                 LIMIT 15
             """),
-            {"pid": project_id, "wid": workspace_id, "q": f"%{question[:100]}%"}
+            {"pid": project_id, "wid": workspace_id, "q": _contains(question[:QUESTION_MATCH_CHARS])}
         ).fetchall()
 
         return [

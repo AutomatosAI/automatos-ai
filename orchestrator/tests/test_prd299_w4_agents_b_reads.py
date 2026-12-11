@@ -9,7 +9,7 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
   it; another workspace's agent answers as one that is not there, and an id or a limit out of shape is refused;
 - analytics:read: platform_get_agent_usage gives the stored totals by their documented names and the figures,
   never the stored blobs whole nor the in-process runtime; the name, status and model only with agents:read;
-  an agent with no stored figures answers no score, where the performance route keeps its 85;
+  an agent with no stored figures answers no score, as the performance route does;
 - off a key's turn each handler answers whole, as the routes do;
 - a key without the scope is refused each, in the gate's words.
 """
@@ -217,12 +217,22 @@ def test_an_agent_with_no_stored_figures_answers_no_score(kitchen):
     assert answer["overall_score"] is None and answer["total_tasks"] == 0
 
 
-def test_the_performance_route_keeps_its_score_for_an_agent_with_no_figures():
-    from services.agent_usage_view import ROUTE_NO_METRICS_SCORE, performance_of
+def test_the_performance_route_gives_no_score_for_an_agent_with_no_figures():
+    from services.agent_usage_view import performance_of
 
     agent = NS(name="Line Cook", status="active", performance_metrics=None, model_usage_stats=None)
-    assert performance_of(7, agent, {})["overall_score"] == ROUTE_NO_METRICS_SCORE == 85
-    assert performance_of(7, agent, {}, no_metrics_score=None)["overall_score"] is None
+    answer = performance_of(7, agent, {})
+    assert answer["overall_score"] is None and answer["success_rate"] == 0 and answer["total_tasks"] == 0
+
+
+def test_figures_with_no_success_rate_count_no_task_as_completed():
+    from services.agent_usage_view import performance_of
+
+    agent = NS(name="Line Cook", status="active", performance_metrics={"total_tasks_executed": 4},
+               model_usage_stats=None)
+    answer = performance_of(7, agent, {})
+    assert (answer["overall_score"], answer["success_rate"]) == (0, 0)
+    assert (answer["total_tasks"], answer["completed_tasks"], answer["failed_tasks"]) == (4, 0, 4)
 
 
 def test_off_a_keys_turn_the_usage_answers_whole(kitchen, monkeypatch):

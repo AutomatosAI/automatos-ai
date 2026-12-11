@@ -6,7 +6,7 @@ Both read the agent row's stored totals (``model_usage_stats``) and figures (``p
 - ``model_usage_of``: the agent's current model and its usage totals (zeros when none were stored);
 - ``performance_of``: its success rate, average response time and task counts, its token and cost totals, and
   the in-process runtime status the caller read (``AgentFactory.get_agent_status``). An agent with no stored
-  figures scores ``no_metrics_score``: the route keeps its 85, and the action answers no score (None).
+  figures has no score (None), on the route and the action alike; the task counts follow the success rate shown.
 
 Pure: new dicts from the row and the status it is given.
 """
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, Mapping, Optional
 
-ROUTE_NO_METRICS_SCORE = 85
 EMPTY_USAGE = {"total_tokens": 0, "total_cost": 0.0, "total_requests": 0, "avg_tokens_per_request": 0,
                "last_used_at": None}
 ACTIVE = "active"
@@ -40,10 +39,11 @@ def model_usage_of(agent_id: int, agent: Any) -> Dict[str, Any]:
     }
 
 
-def _figures(perf: Mapping[str, Any], no_metrics_score: Optional[int]) -> Dict[str, Any]:
-    """The stored figures, rounded for display; zeros (and ``no_metrics_score``) when none were stored."""
+def _figures(perf: Mapping[str, Any]) -> Dict[str, Any]:
+    """The stored figures, rounded for display; zeros and no score when none were stored. The completed and
+    failed counts split the total by the success rate shown (0 when none was stored)."""
     if not perf:
-        return {"overall_score": no_metrics_score, "success_rate": 0, "average_response_time": 0,
+        return {"overall_score": None, "success_rate": 0, "average_response_time": 0,
                 "total_tasks": 0, "completed_tasks": 0, "failed_tasks": 0}
     rate, total = perf.get("success_rate", 0), perf.get("total_tasks_executed", 0)
     return {
@@ -51,13 +51,12 @@ def _figures(perf: Mapping[str, Any], no_metrics_score: Optional[int]) -> Dict[s
         "success_rate": round(rate * PERCENT, 2),
         "average_response_time": round(perf.get("avg_execution_time_ms", 0) / MS_PER_SECOND, 2),
         "total_tasks": total,
-        "completed_tasks": int(total * perf.get("success_rate", 1)),
-        "failed_tasks": int(total * (1 - perf.get("success_rate", 1))),
+        "completed_tasks": int(total * rate),
+        "failed_tasks": int(total * (1 - rate)),
     }
 
 
-def performance_of(agent_id: int, agent: Any, runtime_status: Any, period: str = "all",
-                   no_metrics_score: Optional[int] = ROUTE_NO_METRICS_SCORE) -> Dict[str, Any]:
+def performance_of(agent_id: int, agent: Any, runtime_status: Any, period: str = "all") -> Dict[str, Any]:
     """The performance route's answer for ``agent``, with ``runtime_status`` the runtime's status as read."""
     perf = getattr(agent, "performance_metrics", None) or {}
     stats = getattr(agent, "model_usage_stats", None) or {}
@@ -68,7 +67,7 @@ def performance_of(agent_id: int, agent: Any, runtime_status: Any, period: str =
         "agent_name": agent.name,
         "period": period,
         "status": runtime.get("status", agent.status) if isinstance(runtime_status, dict) else agent.status,
-        **_figures(perf, no_metrics_score),
+        **_figures(perf),
         "average_tokens_per_task": perf.get("avg_tokens_per_task", 0),
         "total_tokens_used": stats.get("total_tokens", 0),
         "total_cost": stats.get("total_cost", 0.0),
@@ -80,4 +79,4 @@ def performance_of(agent_id: int, agent: Any, runtime_status: Any, period: str =
     }
 
 
-__all__ = ["EMPTY_USAGE", "ROUTE_NO_METRICS_SCORE", "model_usage_of", "performance_of"]
+__all__ = ["EMPTY_USAGE", "model_usage_of", "performance_of"]
