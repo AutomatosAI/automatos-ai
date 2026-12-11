@@ -159,6 +159,7 @@ def test_no_socials_agent_tool_publishes_schedules_or_approves():
     from modules.tools.discovery import handlers_socials
     from modules.tools.discovery.action_registry import get_action_registry
     from modules.tools.discovery.platform_executor import PlatformActionExecutor
+    from tests.helpers_prd299_w4_socials_actions import WAVE_4_TOOLS, imported_modules, wave_4_modules
 
     tools = {a.name: a for a in get_action_registry().get_all() if a.category == "socials"}
     wave_4 = {
@@ -184,17 +185,16 @@ def test_no_socials_agent_tool_publishes_schedules_or_approves():
         "platform_get_social_history",  # PRD-251C (US-C103): a read of what went out
         "platform_get_social_plan_slots",  # P256-FIX-SOC-5: a read of a plan's slots
     } | wave_4
+    assert wave_4 == set(WAVE_4_TOOLS)
     for action in tools.values():
         assert not re.search(r"approv|schedul|publish", action.name, re.IGNORECASE)
     # The handlers, and the flows they share with the routes, never reach the way out; nor does the module of each
     # PRD-299 Wave 4 action's handler.
-    handlers = PlatformActionExecutor(MagicMock(), None)._handlers
-    modules = [handlers_socials, *(sys.modules[m] for m in sorted({handlers[n].__module__ for n in wave_4}))]
+    modules = [handlers_socials, *wave_4_modules(PlatformActionExecutor(MagicMock(), None)._handlers)]
     code = "".join(inspect.getsource(module) for module in modules)
     for flow in (socials_api.create_post, socials_api.edit_post, socials_api.submit_post, socials_api.render_post):
         code += inspect.getsource(flow)
-    imported = {node.module for module in modules for node in ast.walk(ast.parse(inspect.getsource(module)))
-                if isinstance(node, ast.ImportFrom) and node.module}
+    imported = set().union(*(imported_modules(module) for module in modules))
     assert not {m for m in imported if WAY_OUT.search(m)}
     names = {n.id for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Name)} | {
         n.attr for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Attribute)
