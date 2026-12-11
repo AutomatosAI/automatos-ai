@@ -2,7 +2,8 @@
 
 Members read ``quality_findings`` back over REST and through Auto, so the site-map failure, each page
 that could not be read and a stopped run each store a sentence from ``modules.intake.quality_notes``;
-the error itself goes to the server log. Every boundary is a stand-in, as in
+the progress events and the scan route's error detail answer the same sentences, and the error
+itself goes to the server log. Every boundary is a stand-in, as in
 test_prd203_os2_intake_pipeline.py: Firecrawl, the document manager, the graph builder, progress
 events and the database session.
 """
@@ -122,3 +123,50 @@ def test_a_run_that_stops_stores_a_fixed_sentence(monkeypatch):
 
     assert profile.status == "failed"
     assert profile.quality_findings == {"errors": [PIPELINE_FAILED_NOTE]}
+
+
+def _emitted(wiz_mod):
+    """Every progress event the run sent, as (message, meta) pairs."""
+    return [(c.args[2], c.kwargs.get("meta") or {}) for c in wiz_mod.progress_emit.await_args_list]
+
+
+def test_a_failed_site_map_answers_the_fixed_sentence_in_its_event_and_error_detail(monkeypatch):
+    from api import wizard as wiz_mod
+
+    profile = _profile()
+    _install_fakes(monkeypatch, wiz_mod, _Firecrawl(), profile)
+    monkeypatch.setattr(wiz_mod, "_get_profile_or_404", lambda db, pid, ws: profile)
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(wiz_mod.scan_domain(str(uuid4()), SimpleNamespace(workspace_id=uuid4()), MagicMock()))
+
+    assert raised.value.detail == MAP_FAILED_NOTE
+    assert _emitted(wiz_mod)[-1][0] == MAP_FAILED_NOTE
+    assert not any(_ERROR_TEXT in repr(event) for event in _emitted(wiz_mod))
+
+
+def test_a_page_that_could_not_be_read_sends_the_fixed_sentence_in_its_event(monkeypatch):
+    from api import wizard as wiz_mod
+
+    bad = "https://acme.io/broken"
+    profile = _profile()
+    _install_fakes(monkeypatch, wiz_mod, _Firecrawl(fail_urls={bad}), profile)
+
+    _run_pipeline(wiz_mod, ["https://acme.io/about", bad])
+
+    failed = [meta for _, meta in _emitted(wiz_mod) if meta.get("url") == bad and "error" in meta]
+    assert [meta["error"] for meta in failed] == [PAGE_FAILED_NOTE]
+    assert not any(_ERROR_TEXT in repr(event) for event in _emitted(wiz_mod))
+
+
+def test_a_run_that_stops_sends_the_fixed_sentence_as_its_last_event(monkeypatch):
+    from api import wizard as wiz_mod
+
+    profile = _profile()
+    _install_fakes(monkeypatch, wiz_mod, _Firecrawl(), profile)
+    monkeypatch.setattr(wiz_mod, "_firecrawl_client", MagicMock(side_effect=RuntimeError(_ERROR_TEXT)))
+
+    _run_pipeline(wiz_mod, ["https://acme.io/about"])
+
+    assert _emitted(wiz_mod)[-1][0] == PIPELINE_FAILED_NOTE
+    assert not any(_ERROR_TEXT in repr(event) for event in _emitted(wiz_mod))
