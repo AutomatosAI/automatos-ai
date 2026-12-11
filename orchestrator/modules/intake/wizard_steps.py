@@ -35,6 +35,9 @@ PLANNED = "planned"
 SCRAPING = "scraping"
 MISSION_RUN_ID = "mission_run_id"
 GOAL = "goal"
+PLAN = "plan"
+# The profile's fields ``profile_fields`` gives beside its plan.
+PROFILE_FIELDS = ("sectors", "brands", "standards", "voice_notes", "goals")
 
 
 def parse_profile_id(raw: Any) -> Optional[UUID]:
@@ -74,6 +77,15 @@ def profile_view(profile: Any) -> Dict[str, Any]:
         "status": profile.status,
         "draft_plan": profile.draft_plan,
     }
+
+
+def profile_fields(profile: Any) -> Dict[str, Any]:
+    """What ``platform_get_intake_status`` adds on ``include_profile``, read through ``profile_view``: the
+    profile's lists and notes, and the onboarding build's plan (``{mission_id, goal}``, or None before one)."""
+    view = profile_view(profile)
+    plan = view["draft_plan"] if isinstance(view["draft_plan"], dict) else {}
+    built = {"mission_id": plan.get(MISSION_RUN_ID), GOAL: plan.get(GOAL)} if plan else None
+    return {**{field: view[field] for field in PROFILE_FIELDS}, PLAN: built}
 
 
 def apply_profile_edits(db: Session, profile: Any, updates: Mapping[str, Any]) -> Dict[str, Any]:
@@ -164,4 +176,4 @@ async def start_selected_scrape(db: Session, workspace_id: Any, profile: Any, se
 
 
 __all__ = ["EDITABLE_FIELDS", "apply_profile_edits", "find_profile", "launch_onboarding_build", "parse_profile_id",
-           "profile_view", "start_selected_scrape"]
+           "profile_fields", "profile_view", "start_selected_scrape"]

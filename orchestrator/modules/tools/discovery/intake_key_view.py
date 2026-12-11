@@ -9,6 +9,8 @@ counts, and nothing else:
   name the scan found (each when it is text);
 - its page counts: the pages the site's map found and the pages picked to read (each when it is a whole number).
 
+- with ``include_profile``, the business profile by its documented names (``intake_profile_key_view``).
+
 Not in a key's answer: the scan's stored notes and its quality list (``quality_findings``). They hold what
 each page's read, the model and the pipeline answered, kept as raised (a failed page's error, a failed
 pipeline's message). A failed scan reads ``SCAN_FAILED`` in their place (R1). A key's own scan, when it does not start, reads ``SCAN_NOT_STARTED``
@@ -32,6 +34,7 @@ KNOWN_STAGES = frozenset({"started", "scanning", "scanned", "scraping", "profile
 TEXT_FIELDS = ("profile_id", "domain", "archetype", "company_name")
 COUNT_FIELDS = ("pages_found", "pages_selected")
 FAILURE = "failure"
+PROFILE = "profile"  # the business profile, given on include_profile (intake_profile_key_view)
 SCAN_FAILED = "The scan failed. Its reason is not given to a server key."
 SCAN_NOT_STARTED = "The scan could not be started. Its reason is not given to a server key."
 
@@ -57,6 +60,10 @@ def scan_as_a_key_reads_it(summary: Mapping[str, Any]) -> Dict[str, Any]:
         narrowed[STAGE] = stage
     if stage == FAILED_STAGE:
         narrowed[FAILURE] = SCAN_FAILED
+    if isinstance(summary.get(PROFILE), Mapping):  # PRD-299 W4: include_profile, by its documented names
+        from modules.tools.discovery.intake_profile_key_view import profile_as_a_key_reads_it
+
+        narrowed[PROFILE] = profile_as_a_key_reads_it(summary[PROFILE])
     return narrowed
 
 
@@ -68,7 +75,10 @@ def intake_status_as_a_key_reads_it(answer: Any) -> Any:
     data = answer.get(DATA)
     if not isinstance(data, Mapping):
         return {"success": True, DATA: {}}
-    return {**answer, DATA: scan_as_a_key_reads_it(data)}
+    from modules.tools.discovery.intake_profile_key_view import outside_text_mark
+
+    narrowed = scan_as_a_key_reads_it(data)
+    return {**answer, DATA: narrowed, **outside_text_mark(narrowed)}
 
 
 def scan_answer_as_a_key_reads_it(answer: Any) -> Any:
