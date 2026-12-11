@@ -43,7 +43,7 @@ export function MarketplaceCard({ item, onClick, isAdmin, onToggleFeatured }: Ma
             )}
             <div className="flex-1 min-w-0">
               <h3 className="font-semibold text-lg text-foreground line-clamp-1">{item.name}</h3>
-              <p className="text-sm text-muted-foreground">{item.creator_name}</p>
+              <p className="text-sm text-muted-foreground">{item.creator_name || 'Unknown'}</p>
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">

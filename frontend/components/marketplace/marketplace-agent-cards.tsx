@@ -26,7 +26,7 @@ export interface MarketplaceAgent {
   id: number
   name: string
   description: string
-  creator_name: string
+  creator_name: string | null  // a display name; null when the creator has none
   category: string
   install_count: number
   is_approved?: boolean
