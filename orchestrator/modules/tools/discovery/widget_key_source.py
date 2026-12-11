@@ -15,7 +15,8 @@ stay as the owner left them, ``respect_consent`` among them. A ``widget_proactiv
 ``respect_consent``: when neither the stored block nor the key's object holds it, it is written as true (the opener
 waits for a visitor's consent). The key's rule (``widget_key_writes.refusal``) has already refused switching it off.
 
-Pure apart from the reads and the one write. Every other turn is untouched: only the key's wrappers call this module.
+Pure apart from the reads and the one write. Any other turn's read and change (``handlers_widgets``) follow the same
+source through ``site_serving_the_widget`` and ``set_on_site``, without the key's merge.
 """
 from __future__ import annotations
 
@@ -40,22 +41,31 @@ def merged_block(key: str, settings: Optional[Mapping[str, Any]], config: Mappin
     return merged
 
 
-def _serving_site(db: Any, workspace_id: Any) -> Tuple[Any, Optional[Mapping[str, Any]]]:
-    """The Site whose settings serve the widget and those settings, or ``(None, the workspace's settings)``.
+def site_serving_the_widget(db: Any, workspace_id: Any) -> Any:
+    """The Site whose settings serve the widget, or None when the workspace's own settings do.
 
     The same choice ``resolve_widget_source`` makes: the oldest Site (``get_default_site``), when its settings are
-    not empty; the workspace's own settings otherwise."""
-    from core.models.workspaces import Workspace
+    not empty."""
     from services.sites import get_default_site
 
     site = get_default_site(db, workspace_id)
-    if site is not None and site.settings:
+    return site if site is not None and site.settings else None
+
+
+def _serving_site(db: Any, workspace_id: Any) -> Tuple[Any, Optional[Mapping[str, Any]]]:
+    """The Site whose settings serve the widget and those settings, or ``(None, the workspace's settings)``."""
+    from core.models.workspaces import Workspace
+
+    site = site_serving_the_widget(db, workspace_id)
+    if site is not None:
         return site, site.settings
     workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     return None, workspace.settings if workspace is not None else None
 
 
-def _set_on_site(db: Any, workspace_id: Any, site: Any, key: str, block: Dict[str, Any]) -> Dict[str, Any]:
+def set_on_site(db: Any, workspace_id: Any, site: Any, key: str, block: Dict[str, Any]) -> Dict[str, Any]:
+    """Write ``block`` as the Site's ``key`` (the Sites service's shallow merge): the handler's answer shape, the
+    block as written and the ``previous`` one; ``NOT_WRITTEN`` when the write fails, its detail in the log."""
     from services.sites import update_site_settings
 
     previous = (site.settings or {}).get(key)
@@ -77,7 +87,7 @@ async def set_where_served(handler: Handler, db: Any, workspace_id: Any, params:
     site, settings = _serving_site(db, workspace_id)
     block = merged_block(key, settings, params["config"])
     if site is not None:
-        return _set_on_site(db, workspace_id, site, key, block)
+        return set_on_site(db, workspace_id, site, key, block)
     return await handler(db, workspace_id, {**params, "config": block})
 
 
@@ -88,4 +98,5 @@ def served_config(db: Any, workspace_id: Any) -> Dict[str, Any]:
     return {"success": True, "widget_config": resolve_widget_config(db, workspace_id)}
 
 
-__all__ = ["NOT_WRITTEN", "RESPECT_CONSENT", "merged_block", "served_config", "set_where_served"]
+__all__ = ["NOT_WRITTEN", "RESPECT_CONSENT", "merged_block", "served_config", "set_on_site", "set_where_served",
+           "site_serving_the_widget"]
