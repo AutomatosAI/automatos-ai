@@ -13,10 +13,12 @@ Through POST /api/v1/mcp, with real keys:
 The handler, entered on a server key's turn as the granted run enters it, starts the rebuild of exactly the documents
 the key reads, as the workspace's own. Off a key's turn it rebuilds every document of the workspace that is not being
 processed, and an agent with a team its team's and those every team shares. The loop the route and the action share
-rebuilds each document it is given, and goes on past one that fails.
+rebuilds each document it is given, and goes on past one that fails; it claims each first, skipping one another
+rebuild holds, putting back the status of one with no source and marking failed one whose rebuild fails.
 
 Stood in for: the rebuild's start (``services.document_reprocess_all.start_reprocessing``) and, for the loop, the
-stored sources' read and ``api.documents._reprocess_from_source`` (as tests/test_documents_reprocess.py does).
+stored sources' read, each document's claim and status write, and ``api.documents._reprocess_from_source`` (as
+tests/test_documents_reprocess.py does).
 """
 from __future__ import annotations
 
@@ -225,10 +227,53 @@ def test_the_shared_loop_rebuilds_each_document_and_goes_on_past_a_failure(monke
         return True
 
     monkeypatch.setattr(loop, "_sources", lambda ws, ids: [(ident, f"/srv/{ident}.md", f"{ident}.md") for ident in ids])
+    monkeypatch.setattr(loop, "_claim", lambda ws, ident: (True, "completed"))
+    monkeypatch.setattr(loop, "_set_status", lambda ws, ident, status: None)
     monkeypatch.setattr("api.documents.get_document_manager", lambda ws: object())
     monkeypatch.setattr("api.documents._reprocess_from_source", rebuild)
     asyncio.run(loop.reprocess_documents(str(uuid.uuid4()), [1, 2, 3]))
     assert rebuilt == [1, 2, 3]
+
+
+def test_the_loop_skips_a_document_another_rebuild_holds_and_puts_back_or_fails_the_rest(monkeypatch):
+    import services.document_reprocess_all as loop
+
+    rebuilt, written = [], []
+    claims = {1: (True, "completed"), 2: (False, "processing"), 3: (True, "completed"), 4: (True, "failed")}
+
+    async def rebuild(manager, doc_id, file_path, filename):
+        rebuilt.append(doc_id)
+        if doc_id == 4:
+            raise RuntimeError("the store is away")
+        return doc_id == 1  # 3 has no source to rebuild from
+
+    monkeypatch.setattr(loop, "_sources", lambda ws, ids: [(ident, f"/srv/{ident}.md", f"{ident}.md") for ident in ids])
+    monkeypatch.setattr(loop, "_claim", lambda ws, ident: claims[ident])
+    monkeypatch.setattr(loop, "_set_status", lambda ws, ident, status: written.append((ident, status)))
+    monkeypatch.setattr("api.documents.get_document_manager", lambda ws: object())
+    monkeypatch.setattr("api.documents._reprocess_from_source", rebuild)
+    asyncio.run(loop.reprocess_documents(str(uuid.uuid4()), [1, 2, 3, 4]))
+    assert rebuilt == [1, 3, 4] and written == [(3, "completed"), (4, loop.FAILED)]
+
+
+def _status(library, document_id):
+    s = library.new_session()
+    try:
+        return s.execute(text("SELECT status FROM documents WHERE id = :i"), {"i": document_id}).scalar()
+    finally:
+        s.close()
+
+
+def test_the_loop_claims_a_document_of_its_workspace_once_and_never_one_being_processed(library):
+    import services.document_reprocess_all as loop
+
+    assert loop._claim(library.ws, library.ids["busy"]) == (False, "processing")
+    assert loop._claim(library.ws, library.ids["theirs"]) == (False, None)
+    assert loop._claim(library.ws, library.ids["pricing"]) == (True, "completed")
+    assert _status(library, library.ids["pricing"]) == "processing"
+    assert loop._claim(library.ws, library.ids["pricing"]) == (False, "processing")
+    loop._set_status(library.ws, library.ids["pricing"], "completed")
+    assert _status(library, library.ids["pricing"]) == "completed"
 
 
 def test_the_loop_reads_each_documents_source_in_its_workspace_by_id_and_never_anothers(library):

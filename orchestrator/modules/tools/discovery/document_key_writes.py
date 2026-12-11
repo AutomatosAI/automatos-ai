@@ -27,7 +27,7 @@ A widget turn and Auto's own calls find, upload and name their uploader as befor
 as ``POST /api/documents/{id}/reprocess`` does (#835, ``api.documents._reprocess_from_source``), so the
 document keeps its id and its uploader and no second document is made. A document being processed now is
 not started again: two rebuilds of one document's chunks at once would clear each other's. The call claims
-the document in one conditional statement (``_claimed``: its status becomes ``processing`` only where it is
+the document in one conditional statement (``claimed``: its status becomes ``processing`` only where it is
 not already), so of two calls at once one rebuilds and the other is answered that it is being processed.
 """
 from __future__ import annotations
@@ -130,15 +130,16 @@ async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, 
     if not document.file_path:
         return {"success": False, "error": NO_SOURCE.format(id=document.id)}
     previous_status = document.status
-    if not _claimed(db, workspace_id, document.id):
+    if not claimed(db, workspace_id, document.id):
         return {"success": False, "error": BEING_PROCESSED.format(id=document.id)}
     return await _rebuilt(db, workspace_id, document, previous_status)
 
 
-def _claimed(db: Session, workspace_id: UUID, document_id: int) -> bool:
+def claimed(db: Session, workspace_id: UUID, document_id: int) -> bool:
     """Whether this call claimed the document for its rebuild: one statement sets its status to ``processing``
-    where it is not already, and commits; False, with nothing changed, when another call holds it. The status
-    is the one ``POST /api/documents/{id}/reprocess`` sets, and the pipeline replaces it when it finishes."""
+    where it is not already, and commits; False, with nothing changed, when another call holds it. The pipeline
+    replaces the status when it finishes. ``POST /api/documents/{id}/reprocess`` and the reprocess-all loop
+    (``services.document_reprocess_all``) claim the same way."""
     from sqlalchemy import or_, update
 
     from core.models import Document
@@ -184,5 +185,5 @@ async def _rebuilt(db: Session, workspace_id: UUID, document: Any, previous_stat
 
 
 __all__ = ["FILENAME_MAX", "FILENAME_TOO_LONG", "FILE_CLEANUP_FAILED", "UPLOAD_FAILED", "VECTOR_CLEANUP_FAILED",
-           "document_in_reach", "key_narrowed", "key_upload_refusal", "reprocess_document", "uploader",
+           "claimed", "document_in_reach", "key_narrowed", "key_upload_refusal", "reprocess_document", "uploader",
            "what_a_key_is_told"]
