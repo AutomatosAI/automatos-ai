@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from core.models.orchestration import OrchestrationArchive
 from core.models.orchestration_enums import RunState
+from modules.socials.text_search import LIKE_ESCAPE, escape_like
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
@@ -52,8 +53,8 @@ def archive_row(archive: OrchestrationArchive) -> Dict[str, Any]:
 
 def list_archived(db: Session, workspace_id: Any, search: Optional[str], state: Optional[str], limit: int,
                   offset: int) -> Dict[str, Any]:
-    """The workspace's archived Missions, newest archived first: ``search`` found in the goal (a LIKE
-    pattern, as the route has always read it), ``state`` one final state; ``archives``, ``total``, ``limit``,
+    """The workspace's archived Missions, newest archived first: ``search`` found in the goal as written (a
+    ``%`` or ``_`` in it matches itself), ``state`` one final state; ``archives``, ``total``, ``limit``,
     ``offset``."""
     query = db.query(OrchestrationArchive).filter(OrchestrationArchive.workspace_id == workspace_id)
     if state:
@@ -63,7 +64,7 @@ def list_archived(db: Session, workspace_id: Any, search: Optional[str], state: 
             return {"success": False, "error": INVALID_STATE.format(state=state), "status": BAD_REQUEST}
         query = query.filter(OrchestrationArchive.state == state)
     if search:
-        query = query.filter(OrchestrationArchive.goal.ilike(f"%{search}%"))
+        query = query.filter(OrchestrationArchive.goal.ilike(f"%{escape_like(search)}%", escape=LIKE_ESCAPE))
     total = query.count()
     archives = query.order_by(OrchestrationArchive.archived_at.desc()).offset(offset).limit(limit).all()
     return {"success": True, "archives": [archive_row(a) for a in archives], "total": total, "limit": limit,

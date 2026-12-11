@@ -318,26 +318,23 @@ class PlaybookLearningService:
         """
         Merge analysis results into the playbook's learning_data JSONB field.
 
-        Maintains a rolling history of analyses, appending new entries
-        and capping history to the most recent 50 entries.
+        Maintains a rolling history of analyses, one entry per run (the latest
+        analysis of a run replaces its earlier one), capped to the most recent 50.
         """
-        existing_data = playbook.learning_data or {}
-
-        # Initialize structure if empty
-        if not existing_data.get("analyses"):
-            existing_data["analyses"] = []
-
-        # Append the new analysis
-        existing_data["analyses"].append({
+        # A new dict, so the change is saved; a run analysed again replaces its own entry.
+        existing_data = dict(playbook.learning_data or {})
+        earlier = [entry for entry in existing_data.get("analyses") or []
+                   if entry.get("execution_id") != analysis_result["execution_id"]]
+        entry = {
             "execution_id": analysis_result["execution_id"],
             "analyzed_at": analysis_result["analyzed_at"],
             "pattern_count": len(analysis_result["patterns"]),
             "suggestion_count": len(analysis_result["suggestions"]),
             "performance_metrics": analysis_result["performance_metrics"],
-        })
+        }
 
         # Cap to last 50 analyses
-        existing_data["analyses"] = existing_data["analyses"][-50:]
+        existing_data["analyses"] = (earlier + [entry])[-50:]
 
         # Update latest patterns and suggestions (overwrite with most recent)
         existing_data["latest_patterns"] = analysis_result["patterns"]

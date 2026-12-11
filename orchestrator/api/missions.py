@@ -37,7 +37,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator, validator
-from sqlalchemy import and_, func, text as sa_text
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from api.mission_retry import resume_retries_a_failed_mission
@@ -65,6 +65,7 @@ from services.chat_messenger import strip_caller_narration_origin
 from services.coordinator_service import StaffingError, get_coordinator_service
 # A Mission's row (services/mission_view.py); the routes, and the tests that patch it,
 # still call it _run_to_response.
+from services.mission_cost import mission_tokens_from_ledger
 from services.mission_view import mission_dict as _run_to_response
 # An event as the Missions API serves it (services/mission_events.py); the routes, and the tests that read it,
 # still call it _event_to_response.
@@ -352,30 +353,6 @@ def _task_progress(tasks: List[OrchestrationTask]) -> dict:
         # would have reconciled it never came back. The page can say so.
         "all_terminal": bool(states) and all(state in TERMINAL_TASK_STATES for state in states),
     }
-
-
-def mission_tokens_from_ledger(db: Session, run_id: Any) -> Optional[int]:
-    """Total tokens this mission really spent, from ``llm_usage``.
-
-    ``orchestration_runs.tokens_used`` is a counter the run has to remember to
-    write, and night 1 showed it reading 0 while the ledger held 28 calls and
-    1.26M tokens for the same mission. ``llm_usage`` is the row every model call
-    writes — the record the analytics and cost pages already trust — so the
-    mission page reads it too. ``None`` means the ledger could not be read, and
-    the caller keeps the counter it had.
-    """
-    try:
-        total = db.execute(
-            sa_text(
-                "SELECT COALESCE(SUM(total_tokens), 0) FROM llm_usage "
-                "WHERE execution_id = :execution_id"
-            ),
-            {"execution_id": f"mission:{run_id}"},
-        ).scalar()
-    except Exception:  # noqa: BLE001 — a read-out must never fail the page
-        logger.warning("[missions] token ledger unreadable for mission %s", run_id, exc_info=True)
-        return None
-    return int(total or 0)
 
 
 def _task_to_response(task: OrchestrationTask, depends_on: Optional[List[str]] = None) -> dict:
