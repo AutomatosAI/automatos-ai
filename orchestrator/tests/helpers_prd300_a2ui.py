@@ -1,8 +1,9 @@
 """Shared helpers for the PRD-300 Wave 1 tests of page documents in A2UI 1.0 (``services.a2ui_pages``).
 
-* ``dashboard()`` uses every dashboard component (the four layout ones and ``Stat``, ``Chart``, ``Table``) with
-  every optional property, binds to each kind of bindable property, and declares its feeds;
-* ``module_page()`` uses all thirteen components, with every property a module's page may give, each Button form;
+* ``dashboard()`` uses every dashboard component (the five layout ones, ``Section`` among them, and ``Stat``,
+  ``Chart``, ``Table``, ``List``, ``Progress``) with every optional property, binds to each kind of bindable
+  property, and declares its feeds;
+* ``module_page()`` uses all sixteen components, with every property a module's page may give, each Button form;
 * ``v1_page()`` is an ``automatos-page/v1`` page with the ten v1 components, hyphenated ids, the four Button forms
   and ``locked``;
 * ``component``, ``create`` and ``copied`` reach into a document for a test to change it.
@@ -20,7 +21,8 @@ RECORD_ID = "0b8f5a8e-6d2a-4c3e-9f1a-2b7c4d5e6f70"
 
 
 def feeds() -> Dict[str, Any]:
-    """Four feed definitions, of §5.1's example and a table; their insides are the feeds' own check, not this one."""
+    """Five feed definitions, of §5.1's example, a table and a table a List reads; their insides are the feeds' own
+    check, not this one."""
     week = {"time": "start_of_week", "offset_days": -7}
     return {
         "orders_week": {"source": {"kind": "tool", "app": "SHOPIFY", "action": "SHOPIFY_LIST_ORDERS",
@@ -38,6 +40,11 @@ def feeds() -> Dict[str, Any]:
         "top_products": {"source": {"kind": "module", "module": "acme.shop", "type": "product"},
                          "shape": {"kind": "table", "rows": "/rows", "limit": 10,
                                    "columns": [{"key": "name", "field": "/name"}, {"key": "sold", "field": "/sold"}]}},
+        "open_orders": {"source": {"kind": "tool", "app": "SHOPIFY", "action": "SHOPIFY_LIST_ORDERS"},
+                        "shape": {"kind": "table", "rows": "/orders", "limit": 20,
+                                  "columns": [{"key": "title", "field": "/name"}, {"key": "second", "field": "/note"},
+                                              {"key": "status", "field": "/fulfillment_status"},
+                                              {"key": "time", "field": "/created_at"}]}},
     }
 
 
@@ -68,28 +75,34 @@ def _feed_components() -> List[Dict[str, Any]]:
          "columns": [{"key": "name", "label": "Product"},
                      {"key": "sold", "label": "Sold", "format": {"style": "number", "compact": True}}],
          "rows": {"@path": "/feeds/top_products/data/rows"}, "limit": 10, "feed": "top_products"},
+        {"id": "queue", "component": "List", "label": "Orders not yet sent",
+         "items": {"@path": "/feeds/open_orders/data/rows"}, "limit": 5, "feed": "open_orders"},
+        {"id": "goal", "component": "Progress", "label": "Orders against the plan",
+         "value": {"@path": "/feeds/orders_week/data/value"}, "of": {"@path": "/feeds/board/data/value"},
+         "unit": "orders", "format": {"style": "number", "digits": 0}, "feed": "orders_week"},
     ]
 
 
 def dashboard() -> Dict[str, Any]:
     """A dashboard with every dashboard component and every optional property; it passes ``checked_page``."""
     components = [
-        {"id": "root", "component": "Stack", "children": ["title", "intro", "figures", "by_day", "best"]},
+        {"id": "root", "component": "Stack", "children": ["title", "intro", "figures", "by_day", "best", "sending"]},
         {"id": "title", "component": "Heading", "text": "Shop this week"},
         {"id": "intro", "component": "Text", "text": {"@path": "/feeds/board/data/note"}},
         {"id": "figures", "component": "Columns", "children": ["orders", "tasks", "revenue", "spare"]},
         {"id": "spare", "component": "Text", "text": "Figures refresh every hour."},
+        {"id": "sending", "component": "Section", "title": "Orders to send", "children": ["queue", "goal"]},
         *_feed_components(),
     ]
     return message(components, {"app_automatos_feeds": feeds()})
 
 
 def module_page() -> Dict[str, Any]:
-    """A module's page with all thirteen components (literal values only, no feed) and each Button form."""
+    """A module's page with all sixteen components (literal values only, no feed) and each Button form."""
     components = [
         {"id": "root", "component": "Stack",
          "children": ["head", "cols", "counts", "list", "one", "form", "times", "figure", "chart", "table",
-                      "act", "go", "room", "ticket"]},
+                      "act", "go", "room", "ticket", "group"]},
         {"id": "head", "component": "Heading", "text": "Incidents"},
         {"id": "cols", "component": "Columns", "children": ["intro", "side"]},
         {"id": "intro", "component": "Text", "text": "What is open now."},
@@ -111,6 +124,12 @@ def module_page() -> Dict[str, Any]:
          "series": [{"label": "Opened", "points": [{"x": "w1", "y": 3}, {"x": "w2", "y": 4}]}]},
         {"id": "table", "component": "Table", "label": "Latest", "columns": [{"key": "name", "label": "Name"}],
          "rows": [{"name": "Fire door"}, {"name": "Lift"}], "limit": 5},
+        {"id": "group", "component": "Section", "title": "This week", "children": ["queue", "goal"]},
+        {"id": "queue", "component": "List", "label": "Waiting",
+         "items": [{"title": "Fire door", "second": "Floor 2", "status": "Open", "time": "today"}, {"title": 3}],
+         "limit": 5},
+        {"id": "goal", "component": "Progress", "label": "Checks done", "value": 12, "of": 20, "unit": "checks",
+         "format": {"style": "number"}},
         {"id": "act", "component": "Button", "label": "Close",
          "action": {"event": {"name": "record_action", "context": {"action": "close"}}}},
         {"id": "go", "component": "Button", "label": "All incidents",
