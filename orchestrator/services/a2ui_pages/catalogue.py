@@ -1,6 +1,6 @@
 """PRD-300 §5.2 (D2, D13, D14): core's A2UI catalogue, ``https://automatos.app/a2ui/catalogs/pages/v1/catalog.json``.
 
-Core owns it. Each of its thirteen components is written once here, as a ``Component``: its name, what it draws,
+Core owns it. Each of its sixteen components is written once here, as a ``Component``: its name, what it draws,
 and its properties, each with its kind (``kinds.py``: what it takes, its caps, whether it may be a binding) and the
 sentence that tells a person or Auto what it is. From this one table come:
 
@@ -9,10 +9,11 @@ sentence that tells a person or Auto what it is. From this one table come:
 * ``describe_catalogue()``: the same catalogue in plain words, for Auto and the docs;
 * core's own check of a page's components (``shape.py``).
 
-The four layout components and the six record components keep the names and properties ``automatos-page/v1`` gave
-them (the format a module's pages had before PRD-300 Wave 2); ``Stat``, ``Chart`` and ``Table`` are new; ``Columns`` takes 2 to 4
-children (D14). A Button's ``action`` is A2UI's own ``Action`` (``actions.py``). The catalogue lists no functions,
-so nothing in a page is ever run.
+The four layout components ``automatos-page/v1`` had and the six record components keep the names and properties it
+gave them (the format a module's pages had before PRD-300 Wave 2); ``Stat``, ``Chart`` and ``Table`` came with Wave
+1; ``Section`` (a titled group), ``List`` (a queue to scan) and ``Progress`` (a figure against a target) came with
+Wave 2b (G14). ``Columns`` takes 2 to 4 children (D14). A Button's ``action`` is A2UI's own ``Action``
+(``actions.py``). The catalogue lists no functions, so nothing in a page is ever run.
 """
 from __future__ import annotations
 
@@ -54,8 +55,9 @@ DOCUMENT_MAX_BYTES = 64 * 1024
 # The two kinds of page.
 DASHBOARD, MODULE_PAGE = "dashboard", "module"
 PAGE_KINDS: Tuple[str, ...] = (DASHBOARD, MODULE_PAGE)
-LAYOUT_COMPONENTS: Tuple[str, ...] = ("Stack", "Columns", "Heading", "Text")
-FEED_COMPONENTS: Tuple[str, ...] = ("Stat", "Chart", "Table")
+SECTION = "Section"
+LAYOUT_COMPONENTS: Tuple[str, ...] = ("Stack", "Columns", "Heading", "Text", SECTION)
+FEED_COMPONENTS: Tuple[str, ...] = ("Stat", "Chart", "Table", "List", "Progress")
 RECORD_COMPONENTS: Tuple[str, ...] = ("Tiles", "RecordList", "Record", "RecordForm", "Timeline", "Button")
 ON_ANY, ON_MODULE = "any", "module"
 
@@ -75,6 +77,11 @@ TABLE_COLUMNS_MIN, TABLE_COLUMNS_MAX = 1, 8
 TABLE_ROWS_MAX = 50
 TABLE_LIMIT_MIN, TABLE_LIMIT_MAX = 1, 50
 CELL_TEXT_MAX = 500
+SECTION_TITLE_MAX = 60
+SECTION_CHILDREN_MIN, SECTION_CHILDREN_MAX = 1, 20
+LIST_ITEMS_MAX = TABLE_ROWS_MAX
+LIST_LIMIT_MIN, LIST_LIMIT_MAX = TABLE_LIMIT_MIN, TABLE_LIMIT_MAX
+UNIT_MAX = 16
 CHART_KINDS: Tuple[str, ...] = ("bar", "line", "area", "parts")
 GOOD_DIRECTIONS: Tuple[str, ...] = ("up", "down", "none")
 TILES_MIN, TILES_MAX = 1, 8
@@ -158,6 +165,17 @@ TABLE_COLUMN = Fields((
     Field("format", FORMAT, required=False),
 ))
 ROW = MapOf(RECORD_NAME_PATTERN, RECORD_NAME_FORM, Scalar(CELL_TEXT_MAX), TABLE_COLUMNS_MAX)
+# A List's item: four scalars, each as a Table's cell; only the title is required. No tone or colour (D22).
+LIST_ITEM = Fields((
+    Field("title", Scalar(CELL_TEXT_MAX)),
+    Field("second", Scalar(CELL_TEXT_MAX), required=False),
+    Field("status", Scalar(CELL_TEXT_MAX), required=False),
+    Field("time", Scalar(CELL_TEXT_MAX), required=False),
+))
+# A Progress's target (D21). Its own constant: the record components' "of" (OF_PROP) is a field, not a number.
+TARGET_PROP = Prop("of", Bindable(Number()), True,
+                   "The target the figure is measured against: a number, or a binding to one in the page's data. A "
+                   "target a manager types is kept here as the number.")
 TILE = Fields((Field("label", LABEL), Field("type", NAME), Field("where", WHERE, required=False)))
 SORT = Fields((Field("by", NAME), Field("order", Choice(SORT_ORDERS))))
 
@@ -191,6 +209,12 @@ LAYOUT: Tuple[Component, ...] = (
               "Its children side by side, equal widths; one under another on a narrow screen."),
     Component("Heading", (_text(HEADING_TEXT_MAX),), "A heading."),
     Component("Text", (_text(TEXT_MAX),), "A paragraph."),
+    Component(SECTION, (
+        Prop("title", Text(SECTION_TITLE_MAX, label=True), True,
+             f"Plain text of 1 to {SECTION_TITLE_MAX} characters, never a binding: the group's title."),
+        _children(SECTION_CHILDREN_MIN, SECTION_CHILDREN_MAX, "under its title, top to bottom"),
+    ), "A titled group: its title, then its children top to bottom, kept together. A Section is never inside "
+       "another Section."),
 )
 
 FEED: Tuple[Component, ...] = (
@@ -226,6 +250,24 @@ FEED: Tuple[Component, ...] = (
              f"How many rows to show, {TABLE_LIMIT_MIN} to {TABLE_LIMIT_MAX}."),
         FEED_PROP,
     ), "Rows and columns, with how many rows there are in all."),
+    Component("List", (
+        _label(True, "what the list holds"),
+        Prop("items", Bindable(ListOf(LIST_ITEM, 0, LIST_ITEMS_MAX)), True,
+             f"Up to {LIST_ITEMS_MAX} items, each {{title, second?, status?, time?}}: each text of up to "
+             f"{CELL_TEXT_MAX} characters, a number, true or false; or a binding to them."),
+        Prop("limit", Number(LIST_LIMIT_MIN, LIST_LIMIT_MAX, integer=True), False,
+             f"How many items to show, {LIST_LIMIT_MIN} to {LIST_LIMIT_MAX}."),
+        FEED_PROP,
+    ), "A queue to scan: each item's title, a second line, its status in words and its time at the row's end."),
+    Component("Progress", (
+        _label(True, "what the figure is"),
+        Prop("value", Bindable(Number()), True, "The figure: a number, or a binding to one in the page's data."),
+        TARGET_PROP,
+        Prop("unit", Text(UNIT_MAX), False,
+             f"Plain text of 1 to {UNIT_MAX} characters written after the figure and the target, such as kg."),
+        FORMAT_PROP,
+        FEED_PROP,
+    ), "A figure against its target, with the share of the target reached."),
 )
 
 RECORD: Tuple[Component, ...] = (
@@ -276,6 +318,12 @@ CATALOGUE: Mapping[str, Component] = MappingProxyType({component.name: component
 CONTAINER_NAMES: Tuple[str, ...] = tuple(component.name for component in COMPONENTS
                                          if CHILDREN_KEY in component.keys)
 
+
+def either(names: Tuple[str, ...]) -> str:
+    """``a``, ``a or b``, or ``a, b or c``: how a sentence offers one of ``names``."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+
+
 # The rules every page follows, beside each component's own (§5.1 to §5.3).
 RULES: Tuple[str, ...] = (
     f"A page is one A2UI {A2UI_VERSION} message: {{\"version\": \"{A2UI_VERSION}\", \"createSurface\": "
@@ -286,10 +334,11 @@ RULES: Tuple[str, ...] = (
     f"({COMPONENT_ID_FORM}; once in the page), a \"component\" (one of the names below) and only the properties its "
     "entry lists. No @catalogId, @accessibility, @metadata or @checks.",
     f"Exactly one component has the id \"{ROOT_ID}\". Every other one is a child of exactly one "
-    f"{' or '.join(CONTAINER_NAMES)}: a tree, with no loop and nothing left over. Children are a list of ids, never "
-    "a template.",
-    "A property that binds (text, value, change, points, rows) takes a value or exactly {\"@path\": \"<JSON "
-    "Pointer>\"}. Nothing else binds, and nothing is called: the catalogue has no functions.",
+    f"{either(CONTAINER_NAMES)}: a tree, with no loop and nothing left over. Children are a list of ids, never "
+    f"a template. A {SECTION} is never inside another {SECTION}, at any depth.",
+    "A property that binds (text, value, change, points, rows, a List's items and a Progress's of) takes a value or "
+    "exactly {\"@path\": \"<JSON Pointer>\"}. Nothing else binds, and nothing is called: the catalogue has no "
+    "functions.",
     f"A dashboard uses only {', '.join(LAYOUT_COMPONENTS + FEED_COMPONENTS)}. It declares its feeds in "
     f"metadata.extensions.{FEEDS_EXTENSION}, at most {FEEDS_MAX}, each under a key ({FEED_KEY_FORM}); every binding "
     f"is under /{FEEDS_ROOT}/<a feed it declares>/, and every feed property names a feed it declares.",
@@ -335,6 +384,6 @@ __all__ = [
     "COMPONENT_ID_PATTERN", "COMPONENT_KEY", "COMPONENT_NAMES", "CONTAINER_NAMES", "Component", "DASHBOARD",
     "DOCUMENT_MAX_BYTES", "FEED_COMPONENTS", "FEED_KEY", "FEED_KEY_PATTERN", "FEEDS_EXTENSION", "FEEDS_MAX",
     "FEEDS_ROOT", "ID_KEY", "LAYOUT_COMPONENTS", "LOCKED_KEY", "MODULE_PAGE", "ON_ANY",
-    "ON_MODULE", "PAGE_EXTENSION", "PAGE_KINDS", "Prop", "RECORD_COMPONENTS", "ROOT_ID", "RULES", "catalog_document",
-    "component_named", "describe_catalogue",
+    "ON_MODULE", "PAGE_EXTENSION", "PAGE_KINDS", "Prop", "RECORD_COMPONENTS", "ROOT_ID", "RULES", "SECTION",
+    "catalog_document", "component_named", "describe_catalogue", "either",
 ]
