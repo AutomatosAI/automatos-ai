@@ -39,7 +39,8 @@ from services.module_host.entitlement import PlanListing, may_use, plan_listing
 from services.module_host.errors import ManifestRefused
 from services.module_host.manifest import Manifest, Part
 from services.module_host.needs import left_out_parts
-from services.module_host.packages import known_packages, manifest_of
+from services.module_host.ids import is_module_id
+from services.module_host.packages import known_packages, manifest_of, package_of
 from services.module_host.presence import Presence, presence_of
 from services.module_host.signer import UNTRUSTED_SIGNER, is_reviewed, needs_a_trusted_signer, trusted_signers
 
@@ -138,6 +139,13 @@ def state_of(db: Session, workspace_id: Any, package: ModulePackage) -> Optional
     return _state(db, workspace_id, package, manifest, choice, known)
 
 
+def state_for(db: Session, workspace_id: Any, module_id: Any) -> Optional[ModuleState]:
+    """The module ``module_id`` for ``workspace_id``; None when it is no module id, or the install holds no readable
+    package for it. The id is checked before anything is read."""
+    package = package_of(db, module_id) if is_module_id(module_id) else None
+    return state_of(db, workspace_id, package) if package is not None else None
+
+
 def states_for_workspace(db: Session, workspace_id: Any) -> Tuple[ModuleState, ...]:
     """Every module the install knows, for ``workspace_id``, by id. One that no longer reads is skipped."""
     readable = [(package, manifest) for package in known_packages(db)
@@ -213,6 +221,6 @@ def _readable(package: ModulePackage) -> Optional[Manifest]:
 
 __all__ = [
     "NEVER_SWITCHED_ON", "NOT_ALLOWED", "NOT_ALLOWED_REASON", "NOT_PRESENT", "OFF", "ON", "READ_ONLY", "READ_ONLY_REASON",
-    "STATE_WORDS", "SWITCHED_OFF", "AllowedFlag", "Flag", "ModuleState", "presence", "state_of", "state_word",
+    "STATE_WORDS", "SWITCHED_OFF", "AllowedFlag", "Flag", "ModuleState", "presence", "state_for", "state_of", "state_word",
     "states_for_workspace",
 ]

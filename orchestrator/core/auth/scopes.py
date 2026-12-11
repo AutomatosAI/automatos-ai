@@ -57,8 +57,8 @@ RECORDS_WRITE = "records:write"
 # It grants the route alone: what the key may call there is the key's other scopes
 # (core/security/server_key_scopes.py).
 MCP_CONNECT = "mcp:connect"
-# PRD-299: a server key reads the workspace's Deliverables over MCP. Named now so a key can hold it;
-# no action is offered under it until the Deliverables category opens (core/security/server_key_actions.py).
+# PRD-299: a server key reads the workspace's Deliverables over MCP (the actions
+# core/security/server_key_actions.py offers under it).
 DELIVERABLES_READ = "deliverables:read"
 # PRD-299: a server key reads the workspace's agents, Playbooks and Missions over MCP (the actions
 # core/security/server_key_actions.py offers under each). Named so the handlers that open them read the
@@ -66,6 +66,72 @@ DELIVERABLES_READ = "deliverables:read"
 AGENTS_READ = "agents:read"
 PLAYBOOKS_READ = "playbooks:read"
 MISSIONS_READ = "missions:read"
+# PRD-299 Wave 2: a server key changes the workspace's agents, Playbooks and Missions over MCP (the
+# actions core/security/server_key_actions.py offers under each). Starting a Playbook's run stays
+# playbooks:execute, the scope that already grants it (PLAYBOOKS_EXECUTE).
+AGENTS_WRITE = "agents:write"
+PLAYBOOKS_WRITE = "playbooks:write"
+MISSIONS_WRITE = "missions:write"
+# PRD-299 Wave 2 (D3): a server key lists the workspace's approvals and reads one over MCP
+# (services/mcp_server/approvals.py). It never grants, denies, answers or revokes one.
+APPROVALS_READ = "approvals:read"
+# PRD-299 Wave 3 (US-301): the reads of the catalogue's other categories, each under its own category's
+# read scope (D7). Each opens only the actions core/security/server_key_actions.py offers under it, and
+# changes nothing. documents:read also opens platform_grep_documents from this wave.
+ANALYTICS_READ = "analytics:read"
+GRAPH_READ = "graph:read"
+CODEGRAPH_READ = "codegraph:read"
+GOVERNANCE_READ = "governance:read"
+SETTINGS_READ = "settings:read"
+CONFIGURATION_READ = "configuration:read"
+DISCOVERY_READ = "discovery:read"
+WORKSPACE_READ = "workspace:read"
+SCHEDULING_READ = "scheduling:read"
+BLOG_READ = "blog:read"
+SOCIALS_READ = "socials:read"
+MARKETPLACE_READ = "marketplace:read"
+SKILLS_READ = "skills:read"
+CHANNELS_READ = "channels:read"
+SHOPIFY_READ = "shopify:read"
+# PRD-299 Wave 3, second part: the categories that needed a decision. Each opens only the actions
+# core/security/server_key_actions.py offers under it. agent_reports:read reads the reports agents filed: a
+# word of its own (PRD-299 section 5.2), because reports:write above reports an agent's reply.
+WEB_READ = "web:read"
+ONBOARDING_READ = "onboarding:read"
+ONBOARDING_WRITE = "onboarding:write"
+CODEGRAPH_WRITE = "codegraph:write"
+TEAM_READ = "team:read"
+TEAM_WRITE = "team:write"
+NOTIFICATIONS_WRITE = "notifications:write"
+GOVERNANCE_WRITE = "governance:write"
+AGENT_REPORTS_READ = "agent_reports:read"
+# The workspace's volume and its coding sandboxes: every action under these waits for a person on a key's
+# call, the reads included (server_key_actions.WAITS_FOR_A_PERSON).
+WORKSPACE_FILES_READ = "workspace_files:read"
+WORKSPACE_FILES_WRITE = "workspace_files:write"
+WORKSPACE_EXEC_WRITE = "workspace_exec:write"
+WORKSPACE_GIT_WRITE = "workspace_git:write"
+WORKSPACE_RENDER_WRITE = "workspace_render:write"
+CODING_SANDBOX_READ = "coding_sandbox:read"
+CODING_SANDBOX_WRITE = "coding_sandbox:write"
+# Drafts, the workspace's own skills, Watches that only report, and what waits for a person: publishing,
+# installing, deleting, a timer and the workspace's own rules (server_key_actions.WAITS_FOR_A_PERSON).
+BLOG_WRITE = "blog:write"
+SOCIALS_WRITE = "socials:write"
+MARKETPLACE_WRITE = "marketplace:write"
+SKILLS_WRITE = "skills:write"
+WATCHES_READ = "watches:read"
+WATCHES_WRITE = "watches:write"
+SCHEDULING_WRITE = "scheduling:write"
+SETTINGS_WRITE = "settings:write"
+WIDGETS_READ = "widgets:read"
+WIDGETS_WRITE = "widgets:write"
+# PRD-299 Wave 4 (section 5.7): the scopes first opened by the actions written so every route has one. Each
+# opens only the actions core/security/server_key_route_actions.py offers under it.
+GRAPH_WRITE = "graph:write"
+DELIVERABLES_WRITE = "deliverables:write"
+MODULES_READ = "modules:read"
+ROUTING_READ = "routing:read"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -95,5 +161,54 @@ VALID_PERMISSIONS: List[str] = [
     RECORDS_READ,  # PRD-288 W3 (D44): a module's key reads and writes its own module's records
     RECORDS_WRITE,
     MCP_CONNECT,  # PRD-299: a server key connects over MCP (api/mcp_server.py)
-    DELIVERABLES_READ,  # PRD-299: a server key reads Deliverables over MCP, once that category opens
+    DELIVERABLES_READ,  # PRD-299: a server key reads Deliverables over MCP
+    AGENTS_WRITE,  # PRD-299 Wave 2: a server key changes agents, Playbooks and Missions over MCP
+    PLAYBOOKS_WRITE,
+    MISSIONS_WRITE,
+    APPROVALS_READ,  # PRD-299 Wave 2: a server key lists approvals and reads one; it decides none
+    ANALYTICS_READ,  # PRD-299 Wave 3: the reads of the catalogue's other categories, over MCP
+    GRAPH_READ,
+    CODEGRAPH_READ,
+    GOVERNANCE_READ,
+    SETTINGS_READ,
+    CONFIGURATION_READ,
+    DISCOVERY_READ,
+    WORKSPACE_READ,
+    SCHEDULING_READ,
+    BLOG_READ,
+    SOCIALS_READ,
+    MARKETPLACE_READ,
+    SKILLS_READ,
+    CHANNELS_READ,
+    SHOPIFY_READ,
+    WEB_READ,  # PRD-299 Wave 3, second part: the categories that needed a decision, over MCP
+    ONBOARDING_READ,
+    ONBOARDING_WRITE,
+    CODEGRAPH_WRITE,
+    TEAM_READ,
+    TEAM_WRITE,
+    NOTIFICATIONS_WRITE,
+    GOVERNANCE_WRITE,
+    AGENT_REPORTS_READ,
+    WORKSPACE_FILES_READ,  # the volume and the sandboxes: every call waits for a person
+    WORKSPACE_FILES_WRITE,
+    WORKSPACE_EXEC_WRITE,
+    WORKSPACE_GIT_WRITE,
+    WORKSPACE_RENDER_WRITE,
+    CODING_SANDBOX_READ,
+    CODING_SANDBOX_WRITE,
+    BLOG_WRITE,  # drafts freely; what publishes, installs, deletes or runs on a timer waits for a person
+    SOCIALS_WRITE,
+    MARKETPLACE_WRITE,
+    SKILLS_WRITE,
+    WATCHES_READ,
+    WATCHES_WRITE,
+    SCHEDULING_WRITE,
+    SETTINGS_WRITE,
+    WIDGETS_READ,
+    WIDGETS_WRITE,
+    GRAPH_WRITE,  # PRD-299 Wave 4: first opened by the actions written so every route has one
+    DELIVERABLES_WRITE,
+    MODULES_READ,
+    ROUTING_READ,
 ]

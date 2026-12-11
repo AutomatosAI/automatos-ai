@@ -6,6 +6,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.governance_key_view import agent_named_by_scope, budget_read_by_a_key
+from modules.tools.discovery.governance_key_writes import CREATE, UPDATE, a_keys_blueprint_write
 from .blueprint_rules import rules_refusal
 
 logger = logging.getLogger(__name__)
@@ -111,6 +113,7 @@ async def get_blueprint(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return {"success": False, "error": GET_FAILED}
 
 
+@a_keys_blueprint_write(CREATE)  # PRD-299: a key's blueprint is asked about, and never sets an owner's limit
 async def create_blueprint(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create a new blueprint."""
     from core.models.blueprints import AgentBlueprint
@@ -167,6 +170,7 @@ def _update_refusal(params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return rules_refusal(params)
 
 
+@a_keys_blueprint_write(UPDATE)  # PRD-299: as above; the workspace's default blueprint is the owner's
 async def update_blueprint(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update an existing blueprint."""
     from core.models.blueprints import AgentBlueprint
@@ -222,6 +226,7 @@ async def update_blueprint(db: Session, workspace_id: UUID, params: Dict[str, An
         return {"success": False, "error": UPDATE_FAILED}
 
 
+@agent_named_by_scope  # PRD-299: a server key reads the agent's name only with agents:read
 async def validate_agent_handler(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Validate an agent against a blueprint."""
     from services.blueprint_validator import validate_agent
@@ -250,6 +255,7 @@ async def validate_agent_handler(db: Session, workspace_id: UUID, params: Dict[s
         return {"success": False, "error": VALIDATE_FAILED}
 
 
+@budget_read_by_a_key  # PRD-299: a key reads a Mission's spend and state, never its ceilings
 async def check_budget_handler(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Check mission budget status."""
     from services.blueprint_validator import check_mission_budget

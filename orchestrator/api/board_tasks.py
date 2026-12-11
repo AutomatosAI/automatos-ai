@@ -553,19 +553,14 @@ def delete_task(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Delete a board task."""
-    task = db.query(BoardTask).filter(
-        BoardTask.id == task_id,
-        BoardTask.workspace_id == ctx.workspace_id,
-    ).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
+    """Delete a board task (services.board_task_delete)."""
+    from services.board_task_delete import delete_board_task
 
-    db.delete(task)
+    deleted = delete_board_task(db, ctx.workspace_id, task_id)
+    if not deleted["success"]:
+        raise HTTPException(status_code=404, detail=deleted["error"])
     db.commit()
-
-    logger.info("[BoardTasks] Deleted task %d", task.id)
-    return {"success": True, "deleted_id": task_id}
+    return deleted
 
 
 # ── Status shortcut (drag-and-drop) ─────────────────────────────────

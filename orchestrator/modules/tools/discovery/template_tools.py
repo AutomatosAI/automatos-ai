@@ -172,7 +172,17 @@ def template_schema_answer(db: Session, workspace_id: UUID, params: Dict[str, An
         schema["variables_schema"] = blocks.get("variables_schema") or {}
         schema["sizes"] = blocks.get("sizes") or []
         schema["made_for"] = made_for(blocks)  # F377: "software", or None for any business
-    return schema
+    return with_blocks(template, params, schema)
 
 
-__all__ = ["find_template", "list_templates_answer", "template_row", "template_schema_answer"]
+def with_blocks(template: Any, params: Dict[str, Any], schema: Dict[str, Any]) -> Dict[str, Any]:
+    """PRD-299 W4: asked for (``include_blocks`` true), the schema with the template's ``blocks`` and
+    ``template_content``, as ``GET /api/documents/templates/{id}`` gives them, so a caller can change it through
+    platform_update_template. Its file path on the server's disk is never given: no caller of an action can use it."""
+    said = params.get("include_blocks")
+    if not (said is True or (isinstance(said, str) and said.strip().lower() == "true")):
+        return schema
+    return {**schema, "blocks": template.blocks, "template_content": template.template_content}
+
+
+__all__ = ["find_template", "list_templates_answer", "template_row", "template_schema_answer", "with_blocks"]

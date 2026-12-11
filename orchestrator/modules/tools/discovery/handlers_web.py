@@ -31,6 +31,7 @@ from core.security.web_access import (
     OutboundTarget,
     web_access_enabled,
 )
+from modules.tools.discovery.web_key_view import FETCH, SEARCH, marked_as_outside_text
 
 logger = logging.getLogger(__name__)
 
@@ -253,6 +254,7 @@ def _wants_brand(params: Dict[str, Any]) -> bool:
     return value is True or (isinstance(value, str) and value.strip().lower() in ("true", "1", "yes"))
 
 
+@marked_as_outside_text(FETCH)  # PRD-299: on a server key's turn the page's text is marked as outside text
 async def web_fetch(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -285,6 +287,7 @@ async def web_fetch(
     return {"success": True, "data": data}
 
 
+@marked_as_outside_text(SEARCH)  # PRD-299: on a server key's turn the results are marked as outside text
 async def web_search(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:

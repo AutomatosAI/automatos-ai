@@ -8,9 +8,13 @@ from uuid import UUID
 from sqlalchemy import func, and_, extract, cast, Date
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.analytics_key_reads import agents_named_by_scope, agent_types_by_scope
 from modules.tools.discovery.read_bounds import LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX, bounded_whole_number
 
 logger = logging.getLogger(__name__)
+
+ERROR_RATE_WARNING = 5  # percent of runs failed at which an error rate reads "warning"
+ERROR_RATE_CRITICAL = 10  # and "critical"
 
 # What a caller is told when a read fails; the detail goes to the log.
 ANALYTICS_READ_FAILED = "These figures could not be read just now. Try again shortly."
@@ -110,6 +114,14 @@ async def get_completion_time(db: Session, workspace_id: UUID, params: Dict[str,
         return {"success": False, "error": ANALYTICS_READ_FAILED}
 
 
+def error_rate_entry(total: int, failed: int) -> Dict[str, Any]:
+    """One entry of ``get_error_rates``' answer: ``failed`` of ``total`` runs as a rate, with its status."""
+    rate = round((failed / total * 100) if total > 0 else 0, 1)
+    status = "good" if rate < ERROR_RATE_WARNING else "warning" if rate < ERROR_RATE_CRITICAL else "critical"
+    return {"error_rate": rate, "total_executions": total, "failed_executions": failed, "status": status}
+
+
+@agent_types_by_scope  # PRD-299: a server key reads the rates by agent type only with agents:read
 async def get_error_rates(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Error rate breakdown by agent type."""
     from core.models import Agent, WorkflowExecution
@@ -137,13 +149,7 @@ async def get_error_rates(db: Session, workspace_id: UUID, params: Dict[str, Any
 
         error_rates = {}
         for agent_type, total, failed in rows:
-            rate = round((failed / total * 100) if total > 0 else 0, 1)
-            error_rates[agent_type or "unknown"] = {
-                "error_rate": rate,
-                "total_executions": total,
-                "failed_executions": failed,
-                "status": "good" if rate < 5 else "warning" if rate < 10 else "critical",
-            }
+            error_rates[agent_type or "unknown"] = error_rate_entry(total, failed)
 
         return {"success": True, "period_days": days, "error_rates": error_rates}
     except Exception as e:
@@ -575,6 +581,7 @@ def _ranking_entry(row: Any) -> Dict[str, Any]:
     }
 
 
+@agents_named_by_scope  # PRD-299: a server key reads an agent's name and type only with agents:read
 async def get_agent_ranking(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Agent performance ranking — composite score."""
     metric = params.get("metric") or "performance_score"

@@ -21,7 +21,7 @@ from core.auth.super_admin import require_system_admin
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.models import Agent
-from core.models.core import LLMUsage, BoardTask, RecipeExecution, WorkflowTemplate
+from core.models.core import LLMUsage, BoardTask
 from core.models.orchestration import OrchestrationRun
 from core.models.orchestration_enums import StateType
 from services import daily_spend_guard
@@ -263,33 +263,6 @@ def get_agent_performance(
 # ── Playbook Metrics ─────────────────────────────────────────
 
 
-def _get_playbook_metrics_rows(db, ctx, since):
-    """Per-recipe run, success and average-duration aggregates since `since`."""
-    rows = (
-        db.query(
-            RecipeExecution.recipe_id,
-            func.count(RecipeExecution.id).label("runs"),
-            func.count(RecipeExecution.id)
-            .filter(RecipeExecution.status == "completed")
-            .label("successes"),
-            func.avg(
-                extract("epoch", RecipeExecution.completed_at)
-                - extract("epoch", RecipeExecution.started_at)
-            ).filter(
-                RecipeExecution.status == "completed",
-                RecipeExecution.completed_at.isnot(None),
-            ).label("avg_duration"),
-        )
-        .filter(
-            RecipeExecution.workspace_id == ctx.workspace_id,
-            RecipeExecution.started_at >= since,
-        )
-        .group_by(RecipeExecution.recipe_id)
-        .all()
-    )
-    return rows
-
-
 @router.get("/playbook-metrics")
 def get_playbook_metrics(
     period: str = Query("30d", regex="^(1d|7d|30d|90d)$"),
@@ -305,31 +278,9 @@ def get_playbook_metrics(
         days = _parse_period(period)
         since = datetime.now() - timedelta(days=days)
 
-        rows = _get_playbook_metrics_rows(db, ctx, since)
+        from services.playbook_stats import runs_by_playbook
 
-        recipe_ids = [r.recipe_id for r in rows if r.recipe_id]
-        name_map = {}
-        if recipe_ids:
-            templates = (
-                db.query(WorkflowTemplate.id, WorkflowTemplate.name)
-                .filter(WorkflowTemplate.id.in_(recipe_ids))
-                .all()
-            )
-            name_map = {t.id: t.name for t in templates}
-
-        playbooks = []
-        for r in rows:
-            runs = r.runs or 0
-            successes = r.successes or 0
-            playbooks.append({
-                "recipe_id": r.recipe_id,
-                "name": name_map.get(r.recipe_id, f"Playbook {r.recipe_id}"),
-                "runs": runs,
-                "success_pct": round(successes / runs * 100, 1) if runs > 0 else 0,
-                "avg_duration_seconds": round(float(r.avg_duration or 0), 1),
-            })
-
-        playbooks.sort(key=lambda x: x["runs"], reverse=True)
+        playbooks = runs_by_playbook(db, ctx.workspace_id, since)
 
         return {"playbooks": playbooks, "total": len(playbooks), "period": period}
 

@@ -206,8 +206,9 @@ def _pin_row(db: Session, workspace_id: UUID, install: ThemeInstallation) -> Dic
     }
 
 
-def read_settings(db: Session, workspace_id: UUID, ctx: Any) -> Dict[str, Any]:
-    """``GET /api/themes/settings``: every setting with its default, plus the caller's install right."""
+def workspace_theme_settings(db: Session, workspace_id: UUID) -> Dict[str, Any]:
+    """The workspace's theme settings, each with its default: what ``GET /api/themes/settings`` answers but
+    the caller's own install right (``platform_get_theme_settings`` answers this alone)."""
     row = settings_row(db, workspace_id)
     installs = active_installs(db, workspace_id)
     default = next((install for install in installs if install.is_default), None)
@@ -216,12 +217,16 @@ def read_settings(db: Session, workspace_id: UUID, ctx: Any) -> Dict[str, Any]:
         "membersMayChoose": MEMBERS_MAY_CHOOSE_DEFAULT if row is None else bool(row.members_may_choose),
         "installRole": install_role_label(row),
         "installRoles": list(INSTALL_ROLE_CHOICES),
-        "canInstall": install_refusal(db, ctx) is None,
         "marketplace": marketplace_switch(),
         "defaultInstallId": None if default is None else str(default.id),
         "pins": [_pin_row(db, workspace_id, install) for install in installs],
         "updatedAt": None if row is None or row.updated_at is None else row.updated_at.isoformat(),
     }
+
+
+def read_settings(db: Session, workspace_id: UUID, ctx: Any) -> Dict[str, Any]:
+    """``GET /api/themes/settings``: every setting with its default, plus the caller's install right."""
+    return {**workspace_theme_settings(db, workspace_id), "canInstall": install_refusal(db, ctx) is None}
 
 
 # ---------------------------------------------------------------------------
@@ -343,4 +348,5 @@ __all__ = [
     "read_settings",
     "require_install_role",
     "settings_row",
+    "workspace_theme_settings",
 ]

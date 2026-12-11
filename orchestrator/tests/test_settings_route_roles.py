@@ -49,6 +49,9 @@ class _Session:
     def commit(self) -> None:
         self.commits += 1
 
+    def rollback(self) -> None:
+        """As a session has: the channel list rolls back a count it could not read (PRD-299 wave 4)."""
+
     def execute(self, *_args, **_kwargs):
         return SimpleNamespace(fetchall=lambda: self.rows, fetchone=lambda: None)
 

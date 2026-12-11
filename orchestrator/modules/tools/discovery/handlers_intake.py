@@ -14,6 +14,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from config import config
+from modules.tools.discovery.intake_key_view import read_as_a_key_reads_it
+from modules.tools.discovery.intake_key_writes import held_to_the_keys_rule
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,7 @@ def _summarize_profile(profile: Any) -> Dict[str, Any]:
     }
 
 
+@held_to_the_keys_rule  # PRD-299: a server key's scan meets its rule again, and reads no failure text
 async def scan_business_site(
     db: Session, workspace_id: Any, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -67,6 +70,7 @@ async def scan_business_site(
         return {"success": False, "error": str(exc)}
 
 
+@read_as_a_key_reads_it  # PRD-299: a server key reads a scan's state and counts only
 async def get_intake_status(
     db: Session, workspace_id: Any, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -96,4 +100,14 @@ async def get_intake_status(
     if not profile:
         return {"success": False, "error": "intake profile not found"}
 
-    return {"success": True, "data": _summarize_profile(profile)}
+    summary = _summarize_profile(profile)
+    if _said_true(params.get("include_profile")):  # PRD-299 W4: the profile the scan built, on asking
+        from modules.intake.wizard_steps import profile_fields
+
+        summary = {**summary, "profile": profile_fields(profile)}
+    return {"success": True, "data": summary}
+
+
+def _said_true(value: Any) -> bool:
+    """A flag the call set: true, or the text 'true'."""
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")

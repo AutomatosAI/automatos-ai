@@ -119,9 +119,9 @@ def db(test_engine):
 
 
 def test_analytics_names_a_deleted_agent_by_its_stamped_name(db):
-    from api.llm_analytics import _agent_facts
+    from services.llm_usage.reads import agent_facts
 
-    facts = _agent_facts(db, WS, datetime.now() - timedelta(days=1), [273, 58, 15])
+    facts = agent_facts(db, WS, datetime.now() - timedelta(days=1), [273, 58, 15])
     assert facts["273"]["label"] == "CELLAR"
     assert facts["58"]["label"] == "WRITER"            # the live name wins
     assert facts["15"]["label"] == "Agent #15"         # deleted before names were kept

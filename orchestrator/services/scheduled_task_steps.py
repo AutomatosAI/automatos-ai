@@ -25,6 +25,9 @@ DELIVERY_MODES = (DELIVER_CHAT, DELIVER_BOARD_TASK)
 # only services/proactive/follow_ups.py inserts one, never create_task or platform_schedule_task.
 DELIVER_FOLLOW_UP = "follow_up"
 REVIEW_MODES = ("auto", "human", "llm")
+# PRD-299 wave 3: a row a server key scheduled records the key (``sdk:<key id>``) as its maker in
+# ``created_by_user_id``; the ticket it files is the key's, as a ticket the key files itself is.
+KEY_MAKER_PREFIX = "sdk:"
 # What a failed run stores in ``last_error`` (the detail is in the log); a later run clears it.
 RUN_FAILED = "The last run failed. The server log has the detail."
 
@@ -45,6 +48,20 @@ def request_error(
     if deliver_as == DELIVER_BOARD_TASK and not str(payload.get("title") or "").strip():
         return "A board task needs a title"
     return None
+
+
+def made_by_a_key(created_by_user_id: Any) -> bool:
+    """Whether a scheduled row's maker is a server key (PRD-299): no person, so no operator's consent."""
+    return isinstance(created_by_user_id, str) and created_by_user_id.startswith(KEY_MAKER_PREFIX)
+
+
+def _filed_by(created_by_user_id: Any, created_by_agent_id: Any) -> tuple:
+    """(created_by_type, created_by_id) of the ticket a fired row files: the key's, a person's or its agent's."""
+    from core.auth.server_key_gate import API_KEY_FILER
+
+    if made_by_a_key(created_by_user_id):
+        return API_KEY_FILER, created_by_user_id
+    return ("user" if created_by_user_id else "agent"), str(created_by_user_id or created_by_agent_id or "")
 
 
 def one_shot_time(schedule: str) -> datetime:
@@ -166,7 +183,7 @@ def ticket_for(task: Any, task_id: int) -> Any:
     priority = payload.get("priority") if payload.get("priority") in PRIORITY_SLA_HOURS else "medium"
     review_mode = payload.get("review_mode") if payload.get("review_mode") in REVIEW_MODES else "auto"
     assigned_agent_id = getattr(task, "target_agent_id", None)
-    created_by_user_id = getattr(task, "created_by_user_id", None)
+    filer, filed_by = _filed_by(getattr(task, "created_by_user_id", None), getattr(task, "created_by_agent_id", None))
     now = datetime.now(timezone.utc)
     return BoardTask(
         workspace_id=task.workspace_id,
@@ -176,8 +193,8 @@ def ticket_for(task: Any, task_id: int) -> Any:
         review_mode=review_mode,
         assigned_agent_id=assigned_agent_id,
         status="assigned" if assigned_agent_id else "inbox",
-        created_by_type="user" if created_by_user_id else "agent",
-        created_by_id=str(created_by_user_id or getattr(task, "created_by_agent_id", None) or ""),
+        created_by_type=filer,
+        created_by_id=filed_by,
         source_type="scheduled_task",
         source_id=source_id_for("task", task_id, now),
         tags=[str(t) for t in (payload.get("tags") or []) if t],

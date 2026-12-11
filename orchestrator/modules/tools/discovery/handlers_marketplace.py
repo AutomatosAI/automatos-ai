@@ -1,12 +1,16 @@
 """Marketplace discovery & workspace inventory handlers for PlatformActionExecutor (PRD-71)."""
 
 import logging
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.marketplace_key_writes import INSTALL_PLUGIN, INSTALL_SKILL, a_keys_install
+
 logger = logging.getLogger(__name__)
+
+DESCRIPTION_CHARS = 200  # a listed skill's description (PRD-299 5.4, workspace:read)
 
 # The escape character for the ilike patterns below: a search word's own % and _ are matched as written.
 LIKE_ESCAPE = "\\"
@@ -161,15 +165,29 @@ async def browse_marketplace_agents(db: Session, workspace_id: UUID, params: Dic
     }
 
 
-async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Browse/search global marketplace skills (workspace_id IS NULL)."""
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+SKILL_SOURCE_MAX, SKILL_TAGS_MAX, SKILL_TAG_MAX, SKILL_OFFSET_MAX = 100, 10, 64, 10_000
+SKILL_SOURCE_REFUSED = "source is text of at most 100 characters."
+SKILL_TAGS_REFUSED = "tags is a list of at most 10 tags, each text of at most 64 characters."
+SKILL_OFFSET_REFUSED = "offset is a whole number from 0 to 10000."
 
-    query = db.query(Skill).filter(
-        Skill.workspace_id.is_(None),
-        Skill.is_active == True,
-    )
+
+def _skill_browse_refusal(params: Dict[str, Any]) -> Optional[str]:
+    """Why a skills browse is refused before any query (a bound passed); None when it may run."""
+    source, tags, offset = params.get("source"), params.get("tags"), params.get("offset")
+    if source is not None and (not isinstance(source, str) or len(source) > SKILL_SOURCE_MAX):
+        return SKILL_SOURCE_REFUSED
+    if tags is not None and (not isinstance(tags, list) or len(tags) > SKILL_TAGS_MAX or not all(
+            isinstance(tag, str) and len(tag) <= SKILL_TAG_MAX for tag in tags)):
+        return SKILL_TAGS_REFUSED
+    if offset is not None and (isinstance(offset, bool) or not isinstance(offset, int)
+                               or not 0 <= offset <= SKILL_OFFSET_MAX):
+        return SKILL_OFFSET_REFUSED
+    return None
+
+
+def _skills_matching(query: Any, params: Dict[str, Any]) -> Any:
+    """The skills query narrowed by the call's search, category, source and tags."""
+    from core.models.core import Skill
 
     search = (params.get("search") or "").strip()
     if search:
@@ -177,13 +195,35 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
         query = query.filter(
             Skill.name.ilike(like, escape=LIKE_ESCAPE) | Skill.description.ilike(like, escape=LIKE_ESCAPE)
         )
+    if params.get("category"):
+        query = query.filter(Skill.category == params["category"])
+    if params.get("source"):
+        query = query.filter(Skill.skill_source == params["source"])
+    for tag in params.get("tags") or []:
+        query = query.filter(Skill.tags.contains([tag]))
+    return query
 
-    category = params.get("category")
-    if category:
-        query = query.filter(Skill.category == category)
 
+def _files_of(skill: Any) -> List[Dict[str, Any]]:
+    """A skill's files without their summaries (``services.skill_records``): path, type, size, tokens, level."""
+    from services.skill_records import skill_files
+
+    return [{key: value for key, value in listed.items() if key != "content_summary"} for listed in skill_files(skill)]
+
+
+async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Browse/search global marketplace skills (workspace_id IS NULL), as GET /api/v1/skills lists them to a
+    member who is no platform admin, ordered by name."""
+    from core.models.core import Skill
+    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+
+    refusal = _skill_browse_refusal(params)
+    if refusal:
+        return {"success": False, "error": refusal}
+    query = _skills_matching(db.query(Skill).filter(Skill.workspace_id.is_(None), Skill.is_active == True), params)
+    total = query.count()
     limit = min(params.get("limit", 20), 50)
-    skills = query.order_by(Skill.name).limit(limit).all()
+    skills = query.order_by(Skill.name).offset(params.get("offset") or 0).limit(limit).all()
 
     # Cross-reference enabled skills for this workspace
     enabled_ids = _read_ids(db, WorkspaceEnabledSkill.skill_id, WorkspaceEnabledSkill.workspace_id == workspace_id)
@@ -199,12 +239,17 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
                 "description": (s.description or "")[:200],
                 "category": s.category,
                 "skill_type": s.skill_type,
+                "tags": s.tags or [],
+                "skill_version": s.skill_version,
+                "skill_source": s.skill_source,
+                "files": _files_of(s),
                 "estimated_tokens": len(s.prompt_template or "") // 4,
                 "is_enabled": s.id in enabled_ids,
             }
             for s in skills
         ],
         "count": len(skills),
+        "total": total,
     }
 
 
@@ -248,33 +293,38 @@ async def list_workspace_plugins(db: Session, workspace_id: UUID, params: Dict[s
 
 
 async def list_workspace_skills(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List skills enabled for this workspace."""
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    """List the skills this workspace can use, as ``GET /api/workspaces/{id}/skills`` lists them
+    (``services.workspace_skill_listing``): its own skills (``origin`` ``workspace``, with the Marketplace skill a
+    fork came from) and the Marketplace skills it switched on (``origin`` ``marketplace``), each with how many of
+    its agents hold it, and the Marketplace's size. A description is its first 200 characters; a skill's text is
+    ``platform_get_skill_content``'s."""
+    from services.workspace_skill_listing import listed_skills, marketplace_total
 
-    rows = (
-        db.query(WorkspaceEnabledSkill, Skill)
-        .join(Skill, WorkspaceEnabledSkill.skill_id == Skill.id)
-        .filter(WorkspaceEnabledSkill.workspace_id == workspace_id)
-        .order_by(WorkspaceEnabledSkill.enabled_at.desc())
-        .all()
-    )
-
+    listed = listed_skills(db, workspace_id)
     return {
         "success": True,
-        "skills": [
-            {
-                "id": skill.id,
-                "name": skill.name,
-                "description": (skill.description or "")[:200],
-                "category": skill.category,
-                "skill_type": skill.skill_type,
-                "estimated_tokens": len(skill.prompt_template or "") // 4,
-                "enabled_at": wes.enabled_at.isoformat() if wes.enabled_at else None,
-            }
-            for wes, skill in rows
-        ],
-        "count": len(rows),
+        "skills": [_workspace_skill_line(out, skill) for out, skill in listed],
+        "count": len(listed),
+        "marketplace_total": marketplace_total(db),
+    }
+
+
+def _workspace_skill_line(out: Any, skill: Any) -> Dict[str, Any]:
+    """One skill as the action lists it: the route's entry, its id as ``id``, its type, a short description."""
+    return {
+        "id": out.skill_id,
+        "name": out.name,
+        "description": (out.description or "")[:DESCRIPTION_CHARS],
+        "category": out.category,
+        "skill_type": skill.skill_type,
+        "estimated_tokens": out.estimated_tokens,
+        "enabled_at": out.enabled_at,
+        "origin": out.origin,
+        "forked_from_skill_id": out.forked_from_skill_id,
+        "assigned_agent_count": out.assigned_agent_count,
+        "skill_version": out.skill_version,
+        "tags": out.tags,
+        "skill_source": out.skill_source,
     }
 
 
@@ -289,6 +339,7 @@ def _as_uuid(raw: Any) -> Optional[UUID]:
         return None
 
 
+@a_keys_install(INSTALL_PLUGIN)  # PRD-299 Wave 3: a key's install, after a person's yes
 async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace plugin for this workspace."""
     from core.models.marketplace_plugins import (
@@ -458,6 +509,7 @@ def _marketplace_skill(db: Session, skill_id: Any, skill_name: Any) -> Any:
     return _first_by_name(query.filter(Skill.name.ilike(_contains(name), escape=LIKE_ESCAPE)))
 
 
+@a_keys_install(INSTALL_SKILL)  # PRD-299 Wave 3: a key's install of an approved skill, after a person's yes
 async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace skill for this workspace."""
     from core.models.marketplace_plugins import WorkspaceEnabledSkill

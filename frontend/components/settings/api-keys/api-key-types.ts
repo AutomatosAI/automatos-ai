@@ -1,7 +1,10 @@
 /**
  * Types and option lists for Settings → API keys (components/settings/sections/api-keys/). Mirrors the
- * `/api/api-keys` request and response shapes in orchestrator/api/api_keys.py. Settings → Modules reads the
- * scope lists from here too, so a scope reads the same on both screens.
+ * `/api/api-keys` request and response shapes in orchestrator/api/api_keys.py and services/key_scope_choices.py.
+ *
+ * `COMMON_PERMISSIONS` stays a list of its own: it is what a public key (the widget, in a web page) may be given,
+ * and the scope route answers a server key's scopes. Every scope a server key may be given beyond it comes from
+ * `GET /api/api-keys/scopes`.
  */
 import type { ModelRoute } from "@/components/models/model-types";
 
@@ -11,24 +14,12 @@ import type { ModelRoute } from "@/components/models/model-types";
 
 export type KeyType = "public" | "server";
 
-export type Permission =
-  | "chat"
-  | "documents:read"
-  | "documents:write"
-  | "data:query"
-  | "data:execute"
-  | "agents:read"
-  | "agents:execute"
-  | "missions:read"
-  | "missions:execute"
-  | "playbooks:read"
-  | "playbooks:execute"
-  | "tasks:read"
-  | "tasks:write"
-  | "memory:read"
-  | "memory:write"
-  | "agents:chat"
-  | "reports:write";
+/**
+ * A scope as the server names it ("tasks:read"). The scopes a server key may be given, with their words and what
+ * each opens over MCP, are the route's answer (`GET /api/api-keys/scopes`, `KeyScopeChoices` below), never a list
+ * kept here.
+ */
+export type Permission = string;
 
 /** One scope the create form offers: its checkbox label and, where the label needs it, a hint. */
 export interface PermissionOption {
@@ -72,6 +63,46 @@ export interface CreateKeyPayload {
   model_allow_list?: ModelRoute[];
 }
 
+/** One action, or one of the MCP route's own tools, that a scope opens to a key over MCP. */
+export interface KeyScopeAction {
+  name: string;
+  /** The first sentence of what it does. */
+  description: string;
+  level: "read" | "write" | "destructive";
+  /** On a key's call it raises an approval and waits for a person. */
+  waits_for_a_person: boolean;
+}
+
+/** One scope a server key may be given, as `GET /api/api-keys/scopes` answers it. */
+export interface KeyScopeChoice {
+  scope: Permission;
+  label: string;
+  description: string;
+  access: "read" | "write";
+  actions: KeyScopeAction[];
+  tools: KeyScopeAction[];
+}
+
+export interface KeyScopeCategory {
+  category: string;
+  label: string;
+  scopes: KeyScopeChoice[];
+}
+
+export type KeyScopePresetId = "read_everything" | "read_and_write";
+
+export interface KeyScopePreset {
+  id: KeyScopePresetId;
+  scopes: Permission[];
+}
+
+/** `GET /api/api-keys/scopes`: what the key screen offers a server key, and whether the MCP route is on. */
+export interface KeyScopeChoices {
+  categories: KeyScopeCategory[];
+  presets: KeyScopePreset[];
+  mcp: { enabled: boolean; path: string; scope: Permission };
+}
+
 export interface CreateKeyResponse {
   id: string;
   name: string;
@@ -97,7 +128,7 @@ export interface CreateKeyFormValues {
 // Constants
 // ---------------------------------------------------------------------------
 
-/** The scopes either kind of key is offered. "Select All" ticks these and no others. */
+/** The scopes either kind of key is offered (a public key only these). "Select All" ticks these and no others. */
 export const COMMON_PERMISSIONS: PermissionOption[] = [
   { value: "chat", label: "Chat", group: "Chat" },
   { value: "documents:read", label: "Documents: Read", group: "Documents" },
@@ -110,53 +141,6 @@ export const COMMON_PERMISSIONS: PermissionOption[] = [
   { value: "missions:execute", label: "Missions: Execute", group: "Missions" },
   { value: "playbooks:read", label: "Playbooks: Read", group: "Playbooks" },
   { value: "playbooks:execute", label: "Playbooks: Execute", group: "Playbooks" },
-];
-
-/**
- * The scopes a product's own backend uses (PRD-274; orchestrator/api/api_keys.py
- * `VALID_PERMISSIONS`). The form offers them for a server key only, and each is ticked on its
- * own: "Select All" leaves them out, so one click never widens a key. The routes behind five of
- * them refuse a public key (orchestrator/core/auth/server_key_gate.py). The board's read routes
- * accept `tasks:read` from either kind; this form still offers it for a server key only, because
- * a public key can be read by anyone who opens the page it sits in.
- */
-export const SERVER_KEY_PERMISSIONS: PermissionOption[] = [
-  {
-    value: "tasks:read",
-    label: "Tasks: Read",
-    group: "Tasks",
-    hint: "Read the board's Tasks, what each one cost, and the fleet's live state.",
-  },
-  {
-    value: "tasks:write",
-    label: "Tasks: Write",
-    group: "Tasks",
-    hint: "File a Task, including one assigned to an agent with a prompt.",
-  },
-  {
-    value: "memory:read",
-    label: "Memory: Read",
-    group: "Memory",
-    hint: "Read and search memory: the workspace's, and any end user's.",
-  },
-  {
-    value: "memory:write",
-    label: "Memory: Write",
-    group: "Memory",
-    hint: "Store memory. Also erases an end user entirely: their memories, conversations and consent record.",
-  },
-  {
-    value: "agents:chat",
-    label: "Agents: Chat",
-    group: "Agents",
-    hint: "Chat with an agent as the key's own service user. This workspace pays for each turn.",
-  },
-  {
-    value: "reports:write",
-    label: "Reports: Write",
-    group: "Reports",
-    hint: "Report an agent's reply in the key's own chats, for the end user who read it.",
-  },
 ];
 
 export const EXPIRY_OPTIONS: { value: ExpiryOption; label: string }[] = [

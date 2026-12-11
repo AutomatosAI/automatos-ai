@@ -305,3 +305,85 @@ actions:
     source: authored
   - text: fork the sentinel skill and change the body
     source: authored
+  platform_get_skill:
+  - text: show me skill 42
+    source: example
+  - text: what files does that skill have?
+    source: example
+  - text: is that skill active?
+    source: example
+  - text: show me skill 17
+    source: authored
+  - text: open skill 8
+    source: authored
+  - text: what's the version of that skill?
+    source: authored
+  - text: is skill 23 active?
+    source: authored
+  - text: which files does the skill have?
+    source: authored
+  - text: what category is that skill in?
+    source: authored
+  - text: how many tokens does that skill take?
+    source: authored
+  - text: tell me about skill 5
+    source: authored
+  - text: what tags does that skill have?
+    source: authored
+  - text: who made that skill, what's its source?
+    source: authored
+  - text: read the record of the research skill
+    source: authored
+  - text: show skill details, not its text
+    source: authored
+  - text: what type of skill is 12?
+    source: authored
+  - text: list the files in that skill
+    source: authored
+  - text: get skill 4
+    source: authored
+  - text: is that marketplace skill active?
+    source: authored
+  - text: describe skill 31 for me
+    source: authored
+  platform_recommend_skills:
+  - text: which skills would help with a security review?
+    source: example
+  - text: recommend skills for writing release notes
+    source: example
+  - text: what skill fits this task?
+    source: example
+  - text: recommend skills for customer support replies
+    source: authored
+  - text: what skills would help me write a report?
+    source: authored
+  - text: which skills fit a data cleanup task?
+    source: authored
+  - text: suggest a skill for translating documents
+    source: authored
+  - text: find me a skill for summarizing meetings
+    source: authored
+  - text: what skill should I use for a sales email?
+    source: authored
+  - text: recommend skills in the writing category
+    source: authored
+  - text: best skills for a research task
+    source: authored
+  - text: which skill could help with onboarding new staff?
+    source: authored
+  - text: suggest some skills for planning a launch
+    source: authored
+  - text: give me ten skill recommendations for coding
+    source: authored
+  - text: what skills match this task?
+    source: authored
+  - text: is there a skill for proofreading?
+    source: authored
+  - text: which of our skills would suit a quarterly review?
+    source: authored
+  - text: recommend a skill for this job
+    source: authored
+  - text: help me pick a skill for analysing survey results
+    source: authored
+  - text: which skills do you suggest for social posts?
+    source: authored

@@ -93,6 +93,7 @@ from modules.documents.social_starters import social_starters  # noqa: E402
 from core import social_post_schema  # noqa: E402
 from modules.tools.discovery.action_registry import get_action_registry  # noqa: E402
 from modules.tools.discovery.platform_executor import PlatformActionExecutor  # noqa: E402
+import tests.helpers_prd299_w4_socials_actions as wave_4  # noqa: E402
 
 # Hex with letters, so SQLite keeps every UUID column as text.
 WS = uuid.UUID("00000000-0000-0000-0000-0000000001c6")
@@ -678,19 +679,17 @@ def _names_in(source):
 def test_no_registered_tool_approves_schedules_or_publishes_a_post():
     registry = get_action_registry()
     socials = {a.name: a for a in registry.get_all() if a.category == "socials"}
-    assert set(socials) == set(TOOLS)
+    assert set(socials) == set(TOOLS) | set(wave_4.WAVE_4_TOOLS)  # PRD-299 Wave 4: each listed with what it does
     assert [a.name for a in registry.get_all() if "social" in a.name and FORBIDDEN_WORD.search(a.name)] == []
     for action in socials.values():
         assert not FORBIDDEN_WORD.search(action.name)
-        assert [n for n in _parameter_names(action.parameters) if FORBIDDEN_WORD.search(n)] == [], action.name
-        assert action.requires_confirmation is False and action.admin_only is False
+        named = [n for n in _parameter_names(action.parameters) if FORBIDDEN_WORD.search(n)]
+        assert named == wave_4.approval_named(action.name), action.name  # PRD-299 Wave 4: approval_mode, a setting
+        assert action.requires_confirmation is (action.name in wave_4.WAVE_4_CONFIRMED) and action.admin_only is False
     assert {n: socials[n].permission_level for n in TOOLS} == {
-        "platform_create_social_post": "write",
-        "platform_update_social_post": "write",
-        "platform_submit_social_post": "write",
-        "platform_get_social_post": "read",
-        "platform_list_social_posts": "read",
-        "platform_get_social_plan": "read",
+        "platform_create_social_post": "write", "platform_update_social_post": "write",
+        "platform_submit_social_post": "write", "platform_get_social_post": "read",
+        "platform_list_social_posts": "read", "platform_get_social_plan": "read",
         "platform_add_social_topics": "write",
         "platform_get_social_history": "read", "platform_get_social_plan_slots": "read",
     }
@@ -701,6 +700,7 @@ def test_no_registered_tool_approves_schedules_or_publishes_a_post():
     reached = _names_in(inspect.getsource(handlers_socials))
     for flow in (socials_api.create_post, socials_api.edit_post, socials_api.submit_post, socials_api.render_post):
         reached |= _names_in(inspect.getsource(flow))
+    reached |= wave_4.wave_4_reached(socials, handlers, _names_in)  # PRD-299 Wave 4: each new handler's module too
     assert reached & NOT_FOR_AGENTS == set()
 
 

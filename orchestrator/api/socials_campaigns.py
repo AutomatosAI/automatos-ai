@@ -103,11 +103,6 @@ def _load(db: Session, ctx: RequestContext, campaign_id: UUID) -> SocialCampaign
     return campaign
 
 
-def _with_posts(db: Session, campaign: SocialCampaign) -> Dict[str, Any]:
-    posts = campaigns.campaign_posts(db, campaign.workspace_id, campaign.id)
-    return {**campaign.to_dict(), "posts": [post.to_dict() for post in posts]}
-
-
 def _saved_post(db: Session, post: SocialPost) -> Dict[str, Any]:
     db.commit()
     db.refresh(post)
@@ -144,7 +139,7 @@ def create_social_campaign(
         _raise_for(exc)
     db.commit()
     db.refresh(campaign)
-    return _with_posts(db, campaign)
+    return campaigns.with_posts(db, campaign)
 
 
 @router.get("/campaigns/{campaign_id}")
@@ -154,7 +149,7 @@ def get_social_campaign(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
     """The campaign with its posts, oldest first, each with its status and content_hash."""
-    return _with_posts(db, _load(db, ctx, campaign_id))
+    return campaigns.with_posts(db, _load(db, ctx, campaign_id))
 
 
 @router.patch("/campaigns/{campaign_id}", dependencies=[CAN_UPDATE])
@@ -172,7 +167,7 @@ def update_social_campaign(
         _raise_for(exc)
     db.commit()
     db.refresh(campaign)
-    return _with_posts(db, campaign)
+    return campaigns.with_posts(db, campaign)
 
 
 @router.post("/campaigns/{campaign_id}/posts/{post_id}", dependencies=[CAN_UPDATE])

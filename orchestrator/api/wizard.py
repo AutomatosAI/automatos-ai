@@ -37,16 +37,16 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db, get_db_session
 from core.models.business_profiles import BusinessProfile
+from core.security.surface import as_the_workspaces_own
 from core.utils.exception_telemetry import record_error
 from core.utils.background_tasks import launch_guarded
 
+from modules.intake import wizard_steps
 from modules.intake.archetypes import (
-    ARCHETYPES,
     detect_archetype,
     select_target_urls,
 )
 from modules.intake.firecrawl_client import FirecrawlClient, FirecrawlError
-from modules.intake.plan_generator import build_mission_goal
 from modules.intake.profile_builder import build_profile
 from modules.intake.progress import (
     STAGE_COMPLETE,
@@ -128,18 +128,10 @@ class PlanResponse(BaseModel):
 def _get_profile_or_404(
     db: Session, profile_id: str, workspace_id: Any
 ) -> BusinessProfile:
-    try:
-        pid = UUID(profile_id)
-    except ValueError:
+    pid = wizard_steps.parse_profile_id(profile_id)
+    if pid is None:
         raise HTTPException(status_code=400, detail="Invalid profile_id")
-    profile = (
-        db.query(BusinessProfile)
-        .filter(
-            BusinessProfile.id == pid,
-            BusinessProfile.workspace_id == workspace_id,
-        )
-        .first()
-    )
+    profile = wizard_steps.find_profile(db, pid, workspace_id)
     if profile is None:
         raise HTTPException(status_code=404, detail="Business profile not found")
     return profile
@@ -230,21 +222,15 @@ async def start_business_scan(
     profile.status = "scraping"
     db.commit()
 
-    # Launch the same background pipeline the interactive /scrape endpoint uses.
-    launch_guarded(
-        _run_scrape_pipeline(
-            profile_id=profile_id,
-            workspace_id=str(workspace_id),
-            domain=norm,
-            archetype_slug=archetype_slug,
-            selected_urls=selected,
-            user_goals=list(goals or []),
-        ),
-        subsystem="wizard",
-        operation="scan_business_site_tool",
-        workspace_id=str(workspace_id),
-        extra={"profile_id": profile_id, "domain": norm},
-    )
+    # Launch the same background pipeline the interactive /scrape endpoint uses. PRD-299: a server key's scan
+    # (after a person's yes) starts it as the workspace's own later work, with no mark of the key's turn.
+    with as_the_workspaces_own():
+        launch_guarded(
+            _run_scrape_pipeline(profile_id=profile_id, workspace_id=str(workspace_id), domain=norm,
+                                 archetype_slug=archetype_slug, selected_urls=selected, user_goals=list(goals or [])),
+            subsystem="wizard", operation="scan_business_site_tool", workspace_id=str(workspace_id),
+            extra={"profile_id": profile_id, "domain": norm},
+        )
 
     logger.info(
         "wizard.tool.scan_started workspace=%s profile=%s domain=%s urls=%d archetype=%s",
@@ -397,53 +383,11 @@ async def scrape_selected(
     ``stage=complete`` event.
     """
     profile = _get_profile_or_404(db, profile_id, ctx.workspace_id)
-
     selected = body.selected_urls[: config.FIRECRAWL_MAX_PAGES_PER_SCAN]
-    profile.selected_urls = selected
-    profile.status = "scraping"
-    db.commit()
-
-    # Snapshot values needed by the background task so we don't carry the
-    # request-scoped DB session into it.
-    workspace_id = str(ctx.workspace_id)
-    domain = profile.domain
-    archetype = profile.archetype
-    user_goals = list(profile.goals or [])
-
-    await progress_clear(profile_id)
-    await progress_emit(
-        profile_id,
-        STAGE_SCRAPE,
-        f"Starting intake — {len(selected)} pages selected",
-        meta={"total": len(selected)},
-    )
-
-    # Fire-and-forget; the pipeline handles its own errors and progress emits.
-    # Guarded so a GC'd loop can't silently cancel it and an uncaught crash is
-    # recorded; the boot reaper (W1-S6) fails any profile stranded by a restart.
-    launch_guarded(
-        _run_scrape_pipeline(
-            profile_id=profile_id,
-            workspace_id=workspace_id,
-            domain=domain,
-            archetype_slug=archetype,
-            selected_urls=selected,
-            user_goals=user_goals,
-        ),
-        subsystem="wizard",
-        operation="scrape_pipeline",
-        workspace_id=workspace_id,
-        extra={"profile_id": profile_id, "domain": domain},
-    )
-
-    logger.info(
-        "wizard.scrape.accepted profile=%s workspace=%s urls=%d",
-        profile_id, workspace_id, len(selected),
-    )
-
+    started = await wizard_steps.start_selected_scrape(db, ctx.workspace_id, profile, selected)
     return ScrapeAcceptedResponse(
         profile_id=profile_id,
-        status="scraping",
+        status=started["status"],
         message=f"Intake pipeline started for {len(selected)} pages",
     )
 
@@ -483,18 +427,7 @@ def patch_profile(
 ) -> dict[str, Any]:
     """User edits to the extracted profile (Step 6 of the wizard)."""
     profile = _get_profile_or_404(db, profile_id, ctx.workspace_id)
-
-    updates = body.model_dump(exclude_unset=True)
-    for field, value in updates.items():
-        setattr(profile, field, value)
-    db.commit()
-    db.refresh(profile)
-
-    return {
-        "profile_id": str(profile.id),
-        "updated_fields": list(updates.keys()),
-        "status": profile.status,
-    }
+    return wizard_steps.apply_profile_edits(db, profile, body.model_dump(exclude_unset=True))
 
 
 @router.get("/profile/{profile_id}")
@@ -505,21 +438,7 @@ def get_profile(
 ) -> dict[str, Any]:
     """Fetch the current profile — used by the frontend after the SSE
     ``stage=complete`` event lands to pull the finished profile state."""
-    profile = _get_profile_or_404(db, profile_id, ctx.workspace_id)
-    return {
-        "profile_id": str(profile.id),
-        "domain": profile.domain,
-        "archetype": profile.archetype,
-        "company_name": profile.company_name,
-        "sectors": profile.sectors,
-        "brands": profile.brands,
-        "standards": profile.standards,
-        "voice_notes": profile.voice_notes,
-        "goals": profile.goals,
-        "quality_findings": profile.quality_findings,
-        "status": profile.status,
-        "draft_plan": profile.draft_plan,
-    }
+    return wizard_steps.profile_view(_get_profile_or_404(db, profile_id, ctx.workspace_id))
 
 
 @router.post("/plan/{profile_id}", response_model=PlanResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -536,7 +455,6 @@ async def generate_plan(
     output summarization — this endpoint just kicks it off and returns
     the ``mission_id`` so the wizard can redirect to the mission page.
     """
-    from services.coordinator_service import get_coordinator_service
     from modules.coordination.planner import PlanValidationError
 
     profile = _get_profile_or_404(db, profile_id, ctx.workspace_id)
@@ -545,52 +463,11 @@ async def generate_plan(
         profile_id, STAGE_PLAN, "Launching the onboarding build…"
     )
 
-    archetype = ARCHETYPES.get(profile.archetype or "")
-    default_team = list(archetype.default_team) if archetype else []
-
-    profile_dict = {
-        "domain": profile.domain,
-        "archetype": profile.archetype,
-        "company_name": profile.company_name,
-        "sectors": profile.sectors,
-        "brands": profile.brands,
-        "standards": profile.standards,
-        "voice_notes": profile.voice_notes,
-        "goals": profile.goals or [],
-    }
-
-    goal = build_mission_goal(profile_dict, archetype_default_team=default_team)
-
-    # PRD-222 W2·S5 (D1/D7): the retired Mission Zero source-tag + auto_approve +
-    # skip_verification are gone — this launches a NORMAL, verified mission that
-    # defaults to awaiting_approval (the coordinator reads
-    # ``mission_config.get("auto_approve", False)``), so onboarding builds are
-    # user-approved and judged like any other.
-    mission_config = {
-        "profile_id": str(profile.id),
-        "domain": profile.domain,
-        "archetype": profile.archetype,
-        "default_team": default_team,
-    }
-
-    coordinator = get_coordinator_service()
-
     try:
-        run = await coordinator.create_mission(
-            db=db,
-            workspace_id=ctx.workspace_id,
-            goal=goal,
-            created_by=ctx.user.id or "unknown",
-            config=mission_config,
+        launched = await wizard_steps.launch_onboarding_build(
+            db, ctx.workspace_id, profile, ctx.user.id or "unknown"
         )
-        profile.draft_plan = {
-            "mission_run_id": str(run.id),
-            "goal": goal,
-        }
-        profile.status = "planned"
-        db.commit()
     except PlanValidationError as exc:
-        db.rollback()
         logger.exception("wizard.plan coordinator rejected plan: %s", exc)
         await progress_emit(
             profile_id, STAGE_FAILED,
@@ -599,30 +476,22 @@ async def generate_plan(
         raise HTTPException(
             status_code=422,
             detail=f"Mission planning failed: {exc}",
-        )
+        ) from exc
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
-        db.rollback()
         logger.exception("wizard.plan mission creation failed: %s", exc)
         await progress_emit(
             profile_id, STAGE_FAILED,
             f"Mission launch failed: {exc}", level="error",
         )
-        raise HTTPException(status_code=500, detail=f"Mission launch failed: {exc}")
+        raise HTTPException(status_code=500, detail=f"Mission launch failed: {exc}") from exc
 
     await progress_emit(
         profile_id, STAGE_PLAN, "Onboarding build launched",
-        meta={"mission_id": str(run.id)},
+        meta={"mission_id": launched["mission_id"]},
     )
-
-    return PlanResponse(
-        profile_id=str(profile.id),
-        mission_id=str(run.id),
-        goal=goal,
-    )
-
-
+    return PlanResponse(**launched)
 
 
 # ===========================================================================

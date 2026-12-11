@@ -2,6 +2,7 @@
 and execute, which take the owner's "wait for me", are in actions_playbook_runs.py (F242)."""
 
 from .action_registry import ActionDefinition, ActionRegistry
+from .actions_playbook_reads import LIST_PLAYBOOKS_DESCRIPTION, LIST_PLAYBOOKS_PARAMETERS
 from .actions_playbook_steps import MOVE_STEP_ORDER_DESCRIPTION, REVIEW_GATE_DESCRIPTION, REVIEW_GATE_PROPERTIES
 
 # F182 (night 6): what each run needs, declared the way a function signature is.
@@ -22,24 +23,9 @@ def register_playbooks_actions(registry: ActionRegistry) -> None:
 
     registry.register(ActionDefinition(
         name="platform_list_playbooks",
-        description=(
-            "List all playbooks (automated workflows) in the workspace with names, "
-            "triggers, status, and step counts. Use when the user asks about their "
-            "playbooks, workflows, or automations. For details of ONE playbook, "
-            "use platform_get_playbook instead."
-        ),
+        description=LIST_PLAYBOOKS_DESCRIPTION,
         category="playbooks",
-        parameters={
-            "type": "object",
-            "properties": {
-                "status_filter": {
-                    "type": "string",
-                    "enum": ["active", "inactive", "all"],
-                    "description": "Filter playbooks by status. Defaults to 'all'.",
-                },
-            },
-            "required": [],
-        },
+        parameters=LIST_PLAYBOOKS_PARAMETERS,  # PRD-299 W4: the filters the Playbook list routes take
         permission_level="read",
         tags=["playbooks", "workflows", "automations"],
         examples=[

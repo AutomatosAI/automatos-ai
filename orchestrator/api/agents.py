@@ -753,69 +753,6 @@ def list_agents(
         logger.error(f"Error listing agents: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
-def _get_org_chart_tool_counts(db: Session, agent_ids: List[int]) -> Dict[int, int]:
-    """Batch-load tool counts per agent."""
-    from core.models.composio_cache import AgentAppAssignment
-
-    tool_counts_rows = (
-        db.query(
-            AgentAppAssignment.agent_id,
-            func.count(AgentAppAssignment.id).label("cnt"),
-        )
-        .filter(AgentAppAssignment.agent_id.in_(agent_ids))
-        .group_by(AgentAppAssignment.agent_id)
-        .all()
-    )
-    return {row.agent_id: row.cnt for row in tool_counts_rows}
-
-
-def _get_org_chart_nodes(agents: List[Agent], tool_counts: Dict[int, int]) -> tuple:
-    """The org chart's nodes (one per agent) and edges (reports_to), an agent with no
-    parent placed under the system agent (CTO)."""
-    # Build lookup for direct_reports count
-    direct_reports_count: Dict[int, int] = {}
-    for a in agents:
-        if a.reports_to_id and a.reports_to_id in {ag.id for ag in agents}:
-            direct_reports_count[a.reports_to_id] = direct_reports_count.get(a.reports_to_id, 0) + 1
-
-    # Detect system/CTO agent for orphan assignment
-    system_agent = next(
-        (a for a in agents if a.is_system_agent),
-        None,
-    )
-
-    nodes = []
-    edges = []
-
-    for a in agents:
-        skill_names = [s.name for s in a.skills] if a.skills else []
-        model_id = (a.model_config or {}).get("model_id")
-
-        parent_id = a.reports_to_id
-        # If the agent has no explicit parent and isn't the system agent,
-        # assign it under the system agent (CTO).
-        if parent_id is None and system_agent and a.id != system_agent.id:
-            parent_id = system_agent.id
-
-        nodes.append({
-            "id": a.id,
-            "name": a.name,
-            "job_title": a.job_title,
-            "team": a.team,
-            "status": a.status or "active",
-            "model": model_id,
-            "skills": skill_names,
-            "tools_count": tool_counts.get(a.id, 0),
-            "reports_to_id": parent_id,
-            "direct_reports_count": direct_reports_count.get(a.id, 0),
-            "is_system_agent": a.is_system_agent or False,
-        })
-
-        if parent_id is not None:
-            edges.append({"from": parent_id, "to": a.id})
-    return nodes, edges
-
-
 @router.get("/org-chart")
 def get_org_chart(
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -825,44 +762,13 @@ def get_org_chart(
     Get agents organized as an org-chart hierarchy tree.
 
     Returns nodes (one per agent), edges (reports_to relationships),
-    and a distinct team list for grouping in the UI.
+    and a distinct team list for grouping in the UI. The chart is
+    ``services.agent_org_chart.org_chart``, the one platform_get_agent_org_chart reads.
     """
     try:
-        from core.team_access import list_teams
+        from services.agent_org_chart import org_chart
 
-        # Fetch active workspace agents — the workspace Auto (slug=auto-{ws_id})
-        # is included so the chart has a single root. Excludes the global
-        # Auto CTO defensively (slug=auto-cto is supposed to be workspace_id=NULL
-        # but stale data has leaked in the past — keep this filter even if
-        # the data is correct, so a future drift doesn't surface it again).
-        # NOTE: most workspace agents have slug=NULL, and `slug != 'auto-cto'`
-        # excludes NULLs in SQL three-valued logic. The OR clause keeps them in.
-        agents = (
-            db.query(Agent)
-            .filter(Agent.workspace_id == ctx.workspace_id)
-            .filter(Agent.status == "active")
-            .filter(or_(Agent.slug.is_(None), Agent.slug != "auto-cto"))
-            .all()
-        )
-
-        if not agents:
-            return {"success": True, "nodes": [], "edges": [], "teams": []}
-
-        agent_ids = [a.id for a in agents]
-        tool_counts = _get_org_chart_tool_counts(db, agent_ids)
-        nodes, edges = _get_org_chart_nodes(agents, tool_counts)
-
-        # PRD-158 S1: teams come from the Teams table (same source as /api/teams)
-        # so the org-chart and the team API never disagree.
-        teams = [t.name for t in list_teams(db, ctx.workspace_id)]
-
-        return {
-            "success": True,
-            "nodes": nodes,
-            "edges": edges,
-            "teams": teams,
-        }
-
+        return {"success": True, **org_chart(db, ctx.workspace_id)}
     except Exception as e:
         logger.error(f"Org chart query error: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

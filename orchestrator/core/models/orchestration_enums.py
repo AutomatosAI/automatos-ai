@@ -313,8 +313,10 @@ ALLOWED_RUN_TRANSITIONS: dict[RunState, frozenset[RunState]] = {
     RunState.PENDING: frozenset({RunState.PLANNING, RunState.CANCELLED}),
     RunState.PLANNING: frozenset({RunState.AWAITING_APPROVAL, RunState.RUNNING, RunState.FAILED, RunState.CANCELLED}),
     RunState.AWAITING_APPROVAL: frozenset({RunState.RUNNING, RunState.FAILED, RunState.CANCELLED}),
-    RunState.RUNNING: frozenset({RunState.PAUSED, RunState.REPLANNING, RunState.VERIFYING, RunState.FAILED, RunState.CANCELLED}),
-    RunState.PAUSED: frozenset({RunState.RUNNING, RunState.CANCELLED}),
+    # PRD-299 Wave 2: a plan a server key changes or has replanned waits for a person's approval again
+    RunState.RUNNING: frozenset({RunState.PAUSED, RunState.REPLANNING, RunState.VERIFYING, RunState.FAILED, RunState.CANCELLED,
+                                 RunState.AWAITING_APPROVAL}),
+    RunState.PAUSED: frozenset({RunState.RUNNING, RunState.CANCELLED, RunState.AWAITING_APPROVAL}),
     RunState.REPLANNING: frozenset({RunState.RUNNING, RunState.FAILED}),
     # F284 (night 8): a step the owner sends back opens a mission that finished (or stopped while
     # verifying) again, and it runs (services/mission_reopen); a cancelled one never does

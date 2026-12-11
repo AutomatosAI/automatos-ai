@@ -197,14 +197,30 @@ GENERIC_TOOL_FAILURE = (
 )
 
 
+# A refusal we wrote is short; a longer text is taken for an exception's. The executor's own refusals are
+# the exception to that: one names every parameter its action takes, which is long for a large action.
+LONGEST_REFUSAL_CHARS = 600
+
+
+def _the_executors_own(message: str) -> bool:
+    """Whether ``message`` is one of the executor's own refusals of a call (a parameter the action does
+    not take, a required one left out, an unknown action), read from how it starts."""
+    from modules.tools.execution.refused_calls import executor_reason
+
+    return executor_reason(message) is not None
+
+
 def _safe_error(raw: Any) -> str:
     """The failure text a session may read. Anything that looks like an internal
-    fault becomes one fixed sentence; the detail is already in the backend log."""
+    fault becomes one fixed sentence; the detail is already in the backend log.
+    The executor's own refusal of a call is read whole, whatever its length: it
+    tells the caller how to send the call again."""
     message = str(raw or "").strip()
     if not message:
         return "the tool did not succeed and gave no reason"
     low = message.lower()
-    if len(message) > 600 or any(sign.lower() in low for sign in _INTERNAL_ERROR_SIGNS):
+    too_long = len(message) > LONGEST_REFUSAL_CHARS and not _the_executors_own(message)
+    if too_long or any(sign.lower() in low for sign in _INTERNAL_ERROR_SIGNS):
         logger.warning("[session-tools] internal failure withheld from a session: %s", message[:400])
         return GENERIC_TOOL_FAILURE
     return message

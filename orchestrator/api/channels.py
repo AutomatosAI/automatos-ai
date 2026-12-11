@@ -711,46 +711,14 @@ def get_channel_analytics(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Return channel message stats for analytics dashboard (US-026)."""
-    from datetime import datetime, timedelta
-
-    ws_id = str(ctx.workspace_id)
-    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    """Return channel message stats for analytics dashboard (US-026): ``services.channel_stats``."""
+    from services.channel_stats import messages_by_platform, messages_today_by_source
 
     try:
-        # Messages by source from routing_decisions (normalize to lowercase)
-        by_source = db.execute(
-            text("""
-                SELECT LOWER(source) as source, COUNT(*) as count
-                FROM routing_decisions
-                WHERE workspace_id = :ws_id AND created_at >= :start
-                GROUP BY LOWER(source)
-            """),
-            {"ws_id": ws_id, "start": today_start},
-        ).fetchall()
-
-        # Total messages from channel connections (normalize platform to lowercase)
-        channel_stats = db.execute(
-            text("""
-                SELECT LOWER(platform) as platform, SUM(message_count) as total, MAX(last_activity_at) as last_activity
-                FROM channel_connections
-                WHERE workspace_id = :ws_id
-                GROUP BY LOWER(platform)
-            """),
-            {"ws_id": ws_id},
-        ).fetchall()
-
         return {
-            "today_by_source": {r.source: r.count for r in by_source} if by_source else {},
-            "channels": [
-                {
-                    "platform": r.platform,
-                    "total_messages": r.total or 0,
-                    "last_activity": r.last_activity.isoformat() if r.last_activity else None,
-                }
-                for r in channel_stats
-            ] if channel_stats else [],
+            "today_by_source": messages_today_by_source(db, ctx.workspace_id),
+            "channels": messages_by_platform(db, ctx.workspace_id),
         }
-    except Exception as e:
-        logger.error("Failed to get channel analytics: %s", e)
+    except Exception:  # noqa: BLE001 — logged; the dashboard draws empty counts, as before
+        logger.exception("Failed to get channel analytics")
         return {"today_by_source": {}, "channels": []}

@@ -27,6 +27,7 @@ from core.services.api_key_service import (
     ModuleKeyListRefused,
     ModuleKeyRevokeRefused,
 )
+from services.key_scope_choices import KeyScopeChoices, key_scope_choices
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -243,6 +244,16 @@ def list_api_keys(
 
     keys = ApiKeyService.list_api_keys(db=db, workspace_id=ctx.workspace_id)
     return [ApiKeyListItem(**k) for k in keys]
+
+
+@router.get("/scopes", response_model=KeyScopeChoices)
+def list_key_scope_choices(ctx: RequestContext = Depends(get_request_context_hybrid)) -> KeyScopeChoices:
+    """PRD-299 US-204: what the key screen offers a server key: its scopes by category, the actions each opens
+    over MCP, the "read everything" and "read and write" choices, and whether the MCP route is on. Called by
+    whoever may list the keys; built from core's own lists on every call (services/key_scope_choices.py)."""
+    if not ctx.workspace_id:
+        raise HTTPException(400, "Workspace context required")
+    return key_scope_choices()
 
 
 @router.delete("/{key_id}", response_model=RevokeResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])

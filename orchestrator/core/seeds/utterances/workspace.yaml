@@ -143,3 +143,85 @@ actions:
     source: authored
   - text: run down the skills i've got switched on
     source: authored
+  platform_get_readiness:
+  - text: is everything Auto needs set up?
+    source: example
+  - text: why are push notifications not working?
+    source: example
+  - text: check readiness again
+    source: example
+  - text: is Auto ready?
+    source: authored
+  - text: check readiness
+    source: authored
+  - text: what does Auto still need set up?
+    source: authored
+  - text: are push notifications working?
+    source: authored
+  - text: is web search set up?
+    source: authored
+  - text: is the model key configured?
+    source: authored
+  - text: why can't Auto search the web?
+    source: authored
+  - text: run the readiness check again
+    source: authored
+  - text: what's not ready in my workspace?
+    source: authored
+  - text: are embeddings set up?
+    source: authored
+  - text: check that the database is fine
+    source: authored
+  - text: is everything Auto relies on healthy?
+    source: authored
+  - text: show the readiness report
+    source: authored
+  - text: give me the readiness checks in Portuguese
+    source: authored
+  - text: anything missing before I start using Auto?
+    source: authored
+  - text: why is Auto not answering?
+    source: authored
+  - text: where do Auto's questions go?
+    source: authored
+  platform_list_workspace_widgets:
+  - text: which widgets have we installed?
+    source: example
+  - text: list our widgets
+    source: example
+  - text: what widgets does this workspace use?
+    source: example
+  - text: what widgets are installed?
+    source: authored
+  - text: show our installed widgets
+    source: authored
+  - text: which widgets do we actually use?
+    source: authored
+  - text: when was that widget last used?
+    source: authored
+  - text: how many times has each widget been used?
+    source: authored
+  - text: list widgets installed from the marketplace
+    source: authored
+  - text: newest installed widgets first
+    source: authored
+  - text: show the widgets I added to this workspace
+    source: authored
+  - text: which widget did we install most recently?
+    source: authored
+  - text: any widgets we installed but never used?
+    source: authored
+  - text: what widgets are in this workspace?
+    source: authored
+  - text: give me the widget list for the workspace
+    source: authored
+  - text: show widget installs with their use counts
+    source: authored
+  - text: list the first 20 installed widgets
+    source: authored
+  - text: what widgets did we add last month?
+    source: authored
+  - text: which widgets are in use here?
+    source: authored
+  - text: show installed widgets with last used dates
+    source: authored

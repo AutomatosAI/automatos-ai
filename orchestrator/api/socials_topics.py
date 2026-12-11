@@ -126,12 +126,7 @@ def update_social_plan_topic(
 ) -> Dict[str, Any]:
     plan = _plans_api().load_plan(db, ctx, plan_id)
     try:
-        topic = topics.get_topic(db, plan, topic_id)
-        fields = body.model_dump(exclude_unset=True)
-        pinned = fields.pop("pinned_on", topic.pinned_on)
-        topics.update_topic(db, plan, topic, fields)
-        if pinned != topic.pinned_on:
-            topics.pin(topic, pinned)
+        topic = topics.update_with_pin(db, plan, topic_id, body.model_dump(exclude_unset=True))
     except service.SocialsError as exc:
         db.rollback()
         _raise_for(exc)
@@ -157,9 +152,8 @@ def delete_social_plan_topic(
 ) -> Response:
     plan = _plans_api().load_plan(db, ctx, plan_id)
     try:
-        topic = topics.get_topic(db, plan, topic_id)
+        topics.delete_topic(db, plan, topic_id)
     except service.SocialsError as exc:
         _raise_for(exc)
-    db.delete(topic)
     db.commit()
     return Response(status_code=204)

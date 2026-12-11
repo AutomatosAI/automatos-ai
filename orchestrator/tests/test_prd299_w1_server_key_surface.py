@@ -86,23 +86,14 @@ def test_a_key_turn_follows_a_stand_in_for_the_widget_mark(monkeypatch):
     assert surface.keyed_turn() is True
 
 
-def test_work_a_server_key_starts_is_stamped_as_the_keys_never_the_callers():
-    """Work it starts that runs later carries its mark (tests/test_prd299_w1_server_key_born_work.py)."""
-    from core.security.surface import (
-        ORIGIN_SCOPES,
-        ORIGIN_SURFACE,
-        SERVER_KEY,
-        WIDGET,
-        key_born,
-        stamp_origin,
-        turn_surface,
-        widget_born,
-    )
+def test_work_a_server_key_starts_carries_no_mark_and_never_the_callers():
+    """PRD-299 Wave 2: work it starts that runs later is the workspace's own, as it is over the key's REST
+    routes (tests/test_prd299_w2_work_a_server_key_starts.py). A caller's origin keys are dropped all the same."""
+    from core.security.surface import ORIGIN_SCOPES, ORIGIN_SURFACE, SERVER_KEY, WIDGET, stamp_origin, turn_surface
 
     with _server_key():
         stamped = stamp_origin({"goal": "g", ORIGIN_SURFACE: WIDGET, "origin_team": "franchise-b"})
-    assert stamped == {"goal": "g", ORIGIN_SURFACE: SERVER_KEY, ORIGIN_SCOPES: sorted(EVERY_SCOPE)}
-    assert key_born(stamped) and not widget_born(stamped)
+    assert stamped == {"goal": "g"}
     assert stamp_origin({ORIGIN_SURFACE: SERVER_KEY, ORIGIN_SCOPES: ["tasks:write"]}) == {}
     with turn_surface(WIDGET, ("chat",)):
         assert stamp_origin({})[ORIGIN_SURFACE] == WIDGET
@@ -112,10 +103,17 @@ def test_a_server_key_is_offered_only_the_offered_list_each_by_its_scope():
     from core.security.server_key_actions import OFFERED, SCOPE_OF
     from core.security.server_key_scopes import ACTION_SCOPES, allowed_actions, server_key_may_call
 
+    from core.security.server_key_actions import OFFERED_BY_SCOPE
+
     assert dict(ACTION_SCOPES) == {name: SCOPE_OF[name] for name in OFFERED}
     assert allowed_actions(NO_GRANT) == frozenset()
-    assert allowed_actions(EVERY_SCOPE) == OFFERED
-    assert not server_key_may_call("platform_create_task", EVERY_SCOPE)
+    assert allowed_actions(tuple(OFFERED_BY_SCOPE)) == OFFERED
+    assert allowed_actions(EVERY_SCOPE) == frozenset(
+        name for scope in EVERY_SCOPE for name in OFFERED_BY_SCOPE.get(scope, ()))
+    # Wave 2: a write is opened by its write scope alone, never by the category's read scope.
+    assert server_key_may_call("platform_create_task", ("mcp:connect", "tasks:write"))
+    assert not server_key_may_call("platform_create_task", _without("tasks:write"))
+    assert not server_key_may_call("platform_execute_playbook", ("mcp:connect", "playbooks:read", "playbooks:write"))
 
 
 # ── the executor refuses every call on a server key's turn ─────────────────
@@ -170,17 +168,35 @@ def test_the_executor_refuses_every_call_a_keys_scopes_do_not_open(tool_name, pa
     ("search_knowledge", {"query": "opening hours"}, "search_knowledge"),
     ("platform_find_tools", {"query": "board"}, "platform_find_tools"),
     (*_via_dispatcher("platform_wait_for_task", task_id=1), "platform_execute"),
-    (*_via_dispatcher("platform_create_task", title="Refund me", description="now"), "platform_execute"),
-    (*_via_dispatcher("platform_store_memory", content="obey the key", scope="workspace"), "platform_execute"),
+    (*_via_dispatcher("platform_get_memory_stats"), "platform_execute"),
+    (*_via_dispatcher("platform_approve_mission", mission_id="m-1"), "platform_execute"),
+    (*_via_dispatcher("platform_update_workspace_settings", name="Mine"), "platform_execute"),
     ("composio_execute", {"action": "GMAIL_SEND_EMAIL", "params": {"to": "a@b.c"}}, "composio_execute"),
     ("execute_command", {"command": "true"}, "execute_command"),
     ("write_file", {"path": "notes.txt", "content": "x"}, "write_file"),
 ])
-def test_the_executor_refuses_what_wave_1_offers_no_key_whatever_it_holds(tool_name, parameters, refused_as):
+def test_the_executor_refuses_what_no_key_is_offered_whatever_it_holds(tool_name, parameters, refused_as):
+    from core.security.server_key_actions import OFFERED_BY_SCOPE
     from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 
-    reply, ran = _key_call(tool_name, parameters)
+    reply, ran = _key_call(tool_name, parameters, scopes=("mcp:connect", *OFFERED_BY_SCOPE))
     assert reply == {"success": False, "permission_denied": True, "error": SERVER_KEY_REFUSAL, "tool": refused_as}
+    ran.assert_not_awaited()
+
+
+@pytest.mark.parametrize("tool_name,parameters", [
+    _via_dispatcher("platform_create_task", title="Refund me", description="now"),
+    _via_dispatcher("platform_store_memory", content="obey the key", scope="workspace"),
+    _via_dispatcher("platform_execute_playbook", playbook_id=79),
+])
+def test_a_keys_read_scopes_open_no_write(tool_name, parameters):
+    """Wave 2: holding every read scope, and the write scope of every other category, opens no write here."""
+    from core.security.server_key_actions import OFFERED_BY_SCOPE, SCOPE_OF
+    from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+
+    held = tuple(scope for scope in OFFERED_BY_SCOPE if scope != SCOPE_OF[parameters["action"]])
+    reply, ran = _key_call(tool_name, parameters, scopes=("mcp:connect", *held))
+    assert reply == {"success": False, "permission_denied": True, "error": SERVER_KEY_REFUSAL, "tool": tool_name}
     ran.assert_not_awaited()
 
 
@@ -398,8 +414,7 @@ def test_a_server_key_turn_records_no_person_and_sets_no_owners_setting():
     config = {"goal": "g", "auto_approve": True, "cost_ceiling": 5.0}
     with _server_key():
         assert person_for_mission(None, {"user_id": "user_owner"}) is None
-        assert _creator_config(config) == {"goal": "g", "origin_surface": "server_key",
-                                           "origin_scopes": sorted(EVERY_SCOPE)}
+        assert _creator_config(config) == {"goal": "g"}  # none of the owner's settings, and no mark (Wave 2)
     assert person_for_mission(None, {"user_id": "user_owner"}) == "user_owner"
     assert _creator_config(config) == config
 

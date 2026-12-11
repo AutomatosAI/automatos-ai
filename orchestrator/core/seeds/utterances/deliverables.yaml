@@ -106,3 +106,42 @@ actions:
     source: authored
   - text: show me the audio files agents made
     source: authored
+  platform_delete_deliverable:
+  - text: delete that Deliverable
+    source: example
+  - text: remove the old draft from the Deliverables page
+    source: example
+  - text: delete Deliverable 31
+    source: authored
+  - text: remove that Deliverable
+    source: authored
+  - text: delete the old report
+    source: authored
+  - text: get rid of the draft invoice Deliverable
+    source: authored
+  - text: remove the proposal from the Deliverables page
+    source: authored
+  - text: delete the last Deliverable we made
+    source: authored
+  - text: take this Deliverable off the list
+    source: authored
+  - text: delete the duplicate PDF from Deliverables
+    source: authored
+  - text: remove the outdated spreadsheet Deliverable
+    source: authored
+  - text: please delete the signed letter Deliverable
+    source: authored
+  - text: clear the test Deliverable
+    source: authored
+  - text: I don't need that document anymore, delete the Deliverable
+    source: authored
+  - text: delete the Deliverable called Q2 Summary
+    source: authored
+  - text: remove Deliverable 12 for good
+    source: authored
+  - text: erase the old meeting notes Deliverable
+    source: authored
+  - text: trash that Deliverable
+    source: authored
+  - text: delete it from the Deliverables page
+    source: authored

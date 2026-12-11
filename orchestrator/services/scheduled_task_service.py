@@ -25,9 +25,11 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core.security.room_turn import in_a_later_room_run
+from core.security.surface import as_the_workspaces_own
 from services.schedule_util import next_run as _util_next_run
 from services.scheduled_task_steps import (  # noqa: F401 — DELIVER_* and DELIVERY_MODES are imported from here
-    DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, RUN_FAILED, count_the_run, one_shot_time,
+    DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, RUN_FAILED, count_the_run,
+    made_by_a_key, one_shot_time,
     request_error, schedule_error, scheduled_message, skipped_for_credits, skipped_while_paused, tell_the_chat,
     ticket_for,
 )
@@ -171,8 +173,7 @@ class ScheduledTaskService:
             created_by_user_id=created_by_user_id,
         )
 
-        # Register with APScheduler
-        self._register_with_scheduler(task_id, task_type, schedule, target_agent_id)
+        self._register_as_the_workspaces_own(task_id, task_type, schedule, target_agent_id)
 
         target_name = names.get(target_agent_id)
         logger.info(
@@ -202,6 +203,13 @@ class ScheduledTaskService:
             "next_run_at": next_run_at.isoformat() if next_run_at else None,
             "message": message,
         }
+
+    def _register_as_the_workspaces_own(self, task_id: int, task_type: str, schedule: str,
+                                        target_agent_id: Optional[int]) -> None:
+        """Register the task with the scheduler. PRD-299: on a server key's turn the timer, and every fire on it,
+        carry no key's mark (``as_the_workspaces_own``); on any other turn it registers as before."""
+        with as_the_workspaces_own():
+            self._register_with_scheduler(task_id, task_type, schedule, target_agent_id)
 
     def _refusal(
         self, task_type: str, deliver_as: str, created_by_agent_id: Optional[int], created_by_user_id: Optional[str],
@@ -393,7 +401,8 @@ class ScheduledTaskService:
 
     def _reschedule(self, task_id: int, new_status: str) -> None:
         """The scheduler follows the task's status: a cancelled or paused task's job
-        is removed, an active one's is registered again."""
+        is removed, an active one's is registered again, as the workspace's own
+        (PRD-299 wave 4: a resume on a server key's turn registers no key's mark)."""
         job_id = f"scheduled_task_{task_id}"
         try:
             from apscheduler.jobstores.base import JobLookupError
@@ -415,7 +424,7 @@ class ScheduledTaskService:
                     {"id": task_id},
                 ).fetchone()
                 if task:
-                    self._register_with_scheduler(
+                    self._register_as_the_workspaces_own(
                         task.id, task.task_type, task.schedule, task.target_agent_id,
                     )
         except Exception as e:
@@ -526,7 +535,7 @@ class ScheduledTaskService:
         ticket = ticket_for(task, task_id)
         db.add(ticket)
         db.flush()  # the id the consent and the notice carry
-        if created_by_user_id:
+        if created_by_user_id and not made_by_a_key(created_by_user_id):  # PRD-299: a key is no operator
             consent_for_created_ticket(
                 db, workspace_id=task.workspace_id, task=ticket,
                 actor=actor_from_user_id(created_by_user_id), why=WHY_SCHEDULED_AND_ASSIGNED, commit=False,

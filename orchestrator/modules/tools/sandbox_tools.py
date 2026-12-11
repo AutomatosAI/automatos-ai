@@ -5,7 +5,7 @@ Exposes five first-class agent tools:
 - ``sandbox_sync_repo`` (``read``)
 - ``sandbox_exec`` (``external_write``, requires confirmation; argv list only)
 - ``sandbox_read_artifacts`` (``read``)
-- ``sandbox_destroy`` (``internal_write``, no confirmation)
+- ``sandbox_destroy`` (``internal_write``, no confirmation; an agent ends only its own session)
 
 Never returns raw ``gtok_*`` Git Proxy tokens to the LLM. Every untrusted sandbox stdout,
 stderr, or artifact payload is marked with ``EXTERNAL_SOURCE_KEY`` and fenced via
@@ -44,6 +44,8 @@ logger = logging.getLogger(__name__)
 Execute = Callable[..., Awaitable[Dict[str, Any]]]
 
 MAX_TOOL_ARTIFACT_CHARS = 32_768
+NO_OWNER = ""  # a list's owner filter that matches no session
+SANDBOXES_OFF = "Coding sandboxes are disabled in this edition configuration."
 
 SANDBOX_TOOL_NAMES = frozenset({
     "sandbox_create",
@@ -370,6 +372,17 @@ async def _op_read_artifacts(
     }
 
 
+def _listed_for() -> Optional[str]:
+    """Whose sessions a list returns: on a server key's turn (PRD-299) only those the key's own create
+    recorded (``user_id`` is the key's principal, as its exec, read, sync and destroy require; a turn with
+    no principal matches no row); on every other turn None, every session of the workspace as before."""
+    from core.security.surface import server_key_principal, server_key_turn
+
+    if not server_key_turn():
+        return None
+    return server_key_principal() or NO_OWNER
+
+
 def _op_list(
     manager: SandboxManager, db: Any, params: Mapping[str, Any], *, workspace_id: Any,
 ) -> Dict[str, Any]:
@@ -379,6 +392,7 @@ def _op_list(
         task_id=params.get("task_id"),
         include_inactive=bool(params.get("include_inactive", False)),
         limit=int(params.get("limit") or 25),
+        user_id=_listed_for(),
     )
     return {
         "success": True,
@@ -424,7 +438,7 @@ async def _dispatch_sandbox_op(
     if tool_name == "sandbox_read_artifacts":
         return await _op_read_artifacts(manager, db, params, workspace_id=workspace_id, agent_id=agent_id)
     destroyed = await manager.destroy_session(
-        db, workspace_id=workspace_id, session_id=str(params.get("session_id") or ""),
+        db, workspace_id=workspace_id, session_id=str(params.get("session_id") or ""), agent_id=agent_id,
     )
     return {"success": True, "tool": tool_name, "data": {"destroyed": destroyed}}
 
@@ -514,6 +528,17 @@ def _attach_sandbox_approval_card(
     )
 
 
+def _edition_refusal(tool_name: str) -> Optional[Dict[str, Any]]:
+    if editions.current().allows_coding_sandboxes:
+        return None
+    return {
+        "success": False,
+        "tool": tool_name,
+        "error_code": "sandbox_disabled_in_edition",
+        "error": SANDBOXES_OFF,
+    }
+
+
 def _check_sandbox_gates(
     executor: Any,
     action_def: ActionDefinition,
@@ -522,13 +547,9 @@ def _check_sandbox_gates(
     call: Mapping[str, Any],
     trace: str,
 ) -> Optional[Dict[str, Any]]:
-    if not editions.current().allows_coding_sandboxes:
-        return {
-            "success": False,
-            "tool": tool_name,
-            "error_code": "sandbox_disabled_in_edition",
-            "error": "Coding sandboxes are disabled in this edition configuration.",
-        }
+    off = _edition_refusal(tool_name)
+    if off is not None:
+        return off
     ws_id = call.get("workspace_id")
     caller_ctx = call.get("caller_context")
     with scoped_action_definition(action_def):
@@ -559,6 +580,46 @@ def _check_sandbox_gates(
         )
 
 
+async def _sandbox_gates(
+    executor: Any,
+    action_def: ActionDefinition,
+    tool_name: str,
+    parameters: Dict[str, Any],
+    call: Mapping[str, Any],
+    trace: str,
+) -> Optional[Dict[str, Any]]:
+    """The gates a sandbox call clears: None when it may run, else its answer. On a server key's turn (PRD-299
+    section 5.5), after the edition and the key's scopes, every call waits for a person at the platform's own
+    gate (``sandbox_key_gate``); every other turn clears this lane's gates as before."""
+    from core.security.surface import server_key_turn
+
+    if not server_key_turn():
+        return _check_sandbox_gates(executor, action_def, tool_name, parameters, call, trace)
+    off = _edition_refusal(tool_name)
+    if off is not None:
+        return off
+    with scoped_action_definition(action_def):
+        refused = executor._widget_gate(tool_name, parameters, trace)
+    if refused is not None:
+        return refused
+    from modules.tools.execution.sandbox_key_gate import cleared_for_the_key
+
+    return await cleared_for_the_key(
+        executor.db, call.get("workspace_id"), tool_name, parameters, call.get("caller_context"),
+    )
+
+
+def _recorded_for(caller_ctx: Mapping[str, Any]) -> Optional[str]:
+    """Who a session the call makes is recorded for: the person driving the call; on a server key's turn
+    (PRD-299), whose call has no person, the key's principal (``sdk:<id>``), server-set."""
+    from core.security.surface import server_key_principal, server_key_turn
+
+    if server_key_turn():
+        return server_key_principal()
+    user_id = caller_ctx.get("driving_user_id") or caller_ctx.get("user_id")
+    return str(user_id) if user_id is not None else None
+
+
 async def _run_gated_sandbox_tool(
     executor: Any,
     tool_name: str,
@@ -568,19 +629,19 @@ async def _run_gated_sandbox_tool(
     action_def = _ACTION_SPECS[tool_name]
     parameters = call.get("parameters") if isinstance(call.get("parameters"), dict) else {}
     caller_ctx = call.get("caller_context") if isinstance(call.get("caller_context"), Mapping) else {}
-    user_id = caller_ctx.get("driving_user_id") or caller_ctx.get("user_id")
+    user_id = _recorded_for(caller_ctx)
     trace = call.get("trace_id") or "no-trace"
     started = time.monotonic()
     result: Dict[str, Any] = {"success": False, "error": "Sandbox tool did not run.", "tool": tool_name}
     try:
-        blocked = _check_sandbox_gates(executor, action_def, tool_name, parameters, call, trace)
+        blocked = await _sandbox_gates(executor, action_def, tool_name, parameters, call, trace)
         if blocked is not None:
             result = blocked
             return result
         result = await _dispatch_sandbox_op(
             manager or SandboxManager(), executor.db, tool_name, parameters,
             workspace_id=call.get("workspace_id"), agent_id=call.get("agent_id"),
-            user_id=str(user_id) if user_id is not None else None,
+            user_id=user_id,
         )
         return result
     except (SandboxPolicyError, SandboxPathError, SandboxError, ValueError) as exc:
@@ -642,6 +703,7 @@ def runs_sandbox_tools(execute: Execute) -> Execute:
 
 __all__ = [
     "MAX_TOOL_ARTIFACT_CHARS",
+    "SANDBOXES_OFF",
     "SANDBOX_TOOL_NAMES",
     "register_sandbox_actions",
     "runs_sandbox_tools",

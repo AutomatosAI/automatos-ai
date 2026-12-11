@@ -60,28 +60,6 @@ class EnableSkillBody(BaseModel):
     skill_id: int = Field(..., description="ID of the marketplace skill to enable")
 
 
-class WorkspaceSkillOut(BaseModel):
-    skill_id: int
-    name: str
-    description: Optional[str] = None
-    category: Optional[str] = None
-    skill_version: Optional[str] = None
-    tags: Optional[List[str]] = None
-    estimated_tokens: int = 0
-    skill_source: Optional[str] = None
-    enabled_at: Optional[str] = None
-    # Origin: 'marketplace' = enabled via junction (read-only original),
-    # 'workspace' = workspace-owned (forked or user-created, editable).
-    origin: str = "marketplace"
-    # If origin='workspace' and this skill was forked, the marketplace id it came from.
-    forked_from_skill_id: Optional[int] = None
-    # Number of agents in this workspace that have this skill assigned.
-    assigned_agent_count: int = 0
-
-    class Config:
-        from_attributes = True
-
-
 class ScannerFinding(BaseModel):
     """A single security finding surfaced to the UI."""
     type: str
@@ -125,103 +103,6 @@ class MarketplaceSkillOut(BaseModel):
         from_attributes = True
 
 
-def _list_workspace_skills_assignment_counts(db: Session, workspace_id: UUID) -> Dict[int, int]:
-    """Agents in this workspace that each skill is assigned to, by skill_id."""
-    from sqlalchemy import func
-    from core.models.core import Agent, agent_skills as agent_skills_table
-
-    workspace_agent_ids_subq = (
-        db.query(Agent.id)
-        .filter(Agent.workspace_id == workspace_id)
-        .subquery()
-    )
-    assignment_rows = (
-        db.query(agent_skills_table.c.skill_id, func.count().label("agent_count"))
-        .filter(agent_skills_table.c.agent_id.in_(workspace_agent_ids_subq))
-        .group_by(agent_skills_table.c.skill_id)
-        .all()
-    )
-    assigned_count_by_skill: Dict[int, int] = {row.skill_id: row.agent_count for row in assignment_rows}
-    return assigned_count_by_skill
-
-
-def _list_workspace_skills_owned(
-    db: Session, workspace_id: UUID, assigned_count_by_skill: Dict[int, int]
-):
-    """Workspace-owned skills (forked or user-created): (items, seen_skill_ids)."""
-    from core.models.core import Skill
-
-    items: List[WorkspaceSkillOut] = []
-    seen_skill_ids: set[int] = set()
-    owned_skills = (
-        db.query(Skill)
-        .filter(
-            Skill.workspace_id == workspace_id,
-            Skill.is_active == True,
-        )
-        .order_by(Skill.name)
-        .all()
-    )
-    for skill in owned_skills:
-        tokens = (len(skill.prompt_template) // 4) if skill.prompt_template else 0
-        metadata = skill.skill_metadata if isinstance(skill.skill_metadata, dict) else {}
-        items.append(WorkspaceSkillOut(
-            skill_id=skill.id,
-            name=skill.name,
-            description=skill.description,
-            category=skill.category,
-            skill_version=skill.skill_version,
-            tags=skill.tags,
-            estimated_tokens=tokens,
-            skill_source=skill.skill_source,
-            enabled_at=skill.created_at.isoformat() if skill.created_at else None,
-            origin="workspace",
-            forked_from_skill_id=metadata.get("forked_from_skill_id"),
-            assigned_agent_count=assigned_count_by_skill.get(skill.id, 0),
-        ))
-        seen_skill_ids.add(skill.id)
-    return items, seen_skill_ids
-
-
-def _list_workspace_skills_marketplace(
-    db: Session,
-    workspace_id: UUID,
-    items: List[WorkspaceSkillOut],
-    seen_skill_ids: set,
-    assigned_count_by_skill: Dict[int, int],
-) -> None:
-    """Append the marketplace skills enabled for the workspace to ``items``."""
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
-
-    forked_origin_ids = {
-        i.forked_from_skill_id for i in items if i.forked_from_skill_id is not None
-    }
-    rows = (
-        db.query(WorkspaceEnabledSkill, Skill)
-        .join(Skill, Skill.id == WorkspaceEnabledSkill.skill_id)
-        .filter(WorkspaceEnabledSkill.workspace_id == workspace_id)
-        .all()
-    )
-    for wes, skill in rows:
-        if skill.id in seen_skill_ids or skill.id in forked_origin_ids:
-            continue
-        tokens = (len(skill.prompt_template) // 4) if skill.prompt_template else 0
-        items.append(WorkspaceSkillOut(
-            skill_id=skill.id,
-            name=skill.name,
-            description=skill.description,
-            category=skill.category,
-            skill_version=skill.skill_version,
-            tags=skill.tags,
-            estimated_tokens=tokens,
-            skill_source=skill.skill_source,
-            enabled_at=wes.enabled_at.isoformat() if wes.enabled_at else None,
-            origin="marketplace",
-            assigned_agent_count=assigned_count_by_skill.get(skill.id, 0),
-        ))
-
-
 # ===================================================================
 # Endpoints
 # ===================================================================
@@ -240,34 +121,12 @@ def list_workspace_skills(
     _assert_workspace_access(ctx, workspace_id)
 
     try:
-        from core.models.core import Skill
+        # The list platform_list_workspace_skills reads too (services.workspace_skill_listing): the
+        # assignment counts per skill, the owned skills, the switched-on Marketplace skills a fork does not
+        # shadow, and the Marketplace's size, so the UI renders "Marketplace (Enabled) X of Y".
+        from services.workspace_skill_listing import workspace_skills
 
-        # Pre-compute assignment counts per skill_id, scoped to agents in this workspace,
-        # so the "assigned / unassigned" filter and the remove-when-unused affordance
-        # don't need an N+1 round trip from the UI.
-        assigned_count_by_skill = _list_workspace_skills_assignment_counts(db, workspace_id)
-
-        # Workspace-owned skills (forked or user-created)
-        items, seen_skill_ids = _list_workspace_skills_owned(db, workspace_id, assigned_count_by_skill)
-
-        # Marketplace skills enabled via junction (skip any already shadowed by a fork
-        # that points back at the same marketplace id — see PATCH/fork below)
-        _list_workspace_skills_marketplace(db, workspace_id, items, seen_skill_ids, assigned_count_by_skill)
-
-        # Marketplace catalogue size — total active skills with workspace_id IS NULL.
-        # Shipped so the UI can render "Marketplace (Enabled) X of Y" instead of
-        # the misleading bare count that suggests the workspace's enabled set IS
-        # the catalogue.
-        marketplace_total = (
-            db.query(Skill)
-            .filter(Skill.workspace_id.is_(None), Skill.is_active == True)
-            .count()
-        )
-
-        return {
-            "items": [item.model_dump() for item in items],
-            "marketplace_total": marketplace_total,
-        }
+        return workspace_skills(db, workspace_id)
 
     except HTTPException:
         raise
@@ -436,46 +295,13 @@ def disable_skill(
     _assert_workspace_access(ctx, workspace_id)
 
     try:
-        from core.models.core import Agent, agent_skills as agent_skills_table
-        from core.models.marketplace_plugins import WorkspaceEnabledSkill
+        # The switch platform_uninstall_skill turns off too (services.workspace_skill_switch).
+        from services.workspace_skill_switch import disable_skill as switch_off
 
-        junction = db.query(WorkspaceEnabledSkill).filter(
-            WorkspaceEnabledSkill.workspace_id == workspace_id,
-            WorkspaceEnabledSkill.skill_id == skill_id,
-        ).first()
-
-        if not junction:
+        switched_off = switch_off(db, workspace_id, skill_id)
+        if switched_off is None:
             raise HTTPException(status_code=404, detail="Skill is not enabled for this workspace")
-
-        # Remove agent assignments for this skill from agents in this workspace
-        workspace_agent_ids = [
-            a.id for a in db.query(Agent.id).filter(
-                Agent.workspace_id == workspace_id,
-            ).all()
-        ]
-
-        removed_agent_count = 0
-        if workspace_agent_ids:
-            from sqlalchemy import and_, delete
-            stmt = delete(agent_skills_table).where(
-                and_(
-                    agent_skills_table.c.agent_id.in_(workspace_agent_ids),
-                    agent_skills_table.c.skill_id == skill_id,
-                )
-            )
-            result = db.execute(stmt)
-            removed_agent_count = result.rowcount
-
-        db.delete(junction)
-        db.commit()
-
-        return {
-            "success": True,
-            "message": "Skill disabled for workspace",
-            "skill_id": skill_id,
-            "workspace_id": str(workspace_id),
-            "agents_unassigned": removed_agent_count,
-        }
+        return {"success": True, "message": "Skill disabled for workspace", **switched_off}
 
     except HTTPException:
         raise

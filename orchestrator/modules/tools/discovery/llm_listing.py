@@ -9,7 +9,9 @@ on the workspace's list; under the install lock, the lock's models. It never rea
 The answer is bounded: at most ``LISTED_MAX`` models, ``LISTED_DEFAULT`` when no limit is asked, and it
 says how many more there are. Asked what a key would add, or when nothing is callable, it also lists the
 providers a key would open and how many models each would add (none under the lock, which leaves no key to
-add).
+add). Asked for the limit (``show_limit``), it also gives the owner's limit as it stands (``model_limit``):
+whether it is on, every model on the list, callable or not, and the workspace's default with whether the list
+holds it.
 """
 from __future__ import annotations
 
@@ -187,8 +189,17 @@ def list_llms(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[st
         closed = closed_providers(db, workspace_id, read)
         if closed is not None:
             answer["providers_a_key_would_open"] = closed
-    return answer
+    return with_the_limit(db, workspace_id, answer) if params.get("show_limit") is True else answer
+
+
+def with_the_limit(db: Session, workspace_id: Any, answer: Dict[str, Any]) -> Dict[str, Any]:
+    """``answer`` with the owner's limit as it stands (``services.model_limit_view``: the switch, the list as
+    stored, callable or not, and the workspace's default), as ``GET /api/models/limit/models`` gives it less
+    whether the caller may change it. A new dict."""
+    from services.model_limit_view import limit_view
+
+    return {**answer, "model_limit": limit_view(db, workspace_id)}
 
 
 __all__ = ["LISTED_DEFAULT", "LISTED_MAX", "WHO_PAYS_WORDS", "asked_filters", "bounded_limit",
-           "closed_providers", "list_llms", "model_line"]
+           "closed_providers", "list_llms", "model_line", "with_the_limit"]

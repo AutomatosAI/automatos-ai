@@ -11,13 +11,14 @@ always comes from the executor context, never the params.
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from channels.facts import clean_error, credential_set_values
+from modules.tools.discovery.channels_key_view import channels_as_seen
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +47,26 @@ def _row_dict(r, effective_status: str) -> Dict[str, Any]:
     }
 
 
+def _today_counts(db: Session, workspace_id: UUID) -> Optional[Dict[str, int]]:
+    """Today's message counts by source (``services.channel_stats``); None when they cannot be read (logged),
+    so the channel list still answers and the gap reads as unknown, never as no messages. The read runs inside
+    a savepoint: a statement that fails ends there, so the session still serves whatever uses it next and the
+    turn's own unsaved work stays."""
+    from services.channel_stats import messages_today_by_source
+
+    try:
+        with db.begin_nested():
+            return messages_today_by_source(db, workspace_id)
+    except Exception:  # noqa: BLE001 — logged; the counts read as unknown (None)
+        logger.exception("[channels] today's message counts could not be read for workspace %s", workspace_id)
+        return None
+
+
+@channels_as_seen  # PRD-299: a server key reads no stored failure text (channels_key_view)
 async def list_channels(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List the workspace's channel connections, reconciled against live adapter state.
+    """List the workspace's channel connections, reconciled against live adapter state, and today's
+    message counts by source (``services.channel_stats``, as ``GET /api/channels/analytics`` gives them;
+    None when they cannot be read).
 
     A channel's webhook address is not part of the answer: the Channels screen shows it to the
     workspace's owners and admins (``api.channels.list_channels``).
@@ -78,7 +97,8 @@ async def list_channels(db: Session, workspace_id: UUID, params: Dict[str, Any])
                 effective_status = "active"
             channels.append(_row_dict(r, effective_status))
 
-        return {"success": True, "channels": channels, "count": len(channels)}
+        today = _today_counts(db, workspace_id)
+        return {"success": True, "channels": channels, "count": len(channels), "today_by_source": today}
     except Exception as exc:
         logger.error("[channels] list_channels failed: %s", exc, exc_info=True)
         return {"success": False, "error": CHANNELS_NOT_READ}

@@ -76,6 +76,13 @@ def _list_parameters() -> dict:
                 "type": "integer",
                 "description": "Max results (default 20, max 50).",
             },
+            "with_counts": {
+                "type": "boolean",
+                "description": (
+                    "true = also answer counts over every Deliverable of the workspace (default false): "
+                    "the total, by type, by agent, and the clean-render rate of rendered documents."
+                ),
+            },
         },
         "required": [],
     }
@@ -90,7 +97,8 @@ def _register_list_deliverables(registry: ActionRegistry) -> None:
             "Filter by type, source, the producing agent, or a mission/task "
             "source_id. Pass mine=true to list your own outputs. Use this to "
             "answer 'what have you produced?', to find a mission's outputs, "
-            "or to locate an earlier report/document."
+            "or to locate an earlier report/document. with_counts=true adds the "
+            "workspace's counts by type and by agent."
         ),
         category="deliverables",
         parameters=_list_parameters(),

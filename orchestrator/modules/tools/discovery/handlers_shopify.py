@@ -28,9 +28,13 @@ from sqlalchemy.orm import Session
 
 # Bound at module level so it is unit-patchable and the dependency is explicit.
 from api.shopify import _product_sync_impl
+from modules.tools.discovery.shopify_key_view import (
+    CATALOG, ORDERS, ORDERS_STATUS_UNAVAILABLE, SYNCS, failure_as_seen, sync_state_as_seen,
+)
 
 logger = logging.getLogger(__name__)
 
+SYNC_NOT_KNOWN = "sync is 'catalog' or 'orders'."
 # What an unexpected failure answers: its detail goes to the log, never to the caller.
 SYNC_NOT_RUN = "The catalogue sync could not be run. Check that Shopify is connected, then try again."
 SYNC_STATUS_NOT_READ = "The catalogue sync status could not be read. Try again in a moment."
@@ -70,21 +74,25 @@ async def shopify_sync_catalog(
 async def shopify_sync_status(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
-    """Report catalog-graph freshness: last sync status, timestamp, counts.
+    """Report a sync's freshness: last sync status, timestamp, counts.
 
-    Reads the ``product_sync`` block written by ``_product_sync_impl`` onto
-    ``workspace.settings``. Returns ``never_synced`` (not an error) when the
-    workspace has never run a sync.
+    Reads the block the sync stores on ``workspace.settings``
+    (``services.shopify_sync_state``, as the status routes do): ``product_sync``
+    for the catalog (``sync`` left out or ``catalog``), ``orders_sync`` for the
+    orders (``sync`` = ``orders``). Returns ``never_synced`` (not an error)
+    when the workspace has never run that sync.
     """
+    from services.shopify_sync_state import ORDERS_SYNC, PRODUCT_SYNC, stored_sync_state
+
+    sync = (params or {}).get("sync") or CATALOG
+    if sync not in SYNCS:
+        return {"success": False, "error": SYNC_NOT_KNOWN}
     try:
-        from core.models.workspaces import Workspace
-
-        ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
-        if ws is None:
+        state = stored_sync_state(db, workspace_id, ORDERS_SYNC if sync == ORDERS else PRODUCT_SYNC)
+        if state is None:
             return {"success": False, "error": "Workspace not found"}
-
-        state = (ws.settings or {}).get("product_sync") or {"status": "never_synced"}
-        return {"success": True, **state}
+        return {"success": True, **sync_state_as_seen(state, sync)}  # PRD-299: a key reads status, counts, times
     except Exception as e:  # noqa: BLE001
         logger.error("[shopify] shopify_sync_status failed: %s", e, exc_info=True)
-        return {"success": False, "error": SYNC_STATUS_NOT_READ}
+        said = SYNC_STATUS_NOT_READ if sync == CATALOG else ORDERS_STATUS_UNAVAILABLE
+        return {"success": False, "error": failure_as_seen(said, sync)}  # a key reads its own sentence

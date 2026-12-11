@@ -43,7 +43,7 @@ def usage(db_session, seed_workspace):
     ws = UUID(seed_workspace())
 
     def call(model, tier, provider, cost, agent_id):
-        return LLMUsage(workspace_id=ws, model_id=model, provider=provider, tier=tier, agent_id=agent_id,
+        return LLMUsage(workspace_id=ws, model_id=model, provider=provider, tier=tier, agent_id=agent_id, request_type="chat",
                         input_tokens=1000, output_tokens=100, total_tokens=1100, input_cost=cost * 0.8,
                         output_cost=cost * 0.2, total_cost=cost, status="success", created_at=datetime.utcnow())
 

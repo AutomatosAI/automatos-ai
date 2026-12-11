@@ -3,7 +3,8 @@
 /**
  * PRD-293 US-409 — one key in the list: its name, type and state; its prefix (never its value), when it was made
  * and last used; its scopes; for a server key, how many models its requests may name, with "Edit allowed models"
- * (PRD-287 US-408); and Revoke while it is active. A reader sees the same facts and no control.
+ * (PRD-287 US-408); for a server key in use, what an AI client may call with it over MCP, on request (PRD-299
+ * US-204); and Revoke while it is active. A reader sees the same facts and no control that changes anything.
  */
 import { Pencil } from "lucide-react";
 
@@ -15,6 +16,7 @@ import {
   MODELS_LABEL, PUBLIC_KEY, SCOPES_LABEL, SCOPES_NAMED_WHEN_MORE, SCOPES_SHOWN, SERVER_KEY,
   lastUsedLine, madeLine, moreScopes,
 } from "./copy";
+import { KeyMcpActions } from "./key-mcp-actions";
 import { EDIT_KEY_MODELS, keyModelsText } from "./key-models-copy";
 import { RevokeKeyButton } from "./revoke-key-button";
 
@@ -97,6 +99,7 @@ export function KeyRow({ apiKey: key, readOnly, onEditModels, onRevoked }: KeyRo
         </p>
         <ScopeChips permissions={key.permissions} />
         <KeyModels apiKey={key} onEditModels={readOnly ? undefined : onEditModels} />
+        {key.key_type === "server" && key.is_active && <KeyMcpActions apiKey={key} />}
       </div>
       {!readOnly && key.is_active && <RevokeKeyButton apiKey={key} onRevoked={onRevoked} />}
     </div>

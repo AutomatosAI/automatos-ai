@@ -190,3 +190,42 @@ actions:
     source: authored
   - text: drop bob down to viewer
     source: authored
+  platform_list_teams:
+  - text: "which teams do we have?"
+    source: example
+  - text: "list the teams"
+    source: example
+  - text: "show the teams"
+    source: authored
+  - text: "what teams exist in this workspace?"
+    source: authored
+  - text: "list all teams"
+    source: authored
+  - text: "which teams are agents grouped into?"
+    source: authored
+  - text: "show me our teams and their ids"
+    source: authored
+  - text: "teams please"
+    source: authored
+  - text: "how many teams do we have?"
+    source: authored
+  - text: "what are the team names?"
+    source: authored
+  - text: "which team can I assign this agent to?"
+    source: authored
+  - text: "display the workspace's teams"
+    source: authored
+  - text: "give me the team list"
+    source: authored
+  - text: "I need a team id, list the teams"
+    source: authored
+  - text: "what teams do documents belong to?"
+    source: authored
+  - text: "list the teams before I pick one"
+    source: authored
+  - text: "tell me which teams are set up"
+    source: authored
+  - text: "show the canonical names of the teams"
+    source: authored
+  - text: "are there any teams yet?"
+    source: authored

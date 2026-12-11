@@ -11,6 +11,10 @@ from modules.tools.discovery.agent_refs import resolve_active_agent, takes_the_a
 from modules.tools.discovery.board_task_numbers import numbers_its_tickets
 from modules.tools.discovery.brief_sends import REVIEW_MODE, reviewed_by_a_person, says_it_is_reviewed
 from modules.tools.discovery.room_schedules import cancelled_in_its_room, room_schedule_payload, scheduled_in_its_room
+from modules.tools.discovery.schedule_key_view import (
+    name_filter_refused, schedule_as_a_key_reads_it, tasks_as_a_key_reads_them,
+)
+from modules.tools.discovery.scheduling_key_writes import a_keys_cancel, a_keys_schedule, the_keys_mark
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +52,7 @@ def answer_table(columns: List[Any], rows: List[Dict[str, Any]], row_count: int)
     return table_text
 
 
+@a_keys_schedule  # PRD-299 wave 3: a server key's call meets its rule first, and is made by the key
 @takes_the_agent_id(TARGET_NAME)  # P256-FIX-RVW-23: agent_id beside the name; an id wins
 @scheduled_in_its_room  # PRD-289 §5.11: in a room's live turn, set only as the room allows
 async def schedule_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -65,9 +70,10 @@ async def schedule_task(db: Session, workspace_id: UUID, params: Dict[str, Any])
     if not task_type or not description or not schedule:
         return {"success": False, "error": "task_type, description, and schedule are required"}
 
-    # Resolve calling agent
+    # Resolve calling agent; a server key's task is made by the key (PRD-299, scheduling_key_writes)
     created_by_agent_id = params.get("_agent_id")
-    if not created_by_agent_id:
+    made_by_a_key = the_keys_mark()
+    if not created_by_agent_id and not made_by_a_key:
         return {"success": False, "error": "Could not determine calling agent"}
 
     deliver_as = params.get("deliver_as") or DELIVER_CHAT
@@ -103,7 +109,7 @@ async def schedule_task(db: Session, workspace_id: UUID, params: Dict[str, Any])
         # The driving human behind a chat tool call (server-injected, PRD-234):
         # on the local edition their scheduling IS the consent when the ticket is
         # filed and assigned at fire time. Autonomous runs thread none.
-        created_by_user_id=params.get("_user_id"),
+        created_by_user_id=made_by_a_key or params.get("_user_id"),
     )
     return _said_reviewed(result, payload, held)
 
@@ -144,6 +150,10 @@ async def list_scheduled_tasks(db: Session, workspace_id: UUID, params: Dict[str
     """List scheduled tasks for the workspace."""
     from services.scheduled_task_service import ScheduledTaskService
 
+    refused = name_filter_refused(params)  # PRD-299 US-301: a key names agents only with agents:read
+    if refused:
+        return refused
+
     # Resolve optional agent_name to agent_id
     agent_id = None
     agent_name = params.get("agent_name")
@@ -158,12 +168,14 @@ async def list_scheduled_tasks(db: Session, workspace_id: UUID, params: Dict[str
         agent_id = agent.id
 
     svc = ScheduledTaskService(db, workspace_id)
-    return await svc.list_tasks(
+    listed = await svc.list_tasks(
         agent_id=agent_id,
         status=params.get("status"),
     )
+    return tasks_as_a_key_reads_them(listed)  # PRD-299 US-301: no creator, no stored error text, for a key
 
 
+@a_keys_cancel  # PRD-299 wave 3: a server key cancels only a live task of its workspace that it reads
 @cancelled_in_its_room  # PRD-289 §5.11: in a room's live turn, only a task set in this room
 async def cancel_scheduled_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Cancel a scheduled task by ID."""
@@ -190,7 +202,7 @@ async def get_schedule(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         range_days = 30
 
     result = ActivityService(db, workspace_id).get_schedule(range_days=range_days)
-    items = result.get("scheduled", [])
+    items = schedule_as_a_key_reads_it(result.get("scheduled", []))  # PRD-299 US-301: each kind under its scope
     return {
         "success": True,
         "count": len(items),

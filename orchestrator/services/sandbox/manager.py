@@ -56,6 +56,7 @@ from services.sandbox.protocol import (
 logger = logging.getLogger(__name__)
 
 _DRIVERS: Dict[str, SandboxConnector] = {}
+MIN_TTL_SECONDS = 60
 _WORKSPACE_LOCKS: Dict[str, asyncio.Lock] = {}
 
 
@@ -100,15 +101,28 @@ def resolve_active_driver(preferred: Optional[str] = None) -> SandboxConnector:
     return driver
 
 
+def image_is_allowed(image_ref: str) -> bool:
+    """Whether ``image_ref`` (trimmed) may run: any image when SANDBOX_ALLOWED_IMAGES is empty, else one it lists."""
+    clean = (image_ref or "").strip()
+    raw_allowed = (getattr(config, "SANDBOX_ALLOWED_IMAGES", "") or "").strip()
+    if not raw_allowed:
+        return True
+    return clean in {item.strip() for item in raw_allowed.split(",") if item.strip()}
+
+
+def effective_ttl_seconds(ttl_seconds: Optional[int]) -> int:
+    """The time limit a session gets for a requested ``ttl_seconds``: SANDBOX_MAX_TTL_SECONDS when none is
+    asked, never more than it, and never under ``MIN_TTL_SECONDS``."""
+    max_ttl = max(MIN_TTL_SECONDS, int(getattr(config, "SANDBOX_MAX_TTL_SECONDS", 3600)))
+    return max(MIN_TTL_SECONDS, min(int(ttl_seconds or max_ttl), max_ttl))
+
+
 def _validate_allowed_image(image_ref: str) -> str:
     clean = (image_ref or "").strip()
     if not clean:
         raise SandboxPolicyError("image_ref is required to create a coding sandbox.")
-    raw_allowed = (getattr(config, "SANDBOX_ALLOWED_IMAGES", "") or "").strip()
-    if raw_allowed:
-        allowed = {item.strip() for item in raw_allowed.split(",") if item.strip()}
-        if clean not in allowed:
-            raise SandboxPolicyError(f"Sandbox image '{clean}' is not in SANDBOX_ALLOWED_IMAGES.")
+    if not image_is_allowed(clean):
+        raise SandboxPolicyError(f"Sandbox image '{clean}' is not in SANDBOX_ALLOWED_IMAGES.")
     return clean
 
 
@@ -170,6 +184,13 @@ def _reserve_session_slot(
     return row
 
 
+def _owned_by_the_agent(row: SandboxSession, agent_id: Optional[int]) -> None:
+    """Raise when ``agent_id`` names an agent and the session is another agent's: an agent acts only on its
+    own sessions. No agent named (a person's route, the reaper) passes."""
+    if row.agent_id is not None and agent_id is not None and int(row.agent_id) != int(agent_id):
+        raise SandboxPolicyError("Sandbox session belongs to another agent.")
+
+
 def _load_active_session(
     db: Session,
     workspace_id: UUID,
@@ -188,8 +209,7 @@ def _load_active_session(
     )
     if row is None or row.status != STATUS_ACTIVE:
         raise SandboxError("Sandbox session is missing or no longer active.")
-    if row.agent_id is not None and agent_id is not None and int(row.agent_id) != int(agent_id):
-        raise SandboxPolicyError("Sandbox session belongs to another agent.")
+    _owned_by_the_agent(row, agent_id)
     if _as_utc(row.expires_at) <= datetime.now(timezone.utc):
         raise SandboxError("Sandbox session has expired.")
     return row
@@ -352,8 +372,7 @@ class SandboxManager:
         clean_repo = validate_repo_slug(repo) if repo else None
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         driver = self._driver_for(driver_name)
-        max_ttl = max(60, int(getattr(config, "SANDBOX_MAX_TTL_SECONDS", 3600)))
-        effective_ttl = max(60, min(int(ttl_seconds or max_ttl), max_ttl))
+        effective_ttl = effective_ttl_seconds(ttl_seconds)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=effective_ttl)
         session_uuid, prefix = uuid4(), validate_branch_prefix(task_id)
 
@@ -494,11 +513,15 @@ class SandboxManager:
         include_inactive: bool = False,
         statuses: Optional[Sequence[str]] = None,
         limit: int = 25,
+        user_id: Optional[str] = None,
     ) -> list[SandboxSession]:
-        """List sandbox sessions in a workspace (active/provisioning by default)."""
+        """List sandbox sessions in a workspace (active/provisioning by default); with ``user_id``, only the
+        sessions recorded for it (PRD-299: a server key lists only the sessions its own create recorded)."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         cap = max(1, min(int(limit), 100))
         q = db.query(SandboxSession).filter(SandboxSession.workspace_id == ws_uuid)
+        if user_id is not None:
+            q = q.filter(SandboxSession.user_id == user_id)
         if statuses is not None:
             q = q.filter(SandboxSession.status.in_(tuple(statuses)))
         elif not include_inactive:
@@ -514,8 +537,11 @@ class SandboxManager:
         workspace_id: Any,
         session_id: str,
         final_status: str = STATUS_DESTROYED,
+        agent_id: Optional[int] = None,
     ) -> bool:
-        """Idempotently destroy sandbox container/pod and immediately revoke ``gtok_*`` grants."""
+        """Idempotently destroy sandbox container/pod and immediately revoke ``gtok_*`` grants. With
+        ``agent_id`` (an agent's call), a session another agent made is refused as exec, read and sync refuse
+        it (``_owned_by_the_agent``), before anything is revoked or stopped."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         try:
             sid = UUID(str(session_id))
@@ -528,6 +554,7 @@ class SandboxManager:
         )
         if row is None:
             return False
+        _owned_by_the_agent(row, agent_id)
         revoke_session_grants(db, str(row.id))
         if row.status in (STATUS_DESTROYED, STATUS_EXPIRED):
             return False

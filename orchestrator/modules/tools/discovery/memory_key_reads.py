@@ -35,10 +35,16 @@ def readable_by_a_key(rows: Iterable[Any]) -> List[Dict[str, Any]]:
     found = [row for row in rows if isinstance(row, dict)]
     if not reads_as_a_key():
         return found
+    return [row for row in found if a_key_may_read(row)]
+
+
+def a_key_may_read(row: Dict[str, Any]) -> bool:
+    """A key reads ``row`` (a memory dict or a stored point's payload): no audience limits it and it is
+    private to no person, the rule ``GET /api/memory`` holds a server key to."""
     from core.security.memory_audience import audience_of
     from modules.memory.injection_filter import visible_to_viewer
 
-    return [row for row in found if not audience_of(row) and visible_to_viewer(row, None)]
+    return not audience_of(row) and visible_to_viewer(row, None)
 
 
-__all__ = ["readable_by_a_key", "reads_as_a_key"]
+__all__ = ["a_key_may_read", "readable_by_a_key", "reads_as_a_key"]

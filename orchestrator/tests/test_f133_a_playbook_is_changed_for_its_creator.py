@@ -234,9 +234,12 @@ def test_a_resumed_call_still_knows_who_it_is_made_for(cafe):
 
 
 def test_the_ui_create_records_its_maker():
-    """The route and the mission save pass the request's own users.id."""
+    """The route and the mission save pass the request's own users.id. The mission save's route hands it to
+    services.mission_to_playbook (PRD-299 wave 4), which writes it on the Playbook."""
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     assert "created_by_user_id=_creator_pk(db, ctx)," in (root / "api" / "workflow_recipes.py").read_text()
-    assert "created_by_user_id=resolve_user_pk(db, ctx)," in (root / "api" / "missions.py").read_text()
+    assert '"created_by_user_id": resolve_user_pk(db, ctx)}' in (root / "api" / "missions.py").read_text()
+    assert 'created_by_user_id=made.get("created_by_user_id"),' in \
+        (root / "services" / "mission_to_playbook.py").read_text()

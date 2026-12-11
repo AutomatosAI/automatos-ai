@@ -10,14 +10,22 @@
 
 Outside the content hash, as the voice is: the rendered files' digests carry what it
 changed, and a post's copy carries the credit its media's music asks for (S1.6).
+
+``music_library`` reads the library a post may pick from (``GET /api/socials/music`` and
+``platform_list_social_music`` both call it).
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Mapping, Optional
 
+from config import config
 from core.social_templates import MUSIC_TRACK_ID, MUSIC_TRACK_ID_MAX_CHARS
 
+logger = logging.getLogger(__name__)
+
 TRACK = "track"
+MUSIC_UNAVAILABLE = "The music library cannot be read now: the renderer is not answering. Try again."
 MUSIC_SHAPE = 'music must be null (the template\'s track), {"track": null} (no music) or {"track": "<library track id>"}'
 FADE_KEYS = ("fade_in", "fade_out")
 
@@ -54,3 +62,28 @@ def with_music(blocks: Mapping[str, Any], music: Any) -> Dict[str, Any]:
     else:
         return dict(blocks)
     return {**blocks, "audio_plan": plan}
+
+
+class MusicUnavailable(Exception):
+    """The renderer did not answer the library's read; the message is ``MUSIC_UNAVAILABLE``."""
+
+    def __init__(self) -> None:
+        super().__init__(MUSIC_UNAVAILABLE)
+
+
+async def music_library(workspace_id: Any) -> Dict[str, Any]:
+    """PRD-251B (US-B109): the music library from media-render, ``{"tracks", "available"}``: each
+    track's id, title, artist, style, length and whether it asks for credit. ``available`` is false
+    without a renderer; :class:`MusicUnavailable` while it does not answer (its error is logged here,
+    never handed on)."""
+    from core.media_render_client import MediaRenderClient, MediaRenderError
+
+    if not config.SOCIALS_RENDER_URL:
+        return {"tracks": [], "available": False}
+    try:
+        listing = await MediaRenderClient().music()
+    except MediaRenderError as exc:
+        logger.warning("[Socials] the music library could not be read for workspace %s: %s", workspace_id, exc)
+        raise MusicUnavailable() from exc
+    tracks = listing.get("tracks") if isinstance(listing, dict) else None
+    return {"tracks": [track for track in tracks or [] if isinstance(track, dict)], "available": True}

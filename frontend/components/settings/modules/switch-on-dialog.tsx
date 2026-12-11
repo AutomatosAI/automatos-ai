@@ -2,8 +2,9 @@
 
 /**
  * PRD-288 Wave 1 (US-104) — what switching a module on gives it, shown before anything happens: every
- * scope its key will hold (label and hint from Settings › API keys, the bare scope for one it does not
- * know), its permission keys and its parts. With no scopes it says no key is made.
+ * scope its key will hold (label and hint from Settings › API keys: the scope route's words, PRD-299 US-204;
+ * the bare scope for one it does not know), its permission keys and its parts. With no scopes it says no key
+ * is made.
  *
  * PRD-290 §5.2 (US-102) — first, what switching on adds to the workspace: each agent, Playbook and skill the
  * module brings, by kind and name (`row.brings`), with what each carries (`broughtDetails`): an agent's apps,
@@ -31,7 +32,24 @@ import {
 import { ModulePartsList } from '@/components/modules/module-parts-list'
 import type { ModuleBrought, ModuleRow } from '@/lib/modules/types'
 
+import { useKeyScopesRead } from '@/components/settings/sections/api-keys/use-key-scopes-read'
+
 import { scopeViews } from './scope-labels'
+
+/** Each scope in words, read from the scope route (the bare scope until it answers, or if it cannot). */
+function ScopeItems({ scopes }: { scopes: readonly string[] }) {
+  const words = useKeyScopesRead()
+  return (
+    <ul className="space-y-1.5" data-testid="module-scopes">
+      {scopeViews(scopes, words.data).map((view) => (
+        <li key={view.scope} data-scope={view.scope} className="text-sm">
+          <span className="font-medium text-foreground">{view.label}</span>
+          {view.hint && <span className="block text-xs text-muted-foreground">{view.hint}</span>}
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 function ScopeList({ scopes }: { scopes: readonly string[] }) {
   if (scopes.length === 0) {
@@ -44,14 +62,7 @@ function ScopeList({ scopes }: { scopes: readonly string[] }) {
   return (
     <div className="space-y-2">
       <p className="text-sm font-medium text-foreground">{SWITCH_ON_SCOPES_LEAD}</p>
-      <ul className="space-y-1.5" data-testid="module-scopes">
-        {scopeViews(scopes).map((view) => (
-          <li key={view.scope} data-scope={view.scope} className="text-sm">
-            <span className="font-medium text-foreground">{view.label}</span>
-            {view.hint && <span className="block text-xs text-muted-foreground">{view.hint}</span>}
-          </li>
-        ))}
-      </ul>
+      <ScopeItems scopes={scopes} />
     </div>
   )
 }

@@ -142,9 +142,14 @@ def _append(db: Session, workspace_id: Any, notes: Mapping[int, str]) -> None:
 
 def _actor(db: Session) -> Tuple[str, str]:
     """Who made the change, as the ticket's notes say it, and ", in chat" when a chat
-    turn made it (the usage scope names the lane and the agent)."""
+    turn made it (the usage scope names the lane and the agent). PRD-299 wave 2: on a server key's turn,
+    the key (``sdk:<key id>``): no agent and no person made it."""
     from core.llm.usage_context import LANE_CHAT, current_usage_scope
+    from core.security.surface import server_key_principal
 
+    key = server_key_principal()
+    if key:
+        return key, ""
     scope = current_usage_scope() or {}
     name = _agent_name(db, scope.get("agent_id")) if scope.get("agent_id") else None
     in_chat = scope.get("request_type") == LANE_CHAT

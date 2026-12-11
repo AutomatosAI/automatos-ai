@@ -174,7 +174,8 @@ def _register_plan_actions(registry: ActionRegistry) -> None:
         description=(
             "Read a Socials plan: its goal, audience and dates, its cadence (channels, formats and "
             "times), what to research (sources, notes and the never-say list) and its content bank "
-            "(each topic's title, formats and whether a post used it)."
+            "(each topic's id, title, angle, formats, how many facts it holds, the day it is pinned to, and "
+            "whether a post used it, and which)."
         ),
         category="socials",
         parameters={"type": "object", "properties": get_plan_properties(), "required": ["plan_id"]},

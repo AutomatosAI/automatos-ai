@@ -9,6 +9,7 @@ caller-supplied one), never a tool parameter.
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
@@ -22,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from modules.tools.discovery.ask_key_writes import asked_as, asks_as_the_key
 from modules.tools.discovery.ask_ticket_numbers import asks_by_ticket_number
 
 logger = logging.getLogger(__name__)
@@ -61,6 +63,7 @@ def clean_question(question: str, options: Optional[list]) -> Tuple[str, Optiona
     return text[:first.start()].rstrip(), options
 
 
+@asks_as_the_key  # PRD-299 Wave 3: a server key asks only on a card it may move, under its cap
 @asks_by_ticket_number  # P256-FIX-N15-9 (F429): the ticket by its board number, and said by it
 async def ask_human(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Raise a human question that parks its subject and returns at once."""
@@ -146,13 +149,15 @@ async def ask_human(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
     except (TypeError, ValueError):
         ttl_seconds = DEFAULT_TTL_SECONDS
 
-    # Terminal subjects were rejected above, so a found board task always parks.
+    # Terminal subjects were rejected above, so a found board task always parks. PRD-299: a server key's
+    # question opens with the key's name and its row records the key as its asker (ask_key_writes.asked_as).
+    asked, details = await run_in_threadpool(contextvars.copy_context().run, asked_as, db, workspace_id, question)
     return await stage_question(
         db, workspace_id,
-        subject_type=subject_type, subject_id=subject_id, question=question, options=options,
+        subject_type=subject_type, subject_id=subject_id, question=asked, options=options,
         ttl_seconds=ttl_seconds,
         asked_by_agent_id=(int(asked_by_agent_id) if asked_by_agent_id else None),
-        agent_name=agent_name, park=board_task,
+        agent_name=agent_name, park=board_task, details=details,
     )
 
 

@@ -676,48 +676,22 @@ def get_delete_impact(
     - References count
     - Storage freed
     - Affected workflows/dependencies
+
+    The counts are services/document_delete_impact.py's, which platform_list_documents reads too.
     """
+    from services.document_delete_impact import delete_impact
+
     try:
-        # Get document
         document = db.query(Document).filter(Document.id == document_id, Document.workspace_id == ctx.workspace_id).first()
         if not document:
             raise HTTPException(status_code=404, detail="Document not found")
-        
-        # Count chunks and embeddings
-        from sqlalchemy import text
-        chunks_query = text("""
-            SELECT 
-                COUNT(*) as chunk_count,
-                COUNT(CASE WHEN embedding IS NOT NULL THEN 1 END) as embedding_count
-            FROM document_chunks
-            WHERE document_id = :document_id
-        """)
-        chunks_result = db.execute(chunks_query, {"document_id": document_id}).fetchone()
-        
-        # Calculate storage freed
-        storage_freed_mb = document.file_size / (1024 * 1024) if document.file_size else 0
-        
-        # Check for references (if document_usage table exists)
-        references = 0
-        try:
-            references_query = text("""
-                SELECT COUNT(DISTINCT id) as ref_count
-                FROM document_usage
-                WHERE document_id = :document_id
-            """)
-            refs_result = db.execute(references_query, {"document_id": document_id}).fetchone()
-            references = refs_result.ref_count if refs_result else 0
-        except Exception as e:
-            # Table might not exist yet - that's OK for MVP
-            logger.debug(f"Could not get usage references (table might not exist): {e}")
-            db.rollback()  # Clear failed transaction
-        
+        impact = delete_impact(db, document)
         return {
-            "vector_chunks": chunks_result.chunk_count if chunks_result else 0,
-            "embeddings": chunks_result.embedding_count if chunks_result else 0,
-            "references": references,
+            "vector_chunks": impact["vector_chunks"],
+            "embeddings": impact["embeddings"],
+            "references": impact["references"],
             "workflows_affected": [],  # TODO: Add workflow dependency tracking
-            "storage_freed": f"{storage_freed_mb:.2f} MB",
+            "storage_freed": f"{impact['storage_freed_mb']:.2f} MB",
             "dependencies": []  # TODO: Add dependency analysis
         }
         
@@ -1717,40 +1691,6 @@ def get_usage_analytics(
 # =============================================================================
 # DOCUMENT RE-PROCESSING ENDPOINTS (Phase 4 - Better RAG)
 # =============================================================================
-async def _reprocess_workspace(workspace_id: str) -> None:
-    """Reprocess every document in the workspace from its stored source, one at
-    a time through ``_reprocess_from_source`` (the single reprocess's path)."""
-    import psycopg2
-
-    doc_manager = get_document_manager(workspace_id)
-    succeeded = failed = 0
-    try:
-        conn = psycopg2.connect(**db_config)
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT id, file_path, filename FROM documents WHERE workspace_id = %s ORDER BY id",
-                    (workspace_id,)
-                )
-                docs = cursor.fetchall()
-        finally:
-            conn.close()
-        for doc_id, file_path, filename in docs:
-            try:
-                if await _reprocess_from_source(doc_manager, doc_id, file_path, filename):
-                    succeeded += 1
-                    logger.info(f"Reprocessed document {doc_id}/{len(docs)}: {filename}")
-                else:
-                    logger.warning(f"Document {doc_id} has no source file to reprocess ({file_path}), skipping")
-                    failed += 1
-            except Exception as e:
-                logger.error(f"Failed to reprocess document {doc_id}: {e}", exc_info=True)
-                failed += 1
-        logger.info(f"Batch reprocessing complete: {succeeded} succeeded, {failed} failed out of {len(docs)} total")
-    except Exception as e:
-        logger.error(f"Batch reprocessing error: {e}", exc_info=True)
-
-
 @router.post("/reprocess-all", dependencies=[Depends(require_workspace_permission("documents:update"))])
 def reprocess_all_documents(
     background_tasks: BackgroundTasks,
@@ -1770,10 +1710,13 @@ def reprocess_all_documents(
     try:
         workspace_id = str(ctx.workspace_id)
 
-        # Count documents to reprocess
-        doc_count = db.query(Document).filter(
+        # Every document of the workspace, rebuilt by services/document_reprocess_all.py (the action's loop too)
+        from services.document_reprocess_all import reprocess_documents
+
+        document_ids = [row.id for row in db.query(Document.id).filter(
             Document.workspace_id == ctx.workspace_id
-        ).count()
+        ).order_by(Document.id).all()]
+        doc_count = len(document_ids)
 
         if doc_count == 0:
             return {"status": "skipped", "message": "No documents found to reprocess"}
@@ -1781,7 +1724,7 @@ def reprocess_all_documents(
         # Run in background — iterate documents and reprocess each one
         import asyncio
 
-        background_tasks.add_task(lambda: asyncio.run(_reprocess_workspace(workspace_id)))
+        background_tasks.add_task(lambda: asyncio.run(reprocess_documents(workspace_id, document_ids)))
 
         return {
             "status": "started",
