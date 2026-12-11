@@ -3,9 +3,17 @@
  *
  * Each reader answers the value in its own shape, or null for anything else (a type's, a field's and an
  * action's name held to §11.1's grammar, as the server holds them); the API client turns a null
- * into one plain sentence (./requests.ts). A page answer whose document this catalogue cannot draw is null
- * whole (./parse-document.ts), as is one from another catalogue.
+ * into one plain sentence (./requests.ts). A page's document is one A2UI `createSurface` message on core's
+ * catalogue (PRD-300 §5.1), read by the dashboards' message parser (lib/dashboards/parse-page.ts): a page answer
+ * whose document is not one, names another catalogue, or holds data or feeds (a dashboard's, never a module page's),
+ * is null whole. The renderer checks each component
+ * against the catalogue when it draws.
  */
+import { PAGES_CATALOG_ID } from '@/lib/a2ui/catalog-id'
+import { FEEDS_EXTENSION } from '@/lib/a2ui/limits'
+import { parsePageMessage } from '@/lib/dashboards/parse-page'
+import type { PageMessage } from '@/lib/dashboards/types'
+
 import {
   type Fields,
   hasOnlyKeys,
@@ -17,9 +25,8 @@ import {
   isStringOrNull,
   parseAll,
 } from './guards'
-import { isName, parsePageDocument } from './parse-document'
+import { isName } from './record-parts'
 import {
-  CATALOGUE_ID,
   type ActionSetValue,
   type FieldType,
   type FieldValue,
@@ -29,7 +36,6 @@ import {
   type ModuleRecord,
   type PageChange,
   type PageComparison,
-  type PageDocument,
   type RecordActionView,
   type RecordField,
   type RecordTypeView,
@@ -39,8 +45,6 @@ import {
   type RoomValue,
   type WaitingVersion,
 } from './types'
-
-export { parsePageDocument } from './parse-document'
 
 const FIELD_TYPES: ReadonlySet<unknown> = new Set<FieldType>([
   'text', 'long_text', 'number', 'boolean', 'date', 'datetime', 'choice', 'record', 'maker', 'room',
@@ -217,6 +221,14 @@ function parseWaiting(value: unknown): WaitingVersion | null | undefined {
   return Object.freeze({ version: value.version, by_you: value.by_you, created_at: value.created_at, note })
 }
 
+/** A module page's message: the dashboards' reader, then neither data nor feeds, which a module's page never holds. */
+function parseModulePageMessage(value: unknown): PageMessage | null {
+  const message = parsePageMessage(value)
+  if (message === null || message.createSurface.dataModel !== undefined) return null
+  const extensions = message.createSurface.metadata?.extensions
+  return isRecord(extensions) && extensions[FEEDS_EXTENSION] !== undefined ? null : message
+}
+
 function parsePageRef(value: unknown): ModulePageAnswer['page'] | null {
   if (!isRecord(value) || !isNonEmptyString(value.id) || !isString(value.path)) return null
   if (!isString(value.label) || !isString(value.href)) return null
@@ -228,12 +240,12 @@ function hasPageFlags(value: Fields): boolean {
     && isBoolean(value.newer_default) && isString(value.default_digest) && isStringOrNull(value.stale ?? null)
 }
 
-/** `GET /pages/{page_id}`: null whole when anything in it, its document above all, is off the format. */
+/** `GET /pages/{page_id}` and every write's answer: null whole when anything in it, its document above all, is off its shape. */
 export function parsePageAnswer(value: unknown): ModulePageAnswer | null {
-  if (!isRecord(value) || !isString(value.module) || value.catalogue !== CATALOGUE_ID) return null
+  if (!isRecord(value) || !isString(value.module) || value.catalogue !== PAGES_CATALOG_ID) return null
   if (!SOURCES.has(value.source) || !hasPageFlags(value)) return null
   const page = parsePageRef(value.page)
-  const document = parsePageDocument(value.document)
+  const document = parseModulePageMessage(value.document)
   const waiting = parseWaiting(value.waiting)
   if (page === null || document === null || waiting === undefined) return null
   return Object.freeze({
@@ -248,7 +260,7 @@ export function parsePageAnswer(value: unknown): ModulePageAnswer | null {
     newer_default: value.newer_default as boolean,
     stale: (value.stale ?? null) as string | null,
     waiting,
-    catalogue: CATALOGUE_ID,
+    catalogue: PAGES_CATALOG_ID,
   })
 }
 
@@ -258,9 +270,9 @@ function parseChange(value: unknown): PageChange | null {
   return props === null ? null : Object.freeze({ component: value.component, change: value.change as PageChange['change'], props })
 }
 
-function parseSide(value: unknown): { readonly name: string; readonly document: PageDocument } | null {
+function parseSide(value: unknown): { readonly name: string; readonly document: PageMessage } | null {
   if (!isRecord(value) || !isString(value.name)) return null
-  const document = parsePageDocument(value.document)
+  const document = parseModulePageMessage(value.document)
   return document === null ? null : Object.freeze({ name: value.name, document })
 }
 

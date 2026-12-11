@@ -1,13 +1,15 @@
 """PRD-290 §5.6 (US-203) — what a described page's room and ticket buttons open, for one viewer and one record.
 
-A ``Button`` may give ``"open": {"room": {"field": f}}`` or ``"open": {"ticket": {"field": f}}`` (the catalogue,
-``described_pages.catalogue``): it opens the room, or the board ticket, whose id the field ``f`` of the record the
-page shows holds. The page names a field, never an address, and the browser is not trusted to decide who sees the
-button: ``page_opens`` answers, for the record the address names, each such button the viewer may open, with the
-id it opens, and leaves out every other one.
+A ``Button``'s ``action`` may be the A2UI event ``open_room`` or ``open_ticket`` with ``{"field": f}`` in its context
+(``services.a2ui_pages.actions``; in ``automatos-page/v1`` it was ``"open": {"room": {"field": f}}``): it opens the
+room, or the board ticket, whose id the field ``f`` of the record the page shows holds. The page names a field,
+never an address, and the browser is not trusted to decide who sees the button: ``page_opens`` answers, for the
+record the address names, each such button the viewer may open, with the id it opens, and leaves out every other
+one.
 
 1. **The page**, as this viewer sees it (``module_pages.read_page``: 404 when they may not use the module or it has no
-   such page). Only its Button components whose ``open`` is a target are read.
+   such page; its document is A2UI). Only its Button components whose event is ``open_room`` or ``open_ticket`` are
+   read.
 2. **The record**, of a type the page's Record or RecordForm shows, read as the records routes read it for this
    viewer (``records.reach``: the type's read key; a sensitive field only for those who may see it). A record they
    may not read, or none, opens nothing.
@@ -28,10 +30,11 @@ from config import config
 from core.auth.principal import resolve_user_pk
 from core.auth.workspace_permission import workspace_permission_granted
 from core.models.core import BoardTask
-from services.described_pages.catalogue import (
-    COMPONENT_KEY, COMPONENTS_KEY, FIELD_KEY, ID_KEY, OPEN_KEY, OPEN_ROOM, RECORD_VIEWS,
-)
+from services.a2ui_pages.actions import FIELD_KEY, OPEN_ROOM, OPEN_TICKET
+from services.a2ui_pages.catalogue import COMPONENT_KEY, ID_KEY
+from services.a2ui_pages.document import components_of
 from services.module_host.module_pages import PageCaller, read_page
+from services.module_host.page_meaning import RECORD_VIEWS, button_event
 from services.module_host.records import reach
 from services.module_host.records.access import Caller
 from services.module_host.visible import caller_role
@@ -39,6 +42,8 @@ from services.module_host.visible import caller_role
 logger = logging.getLogger(__name__)
 
 BUTTON = "Button"
+# The event a room or ticket Button sends, and the word that names what it opens in the answer.
+OPENED_KIND = {OPEN_ROOM: "room", OPEN_TICKET: "ticket"}
 TYPE_KEY = "type"
 DATA_KEY = "data"
 READ_TICKETS = "missions:read"
@@ -51,22 +56,29 @@ def page_opens(db: Session, ctx: Any, module_id: str, page_id: str, record_id: s
     when the viewer may not use the module or it has no such page."""
     role = caller_role(db, ctx)
     caller = PageCaller(workspace_id=ctx.workspace_id, user_id=resolve_user_pk(db, ctx), role=role)
-    document = read_page(db, caller, module_id, page_id)["document"]
-    components = document.get(COMPONENTS_KEY) or ()
-    buttons = [item for item in components
-               if item.get(COMPONENT_KEY) == BUTTON and isinstance(item.get(OPEN_KEY), Mapping)]
-    if not buttons:
+    components = components_of(read_page(db, caller, module_id, page_id)["document"])
+    targets = _targets(components)
+    if not targets:
         return {}
     data = _record_data(db, ctx.workspace_id, Caller(role=role), module_id, _record_types(components), record_id)
     if data is None:
         return {}
     opens: Dict[str, Dict[str, Any]] = {}
-    for button in buttons:
-        kind, named = next(iter(button[OPEN_KEY].items()))
-        opened = _opened(db, ctx, kind, data.get(named[FIELD_KEY]))
+    for button_id, (kind, field_name) in targets.items():
+        opened = _opened(db, ctx, kind, data.get(field_name))
         if opened is not None:
-            opens[button[ID_KEY]] = {kind: opened}
+            opens[button_id] = {kind: opened}
     return opens
+
+
+def _targets(components: Sequence[Mapping[str, Any]]) -> Dict[str, Tuple[str, Any]]:
+    """Each room or ticket Button of the page, by its id: what it opens ("room" or "ticket") and the field it reads."""
+    targets: Dict[str, Tuple[str, Any]] = {}
+    for item in components:
+        name, context = button_event(item) if item.get(COMPONENT_KEY) == BUTTON else (None, {})
+        if name in OPENED_KIND:
+            targets[item[ID_KEY]] = (OPENED_KIND[name], context.get(FIELD_KEY))
+    return targets
 
 
 def _record_types(components: Sequence[Mapping[str, Any]]) -> Tuple[str, ...]:
@@ -90,7 +102,7 @@ def _record_data(db: Session, workspace_id: Any, caller: Caller, module_id: str,
 
 def _opened(db: Session, ctx: Any, kind: str, value: Any) -> Any:
     """The id the button opens, when this viewer may open it; None otherwise."""
-    if kind == OPEN_ROOM:
+    if kind == OPENED_KIND[OPEN_ROOM]:
         return _room_opened(db, ctx, value)
     return _ticket_opened(db, ctx, value)
 

@@ -1,4 +1,4 @@
-"""PRD-288 Wave 3 (§11.6, D41): the rows of ``page_documents`` (``services/described_pages/store.py``), and the page
+"""PRD-288 Wave 3 (§11.6, D41): the rows of ``page_documents`` (``services/page_documents/store.py``), and the page
 functions called directly with a ``PageCaller``, as Auto's tools call them.
 
 * A row is added, retired with who decided and when, and promoted; nothing is deleted, and the history keeps
@@ -9,7 +9,8 @@ functions called directly with a ``PageCaller``, as Auto's tools call them.
 * At most one row is shown: a second shown row is refused by the unique index, as ``PageRaced``.
 * The functions answer and refuse with ``PageProblem`` (status and sentence), and change nothing until the caller
   commits. A version that shows a record type marked evidence is refused unless the module's default page says
-  ``"locked": false``.
+  ``locked: false`` in its extension. Since PRD-300 Wave 2 a page is an A2UI message, answered with core's surface
+  id (``p.served``).
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
 """
@@ -21,7 +22,7 @@ import pytest
 
 from config import config
 from core.models.module_host import PAGE_REPLACED, PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN
-from services.described_pages import store
+from services.page_documents import store
 from services.module_host import entitlement, module_pages, states, switching
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.module_pages import PageCaller, PageProblem
@@ -135,7 +136,7 @@ def test_a_save_through_a_caller_changes_nothing_until_it_commits(db, ws, module
     caller = PageCaller(workspace_id=ws, user_id=owner_pk, role="owner")
 
     answer = module_pages.save_page_version(db, caller, mid, p.LIST_PAGE, OURS, None)
-    assert (answer["source"], answer["document"]) == ("workspace", OURS)
+    assert (answer["source"], answer["document"]) == ("workspace", p.served(OURS, mid))
     db.rollback()
 
     assert store.history(db, _key(ws, mid)) == ()
@@ -188,7 +189,7 @@ def test_a_version_that_shows_evidence_is_saved_only_on_a_page_the_module_unlock
     assert store.history(db, _key(ws, kept_locked)) == ()
 
     answer = module_pages.save_page_version(db, caller, unlocked, p.LIST_PAGE, ours, None)
-    assert (answer["source"], answer["document"]) == ("workspace", ours)
+    assert (answer["source"], answer["document"]) == ("workspace", p.served(ours, unlocked))
 
 
 def test_back_to_the_default_through_a_caller_needs_the_module_on(db, ws, module):

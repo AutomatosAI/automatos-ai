@@ -1,26 +1,63 @@
 /**
- * PRD-288 §11.1, §11.4 and §11.6 — the server's answers for the described page tests: §11.1's example
- * types (with one boolean field added, for a yes / no filter), §11.4's example document, and a page answer
- * around a document. The row is lib/modules/__tests__/module-row-fixture.ts's, with a data screens part.
+ * PRD-288 §11.1, §11.4 and §11.6: the server's answers for the described page tests: §11.1's example
+ * types (with one boolean field added, for a yes / no filter), §11.4's example page, and a page answer
+ * around a page. The row is lib/modules/__tests__/module-row-fixture.ts's, with a data screens part.
+ *
+ * Since PRD-300 Wave 2 (US-221) the server answers a page as one A2UI message on core's catalogue: §11.4's example
+ * is given in that form (`EXAMPLE_DOCUMENT`), and in the old package format it was written in
+ * (`OLD_FORMAT_DOCUMENT`), which the server converts and the browser no longer reads.
  */
 import { MODULE_ID, ROWS_BY_STATE } from '@/lib/modules/__tests__/module-row-fixture'
 import type { ModulePart, ModulePartPage, ModuleRow, ModuleState } from '@/lib/modules/types'
 
+import { PAGES_CATALOG_ID } from '@/lib/a2ui/catalog-id'
+import type { PageComponent as MessagePart, PageMessage } from '@/lib/dashboards/types'
+
 import {
-  CATALOGUE_ID,
-  PAGE_FORMAT,
   type FieldValue,
   type ModulePageAnswer,
   type ModuleRecord,
-  type PageComponent,
-  type PageDocument,
   type RecordField,
   type RecordsAnswer,
   type RecordTypeView,
 } from '../types'
 
-/** §11.4's example document, exactly as the PRD gives it. */
-export const EXAMPLE_DOCUMENT = {
+/** The surface id core gives the example module's page (`module_<namespace>_<slug>__<page>`). */
+export const SURFACE_ID = 'module_automatos_example__incidents'
+
+/** A page message of `components`, as the server answers it. */
+export function messageOf(components: readonly MessagePart[]): PageMessage {
+  return { version: '1.0', createSurface: { surfaceId: SURFACE_ID, catalogId: PAGES_CATALOG_ID, components } }
+}
+
+/** §11.4's example components: the old example's, with ids in the catalogue's grammar. */
+const EXAMPLE_COMPONENTS: readonly MessagePart[] = [
+  { id: 'root', component: 'Stack', children: ['counts', 'open'] },
+  {
+    id: 'counts',
+    component: 'Tiles',
+    tiles: [
+      { label: 'Open', type: 'incident', where: { status: 'open' } },
+      { label: 'All', type: 'incident' },
+    ],
+  },
+  {
+    id: 'open',
+    component: 'RecordList',
+    type: 'incident',
+    columns: ['summary', 'severity', 'status'],
+    filters: ['severity', 'status'],
+    sort: { by: 'opened_on', order: 'desc' },
+    open: 'incident',
+    create: 'new-incident',
+  },
+]
+
+/** §11.4's example page as the server answers it now: one A2UI message. */
+export const EXAMPLE_DOCUMENT: PageMessage = messageOf(EXAMPLE_COMPONENTS)
+
+/** §11.4's example page in the old package format, exactly as the PRD gives it: an old package's page. */
+export const OLD_FORMAT_DOCUMENT = {
   format: 'automatos-page/v1',
   components: [
     { id: 'root', component: 'Stack', children: ['counts', 'open'] },
@@ -102,10 +139,10 @@ export const RECORD_TWO = '0b6c6f2e-1d2a-4c3b-9f10-00000000a002'
 export const INCIDENT_ONE = moduleRecord(RECORD_ONE, { summary: 'Disk full', severity: 'high', status: 'open', opened_on: '2026-12-01' })
 export const INCIDENT_TWO = moduleRecord(RECORD_TWO, { summary: 'Slow login', severity: 'low', status: 'closed' })
 
-/** A document of components under one Stack root. */
-export function documentOf(...components: readonly PageComponent[]): PageDocument {
-  const root: PageComponent = { id: 'root', component: 'Stack', children: components.map((component) => component.id) }
-  return { format: PAGE_FORMAT, components: [root, ...components] }
+/** A page message of components under one Stack root. */
+export function documentOf(...components: readonly MessagePart[]): PageMessage {
+  const root: MessagePart = { id: 'root', component: 'Stack', children: components.map((component) => component.id) }
+  return messageOf([root, ...components])
 }
 
 export const DESCRIBED_PAGES: readonly ModulePartPage[] = [
@@ -125,7 +162,7 @@ export function rowWithDescribedPages(state: ModuleState = 'on'): ModuleRow {
 }
 
 /** The page answer of §11.6 around `document`, for the page `pageId`. */
-export function pageAnswer(document: PageDocument, pageId = 'incidents', overrides: Partial<ModulePageAnswer> = {}): ModulePageAnswer {
+export function pageAnswer(document: PageMessage, pageId = 'incidents', overrides: Partial<ModulePageAnswer> = {}): ModulePageAnswer {
   const page = DESCRIBED_PAGES.find((candidate) => candidate.id === pageId) ?? DESCRIBED_PAGES[0]
   return {
     module: MODULE_ID,
@@ -139,7 +176,7 @@ export function pageAnswer(document: PageDocument, pageId = 'incidents', overrid
     newer_default: false,
     stale: null,
     waiting: null,
-    catalogue: CATALOGUE_ID,
+    catalogue: PAGES_CATALOG_ID,
     ...overrides,
   }
 }
