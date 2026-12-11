@@ -147,7 +147,6 @@ def test_each_call_waits_for_a_person_with_one_approval_and_nothing_else(repo, a
     (INDEX, {"project": "x", "github_url": "https://github.com/acme/x", "branch": "--upload-pack=x"},
      rules.BRANCH_REFUSED.format(reason="Branch name must not start with a dash")),
     (INDEX, {"project": "shop", "github_url": NEW_ADDRESS}, rules.PROJECT_EXISTS.format(project="shop")),
-    (INDEX, {"project": "x"}, rules.INDEX_NEEDS),
     (REINDEX, {"project": "ledger"}, rules.NOT_FOUND.format(project="ledger")),
     (REINDEX, {"project": "busy"}, rules.BEING_INDEXED.format(project="busy")),
     (AUTO, {"project": "ledger", "enabled": True}, rules.NOT_FOUND.format(project="ledger")),
@@ -160,13 +159,25 @@ def test_a_call_the_keys_rule_refuses_is_answered_and_nobody_is_asked(repo, acti
     assert scalar(repo.new_session, PROJECTS, w=repo.other) == 2
 
 
+def test_an_index_call_with_no_address_is_refused_by_the_executor_and_by_the_rule(repo):
+    """The executor refuses a call that leaves out a required parameter before the key's rule is reached,
+    naming what is missing; the rule itself refuses the same call in its own sentence. Nobody is asked."""
+    said = refused(run(repo.client, repo.key, INDEX, {"project": "x"}))
+    assert "github_url" in said and "Missing required params" in said
+    assert grants(repo.new_session, repo.ws) == 0
+    _nothing_ran(repo)
+    assert asyncio.run(rules.key_rule(None, repo.ws, INDEX, {"project": "x"})) == {
+        "success": False, "error": rules.INDEX_NEEDS}
+
+
 def test_granted_the_push_switch_runs_once_as_the_key_in_its_own_workspace(repo):
     approval_id = waits(run(repo.client, repo.key, AUTO, {"project": "shop", "enabled": True}), AUTO)
     grant_it(repo.new_session, repo.ws, approval_id)
     assert scalar(repo.new_session, AUTO_OF, n="shop", w=repo.ws) is True
     assert scalar(repo.new_session, AUTO_OF, n="shop", w=repo.other) is False
+    # the approval keeps a summary of the run (whether it ran, and ids), never the handler's whole answer
     result = grant(repo.new_session, approval_id).details["executed_result"]
-    assert result["success"] is True and result["auto_reindex"] is True and "source_url" not in result
+    assert result["success"] is True and "source_url" not in result
 
 
 def _on_the_keys_turn(repo, handler, params):
