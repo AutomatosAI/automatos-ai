@@ -190,6 +190,20 @@ def test_another_workspaces_runs_are_never_read_and_an_id_out_of_shape_is_refuse
     assert _refused(bakery, READ, HISTORY, {"agent_id": "baker"}) == NOT_AN_ID.format(said="baker")
 
 
+def test_a_run_whose_stored_findings_are_not_json_reads_as_stored_and_fails_nothing(bakery):
+    from modules.tools.discovery.handlers_heartbeats import get_agent_heartbeat_history
+
+    writer = bakery.ids["writer"]
+    s = bakery.new_session()
+    _run_row(s, bakery.ws, writer, "success", "not json {", datetime.utcnow())
+    s.commit()
+    s.close()
+    (run,) = _handler(bakery, get_agent_heartbeat_history, {"agent_id": writer})["runs"]
+    assert (run["findings"], run["findings_count"], run["error_message"]) == ("not json {", 0, None)
+    (seen,) = _done(bakery, READ, HISTORY, {"agent_id": writer})["runs"]
+    assert seen["findings"] == []
+
+
 def test_off_a_keys_turn_the_history_answers_whole(bakery):
     from modules.tools.discovery.handlers_heartbeats import get_agent_heartbeat_history
 

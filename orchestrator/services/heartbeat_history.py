@@ -44,8 +44,16 @@ _RUNS = text("""
 
 
 def _checks_of(value: Any) -> Any:
-    """A run's checks as stored: a list, read from text when the row holds text."""
-    return json.loads(value) if isinstance(value, str) else value
+    """A run's checks as stored: a list, read from text when the row holds text (``findings`` is JSONB, so only
+    a JSON string stored in it comes back as text). Text that is not JSON is logged and read as it is stored, so
+    no route fails on one row."""
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except ValueError:
+        logger.exception("[heartbeat] a run's findings are text that is not JSON; read as stored")
+        return value
 
 
 def _error_message(status: Any, checks: Any) -> Optional[str]:
@@ -67,7 +75,7 @@ def run_entry(row: Any) -> Dict[str, Any]:
         "tokens_used": row.tokens_used, "cost": row.cost, "created_at": when,
         "started_at": when, "completed_at": when, "duration_seconds": None,
         "error_message": _error_message(row.status, checks),
-        "findings_count": len(checks) if checks else 0,
+        "findings_count": len(checks) if checks and not isinstance(checks, str) else 0,
     }
 
 
