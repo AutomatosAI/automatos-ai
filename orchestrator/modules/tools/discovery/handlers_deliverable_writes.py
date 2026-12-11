@@ -60,9 +60,10 @@ async def add_deliverable_to_knowledge(db: Session, workspace_id: UUID, params: 
     problem = id_refusal(said)
     if problem:
         return _failed(problem)
+    by = uploader()  # read on the caller's turn: the key (or Auto) the document names as its uploader
     try:
         with as_the_workspaces_own():  # the ingestion the upload starts is the workspace's own
-            return await add_deliverable(db, workspace_id, deliverable_uuid(said), by=uploader())
+            return await add_deliverable(db, workspace_id, deliverable_uuid(said), by=by)
     except (NotFound, Refused) as refused:
         return _failed(str(refused))
     except Exception:  # noqa: BLE001 — logged; the caller is told it was not added
