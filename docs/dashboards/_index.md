@@ -147,6 +147,7 @@ A module's pages are stored and served as A2UI 1.0 messages too, on the same cat
 - **Their surface id** is `module_<namespace>_<slug>__<page id>`, each hyphen an underscore, as a dashboard's is `dashboard_<its id in hex>`. Core sets it when it reads, checks or serves a page.
 - **What differs from a dashboard:** a module's page may use `Tiles`, `RecordList`, `Record`, `RecordForm`, `Timeline` and `Button`, declares no feed and binds nothing; its only extension is `app_automatos_page`, which says whether the page is locked.
 - **The old form, `automatos-page/v1`,** is converted whenever it is read: in a package stored before `MODULE_PAGES_V1_UNTIL`, or in a workspace's version the database conversion left. It is never saved again.
+- **In the browser** a module's page is drawn by the same renderer (`PageSurface`), with an instance of the catalogue that holds all thirteen components; the dashboards' instance keeps its seven. `Stack`, `Columns`, `Heading` and `Text` keep one implementation each: on a module's page they read the surface's look and keep the look a module's page has always had. A `Button` raises its A2UI event and the page's host acts on it ([Module host](../module-host/_index.md#how-the-page-is-drawn)).
 - **One store.** A dashboard's versions and a module's page's are rows of `page_documents`, told apart by their owner's kind, and read and written through one store (`services/page_documents/store.py`). Compare is the same for both.
 
 ## Feeds
