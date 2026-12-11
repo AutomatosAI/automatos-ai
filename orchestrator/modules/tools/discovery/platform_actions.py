@@ -77,6 +77,7 @@ from .actions_brief import register_brief_actions  # PRD-268 US-C19d: the person
 from .actions_follow_ups import register_follow_up_actions  # PRD-268 US-C11c: Auto's follow-ups, chat only
 from .actions_replies import register_replies_actions  # PRD-268 US-C12a: reply chips, chat only
 from .actions_room_asks import register_room_ask_actions  # PRD-289 Wave 2: agents ask agents, in a room
+from .actions_for_routes import register_route_actions  # PRD-299 Wave 4: so every route has an action or a reason
 
 
 def _register_documents_actions(registry: ActionRegistry) -> None:
@@ -135,6 +136,12 @@ def _register_field_actions(registry: ActionRegistry) -> None:
     register_room_field_actions(registry)
 
 
+def _register_mission_actions(registry: ActionRegistry) -> None:
+    """The Mission actions, and creating one (F242: check_each_step; it left actions_missions.py)."""
+    register_mission_actions(registry)
+    register_mission_create_action(registry)
+
+
 def _register_module_actions(registry: ActionRegistry) -> None:
     """A module's tools: read a page and save a workspace's version (PRD-288 D43); list, read (and wait for), make
     and change its records as the person who asked (PRD-290 US-104)."""
@@ -171,8 +178,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_report_actions(registry)
     _register_field_actions(registry)
     register_blog_actions(registry)
-    register_mission_actions(registry)
-    register_mission_create_action(registry)
+    _register_mission_actions(registry)
     register_analytics_enhanced_actions(registry)
     register_mission_resume_action(registry)  # F247: left actions_missions.py
     register_governance_actions(registry)
@@ -203,3 +209,4 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_socials_actions(registry)  # PRD-251 US-116: agents draft Socials posts; people approve
 
     _register_workspace_and_sandbox_actions(registry)
+    register_route_actions(registry)  # PRD-299 Wave 4: the actions written so every route has one

@@ -1,9 +1,9 @@
-"""PRD-299 US-105 (§5.7): every backend route has a decision, and the undecided list only shrinks.
+"""PRD-299 US-105 (§5.7): every backend route has a decision.
 
 ``contracts/mcp-route-parity.json`` maps the routes of ``reports/route-manifest.json`` to the
-platform action that covers each, or to a reason from a closed list. ``contracts/mcp-route-parity-baseline.json``
-lists the routes no rule matches yet. A new route that has neither a rule nor a place in that list
-fails here, and the list can lose entries but never gain them.
+platform action that covers each, or to a reason from a closed list. Wave 4 gave the last undecided
+routes an action or a reason, and the list of routes waiting for one is gone: a route no rule
+matches fails here, so a new route gets its rule in the change that adds it.
 
 The matcher is ``scripts/mcp_route_parity.py``: standard library only, so most of this file needs
 no app and no database. Only the check that every named action exists reads the action registry,
@@ -19,11 +19,6 @@ from scripts import mcp_route_parity as parity
 
 ROUTES = parity.load_routes()
 RULES = parity.load_rules()
-
-# The routes with no decision yet, at the count the baseline holds. This number may only fall: lower it
-# in the change that gives routes a rule or takes them out of the manifest. A rise means a route was put
-# in the baseline in place of a rule, which the PRD does not allow.
-PENDING = 178
 
 
 def _rules(*entries: dict) -> list:
@@ -47,42 +42,9 @@ def _add_a_rule_message(labels: list) -> str:
 
 # --- the manifest -----------------------------------------------------------------------------
 
-def test_every_route_has_one_winning_rule_or_is_in_the_baseline():
-    undecided = parity.undecided_routes(RULES, ROUTES, parity.load_baseline())
-    assert not undecided, _add_a_rule_message(undecided)
-
-
-def test_the_baseline_lists_no_route_a_rule_matches_and_none_that_left_the_manifest():
-    baseline = parity.load_baseline()
-    labels = {parity.route_label(m, p) for m, p in ROUTES}
-    decided = [b for b in baseline if b in labels and parity.winning_rule(RULES, *_split(b)) is not None]
-    gone = [b for b in baseline if b not in labels]
-    assert not decided, f"A rule now matches these, so remove them from the baseline: {decided[:10]}"
-    assert not gone, f"These routes are no longer in the route manifest, so remove them from the baseline: {gone[:10]}"
-
-
-def test_the_baseline_is_sorted_and_has_no_repeats():
-    baseline = parity.load_baseline()
-    assert baseline == sorted(set(baseline))
-    assert baseline, "the baseline must not collapse to nothing while routes are pending"
-
-
-def test_the_committed_baseline_is_what_the_script_would_write():
-    assert json.loads(parity.BASELINE_PATH.read_text(encoding="utf-8")) == parity.baseline_document(RULES, ROUTES)
-
-
-def test_the_pending_count_only_falls():
-    count = len(parity.load_baseline())
-    assert count <= PENDING, (
-        f"The baseline holds {count} routes and it held {PENDING}. A new route is never added to the baseline: "
-        "give it a rule in orchestrator/contracts/mcp-route-parity.json (PRD-299 section 5.7)."
-    )
-    assert count == PENDING, f"The baseline fell to {count}. Lower PENDING in this file from {PENDING} to {count}."
-
-
-def _split(label: str) -> tuple:
-    method, path = label.split(" ", 1)
-    return ("" if method == parity.NO_METHOD else method), path
+def test_every_route_has_one_winning_rule():
+    pending = parity.pending_routes(RULES, ROUTES)
+    assert not pending, _add_a_rule_message(pending)
 
 
 # --- the rules --------------------------------------------------------------------------------
@@ -183,10 +145,8 @@ def test_a_rule_that_breaks_the_format_is_refused(entry):
 
 # --- a new route with no decision fails ------------------------------------------------------
 
-def test_a_route_with_no_rule_and_no_baseline_entry_fails_and_the_message_says_add_a_rule():
+def test_a_route_with_no_rule_fails_and_the_message_says_add_a_rule():
     new_route = ("GET", "/api/brand-new-surface/{thing_id}")
-    undecided = parity.undecided_routes(RULES, [*ROUTES, new_route], parity.load_baseline())
-    assert undecided == ["GET /api/brand-new-surface/{thing_id}"]
-    message = _add_a_rule_message(undecided).lower()
-    assert "add a rule" in message
-    assert "baseline" not in message
+    pending = parity.pending_routes(RULES, [*ROUTES, new_route])
+    assert pending == ["GET /api/brand-new-surface/{thing_id}"]
+    assert "add a rule" in _add_a_rule_message(pending).lower()

@@ -26,9 +26,15 @@ CHAT_LANE = "chat"
 EXECUTED_RESULT = "executed_result"
 PERSON_KEYS = ("driving_user_id", "user_id")
 A_QUESTION = "question"  # the view's ``kind`` for a question the key asked; a card has no ``kind``
-# A card's subject can name a person. The key that asked reads it back only with the scope that reads people.
-SUBJECT_NAMES_A_PERSON = {"platform_remove_member": "team:read"}
 PERSON_NOT_NAMED = "A member of this workspace. This key holds no team:read, so the card's words are not given."
+FACT_NOT_GIVEN = ("A fact kept about an end user. This key holds no memory:read, so the card's words are not "
+                  "given.")
+# A card's subject can name a person, or carry the words of a fact kept about one. The key that asked reads
+# it back only with the scope that reads them: the action, that scope, and what the key reads without it.
+SUBJECT_NAMES_A_PERSON = {
+    "platform_remove_member": ("team:read", PERSON_NOT_NAMED),
+    "platform_delete_end_user_memory": ("memory:read", FACT_NOT_GIVEN),
+}
 
 
 def _filters(now: datetime) -> Dict[str, Callable[[Any], Any]]:
@@ -115,7 +121,8 @@ def asker_kind(grant: Any) -> str:
 
 def _what_was_asked(grant: Any, caller: Any) -> Dict[str, Any]:
     """The card's subject line and parameters, less the words that name the key that asked. A subject that
-    names a person is given only to a key holding the scope that reads people (``SUBJECT_NAMES_A_PERSON``)."""
+    names a person, or carries a fact kept about one, is given only to a key holding the scope that reads
+    them (``SUBJECT_NAMES_A_PERSON``)."""
     from modules.tools.execution.key_asks import ASKED_BY
 
     details = _details(grant)
@@ -124,9 +131,9 @@ def _what_was_asked(grant: Any, caller: Any) -> Dict[str, Any]:
     said = str(asker.get("said") or "")
     if said and subject.startswith(said):
         subject = subject[len(said):]
-    needs = SUBJECT_NAMES_A_PERSON.get(grant.tool_name or "")
+    needs, without_it = SUBJECT_NAMES_A_PERSON.get(grant.tool_name or "", (None, ""))
     if needs and needs not in tuple(getattr(caller, "scopes", ()) or ()):
-        subject = PERSON_NOT_NAMED
+        subject = without_it
     params = details.get("params")
     return {"subject": subject, "params": dict(params) if isinstance(params, dict) else {}}
 

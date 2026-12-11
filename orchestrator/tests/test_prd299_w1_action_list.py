@@ -40,7 +40,8 @@ READ_LEVEL = "read"
 # added to SCOPE_OF, which is a decision for review, never a drift.
 # 178 had a scope after wave 2. Wave 3 listed 14 of them with a reason, which left 164, and every one of
 # those is offered: the 24 reads of US-103, the 31 writes of US-201, the 52 reads of US-301's first part and
-# the 57 of its second part. An action added to SCOPE_OF without being offered fails here.
+# the 57 of its second part. Wave 4's actions (core/security/server_key_route_actions.py) are each offered
+# under their scope as they are listed. An action added to SCOPE_OF without being offered fails here.
 NOT_YET_OFFERED = 0
 
 
@@ -176,6 +177,12 @@ ASKS_FIRST = {"platform_assign_plugin_to_agent", "platform_create_blueprint", "p
               "platform_generate_cover_image", "platform_install_marketplace_agent", "platform_install_plugin",
               "platform_install_skill", "platform_run_skill_script", "platform_schedule_task",
               "platform_update_blueprint"}
+# Wave 4: among the actions written so every route has one, what installs, deletes, publishes, spends or
+# sets work running, where the registry asks no confirmation of an agent.
+ROUTE_ACTIONS_THAT_ASK_FIRST = {
+    "platform_build_knowledge_graph", "platform_create_social_plan", "platform_install_marketplace_playbook",
+    "platform_run_agent_heartbeat", "platform_run_social_plan_research", "platform_scrape_intake_pages",
+}
 VOLUME_SCOPES = ("workspace_files:", "workspace_exec:", "workspace_git:", "workspace_render:", "coding_sandbox:")
 
 
@@ -185,7 +192,7 @@ def test_what_waits_for_a_person_is_an_offered_action_the_registry_does_not_alre
     without being named here). The reads on it are a closed list of their own."""
     on_the_volume = {name for name, scope in SCOPE_OF.items() if scope.startswith(VOLUME_SCOPES)}
     assert len(on_the_volume) == 14
-    assert WAITS_FOR_A_PERSON == TIMERS | SPENDS_OUTSIDE | ASKS_FIRST | {
+    assert WAITS_FOR_A_PERSON == TIMERS | SPENDS_OUTSIDE | ASKS_FIRST | ROUTE_ACTIONS_THAT_ASK_FIRST | {
         name for name in on_the_volume if not actions[name].requires_confirmation}
     assert WAITS_FOR_A_PERSON <= OFFERED
     for name in WAITS_FOR_A_PERSON:

@@ -222,6 +222,7 @@ from modules.tools.discovery.handlers_watches import (  # PRD-204 S9
 )
 from modules.tools.discovery.handlers_fleet import fleet_status  # PRD-228
 from modules.tools.discovery.handlers_room_asks import ask_agent, find_agent, reply_to_ask  # PRD-289 Wave 2
+from modules.tools.discovery.route_action_handlers import ROUTE_ACTION_HANDLERS  # PRD-299 Wave 4
 from modules.tools.discovery.handlers_proactive import suggest_next_step  # PRD-268 US-C03b
 from modules.tools.discovery.mission_person import person_for_mission as _person_for_mission  # F166, moved (K3)
 from modules.tools.discovery.ask_orchestrator_binding import (  # P229-RVW-2, moved (K3)
@@ -369,25 +370,18 @@ _HIERARCHY_TARGETS: Dict[str, tuple[str, Optional[str]]] = {
     "platform_assign_task":                (TARGET_TASK, "task_id"),
     "platform_update_task":                (TARGET_TASK, "task_id"),
     "platform_update_task_status":         (TARGET_TASK, "task_id"),
+    # PRD-299 Wave 4: an agent's persona, model and plugins, a heartbeat run now, and its Marketplace copy.
+    "platform_set_agent_persona":          (TARGET_AGENT, "agent_id"),
+    "platform_set_agent_model_config":     (TARGET_AGENT, "agent_id"),
+    "platform_set_agent_plugins":          (TARGET_TOOL_ASSIGNMENT, "agent_id"),
+    "platform_run_agent_heartbeat":        (TARGET_HEARTBEAT, "agent_id"),
+    "platform_submit_marketplace_agent":   (TARGET_AGENT, "agent_id"),
 }
 
 
 # F133 / F148: the actions whose handlers are told who the call is made for
 # (server-injected _driving_user_id / _driving_super_admin; see execute()).
-_DRIVER_AWARE_ACTIONS = (
-    "platform_create_playbook", "platform_resume_context",   # FX-015: on local the person is the viewer
-    "platform_invite_member", "platform_remove_member", "platform_show_key_card",   # PRD-287 US-501: a key card only for who may save a key; PRD-299: who a removal is made for
-    "platform_set_member_role", "platform_store_memory",   # FX-013: a memory a person said is platform_verified
-    "platform_my_actions", "platform_browse_memories", "platform_delete_memory", "platform_search_chat_history",  # N14-3/4, N15-4: the asker's chats, clicks, rules
-    "platform_get_task", "platform_search_memory", "platform_get_memory_stats",   # N17-6 (F445): the card's send-backs, on the owner's own turn only; PRD-206 Q7: a private memory too
-    "platform_read_module_page", "platform_change_module_page",   # PRD-288 W3 (D43): the page service judges the person
-    "platform_list_dashboard_sources", "platform_try_dashboard_feed",   # PRD-300 US-113: the dashboards service
-    "platform_read_dashboard", "platform_save_dashboard",               # judges the person, as the page service does
-    "platform_list_module_records", "platform_get_module_record",   # PRD-290 US-104: records as the person who asked
-    "platform_create_module_record", "platform_change_module_record", "platform_update_system_setting",  # PRD-293 US-109: who set it
-    "platform_get_activity_feed",   # PRD-291 D27: the feed's chats are the asker's own and the visitor conversations
-    "platform_connect_channel", "platform_configure_channel",   # PRD-293 US-210: who set a channel's credentials
-)
+from modules.tools.discovery.driver_aware_actions import DRIVER_AWARE_ACTIONS as _DRIVER_AWARE_ACTIONS  # noqa: E402
 
 
 def _workspace_role_for_clerk(db, workspace_id, clerk_user_id) -> Optional[str]:
@@ -1137,6 +1131,7 @@ class PlatformActionExecutor:
             "platform_cancel_mission",
             "platform_replan_mission",
             "platform_update_mission_plan",
+            "platform_plan_intake_build",  # PRD-299 Wave 4: the onboarding build is a Mission
         )
         if action_name in _MISSION_ATTRIBUTED:
             # Hardened 2026-07-17 (Gerard's call, flagged in #563): STRIP any
@@ -1662,7 +1657,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_find_agent": find_agent,
     "platform_ask_agent": ask_agent,
     "platform_reply_to_ask": reply_to_ask,
-}
+} | ROUTE_ACTION_HANDLERS  # PRD-299 Wave 4: each part's own table (route_action_handlers.py)
 
 
 def _bound_name(handler: Callable) -> str:

@@ -24,6 +24,15 @@ BLOG = "modules.tools.discovery.blog_key_writes"
 WHEN_HOMES: Mapping[str, str] = {
     "platform_publish_blog_post": BLOG,
     "platform_update_blog_post": BLOG,
+    # PRD-299 Wave 4
+    "platform_create_site": "modules.tools.discovery.site_key_writes",
+    "platform_generate_document": "modules.tools.discovery.document_generate_key_view",
+    "platform_set_agent_plugins": "modules.tools.discovery.agent_config_key_writes",
+    "platform_set_blog_post_status": "modules.tools.discovery.blog_status_key_writes",
+    "platform_set_social_plan_status": "modules.tools.discovery.social_plan_key_writes",
+    "platform_update_scheduled_task_status": "modules.tools.discovery.scheduled_task_status_key_writes",
+    "platform_update_site": "modules.tools.discovery.site_key_writes",
+    "platform_update_social_plan": "modules.tools.discovery.social_plan_key_writes",
 }
 
 

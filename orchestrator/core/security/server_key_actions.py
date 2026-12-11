@@ -18,12 +18,22 @@ a new action with no entry fails CI, and so does an entry for an action that is 
 tools (PRD-297, ``ModuleHost.add_tool``) are not here: they are registered only when a deployment names the
 module, and are kept out of the registry's core listings.
 
-Pure data: this file imports nothing from the app, as ``core.security.widget_scopes`` does not.
+Wave 4's actions (the ones written so every route has one) are listed beside this file, in
+``core.security.server_key_route_actions``, and taken in here.
+
+Pure data: this file imports nothing from the app but that list, as ``core.security.widget_scopes`` does not.
 """
 from __future__ import annotations
 
 from types import MappingProxyType
 from typing import FrozenSet, Mapping, Tuple
+
+from core.security.server_key_route_actions import (
+    ROUTE_SCOPE_OF,
+    ROUTE_WAITS_FOR_A_PERSON,
+    ROUTE_WAITS_WHEN_ITS_CALL_SAYS,
+    with_route_actions,
+)
 
 READ_SUFFIX = ":read"
 WRITE_SUFFIX = ":write"
@@ -242,6 +252,7 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "workspace_git": "workspace_git:write",
     # workspace_render
     "workspace_html_to_png": "workspace_render:write",
+    **ROUTE_SCOPE_OF,  # wave 4
 })
 
 # The actions a key may call today, one tuple per category (PRD-299 US-102). A category opens by filling its
@@ -640,7 +651,7 @@ WAITS_FOR_A_PERSON: FrozenSet[str] = frozenset({
     "platform_run_skill_script",
     "platform_schedule_task",
     "platform_update_blueprint",
-})
+}) | ROUTE_WAITS_FOR_A_PERSON
 
 # On a key's turn these wait for a person only when the call itself says so: a post that goes live, a change
 # to a post already public. Each one's category module judges the call
@@ -648,7 +659,7 @@ WAITS_FOR_A_PERSON: FrozenSet[str] = frozenset({
 WAITS_WHEN_ITS_CALL_SAYS: FrozenSet[str] = frozenset({
     "platform_publish_blog_post",
     "platform_update_blog_post",
-})
+}) | ROUTE_WAITS_WHEN_ITS_CALL_SAYS
 
 # The reads on WAITS_FOR_A_PERSON, a closed list: every other name there changes something. A read that
 # waits keeps its approval and nothing else (services/mcp_server/runner.py).
@@ -663,7 +674,7 @@ READS_THAT_WAIT: FrozenSet[str] = frozenset({
 
 # Each tuple under the one scope that opens it. A tuple holds only actions SCOPE_OF gives that scope
 # (orchestrator/tests/test_prd299_w1_action_list.py), so opening a scope never widens another.
-OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
+OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType(with_route_actions({
     "tasks:read": OFFERED_TASKS,
     "agents:read": OFFERED_AGENTS,
     "playbooks:read": OFFERED_PLAYBOOKS,
@@ -719,6 +730,6 @@ OFFERED_BY_SCOPE: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "scheduling:write": WRITES_SCHEDULING,
     "settings:write": WRITES_SETTINGS,
     "widgets:write": WRITES_WIDGETS,
-})
+}))
 
 OFFERED: FrozenSet[str] = frozenset(name for names in OFFERED_BY_SCOPE.values() for name in names)

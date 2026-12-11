@@ -3490,11 +3490,11 @@ TOOL_FAMILIES: dict[str, list] = {
     "codegraph": ["platform_codegraph_"],  # prefix — all 9 first-class CodeGraph tools
     "nl2sql": [
         "platform_query_data",              # the NL2SQL data query
-        "platform_get_llm_usage", "platform_get_cost_breakdown", "platform_workspace_stats",
-        "platform_get_success_rate", "platform_get_completion_time", "platform_get_error_rates",
-        "platform_get_queue_depth", "platform_get_efficiency_score", "platform_get_cost_per_execution",
-        "platform_get_peak_hours", "platform_get_bottlenecks", "platform_get_predictive_alerts",
-        "platform_get_agent_ranking",
+        "platform_get_llm_usage", "platform_get_cost_breakdown", "platform_workspace_stats", "platform_get_success_rate",
+        "platform_get_completion_time", "platform_get_error_rates", "platform_get_queue_depth", "platform_get_efficiency_score",
+        "platform_get_cost_per_execution", "platform_get_peak_hours", "platform_get_bottlenecks", "platform_get_predictive_alerts",
+        "platform_get_agent_ranking", "platform_get_llm_summary", "platform_get_model_comparison",
+        "platform_get_cost_projections", "platform_get_cost_recommendations", "platform_get_rag_feedback_stats",
     ],
     "team": [
         "platform_list_members", "platform_invite_member",

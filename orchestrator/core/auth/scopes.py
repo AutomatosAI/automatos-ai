@@ -57,8 +57,8 @@ RECORDS_WRITE = "records:write"
 # It grants the route alone: what the key may call there is the key's other scopes
 # (core/security/server_key_scopes.py).
 MCP_CONNECT = "mcp:connect"
-# PRD-299: a server key reads the workspace's Deliverables over MCP. Named now so a key can hold it;
-# no action is offered under it until the Deliverables category opens (core/security/server_key_actions.py).
+# PRD-299: a server key reads the workspace's Deliverables over MCP (the actions
+# core/security/server_key_actions.py offers under it).
 DELIVERABLES_READ = "deliverables:read"
 # PRD-299: a server key reads the workspace's agents, Playbooks and Missions over MCP (the actions
 # core/security/server_key_actions.py offers under each). Named so the handlers that open them read the
@@ -126,6 +126,12 @@ SCHEDULING_WRITE = "scheduling:write"
 SETTINGS_WRITE = "settings:write"
 WIDGETS_READ = "widgets:read"
 WIDGETS_WRITE = "widgets:write"
+# PRD-299 Wave 4 (section 5.7): the scopes first opened by the actions written so every route has one. Each
+# opens only the actions core/security/server_key_route_actions.py offers under it.
+GRAPH_WRITE = "graph:write"
+DELIVERABLES_WRITE = "deliverables:write"
+MODULES_READ = "modules:read"
+ROUTING_READ = "routing:read"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -155,7 +161,7 @@ VALID_PERMISSIONS: List[str] = [
     RECORDS_READ,  # PRD-288 W3 (D44): a module's key reads and writes its own module's records
     RECORDS_WRITE,
     MCP_CONNECT,  # PRD-299: a server key connects over MCP (api/mcp_server.py)
-    DELIVERABLES_READ,  # PRD-299: a server key reads Deliverables over MCP, once that category opens
+    DELIVERABLES_READ,  # PRD-299: a server key reads Deliverables over MCP
     AGENTS_WRITE,  # PRD-299 Wave 2: a server key changes agents, Playbooks and Missions over MCP
     PLAYBOOKS_WRITE,
     MISSIONS_WRITE,
@@ -201,4 +207,8 @@ VALID_PERMISSIONS: List[str] = [
     SETTINGS_WRITE,
     WIDGETS_READ,
     WIDGETS_WRITE,
+    GRAPH_WRITE,  # PRD-299 Wave 4: first opened by the actions written so every route has one
+    DELIVERABLES_WRITE,
+    MODULES_READ,
+    ROUTING_READ,
 ]

@@ -33,12 +33,14 @@ from core.auth.scopes import (
     CODING_SANDBOX_WRITE,
     CONFIGURATION_READ,
     DELIVERABLES_READ,
+    DELIVERABLES_WRITE,
     DISCOVERY_READ,
     DOCUMENTS_READ,
     DOCUMENTS_WRITE,
     GOVERNANCE_READ,
     GOVERNANCE_WRITE,
     GRAPH_READ,
+    GRAPH_WRITE,
     MARKETPLACE_READ,
     MARKETPLACE_WRITE,
     MCP_CONNECT,
@@ -46,6 +48,7 @@ from core.auth.scopes import (
     MEMORY_WRITE,
     MISSIONS_READ,
     MISSIONS_WRITE,
+    MODULES_READ,
     NOTIFICATIONS_WRITE,
     ONBOARDING_READ,
     ONBOARDING_WRITE,
@@ -55,6 +58,7 @@ from core.auth.scopes import (
     RECORDS_READ,
     RECORDS_WRITE,
     REPORTS_WRITE,
+    ROUTING_READ,
     SCHEDULING_READ,
     SCHEDULING_WRITE,
     SETTINGS_READ,
@@ -108,22 +112,30 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "List, read, search and grep knowledge documents no team limits and no person keeps, and read templates.",
         False),
     DOCUMENTS_WRITE: ScopeWords(
-        "Documents: Write", "Upload, change and delete knowledge documents and templates, and write a Deliverable.",
-        True),
+        "Documents: Write",
+        "Upload, change and delete knowledge documents and templates, and write or generate a Deliverable. Adding "
+        "a Deliverable to knowledge, taking one out, deleting a template and reprocessing every document each "
+        "wait for a person's approval.", True),
     "data:query": ScopeWords("Data: Query", "Query the workspace's connected databases.", False),
     "data:execute": ScopeWords("Data: Execute", NOT_CHECKED_FOR_A_KEY, True),
     AGENTS_READ: ScopeWords(
-        "Agents: Read", "Read the workspace's agents and their heartbeats, and ask which agent suits a piece of work.",
-        False),
+        "Agents: Read",
+        "Read the workspace's agents, their personas, heartbeats and place in the org chart, and ask which agent "
+        "suits a piece of work.", False),
     AGENTS_EXECUTE: ScopeWords("Agents: Execute", "Start an agent's run.", True),
-    MISSIONS_READ: ScopeWords("Missions: Read", "Read the workspace's Missions: their plans, steps and results.", False),
+    MISSIONS_READ: ScopeWords(
+        "Missions: Read",
+        "Read the workspace's Missions, archived ones included: their plans, steps, events, results and counts.",
+        False),
     "missions:execute": ScopeWords("Missions: Execute", NOT_CHECKED_FOR_A_KEY, True),
     PLAYBOOKS_READ: ScopeWords("Playbooks: Read", "Read the workspace's Playbooks and their runs' results.", False),
     PLAYBOOKS_EXECUTE: ScopeWords("Playbooks: Execute", "Start a Playbook's run.", True),
     TASKS_READ: ScopeWords(
         "Tasks: Read", "Read the board's Tasks, what each one cost, and the fleet's live state.", False),
     TASKS_WRITE: ScopeWords(
-        "Tasks: Write", "File, change and assign Tasks, including one assigned to an agent with a prompt.", True),
+        "Tasks: Write",
+        "File, change and assign Tasks, including one assigned to an agent with a prompt. Deleting a Task waits "
+        "for a person's approval.", True),
     MEMORY_READ: ScopeWords("Memory: Read", "Read and search memory: the workspace's, and any end user's.", False),
     MEMORY_WRITE: ScopeWords(
         "Memory: Write",
@@ -139,20 +151,25 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
     DELIVERABLES_READ: ScopeWords("Deliverables: Read", "Read the workspace's Deliverables.", False),
     AGENTS_WRITE: ScopeWords(
         "Agents: Write",
-        "Make, change and delete agents, set a heartbeat, and give or take a skill. Giving a plugin waits for a person.",
-        True),
+        "Make, change and delete agents and personas, set an agent's persona, model and heartbeat, and give or "
+        "take a skill. Giving a plugin, deleting a persona and running a heartbeat at once each wait for a person's "
+        "approval.", True),
     PLAYBOOKS_WRITE: ScopeWords(
-        "Playbooks: Write", "Make, change, schedule and delete Playbooks and their steps.", True),
+        "Playbooks: Write",
+        "Make, change, schedule and delete Playbooks and their steps, save a finished Mission as one, and cancel, "
+        "run again or analyse a Playbook's run.", True),
     MISSIONS_WRITE: ScopeWords(
-        "Missions: Write", "Start, change, pause, resume, replan and cancel Missions.", True),
+        "Missions: Write",
+        "Start, change, pause, resume, replan and cancel Missions, and make one from a plan. Deleting a finished "
+        "Mission waits for a person's approval.", True),
     APPROVALS_READ: ScopeWords(
         "Approvals: Read",
         "List the workspace's approvals and read one's state; what was asked only when this key asked. It decides none.",
         False),
     ANALYTICS_READ: ScopeWords(
         "Analytics: Read",
-        "Read what the workspace's models cost and how its runs went: usage, cost, success, speed and ranking.",
-        False),
+        "Read what the workspace's models cost and how its runs went: usage, cost, projections, success, speed, "
+        "ranking and how answers from knowledge were rated.", False),
     GRAPH_READ: ScopeWords(
         "Knowledge Graph: Read",
         "Read the Knowledge Graph built from documents no team limits and no person keeps.", False),
@@ -163,24 +180,33 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "Read the workspace's agent blueprints, check an agent against one, and read a Mission's spend and budget state.",
         False),
     SETTINGS_READ: ScopeWords(
-        "Settings: Read", "Read the workspace's autonomy level and where Auto reports. It changes neither.", False),
+        "Settings: Read",
+        "Read the workspace's autonomy level, where Auto reports and its theme settings. It changes none of them.",
+        False),
     CONFIGURATION_READ: ScopeWords("Configuration: Read", "Read the workspace's power mode.", False),
     DISCOVERY_READ: ScopeWords(
         "Discovery: Read", "List the models the workspace can call and count the documents a key can read.", False),
     WORKSPACE_READ: ScopeWords(
-        "Workspace: Read", "Read the workspace's name, plan and counts, and the plugins and skills it switched on.",
-        False),
+        "Workspace: Read",
+        "Read the workspace's name, plan, counts and readiness report, and the plugins, skills and widgets it "
+        "switched on.", False),
     SCHEDULING_READ: ScopeWords(
         "Scheduling: Read",
         "Read the workspace's scheduled tasks and its calendar; each other kind of entry only with that kind's scope.",
         False),
     BLOG_READ: ScopeWords("Blog: Read", "Read the workspace's blog posts, drafts included.", False),
     SOCIALS_READ: ScopeWords(
-        "Socials: Read", "Read the workspace's social posts, plans and what went out. Names no person.", False),
+        "Socials: Read",
+        "Read the workspace's social posts, plans, campaigns, music, voice examples and what went out. Names no "
+        "person.", False),
     MARKETPLACE_READ: ScopeWords(
-        "Marketplace: Read", "Browse the marketplace's plugins, skills, packages and approved agents.", False),
+        "Marketplace: Read",
+        "Browse the marketplace's plugins, skills, packages, Playbooks, widgets and approved agents, and list the "
+        "updates to what the workspace installed.", False),
     SKILLS_READ: ScopeWords(
-        "Skills: Read", "Read the instructions of a skill the workspace owns or switched on.", False),
+        "Skills: Read",
+        "Read a skill's record, the instructions of a skill the workspace owns or switched on, and which skills "
+        "suit a piece of work.", False),
     CHANNELS_READ: ScopeWords(
         "Channels: Read", "List the workspace's messaging channels and their state. No address and no secret.", False),
     SHOPIFY_READ: ScopeWords(
@@ -191,13 +217,15 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         False),
     ONBOARDING_READ: ScopeWords("Onboarding: Read", "Read the state and counts of a business site scan.", False),
     ONBOARDING_WRITE: ScopeWords(
-        "Onboarding: Write", "Ask for a scan of a business site. Each scan waits for a person's approval.", True),
+        "Onboarding: Write",
+        "Correct a business profile's facts and launch its onboarding build. A scan of a business site and a read "
+        "of its pages each wait for a person's approval.", True),
     CODEGRAPH_WRITE: ScopeWords(
         "Code graph: Write",
-        "Ask to index a repository, index one again, or index on every push. Each waits for a person's approval.",
-        True),
+        "Ask to index a repository, index one again, index on every push, or delete an indexed project. Each "
+        "waits for a person's approval.", True),
     TEAM_READ: ScopeWords(
-        "Team: Read", "List the workspace's members: name, email, role and joining date.", False),
+        "Team: Read", "List the workspace's members (name, email, role and joining date) and its teams.", False),
     TEAM_WRITE: ScopeWords("Team: Write", "Ask to remove a member. It waits for a person's approval.", True),
     NOTIFICATIONS_WRITE: ScopeWords(
         "Notifications: Write",
@@ -233,15 +261,18 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         True),
     BLOG_WRITE: ScopeWords(
         "Blog: Write",
-        "Start a post's draft and change a draft. Publishing a post, changing a published one and making a cover "
-        "image each wait for a person's approval.", True),
+        "Start a post's draft and change a draft. Publishing a post, changing a published one, changing a post's "
+        "status and making a cover image each wait for a person's approval.", True),
     SOCIALS_WRITE: ScopeWords(
         "Socials: Write",
-        "Add topics, write and change a post's draft, and send a draft to a person's review. It renders, approves "
-        "and publishes nothing.", True),
+        "Add and change topics, write and change a post's draft, group posts in campaigns, pause a plan, and send "
+        "a draft to a person's review. A new plan, a plan's research, a change of when or what a plan makes, "
+        "resuming or ending one, and every delete wait for a person's approval. It renders, approves and "
+        "publishes nothing.", True),
     MARKETPLACE_WRITE: ScopeWords(
         "Marketplace: Write",
-        "Install a marketplace skill, plugin or agent. Each install waits for a person's approval.",
+        "Install a marketplace skill, plugin, agent or Playbook, take an installed skill out, and send one of the "
+        "workspace's agents or Playbooks to the marketplace's review. Each waits for a person's approval.",
         True),
     SKILLS_WRITE: ScopeWords(
         "Skills: Write",
@@ -252,16 +283,36 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "Watches: Write", "Set a Watch that reports and acts on nothing, and cancel a Watch this key set.", True),
     SCHEDULING_WRITE: ScopeWords(
         "Scheduling: Write",
-        "Ask to schedule a task or cancel a scheduled one. Each waits for a person's approval.", True),
+        "Pause a scheduled task. Scheduling a task, resuming a paused one and cancelling one each wait for a "
+        "person's approval.", True),
     SETTINGS_WRITE: ScopeWords(
         "Settings: Write",
         "Ask to change what Auto reports on, which waits for a person's approval. Where the owner is reached is "
         "never a key's to set.", True),
     WIDGETS_READ: ScopeWords(
-        "Widgets: Read", "Read the chat widget's visitor settings, without where its callbacks go.", False),
+        "Widgets: Read",
+        "Read the workspace's Sites and the chat widget's visitor settings, without where its callbacks go.", False),
     WIDGETS_WRITE: ScopeWords(
         "Widgets: Write",
-        "Change the chat widget's two visitor settings. Its callback and its AI notice stay the owner's.", True),
+        "Add a Site, change one, and change the chat widget's two visitor settings. A first Site and a new name "
+        "for the default Site wait for a person's approval; the widget's callback and AI notice stay the owner's.",
+        True),
+    GRAPH_WRITE: ScopeWords(
+        "Knowledge Graph: Write",
+        "Rename a community of the Knowledge Graph. Rebuilding the graph, importing into it and deleting it each "
+        "wait for a person's approval.", True),
+    DELIVERABLES_WRITE: ScopeWords(
+        "Deliverables: Write",
+        "Ask to delete a Deliverable, never a blog post or an agent's report. It waits for a person's approval.",
+        True),
+    MODULES_READ: ScopeWords(
+        "Modules: Read",
+        "List the modules this install knows and read one's state in the workspace, its parts and what switching "
+        "it on would add. No record of a module and no key.", False),
+    ROUTING_READ: ScopeWords(
+        "Routing: Read",
+        "Read the workspace's active routing rules: what each matches and the agent or Playbook it sends messages "
+        "to.", False),
 })
 
 

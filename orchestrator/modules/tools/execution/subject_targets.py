@@ -77,26 +77,16 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
         return [], []
     from modules.tools.discovery.mission_targets import mission_targets
     from modules.tools.discovery.team_key_writes import member_targets
-    from modules.tools.discovery.end_user_key_writes import card_targets as end_user_card
 
     from modules.tools.discovery.governance_key_writes import blueprint_targets
-    from modules.tools.discovery.social_plan_cards import plan_card_targets
-    from modules.tools.discovery.social_post_tool_key_rules import card_targets as social_post_card
-    from modules.tools.discovery.knowledge_key_cards import knowledge_card_targets
+    from modules.tools.discovery.route_action_cards import named_after_the_ids, named_before_the_ids
 
     found, missing = mission_targets(db, workspace_id, params, action)  # FX-009: a mission, as its tool reads it
     found = [*found, *_named_on_a_keys_card(action, params)]  # PRD-299 W3: a key's outside call names its subject
-    named, gone = plan_card_targets(db, workspace_id, action, params)  # PRD-299 W4: a Socials plan or topic
-    found, missing = [*found, *named], [*missing, *gone]
     found = [*found, *member_targets(db, workspace_id, params, action)]  # PRD-299: a key's removal names its member
-    found = [*found, *end_user_card(db, workspace_id, params, action)]  # PRD-299 W4: an end user's delete, erase
     named, gone = blueprint_targets(db, workspace_id, params, action)  # PRD-299: a key's blueprint card
     found, missing = [*found, *named], [*missing, *gone]
-    named, gone = social_post_card(db, workspace_id, params, action)  # PRD-299 W4: a Socials post's delete
-    found, missing = [*found, *named], [*missing, *gone]
-    named, gone = knowledge_card_targets(db, workspace_id, params, action)  # PRD-299 W4: a code project, the graph
-    found, missing = [*found, *named], [*missing, *gone]
-    named, gone = _named_by_its_category(db, workspace_id, params, action)  # PRD-299 W4: a post, a site's pages
+    named, gone = named_before_the_ids(db, workspace_id, params, action)  # PRD-299 W4: each category's own names
     found, missing = [*found, *named], [*missing, *gone]
     targets = {**_TARGETS, **_ACTION_TARGETS.get(action or "", {})}
     for param, (table, label, noun) in targets.items():
@@ -123,13 +113,10 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
         else:
             name = str(row[0])[:NAME_CHARS] if row[0] is not None else None
             found.append(Target(param, ident, noun, name, _ticket_called(db, workspace_id, table, ident)))
-    from modules.tools.discovery.agent_config_cards import named_on_the_card as agent_config_named
     from modules.tools.discovery.catalogue_key_cards import named_on_a_keys_card
-    from modules.tools.discovery.knowledge_write_cards import named_on_the_card as knowledge_named
 
-    found, missing = knowledge_named(db, workspace_id, params, action, found, missing)  # PRD-299 W4: knowledge
-    found, missing = named_on_a_keys_card(db, workspace_id, params, action, found, missing)  # PRD-299 W3
-    return agent_config_named(db, workspace_id, params, action, found, missing)  # PRD-299 W4: persona, plugins
+    found, missing = named_after_the_ids(db, workspace_id, params, action, found, missing)  # PRD-299 W4
+    return named_on_a_keys_card(db, workspace_id, params, action, found, missing)  # PRD-299 W3: a key's card
 
 
 def _named_on_a_keys_card(action: Optional[str], params: Dict[str, Any]) -> List[Target]:
@@ -140,25 +127,6 @@ def _named_on_a_keys_card(action: Optional[str], params: Dict[str, Any]) -> List
     from modules.tools.discovery.intake_key_writes import card_targets as site_scan_card
 
     return [*code_graph_card(action or "", params), *site_scan_card(action or "", params)]
-
-
-def _named_by_its_category(db: Any, workspace_id: Any, params: Dict[str, Any],
-                           action: Optional[str]) -> Tuple[List[Target], List[Target]]:
-    """PRD-299 Wave 4: what a card names when its category's own module says it from a row its parameters name
-    by an id this table does not read (a blog post's status change; a key's read of a site's pages)."""
-    from modules.tools.discovery.blog_status_key_writes import card_targets as post_status_card
-    from modules.tools.discovery.intake_scrape_key_writes import card_targets as site_pages_card
-
-    found: List[Target] = []
-    missing: List[Target] = []
-    for namer in (post_status_card, site_pages_card):
-        try:
-            named, gone = namer(db, workspace_id, params, action)
-        except Exception:  # noqa: BLE001 — logged; a card that cannot name what it asks about is not raised
-            logger.exception("[subject-targets] could not name what %s acts on; nothing asked", action)
-            named, gone = [], [Target("", None, "item", why=COULD_NOT_NAME)]
-        found, missing = [*found, *named], [*missing, *gone]
-    return found, missing
 
 
 def names_a_ticket(action: Optional[str], param: str) -> bool:
