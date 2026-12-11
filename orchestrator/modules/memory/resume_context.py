@@ -176,35 +176,40 @@ def _load_end_user_threads(db, workspace_id: str, end_user_id: str, limit: int) 
     return [_thread(r) for r in rows]
 
 
+class MemoryUnreadable(Exception):
+    """The durable store could not be read for an end user's resume (the cause is chained and logged)."""
+
+
+async def _read_typed_memories(workspace_id: str) -> List[Dict[str, Any]]:
+    """The workspace's memories, up to the scan limit; none when durable memory is not configured. Raises
+    when the store cannot be read."""
+    from modules.memory.unified_memory_service import get_unified_memory_service
+
+    service = get_unified_memory_service()
+    if not service.is_durable_configured:
+        return []
+    return await service.get_all_memories(workspace_id=workspace_id, limit=MEMORY_SCAN_LIMIT) or []
+
+
 async def _load_typed_memories(workspace_id: str) -> List[Dict[str, Any]]:
     try:
-        from modules.memory.unified_memory_service import get_unified_memory_service
-
-        service = get_unified_memory_service()
-        if not service.is_durable_configured:
-            return []
-        return await service.get_all_memories(
-            workspace_id=workspace_id, limit=MEMORY_SCAN_LIMIT
-        ) or []
+        return await _read_typed_memories(workspace_id)
     except Exception:
         logger.warning("[Resume] typed-memory load failed", exc_info=True)
         return []
 
 
-async def _load_namespace_memories(workspace_id: str, namespace: str) -> List[Dict[str, Any]]:
-    """Every memory of one namespace of the workspace (an end user's), up to the scan limit."""
-    try:
-        from modules.memory.unified_memory_service import get_unified_memory_service
+async def _read_namespace_memories(workspace_id: str, namespace: str) -> List[Dict[str, Any]]:
+    """Every memory of one namespace of the workspace (an end user's), up to the scan limit; none when
+    durable memory is not configured. Raises when the store cannot be read."""
+    from modules.memory.unified_memory_service import get_unified_memory_service
 
-        service = get_unified_memory_service()
-        if not service.is_durable_configured:
-            return []
-        return await service.get_all_memories_scoped(
-            user_id=namespace, limit=MEMORY_SCAN_LIMIT, workspace_id=workspace_id
-        ) or []
-    except Exception:
-        logger.warning("[Resume] end-user memory load failed", exc_info=True)
+    service = get_unified_memory_service()
+    if not service.is_durable_configured:
         return []
+    return await service.get_all_memories_scoped(
+        user_id=namespace, limit=MEMORY_SCAN_LIMIT, workspace_id=workspace_id
+    ) or []
 
 
 async def build_end_user_resume_payload(
@@ -220,13 +225,18 @@ async def build_end_user_resume_payload(
     """Where an end user left off (PRD-274 W3, §5.7): their own recent conversations, and the
     decisions and open loops in their facts and the workspace's, read as them (``end_user:{id}``),
     never another end user's. ``readable`` narrows the workspace's and ``readable_theirs`` the end user's
-    own (what the caller may read); their own private facts are left to the viewer rule, which shows them."""
+    own (what the caller may read); their own private facts are left to the viewer rule, which shows them.
+    A store that cannot be read raises ``MemoryUnreadable``, so an empty answer means there is nothing to resume."""
     from modules.memory.unified_memory_service import MemoryNamespace
 
     threads = await asyncio.to_thread(_load_end_user_threads, db, workspace_id, end_user_id, limit_threads)
-    theirs = readable_theirs(
-        await _load_namespace_memories(workspace_id, MemoryNamespace(workspace_id).end_user(end_user_id)))
-    workspace = readable(await _load_typed_memories(workspace_id))
+    try:
+        theirs = await _read_namespace_memories(workspace_id, MemoryNamespace(workspace_id).end_user(end_user_id))
+        workspace = await _read_typed_memories(workspace_id)
+    except Exception as exc:
+        logger.exception("[Resume] an end user's memories could not be read in workspace %s", workspace_id)
+        raise MemoryUnreadable() from exc
+    theirs, workspace = readable_theirs(theirs), readable(workspace)
     return assemble_resume_payload(threads, theirs + workspace, viewer=f"end_user:{end_user_id}",
                                    limit_items=limit_items)
 

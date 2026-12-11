@@ -141,15 +141,19 @@ async def search_facts(db: Any, workspace_id: Any, end_user_id: str, query: str,
 async def resume(db: Any, workspace_id: Any, end_user_id: str, for_a_key: bool) -> Dict[str, Any]:
     """Where the end user left off (§5.7): their recent conversations with each one's checkpoint, and the
     decisions, open loops and next steps in their facts and the workspace's, never another end user's. The
-    workspace's are read as ``readable`` reads them; for a key neither includes anything an audience limits."""
-    from modules.memory.resume_context import build_end_user_resume_payload
+    workspace's are read as ``readable`` reads them; for a key neither includes anything an audience limits.
+    A store that cannot be read is ``UNAVAILABLE`` (``MEMORY_UNAVAILABLE``), as for a list or a search."""
+    from modules.memory.resume_context import MemoryUnreadable, build_end_user_resume_payload
 
     row = await run_in_threadpool(known, db, workspace_id, end_user_id)
     if row.erasing_at is not None:
         raise EndUserRefused(CONFLICT, BEING_ERASED)
-    payload = await build_end_user_resume_payload(db, workspace_id=str(workspace_id), end_user_id=end_user_id,
-                                                  readable=lambda rows: readable(rows, for_a_key),
-                                                  readable_theirs=lambda rows: not_limited_for(rows, for_a_key))
+    try:
+        payload = await build_end_user_resume_payload(db, workspace_id=str(workspace_id), end_user_id=end_user_id,
+                                                      readable=lambda rows: readable(rows, for_a_key),
+                                                      readable_theirs=lambda rows: not_limited_for(rows, for_a_key))
+    except MemoryUnreadable as exc:  # logged where the read failed
+        raise _unavailable("MEMORY_UNAVAILABLE") from exc
     return {"end_user_id": end_user_id, **payload}
 
 

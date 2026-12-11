@@ -156,3 +156,22 @@ def test_an_unknown_end_user_is_not_found_and_one_being_erased_is_refused(new_se
         _resume(new_session, key, "shopper-7")
     assert erasing.value.status_code == 409 and memory == []
 
+
+
+@pytest.mark.parametrize("unreadable", ["get_all_memories_scoped", "get_all_memories"])
+def test_a_store_that_cannot_be_read_is_a_503_never_an_empty_resume(new_session, workspace, monkeypatch, unreadable):
+    async def fails(*args, **kwargs):
+        raise RuntimeError("the store did not answer")
+
+    async def nothing(*args, **kwargs):
+        return []
+
+    reads = {"get_all_memories_scoped": nothing, "get_all_memories": nothing, unreadable: fails}
+    service = SimpleNamespace(is_durable_configured=True, **reads)
+    monkeypatch.setattr("modules.memory.unified_memory_service.get_unified_memory_service", lambda: service)
+    key = _key(new_session, workspace)
+    _setup(new_session, workspace, key)
+    with pytest.raises(HTTPException) as unread:
+        _resume(new_session, key, "shopper-7")
+    assert unread.value.status_code == 503
+    assert unread.value.detail["code"] == "memory_unavailable"
