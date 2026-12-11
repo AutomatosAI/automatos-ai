@@ -12,7 +12,7 @@ from modules.tools.discovery.board_task_numbers import numbers_its_tickets
 from modules.tools.discovery.brief_sends import REVIEW_MODE, reviewed_by_a_person, says_it_is_reviewed
 from modules.tools.discovery.room_schedules import cancelled_in_its_room, room_schedule_payload, scheduled_in_its_room
 from modules.tools.discovery.schedule_key_view import (
-    page_for_a_key, schedule_as_a_key_reads_it, tasks_as_a_key_reads_them,
+    name_filter_refused, schedule_as_a_key_reads_it, tasks_as_a_key_reads_them,
 )
 
 logger = logging.getLogger(__name__)
@@ -147,6 +147,10 @@ async def list_scheduled_tasks(db: Session, workspace_id: UUID, params: Dict[str
     """List scheduled tasks for the workspace."""
     from services.scheduled_task_service import ScheduledTaskService
 
+    refused = name_filter_refused(params)  # PRD-299 US-301: a key names agents only with agents:read
+    if refused:
+        return refused
+
     # Resolve optional agent_name to agent_id
     agent_id = None
     agent_name = params.get("agent_name")
@@ -164,7 +168,6 @@ async def list_scheduled_tasks(db: Session, workspace_id: UUID, params: Dict[str
     listed = await svc.list_tasks(
         agent_id=agent_id,
         status=params.get("status"),
-        **page_for_a_key(),  # PRD-299 US-301: a server key's page is bounded
     )
     return tasks_as_a_key_reads_them(listed)  # PRD-299 US-301: no creator, no stored error text, for a key
 

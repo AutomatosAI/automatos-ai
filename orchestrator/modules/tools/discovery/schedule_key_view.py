@@ -10,13 +10,18 @@ no person, so it reads them so too. On a server key's turn the two answers also 
   model provider or an outside service answered. A row that holds one says a run failed, in ``RUN_FAILED``, and
   no more. The column is written when a run fails and is not cleared by a later run, so the sentence says that
   a run failed, not that the last one did;
-- **more than ``KEY_TASKS_PAGE`` tasks** to a page;
+- **an agent's name**, unless the key also holds ``agents:read``: an agent's name is the agents category's, as
+  the agent ranking and the agent check give it (``analytics_key_reads``, ``governance_key_view``). A listed
+  task is given without ``TASK_AGENT_NAMES`` and a calendar entry without ``ENTRY_AGENT_NAME``; an agent's id
+  stays. The list's ``agent_name`` filter is refused with ``NAME_FILTER_NEEDS_AGENTS_READ`` before any agent is
+  looked up, so the refusal is the same whether or not an agent carries the name;
 - on the calendar, **each kind of entry whose category the key does not read** (``ENTRY_SCOPE``): an agent's
   routine is the agents category's, a Playbook's timer the Playbooks', a Mission's deadline the Missions', a
   ticket's deadline the board's and a social post the Socials'. A scheduled task needs ``scheduling:read``
   alone. A kind the map does not name is left out.
 
-What a task says it does (its description, its ticket's title, priority and tags, its agents' names and its
+A key reads one page of tasks, the service's own (``ScheduledTaskService.list_tasks``), with the total that
+counts them all. What a task says it does (its description, its ticket's title, priority and tags, and its
 schedule) is the workspace's own record, read as stored, as every member reads it on the Command Centre.
 
 Pure: each answer is a new one, built from the one given. Any other turn reads both answers as they are.
@@ -24,7 +29,7 @@ Pure: each answer is a new one, built from the one given. Any other turn reads b
 from __future__ import annotations
 
 from types import MappingProxyType
-from typing import Any, Dict, Iterable, List, Mapping
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from core.auth.scopes import AGENTS_READ, MISSIONS_READ, PLAYBOOKS_READ, SCHEDULING_READ, SOCIALS_READ, TASKS_READ
 
@@ -32,7 +37,10 @@ CREATOR_FIELD = "created_by_user_id"
 ERROR_FIELD = "last_error"
 RUN_FAILED = "A run of this scheduled task failed."
 TASKS_FIELD = "tasks"
-KEY_TASKS_PAGE = 20
+TASK_AGENT_NAMES = ("creator_agent", "target_agent")  # a listed task's agents, by name
+ENTRY_AGENT_NAME = "agent_name"  # a calendar entry's agent, by name
+NAME_FILTER = "agent_name"  # the list's filter by an agent's name
+NAME_FILTER_NEEDS_AGENTS_READ = "Filtering scheduled tasks by an agent's name needs the agents:read scope."
 KIND_FIELD = "type"
 # Each kind of entry ``services.activity_service.ActivityService.get_schedule`` lists, by its ``type``, and the
 # scope a key holds to read it.
@@ -52,15 +60,31 @@ def _server_key_turn() -> bool:
     return server_key_turn()
 
 
-def page_for_a_key() -> Dict[str, int]:
-    """The list's page bound on a server key's turn (``KEY_TASKS_PAGE``); nothing on any other turn, which keeps
-    the service's own."""
-    return {"limit": KEY_TASKS_PAGE} if _server_key_turn() else {}
+def _names_agents() -> bool:
+    """Whether this turn reads an agent's name: any turn but a server key's, and a server key's whose key
+    also holds ``agents:read``."""
+    from core.security.surface import key_reads
+
+    return not _server_key_turn() or key_reads(AGENTS_READ)
 
 
-def _task_seen(task: Mapping[str, Any]) -> Dict[str, Any]:
-    """One scheduled task as a key reads it: no creator, and a stored error as ``RUN_FAILED``."""
-    seen = {key: value for key, value in task.items() if key != CREATOR_FIELD}
+def name_filter_refused(params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The list's answer when this turn may not filter by an agent's name (a server key's turn without
+    ``agents:read`` that names one); None when it may, or names none."""
+    if not params.get(NAME_FILTER) or _names_agents():
+        return None
+    return {"success": False, "error": NAME_FILTER_NEEDS_AGENTS_READ}
+
+
+def _without(row: Mapping[str, Any], names: Iterable[str]) -> Dict[str, Any]:
+    left_out = frozenset(names)
+    return {key: value for key, value in row.items() if key not in left_out}
+
+
+def _task_seen(task: Mapping[str, Any], named: bool) -> Dict[str, Any]:
+    """One scheduled task as a key reads it: no creator, a stored error as ``RUN_FAILED``, and its agents'
+    names only when ``named``."""
+    seen = _without(task, (CREATOR_FIELD,) if named else (CREATOR_FIELD, *TASK_AGENT_NAMES))
     return {**seen, ERROR_FIELD: RUN_FAILED} if task.get(ERROR_FIELD) else seen
 
 
@@ -69,8 +93,9 @@ def tasks_as_a_key_reads_them(answer: Any) -> Any:
     turn's, as it is."""
     if not _server_key_turn() or not isinstance(answer, Mapping) or not isinstance(answer.get(TASKS_FIELD), list):
         return answer
-    rows = [_task_seen(task) for task in answer[TASKS_FIELD] if isinstance(task, Mapping)]
-    return {**answer, TASKS_FIELD: rows[:KEY_TASKS_PAGE]}
+    named = _names_agents()
+    return {**answer, TASKS_FIELD: [_task_seen(task, named) for task in answer[TASKS_FIELD]
+                                    if isinstance(task, Mapping)]}
 
 
 def a_key_reads_the_kind(kind: Any) -> bool:
@@ -83,13 +108,14 @@ def a_key_reads_the_kind(kind: Any) -> bool:
 
 
 def schedule_as_a_key_reads_it(items: Iterable[Any]) -> List[Any]:
-    """``platform_get_schedule``'s entries as a server key's turn reads them: each kind only under its scope; any
-    other turn's, all of them, in their order."""
+    """``platform_get_schedule``'s entries as a server key's turn reads them: each kind only under its scope, and
+    an agent's name only with ``agents:read``; any other turn's, all of them, in their order."""
     found = list(items)
     if not _server_key_turn():
         return found
-    return [item for item in found if isinstance(item, Mapping) and a_key_reads_the_kind(item.get(KIND_FIELD))]
+    kept = [item for item in found if isinstance(item, Mapping) and a_key_reads_the_kind(item.get(KIND_FIELD))]
+    return kept if _names_agents() else [_without(item, (ENTRY_AGENT_NAME,)) for item in kept]
 
 
-__all__ = ["ENTRY_SCOPE", "KEY_TASKS_PAGE", "RUN_FAILED", "a_key_reads_the_kind", "page_for_a_key",
-           "schedule_as_a_key_reads_it", "tasks_as_a_key_reads_them"]
+__all__ = ["ENTRY_AGENT_NAME", "ENTRY_SCOPE", "NAME_FILTER_NEEDS_AGENTS_READ", "RUN_FAILED", "TASK_AGENT_NAMES",
+           "a_key_reads_the_kind", "name_filter_refused", "schedule_as_a_key_reads_it", "tasks_as_a_key_reads_them"]
