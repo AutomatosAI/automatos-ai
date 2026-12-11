@@ -208,6 +208,20 @@ def test_a_server_key_turn_never_reaches_the_sandbox_tools(monkeypatch):
         reply = _execute(tool_name, parameters, keyed=True)
         assert reply["error"] == SERVER_KEY_REFUSAL, tool_name
     ran.assert_not_awaited()
+    # PRD-299 wave 3: a key holding the coding_sandbox scopes is offered the sandbox tools, and every call of
+    # its own waits for a person (tests/test_prd299_w3_key_sandbox.py): none of them runs on the key's call.
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+
+    scoped = ("mcp:connect", "coding_sandbox:read", "coding_sandbox:write")
+    calls = (("sandbox_list", {}), ("platform_execute", {"action": "sandbox_list", "params": {}}),
+             ("sandbox_exec", {"session_id": str(uuid4()), "argv": ["pytest", "-q"]}))
+    for tool_name, parameters in calls:
+        with turn_surface(SERVER_KEY, scoped, key=f"sdk:{uuid4()}"):
+            reply = asyncio.run(UnifiedToolExecutor(db_session=None).execute_tool(
+                tool_name, parameters, agent_id=0, workspace_id=uuid4()))
+        assert reply["success"] is False and reply["error"] != SERVER_KEY_REFUSAL, tool_name
+    ran.assert_not_awaited()
     assert _execute("sandbox_list", {}, keyed=False)["success"] is True
     ran.assert_awaited_once()
 
