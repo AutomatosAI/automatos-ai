@@ -29,12 +29,17 @@ MADE_BY = {
     "agent_factory": "agent_factory: made by the agent factory",
 }
 NOT_RECORDED = "not recorded"
+# PRD-299 Wave 2: an agent a server key made over MCP carries the key, ``sdk:<key id>``.
+KEY_PREFIX = "sdk:"
+MADE_BY_A_KEY = "{key}: made by a server key"
 
 
 def made_by(raw: Any) -> str:
     """``Agent.created_by`` in words: who made the agent."""
     if not raw:
         return NOT_RECORDED
+    if str(raw).startswith(KEY_PREFIX):
+        return MADE_BY_A_KEY.format(key=raw)
     return MADE_BY.get(str(raw), str(raw))
 
 

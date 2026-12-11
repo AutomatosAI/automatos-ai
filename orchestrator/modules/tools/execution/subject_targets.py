@@ -36,6 +36,7 @@ _ACTION_TARGETS: Dict[str, Dict[str, Tuple[str, str, str]]] = {
 }
 NAME_CHARS = 80
 TICKETS = "board_tasks"
+AGENTS = "agents"
 TICKET = "ticket"
 # PRD-268 K8: a person's follow-up is theirs alone. No card names its reason and no generic
 # call acts on it: to every other caller its id names no scheduled task.
@@ -90,12 +91,13 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
                 {"id": ident, "ws": str(workspace_id)},
             ).first()
             hidden = row is not None and _hidden(db, workspace_id, table, ident)
+            why = _not_a_keys(db, workspace_id, table, ident) if row is not None else None
         except Exception:  # noqa: BLE001 — cannot tell: stage the card as before
             logger.warning("[subject-targets] could not look up %s %s", noun, ident, exc_info=True)
             found.append(Target(param, ident, noun))
             continue
-        if row is None or hidden:
-            missing.append(Target(param, ident, noun))
+        if row is None or hidden or why:
+            missing.append(Target(param, ident, noun, why=why))
         else:
             name = str(row[0])[:NAME_CHARS] if row[0] is not None else None
             found.append(Target(param, ident, noun, name, _ticket_called(db, workspace_id, table, ident)))
@@ -156,6 +158,19 @@ def _a_document_the_key_may_not_read(db: Any, workspace_id: Any, table: str, ide
     found = db.query(Document.id).filter(Document.id == ident, Document.workspace_id == workspace_id,
                                          reachable_clause())
     return found.first() is None
+
+
+def _not_a_keys(db: Any, workspace_id: Any, table: str, ident: int) -> Optional[str]:
+    """On a server key's turn (PRD-299 Wave 2), why the agent ``ident`` is not the key's to act on: a
+    protected one (``core.security.server_key_agents``), so nobody is asked about it. None otherwise."""
+    from core.security.surface import server_key_turn
+
+    if table != AGENTS or not server_key_turn():
+        return None
+    from core.security.server_key_agents import PROTECTED, key_agent_refusal
+
+    refusal = key_agent_refusal(db, workspace_id, ident)
+    return refusal[1] if refusal is not None and refusal[0] == PROTECTED else None
 
 
 def _hidden(db: Any, workspace_id: Any, table: str, ident: int) -> bool:

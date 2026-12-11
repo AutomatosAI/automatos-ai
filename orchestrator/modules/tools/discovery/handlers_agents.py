@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from modules.tools.discovery.agent_listing import (
     assigned_skills, assigned_tools, runs_on, runtime_of as _runtime_of, tool_and_skill_counts,
 )
+from modules.tools.discovery.agent_key_writes import CREATE, DELETE, UNASSIGN_SKILL, UPDATE, a_keys_agent_write
 from modules.tools.discovery.agent_made_by import describes_the_agent, lists_the_team
 from modules.tools.discovery.agent_model_checks import model_change_refusal, model_not_offered, validate_update_model
 from modules.tools.discovery.agent_profiles import profiles_of
@@ -309,6 +310,7 @@ def _apply_create_org_fields(db: Session, workspace_id: UUID, agent: Any, params
     return None
 
 
+@a_keys_agent_write(CREATE)  # PRD-299 Wave 2: a server key's create, by the key's rules
 @sets_the_runtime_on_create  # FX-016: runtime api | cli (a Claude Code session), else DEFAULT_AGENT_RUNTIME
 async def create_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     from core.models import Agent
@@ -468,6 +470,7 @@ def _set_status(db: Session, agent: Any, params: Dict[str, Any]) -> Tuple[List[s
     return [f"status -> '{status}'"], None
 
 
+@a_keys_agent_write(UPDATE)  # PRD-299 Wave 2
 @sets_the_runtime_on_update  # FX-016: runtime api → cli, a session's CLI and model
 async def update_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     agent, err = _resolve_agent(db, workspace_id, params)
@@ -505,6 +508,7 @@ async def update_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     }
 
 
+@a_keys_agent_write(DELETE)  # PRD-299 Wave 2: never a protected agent
 async def delete_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Delete an agent. Requires confirmation (handled by execute()). A name is read as
     one agent's (agent_binding: the whole name, else the one name containing it); a name
@@ -600,6 +604,7 @@ async def get_agent_heartbeat(db: Session, workspace_id: UUID, params: Dict[str,
     }
 
 
+@a_keys_agent_write(UNASSIGN_SKILL)  # PRD-299 Wave 2
 async def unassign_skill_from_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Remove a skill assignment from an agent. Idempotent — no-op if not assigned."""
     from sqlalchemy import and_

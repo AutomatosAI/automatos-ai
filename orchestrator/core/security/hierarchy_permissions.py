@@ -10,7 +10,9 @@ The actor gate runs first and fails closed on anything suspicious:
 
 * **No actor** (``actor_agent_id is None``) → DENY. Absence of identity is not
   proof of trust — a trusted system flow must pass an explicit (seeded) actor
-  id, never rely on ambient authority.
+  id, never rely on ambient authority. PRD-299 Wave 2: on a server key's turn
+  (made by no agent), a change to an agent is allowed when the agent is in the
+  key's workspace and not a protected one (``core.security.server_key_agents``).
 * **Unknown actor** (no ``agents`` row) → DENY.
 * **Cross-workspace actor** (actor's ``workspace_id`` ≠ the call's
   ``workspace_id``) → DENY. Blocks cross-tenant IDOR before any reasoning.
@@ -164,9 +166,9 @@ def can_actor_modify(
 
     # --- Actor gate (fail closed on anything suspicious) -----------------
     if actor_agent_id is None:
-        # No ambient authority. Trusted flows must pass an explicit actor id.
-        return _deny("anonymous_actor", target_type, target_id, change_type,
-                     source=source, escalate=False)
+        # No ambient authority. Trusted flows must pass an explicit actor id. PRD-299: a server key's
+        # call is made by no agent; its agents:write scope opened the action, and the target decides.
+        return _without_an_actor(db, ws, target_type, target_id, change_type, source)
 
     actor = _agent_row(db, actor_agent_id)
     if actor is None:
@@ -222,6 +224,23 @@ def can_actor_modify(
 
 
 # ----------------------------------------------------------------- scope helpers
+
+
+def _without_an_actor(db, ws, target_type, target_id, change_type, source) -> PermissionDecision:
+    """A call no agent makes. On a server key's turn (PRD-299 Wave 2) a change to an agent is allowed when
+    the agent is in the key's workspace and not a protected one (``core.security.server_key_agents``):
+    no admin's or agent's standing is lent. Anything else, and any other turn, is refused."""
+    from core.security.surface import server_key_turn
+
+    if not (server_key_turn() and target_type in _AGENT_TARGETS):
+        return _deny("anonymous_actor", target_type, target_id, change_type, source=source, escalate=False)
+    from core.security.server_key_agents import key_agent_refusal
+
+    refusal = key_agent_refusal(db, ws, target_id)
+    if refusal is not None:
+        reason, message = refusal
+        return _deny(reason, target_type, target_id, change_type, source=source, escalate=False, message=message)
+    return _allow("server_key_in_its_workspace", target_type, target_id, change_type, source=source)
 
 
 def _scope_to_agent(db, actor, actor_id, ws, target_id, target_type, change_type, source) -> PermissionDecision:

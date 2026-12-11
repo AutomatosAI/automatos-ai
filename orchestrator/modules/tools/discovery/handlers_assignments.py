@@ -6,11 +6,18 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.agent_key_writes import (
+    ASSIGN_PLUGIN, ASSIGN_SKILL, HEARTBEAT, a_keys_agent_write, as_configured,
+)
+
 logger = logging.getLogger(__name__)
 
 
 # How many agents an error message names before it stops being helpful.
 ROSTER_IN_ERROR = 20
+# How often a heartbeat may run, in minutes: every interval written is clamped to these.
+HEARTBEAT_MIN_MINUTES = 5
+HEARTBEAT_MAX_MINUTES = 1440
 
 
 def resolve_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]):
@@ -230,6 +237,7 @@ async def _skill_not_installed(db: Session, workspace_id: UUID, requested: str, 
             "installed": [s.name for s in installed], "candidates": candidates}
 
 
+@a_keys_agent_write(ASSIGN_SKILL)  # PRD-299 Wave 2: a key gives only a skill that is instructions alone
 async def assign_skill_to_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Assign a skill to an agent via the agent_skills M2M table."""
     from core.models.core import agent_skills
@@ -291,6 +299,7 @@ async def assign_skill_to_agent(db: Session, workspace_id: UUID, params: Dict[st
     }
 
 
+@a_keys_agent_write(ASSIGN_PLUGIN)  # PRD-299 Wave 2: held back for a key
 async def assign_plugin_to_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Assign a marketplace plugin to an agent."""
     from core.models.marketplace_plugins import (
@@ -371,6 +380,7 @@ async def assign_plugin_to_agent(db: Session, workspace_id: UUID, params: Dict[s
     }
 
 
+@a_keys_agent_write(HEARTBEAT)  # PRD-299 Wave 2: a key sets the timer and the prompt only
 async def configure_agent_heartbeat(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Configure or update the heartbeat schedule for an agent."""
     from sqlalchemy.orm.attributes import flag_modified
@@ -391,7 +401,7 @@ async def configure_agent_heartbeat(db: Session, workspace_id: UUID, params: Dic
         changes.append(f"enabled -> {hb['enabled']}")
 
     if "interval_minutes" in params:
-        minutes = max(5, min(1440, int(params["interval_minutes"])))
+        minutes = max(HEARTBEAT_MIN_MINUTES, min(HEARTBEAT_MAX_MINUTES, int(params["interval_minutes"])))
         hb["interval_minutes"] = minutes
         changes.append(f"interval -> {minutes}m")
 
@@ -435,7 +445,8 @@ async def configure_agent_heartbeat(db: Session, workspace_id: UUID, params: Dic
             "agent_id": agent.id,
         }
 
-    # Write back (immutable: new dict, not mutation)
+    # Write back (immutable: new dict, not mutation); PRD-299: who configured it, a key or no key
+    hb = as_configured(hb)
     config["heartbeat"] = hb
     agent.configuration = config
     flag_modified(agent, "configuration")
