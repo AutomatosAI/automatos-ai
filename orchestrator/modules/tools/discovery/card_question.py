@@ -42,6 +42,7 @@ from modules.tools.discovery import card_question_rows as rows
 from modules.tools.discovery import card_question_sends as sends
 from modules.tools.discovery import card_question_skill_create as skill_create
 from modules.tools.discovery import card_question_skills as skills
+from modules.tools.discovery import card_question_social_plans as social_plans
 from modules.tools.discovery import card_question_timers as timers
 from modules.tools.discovery.card_question_text import question, said_line, shown, value_line
 
@@ -168,6 +169,10 @@ READERS: Dict[str, Lines] = {
     "platform_submit_social_post": publish.social_submit_lines,
     # PRD-286 Wave 4 (US-401): an app disconnected from the chat: the app, and the agents that keep it.
     "platform_disconnect_app": apps.disconnect_lines,
+    # PRD-299 Wave 4: a Socials plan created, resumed or ended, or researched now: the plan and what will happen.
+    "platform_create_social_plan": social_plans.plan_lines,
+    "platform_set_social_plan_status": social_plans.plan_lines,
+    "platform_run_social_plan_research": social_plans.plan_lines,
 }
 
 
