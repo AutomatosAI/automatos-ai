@@ -1,13 +1,15 @@
 """PRD-299 wave 4 (playbooks): platform_analyze_playbook_execution analyses one finished run and stores the result.
 
-Through POST /api/v1/mcp, with a real key holding playbooks:write:
+Through POST /api/v1/mcp, with a real key holding playbooks:write and playbooks:read:
 
 - a failed run's analysis is stored on the Playbook (its learning data gains an analysis, its quality score is set),
   and the key reads every failure's stored text as one fixed sentence: no step error, no run error (R1);
 - ``analyses`` runs one of the two alone; anything else is refused in a sentence;
 - a run that has not finished, and a run a widget turn started, are refused and nothing is stored;
 - another workspace's run, and a run named in another form, answer as a run that is not there;
-- a key without playbooks:write is refused.
+- a key without playbooks:write is refused;
+- a key holding playbooks:write without playbooks:read stores the analysis and reads back only the ids, the run's
+  status and one fixed sentence: no patterns, durations, retries or agent ids.
 
 Off a key's turn the analysis is given whole.
 """
@@ -17,7 +19,11 @@ import pytest
 from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
-from modules.tools.discovery.handlers_playbook_runs import ANALYSES_UNKNOWN, analyze_playbook_execution
+from modules.tools.discovery.handlers_playbook_runs import (
+    ANALYSES_UNKNOWN,
+    ANALYSIS_STORED,
+    analyze_playbook_execution,
+)
 from modules.tools.discovery.playbook_learning_key_view import FAILED
 from modules.tools.discovery.playbook_run_key_rules import NOT_FINISHED, RUN_NOT_FOUND, WIDGET_RUN
 from tests.helpers_prd299 import mint_server_key, route_client
@@ -36,6 +42,7 @@ from tests.helpers_prd299_w4_playbooks import (
 
 ANALYSE = "platform_analyze_playbook_execution"
 WRITE = ("mcp:connect", "playbooks:write")
+READ_WRITE = (*WRITE, "playbooks:read")
 STORED = "SELECT learning_data, quality_score FROM workflow_recipes WHERE id = :id"
 
 
@@ -60,7 +67,7 @@ def desk(new_session, monkeypatch):
     s.execute(text("UPDATE workflow_recipes SET quality_score = NULL WHERE id = :id"), {"id": desk["weekly"]})
     s.commit()
     s.close()
-    desk.update(key=mint_server_key(new_session, desk["ws"], WRITE)["key"], client=route_client(monkeypatch),
+    desk.update(key=mint_server_key(new_session, desk["ws"], READ_WRITE)["key"], client=route_client(monkeypatch),
                 new_session=new_session)
     yield desk
     drop_desk(new_session, [desk["ws"], desk["other"]])
@@ -122,6 +129,17 @@ def test_a_key_without_playbooks_write_is_refused(desk):
     key = mint_server_key(desk["new_session"], desk["ws"], ("mcp:connect", "playbooks:read"))["key"]
     assert refused(desk["client"], key, ANALYSE, {"playbook_id": desk["weekly"],
                                                   "execution_id": desk["failed"]}) == SERVER_KEY_REFUSAL
+
+
+def test_a_key_without_playbooks_read_stores_the_analysis_and_reads_only_ids_and_status(desk):
+    key = mint_server_key(desk["new_session"], desk["ws"], WRITE)["key"]
+    answer = done(desk["client"], key, ANALYSE, {"playbook_id": desk["weekly"], "execution_id": desk["failed"]})
+    assert (answer["playbook_id"], answer["execution_id"]) == (desk["weekly"], desk["failed"])
+    assert (answer["status"], answer["message"]) == ("failed", ANALYSIS_STORED)
+    assert set(answer) <= {"success", "playbook_id", "execution_id", "status", "message"}
+    assert PRIVATE not in as_json(answer)
+    stored = _stored(desk)
+    assert len(stored["learning_data"]["analyses"]) == 1 and stored["quality_score"] is not None
 
 
 def test_off_a_keys_turn_the_analysis_is_given_whole(desk):

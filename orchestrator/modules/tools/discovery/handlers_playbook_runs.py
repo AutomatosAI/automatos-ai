@@ -6,7 +6,9 @@ call:
 - **analyse** (``POST .../learn`` and ``.../assess-quality``): ``PlaybookLearningService.analyze_execution`` and
   ``PlaybookQualityService.assess_quality``, which store the result on the Playbook. Quality uses this call's own
   learning result when both run; no caller gives it one. Only a finished run, never a widget-born one. On a server
-  key's turn the result reads as ``playbook_learning_key_view`` gives it (R1, R5);
+  key's turn the result reads as ``playbook_learning_key_view`` gives it (R1, R5); on a turn that reads Playbooks
+  as a visitor (``playbook_key_reads``: a key without playbooks:read) the result is stored and the answer gives
+  the ids, the run's status and one fixed sentence only;
 - **cancel** (``POST .../cancel``): ``services.run_cancel.cancel_playbook_run``, which stops the run, its card and
   its session step tickets. Recorded as the server key's (``sdk:<key id>``) on a key's turn, else as the agent's
   that called it (``agent:<id>``), else Auto's. A finished run is answered so and left as it is;
@@ -29,6 +31,8 @@ logger = logging.getLogger(__name__)
 ANALYSES = ("learning", "quality")
 ANALYSES_UNKNOWN = "analyses is a list of 'learning', 'quality' or both."
 ANALYSIS_FAILED = "The run could not be analysed just now. Nothing was stored. Try again."
+ANALYSIS_STORED = ("The run was analysed and the result stored on the Playbook. Reading it takes a key that holds "
+                   "playbooks:read.")
 CANCEL_FAILED = "The run could not be cancelled just now. Try again."
 RERUN_FAILED = "The rerun could not be started just now. Nothing was started. Try again."
 ALREADY_FINISHED = "This run had already finished ({status}); nothing changed."
@@ -71,8 +75,12 @@ def _analysed(db: Session, workspace_id: Any, run: Any, which: List[str]) -> Dic
 
 
 def _analysis_answer(playbook: Any, run: Any, result: Dict[str, Any]) -> Dict[str, Any]:
+    from modules.tools.discovery.playbook_key_reads import seen_as_a_visitor
     from modules.tools.discovery.playbook_learning_key_view import learning_as_a_key_reads, quality_as_a_key_reads
 
+    if seen_as_a_visitor():
+        return {"success": True, "playbook_id": playbook.id, "execution_id": run.execution_id,
+                "status": run.status, "message": ANALYSIS_STORED}
     learning, quality = result["learning"], result["quality"]
     if _server_key_turn():
         learning = learning_as_a_key_reads(learning) if learning is not None else None
@@ -184,5 +192,5 @@ async def rerun_playbook_execution(db: Session, workspace_id: Any, params: Dict[
     return _rerun_answer(rerun)
 
 
-__all__ = ["ALREADY_FINISHED", "ANALYSES_UNKNOWN", "KEY_CANCEL_REASON", "POLICY_ASKS", "TOOL_CANCEL_REASON",
+__all__ = ["ALREADY_FINISHED", "ANALYSES_UNKNOWN", "ANALYSIS_STORED", "KEY_CANCEL_REASON", "POLICY_ASKS", "TOOL_CANCEL_REASON",
            "analyze_playbook_execution", "cancel_playbook_execution", "rerun_playbook_execution"]
