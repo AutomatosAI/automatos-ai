@@ -8,6 +8,8 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.report_key_view import (browses_as_a_key_reads, reads_linked_files,
+                                                      reads_the_latest_as_a_key)
 from services.ticket_refs import by_ticket_number
 
 logger = logging.getLogger(__name__)
@@ -212,6 +214,7 @@ async def link_report_to_task(
         return {"success": False, "error": str(exc)}
 
 
+@reads_the_latest_as_a_key  # PRD-299 US-301: no figures, no paths, an agent named only with agents:read
 async def get_latest_report(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Get the most recent report from a specific agent, with the text files of the tickets
     it came from (``services.report_linked_files``: a session's digest is a file its report
@@ -232,9 +235,12 @@ async def get_latest_report(db: Session, workspace_id: UUID, params: Dict[str, A
         agent_id=agent_id,
         report_type=report_type,
     )
+    if not reads_linked_files():  # PRD-299: a key reads the tickets' files only with deliverables:read
+        return found
     return await with_linked_files(workspace_id, found)
 
 
+@browses_as_a_key_reads  # PRD-299 US-301: no cost, tokens, calls or model for a key
 async def browse_reports(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """List reports across the workspace with model/trigger/status filters.
 
