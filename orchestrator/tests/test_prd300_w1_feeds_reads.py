@@ -6,7 +6,9 @@
   its route's code writes, and the top-level keys of ``outline_of(answer)`` are its declared outline's keys, so the
   outline cannot drift from the route.
 * A parameter reaches the route; one left out takes the route's own default.
-* ``may_use``: an owner and an admin use every read; an editor and a viewer use the five that are not a manager's;
+* ``deliverables.recent`` (PRD-300 W2) reads a migration-managed view, so its answer is held to its outline in
+  ``test_prd300_w2_deliverables_read.py``, not here.
+* ``may_use``: an owner and an admin use every read; an editor and a viewer use the six that are not a manager's;
   no role uses none.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
@@ -64,7 +66,7 @@ def owner(db, ws):
 
 def test_the_list_is_the_prds_in_its_order():
     assert list(NAMED_READS) == ["activity.stats", "board.stats", "needs_you", "schedule", "agent_reports",
-                                 "cost.tracker", "agent.performance", "playbook.metrics"]
+                                 "cost.tracker", "agent.performance", "playbook.metrics", "deliverables.recent"]
     assert [name for name, read in NAMED_READS.items() if read.managers_only] == list(MANAGERS_ONLY)
     assert all(read.name == name and read.label for name, read in NAMED_READS.items())
 
@@ -75,7 +77,7 @@ def test_each_read_takes_the_parameters_its_route_takes_with_their_allowed_value
         "activity.stats": {"period": PERIODS}, "board.stats": {"period": PERIODS}, "needs_you": {},
         "schedule": {"range": ("7d", "14d", "30d")}, "agent_reports": {},
         "cost.tracker": {"period": PERIODS}, "agent.performance": {"period": PERIODS},
-        "playbook.metrics": {"period": PERIODS},
+        "playbook.metrics": {"period": PERIODS}, "deliverables.recent": {"period": PERIODS},
     }
 
 

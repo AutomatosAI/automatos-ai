@@ -1,10 +1,13 @@
-"""Dashboard ActionDefinitions: Auto composes a dashboard for a workspace manager (PRD-300 §5.9, US-113).
+"""Dashboard ActionDefinitions: Auto composes a dashboard for a workspace manager (PRD-300 §5.9, US-113, US-206).
 
-Four tools, used in this order: ``platform_list_dashboard_sources`` (what a feed can read),
+Five tools, used in this order: ``platform_list_dashboard_sources`` (what a feed can read),
 ``platform_try_dashboard_feed`` (one feed run once, answered as outlines only), ``platform_read_dashboard`` (the
-dashboards the person may open, or one with its document, the catalogue, the rules and a worked example) and
-``platform_save_dashboard`` (make one or save a version, after a confirmation). The dashboards service runs every
-check the routes run, so a document holds only what the catalogue lists and a feed only what the workspace may read.
+dashboards the person may open, or one with its document, the catalogue, the rules and a worked example),
+``platform_draft_dashboard`` (the composed document handed to the person's screen as a draft, stored nowhere: the
+person sees its figures and saves it) and ``platform_save_dashboard`` (make one or save a version, after a
+confirmation: when the person says to save it, or on a surface that cannot show a draft). The dashboards service
+runs every check the routes run, so a document holds only what the catalogue lists and a feed only what the
+workspace may read.
 
 Each is offered only while ``DASHBOARDS_ENABLED`` is on (``available``: never offered where it can only be
 refused), and each handler refuses a call with a sentence while it is off.
@@ -112,6 +115,37 @@ def _save_parameters() -> dict:
     }
 
 
+def _draft_parameters() -> dict:
+    """platform_draft_dashboard: the composed document and its title, for a new dashboard or one that exists
+    (fresh per call)."""
+    return {
+        "type": "object",
+        "properties": {
+            "document": {
+                "type": "object",
+                "description": ("The whole dashboard document: ONE A2UI 1.0 createSurface message on core's "
+                                "catalogue, with its feeds in metadata.extensions.app_automatos_feeds, each feed "
+                                "tried first. To change a dashboard, start from the document_data "
+                                "platform_read_dashboard returned."),
+            },
+            "title": {
+                "type": "string",
+                "description": "The dashboard's title, 1 to 120 characters, as the person would name it.",
+            },
+            "described_as": {
+                "type": "string",
+                "description": "Optional: the person's own sentence of what they asked for.",
+            },
+            "dashboard_id": {
+                "type": "string",
+                "description": ("Optional: the id of the dashboard this draft changes. Leave it out for a new "
+                                "dashboard."),
+            },
+        },
+        "required": ["document", "title"],
+    }
+
+
 def _register_reads(registry: ActionRegistry) -> None:
     """The two tools that read: the sources, and the dashboards with the catalogue."""
     registry.register(ActionDefinition(
@@ -161,8 +195,10 @@ def _register_changes(registry: ActionRegistry) -> None:
             "feed's status, core's sentence if it failed, and the OUTLINE of the raw answer and of the shaped data: "
             "keys, types and lengths, never a value. Use it after platform_list_dashboard_sources, for each feed, "
             "and change the shape until the shaped data's outline has what its tile binds to (/feeds/<key>/data/"
-            "value, points or rows). Then save with platform_save_dashboard. A refusal comes back as a sentence: "
-            "correct the feed and try again. A workspace has a limited number of tries an hour."
+            "value, points or rows). Then hand the document over with platform_draft_dashboard; save with "
+            "platform_save_dashboard only when the person says to save, or where no draft can be shown. A refusal "
+            "comes back as a sentence: correct the feed and try again. A workspace has a limited number of tries "
+            "an hour."
         ),
         category=DASHBOARDS_CATEGORY,
         parameters=_try_parameters(),
@@ -176,6 +212,8 @@ def _register_changes(registry: ActionRegistry) -> None:
         name="platform_save_dashboard",
         description=(
             "Make a dashboard, or save a new version of one, for a workspace owner or admin who asked for it. "
+            "Use it when the person says to save it, or where their screen cannot show a draft (a call or a "
+            "channel); otherwise hand over a draft with platform_draft_dashboard and let them save it. "
             "Before it: read with platform_read_dashboard (the catalogue, the rules and the example), list the "
             "sources, and try each feed until its shape fits. The document is ONE A2UI 1.0 createSurface message on "
             "core's catalogue and nothing else: only the catalogue's components can be placed, every feed is "
@@ -195,7 +233,32 @@ def _register_changes(registry: ActionRegistry) -> None:
     ))
 
 
+def _register_draft(registry: ActionRegistry) -> None:
+    """The tool that hands a composed dashboard to the person's screen as a draft, storing nothing."""
+    registry.register(ActionDefinition(
+        name="platform_draft_dashboard",
+        description=(
+            "Hand a composed dashboard to the person as a draft, for a workspace owner or admin who asked for one: "
+            "their screen draws it with its feeds' real figures, and they save it or ask for a change. Nothing is "
+            "saved and no feed runs here. This is the usual last step: read with platform_read_dashboard (the "
+            "catalogue, the rules and the example), list the sources, try each feed until its shape fits, then "
+            "hand over the draft. The document is ONE A2UI 1.0 createSurface message on core's catalogue, checked "
+            "as a save checks it: anything else is refused with a sentence that says what broke; correct it and "
+            "hand it over again. The answer only says the draft is on the person's screen: you do not see its "
+            "figures, so do not describe them."
+        ),
+        category=DASHBOARDS_CATEGORY,
+        parameters=_draft_parameters(),
+        permission_level="write",
+        requires_confirmation=False,
+        available=dashboards_on,
+        tags=DASHBOARD_TAGS,
+        examples=["draft me a dashboard of this week's orders", "sketch a page of our open tickets for me to look at"],
+    ))
+
+
 def register_dashboard_actions(registry: ActionRegistry) -> None:
-    """Register the four dashboard tools (module docstring)."""
+    """Register the five dashboard tools (module docstring)."""
     _register_reads(registry)
     _register_changes(registry)
+    _register_draft(registry)

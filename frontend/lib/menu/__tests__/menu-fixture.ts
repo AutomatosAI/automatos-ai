@@ -140,6 +140,25 @@ export function menuWithout(menu: MenuDocument, ids: readonly string[]): MenuDoc
   }
 }
 
+/**
+ * PRD-300 §5.13 — the Dashboards entry, as core serves it only while the install has dashboards switched on
+ * (orchestrator/services/core_menu/entries.py): in OPERATIONS, straight after Command Center. CORE_MENU is the menu
+ * with the switch off, the default.
+ */
+export const DASHBOARDS_ENTRY: MenuEntry = entry({
+  id: 'dashboards', label: 'Dashboards', short_label: 'Dashboards', description: 'Live figures from your apps and agents',
+  href: '/dashboards', icon: 'gauge', icon_key: 'nav_dashboards', match: ['/dashboards'],
+})
+
+/** `menu` as core serves it with dashboards switched on: Dashboards straight after Command Center. */
+export function menuWithDashboards(menu: MenuDocument): MenuDocument {
+  const place = (section: MenuSection): MenuSection => ({
+    ...section,
+    entries: section.entries.flatMap((e) => (e.id === 'cmd' ? [e, DASHBOARDS_ENTRY] : [e])),
+  })
+  return { ...menu, sections: menu.sections.map(place) }
+}
+
 /** `menu` with a module's section after core's. */
 export function menuWithModule(menu: MenuDocument, section: MenuSection = MODULE_SECTION): MenuDocument {
   return { ...menu, sections: [...menu.sections, section] }

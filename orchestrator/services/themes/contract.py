@@ -123,8 +123,9 @@ PAGE_SOURCES: Dict[str, Tuple[str, ...]] = {
 }
 # PRD §4.4: pages that are always the host's (sign-in, security and roles, admin, the
 # Marketplace, the theme menu and look pages, safe mode, the theme-only route root, the API,
-# PRD-264 EUAI-10's public AI-content check, /verify, and PRD-289 D9's rooms, /rooms).
-HOST_OWNED_ROUTES: Tuple[str, ...] = ("/sign-in", "/sign-up", "/auth", "/sso-callback", "/reset-password", "/accept-invitation", "/settings", "/team", "/admin", "/marketplace", "/looks", "/safe-mode", "/x", "/api", "/dev", "/verify", "/rooms")
+# PRD-264 EUAI-10's public AI-content check, /verify, PRD-289 D9's rooms, /rooms, and PRD-300's dashboards,
+# /dashboards).
+HOST_OWNED_ROUTES: Tuple[str, ...] = ("/sign-in", "/sign-up", "/auth", "/sso-callback", "/reset-password", "/accept-invitation", "/settings", "/team", "/admin", "/marketplace", "/looks", "/safe-mode", "/x", "/api", "/dev", "/verify", "/rooms", "/dashboards")
 
 # PA-18: the sha256 of every PAGE_SOURCES file in this host release, {"files": {path: sha256}}.
 # The running image has no frontend/ folder, so the drift check (A-07b) reads this file;

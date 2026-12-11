@@ -1,7 +1,8 @@
 """PRD-300 §5.4, §5.10 (US-108): a dashboard's history, and two of its versions side by side. A manager's.
 
 * ``dashboard_history``: every version, newest first: its id, status, note, when it was saved, whether you saved
-  it. Every save is a row, and no row is deleted while the dashboard lives.
+  it, who saved it (``saved_by_name``) and whether it can be gone back to (``can_restore``). Every save is a row,
+  and no row is deleted while the dashboard lives.
 * ``compare_dashboard``: ``against="previous"``, the version shown before this one beside the one shown now (the
   one shown before is the replaced version replaced last); ``against="waiting"``, the one shown now beside the
   one that waits (nothing on the left while no version has been shown). ``changes`` is
@@ -20,6 +21,7 @@ from core.models.module_host import PAGE_REPLACED, PageDocument
 from services.a2ui_pages.compare import changes_between
 from services.dashboards.access import key_of, managed_dashboard
 from services.dashboards.answers import plain, version_of, when
+from services.dashboards.names import people_names
 from services.described_pages import store
 from services.module_host.module_pages import NOT_FOUND, UNFIT, PageCaller, PageProblem
 
@@ -35,7 +37,8 @@ def dashboard_history(db: Session, caller: PageCaller, dashboard_id: Any) -> Dic
     """``{"versions": [...]}``: every version of the dashboard, newest first."""
     dashboard = managed_dashboard(db, caller, dashboard_id)
     rows = store.history(db, key_of(dashboard))
-    return {"versions": [version_of(row, caller) for row in reversed(rows)]}
+    names = people_names(db, dashboard.workspace_id, (row.created_by for row in rows))
+    return {"versions": [version_of(row, caller, names) for row in reversed(rows)]}
 
 
 def _side(row: Optional[PageDocument]) -> Dict[str, Any]:

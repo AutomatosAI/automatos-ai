@@ -83,7 +83,7 @@ describe('Settings → Icons, read', () => {
     expect((await place('communication')).getByTestId('picker-value')).toHaveTextContent('chat-bubble')
     expect(screen.getByTestId('icon-style-core-line-blue')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('icon-style-default')).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByTestId('icons-facts')).toHaveTextContent('2 of 49 places have an icon.')
+    expect(screen.getByTestId('icons-facts')).toHaveTextContent('2 of 50 places have an icon.')
     expect(saveBar()).toBeNull()
   })
 
