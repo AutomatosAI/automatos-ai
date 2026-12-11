@@ -608,25 +608,6 @@ export const OPEN_THE_DRAFT = 'Open the draft'
 export const DRAFT_CARD_LABEL = 'Dashboard draft'
 
 // ===== Changing by hand, drawn (components/dashboards/edit/) =====
-/** A row's name in the editor's list: "Row 2". */
-export function rowName(index: number): string {
-  return `Row ${index}`
-}
-/** A row's kind in the editor's list: "a row of four". */
-export function rowOf(tiles: number): string {
-  return `a row of ${['', 'one', 'two', 'three', 'four'][tiles] ?? tiles}`
-}
-/** A part's kind in the editor's list, by its catalogue name (the frame's words). */
-export const PART_KIND_WORDS: Readonly<Record<Exclude<DashboardComponentName, 'Stack' | 'Columns'>, string>> = {
-  Heading: 'Heading',
-  Text: 'Text',
-  Section: 'Section',
-  Stat: 'Stat',
-  Chart: 'Chart',
-  Table: 'Table',
-  List: 'List',
-  Progress: 'Progress',
-}
 export const WORDS_FIELD = 'Words'
 export const WHAT_IT_SHOWS = 'What it shows:'
 export const SAY_IT_TO_AUTO_LINE = 'To change what a tile shows or where it comes from, say it to Auto.'
@@ -685,8 +666,6 @@ export const TITLE_FIELD = 'Title'
 export const ADD_SECTION = 'A section'
 export const NEW_SECTION_TITLE = 'New section'
 export const ADD_TO_SECTION = 'Add to this section'
-export const HIDE_ITS_PARTS = 'Hide its parts'
-export const SHOW_ITS_PARTS = 'Show its parts'
 export const REMOVE_SECTION = 'Remove the section'
 export const KEEP_SECTION = 'Keep it'
 /** The question before a section is removed: "Remove the section “Orders”?". */
@@ -778,3 +757,34 @@ export const NOTHING_BEFORE = 'Nothing was shown before.'
 export const LOADING_VERSION = 'Loading the version'
 /** The confirmation's line where a version waits for approval like any other. */
 export const RESTORE_WAITS = 'Where approval is on, it waits for another manager like any other change.'
+
+// Editing in place (PRD-300, 11 Dec)
+export const EDITING_HINT = 'Drag a part by its handle to move it, or use More. Pick its width on it, and click a title to change it.'
+/** The words of the width chips on a part. */
+export const WIDTH_WORDS = { quarter: 'Quarter', third: 'Third', half: 'Half', 'two-thirds': '2/3', full: 'Full' } as const
+export const CHANGE_TITLE_HINT = 'Click to change it'
+export const ITS_PLACE = 'Its place'
+/** The handle that drags a part: "Drag “Orders” to move it". */
+export function partHandle(name: string): string {
+  return `Drag “${name}” to move it`
+}
+/** The width chips of a part. */
+export function partWidths(name: string): string {
+  return `Width of “${name}”`
+}
+/** The chart's kind chips. */
+export function partKinds(name: string): string {
+  return `Kind of chart of “${name}”`
+}
+/** The button that opens a part's less common fields. */
+export function partMore(name: string): string {
+  return `More for “${name}”`
+}
+/** The button that removes a part. */
+export function partRemove(name: string): string {
+  return `Remove “${name}”`
+}
+/** The button that asks Auto about a part. */
+export function partAskAuto(name: string): string {
+  return `Ask Auto about “${name}”`
+}

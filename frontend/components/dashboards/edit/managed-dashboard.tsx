@@ -2,7 +2,8 @@
 
 /**
  * PRD-300 §5.13 (US-214, US-215, US-217) — an open dashboard below its bar, for a manager: the outcome of the last
- * save, approval or going back; the notice of a change that waits; then either the editor (changing by hand) or
+ * save, approval or going back; the notice of a change that waits; then either the editor (changing by hand, in
+ * place: the dashboard itself editable, D24) or
  * changing by saying (the box, the panel for one tile, an unsaved change in place); the history and a comparison
  * when opened. What each control opens is `DashboardTools` (./use-dashboard-tools.ts), which the bar shares.
  */
@@ -38,7 +39,6 @@ export function ManagedDashboard({ answer, data, tile, renderShown, tools }: Man
           data={data}
           base={tools.editing}
           tile={tile}
-          renderShown={renderShown}
           onClose={tools.stopEditing}
           onSaved={tools.say}
           onSayToAuto={tools.sayToAuto}

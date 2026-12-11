@@ -19,7 +19,9 @@
  *
  * Editing in place (PRD-300 D23): each part sits in a `GridSlot` with its own `width` (a `Stack` has none, so it is
  * full), which spans its columns when the part sits directly on a dashboard's grid and adds nothing anywhere else
- * (components/dashboards/tiles/grid-slot.tsx).
+ * (components/dashboards/tiles/grid-slot.tsx). While the dashboard is edited in place (D24) the slot draws the part
+ * in the editor's frame, and a tile, a heading and a section draw their title as one that changes when clicked
+ * (components/dashboards/tiles/part-editing.tsx); each is told its id for that.
  *
  * Client only: the A2UI libraries need a DOM.
  */
@@ -61,7 +63,7 @@ function feedOf(feed: string | undefined): string | null {
 }
 
 export const DashboardStack = createComponentImplementation(StackApi, ({ props, buildChild, context }) => (
-  <GridSlot width={undefined}>
+  <GridSlot id={context.componentModel.id} width={undefined}>
     <PartMark id={context.componentModel.id}>
       <StackView ids={childIds(props.children)} buildChild={buildChild} />
     </PartMark>
@@ -69,7 +71,7 @@ export const DashboardStack = createComponentImplementation(StackApi, ({ props, 
 ))
 
 export const DashboardColumns = createComponentImplementation(ColumnsApi, ({ props, buildChild, context }) => (
-  <GridSlot width={props.width}>
+  <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <ColumnsView ids={childIds(props.children)} buildChild={buildChild} />
     </PartMark>
@@ -77,15 +79,15 @@ export const DashboardColumns = createComponentImplementation(ColumnsApi, ({ pro
 ))
 
 export const DashboardHeading = createComponentImplementation(HeadingApi, ({ props, context }) => (
-  <GridSlot width={props.width}>
+  <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
-      <HeadingView text={props.text} />
+      <HeadingView id={context.componentModel.id} text={props.text} />
     </PartMark>
   </GridSlot>
 ))
 
 export const DashboardText = createComponentImplementation(TextApi, ({ props, context }) => (
-  <GridSlot width={props.width}>
+  <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TextView text={props.text} />
     </PartMark>
@@ -93,15 +95,15 @@ export const DashboardText = createComponentImplementation(TextApi, ({ props, co
 ))
 
 export const DashboardSection = createComponentImplementation(SectionApi, ({ props, buildChild, context }) => (
-  <GridSlot width={props.width}>
+  <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
-      <SectionView title={props.title} ids={childIds(props.children)} buildChild={buildChild} />
+      <SectionView id={context.componentModel.id} title={props.title} ids={childIds(props.children)} buildChild={buildChild} />
     </PartMark>
   </GridSlot>
 ))
 
 export const DashboardStat = createComponentImplementation(StatApi, ({ props, context }) => (
-  <GridSlot width={props.width}>
+  <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
         {({ showsFigures }) => (
@@ -120,7 +122,7 @@ export const DashboardStat = createComponentImplementation(StatApi, ({ props, co
 ))
 
 export const DashboardChart = createComponentImplementation(ChartApi, ({ props, context }) => (
-  <GridSlot width={props.width}>
+  <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
         {({ showsFigures }) => (
@@ -132,7 +134,7 @@ export const DashboardChart = createComponentImplementation(ChartApi, ({ props, 
 ))
 
 export const DashboardTable = createComponentImplementation(TableApi, ({ props, context }) => (
-  <GridSlot width={props.width}>
+  <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
         {({ feed, showsFigures }) => (
@@ -144,7 +146,7 @@ export const DashboardTable = createComponentImplementation(TableApi, ({ props, 
 ))
 
 export const DashboardList = createComponentImplementation(ListApi, ({ props, context }) => (
-  <GridSlot width={props.width}>
+  <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
         {({ feed, showsFigures }) => (
@@ -161,7 +163,7 @@ function targetOnTile(properties: Readonly<Record<string, unknown>>): boolean {
 }
 
 export const DashboardProgress = createComponentImplementation(ProgressApi, ({ props, context }) => (
-  <GridSlot width={props.width}>
+  <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
         {({ showsFigures }) => (

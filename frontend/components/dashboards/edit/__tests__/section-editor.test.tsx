@@ -1,11 +1,13 @@
 /**
- * PRD-300 US-230 to US-232 — the editor's controls for the three parts Wave 2b adds, on a dashboard with two
- * sections. A section's parts sit under its row, which folds them; a section is added with its title and retitled; a
- * part goes into and out of a section with Move up and Move down; a section moves with everything in it; removing
- * one asks first, naming how many tiles go with it; a list's items shown and a typed target change the copy, and a
- * target that is not a number is refused with its sentence. The editor offers no section inside a section, and a
- * save the server refuses says the server's sentence. `apiClient` and the workspace are mocked as the editor's
- * other tests do; Tiles' surface is a stand-in that says what it was handed.
+ * PRD-300 US-230 to US-232, D24 — editing in place on a dashboard with two sections. A section's parts are framed
+ * inside its frame (its row laid out by width); a section is added with its title at the end, retitled by clicking
+ * its title, and holds what "Add to this section" adds, never a section. A part is dragged into a section (dropped on
+ * its body) and out of one (dropped beside a part outside it); a section never goes into another, and the refusal is
+ * said on the part it was dropped on. Move up and Move down take a part into and out of a section, and are offered
+ * only where the move would be made. Removing a section asks first, naming how many tiles go with it. A list's items
+ * shown and a typed target change the copy; a target that is not a number is refused with its sentence. A save the
+ * server refuses says the server's sentence. `apiClient` and the workspace are mocked as the editor's other tests do;
+ * the dashboard is drawn by the real surface.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -34,8 +36,8 @@ vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetch
 vi.mock('@/hooks/use-mobile', () => ({ useIsTabletOrBelow: () => false, useIsMobile: () => false }))
 vi.mock('@/components/shared/page-header', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
 vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
-  const { StandInSurface } = await import('./edit-fixtures')
-  return { DashboardSurface: StandInSurface }
+  const { LiveSurface } = await import('@/components/dashboards/tiles/live-surface')
+  return { DashboardSurface: LiveSurface }
 })
 
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
@@ -49,34 +51,39 @@ import {
   ADD_SECTION,
   ADD_TO_DASHBOARD,
   ADD_TO_SECTION,
+  CHANGED_NOT_SAVED,
   CHANGE_THIS_DASHBOARD,
   DRAFT,
-  EDITOR_TITLE,
-  HIDE_ITS_PARTS,
   KEEP_SECTION,
   LIST_LIMIT_FIELD,
   MOVE_DOWN,
   MOVE_UP,
   NEW_SECTION_TITLE,
-  REMOVE,
   REMOVE_SECTION,
   SAVE_VERSION,
+  SECTION_IN_SECTION,
   SECTION_KEEPS_ONE,
-  SHOW_ITS_PARTS,
   TARGET_FIELD,
   TARGET_FROM_SOURCE,
   TARGET_NOT_A_NUMBER,
   TITLE_FIELD,
+  partRemove,
   removeSectionTitle,
   sectionGoesWith,
 } from '@/lib/dashboards/labels'
 import type { PageMessage } from '@/lib/dashboards/types'
 
 import { OpenDashboard } from '../../open/open-dashboard'
+import { AFTER, INTO, dragOver, dropOn, fixBoxes, frame, framed, more, openMore, refusedOn, retitle, startDrag } from './in-place-fixtures'
 
 const FETCHED_AT = '2026-12-10T21:02:00Z'
 /** A save refused, in the server's words. */
 const NESTED_REFUSED = 'A section cannot hold another section.'
+const ORDERS = 'Orders'
+const WEEK = 'This week'
+const NOTE = 'Read every morning.'
+/** The grouped dashboard laid out by width: the row in "Orders" taken apart. */
+const FLAT_ORDER = ['title', 'orders', 'orders_count', 'month', 'latest_list', 'note', 'week', 'tasks_chart']
 
 /** The grouped dashboard as the read answers it: its document, and its message with the figures. */
 const GROUPED_MESSAGE: PageMessage = {
@@ -84,25 +91,10 @@ const GROUPED_MESSAGE: PageMessage = {
   createSurface: { ...GROUPED_DOCUMENT.createSurface, dataModel: { feeds: { orders: orderState(42), tasks: TASKS_STATE } } },
 }
 
-async function openEditor(): Promise<HTMLElement> {
+async function openEditor(): Promise<void> {
   renderWithQuery(<OpenDashboard id={DASHBOARD_ID} />)
   fireEvent.click(await screen.findByRole('button', { name: CHANGE_THIS_DASHBOARD }))
-  return screen.findByRole('complementary', { name: EDITOR_TITLE })
-}
-
-const row = (id: string) => screen.getByTestId(`editor-row-${id}`)
-const listed = () => within(screen.getByTestId('editor-list')).getAllByRole('listitem').map((item) => item.getAttribute('data-testid'))
-const order = () => screen.getByTestId('surface-order').textContent ?? ''
-const parts = () => (screen.getByTestId('surface-parts').textContent ?? '').split(' ')
-
-function openPart(id: string): HTMLElement {
-  fireEvent.click(within(row(id)).getByRole('button', { expanded: false }))
-  return row(id)
-}
-
-function commit(field: HTMLElement, value: string) {
-  fireEvent.change(field, { target: { value } })
-  fireEvent.blur(field)
+  await screen.findByTestId('frame-tasks_chart')
 }
 
 function choose(add: HTMLElement, label: string, choice: string) {
@@ -115,6 +107,7 @@ beforeEach(() => {
     unobserve() {}
     disconnect() {}
   })
+  fixBoxes()
   api.getDashboard.mockResolvedValue(readOf({ document: GROUPED_DOCUMENT, messages: [GROUPED_MESSAGE] }))
   api.getDashboardData.mockResolvedValue(dataOf(FETCHED_AT))
   api.draftDashboard.mockImplementation(async (document: PageMessage) => draftAnswerOf(document))
@@ -123,56 +116,64 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   for (const mock of Object.values(api)) mock.mockReset()
   useDraftStore.getState().clear()
 })
 
-describe('a section in the editor’s list', () => {
-  it('lists its parts under its row, and its row folds them away and back', async () => {
+describe('a section, edited in place', () => {
+  it('frames its parts inside its own frame, its row laid out by width, with no band', async () => {
     await openEditor()
-    expect(listed()).toEqual([
-      'editor-row-title', 'editor-row-orders', 'editor-row-figures', 'editor-row-orders_count', 'editor-row-month',
-      'editor-row-latest_list', 'editor-row-note', 'editor-row-week', 'editor-row-tasks_chart',
-    ])
-    expect(row('figures')).toHaveClass('ml-7')
-    expect(row('month')).toHaveClass('ml-14')
-    fireEvent.click(within(row('orders')).getByRole('button', { name: HIDE_ITS_PARTS }))
-    expect(listed()).toEqual(['editor-row-title', 'editor-row-orders', 'editor-row-note', 'editor-row-week', 'editor-row-tasks_chart'])
-    const show = within(row('orders')).getByRole('button', { name: SHOW_ITS_PARTS })
-    expect(show).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(show)
-    expect(listed()).toHaveLength(9)
+    expect(framed()).toEqual(FLAT_ORDER)
+    expect(framed('orders')).toEqual(['orders_count', 'month', 'latest_list'])
+    expect(framed('week')).toEqual(['tasks_chart'])
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+  })
+
+  it('takes a part dropped on its body, at its end, and marks itself while the part is over it', async () => {
+    await openEditor()
+    startDrag(NOTE)
+    dragOver('week', INTO)
+    expect(frame('week')).toHaveAttribute('data-drop', 'into')
+    dropOn('week', INTO)
+    await waitFor(() => expect(framed('week')).toEqual(['tasks_chart', 'note']))
+    expect(await screen.findByRole('region', { name: DRAFT })).toBeInTheDocument()
+  })
+
+  it('lets a part out when it is dropped beside a part outside it', async () => {
+    await openEditor()
+    startDrag('Latest orders')
+    dropOn('note', AFTER)
+    await waitFor(() => expect(framed()).toEqual(['title', 'orders', 'orders_count', 'month', 'note', 'latest_list', 'week', 'tasks_chart']))
+    expect(framed('orders')).toEqual(['orders_count', 'month'])
+  })
+
+  it('never takes another section, and says why on the section it was dropped on', async () => {
+    await openEditor()
+    startDrag(WEEK)
+    dropOn('orders', INTO)
+    expect(refusedOn('orders')).toHaveTextContent(SECTION_IN_SECTION)
+    expect(framed()).toEqual(FLAT_ORDER)
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
   })
 
   it('moves a paragraph into the section above it and out again, with Move up and Move down', async () => {
     await openEditor()
-    fireEvent.click(within(row('note')).getByRole('button', { name: MOVE_UP }))
-    await waitFor(() => expect(order()).toBe('title orders week'))
-    expect(row('note')).toHaveClass('ml-7')
-    fireEvent.click(within(row('note')).getByRole('button', { name: MOVE_DOWN }))
-    await waitFor(() => expect(order()).toBe('title orders note week'))
-    expect(row('note')).not.toHaveClass('ml-7')
-  })
-
-  it('moves a section with everything in it, and never into another section', async () => {
-    await openEditor()
-    fireEvent.click(within(row('orders')).getByRole('button', { name: MOVE_DOWN }))
-    await waitFor(() => expect(order()).toBe('title note orders week'))
-    fireEvent.click(within(row('orders')).getByRole('button', { name: MOVE_DOWN }))
-    await waitFor(() => expect(order()).toBe('title note week orders'))
-    expect(listed().slice(-5)).toEqual([
-      'editor-row-orders', 'editor-row-figures', 'editor-row-orders_count', 'editor-row-month', 'editor-row-latest_list',
-    ])
-    expect(within(row('orders')).getByRole('button', { name: MOVE_DOWN })).toBeDisabled()
+    fireEvent.click(within(await openMore(NOTE)).getByRole('button', { name: MOVE_UP }))
+    await waitFor(() => expect(framed('orders')).toEqual(['orders_count', 'month', 'latest_list', 'note']))
+    await waitFor(() => expect(within(more()).getByRole('button', { name: MOVE_DOWN })).toBeEnabled())
+    fireEvent.click(within(more()).getByRole('button', { name: MOVE_DOWN }))
+    await waitFor(() => expect(framed()).toEqual(FLAT_ORDER))
   })
 
   it('offers no move that would leave a section empty, and says why a section keeps its last part', async () => {
-    const editor = await openEditor()
-    expect(within(row('tasks_chart')).getByRole('button', { name: MOVE_UP })).toBeDisabled()
-    expect(within(row('tasks_chart')).getByRole('button', { name: MOVE_DOWN })).toBeDisabled()
-    fireEvent.click(within(row('tasks_chart')).getByRole('button', { name: REMOVE }))
-    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(SECTION_KEEPS_ONE)
-    expect(row('tasks_chart')).toBeInTheDocument()
+    await openEditor()
+    const chart = await openMore('Tasks by status')
+    expect(within(chart).getByRole('button', { name: MOVE_UP })).toBeDisabled()
+    expect(within(chart).getByRole('button', { name: MOVE_DOWN })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: partRemove('Tasks by status') }))
+    expect(refusedOn('tasks_chart')).toHaveTextContent(SECTION_KEEPS_ONE)
+    expect(frame('tasks_chart')).toBeInTheDocument()
   })
 })
 
@@ -185,49 +186,44 @@ describe('adding, retitling and removing a section', () => {
     expect(title).toHaveValue(NEW_SECTION_TITLE)
     fireEvent.change(title, { target: { value: 'Money' } })
     fireEvent.click(within(add).getByRole('button', { name: ADD_BUTTON }))
-    await waitFor(() => expect(order()).toBe('title orders note week section_1'))
-    expect(row('section_1')).toHaveTextContent('Money')
-    expect(parts()).toContain('text_1')
+    await waitFor(() => expect(framed().slice(-2)).toEqual(['section_1', 'text_1']))
+    expect(screen.getByRole('button', { name: 'Money' })).toBeInTheDocument()
   })
 
-  it('changes a section’s title, and adds inside it everything but a section', async () => {
+  it('changes a section’s title by clicking it, and adds inside it everything but a section', async () => {
     await openEditor()
-    const week = openPart('week')
-    commit(within(week).getByRole('textbox', { name: TITLE_FIELD }), 'Next week')
-    await waitFor(() => expect(row('week')).toHaveTextContent('Next week'))
-    const inside = screen.getByTestId('section-add-week')
-    const choices = within(inside).getAllByRole('option').map((option) => option.textContent)
-    expect(choices).not.toContain(ADD_SECTION)
+    retitle(WEEK, 'Next week', TITLE_FIELD)
+    expect(await screen.findByRole('region', { name: 'Next week' })).toBeInTheDocument()
+    const inside = within(await openMore('Next week')).getByTestId('section-add-week')
+    expect(within(inside).getAllByRole('option').map((option) => option.textContent)).not.toContain(ADD_SECTION)
     choose(inside, ADD_TO_SECTION, 'heading')
     fireEvent.click(within(inside).getByRole('button', { name: ADD_BUTTON }))
-    await waitFor(() => expect(listed().at(-1)).toBe('editor-row-heading_1'))
-    expect(row('heading_1')).toHaveClass('ml-7')
+    await waitFor(() => expect(framed('week')).toEqual(['tasks_chart', 'heading_1']))
   })
 
   it('asks before removing a section, naming how many tiles go with it, and Keep it keeps it', async () => {
     await openEditor()
-    fireEvent.click(within(row('orders')).getByRole('button', { name: REMOVE }))
-    const ask = await screen.findByRole('alertdialog', { name: removeSectionTitle('Orders') })
+    fireEvent.click(screen.getByRole('button', { name: partRemove(ORDERS) }))
+    const ask = await screen.findByRole('alertdialog', { name: removeSectionTitle(ORDERS) })
     expect(ask).toHaveTextContent(sectionGoesWith(3))
     fireEvent.click(within(ask).getByRole('button', { name: KEEP_SECTION }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(parts()).toContain('orders')
+    expect(framed()).toEqual(FLAT_ORDER)
     expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
   })
 
   it('removes the section with everything in it once asked', async () => {
     await openEditor()
-    fireEvent.click(within(row('orders')).getByRole('button', { name: REMOVE }))
-    const ask = await screen.findByRole('alertdialog', { name: removeSectionTitle('Orders') })
+    fireEvent.click(screen.getByRole('button', { name: partRemove(ORDERS) }))
+    const ask = await screen.findByRole('alertdialog', { name: removeSectionTitle(ORDERS) })
     fireEvent.click(within(ask).getByRole('button', { name: REMOVE_SECTION }))
-    await waitFor(() => expect(order()).toBe('title note week'))
-    for (const id of ['orders', 'figures', 'orders_count', 'month', 'latest_list']) expect(parts()).not.toContain(id)
+    await waitFor(() => expect(framed()).toEqual(['title', 'note', 'week', 'tasks_chart']))
   })
 
   it('says the server’s sentence when it refuses the saved version', async () => {
     api.saveDashboardVersion.mockRejectedValue(refusal(422, NESTED_REFUSED))
     await openEditor()
-    commit(within(openPart('week')).getByRole('textbox', { name: TITLE_FIELD }), 'Next week')
+    retitle(WEEK, 'Next week', TITLE_FIELD)
     const band = await screen.findByRole('region', { name: DRAFT })
     fireEvent.click(within(band).getByRole('button', { name: SAVE_VERSION }))
     fireEvent.click(within(await screen.findByTestId('save-version')).getByRole('button', { name: SAVE_VERSION }))
@@ -238,23 +234,26 @@ describe('adding, retitling and removing a section', () => {
 describe('a list’s items shown and a target', () => {
   it('changes how many items a list shows', async () => {
     await openEditor()
-    const list = openPart('latest_list')
-    const items = within(list).getByRole('combobox', { name: LIST_LIMIT_FIELD })
+    const items = within(await openMore('Latest orders')).getByRole('combobox', { name: LIST_LIMIT_FIELD })
     expect(items).toHaveValue('5')
     fireEvent.change(items, { target: { value: '20' } })
-    await waitFor(() => expect(screen.getByTestId('surface-changed')).toHaveTextContent('latest_list'))
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Latest orders' })).getByText(CHANGED_NOT_SAVED)).toBeInTheDocument())
   })
 
   it('says a target comes from a source, replaces it with a number typed, and refuses what is not a number', async () => {
-    const editor = await openEditor()
-    const month = openPart('month')
+    await openEditor()
+    const month = await openMore('Orders this month')
     expect(within(month).getByTestId('target-from-source')).toHaveTextContent(TARGET_FROM_SOURCE)
-    commit(within(month).getByRole('textbox', { name: TARGET_FIELD }), '1,500 kg')
-    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(TARGET_NOT_A_NUMBER)
+    const typed = within(month).getByRole('textbox', { name: TARGET_FIELD })
+    fireEvent.change(typed, { target: { value: '1,500 kg' } })
+    fireEvent.blur(typed)
+    expect(within(more()).getByTestId('more-refused')).toHaveTextContent(TARGET_NOT_A_NUMBER)
     expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
-    commit(within(row('month')).getByRole('textbox', { name: TARGET_FIELD }), '1500')
-    await waitFor(() => expect(within(row('month')).getByRole('textbox', { name: TARGET_FIELD })).toHaveValue('1500'))
-    expect(within(row('month')).queryByTestId('target-from-source')).toBeNull()
-    expect(within(editor).queryByTestId('editor-refused')).toBeNull()
+    const again = within(more()).getByRole('textbox', { name: TARGET_FIELD })
+    fireEvent.change(again, { target: { value: '1500' } })
+    fireEvent.blur(again)
+    await waitFor(() => expect(within(more()).getByRole('textbox', { name: TARGET_FIELD })).toHaveValue('1500'))
+    expect(within(more()).queryByTestId('target-from-source')).toBeNull()
+    expect(within(more()).queryByTestId('more-refused')).toBeNull()
   })
 })

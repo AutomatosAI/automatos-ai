@@ -14,12 +14,16 @@
  * itself a one-column grid, so the part inside it (a tile's frame, a heading, a section) fills its cell and the
  * tiles of one row keep one height. A part that draws nothing (a heading whose bound words are not there yet) leaves
  * the slot empty, and an empty slot is not drawn, so it takes no row and no gap. Off the grid, `GridSlot` adds nothing.
+ *
+ * PRD-300 D24: while the dashboard is edited (./part-editing.tsx), the slot draws its part inside the editor's frame,
+ * on the grid or off it (a part of a row the editor kept), so every part has one frame.
  */
 import { createContext, useContext, type ReactNode } from 'react'
 
 import type { PartWidth } from '@/lib/a2ui/limits'
 
 import { drawnWidth, spanFor } from './columns-rule'
+import { usePartEditing } from './part-editing'
 import { useSurfaceFacts } from './surface-context'
 
 /** Whether the parts drawn here sit directly on a dashboard's 12-column grid. */
@@ -35,11 +39,16 @@ const SPAN_CLASSES: Readonly<Record<number, string>> = {
 }
 const FULL_SPAN_CLASS = 'col-span-12'
 
-/** Draws `children` in the columns `width` spans when they sit on a dashboard's grid; as they are otherwise. */
-export function GridSlot({ width, children }: { width: PartWidth | undefined; children: ReactNode }) {
+/**
+ * Draws the part `id` in the columns `width` spans when it sits on a dashboard's grid, as it is otherwise; in its edit
+ * frame while the dashboard is edited.
+ */
+export function GridSlot({ id, width, children }: { id: string; width: PartWidth | undefined; children: ReactNode }) {
   const onGrid = useContext(OnGridContext)
+  const editing = usePartEditing()
   const { width: measured } = useSurfaceFacts()
-  if (!onGrid) return <>{children}</>
+  const part = editing === null ? children : editing.frame(id, children)
+  if (!onGrid) return <>{part}</>
   const span = spanFor(width, measured)
   return (
     <div
@@ -47,7 +56,7 @@ export function GridSlot({ width, children }: { width: PartWidth | undefined; ch
       data-span={span}
       className={`${SPAN_CLASSES[span] ?? FULL_SPAN_CLASS} grid min-w-0 grid-cols-1 empty:hidden`}
     >
-      {children}
+      {part}
     </div>
   )
 }

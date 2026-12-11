@@ -1,39 +1,24 @@
 /**
- * PRD-300 §5.13 (US-215) — what the editor reads from a dashboard's page message, pure:
- * - `editorRows`: every part in order under the root, a row's or a section's parts under it, each with its name and
- *   kind in the frame's words ("Row 2", "a row of four"; a tile's label and "Stat"; a section's title and
- *   "Section"), the section it sits in (folding the section hides it), and whether Move up and Move down would move
- *   it (into or out of a section too: lib/dashboards/section-edit.ts);
+ * PRD-300 §5.13 (US-215), D24 — what the editor reads from a dashboard's page message, pure:
+ * - `partName`: how a part is named on its controls ("Remove “Orders since Monday”"): its label, title or words, else
+ *   what it is ("A row");
+ * - `moveChoices`: whether Move up and Move down would move a part (into or out of a section too:
+ *   lib/dashboards/section-edit.ts), so a move that would be refused is not offered;
  * - `sameDocument`: whether two documents are the same (the editor has changed nothing);
  * - `sharedSource`: the source a tile reads from a connected app, in words, and how many tiles share it;
  * - `figuresFor`: the shown version's figures, when they answer a document changed by hand (it reads no new source).
- * Nothing here changes a message: the edits are Data's (lib/dashboards/edit.ts).
+ * Nothing here changes a message: the edits are Data's (lib/dashboards/edit.ts, section-edit.ts, width-edit.ts).
  */
-import { ROOT_ID } from '@/lib/a2ui/limits'
-import { childrenOf, componentOf, feedKeyOf, feedsOf, isTile, sourceKindOf, tilesOfFeed } from '@/lib/dashboards/document'
-import { isSection, movePartDown, movePartUp } from '@/lib/dashboards/section-edit'
-import { PART_KIND_WORDS, PART_WORDS, rowName, rowOf } from '@/lib/dashboards/labels'
+import { feedKeyOf, feedsOf, isTile, sourceKindOf, tilesOfFeed } from '@/lib/dashboards/document'
+import { movePartDown, movePartUp } from '@/lib/dashboards/section-edit'
+import { PART_WORDS } from '@/lib/dashboards/labels'
 import type { DataMessage, FeedState, PageComponent, PageMessage } from '@/lib/dashboards/types'
 import { isString } from '@/lib/described-pages/guards'
 
 import { sourceWhat } from '../tiles/source-line'
 
-/** One line of the editor's list. */
-export interface EditorRow {
-  readonly component: PageComponent
-  /** 0 for a part of the dashboard itself, 1 for a part inside a row or a section, 2 inside a row in a section. */
-  readonly depth: number
-  /** The section the part sits in, at any depth, or null. */
-  readonly section: string | null
-  readonly name: string
-  readonly kind: string
-  readonly canMoveUp: boolean
-  readonly canMoveDown: boolean
-}
-
 const TOOL_SOURCE = 'tool'
-const COLUMNS = 'Columns'
-/** How much of a heading's or a paragraph's words name it in the list. */
+/** How much of a heading's or a paragraph's words name it. */
 const NAME_CHARACTERS = 60
 const ELLIPSIS = '…'
 
@@ -42,57 +27,23 @@ function shortened(text: string): string {
   return characters.length <= NAME_CHARACTERS ? text : `${characters.slice(0, NAME_CHARACTERS).join('')}${ELLIPSIS}`
 }
 
-function kindOf(component: PageComponent): string {
-  if (component.component === COLUMNS) return rowOf(childrenOf(component).length)
-  const words: Readonly<Record<string, string>> = PART_KIND_WORDS
-  return words[component.component] ?? component.component
-}
-
 function wordsOf(component: PageComponent): string | null {
   if (isString(component.label)) return component.label
   if (isString(component.title)) return component.title
   return isString(component.text) ? component.text : null
 }
 
-function nameOf(component: PageComponent, rowNumber: number): string {
-  if (component.component === COLUMNS) return rowName(rowNumber)
+/** A part's name on its controls: its own words, shortened, else what it is. */
+export function partName(component: PageComponent): string {
   const words = wordsOf(component)
-  if (words !== null && words !== '') return shortened(words)
+  if (words !== null && words.trim() !== '') return shortened(words)
   const parts: Readonly<Record<string, string>> = PART_WORDS
   return parts[component.component] ?? component.component
 }
 
-interface Placed {
-  readonly component: PageComponent
-  readonly depth: number
-  readonly section: string | null
-}
-
-/** `id` and every part under it, depth first, each with its depth and the section it sits in. */
-function placedUnder(message: PageMessage, id: string, depth: number, section: string | null): readonly Placed[] {
-  const component = componentOf(message, id)
-  if (component === undefined) return []
-  const inner = isSection(component) ? id : section
-  return [{ component, depth, section }, ...childrenOf(component).flatMap((child) => placedUnder(message, child, depth + 1, inner))]
-}
-
-/** The editor's list: the root's parts in order, each row's and each section's parts straight under it. */
-export function editorRows(message: PageMessage): readonly EditorRow[] {
-  const root = componentOf(message, ROOT_ID)
-  if (root === undefined) return []
-  const placed = childrenOf(root).flatMap((id) => placedUnder(message, id, 0, null))
-  return placed.map(({ component, depth, section }, index) => {
-    const rows = placed.slice(0, index + 1).filter((part) => part.component.component === COLUMNS).length
-    return {
-      component,
-      depth,
-      section,
-      name: nameOf(component, rows),
-      kind: kindOf(component),
-      canMoveUp: movePartUp(message, component.id).refused === null,
-      canMoveDown: movePartDown(message, component.id).refused === null,
-    }
-  })
+/** Whether Move up and Move down would move the part `id`. */
+export function moveChoices(message: PageMessage, id: string): { readonly up: boolean; readonly down: boolean } {
+  return { up: movePartUp(message, id).refused === null, down: movePartDown(message, id).refused === null }
 }
 
 /** True when the two documents hold the same parts and sources. */

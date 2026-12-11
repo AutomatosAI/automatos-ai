@@ -11,6 +11,8 @@
  *   a connected app, the old figures kept; "Changed, not saved" with a dashed `info` edge; "Selected" with a
  *   `primary` edge. Each has its words, never colour alone. Keyboard focus draws the `ring` outline on top.
  * - The source line is always there while the feed has a state: `App · What it asks · when`.
+ * - PRD-300 D24: while the dashboard is edited (./part-editing.tsx), the label is the editor's, a title changed by
+ *   clicking it, in the same look.
  */
 import { Loader2 } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -20,6 +22,7 @@ import { tileStateOf, type TileState } from '@/lib/dashboards/tile-state'
 import type { FeedState } from '@/lib/dashboards/types'
 import { cn } from '@/lib/utils'
 
+import { usePartEditing } from './part-editing'
 import { sourceLineOf } from './source-line'
 import { useSurfaceFacts } from './surface-context'
 import { useTileContext } from './tile-context'
@@ -44,6 +47,15 @@ export interface TileFrameProps {
   /** The feed the tile names, or null for a tile whose values are written into the page. */
   readonly feedKey: string | null
   readonly children: (view: TileView) => ReactNode
+}
+
+const TILE_TITLE = 'min-w-0 flex-1 text-[13px] font-semibold leading-[1.3]'
+
+/** The tile's label: the editor's title while the dashboard is edited. */
+function TileTitle({ componentId, label }: { componentId: string; label: string }) {
+  const editing = usePartEditing()
+  if (editing === null) return <h3 className={TILE_TITLE}>{label}</h3>
+  return <>{editing.title({ id: componentId, words: label, className: TILE_TITLE, level: 3 })}</>
 }
 
 /** A tile with no feed draws what the page holds, as working. */
@@ -102,7 +114,7 @@ export function TileFrame({ componentId, label, feedKey, children }: TileFramePr
     >
       <Flags changed={changed} selected={selected} />
       <div className="flex min-h-[22px] items-center gap-2">
-        <h3 className="min-w-0 flex-1 text-[13px] font-semibold leading-[1.3]">{label}</h3>
+        <TileTitle componentId={componentId} label={label} />
         {refreshing && <RefreshingMark />}
         <TileMenu componentId={componentId} label={label} />
       </div>
