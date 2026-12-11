@@ -19,8 +19,6 @@ PENDING, APPROVED, DENIED, EXPIRED, REVOKED, ALL = "pending", "approved", "denie
 STATUSES = (PENDING, APPROVED, DENIED, EXPIRED, REVOKED, ALL)
 KIND_API_KEY, KIND_AGENT, KIND_PERSON = "api_key", "agent", "person"
 CHAT_LANE = "chat"
-READ_SUFFIX = ":read"
-SCOPE_SEPARATOR = ":"
 EXECUTED_RESULT = "executed_result"
 PERSON_KEYS = ("driving_user_id", "user_id")
 
@@ -105,16 +103,6 @@ def asker_kind(grant: Any) -> str:
     return KIND_AGENT
 
 
-def reads_its_category(action: Optional[str], scopes: Any) -> bool:
-    """Whether a key with ``scopes`` holds the read scope of ``action``'s category."""
-    from core.security.server_key_actions import SCOPE_OF
-
-    scope = SCOPE_OF.get(action or "")
-    if not scope:
-        return False
-    return f"{scope.split(SCOPE_SEPARATOR, 1)[0]}{READ_SUFFIX}" in set(scopes or ())
-
-
 def _what_was_asked(grant: Any) -> Dict[str, Any]:
     """The card's subject line and parameters, less the words that name the key that asked."""
     from modules.tools.execution.key_asks import ASKED_BY
@@ -160,12 +148,10 @@ def key_view(grant: Any, caller: Any, *, in_a_room: bool, now: datetime) -> Dict
         return view
     yours = asking_key_of(grant) == caller.principal
     view = {**view, "asked_by": asker_kind(grant), "yours": yours}
-    if yours or reads_its_category(grant.tool_name, caller.scopes):
-        view = {**view, "asked": _what_was_asked(grant)}
-    if yours:
-        view = {**view, "outcome": _outcome(grant)}
+    if yours:  # another caller's card can name a record this key may not read, so its words stay unread
+        view = {**view, "asked": _what_was_asked(grant), "outcome": _outcome(grant)}
     return view
 
 
 __all__ = ["ALL", "APPROVED", "DENIED", "EXPIRED", "PENDING", "REVOKED", "STATUSES", "asker_kind", "key_status",
-           "key_view", "reads_its_category", "with_status"]
+           "key_view", "with_status"]

@@ -10,11 +10,10 @@ What a key reads of an approval (``key_view``):
 - always its id, the action's name and permission level, its status, the kind of its asker (``api_key``,
   ``agent`` or ``person``: a kind only, never who; never who decided), whether this key asked it
   (``yours``), and when it was asked, decided and expires;
-- the words of what was asked (its subject line and parameters) only when this key asked it, or when the
-  key holds the read scope of the action's category (``SCOPE_OF``'s category, ``:read``). Another key's name,
-  which opens the card's reason for the person deciding, is never in them;
-- the outcome (whether it ran, the failure's plain words or what it made) only for an approval this key
-  asked;
+- the words of what was asked (its subject line and parameters) and the outcome (whether it ran, the
+  failure's plain words or what it made) only for an approval this key asked. Another caller's card can
+  name a record the key may not read (a person's own document, a memory a team limits), so no scope of
+  the key's opens its words;
 - an approval raised in a room only as the room shows it to anyone but its asker (``SHOWN_TO_OTHERS``):
   never the room's words, its asker or its outcome.
 

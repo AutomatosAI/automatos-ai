@@ -6,8 +6,8 @@ Through POST /api/v1/mcp with real keys (services/mcp_server/approval_reads.py):
   in the executor's words; no tool of the route decides an approval, whatever the key's scopes;
 - a key reads each approval's id, action, level, status, the kind of its asker, whether it asked it, and
   the times; nothing names a person or who decided;
-- the words of what was asked only for an approval the key asked, or with its category's read scope, and
-  never another key's name; the outcome only for an approval the key asked;
+- the words of what was asked, and the outcome, only for an approval the key asked: no read scope opens
+  another caller's words, which can name a record the key may not read;
 - another workspace's approval is never listed, and it, a question and an id nobody has read as not found;
 - a room's card is shown as the room shows it to anyone but its asker.
 
@@ -155,13 +155,14 @@ def test_a_key_reads_the_state_and_the_kind_of_asker_and_no_person(desk):
     assert PERSONS_FILE not in text and "acme backend" not in text
 
 
-def test_the_words_are_read_with_the_categorys_read_scope_and_never_another_keys_name(desk):
-    every = _listed(desk, desk.keys.category, status="all")
-    assert every[desk.ids["persons"]]["asked"] == {
-        "subject": f"Confirmation required before running {DELETE} on '{PERSONS_FILE}'", "params": {"document_id": 6}}
-    assert every[desk.ids["mine"]]["asked"]["subject"].startswith("Confirmation required")
-    assert "outcome" not in every[desk.ids["mine"]] and "asked" not in every[desk.ids["agents"]]  # memory:read not held
-    assert "acme backend" not in json.dumps(every)
+def test_no_read_scope_opens_the_words_of_an_approval_another_caller_asked(desk):
+    every = _listed(desk, desk.keys.category, status="all")  # the key reads documents, and asked none of these
+    for name in ("persons", "mine", "agents", "lapsed"):
+        assert "asked" not in every[desk.ids[name]] and "outcome" not in every[desk.ids[name]], name
+    text = json.dumps(every)
+    assert PERSONS_FILE not in text and "document_id" not in text and "acme backend" not in text
+    one = _read(desk, desk.keys.category, "get_approval", {"approval_id": desk.ids["persons"]})["approval"]
+    assert one == every[desk.ids["persons"]] and one["yours"] is False
 
 
 def test_the_key_that_asked_reads_its_words_and_its_outcome(desk):
