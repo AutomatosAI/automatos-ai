@@ -57,12 +57,12 @@ def cards_named(db: Session, workspace_id: Any, params: Optional[Dict[str, Any]]
     refusal = _list_refusal(params.get(TASK_IDS))
     if refusal:
         return CardsNamed(params=params, refusal=refusal)
-    card, refusal = _one_card(db, workspace_id, params.get(TASK_ID))
+    card, refusal = card_named(db, workspace_id, params.get(TASK_ID))
     listed: List[Any] = []
     for ref in params.get(TASK_IDS) or []:
         if refusal:
             break
-        found, refusal = _one_card(db, workspace_id, ref)
+        found, refusal = card_named(db, workspace_id, ref)
         refusal = refusal or (NOT_IN_THIS_WORKSPACE.format(ref=ref) if found is None else None)
         listed.append(found)
     if refusal:
@@ -89,7 +89,7 @@ def _list_refusal(listed: Any) -> Optional[str]:
     return None
 
 
-def _one_card(db: Session, workspace_id: Any, ref: Any) -> Tuple[Any, Optional[str]]:
+def card_named(db: Session, workspace_id: Any, ref: Any) -> Tuple[Any, Optional[str]]:
     """(the card ``ref`` names in this workspace, None) or (None, why it names none); (None, None) when the
     call gives no reference, which the tool answers itself."""
     from core.models.core import BoardTask
@@ -110,4 +110,4 @@ def _one_card(db: Session, workspace_id: Any, ref: Any) -> Tuple[Any, Optional[s
     return card, None
 
 
-__all__ = ["NOT_A_LIST", "NOT_IN_THIS_WORKSPACE", "TOO_MANY", "CardsNamed", "cards_named"]
+__all__ = ["NOT_A_LIST", "NOT_IN_THIS_WORKSPACE", "TOO_MANY", "CardsNamed", "card_named", "cards_named"]

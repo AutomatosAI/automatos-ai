@@ -20,6 +20,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import text
 
+from modules.tools.discovery.key_ticket_refs import NOT_IN_THIS_WORKSPACE
 from services.ticket_refs import NO_TICKET_SAID
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_text
 
@@ -164,3 +165,30 @@ def test_the_tool_is_handed_the_card_the_rules_read(board, new_session):
         assert [type(i) for i in params["task_ids"]] == [TicketId, TicketId] and params["task_ids"] == [card_id] * 2
     assert sent["task_id"] == f" {card_id} "  # the call itself is left as it was
     assert json.dumps(seen[0]["task_ids"]) == json.dumps([card_id, card_id])
+
+
+
+UNREADABLE = "\u00b2"  # a digit to str.isdigit, and no number int() reads
+
+
+def test_a_parent_no_number_reads_answers_as_no_card_and_nothing_is_filed(board, new_session):
+    """The parent a key's new ticket names is read as every other card a key's call names."""
+    reply = _run(board, "platform_create_task", {"title": "A child", "parent_task_id": UNREADABLE})
+    assert reply["isError"] is True and NOT_IN_THIS_WORKSPACE.format(ref=UNREADABLE) in tool_text(reply)
+    s = new_session()
+    try:
+        assert s.execute(text("SELECT count(*) FROM board_tasks WHERE workspace_id = CAST(:w AS uuid)"),
+                         {"w": board["ws"]}).scalar() == len(CARDS)
+    finally:
+        s.close()
+
+
+def test_a_keys_new_ticket_names_its_parent_by_number(board, new_session):
+    _run(board, "platform_create_task", {"title": "A child", "parent_task_id": f"#{INBOX}"})
+    s = new_session()
+    try:
+        parent = s.execute(text("SELECT parent_task_id FROM board_tasks WHERE workspace_id = CAST(:w AS uuid) "
+                                "AND title = 'A child'"), {"w": board["ws"]}).scalar()
+    finally:
+        s.close()
+    assert parent == _row(new_session, board["ws"], INBOX)["id"]

@@ -116,13 +116,13 @@ def _agent_of(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Tuple[O
 
 
 def _parent_of(db: Session, workspace_id: Any, ref: Any) -> Tuple[Optional[int], Optional[str]]:
-    """The parent ticket's id in this workspace, by its number; (None, None) for none; (None, why) when the
-    reference names no ticket here (another workspace's answers as one that does not exist)."""
-    from services.ticket_refs import ticket_id_named
+    """The parent ticket's id in this workspace, by its number, read as the key's other ticket calls read a
+    card (``key_ticket_refs.card_named``); (None, None) for none; (None, why) when the reference names no
+    ticket here (another workspace's answers as one that does not exist)."""
+    from modules.tools.discovery.key_ticket_refs import card_named
 
-    if ref in (None, ""):
-        return None, None
-    return ticket_id_named(db, workspace_id, ref)
+    card, why = card_named(db, workspace_id, ref)
+    return (card.id, None) if card is not None else (None, why)
 
 
 def _the_keys_context(db: Session, workspace_id: Any) -> Tuple[Any, Optional[str]]:
