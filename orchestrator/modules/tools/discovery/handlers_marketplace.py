@@ -1,12 +1,31 @@
 """Marketplace discovery & workspace inventory handlers for PlatformActionExecutor (PRD-71)."""
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Set
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
+
+# The escape character for the ilike patterns below: a search word's own % and _ are matched as written.
+LIKE_ESCAPE = "\\"
+ENABLED_READ_FAILED = "Could not read what this workspace already has, so nothing is listed. Try again."
+
+
+def _contains(text: str) -> str:
+    """An ilike pattern matching ``text`` anywhere, its ``%``, ``_`` and escape character taken literally."""
+    literal = text.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2).replace("%", LIKE_ESCAPE + "%").replace("_", LIKE_ESCAPE + "_")
+    return f"%{literal}%"
+
+
+def _read_ids(db: Session, column: Any, *criteria: Any) -> Optional[Set[Any]]:
+    """The values of ``column`` on the rows matching ``criteria``; None when the read failed (logged)."""
+    try:
+        return {row[0] for row in db.query(column).filter(*criteria).all()}
+    except Exception:
+        logger.exception("[marketplace] could not read %s for this workspace", column)
+        return None
 
 
 async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -22,11 +41,11 @@ async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Di
 
     search = (params.get("search") or "").strip()
     if search:
-        like = f"%{search}%"
+        like = _contains(search)
         query = query.filter(
-            MarketplacePlugin.name.ilike(like)
-            | MarketplacePlugin.description.ilike(like)
-            | MarketplacePlugin.slug.ilike(like)
+            MarketplacePlugin.name.ilike(like, escape=LIKE_ESCAPE)
+            | MarketplacePlugin.description.ilike(like, escape=LIKE_ESCAPE)
+            | MarketplacePlugin.slug.ilike(like, escape=LIKE_ESCAPE)
         )
 
     category_slug = params.get("category")
@@ -41,16 +60,9 @@ async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Di
     plugins = query.order_by(MarketplacePlugin.enable_count.desc()).limit(limit).all()
 
     # Cross-reference enabled plugins for this workspace
-    enabled_ids = set()
-    try:
-        rows = (
-            db.query(WorkspaceEnabledPlugin.plugin_id)
-            .filter(WorkspaceEnabledPlugin.workspace_id == workspace_id)
-            .all()
-        )
-        enabled_ids = {r.plugin_id for r in rows}
-    except Exception:
-        pass
+    enabled_ids = _read_ids(db, WorkspaceEnabledPlugin.plugin_id, WorkspaceEnabledPlugin.workspace_id == workspace_id)
+    if enabled_ids is None:
+        return {"success": False, "error": ENABLED_READ_FAILED}
 
     # Resolve category names in one query
     cat_ids = {p.category_id for p in plugins if p.category_id}
@@ -83,41 +95,35 @@ async def browse_marketplace_agents(db: Session, workspace_id: UUID, params: Dic
     """Browse/search marketplace agent templates (owner_type='marketplace')."""
     from core.models.core import Agent, agent_skills, Skill
 
+    # Approved agents only, as the Marketplace page lists them for a member.
     query = db.query(Agent).filter(
         Agent.owner_type == "marketplace",
         Agent.status == "active",
+        Agent.is_approved == True,  # noqa: E712
     )
 
     search = (params.get("search") or "").strip()
     if search:
-        like = f"%{search}%"
+        like = _contains(search)
         query = query.filter(
-            Agent.name.ilike(like)
-            | Agent.description.ilike(like)
-            | Agent.marketplace_category.ilike(like)
+            Agent.name.ilike(like, escape=LIKE_ESCAPE)
+            | Agent.description.ilike(like, escape=LIKE_ESCAPE)
+            | Agent.marketplace_category.ilike(like, escape=LIKE_ESCAPE)
         )
 
     category = params.get("category")
     if category:
-        query = query.filter(Agent.marketplace_category.ilike(f"%{category}%"))
+        query = query.filter(Agent.marketplace_category.ilike(_contains(str(category)), escape=LIKE_ESCAPE))
 
     limit = min(params.get("limit", 20), 50)
     agents = query.order_by(Agent.install_count.desc()).limit(limit).all()
 
     # Check which marketplace agents are already cloned into this workspace
-    cloned_from_ids = set()
-    try:
-        rows = (
-            db.query(Agent.cloned_from_id)
-            .filter(
-                Agent.workspace_id == workspace_id,
-                Agent.cloned_from_id.isnot(None),
-            )
-            .all()
-        )
-        cloned_from_ids = {r.cloned_from_id for r in rows}
-    except Exception:
-        pass
+    cloned_from_ids = _read_ids(
+        db, Agent.cloned_from_id, Agent.workspace_id == workspace_id, Agent.cloned_from_id.isnot(None),
+    )
+    if cloned_from_ids is None:
+        return {"success": False, "error": ENABLED_READ_FAILED}
 
     results = []
     for a in agents:
@@ -167,9 +173,9 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
 
     search = (params.get("search") or "").strip()
     if search:
-        like = f"%{search}%"
+        like = _contains(search)
         query = query.filter(
-            Skill.name.ilike(like) | Skill.description.ilike(like)
+            Skill.name.ilike(like, escape=LIKE_ESCAPE) | Skill.description.ilike(like, escape=LIKE_ESCAPE)
         )
 
     category = params.get("category")
@@ -180,16 +186,9 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
     skills = query.order_by(Skill.name).limit(limit).all()
 
     # Cross-reference enabled skills for this workspace
-    enabled_ids = set()
-    try:
-        rows = (
-            db.query(WorkspaceEnabledSkill.skill_id)
-            .filter(WorkspaceEnabledSkill.workspace_id == workspace_id)
-            .all()
-        )
-        enabled_ids = {r.skill_id for r in rows}
-    except Exception:
-        pass
+    enabled_ids = _read_ids(db, WorkspaceEnabledSkill.skill_id, WorkspaceEnabledSkill.workspace_id == workspace_id)
+    if enabled_ids is None:
+        return {"success": False, "error": ENABLED_READ_FAILED}
 
     return {
         "success": True,
@@ -440,7 +439,7 @@ async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any])
     if skill_id:
         query = query.filter(Skill.id == skill_id)
     else:
-        query = query.filter(Skill.name.ilike(f"%{skill_name}%"))
+        query = query.filter(Skill.name.ilike(_contains(str(skill_name)), escape=LIKE_ESCAPE))
 
     skill = query.first()
     if not skill:
