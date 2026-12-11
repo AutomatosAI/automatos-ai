@@ -30,7 +30,16 @@ export const CHART_KINDS = ['bar', 'line', 'area', 'parts'] as const
 export const GOOD_DIRECTIONS = ['up', 'down', 'none'] as const
 /** A List's status colours (catalogue.py STATUS_TONES, D22): which status words are good, a warning or bad. */
 export const STATUS_TONES = ['good', 'warn', 'bad'] as const
-export const FORMAT_STYLES = ['number', 'currency', 'percent', 'duration'] as const
+/** date and datetime (D26): an ISO 8601 time written as its day, or its day and time of day (formats.py). */
+export const FORMAT_STYLES = ['number', 'currency', 'percent', 'duration', 'date', 'datetime'] as const
+/**
+ * A part's width on a dashboard (D23, catalogue.py PART_WIDTHS and WIDTH_SPANS): how many of the grid's 12 columns it
+ * spans. A part without one is full.
+ */
+export const PART_WIDTHS = ['quarter', 'third', 'half', 'two-thirds', 'full'] as const
+export const GRID_COLUMNS = 12
+export const WIDTH_SPANS = { quarter: 3, third: 4, half: 6, 'two-thirds': 8, full: 12 } as const
+export const FULL_WIDTH = 'full'
 
 export type DashboardComponentName = (typeof DASHBOARD_COMPONENT_NAMES)[number]
 export type RecordComponentName = (typeof RECORD_COMPONENT_NAMES)[number]
@@ -41,6 +50,7 @@ export type ChartKind = (typeof CHART_KINDS)[number]
 export type GoodDirection = (typeof GOOD_DIRECTIONS)[number]
 export type StatusTone = (typeof STATUS_TONES)[number]
 export type FormatStyle = (typeof FORMAT_STYLES)[number]
+export type PartWidth = (typeof PART_WIDTHS)[number]
 
 export const LABEL_MAX = 60
 export const HEADING_TEXT_MAX = 120

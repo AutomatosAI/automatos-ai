@@ -1,5 +1,8 @@
 /**
  * PRD-300 US-209 — figures, times and intervals in words, with the language and time zone fixed.
+ *
+ * PRD-300 D26 — the date and datetime styles draw a time written in ISO 8601 as its day, or its day and time of day,
+ * in the reader's own time zone; a day with no time never moves a day; anything else is drawn as written.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -78,5 +81,35 @@ describe('dayWords', () => {
     expect(dayWords('2026-12-10T09:00:00Z', now, GB)).toBe('10 Dec')
     expect(dayWords('2025-11-03T09:00:00Z', now, GB)).toBe('3 Nov 2025')
     expect(dayWords('not a time', now, GB)).toBe('not a time')
+  })
+})
+
+describe('formatValue with a date style', () => {
+  const now = new Date('2026-12-10T12:00:00Z')
+  const AZORES = { locale: 'en-GB', timeZone: 'Atlantic/Azores', now }
+
+  it('draws a time as its day, or its day and time of day', () => {
+    const made = '2026-12-07T09:00:21.660632+00:00'
+    expect(formatValue(made, { style: 'date' }, { ...GB, now })).toBe('7 Dec')
+    expect(formatValue(made, { style: 'datetime' }, { ...GB, now })).toBe('7 Dec, 09:00')
+    expect(formatValue('2025-11-03T14:02:00Z', { style: 'datetime' }, { ...GB, now })).toBe('3 Nov 2025, 14:02')
+  })
+
+  it("draws the time in the reader's own time zone", () => {
+    // Azores is one hour behind UTC in December: just past midnight in UTC is still the day before there.
+    expect(formatValue('2026-12-07T00:30:00Z', { style: 'datetime' }, AZORES)).toBe('6 Dec, 23:30')
+    expect(formatValue('2026-12-07T00:30:00Z', { style: 'date' }, AZORES)).toBe('6 Dec')
+  })
+
+  it('keeps a day with no time on that day in every time zone', () => {
+    expect(formatValue('2026-12-07', { style: 'date' }, AZORES)).toBe('7 Dec')
+    expect(formatValue('2026-12-07', { style: 'datetime' }, AZORES)).toBe('7 Dec')
+  })
+
+  it('draws a value that is not such a time as written', () => {
+    expect(formatValue('next week', { style: 'date' }, { ...GB, now })).toBe('next week')
+    expect(formatValue('2026-13-45', { style: 'datetime' }, { ...GB, now })).toBe('2026-13-45')
+    expect(formatValue(1765000000, { style: 'datetime' }, { ...GB, now })).toBe('1765000000')
+    expect(formatValue(null, { style: 'date' }, { ...GB, now })).toBe('')
   })
 })

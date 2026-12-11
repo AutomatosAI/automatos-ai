@@ -53,7 +53,7 @@ export function isSection(component: PageComponent): boolean {
 }
 
 /** True when the part `id`, or a part under it, is a section. */
-function holdsSection(message: PageMessage, id: string): boolean {
+export function holdsSection(message: PageMessage, id: string): boolean {
   return partsUnder(message, id).some((part) => {
     const component = componentOf(message, part)
     return component !== undefined && isSection(component)

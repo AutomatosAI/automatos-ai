@@ -256,6 +256,14 @@ export const SECTION_TITLE_LENGTH = "A section's title has 1 to 60 characters, a
 export const SECTION_FULL = 'A section holds at most 20 parts.'
 export const SECTION_KEEPS_ONE = 'A section keeps at least one part, so this one stays. Remove the section instead.'
 export const ROW_IS_FULL = 'A row holds at most four tiles.'
+// Editing in place (./width-edit.ts, D23)
+export const NO_WIDTH = 'The dashboard itself is always as wide as the page.'
+export const NOT_A_WIDTH = 'A part is a quarter, a third, a half, two-thirds or the full width of the dashboard.'
+export const NOT_A_PLACE = 'A part goes on the dashboard itself or in a section.'
+export const NOT_INTO_A_ROW = 'A part goes on the dashboard itself or in a section, never into a row.'
+export const SECTION_IN_SECTION = 'A section never goes inside another section.'
+export const NOT_A_POSITION = 'A part goes at a place counted from 0.'
+export const ROWS_KEPT = 'A row stays as it is where its tiles would put more than 20 parts in one place.'
 
 // ===== History (Part 7) =====
 export const VERSION_STATUS_WORDS: Readonly<Record<VersionStatus, string>> = {
@@ -336,6 +344,10 @@ export function yesterdayAt(time: string): string {
 }
 export function onDayAt(day: string, time: string): string {
   return `on ${day} at ${time}`
+}
+/** A table's `datetime`: "7 Dec, 09:00". */
+export function dayAndTime(day: string, time: string): string {
+  return `${day}, ${time}`
 }
 export const HOURLY = 'hourly'
 export const DAILY = 'daily'
@@ -758,6 +770,8 @@ export const SETTING_WORDS: Readonly<Record<string, string>> = {
   of: 'target',
   unit: 'unit',
   tones: 'status colours',
+  width: 'width',
+  place: 'place on the dashboard',
 }
 export const OTHER_SETTINGS = 'how it shows its figures'
 export const NOTHING_BEFORE = 'Nothing was shown before.'

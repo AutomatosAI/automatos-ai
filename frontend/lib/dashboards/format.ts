@@ -5,12 +5,19 @@
  *
  * Two readings the format leaves open (docs/dashboards/_index.md names the styles, not their units): `percent` takes a
  * fraction, as `Intl` does (0.12 is 12%), and `duration` takes seconds.
+ *
+ * `date` and `datetime` (PRD-300 D26, editing in place): a time written in ISO 8601 is drawn as its day ("7 Dec"), or
+ * its day and its hours and minutes ("7 Dec, 09:00"), in the reader's time zone and language. A date with no time of
+ * day is the same day everywhere, so it is read and written in UTC and never moves a day. The readers are the ones a
+ * `List` item's time has always used (`readsAsDay`, `readsAsMoment`), moved here so both write a time the same way.
+ * Anything that does not read as such a time (a number among them) is drawn as written.
  */
 import type { FormatStyle } from '@/lib/a2ui/limits'
 import {
   DAILY,
   HOURLY,
   JUST_NOW,
+  dayAndTime,
   daysAgo,
   everyDays,
   everyHours,
@@ -31,10 +38,11 @@ export interface ValueFormat {
   readonly compact?: boolean
 }
 
-/** The language and time zone to write in; the browser's own when not given. */
+/** The language and time zone to write in; the browser's own when not given. `now` decides whether a day needs its year. */
 export interface WritingOptions {
   readonly locale?: string
   readonly timeZone?: string
+  readonly now?: Date
 }
 
 const SECOND_MS = 1000
@@ -46,6 +54,13 @@ const RECENT_DAYS = 7
 const DURATION_DIGITS = 1
 /** Writes a calendar day as YYYY-MM-DD in any time zone, so two days compare as text. */
 const DAY_KEY_LOCALE = 'en-CA'
+/** A calendar day, as the server writes one. */
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+/** A day and a time of day, with or without seconds, fractions and a zone. */
+const DATE_AND_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/
+/** A day with no time is the same day everywhere: read and written in UTC, so it never moves a day. */
+export const DAY_ZONE = 'UTC'
+const DATE_STYLES: ReadonlySet<string> = new Set(['date', 'datetime'])
 
 type DurationUnit = 'second' | 'minute' | 'hour' | 'day'
 
@@ -77,10 +92,12 @@ function writeDuration(seconds: number, format: ValueFormat, locale: string | un
 }
 
 /**
- * `value` written by `format`: a number through `Intl`, with its digits and its short form. A value that is not a
- * number is shown as it is (text as given, nothing for null or a list or an object).
+ * `value` written by `format`: a number through `Intl`, with its digits and its short form; a time by `date` or
+ * `datetime` (`dateValue`). A value that is not a number is shown as it is (text as given, nothing for null or a list
+ * or an object).
  */
 export function formatValue(value: unknown, format?: ValueFormat, options: WritingOptions = {}): string {
+  if (format !== undefined && DATE_STYLES.has(format.style)) return dateValue(value, format.style === 'datetime', options)
   if (typeof value === 'string') return value
   if (typeof value === 'boolean') return String(value)
   if (typeof value !== 'number' || !Number.isFinite(value)) return ''
@@ -112,6 +129,35 @@ function calendarDay(date: Date, now: Date, options: WritingOptions): string {
 function readTime(iso: string): Date | null {
   const date = new Date(iso)
   return Number.isNaN(date.getTime()) ? null : date
+}
+
+/** True for text that is a calendar day with no time, as "2026-12-10". */
+export function readsAsDay(value: unknown): value is string {
+  return typeof value === 'string' && DATE_ONLY.test(value) && readTime(value) !== null
+}
+
+/** True for text that is a day and a time of day, as "2026-12-07T09:00:21.660632+00:00". */
+export function readsAsMoment(value: unknown): value is string {
+  return typeof value === 'string' && DATE_AND_TIME.test(value) && readTime(value) !== null
+}
+
+/** What a value is written as when a date style cannot read it: text as given, a number as its digits, else nothing. */
+function asWritten(value: unknown): string {
+  if (typeof value === 'string') return value
+  return typeof value === 'number' || typeof value === 'boolean' ? String(value) : ''
+}
+
+/**
+ * A time by the `date` style ("7 Dec", with the year when it is not this year) or, with `withTime`, the `datetime`
+ * style ("7 Dec, 09:00"). A day with no time stays that day in every time zone; anything else is drawn as written.
+ */
+export function dateValue(value: unknown, withTime: boolean, options: WritingOptions = {}): string {
+  const now = options.now ?? new Date()
+  if (readsAsDay(value)) return dayWords(value, now, { ...options, timeZone: DAY_ZONE })
+  if (!readsAsMoment(value)) return asWritten(value)
+  const date = new Date(value)
+  const day = calendarDay(date, now, options)
+  return withTime ? dayAndTime(day, timeOfDay(date, options)) : day
 }
 
 /** "just now", "2 min ago", "3 hours ago", "3 days ago", then the date ("3 Dec"). Text that is no time is shown as it is. */

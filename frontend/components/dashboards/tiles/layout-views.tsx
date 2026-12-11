@@ -11,6 +11,11 @@
  * a rule above it, and its children under it as a `Stack` draws them, so a heading and its tiles stay one group (a
  * narrow screen never splits the title from its first row). It does not fold on the open dashboard.
  *
+ * PRD-300 D23 (editing in place): on a dashboard, `Stack` (the root, and the one inside a `Section`) draws its
+ * children on a grid of 12 columns, gap 16, each child spanning its `width` (./grid-slot.tsx says how the span reaches
+ * the element the grid lays out); a `Columns` keeps its equal columns and tells its children they are off the grid, so
+ * their widths are ignored there.
+ *
  * PRD-300 US-221: on a module's page (the surface's `look`, ./surface-context.tsx) the same four views keep the look a
  * module's page always had: `Stack` gap 24, `Columns` one under another and side by side from the window's `md`
  * width (not the measured one), the page's own heading and paragraph styles. Space between parts is a flex or grid
@@ -20,6 +25,7 @@
 import { Fragment, useId, type ReactNode } from 'react'
 
 import { columnsFor } from './columns-rule'
+import { OnGrid } from './grid-slot'
 import { useSurfaceFacts } from './surface-context'
 
 type BuildChild = (id: string) => ReactNode
@@ -56,9 +62,18 @@ function Children({ ids, buildChild }: { ids: readonly string[]; buildChild: Bui
 
 export function StackView({ ids, buildChild }: { ids: readonly string[]; buildChild: BuildChild }) {
   const { look } = useSurfaceFacts()
+  if (look === 'module') {
+    return (
+      <div className="flex flex-col gap-6">
+        <Children ids={ids} buildChild={buildChild} />
+      </div>
+    )
+  }
   return (
-    <div className={look === 'module' ? 'flex flex-col gap-6' : 'flex flex-col gap-4'}>
-      <Children ids={ids} buildChild={buildChild} />
+    <div data-grid="parts" className="grid grid-cols-12 gap-4">
+      <OnGrid on>
+        <Children ids={ids} buildChild={buildChild} />
+      </OnGrid>
     </div>
   )
 }
@@ -77,7 +92,9 @@ export function ColumnsView({ ids, buildChild }: { ids: readonly string[]; build
   const drawn = columnsFor(ids.length, width)
   return (
     <div data-columns={drawn} className={`grid items-stretch gap-4 ${GRID_COLUMNS[drawn] ?? GRID_COLUMNS[1]}`}>
-      <Children ids={ids} buildChild={buildChild} />
+      <OnGrid on={false}>
+        <Children ids={ids} buildChild={buildChild} />
+      </OnGrid>
     </div>
   )
 }

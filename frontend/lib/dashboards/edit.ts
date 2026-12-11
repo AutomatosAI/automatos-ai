@@ -149,7 +149,7 @@ export function textLength(text: string): number {
 }
 
 /** The sentence that keeps the last parts of `container` when one would leave it. */
-function keepsWords(container: PageComponent, words: PartWords): string {
+export function keepsWords(container: PageComponent, words: PartWords): string {
   if (container.component === 'Columns') return words.rowKeepsTwo
   return container.component === SECTION ? words.sectionKeepsOne : words.topKeepsOne
 }

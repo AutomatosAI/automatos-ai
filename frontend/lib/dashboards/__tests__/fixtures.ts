@@ -1,6 +1,10 @@
 /**
  * PRD-300 Wave 2 — the server's answers for the dashboards tests, built from the worked example of
  * docs/dashboards/_index.md as it is stored (the `surfaceId` core sets), with neutral sample values.
+ *
+ * `WORKED_DOCUMENT` is the example as it was written before D23 (a title Heading and a row of Columns): a dashboard
+ * stored before parts had a width, which still draws and is what `flattenRows` takes apart. `BY_WIDTH_DOCUMENT` is
+ * the example as the docs give it now: no title Heading, no Columns, each part with its width.
  */
 import type { DashboardRecord, DataMessage, FeedState, PageComponent, PageMessage } from '../types'
 
@@ -71,13 +75,42 @@ export const WORKED_FEEDS = {
   },
 }
 
-/** The worked example as stored: layout and feed definitions, no data. */
+/** The worked example as stored before D23 (a title Heading and a row): layout and feed definitions, no data. */
 export const WORKED_DOCUMENT: PageMessage = {
   version: '1.0',
   createSurface: {
     surfaceId: SURFACE_ID,
     catalogId: CATALOG_ID,
     components: WORKED_COMPONENTS,
+    metadata: { extensions: { app_automatos_feeds: WORKED_FEEDS } },
+  },
+}
+
+function partOf(id: string): PageComponent {
+  const part = WORKED_COMPONENTS.find((component) => component.id === id)
+  if (part === undefined) throw new Error(`the worked example has no part ${id}`)
+  return part
+}
+
+const LATEST_COLUMNS_BY_WIDTH = [
+  { key: 'number', label: 'Order' },
+  { key: 'total', label: 'Total', format: { style: 'currency', currency: 'EUR', digits: 2 } },
+  { key: 'placed', label: 'Placed', format: { style: 'datetime' } },
+]
+
+/** The worked example laid out by width (D23), as docs/dashboards/_index.md gives it now. */
+export const BY_WIDTH_DOCUMENT: PageMessage = {
+  version: '1.0',
+  createSurface: {
+    surfaceId: SURFACE_ID,
+    catalogId: CATALOG_ID,
+    components: [
+      { id: 'root', component: 'Stack', children: ['intro', 'orders_count', 'tasks_chart', 'latest'] },
+      ...WORKED_COMPONENTS.filter((part) => part.id === 'intro'),
+      { ...partOf('orders_count'), width: 'third' },
+      { ...partOf('tasks_chart'), width: 'two-thirds' },
+      { ...partOf('latest'), width: 'full', columns: LATEST_COLUMNS_BY_WIDTH },
+    ],
     metadata: { extensions: { app_automatos_feeds: WORKED_FEEDS } },
   },
 }
