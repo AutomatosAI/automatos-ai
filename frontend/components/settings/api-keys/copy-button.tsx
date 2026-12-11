@@ -2,15 +2,19 @@
 
 /**
  * The key screen's copy button: copies its text, shows a tick for a moment, then the copy icon again. Used for a new
- * key's secret and, for a key with mcp:connect, the lines a client is given (created-key-dialog.tsx).
+ * key's secret and, for a key with mcp:connect, the lines a client is given (created-key-dialog.tsx). A copy the
+ * browser refuses says so: the text stays on the page to select.
  */
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 
 /** How long the copy button shows its tick after a copy. */
 const COPIED_FEEDBACK_MS = 2000;
+/** Said when the browser refuses the copy (a page without clipboard permission). */
+export const COPY_REFUSED = "The browser did not allow the copy. Select the text and copy it yourself.";
 
 interface CopyButtonProps {
   /** What is copied. */
@@ -25,10 +29,13 @@ export function CopyButton({ text, label }: CopyButtonProps) {
 
   function copy() {
     if (!navigator.clipboard || !text) return;
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
-    });
+    navigator.clipboard.writeText(text).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
+      },
+      () => toast.error(COPY_REFUSED),
+    );
   }
 
   return (

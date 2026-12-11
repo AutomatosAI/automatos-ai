@@ -42,6 +42,7 @@ vi.mock('@/components/ui/select', () => ({
 }))
 
 import type { KeyScopeChoices } from '@/components/settings/api-keys/api-key-types'
+import { COPY_REFUSED } from '@/components/settings/api-keys/copy-button'
 import { ApiKeysHeadAction } from '../api-keys-head-action'
 import {
   CONNECT_SERVER_OFF, CONNECT_TITLE, CREATE_KEY, PRESET_READ_AND_WRITE, PRESET_READ_EVERYTHING, WAITS_FOR_A_PERSON,
@@ -216,10 +217,28 @@ describe('once a key with mcp:connect is made', () => {
       mcpServers: { automatos: { type: 'http', url: ADDRESS, headers: { Authorization: `Bearer ${SECRET}` } } },
     })
     expect(within(lines).getByTestId('mcp-command')).toHaveTextContent(
-      `claude mcp add --transport http automatos ${ADDRESS} --header "Authorization: Bearer ${SECRET}"`,
+      `claude mcp add --transport http automatos "${ADDRESS}" --header "Authorization: Bearer ${SECRET}"`,
     )
     expect(within(lines).getAllByRole('button', { name: /^Copy: / })).toHaveLength(3)
     expect(screen.queryByTestId('mcp-server-off')).toBeNull()
+  })
+
+  it('a copy the browser refuses says so', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    try {
+      created(READ_EVERYTHING)
+      await openCreate()
+      fireEvent.click(box(CONNECT_TITLE))
+      createKey()
+
+      const lines = await screen.findByTestId('connect-client-lines')
+      fireEvent.click(within(lines).getAllByRole('button', { name: /^Copy: / })[0])
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(COPY_REFUSED))
+      expect(writeText).toHaveBeenCalledWith(ADDRESS)
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard')
+    }
   })
 
   it('a key without mcp:connect gets its value only', async () => {

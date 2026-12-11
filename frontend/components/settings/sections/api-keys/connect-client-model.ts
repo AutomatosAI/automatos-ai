@@ -128,6 +128,7 @@ export function connectLines(address: string, key: string): ConnectLines {
   };
   return {
     json: JSON.stringify(config, null, JSON_INDENT),
-    command: `claude mcp add --transport http ${MCP_SERVER_NAME} ${address} --header "Authorization: ${authorization}"`,
+    // The address is quoted as the header is, so a shell reads it as one word whatever the install's address holds.
+    command: `claude mcp add --transport http ${MCP_SERVER_NAME} "${address}" --header "Authorization: ${authorization}"`,
   };
 }
