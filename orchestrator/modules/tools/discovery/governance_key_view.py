@@ -14,8 +14,9 @@ which ``missions:read`` withholds too, and so is anything that gives them back: 
 ``remaining_tokens`` (spend plus what remains is the ceiling), and the alert's own words, which quote both
 figures and the share used. On a server key's turn the answer is the Mission's id, its ``state``
 (``BUDGET_STATES``: within, near or over its budget; a Mission with no budget set reads as within, so the
-answer does not say whether a ceiling exists), its spend in the documented shape (``SPENT_KEYS``) and its
-``alert``, one fixed sentence per state (``BUDGET_ALERTS``) or None. A ``run_id`` that is not a Mission's id
+answer does not say whether a ceiling exists) and its ``alert``, one fixed sentence per state
+(``BUDGET_ALERTS``) or None. Its spend in the documented shape (``SPENT``, ``SPENT_KEYS``) is the Missions
+category's: it is given only to a key that also holds ``missions:read``. A ``run_id`` that is not a Mission's id
 answers as one not found; any other failure is one fixed sentence (``BUDGET_UNREAD``), never the handler's
 error text.
 
@@ -42,6 +43,7 @@ BUDGET_ALERTS: Mapping[str, str] = MappingProxyType({
     "over": "This Mission's spend is over its budget.",
 })
 SPENT_KEYS = ("cost", "tokens")  # ``orchestration_runs.budget_spent``'s documented spend
+SPENT = "spent"  # given only to a key that also holds missions:read
 
 
 def _names_agents() -> bool:
@@ -75,6 +77,14 @@ def _server_key_turn() -> bool:
     return server_key_turn()
 
 
+def _reads_missions() -> bool:
+    """Whether this server key also holds ``missions:read``, the scope a Mission's spend is read under."""
+    from core.auth.scopes import MISSIONS_READ
+    from core.security.surface import key_reads
+
+    return key_reads(MISSIONS_READ)
+
+
 def _spent(stored: Any) -> Dict[str, Any]:
     """The Mission's spend in its documented shape: each of ``SPENT_KEYS`` that holds a number."""
     if not isinstance(stored, Mapping):
@@ -98,8 +108,8 @@ def budget_as_a_key_reads_it(answer: Any, run_id: Any) -> Dict[str, Any]:
     state = BUDGET_STATES.get(str(answer.get("status")))
     if state is None:  # the service's own "Mission not found", status "error"
         return {"success": False, "error": MISSION_NOT_FOUND}
-    return {"success": True, RUN_ID: str(run_id), "state": state, "spent": _spent(answer.get("budget_spent")),
-            "alert": BUDGET_ALERTS.get(state)}
+    read = {"success": True, RUN_ID: str(run_id), "state": state, "alert": BUDGET_ALERTS.get(state)}
+    return {**read, SPENT: _spent(answer.get("budget_spent"))} if _reads_missions() else read
 
 
 def _refused_before_the_read(params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
