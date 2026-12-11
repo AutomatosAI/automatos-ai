@@ -13,8 +13,8 @@ which the transport allows a server that has none. It answers ``initialize``, no
   (``core.auth.server_key_gate.server_key_only``), under its per-key limits as on every keyed route.
   Each tools/call after a request's first is charged to the key's requests a minute again, so a batch
   cannot multiply the limit.
-- **What it may call.** ``?tools=all`` lists every action the key may call in place of only the
-  promoted ones (``services/mcp_server/catalogue.py``).
+- **What it is listed.** A short list by default; ``?tools=all`` lists every action the key may call in
+  its place (``services/mcp_server/catalogue.py``).
 - **How much it reads.** The body is counted as it arrives, after the key has passed: past
   ``MAX_BODY_BYTES`` it is 413, whether its length was declared or it was sent chunked.
 """

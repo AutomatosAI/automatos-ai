@@ -51,7 +51,7 @@ NO_AGENT = 0
 TRACE = "mcp:{principal}:{name}"
 KEY_CALL_SOURCE = "server_key"  # tool_execution_logs.telemetry_source of a key's call
 WAITING_ON_A_PERSON = "waiting_on_a_person"  # the answer of a call whose approval was raised (approvals.py)
-FIND_NOTE = "Call a match as its own tool, or with run_action and its name. Nothing relevant? Rephrase the query."
+FIND_NOTE = "Run a match with run_action and its name. Nothing relevant? Rephrase the query."
 
 
 @contextmanager

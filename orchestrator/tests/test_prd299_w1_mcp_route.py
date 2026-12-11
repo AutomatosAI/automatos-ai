@@ -4,10 +4,11 @@
   the newest, which the MCP-Protocol-Version header names), notifications (202), ping, tools/list and
   tools/call over one JSON answer, with no session id; a GET is 405. Only a server key holding
   mcp:connect passes. The route is in the committed route manifest and classified by the authz sweep.
-- **US-102.** tools/list: the promoted actions the key may call, then find_action and run_action, in a
-  fixed order and the same bytes each time; ``?tools=all`` lists every action it may call; a key that
-  may call nothing is listed nothing. Each tool's hints match its registry entry. Admin, super-admin and
-  excluded actions are never listed, found or run.
+- **US-102.** tools/list: the route's short list of actions the key may call (D8,
+  tests/test_prd299_mcp_default_list.py), then find_action and run_action, in a fixed order and the same
+  bytes each time; ``?tools=all`` lists every action it may call; a key that may call nothing is listed
+  nothing. Each tool's hints match its registry entry. Admin, super-admin and excluded actions are never
+  listed, found or run.
 - **US-104.** A key's call runs on the key's turn, made by no agent and for no person: its log row names
   no user and records nothing as directed by a person, and it is never kept as a tool outcome Auto recalls
   or as a tool gap. A read may only read (core/read_only_call.py).
@@ -146,18 +147,21 @@ def test_the_route_is_mounted_manifested_and_classified_as_its_own_auth():
 
 # ── US-102: what a key is listed ────────────────────────────────────────────
 
-def test_tools_list_is_the_promoted_actions_then_the_routes_own_and_the_same_bytes(client, board_key):
+def test_tools_list_is_the_short_list_then_the_routes_own_and_the_same_bytes(client, board_key):
     first = rpc(client, board_key["key"], "tools/list")
     assert first.content == rpc(client, board_key["key"], "tools/list").content
     assert [tool["name"] for tool in first.json()["result"]["tools"]] == [
-        "platform_get_task", "find_action", "run_action"]
+        "platform_board_snapshot", "platform_get_task", "find_action", "run_action"]
     every = list_tools(client, board_key["key"], list_all=True)
     assert [tool["name"] for tool in every] == [
         "platform_board_snapshot", "platform_board_summary", "platform_get_task", "platform_list_tasks",
         "find_action", "run_action"]
-    run = every[-1]
-    assert run["inputSchema"]["properties"]["action"]["enum"] == sorted(OFFERED_TASKS)
-    assert run["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
+    assert {tool["name"] for tool in every[:-2]} == set(OFFERED_TASKS)
+    for run in (first.json()["result"]["tools"][-1], every[-1]):
+        # run_action names no action: a list of every name would be paid by the client's model on each turn
+        assert run["inputSchema"]["properties"]["action"] == {
+            "type": "string", "description": "The action's name, as find_action gives it."}
+        assert run["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
 
 
 @pytest.mark.parametrize("scopes", [("mcp:connect",), ("mcp:connect", "chat")])
@@ -198,7 +202,7 @@ def test_no_admin_super_admin_or_excluded_action_is_listed_or_callable_by_name()
     never = set(EXCLUDED) | set(_admin_and_super_admin_names())
     listed = tools_for(EVERY_OPENED_SCOPE, list_all=True)
     assert never.isdisjoint(tool["name"] for tool in listed)
-    assert never.isdisjoint(listed[-1]["inputSchema"]["properties"]["action"]["enum"])
+    assert "enum" not in listed[-1]["inputSchema"]["properties"]["action"]  # run_action names no action at all
     caller = KeyCaller(workspace_id=None, scopes=EVERY_OPENED_SCOPE, principal="sdk:test")
     assert [name for name in sorted(never) if caller.offered_tool(name) is not None] == []
 
