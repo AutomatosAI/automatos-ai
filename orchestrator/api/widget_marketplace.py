@@ -26,6 +26,7 @@ from core.database.database import get_db
 from core.models.marketplace_widget import MarketplaceWidget
 from core.models.widget_installation import WidgetInstallation
 from core.models.widget_review import WidgetReview
+from api.widget_marketplace_people import person_id_for, shown_to
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +152,7 @@ class InstallationOut(BaseModel):
 class ReviewOut(BaseModel):
     id: str
     widget_id: str
-    user_id: str
+    user_id: Optional[str] = None  # only on the caller's own review
     rating: int
     title: Optional[str] = None
     body: Optional[str] = None
@@ -275,7 +276,7 @@ def browse_widgets(
     widgets = query.offset(offset).limit(page_size).all()
 
     return WidgetListResponse(
-        widgets=[_widget_to_summary(w) for w in widgets],
+        widgets=shown_to(_get_user_db_id(db, ctx), widgets, _widget_to_summary),
         total=total,
         page=page,
         page_size=page_size,
@@ -305,7 +306,7 @@ def get_widget_detail(
         if str(widget.developer_id) != str(user_db_id) and not _is_admin(ctx):
             raise HTTPException(status_code=404, detail="Widget not found")
 
-    return _widget_to_detail(widget)
+    return _widget_to_detail(widget, _get_user_db_id(db, ctx))
 
 
 # ===================================================================
@@ -347,7 +348,7 @@ def featured_widgets(
         .limit(8)
         .all()
     )
-    return [_widget_to_summary(w) for w in widgets]
+    return shown_to(_get_user_db_id(db, ctx), widgets, _widget_to_summary)
 
 
 # ===================================================================
@@ -447,7 +448,7 @@ def list_installed_widgets(
         .order_by(desc(WidgetInstallation.installed_at))
         .all()
     )
-    results = []
+    results, viewer_id = [], _get_user_db_id(db, ctx)
     for inst in installations:
         widget = db.query(MarketplaceWidget).filter(
             MarketplaceWidget.id == inst.widget_id
@@ -460,7 +461,7 @@ def list_installed_widgets(
             installed_at=inst.installed_at,
             last_used_at=inst.last_used_at,
             use_count=inst.use_count or 0,
-            widget=_widget_to_summary(widget) if widget else None,
+            widget=_widget_to_summary(widget, viewer_id) if widget else None,
         ))
     return results
 
@@ -490,10 +491,7 @@ def list_reviews(
         .limit(page_size)
         .all()
     )
-    return ReviewListResponse(
-        reviews=[_review_to_out(r) for r in reviews],
-        total=total,
-    )
+    return ReviewListResponse(reviews=shown_to(_get_user_db_id(db, ctx), reviews, _review_to_out), total=total)
 
 
 # ===================================================================
@@ -549,7 +547,7 @@ def create_review(
     _recalculate_rating(db, widget.id)
     db.refresh(review)
 
-    return _review_to_out(review)
+    return _review_to_out(review, user_db_id)
 
 
 # ===================================================================
@@ -583,7 +581,7 @@ def update_review(
     _recalculate_rating(db, review.widget_id)
     db.refresh(review)
 
-    return _review_to_out(review)
+    return _review_to_out(review, user_db_id)
 
 
 # ===================================================================
@@ -665,7 +663,7 @@ def create_widget(
     db.commit()
     db.refresh(widget)
 
-    return _widget_to_detail(widget)
+    return _widget_to_detail(widget, user_db_id)
 
 
 # ===================================================================
@@ -700,7 +698,7 @@ def update_widget(
     db.commit()
     db.refresh(widget)
 
-    return _widget_to_detail(widget)
+    return _widget_to_detail(widget, user_db_id)
 
 
 # ===================================================================
@@ -767,7 +765,7 @@ def developer_widgets(
         .order_by(desc(MarketplaceWidget.updated_at))
         .all()
     )
-    return [_widget_to_summary(w) for w in widgets]
+    return shown_to(user_db_id, widgets, _widget_to_summary)
 
 
 # ===================================================================
@@ -855,13 +853,13 @@ def suspend_widget(
 # Serialization helpers
 # ===================================================================
 
-def _widget_to_summary(w: MarketplaceWidget) -> WidgetSummaryOut:
+def _widget_to_summary(w: MarketplaceWidget, viewer_id: Any = None) -> WidgetSummaryOut:
     return WidgetSummaryOut(
         id=str(w.id),
         name=w.name,
         display_name=w.display_name,
         description=w.description,
-        developer_id=str(w.developer_id) if w.developer_id else None,
+        developer_id=person_id_for(w.developer_id, viewer_id),
         developer_name=w.developer_name,
         version=w.version,
         pricing_type=w.pricing_type,
@@ -880,14 +878,14 @@ def _widget_to_summary(w: MarketplaceWidget) -> WidgetSummaryOut:
     )
 
 
-def _widget_to_detail(w: MarketplaceWidget) -> WidgetDetailOut:
+def _widget_to_detail(w: MarketplaceWidget, viewer_id: Any = None) -> WidgetDetailOut:
     return WidgetDetailOut(
         id=str(w.id),
         name=w.name,
         display_name=w.display_name,
         description=w.description,
         long_description=w.long_description,
-        developer_id=str(w.developer_id) if w.developer_id else None,
+        developer_id=person_id_for(w.developer_id, viewer_id),
         developer_name=w.developer_name,
         version=w.version,
         pricing_type=w.pricing_type,
@@ -913,11 +911,11 @@ def _widget_to_detail(w: MarketplaceWidget) -> WidgetDetailOut:
     )
 
 
-def _review_to_out(r: WidgetReview) -> ReviewOut:
+def _review_to_out(r: WidgetReview, viewer_id: Any = None) -> ReviewOut:
     return ReviewOut(
         id=str(r.id),
         widget_id=str(r.widget_id),
-        user_id=str(r.user_id),
+        user_id=person_id_for(r.user_id, viewer_id),
         rating=r.rating,
         title=r.title,
         body=r.body,
