@@ -27,6 +27,11 @@ SEARCH_TOO_LONG = "search is at most {chars} characters. Nothing was read."
 ARCHIVE_STATES = ("completed", "failed", "cancelled")
 MISSION_NOT_FOUND = "Mission {mission_id} not found"
 MISSION_REQUIRED = "mission_id is required"
+# REST names every event type in its refusal; that list is longer than a refusal a session reads
+# (session_tools_rpc.LONGEST_REFUSAL_CHARS), so the action says it in one short sentence.
+TYPE_NOT_KNOWN = ("Invalid event_type: '{event_type}' is not a Mission event type. Leave event_type out to read "
+                  "every type: each event read names its own. Nothing was read.")
+EVENT_TYPE_SHOWN = 64
 AGENT_TEXT_CHARS = 2_000
 CUT_STEP_FIELDS = ("output", "description")
 
@@ -139,9 +144,8 @@ async def list_mission_events(db: Session, workspace_id: UUID, params: Dict[str,
     if not is_uuid(said):
         return {"success": False, "error": MISSION_NOT_FOUND.format(mission_id=said)}
     event_type = params.get("event_type") or None
-    refused = invalid_type(event_type)
-    if refused:
-        return {"success": False, "error": refused}
+    if invalid_type(event_type):
+        return {"success": False, "error": TYPE_NOT_KNOWN.format(event_type=str(event_type)[:EVENT_TYPE_SHOWN])}
     found = mission_events(db, workspace_id, said if isinstance(said, UUID) else UUID(str(said)), event_type,
                            bounded(params.get("limit"), DEFAULT_LIMIT, 1, MAX_LIMIT),
                            bounded(params.get("offset"), 0, 0, MAX_OFFSET))

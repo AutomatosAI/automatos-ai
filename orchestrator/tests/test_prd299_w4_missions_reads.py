@@ -27,7 +27,7 @@ from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from core.services.ticket_reasons import WAITING_FOR_YOUR_CHECK
-from modules.tools.discovery.handlers_mission_reads import MISSION_NOT_FOUND, NOT_FOR_A_VISITOR
+from modules.tools.discovery.handlers_mission_reads import MISSION_NOT_FOUND, NOT_FOR_A_VISITOR, TYPE_NOT_KNOWN
 from modules.tools.discovery.mission_reads_key_view import STOPPED, WAITS_FOR_A_CHECK
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, tool_text
 from tests.helpers_prd299_w2_missions import OWNER, READS, TABLES, seed_mission, step_ids
@@ -176,7 +176,8 @@ def test_paging_and_the_type_filter(desk):
     assert (page["total"], page["limit"], page["offset"]) == (4, 2, 1)
     one_type = _read(desk, EVENTS, {"mission_id": run, "event_type": "run_cancelled"})
     assert [event["event_type"] for event in one_type["events"]] == ["run_cancelled"] and one_type["total"] == 1
-    assert _refused(desk, EVENTS, {"mission_id": run, "event_type": "nope"}).startswith("Invalid event_type: 'nope'")
+    said = _refused(desk, EVENTS, {"mission_id": run, "event_type": "nope"})
+    assert said.startswith("Invalid event_type: 'nope'") and said == TYPE_NOT_KNOWN.format(event_type="nope")
 
 
 def test_another_workspaces_mission_and_a_malformed_id_are_not_found(desk):
