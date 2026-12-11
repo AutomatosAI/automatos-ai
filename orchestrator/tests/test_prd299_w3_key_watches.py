@@ -5,6 +5,7 @@ key's Watch may be. Through POST /api/v1/mcp with real keys, real handlers and t
 
 - a key reads a Watch's title, criteria and event summaries only when it also reads the work watched, and a
   card's number only with tasks:read; nobody is named as a Watch's maker, only whether this key set it;
+- stored failure text reads as one fixed sentence: an escalation's reason and a judge's error never reach a key;
 - a key's Watch runs on the call, only reports, has no action budget and names no allowed actions (each asked
   for is refused by name), watches only work the key reads, is recorded as the key's, and posts into no
   person's chat; at most ``LIVE_WATCHES_PER_KEY`` of a key's Watches are live at once; the decision step takes
@@ -156,6 +157,57 @@ def test_a_watchs_events_and_lineage_are_read_only_with_the_tickets_scope(yard):
     narrow = _ok(yard, yard.narrow, "platform_get_watch", {"watch_id": yard.seeded.persons})
     assert [event["summary"] for event in narrow["recent_events"]] == [None]
     assert narrow["watch"]["lineage"][0]["reason"] is None
+
+
+ERROR_WORDS = "connection refused by db-7.internal:5432"
+
+
+def _escalated_with_an_error(yard, monkeypatch):
+    """The person's Watch escalated by the platform's own escalation step, its reason holding an error's words."""
+    import services.chat_messenger as chat_messenger
+    from core.database.database import SessionLocal
+    from core.models.watches import Watch
+    from core.services.notification_dispatcher import NotificationDispatcher
+    from services.watch_actions import escalate_watch_now
+
+    async def _bell(self, **kwargs):
+        return None
+
+    monkeypatch.setattr(NotificationDispatcher, "dispatch", _bell)
+    monkeypatch.setattr(chat_messenger, "deliver_background_message", lambda db, **kwargs: None)
+    db = SessionLocal()
+    try:
+        watch = db.get(Watch, uuid.UUID(yard.seeded.persons))
+        asyncio.run(escalate_watch_now(db, watch, reason=f"re-run failed: {ERROR_WORDS}"))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_an_escalation_reads_to_a_key_as_one_fixed_sentence_never_the_errors_words(yard, monkeypatch):
+    from modules.tools.discovery.watch_key_view import EVENT_SENTENCES
+
+    _escalated_with_an_error(yard, monkeypatch)
+    answer = _ok(yard, yard.full, "platform_get_watch", {"watch_id": yard.seeded.persons})
+    assert ERROR_WORDS not in json.dumps(answer)
+    summaries = {event["event_type"]: event["summary"] for event in answer["recent_events"]}
+    assert summaries["status_change"] == EVENT_SENTENCES["status_change"]
+    assert summaries["created"].startswith("Watch created on board_task")
+    assert ERROR_WORDS not in json.dumps(_ok(yard, yard.full, "platform_list_watches", {}))
+
+
+def test_a_watchs_verdict_reads_to_a_key_as_one_fixed_sentence(yard):
+    from modules.tools.discovery.watch_key_view import VERDICTS
+
+    s = yard.new_session()
+    try:
+        s.execute(text("UPDATE watches SET status = 'failed', final_verdict = :v WHERE id = CAST(:i AS uuid)"),
+                  {"v": f"Judge failed after 2 attempts: {ERROR_WORDS}", "i": yard.seeded.persons})
+        s.commit()
+    finally:
+        s.close()
+    answer = _ok(yard, yard.full, "platform_get_watch", {"watch_id": yard.seeded.persons})
+    assert answer["watch"]["final_verdict"] == VERDICTS["failed"] and ERROR_WORDS not in json.dumps(answer)
 
 
 def test_another_workspaces_watch_is_never_listed_or_read(yard):

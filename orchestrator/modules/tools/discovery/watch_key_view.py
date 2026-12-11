@@ -10,10 +10,17 @@ written about, the work it watches, so it is given only where the key also reads
 - **The target's read scope** (``TARGET_SCOPE``: ``tasks:read`` for a ticket, ``missions:read`` for a Mission,
   ``playbooks:read`` for a Playbook run or a scheduled Playbook). A Watch's title is "Watch: " and the
   ticket's title, the Mission's goal or the Playbook's name; its ``success_criteria`` is the ticket's
-  description or the Mission's goal; its ``final_verdict`` is the judge's reasoning about the work's output;
-  an event's ``summary`` and a lineage entry's ``reason`` quote a diagnosis of the work. Without the scope the
-  title is ``NEUTRAL_TITLE``, the criteria and the summaries and reasons are None, and the verdict is one
-  fixed sentence for a Watch that passed or failed (``VERDICTS``), else None.
+  description or the Mission's goal. Without the scope the title is ``NEUTRAL_TITLE``, and the criteria, the
+  events' summaries and the lineage's reasons are None.
+- **Stored failure text reads as one fixed sentence** (rule R1), whatever scope the key holds. A Watch's
+  ``final_verdict`` holds the judge's answer (a failed judge's error included), a ticket's or a run's error, or
+  a closing reason: a key reads one fixed sentence for a Watch that passed or failed (``VERDICTS``), else None.
+  An event's ``summary`` is given as stored only for the kinds whose words the platform itself writes, with no
+  failure text, no person's words and no model's answer in them (``EVENTS_AS_STORED``: created, a missed or
+  benched scheduled run, expired, the action budget spent, the target gone, a change report). Every other kind
+  (the work's final state, a step taken, a follow, a status change such as an escalation, a cancel, a score, a
+  diagnosis) reads as one fixed sentence for its kind (``EVENT_SENTENCES``, else ``AN_EVENT``). A lineage
+  entry's ``reason`` is "created" for the first entry and the follow sentence for every later one.
 - **Card numbers** (``#0042``, ``#0042.3``) in any text a key reads are the board's: a key without
   ``tasks:read`` reads ``A_CARD`` in their place, as ``card_numbers`` numbers a card only for a key that holds it.
 - **No person and no agent.** No one is named as the Watch's maker: a key reads only whether this key set it
@@ -32,6 +39,7 @@ from typing import Any, Awaitable, Callable, Dict, FrozenSet, Iterable, List, Ma
 from starlette.concurrency import run_in_threadpool
 
 from core.auth.scopes import MISSIONS_READ, PLAYBOOKS_READ, TASKS_READ
+from core.models.watch_enums import WatchEventType
 
 Handler = Callable[[Any, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
@@ -60,8 +68,24 @@ VERDICTS: Mapping[str, str] = MappingProxyType({
 })
 EVENT_SHOWN = ("event_type", "score", "action_taken", "requires_attention", "created_at")
 SUMMARY = "summary"
+# The event kinds whose summary the platform writes itself, with no failure text in it: given as stored.
+EVENTS_AS_STORED: FrozenSet[str] = frozenset(kind.value for kind in (
+    WatchEventType.CREATED, WatchEventType.MISSED_RUN, WatchEventType.BENCHED, WatchEventType.EXPIRED,
+    WatchEventType.BUDGET_EXHAUSTED, WatchEventType.TARGET_MISSING, WatchEventType.CHANGE_REPORT))
+FOLLOWED = "The Watch now follows a new run of the work."
+EVENT_SENTENCES: Mapping[str, str] = MappingProxyType({
+    WatchEventType.TERMINAL.value: "The watched work reached a final state.",
+    WatchEventType.ACTION.value: "The Watch took a corrective step.",
+    WatchEventType.FOLLOW.value: FOLLOWED,
+    WatchEventType.STATUS_CHANGE.value: "The Watch's status changed.",
+    WatchEventType.CANCELLED.value: "The Watch was cancelled.",
+    WatchEventType.SCORED.value: "The watched work was scored.",
+    WatchEventType.DIAGNOSED.value: "The Watch recorded why the work fell short.",
+})
+AN_EVENT = "The Watch recorded a step."
 LINEAGE_SHOWN = ("target_type", "target_id", "since")
 REASON = "reason"
+CREATED_REASON = "created"
 CARD_NUMBER = re.compile(r"#\d+(?:\.\d+)?")
 A_CARD = "a card"
 LIST_UNREAD = "The Watches could not be read just now."
@@ -90,12 +114,25 @@ def text_as_read(value: Any) -> Any:
     return CARD_NUMBER.sub(A_CARD, value)
 
 
+def _reason_as_read(reason: Any) -> str:
+    return CREATED_REASON if reason == CREATED_REASON else FOLLOWED
+
+
+def summary_as_read(event_type: Any, summary: Any) -> Any:
+    """An event's ``summary`` as a key that reads the target reads it: as stored for a kind in
+    ``EVENTS_AS_STORED``, else the kind's fixed sentence."""
+    kind = str(event_type)
+    if kind in EVENTS_AS_STORED:
+        return text_as_read(summary)
+    return EVENT_SENTENCES.get(kind, AN_EVENT)
+
+
 def _lineage_seen(entries: Any) -> List[Dict[str, Any]]:
     seen: List[Dict[str, Any]] = []
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, Mapping):
             continue
-        reason = text_as_read(entry.get(REASON)) if reads_the_target(entry.get("target_type")) else None
+        reason = _reason_as_read(entry.get(REASON)) if reads_the_target(entry.get("target_type")) else None
         seen.append({**{key: entry.get(key) for key in LINEAGE_SHOWN}, REASON: reason})
     return seen
 
@@ -108,7 +145,7 @@ def watch_seen(row: Mapping[str, Any], set_by_this_key: bool) -> Dict[str, Any]:
     seen = {key: row.get(key) for key in SHOWN if key in row}
     seen[TITLE] = text_as_read(row.get(TITLE)) if reads else NEUTRAL_TITLE.format(noun=noun)
     seen[CRITERIA] = text_as_read(row.get(CRITERIA)) if reads else None
-    seen[VERDICT] = text_as_read(row.get(VERDICT)) if reads else VERDICTS.get(str(row.get("status")))
+    seen[VERDICT] = VERDICTS.get(str(row.get("status")))
     if LINEAGE in row:
         seen[LINEAGE] = _lineage_seen(row.get(LINEAGE))
     seen[SET_BY_THIS_KEY] = bool(set_by_this_key)
@@ -116,9 +153,11 @@ def watch_seen(row: Mapping[str, Any], set_by_this_key: bool) -> Dict[str, Any]:
 
 
 def event_seen(event: Mapping[str, Any], target_type: Any) -> Dict[str, Any]:
-    """One of a Watch's recent events as a server key reads it: its summary only with the target's scope."""
+    """One of a Watch's recent events as a server key reads it: its summary only with the target's scope, and
+    then as ``summary_as_read`` gives it."""
     seen = {key: event.get(key) for key in EVENT_SHOWN}
-    seen[SUMMARY] = text_as_read(event.get(SUMMARY)) if reads_the_target(target_type) else None
+    reads = reads_the_target(target_type)
+    seen[SUMMARY] = summary_as_read(event.get("event_type"), event.get(SUMMARY)) if reads else None
     return seen
 
 
@@ -190,7 +229,7 @@ def watch_answer_for_a_key(answer: Dict[str, Any], set_by_this_key: bool) -> Dic
 
 
 __all__ = [
-    "A_CARD", "LIST_UNREAD", "NEUTRAL_TITLE", "SET_BY_THIS_KEY", "TARGET_NOUN", "TARGET_SCOPE", "VERDICTS",
-    "event_seen", "listed_for_a_key", "one_watch_for_a_key", "read_for_a_key", "reads_the_target",
+    "AN_EVENT", "A_CARD", "EVENTS_AS_STORED", "EVENT_SENTENCES", "LIST_UNREAD", "NEUTRAL_TITLE", "SET_BY_THIS_KEY",
+    "TARGET_NOUN", "TARGET_SCOPE", "VERDICTS", "event_seen", "summary_as_read", "listed_for_a_key", "one_watch_for_a_key", "read_for_a_key", "reads_the_target",
     "set_by_the_key", "text_as_read", "watch_answer_for_a_key", "watch_seen",
 ]
