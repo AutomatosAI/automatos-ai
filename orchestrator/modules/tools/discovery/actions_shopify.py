@@ -9,6 +9,20 @@ last synced — all through its own tool surface.
 from .action_registry import ActionDefinition, ActionRegistry
 
 
+def _sync_status_parameters() -> dict:
+    """platform_shopify_sync_status: which sync to report (a fresh dict per call)."""
+    return {
+        "type": "object",
+        "properties": {
+            "sync": {
+                "type": "string",
+                "enum": ["catalog", "orders"],
+                "description": "Which sync to report: the catalog's (the default) or the orders'.",
+            },
+        },
+    }
+
+
 def register_shopify_actions(registry: ActionRegistry) -> None:
     """Register Shopify sync + freshness executors as platform actions."""
 
@@ -44,16 +58,7 @@ def register_shopify_actions(registry: ActionRegistry) -> None:
             "Returns never_synced if no sync has run."
         ),
         category="shopify",
-        parameters={
-            "type": "object",
-            "properties": {
-                "sync": {
-                    "type": "string",
-                    "enum": ["catalog", "orders"],
-                    "description": "Which sync to report: the catalog's (the default) or the orders'.",
-                },
-            },
-        },
+        parameters=_sync_status_parameters(),
         permission_level="read",
         promoted=True,
         tags=["shopify", "catalog", "freshness", "status", "sync"],
