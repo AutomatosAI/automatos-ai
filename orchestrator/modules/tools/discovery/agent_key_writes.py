@@ -22,6 +22,10 @@ refused with a sentence naming it, every time, and nothing is changed:
 scripts, which widen what the agent may run. A skill is a key's to give only when it brings no tools
 (``tools_schema``) and no script files (``skill_files``) of its own; taking one away is always a key's.
 
+A field a key's call sends as null is not sent: the rules judge, and the handler is given, the call without
+it (``as_sent``). So a null never stores or clears what the rules did not judge, such as a heartbeat's
+``auto_act`` or a session agent's model.
+
 Each action that targets an agent refuses a protected one (Auto, the platform's own agents:
 ``core.security.server_key_agents``), whatever names it. A key's call names nobody, so what it makes is
 recorded as the key's: an agent it creates carries ``created_by`` = the key (``sdk:<key id>``), and a
@@ -114,12 +118,13 @@ def a_keys_agent_write(action: str) -> Callable[[Handler], Handler]:
 async def _as_a_key(action: str, handler: Handler, db: Any, workspace_id: Any,
                     params: Dict[str, Any]) -> Dict[str, Any]:
     """The key's call: refused by the key's rules (``refusal_on_a_keys_turn``), else run, recorded and
-    committed."""
-    refusal = await refusal_on_a_keys_turn(db, workspace_id, action, params)
+    committed. The rules and the handler read the same call: the one ``as_sent`` gives."""
+    sent = as_sent(params)
+    refusal = await refusal_on_a_keys_turn(db, workspace_id, action, sent)
     if refusal is not None:
         logger.info("[agents] a server key's %s refused: %s", action, refusal["error"])
         return refusal
-    result = await handler(db, workspace_id, _as_the_key_sends_it(action, params))
+    result = await handler(db, workspace_id, _as_the_key_sends_it(action, sent))
     if isinstance(result, dict) and result.get("success"):
         from core.security.surface import server_key_principal
 
@@ -132,23 +137,34 @@ async def refusal_on_a_keys_turn(db: Any, workspace_id: Any, action: str,
     """Why a key's call of ``action`` does not run: refused before anything is read when it sets what no key
     sets, then for a protected agent or a skill that brings more than instructions; None when it may run.
     The handler's wrapper asks it, and so does the check made before a person is asked
-    (``modules.tools.execution.key_pre_ask``), so nobody is asked about a call these rules refuse."""
+    (``modules.tools.execution.key_pre_ask``), so nobody is asked about a call these rules refuse. Both
+    judge the call as the handler is given it (``as_sent``): a field sent as null is not sent."""
     if action == ASSIGN_PLUGIN:
         return _refused(PLUGIN_HELD)
-    refusal = field_refusal(action, params) or _value_refusal(action, params)
+    sent = as_sent(params)
+    refusal = field_refusal(action, sent) or _value_refusal(action, sent)
     if refusal is None:
-        refusal = await run_in_threadpool(_target_refusal, db, workspace_id, action, params)
+        refusal = await run_in_threadpool(_target_refusal, db, workspace_id, action, sent)
     return refusal
+
+
+def as_sent(params: Mapping[str, Any]) -> Dict[str, Any]:
+    """A key's call as its rules judge it and its handler is given it: a copy without any field sent as
+    null. A null is not a value a key sets, and a handler that reads a field by its presence (the
+    heartbeat's ``auto_act``, a session agent's ``model``) would otherwise store or clear something the
+    rules never judged."""
+    return {field: value for field, value in params.items() if value is not None}
 
 
 def field_refusal(action: str, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     """The refusal of the first field the action takes (``declared_fields``) that the key's call sets and
-    that is not on the key's list, naming it; None when every such field is the key's. A key the action
-    does not take is the dispatcher's to refuse (F182); one it keeps under another name is not a field."""
+    that is not on the key's list, naming it; None when every such field is the key's. ``params`` is the
+    call as sent (``as_sent``), so every field in it is one the call sets. A key the action does not take
+    is the dispatcher's to refuse (F182); one it keeps under another name is not a field."""
     allowed = KEY_FIELDS.get(action, frozenset())
     taken = declared_fields(action) | frozenset(REFUSED_FIELDS)
     for field in sorted(params):
-        if field in allowed or field not in taken or params[field] is None:
+        if field in allowed or field not in taken:
             continue
         sentence = REFUSED_FIELDS.get(field) or NOT_A_KEYS_FIELD.format(field=field)
         return {**_refused(sentence), "refused_field": field}
@@ -290,4 +306,4 @@ def _refused(sentence: str) -> Dict[str, Any]:
 __all__ = ["ASSIGN_PLUGIN", "ASSIGN_SKILL", "CONFIGURED_BY", "CREATE", "DELETE", "HEARTBEAT", "KEY_FIELDS",
            "NAME_TAKEN", "NOT_A_KEYS_FIELD", "PLUGIN_HELD", "REFUSED_FIELDS", "SESSION_REFUSAL", "SKILL_BRINGS_MORE",
            "STATUS_REFUSAL", "TYPE_REFUSAL", "UNASSIGN_SKILL", "UPDATE", "a_keys_agent_write", "as_configured",
-           "brings_more_than_instructions", "field_refusal", "refusal_on_a_keys_turn"]
+           "as_sent", "brings_more_than_instructions", "field_refusal", "refusal_on_a_keys_turn"]

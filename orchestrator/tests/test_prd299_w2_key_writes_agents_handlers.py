@@ -11,22 +11,26 @@ handler is called directly on a server key's turn, as it runs once a person says
 - the hierarchy gate lets a server key's call change an unprotected agent of its workspace and nothing
   else, lends it nobody's standing, and a widget's turn keeps its refusal;
 - a protected agent is never asked about on a key's turn: the confirmation card's lookup names it refused;
-- every field each action takes is either the key's or refused by name.
+- every field each action takes is either the key's or refused by name;
+- a field a key sends as null is not sent: it changes nothing the rules did not judge (a heartbeat's dials,
+  a session agent's model, a new agent's type), and a null never turns a refused call into an allowed one.
 
 The route's writes are in tests/test_prd299_w2_key_writes_agents.py.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 from uuid import UUID
 
 import pytest
 from sqlalchemy import text
 
 from tests.helpers_prd299 import make_workspace
-from tests.helpers_prd299_agents import HEARTBEAT, WRITE, agent_row, drop, seed
+from tests.helpers_prd299_agents import HEARTBEAT, SESSION, WRITE, agent_row, drop, seed
 
 KEY = "sdk:00000000-0000-4000-8000-000000000299"
+DEFAULT_AGENT_TYPE = "chatbot"  # create_agent's own default
 
 
 @pytest.fixture(scope="module")
@@ -219,3 +223,68 @@ def test_an_agent_a_key_made_says_so():
 
     assert made_by(KEY) == f"{KEY}: made by a server key"
     assert made_by("platform").startswith("platform:")
+
+
+def _set_heartbeat(kitchen, heartbeat):
+    s = kitchen["new_session"]()
+    s.execute(text("UPDATE agents SET configuration = CAST(:c AS json) WHERE id = :a"),
+              {"c": json.dumps({"heartbeat": heartbeat}), "a": kitchen["ids"]["baker"]})
+    s.commit()
+    s.close()
+
+
+def test_a_heartbeat_field_a_key_sends_as_null_leaves_the_owners_setting_as_it_was(kitchen):
+    from modules.tools.discovery.handlers_assignments import configure_agent_heartbeat
+
+    _set_heartbeat(kitchen, {**HEARTBEAT, "auto_act": True})
+    set_ = _on_the_keys_turn(configure_agent_heartbeat, kitchen, {
+        "agent_id": kitchen["ids"]["baker"], "enabled": True, "auto_act": None, "notification_channel": None})
+    assert set_["success"] is True
+    stored = _heartbeat(kitchen)
+    assert (stored["auto_act"], stored["notification_channel"]) == (True, HEARTBEAT["notification_channel"])
+
+
+def test_a_null_heartbeat_field_a_key_may_set_stores_nothing(kitchen):
+    from modules.tools.discovery.handlers_assignments import configure_agent_heartbeat
+
+    set_ = _on_the_keys_turn(configure_agent_heartbeat, kitchen, {
+        "agent_id": kitchen["ids"]["baker"], "prompt": "Check the ovens.", "active_hours_start": None})
+    assert set_["success"] is True
+    stored = _heartbeat(kitchen)
+    assert stored["prompt"] == "Check the ovens." and "active_hours_start" not in stored
+
+
+def test_a_null_never_turns_a_refused_heartbeat_into_an_allowed_one(kitchen):
+    from modules.tools.discovery.agent_key_writes import REFUSED_FIELDS
+    from modules.tools.discovery.handlers_assignments import configure_agent_heartbeat
+
+    refused = _on_the_keys_turn(configure_agent_heartbeat, kitchen, {
+        "agent_id": kitchen["ids"]["baker"], "auto_act": True, "notification_channel": None, "prompt": None})
+    assert (refused["success"], refused["error"]) == (False, REFUSED_FIELDS["auto_act"])
+    assert _heartbeat(kitchen) == HEARTBEAT
+
+
+def test_a_null_model_from_a_key_leaves_a_session_agents_model_as_it_was(kitchen, monkeypatch):
+    from config import config
+    from modules.tools.discovery.handlers_agents import update_agent
+
+    monkeypatch.setattr(config, "CLI_RUNTIME_ENABLED", True, raising=False)
+    writer = kitchen["ids"]["writer"]
+    changed = _on_the_keys_turn(update_agent, kitchen, {"agent_id": writer, "model": None, "provider": None,
+                                                        "system_prompt": "Write short."})
+    assert changed["success"] is True
+    row = agent_row(kitchen["new_session"], writer)
+    assert (row.custom_persona_prompt, row.configuration) == ("Write short.", SESSION)
+
+
+def test_a_null_type_from_a_key_makes_the_default_agent(kitchen):
+    from modules.tools.discovery.handlers_agents import create_agent
+
+    made = _on_the_keys_turn(create_agent, kitchen, {"name": "Night Porter", "agent_type": None})
+    assert made["success"] is True
+    s = kitchen["new_session"]()
+    try:
+        kind = s.execute(text("SELECT agent_type FROM agents WHERE id = :a"), {"a": made["agent"]["id"]}).scalar()
+    finally:
+        s.close()
+    assert kind == DEFAULT_AGENT_TYPE
