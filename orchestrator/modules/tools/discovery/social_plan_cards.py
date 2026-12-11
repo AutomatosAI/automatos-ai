@@ -149,7 +149,7 @@ def _row_line(row: Any) -> str:
 def _change_line(field: str, value: Any) -> str:
     """One field a change sends and its new value, cut to ``CHANGE_SHOWN`` characters."""
     rows = field == "cadence" and isinstance(value, list)
-    said = "; ".join(_row_line(row) for row in value) if rows else _value(value)
+    said = "; ".join(f"posts {_row_line(row)}" for row in value) if rows else _value(value)
     return CHANGE.format(field=field, value=said)[:CHANGE_SHOWN]
 
 
