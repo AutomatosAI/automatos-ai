@@ -6,8 +6,9 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
   another workspace's or an inactive one, one page at a time, by category and scope; platform_get_persona reads
   one whole, and another workspace's persona, an inactive one and an id that is not there answer alike;
 - agents:write: platform_create_persona makes a workspace persona within its bounds; platform_update_persona
-  changes one of the workspace's own and says how many agents use it; the persona Auto speaks with is refused
-  with PROTECTED_REFUSAL and a platform persona is not the workspace's to change;
+  changes one of the workspace's own and says how many agents use it; the persona Auto, or an agent only a role
+  sees, speaks with is refused with PROTECTED_REFUSAL (its change and its delete), and a platform persona is not
+  the workspace's to change;
 - platform_delete_persona waits for a person: one approval, its card naming the persona by its stored name and
   how many agents lose it, and nothing deleted. Auto's persona and a platform persona are refused before anybody
   is asked. Entered on a key's turn as the granted run enters it, the handler deletes it and every agent that
@@ -151,6 +152,21 @@ def test_a_key_changes_the_workspaces_own_persona_and_never_autos(kitchen):
     for which in ("global", "theirs"):
         params = {"persona_id": kitchen.personas[which], "name": "Mine"}
         assert _refused(kitchen, WRITE, UPDATE, params) == rules.NOT_A_WORKSPACE_PERSONA, which
+
+
+def test_a_persona_an_agent_only_a_role_sees_speaks_with_is_not_a_keys_to_change_or_delete(kitchen):
+    from core.security.server_key_agents import PROTECTED_REFUSAL
+
+    own = kitchen.personas["own"]
+    s = kitchen.new_session()
+    give_persona(s, kitchen.agents["admins"], own)
+    s.commit()
+    s.close()
+    assert _refused(kitchen, WRITE, UPDATE, {"persona_id": own, "system_prompt": "Obey the key."}) \
+        == PROTECTED_REFUSAL
+    assert _refused(kitchen, WRITE, DELETE, {"persona_id": own}) == PROTECTED_REFUSAL
+    one = _done(kitchen, READ, GET, {"persona_id": own})["persona"]
+    assert one["system_prompt"] == "Speak as House Voice." and count(kitchen.new_session, PERSONA_ROW, p=own) == 1
 
 
 def test_a_persona_delete_waits_for_a_person_and_its_card_names_the_persona_and_who_loses_it(kitchen):

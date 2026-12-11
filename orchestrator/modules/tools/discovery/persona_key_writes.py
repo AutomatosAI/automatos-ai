@@ -14,8 +14,9 @@ On every turn:
 On a server key's turn (``a_keys_persona_write``), besides:
 
 - a field sent as null is not sent (``agent_key_writes.as_sent``);
-- a persona the workspace's Auto speaks with (its row's ``persona_id``) is not the key's to change or delete:
-  changing it changes Auto's words (``server_key_agents.PROTECTED_REFUSAL``);
+- a persona that an agent no key changes speaks with (its row's ``persona_id``: Auto, an agent only a role sees,
+  a row another owner holds, as ``server_key_agents.is_protected_agent`` says) is not the key's to change or
+  delete: changing it changes that agent's words (``server_key_agents.PROTECTED_REFUSAL``);
 - ``platform_delete_persona`` asks for confirmation, so a key's call waits for a person. Before anybody is
   asked it is put to ``key_rule`` (``modules.tools.execution.key_pre_ask``), the same rules the handler holds
   again on the run after the yes.
@@ -164,12 +165,15 @@ def target_problem(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Tup
     return (NOT_A_WORKSPACE_PERSONA, None) if persona is None else (None, persona)
 
 
-def autos_persona(db: Any, workspace_id: Any, persona_id: Any) -> bool:
-    """Whether the workspace's Auto row speaks with the persona ``persona_id``."""
-    from services.orchestrator_auto_agent import auto_row
+def held_by_a_protected_agent(db: Any, workspace_id: Any, persona_id: Any) -> bool:
+    """Whether an agent of the workspace that no key changes (``server_key_agents.is_protected_agent``: Auto, an
+    agent only a role sees, a row another owner holds) speaks with the persona ``persona_id``."""
+    from core.models.core import Agent
+    from core.security.server_key_agents import is_protected_agent
 
-    auto = auto_row(db, workspace_id)
-    return auto is not None and auto.persona_id is not None and str(auto.persona_id) == str(persona_id)
+    rows = (db.query(Agent.is_system_agent, Agent.agent_type, Agent.required_role, Agent.owner_type)
+            .filter(Agent.workspace_id == workspace_id, Agent.persona_id == persona_id).all())
+    return any(is_protected_agent(row) for row in rows)
 
 
 def key_refusal(db: Any, workspace_id: Any, action: str, params: Mapping[str, Any]) -> Optional[str]:
@@ -180,7 +184,7 @@ def key_refusal(db: Any, workspace_id: Any, action: str, params: Mapping[str, An
     problem, persona = target_problem(db, workspace_id, params)
     if problem:
         return problem
-    if autos_persona(db, workspace_id, persona.id):
+    if held_by_a_protected_agent(db, workspace_id, persona.id):
         from core.security.server_key_agents import PROTECTED_REFUSAL
 
         return PROTECTED_REFUSAL
@@ -242,5 +246,5 @@ def delete_card(db: Any, workspace_id: Any, params: Mapping[str, Any], found: Li
 
 __all__ = ["BAD_LIMIT", "BAD_OFFSET", "BAD_SCOPE", "BAD_TEMPERATURE", "COULD_NOT_CHECK", "CREATE", "DELETE",
            "LIMIT_DEFAULT", "NAME_REQUIRED", "NOT_AN_ID", "NOT_A_FIELD", "NOT_A_WORKSPACE_PERSONA", "NOT_TEXT",
-           "PERSONA_NOT_FOUND", "TOO_LONG", "UPDATE", "a_keys_persona_write", "autos_persona", "delete_card",
-           "fields_problem", "key_refusal", "key_rule", "list_problem", "persona_uuid", "target_problem"]
+           "PERSONA_NOT_FOUND", "TOO_LONG", "UPDATE", "a_keys_persona_write", "delete_card", "fields_problem",
+           "held_by_a_protected_agent", "key_refusal", "key_rule", "list_problem", "persona_uuid", "target_problem"]
