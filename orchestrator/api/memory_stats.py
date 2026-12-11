@@ -314,7 +314,7 @@ async def get_recent_memories(
                 for tier, m in scoped_items if may_read(m)
             ]
 
-            if all_items:
+            if scoped_items:  # the store answered: its readable rows, even when that is none
                 # Sort by created_at descending
                 all_items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
                 return all_items[:limit]
