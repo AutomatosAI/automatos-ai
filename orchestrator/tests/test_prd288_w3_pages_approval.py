@@ -98,14 +98,14 @@ def test_a_saved_version_waits_and_everyone_still_sees_what_was_shown(db, ws, mi
     saved = _save(client_for(author[0]), mid, note="Fewer columns")
 
     assert saved["needs_approval"] is True
-    assert (saved["source"], saved["document"]) == ("default", p.list_page())
+    assert (saved["source"], saved["document"]) == ("default", p.served(p.list_page(), mid))
     waiting = saved["waiting"]
     assert set(waiting) == {"version", "by_you", "created_at", "note"}
     assert (waiting["by_you"], waiting["note"]) == (True, "Fewer columns")
     assert uuid.UUID(waiting["version"]) == _rows(db, ws, mid)[0].id
 
     viewer = client_for(h.member(db, ws, "viewer")[0]).get(p.page_url(mid)).json()
-    assert (viewer["source"], viewer["document"], viewer["waiting"]) == ("default", p.list_page(), None)
+    assert (viewer["source"], viewer["document"], viewer["waiting"]) == ("default", p.served(p.list_page(), mid), None)
     other = client_for(approver[0]).get(p.page_url(mid)).json()
     assert other["waiting"]["by_you"] is False and other["waiting"]["version"] == waiting["version"]
     assert [row.status for row in _rows(db, ws, mid)] == [PAGE_WAITING]
@@ -120,9 +120,9 @@ def test_the_author_cannot_approve_and_another_manager_does(db, ws, mid, client_
     approved = _decide(client_for(approver[0]), mid, version, "approve")
     assert approved.status_code == 200, approved.text
     assert (approved.json()["source"], approved.json()["document"], approved.json()["waiting"]) == (
-        "workspace", OURS, None)
+        "workspace", p.served(OURS, mid), None)
     seen = client_for(h.member(db, ws, "viewer")[0]).get(p.page_url(mid)).json()
-    assert (seen["source"], seen["document"]) == ("workspace", OURS)
+    assert (seen["source"], seen["document"]) == ("workspace", p.served(OURS, mid))
     (row,) = _rows(db, ws, mid)
     assert (row.status, row.created_by, row.decided_by) == (PAGE_SHOWN, author[1], approver[1])
     assert row.decided_at is not None
@@ -147,11 +147,11 @@ def test_approving_replaces_the_version_shown_before(db, ws, mid, client_for, au
     assert _decide(client_for(approver[0]), mid, first, "approve").status_code == 200
     second = _save(client_for(author[0]), mid, LATER)
 
-    assert (second["source"], second["document"]) == ("workspace", OURS)
+    assert (second["source"], second["document"]) == ("workspace", p.served(OURS, mid))
     assert _decide(client_for(approver[0]), mid, second["waiting"]["version"], "approve").status_code == 200
 
     assert [row.status for row in _rows(db, ws, mid)] == [PAGE_REPLACED, PAGE_SHOWN]
-    assert client_for(author[0]).get(p.page_url(mid)).json()["document"] == LATER
+    assert client_for(author[0]).get(p.page_url(mid)).json()["document"] == p.served(LATER, mid)
 
 
 @pytest.mark.parametrize("role", ["owner", "admin"])
@@ -221,8 +221,8 @@ def test_the_approver_compares_what_is_shown_with_the_version_that_waits(db, ws,
 
     body = client_for(approver[0]).get(p.page_url(mid, tail="/compare"), params={"against": "waiting"}).json()
 
-    assert body["left"] == {"name": "default", "document": p.list_page()}
-    assert body["right"] == {"name": "waiting", "document": OURS}
+    assert body["left"] == {"name": "default", "document": p.served(p.list_page(), mid)}
+    assert body["right"] == {"name": "waiting", "document": p.served(OURS, mid)}
     assert body["changes"]
 
 
