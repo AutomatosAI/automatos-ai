@@ -38,6 +38,11 @@ GOAL = "goal"
 PLAN = "plan"
 # The profile's fields ``profile_fields`` gives beside its plan.
 PROFILE_FIELDS = ("sectors", "brands", "standards", "voice_notes", "goals")
+# What a failed map, page or pipeline stores on the profile and says on the progress feed. ``quality_findings`` is
+# read by every member and by Auto (``platform_get_intake_status``), so the crawler's own text goes to the log only.
+SITE_NOT_MAPPED = "The site could not be mapped. The details are in the server's log."
+PAGE_NOT_READ = "The page could not be read. The details are in the server's log."
+PIPELINE_FAILED = "The intake pipeline failed. The details are in the server's log."
 
 
 def parse_profile_id(raw: Any) -> Optional[UUID]:
@@ -175,5 +180,6 @@ async def start_selected_scrape(db: Session, workspace_id: Any, profile: Any, se
     return {"profile_id": profile_id, "status": SCRAPING, "pages_started": len(pages)}
 
 
-__all__ = ["EDITABLE_FIELDS", "apply_profile_edits", "find_profile", "launch_onboarding_build", "parse_profile_id",
-           "profile_fields", "profile_view", "start_selected_scrape"]
+__all__ = ["EDITABLE_FIELDS", "PAGE_NOT_READ", "PIPELINE_FAILED", "SITE_NOT_MAPPED", "apply_profile_edits",
+           "find_profile", "launch_onboarding_build", "parse_profile_id", "profile_fields", "profile_view",
+           "start_selected_scrape"]

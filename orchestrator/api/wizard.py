@@ -313,14 +313,12 @@ async def scan_domain(
     try:
         urls = await client.map(profile.domain)
     except FirecrawlError as exc:
-        logger.error("wizard.scan firecrawl_error: %s", exc, exc_info=True)
+        logger.exception("wizard.scan the map of profile %s failed", profile_id)
         profile.status = "failed"
-        profile.quality_findings = {"errors": [f"Firecrawl map failed: {exc}"]}
+        profile.quality_findings = {"errors": [wizard_steps.SITE_NOT_MAPPED]}  # the crawler's own text stays in the log
         db.commit()
-        await progress_emit(
-            profile_id, STAGE_FAILED, f"Firecrawl map failed: {exc}", level="error"
-        )
-        raise HTTPException(status_code=502, detail=f"Firecrawl map failed: {exc}")
+        await progress_emit(profile_id, STAGE_FAILED, wizard_steps.SITE_NOT_MAPPED, level="error")
+        raise HTTPException(status_code=502, detail=wizard_steps.SITE_NOT_MAPPED) from exc
 
     detection = detect_archetype(urls)
     archetype = detection.archetype
@@ -524,7 +522,7 @@ async def _run_scrape_pipeline(
                 result = await client.scrape(url, schema=schema)
             except FirecrawlError as exc:
                 logger.warning("wizard.scrape url=%s failed: %s", url, exc)
-                failures.append({"url": url, "error": str(exc)})
+                failures.append({"url": url, "error": wizard_steps.PAGE_NOT_READ})
                 await progress_emit(
                     profile_id, STAGE_SCRAPE,
                     f"[{i}/{total}] FAILED {url}: {exc}",
@@ -534,7 +532,7 @@ async def _run_scrape_pipeline(
                 continue
             except Exception as exc:  # noqa: BLE001 — last-resort, one bad URL must not kill the pipeline
                 logger.exception("wizard.scrape url=%s unexpected error", url)
-                failures.append({"url": url, "error": f"{type(exc).__name__}: {exc}"})
+                failures.append({"url": url, "error": wizard_steps.PAGE_NOT_READ})
                 await progress_emit(
                     profile_id, STAGE_SCRAPE,
                     f"[{i}/{total}] ERROR {url}: {type(exc).__name__}",
@@ -698,16 +696,11 @@ async def _run_scrape_pipeline(
                 )
                 if profile is not None:
                     profile.status = "failed"
-                    profile.quality_findings = {
-                        "errors": [f"Pipeline failed: {exc}"]
-                    }
+                    profile.quality_findings = {"errors": [wizard_steps.PIPELINE_FAILED]}
         except Exception:  # noqa: BLE001
             logger.exception("wizard pipeline: failed to mark profile failed")
 
-        await progress_emit(
-            profile_id, STAGE_FAILED,
-            f"Pipeline failed: {exc}", level="error",
-        )
+        await progress_emit(profile_id, STAGE_FAILED, wizard_steps.PIPELINE_FAILED, level="error")
 
 
 # ===========================================================================
