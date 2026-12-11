@@ -18,7 +18,7 @@ export interface PageManifestEntry {
   quick_prompts: PageQuickPrompt[]
 }
 
-export type PageKey = "chat" | "command-center" | "missions" | "agents" | "documents" | "playbooks" | "deliverables" | "analytics" | "settings" | "team" | "tools" | "marketplace"
+export type PageKey = "chat" | "command-center" | "dashboards" | "missions" | "agents" | "documents" | "playbooks" | "deliverables" | "analytics" | "settings" | "team" | "tools" | "marketplace"
 
 export const PAGE_MANIFEST: PageManifestEntry[] = [
   {
@@ -88,6 +88,32 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "governance"
     ],
     "title": "Command Centre"
+  },
+  {
+    "actions": [
+      "platform_read_dashboard",
+      "platform_list_dashboard_sources",
+      "platform_try_dashboard_feed",
+      "platform_draft_dashboard",
+      "platform_save_dashboard"
+    ],
+    "entities": [
+      "dashboards"
+    ],
+    "key": "dashboards",
+    "purpose": "Dashboards the workspace has described: figures from connected apps, Automatos and modules' records, each tile saying where its figures come from and when they were refreshed.",
+    "quick_prompts": [
+      {
+        "text": "What dashboards do we have?"
+      },
+      {
+        "admin_only": true,
+        "text": "Make a dashboard of what the agents did this week"
+      }
+    ],
+    "route": "/dashboards",
+    "tabs": [],
+    "title": "Dashboards"
   },
   {
     "actions": [
