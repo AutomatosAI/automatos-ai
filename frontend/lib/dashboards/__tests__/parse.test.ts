@@ -67,6 +67,38 @@ describe('parseDashboardAnswer', () => {
     expect(answer?.refreshed_at).toBe('2026-12-10T21:02:00Z')
   })
 
+  it('reads a feed whose stored definition no longer passes its check, as the server sends it', () => {
+    const refused = {
+      status: 'failed',
+      source: { kind: null, name: null },
+      fetched_at: null,
+      every: null,
+      error: 'This source refreshes more often than this workspace allows.',
+      data: null,
+      took_ms: null,
+      tried_at: null,
+      describe: { asks: [], shows: "Nothing: this feed's definition does not pass its check." },
+    }
+    const message = readMessage(42)
+    const withRefused = {
+      ...message,
+      createSurface: { ...message.createSurface, dataModel: { feeds: { orders: orderState(42), tasks: refused } } },
+    }
+    const answer = parseDashboardAnswer({ ...readAnswer(), messages: [withRefused] })
+    expect(answer?.feeds.tasks.status).toBe('failed')
+    expect(answer?.feeds.tasks.source).toEqual({ kind: 'unchecked' })
+    expect(answer?.feeds.tasks.error).toBe(refused.error)
+    expect(answer?.feeds.orders).toEqual(orderState(42))
+    const data = parseDashboardData({
+      messages: [{ ...dataMessage(42), updateDataModel: { ...dataMessage(42).updateDataModel, value: { tasks: refused } } }],
+      refreshed_at: null,
+    })
+    expect(data?.feeds.tasks.source).toEqual({ kind: 'unchecked' })
+    const halfNamed = { ...refused, source: { kind: null, name: 'List orders' } }
+    const halfMessage = { ...message, createSurface: { ...message.createSurface, dataModel: { feeds: { tasks: halfNamed } } } }
+    expect(parseDashboardAnswer({ ...readAnswer(), messages: [halfMessage] })).toBeNull()
+  })
+
   it('reads a dashboard with no version shown: no messages and no feeds', () => {
     const answer = parseDashboardAnswer({ ...readAnswer(), messages: [], document: null, refreshed_at: null })
     expect(answer?.messages).toEqual([])

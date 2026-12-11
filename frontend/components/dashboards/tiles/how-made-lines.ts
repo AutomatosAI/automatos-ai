@@ -14,6 +14,7 @@ import {
   READ_AS_YOU_OPEN,
   SHEET_EVERYONE_WHO_CAN_SEE,
   SOMEONE,
+  UNCHECKED_PROMISE,
   asModuleAllows,
   changedBy,
   lastRefreshedAt,
@@ -34,6 +35,7 @@ export function refreshLines(feed: FeedState, now: Date, writing: WritingOptions
   const source = feed.source
   if (source.kind === 'automatos') return [READ_AS_YOU_OPEN]
   if (source.kind === 'module') return [readByModuleRules(source.module)]
+  if (source.kind === 'unchecked') return []
   const every = refreshesSentence(everyWords(feed.every ?? EVERY.standard))
   if (feed.fetched_at === null) return [every]
   const when = timeAt(feed.fetched_at, now, writing)
@@ -64,5 +66,6 @@ export function promiseLine(feed: FeedState): string {
   const source = feed.source
   if (source.kind === 'tool') return noModelReads(source.app)
   if (source.kind === 'module') return noModelReads(moduleRecords(source.module))
+  if (source.kind === 'unchecked') return UNCHECKED_PROMISE
   return noModelReads(AUTOMATOS_SOURCE)
 }

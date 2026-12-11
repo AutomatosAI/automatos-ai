@@ -19,6 +19,7 @@ import {
   SHEET_EVERYONE_WHO_CAN_SEE,
   SHEET_REFRESHES,
   SHEET_SOURCE,
+  UNCHECKED_PROMISE,
   asModuleAllows,
   changedBy,
   lastRefreshedIn,
@@ -122,5 +123,12 @@ describe('how-made lines', () => {
     expect(whoLines(sampleRecord(NOW), stateOf(SHOP))).toEqual([SHEET_EVERYONE_WHO_CAN_SEE])
     expect(whoLines(sampleRecord(NOW), stateOf(BOARD))).toEqual([SHEET_EVERYONE_WHO_CAN_SEE, EACH_OWN_ACCESS])
     expect(promiseLine(stateOf(STOCK))).toBe(noModelReads(moduleRecords('Inventory')))
+  })
+
+  it('gives a source that no longer passes its check no timer and no promise of a figure', () => {
+    const refused: FeedState = { ...stateOf(SHOP), status: 'failed', source: { kind: 'unchecked' }, every: null, data: null }
+    expect(refreshLines(refused, NOW)).toEqual([])
+    expect(whoLines(sampleRecord(NOW), refused)).toEqual([SHEET_EVERYONE_WHO_CAN_SEE])
+    expect(promiseLine(refused)).toBe(UNCHECKED_PROMISE)
   })
 })

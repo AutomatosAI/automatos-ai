@@ -39,6 +39,9 @@ export const DASHBOARDS = 'Dashboards'
 export const MADE_BY_AUTO = 'Made by Auto'
 export const LIVE = 'live'
 export const AUTOMATOS_SOURCE = 'Automatos'
+/** A tile whose stored source no longer passes its check: nothing is read for it until a manager changes it. */
+export const UNCHECKED_SOURCE = 'Source no longer allowed'
+export const UNCHECKED_PROMISE = 'Nothing is read for this tile until its source is changed.'
 export const SOURCE_SEPARATOR = ' · '
 
 // ===== Who can see it =====

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { timeAt } from '@/lib/dashboards/format'
+import { LIVE, UNCHECKED_SOURCE } from '@/lib/dashboards/labels'
 import type { FeedState } from '@/lib/dashboards/types'
 import { sourceLineOf, sourceWhat } from '../source-line'
 
@@ -27,6 +28,13 @@ function shop(overrides: Partial<FeedState>): FeedState {
 }
 
 describe('sourceLineOf', () => {
+  it('says a source that no longer passes its check is not allowed, never that it is live', () => {
+    const refused = shop({ status: 'failed', source: { kind: 'unchecked' }, fetched_at: null, every: null, tried_at: null })
+    expect(sourceLineOf(refused, NOW, GB)).toBe(UNCHECKED_SOURCE)
+    expect(sourceLineOf(refused, NOW, GB)).not.toContain(LIVE)
+    expect(sourceWhat({ kind: 'unchecked' })).toBe(UNCHECKED_SOURCE)
+  })
+
   it('says when a working or partial source refreshed', () => {
     expect(sourceLineOf(shop({}), NOW, GB)).toBe('Shop · List orders · refreshed 2 min ago')
     expect(sourceLineOf(shop({ status: 'partial' }), NOW, GB)).toBe('Shop · List orders · refreshed 2 min ago')

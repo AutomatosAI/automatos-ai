@@ -95,8 +95,12 @@ export function parsePageMessageOrNull(value: unknown): PageMessage | null | und
   return parsePageMessage(value) ?? undefined
 }
 
+const UNCHECKED: FeedSource = Object.freeze({ kind: 'unchecked' })
+
 function parseSource(value: unknown): FeedSource | null {
-  if (!isRecord(value) || !isString(value.name)) return null
+  if (!isRecord(value)) return null
+  if (value.kind === null && value.name === null) return UNCHECKED
+  if (!isString(value.name)) return null
   if (value.kind === 'tool' && isString(value.app)) return Object.freeze({ kind: 'tool', app: value.app, name: value.name })
   if (value.kind === 'automatos' && isNonEmptyString(value.read)) {
     return Object.freeze({ kind: 'automatos', read: value.read, name: value.name })

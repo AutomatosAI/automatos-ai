@@ -12,6 +12,7 @@ import {
   LIVE,
   NOT_CONNECTED_WORDS,
   NOT_REFRESHING,
+  UNCHECKED_SOURCE,
   lastRefreshedLower,
   lastTriedLower,
   refreshedLower,
@@ -20,15 +21,18 @@ import {
 } from '@/lib/dashboards/labels'
 import type { FeedSource, FeedState, FeedStatus } from '@/lib/dashboards/types'
 
-/** Who answers a tile's figures, in words: the app's name, "Automatos", or the module's name. */
+/** Who answers a tile's figures, in words: the app's name, "Automatos", the module's name, or that its source no
+ * longer passes its check. */
 export function sourceName(source: FeedSource): string {
   if (source.kind === 'tool') return source.app
   if (source.kind === 'module') return source.module
+  if (source.kind === 'unchecked') return UNCHECKED_SOURCE
   return AUTOMATOS_SOURCE
 }
 
 /** "Shopify · List orders": the source and what it asks, as the sheet's Source line says it. */
 export function sourceWhat(source: FeedSource): string {
+  if (source.kind === 'unchecked') return UNCHECKED_SOURCE
   return sourceLine([sourceName(source), source.name])
 }
 
@@ -58,6 +62,7 @@ const TOOL_WHEN: Readonly<Record<FeedStatus, When>> = {
 
 /** The tile's source line for its feed's state. */
 export function sourceLineOf(state: FeedState, now: Date, writing: WritingOptions = {}): string {
+  if (state.source.kind === 'unchecked') return UNCHECKED_SOURCE
   const app = sourceName(state.source)
   if (state.status === 'not_connected') return sourceLine([app, NOT_CONNECTED_WORDS])
   if (state.source.kind !== 'tool') return sourceLine([app, state.source.name, LIVE])

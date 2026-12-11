@@ -14,6 +14,7 @@ import {
   REFRESH,
   WAITING_FIRST_FIGURES,
   FAILED_LINE,
+  UNCHECKED_SOURCE,
   askToConnect,
   connectApp,
   connectToSee,
@@ -90,7 +91,7 @@ function refreshedLine(state: FeedState, viewer: TileViewer): string | null {
 }
 
 function connectFacts(state: FeedState, viewer: TileViewer): StateFacts {
-  const app = appOf(state.source) ?? state.source.name
+  const app = appOf(state.source) ?? (state.source.kind === 'unchecked' ? UNCHECKED_SOURCE : state.source.name)
   return {
     kind: 'not_connected',
     line: state.error ?? connectToSee(app),
