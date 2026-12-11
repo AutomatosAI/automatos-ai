@@ -184,6 +184,11 @@ async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, 
     return {**result, "note": PLAN_NOTE} if result["plan_requests"] else result
 
 
+# platform_workspace_stats's periods, in days; an unknown period is refused, never defaulted.
+STATS_PERIOD_DAYS = {"today": 1, "7d": 7, "30d": 30}
+DEFAULT_STATS_PERIOD = "7d"
+
+
 async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Get workspace usage stats -- LLM usage, top models, top agents.
 
@@ -195,8 +200,11 @@ async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any
     from core.models import Agent, Document
     from services.document_key_access import reachable_by
 
-    period = params.get("period", "7d")
-    days = {"today": 1, "7d": 7, "30d": 30}.get(period, 7)
+    period = params.get("period") or DEFAULT_STATS_PERIOD
+    refused = _not_one_of("period", period, tuple(STATS_PERIOD_DAYS))
+    if refused:
+        return refused
+    days = STATS_PERIOD_DAYS[period]
     since = datetime.now(timezone.utc) - timedelta(days=days)
 
     # LLM usage summary

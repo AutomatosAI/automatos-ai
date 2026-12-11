@@ -706,6 +706,8 @@ async def stop_channel(
 
 # ── Channel Analytics ──────────────────────────────────────────────
 
+CHANNEL_STATS_UNREAD = "The channel message counts could not be read just now. Try again later."
+
 @router.get("/analytics")
 def get_channel_analytics(
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -719,6 +721,6 @@ def get_channel_analytics(
             "today_by_source": messages_today_by_source(db, ctx.workspace_id),
             "channels": messages_by_platform(db, ctx.workspace_id),
         }
-    except Exception:  # noqa: BLE001 — logged; the dashboard draws empty counts, as before
+    except Exception as exc:  # noqa: BLE001 — logged; a failed count is an error, never zero messages
         logger.exception("Failed to get channel analytics")
-        return {"today_by_source": {}, "channels": []}
+        raise HTTPException(500, CHANNEL_STATS_UNREAD) from exc

@@ -9,7 +9,7 @@
 - ``launch_onboarding_build``: the Mission ``POST /api/wizard/plan/{profile_id}`` starts from the profile, and
   the plan recorded on it;
 - ``start_selected_scrape``: the background read of chosen pages ``POST /api/wizard/scrape/{profile_id}``
-  starts.
+  starts, and ``scrape_refusal``: why that route reads nothing, as its status code and sentence.
 
 Each caller decides what it may pass in (the route its body, the action its checked parameters); these
 functions do the same work for both.
@@ -17,7 +17,8 @@ functions do the same work for both.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Mapping, Optional
+from http import HTTPStatus
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -38,6 +39,18 @@ GOAL = "goal"
 PLAN = "plan"
 # The profile's fields ``profile_fields`` gives beside its plan.
 PROFILE_FIELDS = ("sectors", "brands", "standards", "voice_notes", "goals")
+# The scrape route's own words where the action's refusal names one of Auto's actions (``scrape_refusal``).
+SCRAPE_NOT_MAPPED = ("This profile's site has not been mapped yet, so there are no pages to choose from: scan it "
+                     "first. Nothing was read.")
+SCRAPE_STILL_READING = ("This profile's pages are still being read, so no second read was started. Follow it on "
+                        "the progress feed. Nothing was read.")
+
+
+class ScrapeRefusal(NamedTuple):
+    """Why ``POST /api/wizard/scrape/{profile_id}`` reads nothing: its status code and the sentence it answers."""
+
+    status: int
+    detail: str
 
 
 def parse_profile_id(raw: Any) -> Optional[UUID]:
@@ -145,6 +158,22 @@ async def launch_onboarding_build(db: Session, workspace_id: Any, profile: Any, 
     return {"profile_id": str(profile.id), "mission_id": str(run.id), GOAL: goal}
 
 
+def scrape_refusal(profile: Any, pages: Any) -> Optional[ScrapeRefusal]:
+    """Why the scrape route refuses reading ``pages`` of ``profile``, or None: the action's rule
+    (``intake_scrape_key_writes.pages_refusal``), answered 422 as the caller's to change, except an install with
+    no crawler set up, answered 503 as the scan route does. A sentence that names one of Auto's actions is said in
+    the route's own words."""
+    from modules.tools.discovery.intake_scrape_key_writes import NO_CRAWLER, NO_MAP, STILL_SCRAPING, pages_refusal
+
+    refused = pages_refusal(profile, pages)
+    if refused is None:
+        return None
+    if refused == NO_CRAWLER:
+        return ScrapeRefusal(HTTPStatus.SERVICE_UNAVAILABLE, refused)
+    in_the_routes_words = {NO_MAP: SCRAPE_NOT_MAPPED, STILL_SCRAPING: SCRAPE_STILL_READING}
+    return ScrapeRefusal(HTTPStatus.UNPROCESSABLE_ENTITY, in_the_routes_words.get(refused, refused))
+
+
 async def start_selected_scrape(db: Session, workspace_id: Any, profile: Any, selected: List[str]) -> Dict[str, Any]:
     """Record ``selected`` as the profile's pages, mark it scraping and start the scrape, ingest, Knowledge
     Graph and profile pipeline in the background (``api.wizard._run_scrape_pipeline``). Work a server key's
@@ -175,5 +204,6 @@ async def start_selected_scrape(db: Session, workspace_id: Any, profile: Any, se
     return {"profile_id": profile_id, "status": SCRAPING, "pages_started": len(pages)}
 
 
-__all__ = ["EDITABLE_FIELDS", "apply_profile_edits", "find_profile", "launch_onboarding_build", "parse_profile_id",
-           "profile_fields", "profile_view", "start_selected_scrape"]
+__all__ = ["EDITABLE_FIELDS", "SCRAPE_NOT_MAPPED", "SCRAPE_STILL_READING", "ScrapeRefusal", "apply_profile_edits",
+           "find_profile", "launch_onboarding_build", "parse_profile_id", "profile_fields", "profile_view",
+           "scrape_refusal", "start_selected_scrape"]

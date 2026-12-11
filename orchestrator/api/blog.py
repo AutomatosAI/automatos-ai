@@ -240,6 +240,7 @@ _ALLOWED_IMAGE_MIMES = {
     "image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif",
 }
 _MAX_COVER_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB
+NOT_AN_IMAGE = "The file is not a PNG, JPEG, WebP or GIF image. Nothing was saved."
 
 
 @router.post("/cover-image/upload", dependencies=[Depends(require_workspace_permission("documents:create"))])
@@ -255,6 +256,7 @@ async def upload_cover_image(
     import base64
 
     from core.services.image_store import get_image_store
+    from modules.attachments.validation import detect_mime
 
     content_type = (file.content_type or "").lower()
     if content_type not in _ALLOWED_IMAGE_MIMES:
@@ -271,6 +273,10 @@ async def upload_cover_image(
             status_code=413,
             detail=f"Image too large ({len(body_bytes)} bytes, max {_MAX_COVER_IMAGE_BYTES})",
         )
+
+    content_type = detect_mime(body_bytes, "")  # the type its first bytes say, never the label it came with
+    if content_type not in _ALLOWED_IMAGE_MIMES:
+        raise HTTPException(status_code=415, detail=NOT_AN_IMAGE)
 
     b64 = base64.b64encode(body_bytes).decode("ascii")
     store = get_image_store()
