@@ -38,7 +38,7 @@ function documentsOf(comparison: DashboardComparison): readonly PageMessage[] {
 }
 
 function wordsOf(component: PageComponent): string | null {
-  const words = isString(component.label) ? component.label : isString(component.text) ? component.text : null
+  const words = [component.label, component.title, component.text].find(isString) ?? null
   if (words === null || words === '') return null
   const characters = [...words]
   return characters.length <= NAME_CHARACTERS ? words : `${characters.slice(0, NAME_CHARACTERS).join('')}…`

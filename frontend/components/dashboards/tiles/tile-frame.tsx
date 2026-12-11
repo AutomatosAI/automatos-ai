@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * PRD-300 §5.14 (US-210) — the frame every `Stat`, `Chart` and `Table` sits in: its label, its content, the state
- * line, the source line and the menu.
+ * PRD-300 §5.14 (US-210, US-230, US-231) — the frame every `Stat`, `Chart`, `Table`, `List` and `Progress` sits in: its
+ * label, its content, the state line, the source line and the menu.
  *
  * - It reads its feed's state from the surface's data at `/feeds/<feed>` and asks `tileStateOf` what to say. States
  *   1 to 9 come from the feed: a tile that still has figures keeps them, drawn quieter and dated, under the state's

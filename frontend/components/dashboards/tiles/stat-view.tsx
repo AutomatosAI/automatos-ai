@@ -44,7 +44,8 @@ function ChangeLine({ change, changeLabel }: { change: StatChange; changeLabel?:
   )
 }
 
-function Figure({ text }: { text: string }) {
+/** A figure in mono 32, or a dash a screen reader hears as "No figure" when `text` is empty (a `Progress` draws its own the same way). */
+export function Figure({ text }: { text: string }) {
   if (text === '') {
     return (
       <div className="font-mono text-[32px] font-medium leading-[1.05] tracking-[-0.02em] text-muted-foreground">

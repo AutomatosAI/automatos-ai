@@ -215,9 +215,12 @@ export const PART_WORDS: Readonly<Record<DashboardComponentName, string>> = {
   Columns: 'A row',
   Heading: 'A heading',
   Text: 'A paragraph of text',
+  Section: 'A section',
   Stat: 'A figure',
   Chart: 'A chart',
   Table: 'A table',
+  List: 'A list',
+  Progress: 'A figure against its target',
 }
 export const SHOWN_NOW_OUTCOME = 'Saved. Everyone who can see this dashboard sees this version now.'
 
@@ -231,7 +234,7 @@ export const TOO_MANY_PARTS = 'A dashboard can hold at most 40 parts.'
 export const NO_ROOM_AT_TOP = 'There is no room for another part at the top of this dashboard: it holds at most 20.'
 export const ROW_NEEDS_TWO = 'A row holds two to four tiles, so this one stays. Remove the row instead.'
 export const ROW_SIZE = 'A row holds two, three or four tiles.'
-export const NOT_A_TILE = 'Only a figure, a chart or a table has this setting.'
+export const NOT_A_TILE = 'Only a figure, a chart, a table or a list has this setting.'
 export const NOT_A_CHART = 'Only a chart has a kind.'
 export const NOT_A_TABLE = 'Only a table has a number of rows to show.'
 export const NOT_A_FIGURE = 'Only a figure has a direction that is good.'
@@ -244,6 +247,15 @@ export const LAST_PART = 'A dashboard keeps at least one part.'
 export const NOT_WORDS = 'Only a heading or a paragraph has words to change.'
 export const HEADING_LENGTH = 'A heading has 1 to 120 characters.'
 export const TEXT_LENGTH = 'A paragraph has 1 to 2,000 characters.'
+export const NOT_A_LIST = 'Only a list has a number of items to show.'
+export const LIST_LIMIT_RANGE = 'A list shows 1 to 50 items.'
+export const NOT_A_PROGRESS = 'Only a figure against its target has a target.'
+export const TARGET_NOT_A_NUMBER = 'A target is a number, such as 1500.'
+export const NOT_A_SECTION = 'Only a section has a title and parts of its own.'
+export const SECTION_TITLE_LENGTH = "A section's title has 1 to 60 characters, and at least one of them is a letter, a figure or a mark."
+export const SECTION_FULL = 'A section holds at most 20 parts.'
+export const SECTION_KEEPS_ONE = 'A section keeps at least one part, so this one stays. Remove the section instead.'
+export const ROW_IS_FULL = 'A row holds at most four tiles.'
 
 // ===== History (Part 7) =====
 export const VERSION_STATUS_WORDS: Readonly<Record<VersionStatus, string>> = {
@@ -283,6 +295,24 @@ export const UNREADABLE_TRIAL = 'The answer to the trial could not be read. Try 
 // ===== Drawing a page (components/a2ui/page-surface.tsx) =====
 export const SURFACE_REFUSED = 'This dashboard cannot be shown: this version of Automatos cannot draw how it is laid out.'
 export const FIGURES_REFUSED = 'This dashboard cannot be shown: its latest figures could not be read. Try again.'
+
+// ===== A list, a target and a section, drawn (components/dashboards/tiles/) =====
+export const NO_FIGURE_YET = 'There is no figure yet, so no share of the target is shown.'
+export const NO_TARGET = 'There is no target to measure against, so no share is shown.'
+export const TARGET_NOT_ABOVE_ZERO = 'The target is zero or less, so no share of it can be shown.'
+export const TARGET_ON_TILE = 'the target is set on the tile by a manager'
+/** Beside a figure: "of 1,500 kg", or "of 1,500" with no unit. */
+export function ofTarget(target: string, unit: string | null): string {
+  return unit === null ? `of ${target}` : `of ${target} ${unit}`
+}
+/** The bar's name for a screen reader: "82 per cent". */
+export function perCent(share: number): string {
+  return `${share} per cent`
+}
+/** Under the bar: "82%", and "82% · the target is set on the tile by a manager" when it is. */
+export function shareLine(share: number, setOnTile: boolean): string {
+  return setOnTile ? `${share}%${SOURCE_SEPARATOR}${TARGET_ON_TILE}` : `${share}%`
+}
 
 // ===== Times (./format.ts) =====
 export const JUST_NOW = 'just now'
@@ -401,16 +431,19 @@ export const COMPONENTS_EYEBROW = 'Dashboards'
 export const COMPONENTS_TITLE = 'Dashboard'
 export const COMPONENTS_TITLE_ACCENT = 'components'
 export const COMPONENTS_LEDE =
-  'Every dashboard is built from these seven components and nothing else. Style this page once, through the tokens your theme sets, and every dashboard follows. Each part below names the tokens it paints from.'
+  'Every dashboard is built from these ten components and nothing else. Style this page once, through the tokens your theme sets, and every dashboard follows. Each part below names the tokens it paints from.'
 export const COMPONENTS_STATES_TITLE = 'The twelve states'
 export const COMPONENTS_STATES_LEDE =
-  'On a Stat tile and a Chart tile. States 1 to 9 come from the server; 10 to 12 belong to the page. Every state has its words: swap every colour and each still reads.'
+  'On a Stat tile and a Chart tile, then on a List and a Progress. States 1 to 9 come from the server; 10 to 12 belong to the page. Every state has its words: swap every colour and each still reads.'
 export const COMPONENTS_FOCUS_NOTE = 'Tab to a tile to see its keyboard focus: the ring outline, drawn on top of any other edge.'
 export const COMPONENTS_STACK_NOTE = "Every dashboard's root is a Stack. It draws nothing of its own."
 export const COMPONENTS_LOADING = 'Loading the components'
 export const COMPONENTS_WORKSPACE_FAILED = 'Your workspace could not be loaded.'
 export const COMPONENTS_FAILED_TITLE = 'The components failed to load'
 export const COMPONENT_NOTES: Readonly<Record<DashboardComponentName, string>> = {
+  List: 'title 13.5/500 · second line: muted-foreground · status: a plain chip in words, the same for every status · time: mono 11 at the end · footer: Showing n of total',
+  Progress: 'figure: mono 32/500, the target beside it in muted-foreground · bar: primary on secondary, the share in words and figures',
+  Section: 'a rule on top · its title as a heading · its parts under it, gap 16 · never inside another Section',
   Stat: 'value: mono 32/500 · change: success or destructive only when good is set',
   Chart: 'series: chart-1 to chart-5, in order · axes and grid: border · labels: mono 10.5, muted-foreground',
   Table: 'header: mono 10.5 capitals · rules: border · figures right-aligned in mono · footer: Showing n of total',
@@ -420,6 +453,9 @@ export const COMPONENT_NOTES: Readonly<Record<DashboardComponentName, string>> =
   Stack: 'the page itself: rows top to bottom, gap 16',
 }
 export const COMPONENT_TOKENS: Readonly<Record<DashboardComponentName, readonly string[]>> = {
+  List: ['border', 'foreground', 'muted-foreground'],
+  Progress: ['primary', 'secondary', 'muted-foreground'],
+  Section: ['border', 'foreground'],
   Stat: ['card', 'border', 'radius', 'success', 'destructive'],
   Chart: ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5', 'border', 'muted-foreground'],
   Table: ['border', 'muted-foreground'],
@@ -444,6 +480,7 @@ export const STATE_TITLES: readonly string[] = [
 ]
 export const FOR_A_MANAGER = 'As a manager sees it'
 export const FOR_A_MEMBER = 'As anyone else sees it'
+export const ON_A_LIST_AND_A_PROGRESS = 'On a List and a Progress, as a manager sees them'
 export function columnsOf(count: number): string {
   return `Columns of ${['', 'one', 'two', 'three', 'four'][count] ?? count}`
 }
@@ -565,12 +602,15 @@ export function rowOf(tiles: number): string {
   return `a row of ${['', 'one', 'two', 'three', 'four'][tiles] ?? tiles}`
 }
 /** A part's kind in the editor's list, by its catalogue name (the frame's words). */
-export const PART_KIND_WORDS: Readonly<Record<'Heading' | 'Text' | 'Stat' | 'Chart' | 'Table', string>> = {
+export const PART_KIND_WORDS: Readonly<Record<Exclude<DashboardComponentName, 'Stack' | 'Columns'>, string>> = {
   Heading: 'Heading',
   Text: 'Text',
+  Section: 'Section',
   Stat: 'Stat',
   Chart: 'Chart',
   Table: 'Table',
+  List: 'List',
+  Progress: 'Progress',
 }
 export const WORDS_FIELD = 'Words'
 export const WHAT_IT_SHOWS = 'What it shows:'
@@ -587,6 +627,31 @@ export function everyChoice(every: string): string {
 /** A choice of how many rows a table shows. */
 export function rowsChoice(rows: number): string {
   return rows === 1 ? '1 row' : `${rows} rows`
+}
+export const LIST_LIMIT_FIELD = 'Items shown'
+/** A choice of how many items a list shows. */
+export function itemsChoice(items: number): string {
+  return items === 1 ? '1 item' : `${items} items`
+}
+export const TARGET_FIELD = 'Target'
+export const TARGET_FROM_SOURCE = 'The target comes from a source. A number typed here replaces it.'
+export const TITLE_FIELD = 'Title'
+export const ADD_SECTION = 'A section'
+export const NEW_SECTION_TITLE = 'New section'
+export const ADD_TO_SECTION = 'Add to this section'
+export const HIDE_ITS_PARTS = 'Hide its parts'
+export const SHOW_ITS_PARTS = 'Show its parts'
+export const REMOVE_SECTION = 'Remove the section'
+export const KEEP_SECTION = 'Keep it'
+/** The question before a section is removed: "Remove the section “Orders”?". */
+export function removeSectionTitle(title: string): string {
+  return `Remove the section “${title}”?`
+}
+/** How many tiles go with a section that is removed. */
+export function sectionGoesWith(tiles: number): string {
+  if (tiles === 0) return 'Everything in it is removed with it. Nothing is saved until you save this version.'
+  const which = tiles === 1 ? 'The 1 tile in it goes' : `The ${tiles} tiles in it go`
+  return `${which} with it, and so does everything else in it. Nothing is saved until you save this version.`
 }
 export const DROP_CHANGE_TITLE = 'Drop this change?'
 export const DROP_CHANGE_LINE = 'Nothing you changed here is saved. The dashboard stays as it is.'
@@ -655,6 +720,9 @@ export const SETTING_WORDS: Readonly<Record<string, string>> = {
   good: 'direction that is good',
   limit: 'number of rows shown',
   children: 'order of its parts',
+  title: 'title',
+  of: 'target',
+  unit: 'unit',
 }
 export const OTHER_SETTINGS = 'how it shows its figures'
 export const NOTHING_BEFORE = 'Nothing was shown before.'
