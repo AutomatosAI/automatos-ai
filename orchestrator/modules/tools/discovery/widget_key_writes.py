@@ -23,8 +23,11 @@ switch it off. A name the widget does not read, or a value of another type or pa
 refused by its name with ``NOT_A_NAME`` or ``NOT_A_VALUE``, and the whole object is at most
 ``KEY_WIDGET_CONFIG_CHARS`` long as JSON. Nothing is stored when the call is refused.
 
-The answer is the handler's: the value set and the ``previous`` one, as stored. A key reads both visitor settings as
-stored (``widget_key_view``), so ``previous`` follows the read. A failure reads as one fixed sentence (``NOT_SAVED``),
+The change is made where the widget is served from (``widget_key_source``: the oldest Site whose settings are not
+empty, else the workspace's own settings), and the key's object is merged over the stored block field by field, so
+the fields it leaves out stay as stored and ``respect_consent`` is never dropped. The answer is the handler's shape:
+the block as written and the ``previous`` one, as stored. A key reads both visitor settings as the widget is served
+them (``widget_key_view``), so ``previous`` follows the read. A failure reads as one fixed sentence (``NOT_SAVED``),
 its text in the log. The change is recorded as the key's in the tool log: the setting has no field that names who
 changed it.
 
@@ -189,13 +192,14 @@ def a_keys_widget_change(handler: Handler) -> Handler:
     @functools.wraps(handler)
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         from core.security.surface import server_key_turn
+        from modules.tools.discovery.widget_key_source import set_where_served
 
         if not server_key_turn():
             return await handler(db, workspace_id, params)
         refused = refusal(dict(params or {}))
         if refused is not None:
             return refused
-        out = await handler(db, workspace_id, params)
+        out = await set_where_served(handler, db, workspace_id, params)
         if isinstance(out, dict) and out.get("success") is not True:
             logger.warning("[prd299-widgets] a key's change was not saved: %s", out.get("error"))
             return {"success": False, "error": NOT_SAVED}

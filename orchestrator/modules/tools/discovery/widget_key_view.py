@@ -1,8 +1,9 @@
 """PRD-299 wave 3: ``platform_get_widget_config`` as a server key holding ``widgets:read`` reads it.
 
-The handler gives the public slice of the workspace's widget settings (``api.widgets.config.project_public_config``):
-the two visitor settings as stored (``widget_proactive``, ``cart_idle``), the callback form's settings, and the AI
-notice the server builds. On a server key's turn the answer leaves out:
+On a server key's turn the answer is the public config the widget is served (``api.widgets.config
+.resolve_widget_config``: the oldest Site's settings when they are not empty, else the workspace's, with the AI notice
+the server builds), so a key reads what visitors get and what its own change set (``widget_key_source``). The
+answer leaves out:
 
 - **the callback block** (``callback``): where the widget's callbacks go (a webhook address, a chat's id) is the
   owner's, and a key reads none of it;
@@ -45,11 +46,27 @@ def config_as_a_key_reads_it(answer: Any) -> Any:
     return {**answer, CONFIG_FIELD: seen, KEYS_FIELD: list(KEYS_SETTINGS)}
 
 
+def _served_answer(db: Any, workspace_id: Any) -> Dict[str, Any]:
+    from modules.tools.discovery.widget_key_source import served_config
+
+    try:
+        return served_config(db, workspace_id)
+    except Exception:
+        logger.exception("[prd299-widgets] a key's read of the widget settings failed")
+        return {"success": False, "error": NOT_READ}
+
+
 def read_as_a_key_reads_it(handler: Handler) -> Handler:
-    """Wrap ``platform_get_widget_config`` with ``config_as_a_key_reads_it``."""
+    """Wrap ``platform_get_widget_config``: on a server key's turn the answer is the config the widget is served
+    (``widget_key_source.served_config``), through ``config_as_a_key_reads_it``; every other turn's is the
+    handler's."""
     @functools.wraps(handler)
     async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        return config_as_a_key_reads_it(await handler(db, workspace_id, params))
+        from core.security.surface import server_key_turn
+
+        if not server_key_turn():
+            return await handler(db, workspace_id, params)
+        return config_as_a_key_reads_it(_served_answer(db, workspace_id))
     return wrapped
 
 

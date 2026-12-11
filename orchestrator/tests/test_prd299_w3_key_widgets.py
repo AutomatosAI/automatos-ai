@@ -10,13 +10,17 @@ Through POST /api/v1/mcp, with real keys:
 - ``callback`` and ``ai_disclosure`` are refused by name, as is any other setting, a name the widget does not read, a
   value of another type or past its bound, switching the opener's consent check off, and a value too long;
 - a key without the scope is refused each;
+- where a Site's settings serve the widget, a key's change is written to that Site and a key reads what the public
+  config route then serves; where no Site's settings do, the workspace's settings, as before;
+- a key's object is merged over the stored block, whose other fields stay, and the opener's block always keeps
+  ``respect_consent``;
 - any other turn reads and sets as before.
 """
 from __future__ import annotations
 
 import asyncio
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
@@ -38,7 +42,7 @@ from tests.helpers_prd299_w2_playbooks import no_redis
 
 KEY_SCOPES = ("mcp:connect", "widgets:read", "widgets:write")
 GET, UPDATE = "platform_get_widget_config", "platform_update_widget_config"
-TABLES = ("approval_grants", "tool_execution_logs", "sdk_api_keys")
+TABLES = ("sites", "approval_grants", "tool_execution_logs", "sdk_api_keys")
 HOOK = "https://hooks.example.invalid/prd299-callbacks"
 PROACTIVE = {"enabled": False, "page_types": ["product"], "triggers": [{"type": "time_on_page", "seconds": 20}],
              "frequency_cap": {"scope": "product_session", "max_pops": 1}, "respect_consent": True}
@@ -55,16 +59,18 @@ def engine():  # conftest's new_session binds to it
     from sqlalchemy import create_engine
 
     from core.database.database import get_database_url
+    from core.models.sites import Site
 
     eng = create_engine(get_database_url(), pool_pre_ping=True)
+    Site.__table__.create(eng, checkfirst=True)  # a test database built before the table
     yield eng
     eng.dispose()
 
 
-def _store(new_session, ws):
+def _store(new_session, ws, settings=None):
     s = new_session()
     s.execute(text("UPDATE workspaces SET settings = CAST(:s AS jsonb) WHERE id = CAST(:w AS uuid)"),
-              {"s": json.dumps(STORED), "w": ws})
+              {"s": json.dumps(STORED if settings is None else settings), "w": ws})
     s.commit()
     s.close()
 
@@ -210,3 +216,85 @@ def test_any_other_turn_sets_a_widget_setting_as_before(shopfront):
     finally:
         s.close()
     assert out["success"] is True and out["previous"] == CALLBACK
+
+
+SITE_PROACTIVE = {**PROACTIVE, "enabled": True, "popup_style": "corner_bubble"}
+SITE_CART_IDLE = {**CART_IDLE, "idle_seconds": 120, "greeting": "Still deciding?"}
+SITE_STORED = {"widget_proactive": SITE_PROACTIVE, "cart_idle": SITE_CART_IDLE, "callback": CALLBACK}
+
+
+def _add_site(shopfront, settings, ws=None):
+    s = shopfront["new_session"]()
+    s.execute(text("INSERT INTO sites (id, workspace_id, type, display_name, settings) VALUES "
+                   "(CAST(:id AS uuid), CAST(:w AS uuid), 'custom', 'Acme Fire Doors', CAST(:s AS jsonb))"),
+              {"id": str(uuid4()), "w": ws or shopfront["ws"], "s": json.dumps(settings)})
+    s.commit()
+    s.close()
+
+
+def _site_settings(shopfront, ws=None):
+    s = shopfront["new_session"]()
+    try:
+        return s.execute(text("SELECT settings FROM sites WHERE workspace_id = CAST(:w AS uuid)"),
+                         {"w": ws or shopfront["ws"]}).scalar()
+    finally:
+        s.close()
+
+
+def _served(shopfront):
+    from api.widgets.config import resolve_widget_config
+
+    s = shopfront["new_session"]()
+    try:
+        return resolve_widget_config(s, UUID(shopfront["ws"]))
+    finally:
+        s.close()
+
+
+def _read(shopfront):
+    reply = call_tool(shopfront["client"], shopfront["key"], GET, {})
+    assert reply["isError"] is False, tool_text(reply)
+    return tool_json(reply)["widget_config"]
+
+
+def test_a_key_reads_what_the_widget_is_served_from_its_site(shopfront):
+    _add_site(shopfront, SITE_STORED)
+    config = _read(shopfront)
+    assert (config["widget_proactive"], config["cart_idle"]) == (SITE_PROACTIVE, SITE_CART_IDLE)
+    assert config == {name: value for name, value in _served(shopfront).items() if name != "callback"}
+
+
+def test_a_keys_change_is_written_to_the_site_the_widget_is_served_from(shopfront):
+    _add_site(shopfront, SITE_STORED)
+    _add_site(shopfront, SITE_STORED, ws=shopfront["other"])
+    answer = tool_json(_set(shopfront, "cart_idle", NEW_CART_IDLE))
+    assert (answer["success"], answer["config"], answer["previous"]) == (True, NEW_CART_IDLE, SITE_CART_IDLE)
+    assert _served(shopfront)["cart_idle"] == NEW_CART_IDLE
+    assert _read(shopfront)["cart_idle"] == NEW_CART_IDLE
+    assert _site_settings(shopfront) == {**SITE_STORED, "cart_idle": NEW_CART_IDLE}
+    assert _stored(shopfront) == STORED
+    assert _site_settings(shopfront, shopfront["other"]) == SITE_STORED
+
+
+def test_a_site_with_no_settings_leaves_a_keys_change_on_the_workspace_as_before(shopfront):
+    _add_site(shopfront, {})
+    assert tool_json(_set(shopfront, "cart_idle", NEW_CART_IDLE))["success"] is True
+    assert _stored(shopfront) == {**STORED, "cart_idle": NEW_CART_IDLE}
+    assert _site_settings(shopfront) == {}
+    assert _served(shopfront)["cart_idle"] == NEW_CART_IDLE == _read(shopfront)["cart_idle"]
+
+
+def test_a_keys_change_keeps_the_stored_blocks_other_fields(shopfront):
+    stored_block = {**PROACTIVE, "launcher_label": "Ask us", "dismissal_persistence": "day"}
+    _store(shopfront["new_session"], shopfront["ws"], {**STORED, "widget_proactive": stored_block})
+    answer = tool_json(_set(shopfront, "widget_proactive", {"enabled": True}))
+    assert answer["success"] is True and answer["previous"] == stored_block
+    assert _stored(shopfront)["widget_proactive"] == {**stored_block, "enabled": True}
+    assert _stored(shopfront)["widget_proactive"]["respect_consent"] is True
+
+
+def test_a_key_never_leaves_the_openers_block_without_its_consent_check(shopfront):
+    without = {name: value for name, value in PROACTIVE.items() if name != "respect_consent"}
+    _store(shopfront["new_session"], shopfront["ws"], {**STORED, "widget_proactive": without})
+    assert tool_json(_set(shopfront, "widget_proactive", {"enabled": True}))["success"] is True
+    assert _stored(shopfront)["widget_proactive"] == {**without, "enabled": True, "respect_consent": True}
