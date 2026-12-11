@@ -56,6 +56,7 @@ from services.sandbox.protocol import (
 logger = logging.getLogger(__name__)
 
 _DRIVERS: Dict[str, SandboxConnector] = {}
+MIN_TTL_SECONDS = 60
 _WORKSPACE_LOCKS: Dict[str, asyncio.Lock] = {}
 
 
@@ -100,15 +101,28 @@ def resolve_active_driver(preferred: Optional[str] = None) -> SandboxConnector:
     return driver
 
 
+def image_is_allowed(image_ref: str) -> bool:
+    """Whether ``image_ref`` (trimmed) may run: any image when SANDBOX_ALLOWED_IMAGES is empty, else one it lists."""
+    clean = (image_ref or "").strip()
+    raw_allowed = (getattr(config, "SANDBOX_ALLOWED_IMAGES", "") or "").strip()
+    if not raw_allowed:
+        return True
+    return clean in {item.strip() for item in raw_allowed.split(",") if item.strip()}
+
+
+def effective_ttl_seconds(ttl_seconds: Optional[int]) -> int:
+    """The time limit a session gets for a requested ``ttl_seconds``: SANDBOX_MAX_TTL_SECONDS when none is
+    asked, never more than it, and never under ``MIN_TTL_SECONDS``."""
+    max_ttl = max(MIN_TTL_SECONDS, int(getattr(config, "SANDBOX_MAX_TTL_SECONDS", 3600)))
+    return max(MIN_TTL_SECONDS, min(int(ttl_seconds or max_ttl), max_ttl))
+
+
 def _validate_allowed_image(image_ref: str) -> str:
     clean = (image_ref or "").strip()
     if not clean:
         raise SandboxPolicyError("image_ref is required to create a coding sandbox.")
-    raw_allowed = (getattr(config, "SANDBOX_ALLOWED_IMAGES", "") or "").strip()
-    if raw_allowed:
-        allowed = {item.strip() for item in raw_allowed.split(",") if item.strip()}
-        if clean not in allowed:
-            raise SandboxPolicyError(f"Sandbox image '{clean}' is not in SANDBOX_ALLOWED_IMAGES.")
+    if not image_is_allowed(clean):
+        raise SandboxPolicyError(f"Sandbox image '{clean}' is not in SANDBOX_ALLOWED_IMAGES.")
     return clean
 
 
@@ -352,8 +366,7 @@ class SandboxManager:
         clean_repo = validate_repo_slug(repo) if repo else None
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         driver = self._driver_for(driver_name)
-        max_ttl = max(60, int(getattr(config, "SANDBOX_MAX_TTL_SECONDS", 3600)))
-        effective_ttl = max(60, min(int(ttl_seconds or max_ttl), max_ttl))
+        effective_ttl = effective_ttl_seconds(ttl_seconds)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=effective_ttl)
         session_uuid, prefix = uuid4(), validate_branch_prefix(task_id)
 
