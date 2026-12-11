@@ -140,7 +140,12 @@ async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, 
 
 
 async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Get workspace usage stats -- LLM usage, top models, top agents."""
+    """Get workspace usage stats -- LLM usage, top models, top agents.
+
+    The document count is narrowed in a room's turn only: there it counts the documents no team limits
+    and no person keeps. Every other turn, a server key's included (this handler is given no caller
+    context), counts every document in the workspace.
+    """
     from core.models.core import LLMUsage
     from core.models import Agent, Document
     from services.document_key_access import reachable_by
@@ -198,8 +203,8 @@ async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any
         .all()
     )
 
-    # Resource counts. The documents are those this turn reaches, as the document list counts them
-    # (a room's turn: none a team limits or a person keeps).
+    # Resource counts. In a room's turn only, the documents a team limits or a person keeps are not
+    # counted (see the docstring).
     agent_count = (
         db.query(func.count(Agent.id))
         .filter(Agent.workspace_id == workspace_id, Agent.status == "active")

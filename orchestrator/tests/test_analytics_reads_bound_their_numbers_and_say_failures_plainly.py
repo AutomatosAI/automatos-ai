@@ -7,8 +7,8 @@ what the calling turn reaches.
   one grouped query; its answer is the same as before.
 * The enhanced analytics compare times in the clock the columns are stored in: UTC, without a zone.
 * A failed enhanced analytics read answers ``ANALYTICS_READ_FAILED``; the detail goes to the log.
-* platform_workspace_stats counts the documents the turn reaches, as the document list does: in a room's
-  turn, none a team limits or a person keeps.
+* platform_workspace_stats, in a room's turn only, counts no document a team limits or a person keeps;
+  every other turn counts every document in the workspace.
 
 Real Postgres through ``db_session`` (rolled back after each test) where rows are read.
 """
