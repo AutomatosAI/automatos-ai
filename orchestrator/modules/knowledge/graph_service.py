@@ -813,9 +813,9 @@ class GraphifyService:
         found = False
         for c in communities:
             if c.get("community_id") == community_id:
-                c["title"] = title.strip()[:80]
+                c["title"] = title.strip()
                 if summary is not None:
-                    c["summary"] = summary.strip()[:240]
+                    c["summary"] = summary.strip()
                 c["edited"] = True
                 found = True
                 break

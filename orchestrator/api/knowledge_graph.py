@@ -16,6 +16,7 @@ import logging
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from modules.tools.discovery.graph_key_writes import label_text_refusal
 from modules.tools.discovery.handlers_graph_writes import DELETE_INCOMPLETE, IMPORT_FAILED
 
 logger = logging.getLogger(__name__)
@@ -252,11 +253,12 @@ async def set_community_label(
     payload: dict = Body(...),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Rename a community / edit its summary (PRD-165 S3 — editable labels)."""
-    title = (payload.get("title") or "").strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="title is required")
-    summary = payload.get("summary")
+    """Rename a community / edit its summary (PRD-165 S3 — editable labels). A title or summary the label action
+    refuses (graph_key_writes.label_text_refusal: over-long or not text) answers 400 with its sentence, never cut."""
+    said = label_text_refusal({**payload, "community_id": community_id})
+    if said is not None:
+        raise HTTPException(status_code=400, detail=said)
+    title, summary = payload["title"].strip(), payload.get("summary")
 
     from modules.knowledge.graph_service import get_graph_service
     ok = await get_graph_service().set_community_label(
