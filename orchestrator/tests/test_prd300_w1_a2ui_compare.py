@@ -10,7 +10,7 @@ past three others is the one named, not the three.
 """
 from __future__ import annotations
 
-from services.a2ui_pages.catalogue import DASHBOARD
+from services.a2ui_pages.catalogue import DASHBOARD, MODULE_PAGE
 from services.a2ui_pages.compare import changes_between
 from services.a2ui_pages.document import checked_page
 from tests import helpers_prd300_a2ui as h
@@ -106,6 +106,22 @@ def test_parts_added_and_removed_around_the_others_move_nothing():
     h.component(right, "root")["children"] = ["note", "title", "figures", "by_day", "best", "sending", "intro"]
     assert [entry for entry in changes_between(h.dashboard(), right) if "place" in entry["props"]] == [
         _entry("intro", "changed", ["place"])]
+
+
+def test_full_and_no_width_are_the_same_on_a_dashboard():
+    full, bare = h.dashboard(), h.dashboard()
+    h.component(full, "title")["width"] = "full"
+    assert changes_between(bare, full) == []
+    assert changes_between(full, bare) == []
+    h.component(full, "title")["width"] = "half"
+    assert changes_between(bare, full) == [_entry("title", "changed", ["width"])]
+
+
+def test_a_module_pages_comparison_never_says_place_and_keeps_its_old_reading():
+    right = h.module_page()
+    children = h.component(right, "root")["children"]
+    children.reverse()
+    assert changes_between(h.module_page(), right, MODULE_PAGE) == [_entry("root", "changed", ["children"])]
 
 
 def test_a_lock_that_changes_is_on_the_page_entry():

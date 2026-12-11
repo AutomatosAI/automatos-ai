@@ -87,7 +87,7 @@ A dashboard's document is **one A2UI 1.0 `createSurface` message** that carries 
       "columns": [{"key": "number", "label": "Order"},
                   {"key": "total", "label": "Total", "format": {"style": "currency", "currency": "EUR", "digits": 2}},
                   {"key": "placed", "label": "Placed", "format": {"style": "datetime"}}],
-      "rows": {"@path": "/feeds/orders/data/rows"}, "limit": 10, "feed": "orders", "width": "full"}
+      "rows": {"@path": "/feeds/orders/data/rows"}, "limit": 10, "feed": "orders"}
    ],
    "metadata": {"extensions": {"app_automatos_feeds": {
      "orders": {"source": {"kind": "tool", "app": "SHOP", "action": "SHOP_LIST_ORDERS",

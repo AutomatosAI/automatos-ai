@@ -97,7 +97,7 @@ _COMPONENTS = (
      "columns": [{"key": "number", "label": "Order"},
                  {"key": "total", "label": "Total", "format": {"style": "currency", "currency": "EUR", "digits": 2}},
                  {"key": "placed", "label": "Placed", "format": {"style": "datetime"}}],
-     "rows": {"@path": "/feeds/orders/data/rows"}, "limit": 10, "feed": "orders", "width": "full"},
+     "rows": {"@path": "/feeds/orders/data/rows"}, "limit": 10, "feed": "orders"},
 )
 
 
