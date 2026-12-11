@@ -9,6 +9,9 @@ from sqlalchemy.orm import Session
 from modules.tools.discovery.mission_asks import asks_as_the_owner_says
 from modules.tools.discovery.card_numbers import reads_the_mission_cards, says_the_mission_cards
 from modules.tools.discovery.mission_key_view import listed_seen, mission_seen
+from modules.tools.discovery.mission_key_writes import (
+    CANCEL, CREATE, PAUSE, REPLAN, RESUME, UPDATE, a_keys_mission_write, a_person_approves,
+)
 from modules.tools.discovery.mission_approval_rule import names_the_approval_policy
 from modules.tools.discovery.mission_refs import DECIDES, READS, RUNS, takes_card_numbers
 from modules.tools.discovery.mission_step_verdicts import APPROVES, REJECTS, decided_on_the_step, with_the_check_said
@@ -24,8 +27,11 @@ _CONTEXT_MESSAGE_LIMIT = 5
 def _actor(params: Dict[str, Any]) -> str:
     """PRD-163 Q56: the human behind this action — the chatting user's clerk id,
     or on the local edition their email (``_created_by``, injected by the
-    executor, F166) when available, else the agent."""
-    return str(params.get("_created_by") or params.get("_agent_id") or "agent")
+    executor, F166) when available, else the agent. PRD-299 Wave 2: on a server
+    key's turn, the key (its ``sdk:<id>``), never a person or an agent."""
+    from services.mission_key_record import key_principal
+
+    return key_principal() or str(params.get("_created_by") or params.get("_agent_id") or "agent")
 
 
 def _narration_origin(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -159,6 +165,7 @@ def _create_reply_message(run: Any, task_count: int) -> str:
     return f"Mission {run.id} created with {task_count} task(s) (state: {run.state})."
 
 
+@a_keys_mission_write(CREATE)  # PRD-299 Wave 2: a server key's Mission (mission_key_writes)
 @names_the_approval_policy  # PRD-268 US-C20a: the card says which policy held the plan
 @asks_as_the_owner_says  # F262 (7b): wait_for_me, steps and tags are the mission's settings
 @says_the_mission_cards  # F241: each mission's card, by number
@@ -208,7 +215,7 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
     if held_note:
         config = {k: v for k, v in config.items() if k != "auto_approve"}
 
-    if "context_messages" not in config:
+    if "context_messages" not in config and not _a_server_keys_turn():  # PRD-299: a key's call has no chat
         recent = _recent_chat_context(db, workspace_id, chat_id=str(_origin) if _origin else None)
         if recent:
             config["context_messages"] = recent
@@ -460,13 +467,21 @@ WIDGET_CANNOT_CHANGE = (
 )
 
 
-def _widget_cannot_change() -> Optional[Dict[str, Any]]:
+def _a_server_keys_turn() -> bool:
+    from core.security.surface import server_key_turn
+
+    return server_key_turn()
+
+
+def _widget_cannot_change(decides: bool = False) -> Optional[Dict[str, Any]]:
     """F155: approving, resuming, rejecting, pausing, cancelling, replanning or
     editing a mission is the owner's decision, never a public widget visitor's.
+    PRD-299 Wave 2: a server key holding missions:write changes a Mission
+    (mission_key_writes), and never decides its plan (``decides``: approve, reject).
     Refused before the run is looked up."""
-    from core.security.surface import keyed_turn
+    from core.security.surface import keyed_turn, widget_turn
 
-    if keyed_turn():
+    if widget_turn() or (decides and keyed_turn()):
         return {"success": False, "error": WIDGET_CANNOT_CHANGE}
     return None
 
@@ -484,12 +499,15 @@ def _ok(run: Any, verb: str) -> Dict[str, Any]:
 @says_the_mission_cards  # F241: each mission's card, by number
 async def approve_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Approve a mission plan and start execution (awaiting_approval → running)."""
-    refused = _widget_cannot_change()
+    refused = _widget_cannot_change(decides=True)
     if refused:
         return refused
     run, err = _resolve_run(db, workspace_id, params)
     if err:
         return err
+    held = a_person_approves(run, params)  # PRD-299 Wave 2: a plan a server key made waits for a person
+    if held:
+        return held
     # F036: under always-ask the approval is the owner's. A person driving the
     # chat approves through Auto (the executor attributes it to them); an agent
     # in a lane no person drives — a board ticket, a workflow — cannot give it.
@@ -526,7 +544,7 @@ async def approve_mission(db: Session, workspace_id: UUID, params: Dict[str, Any
 @says_the_mission_cards  # F241: each mission's card, by number
 async def reject_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Reject a mission plan (awaiting_approval → cancelled, F143: it never ran)."""
-    refused = _widget_cannot_change()
+    refused = _widget_cannot_change(decides=True)
     if refused:
         return refused
     run, err = _resolve_run(db, workspace_id, params)
@@ -553,6 +571,7 @@ async def reject_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": f"Failed to reject mission: {str(e)[:300]}"}
 
 
+@a_keys_mission_write(PAUSE)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
 @says_the_mission_cards  # F241: each mission's card, by number
 async def pause_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -576,6 +595,7 @@ async def pause_mission(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return {"success": False, "error": f"Failed to pause mission: {str(e)[:300]}"}
 
 
+@a_keys_mission_write(RESUME)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
 @says_the_mission_cards  # F241: each mission's card, by number
 async def resume_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -608,6 +628,7 @@ async def resume_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": f"Failed to resume mission: {str(e)[:300]}"}
 
 
+@a_keys_mission_write(CANCEL)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
 @takes_card_numbers(DECIDES)  # F241 (7b): a card's number is its mission
 @says_the_mission_cards  # F241: each mission's card, by number
 async def cancel_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -631,6 +652,7 @@ async def cancel_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": f"Failed to cancel mission: {str(e)[:300]}"}
 
 
+@a_keys_mission_write(REPLAN)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
 @says_the_mission_cards  # F241: each mission's card, by number
 async def replan_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -656,6 +678,7 @@ async def replan_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": f"Failed to replan mission: {str(e)[:300]}"}
 
 
+@a_keys_mission_write(UPDATE)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
 @takes_card_numbers(RUNS)  # F241 (7b): a card's number is its mission
 @says_the_mission_cards  # F241: each mission's card, by number
 @reads_the_plan_edits  # F261/F282 (8): edits land on real steps; "each step waits" is check_each_step

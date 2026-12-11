@@ -58,7 +58,7 @@ def reads_the_plan_edits(handler: Handler) -> Handler:
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         params = params or {}
-        if _a_visitors_turn():   # the handler refuses a widget visitor; nothing is read for one
+        if _a_visitors_turn():   # the handler refuses a widget visitor; nothing is read for one (PRD-299: a key's is read)
             return await handler(db, workspace_id, params)
         run = _run(db, workspace_id, params.get("mission_id"))
         if run is None:
@@ -157,9 +157,9 @@ def _by_its_index(edit: Dict[str, Any]) -> bool:
 
 
 def _a_visitors_turn() -> bool:
-    from core.security.surface import keyed_turn
+    from core.security.surface import widget_turn
 
-    return keyed_turn()
+    return widget_turn()
 
 
 def _step_named(said: Any, steps: List[Tuple[Any, Optional[str]]]) -> Any:
