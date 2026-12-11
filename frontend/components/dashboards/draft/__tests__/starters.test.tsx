@@ -1,0 +1,195 @@
+/**
+ * PRD-300 US-211, US-213 — the starting points a manager's first visit offers where the list would be. One with a
+ * document opens at once as a draft, without Auto, and is not marked as made by Auto when saved; one ready without a
+ * document hands its sentence to Auto; one not ready shows its line and the way to connect its app; with nothing
+ * connected, only the ones that need no app, then the line and Open Tools. A workspace with dashboards is offered
+ * none. Anyone who is not a manager has no box and no starting point. Mocks as the neighbouring tests.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+
+import type { DescribeFn } from './draft-fixtures'
+
+const api = vi.hoisted(() => ({
+  listDashboards: vi.fn(),
+  getDashboardStarters: vi.fn(),
+  getDashboardSources: vi.fn(),
+  draftDashboard: vi.fn(),
+  makeDashboard: vi.fn(),
+}))
+const workspaceState = vi.hoisted(() => ({
+  workspace: { id: 'ws-1', name: 'Acme', role: 'owner' as string, dashboards: true },
+}))
+const describeTurn = vi.hoisted(() => vi.fn<DescribeFn>())
+const router = vi.hoisted(() => ({ push: vi.fn() }))
+
+vi.mock('@/lib/api-client', () => ({ apiClient: api }))
+vi.mock('@/components/workspace-provider', () => ({
+  useWorkspace: () => workspaceState,
+  useWorkspaceOptional: () => workspaceState,
+}))
+vi.mock('next/navigation', () => ({ useRouter: () => router, usePathname: () => '/dashboards' }))
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
+vi.mock('@/components/shared/page-header', () => ({
+  PageHeader: ({ title, actions }: { title: string; actions?: ReactNode }) => (
+    <header>
+      <h1>{title}</h1>
+      {actions}
+    </header>
+  ),
+}))
+vi.mock('@/lib/dashboards/describe', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/dashboards/describe')>()),
+  describeDashboard: describeTurn,
+}))
+vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
+  const { StandInSurface } = await import('./draft-fixtures')
+  return { DashboardSurface: StandInSurface }
+})
+
+import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
+import { RECORD, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
+import { useDraftStore } from '@/lib/dashboards/draft-store'
+import {
+  CONNECT_AN_APP,
+  OPEN_TOOLS,
+  SAVE_DASHBOARD,
+  STARTERS_LINE,
+  START_FROM_CONNECTED,
+  START_FROM_THIS,
+  WHAT_TO_SEE,
+  appNotConnected,
+  connectApp,
+  fromApps,
+  starterClosed,
+} from '@/lib/dashboards/labels'
+import type { Starter } from '@/lib/dashboards/types'
+import { toolsAppPath } from '@/lib/tools/links'
+
+import { DashboardsHome } from '../../page/dashboards-home'
+import { useSavedOutcomeStore } from '../saved-outcome'
+import { FIGURE, draftAnswerOf, holdTurn, savedChange } from './draft-fixtures'
+
+const AGENTS: Starter = {
+  key: 'agents_week',
+  title: 'What the agents did this week',
+  described_as: 'Tasks finished, Deliverables, what waits for you, and spend.',
+  apps: [],
+  ready: true,
+  document: WORKED_DOCUMENT,
+}
+const SHOP: Starter = {
+  key: 'shop_week',
+  title: 'Shop this week',
+  described_as: 'Orders, sales and refunds this week, and what sold best.',
+  apps: [{ app: 'SHOP', label: 'Shop', connected: true }],
+  ready: true,
+  document: null,
+}
+const SUPPORT: Starter = {
+  key: 'support_queue',
+  title: 'Support queue',
+  described_as: 'Open tickets, the oldest first.',
+  apps: [{ app: 'SUPPORTDESK', label: 'Support desk', connected: false }],
+  ready: false,
+  document: null,
+}
+
+function renderPage() {
+  return renderWithQuery(<DashboardsHome />)
+}
+
+function card(title: string): HTMLElement {
+  const item = screen.getByRole('heading', { name: title }).closest('li')
+  if (item === null) throw new Error(`no card for ${title}`)
+  return item
+}
+
+beforeEach(() => {
+  api.listDashboards.mockResolvedValue([])
+  api.getDashboardStarters.mockResolvedValue([AGENTS, SHOP, SUPPORT])
+  api.getDashboardSources.mockResolvedValue({ apps: [{ app: 'SHOP', label: 'Shop', read_actions: 3 }] })
+  api.draftDashboard.mockResolvedValue(draftAnswerOf())
+})
+
+afterEach(() => {
+  cleanup()
+  for (const mock of Object.values(api)) mock.mockReset()
+  describeTurn.mockReset()
+  router.push.mockReset()
+  useDraftStore.getState().clear()
+  useSavedOutcomeStore.getState().clear()
+  workspaceState.workspace.role = 'owner'
+})
+
+describe('a manager’s first visit', () => {
+  it('offers the starting points where the list would be, with the line that nothing is saved until it is saved', async () => {
+    renderPage()
+    expect(await screen.findByRole('heading', { name: START_FROM_CONNECTED })).toBeInTheDocument()
+    expect(screen.getByText(STARTERS_LINE)).toBeInTheDocument()
+    expect(within(card(AGENTS.title)).getByText(fromApps([]))).toBeInTheDocument()
+    expect(within(card(SHOP.title)).getByText(fromApps(['Shop']))).toBeInTheDocument()
+  })
+
+  it('opens one with a document at once as a draft, without Auto, and saves it not marked as made by Auto', async () => {
+    api.makeDashboard.mockResolvedValue(savedChange('managers', false))
+    renderPage()
+    await screen.findByRole('heading', { name: AGENTS.title })
+    fireEvent.click(within(card(AGENTS.title)).getByRole('button', { name: START_FROM_THIS }))
+    expect(await screen.findByText(`figure ${FIGURE}`)).toBeInTheDocument()
+    expect(describeTurn).not.toHaveBeenCalled()
+    expect(api.draftDashboard).toHaveBeenCalledWith(WORKED_DOCUMENT, undefined)
+    fireEvent.click(screen.getByRole('button', { name: SAVE_DASHBOARD }))
+    await waitFor(() => expect(api.makeDashboard).toHaveBeenCalled())
+    expect(api.makeDashboard.mock.calls[0][0]).toMatchObject({ title: AGENTS.title, described_as: AGENTS.described_as, made_by_auto: false })
+  })
+
+  it('hands a ready one without a document to Auto as its sentence', async () => {
+    const turn = holdTurn(describeTurn)
+    renderPage()
+    await screen.findByRole('heading', { name: SHOP.title })
+    fireEvent.click(within(card(SHOP.title)).getByRole('button', { name: START_FROM_THIS }))
+    expect(turn.requests()).toEqual([{ sentence: SHOP.described_as, chatId: null }])
+    expect(screen.getByLabelText(WHAT_TO_SEE)).toHaveValue(SHOP.described_as)
+  })
+
+  it('shows one that is not ready with its line and the way to connect its app, and no way to start it', async () => {
+    renderPage()
+    await screen.findByRole('heading', { name: SUPPORT.title })
+    const closed = card(SUPPORT.title)
+    expect(closed).toHaveTextContent(starterClosed(SUPPORT.title, ['Support desk']))
+    expect(closed).toHaveTextContent(appNotConnected('Support desk'))
+    expect(within(closed).getByRole('link', { name: connectApp('Support desk') })).toHaveAttribute('href', toolsAppPath('SUPPORTDESK'))
+    expect(within(closed).queryByRole('button', { name: START_FROM_THIS })).toBeNull()
+  })
+
+  it('with nothing connected offers only the ones that need no app, then the line and Open Tools', async () => {
+    api.getDashboardSources.mockResolvedValue({ apps: [] })
+    renderPage()
+    expect(await screen.findByText(`${CONNECT_AN_APP}.`)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: AGENTS.title })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: SHOP.title })).toBeNull()
+    expect(screen.queryByRole('heading', { name: SUPPORT.title })).toBeNull()
+    expect(within(screen.getByTestId('connect-an-app')).getByRole('link', { name: OPEN_TOOLS })).toHaveAttribute('href', '/tools')
+  })
+})
+
+describe('who is offered them', () => {
+  it('offers none to a workspace that has dashboards: the list is there instead', async () => {
+    api.listDashboards.mockResolvedValue([{ ...RECORD, shown: true, waiting: false, can_approve: false }])
+    renderPage()
+    expect(await screen.findByRole('heading', { name: RECORD.title })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: START_FROM_CONNECTED })).toBeNull()
+  })
+
+  it('gives anyone who is not a manager no box and no starting point, and asks the server for neither', async () => {
+    workspaceState.workspace.role = 'member'
+    renderPage()
+    await waitFor(() => expect(api.listDashboards).toHaveBeenCalled())
+    expect(screen.queryByLabelText(WHAT_TO_SEE)).toBeNull()
+    expect(screen.queryByRole('heading', { name: START_FROM_CONNECTED })).toBeNull()
+    expect(api.getDashboardStarters).not.toHaveBeenCalled()
+    expect(api.getDashboardSources).not.toHaveBeenCalled()
+  })
+})

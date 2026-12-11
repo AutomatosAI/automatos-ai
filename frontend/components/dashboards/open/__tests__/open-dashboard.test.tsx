@@ -2,7 +2,7 @@
  * PRD-300 US-212 — a dashboard, open. A manager gets the bar with its words and controls: who can see it (saved at
  * once, the cache following, the outcome said), Refresh (asked once, then not pressable for the seconds the server
  * allows, the tiles saying "Refreshing"), and Delete after its confirmation, back to the list with its cache
- * corrected. Anyone else gets the words and no control. A tile's menu holds "How this is made" (and, for a manager,
+ * corrected, and the box for changing it by saying. Anyone else gets the words and no control, and no box. A tile's menu holds "How this is made" (and, for a manager,
  * "Change", which opens the panel for changing it by saying: tested beside the draft screens), which opens the
  * sheet for that tile. An id the server answers 404 for is the app's not-found. `apiClient` and the workspace are
  * mocked as the neighbouring tests do; Tiles' surface is a stand-in that draws one tile's real menu.
@@ -65,6 +65,7 @@ import {
   REMOVE,
   SAVED_MANAGERS_ONLY,
   SAVE_WHO_CAN_SEE,
+  WHAT_SHOULD_CHANGE,
   WHO_CAN_SEE,
   dashboardDeleted,
   deleteTitle,
@@ -128,6 +129,7 @@ describe('a dashboard, open, for a manager', () => {
     expect(within(bar()).getByText(DESCRIBED_AS)).toBeInTheDocument()
     expect(within(bar()).getByText(RECORD.described_as ?? '')).toBeInTheDocument()
     expect(screen.getByTestId('surface-refreshing')).toHaveTextContent('at rest')
+    expect(screen.getByLabelText(WHAT_SHOULD_CHANGE)).toBeInTheDocument()
   })
 
   it('gives a tile’s menu How this is made and Change, and How this is made opens the sheet for that tile', async () => {
@@ -236,6 +238,7 @@ describe('a dashboard, open, for anyone else', () => {
     expect(within(bar()).getByTestId('bar-refreshed')).toHaveTextContent(/^Refreshed /)
     expect(within(bar()).getByText(RECORD.described_as ?? '')).toBeInTheDocument()
     expect(within(bar()).queryAllByRole('button')).toHaveLength(0)
+    expect(screen.queryByLabelText(WHAT_SHOULD_CHANGE)).toBeNull()
     const menu = await openMenu(tileMenu(TILE_LABEL))
     expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE])
   })
