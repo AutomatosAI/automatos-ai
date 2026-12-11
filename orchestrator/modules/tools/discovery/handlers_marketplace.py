@@ -278,6 +278,17 @@ async def list_workspace_skills(db: Session, workspace_id: UUID, params: Dict[st
     }
 
 
+PLUGIN_ID_REFUSED = "plugin_id must be a UUID"
+
+
+def _as_uuid(raw: Any) -> Optional[UUID]:
+    """``raw`` as a UUID, or None when it is not one."""
+    try:
+        return UUID(str(raw))
+    except ValueError:
+        return None
+
+
 async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace plugin for this workspace."""
     from core.models.marketplace_plugins import (
@@ -293,8 +304,10 @@ async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]
     # Resolve plugin
     query = db.query(MarketplacePlugin)
     if plugin_id:
-        from uuid import UUID as _UUID
-        query = query.filter(MarketplacePlugin.id == _UUID(str(plugin_id)))
+        plugin_uuid = _as_uuid(plugin_id)
+        if plugin_uuid is None:
+            return {"success": False, "error": PLUGIN_ID_REFUSED}
+        query = query.filter(MarketplacePlugin.id == plugin_uuid)
     else:
         query = query.filter(MarketplacePlugin.slug == plugin_slug)
 
@@ -423,9 +436,30 @@ async def uninstall_plugin(db: Session, workspace_id: UUID, params: Dict[str, An
     }
 
 
+def _first_by_name(query: Any) -> Any:
+    """The first skill of ``query`` by name, then id: the same one on every call."""
+    from core.models.core import Skill
+
+    return next(iter(query.order_by(Skill.name, Skill.id).limit(1).all()), None)
+
+
+def _marketplace_skill(db: Session, skill_id: Any, skill_name: Any) -> Any:
+    """The Marketplace skill a call names: by id; else by its exact name; else the
+    first whose name holds the words as written, by name then id."""
+    from core.models.core import Skill
+
+    query = db.query(Skill).filter(Skill.workspace_id.is_(None))
+    if skill_id:
+        return query.filter(Skill.id == skill_id).first()
+    name = str(skill_name)
+    exact = _first_by_name(query.filter(Skill.name == name))
+    if exact is not None:
+        return exact
+    return _first_by_name(query.filter(Skill.name.ilike(_contains(name), escape=LIKE_ESCAPE)))
+
+
 async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace skill for this workspace."""
-    from core.models.core import Skill
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
 
     skill_id = params.get("skill_id")
@@ -434,14 +468,7 @@ async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any])
     if not skill_id and not skill_name:
         return {"success": False, "error": "Provide skill_id or skill_name"}
 
-    # Resolve skill
-    query = db.query(Skill).filter(Skill.workspace_id.is_(None))
-    if skill_id:
-        query = query.filter(Skill.id == skill_id)
-    else:
-        query = query.filter(Skill.name.ilike(_contains(str(skill_name)), escape=LIKE_ESCAPE))
-
-    skill = query.first()
+    skill = _marketplace_skill(db, skill_id, skill_name)
     if not skill:
         from modules.tools.discovery.not_found_candidates import find_candidates, not_found_error
 
