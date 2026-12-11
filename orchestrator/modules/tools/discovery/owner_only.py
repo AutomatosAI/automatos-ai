@@ -67,6 +67,9 @@ OWNER_ONLY_ACTIONS = frozenset({
     "platform_disconnect_app",
     # PRD-299 Wave 4: a Socials plan that starts posting on its timers, one resumed or ended, and a research run.
     "platform_create_social_plan", "platform_set_social_plan_status", "platform_run_social_plan_research",
+    # PRD-299 Wave 4: the onboarding build (a Mission, beside platform_create_mission) and a blog post's status
+    # (live, taken down or archived, beside platform_publish_blog_post).
+    "platform_plan_intake_build", "platform_set_blog_post_status",
 })
 CARD_MOVES = frozenset({"platform_update_task_status", "platform_update_task"})
 # An update is owner-only only when it sets the playbook's timer (P256-FIX-RVW-14).
@@ -136,6 +139,8 @@ VERBS = {
     "platform_create_social_plan": "create a Socials plan that makes draft posts on its days",
     "platform_set_social_plan_status": "pause, resume or end a Socials plan",
     "platform_run_social_plan_research": "research a Socials plan now",
+    "platform_plan_intake_build": "launch the onboarding build from a business profile",
+    "platform_set_blog_post_status": "change a blog post's status",
 }
 SEND_VERB = "send, publish or order through"  # P256-FIX-RVW-3: an order asks too
 # P256-FIX-N17-11 (F443, night 16 #2705): a blog call that saves a draft says so, never "publish".

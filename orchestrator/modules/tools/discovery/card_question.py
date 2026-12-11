@@ -35,6 +35,7 @@ from typing import Any, Callable, Dict, List
 
 from modules.tools.discovery import card_question_agents as agents
 from modules.tools.discovery import card_question_apps as apps
+from modules.tools.discovery import card_question_intake_blog as intake_blog
 from modules.tools.discovery import card_question_plans as plans
 from modules.tools.discovery import card_question_publish as publish
 from modules.tools.discovery import card_question_playbooks as playbooks
@@ -173,6 +174,9 @@ READERS: Dict[str, Lines] = {
     "platform_create_social_plan": social_plans.plan_lines,
     "platform_set_social_plan_status": social_plans.plan_lines,
     "platform_run_social_plan_research": social_plans.plan_lines,
+    # PRD-299 Wave 4: the onboarding build (its profile) and a blog post's status (its title, from and to).
+    "platform_plan_intake_build": intake_blog.plan_build_lines,
+    "platform_set_blog_post_status": intake_blog.post_status_lines,
 }
 
 
