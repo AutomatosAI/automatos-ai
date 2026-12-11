@@ -5,10 +5,10 @@
 * Its own copy of the conversion equals the application's: ``from_page_v1`` on PRD-288's pages and on values off
   v1's form, ``module_surface_id`` on several module and page ids, and the constants it writes.
 * ``form_of`` sorts a document: the old format is converted, one with ``createSurface`` is already A2UI, anything
-  else is left.
+  else is left, an old-format document with a key the old format never took too.
 * On Postgres, in a transaction rolled back at the end: an old-format row of a module's page becomes exactly the
-  converter's output with the page's surface id; an A2UI row, a dashboard's row (even one that says the old format)
-  and a row of neither form keep their document byte for byte; every ``default_digest`` and status is unchanged; the
+  converter's output with the page's surface id; an A2UI row, a dashboard's row (even one that says the old format),
+  a row of neither form and an old-format row with a key beyond the old format's keep their document byte for byte; every ``default_digest`` and status is unchanged; the
   log line counts them; a second run changes nothing; nothing is deleted. A database with no ``page_documents``
   table is left alone.
 """
@@ -39,7 +39,10 @@ REVISION, PARENT = "prd300_w2_module_pages_a2ui_20261211", "prd300_w2_feed_tried
 MIGRATION = ORCH / "alembic" / "versions" / f"{REVISION}.py"
 DDL = re.compile(r"\b(CREATE|ALTER|DROP|TRUNCATE|DELETE FROM|INSERT INTO)\b", re.IGNORECASE)
 MODULE_ID = "acme.night-shift"
-DIGESTS = {"old": "a" * 64, "a2ui": "b" * 64, "dashboard": "c" * 64, "neither": "d" * 64, "text": "e" * 64}
+DIGESTS = {"old": "a" * 64, "a2ui": "b" * 64, "dashboard": "c" * 64, "neither": "d" * 64, "text": "e" * 64,
+           "more": "9" * 64}
+# An old-format document with a key the old format's check never took: rewriting it would lose that key.
+ONE_KEY_MORE = {"format": "automatos-page/v1", "components": [], "note": "kept by hand"}
 
 
 def _module():
@@ -97,6 +100,12 @@ def _v1_pages() -> List[Dict[str, Any]]:
         {"format": "automatos-page/v1", "components": "not a list"},
         {"format": "automatos-page/v1", "components": [7, None, {"id": 3, "children": "x"}]},
         {"format": "automatos-page/v1"},
+        {"format": "automatos-page/v1", "locked": False, "components": []},
+        {"format": "automatos-page/v1", "locked": False, "components": [
+            {"id": "the-new-big-list", "component": "Stack", "children": ["go-to-the-other-page"],
+             "shade": {"not-an-id": ["a-b", 1]}},
+            {"id": "go-to-the-other-page", "component": "Button", "label": "Go", "open": "other-page-2",
+             "unknown": True}]},
     ]
 
 
@@ -128,7 +137,8 @@ def test_each_document_is_sorted_by_its_form():
     module = _module()
     assert module.form_of(v1.example_page()) == module.CONVERTED
     assert module.form_of(w2.example_page()) == module.ALREADY
-    for neither in ({"components": []}, {"format": "automatos-page/v2"}, [], "text", None, 7):
+    for neither in ({"components": []}, {"format": "automatos-page/v2"}, [], "text", None, 7, ONE_KEY_MORE,
+                    {**w2.example_page(), "format": "automatos-page/v1"}):
         assert module.form_of(neither) == module.LEFT, neither
 
 
@@ -168,6 +178,7 @@ def rows(db_session, seed_workspace):
                              DIGESTS["dashboard"]),
         "neither": _insert(db_session, ws, "module", MODULE_ID, "other", {"components": []}, DIGESTS["neither"]),
         "text": _insert(db_session, ws, "module", MODULE_ID, "words", "only words", DIGESTS["text"]),
+        "more": _insert(db_session, ws, "module", MODULE_ID, "more", ONE_KEY_MORE, DIGESTS["more"]),
     }
     db_session.flush()
     return SimpleNamespace(ids=made, old=old, before={name: _row(db_session, row_id) for name, row_id in made.items()})
@@ -182,7 +193,7 @@ def test_an_old_row_becomes_the_converter_s_output_and_every_other_row_is_left(d
     expected = from_page_v1(rows.old, surface_id=module_surface_id(MODULE_ID, "new-incident"))
     assert json.loads(after["old"][0]) == expected
     assert after["old"][1:] == rows.before["old"][1:]
-    for name in ("a2ui", "dashboard", "neither", "text"):
+    for name in ("a2ui", "dashboard", "neither", "text", "more"):
         assert after[name] == rows.before[name], name
     assert {name: row[1] for name, row in after.items()} == DIGESTS
     assert any("[prd300_w2_module_pages_a2ui]" in message and "converted to A2UI" in message

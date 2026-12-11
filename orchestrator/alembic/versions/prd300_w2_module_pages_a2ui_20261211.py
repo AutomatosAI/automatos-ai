@@ -5,9 +5,11 @@ message on core's catalogue. The versions workspaces saved before this release a
 old format, ``automatos-page/v1``. This revision rewrites ``page_documents.document`` of those rows, and nothing else:
 
 * only a row of a module's page (``owner_kind`` ``module``): a dashboard's rows are never read or written;
-* only a row whose document is in the old format: it says ``"format": "automatos-page/v1"``. A document that has
-  ``createSurface`` is already A2UI and is skipped, so a second run changes nothing. A document that is neither is
-  left exactly as it is and counted in the log line: the page's read shows the module's default and says why;
+* only a row whose document is in the old format: it says ``"format": "automatos-page/v1"`` and holds no key but
+  ``format``, ``components`` and ``locked`` (the old format's own check took no other, so a key beyond them is a row
+  someone wrote by hand, and rewriting it would lose that key). A document that has ``createSurface`` is already
+  A2UI and is skipped, so a second run changes nothing. Any other document is left exactly as it is and counted in
+  the log line: the page's read converts or refuses it as the application does;
 * only the ``document`` column: ``default_digest``, the status and every other column keep their values, so a
   version is not called out of date because of this move.
 
@@ -74,6 +76,7 @@ ACTION_KEY, PAGE_KEY, FIELD_KEY = "action", "page", "field"
 V1_FORMAT_KEY, V1_FORMAT = "format", "automatos-page/v1"
 V1_COMPONENTS_KEY, V1_LOCKED_KEY = "components", "locked"
 V1_ACTION_KEY, V1_OPEN_KEY = "action", "open"
+V1_KEYS = frozenset((V1_FORMAT_KEY, V1_COMPONENTS_KEY, V1_LOCKED_KEY))
 OPEN_EVENTS = {"room": OPEN_ROOM, "ticket": OPEN_TICKET}
 BUTTON = "Button"
 HYPHEN, UNDERSCORE = "-", "_"
@@ -152,10 +155,10 @@ def _copied(value: Any) -> Any:
 
 
 def form_of(document: Any) -> str:
-    """``CONVERTED`` for a document in the old format (it will be), ``ALREADY`` for one that has ``createSurface``,
-    ``LEFT`` for anything else."""
+    """``CONVERTED`` for a document in the old format with only its keys (it will be), ``ALREADY`` for one that has
+    ``createSurface``, ``LEFT`` for anything else, an old-format document with a key beyond ``V1_KEYS`` too."""
     if isinstance(document, Mapping) and document.get(V1_FORMAT_KEY) == V1_FORMAT:
-        return CONVERTED
+        return CONVERTED if set(document) <= V1_KEYS else LEFT
     if isinstance(document, Mapping) and CREATE_KEY in document:
         return ALREADY
     return LEFT
