@@ -485,10 +485,19 @@ def _widget_team_access() -> list:
     return [lock] if lock else []
 
 
+TEAM_UNREAD = ("The documents this conversation may read could not be checked just now, so nothing was read. "
+               "Try again later.")
+
+
+class TeamUnread(RuntimeError):
+    """The calling agent's team could not be looked up, so a read refuses rather than read every team's documents."""
+
+
 def _resolve_agent_team(db: Session, agent_id: Any) -> Optional[str]:
     """The team that scopes this call's retrieval: a widget key's team lock on
     a widget turn, else the agent's team (core.team_access.retrieval_team).
-    None when neither is known."""
+    None when neither is known. Raises ``TeamUnread`` (logged) when the agent's
+    team cannot be looked up: a read then fails closed."""
     from core.team_access import retrieval_team
 
     if not agent_id:
@@ -498,8 +507,9 @@ def _resolve_agent_team(db: Session, agent_id: Any) -> Optional[str]:
 
         row = db.query(Agent).filter(Agent.id == int(agent_id)).first()
         return retrieval_team(getattr(row, "team", None) if row else None)
-    except Exception:
-        return retrieval_team(None)
+    except Exception as exc:
+        logger.exception("[documents] the team of agent %s could not be looked up", agent_id)
+        raise TeamUnread(TEAM_UNREAD) from exc
 
 
 @reads_exactly_the_named_document  # F327 (night 9b): exactly the document asked for, never another
@@ -525,7 +535,10 @@ async def read_document(db: Session, workspace_id: UUID, params: Dict[str, Any])
         page = 0
 
     # S1 scope: workspace always enforced; team enforced when the agent has one.
-    team = _resolve_agent_team(db, params.get("_agent_id"))
+    try:
+        team = _resolve_agent_team(db, params.get("_agent_id"))
+    except TeamUnread as exc:
+        return {"success": False, "error": str(exc)}
     filters = build_retrieval_filters(workspace_id=str(workspace_id), team=team)
     if str(document_id) not in allowed_document_ids(db, [document_id], filters):
         return {"success": False, "error": "Document not found or not accessible"}
@@ -643,7 +656,10 @@ async def search_documents(db: Session, workspace_id: UUID, params: Dict[str, An
 
     # Same security boundary as grep_documents: the agent's own team wins,
     # an explicit team can only narrow within it.
-    team = effective_team(_resolve_agent_team(db, params.get("_agent_id")), params.get("team"))
+    try:
+        team = effective_team(_resolve_agent_team(db, params.get("_agent_id")), params.get("team"))
+    except TeamUnread as exc:
+        return {"success": False, "error": str(exc)}
 
     try:
         rag = RAGService()
@@ -725,8 +741,10 @@ async def grep_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
     except (TypeError, ValueError):
         limit = 20
 
-    agent_team = _resolve_agent_team(db, params.get("_agent_id"))
-    team = effective_team(agent_team, params.get("team"))
+    try:
+        team = effective_team(_resolve_agent_team(db, params.get("_agent_id")), params.get("team"))
+    except TeamUnread as exc:
+        return {"success": False, "error": str(exc)}
     filters = build_retrieval_filters(workspace_id=str(workspace_id), team=team)
 
     # 1. resolve accessible documents (workspace + team) — no join ambiguity.
