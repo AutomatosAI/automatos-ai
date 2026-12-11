@@ -1,6 +1,6 @@
 # PRD-299: Automatos over MCP — a server key drives a workspace from an outside AI client
 
-**Status:** Accepted, 10 Dec 2026. Wave 1 is built: the floor a server key's turn runs on (§5.4), the route (`POST /api/v1/mcp`, off by default), the reads of seven categories (24 actions, §5.4) and the two lists (§5.7). Wave 2's writes, approvals and chat are built (31 writes in six of those categories, §5.4; the approvals a key's call waits on, §5.5; `chat_with_agent`, §5.6); its key screen (§5.8) is a pull request of its own. No real client has connected (§10). Waves 3 to 5 are not started. Decisions D1 to D3 (§8) are the owner's, of 10 Dec 2026. D4 to D14 each carry a recommendation, and the recommendation stands unless the owner changes it.
+**Status:** Accepted, 10 Dec 2026. Wave 1 is built: the floor a server key's turn runs on (§5.4), the route (`POST /api/v1/mcp`, off by default), the reads of seven categories (24 actions, §5.4) and the two lists (§5.7). Wave 2's writes, approvals and chat are built (31 writes in six of those categories, §5.4; the approvals a key's call waits on, §5.5; `chat_with_agent`, §5.6); and so is its key screen (§5.8). No real client has connected (§10). Waves 3 to 5 are not started. Decisions D1 to D3 (§8) are the owner's, of 10 Dec 2026. D4 to D14 each carry a recommendation, and the recommendation stands unless the owner changes it.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ 9e2a4ed4f`, read on 10 Dec 2026. 299 is the next free number: 298 is held by open pull request #1853, and no open pull request, remote branch or worktree holds 299.
 **Labels:** **[T]** read in code at `9e2a4ed4f`; **[I]** intended, to be confirmed during build; **[?]** open for decision. Lines marked "corrected" were read again at `main @ 002c0dca1` while wave 1 was built, on 10 Dec 2026.
@@ -284,6 +284,16 @@ The key screen gains "Connect an AI client":
 
 The screen's scope list comes from the API rather than from a file of its own, so the two cannot drift.
 
+As built:
+
+- **One route answers what the screen offers.** `GET /api/api-keys/scopes` (`services/key_scope_choices.py`), called by whoever may list the keys; a server key is refused there as it is on the key list. It is built on every call from the lists that decide what a key may do: the scopes core gives a key (`VALID_PERMISSIONS`) grouped by category, each with its words (`core/auth/scope_descriptions.py`); under each scope the actions it opens over MCP, which are exactly `OFFERED_BY_SCOPE[scope]`, each with the first sentence of its description, its level (read, write or destructive) and whether it waits for a person on a key's call; the route's own tools the scope opens; the two choices; and whether this install's MCP route is on, and its path. It names no key and no workspace: every caller of an install is answered the same.
+- **Three scopes are not offered.** `records:read` and `records:write` reach only the records of the module a key was minted for, and `blog` is checked nowhere for a key. A test holds that every scope core gives a key has its words or is one of the three.
+- **The two choices.** "Read everything" is `mcp:connect`, every read scope that opens something over MCP, and `approvals:read`. "Read and write" adds every write scope that opens an action, a Playbook's run (`playbooks:execute`) and the chat turn (`agents:chat`). Both are worked out from the action list, so a category that opens later joins them with no change to the screen.
+- **The create form** (Settings, API keys: `frontend/components/settings/sections/api-keys/`). Ticking "Connect an AI client" gives the key `mcp:connect` and shows the scopes by category. Each scope says how many actions it opens; the list opens on request, and an action that waits for a person or cannot be undone says so. When the install's route is off, one sentence says an admin turns it on with `MCP_SERVER_ENABLED`, and the key can still be made.
+- **What the client is given.** Once a key with `mcp:connect` is made, beside its value (shown once, as before): the route's full address on this install, a block for a client set up with a JSON file, and one command for Claude Code. Both send the key as `Authorization: Bearer`. No client was run against them (§10).
+- **The module screen reads the same words.** A module's switch-on dialog names the scopes its key will hold from the same route's answer, so one scope reads the same on both screens.
+- The route is in the route manifest, and the route list of §5.7 gives it the reason `keys-and-secrets`.
+
 ### 5.9 Settings
 
 | Setting | Default | What it does |
@@ -330,8 +340,8 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
 - **US-203 · S.** As an owner, my client chats with a lean agent.
   - [x] `chat_with_agent` keeps every rule of the keyed chat turn. Auto is refused. `orchestrator/tests/test_prd299_w2_key_chats_with_an_agent.py`.
 - **US-204 · M.** As an owner, I set this up from the key screen.
-  - [ ] I make the key, choose scopes by category and copy what the client needs.
-  - [ ] The screen shows which actions the key is offered.
+  - [x] I make the key, choose scopes by category and copy what the client needs. `frontend/components/settings/sections/api-keys/__tests__/api-key-connect-client.test.tsx`, with `api-key-server-scopes.test.tsx` for the scopes a server key is offered.
+  - [x] The screen shows which actions the key is offered. The route behind it: `orchestrator/tests/test_prd299_w2_key_scopes_route.py`.
 
 ### Wave 3 — Every category
 
@@ -414,6 +424,7 @@ Each wave is one or two pull requests, and each can ship alone behind the settin
 - **Two request headers are not read.** The route checks neither `Origin` nor the request's `MCP-Protocol-Version`. It takes a bearer key and no cookie, so a browser page cannot call it as someone else; a client that sends a version the wire does not speak is answered in the newest.
 - **A handler's own error text reaches the key.** A failed action answers with the sentence its handler wrote for an agent. The route's own failures are fixed sentences; the handlers' were not each read for what they name.
 - **Wave 2 has not been seen with a real client or a real model.** Its tests drive the route with real keys and stand in for the planner, the chat model and the stores CI has none of. No key has filed a ticket, started a run or waited on an approval against a running install.
+- **The key screen has not been seen in a browser.** Its tests draw the form and read what it sends. Nobody has made a key on it against a running install, and the two blocks it gives a client were not run with one.
 - **The planner of a Mission a key started reads what it reads for any Mission [?].** It plans from the key's goal and steps, the roster, the documents retrieved on the goal, what memory keeps of earlier Missions, the Knowledge Graph and the field digest, with no key's read limits, and it runs when the Mission is made. A key holding `missions:write` and `missions:read` reads that plan before a person approves it. It follows from the later-work rule above; whether a key-started Mission should be planned from less is the owner's to decide.
 - **A watch's automatic replan** of a Mission a key started still decides approval by the workspace's policy (`services/watch_actions.py`). It was not changed.
 - **Limits on what a key starts.** A Mission has no default cost limit, and nothing bounds how many Missions or tickets one key may have open beyond its requests a minute, the workspace's writes a minute and the check for the same goal already waiting.

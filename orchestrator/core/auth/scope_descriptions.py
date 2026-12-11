@@ -102,7 +102,9 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
     MISSIONS_WRITE: ScopeWords(
         "Missions: Write", "Start, change, pause, resume, replan and cancel Missions.", True),
     APPROVALS_READ: ScopeWords(
-        "Approvals: Read", "List the workspace's approvals and read one. It decides none.", False),
+        "Approvals: Read",
+        "List the workspace's approvals and read one's state; what was asked only when this key asked. It decides none.",
+        False),
 })
 
 
