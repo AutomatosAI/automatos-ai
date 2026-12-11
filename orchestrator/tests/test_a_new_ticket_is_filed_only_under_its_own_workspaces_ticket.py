@@ -4,7 +4,8 @@ The board's create (``POST /api/v1/tasks``) and Auto's filing (``platform_create
 stored ``parent_task_id`` as sent. It is now checked beside the assignee: a whole number
 naming a ticket of the same workspace. Anything else is refused before anything is
 filed (a 422 on the board, a plain refusal to Auto), and a ticket of another workspace
-answers exactly as one that does not exist.
+answers exactly as one that does not exist. A filing refused for its parent is not counted
+against a room turn's filing limit.
 
 The board, its workspace and its helpers are the F276 tests' (a new card answers with
 its number).
@@ -12,12 +13,14 @@ its number).
 from __future__ import annotations
 
 import asyncio
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
 
 from api.board_task_create import NO_SUCH_PARENT, PARENT_ID_REFUSAL
+from config import config
+from core.security.room_turn import RoomTurn, room_turn
 from tests.test_f276_a_new_card_answers_with_its_number import _create, _listed, board  # noqa: F401 (fixtures)
 
 NOT_A_TICKET = 2**31 - 2
@@ -67,13 +70,13 @@ def test_the_board_refuses_a_parent_that_is_not_a_whole_number(board, parent):  
     assert _listed(board) == {}
 
 
-def _auto_files(board, parent):  # noqa: F811
+def _auto_files(board, parent, **server):  # noqa: F811
     from modules.tools.discovery.handlers_board_task_review import create_board_task
     from services.ticket_numbers import TicketId
 
     return asyncio.run(create_board_task(board.db, board.ws, {
         "title": "Send the welcome pack", "description": "Beans, brew guide, price list.",
-        "parent_task_id": TicketId(parent)}))
+        "parent_task_id": TicketId(parent), **server}))
 
 
 def test_auto_files_a_ticket_under_one_of_its_own(board):  # noqa: F811
@@ -92,4 +95,17 @@ def test_auto_is_refused_another_workspaces_ticket_as_one_that_does_not_exist(bo
     missing = _auto_files(board, NOT_A_TICKET)
 
     assert foreign == missing == {"success": False, "error": NO_SUCH_PARENT}
+    assert _listed(board) == {}
+
+
+def test_a_room_filing_refused_for_its_parent_is_not_counted_against_the_turns_limit(
+        board, seed_workspace, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(config, "ROOM_TICKETS_PER_TURN", 1)
+    foreign, turn = _elsewhere(board, seed_workspace), f"t-{uuid4().hex}"
+    mark = RoomTurn(room_id=str(uuid4()), workspace_id=str(board.ws), asker_id=11, agent_id=42)
+
+    with room_turn(mark):
+        answers = [_auto_files(board, foreign, _turn_id=turn) for _ in range(2)]
+
+    assert answers == [{"success": False, "error": NO_SUCH_PARENT}] * 2
     assert _listed(board) == {}

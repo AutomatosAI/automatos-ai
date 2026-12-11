@@ -219,8 +219,8 @@ def _stage_dispatch_consent(db: Session, workspace_id: UUID, task: Any, params: 
 @auto_approves_only_what_it_runs  # auto_approve runs only publish_blog; others wait for the owner
 @takes_the_agent_id("assigned_agent_name")  # FX-012: agent_id beside the name; an id wins
 @says_what_it_cannot_call  # F430: a CLI agent's card names what its sessions cannot call
+@files_under_its_own_ticket  # a parent ticket is one of this workspace's, or the filing is refused (and not counted)
 @filed_within_the_turns_limit  # PRD-289 §5.3: a room's turn files at most ROOM_TICKETS_PER_TURN tickets
-@files_under_its_own_ticket  # a parent ticket is one of this workspace's, or the filing is refused
 async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create a board task (called by agents via platform_create_task). Its pieces are in
     ``board_task_filing``; an assigned card's consent commits with the card itself."""
