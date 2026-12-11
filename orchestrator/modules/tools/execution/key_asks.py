@@ -68,7 +68,9 @@ def a_key_must_ask(action_def: Any) -> bool:
 def opens_on_this_call(db: Any, workspace_id: Any, action: str, params: Any, caller_context: Any) -> bool:
     """Whether the gate may consult a yes for this call: always off a key's turn; on a key's turn only on
     the resume of the grant a person approved for exactly this call (``click_resume.on_the_click``)."""
-    if asking_key() is None:
+    from core.security.surface import server_key_turn
+
+    if not server_key_turn():
         return True
     from modules.tools.discovery.click_resume import on_the_click
 
@@ -77,7 +79,9 @@ def opens_on_this_call(db: Any, workspace_id: Any, action: str, params: Any, cal
 
 def a_keys_call() -> bool:
     """Whether the call is a server key's: its yes is single-use."""
-    return asking_key() is not None
+    from core.security.surface import server_key_turn
+
+    return server_key_turn()
 
 
 def the_asking_key(db: Any, workspace_id: Any) -> Optional[KeyAsker]:
