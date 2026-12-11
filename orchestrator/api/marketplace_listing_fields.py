@@ -14,18 +14,18 @@ from sqlalchemy.orm import Session
 
 from core.models.core import User as UserModel
 
-# A name that is, as a whole, an email address: one "@" with no space on either side.
-# A display name such as "Ana @ Studio" is not one, and is shown.
-EMAIL_ADDRESS = re.compile(r"[^@\s]+@[^@\s]+")
+# An email address inside a name: an "@" with text on both sides and no space beside it, alone or within
+# brackets ("Ana <ana@example.com>"). A display name such as "Ana @ Studio" holds none, and is shown.
+EMAIL_ADDRESS = re.compile(r"[^@\s<>]+@[^@\s<>]+")
 # The keys of ``schedule_config`` that start a Playbook from outside: its
 # trigger address and the secret that signs a call to it.
 TRIGGER_ADDRESS_KEYS = ("webhook_id", "webhook_secret")
 
 
 def _shown_name(name: Optional[str]) -> Optional[str]:
-    """*name* if it reads as a display name; None when empty or an email address."""
+    """*name* if it reads as a display name; None when empty or when it holds an email address."""
     text = (name or "").strip()
-    if not text or EMAIL_ADDRESS.fullmatch(text):
+    if not text or EMAIL_ADDRESS.search(text):
         return None
     return text
 

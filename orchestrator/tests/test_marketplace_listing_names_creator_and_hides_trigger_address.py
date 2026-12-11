@@ -139,3 +139,5 @@ def test_a_display_name_with_an_at_sign_in_it_is_shown_and_an_address_is_not():
 
     assert creator_display_name(None, None, fallback="Ana @ Studio") == "Ana @ Studio"   # before: dropped
     assert creator_display_name(None, None, fallback=" ana.silva@example.com ") is None
+    for holds_an_address in ("Ana <ana.silva@example.com>", "Ana ana.silva@example.com", "ana@example.com (Ana)"):
+        assert creator_display_name(None, None, fallback=holds_an_address) is None
