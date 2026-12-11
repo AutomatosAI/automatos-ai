@@ -17,7 +17,7 @@ from modules.tools.discovery.memory_off import (
     memory_off_answer,
     off_when_nothing_is_found,
 )
-from modules.tools.discovery.memory_owner import owned_by_the_driver
+from modules.tools.discovery.memory_owner import DRIVER, owned_by_the_driver
 from modules.tools.discovery.memory_source import defaults_the_source_type
 from modules.tools.discovery.memory_write import memory_metadata, memory_params_refusal, owner_turns, rule_answer
 from modules.tools.discovery.rule_replaces import retires_what_it_replaces
@@ -90,10 +90,37 @@ async def get_workspace_info(db: Session, workspace_id: UUID, params: Dict[str, 
     }
 
 
+async def _agent_stats(service: Any, ws_id: str, scanned_agents: List[Tuple[Any, str]],
+                       reader: Any) -> List[Dict[str, Any]]:
+    """Each scanned agent's count and first samples, of the memories ``reader`` may read."""
+    from services.memory_reader import readable_by_person
+
+    agent_tasks = [
+        service.get_all_memories(workspace_id=ws_id, agent_id=agent_id, limit=200)
+        for agent_id, _agent_name in scanned_agents
+    ]
+    agent_results = await asyncio.gather(*agent_tasks) if agent_tasks else []
+    agent_stats = []
+    for (agent_id, agent_name), agent_mems in zip(scanned_agents, agent_results):
+        readable = readable_by_person(agent_mems or [], reader)
+        if readable:
+            agent_stats.append({
+                "agent_id": agent_id,
+                "agent_name": agent_name,
+                "memory_count": len(readable),
+                "sample": [(m.get("memory") or m.get("content", ""))[:80] for m in readable[:3]],
+            })
+    return agent_stats
+
+
 @off_when_nothing_is_found("total_memories")  # no embedding provider: memory is off, not empty
 async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Get memory stats from Mem0 -- global + per-agent memories."""
+    """Get memory stats from Mem0 -- global + per-agent memories. PRD-206 Q7: the counts and the
+    samples hold only what the turn's person may read (``services.memory_reader``, the rule
+    ``GET /api/memory`` reads by): a memory private to another person is neither counted nor
+    sampled, and on a turn nobody drives no private memory is."""
     from modules.memory.unified_memory_service import get_unified_memory_service
+    from services.memory_reader import readable_by_person
 
     try:
         service = get_unified_memory_service()
@@ -101,9 +128,12 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
             return durable_memory_off_answer()
 
         ws_id = str(workspace_id)
+        reader = params.get(DRIVER)
 
         # Fetch global memories
-        global_memories = await service.get_all_memories(workspace_id=ws_id, limit=200)
+        global_memories = readable_by_person(
+            await service.get_all_memories(workspace_id=ws_id, limit=200) or [], reader,
+        )
 
         # Also check per-agent memories for workspace agents
         from core.models.core import Agent
@@ -116,20 +146,7 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
         agent_scan_limit = 10
         scanned_agents = agents[:agent_scan_limit]
         partial = len(agents) > agent_scan_limit
-        agent_stats = []
-        agent_tasks = [
-            service.get_all_memories(workspace_id=ws_id, agent_id=agent_id, limit=200)
-            for agent_id, _agent_name in scanned_agents
-        ]
-        agent_results = await asyncio.gather(*agent_tasks) if agent_tasks else []
-        for (agent_id, agent_name), agent_mems in zip(scanned_agents, agent_results):
-            if agent_mems:
-                agent_stats.append({
-                    "agent_id": agent_id,
-                    "agent_name": agent_name,
-                    "memory_count": len(agent_mems),
-                    "sample": [(m.get("memory") or m.get("content", ""))[:80] for m in agent_mems[:3]],
-                })
+        agent_stats = await _agent_stats(service, ws_id, scanned_agents, reader)
 
         global_count = len(global_memories) if global_memories else 0
         total_agent = sum(a["memory_count"] for a in agent_stats)

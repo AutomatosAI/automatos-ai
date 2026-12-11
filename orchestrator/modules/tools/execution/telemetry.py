@@ -409,6 +409,13 @@ def write_tool_gap(
                 pass
 
 
+def _on_a_visitors_turn() -> bool:
+    """Whether the current turn is a website widget visitor's. Imported here, not at module level."""
+    from core.security.surface import widget_turn
+
+    return widget_turn()
+
+
 def fire_tool_gap(
     *,
     query: Optional[str],
@@ -422,8 +429,11 @@ def fire_tool_gap(
 
     Same discipline as ``fire_telemetry``: schedules ``write_tool_gap`` on the
     running loop; owns its own session; silently skips off-loop. Never fails the
-    turn that recorded the gap.
+    turn that recorded the gap. A website widget visitor's turn writes no gap row; that is checked here, before
+    the write is scheduled, because the turn's mark is a context variable the write would not carry.
     """
+    if _on_a_visitors_turn():
+        return
     try:
         loop = asyncio.get_running_loop()
         loop.create_task(

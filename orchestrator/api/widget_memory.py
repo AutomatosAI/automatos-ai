@@ -26,11 +26,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
-from core.auth.clerk_person import clerk_person_row
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.scopes import MEMORY_READ, MEMORY_WRITE
@@ -39,8 +37,8 @@ from core.auth.server_key_gate import (
 )
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from core.security.memory_audience import audience_of
-from modules.memory.injection_filter import WRITTEN_BY_KEY, visible_to_viewer, without_server_keys
+from modules.memory.injection_filter import WRITTEN_BY_KEY, without_server_keys
+from services.memory_reader import caller_user_pk, readable_by_caller
 
 logger = logging.getLogger(__name__)
 
@@ -210,17 +208,6 @@ def _item(m: Dict[str, Any], ws: str, with_score: bool = False) -> MemoryItem:
 # ---------------------------------------------------------------------------
 
 
-async def _for_reader(db: Session, ctx: RequestContext, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """What the caller may read. A server key: only facts no audience limits and none private to a
-    person (PRD-274 W1). A member: the workspace's memories and only their own private ones (PRD-206
-    Q7); a caller who isn't a known person sees no private ones."""
-    if is_server_key(ctx):
-        return [m for m in rows if not audience_of(m) and visible_to_viewer(m, None)]
-    user_pk = await run_in_threadpool(_internal_user_id, db, ctx)
-    viewer = f"user:{user_pk}" if user_pk is not None else None
-    return [m for m in rows if visible_to_viewer(m, viewer)]
-
-
 @router.get("", response_model=MemoryListResponse)
 async def list_memories(
     ctx: RequestContext = Depends(request_context_or_server_key(MEMORY_READ)),
@@ -235,34 +222,8 @@ async def list_memories(
     except Exception as exc:
         logger.exception("[widget_memory] Memory list failed for workspace %s", ws)
         raise _unavailable(MEMORY_UNAVAILABLE) from exc
-    items = [_item(m, ws) for m in await _for_reader(db, ctx, raw)]
+    items = [_item(m, ws) for m in await readable_by_caller(db, ctx, raw)]
     return MemoryListResponse(memories=items, total=len(items))
-
-
-def _internal_user_id(db: Session, ctx: RequestContext) -> Optional[int]:
-    """Resolve the authenticated principal to the INTEGER ``users.id``.
-
-    ``ctx.user.id`` on the Clerk path is the Clerk STRING — never usable as
-    ``users.id`` (the #513 lesson). An already-integer id (local edition)
-    passes through; otherwise the row its Clerk user ID names
-    (``core.auth.clerk_person``). None when unresolvable — the resume payload
-    then simply carries no threads.
-    """
-    user = getattr(ctx, "user", None)
-    if user is None:
-        return None
-    uid = getattr(user, "id", None)
-    if isinstance(uid, int):
-        return uid
-    clerk = getattr(user, "clerk_user_id", None) or (uid if isinstance(uid, str) else None)
-    if not clerk:
-        return None
-    try:
-        row = clerk_person_row(db, clerk)
-    except Exception:
-        logger.warning("[widget_memory] internal user resolution failed", exc_info=True)
-        return None
-    return int(row[0]) if row else None
 
 
 @router.get("/resume", response_model=ResumeResponse)
@@ -281,7 +242,7 @@ async def resume_context(
     payload = await build_resume_payload(
         db,
         workspace_id=_ws_key(ctx.workspace_id),
-        viewer_user_id=_internal_user_id(db, ctx),
+        viewer_user_id=caller_user_pk(db, ctx),
         limit_threads=limit_threads,
         limit_items=limit_items,
     )
@@ -303,7 +264,7 @@ async def search_memories(
     except Exception as exc:
         logger.exception("[widget_memory] Memory search failed for workspace %s", ws)
         raise _unavailable(MEMORY_UNAVAILABLE) from exc
-    items = [_item(m, ws, with_score=True) for m in await _for_reader(db, ctx, raw)]
+    items = [_item(m, ws, with_score=True) for m in await readable_by_caller(db, ctx, raw)]
     return MemorySearchResponse(query=q, results=items, total=len(items))
 
 
