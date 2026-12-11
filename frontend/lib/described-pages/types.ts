@@ -1,13 +1,13 @@
 /**
- * PRD-288 §11.3, §11.4 and §11.6 — a module's records and its described pages, as the browser reads them.
+ * PRD-288 §11.3, §11.4 and §11.6: a module's records and its described pages, as the browser reads them.
  *
  * The names are the server's own (snake_case), so nothing is renamed between the wire and the screen.
- * Every answer is checked where it enters the browser (./parse.ts); a page document that is not one this
- * catalogue can draw is refused whole.
+ * Every answer is checked where it enters the browser (./parse.ts). Since PRD-300 Wave 2 (US-221) a page's
+ * document is one A2UI 1.0 `createSurface` message on core's catalogue (lib/dashboards/types.ts `PageMessage`),
+ * drawn by the same renderer as a dashboard; the six record components' properties are typed here.
  */
-
-export const PAGE_FORMAT = 'automatos-page/v1'
-export const CATALOGUE_ID = 'automatos-catalogue/v1'
+import type { ButtonEventName } from '@/lib/a2ui/limits'
+import type { PageMessage } from '@/lib/dashboards/types'
 
 export type FieldType =
   | 'text'
@@ -134,12 +134,8 @@ export interface TileSpec {
   readonly where?: Where
 }
 
-/** One component of a page document: a name from core's catalogue and that entry's properties (§11.4). */
+/** One of the six record components, with its id and the properties the catalogue gives it (PRD-300 §5.2). */
 export type PageComponent =
-  | { readonly id: string; readonly component: 'Stack'; readonly children: readonly string[] }
-  | { readonly id: string; readonly component: 'Columns'; readonly children: readonly string[] }
-  | { readonly id: string; readonly component: 'Heading'; readonly text: string }
-  | { readonly id: string; readonly component: 'Text'; readonly text: string }
   | { readonly id: string; readonly component: 'Tiles'; readonly tiles: readonly TileSpec[] }
   | {
       readonly id: string
@@ -170,17 +166,25 @@ export type PageComponent =
       readonly body?: string
       readonly of?: string
     }
-  | {
-      readonly id: string
-      readonly component: 'Button'
-      readonly label: string
-      readonly action?: string
-      /** A page's id, or (PRD-290 §5.6) the room or ticket a field of the record the page shows holds. */
-      readonly open?: string | ButtonTarget
-    }
+  | { readonly id: string; readonly component: 'Button'; readonly label: string; readonly action: ButtonAction }
 
-/** PRD-290 §5.6 — a Button's room or ticket: the field of the record the page shows that holds its id. */
-export type ButtonTarget = { readonly room: { readonly field: string } } | { readonly ticket: { readonly field: string } }
+/**
+ * A Button's `action`: A2UI's event, with one of four names and the one name its context carries (PRD-300 §5.2):
+ * run an action of the module on the record the address names, open a page of the module, or open the room or the
+ * board ticket a field of that record holds (PRD-290 §5.6).
+ */
+export type ButtonAction =
+  | { readonly event: { readonly name: 'record_action'; readonly context: { readonly action: string } } }
+  | { readonly event: { readonly name: 'open_page'; readonly context: { readonly page: string } } }
+  | { readonly event: { readonly name: 'open_room'; readonly context: { readonly field: string } } }
+  | { readonly event: { readonly name: 'open_ticket'; readonly context: { readonly field: string } } }
+
+/** A Button's event as the page's host acts on it: its name, the one name it carries, and the button's id. */
+export interface ButtonEvent {
+  readonly name: ButtonEventName
+  readonly value: string
+  readonly buttonId: string
+}
 
 /** What the server says a page's room and ticket buttons open for one record and one viewer, by button id. */
 export type PageOpen = { readonly room: string } | { readonly ticket: number }
@@ -190,13 +194,6 @@ export type ComponentName = PageComponent['component']
 
 /** The one member of PageComponent a catalogue name draws. */
 export type ComponentOf<N extends ComponentName> = Extract<PageComponent, { readonly component: N }>
-
-/** One described page (§11.4). */
-export interface PageDocument {
-  readonly format: typeof PAGE_FORMAT
-  readonly locked?: boolean
-  readonly components: readonly PageComponent[]
-}
 
 /** A saved version that waits for another manager's approval (§11.6, D42). */
 export interface WaitingVersion {
@@ -210,7 +207,8 @@ export interface WaitingVersion {
 export interface ModulePageAnswer {
   readonly module: string
   readonly page: { readonly id: string; readonly path: string; readonly label: string; readonly href: string }
-  readonly document: PageDocument
+  /** The page: one A2UI `createSurface` message, its surface id core's; the lock in its extensions. */
+  readonly document: PageMessage
   readonly source: 'default' | 'workspace'
   readonly locked: boolean
   readonly can_change: boolean
@@ -222,7 +220,7 @@ export interface ModulePageAnswer {
   readonly catalogue: string
 }
 
-/** One component's difference between two documents. */
+/** One component's difference between two documents; `(page)` for the page itself (its lock). */
 export interface PageChange {
   readonly component: string
   readonly change: 'added' | 'removed' | 'changed'
@@ -231,8 +229,8 @@ export interface PageChange {
 
 /** `GET …/compare?against=default|waiting`. */
 export interface PageComparison {
-  readonly left: { readonly name: string; readonly document: PageDocument }
-  readonly right: { readonly name: string; readonly document: PageDocument }
+  readonly left: { readonly name: string; readonly document: PageMessage }
+  readonly right: { readonly name: string; readonly document: PageMessage }
   readonly changes: readonly PageChange[]
 }
 

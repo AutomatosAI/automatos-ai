@@ -10,10 +10,15 @@ the executor context, never the params.
 PRD-264 EUAI-02a: ``ai_disclosure`` is one of those keys. What the widget
 receives under it is built by the server; what may be stored under it is a
 deployer's reworded ``line``, refused unless it says it is an AI (D17).
+
+The callback block's destinations (where the owner is reached) are answered on
+the owner's own turn only, never on a website visitor's or a server key's. An
+update whose callback value names no destinations keeps the stored ones, so a
+caller never erases what it was not shown.
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Mapping
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -24,21 +29,56 @@ from modules.tools.discovery.widget_key_writes import a_keys_widget_change
 logger = logging.getLogger(__name__)
 
 
+def _owners_turn() -> bool:
+    """The turn is the workspace's own (a person's chat with Auto, an agent of the
+    workspace): not a website visitor's, not a server key's own or an end user's."""
+    from core.security.end_user_turn import on_a_products_turn
+    from core.security.surface import widget_turn
+
+    return not (widget_turn() or on_a_products_turn())
+
+
+def _as_this_turn_sees(key: Any, value: Any) -> Any:
+    """``value`` of ``key`` as this turn may read it: the callback block keeps its
+    destinations on the owner's turn only."""
+    from api.widgets.config import CALLBACK_KEY, CALLBACK_SERVER_ONLY_KEYS
+
+    if key != CALLBACK_KEY or not isinstance(value, Mapping) or _owners_turn():
+        return value
+    return {name: item for name, item in value.items() if name not in CALLBACK_SERVER_ONLY_KEYS}
+
+
+def _keeps_unseen_destinations(key: Any, value: Dict[str, Any], settings: Any) -> Dict[str, Any]:
+    """``value`` with the stored callback destinations it does not name kept, so an
+    update never erases what the caller was not shown; any other key as sent."""
+    from api.widgets.config import CALLBACK_KEY, CALLBACK_SERVER_ONLY_KEYS
+
+    stored = (settings or {}).get(CALLBACK_KEY)
+    if key != CALLBACK_KEY or not isinstance(stored, Mapping):
+        return value
+    kept = {name: stored[name] for name in CALLBACK_SERVER_ONLY_KEYS if name in stored and name not in value}
+    return {**value, **kept}
+
+
 @read_as_a_key_reads_it  # PRD-299 wave 3: a server key reads no callback block
 async def get_widget_config(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Read the workspace's public widget config (the slice browser widgets see)."""
+    """Read the workspace's public widget config (the slice browser widgets see),
+    with the callback block's destinations on the owner's own turn."""
     try:
-        from api.widgets.config import PUBLIC_WIDGET_CONFIG_KEYS, project_public_config
+        from api.widgets.config import CALLBACK_KEY, PUBLIC_WIDGET_CONFIG_KEYS, project_public_config
         from core.models.workspaces import Workspace
 
         ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
         if ws is None:
             return {"success": False, "error": "Workspace not found"}
 
+        # PRD-264 FR-15: never the workspace name in a widget notice.
+        config = project_public_config(ws.settings, None)
+        if CALLBACK_KEY in config:
+            config = {**config, CALLBACK_KEY: _as_this_turn_sees(CALLBACK_KEY, ws.settings[CALLBACK_KEY])}
         return {
             "success": True,
-            # PRD-264 FR-15: never the workspace name in a widget notice.
-            "widget_config": project_public_config(ws.settings, None),
+            "widget_config": config,
             "configurable_keys": list(PUBLIC_WIDGET_CONFIG_KEYS),
         }
     except Exception as exc:
@@ -69,6 +109,7 @@ async def update_widget_config(db: Session, workspace_id: UUID, params: Dict[str
         if ws is None:
             return {"success": False, "error": "Workspace not found"}
 
+        value = _keeps_unseen_destinations(key, value, ws.settings)
         updated = {**(ws.settings or {}), key: value}
         try:
             validate_settings(updated)
@@ -79,7 +120,8 @@ async def update_widget_config(db: Session, workspace_id: UUID, params: Dict[str
         ws.settings = updated
         db.commit()
 
-        return {"success": True, "key": key, "config": value, "previous": previous}
+        return {"success": True, "key": key, "config": _as_this_turn_sees(key, value),
+                "previous": _as_this_turn_sees(key, previous)}
     except Exception as exc:
         db.rollback()
         logger.error("[widgets] update_widget_config failed: %s", exc, exc_info=True)

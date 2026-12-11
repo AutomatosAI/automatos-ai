@@ -78,6 +78,8 @@ All colors are defined as CSS custom properties in `globals.css` using HSL forma
 | `--info` | `217 91% 60%` | Informational |
 | `--agent` | `271 91% 65%` | Agent-related UI elements |
 
+`warning` is a fill; for words and icons on a card use `text-warning-ink` (the `--warn-ink` variable).
+
 ### Using Colors in Components
 
 ```tsx
@@ -93,6 +95,8 @@ All colors are defined as CSS custom properties in `globals.css` using HSL forma
 ```
 
 > **Enforced (PRD-169 S3):** `orange-*` Tailwind utilities are **ESLint-blocked** (`no-restricted-syntax` in `.eslintrc.json`). Amber / caution / pending states use the **`warning`** token — `text-warning`, `bg-warning/10`, `border-warning/30`. Hardcoded hex inside `className` (e.g. `text-[#111827]`) is reserved for fixed-palette surfaces only (code editors, markdown renderers, designed gradient cards); never for app chrome, which must read tokens so the light and dark themes both render correctly.
+>
+> `warning` is a fill: for words and icons on a card use `text-warning-ink`, not `text-warning`.
 
 ### Using Color with Opacity
 

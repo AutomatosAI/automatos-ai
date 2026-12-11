@@ -40,7 +40,7 @@ from services.board_dispatcher import notify_task_available
 from services.board_events import notify_board_event
 from services.board_sla import PRIORITY_SLA_HOURS
 from services.board_task_view import board_dict
-from services.module_host.module_keys import is_host_tag, module_tag
+from services.module_host.module_keys import module_tag, without_host_tags
 from services.module_host.module_paused import agent_pause_refusal
 from services.ticket_numbers import ticket_number
 
@@ -50,6 +50,9 @@ DEFAULT_PRIORITY = "medium"
 DEFAULT_REVIEW_MODE = "auto"
 DEFAULT_SOURCE_TYPE = "user"
 NO_SUCH_AGENT = "Assigned agent not found in workspace"
+NO_SUCH_PARENT = "Parent ticket not found in workspace"
+PARENT_ID_REFUSAL = "parent_task_id must be a ticket's id (a whole number), or null"
+MAX_TICKET_ID = 2**31 - 1  # board_tasks.id is a Postgres integer
 # F293: the columns that hold finished work, which no new card starts in.
 FINISHED_COLUMNS = {"review": "Review", "done": "Done"}
 NOTHING_DONE_YET = ("A new card has had no work on it yet, so it can't start in {column}: it goes to the Inbox, "
@@ -60,12 +63,13 @@ NOTHING_DONE_YET = ("A new card has had no work on it yet, so it can't start in 
 def new_ticket_columns(db: Session, workspace_id: Any, body: Dict[str, Any]) -> Dict[str, Any]:
     """The columns a request's ``body`` gives a new ticket. Every field is checked
     before anything is written: a field of the wrong kind is a 422 (F195), and so
-    is a kind of ticket only the platform files (F194); an agent of another
-    workspace is a 404."""
+    is a kind of ticket only the platform files (F194); an agent or a parent
+    ticket of another workspace is a 404."""
     title = _text_of(body.get("title"), "title")
     if not title:
         raise HTTPException(status_code=422, detail="title is required")
     agent_id = _assignee(db, workspace_id, body.get("assigned_agent_id"))
+    parent_id = parent_ticket_id(db, workspace_id, body.get("parent_task_id"))
     priority = _named(body, "priority", VALID_PRIORITIES, DEFAULT_PRIORITY)
     review_mode = _named(body, "review_mode", VALID_REVIEW_MODES, DEFAULT_REVIEW_MODE)
     planning_data = _planning_data(body)
@@ -74,7 +78,7 @@ def new_ticket_columns(db: Session, workspace_id: Any, body: Dict[str, Any]) -> 
     return {
         "title": title, "description": body.get("description"), "raw_prompt": body.get("raw_prompt"),
         "status": _first_status(planning_data, agent_id), "priority": priority, "review_mode": review_mode,
-        "assigned_agent_id": agent_id, "parent_task_id": body.get("parent_task_id"),
+        "assigned_agent_id": agent_id, "parent_task_id": parent_id,
         "source_type": _source_type(body), "source_id": body.get("source_id"), "tags": body.get("tags", []),
         "planning_data": planning_data, "attachment_ids": attachment_ids,
     }
@@ -89,15 +93,21 @@ def created_ticket_answer(db: Session, task: BoardTask) -> Dict[str, Any]:
 
 def with_module_tag(ctx: Any, columns: Dict[str, Any]) -> Dict[str, Any]:
     """``columns`` with the tag ``module:<id>`` when a module's key files the ticket (PRD-288 D17), so the
-    board shows which module made it; the same ``columns`` for anyone else. Any tag only the module host
-    gives (``module:...``, ``module-install``) that the key sent is dropped first: a module names itself
-    and no other."""
+    board shows which module made it. Any tag only the module host gives (``module:...``,
+    ``module-install``) that the request sent is dropped first: a module names itself and no other, and
+    a person or a plain key names no module. Only the host's own install request (its source type, which
+    no request may give) files those tags; ``columns`` with no such tag to drop is returned as it is."""
+    from services.module_host.install_request import SOURCE_TYPE as FILED_BY_THE_HOST
+
     module_id = getattr(ctx, "module_id", None)
-    if not module_id:
+    if not module_id and columns.get("source_type") == FILED_BY_THE_HOST:
         return columns
     tags = columns.get("tags")
     listed = list(tags) if isinstance(tags, (list, tuple)) else ([tags] if tags else [])
-    return {**columns, "tags": [*(tag for tag in listed if not is_host_tag(tag)), module_tag(module_id)]}
+    kept = without_host_tags(listed)
+    if not module_id:
+        return columns if len(kept) == len(listed) else {**columns, "tags": kept}
+    return {**columns, "tags": [*kept, module_tag(module_id)]}
 
 
 def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
@@ -173,6 +183,32 @@ def _assignee(db: Session, workspace_id: Any, raw: Any) -> Optional[int]:
     return agent_id
 
 
+def parent_ticket_id(db: Session, workspace_id: Any, raw: Any) -> Optional[int]:
+    """The ticket a new ticket is filed under, one of this workspace's; None for none.
+    Anything but a whole number is a 422; a ticket of another workspace answers as one
+    that does not exist, a 404. The board's create and Auto's filing both check here."""
+    if raw is None:
+        return None
+    parent_id = _whole_number(raw)
+    if parent_id is None:
+        raise HTTPException(status_code=422, detail=PARENT_ID_REFUSAL)
+    found = 0 < parent_id <= MAX_TICKET_ID and db.query(BoardTask.id).filter(
+        BoardTask.id == parent_id, BoardTask.workspace_id == workspace_id).first() is not None
+    if not found:
+        raise HTTPException(status_code=404, detail=NO_SUCH_PARENT)
+    return parent_id
+
+
+def _whole_number(raw: Any) -> Optional[int]:
+    """``raw`` as a whole number (an int, or a string of digits), else None; true is not 1."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return int(raw)
+    text = raw.strip() if isinstance(raw, str) else ""
+    return int(text) if text.isascii() and text.isdigit() else None
+
+
 def _named(body: Dict[str, Any], field: str, allowed: Any, default: str) -> str:
     """A field that names one of ``allowed``: a list or an object is a 422, not the
     500 its lookup raised (F195)."""
@@ -233,4 +269,4 @@ def _source_type(body: Dict[str, Any]) -> str:
     return source_type
 
 
-__all__ = ["created_ticket_answer", "new_ticket_columns"]
+__all__ = ["created_ticket_answer", "new_ticket_columns", "parent_ticket_id"]

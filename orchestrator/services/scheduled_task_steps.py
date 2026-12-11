@@ -28,6 +28,8 @@ REVIEW_MODES = ("auto", "human", "llm")
 # PRD-299 wave 3: a row a server key scheduled records the key (``sdk:<key id>``) as its maker in
 # ``created_by_user_id``; the ticket it files is the key's, as a ticket the key files itself is.
 KEY_MAKER_PREFIX = "sdk:"
+# What a failed run stores in ``last_error`` (the detail is in the log); a later run clears it.
+RUN_FAILED = "The last run failed. The server log has the detail."
 
 
 def request_error(
@@ -126,12 +128,14 @@ def skipped_while_paused(db: Session, task: Any, task_id: int) -> bool:
 
 
 def count_the_run(db: Session, task: Any, task_id: int) -> None:
-    """Record the run; a row that reached max_runs, or a one-shot, is completed."""
+    """Record the run, clearing an earlier run's ``last_error``; a row that reached max_runs, or a one-shot, is
+    completed."""
     db.execute(
         text("""
             UPDATE agent_scheduled_tasks
             SET run_count = run_count + 1,
                 last_run_at = NOW(),
+                last_error = NULL,
                 updated_at = NOW()
             WHERE id = :id
         """),

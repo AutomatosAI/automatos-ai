@@ -15,8 +15,8 @@ def register_workspace_actions_defs(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_get_workspace_info",
         description=(
-            "Get workspace metadata — name, member count, creation date, config "
-            "summary. Use when the user asks about their workspace or account. "
+            "Get workspace metadata — name, plan, whether it is personal, agent and "
+            "document counts, creation date. Use when the user asks about their workspace or account. "
             "For agent details, use platform_list_agents instead."
         ),
         category="workspace",

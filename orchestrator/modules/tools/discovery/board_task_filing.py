@@ -11,17 +11,43 @@ where the tests that quiet them reach them; the auto-approval is handed the boar
 """
 from __future__ import annotations
 
+import functools
 import logging
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
+
 __all__ = [
-    "assign_lane_supervision", "auto_approve_on_create", "new_chat_ticket", "planning_data_of",
-    "review_mode_or_refusal", "tell_the_owner_if_it_waits",
+    "assign_lane_supervision", "auto_approve_on_create", "files_under_its_own_ticket", "new_chat_ticket",
+    "planning_data_of", "review_mode_or_refusal", "tell_the_owner_if_it_waits",
 ]
+
+
+def files_under_its_own_ticket(handler: Handler) -> Handler:
+    """``handler`` (platform_create_task) with its ``parent_task_id`` checked first, as the board's
+    create checks it (``api.board_task_create.parent_ticket_id``): a whole number naming a ticket of
+    this workspace, or none. Anything else is refused in plain words before anything is filed; a
+    ticket of another workspace is refused as one that does not exist. Runs after a ticket's number
+    is read as its id (``services.ticket_refs.by_ticket_number``)."""
+    @functools.wraps(handler)
+    async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        raw = (params or {}).get("parent_task_id")
+        if raw is None or raw == "":  # none given ('' is none, as the ticket refs read it)
+            return await handler(db, workspace_id, params if raw is None else {**params, "parent_task_id": None})
+        from fastapi import HTTPException
+
+        from api.board_task_create import parent_ticket_id
+
+        try:
+            parent_id = parent_ticket_id(db, workspace_id, raw)
+        except HTTPException as refused:
+            return {"success": False, "error": refused.detail}
+        return await handler(db, workspace_id, {**params, "parent_task_id": parent_id})
+    return wrapped
 
 
 def review_mode_or_refusal(params: Dict[str, Any]) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
@@ -54,9 +80,11 @@ def new_chat_ticket(
     workspace_id: Any, params: Dict[str, Any], *, title: str, description: str, assigned_agent_id: Optional[int],
     initial_status: str, planning_data: Any, review_mode: str, sla_deadline: Any,
 ) -> Any:
-    """The card Auto files, built and not added. Filed in a room's turn, its source is the room (``room_source``)."""
+    """The card Auto files, built and not added. Filed in a room's turn, its source is the room (``room_source``).
+    A tag only the module host gives (``module:<id>``, ``module-install``) that the call sent is dropped."""
     from core.models.core import BoardTask
     from modules.tools.discovery.room_ticket_rule import room_source
+    from services.module_host.module_keys import without_host_tags
 
     return BoardTask(
         workspace_id=workspace_id,
@@ -68,7 +96,7 @@ def new_chat_ticket(
         created_by_type="agent",
         created_by_id=str(params.get("_agent_id", "")),
         parent_task_id=params.get("parent_task_id"),
-        tags=params.get("tags", []),
+        tags=without_host_tags(params.get("tags", [])),   # a tag only the module host gives is never Auto's
         planning_data=planning_data,
         # PRD-234 S3: Auto can set the review gate and a due date when filing.
         review_mode=review_mode,

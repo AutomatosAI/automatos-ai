@@ -1,11 +1,11 @@
 /**
- * PRD-288 §11.4 — the limits of the catalogue the editor keeps to, so a button that would pass one
- * is disabled. The server checks them again.
+ * PRD-288 §11.4 and PRD-300 §5.2 — the limits of the catalogue the editor keeps to, so a button that would pass
+ * one is disabled. The server checks them again. A row (`Columns`) holds 2 to 4 parts since PRD-300 (D14).
  */
 export const MAX_COMPONENTS = 40
 export const MAX_STACK_CHILDREN = 20
 export const MIN_STACK_CHILDREN = 1
-export const MAX_COLUMNS_CHILDREN = 3
+export const MAX_COLUMNS_CHILDREN = 4
 export const MIN_COLUMNS_CHILDREN = 2
 export const MAX_TILES = 8
 export const MIN_TILES = 1

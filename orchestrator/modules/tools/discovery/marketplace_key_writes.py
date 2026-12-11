@@ -4,8 +4,9 @@
   instructions every agent of the workspace may be given. Its rule for a key (``key_rule``): the call names
   one Marketplace skill by its integer ``skill_id``, global, active and approved
   (``catalogue_key_lookups.catalogue_skill_named``); one the workspace has already switched on is answered
-  so, and nobody is asked. ``skill_name`` is refused by name: the handler reads a name as any skill whose
-  name contains it, first row wins. The card names the stored skill (``catalogue_key_cards``).
+  so, and nobody is asked. ``skill_name`` is refused by name: the handler reads a name as the skill of that
+  exact name, else the first (by name, then id) whose name contains it. The card names the stored skill
+  (``catalogue_key_cards``).
 - ``platform_install_plugin`` waits for a person (a key cannot switch a plugin off again). Its rule for a key
   (``key_rule``, asked before anybody is: ``modules.tools.execution.key_pre_ask``): the call names the plugin
   by ``plugin_slug`` or a well-formed ``plugin_id``, and it is approved and active; one the workspace has

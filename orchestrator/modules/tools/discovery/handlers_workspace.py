@@ -17,7 +17,7 @@ from modules.tools.discovery.memory_off import (
     memory_off_answer,
     off_when_nothing_is_found,
 )
-from modules.tools.discovery.memory_key_writes import MEMORY_NOT_SAVED, stores_as_the_key, what_a_key_is_told
+from modules.tools.discovery.memory_key_writes import MEMORY_NOT_SAVED, stores_as_the_key
 from modules.tools.discovery.memory_owner import DRIVER, owned_by_the_driver
 from modules.tools.discovery.memory_source import defaults_the_source_type
 from modules.tools.discovery.memory_write import memory_metadata, memory_params_refusal, owner_turns, rule_answer
@@ -183,7 +183,7 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
         }
     except Exception as e:
         logger.warning(f"[PlatformExecutor] Memory stats failed: {e}", exc_info=True)
-        return {"success": False, "error": f"Memory service error: {e}"}
+        return {"success": False, "error": "Memory service error: the stats could not be read."}
 
 
 def _roll_back(db: Session) -> None:
@@ -326,8 +326,7 @@ async def store_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         }
     except Exception as e:
         logger.warning(f"[PlatformExecutor] Memory store failed: {e}", exc_info=True)
-        said = f"Memory NOT saved — memory service error: {e}. Tell the owner it was not stored."
-        return {"success": False, "error": what_a_key_is_told(said, MEMORY_NOT_SAVED)}  # PRD-299: no detail to a key
+        return {"success": False, "error": MEMORY_NOT_SAVED}
 
 
 @owned_by_the_driver  # PRD-256 FX-015: on the local edition the driving person is the viewer
@@ -489,7 +488,7 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
     except Exception as exc:
         db.rollback()
         logger.error("[workspace] update_workspace_settings failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": "The workspace setting could not be saved."}
 
 
 # platform_update_system_setting: a secret is never emptied through Auto (PRD-293 D32).
@@ -548,7 +547,7 @@ async def list_system_settings(db: Session, workspace_id: UUID, params: Dict[str
         return {"success": True, "settings": settings, "count": len(settings)}
     except Exception as exc:
         logger.error("[workspace] list_system_settings failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": "The system settings could not be read."}
 
 
 def _restamp_auto_models(db: Session, setting, old_value: Optional[str], old_stamp: Tuple[Any, Any]) -> Dict[str, Any]:

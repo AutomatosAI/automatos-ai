@@ -50,6 +50,7 @@ export const ICON_GROUPS: readonly IconGroup[] = [
     id: 'sidebar', title: 'Sidebar', description: 'The icons of the main menu.', startsOpen: true,
     places: [
       { id: 'nav_chat', label: 'Chat' }, { id: 'nav_activity', label: 'Command Center' },
+      { id: 'nav_dashboards', label: 'Dashboards' },
       { id: 'nav_agents', label: 'Agents' }, { id: 'nav_tools', label: 'Tools & Integrations' },
       { id: 'nav_marketplace', label: 'Marketplace' }, { id: 'nav_knowledge', label: 'Knowledge Base' },
       { id: 'nav_team', label: 'Team' }, { id: 'nav_context', label: 'Context Engineering' },

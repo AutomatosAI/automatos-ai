@@ -62,7 +62,7 @@ export const OPERATIONS: MenuSection = {
   module: null,
   entries: [
     entry({ id: 'chat', label: 'Chat', short_label: 'Chat', description: 'Your AI workspace', href: '/chat', icon: 'messages-square', icon_key: 'nav_chat', match: ['/chat'] }),
-    entry({ id: 'cmd', label: 'Command Centre', short_label: 'Command Centre', description: 'Your AI workforce at a glance', href: '/command-center', icon: 'layout-dashboard', icon_key: 'nav_activity', match: ['/command-center', '/activity'], children: CMD_CHILDREN }),
+    entry({ id: 'cmd', label: 'Command Center', short_label: 'Command Center', description: 'Your AI workforce at a glance', href: '/command-center', icon: 'layout-dashboard', icon_key: 'nav_activity', match: ['/command-center', '/activity'], children: CMD_CHILDREN }),
     entry({ id: 'assign', label: 'Assignments', short_label: 'Assignments', description: 'Plan, schedule & orchestrate', href: '/assignments', icon: 'clipboard-list', icon_key: 'nav_assignments', match: ['/assignments', '/missions/', '/playbooks'] }),
     entry({ id: 'deliv', label: 'Deliverables', short_label: 'Deliverables', description: 'Files, code & agent output', href: '/deliverables', icon: 'package', icon_key: 'nav_workspace', match: ['/deliverables'] }),
   ],
@@ -138,6 +138,25 @@ export function menuWithout(menu: MenuDocument, ids: readonly string[]): MenuDoc
     sections: menu.sections.map((section) => ({ ...section, entries: section.entries.filter(keep) })),
     footer: menu.footer.filter(keep),
   }
+}
+
+/**
+ * PRD-300 §5.13 — the Dashboards entry, as core serves it only while the install has dashboards switched on
+ * (orchestrator/services/core_menu/entries.py): in OPERATIONS, straight after Command Center. CORE_MENU is the menu
+ * with the switch off, the default.
+ */
+export const DASHBOARDS_ENTRY: MenuEntry = entry({
+  id: 'dashboards', label: 'Dashboards', short_label: 'Dashboards', description: 'Live figures from your apps and agents',
+  href: '/dashboards', icon: 'gauge', icon_key: 'nav_dashboards', match: ['/dashboards'],
+})
+
+/** `menu` as core serves it with dashboards switched on: Dashboards straight after Command Center. */
+export function menuWithDashboards(menu: MenuDocument): MenuDocument {
+  const place = (section: MenuSection): MenuSection => ({
+    ...section,
+    entries: section.entries.flatMap((e) => (e.id === 'cmd' ? [e, DASHBOARDS_ENTRY] : [e])),
+  })
+  return { ...menu, sections: menu.sections.map(place) }
 }
 
 /** `menu` with a module's section after core's. */

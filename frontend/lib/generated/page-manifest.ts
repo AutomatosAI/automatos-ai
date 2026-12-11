@@ -18,7 +18,7 @@ export interface PageManifestEntry {
   quick_prompts: PageQuickPrompt[]
 }
 
-export type PageKey = "chat" | "command-center" | "missions" | "agents" | "documents" | "playbooks" | "deliverables" | "analytics" | "settings" | "team" | "tools" | "marketplace"
+export type PageKey = "chat" | "command-center" | "dashboards" | "missions" | "agents" | "documents" | "playbooks" | "deliverables" | "analytics" | "settings" | "team" | "tools" | "marketplace"
 
 export const PAGE_MANIFEST: PageManifestEntry[] = [
   {
@@ -87,7 +87,35 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "watchlist",
       "governance"
     ],
-    "title": "Command Centre"
+    "title": "Command Center"
+  },
+  {
+    "actions": [
+      "platform_read_dashboard",
+      "platform_list_dashboard_sources",
+      "platform_try_dashboard_feed",
+      "platform_draft_dashboard",
+      "platform_save_dashboard"
+    ],
+    "entities": [
+      "dashboards",
+      "dashboard_feed_values",
+      "page_documents"
+    ],
+    "key": "dashboards",
+    "purpose": "Pages of live figures from the workspace's apps, agents and board: open one, or ask Auto to draft, change or save one.",
+    "quick_prompts": [
+      {
+        "text": "What dashboards do we have?"
+      },
+      {
+        "admin_only": true,
+        "text": "Draft me a dashboard of this week's work"
+      }
+    ],
+    "route": "/dashboards",
+    "tabs": [],
+    "title": "Dashboards"
   },
   {
     "actions": [

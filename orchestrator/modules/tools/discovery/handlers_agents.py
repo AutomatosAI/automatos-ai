@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.actions_agent_create import AGENT_TYPES, DEFAULT_AGENT_TYPE
 from modules.tools.discovery.agent_listing import (
     assigned_skills, assigned_tools, runs_on, runtime_of as _runtime_of, tool_and_skill_counts,
 )
@@ -310,6 +311,23 @@ def _apply_create_org_fields(db: Session, workspace_id: UUID, agent: Any, params
     return None
 
 
+AGENT_TYPE_NOT_ONE = "agent_type must be one of {types}; {given!r} is not one. No agent was created."
+GIVEN_CHARS = 100  # how much of a refused agent_type the refusal repeats
+
+
+def _agent_type_of(params: Dict[str, Any]) -> Tuple[str, Optional[Dict[str, Any]]]:
+    """(the new agent's type, or the refusal): the default when none, or null, is given;
+    refused when it is not one of the declared types."""
+    given = params.get("agent_type")
+    if given is None:
+        return DEFAULT_AGENT_TYPE, None
+    if given not in AGENT_TYPES:
+        said = given[:GIVEN_CHARS] if isinstance(given, str) else given
+        return DEFAULT_AGENT_TYPE, {"success": False, "error": AGENT_TYPE_NOT_ONE.format(
+            types=", ".join(AGENT_TYPES), given=said)}
+    return given, None
+
+
 @a_keys_agent_write(CREATE)  # PRD-299 Wave 2: a server key's create, by the key's rules
 @sets_the_runtime_on_create  # FX-016: runtime api | cli (a Claude Code session), else DEFAULT_AGENT_RUNTIME
 async def create_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -323,7 +341,9 @@ async def create_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     if refusal:
         return refusal
 
-    agent_type = params.get("agent_type", "chatbot")
+    agent_type, refusal = _agent_type_of(params)
+    if refusal:
+        return refusal
     description = params.get("description", "")
     system_prompt = params.get("system_prompt")
     tags = params.get("tags")

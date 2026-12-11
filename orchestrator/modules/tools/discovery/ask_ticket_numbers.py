@@ -19,6 +19,8 @@ from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from services.ticket_numbers import card_id
+
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
@@ -26,11 +28,15 @@ Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 BOARD_TASK = "board_task"
 PARKED = "Parked {ticket} and asked the owner; their answer resumes it. Move on to other work."
 ASKED = "Asked the owner about {ticket}; the work carries on meanwhile."
+# A ticket's id is read as the ticket tools read it (``ticket_numbers.card_id``): 12.0, "+12" or True is none.
+NOT_A_TICKET = ("board_task subject_id must be a ticket's number as the board shows it (e.g. #0042) or its id, "
+                "a whole number; got {ref!r}. Nothing was asked.")
 
 
 def ticket_asked_about(db: Session, workspace_id: Any, ref: Any) -> Tuple[Any, Optional[str]]:
-    """The row id of the ticket ``ref`` names (as a string), ``ref`` as given when it names none
-    (the handler then says it was not found), or why a number names no ticket."""
+    """The row id of the ticket ``ref`` names (as a string; bare digits no card has are read as the
+    row id, and the handler says when there is none), or why a number names no ticket or ``ref`` is
+    no ticket's number or id at all (``NOT_A_TICKET``: a float, "+12", True)."""
     from core.models.core import BoardTask
     from services.ticket_numbers import TicketId, is_bare_ref, is_number_ref, resolve_ticket_ref
     from services.ticket_refs import NO_SUCH_NUMBER
@@ -41,7 +47,7 @@ def ticket_asked_about(db: Session, workspace_id: Any, ref: Any) -> Tuple[Any, O
         found = resolve_ticket_ref(db, workspace_id, ref)
         return (str(found), None) if found is not None else (ref, NO_SUCH_NUMBER.format(ref=str(ref).strip()))
     if not is_bare_ref(ref):
-        return ref, None
+        return ref, NOT_A_TICKET.format(ref=ref)
     n = int(str(ref).strip())
     numbered = db.query(BoardTask).filter(BoardTask.workspace_id == workspace_id, BoardTask.workspace_seq == n).first()
     return str(numbered.id if numbered is not None else n), None
@@ -72,7 +78,7 @@ def asks_by_ticket_number(handler: Handler) -> Handler:
         if error:
             return {"success": False, "error": error}
         answer = await handler(db, workspace_id, {**params, "subject_id": task_id})
-        if not (isinstance(answer, dict) and answer.get("success") and str(task_id).isdigit()):
+        if not (isinstance(answer, dict) and answer.get("success") and card_id(task_id) is not None):
             return answer
         try:
             return _said(db, workspace_id, answer, task_id)
@@ -82,4 +88,4 @@ def asks_by_ticket_number(handler: Handler) -> Handler:
     return wrapped
 
 
-__all__ = ["asks_by_ticket_number", "ticket_asked_about"]
+__all__ = ["NOT_A_TICKET", "asks_by_ticket_number", "ticket_asked_about"]

@@ -264,6 +264,11 @@ async def codegraph_index(
         return {"success": False, "error": "project and github_url are required"}
 
     branch = (params.get("branch") or "main").strip() or "main"
+    from modules.codegraph.project_checks import repository_refusal
+
+    refusal = repository_refusal(github_url, branch)
+    if refusal:  # checked before anything is stored
+        return {"success": False, "error": refusal}
     try:
         service = _service(db)
         result = await service.index_github_project(

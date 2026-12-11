@@ -1,8 +1,16 @@
-"""The bounds of a read action's parameters, checked before anything is read (PRD-299 wave 4).
+"""The bounds of a read action's parameters, checked before anything is read.
 
-The executor refuses a call that leaves out a required parameter or sends one the action does not declare, but it
-does not check a value's type or bounds. The wave 4 reads of the widget Marketplace, skills and modules check theirs
-here, on every turn, each in one sentence that names the parameter:
+Two sets of readers live here.
+
+**A number that falls back to its default** (the analytics reads, the activity feed, a graph walk): a look-back
+in days, a list's length, a walk's depth. A tool's numbers come from the model or a key's caller. Each is read
+as a whole number from 1 to a named maximum; one that is absent or not a number reads as the tool's default, so
+a bad value gives the tool's usual answer rather than an exception (``bounded_whole_number``).
+
+**A parameter that is refused in one sentence** (PRD-299 wave 4: the reads of the widget Marketplace, skills and
+modules). The executor refuses a call that leaves out a required parameter or sends one the action does not
+declare, but it does not check a value's type or bounds. These reads check theirs here, on every turn, each in
+one sentence that names the parameter:
 
 - ``whole``: a whole number from ``low`` to ``high``. A bool, a fraction and a string are refused on a server key's
   turn (``strict``); every other turn also takes a string of digits alone, as a model often sends one;
@@ -15,6 +23,11 @@ A value sent as null is not sent: its default is used, or, for a required one, `
 from __future__ import annotations
 
 from typing import Any, Mapping, Optional, Sequence
+
+# How far back the analytics reads look (platform_get_llm_usage, platform_get_cost_breakdown and the
+# enhanced analytics): a month by default, at most a year.
+LOOK_BACK_DAYS_DEFAULT = 30
+LOOK_BACK_DAYS_MAX = 366
 
 MAX_ROW_ID = 2_147_483_647  # a Postgres integer id: a larger number names no row
 NOT_WHOLE = "{name} must be a whole number from {low} to {high}; it was {said!r}."
@@ -77,5 +90,16 @@ def yes_or_no(params: Mapping[str, Any], name: str, default: bool = False) -> bo
     return said
 
 
-__all__ = ["NOT_ONE_OF", "NOT_WHOLE", "NOT_WORDS", "NOT_YES_OR_NO", "OutOfBounds", "REQUIRED", "one_of", "whole",
-           "words", "yes_or_no"]
+def bounded_whole_number(value: Any, default: int, maximum: int) -> int:
+    """``value`` as a whole number from 1 to ``maximum``; ``default`` when it is absent or not a number."""
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(1, min(number, maximum))
+
+
+__all__ = ["LOOK_BACK_DAYS_DEFAULT", "LOOK_BACK_DAYS_MAX", "NOT_ONE_OF", "NOT_WHOLE", "NOT_WORDS", "NOT_YES_OR_NO",
+           "OutOfBounds", "REQUIRED", "bounded_whole_number", "one_of", "whole", "words", "yes_or_no"]

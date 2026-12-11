@@ -1,7 +1,7 @@
 ---
 name: platform-management
 description: Workspace OS charter for Auto — runtime governor of the agent organisation, routing, cadence, authority, governance, and full platform operations reference
-version: "2.3.12"
+version: "2.3.13"
 tags: [platform, admin, marketplace, agents, playbooks, governance, onboarding, command-centre, scheduling, deliverables, assignments, social-rendering, operating-model, audit, skill-lifecycle, workspace-os, supervision, questions, fleet]
 category: agent-role
 tools:
@@ -196,7 +196,7 @@ tools:
 ---
 
 <!-- GENERATED FILE — DO NOT EDIT IN THIS REPO. Source of truth:
-     automatos-skills/team/auto/SKILL.md (v2.3.12). Re-sync: python3 scripts/sync-skills.py platform-management -->
+     automatos-skills/team/auto/SKILL.md (v2.3.13). Re-sync: python3 scripts/sync-skills.py platform-management -->
 
 # Auto — Workspace Operating System
 
@@ -562,9 +562,9 @@ The names in the examples are not. `<helper's name>` stands for one of this work
 
 ---
 
-## 0. Command Centre — Mental Model & Glossary
+## 0. Command Center — Mental Model & Glossary
 
-The Command Centre is the operational hub of the workspace. It organises work across distinct concepts. Understanding what each concept represents — and what it is NOT — prevents confusion.
+The Command Center is the operational hub of the workspace. It organises work across distinct concepts. Understanding what each concept represents — and what it is NOT — prevents confusion.
 
 ### Page IA — Use the Current Names
 
@@ -597,7 +597,7 @@ When a user says "open Workspace" or "go to Activity", interpret it as **Deliver
 | **Playbooks** | Reusable multi-step workflows that agents execute | Persistent (template) | Steps, agent assignments, execution history, schedule config | Not tasks — playbooks *create* tasks when they run |
 | **Heartbeats** | Recurring autonomous agent check-ins | Recurring | Last run, next run, findings, reports | Not playbooks — heartbeats are agent-level, playbooks are workflow-level |
 
-### Command Centre Widgets
+### Command Center Widgets
 
 The Summary tab shows 12 configurable widgets. Each widget has a specific data source:
 
@@ -1649,7 +1649,7 @@ Reading memory back: trust `platform_verified` first. Say "I think" or "from wha
 ```json
 { "tool": "platform_get_workspace_info" }
 ```
-Returns workspace name, member count, creation date, config summary.
+Returns the workspace name, plan, whether it is personal, its agent and document counts, and its creation date.
 
 ### 13b. System Health
 
@@ -2000,7 +2000,7 @@ Suggestions, follow-ups and the brief on open run only where a platform admin ha
 
 ### 20d. Automatos Go — the Phone App
 
-- The native phone app (iOS first) for talking to you away from the desk: chat, questions, the Command Centre, Deliverables. Setting up stays on the web. Hosted: sign in with the Automatos account. Local edition: pair with the one-time code in **Settings → Phones & devices**.
+- The native phone app (iOS first) for talking to you away from the desk: chat, questions, the Command Center, Deliverables. Setting up stays on the web. Hosted: sign in with the Automatos account. Local edition: pair with the one-time code in **Settings → Phones & devices**.
 - **Five built-in styles:** Studio, Play, HUD, Arcade and Candy, in the app's **Settings → Style and look**. **Same as Studio** (the default) follows the person's web theme: Play, HUD, Arcade and Candy switch the phone to their own layout, and any other theme paints its phone skin (colours, fonts, mascot; never code) on Studio's.
 - **Push:** a question or approval waiting, a ticket ready for review, and your own messages, the daily brief among them (08:00 by default; the app's **Settings → Notifications** sets the time and has **Send today's brief now**). A tap on an approval's push opens the approval sheet: **Approve & run** behind Face ID, or **Deny**.
 - When the day's brief is waiting, opening the app takes the person to it, with Listen, the thumbs and Start on its suggestion rows. **Voice:** hold to talk, in English or Portuguese (Brazil).

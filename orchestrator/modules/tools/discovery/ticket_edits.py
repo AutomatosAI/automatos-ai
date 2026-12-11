@@ -161,9 +161,10 @@ async def _sent_back(handler: Handler, db: Session, workspace_id: Any, params: D
 
 def _ticket(db: Session, workspace_id: Any, task_id: Any) -> Any:
     from core.models.core import BoardTask
+    from services.ticket_numbers import plain_digits
 
     said = str(task_id).strip()
-    if not said.isdigit():
+    if not plain_digits(said):
         return None
     return db.query(BoardTask).filter(BoardTask.id == int(said), BoardTask.workspace_id == workspace_id).first()
 
@@ -212,11 +213,11 @@ def _ticket_to_rebrief(db: Session, workspace_id: Any, task_id: Any):
     from api.board_tasks import MISSION_CARD_SOURCE, MISSION_CARD_VERDICT
     from core.models.core import BoardTask
     from modules.tools.discovery.ticket_changes import CLOSED, CLOSED_REFUSAL
-    from services.ticket_numbers import ticket_label
+    from services.ticket_numbers import plain_digits, ticket_label
 
     said = str(task_id).strip()
     task = (db.query(BoardTask).filter(BoardTask.id == int(said), BoardTask.workspace_id == workspace_id).first()
-            if said.isdigit() else None)
+            if plain_digits(said) else None)
     if task is None:
         return None, f"Task {task_id} not found in this workspace"
     if task.source_type == MISSION_CARD_SOURCE:

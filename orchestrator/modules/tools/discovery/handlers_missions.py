@@ -207,7 +207,9 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
     # Recent conversation context for the planner. The UI suggestion-card already
     # attaches context_messages on its API call; the executor path did not. Narrow
     # to the SERVER-injected origin chat only — never a caller-supplied chat_id
-    # (same cross-user concern as the narration target above).
+    # (same cross-user concern as the narration target above). With no origin chat
+    # (an agent's, a key's or a scheduled call) no chat is read: the workspace's
+    # latest messages are other people's conversations.
     # F036 (night 1): a mission's approval gate is the OWNER's policy. An agent's
     # own tool call cannot skip it: auto_approve counts only where the policy
     # already lets missions start without asking (auto_below_budget, full_auto).
@@ -216,8 +218,8 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
     if held_note:
         config = {k: v for k, v in config.items() if k != "auto_approve"}
 
-    if "context_messages" not in config and not _a_server_keys_turn():  # PRD-299: a key's call has no chat
-        recent = _recent_chat_context(db, workspace_id, chat_id=str(_origin) if _origin else None)
+    if _origin and "context_messages" not in config and not _a_server_keys_turn():  # PRD-299: a key's call has no chat
+        recent = _recent_chat_context(db, workspace_id, chat_id=str(_origin))
         if recent:
             config["context_messages"] = recent
             config.setdefault("source", "chat")
@@ -283,7 +285,7 @@ async def create_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:
         logger.error("[Missions] create_mission failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to create mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to create mission."}
 
 
 _DONE_TASK_STATES = ("completed", "verified")
@@ -539,7 +541,7 @@ async def approve_mission(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] approve failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to approve mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to approve mission."}
 
 
 @takes_card_numbers(DECIDES)  # F241 (7b): a card's number is its mission
@@ -570,7 +572,7 @@ async def reject_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] reject failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to reject mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to reject mission."}
 
 
 @a_keys_mission_write(PAUSE)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
@@ -594,7 +596,7 @@ async def pause_mission(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] pause failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to pause mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to pause mission."}
 
 
 @a_keys_mission_write(RESUME)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
@@ -627,7 +629,7 @@ async def resume_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] resume failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to resume mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to resume mission."}
 
 
 @a_keys_mission_write(CANCEL)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
@@ -651,7 +653,7 @@ async def cancel_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] cancel failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to cancel mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to cancel mission."}
 
 
 @a_keys_mission_write(REPLAN)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
@@ -677,7 +679,7 @@ async def replan_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] replan failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to replan mission: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to replan mission."}
 
 
 @a_keys_mission_write(UPDATE)  # PRD-299 Wave 2: a server key's change (mission_key_writes)
@@ -706,4 +708,4 @@ async def update_mission_plan(db: Session, workspace_id: UUID, params: Dict[str,
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] update_mission_plan failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Failed to update mission plan: {str(e)[:300]}"}
+        return {"success": False, "error": "Failed to update mission plan."}

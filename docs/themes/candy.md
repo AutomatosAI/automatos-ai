@@ -92,11 +92,11 @@ Automatos Go has a Candy style of its own, built into the app (added on 31 Octob
 |---|---|
 | **Today** | A greeting, "{n} things need you", the orb with how many things need you, the stat cards (Working now, Needs you, In queue) and the first two things that need you. **Ideas · N** opens Auto's suggestions where your server offers them. |
 | **Chat** | Auto on his violet stage with his state and **Pause**, the thread (with the day's brief, where your server offers it), the newest open suggestion above the box, and **Message Auto** with the voice button beside it. While an approval is waiting, "◆ WAITING FOR YOU · OPEN" sits under his state. |
-| **Shelf** | Your Deliverables as gradient tiles under type chips (All, Reports, Documents, Images, Spreadsheets, Slides), with a link to all of them in the Command Centre. |
+| **Shelf** | Your Deliverables as gradient tiles under type chips (All, Reports, Documents, Images, Spreadsheets, Slides), with a link to all of them in the Command Center. |
 | **Team** | "Your team", how many agents are active, and each agent with its status: ● Needs you, ● Working or ○ Ready. |
 
 A floating tab bar switches Today, Shelf and Team, with hold to talk raised in its middle; the chat has its own box
-and voice button. The menu circle opens the menu every style has (New chat, Chats, the Command Centre and Settings).
+and voice button. The menu circle opens the menu every style has (New chat, Chats, the Command Center and Settings).
 
 **Make it sweet**, under **Settings › Style and look**, is Candy's look page on the phone: the same three presets and
 six settings as the web, a live preview, **Save look** and **Reset**. Touch and hold a look of your own to rename or

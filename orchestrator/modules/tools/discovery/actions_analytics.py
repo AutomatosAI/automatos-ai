@@ -2,6 +2,7 @@
 
 from .action_registry import ActionDefinition, ActionRegistry
 from .actions_data_routes import register_query_data_action, registers_with
+from .read_bounds import LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX
 
 # PRD-299 wave 4: the periods and groupings GET /api/analytics/llm/usage takes (services.llm_usage.reads).
 LLM_USAGE_PARAMETERS = {
@@ -60,8 +61,11 @@ def register_analytics_actions(registry: ActionRegistry) -> None:
                 "days": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 90,
-                    "description": "Number of days to look back, 1 to 90. Defaults to 30.",
+                    "maximum": LOOK_BACK_DAYS_MAX,
+                    "description": (
+                        f"Number of days to look back, 1 to {LOOK_BACK_DAYS_MAX}: a larger number reads as "
+                        f"{LOOK_BACK_DAYS_MAX}. Defaults to {LOOK_BACK_DAYS_DEFAULT}."
+                    ),
                 },
                 "group_by": {
                     "type": "string",

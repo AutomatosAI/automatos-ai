@@ -3,14 +3,16 @@
 * ``Dashboard``: one row for each dashboard of a workspace: its title, the sentence it was made from, who may
   open it (``audience``: managers only, or everyone in the workspace), whether Auto made it, and who made and
   last changed it, and when. Its versions are rows of ``page_documents`` (``owner_kind`` ``dashboard``,
-  ``owner_id`` the dashboard's id, ``page_id`` ``main``), through ``services.described_pages.store``; that table
+  ``owner_id`` the dashboard's id, ``page_id`` ``main``), through ``services.page_documents.store``; that table
   has no column that points here, so deleting a dashboard deletes its versions by workspace, owner kind and id.
 * ``DashboardFeedValue``: one row for each tool feed of a dashboard's shown version: the shaped data of its last
-  run (never the answer itself), the digest of the definition it was run for, its state, and when it runs next.
+  run (never the answer itself), the digest of the definition it was run for, its state, when it last ran whether
+  or not the run worked (``tried_at``, PRD-300 Wave 2), and when it runs next.
 
 Both go with the workspace (ON DELETE CASCADE), and a feed value goes with its dashboard.
-``alembic/versions/prd300_w1_dashboards_20261210.py`` makes both; ``tests/test_prd300_w1_dashboards_migration.py``
-holds the models and the migration together.
+``alembic/versions/prd300_w1_dashboards_20261210.py`` makes both and ``prd300_w2_feed_tried_at_20261211.py`` adds
+``tried_at``; ``tests/test_prd300_w1_dashboards_migration.py`` and ``tests/test_prd300_w2_feed_tried_at_migration.py``
+hold the models and the migrations together.
 """
 from __future__ import annotations
 
@@ -70,6 +72,7 @@ class DashboardFeedValue(Base):
     error = Column(String(FEED_ERROR_MAX), nullable=True)
     fetched_at = Column(DateTime(timezone=True), nullable=True)
     duration_ms = Column(Integer, nullable=True)
+    tried_at = Column(DateTime(timezone=True), nullable=True)
     failures = Column(Integer, nullable=False, default=0)
     next_run_at = Column(DateTime(timezone=True), nullable=True)
 

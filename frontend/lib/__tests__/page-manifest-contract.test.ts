@@ -38,10 +38,10 @@ describe('page-manifest mirror ↔ backend contract', () => {
     }
   })
 
-  it('seeds exactly the 12 pages with unique kebab keys', () => {
-    expect(PAGE_MANIFEST).toHaveLength(12)
+  it('seeds exactly the 13 pages with unique kebab keys', () => {
+    expect(PAGE_MANIFEST).toHaveLength(13)
     const keys = PAGE_MANIFEST.map((e) => e.key)
-    expect(new Set(keys).size).toBe(12)
+    expect(new Set(keys).size).toBe(13)
     for (const k of keys) expect(k).toMatch(/^[a-z][a-z0-9-]*$/)
   })
 })
@@ -52,6 +52,7 @@ describe('resolvePageKey', () => {
     expect(resolvePageKey('/missions/abc-123')).toBe('missions')
     expect(resolvePageKey('/chat/xyz')).toBe('chat')
     expect(resolvePageKey('/marketplace/widgets/5')).toBe('marketplace')
+    expect(resolvePageKey('/dashboards/6f1c0d2a')).toBe('dashboards')
   })
 
   it('returns "unknown" for an unmapped route', () => {
@@ -62,7 +63,7 @@ describe('resolvePageKey', () => {
 
 describe('getPageEntry', () => {
   it('returns the entry for a known key and undefined otherwise', () => {
-    expect(getPageEntry('command-center')?.title).toBe('Command Centre')
+    expect(getPageEntry('command-center')?.title).toBe('Command Center')
     expect(getPageEntry('nope')).toBeUndefined()
   })
 })

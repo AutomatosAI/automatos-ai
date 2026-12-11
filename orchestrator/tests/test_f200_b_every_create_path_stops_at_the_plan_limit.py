@@ -35,8 +35,8 @@ def cafe(db_session, seed_workspace):
     _, limit = plan_agent_limit(db_session.get(Workspace, ws))
     assert limit > 0, "the basic plan has an agent limit"
     db_session.execute(text(
-        "INSERT INTO agents (name, agent_type, status, configuration, owner_type) "
-        "VALUES ('Shopify Support Agent', 'custom', 'active', CAST('{}' AS json), 'marketplace')"))
+        "INSERT INTO agents (name, agent_type, status, configuration, owner_type, is_approved) "
+        "VALUES ('Shopify Support Agent', 'custom', 'active', CAST('{}' AS json), 'marketplace', TRUE)"))
     return NS(db=db_session, ws=ws, limit=limit,
               ctx=NS(workspace_id=ws, user=NS(id=None, email="owner@cafe.test")))
 

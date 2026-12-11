@@ -55,11 +55,9 @@ def guarded_and_recorded(kind: str) -> Callable[[Handler], Handler]:
 
 def _targets(params: Mapping[str, Any]) -> List[int]:
     ids = params.get("task_ids") if params.get("task_ids") not in (None, []) else [params.get("task_id")]
-    return [int(i) for i in ids or [] if _is_id(i)]
+    from services.ticket_numbers import card_id   # read as the handler reads it: one it can't read, it refuses
 
-
-def _is_id(value: Any) -> bool:
-    return (isinstance(value, int) and not isinstance(value, bool)) or (isinstance(value, str) and value.isdigit())
+    return [i for i in (card_id(ref) for ref in ids or []) if i is not None]
 
 
 def _closing(kind: str, params: Mapping[str, Any]) -> bool:

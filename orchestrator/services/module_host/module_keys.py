@@ -64,6 +64,16 @@ def is_host_tag(tag: Any) -> bool:
     return isinstance(tag, str) and (tag.startswith(MODULE_TAG_PREFIX) or tag == INSTALL_TAG)
 
 
+def without_host_tags(tags: Any) -> Any:
+    """``tags`` as a request sent them, less every tag only the module host gives (``is_host_tag``): a list
+    or tuple as a new list without them, one such tag sent alone as no tags, anything else as it is. Every
+    writer of a ticket's tags from a request or a tool call reads them through here; the host's own writers
+    set theirs directly."""
+    if isinstance(tags, (list, tuple)):
+        return [tag for tag in tags if not is_host_tag(tag)]
+    return [] if is_host_tag(tags) else tags
+
+
 def add_module_key(db: Session, workspace_id: Any, manifest: Manifest, *,
                    created_at: Optional[datetime] = None) -> Optional[MintedKey]:
     """Add the module's key to ``db``'s transaction (the caller commits); None when it lists no scopes."""
@@ -136,4 +146,5 @@ def revoke_keys_everywhere(db: Session, module_id: str) -> int:
 __all__ = [
     "INSTALL_TAG", "MODULE_KEY_NAME", "MODULE_KEY_TYPE", "MODULE_TAG_PREFIX", "MintedKey", "active_module_keys",
     "add_module_key", "is_host_tag", "module_tag", "revoke_keys_by_ids", "revoke_keys_everywhere", "revoke_module_keys",
+    "without_host_tags",
 ]

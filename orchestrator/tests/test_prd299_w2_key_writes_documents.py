@@ -12,7 +12,7 @@ and is never changed. Through POST /api/v1/mcp:
   even by a call that read it before another claimed it;
 - the ingestion either starts is the workspace's own: the launcher runs with no mark;
 - a file name longer than the documents table holds is refused before a file or a row is written; a failed
-  upload or a delete's failed clean-up answers a key a fixed sentence, and any other turn as before;
+  upload or a delete's failed clean-up answers a key, like every other turn, a fixed sentence;
 - platform_create_template and platform_update_template save as the key's, and refuse an image read from the
   workspace's files; another workspace's template is not found; a template a key changes keeps its maker's
   tag and gains one ``changed-by:`` tag naming the key, which no key can write itself;
@@ -24,9 +24,10 @@ workspace's document answer as not found and stay, and the confirmation names no
 
 Stood in for, at the narrowest seams the document tests use (tests/test_f087_same_name_upload_replaces.py,
 tests/test_documents_reprocess.py): the upload folder (``api.documents.UPLOAD_DIR``), the ingestion manager
-(``api.documents.get_document_manager``) and the rebuild from a stored source
-(``api.documents._reprocess_from_source``, the one launcher of a reprocess's work). CI has no vector store,
-object storage or workspace worker.
+(``api.documents.get_document_manager``), the rebuild from a stored source
+(``api.documents._reprocess_from_source``, the one launcher of a reprocess's work) and, for a reprocess, the
+check that the source file is there (``handlers_documents._unreadable_source``: the documents here name a
+file that was never written). CI has no vector store, object storage or workspace worker.
 """
 from __future__ import annotations
 
@@ -276,8 +277,7 @@ def test_a_file_name_longer_than_the_table_holds_is_refused_before_anything_is_w
     assert stage.ingestion.processed == []
 
 
-def test_a_failed_upload_answers_a_key_a_fixed_sentence_and_any_other_turn_as_before(new_session, stage,
-                                                                                    monkeypatch):
+def test_a_failed_upload_answers_a_key_and_any_other_turn_a_fixed_sentence(new_session, stage, monkeypatch):
     import services.document_versions as versions
     from modules.tools.discovery.document_key_writes import UPLOAD_FAILED
     from modules.tools.discovery.handlers_documents import upload_document
@@ -293,16 +293,24 @@ def test_a_failed_upload_answers_a_key_a_fixed_sentence_and_any_other_turn_as_be
         theirs = asyncio.run(upload_document(s, uuid.UUID(stage.ws), {"filename": "hours.md", "content": NEW_TEXT}))
     finally:
         s.close()
-    assert theirs == {"success": False, "error": STORE_DETAIL}
+    assert theirs == {"success": False, "error": UPLOAD_FAILED}
 
 
 # ── reprocess ───────────────────────────────────────────────────────────────
 
+def _the_source_is_there(monkeypatch):
+    """The check a reprocess makes of its stored source, answered as there: no file is written here."""
+    from modules.tools.discovery import handlers_documents
+
+    monkeypatch.setattr(handlers_documents, "_unreadable_source", lambda document: None)
+
+
 def _stand_in_for_the_rebuild(monkeypatch, new_session):
     """The one launcher of a reprocess's work: records the turn it runs on, and writes what the pipeline
-    writes to the row (its status and chunk count)."""
+    writes to the row (its status and chunk count). The source file reads as there."""
     import api.documents as documents
 
+    _the_source_is_there(monkeypatch)
     seen = []
 
     async def rebuild(manager, document_id, file_path, filename):
@@ -363,8 +371,10 @@ def test_a_second_reprocess_that_read_the_document_before_the_first_claimed_it_s
     import api.documents as documents
     from core.models import Document
     from core.security.surface import SERVER_KEY, turn_surface
-    from modules.tools.discovery.document_key_writes import BEING_PROCESSED, reprocess_document
+    from modules.tools.discovery.document_key_writes import BEING_PROCESSED
+    from modules.tools.discovery.handlers_documents import reprocess_document
 
+    _the_source_is_there(monkeypatch)
     ident = stage.ids["shared"]
     late = new_session()
     late.query(Document).filter(Document.id == ident).one()  # read before the first call claims it
@@ -442,20 +452,19 @@ def _cleanup_fails(monkeypatch, new_session, ident):
     s.close()
 
 
-def test_a_keys_delete_names_no_failure_detail_and_any_other_turn_as_before(new_session, stage, monkeypatch):
-    from modules.tools.discovery.document_key_writes import FILE_CLEANUP_FAILED, VECTOR_CLEANUP_FAILED
+def test_a_keys_delete_and_any_other_turns_name_no_failure_detail(new_session, stage, monkeypatch):
+    from modules.tools.discovery.handlers_documents import S3_CLEANUP_FAILED, VECTOR_CLEANUP_FAILED
 
     for name in ("shared", "team"):
         _cleanup_fails(monkeypatch, new_session, stage.ids[name])
     answer = _on_the_keys_turn(new_session, _delete, stage.ws, stage.ids["shared"])
-    assert answer["cleanup"] == [FILE_CLEANUP_FAILED, VECTOR_CLEANUP_FAILED, "Database record deleted"]
+    assert answer["cleanup"] == [S3_CLEANUP_FAILED, VECTOR_CLEANUP_FAILED, "Database record deleted"]
     s = new_session()
     try:
         theirs = _delete(s, stage.ws, stage.ids["team"])
     finally:
         s.close()
-    assert theirs["cleanup"] == [f"S3 cleanup failed: {STORE_DETAIL}", f"Vector cleanup failed: {STORE_DETAIL}",
-                                 "Database record deleted"]
+    assert theirs["cleanup"] == [S3_CLEANUP_FAILED, VECTOR_CLEANUP_FAILED, "Database record deleted"]
 
 
 def test_the_delete_asks_about_no_document_a_key_cannot_read(new_session, stage):

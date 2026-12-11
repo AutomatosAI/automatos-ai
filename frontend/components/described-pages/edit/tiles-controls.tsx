@@ -7,7 +7,7 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { MAX_TILE_LABEL_LENGTH } from '@/lib/described-pages/edit/caps'
-import { addTile, canAddTile, canRemoveTile, changeTile, removeTile } from '@/lib/described-pages/edit/document-edits'
+import { addTile, canAddTile, canRemoveTile, changeTile, removeTile } from '@/lib/described-pages/edit/page-edits'
 import {
   ADD_TILE,
   REMOVE_TILE,

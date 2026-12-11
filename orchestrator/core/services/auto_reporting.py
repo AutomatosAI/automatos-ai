@@ -79,8 +79,14 @@ def update_auto_reporting_settings(
 
     Caller owns the transaction — this only stages the update and flushes.
     Returns the resulting effective settings (defaults + stored override).
+    Raises ``ValueError`` naming the first key that is not a reporting setting or
+    holds a value of the wrong kind (checked against ``DEFAULTS``); nothing is stored then.
     """
     from core.models.workspaces import Workspace
+
+    problem = _settings_problem(DEFAULTS, partial)
+    if problem:
+        raise ValueError(problem)
 
     ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     if ws is None:
@@ -183,6 +189,35 @@ def _resolve_alias(settings: Dict[str, Any], destination: str) -> Optional[str]:
         return fallback if fallback in _VALID_CHANNELS else "in_app"
     if destination in _VALID_DESTINATIONS:
         return destination
+    return None
+
+
+_KIND_NAMES: Dict[type, str] = {bool: "true or false", str: "text", dict: "an object"}
+
+
+def _settings_problem(defaults: Dict[str, Any], partial: Any, prefix: str = "") -> Optional[str]:
+    """Name the first key in ``partial`` that ``defaults`` does not have, or whose value is of another kind."""
+    if not isinstance(partial, dict):
+        return f"{prefix.rstrip('.') or 'settings'} must be an object"
+    for key, value in partial.items():
+        name = f"{prefix}{key}"
+        if key not in defaults:
+            return f"{name} is not a reporting setting"
+        default = defaults[key]
+        if type(value) is not type(default):
+            return f"{name} must be {_KIND_NAMES[type(default)]}"
+        if isinstance(default, dict):
+            problem = _settings_problem(default, value, f"{name}.") if default else _routes_problem(value, name)
+            if problem:
+                return problem
+    return None
+
+
+def _routes_problem(routes: Dict[str, Any], name: str) -> Optional[str]:
+    """Each route maps an event name to a destination name: both text."""
+    for key, destination in routes.items():
+        if not isinstance(destination, str):
+            return f"{name}.{key} must be text"
     return None
 
 

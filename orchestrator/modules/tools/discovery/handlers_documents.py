@@ -7,17 +7,15 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 from core.security.surface import as_the_workspaces_own
 from modules.tools.discovery.document_key_writes import (  # PRD-299 Wave 2: a server key's document writes
-    FILE_CLEANUP_FAILED,
+    REPROCESS_NO_SOURCE,
+    REPROCESS_SOURCE_UNREACHABLE,
     UPLOAD_FAILED,
-    VECTOR_CLEANUP_FAILED,
-    document_in_reach,
-    key_narrowed,
     key_upload_refusal,
-    reprocess_document,  # noqa: F401 -- the executor's handler, rebuilt in place (#835)
+    rebuilt_in_place,
     uploader,
-    what_a_key_is_told,
 )
 from modules.tools.discovery.brand_kit_references import STYLE_REFERENCES, style_references
+from modules.tools.discovery.document_upload_cleanup import removes_an_unkept_upload
 from modules.tools.discovery.read_document_lookup import reads_exactly_the_named_document
 from modules.tools.discovery.search_passages_log import passages_logged
 from modules.tools.execution.shown_reads import document_link, shows_the_owner
@@ -133,22 +131,44 @@ def _like_text(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _listed_query(db: Session, workspace_id: UUID, params: Dict[str, Any], one: Optional[int]) -> Any:
-    """The documents ``platform_list_documents`` lists: the caller's reach, then ``search``, then ``one``."""
-    from sqlalchemy import or_, text
+def _reachable_documents(db: Session, workspace_id: UUID):
+    """The workspace's documents this turn reaches: in a room's turn, and on a server key's, only
+    what no team limits and no person keeps (PRD-289 §5.6, PRD-299 §5.4); on a widget turn only its
+    key's team's documents and those shared with every team (F155, the PRD-124 rule of
+    TEAM_FILTER_CLAUSE)."""
+    from sqlalchemy import text
 
     from core.models import Document
     from core.security.surface import widget_team
     from services.document_key_access import reachable_by
 
-    # PRD-289 §5.6: a room's turn lists only what no team limits and no person keeps.
     query = reachable_by(db.query(Document).filter(Document.workspace_id == workspace_id), None)
-    # F155: a widget turn lists only its key's team's documents and those
-    # shared with every team (the PRD-124 rule of TEAM_FILTER_CLAUSE).
     lock = widget_team()
     if lock:
         query = query.filter(text("(documents.team_access = '{}' OR :team = ANY(documents.team_access))")
                              .bindparams(team=lock))
+    return query
+
+
+def _reachable_document(db: Session, workspace_id: UUID, document_id: Any) -> Optional[Any]:
+    """The document ``document_id`` names among those this turn reaches; None when it names none
+    (not an id, not here, or one this turn's ``list_documents`` does not hold)."""
+    from core.models import Document
+
+    try:
+        ident = int(document_id)
+    except (TypeError, ValueError):
+        return None
+    return _reachable_documents(db, workspace_id).filter(Document.id == ident).first()
+
+
+def _listed_query(db: Session, workspace_id: UUID, params: Dict[str, Any], one: Optional[int]) -> Any:
+    """The documents ``platform_list_documents`` lists: the caller's reach, then ``search``, then ``one``."""
+    from sqlalchemy import or_
+
+    from core.models import Document
+
+    query = _reachable_documents(db, workspace_id)
     search = str(params.get("search") or "").strip()
     if search:
         pattern = f"%{_like_text(search)}%"
@@ -200,14 +220,21 @@ async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
     return with_delete_impact(db, docs, one, listed)
 
 
+# What a delete's clean-up notes say when a step fails; the error itself is logged.
+S3_CLEANUP_FAILED = "S3 cleanup failed"
+VECTOR_CLEANUP_FAILED = "Vector cleanup failed"
+
+
 async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Delete a document -- S3 file + vector embeddings + DB record. PRD-299 Wave 2: a server key deletes
-    only a document of its workspace it may read; any other answers as not found."""
+    """Delete a document -- S3 file + vector embeddings + DB record.
+
+    Reaches only the documents this turn's ``list_documents`` reaches (on a server key's turn,
+    those the key may read); another answers as not found."""
     document_id = params.get("document_id")
     if not document_id:
         return {"success": False, "error": "Missing required parameter: document_id"}
 
-    doc = document_in_reach(db, workspace_id, document_id)
+    doc = _reachable_document(db, workspace_id, document_id)
     if not doc:
         return {"success": False, "error": "Document not found"}
 
@@ -230,17 +257,17 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             cleanup_notes.append("S3 file deleted")
         except Exception as e:
             logger.warning("[PlatformExecutor] S3 cleanup failed for doc %d: %s", doc.id, e)
-            cleanup_notes.append(what_a_key_is_told(f"S3 cleanup failed: {e}", FILE_CLEANUP_FAILED))
+            cleanup_notes.append(S3_CLEANUP_FAILED)
 
     # Phase 2: Vector embedding cleanup (non-fatal)
     try:
         from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
-        backend = S3VectorsBackend()
+        backend = S3VectorsBackend(workspace_id=str(workspace_id))
         deleted = backend.delete_documents(str(doc.id))
         cleanup_notes.append(f"Vector embeddings deleted ({deleted} removed)")
     except Exception as e:
         logger.warning("[PlatformExecutor] Vector cleanup failed for doc %d: %s", doc.id, e)
-        cleanup_notes.append(what_a_key_is_told(f"Vector cleanup failed: {e}", VECTOR_CLEANUP_FAILED))
+        cleanup_notes.append(VECTOR_CLEANUP_FAILED)
 
     # Phase 3: DB record (cascades to document_chunks via FK). Committed here: a call on a session of
     # its own (a server key's, services/mcp_server/runner.py) has no later commit to carry it.
@@ -256,6 +283,50 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         "cleanup": cleanup_notes,
         "message": f"Document '{doc_info['filename']}' (ID {doc_info['id']}) deleted.",
     }
+
+
+def _unreadable_source(doc: Any) -> Optional[str]:
+    """Why ``doc`` cannot be rebuilt from its stored source, in one sentence; None when the source
+    is there. Checked before the document is claimed, so a refusal changes nothing."""
+    file_path = doc.file_path or ""
+    if not file_path:
+        return "Document has no file_path"
+    if file_path.startswith("s3://"):
+        try:
+            from core.storage import get_s3_client
+
+            parts = file_path.replace("s3://", "").split("/", 1)
+            bucket, key = parts[0], parts[1] if len(parts) > 1 else ""
+            get_s3_client().head_object(Bucket=bucket, Key=key)
+        except Exception:
+            logger.warning("[PlatformExecutor] S3 file of doc %d not accessible", doc.id, exc_info=True)
+            return REPROCESS_SOURCE_UNREACHABLE
+        return None
+    import os
+
+    if not os.path.exists(file_path):
+        logger.warning("[PlatformExecutor] Source of doc %d not found at %s", doc.id, file_path)
+        return REPROCESS_NO_SOURCE
+    return None
+
+
+async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Re-process a document -- regenerate chunks and vector embeddings on the same document
+    (``document_key_writes.rebuilt_in_place``: it keeps its id, and one being processed now is not
+    started again).
+
+    Reaches only the documents this turn's ``list_documents`` reaches; another answers as
+    not found."""
+    document_id = params.get("document_id")
+    if not document_id:
+        return {"success": False, "error": "Missing required parameter: document_id"}
+    doc = _reachable_document(db, workspace_id, document_id)
+    if not doc:
+        return {"success": False, "error": "Document not found"}
+    refused = _unreadable_source(doc)
+    if refused:
+        return {"success": False, "error": refused}
+    return await rebuilt_in_place(db, workspace_id, doc)
 
 
 _TEXT_UPLOAD_EXTENSIONS = {
@@ -296,6 +367,7 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
     if refused:
         return refused
 
+    file_path = None  # set once the text is written; removed again if no row keeps it
     try:
         import hashlib
         import uuid as _uuid
@@ -308,13 +380,8 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             return {"success": False, "error": "Content too large (max 50MB)"}
 
         content_hash = hashlib.sha256(data).hexdigest()
-        existing = key_narrowed(  # PRD-299: a key is answered only with a document it reads
-            db.query(Document)
-            .filter(
-                Document.content_hash == content_hash,
-                Document.workspace_id == workspace_id,
-            )
-        ).first()
+        # Only a copy this turn can list is named; otherwise the upload goes on as a new document.
+        existing = _reachable_documents(db, workspace_id).filter(Document.content_hash == content_hash).first()
         if existing:
             return {
                 "success": True,
@@ -332,7 +399,8 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         # the old source kept in its history) — never a second copy beside it.
         from services.document_versions import replace_document, replaceable_document, replaced_message
 
-        replaced = replaceable_document(db, workspace_id, filename, [])
+        # A widget turn replaces only a document of its own team (and, there, none a person keeps).
+        replaced = replaceable_document(db, workspace_id, filename, _widget_team_access())
         if replaced is not None:
             replaced_by = uploader()  # named on the caller's own turn, before its mark is lifted below
             with as_the_workspaces_own():  # PRD-299: the ingestion it starts is the workspace's own
@@ -400,7 +468,8 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
     except Exception as exc:
         db.rollback()
         logger.error("[PlatformExecutor] upload_document failed: %s", exc, exc_info=True)
-        return {"success": False, "error": what_a_key_is_told(str(exc), UPLOAD_FAILED)}  # PRD-299: no detail to a key
+        removes_an_unkept_upload(db, file_path)
+        return {"success": False, "error": UPLOAD_FAILED}
 
 
 # PRD-157 S2: document-reading tools (read_document, grep_documents) ---------
@@ -588,7 +657,7 @@ async def search_documents(db: Session, workspace_id: UUID, params: Dict[str, An
         )
     except Exception as e:  # noqa: BLE001
         logger.error("[documents] semantic search failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"document search failed: {e}"}
+        return {"success": False, "error": "document search failed"}
 
     # RAGService chunks carry `source_file` and `document_id`; the retrieval
     # SCORE lives in sources_map (a chunk's own `similarity` is the

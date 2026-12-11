@@ -8,8 +8,15 @@ and the ``Table`` read the same tool feed: a ``table`` shape gives the rows and 
 ``checked_feeds``, so the example Auto learns from can never go stale. Its app and action are generic names, as
 the sources list gives a connected app's: an example, never a real connection.
 
-``feed_rules()`` reads ``config.DASHBOARD_FEED_MIN_SECONDS`` when it is called, so a changed setting is what Auto
-reads. Every word list in it comes from the code that applies it.
+``feed_rules()`` reads ``config.DASHBOARD_FEED_MIN_SECONDS`` and ``reads.NAMED_READS`` when it is called, so a
+changed setting, or a read added to the list, is what Auto reads. Every word list in it comes from the code that
+applies it. It tells Auto that time words are UTC with a week from Monday (G12), and which of core's reads show
+their figures only to a workspace owner or admin, to say so when a draft holds one (G13).
+
+``choice_rules()`` are the rules of choice for the three components of Wave 2b (G14), one sentence each: a ``List``
+or a ``Table``, a ``Progress`` only with a target the person or a feed gives, a ``Section`` in place of a ``Heading``
+above a group; and which of a ``List``'s status words to give a tone (D22, the owner's decision of 11 Dec 2026). What
+each component takes is the catalogue's own words, from its table.
 """
 from __future__ import annotations
 
@@ -19,6 +26,7 @@ from typing import Any, Dict, List, Mapping
 
 from config import config
 from services.a2ui_pages.catalogue import A2UI_VERSION, CATALOG_ID, FEEDS_EXTENSION, FEEDS_MAX, FEEDS_ROOT
+from services.dashboards.feeds import reads
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS
 from services.dashboards.feeds.read_rule import CHANGE_VERBS, READ_FORMS, READ_WORDS
 from services.dashboards.shapes.buckets import BUCKETS
@@ -29,6 +37,22 @@ from services.dashboards.shapes.times import TIME_FORMATS, TIME_WORDS
 
 EXAMPLE_APP = "SHOP"
 EXAMPLE_ACTION = "SHOP_LIST_ORDERS"
+TIME_WORDS_RULE = ("It is worked out at each run, in UTC, and a week starts on Monday at 00:00 UTC, so a label says "
+                   "\"since Monday\" or \"this week\" and never promises the reader's own time zone.")
+MANAGERS_ONLY_RULE = ("Some of core's reads show their figures only to a workspace owner or admin: {reads}. Anyone "
+                      "else who opens the dashboard is told the figure is not theirs to see. When a draft you hand "
+                      "over holds a tile on one of them, say so in one sentence of your closing words, and still "
+                      "draft the tile: the manager decides.")
+
+LIST_RULE = ("Use a List when the person asks for a queue or a list to scan, where each row has one thing to read, a "
+             "status in words and a time; use a Table when they compare several values across rows.")
+PROGRESS_RULE = ("Use a Progress only when the person names a target or a feed gives one, and never with a target "
+                 "you made up.")
+SECTION_RULE = ("When a dashboard has two or more groups, keep each group's title and its tiles together in a "
+                "Section, in place of a Heading above them.")
+TONES_RULE = ("Give a List's tones only for a status word whose meaning for the person is plain (done or paid is "
+              "good; overdue or failed is bad; waiting too long is warn), leave a word out when it is neutral or when "
+              "you are unsure, and never mark every word.")
 
 _ORDERS_FEED: Mapping[str, Any] = MappingProxyType({
     "source": {"kind": "tool", "app": EXAMPLE_APP, "action": EXAMPLE_ACTION,
@@ -78,6 +102,18 @@ def _words(values: Any) -> str:
     return ", ".join(sorted(values) if isinstance(values, (set, frozenset)) else values)
 
 
+def _joined(names: List[str]) -> str:
+    """``a``, ``a and b``, or ``a, b and c``."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def managers_only_rule() -> str:
+    """The sentences on the reads only a workspace owner or admin may use, their names read from
+    ``reads.NAMED_READS`` when called, never typed here."""
+    names = [read.name for read in reads.NAMED_READS.values() if read.managers_only]
+    return MANAGERS_ONLY_RULE.format(reads=_joined(names))
+
+
 def _source_rules() -> List[str]:
     """The sentences on feeds and their sources."""
     return [
@@ -95,8 +131,8 @@ def _source_rules() -> List[str]:
         f"({_words(READ_WORDS | READ_FORMS)}) and holds none of these: {_words(CHANGE_VERBS)}; and the app does not "
         "mark it as an action that creates, changes or deletes. Its params fit the action's input schema.",
         f"A parameter may be a time word: {{\"time\": one of {_words(TIME_WORDS)}, \"offset_days\"?: a whole "
-        f"number, \"as\"?: one of {_words(TIME_FORMATS)}}}. It is worked out at each run, in UTC; a week starts on "
-        "Monday.",
+        f"number, \"as\"?: one of {_words(TIME_FORMATS)}}}. {TIME_WORDS_RULE}",
+        managers_only_rule(),
     ]
 
 
@@ -117,9 +153,17 @@ def _shape_rules() -> List[str]:
         "before a time word}}.",
         f"A tile binds to its feed's shaped data under /{FEEDS_ROOT}/<key>/data/: a Stat's value to .../data/value "
         "(or .../data/total of a table), its change to .../data/change, a Chart series' points to .../data/points, "
-        "a Table's rows to .../data/rows. Set the tile's feed to the same key.",
+        "a Table's rows to .../data/rows. A List's items bind to .../data/rows of a table shape whose columns are "
+        "keyed title, second, status and time, and its tones are never bound: they are written on the List as "
+        "tones: [{status, tone}], tone good, warn or bad, and an item takes the tone of its status word; a "
+        "Progress's value to .../data/value, and its of to a number or to another feed's .../data/value. Set the "
+        "tile's feed to the same key.",
         "Try each feed with platform_try_dashboard_feed before saving: it answers the outline of what came back and "
         "of the shaped data, never a value. Change the shape until the shaped data has what the tile binds to.",
+        "When every feed fits, hand the whole document to the person with platform_draft_dashboard: their screen "
+        "draws it with the feeds' real figures and nothing is saved, so they can look before they keep it. Save "
+        "with platform_save_dashboard only when the person says to save it, or where their screen cannot show a "
+        "draft (a call or a channel).",
         "An outline shows only the keys core knows from outside the answer: for a tool feed, the fields the action's "
         "output schema names (as the sources list gives it); for a module, the type's fields. Other keys are only "
         "counted. When an action's output schema names no field, no key is shown: do not guess a field's name, "
@@ -127,9 +171,19 @@ def _shape_rules() -> List[str]:
     ]
 
 
+def choice_rules() -> List[str]:
+    """The rules of choice for a List, a Progress and a Section, and for a List's tones (module docstring). A new
+    list on every call."""
+    return [LIST_RULE, PROGRESS_RULE, SECTION_RULE, TONES_RULE]
+
+
 def feed_rules() -> List[str]:
-    """The rules of feeds and shapes, in sentences, for Auto (module docstring). A new list on every call."""
-    return _source_rules() + _shape_rules()
+    """The rules of feeds and shapes, then the rules of choice, in sentences, for Auto (module docstring). A new list
+    on every call."""
+    return _source_rules() + _shape_rules() + choice_rules()
 
 
-__all__ = ["EXAMPLE_ACTION", "EXAMPLE_APP", "feed_rules", "worked_example"]
+__all__ = [
+    "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
+    "TIME_WORDS_RULE", "TONES_RULE", "choice_rules", "feed_rules", "managers_only_rule", "worked_example",
+]

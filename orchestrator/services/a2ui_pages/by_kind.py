@@ -8,8 +8,9 @@ Run on a message that passed steps 1 to 3. In this order:
   2. declares at most ``FEEDS_MAX`` feeds, each under a key on ``FEED_KEY_PATTERN``;
   3. binds only under ``/feeds/<a feed it declares>/``, with at least one more segment after the key;
   4. names in every ``feed`` property a feed it declares.
-* a module's page (``MODULE_PAGE``): binds nothing and names no feed. (The check of a module's own types, fields,
-  actions and pages moves here in Wave 2 with the pages themselves.)
+* a module's page (``MODULE_PAGE``): binds nothing and names no feed. The check of a module's own types, fields,
+  actions and pages needs the module's declarations, so it is the module host's (``module_host.page_meaning``, run
+  by ``module_host.page_format.checked_module_page``).
 
 What a feed definition holds is not checked here: that is the feeds' own check (``services.dashboards.feeds``).
 """

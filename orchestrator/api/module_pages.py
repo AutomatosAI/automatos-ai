@@ -1,5 +1,8 @@
 """A module's described page, and a workspace's own version of it (PRD-288 §11.6, D41, D42).
 
+Every ``document`` these routes answer or take is one A2UI 1.0 ``createSurface`` message on core's catalogue (PRD-300
+§5.12); a body in the old format, ``automatos-page/v1``, is refused with a sentence (422).
+
 * ``GET /api/modules/{module_id}/pages/{page_id}``: the page as this caller sees it, for a member who may use the
   module (``members:read``, then the module's own rule in the service).
 * ``GET …/opens?record=<id>``: for the record ``record`` names, each of the page's room and ticket buttons this

@@ -3,6 +3,10 @@ import { chooseCoreStyle, STUDIO_STYLE } from '../support/hello-theme'
 import {
   CLOSE_LABEL,
   COUNTS_ID,
+  GLANCE_COUNTS_ID,
+  GLANCE_PAGE_PATH,
+  GLANCE_TITLE,
+  GLANCE_TITLE_ID,
   INCIDENT_LABEL,
   LIST_ID,
   LIST_PAGE_ID,
@@ -39,6 +43,10 @@ import { watchPage, type PageWatch } from '../support/watch'
 // (the menu kept in the browser), and, as the workspace's manager (the local edition's operator is its
 // owner), changes the page's columns, saves the workspace's version and goes back to the module's default.
 // Pass or fail, the module's records are deleted, the module is switched off and its package removed.
+//
+// Since PRD-300 Wave 2 (US-221) a module's page is drawn by the dashboards' A2UI renderer. The package's three
+// pages above stay in the old page format, which the server converts when it reads them; a fourth ships in
+// A2UI form, and the spec opens it once to see it draw. A saved version is the A2UI message the editor holds.
 //
 // It changes the backend every other spec reads (the menu), so it carries the @modules tag: one worker,
 // Chromium, after the main run.
@@ -131,6 +139,16 @@ async function openFromMenu(page: Page, lane: LaneModule): Promise<void> {
   await expectListPage(page, lane)
   await expect(tile(page, TILE_ALL)).toHaveText(countText(0))
   await expect(tile(page, TILE_OPEN)).toHaveText(countText(0))
+}
+
+/** The page the package ships in A2UI form draws: its heading and its count; then back to the list. */
+async function expectA2uiPageDraws(page: Page, lane: LaneModule): Promise<void> {
+  await page.goto(`${lane.href}/${GLANCE_PAGE_PATH}`)
+  await expect(page.getByTestId(DESCRIBED_PAGE)).toBeVisible()
+  await expect(page.getByTestId(`dp-${GLANCE_TITLE_ID}`)).toHaveText(GLANCE_TITLE)
+  await expect(page.getByTestId(`dp-tile-${GLANCE_COUNTS_ID}-0`)).toHaveText(countText(0))
+  await entryFor(page, lane).click()
+  await expectListPage(page, lane)
 }
 
 /** Makes one record through the page's form; the record's own page opens with `summary` shown. Returns its id. */
@@ -251,6 +269,7 @@ async function runFlow(page: Page, request: APIRequestContext, lane: LaneModule,
   expectAddedOff(await addModulePackage(request, lane))
   await switchModuleOn(request, lane)
   await openFromMenu(page, lane)
+  await expectA2uiPageDraws(page, lane)
   await makeRecord(page, lane, `Disk full ${lane.slug}`)
   await expectListShowsRecord(page, lane)
   await closeRecord(page, lane)

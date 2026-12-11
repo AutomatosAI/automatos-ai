@@ -301,8 +301,8 @@ def apply_plan_task_edits(tasks: List[Any], plan: Optional[Dict[str, Any]],
     testable: the caller supplies the loaded task rows + plan dict.
 
     Each edit matches a task by (in priority order) ``task_id`` (str of the row
-    id), ``temp_id`` (the plan task's row), or ``sequence_number`` (a step with
-    one task only). Only ``_EDITABLE_TASK_FIELDS`` are honoured. Task rows are
+    id), ``temp_id`` (the plan task's row), ``sequence_number`` (a step with one
+    task only), or ``task_index`` (the plan task's place, from 0). Only ``_EDITABLE_TASK_FIELDS`` are honoured. Task rows are
     mutated in place (the ORM idiom); a NEW plan dict is returned so the JSON
     column's change is tracked. Returns ``(new_plan, fields_changed)``.
     """
@@ -319,13 +319,13 @@ def apply_plan_task_edits(tasks: List[Any], plan: Optional[Dict[str, Any]],
     for edit in (edits or []):
         if not isinstance(edit, dict):
             continue
-        task = None
-        if edit.get("task_id") is not None:
-            task = by_id.get(str(edit["task_id"]))
+        task = by_id.get(str(edit["task_id"])) if edit.get("task_id") is not None else None
         if task is None and edit.get("temp_id") is not None:
             task = row_by_temp.get(str(edit["temp_id"]))
         if task is None and edit.get("sequence_number") is not None:
             task = _the_row_at_step(tasks, edit["sequence_number"])
+        if task is None and type(edit.get("task_index")) is int:  # never a bool
+            task = rows.get(edit["task_index"])
         if task is None:
             continue
         for field in _EDITABLE_TASK_FIELDS:

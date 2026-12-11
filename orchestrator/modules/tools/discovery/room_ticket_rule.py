@@ -190,13 +190,11 @@ async def ticket_call_refused(executor: Any, action_name: str, params: Dict[str,
 
 
 def _as_an_id(task_id: Any) -> Optional[int]:
-    """``task_id`` as a ticket's platform id, or None when it is not one."""
-    if task_id is None or isinstance(task_id, bool):
-        return None
-    try:
-        return int(task_id)
-    except (TypeError, ValueError):
-        return None
+    """``task_id`` as a ticket's platform id, read as the ticket tools read it (``ticket_numbers.card_id``:
+    a whole number or the digits 0-9 as text), or None when it is not one ("+12", 12.0, True)."""
+    from services.ticket_numbers import card_id
+
+    return card_id(task_id)
 
 
 def _open_and_locked(db: Any, workspace_id: Any, task_id: Any, room_id: str) -> bool:

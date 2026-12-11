@@ -13,7 +13,7 @@ Now (``plan_edits.reads_the_plan_edits`` calls this with the steps the edits nam
 - an edit of a mission that has started reaches each step it names that hasn't started
   (pending or queued): the step works from the new brief when it starts, and its card
   shows it;
-- an edit of a step that has started or finished, or of a started step's agent, is
+- an edit of a step that has started or finished, or of a started step's agent (its pin too), is
   refused, naming the step's state and the call that redoes it with the owner's words
   (platform_reject_mission with step and reason). Nothing is changed then.
 """
@@ -30,6 +30,7 @@ Steps = List[Tuple[Any, Optional[str]]]
 PLAN_STATES = ("pending", "planning", "awaiting_approval")
 NOT_STARTED = ("pending", "queued")
 AGENT_FIELDS = ("agent_id", "agent_role")
+PIN = "pinned_agent_id"   # sent only as null here: the edit clears the step's pin
 BRIEF_FIELDS = ("title", "description")
 STEP_CARD = "orchestration_task"
 TITLE_CHARS = 500  # a card's title column
@@ -97,7 +98,7 @@ def _why_not(step: Tuple[Any, Optional[str]], edit: Dict[str, Any], mission: str
     """Why this edit can't land on a started mission's step, or None."""
     task, number = step
     label = _label(task, number)
-    if any(edit.get(field) not in (None, "") for field in AGENT_FIELDS):
+    if any(edit.get(field) not in (None, "") for field in AGENT_FIELDS) or PIN in edit:   # a pin cleared too
         return AGENT_KEPT.format(label=label[0].upper() + label[1:])
     if task.state not in NOT_STARTED:
         said = HAS_STARTED.format(label=label[0].upper() + label[1:], state=task.state)

@@ -1,10 +1,11 @@
 /**
- * PRD-288 Wave 3 — a small page document, the record types it shows and the page answers, for the
- * editor tests. The shapes are lane D's (`lib/described-pages/types.ts`).
+ * PRD-288 Wave 3: a small page, the record types it shows and the page answers, for the editor tests. Since PRD-300
+ * Wave 2 (US-221) the page is one A2UI message on core's catalogue, as the server answers it.
  */
+import { PAGES_CATALOG_ID } from '@/lib/a2ui/catalog-id'
+import type { PageComponent as MessagePart, PageMessage } from '@/lib/dashboards/types'
 import type {
   ModulePageAnswer,
-  PageDocument,
   RecordField,
   RecordTypeView,
   RecordsAnswer,
@@ -20,28 +21,37 @@ export function deepFreeze<T>(value: T): T {
   return value
 }
 
-export const DOCUMENT: PageDocument = {
-  format: 'automatos-page/v1',
-  components: [
-    { id: 'root', component: 'Stack', children: ['counts', 'open', 'intro'] },
-    {
-      id: 'counts',
-      component: 'Tiles',
-      tiles: [
-        { label: 'Open', type: 'incident', where: { status: 'open' } },
-        { label: 'All', type: 'incident' },
-      ],
-    },
-    {
-      id: 'open',
-      component: 'RecordList',
-      type: 'incident',
-      columns: ['summary', 'severity'],
-      filters: ['status'],
-      sort: { by: 'opened_on', order: 'desc' },
-    },
-    { id: 'intro', component: 'Text', text: 'Hello' },
-  ],
+export const SURFACE_ID = 'module_acme_incidents__home'
+
+/** A page message of `components`, as the server answers it. */
+export function messageOf(components: readonly MessagePart[]): PageMessage {
+  return { version: '1.0', createSurface: { surfaceId: SURFACE_ID, catalogId: PAGES_CATALOG_ID, components } }
+}
+
+export const DOCUMENT: PageMessage = messageOf([
+  { id: 'root', component: 'Stack', children: ['counts', 'open', 'intro'] },
+  {
+    id: 'counts',
+    component: 'Tiles',
+    tiles: [
+      { label: 'Open', type: 'incident', where: { status: 'open' } },
+      { label: 'All', type: 'incident' },
+    ],
+  },
+  {
+    id: 'open',
+    component: 'RecordList',
+    type: 'incident',
+    columns: ['summary', 'severity'],
+    filters: ['status'],
+    sort: { by: 'opened_on', order: 'desc' },
+  },
+  { id: 'intro', component: 'Text', text: 'Hello' },
+])
+
+/** The page's parts. */
+export function partsOf(message: PageMessage): readonly MessagePart[] {
+  return message.createSurface.components
 }
 
 function field(name: string, label: string, type: RecordField['type'], choices: string[] = []): RecordField {
@@ -87,7 +97,7 @@ export function pageAnswer(overrides: Partial<ModulePageAnswer> = {}): ModulePag
     newer_default: false,
     stale: null,
     waiting: null,
-    catalogue: 'automatos-catalogue/v1',
+    catalogue: PAGES_CATALOG_ID,
     ...overrides,
   }
 }

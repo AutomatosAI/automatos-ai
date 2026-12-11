@@ -12,8 +12,8 @@ agents, a free and a paid route, a sync copy of OpenRouter's report) beside anot
   run's id is kept only for a key that reads that run's category (every chat and session folded into its kind);
   off a key's turn it reads every id;
 - platform_get_cost_breakdown grouped by day_and_route answers GET /api/analytics/llm/costs/daily-by-model's
-  series, refuses a look-back past 90 days and an unknown grouping; it and platform_workspace_stats leave out the
-  sync copy;
+  series, reads a look-back past its maximum as the maximum (read_bounds), refuses an unknown grouping; it and
+  platform_workspace_stats leave out the sync copy;
 - the bounds of a comparison and the period lists are refused in the handlers' own sentences;
 - a key without analytics:read is refused each new action.
 """
@@ -28,10 +28,10 @@ import pytest
 from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
-from modules.tools.discovery.handlers_analytics import COST_DAYS_REFUSAL
 from modules.tools.discovery.handlers_llm_spend import COMPARISON_REFUSAL
 from modules.tools.discovery.llm_usage_key_view import (EXECUTION_KINDS, executions_as_a_key_reads_them,
                                                         folded_row, shown_execution_key)
+from modules.tools.discovery.read_bounds import LOOK_BACK_DAYS_MAX
 from tests.helpers_prd299 import (call_tool, drop_workspace, list_tools, make_workspace, mint_server_key,
                                   route_client, tool_json, tool_text)
 
@@ -276,7 +276,7 @@ def test_the_daily_cost_by_route_is_the_routes(usage):
     route = _route(usage, api.get_daily_costs_by_model, period="30d")
     assert {field: daily[field] for field in ("models", "routes", "series")} == route
     assert f"{MODEL}@openrouter" in daily["models"] and ELSEWHERE not in str(daily)
-    assert COST_DAYS_REFUSAL in _refused(usage, "platform_get_cost_breakdown", {"days": 91})
+    assert _read(usage, "platform_get_cost_breakdown", {"days": 10 ** 12})["period_days"] == LOOK_BACK_DAYS_MAX
     assert "group_by must be one of" in _refused(usage, "platform_get_cost_breakdown", {"group_by": "week"})
 
 

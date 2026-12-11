@@ -6,8 +6,8 @@ workspace's) answers a key exactly as one that does not exist, and is never chan
 turn:
 
 - ``platform_delete_document`` and ``platform_reprocess_document`` find a document only among those the key
-  reads (``document_in_reach``); the confirmation a delete asks for names only such a document
-  (``modules/tools/execution/subject_targets.py``);
+  reads (``handlers_documents._reachable_documents``, the reach of the turn's own list); the confirmation a
+  delete asks for names only such a document (``modules/tools/execution/subject_targets.py``);
 - ``platform_upload_document`` takes the text sent in the call, its one way to take content: it fetches no
   address and reads no file. The call's arguments are bounded (``services/mcp_server/caller.py``,
   ``MAX_WRITE_ARGUMENTS_CHARS``) under the handler's own byte limit. Its duplicate check answers only with a
@@ -16,15 +16,17 @@ turn:
   (``sdk:<key id>``) as its uploader in ``created_by`` and no user in ``created_by_user_id``;
 - an upload's file name is at most ``FILENAME_MAX`` characters, the documents table's column: a longer one is
   refused before anything is written;
-- when a store fails, a key is answered a fixed sentence (``what_a_key_is_told``) and the detail goes to the
-  log: the upload's failure, and the delete's notes on a stored file or search entries it could not remove;
+- when a store fails, a key, like every caller, is answered a fixed sentence and the detail goes to the log:
+  the upload's failure (``UPLOAD_FAILED``), and the delete's notes on a stored file or vector embeddings it
+  could not remove;
 - the ingestion an upload or a reprocess starts (chunks, embeddings, and the Knowledge Graph's rebuild it
   schedules) is the workspace's own: it is started under ``as_the_workspaces_own``.
 
 A widget turn and Auto's own calls find, upload and name their uploader as before.
 
-``reprocess_document`` is every caller's: it rebuilds the document's chunks in place from its stored source,
-as ``POST /api/documents/{id}/reprocess`` does (#835, ``api.documents._reprocess_from_source``), so the
+``rebuilt_in_place`` is every caller's reprocess, once ``handlers_documents.reprocess_document`` has found the
+document and its source: it rebuilds the document's chunks in place from its stored source, as
+``POST /api/documents/{id}/reprocess`` does (#835, ``api.documents._reprocess_from_source``), so the
 document keeps its id and its uploader and no second document is made. A document being processed now is
 not started again: two rebuilds of one document's chunks at once would clear each other's. The call claims
 the document in one conditional statement (``_claimed``: its status becomes ``processing`` only where it is
@@ -46,41 +48,16 @@ logger = logging.getLogger(__name__)
 AUTO_UPLOADER = "auto"  # who an upload names when no key makes it (unchanged)
 PROCESSING = "processing"
 FAILED = "failed"
-NEEDS_AN_ID = "Missing required parameter: document_id"
-DOCUMENT_NOT_FOUND = "Document not found"
 BEING_PROCESSED = ("Document {id} is being processed now. Reprocess it once that has finished; "
                    "nothing was started.")
-NO_SOURCE = "Document {id} has no stored source to rebuild from: upload it again. Nothing was changed."
-REPROCESS_FAILED = "Reprocessing document {id} failed; it is marked failed. Try again, or upload it again."
+# What a reprocess answers when it cannot rebuild; the detail is in the log.
+REPROCESS_FAILED = "Reprocessing failed."
+REPROCESS_SOURCE_UNREACHABLE = "S3 file not accessible"
+REPROCESS_NO_SOURCE = "The document's source file could not be read, so nothing was reprocessed."
 REPROCESSED = "Document '{name}' reprocessed: its chunks and embeddings were made again from its source."
 FILENAME_MAX = 255  # documents.filename and documents.original_filename are String(255)
 FILENAME_TOO_LONG = f"A document's filename is at most {FILENAME_MAX} characters. Nothing was uploaded."
-UPLOAD_FAILED = "The document could not be uploaded just now. Try again later."
-FILE_CLEANUP_FAILED = "The stored file could not be removed"
-VECTOR_CLEANUP_FAILED = "The document's search entries could not be removed"
-
-
-def key_narrowed(query: Any) -> Any:
-    """``query`` over documents, narrowed on a server key's turn to the documents the key may read; any other
-    turn's query as it is."""
-    if not server_key_turn():
-        return query
-    from services.document_key_access import reachable_clause
-
-    return query.filter(reachable_clause())
-
-
-def document_in_reach(db: Session, workspace_id: UUID, document_id: Any) -> Optional[Any]:
-    """The document ``document_id`` names in this workspace, among those the caller may change; None when it
-    names none (not an id, not here, or one a server key may not read)."""
-    from core.models import Document
-
-    try:
-        ident = int(document_id)
-    except (TypeError, ValueError):
-        return None
-    query = db.query(Document).filter(Document.id == ident, Document.workspace_id == workspace_id)
-    return key_narrowed(query).first()
+UPLOAD_FAILED = "The document could not be uploaded."
 
 
 def uploader() -> str:
@@ -112,23 +89,9 @@ def key_upload_refusal(db: Session, workspace_id: UUID, filename: str, file_type
     return None
 
 
-def what_a_key_is_told(detail: str, fixed: str) -> str:
-    """What a failed document call answers: on a server key's turn the fixed sentence ``fixed`` (the caller
-    logs the detail); on any other turn ``detail``, as before."""
-    return fixed if server_key_turn() else detail
-
-
-async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Re-process a document: its chunks and vector embeddings made again from its stored source, on the
-    same document row."""
-    document_id = params.get("document_id")
-    if not document_id:
-        return {"success": False, "error": NEEDS_AN_ID}
-    document = document_in_reach(db, workspace_id, document_id)
-    if document is None:
-        return {"success": False, "error": DOCUMENT_NOT_FOUND}
-    if not document.file_path:
-        return {"success": False, "error": NO_SOURCE.format(id=document.id)}
+async def rebuilt_in_place(db: Session, workspace_id: UUID, document: Any) -> Dict[str, Any]:
+    """Claim ``document`` and make its chunks and vector embeddings again from its stored source, on the same
+    document row; answered that it is being processed when another call holds it."""
     previous_status = document.status
     if not _claimed(db, workspace_id, document.id):
         return {"success": False, "error": BEING_PROCESSED.format(id=document.id)}
@@ -167,22 +130,22 @@ async def _rebuilt(db: Session, workspace_id: UUID, document: Any, previous_stat
         logger.exception("[PlatformExecutor] Reprocess failed for document %s", document.id)
         document.status = FAILED
         db.commit()
-        return {"success": False, "error": REPROCESS_FAILED.format(id=document.id)}
+        return {"success": False, "error": REPROCESS_FAILED}
     if not rebuilt:
         document.status = previous_status
         db.commit()
-        return {"success": False, "error": NO_SOURCE.format(id=document.id)}
+        return {"success": False, "error": REPROCESS_NO_SOURCE}
     db.refresh(document)
     logger.info("[PlatformExecutor] Reprocessed document %s in place", document.id)
     return {
         "success": document.status != FAILED,
         "document_id": document.id,
+        "original_document_id": document.id,
         "status": document.status,
         "chunk_count": document.chunk_count or 0,
         "message": REPROCESSED.format(name=document.original_filename or document.filename),
     }
 
 
-__all__ = ["FILENAME_MAX", "FILENAME_TOO_LONG", "FILE_CLEANUP_FAILED", "UPLOAD_FAILED", "VECTOR_CLEANUP_FAILED",
-           "document_in_reach", "key_narrowed", "key_upload_refusal", "reprocess_document", "uploader",
-           "what_a_key_is_told"]
+__all__ = ["BEING_PROCESSED", "FILENAME_MAX", "FILENAME_TOO_LONG", "REPROCESS_FAILED", "REPROCESS_NO_SOURCE",
+           "REPROCESS_SOURCE_UNREACHABLE", "UPLOAD_FAILED", "key_upload_refusal", "rebuilt_in_place", "uploader"]

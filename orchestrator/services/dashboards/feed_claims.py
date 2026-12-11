@@ -18,8 +18,9 @@ commits what it did: they are the job's own steps.
 * ``background_ok``: whether the workspace may spend in the background (``credits.routing.background_allowed``).
 * ``pause``: a workspace where it may not: its claimed feeds are ``unavailable`` with a sentence, their data kept.
 * ``settle``: the outcome of a run stored on its row: ``ok`` or ``partial`` store the data, the time, the duration,
-  failures 0; anything else keeps the last data, stores the state and the sentence, and adds one to failures. A
-  row whose definition changed while it ran is left alone.
+  failures 0; anything else keeps the last data, stores the state and the sentence, and adds one to failures.
+  Either way the run's time goes in ``tried_at`` (PRD-300 W2, US-201). A row whose definition changed while it ran
+  is left alone.
 """
 from __future__ import annotations
 
@@ -154,7 +155,7 @@ def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> b
     else:
         row.error = (outcome.error or "")[:FEED_ERROR_MAX] or None
         row.failures = int(row.failures or 0) + 1
-    row.status, row.duration_ms = outcome.status, outcome.took_ms
+    row.status, row.duration_ms, row.tried_at = outcome.status, outcome.took_ms, now
     db.commit()
     return True
 

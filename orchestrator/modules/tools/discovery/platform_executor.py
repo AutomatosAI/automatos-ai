@@ -193,7 +193,7 @@ from modules.tools.discovery.handlers_connections import connect_app, disconnect
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
 from modules.tools.discovery.handlers_module_pages import change_module_page, read_module_page  # PRD-288 Wave 3
 from modules.tools.discovery.handlers_dashboards import (  # PRD-300 US-113
-    read_dashboard_tool, save_dashboard_tool, try_dashboard_feed_tool,
+    draft_dashboard_tool, read_dashboard_tool, save_dashboard_tool, try_dashboard_feed_tool,
 )
 from modules.tools.discovery.handlers_dashboard_sources import list_dashboard_sources_tool  # PRD-300 US-113
 from modules.tools.discovery.handlers_module_records import (  # PRD-290 US-104
@@ -1341,9 +1341,8 @@ def _kept_with_the_memory(
     # of the same names are ALWAYS stripped first (the #565 strip-then-
     # inject hardening) so neither is spoofable via tool args.
     _MEMORY_CONTEXT_ACTIONS = (
-        "platform_store_memory",
-        "platform_checkpoint_thread",
-        "platform_resume_context",
+        "platform_store_memory", "platform_checkpoint_thread", "platform_resume_context",
+        "platform_query_data",  # its query's audit row names the driving user, from the server only
     )
     if action_name in _MEMORY_CONTEXT_ACTIONS:
         params = {
@@ -1492,7 +1491,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_list_dashboard_sources": list_dashboard_sources_tool,
     "platform_try_dashboard_feed": try_dashboard_feed_tool,
     "platform_read_dashboard": read_dashboard_tool,
-    "platform_save_dashboard": save_dashboard_tool,
+    "platform_save_dashboard": save_dashboard_tool, "platform_draft_dashboard": draft_dashboard_tool,  # W2 US-206
     # PRD-290 US-104: an agent's record tools, as the person who asked
     "platform_list_module_records": list_module_records,
     "platform_get_module_record": get_module_record,

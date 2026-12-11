@@ -53,7 +53,8 @@ router = APIRouter(tags=["Widget Config"])
 #                     the popup never arms even when the merchant has
 #                     toggled it on in the dashboard.
 # - callback:         PRD-008-A B/C1 callback-form config (enabled flag,
-#                     destinations, form fields). Same whitelist gate.
+#                     form fields). Same whitelist gate. Its destinations
+#                     stay server-side: see CALLBACK_SERVER_ONLY_KEYS.
 STORED_PUBLIC_WIDGET_CONFIG_KEYS: tuple[str, ...] = (
     "widget_proactive",
     "cart_idle",
@@ -67,6 +68,12 @@ PUBLIC_WIDGET_CONFIG_KEYS: tuple[str, ...] = (
     *STORED_PUBLIC_WIDGET_CONFIG_KEYS,
     AI_DISCLOSURE_KEY,
 )
+
+# The callback block's keys the browser never receives: where the owner is
+# reached (webhook address, channel and chat ids). The server reads them from
+# the stored settings when it sends a callback (api/widgets/callback.py).
+CALLBACK_KEY = "callback"
+CALLBACK_SERVER_ONLY_KEYS: frozenset[str] = frozenset({"destinations"})
 
 
 @dataclass(frozen=True)
@@ -82,15 +89,24 @@ class WidgetSettingsSource:
 
 
 def project_public_config(settings: Optional[Mapping[str, Any]], site_name: Any) -> dict:
-    """The public widget config: the stored public keys plus ``ai_disclosure``.
+    """The public widget config: the stored public keys (the callback block
+    without its destinations) plus ``ai_disclosure``.
 
     ``ai_disclosure`` is always present, so a widget never starts unlabelled.
     ``site_name`` is a Site's ``display_name`` or ``None``; callers never pass
     a workspace name (PRD-264 FR-15).
     """
     stored = settings if isinstance(settings, Mapping) else {}
-    public = {key: stored[key] for key in STORED_PUBLIC_WIDGET_CONFIG_KEYS if key in stored}
+    public = {key: _public_value(key, stored[key]) for key in STORED_PUBLIC_WIDGET_CONFIG_KEYS if key in stored}
     return {**public, AI_DISCLOSURE_KEY: build_disclosure(stored, site_name).as_dict()}
+
+
+def _public_value(key: str, value: Any) -> Any:
+    """A stored public key's value as the browser gets it: the callback block
+    without its destinations; every other key as stored."""
+    if key != CALLBACK_KEY or not isinstance(value, Mapping):
+        return value
+    return {name: item for name, item in value.items() if name not in CALLBACK_SERVER_ONLY_KEYS}
 
 
 def build_widget_config(workspace: Optional[Workspace]) -> dict:

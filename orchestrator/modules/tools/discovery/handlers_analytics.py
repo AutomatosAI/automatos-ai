@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from modules.tools.discovery.analytics_key_reads import documents_a_key_counts
 from modules.tools.discovery.board_waiting import failed_cards, with_whats_waiting
 from modules.tools.discovery.llm_usage_key_view import usage_read_by_scope
+from modules.tools.discovery.read_bounds import LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX, bounded_whole_number
 from services.llm_usage.reads import (
     DEFAULT_PERIOD,
     PERIOD_MAP,
@@ -39,19 +40,46 @@ def _not_one_of(name: str, value: Any, allowed: Tuple[str, ...]) -> Optional[Dic
     return {"success": False, "error": f"{name} must be one of: {', '.join(allowed)}. Nothing was read."}
 
 
+def _utc_now() -> datetime:
+    """Now, in the clock ``llm_usage.created_at`` is stored in: UTC, without a zone."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _usage_window(params: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[datetime]]:
+    """How far back the usage is read, as the answer names it, and when that look-back starts.
+
+    ``period`` (one of ``USAGE_PERIODS``, ``DEFAULT_PERIOD`` when none is named) is read first. Only when no
+    period is named and ``days`` is, the look-back is ``days`` read as a whole number from 1 to
+    ``LOOK_BACK_DAYS_MAX`` (``read_bounds``), named ``period_days``. An unknown period gives its refusal and no
+    start.
+    """
+    days = params.get("days")
+    if not params.get("period") and days is not None:
+        bounded = bounded_whole_number(days, LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX)
+        return {"period_days": bounded}, _utc_now() - timedelta(days=bounded)
+    period = params.get("period") or DEFAULT_PERIOD
+    refused = _not_one_of("period", period, USAGE_PERIODS)
+    if refused:
+        return refused, None
+    return {"period": period}, period_start(period)
+
+
 @usage_read_by_scope  # PRD-299: a server key reads an agent's name and a run's id by their own scopes
 async def get_llm_usage(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """The workspace's model calls over ``period``, grouped by ``group_by``: each group's calls, tokens, cost,
-    cache tokens, errors and latency, costliest first, never counting the activity sync's copies."""
-    period = params.get("period") or DEFAULT_PERIOD
+    """The workspace's model calls over ``period`` (or ``days``, see ``_usage_window``), grouped by ``group_by``:
+    each group's calls, tokens, cost, cache tokens, errors and latency, costliest first, never counting the
+    activity sync's copies."""
+    window, since = _usage_window(params)
+    if since is None:
+        return window
     group_by = params.get("group_by") or DEFAULT_USAGE_GROUPING
-    refused = _not_one_of("period", period, USAGE_PERIODS) or _not_one_of("group_by", group_by, USAGE_GROUPINGS)
+    refused = _not_one_of("group_by", group_by, USAGE_GROUPINGS)
     if refused:
         return refused
-    groups = [group.model_dump() for group in usage_groups(db, workspace_id, period_start(period), group_by)]
+    groups = [group.model_dump() for group in usage_groups(db, workspace_id, since, group_by)]
     return {
         "success": True,
-        "period": period,
+        **window,
         "group_by": group_by,
         "total_requests": sum(group["request_count"] for group in groups),
         "total_tokens": sum(group["total_tokens"] for group in groups),
@@ -98,25 +126,10 @@ def _breakdown_row(row: Any, group_by: str) -> Dict[str, Any]:
 
 
 # PRD-299 wave 4: day_and_route answers GET /api/analytics/llm/costs/daily-by-model's {models, routes, series};
-# the look-back is 1 to 90 days, and an unknown grouping is refused, never defaulted.
+# an unknown grouping is refused, never defaulted. The look-back is ``days``, read as a whole number from 1 to
+# LOOK_BACK_DAYS_MAX (read_bounds): one that is absent or not a number reads as LOOK_BACK_DAYS_DEFAULT.
 COST_GROUPINGS = ("model", "agent", "day", "day_and_route")
 DAY_AND_ROUTE = "day_and_route"
-DEFAULT_COST_DAYS, MAX_COST_DAYS = 30, 90
-COST_DAYS_REFUSAL = f"days must be a whole number from 1 to {MAX_COST_DAYS}. Nothing was read."
-
-
-def _cost_days(params: Dict[str, Any]) -> Optional[int]:
-    """The look-back ``params`` asks for (30 when it names none); None when it is not 1 to 90 whole days."""
-    raw = params.get("days")
-    if raw is None:
-        return DEFAULT_COST_DAYS
-    if isinstance(raw, bool):
-        return None
-    try:
-        days = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return days if 1 <= days <= MAX_COST_DAYS and str(days) == str(raw).strip() else None
 
 
 def _cost_rows(db: Session, workspace_id: UUID, since: datetime, group_by: str) -> List[Any]:
@@ -146,20 +159,19 @@ def _cost_rows(db: Session, workspace_id: UUID, since: datetime, group_by: str) 
 
 
 async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """The workspace's model cost over the last ``days``, by model, agent id, day, or day and route."""
-    days = _cost_days(params)
+    """The workspace's model cost over the last ``days`` (see ``COST_GROUPINGS``), by model, agent id, day, or day
+    and route."""
+    days = bounded_whole_number(params.get("days"), LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX)
     group_by = params.get("group_by") or "model"
-    if days is None:
-        return {"success": False, "error": COST_DAYS_REFUSAL}
     refused = _not_one_of("group_by", group_by, COST_GROUPINGS)
     if refused:
         return refused
+    since = _utc_now() - timedelta(days=days)
     if group_by == DAY_AND_ROUTE:
-        since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
         return {"success": True, "period_days": days, "group_by": group_by,
                 **daily_cost_by_route(db, workspace_id, since)}
 
-    rows = _cost_rows(db, workspace_id, datetime.now(timezone.utc) - timedelta(days=days), group_by)
+    rows = _cost_rows(db, workspace_id, since, group_by)
     breakdown = [_breakdown_row(row, group_by) for row in rows]
     result = {
         "success": True,
@@ -173,9 +185,15 @@ async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, 
 
 
 async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Get workspace usage stats -- LLM usage, top models, top agents."""
+    """Get workspace usage stats -- LLM usage, top models, top agents.
+
+    The document count is narrowed in a room's turn (``reachable_by``) and in a server key's turn
+    (``documents_a_key_counts``, PRD-299): there it counts the documents no team limits and no person
+    keeps. Every other turn counts every document in the workspace.
+    """
     from core.models.core import LLMUsage
     from core.models import Agent, Document
+    from services.document_key_access import reachable_by
 
     period = params.get("period", "7d")
     days = {"today": 1, "7d": 7, "30d": 30}.get(period, 7)
@@ -233,17 +251,18 @@ async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any
         .all()
     )
 
-    # Resource counts
+    # Resource counts. In a room's turn and a server key's turn, the documents a team limits or a person
+    # keeps are not counted (see the docstring).
     agent_count = (
         db.query(func.count(Agent.id))
         .filter(Agent.workspace_id == workspace_id, Agent.status == "active")
         .scalar()
     ) or 0
-    doc_count = (
+    doc_count = reachable_by(
         db.query(func.count(Document.id))
-        .filter(Document.workspace_id == workspace_id, *documents_a_key_counts())  # PRD-299: a key's are its own
-        .scalar()
-    ) or 0
+        .filter(Document.workspace_id == workspace_id, *documents_a_key_counts()),  # PRD-299: a key's are its own
+        None,
+    ).scalar() or 0
 
     return {
         "success": True,

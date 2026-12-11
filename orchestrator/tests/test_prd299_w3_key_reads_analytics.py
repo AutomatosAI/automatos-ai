@@ -254,9 +254,11 @@ def test_the_ranking_names_an_agent_only_for_a_key_that_reads_agents(floor, new_
     # Asked by name, a key that does not read agents is ranked by the default: the order says nothing of a name.
     by_name = {"limit": 10, "metric": "name"}
     assert _call(floor, "platform_get_agent_ranking", by_name)["ranked_by"] == "performance_score"
-    assert _call(floor, "platform_get_agent_ranking", by_name, key=both)["ranked_by"] == "name"
-
     from modules.tools.discovery import handlers_analytics_enhanced as enhanced
+
+    # A key that reads agents is refused a ranking by name, as every other caller is: a name is not a metric.
+    refused = call_tool(floor["client"], both, "platform_get_agent_ranking", by_name)
+    assert refused["isError"] is True and enhanced.UNKNOWN_RANKING_METRIC in tool_text(refused)
 
     s = new_session()
     try:

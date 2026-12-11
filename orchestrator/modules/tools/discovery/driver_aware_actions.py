@@ -21,9 +21,11 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_read_module_page", "platform_change_module_page",   # PRD-288 W3 (D43): the page service judges the person
     "platform_list_dashboard_sources", "platform_try_dashboard_feed",   # PRD-300 US-113: the dashboards service
     "platform_read_dashboard", "platform_save_dashboard",               # judges the person, as the page service does
+    "platform_draft_dashboard",                                         # US-206: a draft is checked for that person
     "platform_list_module_records", "platform_get_module_record",   # PRD-290 US-104: records as the person who asked
     "platform_create_module_record", "platform_change_module_record", "platform_update_system_setting",  # PRD-293 US-109: who set it
     "platform_get_activity_feed",   # PRD-291 D27: the feed's chats are the asker's own and the visitor conversations
+    "platform_acknowledge_report",  # who acknowledged a report
     "platform_connect_channel", "platform_configure_channel",   # PRD-293 US-210: who set a channel's credentials
     # PRD-299 Wave 4: an end user's memory in a person's chat is that person's to read, store or delete
     "platform_browse_end_user_memories", "platform_resume_end_user", "platform_store_end_user_memory",

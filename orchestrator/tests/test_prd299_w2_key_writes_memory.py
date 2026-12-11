@@ -12,8 +12,8 @@ Through POST /api/v1/mcp, and on a server key's turn (modules/tools/discovery/me
 - platform_delete_memory (which waits for a person on the route: that flow is the approvals tests') run on a
   key's turn deletes a shared memory and answers every other one (a person's, a person's standing rule shared
   with the workspace, an agent's, one an audience limits, a retired one, another workspace's) exactly as a memory that does not exist, leaving it in place;
-- when the memory service fails, a key is answered a fixed sentence with none of the failure's own text (a
-  store, a browse, a delete), and a member's turn is answered as before;
+- when the memory service fails, a key, like a member, is answered a fixed sentence with none of the
+  failure's own text (a store, a browse, a delete);
 - the read scope alone opens neither write; a widget turn reaches neither; a member's turn stores (an
   importance and a long evidence_uri included) and deletes as before.
 
@@ -356,7 +356,7 @@ async def _fails(*args, **kwargs):
     raise RuntimeError(STORE_DETAIL)
 
 
-def test_a_failed_store_answers_a_key_a_fixed_sentence_and_a_member_as_before(memory, monkeypatch):
+def test_a_failed_store_answers_a_key_and_a_member_a_fixed_sentence(memory, monkeypatch):
     from modules.tools.discovery.handlers_workspace import store_memory
     from modules.tools.discovery.memory_key_writes import MEMORY_NOT_SAVED
 
@@ -364,23 +364,22 @@ def test_a_failed_store_answers_a_key_a_fixed_sentence_and_a_member_as_before(me
     reply = _store(memory, {"content": FACT})
     assert _refused_with(reply, MEMORY_NOT_SAVED) and STORE_DETAIL not in tool_text(reply)
     members = asyncio.run(store_memory(None, UUID(memory.ws), {"content": FACT, "_user_id": "42"}))
-    assert members["success"] is False and STORE_DETAIL in members["error"]
+    assert members == {"success": False, "error": MEMORY_NOT_SAVED}
 
 
 def test_a_failed_browse_answers_a_key_a_fixed_sentence(memory, monkeypatch):
-    from modules.tools.discovery.memory_key_writes import MEMORY_UNAVAILABLE
+    from modules.tools.discovery.handlers_search import MEMORY_STORE_UNAVAILABLE
 
     monkeypatch.setattr(memory.store, "get_all_memories", _fails)
     reply = call_tool(memory.client, memory.key, "platform_browse_memories")
-    assert _refused_with(reply, MEMORY_UNAVAILABLE) and STORE_DETAIL not in tool_text(reply)
+    assert _refused_with(reply, MEMORY_STORE_UNAVAILABLE) and STORE_DETAIL not in tool_text(reply)
 
 
-def test_a_failed_delete_answers_a_key_a_fixed_sentence_and_a_member_as_before(memory, monkeypatch):
-    from modules.tools.discovery.handlers_search import delete_memory
-    from modules.tools.discovery.memory_key_writes import MEMORY_UNAVAILABLE
+def test_a_failed_delete_answers_a_key_and_a_member_a_fixed_sentence(memory, monkeypatch):
+    from modules.tools.discovery.handlers_search import MEMORY_STORE_UNAVAILABLE, delete_memory
 
     monkeypatch.setattr(memory.qdrant, "retrieve", _fails)
-    assert _delete_on_a_keys_turn(memory, memory.ids["shared"]) == {"success": False, "error": MEMORY_UNAVAILABLE}
+    assert _delete_on_a_keys_turn(memory, memory.ids["shared"]) == {"success": False, "error": MEMORY_STORE_UNAVAILABLE}
     members = asyncio.run(delete_memory(None, UUID(memory.ws), {"memory_id": memory.ids["shared"]}))
-    assert members["success"] is False and STORE_DETAIL in members["error"]
+    assert members == {"success": False, "error": MEMORY_STORE_UNAVAILABLE}
     assert memory.qdrant.deleted == []

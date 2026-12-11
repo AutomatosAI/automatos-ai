@@ -143,7 +143,7 @@ def test_the_documents_shape_is_the_bundle_formats(value, message):
     assert refused.code == "shape" and message in refused.message, refused.message
 
 
-def test_described_pages_read_back_with_their_documents():
+def test_pages_that_name_a_document_read_back_with_their_documents():
     manifest = parse_manifest(_document())
 
     assert manifest.parts[DESCRIBED].pages == (
@@ -218,7 +218,7 @@ def test_a_built_in_page_the_build_lacks_is_named_and_no_described_page_is(empty
     assert presence.reason == NOT_HERE.format(missing=PAGES_NOT_HERE.format(pages="incidents"))
 
 
-def test_a_module_of_data_parts_with_described_pages_is_present_when_its_files_are(empty_registry):
+def test_a_module_of_data_parts_with_pages_that_name_a_document_is_present_when_its_files_are(empty_registry):
     manifest = parse_manifest(_document())
     assert built_in_pages(manifest) == ()
     assert presence_of(_stored(), manifest).value is True

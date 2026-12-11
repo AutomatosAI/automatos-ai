@@ -477,8 +477,8 @@ def browse_catalog(
 
 
 @router.get("/sync/status")
-def sync_status(db: Session = Depends(get_db)):
-    """When each syncable provider's catalogue was last refreshed."""
+def sync_status(db: Session = Depends(get_db), _ctx: RequestContext = Depends(get_request_context_hybrid)):
+    """When each syncable provider's catalogue was last refreshed; for a signed-in caller, as the catalogue is."""
     from core.services.provider_catalog_sync import ProviderCatalogSync, SYNCABLE_PROVIDERS
     return {"last_synced": ProviderCatalogSync(db).last_synced(), "syncable": list(SYNCABLE_PROVIDERS)}
 

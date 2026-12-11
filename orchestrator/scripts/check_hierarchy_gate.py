@@ -140,6 +140,10 @@ ALLOW_LIST: Set[str] = {
     # refuses anyone but a workspace owner or admin (access.check_manager), the read rule and the deny list hold,
     # and trials are capped an hour; no agent, ticket or member to scope.
     "platform_try_dashboard_feed",
+    # PRD-300 US-206: checks a dashboard draft and stores nothing, runs no feed; the dashboards service refuses
+    # anyone but a workspace owner or admin (access.check_manager), and a dashboard named is one of the caller's
+    # workspace; no agent, ticket or member to scope.
+    "platform_draft_dashboard",
     # F151: the workspace's own watches.
     "platform_create_watch",
     "platform_cancel_watch",

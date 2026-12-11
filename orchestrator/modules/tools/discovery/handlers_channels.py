@@ -26,6 +26,11 @@ logger = logging.getLogger(__name__)
 # model wrote (``platform_executor._DRIVER_AWARE_ACTIONS``). Absent when the call is made for nobody.
 DRIVING_USER_PARAM = "_driving_user_id"
 
+# What a failed call answers: the detail goes to the log, never to the caller.
+CHANNELS_NOT_READ = "The channel connections could not be read. Try again in a moment."
+CHANNEL_NOT_CONNECTED = "The channel could not be connected. Try again in a moment."
+CHANNEL_NOT_CHANGED = "The channel connection could not be changed. Try again in a moment."
+
 
 def _row_dict(r, effective_status: str) -> Dict[str, Any]:
     return {
@@ -81,6 +86,7 @@ async def list_channels(db: Session, workspace_id: UUID, params: Dict[str, Any])
             from channels.manager import get_channel_manager
             manager = get_channel_manager()
         except Exception:
+            logger.exception("[channels] channel manager unavailable; listing the stored status")
             manager = None
 
         channels = []
@@ -94,7 +100,7 @@ async def list_channels(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return {"success": True, "channels": channels, "count": len(channels), "today_by_source": today}
     except Exception as exc:
         logger.error("[channels] list_channels failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": CHANNELS_NOT_READ}
 
 
 async def connect_channel(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -121,7 +127,7 @@ async def connect_channel(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": False, "error": str(exc)}
     except Exception as exc:
         logger.error("[channels] connect_channel failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": CHANNEL_NOT_CONNECTED}
 
 
 async def configure_channel(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -187,7 +193,7 @@ async def configure_channel(db: Session, workspace_id: UUID, params: Dict[str, A
     except Exception as exc:
         db.rollback()
         logger.error("[channels] configure_channel failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": CHANNEL_NOT_CHANGED}
 
 
 async def start_channel(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -217,7 +223,7 @@ async def start_channel(db: Session, workspace_id: UUID, params: Dict[str, Any])
     except Exception as exc:
         db.rollback()
         logger.error("[channels] start_channel failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": CHANNEL_NOT_CHANGED}
 
 
 async def stop_channel(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -247,4 +253,4 @@ async def stop_channel(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     except Exception as exc:
         db.rollback()
         logger.error("[channels] stop_channel failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": CHANNEL_NOT_CHANGED}

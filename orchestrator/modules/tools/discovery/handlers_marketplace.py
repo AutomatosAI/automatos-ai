@@ -1,7 +1,7 @@
 """Marketplace discovery & workspace inventory handlers for PlatformActionExecutor (PRD-71)."""
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -12,6 +12,25 @@ from modules.tools.discovery.marketplace_key_writes import INSTALL_PLUGIN, INSTA
 logger = logging.getLogger(__name__)
 
 DESCRIPTION_CHARS = 200  # a listed skill's description (PRD-299 5.4, workspace:read)
+
+# The escape character for the ilike patterns below: a search word's own % and _ are matched as written.
+LIKE_ESCAPE = "\\"
+ENABLED_READ_FAILED = "Could not read what this workspace already has, so nothing is listed. Try again."
+
+
+def _contains(text: str) -> str:
+    """An ilike pattern matching ``text`` anywhere, its ``%``, ``_`` and escape character taken literally."""
+    literal = text.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2).replace("%", LIKE_ESCAPE + "%").replace("_", LIKE_ESCAPE + "_")
+    return f"%{literal}%"
+
+
+def _read_ids(db: Session, column: Any, *criteria: Any) -> Optional[Set[Any]]:
+    """The values of ``column`` on the rows matching ``criteria``; None when the read failed (logged)."""
+    try:
+        return {row[0] for row in db.query(column).filter(*criteria).all()}
+    except Exception:
+        logger.exception("[marketplace] could not read %s for this workspace", column)
+        return None
 
 
 async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -27,11 +46,11 @@ async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Di
 
     search = (params.get("search") or "").strip()
     if search:
-        like = f"%{search}%"
+        like = _contains(search)
         query = query.filter(
-            MarketplacePlugin.name.ilike(like)
-            | MarketplacePlugin.description.ilike(like)
-            | MarketplacePlugin.slug.ilike(like)
+            MarketplacePlugin.name.ilike(like, escape=LIKE_ESCAPE)
+            | MarketplacePlugin.description.ilike(like, escape=LIKE_ESCAPE)
+            | MarketplacePlugin.slug.ilike(like, escape=LIKE_ESCAPE)
         )
 
     category_slug = params.get("category")
@@ -46,16 +65,9 @@ async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Di
     plugins = query.order_by(MarketplacePlugin.enable_count.desc()).limit(limit).all()
 
     # Cross-reference enabled plugins for this workspace
-    enabled_ids = set()
-    try:
-        rows = (
-            db.query(WorkspaceEnabledPlugin.plugin_id)
-            .filter(WorkspaceEnabledPlugin.workspace_id == workspace_id)
-            .all()
-        )
-        enabled_ids = {r.plugin_id for r in rows}
-    except Exception:
-        pass
+    enabled_ids = _read_ids(db, WorkspaceEnabledPlugin.plugin_id, WorkspaceEnabledPlugin.workspace_id == workspace_id)
+    if enabled_ids is None:
+        return {"success": False, "error": ENABLED_READ_FAILED}
 
     # Resolve category names in one query
     cat_ids = {p.category_id for p in plugins if p.category_id}
@@ -89,42 +101,36 @@ async def browse_marketplace_agents(db: Session, workspace_id: UUID, params: Dic
     """Browse/search marketplace agent templates (owner_type='marketplace')."""
     from core.models.core import Agent, agent_skills, Skill
 
+    # Approved agents only, as the Marketplace page lists them for a member.
     query = db.query(Agent).filter(
         Agent.owner_type == "marketplace",
         Agent.status == "active",
+        Agent.is_approved == True,  # noqa: E712
     )
     query = listings_this_turn_reads(query)
 
     search = (params.get("search") or "").strip()
     if search:
-        like = f"%{search}%"
+        like = _contains(search)
         query = query.filter(
-            Agent.name.ilike(like)
-            | Agent.description.ilike(like)
-            | Agent.marketplace_category.ilike(like)
+            Agent.name.ilike(like, escape=LIKE_ESCAPE)
+            | Agent.description.ilike(like, escape=LIKE_ESCAPE)
+            | Agent.marketplace_category.ilike(like, escape=LIKE_ESCAPE)
         )
 
     category = params.get("category")
     if category:
-        query = query.filter(Agent.marketplace_category.ilike(f"%{category}%"))
+        query = query.filter(Agent.marketplace_category.ilike(_contains(str(category)), escape=LIKE_ESCAPE))
 
     limit = min(params.get("limit", 20), 50)
     agents = query.order_by(Agent.install_count.desc()).limit(limit).all()
 
     # Check which marketplace agents are already cloned into this workspace
-    cloned_from_ids = set()
-    try:
-        rows = (
-            db.query(Agent.cloned_from_id)
-            .filter(
-                Agent.workspace_id == workspace_id,
-                Agent.cloned_from_id.isnot(None),
-            )
-            .all()
-        )
-        cloned_from_ids = {r.cloned_from_id for r in rows}
-    except Exception:
-        pass
+    cloned_from_ids = _read_ids(
+        db, Agent.cloned_from_id, Agent.workspace_id == workspace_id, Agent.cloned_from_id.isnot(None),
+    )
+    if cloned_from_ids is None:
+        return {"success": False, "error": ENABLED_READ_FAILED}
 
     results = []
     for a in agents:
@@ -188,8 +194,10 @@ def _skills_matching(query: Any, params: Dict[str, Any]) -> Any:
 
     search = (params.get("search") or "").strip()
     if search:
-        like = f"%{search}%"
-        query = query.filter(Skill.name.ilike(like) | Skill.description.ilike(like))
+        like = _contains(search)
+        query = query.filter(
+            Skill.name.ilike(like, escape=LIKE_ESCAPE) | Skill.description.ilike(like, escape=LIKE_ESCAPE)
+        )
     if params.get("category"):
         query = query.filter(Skill.category == params["category"])
     if params.get("source"):
@@ -197,22 +205,6 @@ def _skills_matching(query: Any, params: Dict[str, Any]) -> Any:
     for tag in params.get("tags") or []:
         query = query.filter(Skill.tags.contains([tag]))
     return query
-
-
-def _enabled_skill_ids(db: Session, workspace_id: UUID) -> set:
-    """The skills this workspace switched on; none (logged) when they cannot be read."""
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
-
-    try:
-        rows = (
-            db.query(WorkspaceEnabledSkill.skill_id)
-            .filter(WorkspaceEnabledSkill.workspace_id == workspace_id)
-            .all()
-        )
-    except Exception:  # noqa: BLE001 — logged; the skills are listed without the switch
-        logger.exception("[marketplace] enabled skills could not be read for workspace %s", workspace_id)
-        return set()
-    return {r.skill_id for r in rows}
 
 
 def _files_of(skill: Any) -> List[Dict[str, Any]]:
@@ -226,6 +218,7 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
     """Browse/search global marketplace skills (workspace_id IS NULL), as GET /api/v1/skills lists them to a
     member who is no platform admin, ordered by name."""
     from core.models.core import Skill
+    from core.models.marketplace_plugins import WorkspaceEnabledSkill
 
     refusal = _skill_browse_refusal(params)
     if refusal:
@@ -234,7 +227,11 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
     total = query.count()
     limit = min(params.get("limit", 20), 50)
     skills = query.order_by(Skill.name).offset(params.get("offset") or 0).limit(limit).all()
-    enabled_ids = _enabled_skill_ids(db, workspace_id)
+
+    # Cross-reference enabled skills for this workspace
+    enabled_ids = _read_ids(db, WorkspaceEnabledSkill.skill_id, WorkspaceEnabledSkill.workspace_id == workspace_id)
+    if enabled_ids is None:
+        return {"success": False, "error": ENABLED_READ_FAILED}
 
     return {
         "success": True,
@@ -334,6 +331,17 @@ def _workspace_skill_line(out: Any, skill: Any) -> Dict[str, Any]:
     }
 
 
+PLUGIN_ID_REFUSED = "plugin_id must be a UUID"
+
+
+def _as_uuid(raw: Any) -> Optional[UUID]:
+    """``raw`` as a UUID, or None when it is not one."""
+    try:
+        return UUID(str(raw))
+    except ValueError:
+        return None
+
+
 @a_keys_install(INSTALL_PLUGIN)  # PRD-299 Wave 3: a key's install, after a person's yes
 async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace plugin for this workspace."""
@@ -350,8 +358,10 @@ async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]
     # Resolve plugin
     query = db.query(MarketplacePlugin)
     if plugin_id:
-        from uuid import UUID as _UUID
-        query = query.filter(MarketplacePlugin.id == _UUID(str(plugin_id)))
+        plugin_uuid = _as_uuid(plugin_id)
+        if plugin_uuid is None:
+            return {"success": False, "error": PLUGIN_ID_REFUSED}
+        query = query.filter(MarketplacePlugin.id == plugin_uuid)
     else:
         query = query.filter(MarketplacePlugin.slug == plugin_slug)
 
@@ -480,10 +490,31 @@ async def uninstall_plugin(db: Session, workspace_id: UUID, params: Dict[str, An
     }
 
 
+def _first_by_name(query: Any) -> Any:
+    """The first skill of ``query`` by name, then id: the same one on every call."""
+    from core.models.core import Skill
+
+    return next(iter(query.order_by(Skill.name, Skill.id).limit(1).all()), None)
+
+
+def _marketplace_skill(db: Session, skill_id: Any, skill_name: Any) -> Any:
+    """The Marketplace skill a call names: by id; else by its exact name; else the
+    first whose name holds the words as written, by name then id."""
+    from core.models.core import Skill
+
+    query = db.query(Skill).filter(Skill.workspace_id.is_(None))
+    if skill_id:
+        return query.filter(Skill.id == skill_id).first()
+    name = str(skill_name)
+    exact = _first_by_name(query.filter(Skill.name == name))
+    if exact is not None:
+        return exact
+    return _first_by_name(query.filter(Skill.name.ilike(_contains(name), escape=LIKE_ESCAPE)))
+
+
 @a_keys_install(INSTALL_SKILL)  # PRD-299 Wave 3: a key's install of an approved skill, after a person's yes
 async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace skill for this workspace."""
-    from core.models.core import Skill
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
 
     skill_id = params.get("skill_id")
@@ -492,14 +523,7 @@ async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any])
     if not skill_id and not skill_name:
         return {"success": False, "error": "Provide skill_id or skill_name"}
 
-    # Resolve skill
-    query = db.query(Skill).filter(Skill.workspace_id.is_(None))
-    if skill_id:
-        query = query.filter(Skill.id == skill_id)
-    else:
-        query = query.filter(Skill.name.ilike(f"%{skill_name}%"))
-
-    skill = query.first()
+    skill = _marketplace_skill(db, skill_id, skill_name)
     if not skill:
         from modules.tools.discovery.not_found_candidates import find_candidates, not_found_error
 

@@ -22,7 +22,6 @@ import shutil
 from pathlib import Path
 import zipfile
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.session_lane import SESSION_AUTH_TYPE
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from core.security.git_sanitizer import validate_branch
@@ -40,6 +39,7 @@ from enum import Enum
 from modules.agents.services.skill_loader import get_skill_loader
 from services import skill_records
 from services.skill_records import skill_files, skill_record, skill_visible_in
+from api.skill_source_view import ADMIN_LANES, source_for_caller
 # PRD-22: Keep recommendations local to skills API to avoid coupling to agent factory
 
 # Minimal PRD-22 request/response types (inlined to avoid external dependency)
@@ -62,7 +62,7 @@ class SkillSourceResponse(BaseModel):
     git_url: Optional[str]
     git_branch: Optional[str]
     git_commit_sha: Optional[str]
-    local_cache_path: str
+    local_cache_path: Optional[str]  # null unless the caller is a platform admin (api/skill_source_view.py)
     auto_update: bool
     skills_discovered: int
     status: str
@@ -138,11 +138,12 @@ router = APIRouter(prefix="/api/v1/skills", tags=["skills-prd22"])
 
 
 def _assert_admin(ctx: RequestContext) -> None:
-    """Raise 403 if the current user is not an admin."""
-    if ctx.auth_type in ("clerk", SESSION_AUTH_TYPE):
-        role = getattr(ctx.user, "system_role", None) or getattr(ctx.user, "role", None)
-        if role not in ("admin", "super_admin"):
-            raise HTTPException(status_code=403, detail="Admin access required")
+    """Raise 403 unless the caller is an admin: a lane in ``ADMIN_LANES`` or an admin role, on any other lane."""
+    if ctx.auth_type in ADMIN_LANES:
+        return
+    role = getattr(ctx.user, "system_role", None) or getattr(ctx.user, "role", None)
+    if role not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Admin access required")
 
 
 # ---------------------------------------------------------------------------
@@ -269,7 +270,6 @@ def list_skill_sources(
 ):
     """
     List all skill sources.
-    
     Example:
         GET /api/v1/skills/sources
         GET /api/v1/skills/sources?source_type=git&status=active
@@ -285,7 +285,7 @@ def list_skill_sources(
         
         sources = query.order_by(SkillSource.created_at.desc()).all()
         
-        return sources
+        return [source_for_caller(source, ctx, _assert_admin) for source in sources]
         
     except Exception as e:
         logger.error(f"Error listing skill sources: {e}", exc_info=True)
@@ -310,7 +310,7 @@ def get_skill_source(
         if not source:
             raise HTTPException(status_code=404, detail="Skill source not found")
         
-        return source
+        return source_for_caller(source, ctx, _assert_admin)
         
     except HTTPException:
         raise
@@ -332,7 +332,7 @@ def update_git_repository(
         POST /api/v1/skills/sources/1/update
     """
     try:
-        # Get source
+        _assert_admin(ctx)  # a git source serves the whole install: a platform admin's, as its import is
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:
@@ -376,7 +376,7 @@ def rollback_git_repository(
         POST /api/v1/skills/sources/1/rollback?commit_sha=abc123
     """
     try:
-        # Get source
+        _assert_admin(ctx)  # a git source serves the whole install: a platform admin's, as its import is
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:
@@ -413,11 +413,11 @@ def deactivate_skill_source(
 ):
     """
     Deactivate a skill source (soft delete).
-    
     Example:
         DELETE /api/v1/skills/sources/1?deactivate_skills=true
     """
     try:
+        _assert_admin(ctx)  # a source of any kind has no workspace: it serves the whole install, so it is a platform admin's
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:

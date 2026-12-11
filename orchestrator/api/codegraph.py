@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from api.github_webhooks import require_github_signature
 from core.database.database import get_db
 from modules.codegraph import CodeGraphService
+from modules.codegraph.project_checks import repository_refusal
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
@@ -141,6 +142,10 @@ async def index_github_repository(
     - Generates semantic embeddings
     - Stores in database for search
     """
+    refusal = repository_refusal(request.github_url, request.branch)
+    if refusal:  # checked before the project row is stored
+        raise HTTPException(status_code=400, detail=refusal)
+
     # PRD-70 FIX-07: Rate limit git clone operations per workspace
     ws_id = str(getattr(ctx, "workspace_id", "global"))
     await check_rate_limit(ws_id, "git_clone")

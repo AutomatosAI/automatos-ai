@@ -111,12 +111,16 @@ async def submit_report(db: Session, workspace_id: UUID, params: Dict[str, Any])
 async def acknowledge_report(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
-    """Wave 3 — mark a report as actioned. Stamps acknowledged_by/at."""
+    """Wave 3 — mark a report as actioned. Stamps acknowledged_by/at.
+
+    acknowledged_by is the person the call is made for, as the executor sets it
+    (``_driving_user_id``); a ``user_id`` the call supplies is ignored. With no such
+    person the column is left as it is."""
     report_id = params.get("report_id")
     if not report_id:
         return {"success": False, "error": "report_id is required"}
 
-    user_id = params.get("user_id")
+    user_id = params.get("_driving_user_id")
     try:
         result = db.execute(
             text(
