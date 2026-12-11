@@ -86,7 +86,7 @@ def active_plans(db: Any) -> List[SocialCampaign]:
 
 
 def _apply(plan: SocialCampaign, fields: Mapping[str, Any], templates: Mapping[str, plans.TemplateInfo]) -> None:
-    for key in ("research", "make"):  # a save changes what it sends; the rest, and the records, stay
+    for key in ("research", "make", "sources"):  # a save changes what it sends; the rest, and the records, stay
         if isinstance(fields.get(key), Mapping):
             fields = {**fields, key: {**(getattr(plan, key) or {}), **fields[key]}}
     clean = plans.validate_fields(fields, templates)
