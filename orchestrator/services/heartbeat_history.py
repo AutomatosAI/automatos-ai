@@ -2,8 +2,8 @@
 ``platform_get_agent_heartbeat_history``, ``platform_list_agent_heartbeats`` and ``platform_run_agent_heartbeat``.
 
 - ``agent_runs``: an agent's runs (``heartbeat_results``), newest first, each in both shapes the routes give:
-  the history's (status, findings, actions, tokens, cost, time) and the executions' (the first failed check's
-  words as ``error_message``, up to 500 characters, and ``findings_count``). Each route picks its fields
+  the history's (status, checks, actions, tokens, cost, time) and the executions' (the first failed check's
+  words as ``error_message``, up to 500 characters, and how many checks, ``findings_count``). Each route picks its fields
   (``history_entry``, ``execution_entry``).
 - ``workspace_heartbeats``: every agent of the workspace that has a heartbeat, with its settings, its last run
   and its next run as the heartbeat service's scheduler holds it.
@@ -43,31 +43,31 @@ _RUNS = text("""
 """)
 
 
-def _findings(value: Any) -> Any:
-    """A run's findings as stored: a list, read from text when the row holds text."""
+def _checks_of(value: Any) -> Any:
+    """A run's checks as stored: a list, read from text when the row holds text."""
     return json.loads(value) if isinstance(value, str) else value
 
 
-def _error_message(status: Any, findings: Any) -> Optional[str]:
+def _error_message(status: Any, checks: Any) -> Optional[str]:
     """The words of a failed run's first failed check (up to ``ERROR_CHARS``); None for any other run."""
-    if status != "error" or not findings:
+    if status != "error" or not checks:
         return None
-    for finding in findings:
-        if isinstance(finding, dict) and finding.get("check") in FAILED_CHECKS:
-            return str(finding.get("detail") or "")[:ERROR_CHARS]
+    for check in checks:
+        if isinstance(check, dict) and check.get("check") in FAILED_CHECKS:
+            return str(check.get("detail") or "")[:ERROR_CHARS]
     return None
 
 
 def run_entry(row: Any) -> Dict[str, Any]:
     """One run in both shapes the routes give it (see the module)."""
-    findings = _findings(row.findings)
+    checks = _checks_of(row.findings)
     when = row.created_at.isoformat() if row.created_at else None
     return {
-        "id": row.id, "status": row.status, "findings": findings, "actions_taken": row.actions_taken,
+        "id": row.id, "status": row.status, "findings": checks, "actions_taken": row.actions_taken,
         "tokens_used": row.tokens_used, "cost": row.cost, "created_at": when,
         "started_at": when, "completed_at": when, "duration_seconds": None,
-        "error_message": _error_message(row.status, findings),
-        "findings_count": len(findings) if findings else 0,
+        "error_message": _error_message(row.status, checks),
+        "findings_count": len(checks) if checks else 0,
     }
 
 

@@ -15,7 +15,8 @@ def _register_history(registry: ActionRegistry) -> None:
         name="platform_get_agent_heartbeat_history",
         description=(
             "List one agent's latest heartbeat runs, newest first: each run's status, what it found, the actions "
-            "it took, how many findings, the tokens and cost it used, the error of a failed run and when it ran. "
+            "it took, how many checks it made, the tokens and cost it used, the error of a failed run and when it "
+            "ran. "
             "Use when asked what an agent's heartbeat did or why it failed. For its settings use "
             "platform_get_agent_heartbeat."
         ),

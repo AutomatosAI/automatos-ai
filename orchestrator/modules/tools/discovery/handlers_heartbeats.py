@@ -10,7 +10,7 @@ Each reads and runs what its REST route does, through the same functions:
 - ``run_agent_heartbeat``: ``HeartbeatService.run_agent_heartbeat`` (``POST /api/heartbeat/agents/{id}/run``):
   one tick now, outside the heartbeat's active hours and its cooldown. It is refused while that agent's tick
   is already running, and once the workspace has used its Run now allowance (``run_now_refusal``, one count
-  with the orchestrator's Run now). The answer is the run's status, findings, actions and tokens.
+  with the orchestrator's Run now). The answer is the run's status, checks, actions and tokens.
 
 On a server key's turn the run waits for a person (``heartbeat_key_writes``); after the yes the handler holds
 the key's rule again, runs the tick as the workspace's own (``as_the_workspaces_own``) and reads the answer as
@@ -130,9 +130,9 @@ def _run_answer(agent_id: int, result: Any) -> Dict[str, Any]:
     """The run's answer, JSON-safe: what it found and did, never the service's own timing marks."""
     said = result if isinstance(result, dict) else {}
     answer = {field: said.get(field) for field in RUN_FIELDS}
-    findings = answer["findings"] if isinstance(answer["findings"], list) else []
-    return {"success": True, "agent_id": agent_id, **answer, "findings": findings,
-            "actions_taken": answer["actions_taken"] or [], "findings_count": len(findings)}
+    checks = answer["findings"] if isinstance(answer["findings"], list) else []
+    return {"success": True, "agent_id": agent_id, **answer, "findings": checks,
+            "actions_taken": answer["actions_taken"] or [], "findings_count": len(checks)}
 
 
 async def _run(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:

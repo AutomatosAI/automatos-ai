@@ -4,10 +4,10 @@ and of a heartbeat run it asked for.
 ``platform_get_agent_heartbeat_history``, ``platform_list_agent_heartbeats`` and the answer of
 ``platform_run_agent_heartbeat`` give what the heartbeat routes give a member. On a server key's turn:
 
-- a run is read through a list of the fields allowed (``RUN_FIELDS``): its id, status, findings, the actions it
-  took, how many findings, the error and its time;
-- R1: a failed run's stored words are never given. A finding of a failed check (``error``, ``llm_error``,
-  ``exec_error``) keeps its check's name and reads ``FAILED_TEXT`` as its detail, the sentence a key reads for a
+- a run is read through a list of the fields allowed (``RUN_FIELDS``): its id, status, what it found (``findings``),
+  the actions it took, how many checks it made, the error and its time;
+- R1: a failed run's stored words are never given. A failed check (``error``, ``llm_error``,
+  ``exec_error``) keeps its name and reads ``FAILED_TEXT`` as its detail, the sentence a key reads for a
   heartbeat's failed check in a report (``report_key_text``), and a run's ``error_message`` reads the same;
 - the tokens and cost of a run (and of a heartbeat's last run) only for a key that also holds
   ``analytics:read``, the scope the cost and usage actions are under.
@@ -38,15 +38,15 @@ def _reads_cost() -> bool:
     return key_reads(ANALYTICS_READ)
 
 
-def finding_seen(finding: Any) -> Any:
-    """One finding as a key reads it: a failed check's detail as ``FAILED_TEXT``; any other as it is."""
-    if isinstance(finding, Mapping) and finding.get("check") in FAILED_CHECKS:
-        return {**finding, "detail": FAILED_TEXT}
-    return finding
+def check_seen(check: Any) -> Any:
+    """One check of a run as a key reads it: a failed check's detail as ``FAILED_TEXT``; any other as it is."""
+    if isinstance(check, Mapping) and check.get("check") in FAILED_CHECKS:
+        return {**check, "detail": FAILED_TEXT}
+    return check
 
 
-def findings_seen(findings: Any) -> Any:
-    return [finding_seen(finding) for finding in findings] if isinstance(findings, list) else findings
+def checks_seen(checks: Any) -> Any:
+    return [check_seen(check) for check in checks] if isinstance(checks, list) else checks
 
 
 def run_seen(run: Mapping[str, Any], with_cost: bool) -> Dict[str, Any]:
@@ -54,7 +54,7 @@ def run_seen(run: Mapping[str, Any], with_cost: bool) -> Dict[str, Any]:
     fields = (*RUN_FIELDS, *(COST_FIELDS if with_cost else ()))
     seen = {field: run[field] for field in fields if field in run}
     if "findings" in seen:
-        seen = {**seen, "findings": findings_seen(seen["findings"])}
+        seen = {**seen, "findings": checks_seen(seen["findings"])}
     if seen.get("error_message") is not None:
         seen = {**seen, "error_message": FAILED_TEXT}
     return seen
@@ -82,7 +82,7 @@ def heartbeats_as_a_key_reads(answer: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def run_answer_as_a_key_reads(answer: Mapping[str, Any]) -> Dict[str, Any]:
-    """``platform_run_agent_heartbeat``'s answer as a key reads it: the run's findings and tokens as above."""
+    """``platform_run_agent_heartbeat``'s answer as a key reads it: the run's checks and tokens as above."""
     seen = run_seen(answer, _reads_cost())
     return {"success": True, "agent_id": answer.get("agent_id"), "reason": answer.get("reason"), **seen}
 
@@ -103,5 +103,5 @@ def read_as_a_key(shape: Shape) -> Callable[[Handler], Handler]:
     return decorate
 
 
-__all__ = ["COST_FIELDS", "RUN_FIELDS", "finding_seen", "findings_seen", "heartbeats_as_a_key_reads",
+__all__ = ["COST_FIELDS", "RUN_FIELDS", "check_seen", "checks_seen", "heartbeats_as_a_key_reads",
            "read_as_a_key", "run_answer_as_a_key_reads", "run_seen", "runs_as_a_key_reads"]
