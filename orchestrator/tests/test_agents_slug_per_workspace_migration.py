@@ -39,7 +39,6 @@ VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "agents_slug_per_workspace_20261211", "prd300_w1_dashboards_20261210"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 OLD_MIGRATION = VERSIONS / "20260226_add_cto_agent_columns.py"
-GENERATOR = ORCH / "scripts" / "generate_schema_baseline.py"
 INDEX = "idx_agents_slug_unique"
 PER_WORKSPACE = "uq_agent_workspace_slug"
 SET_LOCK_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
@@ -49,9 +48,8 @@ DROP_IN_A_BLOCK = f"DO $$ BEGIN DROP INDEX IF EXISTS {INDEX}; END $$;"
 OLD_INDEX = f"CREATE UNIQUE INDEX {INDEX} ON agents (slug) WHERE slug IS NOT NULL"
 OLD_INDEX_REPORTED = f"CREATE UNIQUE INDEX {INDEX} ON agents USING btree (slug) WHERE (slug IS NOT NULL)"
 PER_WORKSPACE_REPORTED = "UNIQUE (workspace_id, slug)"
-# scripts/generate_schema_baseline.py: the statements its replay skips, and its two table patterns.
-GENERATOR_POLICY = r're.match(r"\s*(DROP|TRUNCATE)\b", a[0], re.I)'
-GENERATOR_SKIPS = re.compile(r"\s*(DROP|TRUNCATE)\b", re.I)
+# The statements a fresh build's replay skips, and scripts/generate_schema_baseline.py's two table patterns.
+STARTS_WITH_DROP = re.compile(r"\s*(DROP|TRUNCATE)\b", re.I)
 BASELINE_CREATES = re.compile(r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?[\"']?([A-Za-z_]\w*)", re.I)
 BASELINE_DROPS = re.compile(
     r"op\.drop_table\(\s*['\"]([A-Za-z_]\w*)['\"]|DROP TABLE\s+(?:IF EXISTS\s+)?[\"']?([A-Za-z_]\w*)", re.I)
@@ -172,10 +170,10 @@ def test_the_schema_baseline_finds_no_table_created_or_dropped_in_the_file():
     assert "op.create_table" not in source and "op.drop_table" not in source
 
 
-def test_the_fresh_build_replay_skips_no_statement_of_the_upgrade():
-    """The generator never runs a statement that begins with DROP; the upgrade's drop sits in a DO block."""
-    assert GENERATOR_POLICY in GENERATOR.read_text(encoding="utf-8")
-    assert [statement for statement in _statements("upgrade") if GENERATOR_SKIPS.match(statement)] == []
+def test_no_statement_of_the_upgrade_begins_with_drop_or_truncate():
+    """A fresh build's replay skips such a statement; the upgrade's drop sits in a DO block (the replay itself is
+    proved on Postgres below)."""
+    assert [statement for statement in _statements("upgrade") if STARTS_WITH_DROP.match(statement)] == []
 
 
 # --------------------------------------------------------------------------- Postgres (CI)

@@ -924,7 +924,10 @@ jobs:
           # agents_slug_per_workspace_20261211 must drop it, or a product's roster copies
           # (which keep their marketplace agents' slugs) cannot be made on a fresh install.
           echo "Asserting an agent's slug is unique per workspace, not across the table..."
-          STRAY="$(psql -h 127.0.0.1 -U test -d alembic_zero_db -tAc "SELECT to_regclass('idx_agents_slug_unique');" | tr -d ' ')"
+          # psql runs alone in the assignment, so a failed query fails the step (bash -e) instead of
+          # reading as an absent index; the spaces are stripped afterwards.
+          STRAY="$(psql -h 127.0.0.1 -U test -d alembic_zero_db -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('idx_agents_slug_unique');")"
+          STRAY="${STRAY// /}"
           if [ -n "${STRAY}" ]; then
             echo "::error::fresh schema still has idx_agents_slug_unique — a workspace's copy of a marketplace agent cannot keep its slug."
             exit 1

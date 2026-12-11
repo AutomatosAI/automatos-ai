@@ -28,7 +28,9 @@ everywhere else and leaves the fresh database as the model declares it.
 The downgrade does nothing. The table-wide index cannot be made again on a database where a workspace's agent shares
 a slug with a marketplace agent or with another workspace's agent, which is what this revision exists to allow, and
 clearing those slugs to make room would lose how those agents are found (a product's roster finds its agents by
-slug). A database that needs the index back is restored from a copy taken before this revision.
+slug). A database that needs the index back is restored from a copy taken before this revision. Because the index is
+not made again, a downgrade that goes on past ``20260226_cto_agent`` stops at that revision's own drop of the index,
+which has no ``IF EXISTS``; a database that must go back that far is restored from a copy as well.
 
 Revision ID: agents_slug_per_workspace_20261211
 Revises: prd300_w1_dashboards_20261210
