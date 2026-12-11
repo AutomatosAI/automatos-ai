@@ -42,13 +42,13 @@ ERROR_SECTION = "## Error"
 SESSION_SECTION = re.compile(r"^## .+ session\s*$")
 # The headings the platform's task report writes after its "## Error" section (with a session's heading).
 AFTER_THE_ERROR = ("## Result", "## Execution Metrics")
-# A heartbeat's findings (services.heartbeat_service, services.heartbeat_report): "- **<check>:** <words>".
-# The words of a failed check are its stored failure; they run to the next finding or to a heading the
-# heartbeat writes after its findings.
+# A heartbeat's checks (services.heartbeat_service, services.heartbeat_report), one line each:
+# "- **<check>:** <words>". The words of a failed check are its stored failure; they run to the next check's
+# line or to a heading the heartbeat writes after its checks.
 FAILED_CHECKS = ("error", "llm_error", "exec_error")
 FAILED_CHECK_LINE = re.compile(r"^(\s*- \*\*(?:" + "|".join(FAILED_CHECKS) + r"):\*\*)(?: .*)?$")
-FINDING_LINE = re.compile(r"^\s*- \*\*[^*]+:\*\*")
-AFTER_THE_FINDINGS = ("## Actions Taken", "## Execution Metrics", "## Metrics")
+CHECK_LINE = re.compile(r"^\s*- \*\*[^*]+:\*\*")
+AFTER_THE_CHECKS = ("## Actions Taken", "## Execution Metrics", "## Metrics")
 STEP_FIGURES = re.compile(r" · (?:\d+ tokens(?: across its \d+ runs)?|tokens not recorded) · ")
 SUMMARY_COST = re.compile(r"^(\d+ steps) · (?:\$\d+(?:\.\d+)?|plan usage|cost not recorded) · ")
 KEEP, DROP, FAILED = "keep", "drop", "failed"
@@ -80,8 +80,9 @@ def _line_as_read(line: str) -> Optional[str]:
 
 
 def _ends_a_failure(line: str) -> bool:
-    """Whether ``line`` ends a failed check's words: the next finding, or a heading the heartbeat writes."""
-    return bool(FINDING_LINE.match(line)) or line.rstrip() in AFTER_THE_FINDINGS
+    """Whether ``line`` ends a failed check's words: the next check's line, or a heading the heartbeat
+    writes after its checks."""
+    return bool(CHECK_LINE.match(line)) or line.rstrip() in AFTER_THE_CHECKS
 
 
 def _step(mode: str, line: str) -> Tuple[str, List[str]]:
