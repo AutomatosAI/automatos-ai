@@ -1,21 +1,26 @@
 """PRD-299 wave 3: what a server key does with the workspace's coding sandboxes.
 
-All six sandbox actions are offered (coding_sandbox:read opens sandbox_list, sandbox_read_artifacts and
-sandbox_sync_repo; coding_sandbox:write opens sandbox_create, sandbox_exec and sandbox_destroy), and every
-call of a key's waits for a person before it runs, the reads included (section 5.5). Through POST /api/v1/mcp
-with real keys, and the approval route's own function for the person's yes:
+All six sandbox actions are offered (coding_sandbox:read opens sandbox_list and sandbox_read_artifacts;
+coding_sandbox:write opens sandbox_create, sandbox_exec, sandbox_sync_repo, which clones and issues a git
+grant, and sandbox_destroy), and every call of a key's waits for a person before it runs, the reads included
+(section 5.5). Through POST /api/v1/mcp with real keys, and the approval route's own function for the
+person's yes:
 
 - each call waits on a named approval of the key's own, and the sandbox manager is never reached;
 - a key without the scope is refused and nothing is asked;
 - a call the key's rule refuses (``sandbox_key_rules``) is answered with the rule's sentence and makes no
   approval: malformed parameters, a session of another workspace, an agent or another key (each as not
-  found), a git connection of another workspace, a session that cannot do what is asked; a create naming no
-  ticket of the workspace is never asked about either (the platform gate's own check);
-- the card names what will run; a key's 21st pending ask is refused;
+  found), a git connection of another workspace, a session that cannot do what is asked, a sync's ref that is
+  not a plain git ref; a create naming no ticket of the workspace is never asked about either (the platform
+  gate's own check);
+- the card names what will run, every value the key sent quoted; a card that cannot be written refuses the
+  call and asks nobody; a key's 21st pending ask is refused;
 - granted, the call runs once, as the key, with the approved parameters (a create records the key on its
-  session; a sync's git grant row is written and kept on the approval route's session, under ``reading_only``);
-  the same call again waits again;
-- an agent's turn clears the sandbox lane's own gates as before.
+  session; a sync's git grant row is written and kept); a granted list reads only the sessions the key
+  started; the same call again waits again;
+- an agent's turn clears the sandbox lane's own gates as before; an agent's sync, now a write, runs on a
+  person's yes where the policy plane asks for one, as a create or an exec does; an agent ends only its own
+  session.
 
 Stood in for: the sandbox driver (CI has none, the seam tests/test_prd296_w2_sandbox_protocol.py uses), the
 approval notice's dispatch, the memory of a click, the audit row of a decision and the tool log's writer.
@@ -304,23 +309,38 @@ def test_a_key_without_the_scope_is_refused_and_nothing_is_asked(lab, action):
     assert _reached(lab) == []
 
 
-@pytest.mark.parametrize("action", (CREATE, EXEC, DESTROY))
+@pytest.mark.parametrize("action", (CREATE, SYNC, EXEC, DESTROY))
 def test_the_read_scope_alone_does_not_open_a_write(lab, action):
     reader = mint_server_key(lab.new_session, lab.ws, ("mcp:connect", "coding_sandbox:read"))
     assert _refused(lab, action, _params(lab, action), reader["key"]) == SERVER_KEY_REFUSAL
 
 
-def test_the_card_names_what_will_run(lab):
+def test_the_card_names_what_will_run_with_every_value_the_key_sent_quoted(lab):
     created = _grant(lab, _waits(lab, CREATE)).reason
-    for said in (REPO, f"branch prefix {PREFIX}", "a git connection that can only read is bound",
-                 "time limit 600 seconds", f"image '{IMAGE}'", "ticket 7"):
+    for said in (f"repository '{REPO}'", f"branch prefix '{PREFIX}'", "a git connection that can only read is bound",
+                 "time limit 600 seconds", f"image '{IMAGE}'", "ticket '7'", "egress 'proxy_only'"):
         assert said in created, said
-    ran = _grant(lab, _waits(lab, EXEC)).reason
-    assert f"sandbox session {lab.sid}: the command pytest -q 'tests/test login.py'" in ran
+    ran = _grant(lab, _waits(lab, EXEC, {**_params(lab, EXEC), "cwd": "app"})).reason
+    assert f"sandbox session '{lab.sid}': the command pytest -q 'tests/test login.py', in 'app'" in ran
     read = _grant(lab, _waits(lab, READ)).reason
-    assert f"from sandbox session {lab.sid}: reports/out.txt, coverage.xml" in read
-    for action in (SYNC, DESTROY):
-        assert lab.sid in _grant(lab, _waits(lab, action)).reason, action
+    assert f"from sandbox session '{lab.sid}': 'reports/out.txt', 'coverage.xml'" in read
+    synced = _grant(lab, _waits(lab, SYNC, {**_params(lab, SYNC), "base_ref": "release/1.2",
+                                            "branch_name": f"{PREFIX}fix"})).reason
+    assert f"sandbox session '{lab.sid}': clone its repository from 'release/1.2' onto '{PREFIX}fix'" in synced
+    assert f"of sandbox session '{lab.sid}'" in _grant(lab, _waits(lab, DESTROY)).reason
+    listed = _grant(lab, _waits(lab, LIST, {"task_id": "7", "include_inactive": True})).reason
+    assert "of the sandbox sessions this key started (every one) for task '7'" in listed
+
+
+def test_a_card_that_cannot_be_written_refuses_the_call_and_asks_nobody(lab, monkeypatch):
+    from modules.tools.execution.sandbox_key_gate import CARD_UNWRITTEN
+
+    def unreadable(_ttl):
+        raise ValueError("SANDBOX_MAX_TTL_SECONDS is not a number")
+
+    monkeypatch.setattr("services.sandbox.manager.effective_ttl_seconds", unreadable)
+    assert _refused(lab, CREATE, _params(lab, CREATE)) == CARD_UNWRITTEN
+    assert _reached(lab) == [] and _count(lab, SESSIONS) == 1
 
 
 def test_a_create_that_can_push_says_so_on_its_card(lab):
@@ -346,6 +366,12 @@ def _malformed(lab):
         (READ, {"session_id": lab.sid, "paths": [f"f{n}" for n in range(rules.MAX_PATHS + 1)]},
          "paths of sandbox_read_artifacts must be"),
         (SYNC, {}, rules.NEEDS.format(action=SYNC, param="session_id")),
+        (SYNC, {"session_id": lab.sid, "base_ref": "--upload-pack=touch x"}, "base_ref of sandbox_sync_repo must be"),
+        (SYNC, {"session_id": lab.sid, "base_ref": "main\nx"}, "base_ref of sandbox_sync_repo must be"),
+        (SYNC, {"session_id": lab.sid, "base_ref": "main..HEAD"}, "base_ref of sandbox_sync_repo must be"),
+        (SYNC, {"session_id": lab.sid, "base_ref": "ma in"}, "base_ref of sandbox_sync_repo must be"),
+        (SYNC, {"session_id": lab.sid, "branch_name": f"{PREFIX}a;b"}, "branch_name of sandbox_sync_repo must be"),
+        (SYNC, {"session_id": lab.sid, "branch_name": f"{PREFIX}\x1b[0m"}, "branch_name of sandbox_sync_repo must be"),
         (LIST, {"limit": 0}, "limit of sandbox_list must be"),
     ]
 
@@ -429,7 +455,7 @@ def _expected(lab, action):
     return {
         CREATE: {"task_id": "7", "image_ref": IMAGE, "repo": REPO, "credential_id": lab.credential,
                  "allow_write": False, "ttl_seconds": 600, "agent_id": 0, "user_id": lab.key.principal},
-        LIST: {"task_id": None, "include_inactive": False, "limit": 25},
+        LIST: {"task_id": None, "include_inactive": False, "limit": 25, "user_id": lab.key.principal},
         SYNC: {"session_id": lab.sid, "base_ref": "main", "branch_name": None, "agent_id": 0},
         EXEC: {"session_id": lab.sid, "argv": ["pytest", "-q", "tests/test login.py"], "agent_id": 0},
         READ: {"session_id": lab.sid, "paths": ["reports/out.txt", "coverage.xml"], "agent_id": 0},
@@ -485,8 +511,8 @@ def test_a_granted_create_records_the_key_on_its_session_and_binds_its_git_grant
 
 
 def test_a_granted_sync_writes_its_git_grant_and_keeps_it(lab):
-    """sandbox_sync_repo is labelled a read, so its granted run is held to reading only; the git grant it issues
-    is written on the approval route's session and kept."""
+    """sandbox_sync_repo is a write (it clones and issues a git grant): its granted run writes the git grant on
+    the approval route's session, and it is kept."""
     _grant_it(lab, _waits(lab, SYNC))
     [synced] = lab.driver.synced
     stored = _run_sql(lab.new_session, "SELECT count(*) FROM sandbox_git_grants WHERE workspace_id = CAST(:w AS uuid) "
@@ -497,19 +523,22 @@ def test_a_granted_sync_writes_its_git_grant_and_keeps_it(lab):
                     s=lab.sid) == synced["grant_id"]
 
 
-def test_a_granted_list_reads_the_workspaces_sessions(lab):
+def test_a_granted_list_reads_only_the_sessions_the_key_started(lab):
     from core.security.surface import SERVER_KEY, turn_surface
     from modules.tools.sandbox_tools import _op_list
 
     agents = _session(lab.new_session, lab.ws, user_id=None, agent_id=5)
+    another_keys = _session(lab.new_session, lab.ws, user_id=f"sdk:{uuid.uuid4()}")
     s = lab.new_session()
     try:
         with turn_surface(SERVER_KEY, EVERY, key=lab.key.principal):
-            listed = _op_list(lab.manager, s, {}, workspace_id=UUID(lab.ws))
+            listed = _op_list(lab.manager, s, {"include_inactive": True}, workspace_id=UUID(lab.ws))
+        everyone = _op_list(lab.manager, s, {}, workspace_id=UUID(lab.ws))  # off a key's turn, as before
     finally:
         s.close()
-    assert {row["session_id"] for row in listed["data"]["sessions"]} == {lab.sid, agents}
+    assert [row["session_id"] for row in listed["data"]["sessions"]] == [lab.sid]
     assert all("user_id" not in row for row in listed["data"]["sessions"])
+    assert {row["session_id"] for row in everyone["data"]["sessions"]} == {lab.sid, agents, another_keys}
 
 
 # ── every other turn ────────────────────────────────────────────────────────
@@ -534,3 +563,59 @@ def test_an_agents_sandbox_call_clears_the_lanes_own_gates_as_before(lab, monkey
     assert created["success"] is True and listed["success"] is True and listed["data"]["count"] == 2
     assert (row.user_id, row.agent_id) == ("42", 7)  # recorded for the person driving the agent, as before
     assert _count(lab, GRANTS) == 0
+
+
+def _agents_executor(s):
+    """An agent's executor whose policy plane asks a person about every call but the approved one."""
+    def policy(_name, _params, **kw):
+        if (kw.get("caller_context") or {}).get("actor_type") == "user_direct":
+            return None
+        return {"success": False, "requires_approval": True, "error": "A person must approve this first."}
+
+    return NS(db=s, _widget_gate=lambda *_a, **_kw: None, _policy_gate_check=policy)
+
+
+def test_an_agents_sync_runs_on_a_persons_yes_where_the_policy_plane_asks(lab):
+    """sandbox_sync_repo is a write: where the policy plane sends it to a person (a strict posture), the
+    person's yes opens the agent's next call, as it does a create's or an exec's."""
+    from modules.tools.sandbox_tools import _run_gated_sandbox_tool
+
+    sid = _session(lab.new_session, lab.ws, user_id="42", agent_id=7, credential_id=lab.credential)
+    call = {"parameters": {"session_id": sid}, "workspace_id": UUID(lab.ws), "agent_id": 7,
+            "caller_context": {"actor_type": "agent", "driving_user_id": 42}}
+    s = lab.new_session()
+    try:
+        asked = asyncio.run(_run_gated_sandbox_tool(_agents_executor(s), SYNC, call, manager=lab.manager))
+        s.execute(text("UPDATE approval_grants SET status = 'granted', granted_at = now(), granted_by = 'user:42' "
+                       "WHERE workspace_id = CAST(:w AS uuid) AND tool_name = :t"), {"w": lab.ws, "t": SYNC})
+        s.commit()
+        synced = asyncio.run(_run_gated_sandbox_tool(_agents_executor(s), SYNC, call, manager=lab.manager))
+    finally:
+        s.close()
+    assert asked["success"] is False and _count(lab, GRANTS) == 1
+    assert synced["success"] is True, synced
+    assert [row["session_id"] for row in lab.driver.synced] == [sid]
+
+
+def _destroy_as_agent(lab, sid, agent_id):
+    from modules.tools.sandbox_tools import _run_gated_sandbox_tool
+
+    s = lab.new_session()
+    executor = NS(db=s, _widget_gate=lambda *_a, **_kw: None, _policy_gate_check=lambda *_a, **_kw: None)
+    call = {"parameters": {"session_id": sid}, "workspace_id": UUID(lab.ws), "agent_id": agent_id,
+            "caller_context": {"actor_type": "agent"}}
+    try:
+        return asyncio.run(_run_gated_sandbox_tool(executor, DESTROY, call, manager=lab.manager))
+    finally:
+        s.close()
+
+
+def test_an_agent_ends_only_its_own_sandbox_session(lab):
+    theirs = _session(lab.new_session, lab.ws, user_id=None, agent_id=5)
+    refused = _destroy_as_agent(lab, theirs, 7)
+    assert (refused["success"], refused["error"]) == (False, "Sandbox session belongs to another agent.")
+    assert lab.driver.destroyed == []
+    assert _run_sql(lab.new_session, "SELECT status FROM sandbox_sessions WHERE id = CAST(:s AS uuid)",
+                    s=theirs) == "active"
+    ended = _destroy_as_agent(lab, theirs, 5)
+    assert ended["success"] is True and lab.driver.destroyed == [theirs]

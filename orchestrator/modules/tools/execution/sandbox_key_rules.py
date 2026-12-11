@@ -8,7 +8,8 @@ The rule refuses a call:
 
 - in an edition that does not allow coding sandboxes (the lane's own sentence);
 - whose parameters are missing or malformed, read as the sandbox lane and its manager read them, with the
-  bounds a card can show in full (a command, the paths of a read);
+  bounds a card can show in full (a command, the paths of a read); a sync's ``base_ref`` and ``branch_name``
+  are git refs: letters, digits, '.', '_', '/' and '-' only, never starting with '-' and never holding '..';
 - naming a git connection (``credential_id``) that is not one of the key's workspace;
 - naming a session that is not the key's: one of another workspace, of an agent, a person or another key,
   or one that does not exist, each answered the same way, as not found. A key's session is the one its
@@ -22,6 +23,7 @@ as well.
 from __future__ import annotations
 
 import logging
+import re
 import shlex
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
@@ -52,6 +54,11 @@ CREATE, LIST, SYNC = "sandbox_create", "sandbox_list", "sandbox_sync_repo"
 EXEC, READ, DESTROY = "sandbox_exec", "sandbox_read_artifacts", "sandbox_destroy"
 SESSION_ID = "session_id"
 CURRENT_DIR = "."
+GIT_REF = re.compile(r"[A-Za-z0-9._/-]+")  # the whole of a ref a key's sync names, nothing else
+OPTION_MARK = "-"
+PARENT_STEP = ".."
+GIT_REF_WHAT = (f"a git ref of at most {MAX_TEXT_CHARS} letters, digits, '.', '_', '/' or '-', not starting "
+                f"with '-' and without '..'")
 
 NEEDS = "{action} needs {param}, so nothing was asked."
 MUST_BE = "{param} of {action} must be {what}, so nothing was asked."
@@ -120,6 +127,12 @@ def _argv(value: Any) -> bool:
             and len(shlex.join(value)) <= MAX_COMMAND_CHARS)
 
 
+def _git_ref(value: Any) -> bool:
+    """A ref a key's sync names: git-ref characters only, no option, no step up the history."""
+    return (isinstance(value, str) and 0 < len(value) <= MAX_TEXT_CHARS and GIT_REF.fullmatch(value) is not None
+            and not value.startswith(OPTION_MARK) and PARENT_STEP not in value)
+
+
 def _relative_path(value: Any) -> bool:
     return (isinstance(value, str) and len(value) <= MAX_PATH_CHARS
             and _passes(validate_relative_sandbox_path, value))
@@ -153,8 +166,8 @@ PARAMS: Mapping[str, Tuple[Param, ...]] = {
     ),
     SYNC: (
         _SESSION,
-        Param("base_ref", False, _text(MAX_TEXT_CHARS), f"a git ref of at most {MAX_TEXT_CHARS} characters"),
-        Param("branch_name", False, _text(MAX_TEXT_CHARS), f"a branch of at most {MAX_TEXT_CHARS} characters"),
+        Param("base_ref", False, _git_ref, GIT_REF_WHAT),
+        Param("branch_name", False, _git_ref, GIT_REF_WHAT),
         Param("depth", False, _whole(1, MAX_ID), "a whole number above 0"),
     ),
     EXEC: (
