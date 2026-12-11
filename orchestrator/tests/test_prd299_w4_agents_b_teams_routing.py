@@ -6,7 +6,8 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
   canonical name, as ``GET /api/teams`` reads them; another workspace's team is never listed;
 - routing:read: platform_list_routing_rules lists the workspace's active rules, highest priority first, as
   ``GET /api/routing/rules`` reads them (``services.routing_rules.active_rules``); a switched-off rule and
-  another workspace's are never listed; ``limit`` bounds the list, and one out of range is refused;
+  another workspace's are never listed; ``limit`` bounds the list (``total`` and ``more`` say what was cut),
+  and one out of range is refused;
 - off a key's turn both answer the same;
 - a key without the scope is refused each, in the gate's words.
 """
@@ -134,7 +135,11 @@ def test_the_rules_read_is_the_routes_own(desk):
 
 
 def test_the_limit_bounds_the_rules_and_one_out_of_range_is_refused(desk):
-    assert [rule["id"] for rule in _done(desk, ROUTING_READ, RULES, {"limit": 1})["rules"]] == [desk.rules["high"]]
+    cut = _done(desk, ROUTING_READ, RULES, {"limit": 1})
+    assert [rule["id"] for rule in cut["rules"]] == [desk.rules["high"]]
+    assert (cut["count"], cut["total"], cut["more"]) == (1, 2, True)
+    whole = _done(desk, ROUTING_READ, RULES)
+    assert (whole["count"], whole["total"], whole["more"]) == (2, 2, False)
     for said in (0, RULES_MOST + 1, "many"):
         reply = _reply(desk, ROUTING_READ, RULES, {"limit": said})
         assert (reply["isError"], tool_text(reply)) == (True, LIMIT_RANGE.format(most=RULES_MOST)), said

@@ -218,13 +218,20 @@ def test_off_a_keys_turn_the_history_answers_whole(bakery):
 def test_a_key_lists_the_workspaces_heartbeats_and_a_last_runs_tokens_only_with_analytics_read(bakery):
     answer = _done(bakery, READ, LIST)
     by_agent = {row["agent_id"]: row for row in answer["heartbeats"]}
-    assert set(by_agent) == {bakery.ids["baker"], bakery.ids["auto"]} and answer["total"] == 2
+    assert set(by_agent) == {bakery.ids["baker"], bakery.ids["auto"]}
+    assert (answer["count"], answer["total"], answer["more"]) == (2, 2, False)
     baker = by_agent[bakery.ids["baker"]]
     assert (baker["interval_minutes"], baker["auto_act"], baker["last_run"]["status"]) == (30, True, "error")
     assert "tokens_used" not in baker["last_run"]
     costs = _done(bakery, READ_COSTS, LIST)["heartbeats"]
     assert all("tokens_used" in row["last_run"] for row in costs if row["last_run"])
     assert "Elsewhere" not in json.dumps(answer)
+
+
+def test_a_cut_listing_counts_every_heartbeat_and_says_more_exist(bakery):
+    answer = _done(bakery, READ, LIST, {"limit": 1})
+    assert [row["agent_id"] for row in answer["heartbeats"]] == [min(bakery.ids["baker"], bakery.ids["auto"])]
+    assert (answer["count"], answer["total"], answer["more"]) == (1, 2, True)
 
 
 # ── what a key reads of a run's checks, reason and actions ───────────────────

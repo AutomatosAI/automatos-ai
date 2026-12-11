@@ -5,8 +5,9 @@ Each reads and runs what its REST route does, through the same functions:
 - ``get_agent_heartbeat_history``: ``services.heartbeat_history.agent_runs``
   (``GET /api/heartbeat/agents/{id}/history`` and ``GET /api/heartbeat/{id}/executions``, in one run shape),
   the latest ``limit`` runs (1 to 100, 20 by default);
-- ``list_agent_heartbeats``: ``services.heartbeat_history.workspace_heartbeats``
-  (``GET /api/heartbeat/workspace``), at most ``limit`` (1 to 200, 100 by default);
+- ``list_agent_heartbeats``: ``services.heartbeat_history.workspace_heartbeats_page``
+  (``GET /api/heartbeat/workspace``), at most ``limit`` (1 to 200, 100 by default); ``total`` counts every
+  agent with a heartbeat, before the cut, and ``more`` says when the listing was cut;
 - ``run_agent_heartbeat``: ``HeartbeatService.run_agent_heartbeat`` (``POST /api/heartbeat/agents/{id}/run``):
   one tick now, outside the heartbeat's active hours and its cooldown. It is refused while that agent's tick
   is already running, and once the workspace has used its Run now allowance (``run_now_refusal``, one count
@@ -71,13 +72,14 @@ async def get_agent_heartbeat_history(db: Any, workspace_id: Any, params: Dict[s
 
 
 def _heartbeats(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-    from services.heartbeat_history import workspace_heartbeats
+    from services.heartbeat_history import workspace_heartbeats_page
 
     limit, too_many = bounded_limit(params.get("limit"), HEARTBEATS_DEFAULT, HEARTBEATS_MOST)
     if too_many:
         return _failed(too_many)
-    heartbeats = workspace_heartbeats(db, workspace_id, limit)
-    return {"success": True, "heartbeats": heartbeats, "total": len(heartbeats)}
+    heartbeats, total = workspace_heartbeats_page(db, workspace_id, limit)
+    return {"success": True, "heartbeats": heartbeats, "count": len(heartbeats), "total": total,
+            "more": total > len(heartbeats)}
 
 
 @read_as_a_key(heartbeats_as_a_key_reads)  # PRD-299: a last run's tokens with analytics:read

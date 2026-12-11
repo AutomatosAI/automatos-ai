@@ -6,7 +6,8 @@
   words as ``error_message``, up to 500 characters, and how many checks, ``findings_count``). Each route picks its fields
   (``history_entry``, ``execution_entry``).
 - ``workspace_heartbeats``: every agent of the workspace that has a heartbeat, with its settings, its last run
-  and its next run as the heartbeat service's scheduler holds it.
+  and its next run as the heartbeat service's scheduler holds it; ``workspace_heartbeats_page`` the first
+  ``limit`` of them and how many there are in all.
 - ``run_now_refusal``: the Run now allowance of a workspace (``DEFAULT_LIMITS['heartbeat_run_now']``), one count
   for the orchestrator's heartbeat and every agent's run made now.
 
@@ -134,14 +135,24 @@ def heartbeat_entry(db: Session, workspace_id: Any, agent: Any, hb: Dict[str, An
     }
 
 
-def workspace_heartbeats(db: Session, workspace_id: Any, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-    """Every agent of the workspace that has a heartbeat (at most ``limit`` when one is given), by agent id."""
+def _with_a_heartbeat(db: Session, workspace_id: Any) -> List[Tuple[Any, Dict[str, Any]]]:
+    """(agent, its heartbeat settings) for every agent of the workspace that has a heartbeat, by agent id."""
     from core.models import Agent
 
     agents = db.query(Agent).filter(Agent.workspace_id == workspace_id).order_by(Agent.id).all()
     with_one = [(agent, (agent.configuration or {}).get("heartbeat") or {}) for agent in agents]
-    kept = [(agent, hb) for agent, hb in with_one if hb][:limit]
-    return [heartbeat_entry(db, workspace_id, agent, hb) for agent, hb in kept]
+    return [(agent, hb) for agent, hb in with_one if hb]
+
+
+def workspace_heartbeats(db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
+    """Every agent of the workspace that has a heartbeat, by agent id."""
+    return [heartbeat_entry(db, workspace_id, agent, hb) for agent, hb in _with_a_heartbeat(db, workspace_id)]
+
+
+def workspace_heartbeats_page(db: Session, workspace_id: Any, limit: int) -> Tuple[List[Dict[str, Any]], int]:
+    """(the first ``limit`` of the workspace's heartbeats, by agent id; how many agents have one in all)."""
+    every = _with_a_heartbeat(db, workspace_id)
+    return [heartbeat_entry(db, workspace_id, agent, hb) for agent, hb in every[:limit]], len(every)
 
 
 def run_now_refusal(store: Any, workspace_id: Any) -> Optional[Tuple[str, int]]:
@@ -160,4 +171,4 @@ def run_now_refusal(store: Any, workspace_id: Any) -> Optional[Tuple[str, int]]:
 
 __all__ = ["AGENT_JOB", "RUN_NOW_LIMIT", "RUN_NOW_LIMITED", "RUN_NOW_LIMITER_LABEL", "agent_runs",
            "execution_entry", "heartbeat_entry", "history_entry", "run_entry", "run_now_refusal",
-           "workspace_heartbeats"]
+           "workspace_heartbeats", "workspace_heartbeats_page"]
