@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from modules.tools.discovery.document_upload_cleanup import removes_an_unkept_upload
 from modules.tools.discovery.read_document_lookup import reads_exactly_the_named_document
 from modules.tools.discovery.search_passages_log import passages_logged
 from modules.tools.execution.shown_reads import document_link, shows_the_owner
@@ -356,6 +357,7 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
             ),
         }
 
+    file_path = None  # set once the text is written; removed again if no row keeps it
     try:
         import hashlib
         import uuid as _uuid
@@ -458,6 +460,7 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
     except Exception as exc:
         db.rollback()
         logger.error("[PlatformExecutor] upload_document failed: %s", exc, exc_info=True)
+        removes_an_unkept_upload(db, file_path)
         return {"success": False, "error": "The document could not be uploaded."}
 
 
