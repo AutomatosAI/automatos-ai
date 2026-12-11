@@ -66,6 +66,8 @@ def _resolve_owner_subject(db: Session, raw_user_id: Any) -> Optional[str]:
 
 
 async def get_workspace_info(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """The workspace's name, plan and counts. On a server key's turn ``document_count`` counts only the
+    documents a key can read (``document_counts_key_view``)."""
     from core.models.workspaces import Workspace
 
     ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
@@ -74,8 +76,9 @@ async def get_workspace_info(db: Session, workspace_id: UUID, params: Dict[str, 
 
     # Count resources
     from core.models import Agent, Document
+    from modules.tools.discovery.document_counts_key_view import counted_for_the_turn  # a key counts what it reads
     agent_count = db.query(Agent).filter(Agent.workspace_id == workspace_id).count()
-    doc_count = db.query(Document).filter(Document.workspace_id == workspace_id).count()
+    doc_count = counted_for_the_turn(db.query(Document).filter(Document.workspace_id == workspace_id)).count()
 
     return {
         "success": True,
