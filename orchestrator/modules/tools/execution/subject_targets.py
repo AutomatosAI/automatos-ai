@@ -75,12 +75,14 @@ def resolve_targets(db: Any, workspace_id: Any, params: Any,
         return [], []
     from modules.tools.discovery.mission_targets import mission_targets
     from modules.tools.discovery.team_key_writes import member_targets
+    from modules.tools.discovery.end_user_key_writes import card_targets as end_user_card
 
     from modules.tools.discovery.governance_key_writes import blueprint_targets
 
     found, missing = mission_targets(db, workspace_id, params, action)  # FX-009: a mission, as its tool reads it
     found = [*found, *_named_on_a_keys_card(action, params)]  # PRD-299 W3: a key's outside call names its subject
     found = [*found, *member_targets(db, workspace_id, params, action)]  # PRD-299: a key's removal names its member
+    found = [*found, *end_user_card(db, workspace_id, params, action)]  # PRD-299 W4: an end user's delete, erase
     named, gone = blueprint_targets(db, workspace_id, params, action)  # PRD-299: a key's blueprint card
     found, missing = [*found, *named], [*missing, *gone]
     targets = {**_TARGETS, **_ACTION_TARGETS.get(action or "", {})}
