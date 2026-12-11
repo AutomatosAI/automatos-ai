@@ -22,7 +22,7 @@ no person, so it reads them so too. On a server key's turn the two answers also 
 
 A key reads one page of tasks, the service's own (``ScheduledTaskService.list_tasks``), with the total that
 counts them all. What a task says it does (its description, its ticket's title, priority and tags, and its
-schedule) is the workspace's own record, read as stored, as every member reads it on the Command Centre.
+schedule) is the workspace's own record, read as stored, as every member reads it on the Command Center.
 
 Pure: each answer is a new one, built from the one given. Any other turn reads both answers as they are.
 """

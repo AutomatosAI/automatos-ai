@@ -60,12 +60,13 @@ KEYS_PREFS = {
 }
 # Values the platform does not document, each where the reporting setting's shape names a single value.
 UNDOCUMENTED_PREFS = {
-    "enabled": True, "primary_channel": ADDRESS, "fallback_channel": NOTE, "digest_frequency": "hourly",
-    "digest_time": NOTE, "quiet_hours": {"enabled": True, "start": "25:00", "end": "9pm", "timezone": "Kitchen/Pass"},
+    "enabled": NOTE, "primary_channel": ADDRESS, "fallback_channel": NOTE, "digest_frequency": "hourly",
+    "digest_time": NOTE, "quiet_hours": {"enabled": "after-hours", "start": "25:00", "end": "9pm",
+                                         "timezone": "Kitchen/Pass"},
 }
 KEYS_UNDOCUMENTED_PREFS = {
-    "enabled": True, "primary_channel": None, "fallback_channel": None, "digest_frequency": None,
-    "digest_time": None, "quiet_hours": {"enabled": True, "start": None, "end": None, "timezone": None}, "routes": {},
+    "enabled": None, "primary_channel": None, "fallback_channel": None, "digest_frequency": None,
+    "digest_time": None, "quiet_hours": {"enabled": None, "start": None, "end": None, "timezone": None}, "routes": {},
 }
 KEYS_DOCUMENTS = {"total_files": 1, "total_chunks": 2, "by_type": [{"type": "md", "count": 1, "size_bytes": 100}]}
 
@@ -140,7 +141,7 @@ def test_a_key_reads_a_reporting_value_the_platform_does_not_document_as_none(ne
     store_reporting(new_session, place.ws, UNDOCUMENTED_PREFS)
     for prefs in (_call(place, "platform_get_auto_reporting_prefs"), _run(place, "platform_get_auto_reporting_prefs")):
         assert prefs["data"] == KEYS_UNDOCUMENTED_PREFS
-        for stored in (ADDRESS, NOTE, "hourly", "25:00", "9pm", "Kitchen/Pass"):
+        for stored in (ADDRESS, NOTE, "hourly", "after-hours", "25:00", "9pm", "Kitchen/Pass"):
             assert stored not in json.dumps(prefs), stored
 
 

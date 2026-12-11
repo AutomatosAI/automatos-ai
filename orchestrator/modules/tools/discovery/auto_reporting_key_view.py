@@ -11,14 +11,15 @@ name. A key reads the documented shape alone, as the top of ``core/services/auto
 - ``routes``: each event type's destination, where the destination is one the shape names (a channel or
   destination the dispatcher delivers to, or ``primary`` / ``fallback``).
 
-Each of these values is given only when it is one the platform documents, and as ``None`` otherwise:
+Each of these values is given only when it is one the platform documents, and as ``None`` otherwise. Every name
+has its check (``VALUE_CHECKS``, ``QUIET_HOURS_CHECKS``), and a name with none is given as ``None``:
 
+- ``enabled``, at both levels, is true or false;
 - a channel is one the dispatcher delivers to (``core.services.auto_reporting._VALID_CHANNELS``); the fallback
   channel may also be unset;
 - the digest's frequency is one ``platform_update_auto_reporting_prefs`` takes (its ``digest_frequency``
   values, ``actions_auto_reporting``);
-- a time (the digest's, the quiet hours' start and end) is HH:MM on the 24-hour clock
-  (``api.mobile_devices.DIGEST_TIME_PATTERN``, the pattern the platform's other quiet hours hold);
+- a time (the digest's, the quiet hours' start and end) is HH:MM on the 24-hour clock (``CLOCK``);
 - the quiet hours' time zone is an IANA zone name zoneinfo knows.
 
 A name stored beside these, at any level, is not given, and neither is an object or a list stored where the
@@ -37,6 +38,7 @@ QUIET_HOURS_VALUES = ("enabled", "start", "end", "timezone")
 ROUTES = "routes"
 ROUTE_ALIASES = ("primary", "fallback")
 FREQUENCY = "digest_frequency"
+CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")  # HH:MM, 24 hours
 _SINGLE_TYPES = (str, bool, int, float, type(None))
 
 Check = Callable[[Any], bool]
@@ -45,6 +47,10 @@ Check = Callable[[Any], bool]
 def _single_values(stored: Mapping[str, Any], names: Iterable[str]) -> Dict[str, Any]:
     """The ``names`` ``stored`` holds, each where its value is a single value (not an object or a list)."""
     return {name: stored[name] for name in names if name in stored and isinstance(stored[name], _SINGLE_TYPES)}
+
+
+def _is_switch(value: Any) -> bool:
+    return isinstance(value, bool)
 
 
 def _is_channel(value: Any) -> bool:
@@ -69,9 +75,7 @@ def _is_frequency(value: Any) -> bool:
 
 
 def _is_clock(value: Any) -> bool:
-    from api.mobile_devices import DIGEST_TIME_PATTERN
-
-    return isinstance(value, str) and re.fullmatch(DIGEST_TIME_PATTERN, value) is not None
+    return isinstance(value, str) and CLOCK.fullmatch(value) is not None
 
 
 def _is_zone(value: Any) -> bool:
@@ -87,14 +91,17 @@ def _is_zone(value: Any) -> bool:
     return True
 
 
-VALUE_CHECKS: Mapping[str, Check] = MappingProxyType({"primary_channel": _is_channel, "fallback_channel": _is_fallback,
-                                                      FREQUENCY: _is_frequency, "digest_time": _is_clock})
-QUIET_HOURS_CHECKS: Mapping[str, Check] = MappingProxyType({"start": _is_clock, "end": _is_clock, "timezone": _is_zone})
+VALUE_CHECKS: Mapping[str, Check] = MappingProxyType({
+    "enabled": _is_switch, "primary_channel": _is_channel, "fallback_channel": _is_fallback,
+    FREQUENCY: _is_frequency, "digest_time": _is_clock})
+QUIET_HOURS_CHECKS: Mapping[str, Check] = MappingProxyType({
+    "enabled": _is_switch, "start": _is_clock, "end": _is_clock, "timezone": _is_zone})
 
 
 def _documented(seen: Mapping[str, Any], checks: Mapping[str, Check]) -> Dict[str, Any]:
-    """``seen`` in a new dict, each value ``checks`` names given only when it is a documented one, else None."""
-    return {name: value if name not in checks or checks[name](value) else None for name, value in seen.items()}
+    """``seen`` in a new dict, each value given only when ``checks`` names it and it is a documented one, else
+    None."""
+    return {name: value if name in checks and checks[name](value) else None for name, value in seen.items()}
 
 
 def _routes(stored: Any) -> Dict[str, str]:
