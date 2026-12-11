@@ -29,6 +29,8 @@ _LEVEL_MEANING: Dict[str, str] = {
 
 
 PROACTIVE_UNREAD = "The check-in settings could not be read."
+AUTONOMY_UNREAD = "The autonomy level could not be read just now. Try again."
+AUTONOMY_NOT_SET = "The autonomy level could not be changed just now. Nothing was changed. Try again."
 PROACTIVE_FIELDS = ("enabled", "caps", "platform_caps")
 
 
@@ -66,9 +68,9 @@ async def get_autonomy_level(
             "data": {"level": level, "meaning": _LEVEL_MEANING.get(level, ""),
                      **proactive_settings(db, workspace_id)},
         }
-    except Exception as exc:
-        logger.error("[autonomy] get level failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+    except Exception:  # noqa: BLE001 — logged; the caller reads a plain sentence
+        logger.exception("[autonomy] get level failed")
+        return {"success": False, "error": AUTONOMY_UNREAD}
 
 
 async def set_autonomy_level(
@@ -115,7 +117,7 @@ async def set_autonomy_level(
         }
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
-    except Exception as exc:
-        logger.error("[autonomy] set level failed: %s", exc, exc_info=True)
+    except Exception:  # noqa: BLE001 — logged; the caller reads a plain sentence
+        logger.exception("[autonomy] set level failed")
         db.rollback()
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": AUTONOMY_NOT_SET}

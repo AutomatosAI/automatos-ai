@@ -6,7 +6,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from modules.tools.discovery.governance_key_view import agent_named_by_scope, budget_read_by_a_key
+from modules.tools.discovery.governance_key_view import BUDGET_UNREAD, MISSION_NOT_FOUND, agent_named_by_scope, \
+    budget_read_by_a_key
 from modules.tools.discovery.governance_key_writes import CREATE, UPDATE, a_keys_blueprint_write
 
 logger = logging.getLogger(__name__)
@@ -219,13 +220,18 @@ async def check_budget_handler(db: Session, workspace_id: UUID, params: Dict[str
         if not run_id:
             return {"success": False, "error": "run_id is required"}
 
+        try:
+            mission = UUID(str(run_id))
+        except ValueError:
+            return {"success": False, "error": MISSION_NOT_FOUND}
+
         result = check_mission_budget(
             db=db,
             workspace_id=workspace_id,
-            run_id=UUID(run_id),
+            run_id=mission,
         )
 
         return {"success": True, **result}
-    except Exception as e:
-        logger.error("check_budget_handler failed: %s", e, exc_info=True)
-        return {"success": False, "error": str(e)}
+    except Exception:  # noqa: BLE001 — logged; the caller reads a plain sentence
+        logger.exception("check_budget_handler failed")
+        return {"success": False, "error": BUDGET_UNREAD}
