@@ -35,7 +35,6 @@ const UNREAD_MODULE = `${THEMES_PY}/not_read_by_the_frontend.py`
 const OTHER_SERVER_FILES = [
   'orchestrator/reports/route-manifest.json', // scripts/check-route-contract.js, the api-client route tests
   'orchestrator/contracts/page-manifest.json', // lib/__tests__/page-manifest-contract.test.ts
-  'orchestrator/contracts/a2ui-pages-catalogue.json', // lib/a2ui/__tests__/catalogue-contract.test.ts
   'orchestrator/tests/fixtures/themes/cases.json', // validator-parity.test.ts, contrast-parity.test.ts
   'orchestrator/tests/fixtures/themes/look-storage.json', // lib/theme-host/looks/__tests__/hello-looks.ts
   'orchestrator/core/auth/step_up.py', // lib/theme-host/__tests__/api-hint.test.ts
