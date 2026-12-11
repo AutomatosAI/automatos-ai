@@ -126,17 +126,18 @@ def waits_for_a_person(config: Optional[Mapping[str, Any]]) -> bool:
     return isinstance((config or {}).get(PLAN_BY_A_KEY), dict)
 
 
-def plan_approval(db: Any, workspace_id: Any, estimated_cost: float, config: Mapping[str, Any]) -> Any:
+def plan_approval(db: Any, workspace_id: Any, estimated_cost: float, config: Mapping[str, Any],
+                  override_auto_approve: bool = False) -> Any:
     """How a new plan is decided (an ``ApprovalDecision``): one a key made waits for a person, whatever
-    the policy, the dial or the call says, with no countdown; any other by the workspace's policy, a
-    call's ``auto_approve`` overriding it (PRD-163 S3)."""
+    the policy, the dial or the call says, with no countdown; any other by the workspace's policy, the
+    call's own ``auto_approve`` (``override_auto_approve``, False unless the caller says so) overriding
+    it (PRD-163 S3)."""
     from core.services.approval_policy import ApprovalDecision, evaluate_approval
 
     if waits_for_a_person(config):
         return ApprovalDecision(auto_approve=False, reason=KEY_PLAN_REASON, policy=KEY_PLAN_POLICY,
                                 ceiling=None, estimated_cost=estimated_cost, countdown_seconds=None)
-    return evaluate_approval(db, workspace_id, estimated_cost,
-                             override_auto_approve=bool(config.get("auto_approve", False)))
+    return evaluate_approval(db, workspace_id, estimated_cost, override_auto_approve=override_auto_approve)
 
 
 def steps_closed_by(actor_id: Any) -> str:

@@ -3012,7 +3012,8 @@ class CoordinatorService:
             # (never autonomous), even when planning runs later on the tick.
             # PRD-299 Wave 2: a plan a server key made waits for a person.
             with origin_surface(mission_config):
-                decision = plan_approval(db, workspace_id, estimated_cost, mission_config)
+                decision = plan_approval(db, workspace_id, estimated_cost, mission_config,
+                                         override_auto_approve=bool(mission_config.get("auto_approve", False)))
 
         # F034: a mission is the single largest way to start spending. The
         # day's ceiling refuses a NEW auto-approved run; one already running is
