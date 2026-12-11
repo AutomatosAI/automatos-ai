@@ -23,7 +23,7 @@ from modules.tools.discovery.agent_refs import gives_the_card_on_update, resolve
 from modules.tools.discovery.cannot_call_warning import says_what_it_cannot_call
 from modules.tools.discovery.room_ticket_rule import filed_within_the_turns_limit, read_again_as_a_room_writes
 from modules.tools.discovery.board_task_filing import (
-    assign_lane_supervision, auto_approve_on_create, new_chat_ticket, planning_data_of,
+    assign_lane_supervision, auto_approve_on_create, files_under_its_own_ticket, new_chat_ticket, planning_data_of,
     review_mode_or_refusal, tell_the_owner_if_it_waits,
 )
 
@@ -220,6 +220,7 @@ def _stage_dispatch_consent(db: Session, workspace_id: UUID, task: Any, params: 
 @takes_the_agent_id("assigned_agent_name")  # FX-012: agent_id beside the name; an id wins
 @says_what_it_cannot_call  # F430: a CLI agent's card names what its sessions cannot call
 @filed_within_the_turns_limit  # PRD-289 §5.3: a room's turn files at most ROOM_TICKETS_PER_TURN tickets
+@files_under_its_own_ticket  # a parent ticket is one of this workspace's, or the filing is refused
 async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create a board task (called by agents via platform_create_task). Its pieces are in
     ``board_task_filing``; an assigned card's consent commits with the card itself."""
