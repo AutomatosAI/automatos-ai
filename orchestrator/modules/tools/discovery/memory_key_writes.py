@@ -13,8 +13,9 @@ A key holding ``memory:write`` stores and deletes the workspace's memory as ``PO
   writes do: never from a parameter. It is recalled as any memory is, labelled as stored through a key
   (``modules.context.earlier_conversations``), never as the owner's words.
 - **``platform_delete_memory`` deletes only a memory the key reads**: one in the workspace's shared tier, no
-  audience limits and private to no person (``memory_key_reads.a_key_may_read``), and not retired. Anything
-  else (an agent's tier, a person's private memory, another workspace's) answers exactly as a memory that does
+  audience limits and private to no person (``memory_key_reads.a_key_may_read``), not retired, and no person's
+  standing rule (one shared with the workspace included: a rule is its person's to forget). Anything else (an
+  agent's tier, a person's private memory or rule, another workspace's) answers exactly as a memory that does
   not exist, and is left as it is.
 
 Every caller: a memory's text is at most ``MEMORY_TEXT_MAX`` characters, the bound ``POST /api/memory`` sets.
@@ -93,10 +94,11 @@ def written_by_the_key() -> Dict[str, str]:
 
 async def a_key_may_forget(memory_id: Any, workspace_id: Any) -> bool:
     """Whether the delete may go on: on a server key's turn only for a memory the key reads (in the
-    workspace's shared tier, no audience, private to no one, not retired); on any other turn always, as
-    before. A store that cannot be read raises (the handler answers that memory is unavailable)."""
+    workspace's shared tier, no audience, private to no one, not retired) and no person's standing rule (a
+    rule is its person's to forget); on any other turn always, as before. A store that cannot be read raises (the handler answers that memory is unavailable)."""
     if not _server_key_turn():
         return True
+    from modules.memory.injection_filter import is_standing_rule
     from modules.memory.retired import is_retired
     from modules.memory.unified_memory_service import get_unified_memory_service
     from modules.tools.discovery.memory_key_reads import a_key_may_read
@@ -104,7 +106,7 @@ async def a_key_may_forget(memory_id: Any, workspace_id: Any) -> bool:
     service = get_unified_memory_service()
     shared = service.namespace(str(workspace_id)).workspace()
     row = await service._durable.get_one(str(memory_id), shared)
-    return isinstance(row, dict) and not is_retired(row) and a_key_may_read(row)
+    return isinstance(row, dict) and not (is_retired(row) or is_standing_rule(row)) and a_key_may_read(row)
 
 
 __all__ = ["MEMORY_TEXT_MAX", "NOT_VERIFIED", "NO_PIN", "SHARED_ONLY", "TOO_LONG", "a_key_may_forget",

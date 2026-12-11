@@ -9,8 +9,8 @@ Through POST /api/v1/mcp, and on a server key's turn (modules/tools/discovery/me
 - a person's private tier, a pin and a provenance that says a person said it are refused in a plain sentence,
   and a text past MEMORY_TEXT_MAX is refused for every caller; nothing is stored for any of them;
 - platform_delete_memory (which waits for a person on the route: that flow is the approvals tests') run on a
-  key's turn deletes a shared memory and answers every other one (a person's, an agent's, one an audience
-  limits, a retired one, another workspace's) exactly as a memory that does not exist, leaving it in place;
+  key's turn deletes a shared memory and answers every other one (a person's, a person's standing rule shared
+  with the workspace, an agent's, one an audience limits, a retired one, another workspace's) exactly as a memory that does not exist, leaving it in place;
 - the read scope alone opens neither write; a widget turn reaches neither; a member's turn stores and deletes
   as before.
 
@@ -51,6 +51,7 @@ SHARED = "The shop opens at nine on Saturdays."
 PRIVATE = "My own note: ask about the rent rise."
 LIMITED = "The finance team's payment terms are 30 days."
 RETIRED = "Cafe minimum order is 12 kg."
+RULE = "Always sign letters from the shop, not from me."
 AGENTS = "The recruiter kept the chef's salary hopes."
 THEIRS = "Another workspace's opening hours."
 
@@ -126,11 +127,13 @@ def _point(namespace, ws, content, **metadata):
 
 
 def _points(ws, other):
-    ids = {name: str(uuid.uuid4()) for name in ("shared", "private", "limited", "retired", "agents", "theirs")}
+    names = ("shared", "private", "rule", "limited", "retired", "agents", "theirs")
+    ids = {name: str(uuid.uuid4()) for name in names}
     home = f"mem:{ws}"
     return ids, {
         ids["shared"]: _point(home, ws, SHARED, scope="workspace"),
         ids["private"]: _point(home, ws, PRIVATE, scope="private", owner=OWNER),
+        ids["rule"]: _point(home, ws, RULE, scope="workspace", owner=OWNER, stated_by="owner"),
         ids["limited"]: _point(home, ws, LIMITED, audience=["finance"]),
         ids["retired"]: _point(home, ws, RETIRED, retired_at=STORED_AT, replaced_by="Cafe minimum order is 10 kg."),
         ids["agents"]: _point(f"mem:{ws}:agent:{AGENT}", ws, AGENTS),
@@ -262,7 +265,7 @@ def test_a_keys_delete_removes_a_shared_memory(memory):
     assert memory.qdrant.deleted == [memory.ids["shared"]] and memory.ids["shared"] not in memory.qdrant.points
 
 
-@pytest.mark.parametrize("which", ["private", "limited", "retired", "agents", "theirs"])
+@pytest.mark.parametrize("which", ["private", "rule", "limited", "retired", "agents", "theirs"])
 def test_a_keys_delete_answers_any_other_memory_as_not_found_and_keeps_it(memory, which):
     from modules.memory.forget import NOT_FOUND_ERROR
 
