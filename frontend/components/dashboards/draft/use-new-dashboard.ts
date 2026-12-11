@@ -20,20 +20,14 @@ import { useWorkspace } from '@/components/workspace-provider'
 import { useMakeDashboard } from '@/hooks/use-dashboard-edit'
 import { useHeldDraft, type HeldDraft } from '@/lib/dashboards/draft-store'
 import type { DescribeOutcome } from '@/lib/dashboards/describe'
-import { NOTHING_ADDED, NO_DRAFT_MADE } from '@/lib/dashboards/labels'
 import type { DraftAnswer, Starter } from '@/lib/dashboards/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
 import { dashboardHref } from '../page/hrefs'
-import { madeSentence } from './outcomes'
+import { madeSentence, noteOf, type Note } from './outcomes'
 import { useSavedOutcomeStore } from './saved-outcome'
 import { useHolding } from './use-holding'
-import { useDescribeTurn, type DescribeTurn, type TurnEnd } from './use-describe-turn'
-
-export interface Note {
-  readonly words: string
-  readonly after?: string
-}
+import { useDescribeTurn, type DescribeTurn } from './use-describe-turn'
 
 export interface NewDashboardState {
   readonly turn: DescribeTurn
@@ -48,15 +42,6 @@ export interface NewDashboardState {
   readonly startFrom: (starter: Starter) => void
   readonly discard: () => void
   readonly save: (answer: DraftAnswer) => Promise<void>
-}
-
-/** The note a turn leaves, or null for one that ended with a draft and no words. */
-export function noteOf(end: TurnEnd, hadDraft: boolean): Note | null {
-  const { outcome, words } = end
-  if (outcome.kind === 'drafted') return words === '' ? null : { words }
-  if (outcome.kind === 'no_draft') return { words: words === '' ? outcome.sentence : words, after: hadDraft ? NOTHING_ADDED : NO_DRAFT_MADE }
-  if (outcome.kind === 'unreadable') return { words: outcome.sentence }
-  return null
 }
 
 function useSave(workspace: string, held: HeldDraft | null, drop: () => void) {

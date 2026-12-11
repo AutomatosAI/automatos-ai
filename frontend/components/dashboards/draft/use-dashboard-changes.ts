@@ -20,10 +20,10 @@ import { useHeldDraft, type HeldDraft } from '@/lib/dashboards/draft-store'
 import { removePart } from '@/lib/dashboards/edit'
 import type { DashboardAnswer } from '@/lib/dashboards/types'
 
+import { noteOf, type Note } from './outcomes'
 import { outcomeFor, useSavedOutcomeStore } from './saved-outcome'
 import { useDescribeTurn, type DescribeTurn } from './use-describe-turn'
 import { useHolding } from './use-holding'
-import { noteOf, type Note } from './use-new-dashboard'
 
 export interface DashboardChanges {
   readonly turn: DescribeTurn

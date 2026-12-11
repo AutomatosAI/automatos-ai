@@ -1,10 +1,12 @@
 /**
  * PRD-300 §5.13 (US-213, US-214) — the pure readings the draft screens make: what a save said, in the frame's words,
- * and which parts of a dashboard a draft changes (marked "Changed, not saved").
+ * which parts of a dashboard a draft changes (marked "Changed, not saved"), and the note a turn with Auto leaves.
  */
 import { ROOT_ID } from '@/lib/a2ui/limits'
 import { componentsById, feedKeyOf, feedsOf } from '@/lib/dashboards/document'
 import {
+  NOTHING_ADDED,
+  NO_DRAFT_MADE,
   SAVED_MANAGERS_ONLY,
   SAVED_WAITING,
   SHOWN_NOW_OUTCOME,
@@ -12,6 +14,8 @@ import {
   savedEveryone,
 } from '@/lib/dashboards/labels'
 import type { DashboardChange, PageMessage } from '@/lib/dashboards/types'
+
+import type { TurnEnd } from './use-describe-turn'
 
 const NONE: ReadonlySet<string> = new Set<string>()
 
@@ -42,4 +46,18 @@ export function changedIdsOf(shown: PageMessage | null, draft: PageMessage): Rea
     return old === undefined || JSON.stringify(old) !== JSON.stringify(part) || feedChanged(feedKeyOf(part))
   })
   return new Set(changed.map((part) => part.id).filter((id) => id !== ROOT_ID))
+}
+
+export interface Note {
+  readonly words: string
+  readonly after?: string
+}
+
+/** The note a turn leaves, or null for one that ended with a draft and no words. */
+export function noteOf(end: TurnEnd, hadDraft: boolean): Note | null {
+  const { outcome, words } = end
+  if (outcome.kind === 'drafted') return words === '' ? null : { words }
+  if (outcome.kind === 'no_draft') return { words: words === '' ? outcome.sentence : words, after: hadDraft ? NOTHING_ADDED : NO_DRAFT_MADE }
+  if (outcome.kind === 'unreadable') return { words: outcome.sentence }
+  return null
 }
