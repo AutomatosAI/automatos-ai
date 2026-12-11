@@ -5,8 +5,8 @@
 
 - **The call is checked before anything is made or anyone asked** (``key_rule``, held on every call of a key's:
   ``key_pre_ask`` puts it there, and the handler again): ``title`` is text of 1 to ``TITLE_MAX`` characters,
-  ``format`` one of ``FORMATS``, ``data`` an object, ``tags`` within the Deliverable's tag rules
-  (``services.deliverable_tags``), and a ``template_id`` names an active template of the key's workspace; a social
+  ``format`` one of ``FORMATS``, ``data`` an object of at most ``DATA_CHARS`` characters written out, ``tags``
+  within the Deliverable's tag rules (``services.deliverable_tags``), and a ``template_id`` names an active template of the key's workspace; a social
   image or video names its template.
 - **A social image or video waits for a person** (``key_waits``): it renders through the media-render service and
   books render seconds against the workspace's quota, which is spend. A PDF, Word or Excel document is rendered on
@@ -26,6 +26,7 @@ Every other turn reads the answer with its links, as the route gives them to a m
 """
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Dict, Mapping, Optional
 
@@ -37,6 +38,7 @@ GENERATE = "platform_generate_document"
 FORMATS = ("pdf", "docx", "xlsx", "social_image", "social_video")
 SOCIAL_FORMATS = frozenset({"social_image", "social_video"})
 TITLE_MAX = 255
+DATA_CHARS = 200_000  # a key's data, written out as JSON: far more than any template's fields take
 MADE_BY = "made_by"
 LINKS = ("download_url", "app_url", "share_url")
 
@@ -47,6 +49,8 @@ DATA_REFUSED = ("data must be an object of the fields the template takes (platfo
 TEMPLATE_ID_REFUSED = ("template_id {said!r} names no template of this workspace: platform_list_templates gives "
                        "each one's id. Nothing was made.")
 SOCIAL_NEEDS_TEMPLATE = "A {fmt} is made from its template: name it by template_id or template_name. Nothing was made."
+DATA_TOO_LARGE = (f"data is longer than a key may send ({DATA_CHARS} characters written out as JSON). "
+                  "Nothing was made.")
 RULE_UNREAD = "This call could not be checked just now, so nothing was made or asked. Try again later."
 KEY_NOT_MADE = "The document could not be made just now. Nothing was filed. Try again later."
 
@@ -101,6 +105,8 @@ def call_refusal(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Optio
         return FORMAT_REFUSED
     if not isinstance(params.get("data"), dict):
         return DATA_REFUSED
+    if len(json.dumps(params["data"], default=str)) > DATA_CHARS:
+        return DATA_TOO_LARGE
     return _tags_problem(params.get("tags")) or _template_problem(db, workspace_id, params)
 
 
@@ -141,5 +147,6 @@ def recorded_as_the_keys(db: Any, workspace_id: Any, deliverable_id: Optional[st
     return True
 
 
-__all__ = ["FORMATS", "GENERATE", "KEY_NOT_MADE", "LINKS", "MADE_BY", "RULE_UNREAD", "SOCIAL_FORMATS",
+__all__ = ["DATA_CHARS", "DATA_TOO_LARGE", "FORMATS", "GENERATE", "KEY_NOT_MADE", "LINKS", "MADE_BY", "RULE_UNREAD",
+           "SOCIAL_FORMATS",
            "call_refusal", "failure_as_told", "key_rule", "key_waits", "on_a_keys_turn", "recorded_as_the_keys"]

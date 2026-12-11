@@ -33,7 +33,9 @@ from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery.document_generate_key_view import (
+    DATA_CHARS,
     DATA_REFUSED,
+    DATA_TOO_LARGE,
     FORMAT_REFUSED,
     KEY_NOT_MADE,
     SOCIAL_NEEDS_TEMPLATE,
@@ -189,7 +191,8 @@ def test_a_social_format_with_no_template_is_refused_and_nothing_is_made_or_aske
     ({"title": "x" * 256}, TITLE_REFUSED),
     ({"format": "png"}, FORMAT_REFUSED),
     ({"data": "the invoice"}, DATA_REFUSED),
-], ids=["blank-title", "long-title", "unknown-format", "data-not-an-object"])
+    ({"data": {"notes": "x" * DATA_CHARS}}, DATA_TOO_LARGE),
+], ids=["blank-title", "long-title", "unknown-format", "data-not-an-object", "data-too-large"])
 def test_the_rule_words_each_field_it_refuses(press, over, said):
     s = press.new_session()
     try:
