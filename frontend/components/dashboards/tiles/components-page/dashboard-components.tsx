@@ -1,8 +1,9 @@
 'use client'
 
 /**
- * PRD-300 §5.14 (US-218) — "Dashboard components": every component a dashboard may hold, with sample content and the
- * tokens each paints from, then every tile state on a `Stat` and a `Chart`. Its reader makes themes: styled once
+ * PRD-300 §5.14 (US-218, US-233) — "Dashboard components": every component a dashboard may hold (Wave 2b's `List`,
+ * `Progress` and `Section` among them), with sample content and the tokens each paints from, then every tile state on
+ * a `Stat` and a `Chart`, and on a `List` and a `Progress`. Its reader makes themes: styled once
  * through the tokens, every dashboard follows. The page draws fixed sample messages through `DashboardSurface`, with a
  * data model it builds itself: it calls no route. "How this is made" opens from any tile's menu, from the sample.
  */
@@ -20,6 +21,7 @@ import {
   COMPONENTS_TITLE_ACCENT,
   FOR_A_MANAGER,
   FOR_A_MEMBER,
+  ON_A_LIST_AND_A_PROGRESS,
   STATE_TITLES,
 } from '@/lib/dashboards/labels'
 
@@ -28,6 +30,7 @@ import { HowMadeSheet } from '../how-made-sheet'
 import { INERT_TILE, type TileContextValue } from '../tile-context'
 import { Caption, Sample, Section, SectionHead } from './component-sections'
 import { chartSample, columnsSample, statSample, tableSample, wordsSample } from './sample-components'
+import { groupStatesSample, listSample, progressSample, sectionSample } from './sample-groups'
 import { sampleRecord } from './sample-parts'
 import { feedStatesSample, pageStateSample, pageStateTiles } from './sample-states'
 import { tileFactsOf } from './tile-lookup'
@@ -41,6 +44,10 @@ function samplesOf(now: Date) {
     stat: statSample(now),
     chart: chartSample(now),
     table: tableSample(now),
+    list: listSample(now),
+    progress: progressSample(now),
+    section: sectionSample(now),
+    groups: groupStatesSample(now, 'sample_groups'),
     words: wordsSample(),
     columns: columnsSample(now),
     manager: feedStatesSample(now, 'sample_manager'),
@@ -83,9 +90,21 @@ export function DashboardComponents() {
         <Sample message={samples.table} tile={tiles.manager} />
       </Section>
       <Section>
+        <SectionHead name="List" />
+        <Sample message={samples.list} tile={tiles.manager} />
+      </Section>
+      <Section>
+        <SectionHead name="Progress" />
+        <Sample message={samples.progress} tile={tiles.manager} />
+      </Section>
+      <Section>
         <SectionHead name="Heading" />
         <SectionHead name="Text" />
         <Sample message={samples.words} tile={tiles.manager} />
+      </Section>
+      <Section>
+        <SectionHead name="Section" />
+        <Sample message={samples.section} tile={tiles.manager} />
       </Section>
       <Section>
         <SectionHead name="Columns" />
@@ -102,6 +121,8 @@ export function DashboardComponents() {
         <Sample message={samples.manager} tile={tiles.manager} />
         <Caption>{FOR_A_MEMBER}</Caption>
         <Sample message={samples.member} tile={tiles.member} />
+        <Caption>{ON_A_LIST_AND_A_PROGRESS}</Caption>
+        <Sample message={samples.groups} tile={tiles.manager} />
         <Sample message={samples.refreshing} tile={tiles.refreshing} />
         <h3 className="pt-1.5 font-serif text-[20px] font-medium">{STATE_TITLES[DRAFTING_STATE]}</h3>
         <DraftingTiles />

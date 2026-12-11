@@ -14,7 +14,7 @@ const FIGURE = { value: 186, change: 14 }
 const POINTS = { points: points([26, 22, 28, 33, 14, 11, 38], 'Day ') }
 const REFUSED = 'Payments refused the request.'
 
-interface StateSample {
+export interface StateSample {
   readonly key: string
   readonly source: FeedSource
   /** The facts of the figure's feed, and of the chart's. */
@@ -24,8 +24,8 @@ interface StateSample {
 
 const ok = { status: 'ok', data: FIGURE } as const
 
-/** States 1 to 9, in order. */
-const STATES: readonly StateSample[] = [
+/** States 1 to 9, in order: the figure's facts drop their figures, the chart's keep them where a state does. */
+export const STATES: readonly StateSample[] = [
   { key: 'working', source: SHOP, stat: ok, chart: { status: 'ok', data: POINTS } },
   { key: 'pending', source: SHOP, stat: { status: 'pending', data: null, fetched: null }, chart: { status: 'pending', data: null, fetched: null } },
   { key: 'nothing', source: SHOP, stat: { status: 'ok', data: {} }, chart: { status: 'ok', data: { points: [] } } },
