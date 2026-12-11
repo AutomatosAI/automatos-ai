@@ -14,6 +14,9 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+# A field_id named in the call is used only when it is the field of a Mission in the caller's workspace.
+FIELD_NOT_HERE = "No shared field with that id in this workspace."
+
 
 def _actor_agent_id(params: Dict[str, Any], kwargs: Dict[str, Any]) -> int:
     """Resolve the acting agent id.
@@ -32,6 +35,32 @@ def _actor_agent_id(params: Dict[str, Any], kwargs: Dict[str, Any]) -> int:
         return int(raw)
     except (TypeError, ValueError):
         return 0
+
+
+def _a_mission_field_here(db: Session, workspace_id: Any, field_id: Any) -> bool:
+    """Whether ``field_id`` is the field of a Mission in ``workspace_id``: a run of this workspace whose
+    ``config['field_id']`` it is, as the Missions routes tie a field to its run. A read that fails is a no."""
+    from core.models.orchestration import OrchestrationRun
+
+    try:
+        run = (
+            db.query(OrchestrationRun.id)
+            .filter(
+                OrchestrationRun.workspace_id == workspace_id,
+                OrchestrationRun.config["field_id"].astext == str(field_id),
+            )
+            .first()
+        )
+    except Exception:
+        logger.exception("[Field] could not check field %s against workspace %s", field_id, workspace_id)
+        return False
+    return run is not None
+
+
+def _named_field_not_here(db: Session, workspace_id: Any, params: Dict[str, Any]) -> bool:
+    """True when the call names a field_id that is not a Mission's field in this workspace."""
+    named = params.get("field_id")
+    return bool(named) and not _a_mission_field_here(db, workspace_id, named)
 
 
 async def field_query(
@@ -55,6 +84,8 @@ async def field_query(
 
     if not query_text:
         return {"success": False, "error": "query is required"}
+    if _named_field_not_here(db, workspace_id, params):
+        return {"success": True, "results": [], "scope": "mission", "truncated": False, "message": FIELD_NOT_HERE}
 
     try:
         from config import config
@@ -137,6 +168,8 @@ async def field_inject(
             "success": False,
             "error": "No shared field available — this tool only works during missions.",
         }
+    if _named_field_not_here(db, workspace_id, params):
+        return {"success": False, "error": FIELD_NOT_HERE}
 
     try:
         from modules.context.factory import get_shared_context
@@ -176,6 +209,8 @@ async def field_stability(
             "success": False,
             "error": "No shared field available — this tool only works during missions.",
         }
+    if _named_field_not_here(db, workspace_id, params):
+        return {"success": False, "error": FIELD_NOT_HERE}
 
     try:
         from modules.context.factory import get_shared_context
