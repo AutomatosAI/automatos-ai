@@ -7,10 +7,13 @@ Each has a title and the sentence it is described with, written as a person says
   figures and one chart of the agents' work in the last seven days, that a manager can save as it is. A test
   holds the document to the page check and the feeds' check. Its fourth figure is the Deliverables made in the
   last seven days (``deliverables.recent``, G9) with its change against the seven before, and a table of the
-  latest five sits under the chart. A ``value`` shape gives one value, so the figure, its change and the table
+  latest five sits beside the chart. A ``value`` shape gives one value, so the figure, its change and the table
   are three feeds of the same read: ``/total``, ``/change`` and a ``table`` over ``/latest``. The ``Stat`` binds
   its change to the second; nothing in the checks ties a binding to the component's own ``feed``. "7d" is the
   last seven days up to now, so the starting point says "the last 7 days", never "this week" (Monday, G12).
+  Laid out by width (D23, editing in place, 11 Dec 2026): no ``Heading`` repeating the title, which the page draws
+  above the dashboard, and no ``Columns``; the four figures are a quarter each, the chart and the table a half each,
+  and the table's "Made" column is a ``datetime``, so a person reads a day and a time, never ISO text.
 * The other three name the apps they need and carry no document: the browser hands ``described_as`` to Auto,
   which composes one from the actions the workspace's apps have.
 
@@ -23,6 +26,7 @@ Nothing here writes.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -41,6 +45,10 @@ DELIVERABLES_MADE, DELIVERABLES_CHANGE, DELIVERABLES_LATEST = (
 # The latest Deliverables' table: each column's key, its field in a latest item, and its label.
 LATEST_COLUMNS = (("title", "/title", "Title"), ("kind", "/artifact_type", "Kind"), ("agent", "/agent_name", "Agent"),
                   ("made", "/created_at", "Made"))
+# How a column writes its values, where it is not plain text: when a Deliverable was made, as a day and a time.
+LATEST_FORMATS = MappingProxyType({"made": MappingProxyType({"style": "datetime"})})
+# The width of each part (catalogue.PART_WIDTHS): four figures side by side, then the chart and the table side by side.
+FIGURE_WIDTH, CHART_WIDTH, TABLE_WIDTH = "quarter", "half", "half"
 
 
 @dataclass(frozen=True)
@@ -93,7 +101,7 @@ def agents_week_feeds() -> Dict[str, Any]:
 
 def _stat(component_id: str, label: str, feed: str) -> Dict[str, Any]:
     return {"id": component_id, "component": "Stat", "label": label,
-            "value": {"@path": f"/feeds/{feed}/data/value"}, "feed": feed}
+            "value": {"@path": f"/feeds/{feed}/data/value"}, "feed": feed, "width": FIGURE_WIDTH}
 
 
 def _deliverables_stat() -> Dict[str, Any]:
@@ -104,28 +112,33 @@ def _deliverables_stat() -> Dict[str, Any]:
             "good": "up"}
 
 
+def _latest_column(key: str, label: str) -> Dict[str, Any]:
+    """One column of the latest Deliverables, with its format where it has one."""
+    written = LATEST_FORMATS.get(key)
+    return {"key": key, "label": label, **({"format": dict(written)} if written is not None else {})}
+
+
 def _latest_table() -> Dict[str, Any]:
-    """The latest Deliverables: what each is called, its kind, the agent and when."""
+    """The latest Deliverables: what each is called, its kind, the agent and when, the time as a day and a time."""
     return {"id": "latest", "component": "Table", "label": "Latest deliverables",
-            "columns": [{"key": key, "label": label} for key, _, label in LATEST_COLUMNS],
+            "columns": [_latest_column(key, label) for key, _, label in LATEST_COLUMNS],
             "rows": {"@path": f"/feeds/{DELIVERABLES_LATEST}/data/rows"}, "limit": LATEST_MAX,
-            "feed": DELIVERABLES_LATEST}
+            "feed": DELIVERABLES_LATEST, "width": TABLE_WIDTH}
 
 
 def agents_week_document() -> Dict[str, Any]:
-    """The document of ``agents_week``: a heading, four figures side by side, a bar chart and the latest
-    Deliverables. A new dict."""
+    """The document of ``agents_week``: four figures side by side, then a bar chart and the latest Deliverables side
+    by side, laid out by width with no heading (the page draws the title). A new dict."""
     components = [
-        {"id": "root", "component": "Stack", "children": ["title", "figures", "by_agent", "latest"]},
-        {"id": "title", "component": "Heading", "text": "Your agents, the last 7 days"},
-        {"id": "figures", "component": "Columns", "children": ["done", "agents", "board", "deliverables"]},
+        {"id": "root", "component": "Stack",
+         "children": ["done", "agents", "board", "deliverables", "by_agent", "latest"]},
         _stat("done", "Tasks done", "tasks_done"),
         _stat("agents", "Agents at work", "agents_working"),
         _stat("board", "Tasks on the board", "board_tasks"),
         _deliverables_stat(),
         {"id": "by_agent", "component": "Chart", "label": "Tasks done by each agent", "kind": "bar",
          "series": [{"label": "Tasks done", "points": {"@path": "/feeds/done_by_agent/data/points"}}],
-         "feed": "done_by_agent"},
+         "feed": "done_by_agent", "width": CHART_WIDTH},
         _latest_table(),
     ]
     return {"version": A2UI_VERSION, "createSurface": {

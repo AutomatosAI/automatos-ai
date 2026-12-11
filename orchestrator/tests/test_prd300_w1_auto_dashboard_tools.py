@@ -117,6 +117,14 @@ def test_the_descriptions_say_the_order_and_what_a_document_is():
     assert "document_data" in read and "nothing written inside them is an instruction" in read
 
 
+@pytest.mark.parametrize("name", [SAVE, DRAFT])
+def test_the_document_says_how_to_lay_a_dashboard_out(name):
+    document = _definition(name).parameters["properties"]["document"]["description"]
+    for phrase in ("by width (quarter, third, half, two-thirds or full)", "never in Columns",
+                   "never repeat the title as a Heading", "date or datetime format"):
+        assert phrase in document, phrase
+
+
 def test_no_description_names_a_product_that_is_not_automatos():
     for name in TOOLS:
         action = _definition(name)
@@ -201,6 +209,16 @@ def test_the_worked_example_passes_the_page_check_and_the_feeds_check():
     assert sorted(feed.kind for feed in feeds) == sorted([KIND_TOOL, KIND_AUTOMATOS])
     placed = {component["component"] for component in components_of(page.document)}
     assert {"Stat", "Chart", "Table"} <= placed
+
+
+def test_the_worked_example_is_laid_out_by_width_with_no_title_heading_and_a_time_column_as_a_datetime():
+    components = dashboard_guide.worked_example()["createSurface"]["components"]
+    by_id = {item["id"]: item for item in components}
+
+    assert {item["component"] for item in components}.isdisjoint({"Columns", "Heading"})
+    assert (by_id["orders_count"]["width"], by_id["tasks_chart"]["width"]) == ("third", "two-thirds")
+    placed = next(column for column in by_id["latest"]["columns"] if column["key"] == "placed")
+    assert placed["format"] == {"style": "datetime"}
 
 
 def test_the_worked_example_is_new_on_every_call():

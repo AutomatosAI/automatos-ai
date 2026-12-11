@@ -3,8 +3,9 @@
 Pure, no database. Pinned: the four outcomes (nothing, added, removed, changed with the sorted names of the
 properties that differ, a property one side lacks among them), the fixed order (the page's own entry first, then by
 component id), a different ``locked`` reported as the change of ``"(page)"`` with props ``["locked"]`` (true,
-false and nothing are three different things), children put in another order as a change of ``children``, and
-neither document changed. Since PRD-300 Wave 2 a module's page is an A2UI message and its versions are compared with
+false and nothing are three different things), children put in another order as a change of ``children`` (and,
+since PRD-300 D23, the part that left the order the others kept as a change of its ``place``), and neither document
+changed. Since PRD-300 Wave 2 a module's page is an A2UI message and its versions are compared with
 ``a2ui_pages.compare``; the lock is the ``app_automatos_page`` extension.
 """
 from __future__ import annotations
@@ -42,10 +43,11 @@ def test_added_removed_and_changed_by_component_id_in_a_fixed_order():
     assert [entry["change"] for entry in changes_between(right, left)] == ["added", "removed", "changed", "changed"]
 
 
-def test_children_in_another_order_is_a_change_of_children():
+def test_children_in_another_order_is_a_change_of_children_and_of_the_place_of_the_part_that_moved():
     left, right = h.example_page(), h.example_page()
     h.component(right, "root")["children"] = ["open", "counts"]
-    assert changes_between(left, right) == [{"component": "root", "change": "changed", "props": ["children"]}]
+    assert changes_between(left, right) == [{"component": "counts", "change": "changed", "props": ["place"]},
+                                            {"component": "root", "change": "changed", "props": ["children"]}]
 
 
 def test_a_component_of_another_kind_under_the_same_id_is_changed():

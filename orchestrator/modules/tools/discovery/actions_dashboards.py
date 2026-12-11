@@ -19,6 +19,10 @@ from .action_registry import ActionDefinition, ActionRegistry
 
 DASHBOARDS_CATEGORY = "dashboards"
 DASHBOARD_TAGS = ["dashboards", "feeds", "catalogue", "a2ui"]
+# How a document is laid out (PRD-300 D23, D26): said where Auto writes one, beside the rules it reads.
+LAYOUT_WORDS = ("Lay its parts out by width (quarter, third, half, two-thirds or full) under the root Stack or a "
+                "Section, never in Columns, which are for a module's page; never repeat the title as a Heading; give "
+                "a column of times a date or datetime format.")
 
 
 def dashboards_on() -> bool:
@@ -89,8 +93,9 @@ def _save_parameters() -> dict:
             "document": {
                 "type": "object",
                 "description": ("The whole dashboard document: ONE A2UI 1.0 createSurface message on core's "
-                                "catalogue, with its feeds in metadata.extensions.app_automatos_feeds. To change a "
-                                "dashboard, start from the document_data platform_read_dashboard returned."),
+                                "catalogue, with its feeds in metadata.extensions.app_automatos_feeds. " + LAYOUT_WORDS
+                                + " To change a dashboard, start from the document_data platform_read_dashboard "
+                                "returned."),
             },
             "title": {
                 "type": "string",
@@ -125,8 +130,8 @@ def _draft_parameters() -> dict:
                 "type": "object",
                 "description": ("The whole dashboard document: ONE A2UI 1.0 createSurface message on core's "
                                 "catalogue, with its feeds in metadata.extensions.app_automatos_feeds, each feed "
-                                "tried first. To change a dashboard, start from the document_data "
-                                "platform_read_dashboard returned."),
+                                "tried first. " + LAYOUT_WORDS + " To change a dashboard, start from the "
+                                "document_data platform_read_dashboard returned."),
             },
             "title": {
                 "type": "string",

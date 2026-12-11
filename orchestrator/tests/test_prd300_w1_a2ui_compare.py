@@ -3,6 +3,10 @@
 Pure, no database. By component id: added, removed, changed with the properties that differ; the page's own entry
 ``(page)`` first when its feeds or its lock differ; the same two documents always give the same list, and neither
 is changed.
+
+Editing in place (D23): a changed ``width`` is a changed property, and a part that moved says ``place``: one that
+went into another container, or one of the fewest parts taken out of the order the others kept, so a part dragged
+past three others is the one named, not the three.
 """
 from __future__ import annotations
 
@@ -61,10 +65,47 @@ def test_children_in_another_order_and_a_property_taken_out_are_changes():
     right = h.dashboard()
     h.component(right, "root")["children"].reverse()
     del h.component(right, "orders")["format"]
+    # Reversed, only the last part keeps its order: each of the other five moved.
     assert changes_between(h.dashboard(), right) == [
+        _entry("best", "changed", ["place"]),
+        _entry("by_day", "changed", ["place"]),
+        _entry("figures", "changed", ["place"]),
+        _entry("intro", "changed", ["place"]),
         _entry("orders", "changed", ["format"]),
         _entry("root", "changed", ["children"]),
+        _entry("title", "changed", ["place"]),
     ]
+
+
+def test_a_part_dragged_past_others_is_the_one_said_to_have_moved():
+    right = h.dashboard()
+    h.component(right, "root")["children"] = ["sending", "title", "intro", "figures", "by_day", "best"]
+    assert changes_between(h.dashboard(), right) == [
+        _entry("root", "changed", ["children"]),
+        _entry("sending", "changed", ["place"]),
+    ]
+
+
+def test_a_part_moved_into_another_container_and_a_width_changed_are_said():
+    right = h.dashboard()
+    h.component(right, "figures")["children"] = ["orders", "tasks", "revenue"]
+    h.component(right, "root")["children"] = ["title", "intro", "spare", "figures", "by_day", "best", "sending"]
+    h.component(right, "spare")["width"] = "half"
+    h.component(right, "best")["width"] = "third"
+    assert changes_between(h.dashboard(), right) == [
+        _entry("best", "changed", ["width"]),
+        _entry("figures", "changed", ["children"]),
+        _entry("root", "changed", ["children"]),
+        _entry("spare", "changed", ["place", "width"]),
+    ]
+
+
+def test_parts_added_and_removed_around_the_others_move_nothing():
+    right = h.dashboard()
+    h.create(right)["components"].append({"id": "note", "component": "Text", "text": "New."})
+    h.component(right, "root")["children"] = ["note", "title", "figures", "by_day", "best", "sending", "intro"]
+    assert [entry for entry in changes_between(h.dashboard(), right) if "place" in entry["props"]] == [
+        _entry("intro", "changed", ["place"])]
 
 
 def test_a_lock_that_changes_is_on_the_page_entry():

@@ -74,20 +74,20 @@ A dashboard's document is **one A2UI 1.0 `createSurface` message** that carries 
    "surfaceId": "dashboard_6f1c0d2ab4e84c57a0d39b2f5e7a1c44",
    "catalogId": "https://automatos.app/a2ui/catalogs/pages/v1/catalog.json",
    "components": [
-     {"id": "root", "component": "Stack", "children": ["title", "intro", "figures", "latest"]},
-     {"id": "title", "component": "Heading", "text": "Orders and tasks this week"},
+     {"id": "root", "component": "Stack", "children": ["intro", "orders_count", "tasks_chart", "latest"]},
      {"id": "intro", "component": "Text",
       "text": "Orders come from the shop's connected app every hour. Tasks are read from the board when the page is opened."},
-     {"id": "figures", "component": "Columns", "children": ["orders_count", "tasks_chart"]},
      {"id": "orders_count", "component": "Stat", "label": "Orders since Monday",
-      "value": {"@path": "/feeds/orders/data/total"}, "format": {"style": "number", "digits": 0}, "feed": "orders"},
+      "value": {"@path": "/feeds/orders/data/total"}, "format": {"style": "number", "digits": 0}, "feed": "orders",
+      "width": "third"},
      {"id": "tasks_chart", "component": "Chart", "label": "Tasks by status", "kind": "bar",
-      "series": [{"label": "Tasks", "points": {"@path": "/feeds/tasks/data/points"}}], "feed": "tasks"},
+      "series": [{"label": "Tasks", "points": {"@path": "/feeds/tasks/data/points"}}], "feed": "tasks",
+      "width": "two-thirds"},
      {"id": "latest", "component": "Table", "label": "Latest orders",
       "columns": [{"key": "number", "label": "Order"},
                   {"key": "total", "label": "Total", "format": {"style": "currency", "currency": "EUR", "digits": 2}},
-                  {"key": "placed", "label": "Placed"}],
-      "rows": {"@path": "/feeds/orders/data/rows"}, "limit": 10, "feed": "orders"}
+                  {"key": "placed", "label": "Placed", "format": {"style": "datetime"}}],
+      "rows": {"@path": "/feeds/orders/data/rows"}, "limit": 10, "feed": "orders", "width": "full"}
    ],
    "metadata": {"extensions": {"app_automatos_feeds": {
      "orders": {"source": {"kind": "tool", "app": "SHOP", "action": "SHOP_LIST_ORDERS",
@@ -112,6 +112,7 @@ A dashboard's document is **one A2UI 1.0 `createSurface` message** that carries 
 - **`catalogId` is core's catalogue.** Any other is refused, and so is a component's own `@catalogId`.
 - **Feeds are declared in `metadata.extensions.app_automatos_feeds`**, at most 12, each under a key (a lower-case letter, then up to 31 lower-case letters, digits or underscores). A2UI keeps `metadata.extensions` for a host's own data, so the document stays one valid A2UI message, and a feed is versioned, compared and approved with the layout it feeds.
 - **Components are a flat list** of 1 to 40, each with an `id` (the same form as a feed's key: A2UI allows no hyphen) and a `component`. Exactly one is `root`; every other one is the child of exactly one container (a `Stack`, `Columns` or `Section`). A container's `children` is a list of ids. A `Section` is never inside another `Section`, at any depth, directly or through a `Stack` or `Columns`.
+- **A dashboard is laid out by width** (D23, editing in place, 11 Dec 2026). The root `Stack` and each `Section` place their children in order on a grid of 12 columns, each part taking its `width`: `quarter` (3 columns), `third` (4), `half` (6), `two-thirds` (8) or `full` (12, and what a part without a width takes, so a dashboard saved before widths draws as it did). A row that is full starts the next. On a narrow dashboard the parts fall as rows always fell: below 848 px wide a quarter takes a half; below 632 px a third and two-thirds take the whole width; below 416 px every part does. `width` is never a binding. A `Columns` still draws, its children at equal widths whatever theirs say, so older dashboards keep their look; Auto lays a new dashboard out by width and uses `Columns` only on a module's page, where `width` is ignored. A dashboard never repeats its title as a `Heading`: the page draws the title above it.
 - **A property that binds** (`text`, `value`, `change`, `points`, `rows`, a `List`'s `items` and a `Progress`'s `of`) takes a value or exactly `{"@path": "<JSON Pointer>"}`. On a dashboard every binding is under `/feeds/<a feed it declares>/`, with at least one more step, and every `feed` property names a declared feed.
 
 A document is checked in this order, and the first problem is refused with one sentence that names where it is (`services/dashboards/checks.py`):
@@ -129,7 +130,7 @@ A document is checked in this order, and the first problem is refused with one s
 | Component | Properties | What it draws | On |
 |---|---|---|---|
 | `Stack` | `children` (1 to 20 ids) | Its children, top to bottom | Any page |
-| `Columns` | `children` (2 to 4 ids) | Its children side by side, equal widths; one under another on a narrow screen | Any page |
+| `Columns` | `children` (2 to 4 ids) | Its children side by side, equal widths; one under another on a narrow screen. A module's page lays out with it; a dashboard gives each part a width instead | Any page |
 | `Heading` | `text` (1 to 120 characters, binds) | A heading | Any page |
 | `Text` | `text` (1 to 2,000 characters, binds) | A paragraph | Any page |
 | `Section` | `title` (1 to 60 characters, plain text, never a binding), `children` (1 to 20 ids) | A titled group: its title, then its children top to bottom, kept together. Never inside another `Section` | Any page |
@@ -144,7 +145,9 @@ A document is checked in this order, and the first problem is refused with one s
 
 A `table` shape whose columns are keyed `title`, `second`, `status` and `time` feeds a `List`: its `items` binds to `/feeds/<key>/data/rows`, and the shape's `total` is how many there are in all. A `value` shape (or `count`, `sum` and the others) feeds a `Progress`'s `value` at `/feeds/<key>/data/value`; its `of` is a number a manager types, kept in the document and versioned with it, or a binding to another feed's value. No new shape and no new feed rule came with them: a feed's check ties no shape to a component. On a module's page the three hold their values themselves, as `Stat`, `Chart` and `Table` do there.
 
-`format` is `{style, currency?, digits?, compact?}`: `style` is `number`, `currency`, `percent` or `duration`; `currency` is three upper-case letters, given exactly when the style is `currency`; `digits` is 0 to 6. `feed` names the feed whose state the tile's frame shows.
+Every component above except `Stack` and the six of a module's records also takes an optional `width` (`quarter`, `third`, `half`, `two-thirds` or `full`; never binds): see the layout above.
+
+`format` is `{style, currency?, digits?, compact?}`: `style` is `number`, `currency`, `percent`, `duration`, `date` or `datetime`; `date` and `datetime` take a time in ISO 8601 (as `2026-12-07T09:00:21.660632+00:00`) and show its day ("7 Dec"), or its day and its hours and minutes ("7 Dec, 09:00"), in the reader's own time zone and language; a date with no time is the same day everywhere; a value that does not read as such a time, a number among them, is shown as written; `currency` is three upper-case letters, given exactly when the style is `currency`; `digits` is 0 to 6. `feed` names the feed whose state the tile's frame shows.
 
 ## A module's pages
 

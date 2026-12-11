@@ -3,6 +3,10 @@
 ``{style, currency?, digits?, compact?}``: ``style`` is one of ``FORMAT_STYLES``; ``currency`` is three upper-case
 letters (an ISO 4217 code) and is given exactly when the style is ``currency``; ``digits`` is 0 to 6 places after
 the point; ``compact`` asks for the short form (12K). Formatting is the component's own work: nothing here runs.
+
+``date`` and ``datetime`` (11 Dec 2026, the owner's answer on raw "Made" times): the value is a time written in ISO
+8601, and the browser shows its day, or its day and its hours and minutes, in the reader's own time zone and
+language. A value that does not read as such a time, a number among them, is shown as written.
 """
 from __future__ import annotations
 
@@ -11,7 +15,7 @@ from typing import Any, Dict
 
 from services.a2ui_pages.kinds import Choice, Field, Fields, Flag, Number, Text, ValueOff
 
-FORMAT_STYLES = ("number", "currency", "percent", "duration")
+FORMAT_STYLES = ("number", "currency", "percent", "duration", "date", "datetime")
 CURRENCY_STYLE = "currency"
 STYLE_KEY, CURRENCY_KEY = "style", "currency"
 CURRENCY_PATTERN = r"^[A-Z]{3}$"
