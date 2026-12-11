@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.analytics_key_reads import documents_a_key_counts
 from modules.tools.discovery.board_waiting import failed_cards, with_whats_waiting
 from services.ticket_refs import by_ticket_number
 
@@ -204,7 +205,7 @@ async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any
     ) or 0
     doc_count = (
         db.query(func.count(Document.id))
-        .filter(Document.workspace_id == workspace_id)
+        .filter(Document.workspace_id == workspace_id, *documents_a_key_counts())  # PRD-299: a key's are its own
         .scalar()
     ) or 0
 

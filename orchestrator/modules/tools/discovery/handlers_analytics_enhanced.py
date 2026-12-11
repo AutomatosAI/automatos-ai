@@ -5,8 +5,10 @@ from datetime import datetime, timedelta
 from typing import Any, Dict
 from uuid import UUID
 
-from sqlalchemy import func, and_, extract, cast, Date
+from sqlalchemy import func, extract, cast, Date
 from sqlalchemy.orm import Session
+
+from modules.tools.discovery.analytics_key_reads import agents_named_by_scope
 
 logger = logging.getLogger(__name__)
 
@@ -512,6 +514,7 @@ async def get_predictive_alerts(db: Session, workspace_id: UUID, params: Dict[st
         return {"success": False, "error": str(e)}
 
 
+@agents_named_by_scope  # PRD-299: a server key reads an agent's name and type only with agents:read
 async def get_agent_ranking(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Agent performance ranking — composite score."""
     from core.models import Agent, WorkflowExecution
