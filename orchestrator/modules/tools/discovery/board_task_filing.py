@@ -54,9 +54,11 @@ def new_chat_ticket(
     workspace_id: Any, params: Dict[str, Any], *, title: str, description: str, assigned_agent_id: Optional[int],
     initial_status: str, planning_data: Any, review_mode: str, sla_deadline: Any,
 ) -> Any:
-    """The card Auto files, built and not added. Filed in a room's turn, its source is the room (``room_source``)."""
+    """The card Auto files, built and not added. Filed in a room's turn, its source is the room (``room_source``).
+    A tag only the module host gives (``module:<id>``, ``module-install``) that the call sent is dropped."""
     from core.models.core import BoardTask
     from modules.tools.discovery.room_ticket_rule import room_source
+    from services.module_host.module_keys import without_host_tags
 
     return BoardTask(
         workspace_id=workspace_id,
@@ -68,7 +70,7 @@ def new_chat_ticket(
         created_by_type="agent",
         created_by_id=str(params.get("_agent_id", "")),
         parent_task_id=params.get("parent_task_id"),
-        tags=params.get("tags", []),
+        tags=without_host_tags(params.get("tags", [])),   # a tag only the module host gives is never Auto's
         planning_data=planning_data,
         # PRD-234 S3: Auto can set the review gate and a due date when filing.
         review_mode=review_mode,

@@ -40,7 +40,7 @@ from services.board_dispatcher import notify_task_available
 from services.board_events import notify_board_event
 from services.board_sla import PRIORITY_SLA_HOURS
 from services.board_task_view import board_dict
-from services.module_host.module_keys import is_host_tag, module_tag
+from services.module_host.module_keys import module_tag, without_host_tags
 from services.module_host.module_paused import agent_pause_refusal
 from services.ticket_numbers import ticket_number
 
@@ -100,7 +100,7 @@ def with_module_tag(ctx: Any, columns: Dict[str, Any]) -> Dict[str, Any]:
         return columns
     tags = columns.get("tags")
     listed = list(tags) if isinstance(tags, (list, tuple)) else ([tags] if tags else [])
-    kept = [tag for tag in listed if not is_host_tag(tag)]
+    kept = without_host_tags(listed)
     if not module_id:
         return columns if len(kept) == len(listed) else {**columns, "tags": kept}
     return {**columns, "tags": [*kept, module_tag(module_id)]}

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from core.models import Agent
 from core.models.core import BoardTask
 from services.board_drag_rules import as_patched, drag_refusal
+from services.module_host.module_keys import without_host_tags
 from services.module_host.module_paused import agent_pause_refusal
 
 # The fields a PATCH writes as they were sent (checked by check_fields first).
@@ -112,7 +113,8 @@ def check_fields(body: Dict[str, Any]) -> None:
 
 
 def patch_fields(task: BoardTask, body: Dict[str, Any]) -> None:
-    """Write the fields the PATCH sets, all but its agent and its status."""
+    """Write the fields the PATCH sets, all but its agent and its status. A tag only the module host
+    gives (``module:<id>``, ``module-install``) that the body sent is dropped."""
     from api import board_tasks as bt
 
     if "review_feedback" in body:
@@ -126,7 +128,7 @@ def patch_fields(task: BoardTask, body: Dict[str, Any]) -> None:
 
     for field in FIELDS_AS_SENT:
         if field in body:
-            value = body[field]
+            value = body[field] if field != "tags" else without_host_tags(body[field])   # never a host's tag
             if field == "planning_data":
                 value = strip_room_handoff(value)
                 existing_handoff = (

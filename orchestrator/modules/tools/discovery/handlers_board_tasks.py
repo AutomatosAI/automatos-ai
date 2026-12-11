@@ -15,6 +15,7 @@ from services import ticket_redo
 from modules.tools.discovery.card_files import with_its_files
 from services.ticket_refs import by_ticket_number
 from services.ticket_numbers import NOT_A_CARD_ID, card_id
+from services.module_host.module_keys import without_host_tags
 from modules.tools.discovery.ticket_id_reads import moved_ticket_or_refusal, ticket_id_or_refusal
 from modules.tools.discovery.ticket_changes import ASSIGN, EDIT, STATUS, guarded_and_recorded
 from modules.tools.discovery.ticket_cancel import stops_what_it_cancels
@@ -589,7 +590,7 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     if tags is not None:
         if not isinstance(tags, list):
             return {"success": False, "error": "tags must be a list of strings"}
-        task.tags = [str(t) for t in tags if str(t).strip()]
+        task.tags = without_host_tags([str(t) for t in tags if str(t).strip()])   # never a module host's tag
         changed["tags"] = task.tags
 
     note = params.get("note")
