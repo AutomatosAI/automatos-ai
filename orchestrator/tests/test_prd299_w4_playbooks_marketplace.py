@@ -217,12 +217,24 @@ def test_the_granted_run_still_refuses_a_cloud_listing(shop):
 
 
 def test_off_a_keys_turn_an_install_is_the_tools_and_a_second_is_a_copy(shop):
+    from sqlalchemy import text
+
+    s = shop.new_session()  # the fixture's own Playbook by the listing's name would make the first a copy too
+    s.execute(text("UPDATE workflow_recipes SET name = :n WHERE id = :id"), {"n": f"Our menu {shop.tag}", "id": shop.taken})
+    s.commit()
+    s.close()
     for _ in range(2):
         off_a_keys_turn(shop.new_session, shop.ws, install_marketplace_playbook,
                         {"playbook_id": shop.listed, "_agent_id": shop.cook})
     first, second = _installed(shop)
     assert (first["name"], second["name"]) == (f"Market menu {shop.tag}", f"Market menu {shop.tag} (Copy)")
     assert first["created_by"] == f"agent:{shop.cook}" and first["schedule_config"] is None
+
+
+def test_an_install_of_a_name_the_workspace_holds_is_a_copy_from_the_first(shop):
+    off_a_keys_turn(shop.new_session, shop.ws, install_marketplace_playbook, {"playbook_id": shop.listed})
+    (copy,) = _installed(shop)
+    assert copy["name"] == f"Market menu {shop.tag} (Copy)"
 
 
 def test_the_install_route_copies_no_timer_or_trigger(shop):
