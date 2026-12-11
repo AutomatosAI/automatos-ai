@@ -41,6 +41,9 @@ def chat_search_terms(query: str) -> List[str]:
 MEMORY_CHARS = 150
 AGENTS_SEARCHED = 5
 AGENT_MEMORIES = 5
+# What a memory tool answers when the store fails: a fixed sentence; the store's own error goes to the log.
+MEMORY_SEARCH_FAILED = "The memory search could not be completed just now. Try again shortly."
+MEMORY_STORE_UNAVAILABLE = "The memory store could not be reached just now. Try again shortly."
 
 
 def _bounded(raw: Any, default: int, top: int) -> int:
@@ -75,9 +78,9 @@ async def search_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
         found = readable_by_person(in_tiers, params.get(DRIVER))
         kept = owners_memories(found, agents_document_names(db, workspace_id))
         return _memory_search_answer(query, kept, limit, (scanned, total_agents), len(found) - len(kept))
-    except Exception as e:
+    except Exception:
         logger.exception("[PlatformExecutor] Memory search failed")
-        return {"success": False, "error": f"Memory search error: {e}"}
+        return {"success": False, "error": MEMORY_SEARCH_FAILED}
 
 
 async def _memories_in_tiers(db: Session, service: Any, workspace_id: UUID, query: str,
@@ -191,9 +194,9 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
             **left_out_note(len(found) - len(kept)),
             **unread,
         }
-    except Exception as e:
+    except Exception:
         logger.exception("[PlatformExecutor] browse_memories failed")
-        return {"success": False, "error": f"Memory service unavailable: {str(e)[:200]}"}
+        return {"success": False, "error": MEMORY_STORE_UNAVAILABLE}
 
 
 async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -214,4 +217,4 @@ async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return await forget(str(memory_id), workspace_id, subject_of(params.get("_driving_user_id")))
     except Exception as e:
         logger.error("[PlatformExecutor] delete_memory failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Memory service unavailable: {str(e)[:200]}"}
+        return {"success": False, "error": MEMORY_STORE_UNAVAILABLE}
