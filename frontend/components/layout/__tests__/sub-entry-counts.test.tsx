@@ -101,7 +101,7 @@ describe("Studio's sidebar: counts beside Command Centre's sub-entries", () => {
     const { container } = renderStudio('/chat')
     nothingRead()
     expect(container.querySelectorAll(COUNT_SELECTOR)).toHaveLength(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Show Command Centre pages' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show Command Center pages' }))
     expect(reads.useNeedsYou).toHaveBeenCalled()
     expect(screen.getByRole('link', { name: 'Summary, 16 waiting' })).toBeInTheDocument()
   })
@@ -143,7 +143,7 @@ describe("Studio's sidebar: counts beside Command Centre's sub-entries", () => {
   it("collapsed: reads only once Command Centre's small menu is open, and draws the counts in it", async () => {
     renderStudio('/chat', true)
     nothingRead()
-    pressWithPointer(screen.getByRole('button', { name: 'Command Centre' }))
+    pressWithPointer(screen.getByRole('button', { name: 'Command Center' }))
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: 'Summary, 16 waiting' })).toHaveAttribute('href', '/command-center')
     expect(within(menu).getByRole('menuitem', { name: 'Watchlist, 2 live' })).toBeInTheDocument()
@@ -163,7 +163,7 @@ describe('the classic rail and phone menu: the same counts, in their own look', 
   it('folded rail: reads nothing until the small menu opens, then draws the counts in it', async () => {
     renderRail('/command-center', true)
     nothingRead()
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Command Centre, current section' }), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Command Center, current section' }), { key: 'Enter' })
     const menu = await screen.findByRole('menu')
     const summary = within(menu).getByRole('menuitem', { name: 'Summary, 16 waiting' })
     expect(summary).toHaveAttribute('aria-current', 'page')

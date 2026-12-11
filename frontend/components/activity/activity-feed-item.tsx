@@ -240,7 +240,7 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
       await apiClient.post('/api/v1/tasks', {
         title: `Follow up: ${item.name}`,
         description:
-          `Created from a Command Centre activity item (${item.type}). ` +
+          `Created from a Command Center activity item (${item.type}). ` +
           (reason ? `Context: ${reason}` : ''),
         priority: 'high',
         source_type: 'activity',

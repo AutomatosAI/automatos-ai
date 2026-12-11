@@ -56,7 +56,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and scope
 
-This page documents the analytics paths visible in the provided code: the workspace-scoped activity feed and its frontend, combined workflow-and-mission success metrics, and the access boundaries for analytics endpoints. It focuses on `ActivityService`, `/api/activity`, `/api/analytics`, and the Activity Command Centre UI. [orchestrator/services/activity_service.py:74-81](), [orchestrator/api/activity.py:34-71](), [orchestrator/api/analytics_real.py:38-56]()
+This page documents the analytics paths visible in the provided code: the workspace-scoped activity feed and its frontend, combined workflow-and-mission success metrics, and the access boundaries for analytics endpoints. It focuses on `ActivityService`, `/api/activity`, `/api/analytics`, and the Activity Command Center UI. [orchestrator/services/activity_service.py:74-81](), [orchestrator/api/activity.py:34-71](), [orchestrator/api/analytics_real.py:38-56]()
 
 Sources: [orchestrator/services/activity_service.py:74-81](), [orchestrator/api/activity.py:34-71](), [orchestrator/api/analytics_real.py:38-56]()
 
@@ -144,7 +144,7 @@ The API endpoint parses a comma-separated `type` query parameter, constructs `Ac
 
 ### Hero Stats & Activity Endpoints
 
-`ActivityService.get_stats()` is documented as providing Activity Command Centre hero-card statistics, including `working_now`, `channels_live`, `completed_today`, and `needs_attention`. The provided excerpt shows its signature and documented return metrics, but not its implementation details. [orchestrator/services/activity_service.py:189-192]()
+`ActivityService.get_stats()` is documented as providing Activity Command Center hero-card statistics, including `working_now`, `channels_live`, `completed_today`, and `needs_attention`. The provided excerpt shows its signature and documented return metrics, but not its implementation details. [orchestrator/services/activity_service.py:189-192]()
 
 The activity API exposes the following routes in the provided source:
 
@@ -200,7 +200,7 @@ Sources: [orchestrator/api/analytics_real.py:16-56](), [orchestrator/api/analyti
 
 ## Frontend Activity & Analytics Surfaces
 
-The Activity Command Centre frontend uses React Query hooks for activity feed and stats data. `useActivityFeed()` builds query parameters from the supplied filters and requests `/api/activity/feed`; it polls every 60 seconds and uses a 30-second stale time. `useActivityStats()` requests `/api/activity/stats` for the selected period with the same polling and stale-time values. [frontend/hooks/use-activity-api.ts:165-211]()
+The Activity Command Center frontend uses React Query hooks for activity feed and stats data. `useActivityFeed()` builds query parameters from the supplied filters and requests `/api/activity/feed`; it polls every 60 seconds and uses a 30-second stale time. `useActivityStats()` requests `/api/activity/stats` for the selected period with the same polling and stale-time values. [frontend/hooks/use-activity-api.ts:165-211]()
 
 `ActivityPage` presents period options and tabs for summary, board, calendar, feed, history, watchlist, questions, and governance. It uses `useActivityStats(period)` for hero metrics and invokes analytics hooks for activation metrics, mission success rate, subsystem errors, and widget engagement. [frontend/components/activity/activity-page.tsx:92-109](), [frontend/components/activity/activity-page.tsx:111-170]()
 

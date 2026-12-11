@@ -153,7 +153,7 @@ OPERATIONS = MenuSection("operations", "OPERATIONS", (
               "messages-square", "nav_chat", ("/chat",)),
     MenuEntry("rooms", ROOMS_LABEL, ROOMS_LABEL, "People and agents, together", ROOMS_HREF,
               "hash", "nav_rooms", (ROOMS_HREF,), needs=frozenset({NEED_ROOMS})),
-    MenuEntry(CMD_ID, "Command Centre", "Command Centre", "Your AI workforce at a glance", CMD_HREF,
+    MenuEntry(CMD_ID, "Command Center", "Command Center", "Your AI workforce at a glance", CMD_HREF,
               "layout-dashboard", "nav_activity", (CMD_HREF, "/activity"), children=CMD_CHILDREN),
     MenuEntry("assign", "Assignments", "Assignments", "Plan, schedule & orchestrate", "/assignments",
               "clipboard-list", "nav_assignments", ("/assignments", "/missions/", "/playbooks")),

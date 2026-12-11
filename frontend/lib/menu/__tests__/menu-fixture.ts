@@ -62,7 +62,7 @@ export const OPERATIONS: MenuSection = {
   module: null,
   entries: [
     entry({ id: 'chat', label: 'Chat', short_label: 'Chat', description: 'Your AI workspace', href: '/chat', icon: 'messages-square', icon_key: 'nav_chat', match: ['/chat'] }),
-    entry({ id: 'cmd', label: 'Command Centre', short_label: 'Command Centre', description: 'Your AI workforce at a glance', href: '/command-center', icon: 'layout-dashboard', icon_key: 'nav_activity', match: ['/command-center', '/activity'], children: CMD_CHILDREN }),
+    entry({ id: 'cmd', label: 'Command Center', short_label: 'Command Center', description: 'Your AI workforce at a glance', href: '/command-center', icon: 'layout-dashboard', icon_key: 'nav_activity', match: ['/command-center', '/activity'], children: CMD_CHILDREN }),
     entry({ id: 'assign', label: 'Assignments', short_label: 'Assignments', description: 'Plan, schedule & orchestrate', href: '/assignments', icon: 'clipboard-list', icon_key: 'nav_assignments', match: ['/assignments', '/missions/', '/playbooks'] }),
     entry({ id: 'deliv', label: 'Deliverables', short_label: 'Deliverables', description: 'Files, code & agent output', href: '/deliverables', icon: 'package', icon_key: 'nav_workspace', match: ['/deliverables'] }),
   ],

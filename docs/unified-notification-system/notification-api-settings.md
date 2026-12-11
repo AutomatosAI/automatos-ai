@@ -35,7 +35,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes the notification-related API and settings surfaces evidenced by the supplied code: workspace-level auto-reporting preferences, notification dispatch through an agent tool handler, the activity “Needs you” endpoint and its frontend consumer, and Command Centre KPI endpoints. The supplied files do **not** include the implementations of `/api/notifications` or `/api/notification-preferences`, nor the `NotificationDispatcher` definition or its event-type catalog. Those endpoint details and the complete event taxonomy therefore cannot be verified here.
+This page describes the notification-related API and settings surfaces evidenced by the supplied code: workspace-level auto-reporting preferences, notification dispatch through an agent tool handler, the activity “Needs you” endpoint and its frontend consumer, and Command Center KPI endpoints. The supplied files do **not** include the implementations of `/api/notifications` or `/api/notification-preferences`, nor the `NotificationDispatcher` definition or its event-type catalog. Those endpoint details and the complete event taxonomy therefore cannot be verified here.
 
 Sources: [orchestrator/core/services/auto_reporting.py:1-27](), [orchestrator/modules/tools/discovery/handlers_auto_reporting.py:14-108](), [orchestrator/services/needs_you.py:1-16](), [orchestrator/api/kpi_api.py:1-7]()
 
@@ -187,7 +187,7 @@ Sources: [orchestrator/core/services/auto_reporting.py:58-96](), [orchestrator/m
 
 ## 4. KPI Digests & Dashboard Widgets
 
-The supplied KPI router provides pre-aggregated Command Centre metrics. It is mounted at `/api/kpi`, applies `require_super_admin` as a router-wide dependency, and each shown handler also obtains a hybrid `RequestContext` and filters queried records by `ctx.workspace_id`. The supplied excerpt shows cost-tracker and agent-performance implementations; it does not include the full playbook-metrics handler. [orchestrator/api/kpi_api.py:1-7](), [orchestrator/api/kpi_api.py:17-35](), [orchestrator/api/kpi_api.py:45-50](), [orchestrator/api/kpi_api.py:147-152]()
+The supplied KPI router provides pre-aggregated Command Center metrics. It is mounted at `/api/kpi`, applies `require_super_admin` as a router-wide dependency, and each shown handler also obtains a hybrid `RequestContext` and filters queried records by `ctx.workspace_id`. The supplied excerpt shows cost-tracker and agent-performance implementations; it does not include the full playbook-metrics handler. [orchestrator/api/kpi_api.py:1-7](), [orchestrator/api/kpi_api.py:17-35](), [orchestrator/api/kpi_api.py:45-50](), [orchestrator/api/kpi_api.py:147-152]()
 
 | Endpoint | Data returned / calculation |
 |---|---|
@@ -203,7 +203,7 @@ The frontend’s `useCostTracker`, `useAgentPerformance`, and `usePlaybookMetric
 ```mermaid
 graph LR
     subgraph "NaturalLanguageSpace"
-        A["Command Centre KPI widgets"]
+        A["Command Center KPI widgets"]
         B["Spend and agent performance"]
         C["Playbook metrics"]
     end

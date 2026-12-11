@@ -111,7 +111,7 @@ export function ActivityPage() {
       <div>
         <PageHeader
           title="Command"
-          titleAccent="Centre"
+          titleAccent="Center"
           eyebrow="Operations · daily glance"
           lede={CLASSIC_LEDE}
           actions={

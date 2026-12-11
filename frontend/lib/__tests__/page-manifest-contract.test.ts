@@ -62,7 +62,7 @@ describe('resolvePageKey', () => {
 
 describe('getPageEntry', () => {
   it('returns the entry for a known key and undefined otherwise', () => {
-    expect(getPageEntry('command-center')?.title).toBe('Command Centre')
+    expect(getPageEntry('command-center')?.title).toBe('Command Center')
     expect(getPageEntry('nope')).toBeUndefined()
   })
 })
