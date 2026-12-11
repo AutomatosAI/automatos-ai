@@ -6,6 +6,10 @@ handlers read it with ``int()``, which also takes "+12", "1_2" and True: such an
 every check and still moved the card. "abc" raised instead of being refused, and "²" (which
 ``str.isdigit`` takes) raised inside the number reader. One reader (``ticket_numbers.card_id``)
 now serves them all, and an id it cannot read is refused in plain words, naming task_id.
+
+The room's check before an edit and a question's ticket read the id the same way. A ticket's id
+is a whole number, so an id sent as a float (12.0) is refused on purpose by every reader: none
+takes it as ticket 12.
 """
 from __future__ import annotations
 
@@ -88,3 +92,41 @@ def test_a_priority_sent_as_a_list_is_refused_by_name(board):
 
     assert out["success"] is False and out["error"].startswith("Invalid priority")
     assert _row(board, task).priority == "medium"
+
+
+def test_an_id_sent_as_a_float_is_refused_by_every_reader_on_purpose(board):
+    from modules.tools.discovery.ask_ticket_numbers import NOT_A_TICKET, ticket_asked_about
+    from modules.tools.discovery.handlers_board_tasks import get_board_task
+    from modules.tools.discovery.room_ticket_rule import _as_an_id
+
+    task = f1094._ticket(board)
+    unwrapped = getattr(get_board_task, "__wrapped__", get_board_task)   # the handler's own read, as sent
+
+    out = asyncio.run(unwrapped(board.db, board.ws, {"task_id": float(task.id)}))
+
+    assert out == {"success": False, "error": NOT_A_CARD_ID.format(ref=float(task.id))}
+    assert _as_an_id(float(task.id)) is None
+    assert ticket_asked_about(board.db, board.ws, float(task.id)) == (float(task.id),
+                                                                       NOT_A_TICKET.format(ref=float(task.id)))
+
+
+def test_the_rooms_check_reads_an_id_as_the_ticket_tools_do():
+    from modules.tools.discovery.room_ticket_rule import _as_an_id
+
+    assert [_as_an_id(ref) for ref in (12, "12", " 12 ")] == [12, 12, 12]
+    assert [_as_an_id(ref) for ref in ("+12", "1_2", "²", "abc", True, 12.0, None)] == [None] * 7
+
+
+def test_a_question_about_an_id_no_reader_takes_is_refused_and_never_asked():
+    from modules.tools.discovery.ask_ticket_numbers import NOT_A_TICKET, asks_by_ticket_number
+
+    asked = []
+
+    async def ask(db, workspace_id, params):
+        asked.append(params)
+        return {"success": True}
+
+    for ref in ("+12", True, 12.0):
+        out = asyncio.run(asks_by_ticket_number(ask)(None, None, {"subject_type": "board_task", "subject_id": ref}))
+        assert out == {"success": False, "error": NOT_A_TICKET.format(ref=ref)}
+    assert asked == []
