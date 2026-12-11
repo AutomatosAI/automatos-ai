@@ -30,7 +30,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
-from services import model_limit, model_limit_call
+from services import model_limit_call
 from services import model_limit_changes as changes
 from services import model_limit_list as listing
 
