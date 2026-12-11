@@ -122,25 +122,27 @@ def test_auto_reads_todays_counts_of_every_source(desk):
                                          "webhook": 1}
 
 
-class _CountFails:
-    """A session whose every statement fails, and which counts its rollbacks."""
-
-    def __init__(self):
-        self.rollbacks = 0
-
-    def execute(self, *args, **kwargs):
-        raise RuntimeError("the routing decisions cannot be read")
-
-    def rollback(self):
-        self.rollbacks += 1
+KEPT = "prd299.kept_through_a_failed_count"  # a setting of the turn's own transaction
 
 
-def test_a_count_that_cannot_be_read_is_unknown_and_the_session_is_rolled_back():
+def _count_fails(db, workspace_id):
+    db.execute(text("SELECT 1 / 0"))
+
+
+def test_a_count_that_cannot_be_read_is_unknown_and_the_turns_session_goes_on(desk, monkeypatch):
+    """The count is read inside a savepoint: the statement that fails ends there, so the session serves what
+    uses it next and what the turn did before it is still there."""
     from modules.tools.discovery.handlers_channels import _today_counts
 
-    session = _CountFails()
-    assert _today_counts(session, uuid.uuid4()) is None
-    assert session.rollbacks == 1  # the failed statement is cleared, so the session serves what uses it next
+    monkeypatch.setattr("services.channel_stats.messages_today_by_source", _count_fails)
+    s = desk.new_session()
+    try:
+        s.execute(text("SELECT set_config(:name, 'yes', true)"), {"name": KEPT})
+        assert _today_counts(s, uuid.uuid4()) is None
+        assert s.execute(text("SELECT current_setting(:name, true)"), {"name": KEPT}).scalar() == "yes"
+    finally:
+        s.rollback()
+        s.close()
 
 
 def test_the_analytics_route_counts_through_the_same_functions(desk):

@@ -7,10 +7,10 @@ agents, a free and a paid route, a sync copy of OpenRouter's report) beside anot
   platform_get_cost_recommendations answer what GET /api/analytics/llm/summary, /comparison, /projections and
   /recommendations answer for the same rows (both call services.llm_usage), never another workspace's and never
   the sync copy; a suggestion names its agent by id, never by name;
-- platform_get_llm_usage groups by period and grouping as GET /api/analytics/llm/usage does, refuses ``days`` (the
-  refusal names period) and an unknown period; on a key's turn an agent row has no name without agents:read, and a
-  run's id is kept only for a key that reads that run's category (every chat and session folded into its kind);
-  off a key's turn it reads every id;
+- platform_get_llm_usage groups by period and grouping as GET /api/analytics/llm/usage does, reads ``days`` (the
+  older look-back) when no period is named, and refuses an unknown period; on a key's turn an agent row has no
+  name without agents:read, and a run's id is kept only for a key that reads that run's category (every chat
+  and session folded into its kind); off a key's turn it reads every id;
 - platform_get_cost_breakdown grouped by day_and_route answers GET /api/analytics/llm/costs/daily-by-model's
   series, reads a look-back past its maximum as the maximum (read_bounds), refuses an unknown grouping; it and
   platform_workspace_stats leave out the sync copy;
@@ -224,7 +224,7 @@ def test_the_new_reads_refuse_what_is_out_of_bounds(usage):
     assert "does not take" in _refused(usage, "platform_get_cost_recommendations", {"days": 30})
 
 
-def test_the_usage_groups_as_the_route_does_and_takes_period_not_days(usage):
+def test_the_usage_groups_as_the_route_does_and_reads_days_when_no_period_is_named(usage):
     from api import llm_analytics as api
 
     grouped = _read(usage, "platform_get_llm_usage", {"period": "30d", "group_by": "route"})
@@ -232,8 +232,9 @@ def test_the_usage_groups_as_the_route_does_and_takes_period_not_days(usage):
     assert grouped["groups"] == [group.model_dump() for group in route]
     assert (grouped["total_requests"], grouped["group_by"]) == (CALLS, "route")
     assert not any(group["total_cost"] >= SYNC_COST for group in grouped["groups"])
-    said = _refused(usage, "platform_get_llm_usage", {"days": 30})
-    assert "does not take" in said and "period" in said
+    by_days = _read(usage, "platform_get_llm_usage", {"days": 30})
+    assert (by_days["period_days"], by_days["group_by"]) == (30, "route") and "period" not in by_days
+    assert _read(usage, "platform_get_llm_usage", {"days": 30, "period": "30d"})["period"] == "30d"
     assert "period must be one of" in _refused(usage, "platform_get_llm_usage", {"period": "2d"})
     assert "group_by must be one of" in _refused(usage, "platform_get_llm_usage", {"group_by": "team"})
 

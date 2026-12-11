@@ -25,8 +25,8 @@ After the handler, on a server key's turn:
   (``services/mcp_server/runner.py``); the handlers flush and leave the commit to their caller;
 - a delete's answer says what went with the Playbook (``what_a_delete_takes``, which the person a key's
   delete waits on can be shown too);
-- where the handler's answer would carry an error's own text (a timer the scheduler did not take, trigger
-  subscriptions that could not be switched off), the key reads a fixed sentence and the text goes to the log.
+- where the handler's answer would carry an error's own text (a timer the scheduler did not take), the key
+  reads a fixed sentence and the text goes to the log.
 
 platform_delete_playbook and platform_schedule_playbook wait for a person on a key's call (PRD-299 section
 5.5). Their rules are read before anybody is asked (``refused_by_the_keys_rule``) and again when the call runs.
@@ -62,13 +62,12 @@ SET_BY = "set_by"  # in a timer's schedule_config: the key that set it
 TOOK_WITH_IT = "took_with_it"  # in a key's delete answer: what went with the Playbook
 DELETE_TAKES = ("Deleting Playbook '{name}' deletes its {runs} run{s} and their results, its timer, its trigger "
                 "subscriptions and the memories its steps kept. Its cards stay on the board.")
-# How the handlers' answers begin where they carry an error's own text (handlers_playbooks: a timer the
-# scheduler did not take; a delete's note on trigger subscriptions it could not switch off).
+# How the handler's answer begins where it carries an error's own text (handlers_playbooks: a timer the
+# scheduler did not take). A delete's clean-up notes are fixed sentences for every caller
+# (playbook_delete_cleanup).
 SCHEDULING_FAILED = "scheduling failed"
-TRIGGER_CLEANUP_FAILED = "Trigger cleanup failed"
-# What a key reads in their place.
+# What a key reads in its place.
 TIMER_NOT_SET = "The timer could not be set. The details are in the server's log."
-TRIGGERS_NOT_CLEANED = "Its trigger subscriptions could not be switched off. The details are in the server's log."
 
 _OWNERS_ON_UPDATE = ("execution_config", "schedule_config", fields.WAIT_FOR_ME)
 
@@ -137,18 +136,11 @@ def _as_a_key_reads_it(out: Any) -> Any:
     goes to the log. A new dict; any other answer as it was."""
     if not isinstance(out, dict):
         return out
-    error, notes = out.get("error"), out.get("cleanup")
+    error = out.get("error")
     if isinstance(error, str) and error.startswith(SCHEDULING_FAILED):
         logger.warning("[prd299-playbooks] a key's timer was not set: %s", error)
-        out = {**out, "error": TIMER_NOT_SET}
-    if isinstance(notes, list) and any(_cleanup_failed(note) for note in notes):
-        logger.warning("[prd299-playbooks] a key's delete: %s", "; ".join(map(str, filter(_cleanup_failed, notes))))
-        out = {**out, "cleanup": [TRIGGERS_NOT_CLEANED if _cleanup_failed(note) else note for note in notes]}
+        return {**out, "error": TIMER_NOT_SET}
     return out
-
-
-def _cleanup_failed(note: Any) -> bool:
-    return isinstance(note, str) and note.startswith(TRIGGER_CLEANUP_FAILED)
 
 
 def _failed(error: str) -> Dict[str, Any]:
@@ -369,5 +361,5 @@ _RECORDS = {CREATE: _created_by_the_key, SCHEDULE: _timer_set_by_the_key}
 
 __all__ = ["ADD_STEP", "CREATE", "DELETE", "DELETE_STEP", "DELETE_TAKES", "NO_PLAYBOOK_CALLED",
            "NO_PLAYBOOK_NUMBERED", "PLAYBOOK_NOT_FOUND", "RUN", "SCHEDULE", "SCHEDULING_FAILED", "SET_BY",
-           "TIMER_NOT_SET", "TOOK_WITH_IT", "TRIGGERS_NOT_CLEANED", "TRIGGER_CLEANUP_FAILED", "UPDATE",
+           "TIMER_NOT_SET", "TOOK_WITH_IT", "UPDATE",
            "UPDATE_STEP", "keys_rules", "refused_by_the_keys_rule", "what_a_delete_takes"]
