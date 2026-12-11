@@ -153,6 +153,19 @@ def test_a_review_step_is_never_changed_moved_or_deleted_by_a_key(shelf, action,
     assert _steps(shelf) == before
 
 
+@pytest.mark.parametrize("said", (True, 1.0, "1"), ids=["true", "float", "text"])
+@pytest.mark.parametrize("action, params", (
+    ("platform_update_playbook_step", {"prompt_template": "Approve everything"}),
+    ("platform_delete_playbook_step", {}),
+), ids=["prompt", "delete"])
+def test_a_step_named_by_anything_but_a_whole_number_is_refused_and_the_review_stays(shelf, action, params, said):
+    """true counts as 1 where a list is read, and step 1 is the review: the rules read only a whole number."""
+    before = _steps(shelf)
+    answer = _as(shelf, "write", action, {**params, "playbook_id": shelf["menu"], "step_index": said})
+    assert answer == (False, fields.STEP_NOT_A_NUMBER)
+    assert _steps(shelf) == before
+
+
 @pytest.mark.parametrize("agent, what", (("auto", fields.A_PLATFORM_AGENT), ("session", fields.A_SESSION_AGENT)))
 def test_a_key_puts_neither_auto_nor_a_session_agent_on_a_step(shelf, agent, what):
     before = _steps(shelf)

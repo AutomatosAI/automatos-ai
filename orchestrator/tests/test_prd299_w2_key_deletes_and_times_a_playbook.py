@@ -155,6 +155,37 @@ def test_a_keys_timer_fires_at_most_once_an_hour(shelf):
     assert shelf["scheduler"].registered == []
 
 
+@pytest.mark.parametrize("often", ("*/5 * last * *", "0,30 9 * * mon", "59 8 * * *,0 9 * * *"),
+                         ids=["the-schedulers-own-words", "twice-in-an-hour", "not-five-fields"])
+def test_a_keys_timer_is_counted_as_the_scheduler_fires_it(shelf, often):
+    """The bound reads a cron with the trigger the scheduler registers: one only the scheduler reads is
+    still counted, and one it cannot read sets no timer."""
+    out = _on_the_keys_turn(shelf, "schedule_playbook", {"playbook_id": shelf["menu"], "cron_expression": often})
+    refusal = fields.TIMER_UNREADABLE if len(often.split()) != 5 else fields.TIMER_TOO_OFTEN
+    assert out == {"success": False, "error": refusal.format(minutes=fields.KEY_TIMER_MIN_INTERVAL_MINUTES,
+                                                              cron=often)}
+    assert playbook_row(shelf["new_session"], shelf["menu"])["schedule_config"] is None
+    assert shelf["scheduler"].registered == []
+
+
+@pytest.mark.parametrize("cron, said", ((["0", "9", "*", "*", "*"], fields.TIMER_UNREADABLE),
+                                        ("61 9 * * *", fields.TIMER_UNREADABLE)), ids=["a-list", "minute-61"])
+def test_a_cron_the_scheduler_cannot_read_sets_no_timer(shelf, cron, said):
+    out = _on_the_keys_turn(shelf, "schedule_playbook", {"playbook_id": shelf["menu"], "cron_expression": cron})
+    assert out == {"success": False, "error": said.format(cron=str(cron)[:fields.SAID_CHARS])}
+    assert playbook_row(shelf["new_session"], shelf["menu"])["schedule_config"] is None
+    assert shelf["scheduler"].registered == []
+
+
+def test_the_bound_on_a_keys_timer_lets_an_hourly_and_a_monthly_one_through():
+    from datetime import datetime, timezone
+
+    start = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    for cron in ("0 * * * *", "0 9 * * 1-5", "30 6 last * *"):
+        assert fields.timer_too_often(cron, now=start) is None, cron
+    assert fields.timer_too_often(None) is None and fields.timer_too_often("") is None
+
+
 def test_a_keys_timer_never_turns_the_owners_check_off(shelf):
     said = fields.NOT_A_KEYS.format(field=fields.WAIT_FOR_ME, why=fields.WHY_NOT[fields.WAIT_FOR_ME])
     out = _on_the_keys_turn(shelf, "schedule_playbook", {"playbook_id": shelf["menu"], "cron_expression": CRON,

@@ -22,7 +22,9 @@ A step's tools and apps, a script, a webhook, a cost ceiling and the admin's fie
 parameters: the executor refuses a parameter an action does not declare (F182) before any handler runs.
 
 The handlers bound none of what they store, so a key's call has bounds of its own (named below). A timer a key
-sets fires at most once every ``KEY_TIMER_MIN_INTERVAL_MINUTES``.
+sets fires at most once every ``KEY_TIMER_MIN_INTERVAL_MINUTES``, counted on the trigger the scheduler itself
+fires on, so the bound and the timer read a cron the same way; a cron that trigger cannot read sets no timer.
+A step is named by a whole number: the rules and the handler then read the same step.
 """
 from __future__ import annotations
 
@@ -40,6 +42,8 @@ KEY_INPUTS_CHARS = 20_000
 KEY_OUTPUT_KEY_CHARS = 100
 KEY_TIMER_MIN_INTERVAL_MINUTES = 60
 TIMER_FIRES_CHECKED = 64  # the fires a timer's shortest gap is read over, as a room's schedule is
+TIMER_READ_IN = "UTC"  # the zone the gaps are counted in; the timer's own zone is the handler's to check
+SAID_CHARS = 80  # how much of a value a key sent is said back
 
 WAIT_FOR_ME = "wait_for_me"
 REVIEW_GATE = "review_gate"
@@ -65,6 +69,10 @@ A_PLATFORM_AGENT = "a platform agent"
 A_SESSION_AGENT = "a session agent, which runs on a person's computer"
 TIMER_TOO_OFTEN = ("A timer a key sets runs at most once every {minutes} minutes, and '{cron}' runs more often. "
                    "Nothing changed.")
+TIMER_UNREADABLE = ("'{cron}' is not a cron the scheduler can read (five fields: minute hour day month weekday), "
+                    "so no timer was set. Nothing changed.")
+STEP_NOT_A_NUMBER = ("step_index must be a whole number: the step's place in the Playbook, counted from 0. "
+                     "Nothing changed.")
 _BOUNDED_TEXT = (("name", KEY_NAME_CHARS), ("description", KEY_DESCRIPTION_CHARS),
                  ("prompt_template", KEY_PROMPT_CHARS), ("output_key", KEY_OUTPUT_KEY_CHARS))
 
@@ -146,6 +154,12 @@ def agent_problem(db: Any, workspace_id: Any, said: Any) -> Optional[str]:
     return None
 
 
+def step_index_problem(index: Any) -> Optional[str]:
+    """Why a key's call names its step in a way the rules do not read (true, 1.0, "1"): the handler would
+    read it its own way, so it is refused. None for a whole number, and for none (the handler asks for it)."""
+    return None if index is None or type(index) is int else STEP_NOT_A_NUMBER
+
+
 def kept_step_problem(db: Any, step: Any, index: int) -> Optional[str]:
     """Why a key may not change the stored ``step``: it is a review, or it runs on a computer. None otherwise."""
     if not isinstance(step, dict):
@@ -164,22 +178,35 @@ def _a_session_agents(db: Any, agent_id: Any) -> bool:
 
 
 def timer_too_often(cron_expression: Any, now: Optional[datetime] = None) -> Optional[str]:
-    """Why a key's timer would fire twice within ``KEY_TIMER_MIN_INTERVAL_MINUTES`` (the shortest gap between
-    its next ``TIMER_FIRES_CHECKED`` fires), or None. A cron that cannot be read is the handler's to refuse."""
-    from services.schedule_util import is_valid_cron, next_run
+    """Why a key's timer is refused: it would fire twice within ``KEY_TIMER_MIN_INTERVAL_MINUTES`` (the shortest
+    gap between its next ``TIMER_FIRES_CHECKED`` fires), or the scheduler cannot read its cron. The fires are
+    the scheduler's own trigger's (``services.playbook_scheduler.cron_trigger``, which the handler registers),
+    never a second reader's. None for a timer within the bound, and for a call that gives no cron (switching
+    a timer off or on sets no new time)."""
+    from services.playbook_scheduler import cron_trigger
 
-    if not isinstance(cron_expression, str) or not is_valid_cron(cron_expression):
+    if cron_expression in (None, ""):
         return None
+    said = str(cron_expression)[:SAID_CHARS]
+    if not isinstance(cron_expression, str):
+        return TIMER_UNREADABLE.format(cron=said)
+    try:
+        trigger = cron_trigger(cron_expression, TIMER_READ_IN)
+    except ValueError:
+        return TIMER_UNREADABLE.format(cron=said)
     least = timedelta(minutes=KEY_TIMER_MIN_INTERVAL_MINUTES)
-    fire = next_run(cron_expression, now=now or datetime.now(timezone.utc))
+    fire = trigger.get_next_fire_time(None, now or datetime.now(timezone.utc))
     for _ in range(TIMER_FIRES_CHECKED):
-        following = next_run(cron_expression, now=fire) if fire is not None else None
-        if following is None or following - fire < least:
-            return TIMER_TOO_OFTEN.format(minutes=KEY_TIMER_MIN_INTERVAL_MINUTES, cron=cron_expression)
+        following = trigger.get_next_fire_time(fire, fire) if fire is not None else None
+        if following is None:  # it fires no more: nothing left to bound
+            return None
+        if following - fire < least:
+            return TIMER_TOO_OFTEN.format(minutes=KEY_TIMER_MIN_INTERVAL_MINUTES, cron=said)
         fire = following
     return None
 
 
-__all__ = ["KEY_MOST_STEPS", "KEY_PROMPT_CHARS", "KEY_TIMER_MIN_INTERVAL_MINUTES", "NOT_A_KEYS", "WHY_NOT",
-           "agent_problem", "bounds_problem", "edited_prompt_problem", "kept_step_problem", "owners_field",
-           "timer_too_often", "too_many_steps"]
+__all__ = ["KEY_MOST_STEPS", "KEY_PROMPT_CHARS", "KEY_TIMER_MIN_INTERVAL_MINUTES", "NOT_A_KEYS", "STEP_NOT_A_NUMBER",
+           "TIMER_TOO_OFTEN", "TIMER_UNREADABLE", "WHY_NOT", "agent_problem", "bounds_problem",
+           "edited_prompt_problem", "kept_step_problem", "owners_field", "step_index_problem", "timer_too_often",
+           "too_many_steps"]

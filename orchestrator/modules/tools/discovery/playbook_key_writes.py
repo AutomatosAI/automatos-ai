@@ -142,9 +142,10 @@ def _add_step(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Optional[Di
 
 
 def _stored_step(playbook: Any, index: Any) -> Optional[Any]:
-    """The stored step at ``index``, or None when ``index`` names none (the handler answers then)."""
+    """The stored step at ``index`` (a whole number: ``fields.step_index_problem`` refuses any other first), or
+    None when it is past the Playbook's steps (the handler answers then)."""
     steps: List[Any] = list(playbook.steps or [])
-    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(steps):
+    if type(index) is not int or not 0 <= index < len(steps):
         return None
     return steps[index]
 
@@ -155,7 +156,8 @@ def _update_step(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Optional
         return _failed(PLAYBOOK_NOT_FOUND)
     step = _stored_step(playbook, params.get("step_index"))
     current = str(step.get("prompt_template") or "") if isinstance(step, dict) else ""
-    return _first(fields.owners_field(params, (fields.REVIEW_GATE,)),
+    return _first(fields.step_index_problem(params.get("step_index")),
+                  fields.owners_field(params, (fields.REVIEW_GATE,)),
                   fields.kept_step_problem(db, step, params.get("step_index")),
                   fields.bounds_problem(params), fields.edited_prompt_problem(current, params),
                   fields.agent_problem(db, workspace_id, params.get("agent_id")))
@@ -165,6 +167,9 @@ def _delete_step(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Optional
     playbook = _the_keys_playbook(db, workspace_id, params.get("playbook_id"))
     if playbook is None:
         return _failed(PLAYBOOK_NOT_FOUND)
+    not_a_number = fields.step_index_problem(params.get("step_index"))
+    if not_a_number:
+        return _failed(not_a_number)
     step = _stored_step(playbook, params.get("step_index"))
     is_a_gate = isinstance(step, dict) and bool(step.get(fields.REVIEW_GATE))
     return _failed(fields.GATE_STEP.format(index=params.get("step_index"))) if is_a_gate else None
