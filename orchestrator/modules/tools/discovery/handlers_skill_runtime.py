@@ -25,12 +25,15 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
+
+# The interpreters a skill's script runs under (the ones inferred from its extension, and python3 and sh).
+SCRIPT_INTERPRETERS = frozenset({"python", "python3", "bash", "sh", "node"})
 
 # F181 (night 6): a script a skill's instructions name — a relative path to a
 # .py, .sh or .js file (scripts/profile.py, tests/run_tests.py).
@@ -89,7 +92,8 @@ async def load_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
         try:
             from modules.agents.services.skill_loader import get_skill_loader
 
-            body = get_skill_loader(db).load_skill_core(skill.name, db=db)
+            # The text of the row resolved above, never a lookup by name (another workspace may use the name).
+            body = get_skill_loader(db).load_core_for_skill(skill, db)
         except Exception:
             logger.warning("[load_skill] loader fallback failed for '%s'", skill.name, exc_info=True)
             body = None
@@ -154,6 +158,21 @@ def _infer_interpreter(script_rel: str) -> str:
     return "python"
 
 
+def _script_command(script_rel: str, interpreter: str, args: Any) -> Tuple[Optional[str], Optional[str]]:
+    """The worker command for a skill script, or the sentence that refuses it: the interpreter is one of
+    ``SCRIPT_INTERPRETERS`` and each argument is passed to the script as one quoted word."""
+    import shlex
+
+    interp = interpreter or _infer_interpreter(script_rel)
+    if interp not in SCRIPT_INTERPRETERS:
+        return None, f"The interpreter must be one of: {', '.join(sorted(SCRIPT_INTERPRETERS))}."
+    try:
+        words = list(args) if isinstance(args, (list, tuple)) else shlex.split(str(args or ""))
+    except ValueError:
+        return None, "The script's arguments could not be read: check that every quote is closed."
+    return shlex.join([interp, script_rel, *(str(word) for word in words)]), None
+
+
 def _safe_name(name: str) -> str:
     import re
 
@@ -179,8 +198,6 @@ async def run_skill_script(db: Session, workspace_id: UUID, params: Dict[str, An
     context; the script source never does. Gated on per-workspace L3 enablement
     (S4): import/read is free, running is opt-in.
     """
-    import shlex
-
     from config import config
     from core.services.skill_l3_execution import is_l3_execution_enabled
     from core.workspace_client import WorkspaceClient
@@ -195,6 +212,9 @@ async def run_skill_script(db: Session, workspace_id: UUID, params: Dict[str, An
         return {"success": False, "error": "Provide the 'skill' whose script to run."}
     if not script:
         return {"success": False, "error": "Provide the 'script' filename to run."}
+    _command, refused = _script_command(script, interpreter, args)
+    if refused:  # checked before anything is written or run
+        return {"success": False, "error": refused}
 
     skill = _resolve_visible_skill(db, workspace_id, name=skill_name)
     if not skill:
@@ -241,10 +261,7 @@ async def run_skill_script(db: Session, workspace_id: UUID, params: Dict[str, An
             }
 
     # --- Execute in the sandbox; only OUTPUT returns to context ---
-    interp = interpreter or _infer_interpreter(script_rel)
-    command = f"{interp} {shlex.quote(script_rel)}"
-    if args:
-        command += f" {args}"
+    command, _ = _script_command(script_rel, interpreter, args)
 
     logger.info("[run_skill_script] ws=%s skill='%s' script='%s' -> worker exec", workspace_id, skill.name, script_rel)
     result = await client.exec_command(
