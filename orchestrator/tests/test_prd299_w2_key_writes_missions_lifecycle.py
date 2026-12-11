@@ -32,11 +32,9 @@ from core.services.ticket_reasons import WAITING_FOR_YOUR_CHECK
 from modules.coordination.owner_checks import WAITING_KEY
 from modules.tools.discovery.mission_key_writes import (
     BUDGET_WAITS,
-    FAILED,
     NOT_AN_EDIT_KEY,
     NOT_NOW,
     ONLY_PAUSED,
-    PAUSE,
     PLAN_WAITS,
     QUESTION_WAITS,
     STEP_WAITS,
@@ -351,8 +349,11 @@ def test_a_failed_or_retried_step_of_a_keys_mission_is_remembered_as_a_keys_requ
                for kept in short_term)
 
 
+PAUSE_FAILED = "Failed to pause mission."
+
+
 def test_a_key_is_told_a_plain_sentence_when_a_mission_tool_fails(desk, monkeypatch):
-    """A person's call (here no turn at all) is answered as before."""
+    """The handler's own fixed sentence, as a person's call (here no turn at all) is answered it."""
     from modules.tools.discovery.handlers_missions import pause_mission
     from services.coordinator_service import CoordinatorService
 
@@ -362,11 +363,11 @@ def test_a_key_is_told_a_plain_sentence_when_a_mission_tool_fails(desk, monkeypa
     monkeypatch.setattr(CoordinatorService, "pause_mission", _fails)
     run = _seed(desk, "running", DONE_AND_NEXT)
     reply = _call(desk, "platform_pause_mission", run)
-    assert reply["isError"] is True and FAILED[PAUSE] in tool_text(reply) and DETAIL not in tool_text(reply)
+    assert reply["isError"] is True and PAUSE_FAILED in tool_text(reply) and DETAIL not in tool_text(reply)
     s = desk["new_session"]()
     try:
         out = asyncio.run(pause_mission(s, UUID(desk["ws"]), {"mission_id": run}))
     finally:
         s.close()
-    assert out["success"] is False and out["error"] == f"Failed to pause mission: {DETAIL}"
+    assert out == {"success": False, "error": PAUSE_FAILED}
     assert mission_row(desk["new_session"], run).state == "running"

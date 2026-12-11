@@ -2,8 +2,8 @@
 
 Through POST /api/v1/mcp with real keys, the real handlers and the real database:
 
-- marketplace:read: platform_browse_marketplace_agents lists a key only the listings the Marketplace approved;
-  called off a key's turn, the handler lists as before;
+- marketplace:read: platform_browse_marketplace_agents lists a key only the listings the Marketplace approved,
+  as the handler lists them on every turn;
 - marketplace:write: platform_install_skill waits for a person, its card naming the stored skill, and switches
   nothing on; a name is refused by name, and a workspace's own skill, another workspace's, an inactive one and
   one a pending plugin brought answer as one that is not there, and nobody is asked; one already switched on is
@@ -143,10 +143,10 @@ def test_a_key_browses_only_the_listings_the_marketplace_approved(shop):
     assert listed == {shop.listings["listed"], shop.listings["cloud"]} and answer["count"] == 2
     s = shop.new_session()
     try:
-        as_before = asyncio.run(browse_marketplace_agents(s, UUID(shop.ws), {"search": shop.tag}))
+        off_a_keys_turn = asyncio.run(browse_marketplace_agents(s, UUID(shop.ws), {"search": shop.tag}))
     finally:
         s.close()
-    assert shop.listings["pending"] in {row["id"] for row in as_before["agents"]}  # off a key's turn, unchanged
+    assert {row["id"] for row in off_a_keys_turn["agents"]} == listed  # approved only on every turn
 
 
 def test_a_skills_install_waits_for_a_person_and_its_card_names_the_stored_skill(shop):

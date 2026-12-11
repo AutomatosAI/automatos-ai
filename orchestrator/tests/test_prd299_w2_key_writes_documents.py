@@ -412,9 +412,14 @@ def _on_the_keys_turn(new_session, call, *args):
 
 
 def _delete(s, ws, ident):
+    """The delete, then the commit the MCP route gives a key's write that succeeded (``runner._execute``): the
+    handler itself only flushes."""
     from modules.tools.discovery.handlers_documents import delete_document
 
-    return asyncio.run(delete_document(s, uuid.UUID(ws), {"document_id": ident}))
+    answer = asyncio.run(delete_document(s, uuid.UUID(ws), {"document_id": ident}))
+    if answer.get("success"):
+        s.commit()
+    return answer
 
 
 def _targets(s, ws, ident):

@@ -269,10 +269,9 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         logger.warning("[PlatformExecutor] Vector cleanup failed for doc %d: %s", doc.id, e)
         cleanup_notes.append(VECTOR_CLEANUP_FAILED)
 
-    # Phase 3: DB record (cascades to document_chunks via FK). Committed here: a call on a session of
-    # its own (a server key's, services/mcp_server/runner.py) has no later commit to carry it.
+    # Phase 3: DB record (cascades to document_chunks via FK)
     db.delete(doc)
-    db.commit()
+    db.flush()
     cleanup_notes.append("Database record deleted")
 
     logger.info("[PlatformExecutor] Deleted document %s -- %s", doc_info, ", ".join(cleanup_notes))

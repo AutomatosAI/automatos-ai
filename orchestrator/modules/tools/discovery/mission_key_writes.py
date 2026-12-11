@@ -23,8 +23,8 @@ each handler:
   and after the handler ran, never from the names of the fields sent. Every event the call wrote is
   the key's (``actor_type`` ``api_key``, its principal as the actor), and the change is committed: a
   key's call has no other commit.
-- **When a handler fails.** The key is answered a fixed sentence per tool (``FAILED``); what the
-  handler said is logged.
+- **When a handler fails.** The key is answered what every caller is: the handler's own fixed sentence
+  (the detail is in the log).
 
 A widget's turn, and every other turn, runs the handler as it is.
 """
@@ -32,14 +32,11 @@ from __future__ import annotations
 
 import functools
 import json
-import logging
 from typing import Any, Awaitable, Callable, Dict, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
-
-logger = logging.getLogger(__name__)
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
@@ -103,16 +100,6 @@ NOT_AN_EDIT = "Each entry of task_edits is an object naming one step. Nothing wa
 PLAN_COLUMNS = ("title", "description", "task_type", "sequence_number", "agent_role", "assigned_agent_id",
                 "verification_criteria", "input_context", "max_retries", "complexity", "parallel_group",
                 "estimated_tokens")
-# What each handler answers when it caught an unexpected error (its text follows), and what a key is told.
-HANDLER_FAILED = {CREATE: "Failed to create mission: ", UPDATE: "Failed to update mission plan: ",
-                  REPLAN: "Failed to replan mission: ", PAUSE: "Failed to pause mission: ",
-                  RESUME: "Failed to resume mission: ", CANCEL: "Failed to cancel mission: "}
-FAILED = {CREATE: "The Mission could not be created just now. Try again later.",
-          UPDATE: "The Mission's plan could not be changed just now. Try again later.",
-          REPLAN: "The Mission could not be replanned just now. Try again later.",
-          PAUSE: "The Mission could not be paused just now. Try again later.",
-          RESUME: "The Mission could not be resumed just now. Try again later.",
-          CANCEL: "The Mission could not be cancelled just now. Try again later."}
 
 
 def a_keys_mission_write(change: str) -> Callable[[Handler], Handler]:
@@ -140,18 +127,8 @@ async def _the_keys_write(handler: Handler, change: str, principal: str, db: Ses
     before = await run_in_threadpool(_plan_before, db, workspace_id, change, params)
     out = await handler(db, workspace_id, as_the_keys_call(change, params))
     if not (isinstance(out, dict) and out.get("success")):
-        return _as_the_key_is_told(change, principal, out)
-    return await run_in_threadpool(_recorded_as_the_keys, db, workspace_id, change, before, principal, out)
-
-
-def _as_the_key_is_told(change: str, principal: str, out: Any) -> Any:
-    """A handler's failure as the key is answered it: an unexpected error as a fixed sentence (what the
-    handler said is logged), any other answer as it is."""
-    error = out.get("error") if isinstance(out, dict) else None
-    if not (isinstance(error, str) and error.startswith(HANDLER_FAILED[change])):
         return out
-    logger.error("[Missions] a server key's %s failed (%s): %s", change, principal, error)
-    return {**out, "error": FAILED[change]}
+    return await run_in_threadpool(_recorded_as_the_keys, db, workspace_id, change, before, principal, out)
 
 
 def a_person_approves(run: Any, params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -433,5 +410,5 @@ _RULES: Dict[str, Callable[[Session, Any, Dict[str, Any]], Optional[str]]] = {
 }
 
 
-__all__ = ["CANCEL", "CREATE", "EDIT_KEYS", "FAILED", "MAX_CONFIG_CHARS", "NOT_AN_EDIT_KEY", "PAUSE", "REPLAN",
+__all__ = ["CANCEL", "CREATE", "EDIT_KEYS", "MAX_CONFIG_CHARS", "NOT_AN_EDIT_KEY", "PAUSE", "REPLAN",
            "RESUME", "UPDATE", "WHY_HELD", "a_keys_mission_write", "a_person_approves", "as_the_keys_call"]
