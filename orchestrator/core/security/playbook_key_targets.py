@@ -45,13 +45,14 @@ Gate = Callable[..., Any]
 
 
 def playbook_number(value: Any) -> Optional[int]:
-    """The Playbook id ``value`` names (42 or "42"), or None (a bool, a name, nothing)."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
+    """The Playbook id ``value`` names: a whole number (42), or a string of the digits 0 to 9 and nothing else
+    ("42"). None for any other form (true, 42.0, "42.0", "+42", " 42", "4_2", a name, nothing), so the rules
+    read an id one way only and hand the handler that number."""
+    if type(value) is int:
         return value
-    text_value = str(value or "").strip()
-    return int(text_value) if text_value.isdigit() else None
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        return int(value)
+    return None
 
 
 def key_may_change(db: Any, workspace_id: Any, playbook_id: Any) -> bool:

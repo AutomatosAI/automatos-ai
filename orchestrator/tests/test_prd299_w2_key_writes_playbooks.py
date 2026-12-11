@@ -11,6 +11,9 @@ Through POST /api/v1/mcp, with real keys (tests/helpers_prd299.py):
   (``execution_config``), a timer set around its wait (``schedule_config``), ``wait_for_me: false``, removing a
   review gate, and any change, move or delete of a review step;
 - a key puts neither Auto nor a session agent on a step, and what it sends is bounded;
+- a key adds and moves steps only where every review step keeps the steps before it, in their order;
+- a ``playbook_id`` in any form but a whole number or a string of digits answers as a Playbook that is not
+  there, even for the key's own Playbook;
 - playbooks:read alone, or playbooks:execute alone, changes nothing;
 - off a key's turn the tools are as they were.
 
@@ -26,6 +29,7 @@ import pytest
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery import playbook_key_fields as fields
+from modules.tools.discovery.playbook_key_writes import PLAYBOOK_NOT_FOUND
 from tests.helpers_prd299 import mint_server_key, route_client
 from tests.helpers_prd299_w2_playbooks import (
     EXECUTE,
@@ -34,6 +38,7 @@ from tests.helpers_prd299_w2_playbooks import (
     READ,
     WRITE,
     drop_shelf,
+    misspelled_ids,
     no_redis,
     no_such_playbook,
     playbook_row,
@@ -214,3 +219,77 @@ def test_off_a_keys_turn_the_tools_are_as_they_were(shelf):
     finally:
         s.rollback()
         s.close()
+
+
+def test_a_key_moves_no_later_step_ahead_of_a_review(shelf):
+    """Step 2 runs only once the review at step 1 has passed; moved first, it would run before it."""
+    before = _steps(shelf)
+    assert _as(shelf, "write", "platform_update_playbook_step", {
+        "playbook_id": shelf["menu"], "step_index": 2, "order": 0}) == (False, fields.REVIEW_KEEPS_ITS_STEPS)
+    assert _steps(shelf) == before
+
+
+@pytest.mark.parametrize("order", (0, 1))
+def test_a_key_adds_no_step_ahead_of_a_review(shelf, order):
+    before = _steps(shelf)
+    assert _as(shelf, "write", "platform_add_playbook_step", {
+        "playbook_id": shelf["menu"], "agent_id": shelf["cook"], "prompt_template": "Skip the check",
+        "order": order}) == (False, fields.REVIEW_KEEPS_ITS_STEPS)
+    assert _steps(shelf) == before
+
+
+@pytest.mark.parametrize("order", (True, 1.0, "1", -1), ids=["true", "float", "text", "negative"])
+def test_a_new_steps_place_is_a_whole_number_from_0(shelf, order):
+    before = _steps(shelf)
+    assert _as(shelf, "write", "platform_add_playbook_step", {
+        "playbook_id": shelf["menu"], "agent_id": shelf["cook"], "prompt_template": "Price the menu",
+        "order": order}) == (False, fields.ORDER_NOT_A_PLACE)
+    assert _steps(shelf) == before
+
+
+def test_a_key_adds_and_moves_steps_after_the_last_review(shelf):
+    menu = shelf["menu"]
+    assert _as(shelf, "write", "platform_add_playbook_step", {"playbook_id": menu, "agent_id": shelf["cook"],
+                                                              "prompt_template": "Price the menu", "order": 3})[0]
+    ok, moved = _as(shelf, "write", "platform_update_playbook_step", {"playbook_id": menu, "step_index": 3,
+                                                                      "order": 2})
+    assert ok, moved
+    assert [step["prompt_template"] for step in _steps(shelf)] == [
+        PROMPT, "Check the menu", "Price the menu", "Post the menu"]
+
+
+@pytest.mark.parametrize("action, params, field", (
+    ("platform_add_playbook_step", {"prompt_template": "Plate it", "error_handling": "x" * 30}, "error_handling"),
+    ("platform_update_playbook_step", {"step_index": 0, "error_handling": "x" * 30}, "error_handling"),
+    ("platform_add_playbook_step", {"prompt_template": "Plate it", "review_gate": {**GATE, "notes": "x" * 300}},
+     fields.REVIEW_GATE),
+    ("platform_update_playbook_step", {"step_index": 0, "review_gate": {**GATE, "notes": "x" * 300}},
+     fields.REVIEW_GATE),
+    ("platform_update_playbook_step", {"step_index": 0, "output_key": {"key": "x" * 300}}, "output_key"),
+), ids=["add-error-handling", "edit-error-handling", "add-gate", "edit-gate", "output-key-not-text"])
+def test_a_steps_error_handling_and_review_gate_are_bounded_too(shelf, action, params, field):
+    limits = {"error_handling": fields.KEY_ERROR_HANDLING_CHARS, fields.REVIEW_GATE: fields.KEY_REVIEW_GATE_CHARS,
+              "output_key": fields.KEY_OUTPUT_KEY_CHARS}
+    before = _steps(shelf)
+    params = {**params, "agent_id": shelf["cook"]} if action == "platform_add_playbook_step" else params
+    assert _as(shelf, "write", action, {**params, "playbook_id": shelf["menu"]}) == (
+        False, fields.TOO_LONG.format(field=field, limit=limits[field]))
+    assert _steps(shelf) == before
+
+
+@pytest.mark.parametrize("action, params", CHANGES, ids=[action for action, _ in CHANGES])
+def test_an_id_in_another_form_answers_as_no_playbook_even_for_the_keys_own(shelf, action, params):
+    """Refused by the executor's check of the target or by the key's rule: either way as a Playbook that is
+    not there, and nothing changes."""
+    params = {**params, "agent_id": shelf["cook"]} if "agent_id" in params else params
+    before = playbook_row(shelf["new_session"], shelf["menu"])
+    for said in misspelled_ids(shelf["menu"]):
+        ok, said_back = _as(shelf, "write", action, {**params, "playbook_id": said})
+        assert ok is False and said_back.endswith(PLAYBOOK_NOT_FOUND) and "Weekly" not in said_back, said
+    assert playbook_row(shelf["new_session"], shelf["menu"]) == before
+
+
+def test_a_playbook_named_by_its_id_in_digits_is_that_playbook(shelf):
+    assert _as(shelf, "write", "platform_update_playbook", {"playbook_id": str(shelf["menu"]),
+                                                            "name": "Weekly menu, by its digits"})[0]
+    assert playbook_row(shelf["new_session"], shelf["menu"])["name"] == "Weekly menu, by its digits"

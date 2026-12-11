@@ -121,6 +121,13 @@ def runs_of(new_session: Any, playbook_ids: Iterable[int]) -> List[Dict[str, Any
         s.close()
 
 
+def misspelled_ids(playbook_id: int) -> Tuple[Any, ...]:
+    """``playbook_id`` in forms the key's rules do not read as an id, each of which a database or a lookup could
+    still read as one: a float, its text, true, a sign, a space, an underscore between digits."""
+    return (float(playbook_id), str(float(playbook_id)), True, f"+{playbook_id}", f" {playbook_id}",
+            f"0_{playbook_id}")
+
+
 def no_such_playbook(new_session: Any) -> int:
     """An id no Playbook has."""
     s = new_session()
@@ -130,5 +137,5 @@ def no_such_playbook(new_session: Any) -> int:
         s.close()
 
 
-__all__ = ["EXECUTE", "GATE", "PROMPT", "READ", "TABLES", "WRITE", "drop_shelf", "menu_steps", "no_redis",
-           "no_such_playbook", "playbook_row", "run_action", "runs_of", "seed_playbook", "seed_shelf"]
+__all__ = ["EXECUTE", "GATE", "PROMPT", "READ", "TABLES", "WRITE", "drop_shelf", "menu_steps", "misspelled_ids",
+           "no_redis", "no_such_playbook", "playbook_row", "run_action", "runs_of", "seed_playbook", "seed_shelf"]

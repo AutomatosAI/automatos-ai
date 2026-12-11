@@ -11,7 +11,9 @@ Through POST /api/v1/mcp, with real keys, and the launch alone stood in for (``g
 - no watch is made for it (a key has no chat to report to), and its card's number is in the answer only for a
   key that reads the board too (tasks:read);
 - playbooks:write alone starts no run; a key never turns the owner's check off for its run; another
-  workspace's Playbook starts nothing and answers as one that is not there.
+  workspace's Playbook starts nothing and answers as one that is not there;
+- a ``playbook_id`` in any form but a whole number or a string of digits starts nothing, whatever
+  ``playbook_name`` the call also sends; a string of digits starts that Playbook.
 """
 from __future__ import annotations
 
@@ -24,11 +26,13 @@ from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery import playbook_key_fields as fields
+from modules.tools.discovery.playbook_key_writes import PLAYBOOK_NOT_FOUND
 from tests.helpers_prd299 import mint_server_key, route_client
 from tests.helpers_prd299_w2_playbooks import (
     EXECUTE,
     WRITE,
     drop_shelf,
+    misspelled_ids,
     no_redis,
     no_such_playbook,
     playbook_row,
@@ -181,3 +185,19 @@ def test_another_workspaces_playbook_starts_nothing_and_answers_as_one_that_is_n
     assert theirs == _run(shelf, playbook_id=no_such_playbook(shelf["new_session"])) and theirs[0] is False
     assert "Elsewhere" not in str(theirs)
     assert runs_of(shelf["new_session"], [shelf["elsewhere"]]) == [] and shelf["launcher"].launches == []
+
+
+@pytest.mark.parametrize("which", ("house", "elsewhere"))
+def test_a_run_of_an_id_in_another_form_starts_nothing(shelf, which):
+    """The name is the key's own Playbook's; the id, read as the database would read it, is not."""
+    for said in misspelled_ids(shelf[which]):
+        assert _run(shelf, playbook_id=said, playbook_name="Weekly menu") == (False, PLAYBOOK_NOT_FOUND), said
+    assert runs_of(shelf["new_session"], [shelf["menu"], shelf["house"], shelf["elsewhere"]]) == []
+    assert shelf["launcher"].launches == []
+
+
+def test_a_run_named_by_its_id_in_digits_starts_that_playbook(shelf):
+    ok, started = _run(shelf, playbook_id=str(shelf["menu"]))
+    assert ok, started
+    (launch,) = shelf["launcher"].launches
+    assert launch["recipe_id"] == shelf["menu"] and started["playbook_id"] == shelf["menu"]

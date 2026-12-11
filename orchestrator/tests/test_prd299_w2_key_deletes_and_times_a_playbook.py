@@ -9,7 +9,13 @@ on a server key's turn directly (``turn_surface(SERVER_KEY, scopes, key=...)``):
   answer as one that is not there, and stay;
 - a timer the key sets names the key (``set_by``), fires at most once every
   ``KEY_TIMER_MIN_INTERVAL_MINUTES``, never turns the owner's check off, and is registered with the scheduler
-  as the workspace's own: its later runs carry no key's mark.
+  as the workspace's own: its later runs carry no key's mark;
+- a ``playbook_id`` in any form but a whole number or a string of digits (7.0, "7.0", true, "+7", " 7",
+  "0_7") is refused as a Playbook that is not there, whatever ``playbook_name`` the call also sends: through
+  the route nobody is asked about it, and on the key's turn nothing is deleted and no timer is set;
+- where the handler's answer would carry an error's own text (a scheduler that refuses the timer, trigger
+  subscriptions that could not be switched off), the key reads a fixed sentence; other callers read it as
+  before.
 """
 from __future__ import annotations
 
@@ -23,9 +29,12 @@ from sqlalchemy import text
 from modules.tools.discovery import playbook_key_fields as fields
 from modules.tools.discovery import playbook_key_writes as key_writes
 from modules.tools.discovery.timer_target import NOT_FOUND
+from tests.helpers_prd299 import call_tool, mint_server_key, route_client, tool_text
 from tests.helpers_prd299_w2_playbooks import (
     WRITE,
     drop_shelf,
+    misspelled_ids,
+    no_redis,
     no_such_playbook,
     playbook_row,
     runs_of,
@@ -34,6 +43,8 @@ from tests.helpers_prd299_w2_playbooks import (
 
 KEY = "sdk:test"
 CRON = "0 9 * * 1-5"
+GRANTS = "SELECT count(*) FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)"
+THE_KEYS_OWN = "Weekly menu"  # the name of the Playbook the key may change
 
 
 @pytest.fixture(scope="module")
@@ -97,6 +108,33 @@ def shelf(new_session, monkeypatch):
     s.close()
     yield {**shelf, "scheduler": scheduler, "new_session": new_session}
     drop_shelf(new_session, shelf)
+
+
+@pytest.fixture
+def keyed(shelf, monkeypatch):
+    """The shelf with a real key holding playbooks:write and the route; no notice goes out for an approval."""
+    monkeypatch.setattr("modules.tools.execution.tool_grants._notify_approval_pending", lambda grant, ws: None)
+    no_redis(monkeypatch)
+    key = mint_server_key(shelf["new_session"], shelf["ws"], WRITE)
+    yield {**shelf, "key": key["key"], "client": route_client(monkeypatch)}
+    s = shelf["new_session"]()
+    s.execute(text("DELETE FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)"), {"w": shelf["ws"]})
+    s.commit()
+    s.close()
+
+
+def _grants(shelf):
+    s = shelf["new_session"]()
+    try:
+        return int(s.execute(text(GRANTS), {"w": shelf["ws"]}).scalar() or 0)
+    finally:
+        s.close()
+
+
+def _over_the_route(keyed, action, params):
+    """(whether the call was refused, the text the key reads)."""
+    reply = call_tool(keyed["client"], keyed["key"], "run_action", {"action": action, "params": params})
+    return reply["isError"], tool_text(reply)
 
 
 def _on_the_keys_turn(shelf, handler_name, params):
@@ -233,3 +271,88 @@ def test_the_person_asked_about_a_keys_delete_is_never_shown_a_playbook_the_key_
         s.close()
     assert found == [] and [target.ident for target in missing] == [shelf["house"]]
     assert [target.name for target in mine] == ["Weekly menu"] and [t.name for t in owners] == ["House menu"]
+
+
+@pytest.mark.parametrize("which", ("house", "elsewhere"))
+def test_a_timer_on_an_id_in_another_form_is_refused_and_nobody_is_asked(keyed, which):
+    """The name is the key's own Playbook's; the id, read as the scheduler's lookup would read it, is not."""
+    for said in misspelled_ids(keyed[which]):
+        params = {"playbook_id": said, "playbook_name": THE_KEYS_OWN, "cron_expression": CRON}
+        assert _over_the_route(keyed, "platform_schedule_playbook", params) == (
+            True, NOT_FOUND.format(said=f"#{said}")), said
+        out = _on_the_keys_turn(keyed, "schedule_playbook", params)  # and after a yes, had one been given
+        assert out == {"success": False, "error": NOT_FOUND.format(said=f"#{said}")}, said
+    assert _grants(keyed) == 0 and keyed["scheduler"].registered == []
+    for name in (which, "menu"):
+        assert playbook_row(keyed["new_session"], keyed[name])["schedule_config"] is None
+
+
+@pytest.mark.parametrize("which", ("house", "elsewhere"))
+def test_a_delete_of_an_id_in_another_form_is_refused_and_nobody_is_asked(keyed, which):
+    before = {name: playbook_row(keyed["new_session"], keyed[name]) for name in (which, "menu")}
+    for said in misspelled_ids(keyed[which]):
+        params = {"playbook_id": said, "playbook_name": THE_KEYS_OWN}
+        said_back = key_writes.NO_PLAYBOOK_NUMBERED.format(said=said)
+        assert _over_the_route(keyed, "platform_delete_playbook", params) == (True, said_back), said
+        assert _on_the_keys_turn(keyed, "delete_playbook", params) == {"success": False, "error": said_back}, said
+    assert _grants(keyed) == 0
+    assert {name: playbook_row(keyed["new_session"], keyed[name]) for name in (which, "menu")} == before
+
+
+def test_a_timer_by_name_alone_goes_on_the_playbook_the_name_finds_and_the_handler_is_given_its_id(shelf):
+    out = _on_the_keys_turn(shelf, "schedule_playbook", {"playbook_name": THE_KEYS_OWN, "cron_expression": CRON,
+                                                         "timezone": "Europe/Lisbon"})
+    assert out["success"] is True and out["playbook_id"] == shelf["menu"], out
+    assert shelf["scheduler"].registered == [(shelf["menu"], False, False)]
+    assert _on_the_keys_turn(shelf, "schedule_playbook", {"playbook_name": "House menu", "cron_expression": CRON}) == {
+        "success": False, "error": NOT_FOUND.format(said="called 'House menu'")}
+    assert playbook_row(shelf["new_session"], shelf["house"])["schedule_config"] is None
+
+
+class _Refusing(_Scheduler):
+    """A scheduler that refuses the timer, with words a key is not to read."""
+
+    def schedule_playbook(self, playbook):
+        raise RuntimeError("scheduler store at 10.0.0.9 refused the job")
+
+
+def test_a_key_reads_a_fixed_sentence_when_the_scheduler_refuses_its_timer(shelf, monkeypatch):
+    monkeypatch.setattr("services.playbook_scheduler.get_playbook_scheduler", _Refusing)
+    params = {"playbook_id": shelf["menu"], "cron_expression": CRON, "timezone": "Europe/Lisbon"}
+    out = _on_the_keys_turn(shelf, "schedule_playbook", params)
+    assert out["success"] is False and out["error"] == key_writes.TIMER_NOT_SET and "10.0.0.9" not in str(out)
+    from modules.tools.discovery import handlers_playbooks
+
+    s = shelf["new_session"]()
+    try:  # off a key's turn the answer is as it was
+        theirs = asyncio.run(handlers_playbooks.schedule_playbook(s, UUID(shelf["ws"]), params))
+    finally:
+        s.rollback()
+        s.close()
+    assert theirs["success"] is False and theirs["error"].startswith(key_writes.SCHEDULING_FAILED)
+    assert "10.0.0.9" in theirs["error"]
+
+
+def _cleanup_refuses(playbook_id, db):
+    raise RuntimeError("trigger store at 10.0.0.9 refused")
+
+
+def test_a_key_reads_a_fixed_sentence_when_its_deletes_trigger_cleanup_fails(shelf, monkeypatch):
+    monkeypatch.setattr("api.workflow_recipes._cleanup_trigger_subscriptions", _cleanup_refuses)
+    out = _on_the_keys_turn(shelf, "delete_playbook", {"playbook_id": shelf["menu"]})
+    assert out["success"] is True and key_writes.TRIGGERS_NOT_CLEANED in out["cleanup"], out
+    assert "10.0.0.9" not in str(out) and playbook_row(shelf["new_session"], shelf["menu"]) is None
+
+
+def test_off_a_keys_turn_a_deletes_trigger_cleanup_note_is_as_it_was(shelf, monkeypatch):
+    from modules.tools.discovery import handlers_playbooks
+
+    monkeypatch.setattr("api.workflow_recipes._cleanup_trigger_subscriptions", _cleanup_refuses)
+    s = shelf["new_session"]()
+    try:
+        out = asyncio.run(handlers_playbooks.delete_playbook(s, UUID(shelf["ws"]), {"playbook_id": shelf["menu"]}))
+    finally:
+        s.rollback()
+        s.close()
+    assert out["success"] is True and key_writes.TRIGGERS_NOT_CLEANED not in out["cleanup"]
+    assert any(note.startswith(key_writes.TRIGGER_CLEANUP_FAILED) and "10.0.0.9" in note for note in out["cleanup"])
