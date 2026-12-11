@@ -174,10 +174,13 @@ def _not_a_keys(db: Any, workspace_id: Any, table: str, ident: int) -> Optional[
 
 
 def _hidden(db: Any, workspace_id: Any, table: str, ident: int) -> bool:
-    """Whether a row that exists names nothing this call may name: a person's follow-up, a room's task, or a
-    document a server key may not read."""
+    """Whether a row that exists names nothing this call may name: a person's follow-up, a room's task, or on a
+    server key's turn (PRD-299 W2) a document the key may not read or a Playbook it may not change."""
+    from core.security.playbook_key_targets import out_of_a_keys_reach
+
     return (_a_follow_up(db, workspace_id, table, ident) or _a_rooms_elsewhere(db, workspace_id, table, ident)
-            or _a_document_the_key_may_not_read(db, workspace_id, table, ident))
+            or _a_document_the_key_may_not_read(db, workspace_id, table, ident)
+            or out_of_a_keys_reach(db, workspace_id, table, ident))
 
 
 def _ticket_called(db: Any, workspace_id: Any, table: str, ident: int) -> Optional[str]:

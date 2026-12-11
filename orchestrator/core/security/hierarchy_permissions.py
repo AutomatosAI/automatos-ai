@@ -54,6 +54,7 @@ from typing import Any, Mapping, Optional, Set, Tuple
 from sqlalchemy import text
 
 from core.security.driving_user import driver_is_workspace_admin, driving_user_id
+from core.security.playbook_key_targets import a_key_changes_its_playbooks
 from core.security.ticket_targets import reads_the_ticket_named
 
 logger = logging.getLogger(__name__)
@@ -143,6 +144,7 @@ class PermissionDecision:
 # ----------------------------------------------------------------- main API
 
 
+@a_key_changes_its_playbooks(TARGET_PLAYBOOK)  # PRD-299 W2: a server key's Playbook change, by its own rule
 @reads_the_ticket_named(TARGET_TASK)  # 7 Oct: an agent's '#0892' / '892' is the ticket the tools change
 def can_actor_modify(
     db,
