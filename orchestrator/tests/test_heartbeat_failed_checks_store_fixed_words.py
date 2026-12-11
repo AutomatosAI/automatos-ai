@@ -86,8 +86,9 @@ def _agent_tick(monkeypatch, *, session_fails=False, outcome=None):
 
 
 @pytest.mark.parametrize("outcome", [RuntimeError(RAW), {"status": "error", "error": RAW}])
-def test_an_agents_failed_run_stores_the_run_failed_sentence(monkeypatch, outcome):
+def test_an_agents_failed_run_stores_the_run_failed_sentence_as_a_failed_run(monkeypatch, outcome):
     result = _agent_tick(monkeypatch, outcome=outcome)
+    assert result["status"] == "error"  # a factory that raised is a failed run too, never a success
     assert result["findings"] == [{"check": "exec_error", "detail": RUN_FAILED}]
     assert RAW not in repr(result)
 
@@ -116,3 +117,13 @@ def test_the_orchestrators_failed_checks_store_their_sentences(monkeypatch, shal
         expected.append({"check": "error", "detail": TICK_STOPPED})
     assert result["findings"] == expected and result["status"] == ("error" if shallow_fails else "success")
     assert stored == [result] and RAW not in repr(result)
+
+
+def test_a_failed_runs_error_message_names_its_exec_error():
+    from datetime import datetime
+
+    from services.heartbeat_history import run_entry
+
+    row = NS(id=1, status="error", findings=[{"check": "exec_error", "detail": RUN_FAILED}], actions_taken=[],
+             tokens_used=0, cost=0, created_at=datetime(2026, 12, 11, 9, 0))
+    assert run_entry(row)["error_message"] == RUN_FAILED

@@ -1108,6 +1108,7 @@ class HeartbeatService:
                         result["tokens_used"] = tokens_of(exec_result)
                     except Exception:
                         logger.exception("[Heartbeat] Agent execution failed for agent=%s", agent_id)
+                        result["status"] = "error"
                         result["findings"].append(failed_check("exec_error"))
             finally:
                 db.close()
