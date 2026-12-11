@@ -499,7 +499,7 @@ def deactivate_skill_source(
         DELETE /api/v1/skills/sources/1?deactivate_skills=true
     """
     try:
-        _assert_admin(ctx)  # a git source serves the whole install: a platform admin's, as its import is
+        _assert_admin(ctx)  # a source of any kind has no workspace: it serves the whole install, so it is a platform admin's
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:
