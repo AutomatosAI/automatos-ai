@@ -9,7 +9,8 @@ those ids do not reach, so on a server key's turn their card is given its names 
   listing the Marketplace owns, not an agent of the workspace, so it is not looked up as one;
 - ``platform_install_skill``: the Marketplace skill, by its stored name and id;
 - ``platform_assign_plugin_to_agent``: the plugin, beside the agent the card already names;
-- ``platform_delete_workspace_skill``: the skill, by its name and id;
+- ``platform_delete_workspace_skill``: the skill, by its name and id, and how many of the workspace's agents
+  hold it (each loses it);
 - ``platform_run_skill_script``: the skill, the script and its arguments.
 
 Each is read the way its key rule reads it (``catalogue_key_lookups``, ``skill_key_writes``), so a card
@@ -36,6 +37,10 @@ DELETE_SKILL = "platform_delete_workspace_skill"
 RUN_SCRIPT = "platform_run_skill_script"
 AGENT_ID, SKILL_ID = "agent_id", "skill_id"
 PLUGIN, LISTING, SKILL, CATALOGUE_SKILL = "plugin", "Marketplace listing", "skill", "Marketplace skill"
+HOLDERS = "holders"
+NO_HOLDER = "no agent holds it"
+ONE_HOLDER = "1 agent holds it and loses it"
+HOLDERS_LOSE_IT = "{count} agents hold it and lose it"
 COULD_NOT_NAME = "What this call acts on could not be read, so nothing was asked or done. Try again."
 SHOWN = 80  # characters of a name, a script or its arguments on the card (subject_targets.NAME_CHARS)
 
@@ -93,13 +98,35 @@ def _install_skill(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any]
 
 
 def _delete_skill(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    """The skill, and how many of the workspace's agents hold it: each loses it when it is deleted."""
     from modules.tools.discovery.skill_key_writes import NOT_FOUND
 
     said = params.get(SKILL_ID)
     skill = lookups.own_skill_named(db, ws, said)
     if skill is None:
         return found, [*missing, _target(SKILL_ID, said, SKILL, why=NOT_FOUND.format(skill_id=said))]
-    return [*found, _target(SKILL_ID, skill.id, SKILL, skill.name)], missing
+    held = _holders(db, ws, skill.id)
+    return [*found, _target(SKILL_ID, skill.id, SKILL, skill.name),
+            _target(HOLDERS, held, "agents", label=_who_loses_it(held))], missing
+
+
+def _holders(db: Any, ws: Any, skill_id: int) -> int:
+    """How many of ``ws``'s agents hold the skill ``skill_id`` (one query)."""
+    from sqlalchemy import func
+
+    from core.models.core import Agent, agent_skills
+
+    held = (db.query(func.count(func.distinct(agent_skills.c.agent_id)))
+            .select_from(agent_skills).join(Agent, Agent.id == agent_skills.c.agent_id)
+            .filter(Agent.workspace_id == ws, agent_skills.c.skill_id == skill_id)
+            .scalar())
+    return int(held or 0)
+
+
+def _who_loses_it(held: int) -> str:
+    if held == 0:
+        return NO_HOLDER
+    return ONE_HOLDER if held == 1 else HOLDERS_LOSE_IT.format(count=held)
 
 
 def _run_script(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:

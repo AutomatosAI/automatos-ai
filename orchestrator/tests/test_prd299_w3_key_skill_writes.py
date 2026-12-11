@@ -8,8 +8,9 @@ Through POST /api/v1/mcp with real keys, the real handlers and the real database
 - platform_update_skill changes a skill the workspace owns, in place; a Marketplace skill is refused (no copy is
   made and no agent is moved), so is one that brings tools, and another workspace's answers as one that is not
   there and is not changed;
-- platform_delete_workspace_skill waits for a person, its card naming the skill, and deletes nothing; another
-  workspace's skill and a Marketplace skill are not found and nobody is asked; granted, it deletes the skill;
+- platform_delete_workspace_skill waits for a person, its card naming the skill and how many of the workspace's
+  agents hold it, and deletes nothing; another workspace's skill and a Marketplace skill are not found and
+  nobody is asked; granted, it deletes the skill;
 - platform_run_skill_script waits for a person, its card naming the skill, the script and its arguments, and
   runs nothing; an interpreter is refused by name, arguments that are not plain words are refused, and so is a
   skill whose scripts the owner has not switched on or one the workspace has not switched on; granted, the
@@ -195,8 +196,21 @@ def test_a_skill_that_brings_tools_or_is_another_workspaces_is_not_changed(kitch
 def test_a_delete_waits_for_a_person_and_its_card_names_the_skill(kitchen):
     own = kitchen.skills["own"]
     reason = _waits(kitchen, DELETE, {"skill_id": own})
-    assert f"'menu-{kitchen.tag}' (skill #{own})" in reason
+    assert f"'menu-{kitchen.tag}' (skill #{own}), no agent holds it" in reason
     assert _skill(kitchen, own) is not None
+
+
+def test_a_deletes_card_says_how_many_of_the_workspaces_agents_lose_the_skill(kitchen):
+    own = kitchen.skills["own"]
+    s = kitchen.new_session()
+    cook = add_agent(s, kitchen.ws, f"Cook {kitchen.tag}")
+    for agent in (kitchen.baker, cook):
+        s.execute(text("INSERT INTO agent_skills (agent_id, skill_id) VALUES (:a, :s)"), {"a": agent, "s": own})
+    s.commit()
+    s.close()
+    reason = _waits(kitchen, DELETE, {"skill_id": own})
+    assert f"'menu-{kitchen.tag}' (skill #{own}), 2 agents hold it and lose it" in reason
+    assert count(kitchen.new_session, HOLDS, a=cook, s=own) == 1  # nothing deleted before a person's yes
 
 
 @pytest.mark.parametrize("which", ["theirs", "market"])
