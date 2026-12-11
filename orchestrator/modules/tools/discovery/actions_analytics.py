@@ -44,7 +44,7 @@ def register_analytics_actions(registry: ActionRegistry) -> None:
             "how many API calls this month?",
             "show LLM usage stats",
         ],
-        misplaced={"days": "use period instead: one of 1h, 24h, 7d, 30d or 90d."},
+        accepts=("days",),  # the older look-back in days, read when no period is named (_usage_window)
     ))
 
     registry.register(ActionDefinition(

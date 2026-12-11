@@ -28,6 +28,7 @@ from sqlalchemy import text
 
 from modules.tools.discovery import playbook_key_fields as fields
 from modules.tools.discovery import playbook_key_writes as key_writes
+from modules.tools.discovery.playbook_delete_cleanup import TRIGGERS_NOT_OFF
 from modules.tools.discovery.timer_target import NOT_FOUND
 from tests.helpers_prd299 import call_tool, mint_server_key, route_client, tool_text
 from tests.helpers_prd299_w2_playbooks import (
@@ -340,11 +341,12 @@ def _cleanup_refuses(playbook_id, db):
 def test_a_key_reads_a_fixed_sentence_when_its_deletes_trigger_cleanup_fails(shelf, monkeypatch):
     monkeypatch.setattr("api.workflow_recipes._cleanup_trigger_subscriptions", _cleanup_refuses)
     out = _on_the_keys_turn(shelf, "delete_playbook", {"playbook_id": shelf["menu"]})
-    assert out["success"] is True and key_writes.TRIGGERS_NOT_CLEANED in out["cleanup"], out
+    assert out["success"] is True and TRIGGERS_NOT_OFF in out["cleanup"], out
     assert "10.0.0.9" not in str(out) and playbook_row(shelf["new_session"], shelf["menu"]) is None
 
 
-def test_off_a_keys_turn_a_deletes_trigger_cleanup_note_is_as_it_was(shelf, monkeypatch):
+def test_off_a_keys_turn_a_deletes_trigger_cleanup_note_is_the_same_fixed_sentence(shelf, monkeypatch):
+    """The note is the delete's own fixed sentence for every caller (``playbook_delete_cleanup``)."""
     from modules.tools.discovery import handlers_playbooks
 
     monkeypatch.setattr("api.workflow_recipes._cleanup_trigger_subscriptions", _cleanup_refuses)
@@ -354,5 +356,5 @@ def test_off_a_keys_turn_a_deletes_trigger_cleanup_note_is_as_it_was(shelf, monk
     finally:
         s.rollback()
         s.close()
-    assert out["success"] is True and key_writes.TRIGGERS_NOT_CLEANED not in out["cleanup"]
-    assert any(note.startswith(key_writes.TRIGGER_CLEANUP_FAILED) and "10.0.0.9" in note for note in out["cleanup"])
+    assert out["success"] is True and TRIGGERS_NOT_OFF in out["cleanup"]
+    assert "10.0.0.9" not in str(out)

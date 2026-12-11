@@ -4,16 +4,17 @@ The read lists the workspace's channel connections, each with its platform, stat
 default agent's id. A connection's ``last_error`` is the stored text of its last check's failure, as the
 channel's driver or the platform it talks to raised it, with credentials taken out
 (``channels.facts.clean_error``); it still names the hosts it reached and the reason they gave. On a server
-key's turn a row with a stored ``last_error`` gives ``LAST_CHECK_FAILED`` in its place, and when the read
-itself fails a key reads ``CHANNELS_UNAVAILABLE`` (the handler logs the detail), as the Shopify sync's status
-reads to a key (``shopify_key_view``). The default agent's id stays: an id names no agent.
+key's turn a row with a stored ``last_error`` gives ``LAST_CHECK_FAILED`` in its place, as the Shopify sync's
+status reads to a key (``shopify_key_view``). A read that itself fails answers every caller the handler's one
+fixed sentence (``handlers_channels.CHANNELS_NOT_READ``; the detail is in the log). The default agent's id
+stays: an id names no agent.
 
 The answer's ``today_by_source`` counts the workspace's routing decisions since midnight UTC by source. On a
 server key's turn it keeps only the sources a channel connection can be (``MESSAGING_SOURCES``): the chat's
 own (``chatbot``, people's and visitors' chats), ``api``, ``workflow``, ``webhook`` and ``jira_trigger`` count
 what ``channels:read`` does not read, so they are left out, not summed into another.
 
-Any other turn reads the rows, and a failure, exactly as before. Pure: new dicts, built from the answer given.
+Any other turn reads the rows exactly as before. Pure: new dicts, built from the answer given.
 """
 from __future__ import annotations
 
@@ -28,9 +29,8 @@ TODAY_BY_SOURCE = "today_by_source"
 MESSAGING_SOURCES = frozenset({"slack", "whatsapp", "telegram", "discord", "teams", "google_chat", "signal",
                                "imessage", "irc", "matrix", "line"})
 LAST_ERROR = "last_error"
-SUCCESS, ERROR = "success", "error"
+SUCCESS = "success"
 LAST_CHECK_FAILED = "The channel's last check failed. Its reason is not given to a server key."
-CHANNELS_UNAVAILABLE = "The workspace's channels could not be read."
 
 
 def _on_a_keys_turn() -> bool:
@@ -57,10 +57,10 @@ def today_as_a_key_reads(counts: Any) -> Optional[Dict[str, Any]]:
 
 
 def answer_as_a_key_reads(answer: Dict[str, Any]) -> Dict[str, Any]:
-    """``platform_list_channels``' answer as a key reads it: a failure as ``CHANNELS_UNAVAILABLE``, each row as
-    ``row_as_a_key_reads`` gives it, today's counts as ``today_as_a_key_reads`` gives them."""
+    """``platform_list_channels``' answer as a key reads it: each row as ``row_as_a_key_reads`` gives it,
+    today's counts as ``today_as_a_key_reads`` gives them; a failure (the handler's fixed sentence) as it is."""
     if not answer.get(SUCCESS):
-        return {**answer, ERROR: CHANNELS_UNAVAILABLE}
+        return answer
     today = {TODAY_BY_SOURCE: today_as_a_key_reads(answer[TODAY_BY_SOURCE])} if TODAY_BY_SOURCE in answer else {}
     rows = answer.get(CHANNELS)
     if not isinstance(rows, list):
@@ -80,5 +80,5 @@ def channels_as_seen(handler: Handler) -> Handler:
     return wrapped
 
 
-__all__ = ["CHANNELS_UNAVAILABLE", "LAST_CHECK_FAILED", "MESSAGING_SOURCES", "answer_as_a_key_reads",
+__all__ = ["LAST_CHECK_FAILED", "MESSAGING_SOURCES", "answer_as_a_key_reads",
            "channels_as_seen", "row_as_a_key_reads", "today_as_a_key_reads"]

@@ -40,6 +40,7 @@ from modules.tools.discovery.mission_key_writes import (
     STEP_WAITS,
     WAITS_AGAIN,
 )
+from modules.tools.discovery.plan_edits import NOTHING_TO_CHANGE
 from services.mission_key_record import KEYS_MISSION_MEMORY, PLAN_BY_A_KEY, STARTED_BY
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_text
 from tests.helpers_prd299_w2_missions import (
@@ -266,16 +267,18 @@ def test_a_step_edit_holding_any_other_key_is_refused_and_changes_nothing(desk, 
     assert steps_of(desk["new_session"], run) == [("Draft the offer", "pending"), ("Agree the salary", "pending")]
 
 
-def test_any_change_the_handler_makes_to_a_step_makes_the_plan_the_keys(desk):
-    """A title sent empty is no field the edit names, yet the coordinator writes it: read from the plan before
-    and after the handler, it is a change, and the plan waits for a person."""
+def test_an_edit_that_changes_no_field_is_refused_and_the_plan_stays_as_it_was(desk):
+    """A title sent empty is no field of a step: the edit is refused before the handler runs (``plan_edits``),
+    so no step is written, the plan is not the key's and its countdown stays."""
     run = _seed(desk, "awaiting_approval", PENDING_TWO, config=dict(COUNTDOWN))
+    before = steps_of(desk["new_session"], run)
     edit = {"task_id": step_ids(desk["new_session"], run)[1], "title": ""}
-    said = _done(desk, "platform_update_mission_plan", run, task_edits=[edit])
+    reply = _call(desk, "platform_update_mission_plan", run, task_edits=[edit])
+    assert reply["isError"] is True and NOTHING_TO_CHANGE in tool_text(reply)
     mission = mission_row(desk["new_session"], run)
-    assert steps_of(desk["new_session"], run)[1][0] == ""
-    assert mission.state == "awaiting_approval" and WAITS_AGAIN.strip() in said
-    assert mission.config[PLAN_BY_A_KEY]["change"] == "plan_updated" and set(COUNTDOWN).isdisjoint(mission.config)
+    assert steps_of(desk["new_session"], run) == before
+    assert mission.state == "awaiting_approval" and PLAN_BY_A_KEY not in mission.config
+    assert {key: mission.config.get(key) for key in COUNTDOWN} == COUNTDOWN
 
 
 @pytest.mark.parametrize("name", ["platform_update_mission_plan", "platform_replan_mission"])

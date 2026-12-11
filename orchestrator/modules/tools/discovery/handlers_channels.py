@@ -49,15 +49,16 @@ def _row_dict(r, effective_status: str) -> Dict[str, Any]:
 
 def _today_counts(db: Session, workspace_id: UUID) -> Optional[Dict[str, int]]:
     """Today's message counts by source (``services.channel_stats``); None when they cannot be read (logged),
-    so the channel list still answers and the gap reads as unknown, never as no messages. The failed read is
-    rolled back, so the session it came on still serves whatever uses it next."""
+    so the channel list still answers and the gap reads as unknown, never as no messages. The read runs inside
+    a savepoint: a statement that fails ends there, so the session still serves whatever uses it next and the
+    turn's own unsaved work stays."""
     from services.channel_stats import messages_today_by_source
 
     try:
-        return messages_today_by_source(db, workspace_id)
+        with db.begin_nested():
+            return messages_today_by_source(db, workspace_id)
     except Exception:  # noqa: BLE001 — logged; the counts read as unknown (None)
         logger.exception("[channels] today's message counts could not be read for workspace %s", workspace_id)
-        db.rollback()  # the list's own rows are already read; a failed statement would stop the next one
         return None
 
 
