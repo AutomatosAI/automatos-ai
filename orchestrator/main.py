@@ -17,7 +17,6 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, Depends, Q
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from core.auth.hybrid import get_request_context_hybrid
 from core.auth.super_admin import require_super_admin
 import uvicorn
 import time
@@ -1265,13 +1264,13 @@ from core.auth.server_key_ip_limit import exempt_server_key_routes  # noqa: E402
 exempt_server_key_routes(limiter, app.routes)
 
 
-# Exports directory served through authenticated endpoint instead of open StaticFiles mount.
+# Exports directory served to a platform admin only, through this endpoint instead of an open StaticFiles mount.
 # See api/exports.py (or serve via pre-signed URLs in production).
 from fastapi.responses import FileResponse
 
 @app.get("/exports/{file_path:path}", tags=["Exports"])
-async def serve_export(file_path: str, ctx = Depends(get_request_context_hybrid)):
-    """Serve exported files (charts, etc.) with authentication."""
+async def serve_export(file_path: str, ctx = Depends(require_super_admin)):
+    """Serve exported files (charts, etc.) to a platform admin: the folder is the install's, not a workspace's."""
     from pathlib import Path as _Path
     safe_base = _Path("exports").resolve()
     requested = (safe_base / file_path).resolve()

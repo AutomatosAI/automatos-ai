@@ -27,6 +27,7 @@ import binascii
 import logging
 import os
 from dataclasses import dataclass, field
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -67,12 +68,15 @@ class RenderedDocx:
     unresolved: List[str] = field(default_factory=list)
 
 
-def _safe_local_image(src: str) -> Optional[BytesIO]:
-    """Read a local/upload image, confined under the workspace document-storage root.
+def _safe_local_image(src: str, workspace_id: Optional[Any] = None) -> Optional[BytesIO]:
+    """Read a local/upload image (a path under the document-storage root, as stored:
+    ``<workspace_id>/…``) only from the rendering workspace's own folder of that root;
+    with no workspace, nothing is read.
 
-    Rejects path traversal (``../``, absolute paths escaping the root) and non-image
-    extensions, so a template can't coerce an arbitrary-file read (e.g. ``/etc/passwd``)."""
-    if os.path.splitext(src)[1].lower() not in _IMAGE_EXTS:
+    Rejects path traversal (``../``, absolute paths escaping the folder), another
+    workspace's files and non-image extensions, so a template can't coerce an
+    arbitrary-file read (e.g. ``/etc/passwd``)."""
+    if workspace_id is None or os.path.splitext(src)[1].lower() not in _IMAGE_EXTS:
         return None
     try:
         from config import config
@@ -81,8 +85,8 @@ def _safe_local_image(src: str) -> Optional[BytesIO]:
     except Exception:  # noqa: BLE001 — config unavailable
         return None
     candidate = (root / src.lstrip("/\\")).resolve()
-    if root != candidate and root not in candidate.parents:
-        logger.warning("[DocxRender] refusing image path outside storage root: %r", src)
+    if (root / str(workspace_id)).resolve() not in candidate.parents:
+        logger.warning("[DocxRender] refusing image path outside the workspace's folder: %r", src)
         return None
     try:
         with open(candidate, "rb") as fh:
@@ -107,12 +111,12 @@ def _inline_image_bytes(src: str) -> Optional[BytesIO]:
         return None
 
 
-def _safe_image_bytes(src: str) -> Optional[BytesIO]:
+def _safe_image_bytes(src: str, workspace_id: Optional[Any] = None) -> Optional[BytesIO]:
     """Best-effort, SSRF-guarded image fetch for DOCX embedding.
 
     ``data:`` URIs (the inlined brand logo, PRD-242 S3) are decoded in-process;
-    local/upload paths are read only from within the document-storage root
-    (:func:`_safe_local_image`); http(s) URLs are fetched from the public address that
+    local/upload paths are read only from the rendering workspace's own folder of the
+    document store (:func:`_safe_local_image`); http(s) URLs are fetched from the public address that
     was checked, each redirect hop checked again (F375, ``pinned_fetch``). Any failure
     returns ``None`` (the caller falls back to alt text)."""
     if not src:
@@ -120,7 +124,7 @@ def _safe_image_bytes(src: str) -> Optional[BytesIO]:
     if src.startswith("data:"):
         return _inline_image_bytes(src)
     if not src.startswith(("http://", "https://")):
-        return _safe_local_image(src)
+        return _safe_local_image(src, workspace_id)
     from modules.documents.pinned_fetch import FetchRefused, fetch_public
 
     try:
@@ -265,14 +269,14 @@ def _add_table(doc, block, values, unresolved, font, kit=None) -> None:
         style_table(table, kit or {}, header=header)
 
 
-def _add_image(doc, block, brand_kit, unresolved) -> None:
+def _add_image(doc, block, brand_kit, unresolved, workspace_id=None) -> None:
     from docx.shared import Mm
 
     src = (brand_kit or {}).get("logo_url", "") if block.source == "brand_logo" else (block.src or "")
     if block.source == "brand_logo" and not src:
         unresolved.append("brand.logo_url")
         return
-    stream = _safe_image_bytes(src)
+    stream = _safe_image_bytes(src, workspace_id)
     if stream is None:
         doc.add_paragraph(block.alt or "")
         return
@@ -284,7 +288,7 @@ def _add_image(doc, block, brand_kit, unresolved) -> None:
         doc.add_paragraph(block.alt or "")
 
 
-def _add_section(doc, block, values, brand_kit, unresolved, *, font, data=None) -> None:
+def _add_section(doc, block, values, brand_kit, unresolved, *, font, data=None, workspace_id=None) -> None:
     """A titled group; F356: left out when it has nothing to print, kept on one page
     when it is the Agreement's sign-off."""
     if block_is_blank(block, values, data):
@@ -293,7 +297,7 @@ def _add_section(doc, block, values, brand_kit, unresolved, *, font, data=None) 
     if block.title:
         doc.add_heading(block.title, level=2)
     for child in block.children:
-        _add_block(doc, child, values, brand_kit, unresolved, font=font, data=data)
+        _add_block(doc, child, values, brand_kit, unresolved, font=font, data=data, workspace_id=workspace_id)
     if block.id in KEEP_TOGETHER_IDS:
         keep_together(doc, start)
 
@@ -312,7 +316,7 @@ def _add_text_block(doc, block, values, unresolved, font) -> None:
             doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.RIGHT
 
 
-def _add_block(doc, block, values, brand_kit, unresolved, *, font, data=None):
+def _add_block(doc, block, values, brand_kit, unresolved, *, font, data=None, workspace_id=None):
     kind = block.type
     if kind == "heading":
         return _add_heading(doc, block, values, unresolved)
@@ -321,15 +325,15 @@ def _add_block(doc, block, values, brand_kit, unresolved, *, font, data=None):
     if kind == "table":
         return _add_table(doc, block, values, unresolved, font, brand_kit)
     if kind == "image":
-        return _add_image(doc, block, brand_kit, unresolved)
+        return _add_image(doc, block, brand_kit, unresolved, workspace_id)
     if kind == "data_table":
         return _add_data_table(doc, block, data, unresolved, font, brand_kit)
     if kind == "page_break":
         return doc.add_page_break()
     if kind == "section":
-        return _add_section(doc, block, values, brand_kit, unresolved, font=font, data=data)
+        return _add_section(doc, block, values, brand_kit, unresolved, font=font, data=data, workspace_id=workspace_id)
     if kind == "brand":  # PRD-255 US-009: a part of the brand board, drawn from the kit
-        return add_brand_part(doc, block, brand_kit, font, _safe_image_bytes)
+        return add_brand_part(doc, block, brand_kit, font, partial(_safe_image_bytes, workspace_id=workspace_id))
     return None
 
 
@@ -350,13 +354,13 @@ def _document_title(blocks, values: Dict[str, str]) -> str:
     return ""
 
 
-def _letterhead_logo(logo, kit: Dict, unresolved: List[str]):
+def _letterhead_logo(logo, kit: Dict, unresolved: List[str], workspace_id=None):
     """Writes the letterhead's logo into a header cell, ``logo_rules.letterhead_mm`` high (PRD-255)."""
     def write(cell) -> None:
         from docx.shared import Mm
 
         src = (kit or {}).get("logo_url", "") if logo is not None else ""
-        stream = _safe_image_bytes(src) if src else None
+        stream = _safe_image_bytes(src, workspace_id) if src else None
         if logo is not None and not src:
             unresolved.append("brand.logo_url")
         if stream is None:
@@ -388,10 +392,12 @@ def _letterhead_company(blocks, values: Dict[str, str], kit: Dict, unresolved: L
 
 
 def render_document_docx(
-    doc_model: BlockDocument, values: Dict[str, str], brand_kit: Dict, data: Optional[Dict[str, Any]] = None
+    doc_model: BlockDocument, values: Dict[str, str], brand_kit: Dict, data: Optional[Dict[str, Any]] = None,
+    workspace_id: Optional[Any] = None,
 ) -> RenderedDocx:
     """Render a block document to a python-docx Document + unresolved-path list.
-    ``data`` is the raw per-generation object read by ``data_table`` blocks."""
+    ``data`` is the raw per-generation object read by ``data_table`` blocks; a local
+    image is read only from ``workspace_id``'s own folder of the document store."""
     from docx import Document
 
     document = Document()
@@ -405,10 +411,10 @@ def render_document_docx(
     unresolved: List[str] = []
     head, rest = split_letterhead(doc_model.blocks)
     if head:  # F356: the letterhead is the first page's header
-        logo = _letterhead_logo(logo_of(head), bk, unresolved)
+        logo = _letterhead_logo(logo_of(head), bk, unresolved, workspace_id)
         add_letterhead(document, bk, logo, _letterhead_company(company_of(head), values, bk, unresolved, font_stack))
     for block in rest:
-        _add_block(document, block, values, bk, unresolved, font=font_stack, data=data)
+        _add_block(document, block, values, bk, unresolved, font=font_stack, data=data, workspace_id=workspace_id)
     add_footer(document, bk, footer_name(bk), _document_title(doc_model.blocks, values))
 
     seen: Dict[str, None] = {}

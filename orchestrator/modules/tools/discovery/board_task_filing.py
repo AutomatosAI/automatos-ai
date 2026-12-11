@@ -11,17 +11,43 @@ where the tests that quiet them reach them; the auto-approval is handed the boar
 """
 from __future__ import annotations
 
+import functools
 import logging
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
+
 __all__ = [
-    "assign_lane_supervision", "auto_approve_on_create", "new_chat_ticket", "planning_data_of",
-    "review_mode_or_refusal", "tell_the_owner_if_it_waits",
+    "assign_lane_supervision", "auto_approve_on_create", "files_under_its_own_ticket", "new_chat_ticket",
+    "planning_data_of", "review_mode_or_refusal", "tell_the_owner_if_it_waits",
 ]
+
+
+def files_under_its_own_ticket(handler: Handler) -> Handler:
+    """``handler`` (platform_create_task) with its ``parent_task_id`` checked first, as the board's
+    create checks it (``api.board_task_create.parent_ticket_id``): a whole number naming a ticket of
+    this workspace, or none. Anything else is refused in plain words before anything is filed; a
+    ticket of another workspace is refused as one that does not exist. Runs after a ticket's number
+    is read as its id (``services.ticket_refs.by_ticket_number``)."""
+    @functools.wraps(handler)
+    async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        raw = (params or {}).get("parent_task_id")
+        if raw is None or raw == "":  # none given ('' is none, as the ticket refs read it)
+            return await handler(db, workspace_id, params if raw is None else {**params, "parent_task_id": None})
+        from fastapi import HTTPException
+
+        from api.board_task_create import parent_ticket_id
+
+        try:
+            parent_id = parent_ticket_id(db, workspace_id, raw)
+        except HTTPException as refused:
+            return {"success": False, "error": refused.detail}
+        return await handler(db, workspace_id, {**params, "parent_task_id": parent_id})
+    return wrapped
 
 
 def review_mode_or_refusal(params: Dict[str, Any]) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:

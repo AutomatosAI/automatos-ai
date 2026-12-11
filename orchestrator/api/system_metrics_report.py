@@ -31,6 +31,35 @@ EMPTY_LEARNING = {
     "knowledge_growth": 0, "memory_consolidations": 0, "avg_improvement": 0.0,
 }
 
+# The keys of the host's sections and of the history's summary, for an answer that carries no figure.
+HOST_KEYS = {
+    "cpu": ("count", "usage_percent", "average_usage"),
+    "memory": ("total", "available", "used", "percent"),
+    "swap": ("total", "used", "percent"),
+    "disk": ("total", "used", "free", "percent", "usage_percent", "read_bytes", "write_bytes"),
+    "network": ("bytes_sent", "bytes_recv", "packets_sent", "packets_recv"),
+}
+HISTORY_SERIES = (*HISTORY_METRICS, "api_calls", "response_time")
+AGGREGATED_KEYS = ("cpu_average", "memory_average", "disk_average", "api_calls_total", "response_time_average")
+
+
+def report_without_figures(time_range: str | None) -> Dict[str, Any]:
+    """The answer's keys with no figure in them, for a caller who is not a system admin.
+
+    The host's readings, the analytics sections and the history all count the whole install, so each
+    section keeps its keys with every value None, and each history series (``time_range`` set) is empty.
+    Nothing here reads the host or the database.
+    """
+    report = {
+        "timestamp": datetime.now().isoformat(),
+        **{section: dict.fromkeys(keys) for section, keys in HOST_KEYS.items()},
+        "context_optimization": dict.fromkeys(EMPTY_CONTEXT),
+        "learning": dict.fromkeys(EMPTY_LEARNING),
+    }
+    if not time_range:
+        return report
+    return {**report, **{series: [] for series in HISTORY_SERIES}, "aggregated": dict.fromkeys(AGGREGATED_KEYS)}
+
 
 async def analytics_sections(db: Session) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """(context_optimization, learning) from the analytics engine; zeros when it fails."""
@@ -144,4 +173,4 @@ def history(db: Session, time_range: str, snapshot: Dict[str, Any]) -> Dict[str,
     }
 
 
-__all__ = ["analytics_sections", "history", "host_snapshot"]
+__all__ = ["analytics_sections", "history", "host_snapshot", "report_without_figures"]

@@ -338,10 +338,13 @@ def record_template_usage(
 
 
 @router.get("/categories/list")
-def list_template_categories(db: Session = Depends(get_db)):
-    """Get list of all unique tags used across templates"""
+def list_template_categories(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db)
+):
+    """Get list of all unique tags used across the workspace's templates"""
     try:
-        templates = db.query(WorkflowTemplate.tags).filter(
+        templates = db.query(WorkflowTemplate.tags).filter(WorkflowTemplate.workspace_id == ctx.workspace_id).filter(
             WorkflowTemplate.is_public == True
         ).all()
 

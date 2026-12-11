@@ -26,10 +26,11 @@ import logging
 from config import config as app_config
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
+from core.auth.roles import caller_is_admin
 from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from api.system_health_checks import component_health, host_metrics, overall_status
-from api.system_metrics_report import analytics_sections, history, host_snapshot
+from api.system_metrics_report import analytics_sections, history, host_snapshot, report_without_figures
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/system", tags=["system"])
@@ -413,12 +414,17 @@ async def get_system_metrics(
       (falls back to the current snapshot when no rows were recorded yet)
 
     Metrics reported: CPU, Memory, Disk, Network. Built in ``api.system_metrics_report``.
+    They count the whole install, so they are a system admin's (the check the config writers'
+    ``require_system_admin`` makes); every other caller gets the same keys with no figures.
 
     #1100: this GET never writes to the database and never blocks the event
     loop — the CPU reading uses ``psutil.cpu_percent(interval=None)``. The
     historical ``system_metrics`` rows are left for a background collector to
     fill in; nothing writes them from a request handler anymore.
     """
+    user = getattr(ctx, "user", None)
+    if user is None or not caller_is_admin(user):
+        return report_without_figures(timeRange)
     try:
         # #1100: interval=None is non-blocking — the use since the previous
         # call. interval=1 slept a full second on the event loop on every poll.

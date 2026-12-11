@@ -123,12 +123,50 @@ async def publish_blog_post(db: Session, workspace_id: UUID, params: Dict[str, A
     }
 
 
+PUBLISHED = "published"
+DEFAULT_LIST_LIMIT = 10
+MAX_LIST_LIMIT = 50
+MIN_LIST_LIMIT = 1
+LIMIT_REFUSED = "limit must be a whole number"
+POST_ID_REFUSED = "post_id must be a UUID"
+POST_NOT_FOUND = "Post not found"
+
+
+def _list_limit(raw: Any) -> Optional[int]:
+    """The page size a list call asks for, at most ``MAX_LIST_LIMIT``; None when
+    ``raw`` is not a whole number (a number, or text that reads as one) of at
+    least ``MIN_LIST_LIMIT``."""
+    if raw is None:
+        return DEFAULT_LIST_LIMIT
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None
+    try:
+        value = float(raw)
+    except (ValueError, OverflowError):
+        return None
+    if not value.is_integer() or value < MIN_LIST_LIMIT:
+        return None
+    return min(int(value), MAX_LIST_LIMIT)
+
+
+def _post_uuid(raw: Any) -> Optional[UUID]:
+    """``raw`` as a post id, or None when it is not a UUID."""
+    try:
+        return UUID(str(raw))
+    except ValueError:
+        return None
+
+
 async def list_blog_posts(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List blog posts in the workspace."""
+    """List blog posts in the workspace. A website visitor's turn lists published
+    posts only, whatever status the call names."""
+    from core.security.surface import widget_turn
     from core.services.blog_service import BlogService
 
-    status = params.get("status", "published")
-    limit = min(params.get("limit", 10), 50)
+    status = PUBLISHED if widget_turn() else params.get("status", PUBLISHED)
+    limit = _list_limit(params.get("limit"))
+    if limit is None:
+        return {"success": False, "error": LIMIT_REFUSED}
     category = params.get("category")
 
     svc = BlogService(db, workspace_id)
@@ -161,22 +199,24 @@ async def list_blog_posts(db: Session, workspace_id: UUID, params: Dict[str, Any
 
 
 async def get_blog_post(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Get full blog post content by ID or slug."""
+    """Get full blog post content by ID or slug. On a website visitor's turn a
+    post that is not published answers exactly as one that does not exist."""
+    from core.security.surface import widget_turn
     from core.services.blog_service import BlogService
 
     post_id = params.get("post_id")
     slug = params.get("slug")
     if not post_id and not slug:
         return {"success": False, "error": "post_id or slug is required"}
+    post_uuid = _post_uuid(post_id) if post_id else None
+    if post_id and post_uuid is None:
+        return {"success": False, "error": POST_ID_REFUSED}
 
     svc = BlogService(db, workspace_id)
-    if post_id:
-        post = svc.get_post(UUID(post_id))
-    else:
-        post = svc.get_post_by_slug(slug)
+    post = svc.get_post(post_uuid) if post_uuid else svc.get_post_by_slug(slug)
 
-    if not post:
-        return {"success": False, "error": "Post not found"}
+    if not post or (widget_turn() and post.status != PUBLISHED):
+        return {"success": False, "error": POST_NOT_FOUND}
 
     content = await svc.get_content(post)
 

@@ -52,6 +52,7 @@ from modules.rag.owner_passages import owners_passages_kept
 from modules.rag.whole_documents import short_documents_whole
 from modules.rag.room_documents import keeps_a_rooms_documents
 from modules.rag.chunk_hydration import expansion_plans, fetch_chunk_texts
+from modules.rag.document_figures import documents_by_file_type, documents_per_hour, recent_query_rows
 from modules.rag.config import CONTEXT_TOKEN_BUDGET, RAG_SETTINGS_CATEGORY
 
 
@@ -1473,112 +1474,35 @@ class RAGService:
                 'last_query_time': None
             }
     
-    def get_performance_data(self, db, time_range: str = "24h") -> List[Dict]:
-        """Get performance data for charts"""
+    def get_performance_data(self, db, time_range: str = "24h", workspace_id=None) -> List[Dict]:
+        """Documents processed per hour, for one workspace (None: every workspace)."""
+        return documents_per_hour(db, time_range, workspace_id)
+
+    def get_context_sources(self, db, workspace_id=None) -> List[Dict]:
+        """Completed documents by file type, for one workspace (None: every workspace)."""
+        return documents_by_file_type(db, workspace_id)
+
+    def get_recent_queries(self, db, limit: int = 10, *, workspace_id) -> List[Dict]:
+        """One workspace's recent RAG queries, newest first (read from ``document_usage``).
+
+        An unreadable table gives an empty list; the detail goes to the log.
+        """
+        from sqlalchemy import text
+
         try:
-            from sqlalchemy import text
-            from datetime import datetime, timedelta
-            
-            # Parse time range
-            hours = 24
-            if time_range == "7d":
-                hours = 168
-            elif time_range == "30d":
-                hours = 720
-            
-            cutoff = datetime.utcnow() - timedelta(hours=hours)
-            
-            result = db.execute(text("""
-                SELECT 
-                    DATE_TRUNC('hour', processed_date) as time_bucket,
-                    COUNT(*) as queries,
-                    AVG(chunk_count) as avg_chunks
-                FROM documents
-                WHERE processed_date >= :cutoff
-                GROUP BY DATE_TRUNC('hour', processed_date)
-                ORDER BY time_bucket
-            """), {"cutoff": cutoff}).fetchall()
-            
-            return [
-                {
-                    "time": row.time_bucket.isoformat() if row.time_bucket else None,
-                    "queries": row.queries or 0,
-                    "avgChunks": float(row.avg_chunks or 0)
-                }
-                for row in result
-            ]
-            
-        except Exception as e:
-            logger.error(f"Error getting performance data: {e}")
-            return []
-    
-    def get_context_sources(self, db) -> List[Dict]:
-        """Get context sources distribution"""
-        try:
-            from sqlalchemy import text
-            
-            result = db.execute(text("""
-                SELECT 
-                    file_type,
-                    COUNT(*) as count,
-                    SUM(chunk_count) as total_chunks
-                FROM documents
-                WHERE status = 'completed'
-                GROUP BY file_type
-                ORDER BY count DESC
-            """)).fetchall()
-            
-            return [
-                {
-                    "source": row.file_type or "unknown",
-                    "count": row.count or 0,
-                    "chunks": row.total_chunks or 0
-                }
-                for row in result
-            ]
-            
-        except Exception as e:
-            logger.error(f"Error getting context sources: {e}")
-            return []
-    
-    def get_recent_queries(self, db, limit: int = 10) -> List[Dict]:
-        """Get recent RAG queries from document_usage table"""
-        try:
-            from sqlalchemy import text
-            
-            # RAG queries are tracked in document_usage with event_type='rag_query'
-            result = db.execute(text("""
-                SELECT 
-                    id,
-                    query,
-                    results_count,
-                    execution_time_ms,
-                    metadata,
-                    timestamp
+            rows = db.execute(text("""
+                SELECT id, query, results_count, execution_time_ms, metadata, timestamp
                 FROM document_usage
                 WHERE event_type = 'rag_query' AND query IS NOT NULL
                     AND metadata->>'workspace_id' = :workspace_id
                 ORDER BY timestamp DESC
                 LIMIT :limit
-            """), {"limit": limit, "workspace_id": self._workspace_id}).fetchall()
-            
-            return [
-                {
-                    "id": row.id,
-                    "query": row.query,
-                    "type": "rag_query",
-                    "resultsCount": row.results_count or 0,
-                    "responseTime": row.execution_time_ms or 0,
-                    "metadata": row.metadata or {},
-                    "timestamp": row.timestamp.isoformat() if row.timestamp else None
-                }
-                for row in result
-            ]
-            
-        except Exception as e:
-            logger.error(f"Error getting recent queries: {e}")
+            """), {"limit": limit, "workspace_id": str(workspace_id)}).fetchall()
+        except Exception:  # noqa: BLE001 — the list shows nothing rather than failing the page
+            logger.exception("Error getting recent queries")
             return []
-    
+        return recent_query_rows(rows)
+
     async def get_context_patterns(self, db) -> List[Dict]:
         """Get RAG configurations as patterns"""
         try:

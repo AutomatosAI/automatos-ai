@@ -68,10 +68,10 @@ class RoutingCache:
         try:
             raw = redis_conn.get(key)
             if raw is None:
-                self._incr_stat("misses")
+                self._incr_stat(workspace_id, "misses")
                 return None
 
-            self._incr_stat("hits")
+            self._incr_stat(workspace_id, "hits")
             decision = RoutingDecision.model_validate_json(raw)
             decision.cached = True
             return decision
@@ -169,22 +169,22 @@ class RoutingCache:
             logger.warning(f"Routing cache clear failed: {e}")
             return 0
 
-    def stats(self) -> Dict:
-        """Return cache statistics: size, hits, misses, hit_rate, top_routes."""
+    def stats(self, workspace_id: UUID) -> Dict:
+        """Return one workspace's cache statistics: size, hits, misses, hit_rate, top_routes."""
         redis_conn = self._get_redis()
         if redis_conn is None:
             return {"size": 0, "hits": 0, "misses": 0, "hit_rate": 0.0, "top_routes": []}
 
         try:
-            hits = self._get_stat("hits")
-            misses = self._get_stat("misses")
+            hits = self._get_stat(workspace_id, "hits")
+            misses = self._get_stat(workspace_id, "misses")
             total = hits + misses
             hit_rate = round(hits / total, 4) if total > 0 else 0.0
 
             # Count cached decisions and group by agent_id for top routes
             route_counts: Dict[Optional[int], int] = {}
             size = 0
-            for key in redis_conn.scan_iter(f"{_PREFIX_DECISION}*"):
+            for key in redis_conn.scan_iter(f"{_PREFIX_DECISION}{workspace_id}:*"):
                 size += 1
                 raw = redis_conn.get(key)
                 if raw:
@@ -238,23 +238,23 @@ class RoutingCache:
         except Exception:
             return None
 
-    def _incr_stat(self, name: str) -> None:
-        """Increment a routing stats counter in Redis."""
+    def _incr_stat(self, workspace_id: UUID, name: str) -> None:
+        """Increment one workspace's routing stats counter in Redis."""
         redis_conn = self._get_redis()
         if redis_conn is None:
             return
         try:
-            redis_conn.incr(f"{_PREFIX_STATS}{name}")
+            redis_conn.incr(f"{_PREFIX_STATS}{workspace_id}:{name}")
         except Exception:
             pass  # Stats are non-critical
 
-    def _get_stat(self, name: str) -> int:
-        """Read a routing stats counter from Redis."""
+    def _get_stat(self, workspace_id: UUID, name: str) -> int:
+        """Read one workspace's routing stats counter from Redis."""
         redis_conn = self._get_redis()
         if redis_conn is None:
             return 0
         try:
-            val = redis_conn.get(f"{_PREFIX_STATS}{name}")
+            val = redis_conn.get(f"{_PREFIX_STATS}{workspace_id}:{name}")
             return int(val) if val else 0
         except Exception:
             return 0

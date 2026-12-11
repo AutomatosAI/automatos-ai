@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from core.security.git_sanitizer import validate_git_url, validate_branch
+from modules.codegraph.project_checks import architecture_files, check_repository, public_source_url
 from dataclasses import dataclass
 import time
 
@@ -143,6 +144,7 @@ class CodeGraphService:
             Indexing results with statistics
         """
         start_time = time.time()
+        check_repository(github_url, branch)  # before anything is stored
 
         # PRD-165 S4 (Q36): default to the resolved GitHub token — a GitHub App
         # installation token when the App is configured, else the PAT.
@@ -151,7 +153,6 @@ class CodeGraphService:
             auth_token = await resolve_github_token()
 
         logger.info(f"Starting GitHub indexing: {project_name} from {github_url}")
-        
         # Check if project already exists in this workspace
         existing = self.db.execute(
             text("SELECT id, status, updated_at FROM codegraph_projects WHERE name = :name AND workspace_id = :workspace_id"),
@@ -1406,7 +1407,6 @@ class CodeGraphService:
     
     def list_projects(self, workspace_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """List all indexed projects for a workspace"""
-        
         # Build query specific to workspace
         sql = """
             SELECT
@@ -1437,7 +1437,7 @@ class CodeGraphService:
                 "id": row.id,
                 "name": row.name,
                 "source_type": row.source_type,
-                "source_url": row.source_url,
+                "source_url": public_source_url(row.source_url),
                 "branch": row.branch,
                 "language": row.language,
                 "total_files": row.total_files,
@@ -1748,7 +1748,7 @@ class CodeGraphService:
             "symbol_type_counts": symbol_type_counts,
             "relationship_type_counts": rel_type_counts,
             "top_referenced_symbols": top_symbols,
-            "files": {fp: syms for fp, syms in sorted(files_map.items())},
+            **architecture_files(files_map),
         }
 
     async def find_dependencies(
