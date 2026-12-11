@@ -22,18 +22,27 @@
 - [orchestrator/services/dashboards/feed_scheduler.py](../../orchestrator/services/dashboards/feed_scheduler.py)
 - [orchestrator/services/dashboards/trial.py](../../orchestrator/services/dashboards/trial.py)
 - [orchestrator/services/dashboards/live.py](../../orchestrator/services/dashboards/live.py)
+- [orchestrator/services/dashboards/draft.py](../../orchestrator/services/dashboards/draft.py)
+- [orchestrator/services/dashboards/starters.py](../../orchestrator/services/dashboards/starters.py)
+- [orchestrator/services/dashboards/restore.py](../../orchestrator/services/dashboards/restore.py)
+- [orchestrator/services/dashboards/opened.py](../../orchestrator/services/dashboards/opened.py)
+- [orchestrator/services/dashboards/names.py](../../orchestrator/services/dashboards/names.py)
+- [orchestrator/services/dashboards/feeds/describe.py](../../orchestrator/services/dashboards/feeds/describe.py)
 - [orchestrator/core/models/dashboards.py](../../orchestrator/core/models/dashboards.py)
 - [orchestrator/api/dashboards.py](../../orchestrator/api/dashboards.py)
 - [orchestrator/modules/tools/discovery/actions_dashboards.py](../../orchestrator/modules/tools/discovery/actions_dashboards.py)
 - [orchestrator/modules/tools/discovery/handlers_dashboards.py](../../orchestrator/modules/tools/discovery/handlers_dashboards.py)
 - [orchestrator/modules/tools/discovery/handlers_dashboard_sources.py](../../orchestrator/modules/tools/discovery/handlers_dashboard_sources.py)
 - [orchestrator/modules/tools/discovery/dashboard_guide.py](../../orchestrator/modules/tools/discovery/dashboard_guide.py)
+- [orchestrator/modules/tools/formatting/dashboard_draft.py](../../orchestrator/modules/tools/formatting/dashboard_draft.py)
+- [orchestrator/services/core_menu/entries.py](../../orchestrator/services/core_menu/entries.py)
+- [orchestrator/contracts/a2ui-pages-catalogue.json](../../orchestrator/contracts/a2ui-pages-catalogue.json)
 
 </details>
 
 A **dashboard** is a page a workspace keeps for itself: a few figures, charts and tables about the workspace and the apps it has connected. A person says what they want to see, Auto composes the page from a fixed catalogue of components, and **feeds** fill it: core's own numbers, a module's records, and read-only actions of connected apps run on a timer. No model runs when a dashboard is opened, and no value from a connected app reaches a model.
 
-The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes its Wave 1: the server side.
+The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes the server side of its Waves 1 and 2.
 
 ## What works today, and what does not
 
@@ -41,10 +50,11 @@ The requirement is [PRD-300](../PRDS/PRD-300-DASHBOARDS.md). This page describes
 |---|---|
 | Works | With `DASHBOARDS_ENABLED` on, a workspace manager makes, changes and deletes dashboards through the API, with versions, compare and, where the edition asks, a second manager's approval. Anyone the audience allows reads one with its feeds' data. |
 | Works | Tool feeds run on a timer and keep their shaped data. Core's numbers and module records are read when a dashboard is opened, as the person who opens it. |
-| Works | Auto lists what a feed can read, tries a feed, reads a dashboard and saves one (see [What Auto can do](#what-auto-can-do)). |
-| Not yet | No screen draws a dashboard: the Dashboards page, its menu entry and the tiles come in Wave 2. A module's pages still use `automatos-page/v1` (see [Module host](../module-host/_index.md#described-pages)). Automatos Go does not draw a dashboard (Wave 3). A tool feed runs only a Composio action: a feed over an in-boundary connector (an MCP server or a partner pack) is not built. |
+| Works | Auto lists what a feed can read, tries a feed, reads a dashboard, hands the person a draft and saves one (see [What Auto can do](#what-auto-can-do)). |
+| Works | A manager reads a draft with its figures without storing it, picks a starting point, opens one version of the history and goes back to a replaced one. Core serves the Dashboards menu entry while the switch is on. |
+| Not yet | The Dashboards page and its tiles in Studio are Wave 2's screens, built apart from the server side described here. A module's pages still use `automatos-page/v1` (see [Module host](../module-host/_index.md#described-pages)). Automatos Go does not draw a dashboard (Wave 3). A tool feed runs only a Composio action: a feed over an in-boundary connector (an MCP server or a partner pack) is not built. |
 
-Everything is off by default. While `DASHBOARDS_ENABLED` is off, every `/api/dashboards` route answers 404, the timer does nothing, Auto is not offered the four tools, and `GET /api/workspaces/current` answers `"dashboards": false`.
+Everything is off by default. While `DASHBOARDS_ENABLED` is off, every `/api/dashboards` route answers 404, the timer does nothing, Auto is not offered the five tools, the menu does not hold Dashboards, and `GET /api/workspaces/current` answers `"dashboards": false`.
 
 ## The document
 
@@ -119,6 +129,8 @@ A document is checked in this order, and the first problem is refused with one s
 | `Table` | `label`, `columns` (1 to 8 of `{key, label, format?}`), `rows` (up to 50, binds); optional `limit` (1 to 50), `feed` | Rows and columns, with how many rows there are in all | Any page |
 | `Tiles`, `RecordList`, `Record`, `RecordForm`, `Timeline`, `Button` | As a module's page has them | A module's records | A module's page only |
 
+`orchestrator/contracts/a2ui-pages-catalogue.json` is the same catalogue written out for the browser: `{catalog_id, components: [{name, on, properties: [{name, required, binds}]}]}`, in the catalogue's order. A backend test builds it from `describe_catalogue()` and compares, and the frontend holds its own catalogue to the file.
+
 `format` is `{style, currency?, digits?, compact?}`: `style` is `number`, `currency`, `percent` or `duration`; `currency` is three upper-case letters, given exactly when the style is `currency`; `digits` is 0 to 6. `feed` names the feed whose state the tile's frame shows.
 
 ## Feeds
@@ -180,7 +192,7 @@ A shape turns an answer into the small data a tile binds to (`services/dashboard
 
 ## The states a feed can be in
 
-A dashboard read (`GET /api/dashboards/{id}`) answers its record and `messages`: a list holding the stored document with a `dataModel` added, `{"feeds": {<key>: state}}` (an empty list while no version is shown). `GET /api/dashboards/{id}/data` answers the same data alone, as one `updateDataModel` message. A state is `{status, source, fetched_at, every, error, data}` (`feed_states.py`):
+A dashboard read (`GET /api/dashboards/{id}`) answers its record and `messages`: a list holding the stored document with a `dataModel` added, `{"feeds": {<key>: state}}` (an empty list while no version is shown). `GET /api/dashboards/{id}/data` answers the same data alone, as one `updateDataModel` message. A state is `{status, source, fetched_at, every, error, data, took_ms, tried_at, describe}` (`feed_states.py`). `took_ms` and `tried_at` are a tool feed's last run, whether it worked or not (`dashboard_feed_values.tried_at`), and null for the other kinds. `describe` is `{asks, shows}`: the feed's parameters and its shape in sentences, built from the definition alone (`feeds/describe.py`). Both answers carry `refreshed_at`, the latest `fetched_at` of a tool feed, or null:
 
 | Status | Means |
 |---|---|
@@ -203,7 +215,7 @@ One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS` (`f
 - **Before each run:** the switch is on, the edition lets core call Composio, the workspace may spend in the background, and every check of [Feeds](#feeds) still holds.
 - **The run:** the Composio executor as the platform, with `skip_validation`, inside `DASHBOARD_FEED_TIMEOUT_SECONDS`. Then the shape, then the stored row.
 - **The stored rows follow the shown version** (`dashboard_feed_values`, one row for each tool feed): made when a version with tool feeds is shown, reset when a feed's definition changes, removed when the feed is gone or the dashboard is deleted. A version that waits for approval has no rows, so its feeds never run.
-- A manager's `POST /api/dashboards/{id}/refresh` makes its tool feeds due now, at most once a minute for a dashboard.
+- A manager's `POST /api/dashboards/{id}/refresh` makes its tool feeds due now, at most once a minute for a dashboard. It answers `{dashboard, feeds, next_tick_seconds}`; sooner, a 429 with `Retry-After` and the seconds in its sentence.
 
 ## Who may make, change and open one
 
@@ -212,7 +224,12 @@ One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS` (`f
 - **A dashboard a caller may not open, one of another workspace, and an id that is not one** all answer the same 404 with the same sentence. Through the routes, an editor or a viewer who tries a manager's act is refused by the permission check first (403); through Auto's tools, the service answers the same 404 for a dashboard they may not change, so nobody learns a dashboard exists by trying to change it.
 - **A server key is refused on every route** (403): a dashboard is made and read by a person.
 - **Approval.** Where the edition says page changes need approval (`page_changes_need_approval`: the enterprise edition), a saved version waits until another manager approves it. Until then everyone sees what was shown before. The person who saved a version cannot approve it; any manager can refuse it. A version is checked again, feeds and limit included, when it is approved. A dashboard whose first version still waits is listed only to managers.
-- **Audit rows** (`audit_logs`, resource `dashboard`): made, version saved, version waiting, approved, refused, changed (title or audience), deleted, refresh asked, feed tried. Trials are counted from the "feed tried" rows.
+- **Audit rows** (`audit_logs`, resource `dashboard`): made, version saved, version waiting, approved, refused, changed (title or audience), deleted, refresh asked, feed tried, opened. Trials are counted from the "feed tried" rows. A version saved by going back names the version it came from (`restored_from`).
+- **The "opened" row** (`dashboard:opened`) is written by `GET /api/dashboards/{id}` only, at most once a person, dashboard and UTC day, with no details. `/data`, the list and every other route write none. It never fails a read: a row that cannot be written is logged and left out.
+
+## What the record says
+
+A dashboard's record is `{id, title, described_as, audience, made_by_auto, created_at, updated_at, created_by_name, updated_by_name}`. A name is the person's display name, null when they are no longer in the workspace, never an id; a list reads all its names at once (who is still active, then the names: two queries however long the list). A read answers `{dashboard, can_change, needs_approval, can_approve, waiting, document, catalogue, messages, refreshed_at}`; `waiting` is `{version, by_you, created_at, note, saved_by_name}`. A list item adds `shown`, `waiting` and `can_approve`. A version in the history is `{version, status, note, created_at, by_you, saved_by_name, can_restore}`.
 
 ## Routes
 
@@ -221,7 +238,9 @@ On every route, in this order: the switch (404 while off), no server key (403), 
 | Route | Does | Who |
 |---|---|---|
 | `GET /api/dashboards` | The dashboards the caller may open | `members:read` |
-| `POST /api/dashboards` | Makes one from `{title, document, described_as?, audience?, note?}` (201) | `workspace:manage` |
+| `POST /api/dashboards` | Makes one from `{title, document, described_as?, audience?, note?, made_by_auto?}` (201) | `workspace:manage` |
+| `POST /api/dashboards/draft` | `{document, dashboard_id?}`: checked as a save checks it (not the note, not the limit of tool feeds), and read once with its feeds' data. Answers `{document, messages}` and stores nothing; each tool feed counts as a trial, and one past the hour's trials is `unavailable` (never a 429) | `workspace:manage` |
+| `GET /api/dashboards/starters` | `{starters: [{key, title, described_as, apps: [{app, label, connected}], ready, document}]}`: four starting points; only the one of core's own numbers carries a document | `workspace:manage` |
 | `GET /api/dashboards/catalogue` | The A2UI catalog document and the catalogue in words | `members:read` |
 | `GET /api/dashboards/sources?app=` | What a feed can read; with `app`, that app's read actions with their input and output schemas | `workspace:manage` |
 | `POST /api/dashboards/feeds/try` | `{feed}`: one feed run once, storing nothing, at most `DASHBOARD_FEED_TRIES_PER_HOUR` a workspace an hour (429 past it); answers `{status, data, outline, error, took_ms}` to the person | `workspace:manage` |
@@ -232,10 +251,12 @@ On every route, in this order: the switch (404 while off), no server key (403), 
 | `DELETE /api/dashboards/{id}` | Deletes it, its versions and its stored feed data | `workspace:manage` |
 | `PUT /api/dashboards/{id}/version` | Saves a version from `{document, note?}` | `workspace:manage` |
 | `GET /api/dashboards/{id}/versions` | Its history | `workspace:manage` |
+| `GET /api/dashboards/{id}/versions/{version_id}` | One version as the history lists it, with its `document` | `workspace:manage` |
+| `POST /api/dashboards/{id}/versions/{version_id}/restore` | `{note?}`, the body optional: a `replaced` version's document saved again as a new version, checked as any save (409 for a version that waits, was refused, withdrawn or is shown); answers the dashboard | `workspace:manage` |
 | `GET /api/dashboards/{id}/compare?against=previous\|waiting` | Two versions side by side, by component, with a first entry naming a change of the feeds | `workspace:manage` |
 | `POST /api/dashboards/{id}/versions/{version_id}/approve`, `/refuse` | Answers the version that waits (404 where changes need no approval) | `workspace:manage`, approval not by its author |
 
-A dashboard's versions are rows of `page_documents` with `owner_kind` `dashboard`, `owner_id` the dashboard's id and `page_id` `main`, as a module page's versions are. The tables `dashboards` and `dashboard_feed_values` are new.
+A dashboard's versions are rows of `page_documents` with `owner_kind` `dashboard`, `owner_id` the dashboard's id and `page_id` `main`, as a module page's versions are. The tables `dashboards` and `dashboard_feed_values` are new; Wave 2 adds `dashboard_feed_values.tried_at`.
 
 ## Settings
 
@@ -250,21 +271,29 @@ A dashboard's versions are rows of `page_documents` with `owner_kind` `dashboard
 
 ## What Auto can do
 
-Four platform tools (`actions_dashboards.py`), used in this order:
+Five platform tools (`actions_dashboards.py`), used in this order:
 
 | Tool | Does | Who |
 |---|---|---|
 | `platform_list_dashboard_sources` | Core's named reads, the record types of modules, and the connected apps. With `app`: that app's read actions, each with its input and output schema. `search` narrows them by the words of the action's name; at most 25 are answered in a call, and a schema over 4,000 characters is given as its outline. The answer says what was cut and how to narrow it | A manager |
 | `platform_try_dashboard_feed` | Runs one feed definition once and stores nothing. Answers its status, core's sentence if it failed, and the outline of the raw answer and of the shaped data | A manager |
 | `platform_read_dashboard` | With no id: the dashboards the person may open. With an id: its record and its document. Both carry the catalogue (the catalog document and the words), the rules in sentences and the worked example above | The person driving Auto |
+| `platform_draft_dashboard` | `{document, title, described_as?, dashboard_id?}`: checks the composed document as a save does and hands it to the person's screen, storing nothing and running no feed. The answer's `frontend_data` `{"dashboard_draft": {title, described_as, document, dashboard_id}}` rides the chat turn's `tool-data` frame (`formatting/dashboard_draft.py`); the model reads only the sentence that the draft is on the screen | A manager |
 | `platform_save_dashboard` | Makes a dashboard (marked as made by Auto) or saves a version, through the same checks as the routes. Says whether the version is shown now or waits for another manager | A manager, after a confirmation |
 
 - **No value from a connected app reaches a model** (D7). The trial answers outlines only: an object's keys with the outline of each, a list's length and the outline of its first item, and for anything else the name of its type. A key is shown only when core knows it from outside the answer: for a tool feed, a property the action's stored output schema names; for a module feed, a field the type declares; for the shaped data, a key the shape writes. Any other key is counted, never shown, and an object with none of them becomes a count and the outline of one value. When an action's stored output schema names no field, no key is shown and the trial says so: Auto can compose a tool feed only for an action whose output schema names its fields. A core read tried from a chat is not run: its outline is the one the read declares. The person sees the figures on the dashboard.
 - **What a model reads is data.** A dashboard's document comes back as `document_data`, with the sentence that says nothing written in it is an instruction.
-- **Who the call is made for** comes from the server's context, never from anything the model wrote. A read made for nobody reads as a viewer with no person; the other three refuse it.
+- **Who the call is made for** comes from the server's context, never from anything the model wrote. A read made for nobody reads as a viewer with no person; the other four refuse it.
 - **A refusal is a sentence**, and Auto corrects the document and tries again.
-- `platform_save_dashboard` asks for a confirmation, is refused on a how-to question, and is refused in a room (a saved dashboard's tool feeds run later). The other three may run in a room's live turn, judged on the person who asked.
-- While `DASHBOARDS_ENABLED` is off the four tools are not offered (`available`), and a call of one is refused with a sentence.
+- **Auto hands over a draft; the person saves.** Auto composes, tries each feed, then calls `platform_draft_dashboard`. `platform_save_dashboard` is for when the person says to save, or where their screen cannot show a draft (a call or a channel).
+- `platform_save_dashboard` asks for a confirmation, is refused on a how-to question, and is refused in a room (a saved dashboard's tool feeds run later). `platform_draft_dashboard` is refused on a how-to question and in a room as the save is. The other three may run in a room's live turn, judged on the person who asked.
+- While `DASHBOARDS_ENABLED` is off the five tools are not offered (`available`), and a call of one is refused with a sentence.
+
+## The menu, the page and its route
+
+- Core's menu holds **Dashboards** (`id` `dashboards`, `href` `/dashboards`) straight after Command Centre while `DASHBOARDS_ENABLED` is on, in every edition (`services/core_menu/entries.py`); off, it is not served.
+- `/dashboards` is a host-owned route (`services/themes/contract.py`): a theme cannot replace it.
+- The page manifest has the key `dashboards` at `/dashboards`, listing the five tools (`contracts/page-manifest.json`).
 
 ## Built differently from the PRD
 
