@@ -243,7 +243,7 @@ async def notify_as_the_key(db: Session, workspace_id: Any, params: Dict[str, An
     if isinstance(prepared, str):
         return _refused(prepared)
     notice, posted = prepared
-    sent = False
+    sent = notice.channel == IN_APP  # its bell row is its delivery
     if notice.channel in OUTSIDE_CHANNELS:
         sent = await send_workspace_notification(str(workspace_id), _outside_text(notice), channel=notice.channel)
     answer = {"success": True, "delivered_via": notice.channel if sent else IN_APP, "channel_delivered": sent,

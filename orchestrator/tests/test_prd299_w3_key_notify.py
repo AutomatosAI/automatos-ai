@@ -189,7 +189,7 @@ def test_a_key_may_name_telegram_or_slack(office, new_session, named, platform):
 def test_a_key_that_names_in_app_is_posted_in_the_app_only(office, new_session):
     _reach(new_session, office.ws, {"orchestrator": {"preferred_channel": "slack"}})
     answer = _ok(office, {"message": "Stock is low.", "channel": "in_app"})
-    assert (answer["delivered_via"], office.sends.sent) == ("in_app", [])
+    assert (answer["delivered_via"], answer["channel_delivered"], office.sends.sent) == ("in_app", True, [])
     [bell] = _bells(new_session, office.ws)
     assert (bell["title"], bell["link_id"]) == ("A message from a server key", office.principal)
 
