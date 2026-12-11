@@ -96,7 +96,7 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         False),
     DELIVERABLES_READ: ScopeWords("Deliverables: Read", "Read the workspace's Deliverables.", False),
     AGENTS_WRITE: ScopeWords(
-        "Agents: Write", "Make, change and delete agents, and give or take their skills and plugins.", True),
+        "Agents: Write", "Make, change and delete agents, set a heartbeat, and give or take a skill.", True),
     PLAYBOOKS_WRITE: ScopeWords(
         "Playbooks: Write", "Make, change, schedule and delete Playbooks and their steps.", True),
     MISSIONS_WRITE: ScopeWords(
