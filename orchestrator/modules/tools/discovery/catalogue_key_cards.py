@@ -11,7 +11,11 @@ those ids do not reach, so on a server key's turn their card is given its names 
 - ``platform_assign_plugin_to_agent``: the plugin, beside the agent the card already names;
 - ``platform_delete_workspace_skill``: the skill, by its name and id, and how many of the workspace's agents
   hold it (each loses it);
-- ``platform_run_skill_script``: the skill, the script and its arguments.
+- ``platform_run_skill_script``: the skill, the script and its arguments;
+- ``platform_uninstall_skill``: the Marketplace skill, by its name and id, and how many of the workspace's
+  agents hold it (``skill_uninstall_key_writes``, PRD-299 wave 4);
+- ``platform_run_agent_heartbeat``: beside the agent the card already names, how often its heartbeat runs and
+  whether it acts on what it finds (``heartbeat_key_writes``, PRD-299 wave 4).
 
 Each is read the way its key rule reads it (``catalogue_key_lookups``, ``skill_key_writes``), so a card
 names only what the rule passed; one the call does not name is refused, and nobody is asked. A lookup that
@@ -35,6 +39,8 @@ INSTALL_SKILL = "platform_install_skill"
 ASSIGN_PLUGIN = "platform_assign_plugin_to_agent"
 DELETE_SKILL = "platform_delete_workspace_skill"
 RUN_SCRIPT = "platform_run_skill_script"
+UNINSTALL_SKILL = "platform_uninstall_skill"
+RUN_HEARTBEAT = "platform_run_agent_heartbeat"
 AGENT_ID, SKILL_ID = "agent_id", "skill_id"
 PLUGIN, LISTING, SKILL, CATALOGUE_SKILL = "plugin", "Marketplace listing", "skill", "Marketplace skill"
 HOLDERS = "holders"
@@ -105,12 +111,12 @@ def _delete_skill(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any],
     skill = lookups.own_skill_named(db, ws, said)
     if skill is None:
         return found, [*missing, _target(SKILL_ID, said, SKILL, why=NOT_FOUND.format(skill_id=said))]
-    held = _holders(db, ws, skill.id)
+    held = holders(db, ws, skill.id)
     return [*found, _target(SKILL_ID, skill.id, SKILL, skill.name),
-            _target(HOLDERS, held, "agents", label=_who_loses_it(held))], missing
+            _target(HOLDERS, held, "agents", label=who_loses_it(held))], missing
 
 
-def _holders(db: Any, ws: Any, skill_id: int) -> int:
+def holders(db: Any, ws: Any, skill_id: int) -> int:
     """How many of ``ws``'s agents hold the skill ``skill_id`` (one query)."""
     from sqlalchemy import func
 
@@ -123,7 +129,7 @@ def _holders(db: Any, ws: Any, skill_id: int) -> int:
     return int(held or 0)
 
 
-def _who_loses_it(held: int) -> str:
+def who_loses_it(held: int) -> str:
     if held == 0:
         return NO_HOLDER
     return ONE_HOLDER if held == 1 else HOLDERS_LOSE_IT.format(count=held)
@@ -146,6 +152,18 @@ def _run_script(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], m
     return [*found, *named], missing
 
 
+def _uninstall_skill(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    from modules.tools.discovery.skill_uninstall_key_writes import card_targets
+
+    return card_targets(db, ws, params, found, missing)
+
+
+def _run_heartbeat(db: Any, ws: Any, params: Mapping[str, Any], found: List[Any], missing: List[Any]) -> Targets:
+    from modules.tools.discovery.heartbeat_key_writes import card_targets
+
+    return card_targets(db, ws, params, found, missing)
+
+
 NAMERS: Dict[str, Callable[..., Targets]] = {
     INSTALL_PLUGIN: _install_plugin,
     INSTALL_AGENT: _install_agent,
@@ -153,6 +171,8 @@ NAMERS: Dict[str, Callable[..., Targets]] = {
     ASSIGN_PLUGIN: _assign_plugin,
     DELETE_SKILL: _delete_skill,
     RUN_SCRIPT: _run_script,
+    UNINSTALL_SKILL: _uninstall_skill,
+    RUN_HEARTBEAT: _run_heartbeat,
 }
 
 
@@ -172,4 +192,4 @@ def named_on_a_keys_card(db: Any, workspace_id: Any, params: Any, action: Option
         return found, [*missing, _target("", None, "item", why=COULD_NOT_NAME)]
 
 
-__all__ = ["COULD_NOT_NAME", "NAMERS", "named_on_a_keys_card"]
+__all__ = ["COULD_NOT_NAME", "HOLDERS", "NAMERS", "SHOWN", "holders", "named_on_a_keys_card", "who_loses_it"]
