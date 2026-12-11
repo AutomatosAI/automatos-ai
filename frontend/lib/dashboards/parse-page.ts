@@ -113,13 +113,10 @@ function parseDescription(value: unknown): FeedDescription | null {
   return asks === null ? null : Object.freeze({ asks, shows: value.shows })
 }
 
-function timesRead(value: Fields): boolean {
-  return isStringOrNull(value.fetched_at) && isStringOrNull(value.tried_at) && isStringOrNull(value.error)
-}
-
 /** One feed's state at `/feeds/<key>`, or null. An unknown status refuses it. */
 export function parseFeedState(value: unknown): FeedState | null {
-  if (!isRecord(value) || !isFeedStatus(value.status) || !timesRead(value)) return null
+  if (!isRecord(value) || !isFeedStatus(value.status)) return null
+  if (!isStringOrNull(value.fetched_at) || !isStringOrNull(value.tried_at) || !isStringOrNull(value.error)) return null
   if (!isNumberOrNull(value.every) || !isNumberOrNull(value.took_ms)) return null
   const data = value.data
   if (!(data === null || isRecord(data))) return null
