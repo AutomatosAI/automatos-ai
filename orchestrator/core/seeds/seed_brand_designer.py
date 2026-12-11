@@ -63,7 +63,7 @@ BRAND_DESIGNER_NAME: str = BRAND_DESIGNER_SPEC["name"]
 
 
 def designer_slug(workspace_id: UUID) -> str:
-    """The seeded row's slug: ``agents.slug`` is unique across workspaces, as Auto's is."""
+    """The seeded row's slug, with the workspace in it as Auto's has: one designer per workspace."""
     return f"{BRAND_DESIGNER}-{workspace_id}"
 
 

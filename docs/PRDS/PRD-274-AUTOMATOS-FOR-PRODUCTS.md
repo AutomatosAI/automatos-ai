@@ -298,7 +298,8 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
 - A real `POST /api/agents/{id}/execute`: the run is a board ticket assigned to the agent, answered at once with
   its id (#1461), in place of the fixed response (§8-8). `{id}` is the agent's integer id or its public id
   (`agents.public_id`), resolved within the caller's workspace; a public id of another workspace, or of none, is
-  answered as an unknown integer id is, and a retry by public id under an `Idempotency-Key` replays the run. Its `input` is at most `agent_runs.input_max_chars`
+  answered as an unknown integer id is, and a retry by public id under an `Idempotency-Key` replays the run. The
+  answer, the run's read and its callback name the agent by `agent_public_id` beside the integer (decision 37). Its `input` is at most `agent_runs.input_max_chars`
   characters, a setting of the install (Settings → Limits, Advanced; environment twin `AGENT_RUN_INPUT_MAX_CHARS`):
   20,000 unless set, held from 1,000 to 100,000 (`orchestrator/core/agent_run_input.py` says why). A longer input
   is a 422 with the error type, message, location and context FastAPI gives a body field over its `max_length`,
@@ -307,7 +308,7 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
   is valid, so it is never listed together with another field's.
 - Signed completion callbacks with the run id: an https `callback_url`, checked against private addresses when the
   run is asked for and before every send, an HMAC-SHA256 signature with the workspace's rotatable signing secret,
-  and three attempts (#1462).
+  and five attempts (#1462).
 - `Idempotency-Key` on `/execute`: a repeat answers with the run it started, the same key on a different request
   is a 409, and a race files one ticket (#1463).
 - `Idempotency-Key` on a server key's chat turn (`POST /api/chat`): a repeat of a turn that answered gets its saved
@@ -408,6 +409,10 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
     is given the product's `default_retention_days`; an explicit value, `null` included, is kept, and an end user
     who already exists never takes the default (decision 28). An update changes an end user's retention only when
     it sends `retention_days`, so a consent refresh keeps what they were told (Gerard's review of #1517).
+  - Fixed, 11 Dec 2026: a fresh install (and an older database) kept a table-wide unique index on an agent's slug
+    (`idx_agents_slug_unique`) that a later migration meant to replace with the per-workspace rule, so seeding a
+    roster, whose copies keep the marketplace agents' slugs, failed there. `agents_slug_per_workspace_20261211` drops
+    it: a slug is unique per workspace on every database.
 
 ### Follow-ups from Wave 1 (open)
 
@@ -593,6 +598,16 @@ Flagged in their PRs, for Gerard to confirm:
     joining on accepting) or give it to a person waiting for a workspace (`POST /api/workspaces/{id}/team/waiting/
     {user_id}`); an install's sign-in hook may set a membership in any workspace; and a member made admin may invite
     others.
+37. **A run's answers name its agent by public id as well as by integer.** The execute answer (the first and a
+    replay), the `agent_run.finished` callback body and the run's read (`GET /api/v1/tasks/{task_id}`, the
+    `task_url`) carry `agent_public_id` beside the integer `agent_id` (`assigned_agent_id` in the run's read): the
+    agent's public id as text, or null when the agent carries none or, in the callback, was deleted since. The
+    board's list carries it too, as the read does; the board's create and edit answers (`POST /api/v1/tasks` and
+    `PATCH /api/v1/tasks/{task_id}`, which answer the ticket's own columns, not the board's view of it) are unchanged
+    and still give `assigned_agent_id` only. A
+    product's server holds agents by public id only (the workspace answer gives no integer), so without it the
+    product could not match the agent these answers name. Additive: every existing field keeps its meaning. (Not:
+    turning `agent_id` into the public id, which would break any caller that reads the integer.)
 
 ### Made while building, 16 Nov 2026 (approved by Gerard)
 
