@@ -161,6 +161,20 @@ def turn_surface(surface: Optional[str], scopes: Iterable[str] = (), team: Optio
             pass
 
 
+@contextmanager
+def chat_turn_surface(widget_mode: bool, scopes: Iterable[str] = (), team: Optional[str] = None,
+                      agent_lock: Optional[int] = None) -> Iterator[None]:
+    """The surface a chat turn runs on (``StreamingChatService.stream_response_with_agent``): a widget
+    turn's own mark, with its key's scopes, team lock and agent lock; on a server key's turn (the MCP
+    route's chat tool: the route set the mark and the turn's task copied it) the key's mark, left as it
+    is; on any other turn, none, as before."""
+    if not widget_mode and _surface_var.get().surface == SERVER_KEY:
+        yield
+        return
+    with turn_surface(WIDGET if widget_mode else None, scopes, team, agent_lock):
+        yield
+
+
 def stamp_origin(config: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     """A copy of ``config`` saying where the work was started: on a widget turn
     its surface, key scopes and team lock; otherwise nothing (work a server

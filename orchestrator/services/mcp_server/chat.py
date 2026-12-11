@@ -29,16 +29,15 @@ on it. There is no second copy of a rule here.
   ``MAX_CHAT_ARGUMENTS_CHARS`` characters of JSON.
 - **The key's turn.** The runner runs the tool on the server key's turn; the turn's detached task is
   started while that mark is set, so it carries it, and the chat service keeps it for the turn
-  (``a_chat_turns_surface``). The agent may call only what its own tools grant and the key's scopes open.
+  (``core.security.surface.chat_turn_surface``). The agent may call only what its own tools grant and the key's scopes open.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-from contextlib import nullcontext
 from dataclasses import dataclass, replace
-from typing import Any, ContextManager, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
 from core.auth.scopes import AGENTS_CHAT
@@ -299,24 +298,10 @@ def _failure(sentence: str) -> Dict[str, Any]:
     return {"success": False, "error": sentence, "tool": CHAT_TOOL}
 
 
-def a_chat_turns_surface(widget_mode: bool, scopes: Any, team: Any, agent_lock: Any) -> ContextManager[None]:
-    """The surface a chat turn runs on (``StreamingChatService.stream_response_with_agent``): a widget
-    turn's own mark, with its key's scopes, team lock and agent lock; on a server key's turn (this tool's:
-    the runner set the mark, and the turn's task copied it), the key's mark, left as it is; on any other
-    turn, none."""
-    from core.security.surface import WIDGET, server_key_turn, turn_surface
-
-    if widget_mode:
-        return turn_surface(WIDGET, scopes, team, agent_lock)
-    if server_key_turn():
-        return nullcontext()
-    return turn_surface(None, scopes, team, agent_lock)
-
-
 CHAT_WITH_AGENT = RouteTool(
     name=CHAT_TOOL, scope=AGENTS_CHAT, description=DESCRIPTION, run=chat_with_agent, properties=PROPERTIES,
     required=(AGENT_ID, MESSAGE), read_only=False, max_arguments_chars=MAX_CHAT_ARGUMENTS_CHARS,
 )
 
-__all__ = ["CHAT_TOOL", "CHAT_WITH_AGENT", "MAX_CHAT_ARGUMENTS_CHARS", "TURN_WAIT_SECONDS", "a_chat_turns_surface",
-           "chat_request", "chat_with_agent"]
+__all__ = ["CHAT_TOOL", "CHAT_WITH_AGENT", "MAX_CHAT_ARGUMENTS_CHARS", "TURN_WAIT_SECONDS", "chat_request",
+           "chat_with_agent"]

@@ -2322,7 +2322,7 @@ class StreamingChatService:
         from core.llm.usage_context import LANE_CHAT, usage_scope
         from core.security.lean_grants import lean_grants
         from services.credits.asks import ask_scope
-        from services.mcp_server.chat import a_chat_turns_surface  # PRD-299: a key's MCP turn keeps its mark
+        from core.security.surface import chat_turn_surface  # PRD-299: a key's MCP chat turn keeps its mark
 
         # F351 (night 10b): a document conversation keeps its document tools on a follow-up —
         # the full path (never the dispatcher-only ATOM lane) and the template actions ranked in.
@@ -2338,8 +2338,8 @@ class StreamingChatService:
         # is off for it) leaves every action listing of the turn, the ATOM enum too.
         with usage_scope(request_type=LANE_CHAT, execution_id=f"chat:{chat_id}", agent_id=agent_id), \
                 ask_scope(LANE_CHAT, workspace_id=getattr(self, "workspace_id", None)), \
-                a_chat_turns_surface(self.widget_mode, self.widget_scopes, self.widget_team,
-                                     self.widget_agent_lock), \
+                chat_turn_surface(self.widget_mode, self.widget_scopes, self.widget_team,
+                                  self.widget_agent_lock), \
                 self._hidden_action_scope(agent_id), lean_grants(self._lean_actions), memory_reader(reader), \
                 end_user_turn(getattr(self._lean_request, "end_user", None)), keys_own_turn(self._lean_request):  # PRD-274: whose turn it is
             async for chunk in self._stream_response_with_agent_scoped(

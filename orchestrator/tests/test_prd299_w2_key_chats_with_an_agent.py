@@ -370,10 +370,10 @@ def test_inside_the_turn_it_is_the_keys_own_turn_and_its_scopes_bound_the_agent(
 
 
 def test_a_chat_turns_surface_keeps_a_keys_mark_and_changes_nothing_else():
-    from core.security.surface import (SERVER_KEY, server_key_principal, server_key_turn, turn_surface, widget_scopes,
-                                       widget_turn)
+    from core.security.surface import (SERVER_KEY, chat_turn_surface, server_key_principal, server_key_turn,
+                                       turn_surface, widget_scopes, widget_turn)
 
-    surface_of = chat_tool.a_chat_turns_surface
+    surface_of = chat_turn_surface
     with turn_surface(SERVER_KEY, CHATS, key="sdk:test"):
         with surface_of(False, (), None, None):
             assert (server_key_turn(), server_key_principal()) == (True, "sdk:test")
