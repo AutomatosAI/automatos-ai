@@ -24,6 +24,7 @@ import logging
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from modules.tools.discovery import catalogue_key_lookups as lookups
+from modules.tools.discovery import mission_key_deletes, scheduled_task_status_key_writes
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +154,9 @@ NAMERS: Dict[str, Callable[..., Targets]] = {
     ASSIGN_PLUGIN: _assign_plugin,
     DELETE_SKILL: _delete_skill,
     RUN_SCRIPT: _run_script,
+    # PRD-299 wave 4: a key's delete of a Mission, and its resume of a scheduled task
+    mission_key_deletes.DELETE: mission_key_deletes.card_targets,
+    scheduled_task_status_key_writes.STATUS_SET: scheduled_task_status_key_writes.card_targets,
 }
 
 
