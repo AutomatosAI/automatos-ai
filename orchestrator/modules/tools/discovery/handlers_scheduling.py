@@ -11,6 +11,9 @@ from modules.tools.discovery.agent_refs import resolve_active_agent, takes_the_a
 from modules.tools.discovery.board_task_numbers import numbers_its_tickets
 from modules.tools.discovery.brief_sends import REVIEW_MODE, reviewed_by_a_person, says_it_is_reviewed
 from modules.tools.discovery.room_schedules import cancelled_in_its_room, room_schedule_payload, scheduled_in_its_room
+from modules.tools.discovery.schedule_key_view import (
+    page_for_a_key, schedule_as_a_key_reads_it, tasks_as_a_key_reads_them,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -158,10 +161,12 @@ async def list_scheduled_tasks(db: Session, workspace_id: UUID, params: Dict[str
         agent_id = agent.id
 
     svc = ScheduledTaskService(db, workspace_id)
-    return await svc.list_tasks(
+    listed = await svc.list_tasks(
         agent_id=agent_id,
         status=params.get("status"),
+        **page_for_a_key(),  # PRD-299 US-301: a server key's page is bounded
     )
+    return tasks_as_a_key_reads_them(listed)  # PRD-299 US-301: no creator, no stored error text, for a key
 
 
 @cancelled_in_its_room  # PRD-289 §5.11: in a room's live turn, only a task set in this room
@@ -190,7 +195,7 @@ async def get_schedule(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         range_days = 30
 
     result = ActivityService(db, workspace_id).get_schedule(range_days=range_days)
-    items = result.get("scheduled", [])
+    items = schedule_as_a_key_reads_it(result.get("scheduled", []))  # PRD-299 US-301: each kind under its scope
     return {
         "success": True,
         "count": len(items),
