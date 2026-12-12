@@ -186,13 +186,13 @@ export function bootDigest(boot: ThemeBoot): string | null {
 }
 
 /** `work` with a deadline: past it the request is aborted and the promise rejects. */
-async function withDeadline<T>(work: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
+async function withDeadline<T>(work: (signal: AbortSignal) => Promise<T>, timeoutMs: number, path: string): Promise<T> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort()
-      reject(new Error(`GET ${THEME_BOOT_PATH}… did not answer within ${timeoutMs} ms`))
+      reject(new Error(`GET ${path}… did not answer within ${timeoutMs} ms`))
     }, timeoutMs)
   })
   try {
@@ -206,6 +206,46 @@ function discardBody(response: Response): void {
   response.body?.cancel().catch((error: unknown) => console.error(LOG_PREFIX, 'could not discard a body', error))
 }
 
+/** How a first-paint read reaches the backend as the user: their credential, and the workspace it names (PRD-301). */
+export interface SessionRead {
+  readonly authorization: string | null
+  readonly cookie?: string
+  /** Sent as X-Workspace-ID; the backend checks the caller belongs to it. */
+  readonly workspaceId?: string
+}
+
+/**
+ * GET `path` (the first path segment is what errors name) on the backend as the user, within
+ * `deps.timeoutMs`: its JSON body; null when it answers 401, 403 or 404 (nothing to paint for this
+ * caller). Throws on a timeout or any other answer. The installed theme's boot and Studio's look
+ * (lib/studio-look/first-paint-server.ts) both read through it.
+ */
+export async function fetchSessionJson(
+  path: string,
+  read: SessionRead,
+  deps: Pick<InstalledBootDeps, 'fetchBoot' | 'timeoutMs'>,
+  named: string = path,
+): Promise<unknown> {
+  const headers: Record<string, string> = {
+    Accept: JSON_TYPE,
+    ...(read.authorization === null ? {} : { Authorization: read.authorization }),
+    ...(read.cookie === undefined ? {} : { Cookie: read.cookie }),
+    ...(read.workspaceId === undefined ? {} : { 'X-Workspace-ID': read.workspaceId }),
+  }
+  return withDeadline(async (signal) => {
+    const response = await deps.fetchBoot(`${BACKEND_URL}${path}`, { headers, cache: 'no-store', redirect: 'manual', signal })
+    if (NO_THEME_STATUSES.includes(response.status)) {
+      discardBody(response)
+      return null
+    }
+    if (!response.ok) {
+      discardBody(response)
+      throw new Error(`GET ${named}… answered ${response.status}`)
+    }
+    return response.json()
+  }, deps.timeoutMs, named)
+}
+
 /** The install's boot from the backend; null when it answers that there is no theme to paint. */
 export async function fetchInstalledBoot(
   installId: string,
@@ -213,23 +253,9 @@ export async function fetchInstalledBoot(
   deps: Pick<InstalledBootDeps, 'fetchBoot' | 'timeoutMs'>,
   cookie?: string,
 ): Promise<ThemeBoot | null> {
-  const headers: Record<string, string> = {
-    ...(authorization === null ? { Accept: JSON_TYPE } : { Accept: JSON_TYPE, Authorization: authorization }),
-    ...(cookie === undefined ? {} : { Cookie: cookie }),
-  }
-  const url = `${BACKEND_URL}${THEME_BOOT_PATH}${encodeURIComponent(installId)}`
-  return withDeadline(async (signal) => {
-    const response = await deps.fetchBoot(url, { headers, cache: 'no-store', redirect: 'manual', signal })
-    if (NO_THEME_STATUSES.includes(response.status)) {
-      discardBody(response)
-      return null
-    }
-    if (!response.ok) {
-      discardBody(response)
-      throw new Error(`GET ${THEME_BOOT_PATH}… answered ${response.status}`)
-    }
-    return parseInstalledBoot(await response.json())
-  }, deps.timeoutMs)
+  const path = `${THEME_BOOT_PATH}${encodeURIComponent(installId)}`
+  const body = await fetchSessionJson(path, { authorization, cookie }, deps, THEME_BOOT_PATH)
+  return body === null ? null : parseInstalledBoot(body)
 }
 
 /** Keeps a boot of a theme that runs; drops the key otherwise. Expired entries go first, then the oldest. */
