@@ -7,8 +7,6 @@
  * look's colours are Studio's own (the *Studio* preset), the fields show them, and the first change starts from
  * them.
  */
-import { useState } from 'react'
-
 import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { CardOpening } from '@/components/settings/parts/use-card-state'
@@ -22,6 +20,7 @@ import {
   EDITING_TONE, EVERY_PAIR_READS, OTHER_TONE_HELP, STUDIO_OWN_COLOURS_LINE, TONE_LABELS, otherToneLabel, pairsFail,
 } from './copy'
 import { ColourField } from './colour-field'
+import { useEditingTone } from './editing-tone'
 import { GroupCard } from './group-card'
 import { isGroupReadOnly, useLookEditor } from './look-editor'
 
@@ -57,7 +56,7 @@ function OtherToneButton({ tone }: { readonly tone: StudioTone }) {
 
 export function ColoursCard({ opening }: { readonly opening: CardOpening }) {
   const editor = useLookEditor()
-  const [tone, setTone] = useState<StudioTone>('light')
+  const { tone, setTone } = useEditingTone()
   const readOnly = isGroupReadOnly(editor, 'colours')
   return (
     <GroupCard group="colours" opening={opening} summary={TONE_LABELS[tone]}>

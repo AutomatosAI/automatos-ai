@@ -7,10 +7,10 @@
  *
  * The region carries the `studio` class (and `dark` for the Dark tone), so Studio's tokens resolve inside it, then
  * the draft's own variables and attributes on top (`studioLookVars`, `studioLookAttributes`). Its type is painted with
- * the web's own families (`STUDIO_WEB_FONTS`, which next/font can reach), not the server's list. A Light/Dark switch
- * shows either tone; the page around it keeps the person's own tone.
+ * the web's own families (`STUDIO_WEB_FONTS`, which next/font can reach), not the server's list. Its Light/Dark switch
+ * is the Colours card's (`useEditingTone`): the tone edited is the tone shown; the page around it keeps the person's own.
  */
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { CSSProperties } from 'react'
 
 import { SideCard } from '@/components/settings/parts/section-frame'
@@ -28,6 +28,7 @@ import { studioLookAttributes, studioLookVars } from '@/lib/studio-look/paint'
 import { STUDIO_HTML_CLASS } from '@/lib/ui-style'
 import { cn } from '@/lib/utils'
 import { PREVIEW_SAMPLE, PREVIEW_TITLE, PREVIEW_TONE, TONE_LABELS } from './copy'
+import { useEditingTone } from './editing-tone'
 import { useLookEditor } from './look-editor'
 
 /** The tone class Studio's dark tokens hang off (`.studio.dark` in globals.css). */
@@ -85,7 +86,7 @@ function FormAndChatSample() {
 
 export function LookPreview() {
   const { draft } = useLookEditor()
-  const [tone, setTone] = useState<StudioTone>('light')
+  const { tone, setTone } = useEditingTone()
   const style = useMemo(() => studioLookVars(draft.look, tone, STUDIO_WEB_FONTS) as CSSProperties, [draft.look, tone])
   const attributes = useMemo(() => studioLookAttributes(draft.look), [draft.look])
   return (
