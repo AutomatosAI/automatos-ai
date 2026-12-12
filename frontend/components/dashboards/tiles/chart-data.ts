@@ -7,6 +7,9 @@
  * - `parts` draws the first series' points as parts of one whole, at most five: with more, the five largest, and the
  *   footer says how many there were. It never invents an "Other" part.
  * - The text alternative names the tile, its span (the first and last x) and its kind.
+ * - `colourEachBar` (12 Dec): a bar chart of one series may colour each bar, in order, with the theme's chart colours,
+ *   the colours the parts of a whole take, starting again after the fifth. On any other kind, or with two or more
+ *   series (each series is then its own colour), it is ignored.
  */
 import { SERIES, type ChartKind } from '@/lib/a2ui/limits'
 import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
@@ -130,3 +133,9 @@ export function seriesKey(index: number): string {
   return `s${index}`
 }
 
+/** The fill of each bar in order when a bar chart colours each bar (module docstring), or null when its bars take their
+ * series' colour. */
+export function barFillsOf(kind: ChartKind, series: readonly ChartSeries[], colourEachBar: boolean | undefined): readonly string[] | null {
+  if (colourEachBar !== true || kind !== 'bar' || series.length !== 1) return null
+  return rowsOf(series).map((_row, index) => SERIES_COLOURS[index % SERIES_COLOURS.length])
+}

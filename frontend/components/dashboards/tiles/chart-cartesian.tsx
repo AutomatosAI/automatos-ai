@@ -5,15 +5,16 @@
  * `chart-1` to `chart-5` in order; axes and grid in `border`, four grid lines; the small mono labels in
  * `muted-foreground`; bars side by side in series order, at most 46 px wide; each line named at its end, the second
  * and later lines dashed in turn; an area filled at 16 % of its colour. Drawn at the tile's own measured width, so
- * the axis text keeps its size on any screen. No animation, no shadow, no picture.
+ * the axis text keeps its size on any screen. No animation, no shadow, no picture. A bar chart of one series that
+ * colours each bar (`colourEachBar`) gives each bar its own fill, in order (./chart-data.ts `barFillsOf`).
  */
 import type { ReactNode } from 'react'
-import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, XAxis, YAxis } from 'recharts'
+import { Area, Bar, CartesianGrid, Cell, ComposedChart, LabelList, Line, XAxis, YAxis } from 'recharts'
 
 import type { ChartKind } from '@/lib/a2ui/limits'
 import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
 
-import { SERIES_COLOURS, SERIES_DASHES, rowsOf, seriesKey, type ChartSeries } from './chart-data'
+import { SERIES_COLOURS, SERIES_DASHES, barFillsOf, rowsOf, seriesKey, type ChartSeries } from './chart-data'
 
 export const CHART_HEIGHT = 190
 const GRID_LINES = 4
@@ -44,12 +45,19 @@ function endLabel(name: string, last: number) {
   }
 }
 
-function seriesMark(kind: Exclude<ChartKind, 'parts'>, one: ChartSeries, index: number, last: number) {
+/** One series' bars: in its colour, or each bar in its own fill when `fills` is given. */
+function barMark(key: string, one: ChartSeries, colour: string, fills: readonly string[] | null) {
+  return (
+    <Bar key={key} dataKey={key} name={one.label} fill={colour} maxBarSize={BAR_MAX} radius={[2, 2, 0, 0]} isAnimationActive={false}>
+      {fills?.map((fill, at) => <Cell key={at} fill={fill} />)}
+    </Bar>
+  )
+}
+
+function seriesMark(kind: Exclude<ChartKind, 'parts'>, one: ChartSeries, index: number, last: number, fills: readonly string[] | null) {
   const key = seriesKey(index)
   const colour = SERIES_COLOURS[index]
-  if (kind === 'bar') {
-    return <Bar key={key} dataKey={key} name={one.label} fill={colour} maxBarSize={BAR_MAX} radius={[2, 2, 0, 0]} isAnimationActive={false} />
-  }
+  if (kind === 'bar') return barMark(key, one, colour, fills)
   const line = { dataKey: key, name: one.label, stroke: colour, strokeWidth: LINE_WIDTH, strokeDasharray: SERIES_DASHES[index], dot: false, isAnimationActive: false }
   const label = <LabelList dataKey={key} content={endLabel(one.label, last)} />
   if (kind === 'area') {
@@ -63,10 +71,13 @@ export interface CartesianChartProps {
   readonly series: readonly ChartSeries[]
   readonly format?: ValueFormat
   readonly width: number
+  /** Each bar its own colour: honoured on bars with one series. */
+  readonly colourEachBar?: boolean
 }
 
-export function CartesianChart({ kind, series, format, width }: CartesianChartProps) {
+export function CartesianChart({ kind, series, format, width, colourEachBar }: CartesianChartProps) {
   const rows = rowsOf(series)
+  const fills = barFillsOf(kind, series, colourEachBar)
   const axisFormat: ValueFormat = { style: 'number', ...format, compact: true }
   return (
     <ComposedChart width={width} height={CHART_HEIGHT} data={[...rows]} margin={MARGIN}>
@@ -80,7 +91,7 @@ export function CartesianChart({ kind, series, format, width }: CartesianChartPr
         width={40}
         tickFormatter={(value: number) => formatValue(value, axisFormat)}
       />
-      {series.map((one, index) => seriesMark(kind, one, index, rows.length - 1))}
+      {series.map((one, index) => seriesMark(kind, one, index, rows.length - 1, fills))}
     </ComposedChart>
   )
 }

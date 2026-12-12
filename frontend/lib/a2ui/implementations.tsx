@@ -126,7 +126,8 @@ export const DashboardChart = createComponentImplementation(ChartApi, ({ props, 
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
         {({ showsFigures }) => (
-          <ChartView label={props.label} kind={props.kind} series={props.series} format={props.format} showsFigures={showsFigures} />
+          <ChartView label={props.label} kind={props.kind} series={props.series} format={props.format}
+            colourEachBar={props.colourEachBar} showsFigures={showsFigures} />
         )}
       </TileFrame>
     </PartMark>

@@ -18,6 +18,10 @@
  * `send(sentence, from)`: a sentence sent while the dashboard is changed by hand gives the change made by hand, when
  * there is one. It is kept as the unsaved change first (held in Data's store, as a change Auto drafted is), and the
  * sentence starts from it.
+ *
+ * A sentence sent while a change waits unsaved for this dashboard (one Auto drafted, or one made by hand) carries
+ * that change's document as it was before the sentence (`heldDocument`), so Auto reads what is on the screen. With
+ * only the saved version shown, nothing more is sent.
  */
 import { useEffect, useState } from 'react'
 
@@ -29,7 +33,7 @@ import type { DashboardAnswer, PageMessage } from '@/lib/dashboards/types'
 import { tileLabelOf } from './exchanges'
 import { outcomeFor, useSavedOutcomeStore } from './saved-outcome'
 import { useAttached, type Attached } from './use-attached'
-import { useSentences, type Sentences } from './use-sentences'
+import { useSentences, type Sentences, type SentencesInput } from './use-sentences'
 
 export interface TellAuto {
   readonly sentences: Sentences
@@ -58,6 +62,16 @@ function useTakenOutcome(workspaceId: string | undefined, dashboardId: string) {
   return [outcome, setOutcome] as const
 }
 
+/** A sentence's request about this dashboard: its title and id, the attached tiles' labels, and the change waiting. */
+function changeRequest(id: string, title: string): SentencesInput['request'] {
+  return (sentence, tileIds, chatId, from, waiting) => ({
+    sentence,
+    chatId,
+    dashboard: { id, title, tileLabels: tileIds.map((tile) => tileLabelOf(from, tile)) },
+    ...(waiting === null ? {} : { heldDocument: waiting }),
+  })
+}
+
 export function useTellAuto(answer: DashboardAnswer): TellAuto {
   const { id, title, described_as } = answer.dashboard
   const workspaceId = useWorkspace().workspace?.id
@@ -67,7 +81,7 @@ export function useTellAuto(answer: DashboardAnswer): TellAuto {
   const attached = useAttached()
   const sentences = useSentences({
     workspaceId, stored, held, base: answer.document,
-    request: (sentence, tileIds, chatId, from) => ({ sentence, chatId, dashboard: { id, title, tileLabels: tileIds.map((tile) => tileLabelOf(from, tile)) } }),
+    request: changeRequest(id, title),
   })
   const [refused, setRefused] = useState<string | null>(null)
   const [outcome, setOutcome] = useTakenOutcome(workspaceId, id)
