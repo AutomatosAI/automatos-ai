@@ -485,3 +485,172 @@ def test_duplicate_files_index_and_oversized_workspace_json_are_refused(db_sessi
         with pytest.raises(ImportValidationError) as exc2:
             validate_archive(zf, db_session, require_passphrase=False)
     assert exc2.value.code == "oversize_part"
+
+
+def test_allowed_merge_keys_match_target_schema_and_cover_every_unique_set(db_session):
+    """PR #1902 Re-review #1: every column in _ALLOWED_MERGE_KEYS exists on target, and every unique
+    set on every single-PK moved table is explicitly merged, disambiguated, or excluded."""
+    from services.workspace_move.import_rows import _ALLOWED_MERGE_KEYS
+    from services.workspace_move.import_schema import read_target_schema
+    from services.workspace_move.table_map import TABLE_RULES
+
+    schema = read_target_schema(db_session)
+    deliberately_not_merged = {
+        ("agents", ("public_id",)),                  # disambiguated by uuid4
+        ("blog_posts", ("workspace_id", "slug")),    # disambiguated on insert, kept on update
+        ("board_tasks", ("workspace_id", "workspace_seq")),  # preserved when free, renumbered on collision
+        ("document_templates", ("workspace_id", "name", "version")),  # disambiguated on insert, kept on update
+        ("workflow_recipes", ("template_id",)),      # disambiguated on insert, kept on update
+    }
+
+    # 1. Every entry in _ALLOWED_MERGE_KEYS must refer to real columns on target.
+    for tbl, key_sets in _ALLOWED_MERGE_KEYS.items():
+        meta = schema.get(tbl)
+        assert meta is not None, f"_ALLOWED_MERGE_KEYS names unknown table {tbl}"
+        for cols in key_sets:
+            missing = [c for c in cols if c not in meta.columns]
+            assert not missing, f"_ALLOWED_MERGE_KEYS[{tbl!r}] has missing columns: {missing}"
+
+    # 2. Every unique set on every single-PK moved table must be accounted for.
+    for tbl, rule in TABLE_RULES.items():
+        if not rule.moved:
+            continue
+        meta = schema.get(tbl)
+        if meta is None or len(meta.pk_cols) != 1:
+            continue
+        allowed = set(_ALLOWED_MERGE_KEYS.get(tbl, ()))
+        for uniq in meta.unique_sets:
+            assert uniq in allowed or (tbl, uniq) in deliberately_not_merged, (
+                f"Moved table {tbl!r} unique set {uniq} is neither in _ALLOWED_MERGE_KEYS nor deliberately excluded"
+            )
+
+
+def test_colliding_agent_apps_memory_profiles_end_users_and_reimport_renamed_slugs(db_session, monkeypatch):
+    """PR #1902 Re-review #1 & #2: colliding agent_app_assignments/memory_profiles/end_users merge cleanly,
+    and re-importing after colliding blog_posts.slug & document_templates.(name, version) succeeds twice."""
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+
+    for ws in (src_ws, tgt_ws):
+        ag = Agent(name="Writer", slug="writer", agent_type="custom", workspace_id=ws)
+        db_session.add(ag)
+        db_session.flush()
+        db_session.execute(
+            text("INSERT INTO agent_app_assignments (agent_id, app_name, app_type) VALUES (:ag, 'gmail', 'composio')"),
+            {"ag": ag.id},
+        )
+        db_session.execute(
+            text("INSERT INTO memory_profiles (id, workspace_id, slug, name, created_at, updated_at) "
+                 "VALUES (:id, :ws, 'sales', 'Sales', now(), now())"),
+            {"id": str(uuid.uuid4()), "ws": str(ws)},
+        )
+        db_session.execute(
+            text("INSERT INTO end_users (id, workspace_id, end_user_id, created_at, updated_at) "
+                 "VALUES (:id, :ws, 'cust-1', now(), now())"),
+            {"id": str(uuid.uuid4()), "ws": str(ws)},
+        )
+        db_session.execute(
+            text("INSERT INTO blog_posts (id, workspace_id, author_name, title, slug, content, status, created_at, updated_at) "
+                 "VALUES (:id, :ws, 'Author', :t, 'hello', 'body', 'draft', now(), now())"),
+            {"id": str(uuid.uuid4()), "ws": str(ws), "t": "Src Hello" if ws == src_ws else "Tgt Hello"},
+        )
+        db_session.execute(
+            text("INSERT INTO document_templates (id, workspace_id, name, version, format, data_schema, created_at, updated_at) "
+                 "VALUES (:id, :ws, 'Brief', 1, 'pdf', '{}'::jsonb, now(), now())"),
+            {"id": str(uuid.uuid4()), "ws": str(ws)},
+        )
+    db_session.flush()
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    monkeypatch.setattr(storage, "configured", lambda: False)
+
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, categories=CATEGORIES, exported_by=f"user:{u1}")
+    raw = buf.getvalue()
+
+    o1 = import_workspace_file(db_session, tgt_ws, io.BytesIO(raw), importer_user_id=u2, use_savepoints=True, run_reindex=False)
+    assert o1.all_succeeded, o1.categories
+    o2 = import_workspace_file(db_session, tgt_ws, io.BytesIO(raw), importer_user_id=u2, use_savepoints=True, run_reindex=False)
+    assert o2.all_succeeded, o2.categories
+
+    # Target's own blog_post ('hello') stayed intact AND the imported one was renamed once & updated on pass 2 (2 total).
+    posts = db_session.execute(
+        text("SELECT slug, title FROM blog_posts WHERE workspace_id = :ws ORDER BY slug"), {"ws": str(tgt_ws)},
+    ).fetchall()
+    assert len(posts) == 2
+    assert any(slug == "hello" and title == "Tgt Hello" for slug, title in posts)
+    assert any(slug.startswith("hello-") and title == "Src Hello" for slug, title in posts)
+    tpl_count = db_session.execute(
+        text("SELECT count(*) FROM document_templates WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    assert tpl_count == 2
+
+
+def test_scheduled_playbook_watch_kb_types_refused_and_fresh_board_seq_preserved(db_session, monkeypatch):
+    """PR #1902 Re-review: scheduled_playbook watch remapping, crafted sql/kb_types.jsonl refused,
+    and fresh target preserves source ticket numbers (#1, #3, #7)."""
+    import hashlib
+    from services.workspace_move.reader import open_zip, validate_archive
+
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+    recipe_id = db_session.execute(
+        text("INSERT INTO workflow_recipes (workspace_id, template_id, name, description, owner_type, template_definition, created_by, created_at, updated_at) "
+             "VALUES (:ws, :tid, 'Nightly', 'Nightly run', 'workspace', '{}'::jsonb, 'test', now(), now()) RETURNING id"),
+        {"ws": str(src_ws), "tid": f"nightly-{uuid.uuid4().hex[:8]}"},
+    ).scalar()
+    db_session.execute(
+        text("INSERT INTO watches (id, workspace_id, watch_type, target_type, target_id, title, status, policy, created_at, updated_at) "
+             "VALUES (:id, :ws, 'scheduled_playbook', 'scheduled_playbook', :tid, 'Nightly Watch', 'watching', 'run_and_report', now(), now())"),
+        {"id": str(uuid.uuid4()), "ws": str(src_ws), "tid": str(recipe_id)},
+    )
+    for seq in (1, 3, 7):
+        db_session.execute(
+            text("INSERT INTO board_tasks (workspace_id, workspace_seq, title) VALUES (:ws, :s, :t)"),
+            {"ws": str(src_ws), "s": seq, "t": f"Ticket {seq}"},
+        )
+    db_session.execute(
+        text("INSERT INTO workspace_ticket_counters (workspace_id, last_seq) VALUES (:ws, 7)"),
+        {"ws": str(src_ws)},
+    )
+    db_session.flush()
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    monkeypatch.setattr(storage, "configured", lambda: False)
+
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, categories=CATEGORIES, exported_by=f"user:{u1}")
+    o = import_workspace_file(db_session, tgt_ws, io.BytesIO(buf.getvalue()), importer_user_id=u2, use_savepoints=True, run_reindex=False)
+    assert o.all_succeeded, o.categories
+
+    tgt_recipe_id = db_session.execute(
+        text("SELECT id FROM workflow_recipes WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    watch_target = db_session.execute(
+        text("SELECT target_id FROM watches WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    assert watch_target == str(tgt_recipe_id) and tgt_recipe_id != recipe_id
+
+    seqs = [
+        r[0] for r in db_session.execute(
+            text("SELECT workspace_seq FROM board_tasks WHERE workspace_id = :ws ORDER BY workspace_seq"),
+            {"ws": str(tgt_ws)},
+        ).fetchall()
+    ]
+    assert seqs == [1, 3, 7]
+
+    # Crafted archive attempting to write global sql/kb_types.jsonl is refused at validation.
+    kb_line = (json.dumps({"id": 1, "type_name": "pwn", "display_name": "Pwn"}) + "\n").encode("utf-8")
+    bad_manifest = {
+        "format": "automatos.workspace/v1",
+        "source": {"workspace_id": str(uuid.uuid4()), "alembic_head": None},
+        "categories": ["knowledge"],
+        "tables": {"kb_types": {"category": "knowledge", "columns": {"id": "integer", "type_name": "text"}}},
+        "parts": {"sql/kb_types.jsonl": {"sha256": hashlib.sha256(kb_line).hexdigest(), "bytes": len(kb_line), "rows": 1}},
+    }
+    bad_buf = io.BytesIO()
+    with zipfile.ZipFile(bad_buf, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(bad_manifest))
+        zf.writestr("sql/kb_types.jsonl", kb_line)
+    with open_zip(io.BytesIO(bad_buf.getvalue())) as zf:
+        with pytest.raises(ImportValidationError) as exc:
+            validate_archive(zf, db_session, require_passphrase=False)
+    assert exc.value.code == "unknown_table"

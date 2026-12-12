@@ -239,8 +239,11 @@ def _execute_categories(
         if on_category is not None:
             on_category(category, dict(outcome.categories[category]))
     if state.deferred_cross_refs:
-        with _category_transaction(db, use_savepoints=use_savepoints):
-            apply_deferred_cross_refs(db, schema, state)
+        try:
+            with _category_transaction(db, use_savepoints=use_savepoints):
+                apply_deferred_cross_refs(db, schema, state)
+        except Exception:  # noqa: BLE001 — cross-category patch must never fail already-committed categories
+            logger.exception("[workspace-move] deferred cross-category patch failed for ws=%s", state.target_workspace_id)
 
 
 def import_workspace_file(

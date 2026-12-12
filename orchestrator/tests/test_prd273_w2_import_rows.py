@@ -138,31 +138,45 @@ def test_reimporting_same_file_is_idempotent(db_session, tmp_path, monkeypatch):
 
 
 def test_failing_category_rolls_back_alone(db_session, tmp_path, monkeypatch):
-    archive, _src_ws, tgt_ws, _src_user, tgt_user, _seeded = _setup_source_and_target(db_session, tmp_path, monkeypatch)
+    from services.workspace_move import importer as importer_mod
 
-    def fail_chats(cat: str) -> None:
-        if cat == "chats":
-            # Write a partial row then raise, proving savepoint rollback undoes it completely.
-            db_session.execute(
-                text("INSERT INTO chats (id, user_id, workspace_id, title, kind, visibility, created_at, updated_at) "
-                     "VALUES (:id, :uid, :ws, 'Ghost', 'user', 'private', now(), now())"),
-                {"id": str(uuid.uuid4()), "uid": tgt_user, "ws": str(tgt_ws)},
-            )
-            raise RuntimeError("simulated chats category failure")
+    archive, _src_ws, tgt_ws, _src_user, tgt_user, seeded = _setup_source_and_target(db_session, tmp_path, monkeypatch)
+    real_import_table = importer_mod.import_table_rows
+    agents_written = {"count": 0}
 
+    def fail_mid_agents(db, tbl, rows, *, schema, state):
+        res = real_import_table(db, tbl, rows, schema=schema, state=state)
+        if tbl == "agents":
+            agents_written["count"] = res["inserted"]
+        if tbl == "agent_skills":
+            # Fail AFTER agents were inserted & mapped into state.id_maps, proving BOTH DB + StateSnapshot roll back!
+            raise RuntimeError("simulated mid-agents failure")
+        return res
+
+    monkeypatch.setattr(importer_mod, "import_table_rows", fail_mid_agents)
     outcome = import_workspace_file(
         db_session, tgt_ws, io.BytesIO(archive),
         importer_user_id=tgt_user, use_savepoints=True, run_reindex=False,
-        before_category=fail_chats,
     )
+    assert agents_written["count"] >= 1
     assert outcome.all_succeeded is False
-    assert outcome.categories["chats"]["status"] == "failed"
+    assert outcome.categories["agents"]["status"] == "failed"
     assert outcome.categories["auto"]["status"] == "succeeded"
-    assert outcome.categories["agents"]["status"] == "succeeded"
     assert outcome.categories["knowledge"]["status"] == "succeeded"
+    assert outcome.categories["chats"]["status"] == "succeeded"
     assert outcome.categories["board"]["status"] == "succeeded"
 
-    # Chats category rolled back completely (0 chats, 0 messages), while agents & board landed!
-    assert db_session.execute(text("SELECT count(*) FROM chats WHERE workspace_id = :ws"), {"ws": str(tgt_ws)}).scalar() == 0
-    assert db_session.execute(text("SELECT count(*) FROM agents WHERE workspace_id = :ws"), {"ws": str(tgt_ws)}).scalar() >= 2
+    # Agents category rolled back completely (Writer is gone & not in workspace_import_sources), while chats & board landed!
+    writer_count = db_session.execute(
+        text("SELECT count(*) FROM agents WHERE workspace_id = :ws AND slug = 'writer'"),
+        {"ws": str(tgt_ws)},
+    ).scalar()
+    assert writer_count == 0
+    writer_sources = db_session.execute(
+        text("SELECT count(*) FROM workspace_import_sources WHERE workspace_id = :ws "
+             "AND table_name = 'agents' AND source_row_id = :spk"),
+        {"ws": str(tgt_ws), "spk": str(seeded.writer_id)},
+    ).scalar()
+    assert writer_sources == 0
+    assert db_session.execute(text("SELECT count(*) FROM chats WHERE workspace_id = :ws"), {"ws": str(tgt_ws)}).scalar() == 2
     assert db_session.execute(text("SELECT count(*) FROM board_tasks WHERE workspace_id = :ws"), {"ws": str(tgt_ws)}).scalar() == 1

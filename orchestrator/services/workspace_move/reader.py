@@ -600,6 +600,21 @@ def open_zip(source: Any) -> Iterator[zipfile.ZipFile]:
         zf.close()
 
 
+def _archive_wire_size(zf: zipfile.ZipFile) -> int:
+    """Measure the archive's actual byte size rather than trusting central-directory sums."""
+    fp = getattr(zf, "fp", None)
+    if fp is not None:
+        try:
+            pos = fp.tell()
+            fp.seek(0, 2)
+            size = fp.tell()
+            fp.seek(pos)
+            return max(int(size), 0)
+        except (OSError, ValueError):
+            pass
+    return sum(max(info.compress_size, 0) for info in zf.infolist())
+
+
 def validate_archive(
     zf: zipfile.ZipFile,
     db: Optional[Session],
@@ -631,8 +646,7 @@ def validate_archive(
 
     part_cap = max_part_bytes if max_part_bytes is not None else int(config.WORKSPACE_IMPORT_MAX_PART_MB) * MEGABYTE
     abs_total_cap = max_total_bytes if max_total_bytes is not None else int(config.WORKSPACE_IMPORT_MAX_TOTAL_MB) * MEGABYTE
-    compressed_total = sum(max(info.compress_size, 0) for info in zf.infolist())
-    ratio_cap = max(MIN_RATIO_FLOOR_BYTES, compressed_total * MAX_INFLATE_RATIO)
+    ratio_cap = max(MIN_RATIO_FLOOR_BYTES, _archive_wire_size(zf) * MAX_INFLATE_RATIO)
     total_cap = min(abs_total_cap, ratio_cap)
     row_cap = max_rows if max_rows is not None else int(config.WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE)
     total_so_far = 0

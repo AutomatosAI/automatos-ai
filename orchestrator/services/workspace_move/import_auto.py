@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from copy import deepcopy
+from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional
 from uuid import UUID
 
@@ -70,15 +71,17 @@ def _sanitize_brand_kit(existing: Any, incoming: Any) -> Optional[Dict[str, Any]
     if not isinstance(incoming, Mapping):
         return None
     from pydantic import ValidationError
-    from modules.documents.brand_kit import SERVER_MANAGED_FIELDS, validate_brand_kit
+    from modules.documents.brand_kit import SERVER_MANAGED_FIELDS, UPDATED_AT_FIELD, validate_brand_kit
 
     stripped = {k: deepcopy(v) for k, v in incoming.items() if k not in SERVER_MANAGED_FIELDS}
     existing_dict = dict(existing) if isinstance(existing, Mapping) else None
     try:
-        return validate_brand_kit(stripped, existing_dict)
+        validated = validate_brand_kit(stripped, existing_dict)
     except (ValidationError, ValueError, TypeError):
         logger.warning("[workspace-move] skipped invalid incoming brand_kit during import")
         return None
+    validated[UPDATED_AT_FIELD] = datetime.now(timezone.utc).isoformat()
+    return validated
 
 
 def _sanitize_voice_live(incoming: Any) -> Optional[Dict[str, Any]]:

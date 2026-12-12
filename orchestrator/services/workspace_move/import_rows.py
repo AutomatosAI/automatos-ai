@@ -23,6 +23,7 @@ from sqlalchemy import String, bindparam, column, func, select, table as sa_tabl
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID, insert as pg_insert
 from sqlalchemy.orm import Session
 
+from core.models.watch_enums import WatchTargetType
 from core.models.workspace_move import WorkspaceImportSource
 from services.workspace_move.import_schema import (
     ColMeta, TableMeta, TargetSchema, build_ref_maps, coerce_value, read_target_schema,
@@ -54,7 +55,10 @@ _LOGICAL_FKS: Mapping[str, Mapping[str, str]] = {
     "deliverables": {"agent_id": "agents"},
 }
 _WATCH_TARGET_TABLES: Mapping[str, str] = {
-    "board_task": "board_tasks",
+    WatchTargetType.BOARD_TASK.value: "board_tasks",
+    WatchTargetType.SCHEDULED_PLAYBOOK.value: "workflow_recipes",
+    # Non-moved WatchTargetTypes (MISSION, PLAYBOOK_EXECUTION) are intentionally omitted so
+    # their target_id is left unmapped rather than pointing at a non-existent execution row.
     "ticket": "board_tasks",
     "task": "board_tasks",
     "recipe": "workflow_recipes",
@@ -70,19 +74,31 @@ _CROSS_CATEGORY_FKS: frozenset[Tuple[str, str]] = frozenset({
     ("social_voice_examples", "post_id"),
 })
 # Explicit allow-list of natural keys that merge onto an existing target row (§8-Q1).
-# Board tickets (workspace_seq), blog_posts (slug), and document_templates (name, version) are
-# intentionally excluded so an honest import never overwrites the target workspace's own content.
+# Board tickets (workspace_seq), blog_posts (slug), document_templates (name, version),
+# and workflow_recipes (template_id) are deliberately excluded from merging so an honest
+# import never overwrites the target workspace's own content.
 _ALLOWED_MERGE_KEYS: Mapping[str, Tuple[Tuple[str, ...], ...]] = {
+    "agent_app_assignments": (("agent_id", "app_name"),),
+    "agent_asks": (("message_id",),),
+    "agent_tool_assignments": (("agent_id", "tool_id"),),
     "agents": (("workspace_id", "slug"),),
-    "skills": (("workspace_id", "name"),),
-    "teams": (("workspace_id", "normalized_name"), ("workspace_id", "name")),
-    "workspace_graphs": (("workspace_id", "path"),),
-    "personas": (("workspace_id", "slug"),),
-    "memory_profiles": (("workspace_id", "domain"), ("workspace_id", "name")),
-    "end_users": (("workspace_id", "external_id"),),
-    "content_provenance": (("workspace_id", "content_sha256"),),
-    "business_profiles": (("workspace_id",),),
+    "content_provenance": (("workspace_id", "sha256"),),
+    "end_users": (("workspace_id", "end_user_id"),),
+    "kb_formulas": (("knowledge_item_id",),),
+    "kb_images": (("knowledge_item_id",),),
+    "kb_tables": (("knowledge_item_id",),),
+    "memory_profiles": (("workspace_id", "slug"),),
+    "personas": (("slug",),),
+    "pinned_documents": (("chat_id", "document_id"),),
     "proactive_calibrations": (("workspace_id", "user_id"),),
+    "social_posts": (("campaign_id", "slot_key"),),
+    "teams": (("workspace_id", "normalized_name"),),
+}
+_PRESERVE_ON_UPDATE_COLS: Mapping[str, Tuple[str, ...]] = {
+    "board_tasks": ("workspace_seq",),
+    "blog_posts": ("slug",),
+    "document_templates": ("name",),
+    "workflow_recipes": ("template_id",),
 }
 _INT_TYPES = frozenset({"integer", "bigint", "smallint"})
 
@@ -300,9 +316,9 @@ def _disambiguate_global_uniques(db: Session, meta: TableMeta, values: Dict[str,
         if hit is not None and str(hit[0]) != str(state.target_workspace_id):
             values["slug"] = f"{values['slug'][:80]}-{suffix}"
     if meta.name == "workflow_recipes" and values.get("template_id"):
-        hit = db.execute(text("SELECT workspace_id FROM workflow_recipes WHERE template_id = :t LIMIT 1"), {"t": values["template_id"]}).first()
-        if hit is not None and str(hit[0]) != str(state.target_workspace_id):
-            values["template_id"] = f"{values['template_id'][:80]}-{suffix}"
+        hit = db.execute(text("SELECT id FROM workflow_recipes WHERE template_id = :t LIMIT 1"), {"t": values["template_id"]}).first()
+        if hit is not None:
+            values["template_id"] = f"{values['template_id'][:80]}-{suffix}-{uuid.uuid4().hex[:6]}"
 
 
 def _disambiguate_workspace_uniques(db: Session, meta: TableMeta, values: Dict[str, Any], state: ImportState) -> None:
@@ -325,25 +341,35 @@ def _disambiguate_workspace_uniques(db: Session, meta: TableMeta, values: Dict[s
             values["name"] = f"{str(values['name'])[:180]}-{tag}"
 
 
-def _allocate_board_ticket_seq(db: Session, workspace_id: UUID) -> int:
-    """Allocate the next unused ``workspace_seq`` for ``board_tasks`` and advance ``workspace_ticket_counters``."""
-    max_task_seq = db.execute(
-        text("SELECT COALESCE(MAX(workspace_seq), 0) FROM board_tasks WHERE workspace_id = :ws"),
-        {"ws": workspace_id},
-    ).scalar() or 0
-    counter_seq = db.execute(
-        text("SELECT last_seq FROM workspace_ticket_counters WHERE workspace_id = :ws"),
-        {"ws": workspace_id},
-    ).scalar() or 0
-    next_seq = max(int(max_task_seq), int(counter_seq)) + 1
+def _allocate_board_ticket_seq(db: Session, workspace_id: UUID, preferred_seq: Any = None) -> int:
+    """Keep ``preferred_seq`` when free on target (preserving ticket numbers on fresh installs);
+    renumber to ``max + 1`` on collision, and advance ``workspace_ticket_counters`` monotonically."""
+    chosen: Optional[int] = None
+    if isinstance(preferred_seq, int) and not isinstance(preferred_seq, bool) and preferred_seq > 0:
+        taken = db.execute(
+            text("SELECT 1 FROM board_tasks WHERE workspace_id = :ws AND workspace_seq = :seq LIMIT 1"),
+            {"ws": workspace_id, "seq": preferred_seq},
+        ).first()
+        if taken is None:
+            chosen = preferred_seq
+    if chosen is None:
+        max_task_seq = db.execute(
+            text("SELECT COALESCE(MAX(workspace_seq), 0) FROM board_tasks WHERE workspace_id = :ws"),
+            {"ws": workspace_id},
+        ).scalar() or 0
+        counter_seq = db.execute(
+            text("SELECT last_seq FROM workspace_ticket_counters WHERE workspace_id = :ws"),
+            {"ws": workspace_id},
+        ).scalar() or 0
+        chosen = max(int(max_task_seq), int(counter_seq)) + 1
     db.execute(
         text(
             "INSERT INTO workspace_ticket_counters (workspace_id, last_seq) VALUES (:ws, :seq) "
             "ON CONFLICT (workspace_id) DO UPDATE SET last_seq = GREATEST(workspace_ticket_counters.last_seq, EXCLUDED.last_seq)"
         ),
-        {"ws": workspace_id, "seq": next_seq},
+        {"ws": workspace_id, "seq": chosen},
     )
-    return next_seq
+    return chosen
 
 
 def _upsert_ticket_counter(db: Session, prepared: Mapping[str, Any], state: ImportState) -> str:
@@ -633,8 +659,8 @@ def _upsert_single_pk_row(
             return "skipped"
         target_pk = coerce_value(existing_id, pk_meta)
         prepared.pop("public_id", None)
-        if meta.name == "board_tasks":
-            prepared.pop("workspace_seq", None)
+        for keep_col in _PRESERVE_ON_UPDATE_COLS.get(meta.name, ()):
+            prepared.pop(keep_col, None)
         _disambiguate_global_uniques(db, meta, prepared, state)
         _exec_update(db, meta, pk_col, target_pk, prepared, state)
         _record_mapping_and_fks(db, meta, src_pk_str, target_pk, self_fks, cross_fks, state, deferred_updates)
@@ -643,7 +669,9 @@ def _upsert_single_pk_row(
     _disambiguate_global_uniques(db, meta, prepared, state)
     _disambiguate_workspace_uniques(db, meta, prepared, state)
     if meta.name == "board_tasks" and "workspace_seq" in meta.columns:
-        prepared["workspace_seq"] = _allocate_board_ticket_seq(db, state.target_workspace_id)
+        prepared["workspace_seq"] = _allocate_board_ticket_seq(
+            db, state.target_workspace_id, preferred_seq=prepared.get("workspace_seq"),
+        )
     _assign_new_pk(db, meta, pk_col, pk_meta, prepared, state)
     new_pk = _exec_insert_returning_pk(db, meta, pk_col, prepared)
     _record_mapping_and_fks(db, meta, src_pk_str, new_pk, self_fks, cross_fks, state, deferred_updates)

@@ -157,6 +157,8 @@ def test_auto_soul_settings_memories_and_documents_reindex(db_session, tmp_path,
     assert orch_view["llm"]["provider"] == "ollama"
 
     ws_row = db_session.query(Workspace).filter(Workspace.id == tgt_ws).first()
+    assert ws_row.settings["brand_kit"]["primary_color"] == "#1F6FEB"
+    assert ws_row.settings["brand_kit"].get("updated_at")
     assert ws_row.settings["byok_overrides"] == {"ollama": "keep-target-secret"}
 
     # 2. Durable memory recallable by same text under rewritten target namespace & subject.
@@ -203,6 +205,9 @@ def route_maker(route_engine):
 @pytest.fixture
 def route_world(route_maker, monkeypatch, tmp_path):
     db = route_maker()
+    preexisting_global_agents = {
+        r[0] for r in db.execute(text("SELECT id FROM agents WHERE workspace_id IS NULL")).fetchall()
+    }
     src_ws, tgt_ws = uuid.uuid4(), uuid.uuid4()
     user_id = seed_user(db)
     db.execute(text("INSERT INTO workspaces (id, name, owner_id) VALUES (:id, 'HTTP Src', :owner)"),
@@ -240,6 +245,14 @@ def route_world(route_maker, monkeypatch, tmp_path):
             "DELETE FROM workspaces WHERE id = :ws",
         ):
             db.execute(text(stmt), {"ws": str(ws)})
+    # Remove any install-wide marketplace agents (e.g. brand-designer seeded by _ensure_auto_agent)
+    # created during this test so later tests (like teams backfill) never see leaked NULL-workspace rows.
+    after_global_agents = {
+        r[0] for r in db.execute(text("SELECT id FROM agents WHERE workspace_id IS NULL")).fetchall()
+    }
+    for leaked_id in after_global_agents - preexisting_global_agents:
+        db.execute(text("DELETE FROM agent_skills WHERE agent_id = :id"), {"id": leaked_id})
+        db.execute(text("DELETE FROM agents WHERE id = :id"), {"id": leaked_id})
     db.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
     db.commit()
     db.close()
