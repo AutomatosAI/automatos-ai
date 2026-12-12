@@ -18,13 +18,14 @@ text. The route answers each kind with its HTTP status; an action answers with a
   anyone but them (``forgettable_fact``), and none outside their namespace.
 - The erase marks the end user first, then deletes their namespace, their conversations' sessions, their
   conversations and their consent record. A step that fails keeps the record and its mark, so the next erase
-  finishes it; nothing is reported erased until all of it is.
+  finishes it; nothing is reported erased until all of it is. An install with no durable memory stored none
+  for them, so there the erase deletes the rest and reports no memory deleted (``_service_for_an_erase``).
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from starlette.concurrency import run_in_threadpool
@@ -298,18 +299,43 @@ async def forget_their_sessions(service: Any, workspace_id: str, chat_ids: List[
     return True
 
 
-async def erase(db: Any, workspace_id: Any, end_user_id: str) -> Dict[str, Any]:
-    """Erases the end user (GDPR): every memory in their namespace, their conversations' sessions, their
-    conversations, then their consent record. Any step that fails is ``UNAVAILABLE`` and keeps the record and
-    its erase mark, so the next erase finishes it."""
-    row = await run_in_threadpool(known, db, workspace_id, end_user_id)
-    service = memory_service()
-    await run_in_threadpool(mark_erasing, db, row)  # first: no new turn, store or write for them from here
+def _service_for_an_erase() -> Tuple[Any, bool]:
+    """The memory service an erase works through, and whether this install keeps durable memory. With none
+    (no ``QDRANT_URL``) ``/api/memory`` has no service, and it is the memory service itself: it holds their
+    conversations' sessions, and no memory was ever stored for them. ``UNAVAILABLE`` when no service can be
+    built: a store may then hold their memories, so nothing is reported erased."""
+    from api import widget_memory
+    from modules.memory.unified_memory_service import get_unified_memory_service
+
+    service = widget_memory._get_memory_service()
+    if service is not None:
+        return service, True
     try:
-        erased = await service._durable.erase_namespace(namespace(workspace_id, end_user_id))
+        service = get_unified_memory_service()
+    except Exception as exc:
+        logger.exception("[end_user_memory] no memory service could be built for an erase")
+        raise _unavailable("MEMORY_UNAVAILABLE") from exc
+    return service, bool(service.is_durable_configured)
+
+
+async def _erase_their_memories(service: Any, workspace_id: Any, end_user_id: str) -> int:
+    """Deletes every memory in the end user's namespace; how many. A delete that fails is ``UNAVAILABLE``."""
+    try:
+        return await service._durable.erase_namespace(namespace(workspace_id, end_user_id))
     except Exception as exc:
         logger.exception("[end_user_memory] erase failed for workspace %s", workspace_id)
         raise _unavailable("MEMORY_UNAVAILABLE") from exc
+
+
+async def erase(db: Any, workspace_id: Any, end_user_id: str) -> Dict[str, Any]:
+    """Erases the end user (GDPR): every memory in their namespace, their conversations' sessions, their
+    conversations, then their consent record. Any step that fails is ``UNAVAILABLE`` and keeps the record and
+    its erase mark, so the next erase finishes it. On an install with no durable memory there is no memory of
+    theirs to delete (``memories_deleted`` 0), and the rest is erased all the same."""
+    row = await run_in_threadpool(known, db, workspace_id, end_user_id)
+    await run_in_threadpool(mark_erasing, db, row)  # first: no new turn, store or write for them from here
+    service, keeps_memories = _service_for_an_erase()
+    erased = await _erase_their_memories(service, workspace_id, end_user_id) if keeps_memories else 0
     chat_ids = await run_in_threadpool(their_chat_ids, db, workspace_id, end_user_id)
     if not await forget_their_sessions(service, str(workspace_id), chat_ids):
         raise _unavailable("MEMORY_UNAVAILABLE")  # their chats, record and mark stay for the next erase

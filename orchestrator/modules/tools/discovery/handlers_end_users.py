@@ -149,10 +149,7 @@ async def erase_end_user(db: Any, workspace_id: Any, params: Dict[str, Any]) -> 
     try:
         erased = await service.erase(db, workspace_id, params[END_USER_ID])
     except EndUserRefused as refused:
-        from api.widget_memory import MEMORY_OFF
-
-        unfinished = refused.kind == service.UNAVAILABLE and refused.said != MEMORY_OFF
-        return _failed(ERASE_UNFINISHED if unfinished else said_for(refused))
+        return _failed(ERASE_UNFINISHED if refused.kind == service.UNAVAILABLE else said_for(refused))
     return {"success": True, **erased}
 
 

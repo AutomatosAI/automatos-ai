@@ -285,3 +285,78 @@ def test_with_no_redis_configured_there_are_no_sessions_to_clear(new_session, wo
     assert _erase(new_session, key, "shopper-7")["chats_deleted"] == 2
     assert set(_left(new_session, ws)[0]) == set(kept)
 
+
+# ── an install with no durable memory (no QDRANT_URL): /api/memory has no service ──────────────────────────
+
+def _no_service_for_the_routes(monkeypatch, redis, durable=False):
+    """The install as an erase finds it when ``/api/memory`` has no service: the memory service itself, which
+    holds the sessions, keeping durable memory (``durable``) or none. What its store was asked to erase."""
+    erased = []
+
+    async def erase_namespace(user_id):
+        erased.append(user_id)
+        return 3
+
+    unified = SimpleNamespace(is_durable_configured=durable, _durable=SimpleNamespace(erase_namespace=erase_namespace),
+                              _get_redis=lambda: redis, namespace=MemoryNamespace)
+    monkeypatch.setattr("api.widget_memory._get_memory_service", lambda: None)
+    monkeypatch.setattr("modules.memory.unified_memory_service.get_unified_memory_service", lambda: unified)
+    return erased
+
+
+def test_with_no_durable_memory_their_conversations_sessions_and_record_are_still_erased(
+        new_session, workspace, monkeypatch):
+    """No memory was ever stored for them there, so none is deleted; the rest of what they left is."""
+    ws, person = workspace
+    redis = _Redis()
+    erased = _no_service_for_the_routes(monkeypatch, redis)
+    key, theirs, kept = _setup(new_session, ws, person)
+    done = _erase(new_session, key, "shopper-7")
+    assert done == {"end_user_id": "shopper-7", "erased": True, "memories_deleted": 0, "chats_deleted": 2}
+    assert erased == []  # no store is configured, so none is asked
+    assert sorted(redis.deleted) == sorted(f"mem:session:{ws}:{c}" for c in theirs)
+    chats, messages, records = _left(new_session, ws)
+    assert set(chats) == set(kept) and messages == len(kept) and records == ["shopper-8"]
+
+
+def test_a_configured_store_is_erased_even_when_the_routes_have_no_service(new_session, workspace, monkeypatch):
+    """``/api/memory`` keeps no service when its first build failed. An erase asks the memory service itself,
+    and deletes their memories when a store is configured."""
+    ws, person = workspace
+    erased = _no_service_for_the_routes(monkeypatch, _Redis(), durable=True)
+    key, _, kept = _setup(new_session, ws, person)
+    done = _erase(new_session, key, "shopper-7")
+    assert (done["memories_deleted"], done["chats_deleted"]) == (3, 2)
+    assert erased == [f"mem:{ws}:end_user:shopper-7"]
+    assert set(_left(new_session, ws)[0]) == set(kept) and _left(new_session, ws)[2] == ["shopper-8"]
+
+
+def test_with_no_memory_service_at_all_nothing_is_reported_erased_and_the_next_erase_finishes(
+        new_session, workspace, monkeypatch):
+    """A store may hold their memories, so the erase is a 503 that keeps their conversations, their record
+    and its mark."""
+    from fastapi import HTTPException
+
+    ws, person = workspace
+    key, theirs, kept = _setup(new_session, ws, person)
+
+    def cannot_be_built():
+        raise RuntimeError("the store's client at 10.0.0.7 could not be made")
+
+    monkeypatch.setattr("api.widget_memory._get_memory_service", lambda: None)
+    monkeypatch.setattr("modules.memory.unified_memory_service.get_unified_memory_service", cannot_be_built)
+    with pytest.raises(HTTPException) as failed:
+        _erase(new_session, key, "shopper-7")
+    assert failed.value.status_code == 503 and failed.value.detail["code"] == "memory_unavailable"
+    assert "10.0.0.7" not in str(failed.value.detail)
+    chats, _, records = _left(new_session, ws)
+    assert set(theirs) <= set(chats) and "shopper-7" in records
+    s = new_session()
+    try:
+        assert s.execute(text("SELECT erasing_at FROM end_users WHERE workspace_id = CAST(:w AS uuid) "
+                              "AND end_user_id = 'shopper-7'"), {"w": ws}).scalar() is not None
+    finally:
+        s.close()
+    _no_service_for_the_routes(monkeypatch, _Redis())
+    assert _erase(new_session, key, "shopper-7")["chats_deleted"] == 2
+    assert set(_left(new_session, ws)[0]) == set(kept) and _left(new_session, ws)[2] == ["shopper-8"]
