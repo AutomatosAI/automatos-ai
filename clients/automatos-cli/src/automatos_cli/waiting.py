@@ -9,13 +9,20 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 from automatos_cli.client import McpClient
 from automatos_cli.config import redact_secret
 from automatos_cli.context import AppContext
-from automatos_cli.errors import ConfigError, PermissionDeniedError, ToolResult, WaitTimeoutError
+from automatos_cli.errors import (
+    ConfigError,
+    PermissionDeniedError,
+    ToolResult,
+    TransientError,
+    WaitTimeoutError,
+)
 from automatos_cli.exit_codes import ExitCode
 from automatos_cli.output import OutputMode, emit_data, emit_tool_result, emit_waiting
 
 DEFAULT_WAIT_TIMEOUT = 600.0
 DEFAULT_WAIT_INTERVAL = 3.0
 MAX_POLL_INTERVAL = 10.0
+CHAT_ACTION_TIMEOUT = 120.0
 
 
 def validate_wait_options(timeout: float, interval: float) -> None:
@@ -83,19 +90,28 @@ def wait_for_approval(
     *,
     timeout: float = DEFAULT_WAIT_TIMEOUT,
     interval: float = DEFAULT_WAIT_INTERVAL,
-    allow_truncated: bool = False,
     sleep_fn: Callable[[float], None] = time.sleep,
     clock_fn: Callable[[], float] = time.monotonic,
 ) -> Tuple[Dict[str, Any], Dict[str, Any], ExitCode, Optional[str]]:
-    """Poll ``get_approval`` with capped backoff until terminal decision and recorded outcome."""
+    """Poll ``get_approval`` with capped backoff until terminal decision and recorded outcome.
+
+    Never accepts a truncated response while polling (raises exit 8 instead of misreading pending as decided),
+    and tolerates brief transient poll errors by retrying on the next tick until ``timeout`` expires.
+    """
     validate_wait_options(timeout, interval)
     deadline = clock_fn() + timeout
     delay = interval
     max_delay = max(MAX_POLL_INTERVAL, interval)
     while True:
-        res = client.call_tool("get_approval", {"approval_id": approval_id}, allow_truncated=allow_truncated)
-        if allow_truncated and isinstance(res.data, str):
-            return {"raw": res.data}, res.raw_rpc, ExitCode.OK, None
+        try:
+            res = client.call_tool("get_approval", {"approval_id": approval_id}, allow_truncated=False)
+        except TransientError:
+            remaining = deadline - clock_fn()
+            if remaining <= 0:
+                raise
+            sleep_fn(min(delay, remaining))
+            delay = min(delay * 1.5, max_delay)
+            continue
         view = _unwrap_approval_view(res.data)
         decision = _evaluate_view(view, approval_id)
         if decision is not None:
@@ -140,7 +156,10 @@ def execute_action_with_wait(
     if wait:
         validate_wait_options(wait_timeout, wait_interval)
     allow_trunc = ctx.output_mode == OutputMode.RAW
-    with ctx.make_client() as client:
+    is_chat = action == "chat_with_agent"
+    default_t = CHAT_ACTION_TIMEOUT if is_chat else 30.0
+    min_env_t = CHAT_ACTION_TIMEOUT if is_chat else None
+    with ctx.make_client(default_timeout=default_t, min_env_timeout=min_env_t) as client:
         if wait:
             ensure_can_wait(client)
         res = client.run_action(action, params, allow_truncated=allow_trunc)
@@ -154,7 +173,7 @@ def execute_action_with_wait(
         )
         view, raw_rpc, code, note = wait_for_approval(
             client, res.waiting.approval_id,
-            timeout=wait_timeout, interval=wait_interval, allow_truncated=allow_trunc,
+            timeout=wait_timeout, interval=wait_interval,
             sleep_fn=sleep_fn, clock_fn=clock_fn,
         )
     emit_wait_outcome(view, raw_rpc, code, note, ctx.output_mode, secret=ctx.active_secret)

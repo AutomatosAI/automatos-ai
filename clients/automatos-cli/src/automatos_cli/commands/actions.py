@@ -123,9 +123,15 @@ def actions_describe(ctx: AppContext, action: str) -> None:
 @click.argument("action")
 @click.option("-p", "--param", "params", multiple=True, help="Parameter as key=value or key:=<json> (repeatable).")
 @click.option("--input", "input_spec", default=None, help="JSON object payload, @file.json, or '-' for stdin.")
-@click.option("--wait", is_flag=True, help="If waiting on human approval, poll until decided and executed.")
+@click.option(
+    "--wait", is_flag=True,
+    help="If waiting on human approval, poll until decided (note: READS_THAT_WAIT returns the approval summary, not file text).",
+)
 @click.option("--wait-timeout", type=float, default=DEFAULT_WAIT_TIMEOUT, show_default=True, help="Approval wait timeout (s).")
-@click.option("--wait-interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True, help="Approval poll interval (s).")
+@click.option(
+    "--wait-interval", "--interval", "wait_interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True,
+    help="Approval poll interval (s).",
+)
 @click.pass_obj
 def call_cmd(
     ctx: AppContext,

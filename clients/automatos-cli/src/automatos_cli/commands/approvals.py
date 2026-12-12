@@ -70,7 +70,13 @@ def approvals_get(ctx: AppContext, approval_id: int) -> None:
     emit_tool_result(res, ctx.output_mode)
 
 
-@approvals_group.command("wait", help="Poll an approval until decided in Studio and its outcome is recorded.")
+@approvals_group.command(
+    "wait",
+    help=(
+        "Poll an approval until decided in Studio and its outcome is recorded "
+        "(note: READS_THAT_WAIT actions return the approval summary, not file text)."
+    ),
+)
 @common_options
 @click.argument("approval_id", type=click.IntRange(min=1))
 @click.option(
@@ -78,17 +84,16 @@ def approvals_get(ctx: AppContext, approval_id: int) -> None:
     help="Total seconds to wait for a decision (note: --timeout sets per-request HTTP timeout).",
 )
 @click.option(
-    "--interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True,
+    "--interval", "--wait-interval", "interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True,
     help="Initial poll interval in seconds.",
 )
 @click.pass_obj
 def approvals_wait(ctx: AppContext, approval_id: int, wait_timeout: float, interval: float) -> None:
     validate_wait_options(wait_timeout, interval)
-    allow_trunc = ctx.output_mode == OutputMode.RAW
     with ctx.make_client() as client:
         ensure_can_wait(client)
         view, raw_rpc, code, note = wait_for_approval(
-            client, approval_id, timeout=wait_timeout, interval=interval, allow_truncated=allow_trunc,
+            client, approval_id, timeout=wait_timeout, interval=interval,
         )
     emit_wait_outcome(view, raw_rpc, code, note, ctx.output_mode, secret=ctx.active_secret)
 

@@ -33,7 +33,7 @@ def _read_message(message: Optional[str], use_stdin: bool) -> str:
 def _print_repeat_hint(idem_key: str, secret: Optional[str]) -> None:
     hint = (
         f"idempotency_key: {idem_key}\n"
-        f"To replay a completed turn, re-run with the EXACT same arguments and "
+        f"To replay a completed turn, re-run with the EXACT same arguments and message source plus "
         f"--idempotency-key {idem_key} (do not add --chat-id, which changes the request hash). "
         "Note: repeating after a failed turn or past 15 minutes starts a new turn.\n"
     )
@@ -79,10 +79,18 @@ def chat_cmd(
         args["end_user_id"] = end_user_id
 
     allow_trunc = ctx.output_mode == OutputMode.RAW
-    with ctx.make_client(default_timeout=CHAT_DEFAULT_TIMEOUT) as client:
+    if ctx.timeout is not None and ctx.timeout <= 90.0:
+        sys.stderr.write(
+            f"Warning: --timeout {ctx.timeout:g}s is <= 90s; server chat turns wait up to 90s before returning.\n"
+        )
+    with ctx.make_client(default_timeout=CHAT_DEFAULT_TIMEOUT, min_env_timeout=CHAT_DEFAULT_TIMEOUT) as client:
         try:
             res = client.call_tool("chat_with_agent", args, allow_truncated=allow_trunc)
-        except (ActionError, TransientError, TruncatedResponseError):
+        except (ActionError, TransientError, TruncatedResponseError) as exc:
+            exc.extra["idempotency_key"] = idem
+            _print_repeat_hint(idem, ctx.active_secret)
+            raise
+        except (KeyboardInterrupt, click.Abort):
             _print_repeat_hint(idem, ctx.active_secret)
             raise
 

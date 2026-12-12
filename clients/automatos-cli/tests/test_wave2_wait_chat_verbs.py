@@ -11,12 +11,13 @@ import pytest
 from click.testing import CliRunner
 
 from automatos_cli.client import McpClient, TRUNCATION_SUFFIX
-from automatos_cli.config import ENV_API_KEY, ENV_URL
+from automatos_cli.config import ENV_API_KEY, ENV_TIMEOUT, ENV_URL
 from automatos_cli.context import AppContext
 from automatos_cli.errors import PermissionDeniedError, WaitTimeoutError
 from automatos_cli.exit_codes import ExitCode
 from automatos_cli.main import cli
 from automatos_cli.output import OutputMode
+from automatos_cli.verbs import CURATED_VERBS
 from automatos_cli.waiting import ensure_can_wait, wait_for_approval
 
 
@@ -268,3 +269,155 @@ def test_curated_domain_verbs_dispatch_expected_actions_and_params(tmp_path: Pat
     assert recorded[-1]["arguments"] == {"action": "platform_list_deliverables", "params": {"agent_id": 7}}
     assert run("approvals", "list", "--status", "pending", "--mine").exit_code == 0
     assert recorded[-1] == {"name": "list_approvals", "arguments": {"status": "pending", "mine": True}}
+
+
+def test_wait_raw_never_decides_on_truncated_poll_and_recovers_from_transient_poll_error(tmp_path: Path):
+    def trunc_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        if body["method"] == "tools/list":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"tools": [{"name": "get_approval"}]}})
+        params = body["params"]
+        if params["name"] == "run_action":
+            waiting = {"waiting_on_a_person": True, "approval_id": 19, "status": "pending", "action": "workspace_write_file"}
+            return httpx.Response(200, json=_rpc_text(body["id"], waiting))
+        return httpx.Response(200, json=_rpc_text(body["id"], '{"approval":{"id":19,"status":"pending"' + TRUNCATION_SUFFIX))
+
+    runner = CliRunner()
+    env = {ENV_URL: "https://api.example.com", ENV_API_KEY: "fake-test-aaaaaaaaaa"}
+    transport = httpx.MockTransport(trunc_handler)
+
+    for args in (
+        ["approvals", "wait", "19", "--raw"],
+        ["call", "workspace_write_file", "-p", "path=a.txt", "--wait", "--raw"],
+    ):
+        obj = AppContext(output_mode=OutputMode.TABLE, config_path=tmp_path / "none.toml", env=env, transport=transport)
+        res = runner.invoke(cli, args, obj=obj)
+        assert res.exit_code == int(ExitCode.TRUNCATED_RESPONSE)
+
+    # Transient 503 during polling recovers on next tick rather than aborting a long CI gate.
+    calls = {"n": 0}
+    now = {"t": 0.0}
+
+    def flaky_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        calls["n"] += 1
+        if calls["n"] <= 4:  # exhausts McpClient's 1+3 retries on tick 1 -> TransientError
+            return httpx.Response(503, json={"detail": "brief outage"})
+        return httpx.Response(
+            200, json=_rpc_text(body["id"], {"approval": {"id": 20, "status": "approved", "yours": True, "outcome": {"success": True}}}),
+        )
+
+    with McpClient("https://api.example.com", "fake-test-aaaaaaaaaa", transport=httpx.MockTransport(flaky_handler), sleep_fn=lambda _s: None) as c:
+        view, _raw, code, _note = wait_for_approval(
+            c, 20, timeout=30.0, interval=1.0,
+            sleep_fn=lambda s: now.__setitem__("t", now["t"] + s),
+            clock_fn=lambda: now["t"],
+        )
+        assert code == ExitCode.OK and view["outcome"]["success"] is True
+
+
+def test_chat_ctrl_c_prints_key_json_error_includes_key_and_env_timeout_respects_120s_floor(tmp_path: Path):
+    seen_timeouts: List[float] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_timeouts.append(float(req.extensions.get("timeout", {}).get("read", 0.0)))
+        body = json.loads(req.content.decode("utf-8"))
+        msg = body["params"]["arguments"]["message"]
+        if msg == "ctrlc":
+            raise KeyboardInterrupt()
+        if msg == "fail":
+            return httpx.Response(200, json=_rpc_text(body["id"], "still running", is_error=True))
+        return httpx.Response(200, json=_rpc_text(body["id"], {"reply": "ok"}))
+
+    runner = CliRunner()
+    env = {ENV_URL: "https://api.example.com", ENV_API_KEY: "fake-test-aaaaaaaaaa", ENV_TIMEOUT: "30"}
+    transport = httpx.MockTransport(handler)
+
+    def run(*args: str):
+        obj = AppContext(output_mode=OutputMode.TABLE, config_path=tmp_path / "none.toml", env=env, transport=transport)
+        return runner.invoke(cli, list(args), obj=obj)
+
+    # Ctrl-C during chat prints auto-generated idempotency_key and exits 130.
+    r_int = run("chat", "ag-1", "ctrlc")
+    assert r_int.exit_code == int(ExitCode.INTERRUPTED)
+    assert "idempotency_key:" in r_int.stderr
+
+    # --json error envelope includes idempotency_key directly.
+    r_err = run("chat", "ag-1", "fail", "--idempotency-key", "idem-json-1", "--json")
+    assert r_err.exit_code == int(ExitCode.ACTION_ERROR)
+    assert json.loads(r_err.stdout)["idempotency_key"] == "idem-json-1"
+
+    # AUTOMATOS_TIMEOUT=30 does NOT shorten chat or call chat_with_agent below 120s, while explicit --timeout 45 warns.
+    assert run("chat", "ag-1", "hello").exit_code == 0 and seen_timeouts[-1] == 120.0
+    assert run("call", "chat_with_agent", "-p", "agent_id=ag-1", "-p", "message=hello").exit_code == 0
+    assert seen_timeouts[-1] == 120.0
+    r_short = run("chat", "ag-1", "hello", "--timeout", "45")
+    assert r_short.exit_code == 0 and seen_timeouts[-1] == 45.0 and "<= 90s" in r_short.stderr
+
+
+def test_every_curated_verb_command_emits_only_params_declared_in_verbs_py(tmp_path: Path):
+    """Guard against drift between Click curated-verb implementations and stdlib verbs.py."""
+    by_cmd = {v.command: v for v in CURATED_VERBS}
+    samples = {
+        "tasks snapshot": ["tasks", "snapshot", "--limit", "5"],
+        "tasks list": ["tasks", "list", "--status", "open", "--priority", "high", "--agent", "a", "--search", "q", "--limit", "5", "--offset", "1"],
+        "tasks get": ["tasks", "get", "#0001"],
+        "tasks create": ["tasks", "create", "--title", "T", "--description", "D", "--priority", "high", "--agent", "a", "--agent-id", "1", "--tag", "x", "--status", "inbox"],
+        "tasks update": ["tasks", "update", "#0001", "--title", "T", "--description", "D", "--priority", "low", "--status", "done", "--note", "n", "--tag", "x", "--blocked-reason", "r", "--agent", "a", "--agent-id", "1"],
+        "tasks move": ["tasks", "move", "#0001", "--status", "blocked", "--blocked-reason", "r", "--note", "n"],
+        "tasks assign": ["tasks", "assign", "#0001", "--agent", "a", "--agent-id", "1"],
+        "approvals list": ["approvals", "list", "--status", "pending", "--limit", "5", "--mine"],
+        "approvals get": ["approvals", "get", "1"],
+        "approvals wait": ["approvals", "wait", "1", "--wait-interval", "0.1"],
+        "agents list": ["agents", "list", "--status", "active", "--model-state", "ready"],
+        "agents get": ["agents", "get", "bot", "--include", "persona"],
+        "agents status": ["agents", "status"],
+        "chat": ["chat", "ag-1", "hi", "--chat-id", "c1", "--model", "m1", "--end-user", "u1", "--idempotency-key", "k1"],
+        "playbooks list": ["playbooks", "list", "--status", "active", "--search", "s", "--limit", "5", "--offset", "0"],
+        "playbooks get": ["playbooks", "get", "my-pb"],
+        "playbooks run": ["playbooks", "run", "my-pb", "-p", "a=1"],
+        "missions list": ["missions", "list", "--state", "active", "--limit", "5"],
+        "missions get": ["missions", "get", "m1", "--include-cost"],
+        "missions create": ["missions", "create", "--goal", "Ship", "--tag", "q4"],
+        "docs list": ["docs", "list", "--limit", "5", "--search", "s", "--offset", "0"],
+        "docs search": ["docs", "search", "auth", "--limit", "5", "--team", "eng", "--scope", "workspace"],
+        "docs read": ["docs", "read", "doc.md", "--page", "0", "--offset", "0"],
+        "deliverables list": ["deliverables", "list", "--type", "report", "--search", "s", "--agent-id", "1", "--limit", "5"],
+        "deliverables get": ["deliverables", "get", "d1", "--include-content"],
+        "memory search": ["memory", "search", "q", "--limit", "5"],
+        "memory store": ["memory", "store", "note", "--type", "fact", "--importance", "0.8", "--scope", "workspace", "--pinned"],
+        "memory profiles": ["memory", "profiles"],
+    }
+    assert set(samples.keys()) == set(by_cmd.keys())
+
+    sent: List[Dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        if body["method"] == "tools/list":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"tools": [{"name": "get_approval"}]}})
+        sent.append(body["params"])
+        if body["params"]["name"] == "get_approval":
+            return httpx.Response(200, json=_rpc_text(body["id"], {"approval": {"id": 1, "status": "approved", "yours": True, "outcome": {"success": True}}}))
+        return httpx.Response(200, json=_rpc_text(body["id"], {"ok": True}))
+
+    runner = CliRunner()
+    env = {ENV_URL: "https://api.example.com", ENV_API_KEY: "fake-test-aaaaaaaaaa"}
+    transport = httpx.MockTransport(handler)
+    for cmd_name, argv in samples.items():
+        sent.clear()
+        obj = AppContext(output_mode=OutputMode.TABLE, config_path=tmp_path / "n.toml", env=env, transport=transport)
+        res = runner.invoke(cli, argv, obj=obj)
+        assert res.exit_code == 0, f"{cmd_name} failed: {res.output}"
+        spec = by_cmd[cmd_name]
+        call = sent[-1]
+        if spec.is_route_tool:
+            assert call["name"] == spec.action
+            emitted_keys = set(call["arguments"].keys())
+        else:
+            assert call["name"] == "run_action" and call["arguments"]["action"] == spec.action
+            emitted_keys = set(call["arguments"]["params"].keys())
+        undeclared = emitted_keys - set(spec.all_params)
+        assert not undeclared, f"{cmd_name} emitted params missing from verbs.py: {sorted(undeclared)}"
+        missing_req = set(spec.required_params) - emitted_keys
+        assert not missing_req, f"{cmd_name} missed required params declared in verbs.py: {sorted(missing_req)}"
