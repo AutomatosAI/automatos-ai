@@ -208,7 +208,7 @@ def checked_look_errors(look: Any, path: str = "") -> List[ThemeError]:
         return errors
     errors = heading_weight_errors(look["fonts"], _at(path, "fonts"))
     if look["colours"] is not None:
-        errors += colour_check_errors(look["colours"], look["shape"]["borderWidth"], _at(path, "colours"))
+        errors += colour_check_errors(look["colours"], _at(path, "colours"))
     return errors
 
 
@@ -226,7 +226,7 @@ def preset_errors(preset: Any, path: str) -> List[ThemeError]:
         return errors + look_shape
     errors = heading_weight_errors(look["fonts"], _at(where, "fonts"))
     if look["colours"] is not None:
-        errors += raw_colour_errors(look["colours"], look["shape"]["borderWidth"], _at(where, "colours"))
+        errors += raw_colour_errors(look["colours"], _at(where, "colours"))
     return errors
 
 

@@ -6,8 +6,9 @@ doesn't ship, a bool for a number are each refused, naming the field); saved loo
 
 The token check (``services/themes/studio_look_tokens.py``, PRD §4.5, D7): only Studio's token names, every one
 of them, each in its form (a triplet, or ``hsl(...)`` for an alias); the base tokens bound to the colours they
-come from; every pair at AA, a failing pair naming the colour field and carrying ``pair``; the border held to 3:1
-on the background only while the border width is above 0.
+come from; exactly ``MOBILE_CONTRAST_PAIRS`` plus the faded text on the background and the surface at AA, a
+failing pair naming the colour field and carrying ``pair``; the border held to no ratio (Studio's own hairlines
+are 1.30:1 and 1.54:1).
 
 Pure: no database, no network.
 """
@@ -20,11 +21,12 @@ _ORCH = Path(__file__).resolve().parents[1]
 if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
 
+from services.themes.contract import MOBILE_CONTRAST_PAIRS  # noqa: E402
 from services.themes.studio_look_check import (  # noqa: E402
     STUDIO_LOOK_ERROR_CODES, checked_look_errors, fields_errors, look_errors, saved_errors,
 )
 from services.themes.studio_look_data import MAX_SAVED_STUDIO_LOOKS  # noqa: E402
-from services.themes.studio_look_tokens import STUDIO_TOKEN_NAMES, same_colour  # noqa: E402
+from services.themes.studio_look_tokens import CHECKED_PAIRS, STUDIO_TOKEN_NAMES, same_colour  # noqa: E402
 from tests.helpers_prd301_studio_look import (  # noqa: E402
     PLAIN_COLOURS, codes_at, colours_with_tokens, hex_to_triplet, plain_look, with_tone,
 )
@@ -200,12 +202,23 @@ def test_an_accent_that_vanishes_on_the_ground_names_the_accent():
     assert (ring["path"], ring["pair"]["needed"]) == ("colours.dark.accent", 3.0)
 
 
-def test_the_border_is_held_to_3_only_while_it_is_drawn():
+def test_the_checked_pairs_are_the_mobile_pairs_and_the_faded_text_on_background_and_surface():
+    assert CHECKED_PAIRS == tuple(MOBILE_CONTRAST_PAIRS) + (
+        ("--muted-foreground", "--background", "text"), ("--muted-foreground", "--card", "text"))
+
+
+def test_faded_text_is_held_to_aa_on_the_background_and_the_surface():
+    look = _with_token(plain_look(), "light", "--muted-foreground", hex_to_triplet("#c8c8c8"))
+    pairs = {(e["pair"]["foreground"], e["pair"]["background"]): e for e in checked_look_errors(look)
+             if e["code"] == "STUDIO_LOOK_CONTRAST"}
+    for ground in ("--background", "--card", "--muted"):
+        assert pairs[("--muted-foreground", ground)]["path"] == "colours.light.text"
+        assert pairs[("--muted-foreground", ground)]["pair"]["needed"] == 4.5
+
+
+def test_a_hairline_border_is_never_refused_drawn_or_not():
+    # Studio's own hairlines are 1.30:1 (light) and 1.54:1 (dark) on their ground: a border ratio would refuse Studio.
     hairline = with_tone(PLAIN_COLOURS, "light", border="#f0f0f0")
-    drawn = checked_look_errors(plain_look(colours=colours_with_tokens(hairline)))
-    border = [error for error in drawn if error["path"] == "colours.light.border"]
-    assert len(border) == 1
-    assert (border[0]["pair"]["foreground"], border[0]["pair"]["background"], border[0]["pair"]["needed"]) == (
-        "--border", "--background", 3.0)
-    hidden = plain_look(colours=colours_with_tokens(hairline), shape={**plain_look()["shape"], "borderWidth": 0})
-    assert checked_look_errors(hidden) == []
+    for width in (0, 1, 2):
+        look = plain_look(colours=colours_with_tokens(hairline), shape={**plain_look()["shape"], "borderWidth": width})
+        assert checked_look_errors(look) == [], width

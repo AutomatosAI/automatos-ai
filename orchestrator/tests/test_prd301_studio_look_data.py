@@ -57,7 +57,27 @@ STUDIO_FONTS = {"body": "geist", "heading": "newsreader", "code": "geist-mono", 
                 "headingCase": "as-written"}
 STUDIO_SHAPE = {"radius": 8, "borderWidth": 1, "shadow": "soft"}
 # The margins the presets were picked to (PRD-301 §4.5 holds AA; these leave room for the browser's derivation).
-TEXT_MARGIN, ACCENT_MARGIN, BORDER_MARGIN = 7.0, 3.5, 3.0
+# No border margin: the border is held to no ratio (Studio's own hairlines are 1.30:1 and 1.54:1).
+TEXT_MARGIN, ACCENT_MARGIN = 7.0, 3.5
+# The web's font list (frontend/lib/studio-look), field for field and in its order: the server's must equal it.
+WEB_FONTS = [
+    ("geist", "Geist", "text", "var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif", [400, 500, 600]),
+    ("newsreader", "Newsreader", "text", "var(--font-newsreader), Georgia, ui-serif, serif", [400, 500, 600]),
+    ("instrument-serif", "Instrument Serif", "text",
+     "var(--look-font-file-instrument-serif), Georgia, ui-serif, serif", [400]),
+    ("bricolage-grotesque", "Bricolage Grotesque", "text",
+     "var(--look-font-file-bricolage-grotesque), ui-sans-serif, system-ui, sans-serif", [700]),
+    ("outfit", "Outfit", "text", "var(--look-font-file-outfit), ui-sans-serif, system-ui, sans-serif", [600, 700]),
+    ("nunito", "Nunito", "text", "var(--look-font-file-nunito), ui-sans-serif, system-ui, sans-serif", [400, 700]),
+    ("fredoka", "Fredoka", "text", "var(--look-font-file-fredoka), ui-sans-serif, system-ui, sans-serif", [600]),
+    ("rajdhani", "Rajdhani", "text", "var(--look-font-file-rajdhani), ui-sans-serif, system-ui, sans-serif",
+     [500, 600, 700]),
+    ("chakra-petch", "Chakra Petch", "text",
+     "var(--look-font-file-chakra-petch), ui-sans-serif, system-ui, sans-serif", [500, 600]),
+    ("geist-mono", "Geist Mono", "mono", "var(--font-geist-mono), ui-monospace, monospace", [400, 500, 600]),
+    ("jetbrains-mono", "JetBrains Mono", "mono", "var(--look-font-file-jetbrains-mono), ui-monospace, monospace",
+     [400, 700]),
+]
 
 
 def _contract_value(name: str):
@@ -93,6 +113,18 @@ def test_the_font_list_is_the_prds_with_the_weights_go_bundles():
         assert font["licence"] == "OFL-1.1" and font["name"]
 
 
+def test_the_font_list_equals_the_webs_field_for_field():
+    fonts = data.fonts_answer()
+    assert [(f["id"], f["name"], f["role"], f["family"], f["weights"]) for f in fonts] == WEB_FONTS
+    assert {font["licence"] for font in fonts} == {"OFL-1.1"}
+
+
+def test_every_presets_heading_weight_is_one_its_heading_font_ships():
+    for preset in data.presets_answer():
+        fonts = preset["look"]["fonts"]
+        assert fonts["headingWeight"] in data.font_weights(fonts["heading"]), preset["id"]
+
+
 def test_each_font_paints_through_its_own_variable():
     for font in data.fonts_answer():
         variable = CORE_FONT_VARIABLES.get(font["id"], f"--look-font-file-{font['id']}")
@@ -125,7 +157,6 @@ def test_every_presets_colours_clear_aa_with_a_margin():
             assert contrast_ratio(c["text"], c["background"]) >= TEXT_MARGIN, (preset["id"], tone)
             assert contrast_ratio(c["text"], c["surface"]) >= TEXT_MARGIN, (preset["id"], tone)
             assert contrast_ratio(c["accent"], c["background"]) >= ACCENT_MARGIN, (preset["id"], tone)
-            assert contrast_ratio(c["border"], c["background"]) >= BORDER_MARGIN, (preset["id"], tone)
 
 
 def test_a_preset_that_fails_is_refused_naming_the_field():

@@ -12,10 +12,11 @@ per tone:
 * **binding**: ``--background`` is the background, ``--foreground`` the text, ``--card`` the surface and
   ``--border`` the border, compared as colours (``parse_colour``) with one step per channel allowed for the
   triplet's rounding;
-* **contrast**: every ``MOBILE_CONTRAST_PAIRS`` pair at its AA level, text on the surface and the faded text
-  (``--fg-3``) on the background and the surface at ``MOBILE_AA_TEXT``, and the border on the background at
-  ``MOBILE_AA_UI`` when the look's border width is above 0. A failing pair is ``STUDIO_LOOK_CONTRAST`` naming the
-  colour field to change (``colours.light.text``) and ``pair: {foreground, background, ratio, needed}``.
+* **contrast**: exactly every ``MOBILE_CONTRAST_PAIRS`` pair at its AA level, plus the faded text
+  (``--muted-foreground``) on the background and on the surface at ``MOBILE_AA_TEXT``. A failing pair is
+  ``STUDIO_LOOK_CONTRAST`` naming the colour field to change (``colours.light.text``) and
+  ``pair: {foreground, background, ratio, needed}``. The border is not held to a ratio: Studio's own hairline
+  borders are 1.30:1 (light) and 1.54:1 (dark) on their ground, so such a rule would refuse Studio itself.
 
 The ratios are ``mobile_contrast.contrast_ratio`` over ``mobile_tokens.relative_luminance`` (contrast.ts's maths).
 """
@@ -48,21 +49,19 @@ STUDIO_TOKEN_NAMES: Tuple[str, ...] = STUDIO_TRIPLET_TOKENS + STUDIO_ALIAS_TOKEN
 BASE_BINDINGS: Tuple[Tuple[str, str], ...] = (
     ("--background", "background"), ("--foreground", "text"), ("--card", "surface"), ("--border", "border"),
 )
-# §4.5's text pairs beyond MOBILE_CONTRAST_PAIRS: text on the surface, the faded text on the background and surface.
+# §4.5's text pairs beyond MOBILE_CONTRAST_PAIRS: the faded text on the background and on the surface.
 EXTRA_TEXT_PAIRS: Tuple[Tuple[str, str, str], ...] = (
-    ("--foreground", "--card", "text"), ("--fg-3", "--background", "text"), ("--fg-3", "--card", "text"),
+    ("--muted-foreground", "--background", "text"), ("--muted-foreground", "--card", "text"),
 )
 CHECKED_PAIRS: Tuple[Tuple[str, str, str], ...] = tuple(MOBILE_CONTRAST_PAIRS) + EXTRA_TEXT_PAIRS
 TEXT_KIND = "text"
-BORDER_PAIR = ("--border", "--background")
 
 # The colour field a person changes to fix a failing pair, by the pair's first token. The consequence and
 # status colours are Studio's own made readable on the ground (PRD-268 K13), so the ground is the lever.
 TOKEN_FIELDS: Mapping[str, str] = {
     "--foreground": "text", "--card-foreground": "text", "--popover-foreground": "text",
-    "--secondary-foreground": "text", "--muted-foreground": "text", "--fg-3": "text",
+    "--secondary-foreground": "text", "--muted-foreground": "text",
     "--primary": "accent", "--primary-foreground": "accent", "--ring": "accent",
-    "--border": "border",
 }
 DEFAULT_FIELD = "background"
 # A colour field's base token, and the (field, ground, needed) pairs a preset's raw colours are held to.
@@ -176,14 +175,7 @@ def _pair_errors(tone: str, tokens: Mapping[str, Any], path: str) -> List[ThemeE
     return errors
 
 
-def _border_errors(tone: str, colours: Mapping[str, str], border_width: Any, path: str) -> List[ThemeError]:
-    if not border_width:
-        return []
-    ratio = contrast_ratio(colours["border"], colours["background"])
-    return [] if ratio >= MOBILE_AA_UI else [_pair_error(tone, BORDER_PAIR, (ratio, MOBILE_AA_UI), path, "border")]
-
-
-def colour_check_errors(colours: Mapping[str, Any], border_width: Any, path: str) -> List[ThemeError]:
+def colour_check_errors(colours: Mapping[str, Any], path: str) -> List[ThemeError]:
     """The §4.5 check of a colours group whose shape the caller already checked (five hex per tone, a tokens map).
 
     The binding and contrast checks run only when every token has its form, so nothing here raises.
@@ -195,13 +187,12 @@ def colour_check_errors(colours: Mapping[str, Any], border_width: Any, path: str
     for tone in TONES:
         errors += _binding_errors(colours[tone], tokens[tone], _at(_at(path, "tokens"), tone))
         errors += _pair_errors(tone, tokens[tone], path)
-        errors += _border_errors(tone, colours[tone], border_width, path)
     return errors
 
 
-def raw_colour_errors(colours: Mapping[str, Any], border_width: Any, path: str) -> List[ThemeError]:
+def raw_colour_errors(colours: Mapping[str, Any], path: str) -> List[ThemeError]:
     """The pairs a preset's ten colours alone can be held to (no tokens): text on the background and the surface,
-    the accent on the background, and the border on the background when the border width is above 0."""
+    and the accent on the background."""
     errors: List[ThemeError] = []
     for tone in TONES:
         tone_colours = colours[tone]
@@ -210,7 +201,6 @@ def raw_colour_errors(colours: Mapping[str, Any], border_width: Any, path: str) 
             if ratio < needed:
                 pair = (FIELD_TOKENS[field], FIELD_TOKENS[ground])
                 errors.append(_pair_error(tone, pair, (ratio, needed), path, field))
-        errors += _border_errors(tone, tone_colours, border_width, path)
     return errors
 
 
