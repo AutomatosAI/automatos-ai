@@ -128,13 +128,13 @@ def _resolve_importer_user(db: Session, workspace_id: UUID, requested: Optional[
             text(
                 "SELECT u.id FROM users u "
                 "JOIN workspaces w ON w.id = :ws AND w.deleted_at IS NULL "
-                "LEFT JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = u.id "
+                "LEFT JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = u.id AND m.is_active = true "
                 "WHERE u.id = :uid AND (w.owner_id = u.id OR m.user_id IS NOT NULL)"
             ),
             {"ws": workspace_id, "uid": requested},
         ).scalar()
         if member is None:
-            raise ValueError(f"User {requested} is not a member of workspace {workspace_id}.")
+            raise ValueError(f"User {requested} is not an active member of workspace {workspace_id}.")
         return int(member)
     owner = db.execute(text("SELECT owner_id FROM workspaces WHERE id = :id"), {"id": workspace_id}).scalar()
     if owner is not None:
@@ -151,13 +151,14 @@ def _claim_cli_import_job(
     path: Path,
     categories: Optional[Tuple[str, ...]],
     encrypted: bool,
-) -> WorkspaceMoveJob:
-    """Take the partial-unique-index import lock and write a fail-closed audit row atomically."""
+) -> UUID:
+    """Take the partial-unique-index import lock and write a fail-closed ``started`` audit row atomically."""
     chosen = resolve_categories(categories)
     now = datetime.now(timezone.utc)
     fail_stale_imports(db, now, workspace_id)
+    job_id = uuid4()
     job = WorkspaceMoveJob(
-        id=uuid4(),
+        id=job_id,
         workspace_id=workspace_id,
         kind=IMPORT,
         status=RUNNING,
@@ -172,7 +173,7 @@ def _claim_cli_import_job(
     db.add(job)
     _add_cli_audit(
         db, workspace_id, "workspace_move:import", explicit_user_id, attributed_user_id,
-        job_id=str(job.id), categories=list(chosen), encrypted=encrypted,
+        event="started", job_id=str(job_id), categories=list(chosen), encrypted=encrypted,
     )
     try:
         db.commit()
@@ -181,24 +182,52 @@ def _claim_cli_import_job(
         if getattr(getattr(conflict.orig, "diag", None), "constraint_name", None) != ACTIVE_INDEX:
             raise
         raise ImportBusy("This workspace already has an import in progress.") from conflict
-    return job
+    return job_id
+
+
+def _assert_cli_job_running(job_id: UUID) -> None:
+    """Stop the CLI import before the next category if the lock row was marked stale or failed."""
+    chk_db = _open_session()
+    try:
+        row = chk_db.get(WorkspaceMoveJob, job_id, populate_existing=True)
+        if row is None or row.status != RUNNING:
+            raise RuntimeError("Import job is no longer running (lock expired or cancelled).")
+    finally:
+        chk_db.close()
 
 
 def _finish_cli_import_job(
-    job_id: UUID, status: str, *, summary: Optional[Dict[str, Any]] = None, error: Optional[str] = None,
+    job_id: UUID,
+    workspace_id: UUID,
+    explicit_user_id: Optional[int],
+    attributed_user_id: Optional[int],
+    status: str,
+    *,
+    summary: Optional[Dict[str, Any]] = None,
+    error: Optional[str] = None,
 ) -> None:
-    """Release the CLI import lock on a fresh session so errors/rollbacks never strand the lock."""
+    """Release the CLI import lock and log the ``finished`` audit row on a fresh session."""
     values: Dict[str, Any] = {"status": status, "finished_at": datetime.now(timezone.utc), "error": error}
     if summary is not None:
         values["summary"] = summary
     close_db = _open_session()
     try:
-        close_db.execute(
+        done = close_db.execute(
             update(WorkspaceMoveJob)
             .where(WorkspaceMoveJob.id == job_id, WorkspaceMoveJob.status == RUNNING)
             .values(**values),
             execution_options={"synchronize_session": False},
-        )
+        ).rowcount
+        if done:
+            cats = {
+                k: v.get("status")
+                for k, v in ((summary or {}).get("categories") or {}).items()
+                if isinstance(v, dict)
+            }
+            _add_cli_audit(
+                close_db, workspace_id, "workspace_move:import", explicit_user_id, attributed_user_id,
+                event="finished", job_id=str(job_id), status=status, categories=cats, has_error=bool(error),
+            )
         close_db.commit()
     finally:
         close_db.close()
@@ -274,13 +303,16 @@ def _cmd_preview(args: argparse.Namespace) -> int:
     except (ImportValidationError, WrongPassphrase) as err:
         print(f"Validation failed: {err}", file=sys.stderr)
         return EXIT_REFUSED
+    except OSError as err:
+        print(f"Could not read archive {path}: {err}", file=sys.stderr)
+        return EXIT_ERROR
     finally:
         db.close()
 
 
 def _run_locked_import(
     db: Session,
-    job: WorkspaceMoveJob,
+    job_id: UUID,
     ws_id: UUID,
     user_id: Optional[int],
     path: Path,
@@ -302,6 +334,7 @@ def _run_locked_import(
             db, ws_id, path, importer_user_id=user_id, categories=categories,
             passphrase=passphrase, run_reindex=not args.no_reindex,
             on_category=_on_cat, on_reindex_progress=_on_reindex,
+            before_category=lambda _cat: _assert_cli_job_running(job_id),
         )
         final_summary = outcome.to_summary()
         final_status = READY if outcome.all_succeeded else FAILED
@@ -312,8 +345,15 @@ def _run_locked_import(
         final_error = str(err)[:500]
         print(f"Import refused: {err}", file=sys.stderr)
         return EXIT_REFUSED
+    except OSError as err:
+        final_error = str(err)[:500]
+        print(f"Import failed reading archive: {err}", file=sys.stderr)
+        return EXIT_ERROR
     finally:
-        _finish_cli_import_job(job.id, final_status, summary=final_summary, error=final_error)
+        db.rollback()
+        _finish_cli_import_job(
+            job_id, ws_id, args.user_id, user_id, final_status, summary=final_summary, error=final_error,
+        )
 
 
 def _cmd_import(args: argparse.Namespace) -> int:
@@ -330,11 +370,14 @@ def _cmd_import(args: argparse.Namespace) -> int:
         user_id = _resolve_importer_user(db, ws_id, args.user_id)
         passphrase = _prompt_if_encrypted(db, path, _resolve_passphrase(args))
         categories = _parse_categories(args.categories)
-        job = _claim_cli_import_job(db, ws_id, args.user_id, user_id, path, categories, bool(passphrase))
-        return _run_locked_import(db, job, ws_id, user_id, path, categories, passphrase, args)
+        job_id = _claim_cli_import_job(db, ws_id, args.user_id, user_id, path, categories, bool(passphrase))
+        return _run_locked_import(db, job_id, ws_id, user_id, path, categories, passphrase, args)
     except (ImportBusy, ImportValidationError, WrongPassphrase, ValueError) as err:
         print(f"Import refused: {err}", file=sys.stderr)
         return EXIT_REFUSED
+    except OSError as err:
+        print(f"Could not read archive {path}: {err}", file=sys.stderr)
+        return EXIT_ERROR
     finally:
         db.close()
 
