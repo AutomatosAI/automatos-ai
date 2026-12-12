@@ -1376,6 +1376,17 @@ class Config:
     # Where the export file is written before it goes to object storage; empty = the
     # system's temporary directory. Point it at a volume with room for a large workspace.
     WORKSPACE_EXPORT_TEMP_DIR: str = os.getenv("WORKSPACE_EXPORT_TEMP_DIR", "")
+    # PRD-273 Wave 2 — Move a workspace: the import (services/workspace_move/).
+    # Browser upload size limit (MB); larger files use ``python -m scripts.workspace_move import`` (§8-Q6).
+    WORKSPACE_IMPORT_MAX_UPLOAD_MB: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_UPLOAD_MB", "512")))
+    # Maximum total uncompressed data (MB) accepted from one workspace file (§5.4 step 1).
+    WORKSPACE_IMPORT_MAX_TOTAL_MB: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_TOTAL_MB", "20480")))
+    # Maximum uncompressed size (MB) of any single entry in a workspace file.
+    WORKSPACE_IMPORT_MAX_PART_MB: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_PART_MB", "2048")))
+    # Maximum rows imported from any single SQL table in one file (§5.4 step 1).
+    WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE", "250000")))
+    # A queued or running import older than this is taken as dead (its server restarted).
+    WORKSPACE_IMPORT_JOB_TIMEOUT_MINUTES: int = max(1, int(os.getenv("WORKSPACE_IMPORT_JOB_TIMEOUT_MINUTES", "180")))
 
     # PRD-185 S2 — per-lane telemetry canary. The type-poison outage S1 repaired
     # went unseen for ~2 months because nothing alarmed on "organic tool-execution

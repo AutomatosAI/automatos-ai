@@ -23,7 +23,7 @@ from sqlalchemy.sql import func
 from core.database.base import Base
 
 __all__ = [
-    "ACTIVE_STATUSES", "JOB_KINDS", "JOB_STATUSES", "WorkspaceMoveJob", "EXPORT", "IMPORT",
+    "ACTIVE_STATUSES", "JOB_KINDS", "JOB_STATUSES", "WorkspaceImportSource", "WorkspaceMoveJob", "EXPORT", "IMPORT",
     "QUEUED", "RUNNING", "READY", "DOWNLOADED", "EXPIRED", "FAILED",
 ]
 
@@ -68,3 +68,23 @@ class WorkspaceMoveJob(Base):
     finished_at = Column(DateTime(timezone=True))
     expires_at = Column(DateTime(timezone=True))
     downloaded_at = Column(DateTime(timezone=True))
+
+
+class WorkspaceImportSource(Base):
+    """PRD-273 §5.4 step 5 — maps each imported row's source ``(workspace_id, table, old_id)``
+    to its target row id in this workspace so re-importing the same file updates instead of
+    duplicating."""
+
+    __tablename__ = "workspace_import_sources"
+    __table_args__ = (
+        Index("ix_workspace_import_sources_lookup", "workspace_id", "source_workspace_id", "table_name"),
+        {"extend_existing": True},
+    )
+
+    workspace_id = Column(PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    source_workspace_id = Column(PGUUID(as_uuid=True), primary_key=True)
+    table_name = Column(String(128), primary_key=True)
+    source_row_id = Column(String(128), primary_key=True)
+    target_row_id = Column(String(128), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

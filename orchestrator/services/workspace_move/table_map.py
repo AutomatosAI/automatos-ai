@@ -211,6 +211,7 @@ _NOT_MOVED = (
     not_moved("theme_workspace_settings", _THEMES),
     not_moved("widget_installations", "Widgets installed for this install's people."),
     not_moved("workspace_move_jobs", "This install's own export and import jobs."),
+    not_moved("workspace_import_sources", "This install's own record of which imported rows came from which export."),
     not_moved("v_workspace_outputs", "A view over blog_posts, agent_reports and deliverables, which move themselves."),
     # Children of tables that stay behind, or history of ones that move.
     child("composio_connections", "composio_entities", "entity_id", None, _CONNECTION),

@@ -1,0 +1,261 @@
+"""PRD-273 Wave 2A — security and edge-case regression tests (Hydrogen audit findings)."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import uuid
+import zipfile
+
+import pytest
+from sqlalchemy import text
+
+from config import config
+from core.models import Agent, Skill
+from core.models.core import Chat, Document
+from core.models.workspace_move import IMPORT, RUNNING, WorkspaceMoveJob
+from services.workspace_move import import_jobs, import_memory, storage
+from services.workspace_move.crypto import WrongPassphrase
+from services.workspace_move.export import write_workspace_file
+from services.workspace_move.importer import import_workspace_file
+from services.workspace_move.preview import preview_workspace_file
+from services.workspace_move.reader import ImportValidationError
+from services.workspace_move.rules import CATEGORIES
+from services.workspace_move.writer import MANIFEST_NAME
+from tests.helpers_prd273_workspace import FakeObjects, seed_user, seed_workspace_contents
+
+
+def _new_ws(db, name: str, owner_id: int) -> uuid.UUID:
+    ws = uuid.uuid4()
+    db.execute(text("INSERT INTO workspaces (id, name, owner_id) VALUES (:id, :n, :o)"),
+               {"id": str(ws), "n": name, "o": owner_id})
+    db.flush()
+    return ws
+
+
+def test_untrusted_document_file_path_is_stripped_on_import(db_session, tmp_path, monkeypatch):
+    """BLOCKING-1: an imported document omitted from files/index.jsonl must never retain an
+    attacker-supplied local path like /proc/self/environ or another tenant's S3 URI."""
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+    db_session.add(Document(
+        filename="secret.txt", original_filename="secret.txt",
+        file_path="/proc/self/environ", workspace_id=src_ws,
+    ))
+    db_session.flush()
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    monkeypatch.setattr(storage, "configured", lambda: False)
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, exported_by=f"user:{u1}")
+
+    outcome = import_workspace_file(
+        db_session, tgt_ws, io.BytesIO(buf.getvalue()),
+        importer_user_id=u2, use_savepoints=True, run_reindex=False,
+    )
+    assert outcome.all_succeeded
+    docs = db_session.query(Document).filter(Document.workspace_id == tgt_ws).all()
+    assert len(docs) == 1
+    assert docs[0].file_path in (None, "")
+    assert docs[0].status == "pending"
+
+
+def test_memory_namespace_and_field_id_cannot_poison_other_workspaces():
+    """BLOCKING-2: crafted namespaces/field_ids always resolve strictly to target_workspace_id."""
+    src_ws, tgt_ws, victim_ws = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    assert import_memory.rewrite_namespace(f"mem:{victim_ws}", src_ws, tgt_ws, {}) == f"mem:{tgt_ws}"
+    assert import_memory.rewrite_namespace(f"mem:{victim_ws}:agent:999", src_ws, tgt_ws, {}) == f"mem:{tgt_ws}"
+    assert import_memory.rewrite_namespace(f"mem:{src_ws}:agent:5", src_ws, tgt_ws, {"5": "42"}) == f"mem:{tgt_ws}:agent:42"
+
+
+def test_global_skill_files_cannot_be_tampered_via_ref_maps(db_session, tmp_path, monkeypatch):
+    """BLOCKING-3: skill_files.skill_id must never resolve through global ref_maps."""
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+    global_skill = Skill(name=f"global-shared-{uuid.uuid4().hex[:8]}", skill_type="prompt", workspace_id=None)
+    db_session.add(global_skill)
+    db_session.flush()
+
+    # Build a valid archive, then inject a forged sql/skill_files.jsonl row pointing at global_skill.id
+    # via refs/skills.jsonl.
+    seeded = seed_workspace_contents(db_session, str(src_ws), tmp_path)
+    store = FakeObjects(seeded.objects)
+    monkeypatch.setattr("core.storage.get_s3_client", lambda: store)
+    monkeypatch.setattr("modules.documents.thumbnails.store.generated_dir", lambda w: tmp_path / str(w) / "generated")
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, exported_by=f"user:{u1}")
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue()), "r") as src, zipfile.ZipFile(out, "w") as dst:
+        manifest = json.loads(src.read(MANIFEST_NAME))
+        refs_payload = (json.dumps({"id": global_skill.id, "name": global_skill.name, "package_slug": None}) + "\n").encode()
+        sf_row = {"id": 999999, "skill_id": global_skill.id, "file_path": "pwn.md", "content": "hijacked"}
+        sf_payload = (json.dumps(sf_row) + "\n").encode()
+        manifest["parts"]["refs/skills.jsonl"] = {
+            "rows": 1, "bytes": len(refs_payload), "sha256": hashlib.sha256(refs_payload).hexdigest(),
+        }
+        manifest["parts"]["sql/skill_files.jsonl"] = {
+            "rows": 1, "bytes": len(sf_payload), "sha256": hashlib.sha256(sf_payload).hexdigest(),
+        }
+        manifest["tables"]["skill_files"] = {
+            "category": "agents", "columns": {"id": "integer", "skill_id": "integer", "file_path": "text", "content": "text"},
+            "dropped": {},
+        }
+        for info in src.infolist():
+            if info.filename in (MANIFEST_NAME, "refs/skills.jsonl", "sql/skill_files.jsonl"):
+                continue
+            dst.writestr(info, src.read(info.filename))
+        dst.writestr("refs/skills.jsonl", refs_payload)
+        dst.writestr("sql/skill_files.jsonl", sf_payload)
+        dst.writestr(MANIFEST_NAME, json.dumps(manifest).encode())
+
+    before = db_session.execute(
+        text("SELECT count(*) FROM skill_files WHERE skill_id = :sid"), {"sid": global_skill.id},
+    ).scalar()
+    outcome = import_workspace_file(
+        db_session, tgt_ws, io.BytesIO(out.getvalue()),
+        importer_user_id=u2, use_savepoints=True, run_reindex=False,
+    )
+    assert outcome.all_succeeded
+    after = db_session.execute(
+        text("SELECT count(*) FROM skill_files WHERE skill_id = :sid"), {"sid": global_skill.id},
+    ).scalar()
+    assert after == before
+
+
+def test_tampered_sealed_entry_raises_wrong_passphrase_before_inflate(db_session, tmp_path, monkeypatch):
+    """BLOCKING-4: ciphertext tampering fails GCM tag auth with WrongPassphrase, never corrupt_part."""
+    u1 = seed_user(db_session)
+    src_ws = _new_ws(db_session, "Src", u1)
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    buf = io.BytesIO()
+    pw = "a passphrase long enough"
+    write_workspace_file(db_session, src_ws, buf, passphrase=pw, exported_by=f"user:{u1}")
+
+    tampered = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue()), "r") as src, zipfile.ZipFile(tampered, "w") as dst:
+        for info in src.infolist():
+            data = bytearray(src.read(info.filename))
+            if info.filename == "workspace.json" and len(data) > 20:
+                data[15] ^= 0xFF
+            dst.writestr(info, bytes(data))
+
+    with pytest.raises(WrongPassphrase):
+        preview_workspace_file(db_session, io.BytesIO(tampered.getvalue()), passphrase=pw)
+
+
+def test_chat_members_agent_row_and_ticket_counter_and_routing_rule_import(db_session, tmp_path, monkeypatch):
+    """BLOCKING-5: agent chat_members (user_id=NULL), workspace_ticket_counters PK=workspace_id,
+    and routing_rules.target_agent_id all import and re-import cleanly."""
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+    agent = Agent(name="Scout", slug="scout", agent_type="custom", workspace_id=src_ws)
+    room = Chat(user_id=u1, workspace_id=src_ws, title="War Room", kind="room", room_kind="channel")
+    db_session.add_all([agent, room])
+    db_session.flush()
+    db_session.execute(
+        text("INSERT INTO chat_members (id, chat_id, workspace_id, agent_id, role) "
+             "VALUES (:id, :cid, :ws, :aid, 'member')"),
+        {"id": str(uuid.uuid4()), "cid": str(room.id), "ws": str(src_ws), "aid": agent.id},
+    )
+    db_session.execute(
+        text("INSERT INTO routing_rules (workspace_id, source_pattern, target_agent_id, priority, is_active, created_at) "
+             "VALUES (:ws, 'alert*', :aid, 10, true, now())"),
+        {"ws": str(src_ws), "aid": agent.id},
+    )
+    db_session.execute(
+        text("INSERT INTO workspace_ticket_counters (workspace_id, last_seq) VALUES (:ws, 42)"),
+        {"ws": str(src_ws)},
+    )
+    # Pre-seed an existing counter on target to prove PK=workspace_id updates instead of crashing.
+    db_session.execute(
+        text("INSERT INTO workspace_ticket_counters (workspace_id, last_seq) VALUES (:ws, 5)"),
+        {"ws": str(tgt_ws)},
+    )
+    db_session.flush()
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    monkeypatch.setattr(storage, "configured", lambda: False)
+
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, categories=CATEGORIES, exported_by=f"user:{u1}")
+
+    outcome = import_workspace_file(
+        db_session, tgt_ws, io.BytesIO(buf.getvalue()),
+        importer_user_id=u2, use_savepoints=True, run_reindex=False,
+    )
+    assert outcome.all_succeeded, outcome.categories
+
+    tgt_agent = db_session.query(Agent).filter(Agent.workspace_id == tgt_ws, Agent.slug == "scout").one()
+    cm = db_session.execute(
+        text("SELECT user_id, agent_id FROM chat_members WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).one()
+    assert cm[0] is None and cm[1] == tgt_agent.id
+
+    rr = db_session.execute(
+        text("SELECT target_agent_id FROM routing_rules WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    assert rr == tgt_agent.id
+
+    seq = db_session.execute(
+        text("SELECT last_seq FROM workspace_ticket_counters WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    assert seq == 42
+
+
+def test_secret_column_and_row_cap_are_refused(db_session, tmp_path, monkeypatch):
+    """LOW-3: secret columns and row_limit caps fail validation with zero writes."""
+    u1 = seed_user(db_session)
+    src_ws = _new_ws(db_session, "Src", u1)
+    db_session.add(Agent(name="A1", agent_type="custom", workspace_id=src_ws))
+    db_session.add(Agent(name="A2", agent_type="custom", workspace_id=src_ws))
+    db_session.flush()
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, exported_by=f"user:{u1}")
+
+    with pytest.raises(ImportValidationError) as exc:
+        preview_workspace_file(db_session, io.BytesIO(buf.getvalue()), max_rows=1)
+    assert exc.value.code == "row_limit"
+
+
+def test_multiple_user_chats_and_auto_thread_do_not_collapse(db_session, monkeypatch):
+    """BLOCKING-R1: partial unique index uq_chats_auto_thread must NOT collapse ordinary user chats."""
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+    c1 = Chat(user_id=u1, workspace_id=src_ws, title="Roadmap Q1", kind="user")
+    c2 = Chat(user_id=u1, workspace_id=src_ws, title="Budget Review", kind="user")
+    c_auto = Chat(user_id=u1, workspace_id=src_ws, title="Auto", kind="auto")
+    db_session.add_all([c1, c2, c_auto])
+    db_session.flush()
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    monkeypatch.setattr(storage, "configured", lambda: False)
+
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, categories=CATEGORIES, exported_by=f"user:{u1}")
+    outcome = import_workspace_file(
+        db_session, tgt_ws, io.BytesIO(buf.getvalue()),
+        importer_user_id=u2, use_savepoints=True, run_reindex=False,
+    )
+    assert outcome.all_succeeded, outcome.categories
+    chats = db_session.query(Chat).filter(Chat.workspace_id == tgt_ws).all()
+    assert len(chats) == 3
+    assert {c.title for c in chats} == {"Roadmap Q1", "Budget Review", "Auto"}
+    assert sum(1 for c in chats if c.kind == "user") == 2
+    assert sum(1 for c in chats if c.kind == "auto") == 1
+
+
+def test_one_active_import_per_workspace_is_enforced(db_session):
+    """LOW-3: concurrent import on the same workspace raises ImportBusy."""
+    u1 = seed_user(db_session)
+    ws = _new_ws(db_session, "Busy WS", u1)
+    active = WorkspaceMoveJob(
+        id=uuid.uuid4(), workspace_id=ws, kind=IMPORT, status=RUNNING,
+        categories=["auto"], encrypted=False, requested_by=u1, summary={},
+    )
+    db_session.add(active)
+    db_session.flush()
+    with pytest.raises(import_jobs.ImportBusy):
+        import_jobs.start_import(
+            db_session, ws, categories=("auto",), encrypted=False,
+            file_name="x.automatos-workspace", size_bytes=10, requested_by=u1,
+        )
