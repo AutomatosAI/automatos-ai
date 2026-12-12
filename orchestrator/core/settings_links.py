@@ -23,8 +23,8 @@ SECTION_CHANNELS = "channels"
 # Every section of §4.1, by its address segment, in the list's order: the backend's one copy of the list
 # (the settings register names its sections from it, ``core/settings_register/sections.py``).
 SETTINGS_SECTION_IDS: Tuple[str, ...] = (
-    "profile", "notifications", SECTION_PHONES_DEVICES, "theme",
-    SECTION_AUTO, SECTION_MODELS, "modules", "themes", SECTION_BILLING,
+    "profile", "notifications", SECTION_PHONES_DEVICES, "theme", "look",
+    SECTION_AUTO, SECTION_MODELS, "modules", "themes", "workspace-look", SECTION_BILLING,
     SECTION_CHANNELS, "credentials", "voice", "socials",
     "api-keys", "webhooks", "widget",
     "prompts", "limits", "logging", "blocked-actions", "icons", "session-mode", "cloud-sync", "about",

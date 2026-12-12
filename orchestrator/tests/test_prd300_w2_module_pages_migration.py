@@ -1,6 +1,6 @@
 """PRD-300 Wave 2 (US-220): prd300_w2_module_pages_a2ui_20261211 converts a module's stored page versions to A2UI.
 
-* The file: the revision chains onto ``prd300_w2_feed_tried_at_20261211`` and is the head both pins name; it adds no
+* The file: the revision chains onto ``prd300_w2_feed_tried_at_20261211`` and both head pins name it; it adds no
   DDL and deletes no row; every statement it runs is bound.
 * Its own copy of the conversion equals the application's: ``from_page_v1`` on PRD-288's pages and on values off
   v1's form, ``module_surface_id`` on several module and page ids, and the constants it writes.
@@ -66,11 +66,11 @@ def _assigned() -> Dict[str, Any]:
 # --------------------------------------------------------------------------- the file
 
 
-def test_the_revision_chains_onto_the_wave_s_first_and_is_the_head_both_pins_name():
+def test_the_revision_chains_onto_the_wave_s_first_and_both_head_pins_name_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert f'EXPECTED_HEAD = "{REVISION}"' in single_head
+    assert REVISION in single_head  # PRD-301's prd301_studio_look_20261212 chains onto it and is the head now
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
 

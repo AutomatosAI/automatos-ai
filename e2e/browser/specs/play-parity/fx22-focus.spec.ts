@@ -39,6 +39,8 @@ const AWAKE_LINE = 'Automatos is back'
 const CHECK_AGAIN = 'Check again'
 const FRAME_PATH = '/agents'
 const LOOKS_PATH = '/looks'
+/** PRD-301: where /looks sends Studio. */
+const STUDIO_LOOK_SETTINGS = /\/settings\/look$/
 const STUDIO = 'studio'
 const MANAGE = 'This look'
 const RENAMED = 'Focus look'
@@ -48,7 +50,6 @@ const LOOKS_HEADING = 'Look'
 const SWITCH_TO_PLAY = 'Switch to Play'
 /** The mark a screen's heading carries for the host: on the generic note's heading, and on Play's h1. */
 const THEME_HEADING_ATTR = 'data-theme-heading'
-const THEME_HEADING = `[${THEME_HEADING_ATTR}]`
 const PLAY_CLASS = /\bplay\b/
 /** Play's frame puts its page in a <main tabIndex={-1}> (the kit's themes/play/src/components/play/shell/play-frame.tsx), which takes focus after a nap. */
 const FRAME_MAIN_TAG = 'MAIN'
@@ -116,11 +117,12 @@ describeParity('keyboard focus survives what Play swaps (FX-22)', (variant) => {
     await expect(inThisLook(page, 'Duplicate')).toBeFocused()
   })
 
-  test("Studio's /looks note names no Play switch; chosen, Play's Look heading carries the host's mark", { tag: PARITY_TAG }, async ({ page, request }) => {
+  test("Studio's /looks opens Studio's own look with no Play switch; chosen, Play's Look heading carries the host's mark", { tag: PARITY_TAG }, async ({ page, request }) => {
     const play = await variant.makeAvailable(request)
     await chooseStyle(page, STUDIO, APP_URL)
     await page.goto(LOOKS_PATH)
-    await expect(page.locator(THEME_HEADING).first()).toBeVisible()
+    // PRD-301: under Studio, /looks opens Settings › Look (Studio's own look editor), not the note.
+    await expect(page).toHaveURL(STUDIO_LOOK_SETTINGS)
     await expect(page.getByRole('button', { name: SWITCH_TO_PLAY })).toHaveCount(0)
     await expect(page.locator('html')).not.toHaveClass(PLAY_CLASS)
 

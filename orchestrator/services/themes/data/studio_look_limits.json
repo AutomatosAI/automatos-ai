@@ -1,0 +1,18 @@
+{
+  "schema": "automatos-studio-look/v1",
+  "reservedThemeId": "automatos/studio",
+  "tones": ["light", "dark"],
+  "colourFields": ["accent", "background", "surface", "text", "border"],
+  "headingWeights": [400, 500, 600, 700],
+  "headingCases": ["as-written", "uppercase", "small-caps"],
+  "radius": {"min": 0, "max": 24},
+  "borderWidths": [0, 1, 2, 3],
+  "shadows": ["none", "soft", "raised", "offset"],
+  "densities": ["compact", "standard", "roomy"],
+  "motions": ["full", "reduced", "off"],
+  "lockableGroups": ["colours", "fonts", "shape"],
+  "fontRoles": ["text", "mono"],
+  "fontLicence": "OFL-1.1",
+  "savedLook": {"idPattern": "^[A-Za-z0-9_-]{1,64}$", "nameMaxLength": 40},
+  "maxSavedLooks": 100
+}

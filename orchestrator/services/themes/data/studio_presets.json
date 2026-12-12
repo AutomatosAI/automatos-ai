@@ -1,0 +1,100 @@
+{
+  "presets": [
+    {
+      "id": "studio",
+      "name": "Studio",
+      "sub": "Today's Studio: cream paper and ink, serif headings, 8 px corners, hairline borders.",
+      "look": {
+        "schema": "automatos-studio-look/v1",
+        "preset": "studio",
+        "colours": null,
+        "fonts": {"body": "geist", "heading": "newsreader", "code": "geist-mono", "headingWeight": 500, "headingCase": "as-written"},
+        "shape": {"radius": 8, "borderWidth": 1, "shadow": "soft"},
+        "density": "standard",
+        "motion": "full"
+      }
+    },
+    {
+      "id": "plain",
+      "name": "Plain",
+      "sub": "White and near-black, one blue accent, Geist throughout, 6 px corners, no shadows.",
+      "look": {
+        "schema": "automatos-studio-look/v1",
+        "preset": "plain",
+        "colours": {
+          "light": {"accent": "#1d4ed8", "background": "#ffffff", "surface": "#f7f8fa", "text": "#111418", "border": "#878e99"},
+          "dark": {"accent": "#7cb0ff", "background": "#0f1115", "surface": "#181b21", "text": "#f2f4f7", "border": "#646c7a"}
+        },
+        "fonts": {"body": "geist", "heading": "geist", "code": "geist-mono", "headingWeight": 600, "headingCase": "as-written"},
+        "shape": {"radius": 6, "borderWidth": 1, "shadow": "none"},
+        "density": "standard",
+        "motion": "full"
+      }
+    },
+    {
+      "id": "soft",
+      "name": "Soft",
+      "sub": "Low-contrast grounds, a gentle violet accent, rounded type, 16 px corners, raised surfaces.",
+      "look": {
+        "schema": "automatos-studio-look/v1",
+        "preset": "soft",
+        "colours": {
+          "light": {"accent": "#6a4aa8", "background": "#f6f1f8", "surface": "#fffbff", "text": "#2a2333", "border": "#8a7f96"},
+          "dark": {"accent": "#c7b4f2", "background": "#1f1b26", "surface": "#29242f", "text": "#f3eef8", "border": "#73697f"}
+        },
+        "fonts": {"body": "nunito", "heading": "nunito", "code": "geist-mono", "headingWeight": 700, "headingCase": "as-written"},
+        "shape": {"radius": 16, "borderWidth": 0, "shadow": "raised"},
+        "density": "standard",
+        "motion": "full"
+      }
+    },
+    {
+      "id": "sharp",
+      "name": "Sharp",
+      "sub": "High contrast, square corners, 2 px borders, hard offset shadows.",
+      "look": {
+        "schema": "automatos-studio-look/v1",
+        "preset": "sharp",
+        "colours": {
+          "light": {"accent": "#0040a8", "background": "#ffffff", "surface": "#ffffff", "text": "#000000", "border": "#000000"},
+          "dark": {"accent": "#ffd60a", "background": "#000000", "surface": "#0d0d0d", "text": "#ffffff", "border": "#ffffff"}
+        },
+        "fonts": {"body": "geist", "heading": "chakra-petch", "code": "jetbrains-mono", "headingWeight": 600, "headingCase": "as-written"},
+        "shape": {"radius": 0, "borderWidth": 2, "shadow": "offset"},
+        "density": "standard",
+        "motion": "full"
+      }
+    },
+    {
+      "id": "report",
+      "name": "Report",
+      "sub": "Serif headings, thin rules, a quiet navy accent, no shadows.",
+      "look": {
+        "schema": "automatos-studio-look/v1",
+        "preset": "report",
+        "colours": {
+          "light": {"accent": "#1f3a5f", "background": "#fbfaf7", "surface": "#ffffff", "text": "#1b1f27", "border": "#8a8780"},
+          "dark": {"accent": "#93b3dd", "background": "#12161d", "surface": "#1a1f28", "text": "#eceef2", "border": "#666e7c"}
+        },
+        "fonts": {"body": "geist", "heading": "newsreader", "code": "geist-mono", "headingWeight": 600, "headingCase": "as-written"},
+        "shape": {"radius": 4, "borderWidth": 1, "shadow": "none"},
+        "density": "standard",
+        "motion": "full"
+      }
+    },
+    {
+      "id": "compact",
+      "name": "Compact",
+      "sub": "Studio's colours, compact spacing and reduced motion: made for long tables.",
+      "look": {
+        "schema": "automatos-studio-look/v1",
+        "preset": "compact",
+        "colours": null,
+        "fonts": {"body": "geist", "heading": "newsreader", "code": "geist-mono", "headingWeight": 500, "headingCase": "as-written"},
+        "shape": {"radius": 8, "borderWidth": 1, "shadow": "soft"},
+        "density": "compact",
+        "motion": "reduced"
+      }
+    }
+  ]
+}

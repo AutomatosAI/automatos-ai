@@ -12,7 +12,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 
-import { areasOf, dirtyAreasOf, discardParts, saveParts } from './draft-model'
+import { areasOf, blockedReasonOf, dirtyAreasOf, discardParts, saveParts } from './draft-model'
 import type { DraftArea, DraftPart } from './draft-model'
 
 export type { DraftArea, DraftPart } from './draft-model'
@@ -26,6 +26,8 @@ export interface DraftState {
   readonly saving: boolean
   /** The last Save's sentence when a part failed; null after a Save that worked, or a Discard. */
   readonly failure: string | null
+  /** Why Save is off while something is unsaved (a part's `blocked`); null when it may be saved. */
+  readonly blocked: string | null
   /** Saves every dirty part; true when all of them saved. */
   saveAll(): Promise<boolean>
   discardAll(): void
@@ -89,6 +91,7 @@ export function DraftProvider({ areas, children }: DraftProviderProps) {
       dirty: list.some((part) => part.dirty),
       dirtyAreas: dirtyAreas.map((area) => area.id),
       dirtyLabels: dirtyAreas.map((area) => area.label),
+      blocked: blockedReasonOf(list),
       saving, failure, saveAll, discardAll,
     }
   }, [list, areas, saving, failure, saveAll, discardAll])
@@ -108,7 +111,7 @@ export function useDraft(): DraftState {
 
 /**
  * Registers `part` while the caller is mounted. Pass a fresh object each render: the registry keeps the
- * latest `save` and `discard`, and re-registers when `id`, `label`, `dirty` or the areas change.
+ * latest `save` and `discard`, and re-registers when `id`, `label`, `dirty`, `blocked` or the areas change.
  */
 export function useDraftPart(part: DraftPart): void {
   const registry = useContext(RegistryContext)
@@ -117,15 +120,17 @@ export function useDraftPart(part: DraftPart): void {
   const latest = useRef(part)
   latest.current = part
   const areasKey = JSON.stringify(areasOf(part))
+  const { blocked } = part
   useEffect(() => {
     upsert({
       id: part.id,
       area: JSON.parse(areasKey) as string[],
       label: part.label,
       dirty: part.dirty,
+      blocked: blocked ?? null,
       save: () => latest.current.save(),
       discard: () => latest.current.discard(),
     })
-  }, [upsert, part.id, part.label, part.dirty, areasKey])
+  }, [upsert, part.id, part.label, part.dirty, blocked, areasKey])
   useEffect(() => () => remove(part.id), [remove, part.id])
 }

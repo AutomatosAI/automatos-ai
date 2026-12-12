@@ -19,6 +19,8 @@ import { GlobalSearch } from './shared/global-search'
 import { ChooseInstallProvider } from './settings/themes/choose-install'
 import { ThemeHostProvider } from './theme-host/theme-host-provider'
 import { ThemeLookRuntime } from './theme-host/theme-look-runtime'
+import { StudioLookPainter } from './theme-host/studio-look-painter'
+import { StudioLookMotion } from './theme-host/studio-look-motion'
 import { BriefOnOpen } from './proactive/brief-on-open'
 import { MenuLoader } from './layout/menu-loader'
 import { isSaaS } from '@/lib/auth-edition'
@@ -146,7 +148,12 @@ export function Providers({ children, initialUiStyle, initialTone, initialTheme 
                       either way, so a style switched in place never remounts the page (M69).
                       PRD-260 F5: looks are the signed-in user's in this workspace, so it sits inside
                       the WorkspaceProvider. */}
-                  <ThemeLookRuntime onToneChange={setLookTone}>{children}</ThemeLookRuntime>
+                  {/* PRD-301 US-204: Studio's own look on <html>, only while the style is exactly Studio;
+                      always mounted, renders nothing. */}
+                  <StudioLookPainter />
+                  <ThemeLookRuntime onToneChange={setLookTone}>
+                    <StudioLookMotion>{children}</StudioLookMotion>
+                  </ThemeLookRuntime>
                 </ThemeHostProvider>
                 <GlobalSearch />
               </ChooseInstallProvider>

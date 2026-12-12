@@ -300,7 +300,7 @@ def test_a_concurrent_first_change_updates_the_row_instead_of_a_500(api, monkeyp
         return None if len(calls) == 1 else real_row(*args)
 
     monkeypatch.setattr(settings_mod, "settings_row", first_read_misses)
-    row = settings_mod._writable_row(api.db, WS_A, MEMBER_PK)
+    row = settings_mod.writable_settings_row(api.db, WS_A, MEMBER_PK)
     assert row.members_may_choose is False and len(calls) == 2
     assert api.db.query(ThemeWorkspaceSettings).count() == 1
 
