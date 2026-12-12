@@ -199,10 +199,18 @@ def changed_fields(before: Any, after: Any) -> List[str]:
     return [field for field in COMPARED_FIELDS if (field in old, old.get(field)) != (field in new, new.get(field))]
 
 
-def mine_errors(fields: Any, saved: Any, workspace_look: Optional[Mapping[str, Any]], locks: Mapping[str, bool]) -> List[Dict[str, Any]]:
-    """Every refusal of a person's write: the format, then the look they would see, then colours a lock hides."""
-    errors = fields_errors(fields) + saved_errors(saved)
-    if errors:
+def mine_errors(
+    fields: Any, saved: Any, workspace_look: Optional[Mapping[str, Any]], locks: Mapping[str, bool],
+    stored: Optional[StoredStudioLook] = None,
+) -> List[Dict[str, Any]]:
+    """Every refusal of a person's write: the format, then the look they would see, then colours a lock hides.
+
+    With ``stored``, what the server already keeps is not checked again: fields sent back unchanged (a rename,
+    a delete or a Save as) and saved looks kept as they were. A stored layer that no longer fits, after the
+    workspace look or its locks changed, is dropped on every read, so it must never block those writes.
+    """
+    errors = fields_errors(fields) + saved_errors(saved, stored=stored.saved if stored is not None else ())
+    if errors or (stored is not None and fields == stored.fields):
         return errors
     errors = checked_look_errors(resolve_layers(workspace_look, locks, fields).look)
     if locks[COLOURS] and fields.get(COLOURS) is not None:
@@ -216,7 +224,7 @@ def save_my_studio_look(db: Session, workspace_id: UUID, user_id: int, fields: A
     Answers what changed, for the route's log line.
     """
     stored = read_stored(db, workspace_id, user_id)
-    errors = mine_errors(fields, saved, stored.workspace_look, stored.locks)
+    errors = mine_errors(fields, saved, stored.workspace_look, stored.locks, stored)
     if errors:
         raise _refusal(errors)
     values = {"looks": saved, "active": fields}

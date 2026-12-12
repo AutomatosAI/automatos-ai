@@ -167,5 +167,12 @@ export interface StudioLookError {
   readonly code: string
   readonly path: string
   readonly message: string
-  readonly pair?: { readonly foreground: string; readonly background: string; readonly ratio: number; readonly needed: number }
+  /** The two colours measured (`#rrggbb`), the tokens they paint (server errors name them), the ratio and what it needed. */
+  readonly pair?: {
+    readonly foreground: string
+    readonly background: string
+    readonly tokens?: readonly [string, string]
+    readonly ratio: number
+    readonly needed: number
+  }
 }

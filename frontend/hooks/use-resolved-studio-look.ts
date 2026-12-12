@@ -19,9 +19,8 @@ import { apiClient } from '@/lib/api-client'
 import type { ResolvedStudioLook } from '@/lib/studio-look/contract'
 import { parseResolvedStudioLook } from '@/lib/studio-look/parse'
 import { RESOLVED_STUDIO_LOOK_QUERY_KEY } from '@/lib/studio-look/query-keys'
-import type { UiStyle } from '@/lib/ui-style'
+import { STUDIO_STYLE } from '@/lib/ui-style'
 
-const STUDIO_STYLE: UiStyle = 'studio'
 
 export const RESOLVED_STUDIO_LOOK_REFUSED = 'The server sent a Studio look this page cannot read.'
 

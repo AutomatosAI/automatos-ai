@@ -18,7 +18,7 @@ heading font ships, a number is whole and in range, a word is one of its list. E
 from __future__ import annotations
 
 import re
-from typing import Any, Collection, List, Mapping, Optional, Tuple
+from typing import Any, Collection, List, Mapping, Optional, Sequence, Tuple
 
 from services.themes.contract import ThemeError, echo, is_whole_number, plain_text_problem, theme_error
 from services.themes.studio_look_data import (
@@ -230,7 +230,9 @@ def preset_errors(preset: Any, path: str) -> List[ThemeError]:
     return errors
 
 
-def _saved_look_errors(saved: Any, path: str) -> List[ThemeError]:
+def _saved_look_errors(saved: Any, path: str, known: bool = False) -> List[ThemeError]:
+    """One saved look's refusals; ``known`` (exactly as already stored) skips the look check, so a rename or a
+    delete never fails on an older look that later limits refuse."""
     errors = _object_errors(saved, path, SAVED_FIELDS, SAVED_FIELDS)
     if not isinstance(saved, dict):
         return errors
@@ -239,7 +241,7 @@ def _saved_look_errors(saved: Any, path: str) -> List[ThemeError]:
         errors.append(theme_error("STUDIO_LOOK_BAD_ID", _at(path, "id"), '"id" must be 1 to 64 letters, digits, _ or -.'))
     problem = plain_text_problem(saved.get("name"), "name", SAVED_NAME_MAX) if "name" in saved else None
     errors += [theme_error("STUDIO_LOOK_BAD_TEXT", _at(path, "name"), problem)] if problem else []
-    return errors + (checked_look_errors(saved["look"], _at(path, "look")) if "look" in saved else [])
+    return errors + (checked_look_errors(saved["look"], _at(path, "look")) if "look" in saved and not known else [])
 
 
 def _saved_id(saved: Any) -> Optional[str]:
@@ -247,8 +249,11 @@ def _saved_id(saved: Any) -> Optional[str]:
     return look_id if isinstance(look_id, str) else None
 
 
-def saved_errors(saved: Any, path: str = "saved") -> List[ThemeError]:
-    """A person's saved looks (contract ``SavedStudioLook[]``): each checked as stored, ids unique, at most the cap."""
+def saved_errors(saved: Any, path: str = "saved", stored: Sequence[Any] = ()) -> List[ThemeError]:
+    """A person's saved looks (contract ``SavedStudioLook[]``): each checked as stored, ids unique, at most the cap.
+
+    An entry equal to one in ``stored`` (what the server already keeps) has its look checked no more.
+    """
     if not isinstance(saved, list):
         return [theme_error("STUDIO_LOOK_NOT_A_LIST", path, f'"{path}" must be a list of looks.')]
     if len(saved) > MAX_SAVED_STUDIO_LOOKS:
@@ -257,7 +262,7 @@ def saved_errors(saved: Any, path: str = "saved") -> List[ThemeError]:
     seen: set = set()
     for index, look in enumerate(saved):
         where = f"{path}[{index}]"
-        errors += _saved_look_errors(look, where)
+        errors += _saved_look_errors(look, where, look in stored)
         look_id = _saved_id(look)
         if look_id is not None and look_id in seen:
             errors.append(theme_error("STUDIO_LOOK_DUPLICATE_ID", _at(where, "id"), f'Two saved looks share the id "{echo(look_id)}".'))

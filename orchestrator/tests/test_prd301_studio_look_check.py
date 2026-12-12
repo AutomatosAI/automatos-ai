@@ -14,6 +14,7 @@ Pure: no database, no network.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -187,18 +188,20 @@ def test_a_failing_pair_names_the_field_and_the_pair():
     faint = with_tone(PLAIN_COLOURS, "light", text="#bbbbbb")
     errors = checked_look_errors(plain_look(colours=colours_with_tokens(faint)))
     pairs = [error for error in errors if error["code"] == "STUDIO_LOOK_CONTRAST"]
-    on_ground = next(e for e in pairs if e["pair"]["foreground"] == "--foreground" and e["pair"]["background"] == "--background")
+    on_ground = next(e for e in pairs if e["pair"]["tokens"] == ["--foreground", "--background"])
     assert on_ground["path"] == "colours.light.text"
     assert on_ground["pair"]["needed"] == 4.5 and on_ground["pair"]["ratio"] < 4.5
     assert "--foreground on --background" in on_ground["message"]
+    assert same_colour(on_ground["pair"]["foreground"], "#bbbbbb")
+    assert same_colour(on_ground["pair"]["background"], PLAIN_COLOURS["light"]["background"])
+    assert all(re.fullmatch(r"#[0-9a-f]{6}", on_ground["pair"][side]) for side in ("foreground", "background"))
     assert all(error["path"].startswith("colours.light.") for error in pairs)
 
 
 def test_an_accent_that_vanishes_on_the_ground_names_the_accent():
     pale = with_tone(PLAIN_COLOURS, "dark", accent="#1a1d22")
     errors = checked_look_errors(plain_look(colours=colours_with_tokens(pale)))
-    ring = next(e for e in errors if e["code"] == "STUDIO_LOOK_CONTRAST" and e["pair"]["foreground"] == "--primary"
-                and e["pair"]["background"] == "--background")
+    ring = next(e for e in errors if e["code"] == "STUDIO_LOOK_CONTRAST" and e["pair"]["tokens"] == ["--primary", "--background"])
     assert (ring["path"], ring["pair"]["needed"]) == ("colours.dark.accent", 3.0)
 
 
@@ -209,7 +212,7 @@ def test_the_checked_pairs_are_the_mobile_pairs_and_the_faded_text_on_background
 
 def test_faded_text_is_held_to_aa_on_the_background_and_the_surface():
     look = _with_token(plain_look(), "light", "--muted-foreground", hex_to_triplet("#c8c8c8"))
-    pairs = {(e["pair"]["foreground"], e["pair"]["background"]): e for e in checked_look_errors(look)
+    pairs = {tuple(e["pair"]["tokens"]): e for e in checked_look_errors(look)
              if e["code"] == "STUDIO_LOOK_CONTRAST"}
     for ground in ("--background", "--card", "--muted"):
         assert pairs[("--muted-foreground", ground)]["path"] == "colours.light.text"

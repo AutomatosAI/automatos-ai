@@ -37,7 +37,7 @@ const TONE_OPTIONS = STUDIO_TONES.map((tone) => ({ value: tone, label: TONE_LABE
 function AgentSample() {
   return (
     <Card className="flex flex-col gap-2 p-4">
-      <h3 className="m-0 text-base font-semibold">{PREVIEW_SAMPLE.agent}</h3>
+      <h3 data-studio-serif="" className="m-0 text-base">{PREVIEW_SAMPLE.agent}</h3>
       <p className="m-0 text-sm text-muted-foreground">{PREVIEW_SAMPLE.agentLine}</p>
       <div className="flex gap-1.5">
         {PREVIEW_SAMPLE.chips.map((chip) => <Badge key={chip} variant="secondary">{chip}</Badge>)}
@@ -96,7 +96,7 @@ export function LookPreview() {
       />
       <div
         {...attributes}
-        data-testid="look-preview-region" data-tone={tone} aria-hidden="true" style={style}
+        data-look-preview="" data-testid="look-preview-region" data-tone={tone} aria-hidden="true" style={style}
         className={cn(STUDIO_HTML_CLASS, tone === 'dark' && DARK_CLASS, 'flex flex-col gap-3 rounded-lg bg-background p-3 text-foreground')}
       >
         <AgentSample />

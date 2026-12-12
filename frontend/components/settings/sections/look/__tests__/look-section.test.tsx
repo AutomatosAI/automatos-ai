@@ -179,6 +179,8 @@ describe('the live preview (US-303)', () => {
     expect(region).not.toHaveClass('dark')
     expect(region.style.getPropertyValue('--radius')).toBe(`${PLAIN_LOOK.shape.radius}px`)
     expect(region).toHaveAttribute('data-look-motion', 'full')
+    expect(region).toHaveAttribute('data-look-preview')
+    expect(region).toHaveAttribute('data-look-heading-case', PLAIN_LOOK.fonts.headingCase)
 
     fireEvent.change(group('shape').getByRole('spinbutton'), { target: { value: '20' } })
     expect(region.style.getPropertyValue('--radius')).toBe('20px')

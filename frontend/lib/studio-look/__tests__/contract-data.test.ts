@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest'
 import { checkStudioColours } from '../check'
 import type { StudioFont, StudioPreset } from '../contract'
 import { STUDIO_WEB_FONTS, studioFontFileVariable } from '../fonts'
+import { MAX_SAVED_LOOKS } from '../saved-looks'
 import { deriveStudioTokens } from '../tokens'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
@@ -55,6 +56,13 @@ describe('studio_presets.json', () => {
       return checkStudioColours({ ...colours, tokens }).map((error) => `${preset.id}: ${error.message}`)
     })
     expect(failing).toEqual([])
+  })
+})
+
+describe('studio_look_limits.json', () => {
+  it("caps saved looks where the editor does", () => {
+    const limits = JSON.parse(readFileSync(path.join(DATA_DIR, 'studio_look_limits.json'), 'utf8')) as Record<string, unknown>
+    expect(limits.maxSavedLooks).toBe(MAX_SAVED_LOOKS)
   })
 })
 

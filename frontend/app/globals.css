@@ -3388,6 +3388,22 @@ html.studio[data-look-heading-case="uppercase"] :is(h1, h2, .font-serif, [data-s
 html.studio[data-look-heading-case="small-caps"] :is(h1, h2, .font-serif, [data-studio-serif],
   .text-3xl, .text-4xl, .text-5xl, .text-6xl, h3.text-2xl) { font-variant-caps: small-caps; }
 
+/* PRD-301 §4.7: the editor's live preview carries the DRAFT's attributes on its own region
+   ([data-look-preview], inside .studio), so its headings show the draft's case, not the saved look's on
+   <html>. Three classes outrank the html.studio rules above, so the draft wins inside the region, an
+   as-written draft included. Motion follows the same way for reduced and off. */
+.studio[data-look-preview][data-look-heading-case="uppercase"] :is(h1, h2, .font-serif, [data-studio-serif]) {
+  text-transform: uppercase; font-variant-caps: normal;
+}
+.studio[data-look-preview][data-look-heading-case="small-caps"] :is(h1, h2, .font-serif, [data-studio-serif]) {
+  text-transform: none; font-variant-caps: small-caps;
+}
+.studio[data-look-preview][data-look-heading-case="as-written"] :is(h1, h2, .font-serif, [data-studio-serif]) {
+  text-transform: none; font-variant-caps: normal;
+}
+.studio[data-look-preview]:is([data-look-motion="reduced"], [data-look-motion="off"]) :is(.animate-spin, .animate-ping,
+  .animate-pulse, .animate-bounce, .animate-pulse-glow, .animate-glow-pulse, .animate-sheen, .stage-active) { animation: none; }
+
 /* ── Mobile Performance Optimizations ── */
 @media (max-width: 767px) {
   /* Reduce heavy backdrop-blur on mobile for smoother scrolling */

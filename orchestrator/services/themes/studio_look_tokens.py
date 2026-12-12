@@ -148,8 +148,14 @@ def _binding_errors(colours: Mapping[str, str], tokens: Mapping[str, Any], path:
     return errors
 
 
-def _pair_error(tone: str, pair: Tuple[str, str], measured: Tuple[float, float], path: str, field: str) -> ThemeError:
-    """A failing pair at ``colours.<tone>.<field>``; ``measured`` is (ratio, needed)."""
+def _pair_error(
+    tone: str, pair: Tuple[str, str], colours: Tuple[str, str], measured: Tuple[float, float], path: str, field: str,
+) -> ThemeError:
+    """A failing pair at ``colours.<tone>.<field>``; ``measured`` is (ratio, needed).
+
+    ``pair`` names the two tokens, ``colours`` their ``#rrggbb`` values: the contract's ``pair`` carries the
+    colours (the editor's Fix works from them, as from its own check) and the token names beside them.
+    """
     foreground, background = pair
     ratio, needed = measured
     shown = round(ratio, RATIO_DECIMALS)
@@ -159,7 +165,10 @@ def _pair_error(tone: str, pair: Tuple[str, str], measured: Tuple[float, float],
     )
     return {
         **theme_error("STUDIO_LOOK_CONTRAST", _at(_at(path, tone), field), message),
-        "pair": {"foreground": foreground, "background": background, "ratio": shown, "needed": needed},
+        "pair": {
+            "foreground": colours[0].lower(), "background": colours[1].lower(), "tokens": [foreground, background],
+            "ratio": shown, "needed": needed,
+        },
     }
 
 
@@ -171,7 +180,7 @@ def _pair_errors(tone: str, tokens: Mapping[str, Any], path: str) -> List[ThemeE
         ratio = contrast_ratio(first, second)
         if ratio < needed:
             field = TOKEN_FIELDS.get(foreground, DEFAULT_FIELD)
-            errors.append(_pair_error(tone, (foreground, background), (ratio, needed), path, field))
+            errors.append(_pair_error(tone, (foreground, background), (first, second), (ratio, needed), path, field))
     return errors
 
 

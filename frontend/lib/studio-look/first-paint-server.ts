@@ -10,6 +10,7 @@ import {
   type InstalledBootDeps,
 } from '@/lib/theme-host/boot-server'
 import type { UiStyle } from '@/lib/theme-host/registry-types'
+import { STUDIO_STYLE } from '@/lib/ui-style'
 
 import type { StudioLook } from './contract'
 import { parseStudioLookCookie, STUDIO_LOOK_COOKIE, type StoredStudioLook } from './cookie'
@@ -35,7 +36,6 @@ import { parseResolvedStudioLook } from './parse'
  */
 
 export const STUDIO_LOOK_RESOLVED_PATH = '/api/themes/studio-look/resolved'
-const STUDIO_STYLE: UiStyle = 'studio'
 const LOG_PREFIX = '[studio-look]'
 
 /** What the root layout renders: the <style> text and the <html> attributes. */
