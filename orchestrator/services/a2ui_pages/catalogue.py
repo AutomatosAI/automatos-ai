@@ -19,6 +19,11 @@ Editing in place (D23, 11 Dec 2026): every component that can sit directly under
 takes an optional ``width`` (``WIDTH_PROP``), one of ``PART_WIDTHS``, the columns of a dashboard's 12 it spans. Absent
 means ``full``, so a page saved before it draws as it did. A dashboard is laid out by width; ``Columns`` stays valid
 (older dashboards keep drawing) and is the layout of a module's page, where width is ignored.
+
+A colour for each bar (12 Dec 2026): a ``Chart`` takes an optional ``colourEachBar`` (``COLOUR_EACH_BAR_PROP``), true
+or false, never a binding. Absent means false, so a page saved before it draws as it did. It is honoured on a
+``bar`` chart with one series, each bar taking the next of the theme's chart colours as the parts of a whole do, and
+ignored on every other kind, so switching the kind away and back keeps it.
 """
 from __future__ import annotations
 
@@ -30,7 +35,7 @@ from services.a2ui_pages.actions import BUTTON_ACTION, EVENT_NAMES, NAME, PAGE, 
 from services.a2ui_pages.catalog_json import document_of
 from services.a2ui_pages.formats import FORMAT, FORMAT_STYLES
 from services.a2ui_pages.kinds import (
-    Bindable, Children, Choice, Distinct, Field, Fields, ListOf, MapOf, Number, Scalar, Text, may_bind,
+    Bindable, Children, Choice, Distinct, Field, Fields, Flag, ListOf, MapOf, Number, Scalar, Text, may_bind,
 )
 from services.marketplace_bundles.schema import MODULE_PAGE_LABEL_MAX, SCALAR_TEXT_MAX
 
@@ -92,6 +97,8 @@ STATUS_TONES: Tuple[str, ...] = ("good", "warn", "bad")
 TONES_MAX = 12
 STATUS_WORD_MAX = 60
 CHART_KINDS: Tuple[str, ...] = ("bar", "line", "area", "parts")
+BAR_KIND = CHART_KINDS[0]
+COLOUR_EACH_BAR = "colourEachBar"
 GOOD_DIRECTIONS: Tuple[str, ...] = ("up", "down", "none")
 # A part's width on a dashboard (D23, decided by the owner, 11 Dec 2026): how many of the grid's 12 columns it spans.
 GRID_COLUMNS = 12
@@ -174,6 +181,9 @@ WIDTH_PROP = Prop("width", Choice(PART_WIDTHS), False,
                   "children in order on the grid, each taking its width, and start a new row when one is full; a "
                   "narrow screen draws every part full width. It is ignored on a child of a Columns, whose parts stay "
                   "equal, and on a module's page.")
+COLOUR_EACH_BAR_PROP = Prop(COLOUR_EACH_BAR, Flag(), False,
+                            f"True or false, never a binding: on a {BAR_KIND} chart with one series, each bar takes "
+                            "the next of the theme's chart colours. False when left out; ignored on other kinds.")
 FEED_PROP = Prop(FEED_KEY, FEED_NAME, False,
                  "The key of a feed the dashboard declares: the tile's frame shows its source, when it was refreshed "
                  "and a failure in words.")
@@ -275,6 +285,7 @@ FEED: Tuple[Component, ...] = (
              "{x, y}, or a binding to one."),
         FORMAT_PROP,
         FEED_PROP,
+        COLOUR_EACH_BAR_PROP,
         WIDTH_PROP,
     ), "A chart: bars, a line, an area, or the parts of a whole."),
     Component("Table", (
@@ -426,7 +437,8 @@ def catalog_document() -> Dict[str, Any]:
 
 
 __all__ = [
-    "A2UI_VERSION", "CATALOG_ID", "CATALOGUE", "CHILDREN_KEY", "COMPONENTS", "COMPONENTS_MAX", "COMPONENTS_MIN",
+    "A2UI_VERSION", "BAR_KIND", "CATALOG_ID", "CATALOGUE", "CHILDREN_KEY", "COLOUR_EACH_BAR", "COMPONENTS",
+    "COMPONENTS_MAX", "COMPONENTS_MIN",
     "COMPONENT_ID_PATTERN", "COMPONENT_KEY", "COMPONENT_NAMES", "CONTAINER_NAMES", "Component", "DASHBOARD",
     "DOCUMENT_MAX_BYTES", "FEED_COMPONENTS", "FEED_KEY", "FEED_KEY_PATTERN", "FEEDS_EXTENSION", "FEEDS_MAX",
     "FEEDS_ROOT", "FULL_WIDTH", "GRID_COLUMNS", "ID_KEY", "LAYOUT_COMPONENTS", "LOCKED_KEY", "MODULE_PAGE", "ON_ANY",

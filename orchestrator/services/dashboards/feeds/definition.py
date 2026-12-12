@@ -84,7 +84,12 @@ ACTION_NAME = re.compile(r"[A-Za-z0-9_]{1,255}")
 
 NOT_A_KEY = ("A feed's key {key} is not a key: use a lower-case letter, then up to 31 lower-case letters, digits "
              "or underscores.")
-NOT_AN_OBJECT = "The feed '{key}' is not an object: write it as {{\"source\": ..., \"shape\": ...}}."
+NOT_AN_OBJECT = ("The feed '{key}' arrived as {sent}, not an object: write it as {{\"source\": ..., \"shape\": ...}}, "
+                 "an object in the call itself, never JSON text.")
+# What a feed that is not an object arrived as, in the refusal's words (a model sends JSON text, a list or nothing).
+ARRIVED_AS: Tuple[Tuple[type, str], ...] = ((str, "text"), (list, "a list"), (bool, "true or false"),
+                                            ((int, float), "a number"), (type(None), "nothing"))
+SOMETHING_ELSE = "something else"
 FEEDS_NOT_AN_OBJECT = "The feeds are not an object: write them as {\"<key>\": {\"source\": ..., \"shape\": ...}}."
 UNKNOWN_KEY = "The feed '{key}' has the key {name}, which a feed does not have: use source, shape and every."
 MISPLACED_KEY = ("The feed '{key}' has the key {name} beside source, and it belongs inside source: write the feed as "
@@ -130,6 +135,11 @@ class Feed:
 def where_of(key: str) -> str:
     """How a sentence names the feed: ``the feed 'orders_week'``."""
     return f"the feed '{key}'"
+
+
+def arrived_as(value: Any) -> str:
+    """What ``value``, a feed that is not an object, arrived as: the words NOT_AN_OBJECT says it in."""
+    return next((words for kind, words in ARRIVED_AS if isinstance(value, kind)), SOMETHING_ELSE)
 
 
 def _refused(template: str, key: str, **values: Any) -> FeedRefused:
@@ -279,7 +289,7 @@ def checked_feed(key: str, definition: Any) -> Feed:
     if not isinstance(key, str) or KEY_PATTERN.fullmatch(key) is None:
         raise FeedRefused(NOT_A_KEY.format(key=shown(key)))
     if not isinstance(definition, dict):
-        raise _refused(NOT_AN_OBJECT, key)
+        raise _refused(NOT_AN_OBJECT, key, sent=arrived_as(definition))
     _check_keys(key, definition)
     source = _checked_source(key, definition["source"])
     try:

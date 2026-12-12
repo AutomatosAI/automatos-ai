@@ -7,7 +7,9 @@
  * id and Auto's closing words (its whole answer, narration taken out), which the screen's note holds.
  *
  * What goes to Auto is only what `describeDashboard` writes from the request: the person's sentence and the names of
- * the dashboard and tile it is about. Nothing a screen reads or draws is passed here. Leaving the screen stops the turn.
+ * the dashboard and tile it is about, and, beside the words, the change waiting unsaved for that dashboard when one
+ * does (its document, never its figures). Nothing else a screen reads or draws is passed here. Leaving the screen stops
+ * the turn.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 

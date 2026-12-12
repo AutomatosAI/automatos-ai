@@ -96,7 +96,9 @@ import {
 } from '@/lib/dashboards/labels'
 import { DONE, EDIT } from '@/lib/dashboards/labels-at-rest'
 import {
+  BAR_COLOUR_WORDS,
   partAskAuto,
+  partBarColours,
   partHandle,
   partKinds,
   partMore,
@@ -224,6 +226,19 @@ describe('editing in place', () => {
     fireEvent.click(chip(partKinds(CHART), 'Lines'))
     await expectUnsaved([CHART])
     await waitFor(() => expect(chip(partKinds(CHART), 'Lines')).toHaveAttribute('aria-pressed', 'true'))
+  })
+
+  it('colours each bar of a bar chart with its colour chips, beside the kind; a kind but bars hides them and keeps the choice', async () => {
+    await openEditor()
+    expect(chip(partBarColours(CHART), BAR_COLOUR_WORDS.one)).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('group', { name: partBarColours(FIGURES) })).toBeNull()
+    fireEvent.click(chip(partBarColours(CHART), BAR_COLOUR_WORDS.each))
+    await expectUnsaved([CHART])
+    await waitFor(() => expect(chip(partBarColours(CHART), BAR_COLOUR_WORDS.each)).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(chip(partKinds(CHART), 'Lines'))
+    await waitFor(() => expect(screen.queryByRole('group', { name: partBarColours(CHART) })).toBeNull())
+    fireEvent.click(chip(partKinds(CHART), 'Bars'))
+    await waitFor(() => expect(chip(partBarColours(CHART), BAR_COLOUR_WORDS.each)).toHaveAttribute('aria-pressed', 'true'))
   })
 
   it('changes a tile’s label and a heading’s words by clicking them; Escape keeps the words', async () => {
@@ -373,6 +388,8 @@ describe('the editor and the Tell Auto bar', () => {
     const byHand = setLabel(flattenRows(WORKED_DOCUMENT).message, 'orders_count', 'Orders this week').message
     expect(useDraftStore.getState().held?.draft.document).toEqual(byHand)
     expect(turn.requests()[0].dashboard).toEqual({ id: DASHBOARD_ID, title: RECORD.title, tileLabels: [TABLE] })
+    // The change made by hand goes beside the sentence, so Auto reads it and not the saved version.
+    expect(turn.requests()[0].heldDocument).toEqual(byHand)
     // Still editing while Auto works: Done, and no Edit.
     expect(screen.getByRole('button', { name: DONE })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: EDIT })).toBeNull()

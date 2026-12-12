@@ -4,7 +4,8 @@
  * PRD-300 §5.2 (US-210) — a `Chart`'s content. Every chart has a text alternative: one `role="img"` whose label
  * names the tile, its span and its kind (and for parts, each part and its share). Two or more series are named in a
  * legend, each with its colour and its dash, so a line is told apart without colour. A chart with no figures (its
- * tile shows its state's line alone) draws an empty box with the same alternative.
+ * tile shows its state's line alone) draws an empty box with the same alternative. A bar chart of one series may
+ * colour each bar (`colourEachBar`); its bars are still named by their x, never by colour alone.
  */
 import { useRef } from 'react'
 
@@ -23,6 +24,8 @@ export interface ChartViewProps {
   readonly kind: ChartKind
   readonly series: unknown
   readonly format?: ValueFormat
+  /** Each bar its own colour (the catalogue's `colourEachBar`): honoured on bars with one series. */
+  readonly colourEachBar?: boolean
   readonly showsFigures: boolean
 }
 
@@ -49,14 +52,22 @@ function Legend({ kind, series }: { kind: ChartKind; series: readonly ChartSerie
   )
 }
 
-function Marks({ kind, series, format, width }: { kind: ChartKind; series: readonly ChartSeries[]; format?: ValueFormat; width: number | null }) {
+interface MarksProps {
+  readonly kind: ChartKind
+  readonly series: readonly ChartSeries[]
+  readonly format?: ValueFormat
+  readonly width: number | null
+  readonly colourEachBar?: boolean
+}
+
+function Marks({ kind, series, format, width, colourEachBar }: MarksProps) {
   if (!hasPoints(series)) return null
   if (kind === 'parts') return <PartsChart parts={partsOf(series, format)} />
   if (width === null) return null
-  return <CartesianChart kind={kind} series={series} format={format} width={width} />
+  return <CartesianChart kind={kind} series={series} format={format} width={width} colourEachBar={colourEachBar} />
 }
 
-export function ChartView({ label, kind, series, format, showsFigures }: ChartViewProps) {
+export function ChartView({ label, kind, series, format, colourEachBar, showsFigures }: ChartViewProps) {
   const box = useRef<HTMLDivElement>(null)
   const width = useElementWidth(box)
   const read = showsFigures ? seriesOf(series) : []
@@ -72,7 +83,7 @@ export function ChartView({ label, kind, series, format, showsFigures }: ChartVi
         className={cn('flex min-w-0 flex-col gap-1.5', kind !== 'parts' && 'w-full')}
         style={kind === 'parts' ? undefined : { minHeight: CHART_HEIGHT }}
       >
-        <Marks kind={kind} series={read} format={format} width={width} />
+        <Marks kind={kind} series={read} format={format} width={width} colourEachBar={colourEachBar} />
       </div>
       {inAll > drawn && <p className="font-mono text-[10.5px] text-muted-foreground">{showing(drawn, inAll)}</p>}
     </>

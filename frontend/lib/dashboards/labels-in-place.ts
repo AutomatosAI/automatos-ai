@@ -20,6 +20,14 @@ export function partWidths(name: string): string {
 export function partKinds(name: string): string {
   return `Kind of chart of “${name}”`
 }
+/** The words of a bar chart's colour chips (12 Dec): its bars in one colour, or each bar in its own. */
+export const BAR_COLOUR_WORDS = { one: 'One colour', each: 'Colour each bar' } as const
+/** The colour chips of a bar chart. */
+export function partBarColours(name: string): string {
+  return `Colours of the bars of “${name}”`
+}
+/** Why a part's bars cannot be coloured: it is not a chart. */
+export const NOT_A_CHART_COLOURS = 'Only a chart has bars to colour.'
 /** The button that opens a part's less common fields. */
 export function partMore(name: string): string {
   return `More for “${name}”`

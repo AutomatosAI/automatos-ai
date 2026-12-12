@@ -14,12 +14,15 @@ import type { PageMessage } from '@/lib/dashboards/types'
 import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import {
+  BAR_COLOUR_CHIPS_PX,
   KIND_CHIPS_PX,
   WIDTH_CHIPS_PX,
   bandLines,
+  barColouringOf,
   chipGroups,
   dropMove,
   dropPlace,
+  takesBarColours,
   titleEditOf,
 } from '../in-place-model'
 
@@ -113,8 +116,9 @@ describe('titleEditOf', () => {
 describe('bandLines', () => {
   const flat = flattenRows(WORKED_DOCUMENT).message
 
-  it('gives a chart its width and kind chips, a part of a row none of its widths', () => {
-    expect(chipGroups(part(flat, 'tasks_chart'), false)).toEqual([WIDTH_CHIPS_PX, KIND_CHIPS_PX])
+  it('gives a chart its width and kind chips, a bar chart of one series its colour chips, a part of a row none of its widths', () => {
+    expect(chipGroups(part(flat, 'tasks_chart'), false)).toEqual([WIDTH_CHIPS_PX, KIND_CHIPS_PX, BAR_COLOUR_CHIPS_PX])
+    expect(chipGroups({ ...part(flat, 'tasks_chart'), kind: 'line' }, false)).toEqual([WIDTH_CHIPS_PX, KIND_CHIPS_PX])
     expect(chipGroups(part(flat, 'latest'), false)).toEqual([WIDTH_CHIPS_PX])
     expect(chipGroups(part(WORKED_DOCUMENT, 'orders_count'), true)).toEqual([])
   })
@@ -126,5 +130,24 @@ describe('bandLines', () => {
     expect(bandLines(chart, 400)).toBe(2)
     expect(bandLines(chart, 200)).toBe(3)
     expect(bandLines([], 200)).toBe(1)
+  })
+})
+
+describe("a bar chart's colour chips (12 Dec)", () => {
+  const chart = part(WORKED_DOCUMENT, 'tasks_chart')
+  const twoSeries = { ...chart, series: [{ label: 'Open', points: [] }, { label: 'Done', points: [] }] }
+
+  it('are on a chart of bars with one series only', () => {
+    expect(takesBarColours(chart)).toBe(true)
+    expect(takesBarColours({ ...chart, kind: 'line' })).toBe(false)
+    expect(takesBarColours({ ...chart, kind: 'parts' })).toBe(false)
+    expect(takesBarColours(twoSeries)).toBe(false)
+    expect(takesBarColours(part(WORKED_DOCUMENT, 'latest'))).toBe(false)
+  })
+
+  it('press "each" only when colourEachBar is written on', () => {
+    expect(barColouringOf(chart)).toBe('one')
+    expect(barColouringOf({ ...chart, colourEachBar: true })).toBe('each')
+    expect(barColouringOf({ ...chart, colourEachBar: false })).toBe('one')
   })
 })

@@ -25,6 +25,10 @@
  * Editing in place (D23): every component that can sit under the root `Stack` or a `Section` takes an optional
  * `width`, one of five names (catalogue.py WIDTH_PROP), never a binding. `Stack` and the record components take none.
  *
+ * A `Chart` takes an optional `colourEachBar` (12 Dec), a plain boolean, never a binding: left out is off, so every
+ * saved page draws as before. It is honoured on `bar` with one series (each bar the next of the theme's chart colours,
+ * as the parts of a whole are) and ignored on any other kind, so switching the kind away and back keeps it.
+ *
  * A module's six record components (US-221) bind nothing. A `Button`'s `action` is A2UI's own `Action` in its event
  * form only (actions.py): one of four names, each with its closed context. Each form is an object whose one key is
  * `event`, so the library's binder hands the implementation a function that raises the event to the page's host.
@@ -178,6 +182,7 @@ export const ChartApi = {
       series: z.array(SeriesSchema).min(SERIES.min).max(SERIES.max),
       format: FormatSchema.optional(),
       feed: name.optional(),
+      colourEachBar: z.boolean().optional(),
       width,
     })
     .strict(),

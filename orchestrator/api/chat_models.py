@@ -20,6 +20,11 @@ A value that does not fit ``core.monitoring.turn_ref.REF_PATTERN`` is dropped, n
 ``agentId``: an integer (``agents.id``, what the web app's agent picker sends) or a UUID (the agent's
 ``public_id``); anything else is a 422. A person's turn names the agent by integer, a server key's by
 UUID; ``api.chat_server_key.with_its_agents_id`` checks which and hands the turn the integer.
+
+``heldDashboard`` (PRD-300, 12 Dec 2026): ``{"id": <dashboard id>, "document": <the A2UI document>}``, the change
+waiting unsaved on the person's screen, sent only by the dashboards' Tell Auto bar. Read by
+``services.dashboards.held.clean_held_dashboard``: anything that is not one is dropped with a logged warning, never
+a 422. It reaches only the turn's tool caller context: never the page context, the prompt or the saved message.
 """
 
 import re
@@ -31,6 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from core.models.end_users import END_USER_ID_PATTERN
 
 from core.monitoring.turn_ref import clean_ref
+from services.dashboards.held import clean_held_dashboard
 
 # A language, then up to two subtags (``pt-BR``, ``zh-Hant-TW``); RFC 5646 §4.4.1 recommends
 # at most 35 characters for a tag.
@@ -117,6 +123,8 @@ class ChatRequest(BaseModel):
 
     # A voice turn's reference from the phone: it joins the turn's timing to its speech requests.
     turnRef: Optional[str] = None
+    # The change waiting unsaved on the open dashboard (PRD-300): Auto's read of that dashboard returns it this turn.
+    heldDashboard: Optional[Dict[str, Any]] = None
 
     @field_validator("locale", mode="before")
     @classmethod
@@ -127,6 +135,11 @@ class ChatRequest(BaseModel):
     @classmethod
     def _not_a_ref_is_dropped(cls, value: Any) -> Optional[str]:
         return clean_ref(value)
+
+    @field_validator("heldDashboard", mode="before")
+    @classmethod
+    def _not_a_held_dashboard_is_dropped(cls, value: Any) -> Optional[Dict[str, Any]]:
+        return clean_held_dashboard(value)
 
 
 __all__ = ["ChatMessageRequest", "ChatRequest", "MessagePart", "clean_locale"]

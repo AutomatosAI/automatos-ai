@@ -70,6 +70,7 @@ from core.security.memory_audience import memory_reader, reader_for_agent_id
 # Async-native entries: the chat hot path must never bridge the narrowing
 # embed through a helper thread (freezes the event loop for its duration).
 from modules.tools.tool_router import get_tools_for_agent_async
+from services.dashboards.held import HELD_DASHBOARD_KEY  # PRD-300: the change waiting on the open dashboard
 from services.page_context import (
     merge_into_trace,
     page_actions_from_context as _page_actions_from_context,
@@ -150,6 +151,7 @@ def build_tool_caller_context(
     model_provider: Optional[str] = None,
     driving_user_id: Optional[Any] = None,
     system_role: Optional[str] = None,
+    held_dashboard: Optional[Any] = None,
 ) -> Optional[Dict[str, Any]]:
     """Build the caller_context threaded into every chat tool execution (PRD-177 S2 / F017).
 
@@ -208,6 +210,8 @@ def build_tool_caller_context(
     # is written; every other principal stays fail-closed exactly as before.
     if system_role == "super_admin":
         ctx["system_role"] = "super_admin"
+    if held_dashboard is not None:  # PRD-300: the change waiting on the open dashboard, for Auto's read of it only
+        ctx[HELD_DASHBOARD_KEY] = held_dashboard
     return ctx or None
 
 
@@ -1581,6 +1585,7 @@ class StreamingChatService:
                     model_provider=_turn_budget.get("model_provider"),
                     assign_lane=assign_lane,
                     system_role="super_admin" if is_super_admin else None,
+                    held_dashboard=getattr(self, "_held_dashboard", None),
                 ),
             )
             # PRD-185 S7: capture retrieved doc ids (retrieval tools only).
@@ -2310,6 +2315,7 @@ class StreamingChatService:
         spoken_mode: bool = False,
         locale: Optional[str] = None,  # the person's checked BCP 47 tag (api.chat_models), pt-BR
         lean_request: Any = None,  # a lean turn's model and app context (consumers.chatbot.lean_request)
+        held_dashboard: Any = None,  # PRD-300: the change waiting unsaved on the open dashboard (services.dashboards.held)
     ) -> AsyncGenerator[str, None]:
         """Stream a chat response produced by the specified agent.
 
@@ -2328,6 +2334,7 @@ class StreamingChatService:
         # the full path (never the dispatcher-only ATOM lane) and the template actions ranked in.
         self._document_turn = not self.widget_mode and about_a_document(messages)
         self._reply_locale = locale  # read by reply_locale.replies_in_the_persons_locale; None: none named
+        self._held_dashboard = held_dashboard  # the turn's tool calls carry it (build_tool_caller_context); never stored
         complexity_assessment = full_path_for_documents(complexity_assessment, self._document_turn, force_text_only)
         self._lean_actions = lean_grant_for(getattr(self, "db", None), agent_id)  # None unless a lean agent's
         self._lean_request = lean_request or NOTHING_ASKED
