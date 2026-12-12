@@ -5,7 +5,7 @@ import json
 import os
 import sys
 from enum import Enum
-from typing import Any, Iterable, List, Mapping, Optional, Sequence, TextIO
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, TextIO
 
 from automatos_cli.config import ENV_OUTPUT, redact_secret
 from automatos_cli.errors import CliError, ToolResult, WaitingApproval
@@ -77,7 +77,7 @@ def render_table(headers: Sequence[str], rows: Iterable[Sequence[Any]]) -> str:
 
 _QUIET_ID_KEYS = (
     "approval_id", "number", "id", "task_id", "public_id",
-    "chat_id", "execution_id", "mission_id", "name", "action",
+    "chat_id", "execution_id", "mission_id", "name",
 )
 _QUIET_NESTED_KEYS = ("task", "agent", "playbook", "mission", "document", "deliverable")
 _QUIET_LIST_KEYS = (
@@ -199,7 +199,10 @@ def emit_error(
     msg = redact_secret(str(error), secret)
     err = stderr or sys.stderr
     if mode == OutputMode.JSON:
-        emit_json({"error": msg, "code": error.code, "exit_code": int(error.exit_code)}, stream=stdout or sys.stdout)
+        envelope: Dict[str, Any] = {"error": msg, "code": error.code, "exit_code": int(error.exit_code)}
+        if error.extra:
+            envelope.update(error.extra)
+        emit_json(envelope, stream=stdout or sys.stdout)
     err.write(f"Error: {msg}\n")
 
 

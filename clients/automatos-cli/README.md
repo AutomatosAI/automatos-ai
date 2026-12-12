@@ -21,4 +21,11 @@ automatos find "open tasks on the board"
 automatos call platform_board_snapshot --json
 ```
 
+## Development & Tests
+
+```sh
+pip install -e "./clients/automatos-cli[dev]"
+pytest -q clients/automatos-cli/tests
+```
+
 See `docs/PRDS/PRD-302-AUTOMATOS-CLI.md` for full design, exit codes (`0`–`8`, `130`), and security guarantees.

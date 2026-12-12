@@ -1,5 +1,8 @@
 """PRD-302 US-302-05 — in-process ASGI contract tests driving the real ``automatos`` CLI
 against the real FastAPI ``POST /api/v1/mcp`` route, real Postgres, and real scoped server keys.
+
+Note: runs in the orchestrator test environment without installing ``automatos-cli``; relies on
+``click`` (via ``uvicorn`` in ``requirements.lock``) and ``httpx`` (in ``requirements-dev.lock``).
 """
 from __future__ import annotations
 

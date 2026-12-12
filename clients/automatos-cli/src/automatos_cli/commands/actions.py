@@ -28,6 +28,11 @@ def _first_line(text: Optional[str]) -> str:
     return lines[0] if lines else ""
 
 
+def _matches_category(name: str, category: str) -> bool:
+    lowered = name.lower()
+    return lowered.startswith(category) or lowered.startswith(f"platform_{category}")
+
+
 def _filter_tools(
     tools: List[Dict[str, Any]], *, read_only: bool, category: Optional[str],
 ) -> List[Dict[str, Any]]:
@@ -37,7 +42,7 @@ def _filter_tools(
         if read_only and _tool_kind(tool) != "read":
             continue
         name = str(tool.get("name") or "")
-        if cat and cat not in name.lower():
+        if cat and not _matches_category(name, cat):
             continue
         out.append(tool)
     return out
@@ -56,7 +61,7 @@ def _describe_rows(match: Mapping[str, Any]) -> List[Tuple[str, str, str, str]]:
 @click.command("find", help="Search all actions this server key may call.")
 @common_options
 @click.argument("query")
-@click.option("--limit", type=click.IntRange(1, 50), default=None, help="Maximum matches to return.")
+@click.option("--limit", type=click.IntRange(1, 25), default=None, help="Maximum matches to return (1–25).")
 @click.pass_obj
 def find_cmd(ctx: AppContext, query: str, limit: Optional[int]) -> None:
     allow_trunc = ctx.output_mode == OutputMode.RAW
@@ -81,7 +86,7 @@ def actions_group() -> None:
 @actions_group.command("list", help="List every action and route tool callable by this key.")
 @common_options
 @click.option("--read-only", is_flag=True, help="Show only read-only actions.")
-@click.option("--category", default=None, help="Filter by substring in the action name.")
+@click.option("--category", default=None, help="Filter by action name or platform_<prefix>.")
 @click.pass_obj
 def actions_list(ctx: AppContext, read_only: bool, category: Optional[str]) -> None:
     with ctx.make_client() as client:
@@ -122,7 +127,8 @@ def actions_describe(ctx: AppContext, action: str) -> None:
 def call_cmd(ctx: AppContext, action: str, params: Tuple[str, ...], input_spec: Optional[str]) -> None:
     parsed = parse_call_params(params, input_spec, stdin=sys.stdin)
     allow_trunc = ctx.output_mode == OutputMode.RAW
-    with ctx.make_client() as client:
+    default_timeout = 120.0 if action == "chat_with_agent" else 30.0
+    with ctx.make_client(default_timeout=default_timeout) as client:
         res = client.run_action(action, parsed, allow_truncated=allow_trunc)
     if res.waiting is not None:
         emit_waiting(res.waiting, ctx.output_mode, raw_rpc=res.raw_rpc)

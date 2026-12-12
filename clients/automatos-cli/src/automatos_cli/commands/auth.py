@@ -19,6 +19,7 @@ from automatos_cli.config import (
     normalize_mcp_url,
     resolve_timeout,
     save_config,
+    validate_api_key,
     validate_profile_name,
 )
 from automatos_cli.context import AppContext
@@ -35,12 +36,13 @@ def _read_key_for_login(api_key_stdin: bool) -> str:
     if api_key_stdin:
         key = sys.stdin.read().strip()
     else:
+        if not sys.stdin.isatty():
+            raise ConfigError(
+                "No terminal available for the hidden prompt; pipe the key with --api-key-stdin "
+                "or set AUTOMATOS_API_KEY."
+            )
         key = click.prompt("Automatos server key", hide_input=True, err=True).strip()
-    if not key:
-        raise ConfigError("Server key cannot be empty.")
-    if any(ch.isspace() for ch in key):
-        raise ConfigError("Server key must not contain whitespace or line breaks.")
-    return key
+    return validate_api_key(key)
 
 
 @auth_group.command("login", help="Verify a server key against POST /api/v1/mcp and save a profile.")
@@ -109,22 +111,26 @@ def auth_status(ctx: AppContext) -> None:
     emit_data(payload, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)
 
 
-@auth_group.command("logout", help="Remove stored credentials for a profile.")
+@auth_group.command("logout", help="Remove the stored API key for a profile (keeps the profile URL).")
 @common_options
 @click.pass_obj
 def auth_logout(ctx: AppContext) -> None:
     environ = ctx.env if ctx.env is not None else os.environ
     cfg = load_config(ctx.config_path, env=environ)
     target = ctx.profile or environ.get(ENV_PROFILE) or cfg.default_profile
-    if target not in cfg.profiles:
-        raise ConfigError(f"Profile '{target}' is not configured.")
-    del cfg.profiles[target]
-    if cfg.default_profile == target:
-        cfg.default_profile = next(iter(sorted(cfg.profiles)), DEFAULT_PROFILE_NAME)
+    if not target or target not in cfg.profiles:
+        raise ConfigError(f"Profile '{target or '<none>'}' is not configured.")
+    existing = cfg.profiles[target]
+    cfg.profiles[target] = Profile(
+        name=existing.name,
+        url=existing.url,
+        api_key="",
+        allow_insecure_http=existing.allow_insecure_http,
+    )
     save_config(cfg, ctx.config_path, env=environ)
-    payload = {"removed": target, "default_profile": cfg.default_profile}
+    payload = {"logged_out": target, "default_profile": cfg.default_profile}
     if ctx.output_mode == OutputMode.TABLE:
-        click.echo(f"Removed credentials for profile '{target}'.")
+        click.echo(f"Cleared stored API key for profile '{target}'.")
         return
     emit_data(payload, ctx.output_mode)
 
@@ -178,7 +184,11 @@ def profile_remove(ctx: AppContext, name: str) -> None:
         raise ConfigError(f"Profile '{name}' not found.")
     del cfg.profiles[name]
     if cfg.default_profile == name:
-        cfg.default_profile = next(iter(sorted(cfg.profiles)), DEFAULT_PROFILE_NAME)
+        cfg.default_profile = None
+        if cfg.profiles:
+            sys.stderr.write(
+                "No default profile is active; pass --profile <name> or run 'automatos profile use <name>'.\n"
+            )
     save_config(cfg, ctx.config_path, env=ctx.env)
     if ctx.output_mode == OutputMode.TABLE:
         click.echo(f"Removed profile '{name}'.")

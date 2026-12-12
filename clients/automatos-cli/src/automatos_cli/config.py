@@ -46,7 +46,7 @@ class Profile:
 class ConfigFile:
     """Parsed contents of ``config.toml``."""
 
-    default_profile: str = DEFAULT_PROFILE_NAME
+    default_profile: Optional[str] = None
     profiles: Dict[str, Profile] = field(default_factory=dict)
 
 
@@ -99,7 +99,8 @@ def load_config(path: Optional[Path] = None, *, env: Optional[Mapping[str, str]]
         raw = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ConfigError(f"Could not read config file '{cfg_path}': {exc}") from exc
-    default_name = str(raw.get("default_profile") or DEFAULT_PROFILE_NAME)
+    raw_default = raw.get("default_profile")
+    default_name = raw_default if isinstance(raw_default, str) and raw_default else None
     profiles: Dict[str, Profile] = {}
     for name, entry in (raw.get("profiles") or {}).items():
         if not isinstance(entry, dict):
@@ -108,7 +109,7 @@ def load_config(path: Optional[Path] = None, *, env: Optional[Mapping[str, str]]
             name=str(name),
             url=str(entry.get("url") or ""),
             api_key=str(entry.get("api_key") or ""),
-            allow_insecure_http=bool(entry.get("allow_insecure_http", False)),
+            allow_insecure_http=entry.get("allow_insecure_http") is True,
         )
     return ConfigFile(default_profile=default_name, profiles=profiles)
 
@@ -119,7 +120,9 @@ def _toml_str(value: str) -> str:
 
 def serialize_config(cfg: ConfigFile) -> str:
     """Render ``ConfigFile`` as clean, deterministic TOML with quoted profile keys."""
-    lines = [f"default_profile = {_toml_str(cfg.default_profile)}", ""]
+    lines: list[str] = []
+    if cfg.default_profile:
+        lines.extend([f"default_profile = {_toml_str(cfg.default_profile)}", ""])
     for name in sorted(cfg.profiles):
         prof = cfg.profiles[name]
         lines.append(f"[profiles.{_toml_str(name)}]")
@@ -128,15 +131,26 @@ def serialize_config(cfg: ConfigFile) -> str:
         if prof.allow_insecure_http:
             lines.append("allow_insecure_http = true")
         lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
+    return "\n".join(lines).rstrip() + "\n" if lines else ""
 
 
 def validate_profile_name(name: str) -> str:
-    if not _PROFILE_NAME_RE.match(name):
+    if not _PROFILE_NAME_RE.fullmatch(name):
         raise ConfigError(
             f"Invalid profile name '{name}'. Use letters, digits, '.', '_', or '-' (max 64 chars)."
         )
     return name
+
+
+def validate_api_key(api_key: str) -> str:
+    """Ensure a server key is non-empty printable ASCII without whitespace or control chars."""
+    if not api_key:
+        raise ConfigError("Server key cannot be empty.")
+    if any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in api_key):
+        raise ConfigError(
+            "Invalid API key: must contain only printable ASCII characters with no spaces or line breaks."
+        )
+    return api_key
 
 
 def save_config(cfg: ConfigFile, path: Optional[Path] = None, *, env: Optional[Mapping[str, str]] = None) -> Path:
@@ -228,6 +242,8 @@ def _pick_profile(cfg: ConfigFile, profile_flag: Optional[str], env: Mapping[str
         if explicit not in cfg.profiles:
             raise ConfigError(f"Profile '{explicit}' not found. Run 'automatos profile list' to inspect profiles.")
         return cfg.profiles[explicit]
+    if not cfg.default_profile:
+        return None
     return cfg.profiles.get(cfg.default_profile)
 
 
@@ -257,18 +273,22 @@ def resolve_connection(
 
     chosen_url = (url_flag or "").strip() or env_url or (prof.url if prof else "")
     if not chosen_url:
+        if cfg.profiles and not cfg.default_profile:
+            raise ConfigError(
+                "No default profile is active. Pass --profile <name> or run 'automatos profile use <name>'."
+            )
         raise ConfigError(f"No Automatos URL configured. Run 'automatos auth login --url <url>' or set {ENV_URL}.")
     origin_matches = _profile_matches_origin(prof, chosen_url)
 
     if env_key:
-        api_key = env_key
+        api_key = validate_api_key(env_key)
     elif prof and prof.api_key:
         if not origin_matches:
             raise ConfigError(
                 f"Refusing to send stored key for profile '{prof.name}' ({prof.url or '<unset>'}) "
                 f"to a different origin ({chosen_url}). Provide {ENV_API_KEY} explicitly or use a matching profile."
             )
-        api_key = prof.api_key
+        api_key = validate_api_key(prof.api_key)
     else:
         raise ConfigError(f"No API key configured. Run 'automatos auth login --url <url>' or set {ENV_API_KEY}.")
 
@@ -296,10 +316,19 @@ def mask_key(api_key: str) -> str:
 
 
 def redact_secret(text: str, secret: Optional[str]) -> str:
-    """Scrub any occurrence of ``secret`` from logs, errors, or tracebacks."""
+    """Scrub raw and escaped repr forms of ``secret`` from logs, errors, or tracebacks."""
     if not secret:
         return text
-    return text.replace(secret, "[REDACTED]")
+    variants = (
+        secret,
+        repr(secret)[1:-1],
+        repr(secret.encode("utf-8", errors="replace"))[2:-1],
+    )
+    out = text
+    for variant in variants:
+        if variant:
+            out = out.replace(variant, "[REDACTED]")
+    return out
 
 
 __all__ = [
@@ -326,5 +355,6 @@ __all__ = [
     "save_config",
     "serialize_config",
     "url_origin",
+    "validate_api_key",
     "validate_profile_name",
 ]

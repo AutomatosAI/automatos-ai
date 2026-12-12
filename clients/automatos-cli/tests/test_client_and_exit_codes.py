@@ -67,7 +67,7 @@ def test_retry_policy_429_retries_but_504_never_retries_mutations_or_reads_that_
         assert all(s > 0 for s in sleeps)
         client.find_action("board")
         assert calls.count("find_action") == 2
-        with pytest.raises(TransientError):
+        with pytest.raises(TransientError, match="may already have run"):
             client.run_action("platform_create_task", {"title": "Once"})
         assert calls.count("run_action") == 1
 
@@ -180,5 +180,39 @@ def test_find_actions_describe_call_waiting_transient_and_sigint_exit_codes(tmp_
     # isError -> exit 1, usage -> exit 2, 504 -> exit 7, SIGINT -> exit 130
     assert run("call", "forbidden_action").exit_code == int(ExitCode.ACTION_ERROR)
     assert run("call").exit_code == int(ExitCode.AUTH_OR_USAGE)
-    assert run("call", "boom_504").exit_code == int(ExitCode.TRANSIENT_ERROR)
+    assert run("find", "board", "--limit", "26").exit_code == int(ExitCode.AUTH_OR_USAGE)
+    r_504 = run("call", "boom_504")
+    assert r_504.exit_code == int(ExitCode.TRANSIENT_ERROR) and "may already have run" in r_504.stderr
     assert run("call", "interrupt_me").exit_code == int(ExitCode.INTERRUPTED)
+
+    # --category matches prefix (not substring anywhere) and -q never captures bare "action" field.
+    r_cat = run("actions", "list", "--category", "board", "--json")
+    assert r_cat.exit_code == 0 and [t["name"] for t in json.loads(r_cat.stdout)] == ["platform_board_snapshot"]
+    r_cat_miss = run("actions", "list", "--category", "snapshot", "--json")
+    assert r_cat_miss.exit_code == 0 and json.loads(r_cat_miss.stdout) == []
+
+
+def test_call_chat_with_agent_defaults_to_120s_and_quiet_ignores_action_field(tmp_path: Path):
+    seen_timeouts: List[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_timeouts.append(float(request.extensions.get("timeout", {}).get("read", 0.0)))
+        body = json.loads(request.content.decode("utf-8"))
+        if body["params"]["name"] == "chat_with_agent":
+            return httpx.Response(200, json=_rpc_tool_text(body["id"], json.dumps({"reply": "ok"})))
+        return httpx.Response(200, json=_rpc_tool_text(body["id"], json.dumps({"message": "Done", "action": "platform_update_task"})))
+
+    runner = CliRunner()
+    env = {ENV_URL: "https://api.example.com", ENV_API_KEY: "fake-test-aaaaaaaaaa"}
+    transport = httpx.MockTransport(handler)
+    r_chat = runner.invoke(
+        cli, ["call", "chat_with_agent", "-p", "agent_id=a1", "-p", "message=hi"],
+        obj=AppContext(output_mode=OutputMode.TABLE, config_path=tmp_path / "n.toml", env=env, transport=transport),
+    )
+    assert r_chat.exit_code == 0 and seen_timeouts[-1] == 120.0
+
+    r_q = runner.invoke(
+        cli, ["call", "platform_update_task", "-q"],
+        obj=AppContext(output_mode=OutputMode.TABLE, config_path=tmp_path / "n.toml", env=env, transport=transport),
+    )
+    assert r_q.exit_code == 0 and r_q.stdout.strip() == ""

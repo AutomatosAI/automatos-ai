@@ -45,7 +45,7 @@ max-complexity = 10
 # Command-line tools print and read their own environment.
 "scripts/**" = ["T20", "TID251"]
 "orchestrator/scripts/**" = ["T20", "TID251"]
-"clients/**" = ["T20", "TID251"]
+"clients/**" = ["TID251"]
 "**/__main__.py" = ["T20"]
 # Separate containers each have their own config module.
 "services/**" = ["TID251"]

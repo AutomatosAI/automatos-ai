@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 import httpx
 
 from automatos_cli import __version__
-from automatos_cli.config import normalize_mcp_url, redact_secret
+from automatos_cli.config import normalize_mcp_url, redact_secret, validate_api_key
 from automatos_cli.errors import (
     ActionError,
     AuthError,
@@ -53,7 +53,7 @@ def _rpc_error_message(err: Any) -> str:
     return str(err)
 
 
-def _check_http_status(resp: httpx.Response, url: str) -> None:
+def _check_http_status(resp: httpx.Response, url: str, *, allow_5xx_retry: bool = True) -> None:
     code = resp.status_code
     if code == 401:
         raise AuthError("Authentication failed (401): missing or invalid server key.")
@@ -73,7 +73,8 @@ def _check_http_status(resp: httpx.Response, url: str) -> None:
     if 300 <= code < 400:
         raise RouteUnavailableError(f"Unexpected redirect ({code}) from {url}; check your Automatos URL.")
     if code >= 500:
-        raise TransientError(f"Server error ({code}) from {url}.")
+        note = "" if allow_5xx_retry else " The action may already have run; check before repeating."
+        raise TransientError(f"Server error ({code}) from {url}.{note}")
     if code >= 400:
         raise ActionError(f"Unexpected HTTP {code} from {url}.")
 
@@ -147,7 +148,7 @@ class McpClient:
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.url = normalize_mcp_url(url, allow_insecure_http=allow_insecure_http)
-        self._api_key = api_key
+        self._api_key = validate_api_key(api_key)
         self.timeout = timeout
         self.verbose = verbose
         self._sleep = sleep_fn
@@ -201,8 +202,9 @@ class McpClient:
                 if allow_5xx_retry and attempt < MAX_RETRIES:
                     self._sleep(_parse_retry_after(None, attempt))
                     continue
-                detail = redact_secret(str(exc), self._api_key)
-                raise TransientError(f"Network error contacting {target_url}: {detail}") from exc
+                note = "" if allow_5xx_retry else " The action may already have run; check before repeating."
+                detail = type(exc).__name__ if isinstance(exc, httpx.LocalProtocolError) else redact_secret(str(exc), self._api_key)
+                raise TransientError(f"Network error contacting {target_url}: {detail}{note}") from exc
             if resp.status_code == 429 and attempt < MAX_RETRIES:
                 self._sleep(_parse_retry_after(resp.headers.get("Retry-After"), attempt))
                 continue
@@ -227,7 +229,7 @@ class McpClient:
         body = self._encode_body(payload)
         target_url = f"{self.url}?{query}" if query else self.url
         resp = self._post_with_retries(target_url, body, allow_5xx_retry=allow_5xx_retry, timeout=timeout)
-        _check_http_status(resp, target_url)
+        _check_http_status(resp, target_url, allow_5xx_retry=allow_5xx_retry)
         try:
             decoded = resp.json()
         except ValueError as exc:

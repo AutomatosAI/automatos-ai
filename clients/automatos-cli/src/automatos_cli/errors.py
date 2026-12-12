@@ -13,12 +13,20 @@ class CliError(Exception):
     exit_code: ExitCode = ExitCode.ACTION_ERROR
     code: str = "cli_error"
 
-    def __init__(self, message: str, *, exit_code: Optional[ExitCode] = None, code: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        exit_code: Optional[ExitCode] = None,
+        code: Optional[str] = None,
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> None:
         super().__init__(message)
         if exit_code is not None:
             self.exit_code = exit_code
         if code is not None:
             self.code = code
+        self.extra: Dict[str, Any] = dict(extra or {})
 
 
 class ConfigError(CliError):
