@@ -45,6 +45,7 @@ from services.chat_agent_switch import record_agent_switch
 from services.chat_answered_by import answered_by
 from services.chat_turns import get_turn_registry, run_detached_turn
 from services.page_context import sanitize_page_context
+from services.dashboards.held import held_dashboard_of  # PRD-300: the change waiting on the open dashboard
 from services.rooms.access import personal_chat, personal_chat_or_none
 from modules.voice.spoken_stream import spoken_text_frames
 
@@ -320,6 +321,7 @@ class _Turn:
     locale: Optional[str] = None  # the person's checked BCP 47 tag (pt-BR); None: none named
     lean_request: Any = None  # a lean agent's model and app context (consumers.chatbot.lean_request)
     agent_chosen: bool = False  # the person chose the agent (agentId): no app-name check (C-3)
+    held_dashboard: Any = None  # PRD-300: the change waiting unsaved on the open dashboard, for Auto's read only
 
 
 async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _Turn, messages: List[Dict[str, Any]]):
@@ -350,7 +352,7 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
         # PRD-221 S3/S4: the sanitized reference set rides into the turn's context_trace and the page-prior action exposure.
         page_context=turn.page_context,
         # PRD-266 US-007a (D32): the reply is heard (the app's quick-ask voice); Auto is told so.
-        spoken_mode=turn.spoken_mode, lean_request=turn.lean_request,
+        spoken_mode=turn.spoken_mode, lean_request=turn.lean_request, held_dashboard=turn.held_dashboard,
     )
     if turn.spoken_mode:
         # The prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too.
@@ -449,6 +451,7 @@ async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, ide
         message_text=message_text, mission_mode=bool(request.missionMode), plan_mode=bool(request.planMode),
         is_super_admin=_is_super_admin(ctx), page_context=page_ctx, spoken_mode=request.spokenMode,
         lean_request=lean_request, agent_chosen=bool(request.agentId),
+        held_dashboard=held_dashboard_of(request.heldDashboard),
     )
     # F105 (4 Nov): and it is done with here. Ending its transaction gives the pooled
     # connection back now (as api/voice_speech.py's speak does), instead of it sitting idle

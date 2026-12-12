@@ -12,6 +12,9 @@ Three answers, none of them cut part-way (``fitted_answers``):
   named and left out, and the answer says so.
 * **A part of the guide** (``part``): ``part_lines``, paged by ``offset`` if it ever grows past what fits.
 
+One dashboard whose change waits unsaved on the person's screen is answered with that document, in the same form,
+marked unsaved (``dashboard_held_read``).
+
 The document and the names in it are data from the workspace: the sentence beside them says so (``DOCUMENT_IS_DATA``).
 """
 from __future__ import annotations
@@ -69,11 +72,13 @@ def list_answer(dashboards: List[Any], offset: int) -> Answer:
     return fitted_page(build, window_from(dashboards, offset), READ_LIST_ON, _item_too_long)
 
 
-def dashboard_answer(read: Mapping[str, Any], offset: int) -> Answer:
-    """One dashboard as the service read it: whole when it fits, else its document in pieces from ``offset``."""
+def dashboard_answer(read: Mapping[str, Any], offset: int, said: Optional[Mapping[str, Any]] = None) -> Answer:
+    """One dashboard as the service read it: whole when it fits, else its document in pieces from ``offset``.
+    ``said`` is more the answer carries on every page, counted in what fits (the change waiting unsaved:
+    ``dashboard_held_read``)."""
     base = {"success": True, "dashboard": read["dashboard"], DOCUMENT_DATA_NOTE_KEY: DOCUMENT_IS_DATA,
             "can_change": read["can_change"], "needs_approval": read["needs_approval"], "waiting": read["waiting"],
-            GUIDE_KEY: guide_index()}
+            GUIDE_KEY: guide_index(), **(said or {})}
     whole = {**base, DOCUMENT_DATA_KEY: read["document"]}
     if offset == 0 and fits(whole):
         return whole

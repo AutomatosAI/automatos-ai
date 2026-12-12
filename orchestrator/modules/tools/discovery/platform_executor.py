@@ -196,6 +196,7 @@ from modules.tools.discovery.handlers_dashboards import (  # PRD-300 US-113
     draft_dashboard_tool, read_dashboard_tool, save_dashboard_tool, try_dashboard_feed_tool,
 )
 from modules.tools.discovery.handlers_dashboard_sources import list_dashboard_sources_tool  # PRD-300 US-113
+from modules.tools.discovery.dashboard_held_read import held_for_the_call  # PRD-300: the change waiting on screen
 from modules.tools.discovery.handlers_module_records import (  # PRD-290 US-104
     change_module_record, create_module_record, list_module_records,
 )
@@ -1049,6 +1050,7 @@ class PlatformActionExecutor:
         params = _kept_with_the_memory(action_name, params, caller_context)
         params = self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
         params = agent_of_the_call(action_name, params, caller_context)  # PRD-290: a record's agent, the server's
+        params = held_for_the_call(action_name, params, caller_context)  # PRD-300: the read sees the waiting change
         return read_as_the_room(action_name, params)  # PRD-289 §5.6: a room's turn reads these as no one
 
     def _bound_to_the_run(

@@ -24,6 +24,13 @@ night-6 refusal of inputs nested under ``params`` stands). Three more keys Auto 
 as the parameter they mean: platform_read_document's ``file_name``/``name``/``document`` (15
 refusals), platform_recommend_agent's ``request``/``query`` (7) and platform_grep_documents'
 ``max_results``.
+
+PRD-300 (12 Dec 2026, a real model): Auto called ``platform_try_dashboard_feed`` with ``feed`` as JSON text of the
+feed, was refused "The feed 'trial' is not an object", sent the same call again (skipped by the tool loop as a
+repeat) and gave up. That action is not promoted, so its object parameter was never read. Now every platform
+action's top-level parameter whose type is ``object`` (and not also text) is read as the object its JSON text holds
+(``params_text.params_object``, the executor's one decoder); text that holds no object stays as it came, so the
+handler's own refusal speaks. A promoted action's object and array parameters are read as before.
 """
 from __future__ import annotations
 
@@ -53,7 +60,8 @@ KEYS_SENT: Dict[str, Dict[str, str]] = {
 }
 # The keys of the dispatcher's envelope: a direct call sent in it has these and no others.
 ENVELOPE_KEYS = frozenset({ACTION_KEY, PARAMS_KEY})
-CONTAINER_TYPES = frozenset({"object", "array"})
+OBJECT_TYPE = "object"
+CONTAINER_TYPES = frozenset({OBJECT_TYPE, "array"})
 # A parameter that also takes text keeps text as text: only a container-only parameter is decoded.
 TEXT_TYPE = "string"
 
@@ -64,20 +72,35 @@ def _action(name: str) -> Any:
     return get_action_registry().get(name)
 
 
-def _takes_a_container(prop: Any) -> bool:
+def _kinds(prop: Any) -> set:
     kind = prop.get("type") if isinstance(prop, dict) else None
-    kinds = set(kind) if isinstance(kind, list) else {kind}
+    return set(kind) if isinstance(kind, list) else {kind}
+
+
+def _takes_a_container(prop: Any) -> bool:
+    kinds = _kinds(prop)
     return bool(kinds & CONTAINER_TYPES) and TEXT_TYPE not in kinds
 
 
+def _value_read(value: Any, prop: Any, promoted: bool) -> Any:
+    """One parameter's value as the action reads it: JSON text of a container for a promoted action's object or
+    array parameter, JSON text of an object for any action's object parameter; else as it came."""
+    if not isinstance(value, str) or not _takes_a_container(prop):
+        return value
+    if promoted:
+        return json_container(value)
+    if OBJECT_TYPE not in _kinds(prop):
+        return value
+    held = params_object(value)
+    return held if isinstance(held, dict) else value
+
+
 def containers_decoded(action_def: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-    """``params`` with each object or array parameter of a promoted action that came as JSON
-    text read as what it holds; any other value as it came. A new dict, never the caller's."""
-    if not getattr(action_def, "promoted", False):
-        return params
+    """``params`` with each object parameter of an action, and each array parameter of a promoted one, that came
+    as JSON text read as what it holds; any other value as it came. A new dict, never the caller's."""
+    promoted = bool(getattr(action_def, "promoted", False))
     props = (getattr(action_def, "parameters", None) or {}).get("properties") or {}
-    decoded = {key: json_container(value) if isinstance(value, str) and _takes_a_container(props.get(key))
-               else value for key, value in params.items()}
+    decoded = {key: _value_read(value, props.get(key), promoted) for key, value in params.items()}
     for key in (key for key in params if decoded[key] is not params[key]):
         logger.info("[%s] %s's %s came as JSON text; read as the %s it holds", TRACE, action_def.name, key,
                     type(decoded[key]).__name__)

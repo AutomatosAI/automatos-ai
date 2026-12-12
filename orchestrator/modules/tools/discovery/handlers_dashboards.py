@@ -17,6 +17,10 @@ answers the dashboards with an index of the guide, and each part of the guide (`
 example) is its own answer; a list or a document too long for one answer is paged by ``offset``
 (``dashboard_reads``).
 
+**The change waiting on the screen** (12 Dec 2026): in a turn whose page sent the change waiting unsaved on a
+dashboard, the read of that dashboard answers the waiting document, checked as a draft is and marked unsaved
+(``dashboard_held_read``).
+
 **No value from a connected app reaches the model (D7).** The trial tool answers the outline of the raw answer and
 of the shaped data (``outline_of``: keys, types and lengths), core's own sentence when it failed, and nothing else
 of what came back. An outline shows only keys core knows from outside the answer: of the raw answer, the names the
@@ -41,6 +45,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.actions_dashboards import dashboards_on
+from modules.tools.discovery.dashboard_held_read import held_of, held_or_saved
 from modules.tools.discovery.dashboard_reads import (
     DOCUMENT_IS_DATA, UNKNOWN_PART, dashboard_answer, list_answer, part_answer,
 )
@@ -127,7 +132,8 @@ def _part_of(params: Mapping[str, Any]) -> Optional[str]:
 
 def _read(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
     """The read, synchronously (``dashboard_reads``): a part of the guide, read from no database; else the list, or
-    one dashboard with its document as data; each answer fitted to what the chat keeps, from ``offset``."""
+    one dashboard with its document as data (the change waiting unsaved on the screen, when the turn carries one for
+    it); each answer fitted to what the chat keeps, from ``offset``."""
     offset = offset_of(params)
     if offset is None:
         return refusal(BAD_OFFSET)
@@ -138,7 +144,9 @@ def _read(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[st
     dashboard_id = _id_of(params)
     if dashboard_id is None:
         return list_answer(list_dashboards(db, caller)["dashboards"], offset)
-    return dashboard_answer(read_dashboard(db, caller, dashboard_id), offset)
+    read = read_dashboard(db, caller, dashboard_id)  # the saved read first: the dashboard is the caller's to open
+    held = held_of(params, dashboard_id)
+    return dashboard_answer(read, offset) if held is None else held_or_saved(db, caller, read, held, offset)
 
 
 async def answered_off_loop(work: Callable[..., Dict[str, Any]], failed: str,

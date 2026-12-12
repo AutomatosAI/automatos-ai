@@ -157,6 +157,11 @@
           "binds": false
         },
         {
+          "name": "colourEachBar",
+          "required": false,
+          "binds": false
+        },
+        {
           "name": "width",
           "required": false,
           "binds": false
