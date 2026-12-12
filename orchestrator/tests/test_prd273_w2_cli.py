@@ -53,7 +53,7 @@ def _cleanup_workspace(db, ws_id: uuid.UUID) -> None:
     db.commit()
 
 
-def test_cli_export_preview_and_import_round_trip(cli_maker, tmp_path, monkeypatch, capsys):
+def test_cli_export_preview_and_import_round_trip(cli_engine, cli_maker, tmp_path, monkeypatch, capsys):
     db = cli_maker()
     src_ws, tgt_ws = uuid.uuid4(), uuid.uuid4()
     u1, u2 = seed_user(db), seed_user(db)
@@ -152,14 +152,41 @@ def test_cli_export_preview_and_import_round_trip(cli_maker, tmp_path, monkeypat
         captured = capsys.readouterr()
         assert rc_sys == 0 and lock_conflict_seen["busy"] is True
         assert "Warning: --passphrase exposes the secret" in captured.err
-        sys_audit = db.execute(
+        sys_audits = db.execute(
             text(
                 "SELECT actor_type, user_id, details FROM audit_logs "
-                "WHERE workspace_id = :ws AND action = 'workspace_move:import' ORDER BY id DESC LIMIT 1"
+                "WHERE workspace_id = :ws AND action = 'workspace_move:import' ORDER BY id DESC LIMIT 2"
             ),
             {"ws": str(tgt_ws)},
-        ).first()
-        assert sys_audit[0] == "system" and sys_audit[1] is None and sys_audit[2]["attributed_user_id"] == u2
+        ).fetchall()
+        events = {row[2].get("event"): row for row in sys_audits}
+        assert set(events) == {"started", "finished"}
+        assert events["started"][0] == "system" and events["started"][1] is None
+        assert events["started"][2]["attributed_user_id"] == u2
+        assert events["finished"][0] == "system" and events["finished"][2]["status"] == "ready"
+
+        # 5b-2. With expire_on_commit=True (like SessionLocal), a SQL error inside the import
+        #       must NOT hide the original error with InFailedSqlTransaction or strand the lock!
+        expiring_maker = sessionmaker(bind=cli_engine, expire_on_commit=True)
+        monkeypatch.setattr(cli, "_open_session", expiring_maker)
+
+        def _boom_sql(sess, *_a, **_kw):
+            sess.execute(text("SELECT 1/0"))
+
+        monkeypatch.setattr(cli, "import_workspace_file", _boom_sql)
+        with pytest.raises(Exception) as sql_exc:
+            cli.main([
+                "import", str(archive_path), "--workspace-id", str(tgt_ws),
+                "--passphrase", PASSPHRASE, "--no-reindex",
+            ])
+        monkeypatch.setattr(cli, "import_workspace_file", real_import)
+        monkeypatch.setattr(cli, "_open_session", cli_maker)
+        assert "division by zero" in str(sql_exc.value).lower()
+        stranded = db.execute(
+            text("SELECT count(*) FROM workspace_move_jobs WHERE workspace_id = :ws AND status = 'running'"),
+            {"ws": str(tgt_ws)},
+        ).scalar()
+        assert stranded == 0
 
         # 5c. Explicit --user-id that is NOT a member of the target workspace is refused.
         rc_nonmember = cli.main([

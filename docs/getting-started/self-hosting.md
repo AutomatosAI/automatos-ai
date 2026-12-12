@@ -2116,9 +2116,11 @@ archive into the container first, run the CLI, and delete the file when finished
 data):
 
 ```bash
-# 1. Copy the archive into the backend container's /app/data volume
+# 1. Copy the archive into the backend container's /app/data volume and ensure uid 1000 can read it
+#    (CLI exports are written 0600, and docker compose cp preserves the host file's uid/mode)
 docker compose cp my-workspace-2026-12-12.automatos-workspace \
   backend:/app/data/import.automatos-workspace
+docker compose exec -u root backend chown 1000:1000 /app/data/import.automatos-workspace
 
 # 2. Preview what the archive holds (read-only)
 docker compose exec backend python -m scripts.workspace_move preview \
