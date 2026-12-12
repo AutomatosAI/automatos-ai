@@ -586,6 +586,9 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-11 (PRD-300 W2 US-220): prd300_w2_module_pages_a2ui_20261211 chains onto that revision — converts a module's stored page versions from automatos-page/v1 to A2UI 1.0 messages; the guard follows it.
     prd300_w2_module_pages_a2ui = (versions / "prd300_w2_module_pages_a2ui_20261211.py").read_text()
     assert 'down_revision = "prd300_w2_feed_tried_at_20261211"' in prd300_w2_module_pages_a2ui
+    # 2026-12-12 (PRD-273 Wave 2): prd273_w2_workspace_import_sources chains onto that revision — workspace_import_sources idempotency map; the guard follows it.
+    prd273_w2_import = (versions / "prd273_w2_workspace_import_sources.py").read_text()
+    assert 'down_revision = "prd300_w2_module_pages_a2ui_20261211"' in prd273_w2_import
     assert 'EXPECTED_HEAD = "prd273_w2_workspace_import_sources"' in guard
 
 
