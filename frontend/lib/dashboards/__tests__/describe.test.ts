@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ChatTurnHandlers, ChatTurnOutcome, ChatTurnRequest } from '@/lib/chat/turn-stream'
-import { describeContext, describeDashboard, describeText, type DescribeRequest } from '../describe'
+import { describeContext, describeDashboard, describeHeld, describeText, type DescribeRequest } from '../describe'
 import { DASHBOARD_ID, WORKED_DOCUMENT } from './fixtures'
 
 const NEW: DescribeRequest = { sentence: 'Orders this week', chatId: null }
@@ -54,6 +54,26 @@ describe('the turn', () => {
     await describeDashboard(CHANGE, handlers(), new AbortController().signal, send)
     expect(send.mock.calls[0][0]).toMatchObject({ chatId: 'c-1', spokenMode: false, text: describeText(CHANGE) })
     expect(send.mock.calls[0][0].context?.page).toBe('dashboards')
+  })
+})
+
+describe('the change waiting for the open dashboard', () => {
+  it('goes beside the sentence as the held dashboard: its id and the document, never in the words or the context', async () => {
+    const send = sender(() => undefined)
+    await describeDashboard({ ...CHANGE, heldDocument: WORKED_DOCUMENT }, handlers(), new AbortController().signal, send)
+    const sent = send.mock.calls[0][0]
+    expect(sent.heldDashboard).toEqual({ id: DASHBOARD_ID, document: WORKED_DOCUMENT })
+    expect(sent.text).toBe(describeText(CHANGE))
+    expect(sent.context).toEqual(describeContext(CHANGE))
+  })
+
+  it('is left out when none waits, and for a new dashboard', async () => {
+    const send = sender(() => undefined)
+    await describeDashboard(CHANGE, handlers(), new AbortController().signal, send)
+    await describeDashboard({ ...NEW, heldDocument: WORKED_DOCUMENT }, handlers(), new AbortController().signal, send)
+    expect('heldDashboard' in send.mock.calls[0][0]).toBe(false)
+    expect('heldDashboard' in send.mock.calls[1][0]).toBe(false)
+    expect(describeHeld(CHANGE)).toBeUndefined()
   })
 })
 

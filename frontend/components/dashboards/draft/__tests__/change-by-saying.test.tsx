@@ -330,6 +330,45 @@ describe('the change that comes back, and the stack', () => {
   })
 })
 
+describe('the change waiting, sent beside the sentence', () => {
+  const OTHER_DASHBOARD = '00000000-0000-4000-8000-000000000099'
+
+  it('sends none while only the saved version is shown', async () => {
+    const turn = holdTurn(describeTurn)
+    renderChanges()
+    say(SENTENCE)
+    expect('heldDocument' in turn.requests()[0]).toBe(false)
+  })
+
+  it('sends the change Auto drafted, open or kept, as it waited before the next sentence', async () => {
+    const turn = holdTurn(describeTurn)
+    await changed(turn)
+    say('Add the refunds')
+    expect(turn.requests()[1].heldDocument).toEqual(BY_WEEK)
+    expect(describeText(turn.requests()[1])).not.toContain(JSON.stringify(BY_WEEK))
+    await turn.end({ kind: 'no_draft', sentence: NO_DRAFT })
+    say('Add the payouts')
+    expect(turn.requests()[2].heldDocument).toEqual(BY_WEEK)
+  })
+
+  it('sends a change made by hand from a tile’s menu', async () => {
+    const turn = holdTurn(describeTurn)
+    renderChanges()
+    fireEvent.click(within(await openMenu(TABLE_LABEL)).getByRole('menuitem', { name: /Remove/ }))
+    await screen.findByRole('region', { name: DRAFT })
+    say('Add the refunds')
+    expect(turn.requests()[0].heldDocument).toEqual(removePart(WORKED_DOCUMENT, TABLE_ID).message)
+  })
+
+  it('sends none for a change waiting for another dashboard', async () => {
+    useDraftStore.getState().hold({ workspaceId: 'ws-1', draft: { ...CHANGED, dashboard_id: OTHER_DASHBOARD }, chatId: null })
+    const turn = holdTurn(describeTurn)
+    renderChanges()
+    say(SENTENCE)
+    expect('heldDocument' in turn.requests()[0]).toBe(false)
+  })
+})
+
 describe('attaching tiles', () => {
   it('attaches a tile from its menu: a chip in the bar, its outline, its ideas, and its label sent to Auto', async () => {
     const turn = holdTurn(describeTurn)

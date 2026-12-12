@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { CHART_KIND_ALT, chartAlt, partAlt } from '@/lib/dashboards/labels'
-import { chartAltOf, partsInAll, partsOf, pointsOf, seriesOf, spanOf } from '../chart-data'
+import { SERIES_COLOURS, barFillsOf, chartAltOf, partsInAll, partsOf, pointsOf, seriesOf, spanOf } from '../chart-data'
 
 const WEEK = [{ label: 'This week', points: [{ x: 'Mon', y: 3 }, { x: 'Tue', y: 5 }, { x: 'Sun', y: 2 }] }]
 const SEVEN = [{
@@ -58,5 +58,21 @@ describe('parts of a whole', () => {
   it('never invents an Other part', () => {
     expect(partsOf(SEVEN).some((part) => part.label === 'Other')).toBe(false)
     expect(partsOf(SEVEN)).toHaveLength(5)
+  })
+})
+
+describe('colouring each bar (12 Dec)', () => {
+  it('gives each bar of a bar chart of one series the next of the theme chart colours, from the first again after the fifth', () => {
+    expect(barFillsOf('bar', WEEK, true)).toEqual(SERIES_COLOURS.slice(0, 3))
+    expect(barFillsOf('bar', SEVEN, true)).toEqual([...SERIES_COLOURS, SERIES_COLOURS[0], SERIES_COLOURS[1]])
+  })
+
+  it('leaves the bars in their series colour when off, on another kind, or with two series', () => {
+    expect(barFillsOf('bar', WEEK, undefined)).toBeNull()
+    expect(barFillsOf('bar', WEEK, false)).toBeNull()
+    expect(barFillsOf('line', WEEK, true)).toBeNull()
+    expect(barFillsOf('area', WEEK, true)).toBeNull()
+    expect(barFillsOf('parts', WEEK, true)).toBeNull()
+    expect(barFillsOf('bar', [...WEEK, { label: 'Last week', points: WEEK[0].points }], true)).toBeNull()
   })
 })

@@ -22,12 +22,14 @@ import {
   moveUp,
   removePart,
   setChartKind,
+  setColourEachBar,
   setFeedEvery,
   setGoodDirection,
   setLabel,
   setTableLimit,
   setText,
 } from '../edit'
+import { NOT_A_CHART_COLOURS } from '../labels-in-place'
 import type { PageComponent, PageMessage } from '../types'
 import { WORKED_DOCUMENT } from './fixtures'
 
@@ -119,6 +121,30 @@ describe('adding', () => {
     const parts: PageComponent[] = Array.from({ length: 20 }, (_, index) => ({ id: `t${index}`, component: 'Text', text: 'x' }))
     const root: PageComponent = { id: 'root', component: 'Stack', children: parts.map((part) => part.id) }
     expect(addParagraph(withComponents([root, ...parts])).refused).toMatch(/at most 20/)
+  })
+})
+
+describe("a bar chart's colours (12 Dec)", () => {
+  const on = setColourEachBar(WORKED_DOCUMENT, 'tasks_chart', true).message
+
+  it('writes colourEachBar on, and leaves it out when turned off, so off again matches the page before', () => {
+    expect(componentOf(on, 'tasks_chart')?.colourEachBar).toBe(true)
+    const off = setColourEachBar(on, 'tasks_chart', false)
+    expect(off.refused).toBeNull()
+    expect(componentOf(off.message, 'tasks_chart')).not.toHaveProperty('colourEachBar')
+    expect(off.message).toEqual(WORKED_DOCUMENT)
+  })
+
+  it('keeps the setting when the kind changes away from bars and back', () => {
+    const lines = setChartKind(on, 'tasks_chart', 'line').message
+    expect(componentOf(lines, 'tasks_chart')?.colourEachBar).toBe(true)
+    expect(componentOf(setChartKind(lines, 'tasks_chart', 'bar').message, 'tasks_chart')?.colourEachBar).toBe(true)
+  })
+
+  it('refuses a part that is not a chart, and leaves the page given untouched', () => {
+    const frozen = JSON.stringify(WORKED_DOCUMENT)
+    expect(setColourEachBar(WORKED_DOCUMENT, 'latest', true).refused).toBe(NOT_A_CHART_COLOURS)
+    expect(JSON.stringify(WORKED_DOCUMENT)).toBe(frozen)
   })
 })
 
