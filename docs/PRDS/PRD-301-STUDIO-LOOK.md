@@ -113,7 +113,7 @@ A Studio look is data, checked by core's own format `automatos-studio-look/v1`:
 | **Density** | `density` | `compact`, `standard`, `roomy` |
 | **Motion** | `motion` | `full`, `reduced`, `off` |
 
-Plus a header: `schema`, `preset` (the preset it started from) and `edited` (true once any field differs from that preset).
+Plus a header: `schema` and `preset` (the preset it started from). *Edited* is worked out by comparing with that preset, never stored.
 
 Everything else is derived: muted text, the secondary fill, hover borders, the ring, the tints and every alias in `globals.css`. The browser derives them with `studio-tokens.ts` and stores them beside the ten colours (`colours.tokens`, per tone), so the server and the phone paint them without a second copy of that code. The server checks them (§4.5). Derivation is `studio-tokens.ts`'s, so a Studio look paints exactly the way a theme's look already paints Studio (§4.4). The consequence colour (`--destructive`, `--accent`) and the status colours stay Studio's own, made readable on the ground, as they are under every theme (PRD-268 K13). A brand colour never paints an error.
 
@@ -219,7 +219,7 @@ The editor's copy goes in the section's `copy.ts`. Its components are new files 
 ### 4.8 Storage and routes
 
 - **Workspace look:** two nullable JSON columns on `theme_workspace_settings`: `studio_look` (a full look, or null for default Studio) and `studio_look_locks` (`{"colours": bool, "fonts": bool, "shape": bool}`). One migration, adding columns only (D12).
-- **Personal look:** a `theme_looks` row under the reserved theme id `automatos/studio`. `active` holds the person's changed fields, and `looks` holds their saved named looks (full looks, up to `MAX_SAVED_LOOKS`), so *save this look as…* works as it does for a theme. `resolve_look_source` answers Studio's format for that id instead of a 404. No package can take the id: the publish checks refuse the `automatos/studio` id (D13).
+- **Personal look:** a `theme_looks` row under the reserved theme id `automatos/studio`. `active` holds the person's changed fields, and `looks` holds their saved named looks (full looks, up to `MAX_SAVED_LOOKS`), so *save this look as…* works as it does for a theme. Only the Studio look routes below read and write that row: `GET/PUT /api/themes/looks/{themeId}` keeps answering 404 for it, so a theme's schema can never write over it. No package can take the id: reading a package refuses `automatos/studio` (`RESERVED_THEME_ID`), which covers import, submit, publish and cloud sync (D13).
 
 Routes (all listed in `orchestrator/reports/route-manifest.json`, plain `def`, workspace from the request context):
 

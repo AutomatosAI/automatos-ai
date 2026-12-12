@@ -56,8 +56,8 @@ const LOOKS_CODES: ReadonlySet<string> = new Set([
   'KNOB_NOT_PAINTED',
 ])
 const SIZE_CODES: ReadonlySet<string> = new Set(['TOO_MANY_FILES'])
-/** Package codes whose fix is in theme.json: a `mobile` block that cannot paint without code (M-02). */
-const MANIFEST_PACKAGE_CODES: readonly string[] = ['MOBILE_CANNOT_PAINT']
+/** Package codes whose fix is in theme.json: a `mobile` block that cannot paint without code (M-02), an id core keeps (PRD-301). */
+const MANIFEST_PACKAGE_CODES: readonly string[] = ['MOBILE_CANNOT_PAINT', 'RESERVED_THEME_ID']
 const MANIFEST_CODES: ReadonlySet<string> = new Set([...MANIFEST_ERROR_CODES, ...MANIFEST_PACKAGE_CODES])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
