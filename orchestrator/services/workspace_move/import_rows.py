@@ -92,6 +92,7 @@ _ALLOWED_MERGE_KEYS: Mapping[str, Tuple[Tuple[str, ...], ...]] = {
     "personas": (("slug",),),
     "pinned_documents": (("chat_id", "document_id"),),
     "proactive_calibrations": (("workspace_id", "user_id"),),
+    "skill_versions": (("skill_id", "version"),),
     "skills": (("workspace_id", "name"),),
     "social_posts": (("campaign_id", "slot_key"),),
     "teams": (("workspace_id", "normalized_name"),),

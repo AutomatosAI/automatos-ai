@@ -487,8 +487,58 @@ def test_duplicate_files_index_and_oversized_workspace_json_are_refused(db_sessi
     assert exc2.value.code == "oversize_part"
 
 
+_DELIBERATELY_NOT_MERGED = {
+    ("agents", ("public_id",)),                  # disambiguated by uuid4
+    ("blog_posts", ("workspace_id", "slug")),    # disambiguated on insert, kept on update
+    ("board_tasks", ("workspace_id", "workspace_seq")),  # preserved when > baseline & free, renumbered otherwise
+    ("document_templates", ("workspace_id", "name", "version")),  # disambiguated on insert, kept on update
+    ("workflow_recipes", ("template_id",)),      # disambiguated on insert, kept on update
+}
+_MIGRATION_ONLY_TABLES = {
+    "agent_reports",
+    "agent_scheduled_tasks",
+    "agent_tool_assignments_v2",
+    "entity_relationships",
+    "kb_entities",
+    "workspace_graphs",
+}
+_MIGRATION_ONLY_UNIQUE_SETS = {
+    "skills": {("workspace_id", "name")},
+    "skill_versions": {("skill_id", "version")},
+    "agent_tool_assignments_v2": {("agent_id", "adapter_tool_id")},
+}
+
+
+def _assert_merge_key_columns_exist(schema, allowed_keys) -> None:
+    for tbl, key_sets in allowed_keys.items():
+        meta = schema.get(tbl)
+        if meta is None:
+            assert tbl in _MIGRATION_ONLY_TABLES, f"_ALLOWED_MERGE_KEYS names unknown table {tbl}"
+            continue
+        for cols in key_sets:
+            missing = [c for c in cols if c not in meta.columns]
+            assert not missing, f"_ALLOWED_MERGE_KEYS[{tbl!r}] has missing columns: {missing}"
+
+
+def _assert_moved_uniques_covered(schema, table_rules, allowed_keys) -> None:
+    for tbl, rule in table_rules.items():
+        if not rule.moved:
+            continue
+        meta = schema.get(tbl)
+        if meta is None:
+            assert tbl in _MIGRATION_ONLY_TABLES, f"Moved table {tbl!r} missing from test schema"
+            continue
+        if len(meta.pk_cols) != 1:
+            continue
+        allowed = set(allowed_keys.get(tbl, ()))
+        for uniq in meta.unique_sets:
+            assert uniq in allowed or (tbl, uniq) in _DELIBERATELY_NOT_MERGED, (
+                f"Moved table {tbl!r} unique set {uniq} is neither in _ALLOWED_MERGE_KEYS nor excluded"
+            )
+
+
 def test_allowed_merge_keys_match_target_schema_and_cover_every_unique_set(db_session):
-    """PR #1902 Re-review #1 & Round 3 #1: every column in _ALLOWED_MERGE_KEYS exists on target
+    """PR #1902 Re-review #1 & Round 3/4: every column in _ALLOWED_MERGE_KEYS exists on target
     (or is a documented migration-only table), and every unique set on every single-PK moved table
     (plus known migration-only unique constraints) is explicitly merged, disambiguated, or excluded."""
     from services.workspace_move.import_rows import _ALLOWED_MERGE_KEYS
@@ -496,58 +546,11 @@ def test_allowed_merge_keys_match_target_schema_and_cover_every_unique_set(db_se
     from services.workspace_move.table_map import TABLE_RULES
 
     schema = read_target_schema(db_session)
-    deliberately_not_merged = {
-        ("agents", ("public_id",)),                  # disambiguated by uuid4
-        ("blog_posts", ("workspace_id", "slug")),    # disambiguated on insert, kept on update
-        ("board_tasks", ("workspace_id", "workspace_seq")),  # preserved when > baseline & free, renumbered otherwise
-        ("document_templates", ("workspace_id", "name", "version")),  # disambiguated on insert, kept on update
-        ("workflow_recipes", ("template_id",)),      # disambiguated on insert, kept on update
-    }
-    # Migration-only tables/constraints absent from ORM create_all() in CI but present on init_fresh_db/prod.
-    migration_only_tables = {
-        "agent_reports",
-        "agent_scheduled_tasks",
-        "agent_tool_assignments_v2",
-        "entity_relationships",
-        "kb_entities",
-        "workspace_graphs",
-    }
-    migration_only_unique_sets = {
-        "skills": {("workspace_id", "name")},
-        "agent_tool_assignments_v2": {("agent_id", "adapter_tool_id")},
-    }
-
-    # 1. Every entry in _ALLOWED_MERGE_KEYS must refer to real columns on target (or a known migration-only table).
-    for tbl, key_sets in _ALLOWED_MERGE_KEYS.items():
-        meta = schema.get(tbl)
-        if meta is None:
-            assert tbl in migration_only_tables, f"_ALLOWED_MERGE_KEYS names unknown table {tbl}"
-            continue
-        for cols in key_sets:
-            missing = [c for c in cols if c not in meta.columns]
-            assert not missing, f"_ALLOWED_MERGE_KEYS[{tbl!r}] has missing columns: {missing}"
-
-    # 2. Every unique set on every single-PK moved table must be accounted for (no silent skips for unknown tables).
-    for tbl, rule in TABLE_RULES.items():
-        if not rule.moved:
-            continue
-        meta = schema.get(tbl)
-        if meta is None:
-            assert tbl in migration_only_tables, f"Moved table {tbl!r} missing from test schema and not in migration_only_tables"
-            continue
-        if len(meta.pk_cols) != 1:
-            continue
+    _assert_merge_key_columns_exist(schema, _ALLOWED_MERGE_KEYS)
+    _assert_moved_uniques_covered(schema, TABLE_RULES, _ALLOWED_MERGE_KEYS)
+    for tbl, uniq_sets in _MIGRATION_ONLY_UNIQUE_SETS.items():
         allowed = set(_ALLOWED_MERGE_KEYS.get(tbl, ()))
-        for uniq in meta.unique_sets:
-            assert uniq in allowed or (tbl, uniq) in deliberately_not_merged, (
-                f"Moved table {tbl!r} unique set {uniq} is neither in _ALLOWED_MERGE_KEYS nor deliberately excluded"
-            )
-
-    # 3. Known migration-only unique constraints must also be explicitly covered.
-    for tbl, uniq_sets in migration_only_unique_sets.items():
-        allowed = set(_ALLOWED_MERGE_KEYS.get(tbl, ()))
-        for uniq in uniq_sets:
-            assert uniq in allowed, f"Migration-only unique set {tbl!r}.{uniq} missing from _ALLOWED_MERGE_KEYS"
+        assert uniq_sets <= allowed, f"Migration-only unique sets {tbl!r}.{uniq_sets - allowed} missing from _ALLOWED_MERGE_KEYS"
 
 
 def test_colliding_agent_apps_memory_profiles_end_users_and_reimport_renamed_slugs(db_session, monkeypatch):
