@@ -24,7 +24,7 @@ SECTION_CHANNELS = "channels"
 # (the settings register names its sections from it, ``core/settings_register/sections.py``).
 SETTINGS_SECTION_IDS: Tuple[str, ...] = (
     "profile", "notifications", SECTION_PHONES_DEVICES, "theme",
-    SECTION_AUTO, SECTION_MODELS, "modules", "themes", SECTION_BILLING,
+    SECTION_AUTO, SECTION_MODELS, "modules", "themes", SECTION_BILLING, "move-workspace",
     SECTION_CHANNELS, "credentials", "voice", "socials",
     "api-keys", "webhooks", "widget",
     "prompts", "limits", "logging", "blocked-actions", "icons", "session-mode", "cloud-sync", "about",

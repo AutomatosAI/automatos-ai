@@ -44,7 +44,7 @@ def test_a_section_settings_does_not_have_is_refused_where_it_is_written():
 def test_the_server_knows_the_same_sections_as_the_web_app():
     listed = set(SECTION_ID.findall(SECTION_LIST.read_text(encoding="utf-8")))
     assert listed == set(SETTINGS_SECTIONS)
-    assert len(SETTINGS_SECTIONS) == 24
+    assert len(SETTINGS_SECTIONS) == 25
 
 
 def test_stripe_comes_back_to_the_billing_section_marked_as_a_return(monkeypatch):
