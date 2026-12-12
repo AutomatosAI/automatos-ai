@@ -51,6 +51,7 @@ function renderSection(readOnly = false) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  window.sessionStorage.clear()
 })
 
 afterEach(cleanup)
@@ -358,5 +359,47 @@ describe('MoveWorkspaceSection (PRD-273 US-273-08)', () => {
     )
     expect(actual.moveErrorMessage(new Error('network boom'), 'fallback')).toBe('network boom')
     expect(actual.moveErrorMessage(null, 'fallback')).toBe('fallback')
+  })
+
+  it('restores a pending/ready export job across remounts via sessionStorage and clears passphrase on preview error', async () => {
+    mockUseWorkspace.mockReturnValue({ workspace: { id: 'ws-persist', role: 'owner' } })
+    mockApi.getMoveCapabilities.mockResolvedValue({
+      export_enabled: true,
+      import_enabled: true,
+      storage_configured: true,
+      max_upload_mb: 512,
+      edition: 'local',
+    })
+    window.sessionStorage.setItem('automatos:workspace-move:export:ws-persist', 'exp-restored')
+    mockApi.getWorkspaceExportStatus.mockResolvedValueOnce({
+      id: 'exp-restored',
+      status: 'ready',
+      categories: ['auto'],
+      encrypted: false,
+      file_name: 'restored.automatos-workspace',
+      size_bytes: 1024,
+      summary: {},
+      error: null,
+      created_at: null,
+      started_at: null,
+      finished_at: null,
+      expires_at: null,
+      downloaded_at: null,
+      notice: null,
+    })
+    mockApi.previewWorkspaceImport.mockRejectedValueOnce(new Error('Wrong passphrase'))
+
+    renderSection()
+    await screen.findByTestId('export-download-btn')
+    expect(screen.getByTestId('export-job-status')).toHaveAttribute('role', 'status')
+    expect(screen.getByTestId('export-job-status')).toHaveTextContent('restored.automatos-workspace')
+
+    // Failed preview clears the passphrase input so stale/wrong secrets don't stay in state.
+    const file = new File(['enc'], 'enc.automatos-workspace')
+    fireEvent.change(screen.getByTestId('import-file-input'), { target: { files: [file] } })
+    fireEvent.change(screen.getByTestId('import-passphrase-input'), { target: { value: 'wrong-passphrase' } })
+    fireEvent.click(screen.getByTestId('import-preview-btn'))
+    await screen.findByTestId('import-error')
+    expect(screen.getByTestId('import-passphrase-input')).toHaveValue('')
   })
 })

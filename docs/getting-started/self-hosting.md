@@ -2105,20 +2105,31 @@ the source install — you reconnect apps and channels on the target install aft
 5. Restored documents are queued for re-indexing on your local vector store; the page shows live
    `"Re-indexing: N of M documents"` progress.
 
-### 3. Import large files from the server command line
+### 3. Import or export large files from the server command line
 
 For archives larger than the browser upload limit (`WORKSPACE_IMPORT_MAX_UPLOAD_MB`, default
-512 MB), copy the file onto your server and run the server-side importer inside the backend
-container:
+512 MB) — or very large workspaces whose export would exceed browser memory — run the server-side
+CLI inside the `backend` container.
+
+The `backend` container uses named volumes (`/app/data`) rather than a host bind mount, so copy the
+archive into the container first, run the CLI, and delete the file when finished (it holds personal
+data):
 
 ```bash
-# Preview what the archive holds (read-only)
-docker compose exec backend python -m scripts.workspace_move preview \
-  /path/to/my-workspace-2026-12-12.automatos-workspace
+# 1. Copy the archive into the backend container's /app/data volume
+docker compose cp my-workspace-2026-12-12.automatos-workspace \
+  backend:/app/data/import.automatos-workspace
 
-# Import into this self-hosted install
+# 2. Preview what the archive holds (read-only)
+docker compose exec backend python -m scripts.workspace_move preview \
+  /app/data/import.automatos-workspace
+
+# 3. Import into this self-hosted install
 docker compose exec backend python -m scripts.workspace_move import \
-  /path/to/my-workspace-2026-12-12.automatos-workspace
+  /app/data/import.automatos-workspace
+
+# 4. Remove the temporary archive once the import finishes
+docker compose exec backend rm -f /app/data/import.automatos-workspace
 ```
 
 For encrypted files in non-interactive scripts, pipe the passphrase via stdin instead of passing it
@@ -2127,12 +2138,21 @@ as a command-line argument:
 ```bash
 printf '%s\n' "$MOVE_PASSPHRASE" | docker compose exec -T backend \
   python -m scripts.workspace_move import --passphrase-stdin \
-  /path/to/my-workspace-2026-12-12.automatos-workspace
+  /app/data/import.automatos-workspace
+```
+
+To export a large workspace directly from a self-hosted server without loading it in the browser:
+
+```bash
+docker compose exec backend python -m scripts.workspace_move export \
+  /app/data/export.automatos-workspace
+docker compose cp backend:/app/data/export.automatos-workspace ./my-workspace.automatos-workspace
+docker compose exec backend rm -f /app/data/export.automatos-workspace
 ```
 
 Optional flags: `--workspace-id <uuid>` (required only when the install hosts multiple workspaces),
-`--user-id <id>` (target owner/importer), `--categories auto,agents,knowledge,memory,chats`, and
-`--no-reindex`.
+`--user-id <id>` (explicit workspace member to attribute imported rows and audit entries to),
+`--categories auto,agents,knowledge,memory,chats`, and `--no-reindex`.
 
 ### 4. After import
 

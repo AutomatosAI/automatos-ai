@@ -164,8 +164,8 @@ def test_the_dump_holds_every_field_but_the_seed_in_order():
     }
 
 
-def test_the_section_list_is_the_24_sections():
-    assert len(SECTION_IDS) == len(set(SECTION_IDS)) == 24
+def test_the_section_list_is_the_25_sections():
+    assert len(SECTION_IDS) == len(set(SECTION_IDS)) == 25
 
 
 @pytest.mark.parametrize("entry", REGISTER, ids=lambda e: f"{e.category}.{e.key}")

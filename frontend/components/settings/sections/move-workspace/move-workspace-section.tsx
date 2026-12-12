@@ -46,8 +46,10 @@ export function MoveWorkspaceSection({ readOnly }: SectionBodyProps) {
       main={
         data ? (
           <div key={workspace?.id ?? 'current'} className="flex flex-col gap-5">
-            <ExportCard storageConfigured={data.storage_configured} />
-            {data.import_enabled && <ImportCard maxUploadMb={data.max_upload_mb} />}
+            <ExportCard workspaceId={workspace?.id ?? 'current'} storageConfigured={data.storage_configured} />
+            {data.import_enabled && (
+              <ImportCard workspaceId={workspace?.id ?? 'current'} maxUploadMb={data.max_upload_mb} />
+            )}
           </div>
         ) : null
       }

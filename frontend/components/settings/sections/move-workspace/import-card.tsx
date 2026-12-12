@@ -20,12 +20,13 @@ import {
 import type { MoveCategoryId, WorkspaceImportJob, WorkspaceImportPreview } from '@/lib/workspace-move/api'
 import { ImportPreviewPanel } from './import-preview-panel'
 import { ImportProgressPanel } from './import-progress-panel'
-import { useMoveJobPoll } from './use-move-poll'
+import { moveJobStorageKey, useMoveJobPoll, useRestoreMoveJob, writeStoredJobId } from './use-move-poll'
 
 const MAX_PASSPHRASE_LENGTH = 1024
 const BYTES_PER_MB = 1024 * 1024
 
 interface ImportCardProps {
+  readonly workspaceId: string
   readonly maxUploadMb: number
 }
 
@@ -79,7 +80,11 @@ function ImportFileForm({
   )
 }
 
-export function ImportCard({ maxUploadMb }: ImportCardProps) {
+function isActiveImport(job: WorkspaceImportJob): boolean {
+  return job.status === 'queued' || job.status === 'running'
+}
+
+export function ImportCard({ workspaceId, maxUploadMb }: ImportCardProps) {
   const [file, setFile] = useState<File | null>(null)
   const [passphrase, setPassphrase] = useState('')
   const [previewing, setPreviewing] = useState(false)
@@ -90,21 +95,28 @@ export function ImportCard({ maxUploadMb }: ImportCardProps) {
   const [error, setError] = useState<string | null>(null)
   const reqSeq = useRef(0)
 
-  const jobActive = job?.status === 'queued' || job?.status === 'running'
-  const busy = previewing || starting || Boolean(jobActive)
+  const storageKey = moveJobStorageKey('import', workspaceId)
+  const jobActive = Boolean(job && isActiveImport(job))
+  const busy = previewing || starting || jobActive
+
+  useRestoreMoveJob(storageKey, getWorkspaceImportStatus, isActiveImport, setJob)
 
   useMoveJobPoll(
     job?.id ?? null,
-    Boolean(jobActive),
+    jobActive,
     getWorkspaceImportStatus,
     (updated) => {
       setError(null)
       setJob(updated)
+      if (!isActiveImport(updated)) writeStoredJobId(storageKey, null)
     },
     (err, stopped) => {
       const msg = moveErrorMessage(err, 'Could not refresh import status.')
       setError(msg)
-      if (stopped) setJob((prev) => (prev ? { ...prev, status: 'failed', error: msg } : prev))
+      if (stopped) {
+        writeStoredJobId(storageKey, null)
+        setJob((prev) => (prev ? { ...prev, status: 'failed', error: msg } : prev))
+      }
     },
   )
 
@@ -139,7 +151,10 @@ export function ImportCard({ maxUploadMb }: ImportCardProps) {
         setSelectedCategories(new Set(result.categories))
       }
     } catch (err) {
-      if (id === reqSeq.current) setError(moveErrorMessage(err, 'Could not validate workspace archive.'))
+      if (id === reqSeq.current) {
+        setPassphrase('')
+        setError(moveErrorMessage(err, 'Could not validate workspace archive.'))
+      }
     } finally {
       if (id === reqSeq.current) setPreviewing(false)
     }
@@ -162,8 +177,10 @@ export function ImportCard({ maxUploadMb }: ImportCardProps) {
     try {
       const created = await startWorkspaceImport(file, [...selectedCategories], passphrase || undefined)
       setJob(created)
+      writeStoredJobId(storageKey, isActiveImport(created) ? created.id : null)
       setPassphrase('')
     } catch (err) {
+      setPassphrase('')
       setError(moveErrorMessage(err, 'Could not start workspace import.'))
     } finally {
       setStarting(false)
