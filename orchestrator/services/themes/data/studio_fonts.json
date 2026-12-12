@@ -1,0 +1,15 @@
+{
+  "fonts": [
+    {"id": "geist", "name": "Geist", "role": "text", "family": "var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif", "weights": [400, 500, 600], "licence": "OFL-1.1"},
+    {"id": "newsreader", "name": "Newsreader", "role": "text", "family": "var(--font-newsreader), Georgia, ui-serif, serif", "weights": [400, 500, 600], "licence": "OFL-1.1"},
+    {"id": "instrument-serif", "name": "Instrument Serif", "role": "text", "family": "var(--look-font-file-instrument-serif), Georgia, ui-serif, serif", "weights": [400], "licence": "OFL-1.1"},
+    {"id": "bricolage-grotesque", "name": "Bricolage Grotesque", "role": "text", "family": "var(--look-font-file-bricolage-grotesque), ui-sans-serif, system-ui, sans-serif", "weights": [700], "licence": "OFL-1.1"},
+    {"id": "outfit", "name": "Outfit", "role": "text", "family": "var(--look-font-file-outfit), ui-sans-serif, system-ui, sans-serif", "weights": [600, 700], "licence": "OFL-1.1"},
+    {"id": "nunito", "name": "Nunito", "role": "text", "family": "var(--look-font-file-nunito), ui-sans-serif, system-ui, sans-serif", "weights": [400, 700], "licence": "OFL-1.1"},
+    {"id": "fredoka", "name": "Fredoka", "role": "text", "family": "var(--look-font-file-fredoka), ui-sans-serif, system-ui, sans-serif", "weights": [600], "licence": "OFL-1.1"},
+    {"id": "rajdhani", "name": "Rajdhani", "role": "text", "family": "var(--look-font-file-rajdhani), ui-sans-serif, system-ui, sans-serif", "weights": [500, 600, 700], "licence": "OFL-1.1"},
+    {"id": "chakra-petch", "name": "Chakra Petch", "role": "text", "family": "var(--look-font-file-chakra-petch), ui-sans-serif, system-ui, sans-serif", "weights": [500, 600], "licence": "OFL-1.1"},
+    {"id": "geist-mono", "name": "Geist Mono", "role": "mono", "family": "var(--font-geist-mono), ui-monospace, monospace", "weights": [400, 500, 600], "licence": "OFL-1.1"},
+    {"id": "jetbrains-mono", "name": "JetBrains Mono", "role": "mono", "family": "var(--look-font-file-jetbrains-mono), ui-monospace, monospace", "weights": [400, 700], "licence": "OFL-1.1"}
+  ]
+}

@@ -3,7 +3,8 @@
  */
 import {
   ArrowLeftRight, Bell, Brain, Cloud, CreditCard, FileText, Gauge, Image, Info, Key, KeySquare, LayoutTemplate, Mic,
-  Package, Palette, Puzzle, Radio, ScrollText, Share2, ShieldBan, Smartphone, Sparkles, TerminalSquare, User, Webhook,
+  Package, Paintbrush, Palette, Puzzle, Radio, ScrollText, Share2, ShieldBan, Smartphone, Sparkles, TerminalSquare, User,
+  Webhook,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -35,4 +36,5 @@ export const SETTINGS_ICONS: Readonly<Record<SettingsIconName, LucideIcon>> = {
   terminal: TerminalSquare,
   cloud: Cloud,
   info: Info,
+  paintbrush: Paintbrush,
 }

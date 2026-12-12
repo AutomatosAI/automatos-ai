@@ -45,6 +45,18 @@ const config: Config = {
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',
       },
+      // PRD-301 US-202: a Studio look's border width and shadows. --look-border-width and the four
+      // --look-shadow-* are set only by the Studio look painter (lib/studio-look/values.ts), while the
+      // style is Studio; unset, each falls back to Tailwind's own value, so nothing else changes.
+      borderWidth: {
+        DEFAULT: 'var(--look-border-width, 1px)',
+      },
+      boxShadow: {
+        sm: 'var(--look-shadow-sm, 0 1px 2px 0 rgb(0 0 0 / 0.05))',
+        DEFAULT: 'var(--look-shadow, 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1))',
+        md: 'var(--look-shadow-md, 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1))',
+        lg: 'var(--look-shadow-lg, 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1))',
+      },
       colors: {
         background: 'hsl(var(--background))',
         foreground: 'hsl(var(--foreground))',

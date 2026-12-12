@@ -107,6 +107,7 @@ import { cloudInstallGate } from './marketplace/cloud-install-gate'
 // PRD-277 US-302: the enterprise session's cookie and cross-site header, added here and nowhere else.
 import { sessionHeadersForAnyMethod, withSession } from './enterprise/session-transport'
 import type { AuthEdition } from './edition-name'
+import type { PutMyStudioLook, PutWorkspaceStudioLook, ResolvedStudioLook, StudioLookState } from './studio-look/contract'
 
 interface ApiResponse<T = any> {
   data: T
@@ -3974,6 +3975,26 @@ class ApiClient {
       method: 'PUT',
       body: JSON.stringify({ looks: looks.looks, active: looks.active }),
     })
+  }
+
+  /** GET /api/themes/studio-look (PRD-301): the workspace look and locks, the caller's own, the presets, the fonts, the resolved look. */
+  async getStudioLook(): Promise<StudioLookState> {
+    return this.request<StudioLookState>('/api/themes/studio-look')
+  }
+
+  /** GET /api/themes/studio-look/resolved (PRD-301): the look the caller sees, with its tokens; the first paint and the phone read it. */
+  async getResolvedStudioLook(): Promise<ResolvedStudioLook> {
+    return this.request<ResolvedStudioLook>('/api/themes/studio-look/resolved')
+  }
+
+  /** PUT /api/themes/studio-look/mine (PRD-301): replace the caller's changes and saved looks; 422 names a failing field. */
+  async putMyStudioLook(body: PutMyStudioLook): Promise<StudioLookState> {
+    return this.request<StudioLookState>('/api/themes/studio-look/mine', { method: 'PUT', body: JSON.stringify(body) })
+  }
+
+  /** PUT /api/themes/studio-look/workspace (PRD-301, workspace:manage): replace the workspace look and its locks. */
+  async putWorkspaceStudioLook(body: PutWorkspaceStudioLook): Promise<StudioLookState> {
+    return this.request<StudioLookState>('/api/themes/studio-look/workspace', { method: 'PUT', body: JSON.stringify(body) })
   }
 
   /**

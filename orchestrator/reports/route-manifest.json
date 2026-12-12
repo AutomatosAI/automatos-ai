@@ -3343,6 +3343,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/themes/studio-look"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/themes/studio-look/mine"
+    },
+    {
+      "method": "GET",
+      "path": "/api/themes/studio-look/resolved"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/themes/studio-look/workspace"
+    },
+    {
+      "method": "GET",
       "path": "/api/tools"
     },
     {

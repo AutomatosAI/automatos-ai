@@ -20,10 +20,10 @@ const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-10 px-4 py-2",
-        sm: "h-9 rounded-xl px-3",
-        lg: "h-11 rounded-xl px-8",
-        icon: "h-10 w-10",
+        default: "h-[calc(2.5rem*var(--look-space,1))] px-[calc(1rem*var(--look-space,1))] py-[calc(0.5rem*var(--look-space,1))]",
+        sm: "h-[calc(2.25rem*var(--look-space,1))] rounded-xl px-[calc(0.75rem*var(--look-space,1))]",
+        lg: "h-[calc(2.75rem*var(--look-space,1))] rounded-xl px-[calc(2rem*var(--look-space,1))]",
+        icon: "h-[calc(2.5rem*var(--look-space,1))] w-[calc(2.5rem*var(--look-space,1))]",
       },
     },
     defaultVariants: {

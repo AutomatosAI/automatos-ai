@@ -281,7 +281,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd300_w2_feed_tried_at_20261211 — converts a module's stored page versions from automatos-page/v1 to A2UI 1.0 messages
 # 2026-12-12 (PRD-273 Wave 2): prd273_w2_workspace_import_sources chains onto
 # prd300_w2_module_pages_a2ui_20261211 — workspace_import_sources idempotency map for workspace move imports
-EXPECTED_HEAD = "prd273_w2_workspace_import_sources"
+# 2026-12-12 (PRD-301 US-104): prd301_studio_look_20261212 chains onto
+# prd273_w2_workspace_import_sources — theme_workspace_settings.studio_look and studio_look_locks, a workspace's Studio look and its locks
+EXPECTED_HEAD = "prd301_studio_look_20261212"
 
 
 def _literal(node: ast.AST):

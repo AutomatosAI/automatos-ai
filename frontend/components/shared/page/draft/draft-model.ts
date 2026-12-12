@@ -29,6 +29,11 @@ export interface DraftPart {
   /** The part's name in "<label> was not saved." ('Persona', 'General and Model'). */
   readonly label: string
   readonly dirty: boolean
+  /**
+   * Why the part cannot be saved as it stands (PRD-301: a look that does not read), or null. While a dirty part
+   * says so, Save is off with the reason, and a Save pressed elsewhere (the leave question) fails it with the reason.
+   */
+  readonly blocked?: string | null
   /** Saves through the part's own call; rejects when the save failed (the part then stays dirty). */
   save(): Promise<void>
   /** Puts the part back to what was last loaded or saved. */
@@ -84,6 +89,10 @@ export async function saveParts(parts: readonly DraftPart[]): Promise<SaveOutcom
   const dirty = parts.filter((part) => part.dirty)
   const failures: PartFailure[] = []
   for (const part of dirty) {
+    if (part.blocked) {
+      failures.push({ label: part.label, reason: part.blocked })
+      continue
+    }
     try {
       await part.save()
     } catch (error) {
@@ -93,6 +102,11 @@ export async function saveParts(parts: readonly DraftPart[]): Promise<SaveOutcom
   }
   if (failures.length === 0) return { failed: [], message: null }
   return { failed: failures.map((failure) => failure.label), message: notSavedMessage(failures, dirty.length - failures.length) }
+}
+
+/** Why Save is off: the first dirty part's reason it cannot be saved, or null. */
+export function blockedReasonOf(parts: readonly Pick<DraftPart, 'dirty' | 'blocked'>[]): string | null {
+  return parts.find((part) => part.dirty && part.blocked)?.blocked ?? null
 }
 
 /** Puts every dirty part back. */

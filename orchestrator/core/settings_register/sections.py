@@ -1,4 +1,4 @@
-"""PRD-293 §4.1: the 24 Settings section ids a register entry may name.
+"""PRD-293 §4.1: the 26 Settings section ids a register entry may name.
 
 The backend's one copy of the list is ``core/settings_links.SETTINGS_SECTION_IDS`` (the addresses the server
 writes); the web app's is ``SETTINGS_SECTION_IDS`` in ``frontend/lib/settings/sections.ts``, in the same order.

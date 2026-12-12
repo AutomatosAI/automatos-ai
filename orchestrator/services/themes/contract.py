@@ -84,6 +84,10 @@ HTML_CLASS_PATTERN = re.compile(r"[a-z][a-z0-9-]{2,31}")
 RESERVED_HTML_CLASSES: Tuple[str, ...] = ("studio", "classic", "dark", "light", "system")
 # C-01a: only an admin may submit under these publishers. Private uploads are not checked here.
 RESERVED_PUBLISHERS: Tuple[str, ...] = ("automatos",)
+# PRD-301 D13: theme ids core keeps for itself, which no package may take, by any route (an upload, a
+# submission, a publish, a Sync). "automatos/studio" holds each person's Studio look in theme_looks;
+# data/studio_look_limits.json "reservedThemeId" names the same id (tests/test_prd301_studio_look_storage.py).
+RESERVED_THEME_IDS: Tuple[str, ...] = ("automatos/studio",)
 
 KNOWN_SLOTS: Tuple[str, ...] = ("frame@1", "lookEditor@1", "styleSheet@1", "notFound@1", "asleep@1", "page-header.mascot@1", "page-header.art@1", "empty-state.mascot@1")
 # PA-14: every theme ships a look editor and a style sheet.

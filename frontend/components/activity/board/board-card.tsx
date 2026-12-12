@@ -93,7 +93,7 @@ function BoardCardFace({ task, provided, isDragging, onOpen, onDelete, canAct }:
         'group glass-card card-glow rounded-lg p-3 mb-2 transition-shadow',
         canAct ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
         'border-l-2',
-        isDragging && 'shadow-lg shadow-primary/10 ring-1 ring-primary/20',
+        isDragging && 'shadow-[0_10px_15px_-3px_hsl(var(--primary)/0.1),0_4px_6px_-4px_hsl(var(--primary)/0.1)] ring-1 ring-primary/20',
         isBlocked && 'border-l-destructive bg-destructive/5',
         isFailed && !isBlocked && 'border-l-destructive',
         !isFailed && !isBlocked && `border-l-[${priorityConf.color}]`,

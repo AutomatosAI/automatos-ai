@@ -43,9 +43,16 @@ vi.mock('next/font/local', () => {
   return { default: loader }
 })
 vi.mock('@/components/providers', () => ({ Providers: ({ children }: { children: ReactNode }) => children }))
+// PRD-301 US-204: the Studio look's first paint is its own module's (its tests: lib/studio-look/__tests__);
+// here it answers what each test sets, and nothing by default (no backend is asked).
+const studioPaint = vi.hoisted(() => ({ value: null as null | { css: string; attributes: Record<string, string> } }))
+vi.mock('@/lib/studio-look/first-paint-server', () => ({ resolveStudioLookFirstPaint: async () => studioPaint.value }))
 
 import RootLayout from '../layout'
 import { CORE_FONT_VARIABLE_CLASSES } from '@/app/core-fonts'
+import { STUDIO_FONT_VARIABLE_CLASSES } from '@/app/studio-fonts'
+import { StudioLookStyle } from '@/components/theme-host/studio-look-style'
+import { STUDIO_LOOK_STYLE_ID } from '@/lib/studio-look/apply'
 import { ThemeBootScripts } from '@/components/theme-host/theme-boot'
 import { ThemeImportMap } from '@/components/theme-host/theme-import-map'
 import { runThemeBoot } from '@/lib/theme-host/__tests__/boot-harness'
@@ -136,6 +143,7 @@ function providersProps(html: LayoutElement): ElementProps | undefined {
 
 afterEach(() => {
   cookieJar.clear()
+  studioPaint.value = null
   document.documentElement.className = ''
 })
 
@@ -147,10 +155,10 @@ describe('PRD-260 M07 — the root layout leaves the style classes to the <head>
     }
   })
 
-  it("puts only the core's font variables in <html className>, never a style class", async () => {
+  it("puts only the core's and the Studio look's font variables in <html className>, never a style class", async () => {
     for (const value of COOKIES) {
       const classes = ((await layoutFor({ [UI_STYLE_COOKIE]: value })).props.className ?? '').split(' ')
-      expect({ value, classes }).toEqual({ value, classes: [...CORE_FONT_VARIABLE_CLASSES] })
+      expect({ value, classes }).toEqual({ value, classes: [...CORE_FONT_VARIABLE_CLASSES, ...STUDIO_FONT_VARIABLE_CLASSES] })
       expect(classes).not.toContain(STUDIO_HTML_CLASS)
       expect(classes).not.toContain(PLAY_CLASS)
     }
@@ -178,7 +186,7 @@ describe('PRD-261 A-19f1 — Classic and Studio paint only their own class', () 
       document.documentElement.className = html.props.className ?? ''
       runThemeBoot(null, element?.body ?? '')
       const painted = Array.from(document.documentElement.classList)
-      expect(painted).toEqual([...CORE_FONT_CLASSES, ...classes])
+      expect(painted).toEqual([...CORE_FONT_CLASSES, ...STUDIO_FONT_VARIABLE_CLASSES, ...classes])
       expect(painted).not.toContain(PLAY_CLASS)
     },
   )
@@ -235,5 +243,24 @@ describe('PRD-261 A-03 — the <head>: the import map, one boot element, one con
     expect(markup.startsWith(IMPORT_MAP_OPEN)).toBe(true)
     expect(markup.endsWith(SCRIPT_CLOSE)).toBe(true)
     expect(markup.slice(IMPORT_MAP_OPEN.length, markup.length - SCRIPT_CLOSE.length)).toBe(IMPORT_MAP_SCRIPT_BODY)
+  })
+})
+
+describe("PRD-301 US-204 — Studio's look on the first paint", () => {
+  const PAINT = { css: 'html.studio{--radius:4px;}html.studio.dark{--radius:4px;}', attributes: { 'data-look-motion': 'reduced' } }
+
+  it('renders the look as a <style> after the boot script, and its attributes on <html>', async () => {
+    studioPaint.value = PAINT
+    const html = await layoutFor({ [UI_STYLE_COOKIE]: 'studio' })
+    expect(childElements(part(html, 'head')).map((child) => child.type)).toEqual([ThemeImportMap, ThemeBootScripts, StudioLookStyle])
+    const markup = renderToStaticMarkup(part(html, 'head'))
+    expect(markup).toContain(`<style id="${STUDIO_LOOK_STYLE_ID}">${PAINT.css}</style>`)
+    expect((html.props as unknown as Record<string, unknown>)['data-look-motion']).toBe('reduced')
+  })
+
+  it('renders nothing of a look when there is none', async () => {
+    const html = await layoutFor({ [UI_STYLE_COOKIE]: 'studio' })
+    expect(childElements(part(html, 'head')).map((child) => child.type)).toEqual([ThemeImportMap, ThemeBootScripts])
+    expect((html.props as unknown as Record<string, unknown>)['data-look-motion']).toBeUndefined()
   })
 })

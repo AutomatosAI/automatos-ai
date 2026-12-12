@@ -32,7 +32,7 @@ def test_a_local_install_with_the_sync_on_names_cloud_sync_before_about(install)
 
     install(True, CLOUD)
     facts = edition_facts()
-    assert "Settings has these sections: Profile, Notifications, Phones & devices, Theme, Auto," in facts
+    assert "Settings has these sections: Profile, Notifications, Phones & devices, Theme, Look, Auto," in facts
     assert "Icons, Session mode, Cloud sync, About. There is no Billing" in facts
 
 

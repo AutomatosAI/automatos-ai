@@ -19,8 +19,11 @@ import type { UiStyle } from '@/lib/theme-host/registry-types'
 
 export type { UiStyle }
 
+/** Studio itself: the style its own look (PRD-301) paints. */
+export const STUDIO_STYLE: UiStyle = 'studio'
+
 /** The styles the app knows without asking the server: Classic and Studio (no theme is compiled in). */
-export const UI_STYLES: readonly UiStyle[] = ['classic', 'studio']
+export const UI_STYLES: readonly UiStyle[] = ['classic', STUDIO_STYLE]
 
 /**
  * The defaults (Gerard, 2026-09-17): Studio in the Dark tone. A browser with
