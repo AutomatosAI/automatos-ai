@@ -27,21 +27,26 @@ class AppContext:
     transport: Optional[httpx.BaseTransport] = None
     active_secret: Optional[str] = None
 
-    def resolve(self, *, default_timeout: float = 30.0) -> ResolvedConnection:
+    def resolve(
+        self, *, default_timeout: float = 30.0, min_env_timeout: Optional[float] = None,
+    ) -> ResolvedConnection:
         conn = resolve_connection(
             url_flag=self.url,
             profile_flag=self.profile,
             timeout_flag=self.timeout,
             allow_insecure_http_flag=self.allow_insecure_http,
             default_timeout=default_timeout,
+            min_env_timeout=min_env_timeout,
             config_path=self.config_path,
             env=self.env,
         )
         self.active_secret = conn.api_key
         return conn
 
-    def make_client(self, *, default_timeout: float = 30.0) -> McpClient:
-        conn = self.resolve(default_timeout=default_timeout)
+    def make_client(
+        self, *, default_timeout: float = 30.0, min_env_timeout: Optional[float] = None,
+    ) -> McpClient:
+        conn = self.resolve(default_timeout=default_timeout, min_env_timeout=min_env_timeout)
         return McpClient(
             conn.url,
             conn.api_key,

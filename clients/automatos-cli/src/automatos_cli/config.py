@@ -220,6 +220,8 @@ def resolve_timeout(
     timeout_flag: Optional[float],
     env: Optional[Mapping[str, str]] = None,
     default_timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    *,
+    min_env_timeout: Optional[float] = None,
 ) -> float:
     environ = env if env is not None else os.environ
     if timeout_flag is not None:
@@ -233,6 +235,8 @@ def resolve_timeout(
         val = default_timeout
     if val <= 0:
         raise ConfigError("Timeout must be a positive number of seconds.")
+    if timeout_flag is None and min_env_timeout is not None:
+        val = max(val, min_env_timeout)
     return val
 
 
@@ -260,6 +264,7 @@ def resolve_connection(
     timeout_flag: Optional[float] = None,
     allow_insecure_http_flag: bool = False,
     default_timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    min_env_timeout: Optional[float] = None,
     config_path: Optional[Path] = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> ResolvedConnection:
@@ -298,7 +303,7 @@ def resolve_connection(
         or bool(origin_matches and prof and prof.allow_insecure_http)
     )
     mcp_url = normalize_mcp_url(chosen_url, allow_insecure_http=allow_http)
-    timeout = resolve_timeout(timeout_flag, environ, default_timeout)
+    timeout = resolve_timeout(timeout_flag, environ, default_timeout, min_env_timeout=min_env_timeout)
     return ResolvedConnection(
         url=mcp_url,
         api_key=api_key,

@@ -9,8 +9,13 @@ import click
 
 from automatos_cli import __version__
 from automatos_cli.commands.actions import actions_group, call_cmd, find_cmd
+from automatos_cli.commands.approvals import approvals_group
 from automatos_cli.commands.auth import auth_group, profile_group
+from automatos_cli.commands.chat import chat_cmd
+from automatos_cli.commands.knowledge import deliverables_group, docs_group, memory_group
 from automatos_cli.commands.options import common_options
+from automatos_cli.commands.tasks import tasks_group
+from automatos_cli.commands.work import agents_group, missions_group, playbooks_group
 from automatos_cli.config import ENV_API_KEY, redact_secret
 from automatos_cli.context import AppContext
 from automatos_cli.errors import CliError
@@ -77,6 +82,15 @@ cli.add_command(profile_group, name="profile")
 cli.add_command(find_cmd, name="find")
 cli.add_command(actions_group, name="actions")
 cli.add_command(call_cmd, name="call")
+cli.add_command(tasks_group, name="tasks")
+cli.add_command(approvals_group, name="approvals")
+cli.add_command(agents_group, name="agents")
+cli.add_command(chat_cmd, name="chat")
+cli.add_command(playbooks_group, name="playbooks")
+cli.add_command(missions_group, name="missions")
+cli.add_command(docs_group, name="docs")
+cli.add_command(deliverables_group, name="deliverables")
+cli.add_command(memory_group, name="memory")
 
 
 __all__ = ["cli"]

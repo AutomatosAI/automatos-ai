@@ -9,9 +9,9 @@ import click
 from automatos_cli.commands.options import common_options
 from automatos_cli.context import AppContext
 from automatos_cli.errors import ActionError
-from automatos_cli.exit_codes import ExitCode
-from automatos_cli.output import OutputMode, emit_data, emit_tool_result, emit_waiting
+from automatos_cli.output import OutputMode, emit_data, emit_tool_result
 from automatos_cli.params import parse_call_params
+from automatos_cli.waiting import DEFAULT_WAIT_INTERVAL, DEFAULT_WAIT_TIMEOUT, run_and_emit
 
 
 def _tool_kind(tool: Mapping[str, Any]) -> str:
@@ -123,17 +123,27 @@ def actions_describe(ctx: AppContext, action: str) -> None:
 @click.argument("action")
 @click.option("-p", "--param", "params", multiple=True, help="Parameter as key=value or key:=<json> (repeatable).")
 @click.option("--input", "input_spec", default=None, help="JSON object payload, @file.json, or '-' for stdin.")
+@click.option(
+    "--wait", is_flag=True,
+    help="If waiting on human approval, poll until decided (note: READS_THAT_WAIT returns the approval summary, not file text).",
+)
+@click.option("--wait-timeout", type=float, default=DEFAULT_WAIT_TIMEOUT, show_default=True, help="Approval wait timeout (s).")
+@click.option(
+    "--wait-interval", "--interval", "wait_interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True,
+    help="Approval poll interval (s).",
+)
 @click.pass_obj
-def call_cmd(ctx: AppContext, action: str, params: Tuple[str, ...], input_spec: Optional[str]) -> None:
+def call_cmd(
+    ctx: AppContext,
+    action: str,
+    params: Tuple[str, ...],
+    input_spec: Optional[str],
+    wait: bool,
+    wait_timeout: float,
+    wait_interval: float,
+) -> None:
     parsed = parse_call_params(params, input_spec, stdin=sys.stdin)
-    allow_trunc = ctx.output_mode == OutputMode.RAW
-    default_timeout = 120.0 if action == "chat_with_agent" else 30.0
-    with ctx.make_client(default_timeout=default_timeout) as client:
-        res = client.run_action(action, parsed, allow_truncated=allow_trunc)
-    if res.waiting is not None:
-        emit_waiting(res.waiting, ctx.output_mode, raw_rpc=res.raw_rpc)
-        raise SystemExit(int(ExitCode.WAITING_APPROVAL))
-    emit_tool_result(res, ctx.output_mode)
+    run_and_emit(ctx, action, parsed, wait=wait, wait_timeout=wait_timeout, wait_interval=wait_interval)
 
 
 __all__ = ["actions_group", "call_cmd", "find_cmd"]
