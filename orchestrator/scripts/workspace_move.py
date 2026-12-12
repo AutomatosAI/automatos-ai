@@ -18,22 +18,25 @@ import json
 import os
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import text
+from sqlalchemy import text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core import editions
-from core.models.workspace_move import ACTIVE_STATUSES, IMPORT, WorkspaceMoveJob
+from core.models.workspace_move import FAILED, IMPORT, READY, RUNNING, WorkspaceMoveJob
 from services.workspace_move.auto_part import WorkspaceGone
 from services.workspace_move.crypto import WrongPassphrase
 from services.workspace_move.export import write_workspace_file
-from services.workspace_move.import_jobs import fail_stale_imports
+from services.workspace_move.import_jobs import ACTIVE_INDEX, FAILED_GENERIC, ImportBusy, fail_stale_imports
 from services.workspace_move.importer import import_workspace_file
 from services.workspace_move.preview import preview_workspace_file
 from services.workspace_move.reader import ImportValidationError, PassphraseRequired
+from services.workspace_move.rules import resolve_categories
 from services.workspace_move.writer import ExportTooLarge
 
 EXIT_OK = 0
@@ -55,20 +58,42 @@ def _open_export_session() -> Session:
     return db
 
 
-def _audit(db: Session, workspace_id: UUID, action: str, user_id: Optional[int], **details: Any) -> None:
+def _add_cli_audit(
+    db: Session,
+    workspace_id: UUID,
+    action: str,
+    explicit_user_id: Optional[int],
+    attributed_user_id: Optional[int],
+    **details: Any,
+) -> None:
+    """Attach an audit entry to ``db``'s current transaction (fail-closed on commit)."""
     from core.workspaces.audit import AuditService
 
-    AuditService(db).log(
-        workspace_id=str(workspace_id), user_id=user_id, action=action,
-        resource_type="workspace", resource_id=str(workspace_id), details={"source": "cli", **details},
+    actor_type = "user" if explicit_user_id is not None else "system"
+    AuditService(db).add(
+        workspace_id=str(workspace_id),
+        user_id=explicit_user_id,
+        actor_type=actor_type,
+        action=action,
+        resource_type="workspace",
+        resource_id=str(workspace_id),
+        details={"source": "cli", "attributed_user_id": attributed_user_id, **details},
     )
 
 
 def _resolve_passphrase(args: argparse.Namespace) -> Optional[str]:
     if getattr(args, "passphrase_stdin", False):
+        if sys.stdin.isatty():
+            return getpass.getpass("Passphrase: ") or None
         return sys.stdin.readline().rstrip("\r\n") or None
     raw = getattr(args, "passphrase", None)
-    return str(raw) if raw else None
+    if raw:
+        print(
+            "Warning: --passphrase exposes the secret in process arguments; prefer --passphrase-stdin.",
+            file=sys.stderr,
+        )
+        return str(raw)
+    return None
 
 
 def _parse_categories(raw: Optional[str]) -> Optional[Tuple[str, ...]]:
@@ -99,10 +124,18 @@ def _resolve_workspace_id(db: Session, requested: Optional[str]) -> UUID:
 
 def _resolve_importer_user(db: Session, workspace_id: UUID, requested: Optional[int]) -> Optional[int]:
     if requested is not None:
-        exists = db.execute(text("SELECT id FROM users WHERE id = :id"), {"id": requested}).scalar()
-        if exists is None:
-            raise ValueError(f"User {requested} not found.")
-        return int(exists)
+        member = db.execute(
+            text(
+                "SELECT u.id FROM users u "
+                "JOIN workspaces w ON w.id = :ws AND w.deleted_at IS NULL "
+                "LEFT JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = u.id "
+                "WHERE u.id = :uid AND (w.owner_id = u.id OR m.user_id IS NOT NULL)"
+            ),
+            {"ws": workspace_id, "uid": requested},
+        ).scalar()
+        if member is None:
+            raise ValueError(f"User {requested} is not a member of workspace {workspace_id}.")
+        return int(member)
     owner = db.execute(text("SELECT owner_id FROM workspaces WHERE id = :id"), {"id": workspace_id}).scalar()
     if owner is not None:
         return int(owner)
@@ -110,21 +143,65 @@ def _resolve_importer_user(db: Session, workspace_id: UUID, requested: Optional[
     return int(first_user) if first_user is not None else None
 
 
-def _check_no_active_import(db: Session, workspace_id: UUID) -> None:
-    from datetime import datetime, timezone
-
-    fail_stale_imports(db, datetime.now(timezone.utc), workspace_id)
-    active = (
-        db.query(WorkspaceMoveJob.id)
-        .filter(
-            WorkspaceMoveJob.workspace_id == workspace_id,
-            WorkspaceMoveJob.kind == IMPORT,
-            WorkspaceMoveJob.status.in_(ACTIVE_STATUSES),
-        )
-        .first()
+def _claim_cli_import_job(
+    db: Session,
+    workspace_id: UUID,
+    explicit_user_id: Optional[int],
+    attributed_user_id: Optional[int],
+    path: Path,
+    categories: Optional[Tuple[str, ...]],
+    encrypted: bool,
+) -> WorkspaceMoveJob:
+    """Take the partial-unique-index import lock and write a fail-closed audit row atomically."""
+    chosen = resolve_categories(categories)
+    now = datetime.now(timezone.utc)
+    fail_stale_imports(db, now, workspace_id)
+    job = WorkspaceMoveJob(
+        id=uuid4(),
+        workspace_id=workspace_id,
+        kind=IMPORT,
+        status=RUNNING,
+        started_at=now,
+        categories=list(chosen),
+        encrypted=encrypted,
+        requested_by=explicit_user_id,
+        file_name=path.name[:255],
+        size_bytes=path.stat().st_size,
+        summary={"categories": {}, "reindex": {"total": 0, "completed": 0, "failed": 0, "status": "running"}},
     )
-    if active is not None:
-        raise ValueError("This workspace already has an import in progress.")
+    db.add(job)
+    _add_cli_audit(
+        db, workspace_id, "workspace_move:import", explicit_user_id, attributed_user_id,
+        job_id=str(job.id), categories=list(chosen), encrypted=encrypted,
+    )
+    try:
+        db.commit()
+    except IntegrityError as conflict:
+        db.rollback()
+        if getattr(getattr(conflict.orig, "diag", None), "constraint_name", None) != ACTIVE_INDEX:
+            raise
+        raise ImportBusy("This workspace already has an import in progress.") from conflict
+    return job
+
+
+def _finish_cli_import_job(
+    job_id: UUID, status: str, *, summary: Optional[Dict[str, Any]] = None, error: Optional[str] = None,
+) -> None:
+    """Release the CLI import lock on a fresh session so errors/rollbacks never strand the lock."""
+    values: Dict[str, Any] = {"status": status, "finished_at": datetime.now(timezone.utc), "error": error}
+    if summary is not None:
+        values["summary"] = summary
+    close_db = _open_session()
+    try:
+        close_db.execute(
+            update(WorkspaceMoveJob)
+            .where(WorkspaceMoveJob.id == job_id, WorkspaceMoveJob.status == RUNNING)
+            .values(**values),
+            execution_options={"synchronize_session": False},
+        )
+        close_db.commit()
+    finally:
+        close_db.close()
 
 
 def _print_reconnect(reconnect: Dict[str, Any], heading: str) -> None:
@@ -201,6 +278,44 @@ def _cmd_preview(args: argparse.Namespace) -> int:
         db.close()
 
 
+def _run_locked_import(
+    db: Session,
+    job: WorkspaceMoveJob,
+    ws_id: UUID,
+    user_id: Optional[int],
+    path: Path,
+    categories: Optional[Tuple[str, ...]],
+    passphrase: Optional[str],
+    args: argparse.Namespace,
+) -> int:
+    def _on_cat(cat: str, info: Dict[str, Any]) -> None:
+        if not args.json:
+            print(f"[{cat}] {info.get('status')} (inserted={info.get('inserted', 0)}, updated={info.get('updated', 0)})")
+
+    def _on_reindex(progress: Dict[str, Any]) -> None:
+        if not args.json and progress.get("total", 0) > 0:
+            print(f"Re-indexing: {progress['completed']} of {progress['total']} documents")
+
+    final_status, final_summary, final_error = FAILED, None, FAILED_GENERIC
+    try:
+        outcome = import_workspace_file(
+            db, ws_id, path, importer_user_id=user_id, categories=categories,
+            passphrase=passphrase, run_reindex=not args.no_reindex,
+            on_category=_on_cat, on_reindex_progress=_on_reindex,
+        )
+        final_summary = outcome.to_summary()
+        final_status = READY if outcome.all_succeeded else FAILED
+        final_error = None if outcome.all_succeeded else "One or more categories failed during import."
+        _print_import_summary(final_summary, args.json)
+        return EXIT_OK if outcome.all_succeeded else EXIT_ERROR
+    except (ImportValidationError, WrongPassphrase, ValueError) as err:
+        final_error = str(err)[:500]
+        print(f"Import refused: {err}", file=sys.stderr)
+        return EXIT_REFUSED
+    finally:
+        _finish_cli_import_job(job.id, final_status, summary=final_summary, error=final_error)
+
+
 def _cmd_import(args: argparse.Namespace) -> int:
     if not editions.current().workspace_import:
         print("Workspace import is available on self-hosted installs only.", file=sys.stderr)
@@ -213,28 +328,11 @@ def _cmd_import(args: argparse.Namespace) -> int:
     try:
         ws_id = _resolve_workspace_id(db, args.workspace_id)
         user_id = _resolve_importer_user(db, ws_id, args.user_id)
-        _check_no_active_import(db, ws_id)
         passphrase = _prompt_if_encrypted(db, path, _resolve_passphrase(args))
         categories = _parse_categories(args.categories)
-
-        def _on_cat(cat: str, info: Dict[str, Any]) -> None:
-            if not args.json:
-                print(f"[{cat}] {info.get('status')} (inserted={info.get('inserted', 0)}, updated={info.get('updated', 0)})")
-
-        def _on_reindex(progress: Dict[str, Any]) -> None:
-            if not args.json and progress.get("total", 0) > 0:
-                print(f"Re-indexing: {progress['completed']} of {progress['total']} documents")
-
-        outcome = import_workspace_file(
-            db, ws_id, path, importer_user_id=user_id, categories=categories,
-            passphrase=passphrase, run_reindex=not args.no_reindex,
-            on_category=_on_cat, on_reindex_progress=_on_reindex,
-        )
-        _audit(db, ws_id, "workspace_move:import", user_id, categories=list(outcome.categories.keys()),
-               all_succeeded=outcome.all_succeeded)
-        _print_import_summary(outcome.to_summary(), args.json)
-        return EXIT_OK if outcome.all_succeeded else EXIT_ERROR
-    except (ImportValidationError, WrongPassphrase, ValueError) as err:
+        job = _claim_cli_import_job(db, ws_id, args.user_id, user_id, path, categories, bool(passphrase))
+        return _run_locked_import(db, job, ws_id, user_id, path, categories, passphrase, args)
+    except (ImportBusy, ImportValidationError, WrongPassphrase, ValueError) as err:
         print(f"Import refused: {err}", file=sys.stderr)
         return EXIT_REFUSED
     finally:
@@ -279,8 +377,13 @@ def _cmd_export(args: argparse.Namespace) -> int:
     try:
         ws_id = _resolve_workspace_id(db, args.workspace_id)
         user_id = _resolve_importer_user(db, ws_id, args.user_id)
-        summary = _write_export_atomic(ws_id, user_id, out_path, categories, passphrase)
-        _audit(db, ws_id, "workspace_move:export", user_id, encrypted=bool(passphrase))
+        chosen = resolve_categories(categories)
+        _add_cli_audit(
+            db, ws_id, "workspace_move:export", args.user_id, user_id,
+            categories=list(chosen), encrypted=bool(passphrase),
+        )
+        db.commit()
+        summary = _write_export_atomic(ws_id, args.user_id, out_path, categories, passphrase)
         if args.json:
             print(json.dumps({"file": str(out_path), "summary": summary}, indent=2))
         else:

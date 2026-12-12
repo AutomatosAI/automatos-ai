@@ -57,7 +57,12 @@ export function ImportProgressPanel({ job }: ImportProgressPanelProps) {
   const hasReconnect = reconnect.apps.length > 0 || reconnect.channels.length > 0
 
   return (
-    <div className="mt-4 rounded-md border border-border bg-muted/20 p-3.5 text-[13px]" data-testid="import-progress">
+    <div
+      className="mt-4 rounded-md border border-border bg-muted/20 p-3.5 text-[13px]"
+      role="status"
+      aria-live="polite"
+      data-testid="import-progress"
+    >
       <div className="flex items-center gap-2 font-medium text-foreground">
         {active && <Loader2 className="h-4 w-4 animate-spin" />}
         {job.status === 'ready' && !job.error && <CheckCircle2 className="h-4 w-4 text-emerald-500" />}

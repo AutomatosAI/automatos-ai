@@ -15,6 +15,54 @@ const POLL_MS = 2000
 const MAX_CONSECUTIVE_ERRORS = 3
 const TERMINAL_STATUSES = new Set([401, 403, 404, 410])
 
+export function moveJobStorageKey(kind: 'export' | 'import', workspaceId: string): string {
+  return `automatos:workspace-move:${kind}:${workspaceId}`
+}
+
+export function writeStoredJobId(key: string, jobId: string | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return
+    if (jobId) window.sessionStorage.setItem(key, jobId)
+    else window.sessionStorage.removeItem(key)
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+export function useRestoreMoveJob<T>(
+  storageKey: string,
+  fetcher: (id: string) => Promise<T>,
+  shouldKeep: (data: T) => boolean,
+  onRestored: (data: T) => void,
+): void {
+  const callbacks = useRef({ fetcher, shouldKeep, onRestored })
+  callbacks.current = { fetcher, shouldKeep, onRestored }
+
+  useEffect(() => {
+    let storedId: string | null = null
+    try {
+      storedId = typeof window !== 'undefined' ? window.sessionStorage?.getItem(storageKey) ?? null : null
+    } catch {
+      return
+    }
+    if (!storedId) return
+    let cancelled = false
+    callbacks.current
+      .fetcher(storedId)
+      .then((data) => {
+        if (cancelled) return
+        if (!callbacks.current.shouldKeep(data)) writeStoredJobId(storageKey, null)
+        callbacks.current.onRestored(data)
+      })
+      .catch(() => {
+        if (!cancelled) writeStoredJobId(storageKey, null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [storageKey])
+}
+
 export function useMoveJobPoll<T>(
   jobId: string | null,
   active: boolean,

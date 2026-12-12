@@ -112,16 +112,62 @@ def test_cli_export_preview_and_import_round_trip(cli_maker, tmp_path, monkeypat
         auto = db.query(Agent).filter(Agent.workspace_id == tgt_ws, Agent.is_system_agent.is_(True)).one()
         assert auto.custom_persona_prompt == AUTO_SOUL
 
-        # 5. Audit rows written for both CLI export & CLI import.
+        # 5. Audit rows written for both CLI export & CLI import (explicit --user-id -> actor_type='user').
         exp_audit = db.execute(
-            text("SELECT count(*) FROM audit_logs WHERE workspace_id = :ws AND action = 'workspace_move:export'"),
+            text("SELECT actor_type, user_id FROM audit_logs WHERE workspace_id = :ws AND action = 'workspace_move:export'"),
             {"ws": str(src_ws)},
-        ).scalar()
+        ).first()
         imp_audit = db.execute(
-            text("SELECT count(*) FROM audit_logs WHERE workspace_id = :ws AND action = 'workspace_move:import'"),
+            text("SELECT actor_type, user_id FROM audit_logs WHERE workspace_id = :ws AND action = 'workspace_move:import'"),
             {"ws": str(tgt_ws)},
-        ).scalar()
-        assert exp_audit >= 1 and imp_audit >= 1
+        ).first()
+        assert exp_audit == ("user", u1) and imp_audit == ("user", u2)
+
+        # 5b. CLI import WITHOUT --user-id logs actor_type='system', user_id=None, and takes the
+        #     real partial-unique-index lock (blocking concurrent web start_import while running).
+        from services.workspace_move import import_jobs
+
+        lock_conflict_seen = {"busy": False}
+        real_import = cli.import_workspace_file
+
+        def _spy_import(*a, **kw):
+            probe_db = cli_maker()
+            try:
+                with pytest.raises(import_jobs.ImportBusy):
+                    import_jobs.start_import(
+                        probe_db, tgt_ws, categories=None, encrypted=False,
+                        file_name="race.automatos-workspace", size_bytes=10, requested_by=u2,
+                    )
+                lock_conflict_seen["busy"] = True
+            finally:
+                probe_db.close()
+            return real_import(*a, **kw)
+
+        monkeypatch.setattr(cli, "import_workspace_file", _spy_import)
+        rc_sys = cli.main([
+            "import", str(archive_path), "--workspace-id", str(tgt_ws),
+            "--passphrase", PASSPHRASE, "--no-reindex", "--json",
+        ])
+        monkeypatch.setattr(cli, "import_workspace_file", real_import)
+        captured = capsys.readouterr()
+        assert rc_sys == 0 and lock_conflict_seen["busy"] is True
+        assert "Warning: --passphrase exposes the secret" in captured.err
+        sys_audit = db.execute(
+            text(
+                "SELECT actor_type, user_id, details FROM audit_logs "
+                "WHERE workspace_id = :ws AND action = 'workspace_move:import' ORDER BY id DESC LIMIT 1"
+            ),
+            {"ws": str(tgt_ws)},
+        ).first()
+        assert sys_audit[0] == "system" and sys_audit[1] is None and sys_audit[2]["attributed_user_id"] == u2
+
+        # 5c. Explicit --user-id that is NOT a member of the target workspace is refused.
+        rc_nonmember = cli.main([
+            "import", str(archive_path), "--workspace-id", str(tgt_ws),
+            "--user-id", str(u1), "--passphrase", PASSPHRASE, "--no-reindex",
+        ])
+        assert rc_nonmember == cli.EXIT_REFUSED
+        capsys.readouterr()
 
         # 6. Pre-existing file at output path is NOT deleted when pre-open validation fails (HIGH-3).
         sentinel = tmp_path / "existing.automatos-workspace"

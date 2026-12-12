@@ -27,12 +27,13 @@ import {
   PERSONAL_DATA_NOTICE,
   formatBytes,
 } from './copy'
-import { useMoveJobPoll } from './use-move-poll'
+import { moveJobStorageKey, useMoveJobPoll, useRestoreMoveJob, writeStoredJobId } from './use-move-poll'
 
 const MAX_PASSPHRASE_LENGTH = 1024
 const FALLBACK_FILENAME = 'workspace.automatos-workspace'
 
 interface ExportCardProps {
+  readonly workspaceId: string
   readonly storageConfigured: boolean
 }
 
@@ -84,7 +85,12 @@ function ExportJobBanner({
 }) {
   const active = job.status === 'queued' || job.status === 'running'
   return (
-    <div className="mt-3 rounded-md border border-border bg-muted/30 p-3 text-[13px]" data-testid="export-job-status">
+    <div
+      className="mt-3 rounded-md border border-border bg-muted/30 p-3 text-[13px]"
+      role="status"
+      aria-live="polite"
+      data-testid="export-job-status"
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-foreground">
           {active && 'Exporting workspace…'}
@@ -114,7 +120,11 @@ function ExportJobBanner({
   )
 }
 
-export function ExportCard({ storageConfigured }: ExportCardProps) {
+function isKeepableExport(job: WorkspaceExportJob): boolean {
+  return job.status === 'queued' || job.status === 'running' || job.status === 'ready'
+}
+
+export function ExportCard({ workspaceId, storageConfigured }: ExportCardProps) {
   const [selected, setSelected] = useState<Set<MoveCategoryId>>(() => new Set(DEFAULT_EXPORT_CATEGORIES))
   const [passphrase, setPassphrase] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -122,7 +132,10 @@ export function ExportCard({ storageConfigured }: ExportCardProps) {
   const [job, setJob] = useState<WorkspaceExportJob | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const storageKey = moveJobStorageKey('export', workspaceId)
   const jobActive = job?.status === 'queued' || job?.status === 'running'
+
+  useRestoreMoveJob(storageKey, getWorkspaceExportStatus, isKeepableExport, setJob)
 
   useMoveJobPoll(
     job?.id ?? null,
@@ -131,11 +144,15 @@ export function ExportCard({ storageConfigured }: ExportCardProps) {
     (updated) => {
       setError(null)
       setJob(updated)
+      if (!isKeepableExport(updated)) writeStoredJobId(storageKey, null)
     },
     (err, stopped) => {
       const msg = moveErrorMessage(err, 'Could not refresh export status.')
       setError(msg)
-      if (stopped) setJob((prev) => (prev ? { ...prev, status: 'failed', error: msg } : prev))
+      if (stopped) {
+        writeStoredJobId(storageKey, null)
+        setJob((prev) => (prev ? { ...prev, status: 'failed', error: msg } : prev))
+      }
     },
   )
 
@@ -159,6 +176,7 @@ export function ExportCard({ storageConfigured }: ExportCardProps) {
     try {
       const created = await startWorkspaceExport([...selected], passphrase || undefined)
       setJob(created)
+      writeStoredJobId(storageKey, isKeepableExport(created) ? created.id : null)
       setPassphrase('')
     } catch (err) {
       setError(moveErrorMessage(err, 'Could not start workspace export.'))
@@ -174,9 +192,11 @@ export function ExportCard({ storageConfigured }: ExportCardProps) {
     try {
       const blob = await downloadWorkspaceExport(job.id)
       downloadBlob(sanitizeFileName(job.file_name), blob)
+      writeStoredJobId(storageKey, null)
       setJob({ ...job, status: 'downloaded' })
     } catch (err) {
       if (moveErrorStatus(err) === 410) {
+        writeStoredJobId(storageKey, null)
         setJob({ ...job, status: 'expired' })
       }
       setError(moveErrorMessage(err, 'Could not download export file.'))
@@ -234,6 +254,9 @@ export function ExportCard({ storageConfigured }: ExportCardProps) {
             {(submitting || jobActive) && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
             Export workspace
           </Button>
+          <p className="mt-2 text-xs text-muted-foreground">
+            For very large self-hosted workspaces, run <code>python -m scripts.workspace_move export &lt;file&gt;</code> on the server.
+          </p>
         </div>
         {job && <ExportJobBanner job={job} downloading={downloading} onDownload={handleDownload} />}
       </div>
