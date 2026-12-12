@@ -354,18 +354,21 @@
     color-scheme: dark;
   }
 
+  /* PRD-301 US-202: a Studio look's fonts. --look-font-body, --look-font-heading, --look-font-code and
+     --look-heading-weight are set only by the Studio look painter (lib/studio-look/paint.ts) while the
+     style is Studio; unset, each rule falls back to exactly what it was. */
   .studio {
-    font-family: var(--font-geist-sans), ui-sans-serif, system-ui,
+    font-family: var(--look-font-body, var(--font-geist-sans), ui-sans-serif, system-ui,
                  -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-                 sans-serif;
+                 sans-serif);
   }
   .studio h1,
   .studio h2,
   .studio .font-serif,
   .studio [data-studio-serif] {
-    font-family: var(--font-newsreader), "Tiempos Headline", Charter,
-                 "Iowan Old Style", Georgia, ui-serif, serif;
-    font-weight: 500;
+    font-family: var(--look-font-heading, var(--font-newsreader), "Tiempos Headline", Charter,
+                 "Iowan Old Style", Georgia, ui-serif, serif);
+    font-weight: var(--look-heading-weight, 500);
     letter-spacing: -0.015em;
     line-height: 1.15;
   }
@@ -374,8 +377,8 @@
   .studio kbd,
   .studio pre,
   .studio [data-studio-mono] {
-    font-family: var(--font-geist-mono), "JetBrains Mono", "Fira Code",
-                 "SF Mono", Monaco, Consolas, monospace;
+    font-family: var(--look-font-code, var(--font-geist-mono), "JetBrains Mono", "Fira Code",
+                 "SF Mono", Monaco, Consolas, monospace);
     font-feature-settings: "liga" 1, "calt" 1;
   }
 }
@@ -600,7 +603,7 @@
   }
 
   .font-mono-logs {
-    font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, monospace;
+    font-family: var(--look-font-code, 'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, monospace);
     font-feature-settings: 'liga' 1, 'calt' 1;
   }
 
@@ -725,7 +728,7 @@
   .studio .studio-pill,
   .studio-pill {
     display: inline-flex; align-items: center;
-    font-family: "JetBrains Mono", monospace;
+    font-family: var(--look-font-code, "JetBrains Mono", monospace);
     font-size: 10px; font-weight: 600;
     padding: 1px 6px; border-radius: 2px; letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -745,7 +748,7 @@
 
   /* Editorial eyebrows + ledes — used by PageHeader and section heads */
   .studio .studio-eyebrow {
-    font-family: "JetBrains Mono", monospace;
+    font-family: var(--look-font-code, "JetBrains Mono", monospace);
     font-size: 11px; font-weight: 600;
     letter-spacing: 0.08em; text-transform: uppercase;
     color: hsl(var(--muted-foreground));
@@ -769,7 +772,7 @@
     padding: 10px 14px;
     border-bottom: 1px solid hsl(var(--border));
     background: hsl(var(--cc-hover));
-    font-family: "JetBrains Mono", monospace;
+    font-family: var(--look-font-code, "JetBrains Mono", monospace);
     font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase;
     color: hsl(var(--muted-foreground));
   }
@@ -778,7 +781,7 @@
   .studio .studio-pip {
     width: 22px; height: 22px; border-radius: 50%;
     display: inline-flex; align-items: center; justify-content: center;
-    font-family: "Tiempos Headline", "Charter", Georgia, ui-serif, serif;
+    font-family: var(--look-font-heading, "Tiempos Headline", "Charter", Georgia, ui-serif, serif);
     font-weight: 600; font-size: 11px;
     color: hsl(var(--on-strong)); flex-shrink: 0;
   }
@@ -868,8 +871,8 @@
   .studio .text-5xl,
   .studio .text-6xl,
   .studio h3.text-2xl {
-    font-family: "Tiempos Headline", "Charter", "Iowan Old Style", Georgia, ui-serif, serif;
-    font-weight: 500;
+    font-family: var(--look-font-heading, "Tiempos Headline", "Charter", "Iowan Old Style", Georgia, ui-serif, serif);
+    font-weight: var(--look-heading-weight, 500);
     letter-spacing: -0.015em;
     line-height: 1.15;
   }
@@ -3365,6 +3368,25 @@ html {
   .stage-active, .progress-shimmer, .flow-particle, .agent-avatar-active,
   .log-entry-new, .stage-active-badge { animation: none; }
 }
+
+/* PRD-301 US-202: a Studio look's motion and heading case, from the attributes the Studio look painter
+   (and the root layout's first paint) set on <html> only while the style is Studio. `reduced` is the
+   prefers-reduced-motion block above; `off` is that and every looping animation stopped. `full` adds
+   nothing, so the browser's own reduced-motion setting still wins over it. */
+html.studio[data-look-motion="reduced"],
+html.studio[data-look-motion="off"] { scroll-behavior: auto; }
+html.studio[data-look-motion="reduced"] .parallax-bg,
+html.studio[data-look-motion="off"] .parallax-bg { background-attachment: scroll; }
+html.studio[data-look-motion="reduced"] :is(.stage-active, .progress-shimmer, .flow-particle, .agent-avatar-active,
+  .log-entry-new, .stage-active-badge),
+html.studio[data-look-motion="off"] :is(.stage-active, .progress-shimmer, .flow-particle, .agent-avatar-active,
+  .log-entry-new, .stage-active-badge) { animation: none; }
+html.studio[data-look-motion="off"] :is(.animate-spin, .animate-ping, .animate-pulse, .animate-bounce,
+  .animate-pulse-glow, .animate-glow-pulse, .animate-sheen) { animation: none; }
+html.studio[data-look-heading-case="uppercase"] :is(h1, h2, .font-serif, [data-studio-serif],
+  .text-3xl, .text-4xl, .text-5xl, .text-6xl, h3.text-2xl) { text-transform: uppercase; }
+html.studio[data-look-heading-case="small-caps"] :is(h1, h2, .font-serif, [data-studio-serif],
+  .text-3xl, .text-4xl, .text-5xl, .text-6xl, h3.text-2xl) { font-variant-caps: small-caps; }
 
 /* ── Mobile Performance Optimizations ── */
 @media (max-width: 767px) {
