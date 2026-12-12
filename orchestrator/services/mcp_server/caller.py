@@ -44,6 +44,24 @@ WRITE_ARGUMENTS_TOO_LONG = (
 READ_LEVEL = "read"
 # Every action's name is lower snake case (the longest is 36 characters today).
 ACTION_NAME = re.compile(r"[a-z][a-z0-9_]{0,99}")
+# PRD-302 US-302-11: optional client attribution header; only validated cli/<ver> or mcp/<ver> values are accepted.
+CLIENT_HEADER = "X-Automatos-Client"
+DEFAULT_CLIENT_KIND = "mcp"
+_CLIENT_KINDS: Dict[str, str] = {"cli": "cli", "mcp": "mcp"}
+CLIENT_HEADER_PATTERN = re.compile(r"\A(cli|mcp)/[0-9A-Za-z._-]{1,32}\Z")
+
+
+def _canonical_client_kind(kind: Any) -> str:
+    """Return an untainted literal client kind (``cli`` or ``mcp``), defaulting to ``mcp``."""
+    return _CLIENT_KINDS.get(kind, DEFAULT_CLIENT_KIND) if isinstance(kind, str) else DEFAULT_CLIENT_KIND
+
+
+def parse_client_kind(raw: Optional[str]) -> str:
+    """Validate optional ``X-Automatos-Client`` header; default to ``mcp`` on missing or malformed values."""
+    if not isinstance(raw, str):
+        return DEFAULT_CLIENT_KIND
+    match = CLIENT_HEADER_PATTERN.fullmatch(raw)
+    return _CLIENT_KINDS[match.group(1)] if match is not None else DEFAULT_CLIENT_KIND
 
 
 class KeyCallRefused(Exception):
@@ -67,11 +85,15 @@ class KeyCaller:
     principal: str
     list_all: bool = False
     hidden: Tuple[str, ...] = ()
+    client_kind: str = DEFAULT_CLIENT_KIND
     instructions: str = KEY_INSTRUCTIONS
     refusals: Tuple[type, ...] = (KeyCallRefused,)
     # The request context the server-key gate built for this request: a scoped tool that runs a REST route's
     # own function for the key (route_tools: chat_with_agent) runs it as the gate made the key's caller.
     request_context: Any = field(default=None, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "client_kind", _canonical_client_kind(self.client_kind))
 
     @property
     def context(self) -> "KeyCaller":
@@ -157,7 +179,7 @@ def _changes_something(action: str) -> bool:
     return definition is not None and definition.permission_level != READ_LEVEL
 
 
-def key_caller(ctx: Any, list_all: bool = False) -> KeyCaller:
+def key_caller(ctx: Any, list_all: bool = False, client_kind: str = DEFAULT_CLIENT_KIND) -> KeyCaller:
     """The caller for a request the server-key gate let through (``core.auth.server_key_gate``): its key's
     scopes from the key's row, and the categories its workspace is not shown (threadpool: database reads,
     on one session of its own)."""
@@ -170,8 +192,9 @@ def key_caller(ctx: Any, list_all: bool = False) -> KeyCaller:
         hidden = tuple(hidden_categories_for_workspace(ctx.workspace_id, db))
     finally:
         db.close()
+    safe_kind = _canonical_client_kind(client_kind)
     return KeyCaller(workspace_id=ctx.workspace_id, scopes=scopes, principal=str(ctx.user.id),
-                     list_all=list_all, hidden=hidden, request_context=ctx)
+                     list_all=list_all, hidden=hidden, client_kind=safe_kind, request_context=ctx)
 
 
 def stored_scopes(db: Any, api_key_id: Any, workspace_id: Any) -> Tuple[str, ...]:
@@ -183,6 +206,7 @@ def stored_scopes(db: Any, api_key_id: Any, workspace_id: Any) -> Tuple[str, ...
     return tuple(scope for scope in ((row[0] if row else None) or ()) if isinstance(scope, str))
 
 
-__all__ = ["ACTION_NOT_A_NAME", "ARGUMENTS_TOO_LONG", "FIND_ACTION", "KEY_INSTRUCTIONS", "KeyCallRefused",
-           "KeyCaller", "KeyTool", "MAX_ARGUMENTS_CHARS", "MAX_WRITE_ARGUMENTS_CHARS", "UNKNOWN_TOOL",
-           "WRITE_ARGUMENTS_TOO_LONG", "key_caller", "stored_scopes"]
+__all__ = ["ACTION_NOT_A_NAME", "ARGUMENTS_TOO_LONG", "CLIENT_HEADER", "DEFAULT_CLIENT_KIND", "FIND_ACTION",
+           "KEY_INSTRUCTIONS", "KeyCallRefused", "KeyCaller", "KeyTool", "MAX_ARGUMENTS_CHARS",
+           "MAX_WRITE_ARGUMENTS_CHARS", "UNKNOWN_TOOL", "WRITE_ARGUMENTS_TOO_LONG", "key_caller",
+           "parse_client_kind", "stored_scopes"]

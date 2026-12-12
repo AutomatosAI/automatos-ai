@@ -21,7 +21,8 @@ names no user and records nothing as directed by a person; it names the key and 
 (``router_decision``), under a source of its own (``KEY_CALL_SOURCE``), so the reads that learn from
 or measure the agents' calls leave it out: they read production rows
 (``core/services/edge_builder_logs.py``, ``services/harness_metrics.py``). The key is named on the
-call's trace too (``mcp:sdk:<key id>:<action>``), in the backend log.
+call's trace too (``mcp:sdk:<key id>:<action>``, or ``cli:sdk:<key id>:<action>`` when the request carries
+a validated ``X-Automatos-Client: cli/<version>`` header), in the backend log.
 
 A key's read may only read. An action the registry labels ``read`` runs as a check-in's call does
 (``core/read_only_call.py``): the records a read keeps of its own as it reads (a spreadsheet's copy in
@@ -50,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 PLATFORM_DISPATCHER = "platform_execute"
 NO_AGENT = 0
-TRACE = "mcp:{principal}:{name}"
+TRACE = "{client}:{principal}:{name}"
 KEY_CALL_SOURCE = "server_key"  # tool_execution_logs.telemetry_source of a key's call
 WAITING_ON_A_PERSON = "waiting_on_a_person"  # the answer of a call whose approval was raised (approvals.py)
 FIND_NOTE = "Run a match with run_action and its name. Nothing relevant? Rephrase the query."
@@ -143,7 +144,7 @@ async def _dispatch(db: Any, action: str, params: Dict[str, Any], caller: KeyCal
         parameters={"action": action, "params": dict(params)},
         agent_id=NO_AGENT,
         workspace_id=caller.workspace_id,
-        trace_id=TRACE.format(principal=caller.principal, name=action),
+        trace_id=TRACE.format(client=caller.client_kind, principal=caller.principal, name=action),
         caller_context=caller_context,
     )
 
