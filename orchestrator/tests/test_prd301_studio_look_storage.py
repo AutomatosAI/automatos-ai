@@ -47,7 +47,7 @@ from services.themes.studio_look_data import STUDIO_LOOK_THEME_ID  # noqa: E402
 from tests.fixtures.themes import build  # noqa: E402
 
 VERSIONS = _ORCH / "alembic" / "versions"
-REVISION, PARENT = "prd301_studio_look_20261212", "prd300_w2_module_pages_a2ui_20261211"
+REVISION, PARENT = "prd301_studio_look_20261212", "prd273_w2_workspace_import_sources"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 COLUMNS = ("studio_look", "studio_look_locks")
 WS_A = uuid.UUID("00000000-0000-0000-0000-0000000000a1")

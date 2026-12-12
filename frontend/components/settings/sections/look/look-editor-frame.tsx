@@ -25,6 +25,7 @@ import { workspaceBase } from '@/lib/studio-look/draft'
 import type { LookDraft, LookLayer } from '@/lib/studio-look/draft'
 import { LOOK_GROUPS } from '@/lib/studio-look/draft-compare'
 import { ColoursCard } from './colours-card'
+import { EditingToneProvider } from './editing-tone'
 import { FAILED_DETAIL, LAYERS_MINE, LAYERS_TITLE, LAYERS_WORKSPACE, MINE_LINK, WORKSPACE_LINK } from './copy'
 import { DensityCard } from './density-card'
 import { FontsCard } from './fonts-card'
@@ -90,11 +91,13 @@ function ReadyLookEditor({ layer, state, base, readOnly, write, read }: ReadyPro
   })
   return (
     <LookEditorProvider value={editorState.editor}>
-      <SectionFrame
-        section={SECTION_OF[layer]} areas={LOOK_AREAS} readOnly={readOnly} read={read} loadingCards={LOADING_CARDS}
-        main={<LookMain editorState={editorState} />}
-        side={<><LookPreview /><LayersCard layer={layer} /></>}
-      />
+      <EditingToneProvider>
+        <SectionFrame
+          section={SECTION_OF[layer]} areas={LOOK_AREAS} readOnly={readOnly} read={read} loadingCards={LOADING_CARDS}
+          main={<LookMain editorState={editorState} />}
+          side={<><LookPreview /><LayersCard layer={layer} /></>}
+        />
+      </EditingToneProvider>
     </LookEditorProvider>
   )
 }
