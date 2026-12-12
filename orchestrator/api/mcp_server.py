@@ -35,7 +35,7 @@ from core.auth.scopes import MCP_CONNECT
 from core.auth.server_key_gate import KEY_SCOPE_MARKER_ATTR, server_key_only
 from core.security.body_limit import PAYLOAD_TOO_LARGE, TOO_LARGE
 from services import session_tools_rpc
-from services.mcp_server import LIST_ALL, key_caller, run_tool
+from services.mcp_server import CLIENT_HEADER, LIST_ALL, key_caller, parse_client_kind, run_tool
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,8 @@ async def mcp_server(request: Request, ctx: RequestContext = Depends(_key_on_the
         return _json({"jsonrpc": "2.0", "id": None,
                       "error": {"code": session_tools_rpc.PARSE_ERROR, "message": INVALID_JSON}})
     list_all = request.query_params.get(LIST_QUERY) == LIST_ALL
-    caller = await run_in_threadpool(key_caller, ctx, list_all)
+    client_kind = parse_client_kind(request.headers.get(CLIENT_HEADER))
+    caller = await run_in_threadpool(key_caller, ctx, list_all, client_kind)
     reply = await session_tools_rpc.handle_payload(
         payload, caller, server_version=SERVER_VERSION, call=run_tool,
         on_call=_charge_each_call_after_the_first(ctx),

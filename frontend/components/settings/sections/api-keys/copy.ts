@@ -89,10 +89,10 @@ export const SERVER_SCOPES_LINE = "For your own backend. Tick each one this key 
 export const SCOPES_READING = "Reading the scopes a server key may be given…";
 export const SCOPES_FAILED = "The scopes a server key may be given could not be read. Close this box and open it again to retry.";
 
-/** PRD-299 US-204 — "Connect an AI client": a server key with mcp:connect, and the scopes it is given by category. */
-export const CONNECT_TITLE = "Connect an AI client";
+/** PRD-299 US-204 / PRD-302 US-302-12 — "Connect an AI client or CLI": a server key with mcp:connect, and the scopes it is given by category. */
+export const CONNECT_TITLE = "Connect an AI client or CLI";
 export const CONNECT_LINE =
-  "Gives this key mcp:connect, so an AI client can work this workspace over MCP. The client may call only the actions the scopes below open.";
+  "Gives this key mcp:connect, so an AI client or the Automatos CLI can work this workspace over MCP. It may call only the actions the scopes below open.";
 export const CONNECT_SERVER_OFF =
   "The MCP server is off on this install: an admin turns it on with MCP_SERVER_ENABLED. You can still make the key now.";
 export const PRESET_READ_EVERYTHING = "Read everything";
@@ -123,11 +123,14 @@ export function keyCannotConnect(scope: string): string {
   return `This key holds no ${scope}, so no AI client can connect with it.`;
 }
 
-/** PRD-299 US-204 — what the client is given once a key with mcp:connect is made. */
+/** PRD-299 US-204 / PRD-302 US-302-12 — what the client is given once a key with mcp:connect is made. */
 export const CLIENT_ADDRESS_LABEL = "Address to give the client";
 export const CLIENT_JSON_LABEL = "For a client set up with a JSON file";
 export const CLIENT_COMMAND_LABEL = "For Claude Code";
-export const CLIENT_LINES_NOTE = "Each holds this key: keep it where only you can read it.";
+export const CLIENT_LINES_NOTE = "The JSON and Claude Code blocks above hold this key: keep them where only you can read them.";
+export const CLIENT_CLI_LABEL = "For Automatos CLI";
+export const CLIENT_CLI_NOTE =
+  "Paste the key above at the hidden prompt. For CI pipelines, set AUTOMATOS_URL and AUTOMATOS_API_KEY from your CI secret store.";
 export const COPY = "Copy";
 
 export function copyLabel(what: string): string {

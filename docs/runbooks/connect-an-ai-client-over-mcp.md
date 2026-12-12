@@ -29,7 +29,7 @@ Turning it on gives no existing key anything: a key reaches the route only when 
 ## 2. Make the key
 
 In Studio: **Settings → API keys → Create API key**, choose the key type **Server**, and tick **Connect an AI
-client**.
+client or CLI**.
 
 - The tick gives the key `mcp:connect`. On its own that opens nothing: the client may call only the actions the
   key's other scopes open.

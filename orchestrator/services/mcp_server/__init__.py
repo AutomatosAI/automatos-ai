@@ -11,9 +11,9 @@ the server key's side of it:
 """
 from __future__ import annotations
 
-from services.mcp_server.caller import KeyCaller, KeyCallRefused, key_caller
+from services.mcp_server.caller import CLIENT_HEADER, KeyCaller, KeyCallRefused, key_caller, parse_client_kind
 from services.mcp_server.catalogue import FIND_ACTION, LIST_ALL, RUN_ACTION, tools_for
 from services.mcp_server.runner import run_tool
 
-__all__ = ["FIND_ACTION", "LIST_ALL", "RUN_ACTION", "KeyCallRefused", "KeyCaller", "key_caller", "run_tool",
-           "tools_for"]
+__all__ = ["CLIENT_HEADER", "FIND_ACTION", "LIST_ALL", "RUN_ACTION", "KeyCallRefused", "KeyCaller", "key_caller",
+           "parse_client_kind", "run_tool", "tools_for"]
