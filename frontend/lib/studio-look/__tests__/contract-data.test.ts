@@ -52,7 +52,7 @@ describe('studio_presets.json', () => {
       const colours = preset.look.colours
       if (colours === null) return []
       const tokens = deriveStudioTokens(colours.light, colours.dark)
-      return checkStudioColours({ ...colours, tokens }, preset.look.shape.borderWidth).map((error) => `${preset.id}: ${error.message}`)
+      return checkStudioColours({ ...colours, tokens }).map((error) => `${preset.id}: ${error.message}`)
     })
     expect(failing).toEqual([])
   })

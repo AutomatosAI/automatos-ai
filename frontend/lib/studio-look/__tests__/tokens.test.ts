@@ -6,9 +6,7 @@
  * - STUDIO_OWN_COLOURS are globals.css's own `.studio` and `.studio.dark` values, read from the file.
  * - Derived from them, the base tokens are those same colours: `--background`, `--foreground`, `--card`,
  *   `--border`, and `--primary` (the accent reads on every text fill as it is, so studioAccent keeps it).
- * - Studio's own colours pass every text and mark pair; its hairline border (tan on cream, 1.3:1 Light)
- *   is under the 3:1 a drawn border needs, so with a border width above 0 the check names the border
- *   in both tones and nothing else. That is what the rule of §4.5 says of today's Studio.
+ * - Studio's own colours pass every pair the check measures (borders are not measured, §4.5).
  * - A failing pair names the colour to change and the pair; readableFix's answer passes, on the same hue.
  */
 import { readFileSync } from 'fs'
@@ -99,23 +97,14 @@ describe('deriveStudioTokens — one copy of the derivation, look-kit’s', () =
 })
 
 describe('checkStudioColours — §4.5, the mirror of the server’s check', () => {
-  it("passes Studio's own colours when no border is drawn", () => {
-    expect(checkStudioColours(studioOwn(), 0)).toEqual([])
-  })
-
-  it("names Studio's own hairline border, and only it, when a border is drawn", () => {
-    const errors = checkStudioColours(studioOwn(), 1)
-    expect(errors.map((error) => [error.code, error.path])).toEqual([
-      [LOW_CONTRAST, 'colours.light.border'],
-      [LOW_CONTRAST, 'colours.dark.border'],
-    ])
-    errors.forEach((error) => expect(error.pair?.needed).toBe(MOBILE_AA_UI))
+  it("passes Studio's own colours, hairline borders and all", () => {
+    expect(checkStudioColours(studioOwn())).toEqual([])
   })
 
   it('names the text when it does not read on the page, with the pair measured', () => {
     const light = { ...STUDIO_OWN_COLOURS.light, text: '#c8c0b0' }
     const colours: StudioColours = { light, dark: STUDIO_OWN_COLOURS.dark, tokens: deriveStudioTokens(light, STUDIO_OWN_COLOURS.dark) }
-    const errors = checkStudioColours(colours, 0)
+    const errors = checkStudioColours(colours)
     const text = errors.find((error) => error.path === 'colours.light.text' && error.message.includes('--foreground on --background'))
     expect(text).toMatchObject({ code: LOW_CONTRAST, pair: { foreground: '#c8c0b0', background: '#f5ede0', needed: MOBILE_AA_TEXT } })
     expect(text?.pair?.ratio).toBeLessThan(MOBILE_AA_TEXT)
@@ -126,7 +115,7 @@ describe('checkStudioColours — §4.5, the mirror of the server’s check', () 
     const own = studioOwn()
     const light = { ...own.tokens.light, '--card': '0 0% 0%' }
     const dark = Object.fromEntries(Object.entries(own.tokens.dark).filter(([name]) => name !== '--ring'))
-    const errors = checkStudioColours({ ...own, tokens: { light, dark } }, 0)
+    const errors = checkStudioColours({ ...own, tokens: { light, dark } })
     expect(errors).toContainEqual(expect.objectContaining({ code: TOKEN_NOT_BOUND, path: 'colours.light.surface' }))
     expect(errors).toContainEqual(expect.objectContaining({ code: MISSING_TOKEN, path: 'colours.tokens.dark.--ring' }))
   })

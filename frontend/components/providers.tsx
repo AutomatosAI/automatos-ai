@@ -20,6 +20,7 @@ import { ChooseInstallProvider } from './settings/themes/choose-install'
 import { ThemeHostProvider } from './theme-host/theme-host-provider'
 import { ThemeLookRuntime } from './theme-host/theme-look-runtime'
 import { StudioLookPainter } from './theme-host/studio-look-painter'
+import { StudioLookMotion } from './theme-host/studio-look-motion'
 import { BriefOnOpen } from './proactive/brief-on-open'
 import { MenuLoader } from './layout/menu-loader'
 import { isSaaS } from '@/lib/auth-edition'
@@ -150,7 +151,9 @@ export function Providers({ children, initialUiStyle, initialTone, initialTheme 
                   {/* PRD-301 US-204: Studio's own look on <html>, only while the style is exactly Studio;
                       always mounted, renders nothing. */}
                   <StudioLookPainter />
-                  <ThemeLookRuntime onToneChange={setLookTone}>{children}</ThemeLookRuntime>
+                  <ThemeLookRuntime onToneChange={setLookTone}>
+                    <StudioLookMotion>{children}</StudioLookMotion>
+                  </ThemeLookRuntime>
                 </ThemeHostProvider>
                 <GlobalSearch />
               </ChooseInstallProvider>

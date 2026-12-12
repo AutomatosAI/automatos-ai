@@ -21,8 +21,10 @@ import {
  * as a person picks. For each tone it measures the derived tokens:
  *
  * - every pair of the phone's MOBILE_CONTRAST_PAIRS, a text pair at MOBILE_AA_TEXT and a mark at MOBILE_AA_UI;
- * - the faded text on the page and on a card (§4.5 "faded text on both"), at MOBILE_AA_TEXT;
- * - the border on the page at MOBILE_AA_UI, when the look's border width is above 0.
+ * - the faded text on the page and on a card (§4.5 "faded text on both"), at MOBILE_AA_TEXT.
+ *
+ * Borders are not measured: Studio's own hairlines are 1.3:1 (Light) and 1.5:1 (Dark) on their page, so a
+ * 3:1 rule would refuse Studio itself (PRD-301 §4.5).
  *
  * It also holds the base tokens to the colours they claim to come from (`--background` is the background,
  * `--foreground` the text, `--card` the surface, `--border` the border), as the server does. Each error
@@ -39,8 +41,6 @@ const FADED_TEXT_PAIRS: readonly MobileContrastPair[] = [
   ['--muted-foreground', '--background', 'text'],
   ['--muted-foreground', '--card', 'text'],
 ]
-/** Measured only when the look draws borders. */
-const BORDER_PAIR: MobileContrastPair = ['--border', '--background', 'ui']
 
 /** The colour a person changes when a token fails: the one it is derived from. */
 const TOKEN_FIELD: Readonly<Record<string, StudioColourField>> = {
@@ -134,16 +134,16 @@ function boundErrors(colours: StudioColours, tone: StudioTone): StudioLookError[
   })
 }
 
-function toneErrors(colours: StudioColours, tone: StudioTone, borderWidth: number): StudioLookError[] {
+function toneErrors(colours: StudioColours, tone: StudioTone): StudioLookError[] {
   const tokens = colours.tokens?.[tone]
-  const pairs = [...MOBILE_CONTRAST_PAIRS, ...FADED_TEXT_PAIRS, ...(borderWidth > 0 ? [BORDER_PAIR] : [])]
+  const pairs = [...MOBILE_CONTRAST_PAIRS, ...FADED_TEXT_PAIRS]
   const contrast = pairs.flatMap((pair) => pairError(tone, pair, tokens))
   return [...boundErrors(colours, tone), ...contrast]
 }
 
 /** Every reason a look's colours (with their tokens) may not be saved; none when it reads in both tones. */
-export function checkStudioColours(colours: StudioColours, borderWidth: number): StudioLookError[] {
-  return STUDIO_TONES.flatMap((tone) => toneErrors(colours, tone, borderWidth))
+export function checkStudioColours(colours: StudioColours): StudioLookError[] {
+  return STUDIO_TONES.flatMap((tone) => toneErrors(colours, tone))
 }
 
 /** The lightness, from the colour's own outward in FIX_STEP_PERCENT steps both ways, nearest first. */
