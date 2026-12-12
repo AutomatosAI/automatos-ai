@@ -49,6 +49,7 @@ def workspace(new_session):
     [
         ("cli/0.1.0", "cli"),
         ("cli/1.2.3-rc.1_build", "cli"),
+        ("cli/0.2.0+g1a2b3c", "cli"),
         ("cli/" + "a" * 32, "cli"),
         ("mcp/1.0", "mcp"),
         (None, "mcp"),

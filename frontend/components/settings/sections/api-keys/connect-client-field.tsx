@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * PRD-299 US-204 — "Connect an AI client" in the create-key form, for a server key. Its box ticks mcp:connect; once
+ * PRD-299 US-204 / PRD-302 US-302-12 — "Connect an AI client or CLI" in the create-key form, for a server key. Its box ticks mcp:connect; once
  * ticked, the scopes an AI client may be given show by category (read, write and the rest, each a box of its own),
  * with "Read everything" and "Read and write", and under each scope how many actions it opens over MCP, the list on
  * demand (an action that waits for a person says so). Everything shown is the scope route's answer
@@ -115,7 +115,7 @@ function ConnectSwitch({ form, choices }: ChoicesProps) {
 }
 
 /**
- * "Connect an AI client": shown for a server key once the scope route has answered (the server-key scopes above say
+ * "Connect an AI client or CLI": shown for a server key once the scope route has answered (the server-key scopes above say
  * while it is read, or that it failed); its scopes once its box is ticked.
  */
 export function ConnectClientField({ form, scopes }: { form: CreateKeyForm; scopes: KeyScopesRead }) {

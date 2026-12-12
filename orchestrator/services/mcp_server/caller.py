@@ -48,7 +48,7 @@ ACTION_NAME = re.compile(r"[a-z][a-z0-9_]{0,99}")
 CLIENT_HEADER = "X-Automatos-Client"
 DEFAULT_CLIENT_KIND = "mcp"
 _CLIENT_KINDS: Dict[str, str] = {"cli": "cli", "mcp": "mcp"}
-CLIENT_HEADER_PATTERN = re.compile(r"\A(cli|mcp)/[0-9A-Za-z._-]{1,32}\Z")
+CLIENT_HEADER_PATTERN = re.compile(r"\A(cli|mcp)/[0-9A-Za-z._+-]{1,32}\Z")
 
 
 def _canonical_client_kind(kind: Any) -> str:
