@@ -108,12 +108,21 @@ A tool that fails answers a result that says so, not a protocol error, and a ref
 
 `tools/list` answers, in a fixed order that does not change between calls for the same key:
 
-1. the **promoted** actions the key's scopes open, each as a tool of its own;
+1. the actions of a short list that the key's scopes open, each as a tool of its own. The list is twelve
+   actions for the board, the agents, the Playbooks, the documents and the Missions: `platform_board_snapshot`,
+   `platform_get_task`, `platform_create_task`, `platform_list_agents`, `platform_get_agent`,
+   `platform_list_playbooks`, `platform_get_playbook`, `platform_execute_playbook`, `platform_search_documents`,
+   `platform_read_document`, `platform_list_missions` and `platform_get_mission`;
 2. `list_approvals` and `get_approval` for a key with `approvals:read`, and `chat_with_agent` for a key with
    `agents:chat`;
 3. `find_action` (search what the key may call, by what you want done) and `run_action` (run one by name).
 
 Every action the key may call is reachable through `find_action` and `run_action`, whether it is listed or not.
+`run_action` takes the action's name as `find_action` gives it; its schema does not list the names.
+`find_action` answers each match's parameters whole: the schema `?tools=all` lists for that action, with a
+parameter's allowed values and an array's items.
+The route answers at most 40,000 characters. When the matches do not fit, `find_action` leaves out the
+lowest-ranked ones and its note says how many: narrow the query, or ask for fewer with `limit`.
 A category the workspace itself is not shown (Socials while it is off, for example) is neither listed nor found.
 
 **A call that waits for a person.** What deletes, publishes, installs, spends with nobody asking, or sets work
@@ -139,24 +148,24 @@ the sizes of our own lists, measured on 11 Dec 2026 with every category shown to
 
 | Key | List | Tools | Schema bytes | Tokens (estimate) |
 |---|---|---:|---:|---:|
-| The board only (`tasks:read`, `tasks:write`) | default | 7 | 10,366 | 2,600 |
-| The board only (`tasks:read`, `tasks:write`) | `?tools=all` | 11 | 13,880 | 3,500 |
-| Read everything | default | 32 | 25,975 | 6,500 |
-| Read everything | `?tools=all` | 148 | 103,600 | 25,900 |
-| Read and write | default | 63 | 75,846 | 19,000 |
-| Read and write | `?tools=all` | 271 | 247,451 | 61,900 |
+| The board only (`tasks:read`, `tasks:write`) | default | 5 | 4,719 | 1,200 |
+| The board only (`tasks:read`, `tasks:write`) | `?tools=all` | 11 | 13,842 | 3,500 |
+| Read everything | default | 14 | 10,656 | 2,700 |
+| Read everything | `?tools=all` | 148 | 99,582 | 24,900 |
+| Read and write | default | 17 | 15,429 | 3,900 |
+| Read and write | `?tools=all` | 271 | 239,980 | 60,000 |
 
 - **How it is measured.** Each tool as the function schema a model is given (its name, description and
   parameters), the list as compact JSON, its bytes divided by four. No tokenizer is run: it is an estimate for
   comparing one list with another, and a model's own count differs. To measure again, or to measure the scopes
   you plan to give a key: `cd orchestrator && python -m scripts.mcp_tool_list_size [scope ...]`.
-- **What it means.** The default list of a key with a few scopes is small. The default list of a key that holds
-  everything is not: it is larger than the wide list of another server that
+- **What it means.** The default list stays small whatever the key holds, because it is a fixed short list and
+  not every action the key may call. Before 11 Dec 2026 it was every action marked as promoted, and a key that
+  held everything was listed 63 tools, about 19,000 tokens: wider than the wide list of another server that
   [PRD-295](../PRDS/PRD-295-IN-BOUNDARY-CONNECTORS-AND-SANDBOX-BRIDGE.md) measured at about 13,000 tokens.
-  `run_action` names every action the key may call, which is about 2,000 of those tokens for a key that may call
-  all 266.
-- **What to do with it.** Give a key the scopes its client needs and no more. Keep the default list unless the
-  client cannot use `find_action`: for a key with many scopes, `?tools=all` is three to four times the size.
+- **What to do with it.** Keep the default list unless the client cannot use `find_action`: for a key with many
+  scopes, `?tools=all` is about fifteen times the size. Give a key the scopes its client needs and no more: that
+  is what bounds what the key may do, whatever is listed.
 
 ## 7. When it does not work
 

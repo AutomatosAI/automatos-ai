@@ -9,7 +9,8 @@ holds a share at most (``services/session_tool_slots.py``), then, on the key's t
   its gate refuses on the resolved action what the key's scopes do not open
   (``SERVER_KEY_REFUSAL``), and every other rule of the executor holds. There is no second path;
 - ``find_action`` runs ``platform_find_tools``' own search over what the key's scopes open
-  (``handlers_capabilities.find_among``), never ``platform_find_tools`` itself;
+  (``handlers_capabilities.find_among``), never ``platform_find_tools`` itself, and answers each match's
+  parameters whole (``_for_the_key``), in an answer the route can write whole (``_fitted``);
 - one of the route's scoped tools (``route_tools``, PRD-299 Wave 2) runs its own function, and only for
   a key whose scopes hold the tool's scope: any other key is refused in the executor's words.
 
@@ -37,12 +38,13 @@ runs as a read.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator
+from typing import Any, Dict, Iterator, List
 
 from services.mcp_server.caller import KeyCaller, KeyTool
-from services.mcp_server.catalogue import FIND_ACTION, READ_LEVEL, RUN_ACTION
+from services.mcp_server.catalogue import FIND_ACTION, READ_LEVEL, RUN_ACTION, action_tool
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +53,11 @@ NO_AGENT = 0
 TRACE = "mcp:{principal}:{name}"
 KEY_CALL_SOURCE = "server_key"  # tool_execution_logs.telemetry_source of a key's call
 WAITING_ON_A_PERSON = "waiting_on_a_person"  # the answer of a call whose approval was raised (approvals.py)
-FIND_NOTE = "Call a match as its own tool, or with run_action and its name. Nothing relevant? Rephrase the query."
+FIND_NOTE = "Run a match with run_action and its name. Nothing relevant? Rephrase the query."
+FIND_LEFT_OUT = "{left} more matched and did not fit this answer: narrow the query, or ask for fewer."
+# The route cuts a text past services/session_tools.MAX_TOOL_RESULT_CHARS wherever that falls. find_action's
+# answer keeps this many characters under it, for what the route's own rendering may add.
+FIND_ANSWER_ROOM = 2_000
 
 
 @contextmanager
@@ -183,16 +189,46 @@ def _log_context(caller: KeyCaller, action: str) -> Dict[str, str]:
 
 async def _find(arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
     """find_action: the catalogue search over what the key's scopes open, less the categories its
-    workspace is not shown, its rows told to call run_action, not the agents' dispatcher."""
+    workspace is not shown, each row as a key is answered it (``_for_the_key``)."""
     from core.security.server_key_scopes import allowed_actions
     from modules.tools.discovery.handlers_capabilities import find_among
 
     found = await find_among(arguments, allowed_actions(caller.scopes), caller.hidden)
     if not found.get("success"):
         return found
-    matches = [{**row, "call_with": f"{RUN_ACTION}(action='{row['action']}', params={{...}})"}
-               for row in found.get("matches") or []]
-    return {**found, "matches": matches, "note": FIND_NOTE}
+    return _fitted(found, [_for_the_key(row) for row in found.get("matches") or []])
+
+
+def _fitted(found: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """find_action's answer with as many of ``rows`` as the route can write whole. A text past the route's
+    bound is cut wherever that falls, which leaves JSON no client can read. The rows are ranked, so the
+    last ones are left out and the note says how many; the first is always answered."""
+    from services.session_tools import MAX_TOOL_RESULT_CHARS
+
+    for kept in range(len(rows), 1, -1):
+        answer = _answer(found, rows, kept)
+        if len(json.dumps(answer, indent=2, default=str)) <= MAX_TOOL_RESULT_CHARS - FIND_ANSWER_ROOM:
+            return answer
+    return _answer(found, rows, min(len(rows), 1))
+
+
+def _answer(found: Dict[str, Any], rows: List[Dict[str, Any]], kept: int) -> Dict[str, Any]:
+    """The search's answer with the first ``kept`` of ``rows``, and how many more matched in its note."""
+    left = len(rows) - kept
+    note = f"{FIND_NOTE} {FIND_LEFT_OUT.format(left=left)}" if left else FIND_NOTE
+    return {**found, "matches": rows[:kept], "note": note}
+
+
+def _for_the_key(row: Dict[str, Any]) -> Dict[str, Any]:
+    """One match as a key is answered it: told to call run_action, not the agents' dispatcher, and its
+    parameters the schema ``?tools=all`` lists for the action. The search's own rows hold a short form
+    (each parameter's type and description). Most of what a key may call is not in its tool list, so this
+    answer is where its client reads a parameter's allowed values, an array's items and an object's fields."""
+    from modules.tools.discovery.action_registry import get_action_registry
+
+    action = get_action_registry().get(row["action"])
+    whole = {"params": action_tool(action)["inputSchema"]} if action is not None and "params" in row else {}
+    return {**row, **whole, "call_with": f"{RUN_ACTION}(action='{row['action']}', params={{...}})"}
 
 
 __all__ = ["KEY_CALL_SOURCE", "NO_AGENT", "PLATFORM_DISPATCHER", "on_the_keys_turn", "resume_for_key", "run_tool"]

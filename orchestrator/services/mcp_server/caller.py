@@ -26,8 +26,8 @@ from uuid import UUID
 from services.mcp_server.catalogue import FIND_ACTION, ROUTE_TOOLS, RUN_ACTION, tools_for
 
 KEY_INSTRUCTIONS = (
-    "Automatos, for the workspace this server key belongs to. The tools are what the key's scopes "
-    "open: find_action searches them, and run_action runs one by name."
+    "Automatos, for the workspace this server key belongs to. The tool list holds a few common actions; "
+    "the key may call many more: find_action searches all of them, and run_action runs one by name."
 )
 UNKNOWN_TOOL = "There is no tool by that name on this server."
 ARGUMENTS_NOT_AN_OBJECT = "A tool's arguments must be an object."
