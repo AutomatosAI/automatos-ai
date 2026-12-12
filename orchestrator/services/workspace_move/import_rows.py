@@ -81,6 +81,7 @@ _ALLOWED_MERGE_KEYS: Mapping[str, Tuple[Tuple[str, ...], ...]] = {
     "agent_app_assignments": (("agent_id", "app_name"),),
     "agent_asks": (("message_id",),),
     "agent_tool_assignments": (("agent_id", "tool_id"),),
+    "agent_tool_assignments_v2": (("agent_id", "adapter_tool_id"),),
     "agents": (("workspace_id", "slug"),),
     "content_provenance": (("workspace_id", "sha256"),),
     "end_users": (("workspace_id", "end_user_id"),),
@@ -91,6 +92,7 @@ _ALLOWED_MERGE_KEYS: Mapping[str, Tuple[Tuple[str, ...], ...]] = {
     "personas": (("slug",),),
     "pinned_documents": (("chat_id", "document_id"),),
     "proactive_calibrations": (("workspace_id", "user_id"),),
+    "skills": (("workspace_id", "name"),),
     "social_posts": (("campaign_id", "slot_key"),),
     "teams": (("workspace_id", "normalized_name"),),
 }
@@ -110,6 +112,7 @@ class StateSnapshot:
     target_auto_agent_id: Optional[int]
     dropped_len: int
     deferred_cross_len: int
+    board_initial_last_seq: Optional[int]
 
 
 @dataclass
@@ -126,6 +129,7 @@ class ImportState:
     live_cache: Dict[Tuple[str, str], bool] = field(default_factory=dict)
     source_auto_agent_id: Optional[str] = None
     target_auto_agent_id: Optional[int] = None
+    board_initial_last_seq: Optional[int] = None
 
     def snapshot(self) -> StateSnapshot:
         return StateSnapshot(
@@ -134,6 +138,7 @@ class ImportState:
             target_auto_agent_id=self.target_auto_agent_id,
             dropped_len=len(self.dropped_references),
             deferred_cross_len=len(self.deferred_cross_refs),
+            board_initial_last_seq=self.board_initial_last_seq,
         )
 
     def restore(self, snap: StateSnapshot) -> None:
@@ -142,6 +147,7 @@ class ImportState:
         self.target_auto_agent_id = snap.target_auto_agent_id
         del self.dropped_references[snap.dropped_len:]
         del self.deferred_cross_refs[snap.deferred_cross_len:]
+        self.board_initial_last_seq = snap.board_initial_last_seq
         self.live_cache.clear()
 
     def lookup(self, table: str, old_id: Any, *, allow_ref: bool = False) -> Optional[str]:
@@ -341,11 +347,29 @@ def _disambiguate_workspace_uniques(db: Session, meta: TableMeta, values: Dict[s
             values["name"] = f"{str(values['name'])[:180]}-{tag}"
 
 
-def _allocate_board_ticket_seq(db: Session, workspace_id: UUID, preferred_seq: Any = None) -> int:
-    """Keep ``preferred_seq`` when free on target (preserving ticket numbers on fresh installs);
-    renumber to ``max + 1`` on collision, and advance ``workspace_ticket_counters`` monotonically."""
+def _board_seq_baseline(db: Session, state: ImportState) -> int:
+    """Record target's pre-import ticket high-water mark so deleted numbers are never reused."""
+    if state.board_initial_last_seq is None:
+        max_task_seq = db.execute(
+            text("SELECT COALESCE(MAX(workspace_seq), 0) FROM board_tasks WHERE workspace_id = :ws"),
+            {"ws": state.target_workspace_id},
+        ).scalar() or 0
+        counter_seq = db.execute(
+            text("SELECT last_seq FROM workspace_ticket_counters WHERE workspace_id = :ws"),
+            {"ws": state.target_workspace_id},
+        ).scalar() or 0
+        state.board_initial_last_seq = max(int(max_task_seq), int(counter_seq))
+    return state.board_initial_last_seq
+
+
+def _allocate_board_ticket_seq(db: Session, state: ImportState, preferred_seq: Any = None) -> int:
+    """Keep ``preferred_seq`` only when strictly above target's pre-import high-water mark and free
+    (preserving #1, #3, #7 on fresh targets while never reusing deleted ticket numbers); renumber to
+    ``max + 1`` otherwise and advance ``workspace_ticket_counters`` monotonically."""
+    workspace_id = state.target_workspace_id
+    baseline = _board_seq_baseline(db, state)
     chosen: Optional[int] = None
-    if isinstance(preferred_seq, int) and not isinstance(preferred_seq, bool) and preferred_seq > 0:
+    if isinstance(preferred_seq, int) and not isinstance(preferred_seq, bool) and preferred_seq > baseline:
         taken = db.execute(
             text("SELECT 1 FROM board_tasks WHERE workspace_id = :ws AND workspace_seq = :seq LIMIT 1"),
             {"ws": workspace_id, "seq": preferred_seq},
@@ -670,7 +694,7 @@ def _upsert_single_pk_row(
     _disambiguate_workspace_uniques(db, meta, prepared, state)
     if meta.name == "board_tasks" and "workspace_seq" in meta.columns:
         prepared["workspace_seq"] = _allocate_board_ticket_seq(
-            db, state.target_workspace_id, preferred_seq=prepared.get("workspace_seq"),
+            db, state, preferred_seq=prepared.get("workspace_seq"),
         )
     _assign_new_pk(db, meta, pk_col, pk_meta, prepared, state)
     new_pk = _exec_insert_returning_pk(db, meta, pk_col, prepared)

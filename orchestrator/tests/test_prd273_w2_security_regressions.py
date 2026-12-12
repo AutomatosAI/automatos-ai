@@ -488,8 +488,9 @@ def test_duplicate_files_index_and_oversized_workspace_json_are_refused(db_sessi
 
 
 def test_allowed_merge_keys_match_target_schema_and_cover_every_unique_set(db_session):
-    """PR #1902 Re-review #1: every column in _ALLOWED_MERGE_KEYS exists on target, and every unique
-    set on every single-PK moved table is explicitly merged, disambiguated, or excluded."""
+    """PR #1902 Re-review #1 & Round 3 #1: every column in _ALLOWED_MERGE_KEYS exists on target
+    (or is a documented migration-only table), and every unique set on every single-PK moved table
+    (plus known migration-only unique constraints) is explicitly merged, disambiguated, or excluded."""
     from services.workspace_move.import_rows import _ALLOWED_MERGE_KEYS
     from services.workspace_move.import_schema import read_target_schema
     from services.workspace_move.table_map import TABLE_RULES
@@ -498,31 +499,55 @@ def test_allowed_merge_keys_match_target_schema_and_cover_every_unique_set(db_se
     deliberately_not_merged = {
         ("agents", ("public_id",)),                  # disambiguated by uuid4
         ("blog_posts", ("workspace_id", "slug")),    # disambiguated on insert, kept on update
-        ("board_tasks", ("workspace_id", "workspace_seq")),  # preserved when free, renumbered on collision
+        ("board_tasks", ("workspace_id", "workspace_seq")),  # preserved when > baseline & free, renumbered otherwise
         ("document_templates", ("workspace_id", "name", "version")),  # disambiguated on insert, kept on update
         ("workflow_recipes", ("template_id",)),      # disambiguated on insert, kept on update
     }
+    # Migration-only tables/constraints absent from ORM create_all() in CI but present on init_fresh_db/prod.
+    migration_only_tables = {
+        "agent_reports",
+        "agent_scheduled_tasks",
+        "agent_tool_assignments_v2",
+        "entity_relationships",
+        "kb_entities",
+        "workspace_graphs",
+    }
+    migration_only_unique_sets = {
+        "skills": {("workspace_id", "name")},
+        "agent_tool_assignments_v2": {("agent_id", "adapter_tool_id")},
+    }
 
-    # 1. Every entry in _ALLOWED_MERGE_KEYS must refer to real columns on target.
+    # 1. Every entry in _ALLOWED_MERGE_KEYS must refer to real columns on target (or a known migration-only table).
     for tbl, key_sets in _ALLOWED_MERGE_KEYS.items():
         meta = schema.get(tbl)
-        assert meta is not None, f"_ALLOWED_MERGE_KEYS names unknown table {tbl}"
+        if meta is None:
+            assert tbl in migration_only_tables, f"_ALLOWED_MERGE_KEYS names unknown table {tbl}"
+            continue
         for cols in key_sets:
             missing = [c for c in cols if c not in meta.columns]
             assert not missing, f"_ALLOWED_MERGE_KEYS[{tbl!r}] has missing columns: {missing}"
 
-    # 2. Every unique set on every single-PK moved table must be accounted for.
+    # 2. Every unique set on every single-PK moved table must be accounted for (no silent skips for unknown tables).
     for tbl, rule in TABLE_RULES.items():
         if not rule.moved:
             continue
         meta = schema.get(tbl)
-        if meta is None or len(meta.pk_cols) != 1:
+        if meta is None:
+            assert tbl in migration_only_tables, f"Moved table {tbl!r} missing from test schema and not in migration_only_tables"
+            continue
+        if len(meta.pk_cols) != 1:
             continue
         allowed = set(_ALLOWED_MERGE_KEYS.get(tbl, ()))
         for uniq in meta.unique_sets:
             assert uniq in allowed or (tbl, uniq) in deliberately_not_merged, (
                 f"Moved table {tbl!r} unique set {uniq} is neither in _ALLOWED_MERGE_KEYS nor deliberately excluded"
             )
+
+    # 3. Known migration-only unique constraints must also be explicitly covered.
+    for tbl, uniq_sets in migration_only_unique_sets.items():
+        allowed = set(_ALLOWED_MERGE_KEYS.get(tbl, ()))
+        for uniq in uniq_sets:
+            assert uniq in allowed, f"Migration-only unique set {tbl!r}.{uniq} missing from _ALLOWED_MERGE_KEYS"
 
 
 def test_colliding_agent_apps_memory_profiles_end_users_and_reimport_renamed_slugs(db_session, monkeypatch):
@@ -654,3 +679,77 @@ def test_scheduled_playbook_watch_kb_types_refused_and_fresh_board_seq_preserved
         with pytest.raises(ImportValidationError) as exc:
             validate_archive(zf, db_session, require_passphrase=False)
     assert exc.value.code == "unknown_table"
+
+
+def test_colliding_skills_with_unique_constraint_deleted_ticket_seq_and_failed_deferred_ref(db_session, monkeypatch):
+    """PR #1902 Round 3: colliding workspace skills merge under uq_skills_workspace_id_name,
+    deleted target ticket numbers are never reused, and failed deferred patches record dropped_references."""
+    from services.workspace_move import importer as importer_mod
+
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+
+    # Simulate production migration uq_skills_workspace_id_name inside this test transaction.
+    db_session.execute(
+        text("CREATE UNIQUE INDEX IF NOT EXISTS uq_test_skills_ws_name ON skills (workspace_id, name) WHERE workspace_id IS NOT NULL")
+    )
+    for ws, desc in ((src_ws, "Source skill"), (tgt_ws, "Target skill")):
+        ag = Agent(name="Writer", slug="writer", agent_type="custom", workspace_id=ws)
+        db_session.add(ag)
+        db_session.flush()
+        sk_id = db_session.execute(
+            text("INSERT INTO skills (workspace_id, name, description, skill_type, category, is_active, created_at, updated_at) "
+                 "VALUES (:ws, 'research', :d, 'custom', 'custom', true, now(), now()) RETURNING id"),
+            {"ws": str(ws), "d": desc},
+        ).scalar()
+        db_session.execute(text("INSERT INTO agent_skills (agent_id, skill_id) VALUES (:a, :s)"), {"a": ag.id, "s": sk_id})
+
+    # Target had #1, #2, #3 with #2 deleted (last_seq=3); source has #2.
+    db_session.execute(text("INSERT INTO board_tasks (workspace_id, workspace_seq, title) VALUES (:ws, 1, 'T1'), (:ws, 3, 'T3')"),
+                       {"ws": str(tgt_ws)})
+    db_session.execute(text("INSERT INTO workspace_ticket_counters (workspace_id, last_seq) VALUES (:ws, 3)"),
+                       {"ws": str(tgt_ws)})
+    db_session.execute(text("INSERT INTO board_tasks (workspace_id, workspace_seq, title) VALUES (:ws, 2, 'Src #2')"),
+                       {"ws": str(src_ws)})
+    db_session.flush()
+
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    monkeypatch.setattr(storage, "configured", lambda: False)
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, categories=CATEGORIES, exported_by=f"user:{u1}")
+
+    out = import_workspace_file(db_session, tgt_ws, io.BytesIO(buf.getvalue()), importer_user_id=u2, use_savepoints=True, run_reindex=False)
+    assert out.all_succeeded, out.categories
+    skill_rows = db_session.execute(
+        text("SELECT name, description FROM skills WHERE workspace_id = :ws AND name = 'research'"), {"ws": str(tgt_ws)},
+    ).fetchall()
+    assert len(skill_rows) == 1 and skill_rows[0][1] == "Source skill"
+    imported_seq = db_session.execute(
+        text("SELECT workspace_seq FROM board_tasks WHERE workspace_id = :ws AND title = 'Src #2'"), {"ws": str(tgt_ws)},
+    ).scalar()
+    assert imported_seq == 4  # never reuses deleted #2 when baseline last_seq == 3
+
+    # Verify failed deferred cross-ref patch surfaces in outcome.dropped_references instead of disappearing.
+    real_apply = importer_mod.apply_deferred_cross_refs
+    def boom(db, schema, state):
+        state.deferred_cross_refs.append(("proactive_calibrations", str(uuid.uuid4()), "chat_id", "chats", str(uuid.uuid4())))
+        raise RuntimeError("simulated deferred patch failure")
+
+    monkeypatch.setattr(importer_mod, "apply_deferred_cross_refs", boom)
+    # Seed a dummy deferred ref by running a fresh import with a monkeypatched hook that injects + raises.
+    out2 = import_workspace_file(db_session, tgt_ws, io.BytesIO(buf.getvalue()), importer_user_id=u2, use_savepoints=True, run_reindex=False)
+    monkeypatch.setattr(importer_mod, "apply_deferred_cross_refs", real_apply)
+    assert out2.all_succeeded  # committed categories still succeed
+    # Explicitly invoke _execute_categories with a pending deferred ref to prove failure visibility.
+    from services.workspace_move.import_rows import ImportState
+    st = ImportState(target_workspace_id=tgt_ws, source_workspace_id=src_ws, importer_user_id=u2)
+    st.deferred_cross_refs.append(("proactive_calibrations", "row-1", "chat_id", "chats", "src-chat-1"))
+    monkeypatch.setattr(importer_mod, "apply_deferred_cross_refs", boom)
+    try:
+        importer_mod._execute_categories(
+            db_session, None, None, None, st, importer_mod.ImportOutcome(source={}), (),
+            part_cap=1024, use_savepoints=True, on_category=None, before_category=None,
+        )
+    finally:
+        monkeypatch.setattr(importer_mod, "apply_deferred_cross_refs", real_apply)
+    assert any(r["table"] == "proactive_calibrations" and r["column"] == "chat_id" for r in st.dropped_references)

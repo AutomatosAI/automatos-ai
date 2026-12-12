@@ -244,6 +244,9 @@ def _execute_categories(
                 apply_deferred_cross_refs(db, schema, state)
         except Exception:  # noqa: BLE001 — cross-category patch must never fail already-committed categories
             logger.exception("[workspace-move] deferred cross-category patch failed for ws=%s", state.target_workspace_id)
+            for table_name, _pk, col_name, ref_tbl, old_val in state.deferred_cross_refs:
+                state.drop_ref(table_name, col_name, ref_tbl, old_val)
+            state.deferred_cross_refs.clear()
 
 
 def import_workspace_file(
