@@ -73,7 +73,11 @@ export interface StudioLook {
   readonly schema: typeof STUDIO_LOOK_SCHEMA
   /** The preset it started from. */
   readonly preset: string
-  readonly colours: StudioColours
+  /**
+   * null = Studio's own colours: nothing is painted and globals.css stays exactly as it is (the *Studio*
+   * preset). Editing a colour from there starts from STUDIO_OWN_COLOURS (lib/studio-look/tokens.ts).
+   */
+  readonly colours: StudioColours | null
   readonly fonts: StudioFonts
   readonly shape: StudioShape
   readonly density: Density
@@ -85,7 +89,7 @@ export interface StudioLook {
  * colour owns all ten, with their tokens); `fonts` and `shape` are field by field.
  */
 export interface StudioLookFields {
-  readonly colours?: StudioColours
+  readonly colours?: StudioColours | null
   readonly fonts?: Partial<StudioFonts>
   readonly shape?: Partial<StudioShape>
   readonly density?: Density
@@ -107,8 +111,8 @@ export interface StudioPreset {
   readonly name: string
   /** One line on its character. */
   readonly sub: string
-  /** Its tokens are derived by the browser when it is used (the file holds the colours only). */
-  readonly look: Omit<StudioLook, 'colours'> & { readonly colours: Omit<StudioColours, 'tokens'> }
+  /** Its tokens are derived by the browser when it is used (the file holds the colours only); null for *Studio*. */
+  readonly look: Omit<StudioLook, 'colours'> & { readonly colours: Omit<StudioColours, 'tokens'> | null }
 }
 
 export interface StudioFont {
@@ -131,7 +135,7 @@ export interface ResolvedStudioLook {
   readonly look: StudioLook | null
   /** Per group, which layer it came from. */
   readonly sources: Readonly<Record<'colours' | 'fonts' | 'shape' | 'density' | 'motion', StudioLookSource>>
-  /** Studio's own (globals.css) when colours come from 'studio'; the phone paints its own Studio then. */
+  /** null when the resolved colours are Studio's own (globals.css paints them; the phone paints its own Studio). */
   readonly tokens: Readonly<Record<StudioTone, StudioTokenMap>> | null
 }
 

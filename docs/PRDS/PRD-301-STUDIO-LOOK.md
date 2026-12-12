@@ -125,7 +125,7 @@ Presets are core's contract data (`orchestrator/services/themes/data/studio_pres
 
 | Preset | Character |
 |---|---|
-| **Studio** | Today's Studio: cream paper and ink, Newsreader headings, 8 px corners, hairline borders. The default. |
+| **Studio** | Today's Studio: cream paper and ink, Newsreader headings, 8 px corners, hairline borders. The default. Its colours are `null` (Studio's own, painted by `globals.css` as today); changing one starts from Studio's base colours and derives from there. |
 | **Plain** | White and near-black, one blue accent, Geist throughout, 6 px corners, no shadows. |
 | **Soft** | Low-contrast grounds, pastel accent, rounded body type, 16 px corners, soft raised surfaces. |
 | **Sharp** | High contrast, square corners, 2 px borders, hard offset shadows. |
@@ -247,7 +247,7 @@ The core work of all four waves is one branch and one pull request, a commit per
 ### Wave 1 — The look as data (backend and the shared check)
 
 - **US-101** `automatos-studio-look/v1`: the validator in Python (`orchestrator/services/themes/studio_look.py`) and TypeScript (`frontend/lib/look-kit/studio-look-schema.ts`), one case file, a parity test.
-- **US-102** The server's check of a look's tokens (§4.5), and the TypeScript derivation and check the editor runs. A test pins *Studio*'s derived tokens to today's `globals.css` values.
+- **US-102** The server's check of a look's tokens (§4.5), and the TypeScript derivation and check the editor runs. *Studio*'s colours are `null`, Studio's own: nothing is painted, so `globals.css` is untouched. A test holds that.
 - **US-103** Presets and the font list as data files. Every preset passes US-102.
 - **US-104** Storage: the migration (two columns; the two head pins moved), the reserved `automatos/studio` id, the publish refusal.
 - **US-105** The four routes, with the layering of §4.3, the locks, the 422s and the audit line. Tests for tenant isolation, a viewer's refused workspace write, a lock ignoring a person's fields without deleting them, and the resolved check.
@@ -315,7 +315,7 @@ AGENTS.md asks for an issue first on:
 
 ## 8. How we will know it worked
 
-- With no look set, the resolved tokens equal today's `globals.css` values (US-102's test), and the pages in US-205 look as they do today.
+- With no look set, or on the *Studio* preset, no colour token is painted (US-102's test), and the pages in US-205 look as they do today.
 - A manager sets a workspace look. A member signed in on another browser and on Go sees it on the next load, with no flash on the web.
 - A member's change shows only to them. A manager's lock on Colours makes it disappear for them, and lifting the lock brings it back.
 - No preset and no saved look fails the AA check, and the server refuses a crafted failing body.
