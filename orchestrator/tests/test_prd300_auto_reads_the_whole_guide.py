@@ -171,6 +171,19 @@ def test_an_unknown_part_and_a_bad_offset_are_refused_with_a_sentence(switched_o
     assert _read(part="chart") == {"success": False, "error": dashboard_reads.UNKNOWN_PART}
     assert _read(part="rules", offset=-1) == {"success": False, "error": BAD_OFFSET}
     assert _read(offset="first") == {"success": False, "error": BAD_OFFSET}
+    assert _read(offset="\u00b2") == {"success": False, "error": BAD_OFFSET}   # a digit to isdigit, never a number
+
+
+def test_a_window_that_fits_only_whole_is_shown_whole(monkeypatch):
+    """Shown whole an answer carries no paging; one item fewer carries it. When only the whole one fits, every item
+    is shown, never the first as a stand-in."""
+    from modules.tools.discovery import fitted_answers
+
+    window = fitted_answers.Window(["a", "b"], 0, 2)
+    monkeypatch.setattr(fitted_answers, "fits", lambda answer: fitted_answers.PAGE_KEY not in answer)
+    answer = fitted_answers.fitted_page(lambda items, paging: {"items": items, **paging}, window, "{next_offset}",
+                                        lambda item: "too long")
+    assert answer == {"items": ["a", "b"]}
 
 
 # ── the list and one dashboard, page by page ──────────────────────────────────

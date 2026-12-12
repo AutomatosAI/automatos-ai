@@ -61,7 +61,7 @@ def offset_of(params: Mapping[str, Any]) -> Optional[int]:
         return 0
     if isinstance(value, bool):
         return None
-    if isinstance(value, str) and value.strip().isdigit():
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdecimal():   # never "²" or "٣"
         return int(value.strip())
     return value if isinstance(value, int) and value >= 0 else None
 
@@ -88,7 +88,10 @@ def fitted_page(build: Build, window: Window, read_on: str,
                 too_long: Callable[[Any], Any]) -> Answer:
     """The answer ``build(items shown, paging)`` with the most whole items of ``window`` that fit (module
     docstring). ``read_on`` is a sentence with ``{next_offset}``; ``too_long(item)`` is the stand-in of an item that
-    does not fit alone."""
+    does not fit alone. Every item at once is tried first: shown whole it carries no paging, so it can fit where one
+    item fewer, which carries it, does not."""
+    if fits(_answer(build, window, len(window.items), read_on)):
+        return _answer(build, window, len(window.items), read_on)
     low, high = 0, len(window.items)
     while low < high:   # the most items whose whole answer fits
         middle = (low + high + 1) // 2
