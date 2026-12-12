@@ -30,6 +30,9 @@ export const fakePaint = {
   studioLookAttributes: (look: StudioLook) => ({ 'data-look-motion': look.motion }),
 }
 
+/** lib/studio-look/fonts.ts stood in: the web's own families, which the fake paint does not read. */
+export const fakeWebFonts = { STUDIO_WEB_FONTS: [] }
+
 /** The server: answers the read with `state`, and each write with it too (or with the failure given). */
 export function serveLook(api: FakeLookApi, state: StudioLookState, refusal?: Error): void {
   api.getStudioLook.mockResolvedValue(state)

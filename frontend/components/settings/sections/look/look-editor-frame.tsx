@@ -4,7 +4,7 @@
  * PRD-301 §4.7 (US-302 to US-304) — the look editor on the section frame, shared by You › Look and Workspace look:
  * the read (GET /api/themes/studio-look), the loading shape and a failed read with Retry (then no form, so a failed
  * read is never saved over a real look), the draft as the section's one Save part, the main column (the head, the
- * presets, the four group cards with Open all and Close all) and the side column (the live preview, and how the
+ * presets, in You › Look the person's saved looks, the four group cards with Open all and Close all) and the side column (the live preview, and how the
  * layers work with the way to the other section).
  *
  * The editor's state is held above the frame, so the main column and the preview in the side column read one
@@ -32,6 +32,7 @@ import { LookEditorProvider } from './look-editor'
 import { LookHead } from './look-head'
 import { LookPreview } from './look-preview'
 import { PresetsRow } from './presets-row'
+import { SavedLooksRow } from './saved-looks-row'
 import { ShapeCard } from './shape-card'
 import { LOOK_AREAS, useLookDraftPart, useLookEditorState } from './use-look-draft'
 import type { LookEditorState } from './use-look-draft'
@@ -54,6 +55,7 @@ function LookMain({ editorState }: { readonly editorState: LookEditorState }) {
     <div className="flex flex-col gap-4" data-testid={`look-editor-${editorState.editor.layer}`}>
       <LookHead />
       <PresetsRow />
+      {editorState.editor.layer === 'mine' && <SavedLooksRow />}
       <OpenCloseAll cards={cards} />
       <ColoursCard opening={cards.bind('colours')} />
       <FontsCard opening={cards.bind('fonts')} />

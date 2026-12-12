@@ -38,7 +38,8 @@ function Swatches({ colours }: { readonly colours: StudioToneColours }) {
   )
 }
 
-function Sample({ look, fonts }: { readonly look: StudioLook; readonly fonts: readonly StudioFont[] }) {
+/** A look in small: its Light colours, its corner and its heading type (the presets and the saved looks). */
+export function Sample({ look, fonts }: { readonly look: StudioLook; readonly fonts: readonly StudioFont[] }) {
   const colours = shownColours(look.colours)[SAMPLE_TONE]
   const family = fonts.find((font) => font.id === look.fonts.heading)?.family
   const corner: CSSProperties = {

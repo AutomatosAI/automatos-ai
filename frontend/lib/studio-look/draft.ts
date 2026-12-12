@@ -10,6 +10,7 @@
  * Every update returns a new draft; nothing is changed in place.
  */
 import { checkStudioColours } from './check'
+import { LOCKABLE_GROUPS } from './contract'
 import { coloursWithTokens, withColour, withOtherToneFrom } from './draft-colours'
 import { personalFields, sameLook, withFields } from './draft-compare'
 import type {
@@ -89,6 +90,19 @@ export function applyPreset(draft: LookDraft, preset: StudioPreset): LookDraft {
   return { ...draft, look: keepLocked(draft, presetLook(preset)) }
 }
 
+/**
+ * A saved look applied in You › Look: it replaces the draft in every group the workspace has not locked, and the
+ * save then stores it as the person's fields, diffed against the workspace look like any edit.
+ */
+export function applyLook(draft: LookDraft, look: StudioLook): LookDraft {
+  return { ...draft, look: keepLocked(draft, look) }
+}
+
+/** The groups the workspace locked, which a preset or a saved look leaves as they are in You › Look. */
+export function lockedGroups(draft: LookDraft): readonly LockableGroup[] {
+  return draft.layer === 'mine' ? LOCKABLE_GROUPS.filter((group) => draft.locks[group]) : []
+}
+
 /** The *Workspace look* card, and Reset, in You › Look: no fields of the person's, so the look under theirs. */
 export function resetMine(draft: LookDraft, base: StudioLook): LookDraft {
   return { ...draft, look: keepLocked(draft, base) }
@@ -161,7 +175,7 @@ export function isEdited(look: StudioLook, presets: readonly StudioPreset[]): bo
 
 /** The check's errors for the look's colours (§4.5); none while the colours are Studio's own (null). */
 export function lookErrors(look: StudioLook): readonly StudioLookError[] {
-  return look.colours === null ? [] : checkStudioColours(look.colours, look.shape.borderWidth)
+  return look.colours === null ? [] : checkStudioColours(look.colours)
 }
 
 /** PUT /api/themes/studio-look/mine: the person's fields (D14) and their saved looks, unchanged. */

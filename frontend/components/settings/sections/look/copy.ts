@@ -11,6 +11,7 @@ import type {
   StudioColourField,
   StudioTone,
 } from '@/lib/studio-look/contract'
+import { joinWords } from '@/components/shared/page/page-copy'
 import type { LookGroup } from '@/lib/studio-look/draft-compare'
 
 // The head
@@ -169,3 +170,47 @@ export const THEME_LOOKS_LINE =
   'The theme you use now has looks of its own. This look paints Studio, and applies while you use Studio.'
 export const THEME_LOOKS_LINK = 'Make it yours'
 export const FAILED_DETAIL = 'Studio keeps the look it has now.'
+
+// Saved looks (You › Look only)
+export const SAVE_AS = 'Save as…'
+export const SAVE_AS_TITLE = 'Save this look'
+export const SAVE_AS_LINE = 'Keeps the look as you see it now, every group, under a name. Your look itself does not change.'
+export const SAVE_AS_CONFIRM = 'Save look'
+export const NAME_LABEL = 'Name'
+export function nameCount(length: number, max: number): string {
+  return `${length} of ${max}`
+}
+export const NAME_HELP = 'Up to 40 characters of plain text.'
+export const CANCEL = 'Cancel'
+export function savedFull(max: number): string {
+  return `You have ${max} saved looks, the most there can be. Delete one to save another.`
+}
+export const SAVED_TITLE = 'Your saved looks'
+export const SAVED_LINE = 'Apply one to make it your look, then Save. Renaming and deleting take effect at once.'
+export const SAVED_EMPTY = 'No saved looks yet. Use Save as… to keep the look you see under a name.'
+export const APPLY = 'Apply'
+export const RENAME = 'Rename'
+export const DELETE = 'Delete'
+export function applyLabel(name: string): string {
+  return `Apply ${name}`
+}
+export function renameLabel(name: string): string {
+  return `Rename ${name}`
+}
+export function deleteLabel(name: string): string {
+  return `Delete ${name}`
+}
+export const RENAME_TITLE = 'Rename saved look'
+export const RENAME_CONFIRM = 'Rename'
+export function renameLine(name: string): string {
+  return `A new name for ${name}. The look it keeps does not change.`
+}
+export function deleteTitle(name: string): string {
+  return `Delete ${name}?`
+}
+export const DELETE_LINE = 'The saved look goes from your list. Your look itself does not change.'
+export const SAVED_LOOK_NOT_CHANGED = 'Your saved looks were not changed. Try again in a moment.'
+/** After applying a saved look while the workspace locks some groups. */
+export function lockedNotApplied(groups: readonly string[]): string {
+  return `${joinWords(groups)} stayed as your workspace set them: they are locked.`
+}

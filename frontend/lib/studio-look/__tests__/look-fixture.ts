@@ -7,6 +7,7 @@
  * stand-ins below, so these tests hold the editor's own rules and not the derivation's.
  */
 import type {
+  SavedStudioLook,
   StudioFont,
   StudioLocks,
   StudioLook,
@@ -87,6 +88,7 @@ export interface StateOptions {
   readonly locks?: Partial<StudioLocks>
   readonly fields?: StudioLookFields
   readonly mayManage?: boolean
+  readonly saved?: readonly SavedStudioLook[]
 }
 
 /** GET /api/themes/studio-look as the server answers it. */
@@ -94,7 +96,7 @@ export function lookState(options: StateOptions = {}): StudioLookState {
   const workspaceLook = options.workspaceLook ?? null
   return {
     workspace: { look: workspaceLook, locks: { ...NO_LOCKS, ...options.locks } },
-    mine: { fields: options.fields ?? {}, saved: [] },
+    mine: { fields: options.fields ?? {}, saved: options.saved ?? [] },
     presets: PRESETS,
     fonts: FONTS,
     resolved: {

@@ -26,6 +26,7 @@ vi.mock('@/lib/studio-look/tokens', async () => {
   return { STUDIO_OWN_COLOURS: fixture.OWN_COLOURS, deriveStudioTokens: fixture.fakeTokens }
 })
 vi.mock('@/lib/studio-look/paint', async () => (await import('./look-world')).fakePaint)
+vi.mock('@/lib/studio-look/fonts', async () => (await import('./look-world')).fakeWebFonts)
 const world = vi.hoisted(() => ({ style: 'studio' as string }))
 vi.mock('@/contexts/ui-style-context', () => ({ useUiStyleOptional: () => ({ style: world.style }) }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/settings/look' }))

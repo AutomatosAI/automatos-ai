@@ -6,7 +6,8 @@
  * outline button, a three-row table with status chips, a form row, and a question and its answer.
  *
  * The region carries the `studio` class (and `dark` for the Dark tone), so Studio's tokens resolve inside it, then
- * the draft's own variables and attributes on top (`studioLookVars`, `studioLookAttributes`). A Light/Dark switch
+ * the draft's own variables and attributes on top (`studioLookVars`, `studioLookAttributes`). Its type is painted with
+ * the web's own families (`STUDIO_WEB_FONTS`, which next/font can reach), not the server's list. A Light/Dark switch
  * shows either tone; the page around it keeps the person's own tone.
  */
 import { useMemo, useState } from 'react'
@@ -22,6 +23,7 @@ import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { STUDIO_TONES } from '@/lib/studio-look/contract'
 import type { StudioTone } from '@/lib/studio-look/contract'
+import { STUDIO_WEB_FONTS } from '@/lib/studio-look/fonts'
 import { studioLookAttributes, studioLookVars } from '@/lib/studio-look/paint'
 import { STUDIO_HTML_CLASS } from '@/lib/ui-style'
 import { cn } from '@/lib/utils'
@@ -82,9 +84,9 @@ function FormAndChatSample() {
 }
 
 export function LookPreview() {
-  const { draft, state } = useLookEditor()
+  const { draft } = useLookEditor()
   const [tone, setTone] = useState<StudioTone>('light')
-  const style = useMemo(() => studioLookVars(draft.look, tone, state.fonts) as CSSProperties, [draft.look, tone, state.fonts])
+  const style = useMemo(() => studioLookVars(draft.look, tone, STUDIO_WEB_FONTS) as CSSProperties, [draft.look, tone])
   const attributes = useMemo(() => studioLookAttributes(draft.look), [draft.look])
   return (
     <SideCard title={PREVIEW_TITLE} testId="look-preview">
