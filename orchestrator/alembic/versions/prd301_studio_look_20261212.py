@@ -15,13 +15,13 @@ alters and deletes no data. ``lock_timeout`` bounds the wait for the table's loc
 columns.
 
 Revision ID: prd301_studio_look_20261212
-Revises: prd300_w2_module_pages_a2ui_20261211
+Revises: prd273_w2_workspace_import_sources
 Create Date: 2026-12-12
 """
 from alembic import op
 
 revision = "prd301_studio_look_20261212"
-down_revision = "prd300_w2_module_pages_a2ui_20261211"
+down_revision = "prd273_w2_workspace_import_sources"
 branch_labels = None
 depends_on = None
 

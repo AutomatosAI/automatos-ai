@@ -1,21 +1,23 @@
 /**
- * PRD-300 US-215, D24 — changing a dashboard by hand, in place. "Change this dashboard" turns the open dashboard
- * itself editable: the parts of an older dashboard laid out in rows are laid out by width, and that alone draws no
+ * PRD-300 US-215, D24 and the page at rest (owner's decision of 12 Dec 2026) — changing a dashboard by hand, in place.
+ * Edit, beside the title, turns the open dashboard itself editable: the parts of an older dashboard laid out in rows are laid out by width, and that alone draws no
  * band. Each part's frame carries its width chips, a chart's kind chips, Remove, More and Ask Auto; a title changes by
  * clicking it; a part is dragged to its place, before or after another; "More" holds the less common fields and Move up
  * and Move down. Each change makes a copy that the page draws with the shown figures and the changed parts marked,
  * unsaved, without asking the draft route. A refused edit says why and changes nothing. No control changes a tile's
  * source: More says what it shows and that Ask Auto changes it. Saving with a note says the outcome (shown at once, or
- * waiting); Cancel drops the change after asking. A tile's menu, outside the editor, holds How this is made, Ask Auto
- * about this tile and Remove (an unsaved change like one made by saying), and no Change.
+ * waiting) and ends editing; Done drops the change after asking, and ends editing at once when nothing was changed. A
+ * tile's menu at rest holds How this is made, Ask Auto about this tile (editing, with the tile attached) and Remove
+ * (the tile taken out as an unsaved change, edited), and no Change.
  *
  * The editor and the "Tell Auto" bar are joined: the bar stays under the editor, the frame's Ask Auto attaches its
  * part to it, and a sentence sent while editing leaves the editor keeping the change made by hand as the unsaved
- * change, then starts from it (Undo goes back to it). `apiClient` and the workspace are mocked as the neighbouring
+ * change, then starts from it (Undo goes back to it, and the editor opens again from it). `apiClient` and the workspace are mocked as the neighbouring
  * tests do, and the turn at `describeDashboard`'s seam; the dashboard is drawn by the real surface.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 
 import type { DescribeFn } from '@/components/dashboards/draft/__tests__/draft-fixtures'
 
@@ -43,7 +45,15 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('next/navigation', () => ({ notFound: vi.fn(), useRouter: () => ({ push: vi.fn() }), usePathname: () => '/dashboards/one' }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsTabletOrBelow: () => screenSize.narrow, useIsMobile: () => screenSize.narrow }))
-vi.mock('@/components/shared/page-header', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
+// The title, with what is drawn beside it (Edit and the "⋯" menu).
+vi.mock('@/components/shared/page-header', () => ({
+  PageHeader: ({ title, actions }: { title: string; actions?: ReactNode }) => (
+    <header>
+      <h1>{title}</h1>
+      {actions}
+    </header>
+  ),
+}))
 vi.mock('@/lib/dashboards/describe', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dashboards/describe')>()),
   describeDashboard: describeTurn,
@@ -61,9 +71,8 @@ import { useDraftStore } from '@/lib/dashboards/draft-store'
 import { setLabel, setTableLimit } from '@/lib/dashboards/edit'
 import {
   ASK_AUTO_LINE,
-  CANCEL,
   CHANGED_NOT_SAVED,
-  CHANGE_THIS_DASHBOARD,
+  DISCARD,
   DRAFT,
   DROP_CHANGE,
   DROP_CHANGE_TITLE,
@@ -85,6 +94,7 @@ import {
   sharedBy,
   tileMenu,
 } from '@/lib/dashboards/labels'
+import { DONE, EDIT } from '@/lib/dashboards/labels-at-rest'
 import {
   partAskAuto,
   partHandle,
@@ -128,7 +138,7 @@ function renderOpen() {
 
 async function openEditor(): Promise<HTMLElement> {
   renderOpen()
-  fireEvent.click(await screen.findByRole('button', { name: CHANGE_THIS_DASHBOARD }))
+  fireEvent.click(await screen.findByRole('button', { name: EDIT }))
   await screen.findByTestId('frame-orders_count')
   return screen.getByRole('region', { name: EDITOR_TITLE })
 }
@@ -363,7 +373,9 @@ describe('the editor and the Tell Auto bar', () => {
     const byHand = setLabel(flattenRows(WORKED_DOCUMENT).message, 'orders_count', 'Orders this week').message
     expect(useDraftStore.getState().held?.draft.document).toEqual(byHand)
     expect(turn.requests()[0].dashboard).toEqual({ id: DASHBOARD_ID, title: RECORD.title, tileLabels: [TABLE] })
-    expect(screen.queryByRole('button', { name: CHANGE_THIS_DASHBOARD })).toBeNull()
+    // Still editing while Auto works: Done, and no Edit.
+    expect(screen.getByRole('button', { name: DONE })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: EDIT })).toBeNull()
 
     const answered = setTableLimit(byHand, 'latest', 5).message
     const draft = { title: RECORD.title, described_as: RECORD.described_as, document: answered, dashboard_id: DASHBOARD_ID }
@@ -374,6 +386,9 @@ describe('the editor and the Tell Auto bar', () => {
     fireEvent.click(screen.getByRole('button', { name: UNDO }))
     await waitFor(() => expect(useDraftStore.getState().held?.draft.document).toEqual(byHand))
     expect(field()).toHaveValue('Show the top 5 only')
+    // Nothing waits for Keep or Undo now: the editor opens again, from the change made by hand.
+    expect(await screen.findByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
+    expect(await screen.findByTestId('frame-orders_count')).toBeInTheDocument()
   })
 })
 
@@ -394,7 +409,10 @@ describe('saving and cancelling', () => {
     expect(await screen.findByTestId('saved-outcome')).toHaveTextContent(SHOWN_NOW_OUTCOME)
     const document = setLabel(flattenRows(WORKED_DOCUMENT).message, 'orders_count', 'Orders this week').message
     expect(api.saveDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, document, 'A clearer label')
+    // Saving ends editing: the editor and the Tell Auto bar go.
     expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull()
+    expect(screen.queryByRole('region', { name: TELL_AUTO_REGION })).toBeNull()
+    expect(screen.getByRole('button', { name: EDIT })).toBeInTheDocument()
   })
 
   it('says, where approval is on, that another manager must approve it, and then that it waits', async () => {
@@ -418,44 +436,61 @@ describe('saving and cancelling', () => {
     expect(screen.getByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
   })
 
-  it('drops the change after asking, and stores nothing', async () => {
+  it('Done drops the change after asking, stores nothing, and ends editing', async () => {
     await relabel()
-    fireEvent.click(within(screen.getByRole('region', { name: EDITOR_TITLE })).getByRole('button', { name: CANCEL }))
+    fireEvent.click(screen.getByRole('button', { name: DONE }))
     const ask = await screen.findByRole('alertdialog', { name: DROP_CHANGE_TITLE })
     fireEvent.click(within(ask).getByRole('button', { name: DROP_CHANGE }))
     await waitFor(() => expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull())
     expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
     expect(screen.queryByTestId('frame-orders_count')).toBeNull()
+    expect(screen.queryByRole('region', { name: TELL_AUTO_REGION })).toBeNull()
+    expect(useDraftStore.getState().held).toBeNull()
     expect(api.saveDashboardVersion).not.toHaveBeenCalled()
   })
 
-  it('closes at once when nothing was changed, laying it out by width included', async () => {
-    const editor = await openEditor()
-    fireEvent.click(within(editor).getByRole('button', { name: CANCEL }))
+  it('the band’s Discard asks first too, then ends editing', async () => {
+    const band = await relabel()
+    fireEvent.click(within(band).getByRole('button', { name: DISCARD }))
+    const ask = await screen.findByRole('alertdialog', { name: DROP_CHANGE_TITLE })
+    fireEvent.click(within(ask).getByRole('button', { name: DROP_CHANGE }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull())
+    expect(screen.queryByRole('region', { name: TELL_AUTO_REGION })).toBeNull()
+    expect(screen.getByRole('button', { name: EDIT })).toBeInTheDocument()
+  })
+
+  it('Done ends editing at once when nothing was changed, laying it out by width included', async () => {
+    await openEditor()
+    fireEvent.click(screen.getByRole('button', { name: DONE }))
     await waitFor(() => expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull())
     expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByRole('region', { name: TELL_AUTO_REGION })).toBeNull()
   })
 })
 
-describe('a tile’s menu on the open dashboard', () => {
-  it('holds How this is made, Ask Auto about this tile and Remove, and no Change; Ask Auto attaches the tile', async () => {
+describe('a tile’s menu on the dashboard at rest', () => {
+  it('holds How this is made, Ask Auto about this tile and Remove, and no Change; Ask Auto starts editing with the tile attached', async () => {
     renderOpen()
     fireEvent.keyDown(await screen.findByRole('button', { name: tileMenu(TABLE) }), { key: 'Enter' })
     const menu = await screen.findByRole('menu')
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([HOW_THIS_IS_MADE, ASK_AUTO_ABOUT_TILE, REMOVE])
     fireEvent.click(within(menu).getByRole('menuitem', { name: ASK_AUTO_ABOUT_TILE }))
     expect(await screen.findByTestId('attached-tiles')).toHaveTextContent(TABLE)
+    expect(screen.getByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: TELL_AUTO_REGION })).toBeInTheDocument()
   })
 
-  it('Remove takes the tile out as an unsaved change', async () => {
+  it('Remove takes the tile out as an unsaved change, and the dashboard is edited from it', async () => {
     renderOpen()
     fireEvent.keyDown(await screen.findByRole('button', { name: tileMenu(TABLE) }), { key: 'Enter' })
     const menu = await screen.findByRole('menu')
     fireEvent.click(within(menu).getByRole('menuitem', { name: REMOVE }))
     expect(await screen.findByRole('region', { name: DRAFT })).toBeInTheDocument()
-    await waitFor(() => expect(api.draftDashboard).toHaveBeenCalled())
-    const [document, dashboardId] = api.draftDashboard.mock.calls[0]
-    expect(dashboardId).toBe(DASHBOARD_ID)
-    expect(document.createSurface.components.map((part: { id: string }) => part.id)).not.toContain('latest')
+    const held = useDraftStore.getState().held
+    expect(held?.draft.dashboard_id).toBe(DASHBOARD_ID)
+    expect(held?.draft.document.createSurface.components.map((part) => part.id)).not.toContain('latest')
+    expect(await screen.findByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
+    expect(screen.queryByTestId('frame-latest')).toBeNull()
+    expect(screen.getByRole('button', { name: DONE })).toBeInTheDocument()
   })
 })

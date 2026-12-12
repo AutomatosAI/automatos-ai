@@ -67,6 +67,7 @@ TRUTH_TABLE = {
         "all_workspaces_admin": False,
         "page_changes_need_approval": False,
         "optional_setup_in_attention": True,
+        "workspace_import": True,
     },
     "saas": {
         "sign_in": "clerk",
@@ -109,6 +110,7 @@ TRUTH_TABLE = {
         "all_workspaces_admin": True,
         "page_changes_need_approval": False,
         "optional_setup_in_attention": True,
+        "workspace_import": False,
     },
     "enterprise": {
         "sign_in": "oidc",                              # §5.1
@@ -151,6 +153,7 @@ TRUTH_TABLE = {
         "all_workspaces_admin": False,                  # PRD-288 US-105: Workspace Admin stays the hosted console
         "page_changes_need_approval": True,             # PRD-288 D42: another manager approves a page's version
         "optional_setup_in_attention": False,           # #1823: optional web search / Expo push stay off sidebar badges
+        "workspace_import": True,                       # PRD-273 §8-Q8: self-hosted installs accept workspace imports
     },
 }
 
@@ -161,7 +164,7 @@ LOCAL_TRUE = (
     "anonymous_operator", "profile_editable", "device_pairing", "session_mode",
     "calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items", "push_needs_consent", "operator_is_user",
     "seeds_first_run_content", "generates_first_run_credential_key",
-    "chat_seeds_user_name", "live_agent_named_apart", "allows_coding_sandboxes",
+    "chat_seeds_user_name", "live_agent_named_apart", "allows_coding_sandboxes", "workspace_import",
 )
 SAAS_TRUE = (
     "multi_person", "billing", "hosts_automatos_cloud", "guards_user_endpoints",

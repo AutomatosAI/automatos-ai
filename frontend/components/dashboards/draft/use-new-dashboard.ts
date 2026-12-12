@@ -13,7 +13,8 @@
  * - The bar continues the chat the draft came from; a starting point's draft has none, so its first change starts
  *   one. A draft from a chat is marked as made by Auto when saved; a starting point's is not.
  * - Save makes the dashboard with the checked document the figures were read for, says the outcome on the dashboard
- *   it opens, and drops the draft. A refusal is the server's sentence, and the draft is kept.
+ *   it opens, and drops the draft. A refusal is the server's sentence, and the draft is kept. A starting point drawn
+ *   on a first visit is saved the same way without being held first (Save it, ./starting-point.tsx).
  */
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -21,7 +22,7 @@ import { useRouter } from 'next/navigation'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useMakeDashboard } from '@/hooks/use-dashboard-edit'
 import { useHeldDraft, type HeldDraft } from '@/lib/dashboards/draft-store'
-import type { DraftAnswer, Starter } from '@/lib/dashboards/types'
+import type { DashboardDraft, DraftAnswer, Starter } from '@/lib/dashboards/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
 import { dashboardHref } from '../page/hrefs'
@@ -42,24 +43,26 @@ export interface NewDashboardState {
   readonly startFrom: (starter: Starter) => void
   readonly discard: () => void
   readonly save: (answer: DraftAnswer) => Promise<void>
+  /** Saves a starting point as it is drawn (Save it), not marked as made by Auto. */
+  readonly saveStarter: (starter: Starter, answer: DraftAnswer) => Promise<void>
 }
 
-function useSave(workspace: string, held: HeldDraft | null, drop: () => void) {
+/** Makes a dashboard from `draft` with the checked document the figures were read for, then opens it. */
+function useSave(workspace: { readonly id: string; readonly name: string } | null, drop: () => void) {
   const make = useMakeDashboard()
   const router = useRouter()
   const say = useSavedOutcomeStore((state) => state.say)
   const [refused, setRefused] = useState<string | null>(null)
-  const save = async (answer: DraftAnswer) => {
-    if (held === null) return
+  const save = async (draft: DashboardDraft, madeByAuto: boolean, answer: DraftAnswer) => {
     setRefused(null)
     try {
       const change = await make.mutateAsync({
-        title: held.draft.title,
+        title: draft.title,
         document: answer.document,
-        ...(held.draft.described_as === null ? {} : { described_as: held.draft.described_as }),
-        made_by_auto: held.chatId !== null,
+        ...(draft.described_as === null ? {} : { described_as: draft.described_as }),
+        made_by_auto: madeByAuto,
       })
-      say({ workspaceId: held.workspaceId, dashboardId: change.dashboard.id, sentence: madeSentence(change, workspace) })
+      if (workspace !== null) say({ workspaceId: workspace.id, dashboardId: change.dashboard.id, sentence: madeSentence(change, workspace.name) })
       drop()
       router.push(dashboardHref(change.dashboard.id))
     } catch (error) {
@@ -81,7 +84,7 @@ export function useNewDashboard(): NewDashboardState {
     sentences.drop()
     sentences.forgetChat()
   }
-  const saving = useSave(workspace?.name ?? '', held, drop)
+  const saving = useSave(workspace ?? null, drop)
   const describe = (sentence: string) => {
     saving.clearRefused()
     void sentences.send(sentence, [])
@@ -96,6 +99,12 @@ export function useNewDashboard(): NewDashboardState {
   return {
     sentences, held, describing: sentences.turn.running || held !== null || sentences.card !== null,
     describe, startFrom, discard: drop,
-    save: saving.save, saveRefused: saving.refused, saving: saving.saving,
+    // A draft from a chat is marked as made by Auto when saved; a starting point's is not.
+    save: async (answer) => {
+      if (held !== null) await saving.save(held.draft, held.chatId !== null, answer)
+    },
+    saveStarter: (starter, answer) =>
+      saving.save({ title: starter.title, described_as: starter.described_as, document: answer.document, dashboard_id: null }, false, answer),
+    saveRefused: saving.refused, saving: saving.saving,
   }
 }

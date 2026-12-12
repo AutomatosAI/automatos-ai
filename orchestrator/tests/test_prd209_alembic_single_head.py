@@ -279,8 +279,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # agents_slug_per_workspace_20261211 — adds dashboard_feed_values.tried_at, when a tool feed last ran
 # 2026-12-11 (PRD-300 W2 US-220): prd300_w2_module_pages_a2ui_20261211 chains onto
 # prd300_w2_feed_tried_at_20261211 — converts a module's stored page versions from automatos-page/v1 to A2UI 1.0 messages
+# 2026-12-12 (PRD-273 Wave 2): prd273_w2_workspace_import_sources chains onto
+# prd300_w2_module_pages_a2ui_20261211 — workspace_import_sources idempotency map for workspace move imports
 # 2026-12-12 (PRD-301 US-104): prd301_studio_look_20261212 chains onto
-# prd300_w2_module_pages_a2ui_20261211 — theme_workspace_settings.studio_look and studio_look_locks, a workspace's Studio look and its locks
+# prd273_w2_workspace_import_sources — theme_workspace_settings.studio_look and studio_look_locks, a workspace's Studio look and its locks
 EXPECTED_HEAD = "prd301_studio_look_20261212"
 
 

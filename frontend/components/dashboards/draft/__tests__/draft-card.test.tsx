@@ -1,6 +1,6 @@
 /**
  * PRD-300 US-213 — a dashboard Auto drafted in an ordinary chat is offered under the reply as a card: its title and
- * one action that opens it through the draft store (on the Dashboards page, or on its dashboard when it carries one),
+ * one action that opens it through the draft store (on the new dashboard's page, or on its dashboard when it carries one),
  * held with the chat it came from. Only for a manager while the workspace has dashboards on, and only in the workspace
  * the draft was made in (its stamp): under another workspace, or with no stamp, nothing. The draft is held for the
  * workspace it was made in. The card holds no figure. The workspace is mocked as the neighbouring tests do.
@@ -45,14 +45,14 @@ afterEach(() => {
 })
 
 describe('the draft card in a chat', () => {
-  it('offers a manager the draft by its title, and opening it holds it with its chat for the Dashboards page', () => {
+  it('offers a manager the draft by its title, and opening it holds it with its chat for the new dashboard’s page', () => {
     render(<DashboardDraftCard draft={MADE_HERE} chatId="chat-3" />)
     const card = screen.getByTestId('dashboard-draft-card')
     expect(card).toHaveTextContent(DRAFT.title)
     expect(card).toHaveTextContent(DRAFT_BAND)
     for (const figure of FIGURE_WORDS) expect(card).not.toHaveTextContent(figure)
     const open = screen.getByRole('link', { name: OPEN_THE_DRAFT })
-    expect(open).toHaveAttribute('href', '/dashboards')
+    expect(open).toHaveAttribute('href', '/dashboards/new')
     fireEvent.click(open)
     expect(useDraftStore.getState().held).toEqual({ workspaceId: 'ws-1', draft: DRAFT, chatId: 'chat-3' })
   })

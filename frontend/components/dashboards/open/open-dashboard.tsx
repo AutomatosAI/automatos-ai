@@ -1,18 +1,17 @@
 'use client'
 
 /**
- * PRD-300 §5.8, §5.13 (US-212) — one dashboard, open: the title, the bar, then the tiles (`DashboardSurface` with the
- * read's `messages`, and the latest `/data`, re-read on Data's timer while the page is open). A tile's menu opens
- * "How this is made" for that tile; nothing else is given to it here, so a manager's tile menu holds that item alone.
+ * PRD-300 §5.8, §5.13 (US-212) and the page at rest (owner's decision of 12 Dec 2026) — one dashboard, open: its title
+ * with, beside it, Edit for a manager and the "⋯" menu (./title-actions.tsx: who made it, who can see it, when it was
+ * refreshed and what it was described as for anyone; Refresh, History, Who can see it and Delete for a manager), then
+ * the tiles (`DashboardSurface` with the read's `messages`, and the latest `/data`, re-read on Data's timer while the
+ * page is open), full width. A tile's menu opens "How this is made" for that tile.
  *
  * An id the server answers 404 for is the app's normal not-found, the same as any unknown address, so nobody learns
  * that a dashboard they may not open exists. A manager may open a dashboard whose first version still waits: nothing
- * is shown yet, and the page says so. For a manager, the tiles are drawn inside "changing by saying"
- * (../draft/change-by-saying.tsx: the "Tell Auto" bar pinned to the bottom of the dashboard, which a tile's menu "Ask
- * Auto about this tile" attaches the tile to, and an unsaved change drawn in place of the shown version); the notices
- * of a waiting change go between the bar and it. The bar's "Change this dashboard" and "History", the editor, the
- * notices, the history and a comparison are the manager's tools (../edit/managed-dashboard.tsx); a tile's menu
- * "Remove" removes it as an unsaved change.
+ * is shown yet, and the page says so. At rest the page is only the tiles. For a manager, Edit (or a tile's "Ask Auto
+ * about this tile") turns on editing: the tile frames and the Tell Auto bar (../edit/managed-dashboard.tsx, with the
+ * notices of a waiting change, the history and a comparison); Done, a save or Discard end it.
  */
 import { useMemo, useState } from 'react'
 import { notFound, useRouter } from 'next/navigation'
@@ -30,20 +29,24 @@ import { DASHBOARD_FAILED_TITLE, LOADING_DASHBOARD, NOTHING_SHOWN_LINE, NOTHING_
 import { statusOf } from '@/lib/dashboards/requests'
 import type { DashboardAnswer } from '@/lib/dashboards/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
+import { cn } from '@/lib/utils'
 
 import { ManagedDashboard } from '../edit/managed-dashboard'
 import { useDashboardTools } from '../edit/use-dashboard-tools'
 import { DASHBOARDS_HREF } from '../page/hrefs'
 import { AudienceDialog } from './audience-dialog'
-import { DashboardBar } from './dashboard-bar'
 import { DeleteDialog } from './delete-dialog'
 import { howMadeFacts } from './how-made-facts'
+import { TitleActions } from './title-actions'
+import { useEditMode } from './use-edit-mode'
 import { useRefreshControl } from './use-refresh-control'
 
 const NOT_FOUND = 404
 const NOTHING_CHANGED: ReadonlySet<string> = new Set<string>()
 
 type OpenDialog = 'audience' | 'delete' | null
+/** While editing, room under the last tiles so they scroll clear of the Tell Auto bar docked at the bottom. */
+const EDITING_PAD = 'pb-24'
 
 /** The app's not-found for a dashboard the server does not answer. */
 function Missing(): null {
@@ -71,6 +74,7 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
   const control = useRefreshControl(id, refreshedAt, data.refetch)
   const canAsk = stored && !control.locked && !control.asking
   const tools = useDashboardTools(answer)
+  const edit = useEditMode(tools)
 
   const tile = useMemo<TileContextValue>(
     () => ({
@@ -90,27 +94,27 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
     ) : (
       <DashboardSurface messages={answer.messages} data={data.data?.messages[0] ?? null} tile={value} />
     )
+  const actions = (
+    <TitleActions
+      edit={manager ? edit : null}
+      dashboard={answer.dashboard}
+      manager={manager}
+      workspace={workspace}
+      shown={shownMessage !== undefined}
+      stored={stored}
+      refreshedAt={refreshedAt}
+      control={control}
+      onWhoCanSee={() => setDialog('audience')}
+      onDelete={() => setDialog('delete')}
+      onHistory={() => tools.setHistory(true)}
+    />
+  )
 
   return (
-    <div className="flex w-full max-w-[1240px] flex-col gap-4" data-testid="open-dashboard">
-      <div className="flex flex-col gap-3">
-        <PageHeader title={answer.dashboard.title} titleAccent="" />
-        <DashboardBar
-          dashboard={answer.dashboard}
-          manager={manager}
-          workspace={workspace}
-          shown={shownMessage !== undefined}
-          stored={stored}
-          refreshedAt={refreshedAt}
-          control={control}
-          onWhoCanSee={() => setDialog('audience')}
-          onDelete={() => setDialog('delete')}
-          onChangeDashboard={tools.startEditing}
-          onHistory={() => tools.setHistory(true)}
-        />
-      </div>
+    <div className={cn('flex w-full flex-col gap-4', manager && edit.on && EDITING_PAD)} data-testid="open-dashboard">
+      <PageHeader title={answer.dashboard.title} titleAccent="" actions={actions} />
       {manager ? (
-        <ManagedDashboard answer={answer} data={data.data} tile={tile} renderShown={shownWith} tools={tools} />
+        <ManagedDashboard answer={answer} data={data.data} tile={tile} renderShown={shownWith} tools={tools} edit={edit} />
       ) : (
         shownWith(tile)
       )}

@@ -40,9 +40,9 @@ const YOU_EDIT = ['profile:edit', 'notifications:edit', 'phones-devices:edit', '
 const PLATFORM = ['prompts', 'limits', 'logging', 'blocked-actions', 'icons']
 
 describe('the sections (§4.1)', () => {
-  it('lists the 26 sections in the five groups, in order', () => {
+  it('lists the 27 sections in the five groups, in order', () => {
     expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([...SETTINGS_SECTION_IDS])
-    expect(SETTINGS_SECTION_IDS).toHaveLength(26)
+    expect(SETTINGS_SECTION_IDS).toHaveLength(27)
     const groups = SETTINGS_SECTIONS.map((section) => section.group)
     expect([...new Set(groups)]).toEqual([...SETTINGS_GROUP_IDS])
   })
@@ -73,6 +73,7 @@ describe('who has which section (§4.1, D20, D29)', () => {
     expect(accessList(person(role))).toEqual([
       ...YOU_EDIT,
       'auto:edit', 'models:edit', 'modules:edit', 'themes:edit', 'workspace-look:edit', 'billing:edit',
+      'move-workspace:edit',
       'channels:edit', 'credentials:edit', 'voice:edit', 'socials:edit',
       'api-keys:edit', 'webhooks:edit', 'widget:edit',
     ])
@@ -132,6 +133,7 @@ describe('who has which section (§4.1, D20, D29)', () => {
     const everything = { ...HOSTED, sessionMode: true, cloudSync: true }
     const viewer = person('viewer', { edition: everything, hosted: { cloudSyncOn: true } })
     expect(idsOf(viewer)).not.toContain('billing')
+    expect(idsOf(viewer)).not.toContain('move-workspace')
     expect(idsOf(viewer)).not.toContain('api-keys')
     expect(idsOf(viewer)).not.toContain('session-mode')
   })

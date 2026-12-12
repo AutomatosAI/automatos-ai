@@ -70,7 +70,7 @@ def test_the_revision_chains_onto_the_wave_s_first_and_both_head_pins_name_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert REVISION in single_head  # PRD-301's prd301_studio_look_20261212 chains onto it and is the head now
+    assert REVISION in single_head  # PRD-273's prd273_w2_workspace_import_sources chains onto it; PRD-301's is the head now
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
 

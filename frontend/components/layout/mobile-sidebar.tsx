@@ -14,7 +14,7 @@ import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { activeMenuIds } from '@/lib/menu/active'
 import { isSettingsPath } from '@/lib/menu/settings-link'
 import { SETTINGS_HREF } from '@/lib/settings/sections'
-import { useMenuState } from '@/lib/menu/store'
+import { useNavMenuState } from './nav-sub-entries/use-nav-menu'
 import { classicNavEntries, classicNavLook } from './classic-nav-items'
 import { PhoneMenuUnavailable } from './menu-unavailable'
 import { CLASSIC_PHONE_SUB_LOOK } from './nav-sub-entries/classic-looks'
@@ -120,7 +120,7 @@ function MobileNavItem({ view, index, premiumNavIcon, onNavigate, onOpenChange }
 export function MobileSidebar({ onNavigate }: MobileSidebarProps) {
   const pathname = usePathname()
   const { data: iconMappings = {} } = useSystemIcons()
-  const { status, menu } = useMenuState()
+  const { status, menu } = useNavMenuState()
   const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS
   const [choices, setGroupOpen] = useOpenChoices(ids.entryId)
 
