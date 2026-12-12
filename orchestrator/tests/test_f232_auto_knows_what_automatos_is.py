@@ -56,8 +56,8 @@ def test_the_local_edition_says_it_has_no_logins_plans_or_billing(edition):
     assert "nothing runs in a cloud" in facts and "no logins to give anyone" in facts
     # PRD-293 §4.1: its one person is the operator, so the Platform group follows the owner's; no Developer group.
     assert ("Settings has these sections: Profile, Notifications, Phones & devices, Theme, Auto, Models, Modules, "
-            "Themes, Channels, Credentials, Voice, Socials, Prompts, Limits, Logging, Blocked actions, Icons, "
-            "Session mode, ") in facts
+            "Themes, Move workspace, Channels, Credentials, Voice, Socials, Prompts, Limits, Logging, "
+            "Blocked actions, Icons, Session mode, ") in facts
     assert "About. There is no Billing, Plans or Team Management section." in facts                # #88
     assert "API keys" not in facts and "Webhooks" not in facts and "Widget" not in facts
 
@@ -71,7 +71,7 @@ def test_the_hosted_edition_says_people_sign_in_and_the_plan_sets_the_helpers(ed
     # PRD-265 W2: hosted Settings has Billing, so Auto sends the owner there, not nowhere. The model keys are
     # on Models (PRD-287: once "Model keys"); the Platform group is Automatos staff's, never an owner's.
     assert ("Settings has these sections: Profile, Notifications, Phones & devices, Theme, Auto, Models, Modules, "
-            "Themes, Billing, Channels, Credentials, Voice, Socials, API keys, Webhooks, Widget.") in facts
+            "Themes, Move workspace, Billing, Channels, Credentials, Voice, Socials, API keys, Webhooks, Widget.") in facts
     assert "There is no Billing" not in facts and "Model keys" not in facts and "Prompts" not in facts
     assert ("There is no Plans or Team Management section: the plan, the credits and payments are on the "
             "Billing section.") in facts

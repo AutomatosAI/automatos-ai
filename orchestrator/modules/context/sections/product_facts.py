@@ -60,7 +60,7 @@ ORGANISATION_EDITION = (
 #   where the install runs agents in the operator's own command-line sessions (``session_mode``),
 #   Cloud sync while the install syncs Marketplace themes from Automatos Cloud.
 YOU_SECTIONS = ("Profile", "Notifications", "Phones & devices", "Theme")
-WORKSPACE_SECTIONS = ("Auto", "Models", "Modules", "Themes")
+WORKSPACE_SECTIONS = ("Auto", "Models", "Modules", "Themes", "Move workspace")
 BILLING_SECTION = "Billing"
 CONNECTIONS_SECTIONS = ("Channels", "Credentials", "Voice", "Socials")
 DEVELOPER_SECTIONS = ("API keys", "Webhooks", "Widget")

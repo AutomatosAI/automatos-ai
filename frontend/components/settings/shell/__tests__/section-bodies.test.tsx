@@ -53,6 +53,7 @@ vi.mock('@/components/settings/sections/models/models-section', () => ({
   ),
 }))
 vi.mock('@/components/settings/sections/modules/modules-section', () => ({ ModulesSection: () => null }))
+vi.mock('@/components/settings/sections/move-workspace/move-workspace-section', () => ({ MoveWorkspaceSection: () => null }))
 vi.mock('@/components/settings/sections/notifications/notifications-section', () => ({ NotificationsSection: () => null }))
 vi.mock('@/components/settings/sections/phones-devices/phones-devices-section', () => ({ PhonesDevicesSection: () => null }))
 vi.mock('@/components/settings/sections/profile/profile-section', () => ({ ProfileSection: () => null }))
