@@ -110,6 +110,13 @@ LOCKS_DEPENDABOT_CANNOT_UPDATE = {
         "venv to re-record the partitions the graspologic-native adapter is judged against. "
         "A bump would change the reference, not fix anything that ships; no image installs it."
     ),
+    # PRD-302 US-302-15: hash-pinned build/check/test tooling for release-cli.yml (--no-isolation).
+    "clients/automatos-cli/requirements-release.lock": (
+        "Dependabot's pip and uv updaters read only *.txt and *.in files "
+        "(dependabot-core python/shared_file_fetcher.rb, read 18 Oct 2026), so they "
+        "cannot regenerate a hashed requirements-release.lock from requirements-release.in. "
+        "Maintainers refresh it using the uv pip compile command at the top of the lock."
+    ),
 }
 
 _CONTINUATION = re.compile(r"\\[ \t]*\n")
