@@ -22,6 +22,9 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from config import config
 from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.shapes import check as shape_check
+from services.dashboards.shapes import check_parts as shape_parts
+from services.dashboards.shapes import check_where as shape_where
 from services.dashboards.shapes.check import checked_shape
 from services.dashboards.shapes.errors import ShapeRefused
 from services.dashboards.shapes.times import checked_params
@@ -45,6 +48,32 @@ SOURCE_KEYS: Mapping[str, frozenset] = {
     KIND_MODULE: frozenset({"kind", "module", "type", "where"}),
     KIND_TOOL: frozenset({"kind", "app", "action", "params"}),
 }
+# How a sentence writes each kind's source, when a source's key stands beside source instead of inside it.
+SOURCE_FORMS: Mapping[str, str] = {
+    KIND_TOOL: '{"kind": "tool", "app", "action", "params"?}',
+    KIND_AUTOMATOS: '{"kind": "automatos", "read", "params"?}',
+    KIND_MODULE: '{"kind": "module", "module", "type", "where"?}',
+}
+SOURCE_ONLY_KEYS = frozenset().union(*SOURCE_KEYS.values()) - DEFINITION_KEYS
+
+
+def _keys_of(lists: Any) -> frozenset:
+    """Every key of ``(required, optional)`` key lists, as the shape checker writes them."""
+    return frozenset(name for required, optional in lists for name in (*required, *optional))
+
+
+# A shape's own keys and the keys of its parts, read from the shape checker's lists, never typed here: a feed that
+# writes one beside shape is told it belongs inside shape (and in which part).
+SHAPE_TOP_KEYS = _keys_of(shape_check.KEYS_OF.values()) - DEFINITION_KEYS
+SHAPE_PARTS: Mapping[str, Any] = {
+    shape_check.X: shape_parts.X_KEYS, shape_check.Y: shape_parts.Y_KEYS, shape_check.COMPARE: shape_parts.COMPARE_KEYS,
+    shape_check.COLUMNS: shape_parts.COLUMN_KEYS, shape_check.SORT: shape_parts.SORT_KEYS,
+    shape_check.WHERE: shape_where.TEST_KEYS,
+}
+PARTS_WITH: Mapping[str, Tuple[str, ...]] = {
+    name: tuple(part for part, lists in SHAPE_PARTS.items() if name in _keys_of((lists,)))
+    for name in _keys_of(SHAPE_PARTS.values()) - SHAPE_TOP_KEYS - DEFINITION_KEYS
+}
 READ_NAME_MAX = 64
 READ_PARAM_MAX = 64
 TYPE_NAME = re.compile(NAME_PATTERN)
@@ -58,6 +87,14 @@ NOT_A_KEY = ("A feed's key {key} is not a key: use a lower-case letter, then up 
 NOT_AN_OBJECT = "The feed '{key}' is not an object: write it as {{\"source\": ..., \"shape\": ...}}."
 FEEDS_NOT_AN_OBJECT = "The feeds are not an object: write them as {\"<key>\": {\"source\": ..., \"shape\": ...}}."
 UNKNOWN_KEY = "The feed '{key}' has the key {name}, which a feed does not have: use source, shape and every."
+MISPLACED_KEY = ("The feed '{key}' has the key {name} beside source, and it belongs inside source: write the feed as "
+                 "{{\"source\": {forms}, \"shape\": ...}}.")
+MISPLACED_SHAPE_KEY = ("The feed '{key}' has the key {name} beside shape, and it belongs inside shape: write the feed "
+                       "as {{\"source\": ..., \"shape\": {{{name}: ..., ...}}}}.")
+MISPLACED_SHAPE_KIND = ("The feed '{key}' has the key {name}, which is a kind of shape, not a key: write the feed as "
+                        "{{\"source\": ..., \"shape\": {{\"kind\": {name}, ...}}}}.")
+MISPLACED_PART_KEY = ("The feed '{key}' has the key {name} beside shape, and it belongs inside the shape, in its "
+                      "{parts}.")
 MISSING_KEY = "The feed '{key}' has no {name}: every feed has a source and a shape."
 SOURCE_NOT_AN_OBJECT = "The source of the feed '{key}' is not an object."
 UNKNOWN_KIND = "The source of the feed '{key}' has the kind {kind}: use automatos, module or tool."
@@ -105,10 +142,47 @@ def _given(source: Mapping[str, Any], name: str) -> Any:
     return {} if value is None else value
 
 
+def _kinds_with(name: str, value: Mapping[str, Any]) -> Tuple[str, ...]:
+    """The kinds of source ``name`` belongs to; only the feed's own kind when it says one (in its source, or as a
+    misplaced kind) and ``name`` belongs to it."""
+    source = value.get("source")
+    said = [kind for kind in (source.get("kind") if isinstance(source, Mapping) else None, value.get("kind"))
+            if isinstance(kind, str) and kind in KINDS and name in SOURCE_KEYS[kind]]
+    return tuple(said[:1]) or tuple(kind for kind in KINDS if name in SOURCE_KEYS[kind])
+
+
+def _misplaced(key: str, name: str, value: Mapping[str, Any]) -> FeedRefused:
+    """The refusal of a source's key written beside source: where it goes, with the form of its kind."""
+    forms = " or ".join(SOURCE_FORMS[kind] for kind in _kinds_with(name, value))
+    return _refused(MISPLACED_KEY, key, name=shown(name), forms=forms)
+
+
+def _shapes_own(value: Any) -> bool:
+    """For a key both a source and a shape take (kind, where): whether its value is the shape's, a shape's kind or
+    a list (a shape's where is a list of tests; a source's where is an object, its kind a source's kind)."""
+    return value in shape_check.SHAPE_KINDS or isinstance(value, list)
+
+
+def _placed_wrong(key: str, name: str, value: Mapping[str, Any]) -> Optional[FeedRefused]:
+    """The refusal of a source's or a shape's key, or a shape's kind, written beside source and shape, saying where it
+    goes; None for a key that is none of these."""
+    in_source, in_shape = name in SOURCE_ONLY_KEYS, name in SHAPE_TOP_KEYS
+    if in_shape and (not in_source or _shapes_own(value[name])):
+        return _refused(MISPLACED_SHAPE_KEY, key, name=shown(name))
+    if in_source:
+        return _misplaced(key, name, value)
+    if name in shape_check.SHAPE_KINDS:
+        return _refused(MISPLACED_SHAPE_KIND, key, name=shown(name))
+    parts = PARTS_WITH.get(name)
+    if parts:
+        return _refused(MISPLACED_PART_KEY, key, name=shown(name), parts=" or ".join(f"\"{part}\"" for part in parts))
+    return None
+
+
 def _check_keys(key: str, value: Mapping[str, Any]) -> None:
     for name in value:
         if name not in DEFINITION_KEYS:
-            raise _refused(UNKNOWN_KEY, key, name=shown(name))
+            raise _placed_wrong(key, name, value) or _refused(UNKNOWN_KEY, key, name=shown(name))
     for name in REQUIRED_KEYS:
         if name not in value:
             raise _refused(MISSING_KEY, key, name=name)

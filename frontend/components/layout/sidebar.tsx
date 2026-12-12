@@ -18,7 +18,7 @@ import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { activeMenuIds } from '@/lib/menu/active'
 import { SETTINGS_LINK_DESCRIPTION, isSettingsPath } from '@/lib/menu/settings-link'
 import { SETTINGS_HREF } from '@/lib/settings/sections'
-import { useMenuState } from '@/lib/menu/store'
+import { useNavMenuState } from './nav-sub-entries/use-nav-menu'
 import type { MenuEntry } from '@/lib/menu/types'
 import { classicNavEntries, classicNavLook } from './classic-nav-items'
 import { RailMenuUnavailable } from './menu-unavailable'
@@ -295,7 +295,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const pathname = usePathname()
   const isChatPage = pathname?.startsWith('/chat') ?? false
   const { data: iconMappings = {} } = useSystemIcons()
-  const { status, menu } = useMenuState()
+  const { status, menu } = useNavMenuState()
   const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS
   const [choices, setGroupOpen] = useOpenChoices(ids.entryId)
 

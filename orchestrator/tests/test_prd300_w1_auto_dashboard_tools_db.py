@@ -7,7 +7,8 @@
 * D7: no value from a connected app reaches the model. A marker text in the fake executor's answer is nowhere in
   the trial tool's whole answer, as JSON; nor is the provider's error text when the app fails.
 * The sources tool lists the connected app's read actions at most ``ACTIONS_PER_CALL`` at a time with the sentence
-  that says how to narrow them, narrows by ``search``, and gives a schema over the size as its outline.
+  that says which offset reads on and how to narrow them, narrows by ``search``, and gives a schema over the size
+  as its outline.
 
 No network: the executor is a fake (``feed_run.default_executor``).
 """
@@ -23,6 +24,7 @@ from config import config
 from core.models.dashboards import Dashboard
 from modules.tools.discovery import handlers_dashboard_sources as sources
 from modules.tools.discovery import handlers_dashboards as handlers
+from modules.tools.discovery.dashboard_guide_parts import GUIDE_INDEX
 from services.dashboards import audit, feed_run
 from services.dashboards.access import NO_DASHBOARD
 from services.dashboards.feed_run import NO_ANSWER
@@ -96,7 +98,7 @@ def test_the_read_lists_only_what_the_person_may_open(db, ws, owner):
     assert [item["id"] for item in seen_by_viewer["dashboards"]] == [r.dashboard_id_of(everyone)]
     assert sorted(item["id"] for item in seen_by_owner["dashboards"]) == sorted(
         [r.dashboard_id_of(everyone), r.dashboard_id_of(managers)])
-    assert seen_by_viewer["example"] and seen_by_viewer["catalogue"]["words"]["components"]
+    assert seen_by_viewer["guide"] == list(GUIDE_INDEX) and "catalogue" not in seen_by_viewer
 
 
 def test_one_dashboard_comes_back_with_its_document_as_data(db, ws, owner):
@@ -250,12 +252,13 @@ def test_an_apps_actions_are_capped_with_a_sentence_that_says_how_to_narrow_them
     app = shop[0]
     _more_actions(db, app)
 
-    listed = _call(sources.list_dashboard_sources_tool, db, ws, owner[1], app=app.lower())["app"]
+    answer = _call(sources.list_dashboard_sources_tool, db, ws, owner[1], app=app.lower())
+    listed = answer["app"]
 
     assert len(listed["actions"]) == sources.ACTIONS_PER_CALL
-    assert listed["matching"] == EXTRA_ACTIONS + 2
-    assert sources.ACTIONS_CUT.format(listed=sources.ACTIONS_PER_CALL, matching=EXTRA_ACTIONS + 2,
-                                      label="Test Shop") in listed["cut"]
+    assert listed["matching"] == EXTRA_ACTIONS + 2 == answer["page"]["total"]
+    assert answer["read_on"] == sources.READ_ACTIONS_ON.format(next_offset=sources.ACTIONS_PER_CALL)
+    assert "give search with words of the action's name" in answer["read_on"]
 
 
 def test_search_narrows_the_actions_and_a_large_schema_is_its_outline(db, ws, owner, shop):

@@ -63,8 +63,6 @@ export const START_FROM_CONNECTED = 'Start from what is connected'
 export const CONNECT_AN_APP = 'Connect an app to see its numbers here'
 export const OPEN_TOOLS = 'Open Tools'
 export const NOTHING_SHARED = 'No dashboards have been shared with everyone yet.'
-export const CHANGE_WAITING = 'A change is waiting for approval'
-export const WAITING_FOR_APPROVAL = 'Waiting for approval'
 export const LOADING_DASHBOARDS = 'Loading dashboards…'
 export const LOADING_DASHBOARD = 'Loading the dashboard…'
 /** A starting point whose app is not connected: "Support queue. Connect Zendesk to add it." */
@@ -104,7 +102,6 @@ export function askToChangeTile(title: string, id: string, label: string, senten
 export const REFRESH = 'Refresh'
 export const REFRESHING = 'Refreshing'
 export const REFRESHED_JUST_NOW = 'Refreshed just now'
-export const CHANGE_THIS_DASHBOARD = 'Change this dashboard'
 export const HISTORY = 'History'
 export const DELETE = 'Delete'
 export const DELETED_WITH_IT = 'Its versions and stored figures are deleted with it.'
@@ -505,24 +502,7 @@ export function managerLede(workspace: string): string {
 export function memberLede(workspace: string): string {
   return `Dashboards shared with everyone in ${workspace}.`
 }
-/** The heading over a manager's cards: "Acme's dashboards". */
-export function workspaceDashboards(workspace: string): string {
-  return `${workspace}'s dashboards`
-}
 export const NOTHING_SHARED_LINE = 'An owner or admin makes them.'
-export const NEVER_APPROVED_LINE = 'Listed to managers only until another manager approves it. Nobody else can open it.'
-/** Who will see a dashboard never shown yet: "Everyone in Acme, once approved". */
-export function onceApproved(who: string): string {
-  return `${who}, once approved`
-}
-/** "Changed today at 14:02", "Changed 9 Dec". */
-export function changedWhen(when: string): string {
-  return `Changed ${when}`
-}
-/** "Saved by Ana today at 16:20", or "Saved today at 16:20" with no name. */
-export function savedByWhen(who: string | null, when: string): string {
-  return who === null ? `Saved ${when}` : `Saved by ${who} ${when}`
-}
 export const COMPONENTS_LINK = 'Dashboard components'
 export const LIST_FAILED_TITLE = 'The dashboards failed to load'
 export const DASHBOARD_FAILED_TITLE = 'This dashboard failed to load'

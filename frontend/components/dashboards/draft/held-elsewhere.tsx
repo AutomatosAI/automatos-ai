@@ -14,11 +14,11 @@ import { useWorkspace } from '@/components/workspace-provider'
 import { useHeldDraft } from '@/lib/dashboards/draft-store'
 import { HELD_ELSEWHERE, OPEN_THE_DRAFT } from '@/lib/dashboards/labels'
 
-import { DASHBOARDS_HREF, dashboardHref } from '../page/hrefs'
+import { NEW_DASHBOARD_HREF, dashboardHref } from '../page/hrefs'
 
-/** Where a held draft is shown: the Dashboards page for a new one, its dashboard for a change. */
+/** Where a held draft is shown: the new dashboard's page for a new one, its dashboard for a change. */
 export function draftHref(dashboardId: string | null): string {
-  return dashboardId === null ? DASHBOARDS_HREF : dashboardHref(dashboardId)
+  return dashboardId === null ? NEW_DASHBOARD_HREF : dashboardHref(dashboardId)
 }
 
 /** `here` is the dashboard this screen shows, or null for the Dashboards page. */
