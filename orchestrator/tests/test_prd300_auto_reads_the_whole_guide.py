@@ -19,8 +19,11 @@ dispatcher ``platform_execute`` and by the tool's own name:
   is named and left out, and the next offset moves on;
 * an app listing shaped like a real one (40 read actions, each with an input and an output schema) is read whole,
   page by page, without its schemas, and naming one action whole gives its schemas;
+* the sources with no app (core's reads, 60 connected apps, three modules of four record types) are read whole page
+  by page, every read, app and record type once, and a short listing is unchanged;
 * a source's key written beside ``source`` is refused with a sentence that says it belongs inside ``source`` and
-  shows the form; the trial's ``feed`` description spells the three forms, ``every`` in whole seconds from the
+  shows the form; a shape's key, a key of a part of a shape and a shape's kind (each from the shape checker's own
+  lists) are told they belong inside ``shape``; the trial's ``feed`` description spells the three forms, ``every`` in whole seconds from the
   setting and the constants, and that a field path starts with ``/``; the read, draft and save descriptions name the
   parts.
 
@@ -52,10 +55,13 @@ from services.a2ui_pages.catalogue import (
 )
 from services.a2ui_pages.document import checked_page, dashboard_surface_id
 from services.dashboards.feeds.definition import (
-    EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, MISPLACED_KEY, SOURCE_FORMS,
-    checked_feed, checked_feeds,
+    EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, MISPLACED_KEY,
+    MISPLACED_PART_KEY, MISPLACED_SHAPE_KEY, MISPLACED_SHAPE_KIND, PARTS_WITH, SHAPE_TOP_KEYS, SOURCE_FORMS,
+    SOURCE_ONLY_KEYS, checked_feed, checked_feeds,
 )
 from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.feeds.reads import NAMED_READS, read_listing
+from services.dashboards.shapes.check import SHAPE_KINDS
 
 CHAT_TOOL_TOKENS = inspect.signature(ToolLoopExecutor.__init__).parameters["content_truncate_tokens"].default
 CHAT_KEEPS = min(CHAT_TOOL_TOKENS, TOOL_RESULT_TOKEN_BUDGET)
@@ -298,6 +304,57 @@ def test_naming_one_action_whole_gives_its_schemas(mail_app):
     assert answer["app"]["actions"] == [mail_app[name]] and _reaches_whole(answer)
 
 
+# ── the sources with no app ───────────────────────────────────────────────────
+
+MANY_APPS, MODULES, TYPES_EACH, FIELDS_EACH = 60, 3, 4, 12
+
+
+def _overview():
+    """A listing as the service gives it: core's real reads, many apps and modules of several record types."""
+    fields = [{"name": f"field_{n}", "label": f"Field {n}", "type": "text"} for n in range(FIELDS_EACH)]
+    return {"automatos": [read_listing(read) for read in NAMED_READS.values()],
+            "modules": [{"module": f"acme.module{m}", "label": f"Module {m}",
+                         "types": [{"type": f"type{t}", "label": f"Type {t}", "fields": fields}
+                                   for t in range(TYPES_EACH)]} for m in range(MODULES)],
+            "apps": [{"app": f"APP_{n:02d}", "label": f"App {n}", "read_actions": n} for n in range(MANY_APPS)],
+            "tools": {"available": True, "reason": None}, "app": None}
+
+
+def _sourcing(monkeypatch, listing):
+    monkeypatch.setattr(handlers, "role_of_user", lambda db, ws, user_id, super_admin: "owner")
+    monkeypatch.setattr(sources, "dashboard_sources", lambda db, caller, app: listing)
+
+
+def _everything(answers):
+    reads = [read["read"] for answer in answers for read in answer["automatos"]]
+    types = [(module["module"], record_type["type"]) for answer in answers for module in answer["modules"]
+             for record_type in module["types"]]
+    apps = [app["app"] for answer in answers for app in answer["apps"]]
+    return reads, types, apps
+
+
+def test_the_sources_with_many_apps_and_record_types_are_read_whole_page_by_page(switched_on, monkeypatch):
+    listing = _overview()
+    _sourcing(monkeypatch, listing)
+    answers, offset = [], 0
+    while offset is not None and len(answers) < MOST_CALLS:
+        answer = _sources(offset=offset)
+        assert answer["success"] is True and _reaches_whole(answer), (offset, count_tokens(_formatted(answer)))
+        assert answer["tools"] == listing["tools"]
+        answers.append(answer)
+        offset = answer["page"]["next_offset"] if "page" in answer else None
+
+    assert _everything(answers) == _everything([listing]) and len(answers) > 1
+    assert not _reaches_whole({"success": True, **listing})          # as it was, the cut took the rest
+
+
+def test_a_short_listing_of_sources_is_unchanged(switched_on, monkeypatch):
+    listing = {**_overview(), "modules": [], "apps": _overview()["apps"][:3]}
+    _sourcing(monkeypatch, listing)
+
+    assert _sources() == {"success": True, **listing}
+
+
 # ── the trial's refusal and the tools' words ──────────────────────────────────
 
 @pytest.mark.parametrize("name, value, kind", [
@@ -323,6 +380,39 @@ def test_params_beside_source_with_no_kind_shows_both_forms_that_take_params():
     said = refused.value.message
     assert SOURCE_FORMS[KIND_TOOL] in said and SOURCE_FORMS[KIND_AUTOMATOS] in said
     assert SOURCE_FORMS[KIND_MODULE] not in said
+
+
+def _refusal(name, value):
+    feed = {"source": {"kind": KIND_TOOL, "app": "SHOP", "action": "SHOP_LIST_ORDERS"}, "shape": SHAPE, name: value}
+    with pytest.raises(FeedRefused) as refused:
+        checked_feed("orders", feed)
+    return refused.value.message
+
+
+def test_the_shape_keys_come_from_the_shape_checkers_lists():
+    assert {"rows", "columns", "x", "y", "field", "by", "sort", "limit", "where", "compare"} <= SHAPE_TOP_KEYS
+    assert PARTS_WITH["agg"] == ("y",) and PARTS_WITH["order"] == ("sort",) and "value" in SHAPE_KINDS
+
+
+@pytest.mark.parametrize("name", sorted(SHAPE_TOP_KEYS - SOURCE_ONLY_KEYS))
+def test_a_shapes_key_beside_shape_is_said_to_belong_inside_shape(name):
+    assert _refusal(name, "/orders") == MISPLACED_SHAPE_KEY.format(key="orders", name=f"\"{name}\"")
+
+
+@pytest.mark.parametrize("name, value", [("kind", "count"), ("where", [])])
+def test_a_key_both_take_is_the_shapes_when_its_value_is_a_shapes(name, value):
+    assert _refusal(name, value) == MISPLACED_SHAPE_KEY.format(key="orders", name=f"\"{name}\"")
+
+
+@pytest.mark.parametrize("name", sorted(PARTS_WITH))
+def test_a_key_of_a_part_of_a_shape_names_the_part_it_belongs_in(name):
+    parts = " or ".join(f"\"{part}\"" for part in PARTS_WITH[name])
+    assert _refusal(name, "sum") == MISPLACED_PART_KEY.format(key="orders", name=f"\"{name}\"", parts=parts)
+
+
+@pytest.mark.parametrize("name", [kind for kind in SHAPE_KINDS if kind not in PARTS_WITH])
+def test_a_shapes_kind_written_as_a_key_is_said_to_be_the_shapes_kind(name):
+    assert _refusal(name, {"field": "/total"}) == MISPLACED_SHAPE_KIND.format(key="orders", name=f"\"{name}\"")
 
 
 def test_a_key_that_is_no_sources_is_still_refused_as_a_feeds_unknown_key():
