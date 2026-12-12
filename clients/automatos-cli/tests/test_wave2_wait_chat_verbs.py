@@ -125,6 +125,16 @@ def test_wait_for_approval_timeout_raises_exit_6():
         with pytest.raises(WaitTimeoutError) as exc:
             wait_for_approval(c, 8, timeout=2.0, interval=1.0, sleep_fn=lambda s: now.__setitem__("t", now["t"] + s), clock_fn=lambda: now["t"])
         assert exc.value.exit_code == ExitCode.TIMEOUT
+        assert "2s" in str(exc.value)
+
+        now_frac = {"t": 0.0}
+        with pytest.raises(WaitTimeoutError) as exc_frac:
+            wait_for_approval(
+                c, 8, timeout=0.5, interval=0.25,
+                sleep_fn=lambda s: now_frac.__setitem__("t", now_frac["t"] + s),
+                clock_fn=lambda: now_frac["t"],
+            )
+        assert "0.5s" in str(exc_frac.value) and "0s" not in str(exc_frac.value)
 
 
 def test_wait_option_validation_rejects_bad_values_before_mutation_and_raw_mode_works(tmp_path: Path):
@@ -315,14 +325,30 @@ def test_wait_raw_never_decides_on_truncated_poll_and_recovers_from_transient_po
         )
         assert code == ExitCode.OK and view["outcome"]["success"] is True
 
+    # Persistent 503 exhausting deadline re-raises TransientError (exit 7), never WaitTimeoutError (exit 6).
+    from automatos_cli.errors import TransientError
+    now2 = {"t": 0.0}
+    always_503 = httpx.MockTransport(lambda _r: httpx.Response(503, json={"detail": "down"}))
+    with McpClient("https://api.example.com", "fake-test-aaaaaaaaaa", transport=always_503, sleep_fn=lambda _s: None) as c:
+        with pytest.raises(TransientError):
+            wait_for_approval(
+                c, 21, timeout=2.0, interval=1.0,
+                sleep_fn=lambda s: now2.__setitem__("t", now2["t"] + s),
+                clock_fn=lambda: now2["t"],
+            )
+
 
 def test_chat_ctrl_c_prints_key_json_error_includes_key_and_env_timeout_respects_120s_floor(tmp_path: Path):
     seen_timeouts: List[float] = []
+    seen_keys: List[str] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
         seen_timeouts.append(float(req.extensions.get("timeout", {}).get("read", 0.0)))
         body = json.loads(req.content.decode("utf-8"))
-        msg = body["params"]["arguments"]["message"]
+        args = body["params"]["arguments"]
+        if "idempotency_key" in args:
+            seen_keys.append(args["idempotency_key"])
+        msg = args["message"]
         if msg == "ctrlc":
             raise KeyboardInterrupt()
         if msg == "fail":
@@ -353,6 +379,52 @@ def test_chat_ctrl_c_prints_key_json_error_includes_key_and_env_timeout_respects
     assert seen_timeouts[-1] == 120.0
     r_short = run("chat", "ag-1", "hello", "--timeout", "45")
     assert r_short.exit_code == 0 and seen_timeouts[-1] == 45.0 and "<= 90s" in r_short.stderr
+    r_call_short = run("call", "chat_with_agent", "-p", "agent_id=ag-1", "-p", "message=hello", "--timeout", "45")
+    assert r_call_short.exit_code == 0 and seen_timeouts[-1] == 45.0 and "<= 90s" in r_call_short.stderr
+
+    # Invalid negative --timeout fails with exit 2 WITHOUT printing the <= 90s warning, and empty --idempotency-key fails with exit 2.
+    r_neg = run("chat", "ag-1", "hello", "--timeout", "-5")
+    assert r_neg.exit_code == int(ExitCode.AUTH_OR_USAGE) and "<= 90s" not in r_neg.stderr
+    r_call_neg = run("call", "chat_with_agent", "-p", "agent_id=ag-1", "-p", "message=hello", "--timeout", "-5")
+    assert r_call_neg.exit_code == int(ExitCode.AUTH_OR_USAGE) and "<= 90s" not in r_call_neg.stderr
+    assert run("chat", "ag-1", "hello", "--idempotency-key", "").exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert run("chat", "ag-1", "hello", "--idempotency-key", "   ").exit_code == int(ExitCode.AUTH_OR_USAGE)
+    r_trim = run("chat", "ag-1", "hello", "--idempotency-key", "  trimmed-key  ")
+    assert r_trim.exit_code == 0 and seen_keys[-1] == "trimmed-key"
+
+
+def test_curated_wait_command_supports_interval_alias(tmp_path: Path):
+    calls: List[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        if body["method"] == "tools/list":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"tools": [{"name": "get_approval"}]}})
+        name = body["params"]["name"]
+        calls.append(name)
+        if name == "run_action":
+            return httpx.Response(
+                200,
+                json=_rpc_text(body["id"], {"waiting_on_a_person": True, "approval_id": 31, "status": "pending", "action": "platform_create_task"}),
+            )
+        return httpx.Response(
+            200,
+            json=_rpc_text(body["id"], {"approval": {"id": 31, "status": "approved", "yours": True, "outcome": {"success": True, "result": {"id": 99}}}}),
+        )
+
+    runner = CliRunner()
+    obj = AppContext(
+        output_mode=OutputMode.TABLE,
+        config_path=tmp_path / "n.toml",
+        env={ENV_URL: "https://api.example.com", ENV_API_KEY: "fake-test-aaaaaaaaaa"},
+        transport=httpx.MockTransport(handler),
+    )
+    res = runner.invoke(
+        cli, ["tasks", "create", "--title", "T", "--description", "D", "--wait", "--interval", "0.1", "--json"], obj=obj
+    )
+    assert res.exit_code == 0, res.output
+    assert calls == ["run_action", "get_approval"]
+    assert json.loads(res.stdout)["outcome"]["success"] is True
 
 
 def test_every_curated_verb_command_emits_only_params_declared_in_verbs_py(tmp_path: Path):

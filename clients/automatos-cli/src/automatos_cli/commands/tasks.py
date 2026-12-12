@@ -87,7 +87,7 @@ def tasks_get(ctx: AppContext, task_id: str) -> None:
 @click.option("--status", default=None, help="Initial status.")
 @click.option("--wait", is_flag=True, help="Wait if approval is required.")
 @click.option("--wait-timeout", type=float, default=DEFAULT_WAIT_TIMEOUT, show_default=True)
-@click.option("--wait-interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
+@click.option("--wait-interval", "--interval", "wait_interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
 @click.pass_obj
 def tasks_create(
     ctx: AppContext,
@@ -124,7 +124,7 @@ def tasks_create(
 @click.option("--tag", "tags", multiple=True, help="Replace tags (repeatable).")
 @click.option("--wait", is_flag=True, help="Wait if approval is required.")
 @click.option("--wait-timeout", type=float, default=DEFAULT_WAIT_TIMEOUT, show_default=True)
-@click.option("--wait-interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
+@click.option("--wait-interval", "--interval", "wait_interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
 @click.pass_obj
 def tasks_update(
     ctx: AppContext,
@@ -158,7 +158,7 @@ def tasks_update(
 @click.option("--blocked-reason", default=None, help="Blocked reason if moving to blocked.")
 @click.option("--wait", is_flag=True, help="Wait if approval is required.")
 @click.option("--wait-timeout", type=float, default=DEFAULT_WAIT_TIMEOUT, show_default=True)
-@click.option("--wait-interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
+@click.option("--wait-interval", "--interval", "wait_interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
 @click.pass_obj
 def tasks_move(
     ctx: AppContext,
@@ -183,7 +183,7 @@ def tasks_move(
 @click.option("--agent-id", type=int, default=None, help="Agent numeric id.")
 @click.option("--wait", is_flag=True, help="Wait if approval is required.")
 @click.option("--wait-timeout", type=float, default=DEFAULT_WAIT_TIMEOUT, show_default=True)
-@click.option("--wait-interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
+@click.option("--wait-interval", "--interval", "wait_interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
 @click.pass_obj
 def tasks_assign(
     ctx: AppContext,

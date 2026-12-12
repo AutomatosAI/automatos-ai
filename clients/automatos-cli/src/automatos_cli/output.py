@@ -187,6 +187,22 @@ def emit_waiting(
     )
 
 
+def _redact_extra_value(val: Any, secret: Optional[str]) -> Any:
+    """Recursively scrub secrets from any structured or non-primitive ``error.extra`` value."""
+    if val is None or isinstance(val, (bool, int, float)):
+        return val
+    if isinstance(val, str):
+        return redact_secret(val, secret)
+    if isinstance(val, Mapping):
+        return {
+            redact_secret(str(k), secret): _redact_extra_value(v, secret)
+            for k, v in val.items()
+        }
+    if isinstance(val, (list, tuple)):
+        return [_redact_extra_value(item, secret) for item in val]
+    return redact_secret(str(val), secret)
+
+
 def emit_error(
     error: CliError,
     mode: OutputMode,
@@ -200,8 +216,11 @@ def emit_error(
     err = stderr or sys.stderr
     if mode == OutputMode.JSON:
         envelope: Dict[str, Any] = {"error": msg, "code": error.code, "exit_code": int(error.exit_code)}
-        if error.extra:
-            envelope.update(error.extra)
+        for key, val in (error.extra or {}).items():
+            safe_key = redact_secret(str(key), secret)
+            if safe_key in ("error", "code", "exit_code"):
+                continue
+            envelope[safe_key] = _redact_extra_value(val, secret)
         emit_json(envelope, stream=stdout or sys.stdout)
     err.write(f"Error: {msg}\n")
 

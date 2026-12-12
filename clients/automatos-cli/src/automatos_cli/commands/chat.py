@@ -12,8 +12,9 @@ from automatos_cli.config import redact_secret
 from automatos_cli.context import AppContext
 from automatos_cli.errors import ActionError, ConfigError, TransientError, TruncatedResponseError
 from automatos_cli.output import OutputMode, emit_tool_result
+from automatos_cli.waiting import CHAT_ACTION_TIMEOUT, warn_if_short_chat_timeout
 
-CHAT_DEFAULT_TIMEOUT = 120.0  # Strictly above server's TURN_WAIT_SECONDS = 90 (PRD-302 D9)
+CHAT_DEFAULT_TIMEOUT = CHAT_ACTION_TIMEOUT  # Strictly above server's TURN_WAIT_SECONDS = 90 (PRD-302 D9)
 
 
 def _read_message(message: Optional[str], use_stdin: bool) -> str:
@@ -48,6 +49,15 @@ def _extract_reply_text(data: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+def _resolve_idempotency_key(idempotency_key: Optional[str]) -> str:
+    if idempotency_key is None:
+        return str(uuid.uuid4())
+    cleaned = idempotency_key.strip()
+    if not cleaned:
+        raise ConfigError("--idempotency-key cannot be empty or whitespace.")
+    return cleaned
+
+
 @click.command("chat", help="Chat with a lean agent by public id (never Auto; single call, no unsafe auto-poll).")
 @common_options
 @click.argument("agent_public_id")
@@ -69,7 +79,7 @@ def chat_cmd(
     use_stdin: bool,
 ) -> None:
     body = _read_message(message, use_stdin)
-    idem = idempotency_key or str(uuid.uuid4())
+    idem = _resolve_idempotency_key(idempotency_key)
     args: Dict[str, Any] = {"agent_id": agent_public_id, "message": body, "idempotency_key": idem}
     if chat_id is not None:
         args["chat_id"] = chat_id
@@ -79,11 +89,8 @@ def chat_cmd(
         args["end_user_id"] = end_user_id
 
     allow_trunc = ctx.output_mode == OutputMode.RAW
-    if ctx.timeout is not None and ctx.timeout <= 90.0:
-        sys.stderr.write(
-            f"Warning: --timeout {ctx.timeout:g}s is <= 90s; server chat turns wait up to 90s before returning.\n"
-        )
     with ctx.make_client(default_timeout=CHAT_DEFAULT_TIMEOUT, min_env_timeout=CHAT_DEFAULT_TIMEOUT) as client:
+        warn_if_short_chat_timeout(ctx.timeout)
         try:
             res = client.call_tool("chat_with_agent", args, allow_truncated=allow_trunc)
         except (ActionError, TransientError, TruncatedResponseError) as exc:

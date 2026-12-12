@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import stat
@@ -179,7 +180,10 @@ def save_config(cfg: ConfigFile, path: Optional[Path] = None, *, env: Optional[M
 
 def _parse_validated_url(url: str) -> Tuple[str, str, int, str]:
     cleaned = url.strip()
-    parsed = urlparse(cleaned)
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError as exc:
+        raise ConfigError(f"Invalid URL '{url}': {exc}") from exc
     scheme = parsed.scheme.lower()
     host = (parsed.hostname or "").lower()
     if not scheme or not host:
@@ -233,8 +237,8 @@ def resolve_timeout(
             raise ConfigError(f"Invalid {ENV_TIMEOUT}: '{environ[ENV_TIMEOUT]}'") from exc
     else:
         val = default_timeout
-    if val <= 0:
-        raise ConfigError("Timeout must be a positive number of seconds.")
+    if not (math.isfinite(val) and val > 0):
+        raise ConfigError("Timeout must be a finite positive number of seconds.")
     if timeout_flag is None and min_env_timeout is not None:
         val = max(val, min_env_timeout)
     return val
@@ -257,6 +261,33 @@ def _profile_matches_origin(prof: Optional[Profile], chosen_url: str) -> bool:
     return url_origin(chosen_url) == url_origin(prof.url)
 
 
+def _safe_profile_origin_match(prof: Optional[Profile], chosen_url: str) -> bool:
+    try:
+        return _profile_matches_origin(prof, chosen_url)
+    except ConfigError:
+        return False
+
+
+def _resolve_key_and_origin(
+    env_key: Optional[str], prof: Optional[Profile], chosen_url: str, already_allows_http: bool,
+) -> Tuple[str, bool]:
+    if env_key:
+        origin_matches = (
+            False
+            if already_allows_http or not (prof and prof.allow_insecure_http)
+            else _safe_profile_origin_match(prof, chosen_url)
+        )
+        return validate_api_key(env_key), origin_matches
+    if prof and prof.api_key:
+        if not _safe_profile_origin_match(prof, chosen_url):
+            raise ConfigError(
+                f"Refusing to send stored key for profile '{prof.name}' ({prof.url or '<unset>'}) "
+                f"to a different origin ({chosen_url}). Provide {ENV_API_KEY} explicitly or use a matching profile."
+            )
+        return validate_api_key(prof.api_key), True
+    raise ConfigError(f"No API key configured. Run 'automatos auth login --url <url>' or set {ENV_API_KEY}.")
+
+
 def resolve_connection(
     *,
     url_flag: Optional[str] = None,
@@ -271,37 +302,27 @@ def resolve_connection(
     """Resolve URL, key, and timeout with strict precedence (flags > env > profile > default)
     and fail-closed host-bound credential checking."""
     environ = env if env is not None else os.environ
-    env_url = (environ.get(ENV_URL) or "").strip() or None
+    explicit_url = (url_flag or "").strip() or (environ.get(ENV_URL) or "").strip() or None
     env_key = (environ.get(ENV_API_KEY) or "").strip() or None
-    cfg = load_config(config_path, env=environ)
-    prof = _pick_profile(cfg, profile_flag, environ)
+    explicit_profile = profile_flag or environ.get(ENV_PROFILE)
+    # Pure flag/env auth (both URL and key supplied, no profile selected) does not touch config.toml.
+    if explicit_url and env_key and not explicit_profile:
+        cfg, prof = ConfigFile(), None
+    else:
+        cfg = load_config(config_path, env=environ)
+        prof = _pick_profile(cfg, profile_flag, environ)
 
-    chosen_url = (url_flag or "").strip() or env_url or (prof.url if prof else "")
+    chosen_url = explicit_url or (prof.url if prof else "")
     if not chosen_url:
         if cfg.profiles and not cfg.default_profile:
             raise ConfigError(
                 "No default profile is active. Pass --profile <name> or run 'automatos profile use <name>'."
             )
         raise ConfigError(f"No Automatos URL configured. Run 'automatos auth login --url <url>' or set {ENV_URL}.")
-    origin_matches = _profile_matches_origin(prof, chosen_url)
 
-    if env_key:
-        api_key = validate_api_key(env_key)
-    elif prof and prof.api_key:
-        if not origin_matches:
-            raise ConfigError(
-                f"Refusing to send stored key for profile '{prof.name}' ({prof.url or '<unset>'}) "
-                f"to a different origin ({chosen_url}). Provide {ENV_API_KEY} explicitly or use a matching profile."
-            )
-        api_key = validate_api_key(prof.api_key)
-    else:
-        raise ConfigError(f"No API key configured. Run 'automatos auth login --url <url>' or set {ENV_API_KEY}.")
-
-    allow_http = (
-        allow_insecure_http_flag
-        or env_truthy(environ.get(ENV_ALLOW_INSECURE_HTTP))
-        or bool(origin_matches and prof and prof.allow_insecure_http)
-    )
+    explicit_allow_http = allow_insecure_http_flag or env_truthy(environ.get(ENV_ALLOW_INSECURE_HTTP))
+    api_key, origin_matches = _resolve_key_and_origin(env_key, prof, chosen_url, explicit_allow_http)
+    allow_http = explicit_allow_http or bool(origin_matches and prof and prof.allow_insecure_http)
     mcp_url = normalize_mcp_url(chosen_url, allow_insecure_http=allow_http)
     timeout = resolve_timeout(timeout_flag, environ, default_timeout, min_env_timeout=min_env_timeout)
     return ResolvedConnection(

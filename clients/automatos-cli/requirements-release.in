@@ -6,7 +6,7 @@
 #     --output-file clients/automatos-cli/requirements-release.lock
 build
 twine
-setuptools>=68.0
+setuptools>=77.0.3
 wheel
 pytest>=8.0
 click>=8.2,<9.0

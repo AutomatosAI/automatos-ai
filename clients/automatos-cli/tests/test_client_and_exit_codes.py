@@ -166,8 +166,9 @@ def test_find_actions_describe_call_waiting_transient_and_sigint_exit_codes(tmp_
     assert run("actions", "describe", "platform_delete_task", "--json").exit_code == 0
     assert run("actions", "describe", "missing_action").exit_code == int(ExitCode.ACTION_ERROR)
 
-    # find & call -q
+    # find (-q prints matching action names) & call -q
     assert "platform_board_snapshot" in run("find", "board").stdout
+    assert run("find", "board", "-q").stdout.strip() == "platform_board_snapshot"
     r_ok = run("call", "platform_create_task", "-p", "title=Ship CLI", "-q")
     assert r_ok.exit_code == 0 and r_ok.stdout.strip() == "7"
 
@@ -185,10 +186,12 @@ def test_find_actions_describe_call_waiting_transient_and_sigint_exit_codes(tmp_
     assert r_504.exit_code == int(ExitCode.TRANSIENT_ERROR) and "may already have run" in r_504.stderr
     assert run("call", "interrupt_me").exit_code == int(ExitCode.INTERRUPTED)
 
-    # --category matches prefix (not substring anywhere) and -q never captures bare "action" field.
+    # --category matches resource tokens (including plural/singular like tasks -> platform_delete_task) but not partial substrings.
     r_cat = run("actions", "list", "--category", "board", "--json")
     assert r_cat.exit_code == 0 and [t["name"] for t in json.loads(r_cat.stdout)] == ["platform_board_snapshot"]
-    r_cat_miss = run("actions", "list", "--category", "snapshot", "--json")
+    r_tasks = run("actions", "list", "--category", "tasks", "--json")
+    assert r_tasks.exit_code == 0 and [t["name"] for t in json.loads(r_tasks.stdout)] == ["platform_delete_task"]
+    r_cat_miss = run("actions", "list", "--category", "snap", "--json")
     assert r_cat_miss.exit_code == 0 and json.loads(r_cat_miss.stdout) == []
 
 
@@ -216,3 +219,56 @@ def test_call_chat_with_agent_defaults_to_120s_and_quiet_ignores_action_field(tm
         obj=AppContext(output_mode=OutputMode.TABLE, config_path=tmp_path / "n.toml", env=env, transport=transport),
     )
     assert r_q.exit_code == 0 and r_q.stdout.strip() == ""
+
+
+def test_actions_list_category_inflection_and_partial_prefix_rejection(tmp_path: Path):
+    tool_names = [
+        "platform_list_watches",
+        "platform_get_watch",
+        "platform_list_policies",
+        "platform_create_policy",
+        "platform_list_memories",
+        "platform_store_memory",
+        "platform_list_marketplace_categories",
+        "platform_get_category",
+        "platform_list_statuses",
+        "platform_update_task_status",
+        "platform_list_documents",
+        "platform_read_document",
+        "platform_list_deliverables",
+        "workspace_read_file",
+        "list_approvals",
+        "platform_board_snapshot",
+    ]
+    tools = [{"name": n, "description": n, "annotations": {"readOnlyHint": True}} for n in tool_names]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"tools": tools}})
+
+    runner = CliRunner()
+    env = {ENV_URL: "https://api.example.com", ENV_API_KEY: "fake-test-aaaaaaaaaa"}
+    transport = httpx.MockTransport(handler)
+
+    def listed(category: str) -> List[str]:
+        obj = AppContext(output_mode=OutputMode.TABLE, config_path=tmp_path / "n.toml", env=env, transport=transport)
+        res = runner.invoke(cli, ["actions", "list", "--category", category, "--json"], obj=obj)
+        assert res.exit_code == 0, res.output
+        return [t["name"] for t in json.loads(res.stdout)]
+
+    assert listed("watches") == ["platform_list_watches", "platform_get_watch"]
+    assert listed("watch") == ["platform_list_watches", "platform_get_watch"]
+    assert listed("policies") == ["platform_list_policies", "platform_create_policy"]
+    assert listed("policy") == ["platform_list_policies", "platform_create_policy"]
+    assert listed("memories") == ["platform_list_memories", "platform_store_memory"]
+    assert listed("memory") == ["platform_list_memories", "platform_store_memory"]
+    assert listed("categories") == ["platform_list_marketplace_categories", "platform_get_category"]
+    assert listed("category") == ["platform_list_marketplace_categories", "platform_get_category"]
+    assert listed("statuses") == ["platform_list_statuses", "platform_update_task_status"]
+    assert listed("status") == ["platform_list_statuses", "platform_update_task_status"]
+    assert listed("docs") == ["platform_list_documents", "platform_read_document"]
+    assert listed("deliverables") == ["platform_list_deliverables"]
+    assert listed("workspace") == ["workspace_read_file"]
+    assert listed("approvals") == ["list_approvals"]
+    for partial in ("boa", "plat", "p"):
+        assert listed(partial) == []

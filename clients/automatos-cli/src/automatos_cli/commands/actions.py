@@ -28,9 +28,41 @@ def _first_line(text: Optional[str]) -> str:
     return lines[0] if lines else ""
 
 
+_CATEGORY_ALIASES = {
+    "doc": {"doc", "docs", "document", "documents"},
+    "docs": {"doc", "docs", "document", "documents"},
+    "document": {"doc", "docs", "document", "documents"},
+    "documents": {"doc", "docs", "document", "documents"},
+}
+_ES_PLURAL_ENDINGS = ("ches", "shes", "xes", "zes", "ses")
+_ES_SINGULAR_ENDINGS = ("ch", "sh", "x", "z", "s")
+
+
+def _category_tokens(category: str) -> set[str]:
+    if category in _CATEGORY_ALIASES:
+        return set(_CATEGORY_ALIASES[category])
+    tokens = {category}
+    if category.endswith("ies") and len(category) > 3:
+        tokens.add(f"{category[:-3]}y")
+    elif category.endswith("y") and len(category) > 2:
+        tokens.add(f"{category[:-1]}ies")
+    elif category.endswith(_ES_PLURAL_ENDINGS) and len(category) > 3:
+        tokens.add(category[:-2])
+    elif category.endswith("s") and len(category) > 2:
+        tokens.add(category[:-1])
+    if category.endswith(_ES_SINGULAR_ENDINGS):
+        tokens.add(f"{category}es")
+    elif not category.endswith("s"):
+        tokens.add(f"{category}s")
+    return tokens
+
+
 def _matches_category(name: str, category: str) -> bool:
     lowered = name.lower()
-    return lowered.startswith(category) or lowered.startswith(f"platform_{category}")
+    if lowered == category or lowered.startswith(f"{category}_") or lowered.startswith(f"platform_{category}_"):
+        return True
+    parts = set(lowered.split("_"))
+    return bool(parts & _category_tokens(category))
 
 
 def _filter_tools(
@@ -67,8 +99,16 @@ def find_cmd(ctx: AppContext, query: str, limit: Optional[int]) -> None:
     allow_trunc = ctx.output_mode == OutputMode.RAW
     with ctx.make_client() as client:
         res = client.find_action(query, limit=limit, allow_truncated=allow_trunc)
+    if ctx.output_mode == OutputMode.QUIET and isinstance(res.data, Mapping):
+        matches = res.data.get("matches")
+        if isinstance(matches, list):
+            names = [str(m["action"]) for m in matches if isinstance(m, Mapping) and m.get("action")]
+            if names:
+                click.echo("\n".join(names))
+        return
     if ctx.output_mode == OutputMode.TABLE and isinstance(res.data, Mapping):
-        matches = res.data.get("matches") or []
+        raw_matches = res.data.get("matches")
+        matches = raw_matches if isinstance(raw_matches, list) else []
         rows = [
             (m.get("action", ""), m.get("description", ""), ",".join((m.get("params") or {}).get("required") or []))
             for m in matches if isinstance(m, Mapping)
@@ -86,7 +126,7 @@ def actions_group() -> None:
 @actions_group.command("list", help="List every action and route tool callable by this key.")
 @common_options
 @click.option("--read-only", is_flag=True, help="Show only read-only actions.")
-@click.option("--category", default=None, help="Filter by action name or platform_<prefix>.")
+@click.option("--category", default=None, help="Filter by action category/resource token (e.g. tasks, agents, docs, board).")
 @click.pass_obj
 def actions_list(ctx: AppContext, read_only: bool, category: Optional[str]) -> None:
     with ctx.make_client() as client:

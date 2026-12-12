@@ -111,7 +111,7 @@ def test_cli_auth_status_actions_list_find_and_scoped_calls(
     read_key = mint_server_key(new_session, workspace, BOARD_READ)["key"]
     rw_key = mint_server_key(new_session, workspace, BOARD_RW)["key"]
 
-    # 1. auth status succeeds and masks key.
+    # 1. auth status succeeds without echoing the key.
     st = _invoke(mcp_transport, tmp_path, read_key, "--json", "auth", "status")
     assert st.exit_code == 0, st.stderr
     st_data = json.loads(st.stdout)
