@@ -239,6 +239,38 @@ def test_an_erase_that_stops_part_way_says_so_and_the_next_call_finishes_it(worl
     assert finished["erased"] is True and _left(world)[1] == ["shopper-8"]
 
 
+def test_the_granted_erase_on_an_install_with_no_durable_memory_erases_the_rest(world, monkeypatch):
+    """No store is configured there, so no memory of theirs was ever stored: their conversations and their
+    record are erased, and the answer says no memory was deleted."""
+    from modules.memory.unified_memory_service import MemoryNamespace
+    from modules.tools.discovery.handlers_end_users import erase_end_user
+
+    unified = NS(is_durable_configured=False, _get_redis=lambda: None, namespace=MemoryNamespace)
+    monkeypatch.setattr("api.widget_memory._get_memory_service", lambda: None)
+    monkeypatch.setattr("modules.memory.unified_memory_service.get_unified_memory_service", lambda: unified)
+    answer = run_handler(world.new_session, erase_end_user, world.ws, {"end_user_id": "shopper-7"}, key=A_KEY)
+    assert answer == {"success": True, "end_user_id": "shopper-7", "erased": True, "memories_deleted": 0,
+                      "chats_deleted": 2}
+    assert world.store.of("erase") == [] and _left(world) == (["shopper-8"], ["shopper-8"])
+
+
+def test_an_erase_with_no_memory_service_at_all_says_it_did_not_finish(world, monkeypatch):
+    """A store may hold their memories: nothing is erased, their record is marked, and the answer says to call
+    again."""
+    from modules.tools.discovery.handlers_end_users import erase_end_user
+
+    def cannot_be_built():
+        raise RuntimeError("the store's client at 10.0.0.9 could not be made")
+
+    monkeypatch.setattr("api.widget_memory._get_memory_service", lambda: None)
+    monkeypatch.setattr("modules.memory.unified_memory_service.get_unified_memory_service", cannot_be_built)
+    stopped = run_handler(world.new_session, erase_end_user, world.ws, {"end_user_id": "shopper-7"}, key=A_KEY)
+    assert stopped == {"success": False, "error": ERASE_UNFINISHED}
+    marked = count(world.new_session, "SELECT count(*) FROM end_users WHERE workspace_id = CAST(:w AS uuid) "
+                   "AND end_user_id = 'shopper-7' AND erasing_at IS NOT NULL", w=world.ws)
+    assert marked == 1 and _left(world) == (["shopper-7", "shopper-7", "shopper-8"], ["shopper-7", "shopper-8"])
+
+
 def test_a_key_holding_memory_read_alone_is_refused_both(world, new_session):
     key = mint_server_key(new_session, world.ws, READ)["key"]
     for action, params in ((DELETE, {"end_user_id": "shopper-7", "memory_id": fact_id("evening")}),

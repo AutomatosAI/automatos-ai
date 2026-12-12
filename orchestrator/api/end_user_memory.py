@@ -152,7 +152,8 @@ async def erase_end_user(end_user_id: str = END_USER_ID,
                          db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Erases the end user (GDPR): every memory in their namespace, their conversations' sessions, their
     conversations, then their consent record. Any step that fails is a 503 that keeps the record and its
-    erase mark, so the next erase finishes it; nothing is reported erased until all of it is."""
+    erase mark, so the next erase finishes it; nothing is reported erased until all of it is. An install
+    with no durable memory stored none for them: the rest is erased and ``memories_deleted`` is 0."""
     try:
         return await service.erase(db, ctx.workspace_id, end_user_id)
     except EndUserRefused as refused:
