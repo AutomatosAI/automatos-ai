@@ -102,7 +102,7 @@ describe('every section’s address (§4.3)', () => {
     }
   })
 
-  it('across these people, every one of the 24 sections opens at its address for someone', () => {
+  it('across these people, every one of the 25 sections opens at its address for someone', () => {
     const opened = new Set(EVERYONE.flatMap(([, who]) =>
       SETTINGS_SECTION_IDS.filter((id) => settingsAddressOf({ pathname: `/settings/${id}` }, who).kind === 'section')))
     expect([...opened].sort()).toEqual([...SETTINGS_SECTION_IDS].sort())
