@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from core.models.module_host import PAGE_REPLACED, PageDocument
+from services.a2ui_pages.catalogue import DASHBOARD
 from services.a2ui_pages.compare import changes_between
 from services.dashboards.access import key_of, managed_dashboard
 from services.dashboards.answers import plain, version_of, when
@@ -81,7 +82,7 @@ def compare_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, agains
     left, right = _pair(db, key_of(dashboard), against)
     left_document = plain(left.document) if left is not None else {}
     return {"left": _side(left), "right": _side(right),
-            "changes": changes_between(left_document, plain(right.document))}
+            "changes": changes_between(left_document, plain(right.document), DASHBOARD)}
 
 
 __all__ = [

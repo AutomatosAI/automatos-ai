@@ -8,6 +8,8 @@ Pure, no database. Pinned:
   ``anyComponent`` the union of every component, ``anyFunction`` the union of none, each component closed with
   its ``component`` a constant, and references only to itself and to ``common_types.json``;
 * its caps are the table's (§5.2 and D14);
+* (D23, editing in place) nine components take an optional ``width``, a closed list that never binds; a module's
+  record components and a ``Stack`` take none;
 * ``catalog_document()`` and ``describe_catalogue()`` give a new dict on every call, and name the same components
   and properties in the same order; the words say which properties bind and which components are a module's.
 """
@@ -103,7 +105,7 @@ def test_the_caps_of_the_table_are_in_the_catalog_document():
     limit = _prop("Table", "limit")
     assert (limit["type"], limit["minimum"], limit["maximum"]) == ("integer", 1, 50)
     style = _prop("Stat", "format")["properties"]["style"]
-    assert style["enum"] == ["number", "currency", "percent", "duration"]
+    assert style["enum"] == ["number", "currency", "percent", "duration", "date", "datetime"]
     assert _prop("Stat", "format")["properties"]["digits"]["maximum"] == 6
     assert _prop("Stat", "feed")["pattern"] == r"^[a-z][a-z0-9_]{0,31}$"
     section_title, section_children = _prop("Section", "title"), _prop("Section", "children")
@@ -123,6 +125,31 @@ def test_the_caps_of_the_table_are_in_the_catalog_document():
     events = [variant["properties"]["event"]["properties"]["name"]["const"]
               for variant in _prop("Button", "action")["oneOf"]]
     assert events == ["record_action", "open_page", "open_room", "open_ticket"]
+
+
+WIDTHS = ["quarter", "third", "half", "two-thirds", "full"]
+TAKE_A_WIDTH = ("Columns", "Heading", "Text", "Section", "Stat", "Chart", "Table", "List", "Progress")
+
+
+def test_nine_components_take_an_optional_width_that_never_binds():
+    document, described = catalog_document(), describe_catalogue()
+
+    for name in SIXTEEN:
+        schema = document["components"][name]
+        assert ("width" in schema["properties"]) is (name in TAKE_A_WIDTH), name
+    for name in TAKE_A_WIDTH:
+        width = _prop(name, "width")
+        assert (width["type"], width["enum"]) == ("string", WIDTHS) and "width" not in document["components"][name][
+            "required"]
+    entries = [prop for entry in described["components"] for prop in entry["properties"] if prop["name"] == "width"]
+    assert len(entries) == len(TAKE_A_WIDTH) and not any(prop["binds"] or prop["required"] for prop in entries)
+    assert "ignored on a child of a Columns" in entries[0]["what"] and "full when left out" in entries[0]["what"]
+
+
+def test_the_rules_say_a_dashboard_is_laid_out_by_width_and_columns_lays_out_a_module_page():
+    (rule,) = [rule for rule in RULES if rule.startswith("A dashboard is laid out by width")]
+    assert "quarter, third, half, two-thirds or full" in rule and "12-column grid" in rule
+    assert "Columns lays out a module's page" in rule
 
 
 def test_nothing_in_the_catalog_document_is_a_function_or_a_template():

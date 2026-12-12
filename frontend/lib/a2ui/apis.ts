@@ -22,6 +22,9 @@
  * (compared as ../dashboards/status-tones.ts folds them), to good, warn or bad, never a binding; `Progress`, whose
  * `value` and target `of` each bind (D21).
  *
+ * Editing in place (D23): every component that can sit under the root `Stack` or a `Section` takes an optional
+ * `width`, one of five names (catalogue.py WIDTH_PROP), never a binding. `Stack` and the record components take none.
+ *
  * A module's six record components (US-221) bind nothing. A `Button`'s `action` is A2UI's own `Action` in its event
  * form only (actions.py): one of four names, each with its closed context. Each form is an object whose one key is
  * `event`, so the library's binder hands the implementation a function that raises the event to the page's host.
@@ -49,6 +52,7 @@ import {
   NAME_PATTERN,
   NUMBER_LIMIT,
   PAGE_ID_MAX,
+  PART_WIDTHS,
   PAGE_ID_PATTERN,
   POINTS_MAX,
   POINT_X_MAX,
@@ -95,6 +99,8 @@ function text(min: number, max: number) {
 const label = text(1, LABEL_MAX)
 const name = z.string().max(NAME_MAX).regex(NAME_PATTERN)
 const number = z.number().min(-NUMBER_LIMIT).max(NUMBER_LIMIT)
+/** A part's width on a dashboard's grid (D23): optional, one of the five names, never a binding. */
+const width = z.enum(PART_WIDTHS).optional()
 
 /** `{style, currency?, digits?, compact?}`: a currency exactly when the style is currency (formats.py). */
 export const FormatSchema = z
@@ -129,22 +135,22 @@ export const StackApi = {
 
 export const ColumnsApi = {
   name: 'Columns' as const,
-  schema: z.object({ children: children(COLUMNS_CHILDREN) }).strict(),
+  schema: z.object({ children: children(COLUMNS_CHILDREN), width }).strict(),
 }
 
 export const HeadingApi = {
   name: 'Heading' as const,
-  schema: z.object({ text: bindable(text(1, HEADING_TEXT_MAX)) }).strict(),
+  schema: z.object({ text: bindable(text(1, HEADING_TEXT_MAX)), width }).strict(),
 }
 
 export const TextApi = {
   name: 'Text' as const,
-  schema: z.object({ text: bindable(text(1, TEXT_MAX)) }).strict(),
+  schema: z.object({ text: bindable(text(1, TEXT_MAX)), width }).strict(),
 }
 
 export const SectionApi = {
   name: 'Section' as const,
-  schema: z.object({ title: text(1, SECTION_TITLE_MAX), children: children(SECTION_CHILDREN) }).strict(),
+  schema: z.object({ title: text(1, SECTION_TITLE_MAX), children: children(SECTION_CHILDREN), width }).strict(),
 }
 
 export const StatApi = {
@@ -158,6 +164,7 @@ export const StatApi = {
       good: z.enum(GOOD_DIRECTIONS).optional(),
       format: FormatSchema.optional(),
       feed: name.optional(),
+      width,
     })
     .strict(),
 }
@@ -171,6 +178,7 @@ export const ChartApi = {
       series: z.array(SeriesSchema).min(SERIES.min).max(SERIES.max),
       format: FormatSchema.optional(),
       feed: name.optional(),
+      width,
     })
     .strict(),
 }
@@ -184,6 +192,7 @@ export const TableApi = {
       rows: bindable(z.array(RowSchema).max(TABLE_ROWS_MAX)),
       limit: z.number().int().min(TABLE_LIMIT.min).max(TABLE_LIMIT.max).optional(),
       feed: name.optional(),
+      width,
     })
     .strict(),
 }
@@ -197,6 +206,7 @@ export const ListApi = {
       limit: z.number().int().min(LIST_LIMIT.min).max(LIST_LIMIT.max).optional(),
       tones: TonesSchema.optional(),
       feed: name.optional(),
+      width,
     })
     .strict(),
 }
@@ -211,6 +221,7 @@ export const ProgressApi = {
       unit: text(1, UNIT_MAX).optional(),
       format: FormatSchema.optional(),
       feed: name.optional(),
+      width,
     })
     .strict(),
 }

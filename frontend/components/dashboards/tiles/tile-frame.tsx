@@ -8,21 +8,26 @@
  *   1 to 9 come from the feed: a tile that still has figures keeps them, drawn quieter and dated, under the state's
  *   line; a tile with none shows the line alone (its content drawn empty).
  * - States 10 to 12 come from the page (`TileContextValue`): "Refreshing" beside the label of a tile whose source is
- *   a connected app, the old figures kept; "Changed, not saved" with a dashed `info` edge; "Selected" with a
- *   `primary` edge. Each has its words, never colour alone. Keyboard focus draws the `ring` outline on top.
+ *   a connected app, the old figures kept; "Changed, not saved" with a dashed `warning` edge; "Selected" with a
+ *   `primary` edge; and the "Tell Auto" bar's marks (./tile-marks.tsx): attached, changing, changed, new, leaving.
+ *   Each has its words, never colour alone. Keyboard focus draws the `ring` outline on top.
  * - The source line is always there while the feed has a state: `App · What it asks · when`.
+ * - PRD-300 D24: while the dashboard is edited (./part-editing.tsx), the label is the editor's, a title changed by
+ *   clicking it, in the same look.
  */
 import { Loader2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import { CHANGED_NOT_SAVED, REFRESHING, SELECTED } from '@/lib/dashboards/labels'
+import { REFRESHING } from '@/lib/dashboards/labels'
 import { tileStateOf, type TileState } from '@/lib/dashboards/tile-state'
 import type { FeedState } from '@/lib/dashboards/types'
 import { cn } from '@/lib/utils'
 
+import { usePartEditing } from './part-editing'
 import { sourceLineOf } from './source-line'
 import { useSurfaceFacts } from './surface-context'
 import { useTileContext } from './tile-context'
+import { MarkTags, Sheen, frameClass, marksOf, pickProps } from './tile-marks'
 import { TileMenu } from './tile-menu'
 import { TileStateLine } from './tile-state-line'
 import { useFeedState } from './use-feed-state'
@@ -46,27 +51,18 @@ export interface TileFrameProps {
   readonly children: (view: TileView) => ReactNode
 }
 
+const TILE_TITLE = 'min-w-0 flex-1 text-[13px] font-semibold leading-[1.3]'
+
+/** The tile's label: the editor's title while the dashboard is edited. */
+function TileTitle({ componentId, label }: { componentId: string; label: string }) {
+  const editing = usePartEditing()
+  if (editing === null) return <h3 className={TILE_TITLE}>{label}</h3>
+  return <>{editing.title({ id: componentId, words: label, className: TILE_TITLE, level: 3 })}</>
+}
+
 /** A tile with no feed draws what the page holds, as working. */
 const NO_FEED_STATE: TileState = {
   kind: 'working', showsFigures: true, line: null, since: null, action: null, askWords: null,
-}
-
-function Flags({ changed, selected }: { changed: boolean; selected: boolean }) {
-  if (!changed && !selected) return null
-  return (
-    <div className="absolute -top-2.5 left-3 flex gap-1.5">
-      {changed && (
-        <span className="inline-flex h-[22px] items-center rounded-full bg-info px-2 text-[11.5px] font-medium text-info-foreground">
-          {CHANGED_NOT_SAVED}
-        </span>
-      )}
-      {selected && (
-        <span className="inline-flex h-[22px] items-center rounded-full bg-primary px-2 text-[11.5px] font-medium text-primary-foreground">
-          {SELECTED}
-        </span>
-      )}
-    </div>
-  )
 }
 
 function RefreshingMark() {
@@ -86,23 +82,26 @@ export function TileFrame({ componentId, label, feedKey, children }: TileFramePr
   const state = feedKey === null ? NO_FEED_STATE : tileStateOf(feed, { manager: page.canManage, now })
   const showsFigures = state.kind === 'working' || state.showsFigures
   const refreshing = page.refreshing && feed?.source.kind === 'tool'
-  const changed = page.changedIds.has(componentId)
-  const selected = page.selectedId === componentId
+  const marks = marksOf(page, componentId)
+  const pick = pickProps(page, componentId)
   return (
     <section
       aria-label={label}
       tabIndex={0}
       data-tile-state={state.kind}
+      data-tile-mark={marks.mark ?? undefined}
+      {...pick}
       className={cn(
         'relative flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-card px-4 pb-3 pt-3.5 text-card-foreground',
         'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-ring',
-        changed && 'border-[1.5px] border-dashed border-info',
-        selected && 'border-[1.5px] border-solid border-primary',
+        frameClass(marks),
+        pick.className,
       )}
     >
-      <Flags changed={changed} selected={selected} />
+      {marks.mark === 'changing' && <Sheen />}
+      <MarkTags {...marks} />
       <div className="flex min-h-[22px] items-center gap-2">
-        <h3 className="min-w-0 flex-1 text-[13px] font-semibold leading-[1.3]">{label}</h3>
+        <TileTitle componentId={componentId} label={label} />
         {refreshing && <RefreshingMark />}
         <TileMenu componentId={componentId} label={label} />
       </div>

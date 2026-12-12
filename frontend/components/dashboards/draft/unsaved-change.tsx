@@ -51,7 +51,8 @@ export interface UnsavedChangeViewProps {
   readonly figures?: DataMessage | null
 }
 
-function SaveRow({ document, needsApproval, saving, onCancel, onSave }: {
+/** The note (optional), the approval line where the edition asks for it, Cancel and Save. Shared with the bar's band. */
+export function SaveRow({ document, needsApproval, saving, onCancel, onSave }: {
   document: PageMessage
   needsApproval: boolean
   saving: boolean
@@ -78,7 +79,8 @@ function SaveRow({ document, needsApproval, saving, onCancel, onSave }: {
   )
 }
 
-function useSaveVersion(dashboardId: string, onSaved: (sentence: string) => void) {
+/** Saving a document as a version: the outcome to `onSaved`, a refusal as the server's sentence. */
+export function useSaveVersion(dashboardId: string, onSaved: (sentence: string) => void) {
   const save = useSaveDashboardVersion(dashboardId)
   const [refused, setRefused] = useState<string | null>(null)
   const run = async (document: PageMessage, note: string) => {

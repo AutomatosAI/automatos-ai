@@ -49,7 +49,7 @@ from core.models.module_host import (
     PAGE_REFUSED, PAGE_REPLACED, PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN, PageDocument,
 )
 from modules.policy.roles import workspace_has_permission
-from services.a2ui_pages.catalogue import CATALOG_ID, DOCUMENT_MAX_BYTES
+from services.a2ui_pages.catalogue import CATALOG_ID, DOCUMENT_MAX_BYTES, MODULE_PAGE
 from services.a2ui_pages.compare import changes_between
 from services.a2ui_pages.document import CheckedPage, PageRefused, locked_of
 from services.module_host.errors import ManifestRefused, shown as quoted
@@ -220,7 +220,7 @@ def compare_page(db: Session, caller: PageCaller, module_id: str, page_id: str, 
     else:
         raise PageProblem(UNFIT, UNKNOWN_AGAINST)
     return {"left": {"name": left[0], "document": left[1]}, "right": {"name": right[0], "document": right[1]},
-            "changes": changes_between(left[1], right[1])}
+            "changes": changes_between(left[1], right[1], MODULE_PAGE)}
 
 
 def decide_page_version(db: Session, caller: PageCaller, module_id: str, page_id: str, version_id: Any,

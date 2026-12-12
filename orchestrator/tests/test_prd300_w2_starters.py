@@ -4,11 +4,14 @@
   ``{key, title, described_as, apps, ready, document}``, its apps ``{app, label, connected}``.
 * ``agents_week`` needs no app, is ready, and carries a document built only from core's named reads that passes
   the page check, the feeds' check and the workspace's check for a manager; it draws real figures as a draft.
-* Its figures are of the last seven days ("7d"), so its title and heading say "the last 7 days", never "this week"
-  (a week starts on Monday, G12).
+* Its figures are of the last seven days ("7d"), so its title says "the last 7 days", never "this week" (a week
+  starts on Monday, G12).
 * (G9) Its fourth figure is "Deliverables", with its change "on the 7 days before" (up is good), and a "Latest
-  deliverables" table of five sits under the chart; each new binding points at a declared feed of
+  deliverables" table of five sits beside the chart; each new binding points at a declared feed of
   ``deliverables.recent`` and at a place that feed's shape fills.
+* (D23, D26: editing in place) It is laid out by width: no Heading (the page draws the title, so a starter never
+  repeats it) and no Columns; the four figures a quarter each, the chart and the table a half each; the table's
+  "Made" column is written as a ``datetime``.
 * The others carry no document; ``ready`` is true only when every app they need is connected. An app is named as
   the connection rows and the action cache name it (upper case); its label is the app cache's when it has one.
 * Titles and sentences are a person's words, with no dash between clauses.
@@ -152,9 +155,21 @@ def test_agents_week_says_the_last_7_days_which_is_what_its_figures_are():
     document = agents_week_document()
 
     assert starter.title == "Your agents, the last 7 days"
-    assert _component(document, "title")["text"] == starter.title
     assert {feed["source"]["params"]["period"] for feed in feeds_of(document).values()} == {"7d"}
     assert "this week" not in starter.title.lower()
+
+
+def test_agents_week_is_laid_out_by_width_with_no_heading_and_no_row():
+    document = agents_week_document()
+    components = document["createSurface"]["components"]
+    widths = {item["id"]: item.get("width") for item in components if item["id"] != "root"}
+
+    assert {item["component"] for item in components} == {"Stack", "Stat", "Chart", "Table"}
+    assert _component(document, "root")["children"] == ["done", "agents", "board", "deliverables", "by_agent",
+                                                         "latest"]
+    assert widths == {"done": "quarter", "agents": "quarter", "board": "quarter", "deliverables": "quarter",
+                      "by_agent": "half", "latest": "half"}
+    assert all(item.get("text") != STARTERS[0].title for item in components)
 
 
 def test_agents_week_shows_the_deliverables_figure_and_the_latest_five(db, ws):
@@ -163,12 +178,13 @@ def test_agents_week_shows_the_deliverables_figure_and_the_latest_five(db, ws):
     figure, latest = _component(document, "deliverables"), _component(document, "latest")
     components = document["createSurface"]["components"]
 
-    assert _component(document, "figures")["children"] == ["done", "agents", "board", "deliverables"]
-    assert _component(document, "root")["children"][-2:] == ["by_agent", "latest"]
+    assert _component(document, "root")["children"] == ["done", "agents", "board", "deliverables", "by_agent",
+                                                         "latest"]
     assert (figure["component"], figure["label"], figure["changeLabel"], figure["good"]) == (
         "Stat", "Deliverables", "on the 7 days before", "up")
     assert (latest["component"], latest["label"], latest["limit"]) == ("Table", "Latest deliverables", 5)
     assert [column["label"] for column in latest["columns"]] == ["Title", "Kind", "Agent", "Made"]
+    assert [column.get("format") for column in latest["columns"]] == [None, None, None, {"style": "datetime"}]
     for key in (DELIVERABLES_MADE, DELIVERABLES_CHANGE, DELIVERABLES_LATEST):
         assert feeds[key]["source"] == {"kind": "automatos", "read": "deliverables.recent", "params": {"period": "7d"}}
     bindings = ((figure["value"]["@path"], figure["feed"]), (figure["change"]["@path"], None),
@@ -181,7 +197,7 @@ def test_agents_week_shows_the_deliverables_figure_and_the_latest_five(db, ws):
     assert [column["key"] for column in latest["columns"]] == [
         column["key"] for column in feeds[DELIVERABLES_LATEST]["shape"]["columns"]]
     assert feeds[DELIVERABLES_LATEST]["shape"]["rows"] == "/latest"
-    assert len(components) == 9 and len(feeds) == 7
+    assert len(components) == 7 and len(feeds) == 7
 
 
 def test_agents_week_draws_its_figures_as_a_draft(db, ws, manager, monkeypatch):

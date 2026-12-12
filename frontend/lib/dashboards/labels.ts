@@ -3,6 +3,8 @@
  * brief's, word for word; a sentence the page family already has is imported from it (re-exported here, so a
  * screen imports every dashboard sentence from this one file). A sentence with a name in it is a function.
  * Plain words, British spelling, no exclamation marks. Never "widget", "feed", "query", "document" or "component".
+ * Two later blocks live beside it and are imported from where they are: the editor in place (./labels-in-place.ts)
+ * and the "Tell Auto" bar (./labels-tell-auto.ts).
  */
 import type { ChartKind, DashboardComponentName, GoodDirection, StatusTone } from '@/lib/a2ui/limits'
 import type { VersionStatus } from './types'
@@ -57,7 +59,6 @@ export const WHO_CAN_SEE = 'Who can see it'
 
 // ===== The Dashboards page =====
 export const WHAT_TO_SEE = 'What do you want to see?'
-export const WHAT_SHOULD_CHANGE = 'What should change?'
 export const START_FROM_CONNECTED = 'Start from what is connected'
 export const CONNECT_AN_APP = 'Connect an app to see its numbers here'
 export const OPEN_TOOLS = 'Open Tools'
@@ -98,10 +99,6 @@ export function askToChangeDashboard(title: string, id: string, sentence: string
 export function askToChangeTile(title: string, id: string, label: string, sentence: string): string {
   return `On the dashboard "${title}" (${id}), change the tile "${label}": ${sentence}`
 }
-export const QUICK_WEEKLY = 'Weekly'
-export const QUICK_MONTHLY = 'Monthly'
-export const QUICK_AS_TABLE = 'As a table'
-export const QUICK_REMOVE = 'Remove'
 
 // ===== A dashboard, open =====
 export const REFRESH = 'Refresh'
@@ -112,7 +109,6 @@ export const HISTORY = 'History'
 export const DELETE = 'Delete'
 export const DELETED_WITH_IT = 'Its versions and stored figures are deleted with it.'
 export const HOW_THIS_IS_MADE = 'How this is made'
-export const CHANGE = 'Change'
 /** "Refreshed 2 min ago". */
 export function refreshedAgo(when: string): string {
   return `Refreshed ${when}`
@@ -256,6 +252,14 @@ export const SECTION_TITLE_LENGTH = "A section's title has 1 to 60 characters, a
 export const SECTION_FULL = 'A section holds at most 20 parts.'
 export const SECTION_KEEPS_ONE = 'A section keeps at least one part, so this one stays. Remove the section instead.'
 export const ROW_IS_FULL = 'A row holds at most four tiles.'
+// Editing in place (./width-edit.ts, D23)
+export const NO_WIDTH = 'The dashboard itself is always as wide as the page.'
+export const NOT_A_WIDTH = 'A part is a quarter, a third, a half, two-thirds or the full width of the dashboard.'
+export const NOT_A_PLACE = 'A part goes on the dashboard itself or in a section.'
+export const NOT_INTO_A_ROW = 'A part goes on the dashboard itself or in a section, never into a row.'
+export const SECTION_IN_SECTION = 'A section never goes inside another section.'
+export const NOT_A_POSITION = 'A part goes at a place counted from 0.'
+export const ROWS_KEPT = 'A row stays as it is where its tiles would put more than 20 parts in one place.'
 
 // ===== History (Part 7) =====
 export const VERSION_STATUS_WORDS: Readonly<Record<VersionStatus, string>> = {
@@ -336,6 +340,10 @@ export function yesterdayAt(time: string): string {
 }
 export function onDayAt(day: string, time: string): string {
   return `on ${day} at ${time}`
+}
+/** A table's `datetime`: "7 Dec, 09:00". */
+export function dayAndTime(day: string, time: string): string {
+  return `${day}, ${time}`
 }
 export const HOURLY = 'hourly'
 export const DAILY = 'daily'
@@ -554,7 +562,6 @@ export const SEND = 'Send'
 export const STOP = 'Stop'
 /** The example under "What do you want to see?". */
 export const DESCRIBE_EXAMPLE = 'Orders and refunds this week, and what sold best.'
-export const CHANGE_EXAMPLE = 'Say what to add, remove or show differently'
 export const CONNECTED_PREFIX = 'Connected: '
 export const AUTO_SEES_ANSWERS = 'Auto sees what each app can answer, never your figures.'
 /** The line under the box: "Connected: Shop, Mail · Auto sees what each app can answer, never your figures." */
@@ -578,47 +585,15 @@ export function fromApps(apps: readonly string[]): string {
 export function appNotConnected(app: string): string {
   return `${app} is not connected`
 }
-export const CHANGE_A_TILE = 'Change a tile'
-export const CHANGING_A_TILE = 'Changing a tile'
-export const TILE_CHANGE_NOTE = 'Auto changes how this tile asks and draws. It never sees the figures.'
-/** What each quick choice in the panel says to Auto about the tile. */
-export const QUICK_SENTENCES: Readonly<Record<'weekly' | 'monthly' | 'table', { readonly label: string; readonly sentence: string }>> = {
-  weekly: { label: QUICK_WEEKLY, sentence: 'Show it by week.' },
-  monthly: { label: QUICK_MONTHLY, sentence: 'Show it by month.' },
-  table: { label: QUICK_AS_TABLE, sentence: 'Show it as a table.' },
-}
-/** A tile's line in the panel: "Chart · Shop · List orders". */
-export function tileLine(parts: readonly string[]): string {
-  return parts.join(SOURCE_SEPARATOR)
-}
 export const HELD_ELSEWHERE = 'A draft you have not saved is waiting.'
 export const OPEN_THE_DRAFT = 'Open the draft'
 export const DRAFT_CARD_LABEL = 'Dashboard draft'
 
 // ===== Changing by hand, drawn (components/dashboards/edit/) =====
-/** A row's name in the editor's list: "Row 2". */
-export function rowName(index: number): string {
-  return `Row ${index}`
-}
-/** A row's kind in the editor's list: "a row of four". */
-export function rowOf(tiles: number): string {
-  return `a row of ${['', 'one', 'two', 'three', 'four'][tiles] ?? tiles}`
-}
-/** A part's kind in the editor's list, by its catalogue name (the frame's words). */
-export const PART_KIND_WORDS: Readonly<Record<Exclude<DashboardComponentName, 'Stack' | 'Columns'>, string>> = {
-  Heading: 'Heading',
-  Text: 'Text',
-  Section: 'Section',
-  Stat: 'Stat',
-  Chart: 'Chart',
-  Table: 'Table',
-  List: 'List',
-  Progress: 'Progress',
-}
 export const WORDS_FIELD = 'Words'
 export const WHAT_IT_SHOWS = 'What it shows:'
-export const SAY_IT_TO_AUTO_LINE = 'To change what a tile shows or where it comes from, say it to Auto.'
-export const SAY_IT_TO_AUTO = 'Say it to Auto'
+/** Under what a tile shows, in its More: a tile's source is changed by saying it to Auto. */
+export const ASK_AUTO_LINE = 'To change what a tile shows or where it comes from, use Ask Auto on the tile and say it.'
 /** Under "How often it refreshes": how many tiles share the source, since changing it changes it for all of them. */
 export function sharedBy(tiles: number, what: string): string {
   return tiles <= 1 ? `Only this tile uses ${what}.` : `Shared by ${tiles} tiles that use ${what}. Changing it changes it for all of them.`
@@ -673,8 +648,6 @@ export const TITLE_FIELD = 'Title'
 export const ADD_SECTION = 'A section'
 export const NEW_SECTION_TITLE = 'New section'
 export const ADD_TO_SECTION = 'Add to this section'
-export const HIDE_ITS_PARTS = 'Hide its parts'
-export const SHOW_ITS_PARTS = 'Show its parts'
 export const REMOVE_SECTION = 'Remove the section'
 export const KEEP_SECTION = 'Keep it'
 /** The question before a section is removed: "Remove the section “Orders”?". */
@@ -758,6 +731,8 @@ export const SETTING_WORDS: Readonly<Record<string, string>> = {
   of: 'target',
   unit: 'unit',
   tones: 'status colours',
+  width: 'width',
+  place: 'place on the dashboard',
 }
 export const OTHER_SETTINGS = 'how it shows its figures'
 export const NOTHING_BEFORE = 'Nothing was shown before.'

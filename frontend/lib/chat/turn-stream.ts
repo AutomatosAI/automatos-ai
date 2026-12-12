@@ -47,8 +47,11 @@ export interface ChatTurnHandlers {
 
 export type ChatTurnOutcome =
   | { readonly kind: 'finished' }
-  /** message: the turn's own sentence (an `e:` frame), or null when only the reason is known. */
-  | { readonly kind: 'failed'; readonly reason: 'turn' | 'network'; readonly message: string | null }
+  /**
+   * message: the turn's own sentence (an `e:` frame), or null when only the reason is known. code: the frame's code
+   * (orchestrator/consumers/chatbot/turn_errors.py), there only when the frame carried one.
+   */
+  | { readonly kind: 'failed'; readonly reason: 'turn' | 'network'; readonly message: string | null; readonly code?: string }
   | { readonly kind: 'aborted' }
 
 export type ChatTurnSender = (
@@ -60,6 +63,7 @@ export type ChatTurnSender = (
 interface ReadState {
   readonly answer: string
   readonly errorMessage: string | null
+  readonly errorCode: string | null
 }
 
 /** The app's own chat route (app/api/chat/route.ts), not the backend's: useChat posts to it as well. */
@@ -107,7 +111,7 @@ function foldFrame(state: ReadState, frame: ChatFrame, handlers: ChatTurnHandler
       // A turn sent outside React reads text, narration, progress, tool data, chat-id, agent and error frames.
       return state
     case 'error':
-      return { ...state, errorMessage: frame.message }
+      return { ...state, errorMessage: frame.message, errorCode: frame.code }
     default: {
       const exhaustive: never = frame
       return exhaustive
@@ -126,7 +130,7 @@ async function readTurn(body: ReadableStream<Uint8Array>, handlers: ChatTurnHand
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  let state: ReadState = { answer: '', errorMessage: null }
+  let state: ReadState = { answer: '', errorMessage: null, errorCode: null }
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
@@ -136,7 +140,8 @@ async function readTurn(body: ReadableStream<Uint8Array>, handlers: ChatTurnHand
   }
   state = foldLines(state, [buffer + decoder.decode()], handlers)
   if (state.errorMessage === null) return FINISHED
-  return { kind: 'failed', reason: 'turn', message: state.errorMessage }
+  const code = state.errorCode === null ? {} : { code: state.errorCode }
+  return { kind: 'failed', reason: 'turn', message: state.errorMessage, ...code }
 }
 
 /** Sends one turn and reads its reply to the end, telling the handlers as it streams. */

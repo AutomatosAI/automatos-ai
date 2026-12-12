@@ -1,9 +1,11 @@
 /**
  * PRD-300 US-211, US-213 — the starting points a manager's first visit offers where the list would be. One with a
  * document opens at once as a draft, without Auto, and is not marked as made by Auto when saved; one ready without a
- * document hands its sentence to Auto; one not ready shows its line and the way to connect its app; with nothing
- * connected, only the ones that need no app, then the line and Open Tools. A workspace with dashboards is offered
- * none. Anyone who is not a manager has no box and no starting point. Mocks as the neighbouring tests.
+ * document hands its sentence to Auto (the dashboard being described takes the page, the sentence on Auto's card);
+ * one not ready shows its line and the way to connect its app; with nothing connected, only the ones that need no
+ * app, then the line and Open Tools. A workspace with dashboards is offered none. Anyone who is not a manager has no
+ * box and no starting point. Mocks as the neighbouring tests. The starter with a document carries one laid out by
+ * width (D23): no title Heading, no Columns.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -49,7 +51,7 @@ vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
 })
 
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
-import { RECORD, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
+import { BY_WIDTH_DOCUMENT, RECORD } from '@/lib/dashboards/__tests__/fixtures'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import {
   CONNECT_AN_APP,
@@ -77,7 +79,7 @@ const AGENTS: Starter = {
   described_as: 'Tasks finished, Deliverables, what waits for you, and spend.',
   apps: [],
   ready: true,
-  document: WORKED_DOCUMENT,
+  document: BY_WIDTH_DOCUMENT,
 }
 const SHOP: Starter = {
   key: 'shop_week',
@@ -141,7 +143,7 @@ describe('a manager’s first visit', () => {
     fireEvent.click(within(card(AGENTS.title)).getByRole('button', { name: START_FROM_THIS }))
     expect(await screen.findByText(`figure ${FIGURE}`)).toBeInTheDocument()
     expect(describeTurn).not.toHaveBeenCalled()
-    expect(api.draftDashboard).toHaveBeenCalledWith(WORKED_DOCUMENT, undefined)
+    expect(api.draftDashboard).toHaveBeenCalledWith(BY_WIDTH_DOCUMENT, undefined)
     fireEvent.click(screen.getByRole('button', { name: SAVE_DASHBOARD }))
     await waitFor(() => expect(api.makeDashboard).toHaveBeenCalled())
     expect(api.makeDashboard.mock.calls[0][0]).toMatchObject({ title: AGENTS.title, described_as: AGENTS.described_as, made_by_auto: false })
@@ -153,7 +155,9 @@ describe('a manager’s first visit', () => {
     await screen.findByRole('heading', { name: SHOP.title })
     fireEvent.click(within(card(SHOP.title)).getByRole('button', { name: START_FROM_THIS }))
     expect(turn.requests()).toEqual([{ sentence: SHOP.described_as, chatId: null }])
-    expect(screen.getByLabelText(WHAT_TO_SEE)).toHaveValue(SHOP.described_as)
+    // The dashboard being described takes the page: the sentence is on the answer card while Auto works.
+    expect(await screen.findByTestId('card-sentence')).toHaveTextContent(SHOP.described_as)
+    expect(screen.queryByLabelText(WHAT_TO_SEE)).toBeNull()
   })
 
   it('shows one that is not ready with its line and the way to connect its app, and no way to start it', async () => {

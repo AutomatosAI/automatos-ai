@@ -14,6 +14,11 @@ gave them (the format a module's pages had before PRD-300 Wave 2); ``Stat``, ``C
 1; ``Section`` (a titled group), ``List`` (a queue to scan) and ``Progress`` (a figure against a target) came with
 Wave 2b (G14). ``Columns`` takes 2 to 4 children (D14). A Button's ``action`` is A2UI's own ``Action``
 (``actions.py``). The catalogue lists no functions, so nothing in a page is ever run.
+
+Editing in place (D23, 11 Dec 2026): every component that can sit directly under the root ``Stack`` or a ``Section``
+takes an optional ``width`` (``WIDTH_PROP``), one of ``PART_WIDTHS``, the columns of a dashboard's 12 it spans. Absent
+means ``full``, so a page saved before it draws as it did. A dashboard is laid out by width; ``Columns`` stays valid
+(older dashboards keep drawing) and is the layout of a module's page, where width is ignored.
 """
 from __future__ import annotations
 
@@ -88,6 +93,12 @@ TONES_MAX = 12
 STATUS_WORD_MAX = 60
 CHART_KINDS: Tuple[str, ...] = ("bar", "line", "area", "parts")
 GOOD_DIRECTIONS: Tuple[str, ...] = ("up", "down", "none")
+# A part's width on a dashboard (D23, decided by the owner, 11 Dec 2026): how many of the grid's 12 columns it spans.
+GRID_COLUMNS = 12
+WIDTH_SPANS: Mapping[str, int] = MappingProxyType(
+    {"quarter": 3, "third": 4, "half": 6, "two-thirds": 8, "full": 12})
+PART_WIDTHS: Tuple[str, ...] = tuple(WIDTH_SPANS)
+FULL_WIDTH = "full"
 TILES_MIN, TILES_MAX = 1, 8
 LIST_COLUMNS_MIN, LIST_COLUMNS_MAX = 1, 8
 FILTERS_MAX = 6
@@ -154,7 +165,15 @@ def _label(required: bool, what: str) -> Prop:
 FORMAT_PROP = Prop("format", FORMAT, False,
                    f"{{style, currency?, digits?, compact?}}: style is one of {', '.join(FORMAT_STYLES)}; currency is "
                    "three upper-case letters, given exactly when the style is currency; digits is 0 to 6; compact is "
-                   "true or false.")
+                   "true or false. date and datetime take a time written in ISO 8601 and show its day, or its day and "
+                   "time of day, in the reader's own time zone; a value that is not such a time is shown as written.")
+WIDTH_PROP = Prop("width", Choice(PART_WIDTHS), False,
+                  "How much of a dashboard's width the part takes, never a binding: one of "
+                  + ", ".join(f"{name} ({span} columns)" for name, span in WIDTH_SPANS.items())
+                  + f" of {GRID_COLUMNS}; {FULL_WIDTH} when left out. The root Stack and a Section place their "
+                  "children in order on the grid, each taking its width, and start a new row when one is full; a "
+                  "narrow screen draws every part full width. It is ignored on a child of a Columns, whose parts stay "
+                  "equal, and on a module's page.")
 FEED_PROP = Prop(FEED_KEY, FEED_NAME, False,
                  "The key of a feed the dashboard declares: the tile's frame shows its source, when it was refreshed "
                  "and a failure in words.")
@@ -220,14 +239,16 @@ OF_PROP = _field("of", False, "a record field; only the records whose field is t
 LAYOUT: Tuple[Component, ...] = (
     Component("Stack", (_children(STACK_CHILDREN_MIN, STACK_CHILDREN_MAX, "top to bottom"),),
               "Its children, top to bottom."),
-    Component("Columns", (_children(COLUMNS_CHILDREN_MIN, COLUMNS_CHILDREN_MAX, "side by side"),),
-              "Its children side by side, equal widths; one under another on a narrow screen."),
-    Component("Heading", (_text(HEADING_TEXT_MAX),), "A heading."),
-    Component("Text", (_text(TEXT_MAX),), "A paragraph."),
+    Component("Columns", (_children(COLUMNS_CHILDREN_MIN, COLUMNS_CHILDREN_MAX, "side by side"), WIDTH_PROP),
+              "Its children side by side, equal widths; one under another on a narrow screen. A module's page lays "
+              "out with it; a dashboard gives each part a width instead."),
+    Component("Heading", (_text(HEADING_TEXT_MAX), WIDTH_PROP), "A heading."),
+    Component("Text", (_text(TEXT_MAX), WIDTH_PROP), "A paragraph."),
     Component(SECTION, (
         Prop("title", Text(SECTION_TITLE_MAX, label=True), True,
              f"Plain text of 1 to {SECTION_TITLE_MAX} characters, never a binding: the group's title."),
         _children(SECTION_CHILDREN_MIN, SECTION_CHILDREN_MAX, "under its title, top to bottom"),
+        WIDTH_PROP,
     ), "A titled group: its title, then its children top to bottom, kept together. A Section is never inside "
        "another Section."),
 )
@@ -244,6 +265,7 @@ FEED: Tuple[Component, ...] = (
              "Which way of the change is good: " + ", ".join(GOOD_DIRECTIONS) + "."),
         FORMAT_PROP,
         FEED_PROP,
+        WIDTH_PROP,
     ), "One figure and its label, and the change against the period before."),
     Component("Chart", (
         _label(True, "what the chart shows"),
@@ -253,6 +275,7 @@ FEED: Tuple[Component, ...] = (
              "{x, y}, or a binding to one."),
         FORMAT_PROP,
         FEED_PROP,
+        WIDTH_PROP,
     ), "A chart: bars, a line, an area, or the parts of a whole."),
     Component("Table", (
         _label(True, "what the table lists"),
@@ -264,6 +287,7 @@ FEED: Tuple[Component, ...] = (
         Prop("limit", Number(TABLE_LIMIT_MIN, TABLE_LIMIT_MAX, integer=True), False,
              f"How many rows to show, {TABLE_LIMIT_MIN} to {TABLE_LIMIT_MAX}."),
         FEED_PROP,
+        WIDTH_PROP,
     ), "Rows and columns, with how many rows there are in all."),
     Component("List", (
         _label(True, "what the list holds"),
@@ -274,6 +298,7 @@ FEED: Tuple[Component, ...] = (
              f"How many items to show, {LIST_LIMIT_MIN} to {LIST_LIMIT_MAX}."),
         TONES_PROP,
         FEED_PROP,
+        WIDTH_PROP,
     ), "A queue to scan: each item's title, a second line, its status in words (in the tone its tones give the "
        "word) and its time at the row's end."),
     Component("Progress", (
@@ -284,6 +309,7 @@ FEED: Tuple[Component, ...] = (
              f"Plain text of 1 to {UNIT_MAX} characters written after the figure and the target, such as kg."),
         FORMAT_PROP,
         FEED_PROP,
+        WIDTH_PROP,
     ), "A figure against its target, with the share of the target reached."),
 )
 
@@ -359,6 +385,9 @@ RULES: Tuple[str, ...] = (
     f"A dashboard uses only {', '.join(LAYOUT_COMPONENTS + FEED_COMPONENTS)}. It declares its feeds in "
     f"metadata.extensions.{FEEDS_EXTENSION}, at most {FEEDS_MAX}, each under a key ({FEED_KEY_FORM}); every binding "
     f"is under /{FEEDS_ROOT}/<a feed it declares>/, and every feed property names a feed it declares.",
+    f"A dashboard is laid out by width: its root Stack and each Section place their children in order on a "
+    f"{GRID_COLUMNS}-column grid, each part taking its width ({either(PART_WIDTHS)}; {FULL_WIDTH} when left out). "
+    "Columns lays out a module's page; a dashboard gives each part a width instead.",
     f"A module's page may use every component, binds nothing and declares no feed; metadata.extensions."
     f"{PAGE_EXTENSION} may say {{\"{LOCKED_KEY}\": true}} or {{\"{LOCKED_KEY}\": false}}.",
     "Text is plain text. Nothing is run: no script, expression, function, HTML or address outside the page.",
@@ -400,7 +429,8 @@ __all__ = [
     "A2UI_VERSION", "CATALOG_ID", "CATALOGUE", "CHILDREN_KEY", "COMPONENTS", "COMPONENTS_MAX", "COMPONENTS_MIN",
     "COMPONENT_ID_PATTERN", "COMPONENT_KEY", "COMPONENT_NAMES", "CONTAINER_NAMES", "Component", "DASHBOARD",
     "DOCUMENT_MAX_BYTES", "FEED_COMPONENTS", "FEED_KEY", "FEED_KEY_PATTERN", "FEEDS_EXTENSION", "FEEDS_MAX",
-    "FEEDS_ROOT", "ID_KEY", "LAYOUT_COMPONENTS", "LOCKED_KEY", "MODULE_PAGE", "ON_ANY",
-    "ON_MODULE", "PAGE_EXTENSION", "PAGE_KINDS", "Prop", "RECORD_COMPONENTS", "ROOT_ID", "RULES", "SECTION",
-    "STATUS_TONES", "TONES_MAX", "catalog_document", "component_named", "describe_catalogue", "either",
+    "FEEDS_ROOT", "FULL_WIDTH", "GRID_COLUMNS", "ID_KEY", "LAYOUT_COMPONENTS", "LOCKED_KEY", "MODULE_PAGE", "ON_ANY",
+    "ON_MODULE", "PAGE_EXTENSION", "PAGE_KINDS", "PART_WIDTHS", "Prop", "RECORD_COMPONENTS", "ROOT_ID", "RULES",
+    "SECTION", "STATUS_TONES", "TONES_MAX", "WIDTH_SPANS", "catalog_document", "component_named",
+    "describe_catalogue", "either",
 ]

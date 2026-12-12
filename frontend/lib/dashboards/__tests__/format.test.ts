@@ -1,5 +1,8 @@
 /**
  * PRD-300 US-209 — figures, times and intervals in words, with the language and time zone fixed.
+ *
+ * PRD-300 D26 — the date and datetime styles draw a time written in ISO 8601 as its day, or its day and time of day,
+ * in the reader's own time zone; a day with no time never moves a day; anything else is drawn as written.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -78,5 +81,60 @@ describe('dayWords', () => {
     expect(dayWords('2026-12-10T09:00:00Z', now, GB)).toBe('10 Dec')
     expect(dayWords('2025-11-03T09:00:00Z', now, GB)).toBe('3 Nov 2025')
     expect(dayWords('not a time', now, GB)).toBe('not a time')
+  })
+})
+
+describe('formatValue with a date style', () => {
+  const now = new Date('2026-12-10T12:00:00Z')
+  const AZORES = { locale: 'en-GB', timeZone: 'Atlantic/Azores', now }
+
+  it('draws a time as its day, or its day and time of day', () => {
+    const made = '2026-12-07T09:00:21.660632+00:00'
+    expect(formatValue(made, { style: 'date' }, { ...GB, now })).toBe('7 Dec')
+    expect(formatValue(made, { style: 'datetime' }, { ...GB, now })).toBe('7 Dec, 09:00')
+    expect(formatValue('2025-11-03T14:02:00Z', { style: 'datetime' }, { ...GB, now })).toBe('3 Nov 2025, 14:02')
+  })
+
+  it("draws the time in the reader's own time zone", () => {
+    // Azores is one hour behind UTC in December: just past midnight in UTC is still the day before there.
+    expect(formatValue('2026-12-07T00:30:00Z', { style: 'datetime' }, AZORES)).toBe('6 Dec, 23:30')
+    expect(formatValue('2026-12-07T00:30:00Z', { style: 'date' }, AZORES)).toBe('6 Dec')
+  })
+
+  it('keeps a day with no time on that day in every time zone', () => {
+    expect(formatValue('2026-12-07', { style: 'date' }, AZORES)).toBe('7 Dec')
+    expect(formatValue('2026-12-07', { style: 'datetime' }, AZORES)).toBe('7 Dec')
+  })
+
+  it('draws a value that is not such a time as written', () => {
+    expect(formatValue('next week', { style: 'date' }, { ...GB, now })).toBe('next week')
+    expect(formatValue('2026-13-45', { style: 'datetime' }, { ...GB, now })).toBe('2026-13-45')
+    expect(formatValue(1765000000, { style: 'datetime' }, { ...GB, now })).toBe('1765000000')
+    expect(formatValue(null, { style: 'date' }, { ...GB, now })).toBe('')
+  })
+})
+
+describe('a time with no zone', () => {
+  const now = new Date('2026-12-10T12:00:00Z')
+  const LISBON_SUMMER = { locale: 'en-GB', timeZone: 'Europe/Lisbon' }
+  const AHEAD = { locale: 'en-GB', timeZone: 'Pacific/Auckland', now }
+
+  it('is read as UTC, not as the browser’s local time, by the date styles and the list time alike', () => {
+    expect(formatValue('2026-07-07T09:00:00', { style: 'datetime' }, { ...LISBON_SUMMER, now })).toBe('7 Jul, 10:00')
+    expect(formatValue('2026-07-07 09:00', { style: 'datetime' }, { ...LISBON_SUMMER, now })).toBe('7 Jul, 10:00')
+    expect(timeAt('2026-12-09T09:15:00', now, GB)).toBe('yesterday at 09:15')
+    expect(relativeTime('2026-12-10T11:58:00', now, GB)).toBe('2 min ago')
+  })
+
+  it('reads one with a zone as that zone', () => {
+    expect(formatValue('2026-07-07T09:00:00+02:00', { style: 'datetime' }, { ...GB, now })).toBe('7 Jul, 07:00')
+  })
+
+  it('decides this year in the zone the day is written in (the New Year edge)', () => {
+    // 31 Dec 23:30 UTC is already 1 Jan 2027 in Auckland, and "now" is 1 Jan 2027 there too: the same year, no year shown.
+    const edge = new Date('2026-12-31T23:30:00Z')
+    expect(dayWords('2026-12-31T23:30:00Z', edge, AHEAD)).toBe('1 Jan')
+    // Earlier that day in Auckland it is still 2026 there: another year from "now", so the year is shown.
+    expect(dayWords('2026-12-30T10:00:00Z', edge, AHEAD)).toBe('30 Dec 2026')
   })
 })

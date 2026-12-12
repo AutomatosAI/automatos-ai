@@ -4,7 +4,8 @@
  * removed, each change marking the list as changed; a word that shows nothing, a word already listed and a
  * thirteenth word are refused with their sentences and nothing changes: a word typed to add stays in its field, and
  * a row whose new word was refused shows again the word the list holds. `apiClient` and the workspace are mocked as
- * the editor's other tests do; Tiles' surface is a stand-in that says what it was handed.
+ * the editor's other tests do; the dashboard is drawn by the real surface, and the list's colours are in its "More",
+ * which stays open while the dashboard is drawn again after each change.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -33,8 +34,8 @@ vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetch
 vi.mock('@/hooks/use-mobile', () => ({ useIsTabletOrBelow: () => false, useIsMobile: () => false }))
 vi.mock('@/components/shared/page-header', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
 vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
-  const { StandInSurface } = await import('./edit-fixtures')
-  return { DashboardSurface: StandInSurface }
+  const { LiveSurface } = await import('@/components/dashboards/tiles/live-surface')
+  return { DashboardSurface: LiveSurface }
 })
 
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
@@ -45,8 +46,8 @@ import { GROUPED_COMPONENTS, GROUPED_DOCUMENT, groupedWith } from '@/lib/dashboa
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import {
   ADD_TONE,
+  CHANGED_NOT_SAVED,
   CHANGE_THIS_DASHBOARD,
-  EDITOR_TITLE,
   NEW_STATUS_TONE,
   NEW_STATUS_WORD,
   NO_TONES,
@@ -61,9 +62,11 @@ import {
 import type { PageMessage } from '@/lib/dashboards/types'
 
 import { OpenDashboard } from '../../open/open-dashboard'
+import { more, openMore } from './in-place-fixtures'
 
 const FETCHED_AT = '2026-12-10T21:02:00Z'
 const LIST = 'latest_list'
+const LIST_LABEL = 'Latest orders'
 
 /** A dashboard as the read answers it: its document, and its message with the figures. */
 function answered(document: PageMessage) {
@@ -80,16 +83,20 @@ function withWords(count: number): PageMessage {
   return groupedWith(GROUPED_COMPONENTS.map((component) => (component.id === LIST ? { ...component, tones } : component)))
 }
 
-async function openList(): Promise<{ editor: HTMLElement; tones: HTMLElement }> {
+/** Opens the editor and the list's "More"; `refused()` is the sentence of a refused change said there. */
+async function openList(): Promise<{ refused: () => HTMLElement; tones: HTMLElement }> {
   renderWithQuery(<OpenDashboard id={DASHBOARD_ID} />)
   fireEvent.click(await screen.findByRole('button', { name: CHANGE_THIS_DASHBOARD }))
-  const editor = await screen.findByRole('complementary', { name: EDITOR_TITLE })
-  fireEvent.click(within(screen.getByTestId(`editor-row-${LIST}`)).getByRole('button', { expanded: false }))
-  return { editor, tones: screen.getByTestId('tone-fields') }
+  await screen.findByTestId(`frame-${LIST}`)
+  const fields = await openMore(LIST_LABEL)
+  return { refused: () => within(more()).getByTestId('more-refused'), tones: within(fields).getByTestId('tone-fields') }
 }
 
-const tonesNow = () => screen.getByTestId('tone-fields')
-const changed = () => screen.getByTestId('surface-changed').textContent ?? ''
+const tonesNow = () => within(more()).getByTestId('tone-fields')
+
+async function expectListChanged() {
+  await waitFor(() => expect(within(screen.getByRole('region', { name: LIST_LABEL })).getByText(CHANGED_NOT_SAVED)).toBeInTheDocument())
+}
 
 function addWord(word: string, tone: string) {
   const add = within(tonesNow()).getByTestId('tone-add')
@@ -129,7 +136,7 @@ describe('a list’s status colours in the editor', () => {
     await waitFor(() => expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(1) })).toHaveValue('Overdue'))
     expect(within(tonesNow()).getByRole('combobox', { name: statusToneField(1) })).toHaveValue('bad')
     expect(within(tonesNow()).queryByText(NO_TONES)).toBeNull()
-    expect(changed()).toContain(LIST)
+    await expectListChanged()
 
     fireEvent.change(within(tonesNow()).getByRole('combobox', { name: statusToneField(1) }), { target: { value: 'warn' } })
     await waitFor(() => expect(within(tonesNow()).getByRole('combobox', { name: statusToneField(1) })).toHaveValue('warn'))
@@ -147,36 +154,36 @@ describe('a list’s status colours in the editor', () => {
     fireEvent.click(within(tonesNow()).getByRole('button', { name: removeTone('Word 1') }))
     await waitFor(() => expect(within(tonesNow()).getByText(NO_TONES)).toBeInTheDocument())
     expect(within(tonesNow()).queryByRole('textbox', { name: statusWordField(1) })).toBeNull()
-    expect(changed()).toContain(LIST)
+    await expectListChanged()
   })
 
   it('refuses a word that shows nothing, and a word already listed in another case', async () => {
-    const { editor } = await openList()
+    const { refused } = await openList()
     addWord('   ', 'good')
-    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(STATUS_WORD_LENGTH)
+    expect(refused()).toHaveTextContent(STATUS_WORD_LENGTH)
     expect(within(tonesNow()).getByText(NO_TONES)).toBeInTheDocument()
 
     addWord('Paid', 'good')
     await waitFor(() => expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(1) })).toHaveValue('Paid'))
     addWord('PAID', 'bad')
-    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(statusWordListed('PAID'))
+    expect(refused()).toHaveTextContent(statusWordListed('PAID'))
     expect(within(tonesNow()).queryByRole('textbox', { name: statusWordField(2) })).toBeNull()
   })
 
   it('keeps a refused word in the field that adds, and empties the field once a word is added', async () => {
-    const { editor } = await openList()
+    const { refused } = await openList()
     addWord('Paid', 'good')
     await waitFor(() => expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(1) })).toHaveValue('Paid'))
     expect(within(tonesNow()).getByRole('textbox', { name: NEW_STATUS_WORD })).toHaveValue('')
 
     addWord('PAID', 'bad')
-    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(statusWordListed('PAID'))
+    expect(refused()).toHaveTextContent(statusWordListed('PAID'))
     expect(within(tonesNow()).getByRole('textbox', { name: NEW_STATUS_WORD })).toHaveValue('PAID')
     expect(within(tonesNow()).getByRole('combobox', { name: NEW_STATUS_TONE })).toHaveValue('bad')
   })
 
   it('shows a row’s saved word again when its new word is refused', async () => {
-    const { editor } = await openList()
+    const { refused } = await openList()
     addWord('Paid', 'good')
     await waitFor(() => expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(1) })).toHaveValue('Paid'))
     addWord('Late', 'bad')
@@ -186,17 +193,17 @@ describe('a list’s status colours in the editor', () => {
     fireEvent.change(second, { target: { value: 'PAID' } })
     fireEvent.blur(second)
 
-    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(statusWordListed('PAID'))
+    expect(refused()).toHaveTextContent(statusWordListed('PAID'))
     expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(2) })).toHaveValue('Late')
     expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(1) })).toHaveValue('Paid')
   })
 
   it('refuses a thirteenth word', async () => {
     api.getDashboard.mockResolvedValue(answered(withWords(12)))
-    const { editor } = await openList()
+    const { refused } = await openList()
     expect(within(tonesNow()).getByRole('textbox', { name: statusWordField(12) })).toHaveValue('Word 12')
     addWord('One more', 'bad')
-    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(TONES_FULL)
+    expect(refused()).toHaveTextContent(TONES_FULL)
     expect(within(tonesNow()).queryByRole('textbox', { name: statusWordField(13) })).toBeNull()
   })
 })

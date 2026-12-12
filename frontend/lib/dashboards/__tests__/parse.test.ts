@@ -17,6 +17,7 @@ import {
   parseStarters,
 } from '../parse'
 import {
+  BY_WIDTH_DOCUMENT,
   CATALOG_ID,
   DASHBOARD_ID,
   RECORD,
@@ -32,6 +33,10 @@ import {
 describe('parsePageMessage', () => {
   it('reads the worked example as stored', () => {
     expect(parsePageMessage(WORKED_DOCUMENT)).toEqual(WORKED_DOCUMENT)
+  })
+
+  it('reads the worked example laid out by width, keeping each width (D23)', () => {
+    expect(parsePageMessage(BY_WIDTH_DOCUMENT)).toEqual(BY_WIDTH_DOCUMENT)
   })
 
   it('refuses another catalogue, another version and a key a page does not have', () => {

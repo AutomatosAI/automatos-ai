@@ -3,7 +3,10 @@ shapes in sentences, and one worked example.
 
 ``WORKED_EXAMPLE`` is a complete dashboard document: a ``Stat``, a ``Chart`` and a ``Table``, fed by one tool feed
 (a shop's orders, run on a timer) and one automatos feed (core's board, read when the page is opened). The ``Stat``
-and the ``Table`` read the same tool feed: a ``table`` shape gives the rows and how many there are in all.
+and the ``Table`` read the same tool feed: a ``table`` shape gives the rows and how many there are in all. It is laid
+out by width (D23, editing in place, 11 Dec 2026): the figure a third and the chart two-thirds side by side, the
+paragraph and the table full; no ``Heading`` repeats the dashboard's title and no ``Columns``; the table's time
+column is a ``datetime``.
 ``tests/test_prd300_w1_auto_dashboard_tools.py`` holds it to ``checked_page(kind=DASHBOARD)`` and
 ``checked_feeds``, so the example Auto learns from can never go stale. Its app and action are generic names, as
 the sources list gives a connected app's: an example, never a real connection.
@@ -12,6 +15,9 @@ the sources list gives a connected app's: an example, never a real connection.
 changed setting, or a read added to the list, is what Auto reads. Every word list in it comes from the code that
 applies it. It tells Auto that time words are UTC with a week from Monday (G12), and which of core's reads show
 their figures only to a workspace owner or admin, to say so when a draft holds one (G13).
+
+``layout_rules()`` say how to lay a dashboard out (D23, D26): by width, with ``Columns`` only on a module's page; never
+the dashboard's title as a ``Heading``; a ``date`` or ``datetime`` format on a column of times.
 
 ``choice_rules()`` are the rules of choice for the three components of Wave 2b (G14), one sentence each: a ``List``
 or a ``Table``, a ``Progress`` only with a target the person or a feed gives, a ``Section`` in place of a ``Heading``
@@ -50,6 +56,15 @@ PROGRESS_RULE = ("Use a Progress only when the person names a target or a feed g
                  "you made up.")
 SECTION_RULE = ("When a dashboard has two or more groups, keep each group's title and its tiles together in a "
                 "Section, in place of a Heading above them.")
+WIDTH_RULE = ("Lay a dashboard out by width: list its parts in reading order under the root Stack or a Section and "
+              "give each a width, quarter, third, half, two-thirds or full (full when left out), so four figures side "
+              "by side are a quarter each and a figure beside a chart is a third and two-thirds. Use Columns only on "
+              "a module's page, never on a dashboard.")
+TITLE_RULE = ("Never repeat the dashboard's title as a Heading: the page draws the title above the dashboard, so start "
+              "with the tiles or with a Section.")
+DATES_RULE = ("Give a Table column that holds a time a format, {\"style\": \"date\"} for the day or {\"style\": "
+              "\"datetime\"} for the day and the time of day, so the person reads it in their own time zone and "
+              "never as ISO text.")
 TONES_RULE = ("Give a List's tones only for a status word whose meaning for the person is plain (done or paid is "
               "good; overdue or failed is bad; waiting too long is warn), leave a word out when it is neutral or when "
               "you are unsure, and never mark every word.")
@@ -68,20 +83,20 @@ _TASKS_FEED: Mapping[str, Any] = MappingProxyType({
     "shape": {"kind": "series", "rows": "/columns", "x": {"field": "/status"}, "y": {"agg": "sum", "field": "/count"}},
 })
 _COMPONENTS = (
-    {"id": "root", "component": "Stack", "children": ["title", "intro", "figures", "latest"]},
-    {"id": "title", "component": "Heading", "text": "Orders and tasks this week"},
+    {"id": "root", "component": "Stack", "children": ["intro", "orders_count", "tasks_chart", "latest"]},
     {"id": "intro", "component": "Text",
      "text": "Orders come from the shop's connected app every hour. Tasks are read from the board when the page "
              "is opened."},
-    {"id": "figures", "component": "Columns", "children": ["orders_count", "tasks_chart"]},
     {"id": "orders_count", "component": "Stat", "label": "Orders since Monday",
-     "value": {"@path": "/feeds/orders/data/total"}, "format": {"style": "number", "digits": 0}, "feed": "orders"},
+     "value": {"@path": "/feeds/orders/data/total"}, "format": {"style": "number", "digits": 0}, "feed": "orders",
+     "width": "third"},
     {"id": "tasks_chart", "component": "Chart", "label": "Tasks by status", "kind": "bar",
-     "series": [{"label": "Tasks", "points": {"@path": "/feeds/tasks/data/points"}}], "feed": "tasks"},
+     "series": [{"label": "Tasks", "points": {"@path": "/feeds/tasks/data/points"}}], "feed": "tasks",
+     "width": "two-thirds"},
     {"id": "latest", "component": "Table", "label": "Latest orders",
      "columns": [{"key": "number", "label": "Order"},
                  {"key": "total", "label": "Total", "format": {"style": "currency", "currency": "EUR", "digits": 2}},
-                 {"key": "placed", "label": "Placed"}],
+                 {"key": "placed", "label": "Placed", "format": {"style": "datetime"}}],
      "rows": {"@path": "/feeds/orders/data/rows"}, "limit": 10, "feed": "orders"},
 )
 
@@ -171,6 +186,11 @@ def _shape_rules() -> List[str]:
     ]
 
 
+def layout_rules() -> List[str]:
+    """How to lay a dashboard out (module docstring). A new list on every call."""
+    return [WIDTH_RULE, TITLE_RULE, DATES_RULE]
+
+
 def choice_rules() -> List[str]:
     """The rules of choice for a List, a Progress and a Section, and for a List's tones (module docstring). A new
     list on every call."""
@@ -178,12 +198,13 @@ def choice_rules() -> List[str]:
 
 
 def feed_rules() -> List[str]:
-    """The rules of feeds and shapes, then the rules of choice, in sentences, for Auto (module docstring). A new list
-    on every call."""
-    return _source_rules() + _shape_rules() + choice_rules()
+    """The rules of feeds and shapes, then of layout, then of choice, in sentences, for Auto (module docstring). A new
+    list on every call."""
+    return _source_rules() + _shape_rules() + layout_rules() + choice_rules()
 
 
 __all__ = [
-    "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
-    "TIME_WORDS_RULE", "TONES_RULE", "choice_rules", "feed_rules", "managers_only_rule", "worked_example",
+    "DATES_RULE", "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
+    "TIME_WORDS_RULE", "TITLE_RULE", "TONES_RULE", "WIDTH_RULE", "choice_rules", "feed_rules", "layout_rules",
+    "managers_only_rule", "worked_example",
 ]

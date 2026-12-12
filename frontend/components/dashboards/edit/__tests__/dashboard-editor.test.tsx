@@ -1,15 +1,23 @@
 /**
- * PRD-300 US-215 — changing a dashboard by hand. "Change this dashboard" opens the editor beside the dashboard; each
- * edit (move, remove, add a heading, a paragraph or a row, a tile's label, a chart's kind, a figure's good direction,
- * a table's rows, how often a source refreshes, a heading's words) changes a copy, and the page draws the copy with
- * the shown figures and the changed parts marked, unsaved, without asking the draft route. A refused edit says why
- * and changes nothing. No control changes a tile's source: "Say it to Auto" opens the panel for the tile. Saving
- * with a note says the outcome (shown at once, or waiting); Cancel drops the change after asking. A tile's menu
- * "Remove", outside the editor, is an unsaved change like one made by saying. `apiClient` and the workspace are
- * mocked as the neighbouring tests do; Tiles' surface is a stand-in that says what it was handed.
+ * PRD-300 US-215, D24 — changing a dashboard by hand, in place. "Change this dashboard" turns the open dashboard
+ * itself editable: the parts of an older dashboard laid out in rows are laid out by width, and that alone draws no
+ * band. Each part's frame carries its width chips, a chart's kind chips, Remove, More and Ask Auto; a title changes by
+ * clicking it; a part is dragged to its place, before or after another; "More" holds the less common fields and Move up
+ * and Move down. Each change makes a copy that the page draws with the shown figures and the changed parts marked,
+ * unsaved, without asking the draft route. A refused edit says why and changes nothing. No control changes a tile's
+ * source: More says what it shows and that Ask Auto changes it. Saving with a note says the outcome (shown at once, or
+ * waiting); Cancel drops the change after asking. A tile's menu, outside the editor, holds How this is made, Ask Auto
+ * about this tile and Remove (an unsaved change like one made by saying), and no Change.
+ *
+ * The editor and the "Tell Auto" bar are joined: the bar stays under the editor, the frame's Ask Auto attaches its
+ * part to it, and a sentence sent while editing leaves the editor keeping the change made by hand as the unsaved
+ * change, then starts from it (Undo goes back to it). `apiClient` and the workspace are mocked as the neighbouring
+ * tests do, and the turn at `describeDashboard`'s seam; the dashboard is drawn by the real surface.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+
+import type { DescribeFn } from '@/components/dashboards/draft/__tests__/draft-fixtures'
 
 const api = vi.hoisted(() => ({
   getDashboard: vi.fn(),
@@ -23,6 +31,8 @@ const api = vi.hoisted(() => ({
 const workspaceState = vi.hoisted(() => ({
   workspace: { id: 'ws-1', name: 'Acme', role: 'owner' as string, dashboards: true },
 }))
+const screenSize = vi.hoisted(() => ({ narrow: false }))
+const describeTurn = vi.hoisted(() => vi.fn<DescribeFn>())
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/components/workspace-provider', () => ({
@@ -32,41 +42,42 @@ vi.mock('@/components/workspace-provider', () => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('next/navigation', () => ({ notFound: vi.fn(), useRouter: () => ({ push: vi.fn() }), usePathname: () => '/dashboards/one' }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
-vi.mock('@/hooks/use-mobile', () => ({ useIsTabletOrBelow: () => false, useIsMobile: () => false }))
+vi.mock('@/hooks/use-mobile', () => ({ useIsTabletOrBelow: () => screenSize.narrow, useIsMobile: () => screenSize.narrow }))
 vi.mock('@/components/shared/page-header', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
+vi.mock('@/lib/dashboards/describe', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/dashboards/describe')>()),
+  describeDashboard: describeTurn,
+}))
 vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
-  const { StandInSurface } = await import('./edit-fixtures')
-  return { DashboardSurface: StandInSurface }
+  const { LiveSurface } = await import('@/components/dashboards/tiles/live-surface')
+  return { DashboardSurface: LiveSurface }
 })
 
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
-import { draftAnswerOf, refusal, savedChange } from '@/components/dashboards/draft/__tests__/draft-fixtures'
+import { draftAnswerOf, holdTurn, refusal, savedChange, settled } from '@/components/dashboards/draft/__tests__/draft-fixtures'
 import { dataOf, readOf } from '@/components/dashboards/open/__tests__/open-fixtures'
-import { DASHBOARD_ID, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
+import { DASHBOARD_ID, RECORD, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
-import { setLabel } from '@/lib/dashboards/edit'
+import { setLabel, setTableLimit } from '@/lib/dashboards/edit'
 import {
-  ADD_BUTTON,
-  ADD_TO_DASHBOARD,
+  ASK_AUTO_LINE,
   CANCEL,
-  CHANGE_A_TILE,
+  CHANGED_NOT_SAVED,
   CHANGE_THIS_DASHBOARD,
-  CHART_KIND_FIELD,
   DRAFT,
   DROP_CHANGE,
   DROP_CHANGE_TITLE,
   EDITOR_TITLE,
   EVERY_FIELD,
-  GOOD_FIELD,
+  HOW_THIS_IS_MADE,
   LABEL_FIELD,
+  LABEL_LENGTH,
   MOVE_DOWN,
   MOVE_UP,
   NEEDS_APPROVAL_NOTICE,
   NOTE_LABEL,
   REMOVE,
-  ROW_NEEDS_TWO,
   SAVE_VERSION,
-  SAY_IT_TO_AUTO,
   SHOWN_NOW_OUTCOME,
   TABLE_LIMIT_FIELD,
   WAITING_BY_YOU,
@@ -74,16 +85,42 @@ import {
   sharedBy,
   tileMenu,
 } from '@/lib/dashboards/labels'
+import {
+  partAskAuto,
+  partHandle,
+  partKinds,
+  partMore,
+  partRemove,
+  partWidths,
+} from '@/lib/dashboards/labels-in-place'
+import {
+  ASK_AUTO_ABOUT_TILE,
+  ATTACH_A_TILE,
+  MARK_CHANGED,
+  TELL_AUTO,
+  TELL_AUTO_REGION,
+  UNDO,
+  detachTile,
+} from '@/lib/dashboards/labels-tell-auto'
 import type { PageMessage } from '@/lib/dashboards/types'
+import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import { OpenDashboard } from '../../open/open-dashboard'
-import { TABLE_LABEL } from './edit-fixtures'
+import { AFTER, BEFORE, dragOver, dropOn, fixBoxes, frame, framed, measuredAt, more, openMore, retitle, startDrag } from './in-place-fixtures'
 
+const FETCHED_AT = '2026-12-10T21:02:00Z'
+const FIGURES = 'Orders since Monday'
+const CHART = 'Tasks by status'
+const TABLE = 'Latest orders'
+const TITLE = 'Orders and tasks this week'
+/** A paragraph is named by its first 60 characters. */
+const INTRO = "Orders come from the shop's connected app every hour. Tasks …"
 /** The figure the latest `/data` carries: the editor draws its changes with it. */
-const SHOWN_FIGURE = 42
+const SHOWN_FIGURE = '42'
 /** A save refused, in the server's words. */
 const LABEL_REFUSED = 'A label has 1 to 60 characters.'
-const FETCHED_AT = '2026-12-10T21:02:00Z'
+/** The worked example laid out by width: its row of two taken apart, a half each. */
+const FLAT_ORDER = ['title', 'intro', 'orders_count', 'tasks_chart', 'latest']
 
 function renderOpen() {
   return renderWithQuery(<OpenDashboard id={DASHBOARD_ID} />)
@@ -92,35 +129,33 @@ function renderOpen() {
 async function openEditor(): Promise<HTMLElement> {
   renderOpen()
   fireEvent.click(await screen.findByRole('button', { name: CHANGE_THIS_DASHBOARD }))
-  return screen.findByRole('complementary', { name: EDITOR_TITLE })
+  await screen.findByTestId('frame-orders_count')
+  return screen.getByRole('region', { name: EDITOR_TITLE })
 }
 
-const row = (id: string) => screen.getByTestId(`editor-row-${id}`)
+const chip = (group: string, words: string) => within(screen.getByRole('group', { name: group })).getByRole('button', { name: words })
 
-/** Opens a part's fields from its name. */
-function openPart(id: string): HTMLElement {
-  fireEvent.click(within(row(id)).getByRole('button', { expanded: false }))
-  return row(id)
+/** The bar's field. */
+function field(): HTMLTextAreaElement {
+  const box = screen.getByLabelText(TELL_AUTO)
+  if (!(box instanceof HTMLTextAreaElement)) throw new Error('the bar has no field')
+  return box
 }
 
-function commit(field: HTMLElement, value: string) {
-  fireEvent.change(field, { target: { value } })
-  fireEvent.blur(field)
+function say(sentence: string) {
+  fireEvent.change(field(), { target: { value: sentence } })
+  fireEvent.keyDown(field(), { key: 'Enter' })
 }
 
-function addPart(choice: string) {
-  const add = screen.getByTestId('editor-add')
-  fireEvent.change(within(add).getByRole('combobox', { name: ADD_TO_DASHBOARD }), { target: { value: choice } })
-  fireEvent.click(within(add).getByRole('button', { name: ADD_BUTTON }))
+async function expectMarked(label: string) {
+  await waitFor(() => expect(within(screen.getByRole('region', { name: label })).getByText(CHANGED_NOT_SAVED)).toBeInTheDocument())
 }
-
-const changed = () => screen.getByTestId('surface-changed').textContent ?? ''
 
 /** The page draws the copy unsaved, with the band, the shown figure, and the draft route not asked. */
 async function expectUnsaved(marked: readonly string[]) {
   expect(await screen.findByRole('region', { name: DRAFT })).toBeInTheDocument()
-  for (const id of marked) expect(changed().split(' ')).toContain(id)
-  expect(screen.getByTestId('surface-figure')).toHaveTextContent(`figure ${SHOWN_FIGURE}`)
+  for (const label of marked) await expectMarked(label)
+  await waitFor(() => expect(within(screen.getByRole('region', { name: FIGURES })).getByText(SHOWN_FIGURE)).toBeInTheDocument())
   expect(api.draftDashboard).not.toHaveBeenCalled()
   expect(api.saveDashboardVersion).not.toHaveBeenCalled()
 }
@@ -131,125 +166,225 @@ beforeEach(() => {
     unobserve() {}
     disconnect() {}
   })
+  fixBoxes()
   api.getDashboard.mockResolvedValue(readOf())
   api.getDashboardData.mockResolvedValue(dataOf(FETCHED_AT))
   api.draftDashboard.mockImplementation(async (document: PageMessage) => draftAnswerOf(document))
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  // A test may end while a turn is open: the unmount stops it, and its ending runs before the store is cleared.
+  await settled()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   for (const mock of Object.values(api)) mock.mockReset()
+  describeTurn.mockReset()
   useDraftStore.getState().clear()
   workspaceState.workspace.role = 'owner'
+  screenSize.narrow = false
 })
 
-describe('the editor', () => {
-  it('opens beside the dashboard with every part in order, and the open part is outlined on the page', async () => {
-    const editor = await openEditor()
-    const names = within(editor).getAllByRole('listitem').map((item) => item.getAttribute('data-testid'))
-    expect(names).toEqual(['editor-row-title', 'editor-row-intro', 'editor-row-figures', 'editor-row-orders_count', 'editor-row-tasks_chart', 'editor-row-latest'])
-    expect(row('figures')).toHaveTextContent('Row 1')
-    expect(row('figures')).toHaveTextContent('a row of two')
-    expect(within(row('title')).getByRole('button', { name: MOVE_UP })).toBeDisabled()
-    openPart('orders_count')
-    expect(screen.getByTestId('surface-selected')).toHaveTextContent('orders_count')
+describe('editing in place', () => {
+  it('makes the dashboard itself editable, its row laid out by width, with no band and no panel', async () => {
+    await openEditor()
+    expect(framed()).toEqual(FLAT_ORDER)
+    expect(chip(partWidths(FIGURES), 'Half')).toHaveAttribute('aria-pressed', 'true')
+    expect(chip(partWidths(FIGURES), 'Full')).toHaveAttribute('aria-pressed', 'false')
+    expect(chip(partWidths(TABLE), 'Full')).toHaveAttribute('aria-pressed', 'true')
+    expect(within(frame('latest')).getByRole('img', { name: partHandle(TABLE) })).toBeInTheDocument()
+    expect(within(frame('latest')).getByRole('button', { name: partAskAuto(TABLE) })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(api.draftDashboard).not.toHaveBeenCalled()
+  })
+
+  it('changes a part’s width with its chips, and the page shows it changed and unsaved', async () => {
+    await openEditor()
+    fireEvent.click(chip(partWidths(FIGURES), 'Third'))
+    await expectUnsaved([FIGURES])
+    await waitFor(() => expect(chip(partWidths(FIGURES), 'Third')).toHaveAttribute('aria-pressed', 'true'))
+    expect(screen.getByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
+  })
+
+  it('changes a chart’s kind with its chips; only a chart has them', async () => {
+    await openEditor()
+    expect(chip(partKinds(CHART), 'Bars')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('group', { name: partKinds(FIGURES) })).toBeNull()
+    fireEvent.click(chip(partKinds(CHART), 'Lines'))
+    await expectUnsaved([CHART])
+    await waitFor(() => expect(chip(partKinds(CHART), 'Lines')).toHaveAttribute('aria-pressed', 'true'))
+  })
+
+  it('changes a tile’s label and a heading’s words by clicking them; Escape keeps the words', async () => {
+    await openEditor()
+    retitle(TITLE, 'Not kept', WORDS_FIELD, 'Escape')
+    expect(screen.queryByRole('textbox', { name: WORDS_FIELD })).toBeNull()
+    expect(screen.getByRole('button', { name: TITLE })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+    retitle(FIGURES, 'Orders this week', LABEL_FIELD)
+    await expectMarked('Orders this week')
+    retitle(TITLE, 'This week', WORDS_FIELD)
+    expect(await screen.findByRole('button', { name: 'This week' })).toBeInTheDocument()
+  })
+
+  it('says why a title is refused on the part, and changes nothing', async () => {
+    await openEditor()
+    retitle(FIGURES, '', LABEL_FIELD)
+    expect(within(frame('orders_count')).getByTestId('part-refused')).toHaveTextContent(LABEL_LENGTH)
+    expect(screen.getByRole('button', { name: FIGURES })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
   })
 
-  it('moves a tile within its row, and the page shows the row changed and unsaved', async () => {
+  it('removes a part with its ×, and the page no longer holds it', async () => {
     await openEditor()
-    fireEvent.click(within(row('orders_count')).getByRole('button', { name: MOVE_DOWN }))
-    await expectUnsaved(['figures'])
-    expect(screen.getByRole('complementary', { name: EDITOR_TITLE })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: partRemove(TABLE) }))
+    expect(await screen.findByRole('region', { name: DRAFT })).toBeInTheDocument()
+    await waitFor(() => expect(framed()).toEqual(['title', 'intro', 'orders_count', 'tasks_chart']))
+    expect(screen.queryByRole('region', { name: TABLE })).toBeNull()
   })
+})
 
-  it('removes a part, and the page no longer holds it', async () => {
+describe('moving a part', () => {
+  it('drags a part before another: a line shows where, and the copy is unsaved', async () => {
     await openEditor()
-    fireEvent.click(within(row('latest')).getByRole('button', { name: REMOVE }))
+    startDrag(TABLE)
+    dragOver('orders_count', BEFORE)
+    expect(within(frame('orders_count')).getByTestId('drop-line')).toHaveAttribute('data-place', 'before')
+    dropOn('orders_count', BEFORE)
+    await waitFor(() => expect(framed()).toEqual(['title', 'intro', 'latest', 'orders_count', 'tasks_chart']))
     await expectUnsaved([])
-    expect(screen.getByTestId('surface-parts').textContent?.split(' ')).not.toContain('latest')
+    expect(screen.queryByTestId('drop-line')).toBeNull()
   })
 
-  it.each([
-    ['heading', ['heading_1']],
-    ['text', ['text_1']],
-    ['row_3', ['row_1', 'text_1', 'text_2', 'text_3']],
-  ])('adds %s at the end, marked changed', async (choice, marked) => {
+  it('drags a part after another, and a drop on itself changes nothing', async () => {
     await openEditor()
-    addPart(choice)
-    await expectUnsaved(marked)
-    expect(screen.getByTestId('surface-order').textContent?.split(' ').at(-1)).toBe(marked[0])
+    startDrag(FIGURES)
+    dropOn('orders_count', AFTER)
+    expect(framed()).toEqual(FLAT_ORDER)
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+    startDrag(FIGURES)
+    dropOn('tasks_chart', AFTER)
+    await waitFor(() => expect(framed()).toEqual(['title', 'intro', 'tasks_chart', 'orders_count', 'latest']))
   })
 
-  it('changes a tile’s label and a figure’s good direction', async () => {
+  it('moves a part with Move up and Move down in its More, offered only where it can move', async () => {
     await openEditor()
-    const tile = openPart('orders_count')
-    commit(within(tile).getByRole('textbox', { name: LABEL_FIELD }), 'Orders this week')
-    await expectUnsaved(['orders_count'])
-    expect(within(row('orders_count')).getByRole('button', { expanded: true })).toHaveTextContent('Orders this week')
-    fireEvent.click(within(row('orders_count')).getByRole('radio', { name: 'Up' }))
-    await waitFor(() => expect(within(row('orders_count')).getByRole('radio', { name: 'Up' })).toHaveAttribute('aria-checked', 'true'))
-    expect(screen.getByRole('group', { name: GOOD_FIELD })).toBeInTheDocument()
+    const first = await openMore(TITLE)
+    expect(within(first).getByRole('button', { name: MOVE_UP })).toBeDisabled()
+    fireEvent.click(within(first).getByRole('button', { name: MOVE_DOWN }))
+    await waitFor(() => expect(framed()).toEqual(['intro', 'title', 'orders_count', 'tasks_chart', 'latest']))
+    await waitFor(() => expect(within(more()).getByRole('button', { name: MOVE_UP })).toBeEnabled())
   })
 
-  it('changes a chart’s kind and a table’s rows shown', async () => {
+  it('offers no handle on a dashboard drawn at its narrowest, where More moves a part', async () => {
+    vi.stubGlobal('ResizeObserver', measuredAt(400))
     await openEditor()
-    const chart = openPart('tasks_chart')
-    expect(within(chart).getByRole('radio', { name: 'Bars' })).toHaveAttribute('aria-checked', 'true')
-    fireEvent.click(within(chart).getByRole('radio', { name: 'Lines' }))
-    await expectUnsaved(['tasks_chart'])
-    expect(screen.getByRole('group', { name: CHART_KIND_FIELD })).toBeInTheDocument()
-    const table = openPart('latest')
-    fireEvent.change(within(table).getByRole('combobox', { name: TABLE_LIMIT_FIELD }), { target: { value: '20' } })
-    await waitFor(() => expect(changed().split(' ')).toContain('latest'))
+    expect(screen.queryByRole('img', { name: partHandle(TABLE) })).toBeNull()
+    const latest = await openMore(TABLE)
+    fireEvent.click(within(latest).getByRole('button', { name: MOVE_UP }))
+    await waitFor(() => expect(framed()).toEqual(['title', 'intro', 'orders_count', 'latest', 'tasks_chart']))
+  })
+})
+
+describe('a part’s More', () => {
+  it('changes a table’s rows shown and a figure’s good direction', async () => {
+    await openEditor()
+    fireEvent.change(within(await openMore(TABLE)).getByRole('combobox', { name: TABLE_LIMIT_FIELD }), { target: { value: '20' } })
+    await expectMarked(TABLE)
+    // A person closes one More before opening another (a click elsewhere ends it). `fireEvent.click` alone skips that
+    // pointer-down, and the table's popover handing focus back to its button would then dismiss the figure's new one.
+    fireEvent.keyDown(more(), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('part-more')).toBeNull())
+    fireEvent.click(within(await openMore(FIGURES)).getByRole('radio', { name: 'Up' }))
+    await expectMarked(FIGURES)
+    await waitFor(() => expect(within(more()).getByRole('radio', { name: 'Up' })).toHaveAttribute('aria-checked', 'true'))
   })
 
   it('changes how often a source refreshes for every tile that shares it, and says how many do', async () => {
     await openEditor()
-    const tile = openPart('orders_count')
-    expect(within(tile).getByTestId('shared-by')).toHaveTextContent(sharedBy(2, 'Shop · List orders'))
-    fireEvent.change(within(tile).getByRole('combobox', { name: EVERY_FIELD }), { target: { value: '900' } })
-    await expectUnsaved(['orders_count', 'latest'])
+    const fields = await openMore(FIGURES)
+    expect(within(fields).getByTestId('shared-by')).toHaveTextContent(sharedBy(2, 'Shop · List orders'))
+    fireEvent.change(within(fields).getByRole('combobox', { name: EVERY_FIELD }), { target: { value: '900' } })
+    await expectUnsaved([FIGURES, TABLE])
   })
 
-  it('changes a heading’s words', async () => {
+  it('changes a paragraph’s words', async () => {
     await openEditor()
-    commit(within(openPart('title')).getByRole('textbox', { name: WORDS_FIELD }), 'This week')
-    await expectUnsaved(['title'])
+    const words = within(await openMore(INTRO)).getByRole('textbox', { name: WORDS_FIELD })
+    fireEvent.change(words, { target: { value: 'Read every morning.' } })
+    fireEvent.blur(words)
+    expect(await screen.findByText('Read every morning.', { selector: 'p' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: DRAFT })).toBeInTheDocument()
   })
 
-  it('says why an edit is refused and changes nothing', async () => {
-    const editor = await openEditor()
-    fireEvent.click(within(row('orders_count')).getByRole('button', { name: REMOVE }))
-    expect(within(editor).getByTestId('editor-refused')).toHaveTextContent(ROW_NEEDS_TWO)
-    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
-    expect(row('orders_count')).toBeInTheDocument()
-  })
-
-  it('has no control that changes a tile’s source: what it shows is said, and said to Auto', async () => {
+  it('has no control that changes a tile’s source: what it shows is said, and that Ask Auto changes it', async () => {
     await openEditor()
-    const tile = openPart('orders_count')
-    expect(within(tile).getAllByRole('textbox').map((box) => box.getAttribute('aria-label'))).toEqual([LABEL_FIELD])
-    expect(within(tile).getAllByRole('combobox').map((box) => box.getAttribute('aria-label'))).toEqual([EVERY_FIELD])
-    const shows = within(tile).getByTestId('what-it-shows')
+    const fields = await openMore(FIGURES)
+    expect(within(fields).queryAllByRole('textbox')).toEqual([])
+    expect(within(fields).getAllByRole('combobox').map((box) => box.getAttribute('aria-label'))).toEqual([EVERY_FIELD])
+    const shows = within(fields).getByTestId('what-it-shows')
     expect(shows).toHaveTextContent('Shop · List orders')
     expect(shows).toHaveTextContent('The orders, newest first.')
-    fireEvent.click(within(shows).getByRole('button', { name: SAY_IT_TO_AUTO }))
-    const panel = await screen.findByRole('complementary', { name: CHANGE_A_TILE })
-    expect(within(panel).getByRole('heading', { name: 'Orders since Monday' })).toBeInTheDocument()
-    expect(screen.queryByRole('complementary', { name: EDITOR_TITLE })).toBeNull()
+    expect(shows).toHaveTextContent(ASK_AUTO_LINE)
+    expect(within(shows).queryAllByRole('button')).toEqual([])
+  })
+
+  it('opens as a sheet from the bottom on a narrow screen', async () => {
+    screenSize.narrow = true
+    await openEditor()
+    fireEvent.click(screen.getByRole('button', { name: partMore(TABLE) }))
+    const sheet = await screen.findByRole('dialog', { name: TABLE })
+    expect(within(sheet).getByRole('combobox', { name: TABLE_LIMIT_FIELD })).toBeInTheDocument()
+  })
+})
+
+describe('the editor and the Tell Auto bar', () => {
+  it('keeps the bar under the editor; a frame’s Ask Auto attaches its part to it, and the editor stays', async () => {
+    await openEditor()
+    expect(screen.getByRole('region', { name: TELL_AUTO_REGION })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: ATTACH_A_TILE })).toBeNull()
+    fireEvent.click(within(frame('latest')).getByRole('button', { name: partAskAuto(TABLE) }))
+    expect(await screen.findByTestId('attached-tiles')).toHaveTextContent(TABLE)
+    expect(screen.getByRole('button', { name: detachTile(TABLE) })).toBeInTheDocument()
+    await waitFor(() => expect(field()).toHaveFocus())
+    expect(screen.getByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+  })
+
+  it('sends a sentence by leaving the editor, keeping the change made by hand, and starts from it', async () => {
+    const turn = holdTurn(describeTurn)
+    await openEditor()
+    retitle(FIGURES, 'Orders this week', LABEL_FIELD)
+    await expectMarked('Orders this week')
+    fireEvent.click(within(frame('latest')).getByRole('button', { name: partAskAuto(TABLE) }))
+    say('Show the top 5 only')
+    await waitFor(() => expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull())
+    const byHand = setLabel(flattenRows(WORKED_DOCUMENT).message, 'orders_count', 'Orders this week').message
+    expect(useDraftStore.getState().held?.draft.document).toEqual(byHand)
+    expect(turn.requests()[0].dashboard).toEqual({ id: DASHBOARD_ID, title: RECORD.title, tileLabels: [TABLE] })
+    expect(screen.queryByRole('button', { name: CHANGE_THIS_DASHBOARD })).toBeNull()
+
+    const answered = setTableLimit(byHand, 'latest', 5).message
+    const draft = { title: RECORD.title, described_as: RECORD.described_as, document: answered, dashboard_id: DASHBOARD_ID }
+    await turn.play((handlers) => handlers.onDraft(draft))
+    await turn.end({ kind: 'drafted', draft })
+    await waitFor(() => expect(within(screen.getByRole('region', { name: TABLE })).getByText(MARK_CHANGED)).toBeInTheDocument())
+    expect(screen.getByRole('region', { name: 'Orders this week' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: UNDO }))
+    await waitFor(() => expect(useDraftStore.getState().held?.draft.document).toEqual(byHand))
+    expect(field()).toHaveValue('Show the top 5 only')
   })
 })
 
 describe('saving and cancelling', () => {
   async function relabel() {
     await openEditor()
-    commit(within(openPart('orders_count')).getByRole('textbox', { name: LABEL_FIELD }), 'Orders this week')
+    retitle(FIGURES, 'Orders this week', LABEL_FIELD)
     return screen.findByRole('region', { name: DRAFT })
   }
 
-  it('saves the change with its note and says it is shown at once', async () => {
+  it('saves the change, laid out by width, with its note and says it is shown at once', async () => {
     api.saveDashboardVersion.mockResolvedValue(savedChange('workspace', false, DASHBOARD_ID))
     const band = await relabel()
     fireEvent.click(within(band).getByRole('button', { name: SAVE_VERSION }))
@@ -257,9 +392,9 @@ describe('saving and cancelling', () => {
     fireEvent.change(within(save).getByLabelText(NOTE_LABEL), { target: { value: 'A clearer label' } })
     fireEvent.click(within(save).getByRole('button', { name: SAVE_VERSION }))
     expect(await screen.findByTestId('saved-outcome')).toHaveTextContent(SHOWN_NOW_OUTCOME)
-    const document = setLabel(WORKED_DOCUMENT, 'orders_count', 'Orders this week').message
+    const document = setLabel(flattenRows(WORKED_DOCUMENT).message, 'orders_count', 'Orders this week').message
     expect(api.saveDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, document, 'A clearer label')
-    expect(screen.queryByRole('complementary', { name: EDITOR_TITLE })).toBeNull()
+    expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull()
   })
 
   it('says, where approval is on, that another manager must approve it, and then that it waits', async () => {
@@ -280,32 +415,41 @@ describe('saving and cancelling', () => {
     fireEvent.click(within(await screen.findByTestId('save-version')).getByRole('button', { name: SAVE_VERSION }))
     expect(await screen.findByText(LABEL_REFUSED)).toBeInTheDocument()
     expect(screen.getByRole('region', { name: DRAFT })).toBeInTheDocument()
-    expect(screen.getByRole('complementary', { name: EDITOR_TITLE })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
   })
 
   it('drops the change after asking, and stores nothing', async () => {
     await relabel()
-    const editor = screen.getByRole('complementary', { name: EDITOR_TITLE })
-    fireEvent.click(within(editor).getByRole('button', { name: CANCEL }))
+    fireEvent.click(within(screen.getByRole('region', { name: EDITOR_TITLE })).getByRole('button', { name: CANCEL }))
     const ask = await screen.findByRole('alertdialog', { name: DROP_CHANGE_TITLE })
     fireEvent.click(within(ask).getByRole('button', { name: DROP_CHANGE }))
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: EDITOR_TITLE })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull())
     expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+    expect(screen.queryByTestId('frame-orders_count')).toBeNull()
     expect(api.saveDashboardVersion).not.toHaveBeenCalled()
   })
 
-  it('closes at once when nothing was changed', async () => {
+  it('closes at once when nothing was changed, laying it out by width included', async () => {
     const editor = await openEditor()
     fireEvent.click(within(editor).getByRole('button', { name: CANCEL }))
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: EDITOR_TITLE })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull())
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })
 
 describe('a tile’s menu on the open dashboard', () => {
+  it('holds How this is made, Ask Auto about this tile and Remove, and no Change; Ask Auto attaches the tile', async () => {
+    renderOpen()
+    fireEvent.keyDown(await screen.findByRole('button', { name: tileMenu(TABLE) }), { key: 'Enter' })
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([HOW_THIS_IS_MADE, ASK_AUTO_ABOUT_TILE, REMOVE])
+    fireEvent.click(within(menu).getByRole('menuitem', { name: ASK_AUTO_ABOUT_TILE }))
+    expect(await screen.findByTestId('attached-tiles')).toHaveTextContent(TABLE)
+  })
+
   it('Remove takes the tile out as an unsaved change', async () => {
     renderOpen()
-    fireEvent.keyDown(await screen.findByRole('button', { name: tileMenu(TABLE_LABEL) }), { key: 'Enter' })
+    fireEvent.keyDown(await screen.findByRole('button', { name: tileMenu(TABLE) }), { key: 'Enter' })
     const menu = await screen.findByRole('menu')
     fireEvent.click(within(menu).getByRole('menuitem', { name: REMOVE }))
     expect(await screen.findByRole('region', { name: DRAFT })).toBeInTheDocument()

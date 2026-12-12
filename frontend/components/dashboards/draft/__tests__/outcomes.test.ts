@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
 import { addHeading, setFeedEvery, setLabel } from '@/lib/dashboards/edit'
+import { setWidth } from '@/lib/dashboards/width-edit'
 import {
   NOTHING_ADDED,
   NO_DRAFT,
@@ -46,6 +47,13 @@ describe('the parts a change marks', () => {
     expect(marked.size).toBe(1)
     const slower = setFeedEvery(WORKED_DOCUMENT, 'orders', 7200).message
     expect([...changedIdsOf(WORKED_DOCUMENT, slower)].sort()).toEqual(['latest', 'orders_count'])
+  })
+
+  it('does not mark a part whose width is written as full where it had none', () => {
+    const written = setWidth(WORKED_DOCUMENT, 'latest', 'half').message
+    const back = { ...written, createSurface: { ...written.createSurface, components: written.createSurface.components.map((part) => (part.id === 'latest' ? { ...part, width: 'full' } : part)) } }
+    expect(changedIdsOf(WORKED_DOCUMENT, back).size).toBe(0)
+    expect([...changedIdsOf(WORKED_DOCUMENT, written)]).toEqual(['latest'])
   })
 
   it('marks nothing when nothing differs, or when no version is shown', () => {

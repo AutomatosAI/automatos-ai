@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
 import { GROUPED_DOCUMENT } from '@/lib/dashboards/__tests__/section-fixtures'
 import { addStatusTone } from '@/lib/dashboards/tone-edit'
+import { flattenRows, moveTo, setWidth } from '@/lib/dashboards/width-edit'
 import { addHeading, removePart, setFeedEvery, setLabel } from '@/lib/dashboards/edit'
 import {
   NEW_HEADING_TEXT,
@@ -60,6 +61,20 @@ describe('changeGroups', () => {
       { component: 'latest_list', change: 'changed', props: ['tones'] },
     ])
     expect(changeGroups(comparison).changed).toEqual([partChanged(partNamed('Latest orders', PART_WORDS.List), 'status colours')])
+  })
+
+  it('says a part’s width and its place on the dashboard changed in words (D23)', () => {
+    const flat = flattenRows(WORKED_DOCUMENT).message
+    const moved = moveTo(setWidth(flat, 'orders_count', 'quarter').message, 'orders_count', 'root', 0).message
+    const right = setWidth(moved, 'tasks_chart', 'full').message
+    const comparison = comparisonOf({ ...SHOWN, document: flat }, { version: 'v-4', status: 'waiting', document: right }, [
+      { component: 'orders_count', change: 'changed', props: ['place', 'width'] },
+      { component: 'tasks_chart', change: 'changed', props: ['width'] },
+    ])
+    expect(changeGroups(comparison).changed).toEqual([
+      partChanged(partNamed('Orders since Monday', PART_WORDS.Stat), 'place on the dashboard and width'),
+      partChanged(partNamed('Tasks by status', PART_WORDS.Chart), 'width'),
+    ])
   })
 
   it('leaves every group empty when nothing changed, for the screen to say "Nothing."', () => {

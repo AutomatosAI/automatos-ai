@@ -23,6 +23,14 @@ import {
   lastRefreshed,
   partialLine,
 } from '@/lib/dashboards/labels'
+import {
+  ADDED_NOT_SAVED,
+  ATTACHED_TO_AUTO,
+  MARK_CHANGED,
+  MARK_CHANGING,
+  MARK_LEAVING,
+  MARK_NEW,
+} from '@/lib/dashboards/labels-tell-auto'
 
 import { AGO, before } from '../components-page/sample-parts'
 import { feedStatesSample, pageStateSample } from '../components-page/sample-states'
@@ -171,5 +179,38 @@ describe('states 10 to 12, from the page', () => {
     expect(within(changed).queryByText(SELECTED)).toBeNull()
     expect(within(selected).getByText(SELECTED)).toBeInTheDocument()
     expect(within(selected).queryByText(CHANGED_NOT_SAVED)).toBeNull()
+  })
+})
+
+describe('the "Tell Auto" bar’s marks, in words', () => {
+  it('says which tile is attached, and which one Auto is changing, with its sheen', async () => {
+    const tile = { ...MANAGER, attachedIds: new Set(['bar_stat']), marks: new Map([['bar_chart', 'changing' as const]]) }
+    drawn(pageStateSample(NOW, 'bar', 'Bar'), tile)
+    const stat = await screen.findByRole('region', { name: STAT })
+    const chart = screen.getByRole('region', { name: CHART })
+    expect(within(stat).getByText(ATTACHED_TO_AUTO)).toBeInTheDocument()
+    expect(within(stat).queryByTestId('sheen')).toBeNull()
+    expect(within(chart).getByText(MARK_CHANGING)).toBeInTheDocument()
+    expect(within(chart).getByTestId('sheen')).toHaveAttribute('aria-hidden')
+  })
+
+  it('says what Auto’s answer did to each tile, and what is kept and not saved', async () => {
+    const marks = [['changed', MARK_CHANGED], ['new', MARK_NEW], ['leaving', MARK_LEAVING], ['kept', CHANGED_NOT_SAVED], ['kept_new', ADDED_NOT_SAVED]] as const
+    for (const [mark, words] of marks) {
+      drawn(pageStateSample(NOW, mark, 'Marks'), { ...MANAGER, marks: new Map([[`${mark}_stat`, mark]]) })
+      const stat = await screen.findByRole('region', { name: STAT })
+      expect(within(stat).getByText(words)).toBeInTheDocument()
+      expect(stat).toHaveAttribute('data-tile-mark', mark)
+      cleanup()
+    }
+  })
+
+  it('attaches a tile by a click, or by Enter on it, while "Attach a tile" waits', async () => {
+    const onPickTile = vi.fn()
+    drawn(pageStateSample(NOW, 'pick', 'Pick'), { ...MANAGER, onPickTile })
+    const stat = await screen.findByRole('region', { name: STAT })
+    fireEvent.click(stat)
+    fireEvent.keyDown(screen.getByRole('region', { name: CHART }), { key: 'Enter' })
+    expect(onPickTile.mock.calls).toEqual([['pick_stat'], ['pick_chart']])
   })
 })

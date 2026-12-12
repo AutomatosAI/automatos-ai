@@ -1,5 +1,6 @@
 /**
- * PRD-300 US-208: the worked example of docs/dashboards/_index.md, drawn from its stored message with a data model
+ * PRD-300 US-208: the worked example of docs/dashboards/_index.md as written before D23 (a title Heading and a row of
+ * Columns, as a dashboard stored before parts had a width still is), drawn from its stored message with a data model
  * by the A2UI React renderer on core's catalogue. Small test implementations (./test-implementations.tsx) draw
  * plain text. Nothing is mocked: the library's processor checks every message. Its first frame is empty and the
  * next one fills, so each assertion waits for what it reads (`findBy…`).

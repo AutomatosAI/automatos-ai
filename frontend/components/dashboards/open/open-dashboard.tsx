@@ -8,10 +8,11 @@
  * An id the server answers 404 for is the app's normal not-found, the same as any unknown address, so nobody learns
  * that a dashboard they may not open exists. A manager may open a dashboard whose first version still waits: nothing
  * is shown yet, and the page says so. For a manager, the tiles are drawn inside "changing by saying"
- * (../draft/change-by-saying.tsx: the box "What should change?" under the bar, the panel a tile's "Change" opens, and
- * an unsaved change drawn in place of the shown version); the notices of a waiting change go between the bar and it.
- * The bar's "Change this dashboard" and "History", the editor, the notices, the history and a comparison are the
- * manager's tools (../edit/managed-dashboard.tsx); a tile's menu "Remove" removes it as an unsaved change.
+ * (../draft/change-by-saying.tsx: the "Tell Auto" bar pinned to the bottom of the dashboard, which a tile's menu "Ask
+ * Auto about this tile" attaches the tile to, and an unsaved change drawn in place of the shown version); the notices
+ * of a waiting change go between the bar and it. The bar's "Change this dashboard" and "History", the editor, the
+ * notices, the history and a comparison are the manager's tools (../edit/managed-dashboard.tsx); a tile's menu
+ * "Remove" removes it as an unsaved change.
  */
 import { useMemo, useState } from 'react'
 import { notFound, useRouter } from 'next/navigation'

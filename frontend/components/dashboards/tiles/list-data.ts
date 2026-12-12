@@ -6,7 +6,7 @@
  * ("2026-12-10T09:00:00Z") as they write a moment; anything else is written as its text. Each item takes the tone
  * its status word has in the list's `tones` (D22, @/lib/dashboards/status-tones), or none. Pure: the clock is given.
  */
-import { dayWords, formatValue, timeAt, type WritingOptions } from '@/lib/dashboards/format'
+import { DAY_ZONE, dayWords, formatValue, readsAsDay, readsAsMoment, timeAt, type WritingOptions } from '@/lib/dashboards/format'
 import type { StatusTone } from '@/lib/a2ui/limits'
 import { toneOfStatus, type ToneEntry } from '@/lib/dashboards/status-tones'
 import type { Fields } from '@/lib/described-pages/guards'
@@ -23,17 +23,10 @@ export interface ListRow {
   readonly tone: StatusTone | null
 }
 
-/** A calendar day, as the server writes one. */
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
-/** A day and a time of day, with or without seconds, fractions and a zone. */
-const DATE_AND_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/
-/** A day with no time is the same day everywhere: read and written in UTC, so it never moves a day. */
-const DAY_ZONE = 'UTC'
-
-/** An item's `time` in words. */
+/** An item's `time` in words: the readers are @/lib/dashboards/format's, which a table's date formats use too. */
 export function timeWords(value: unknown, now: Date, writing: WritingOptions = {}): string {
-  if (typeof value === 'string' && DATE_ONLY.test(value)) return dayWords(value, now, { ...writing, timeZone: DAY_ZONE })
-  if (typeof value === 'string' && DATE_AND_TIME.test(value)) return timeAt(value, now, writing)
+  if (readsAsDay(value)) return dayWords(value, now, { ...writing, timeZone: DAY_ZONE })
+  if (readsAsMoment(value)) return timeAt(value, now, writing)
   return formatValue(value, undefined, writing)
 }
 

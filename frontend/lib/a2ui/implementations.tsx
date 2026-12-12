@@ -17,11 +17,18 @@
  * On a module's page (PRD-300 US-221) the same ten draw with the page's look (the surface's `look`): each part is
  * marked `dp-<id>` (`PartMark`), as a module's page always was.
  *
+ * Editing in place (PRD-300 D23): each part sits in a `GridSlot` with its own `width` (a `Stack` has none, so it is
+ * full), which spans its columns when the part sits directly on a dashboard's grid and adds nothing anywhere else
+ * (components/dashboards/tiles/grid-slot.tsx). While the dashboard is edited in place (D24) the slot draws the part
+ * in the editor's frame, and a tile, a heading and a section draw their title as one that changes when clicked
+ * (components/dashboards/tiles/part-editing.tsx); each is told its id for that.
+ *
  * Client only: the A2UI libraries need a DOM.
  */
 import { createComponentImplementation, type ReactCatalogComponent } from '@a2ui/react'
 
 import { ChartView } from '@/components/dashboards/tiles/chart-view'
+import { GridSlot } from '@/components/dashboards/tiles/grid-slot'
 import {
   ColumnsView,
   HeadingView,
@@ -56,80 +63,98 @@ function feedOf(feed: string | undefined): string | null {
 }
 
 export const DashboardStack = createComponentImplementation(StackApi, ({ props, buildChild, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <StackView ids={childIds(props.children)} buildChild={buildChild} />
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={undefined}>
+    <PartMark id={context.componentModel.id}>
+      <StackView ids={childIds(props.children)} buildChild={buildChild} />
+    </PartMark>
+  </GridSlot>
 ))
 
 export const DashboardColumns = createComponentImplementation(ColumnsApi, ({ props, buildChild, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <ColumnsView ids={childIds(props.children)} buildChild={buildChild} />
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={props.width}>
+    <PartMark id={context.componentModel.id}>
+      <ColumnsView ids={childIds(props.children)} buildChild={buildChild} />
+    </PartMark>
+  </GridSlot>
 ))
 
 export const DashboardHeading = createComponentImplementation(HeadingApi, ({ props, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <HeadingView text={props.text} />
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={props.width}>
+    <PartMark id={context.componentModel.id}>
+      <HeadingView id={context.componentModel.id} text={props.text} />
+    </PartMark>
+  </GridSlot>
 ))
 
 export const DashboardText = createComponentImplementation(TextApi, ({ props, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <TextView text={props.text} />
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={props.width}>
+    <PartMark id={context.componentModel.id}>
+      <TextView text={props.text} />
+    </PartMark>
+  </GridSlot>
 ))
 
 export const DashboardSection = createComponentImplementation(SectionApi, ({ props, buildChild, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <SectionView title={props.title} ids={childIds(props.children)} buildChild={buildChild} />
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={props.width}>
+    <PartMark id={context.componentModel.id}>
+      <SectionView id={context.componentModel.id} title={props.title} ids={childIds(props.children)} buildChild={buildChild} />
+    </PartMark>
+  </GridSlot>
 ))
 
 export const DashboardStat = createComponentImplementation(StatApi, ({ props, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
-      {({ showsFigures }) => (
-        <StatView
-          value={props.value}
-          change={props.change}
-          changeLabel={props.changeLabel}
-          good={props.good}
-          format={props.format}
-          showsFigures={showsFigures}
-        />
-      )}
-    </TileFrame>
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={props.width}>
+    <PartMark id={context.componentModel.id}>
+      <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
+        {({ showsFigures }) => (
+          <StatView
+            value={props.value}
+            change={props.change}
+            changeLabel={props.changeLabel}
+            good={props.good}
+            format={props.format}
+            showsFigures={showsFigures}
+          />
+        )}
+      </TileFrame>
+    </PartMark>
+  </GridSlot>
 ))
 
 export const DashboardChart = createComponentImplementation(ChartApi, ({ props, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
-      {({ showsFigures }) => (
-        <ChartView label={props.label} kind={props.kind} series={props.series} format={props.format} showsFigures={showsFigures} />
-      )}
-    </TileFrame>
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={props.width}>
+    <PartMark id={context.componentModel.id}>
+      <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
+        {({ showsFigures }) => (
+          <ChartView label={props.label} kind={props.kind} series={props.series} format={props.format} showsFigures={showsFigures} />
+        )}
+      </TileFrame>
+    </PartMark>
+  </GridSlot>
 ))
 
 export const DashboardTable = createComponentImplementation(TableApi, ({ props, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
-      {({ feed, showsFigures }) => (
-        <TableView columns={props.columns} rows={props.rows} limit={props.limit} data={feed?.data} showsFigures={showsFigures} />
-      )}
-    </TileFrame>
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={props.width}>
+    <PartMark id={context.componentModel.id}>
+      <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
+        {({ feed, showsFigures }) => (
+          <TableView columns={props.columns} rows={props.rows} limit={props.limit} data={feed?.data} showsFigures={showsFigures} />
+        )}
+      </TileFrame>
+    </PartMark>
+  </GridSlot>
 ))
 
 export const DashboardList = createComponentImplementation(ListApi, ({ props, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
-      {({ feed, showsFigures }) => (
-        <ListView items={props.items} limit={props.limit} tones={props.tones} data={feed?.data} showsFigures={showsFigures} />
-      )}
-    </TileFrame>
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={props.width}>
+    <PartMark id={context.componentModel.id}>
+      <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
+        {({ feed, showsFigures }) => (
+          <ListView items={props.items} limit={props.limit} tones={props.tones} data={feed?.data} showsFigures={showsFigures} />
+        )}
+      </TileFrame>
+    </PartMark>
+  </GridSlot>
 ))
 
 /** True when the message holds the target as a number, not a binding: a target set on the tile (D21). */
@@ -138,20 +163,22 @@ function targetOnTile(properties: Readonly<Record<string, unknown>>): boolean {
 }
 
 export const DashboardProgress = createComponentImplementation(ProgressApi, ({ props, context }) => (
-  <PartMark id={context.componentModel.id}>
-    <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
-      {({ showsFigures }) => (
-        <ProgressView
-          value={props.value}
-          of={props.of}
-          unit={props.unit}
-          format={props.format}
-          targetOnTile={targetOnTile(context.componentModel.properties)}
-          showsFigures={showsFigures}
-        />
-      )}
-    </TileFrame>
-  </PartMark>
+  <GridSlot id={context.componentModel.id} width={props.width}>
+    <PartMark id={context.componentModel.id}>
+      <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
+        {({ showsFigures }) => (
+          <ProgressView
+            value={props.value}
+            of={props.of}
+            unit={props.unit}
+            format={props.format}
+            targetOnTile={targetOnTile(context.componentModel.properties)}
+            showsFigures={showsFigures}
+          />
+        )}
+      </TileFrame>
+    </PartMark>
+  </GridSlot>
 ))
 
 /** The ten implementations, in the catalogue's order. */

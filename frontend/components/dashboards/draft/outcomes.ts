@@ -2,7 +2,7 @@
  * PRD-300 §5.13 (US-213, US-214) — the pure readings the draft screens make: what a save said, in the frame's words,
  * which parts of a dashboard a draft changes (marked "Changed, not saved"), and the note a turn with Auto leaves.
  */
-import { ROOT_ID } from '@/lib/a2ui/limits'
+import { FULL_WIDTH, ROOT_ID } from '@/lib/a2ui/limits'
 import { componentsById, feedKeyOf, feedsOf } from '@/lib/dashboards/document'
 import {
   NOTHING_ADDED,
@@ -13,7 +13,7 @@ import {
   WAITING_BY_YOU,
   savedEveryone,
 } from '@/lib/dashboards/labels'
-import type { DashboardChange, PageMessage } from '@/lib/dashboards/types'
+import type { DashboardChange, PageComponent, PageMessage } from '@/lib/dashboards/types'
 
 import type { TurnEnd } from './use-describe-turn'
 
@@ -30,6 +30,13 @@ export function versionSentence(change: DashboardChange): string {
   return change.waiting !== null ? WAITING_BY_YOU : SHOWN_NOW_OUTCOME
 }
 
+/** A part as stored, with a `width` of `full` left out: absent means full, so the two are the same part. */
+function withoutFullWidth(part: PageComponent): PageComponent {
+  if (part.width !== FULL_WIDTH) return part
+  const { width: _width, ...rest } = part
+  return rest
+}
+
 /**
  * The ids of the parts in `draft` that are new or differ from `shown` (the whole part compared, as stored), with the
  * tiles whose feed's definition changed. The root holds every part, so it is never marked.
@@ -43,7 +50,7 @@ export function changedIdsOf(shown: PageMessage | null, draft: PageMessage): Rea
     key !== null && JSON.stringify(feedsBefore[key] ?? null) !== JSON.stringify(feedsAfter[key] ?? null)
   const changed = draft.createSurface.components.filter((part) => {
     const old = before.get(part.id)
-    return old === undefined || JSON.stringify(old) !== JSON.stringify(part) || feedChanged(feedKeyOf(part))
+    return old === undefined || JSON.stringify(withoutFullWidth(old)) !== JSON.stringify(withoutFullWidth(part)) || feedChanged(feedKeyOf(part))
   })
   return new Set(changed.map((part) => part.id).filter((id) => id !== ROOT_ID))
 }

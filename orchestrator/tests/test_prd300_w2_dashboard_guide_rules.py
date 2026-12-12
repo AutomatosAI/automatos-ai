@@ -14,6 +14,10 @@
   a status word whose meaning is plain, to leave a neutral or unsure word out and never to mark every word; the
   binding sentence says tones are written on the ``List`` as ``tones: [{status, tone}]`` and never bound.
 
+* Editing in place (D23, D26, the owner's answers of 11 Dec 2026): three rules of layout, just before the rules of
+  choice, say to lay a dashboard out by width with Columns only on a module's page, never to repeat the
+  dashboard's title as a Heading, and to give a column of times a date or datetime format.
+
 No database, model or network.
 """
 from __future__ import annotations
@@ -131,6 +135,30 @@ def test_the_rules_say_how_a_list_and_a_progress_bind_to_their_shapes():
     assert "A List's items bind to .../data/rows of a table shape whose columns are keyed title, second, status and " \
            "time" in binding
     assert "a Progress's value to .../data/value, and its of to a number or to another feed's .../data/value" in binding
+
+
+def test_the_three_rules_of_layout_come_just_before_the_rules_of_choice():
+    rules = dashboard_guide.feed_rules()
+    layout = [dashboard_guide.WIDTH_RULE, dashboard_guide.TITLE_RULE, dashboard_guide.DATES_RULE]
+
+    assert rules[-7:-4] == layout == dashboard_guide.layout_rules()
+    assert all(rules.count(rule) == 1 and rule.endswith(".") for rule in layout)
+
+
+def test_a_dashboard_is_laid_out_by_width_and_columns_only_on_a_module_page():
+    rule = dashboard_guide.WIDTH_RULE
+
+    assert "Lay a dashboard out by width" in rule
+    assert "quarter, third, half, two-thirds or full (full when left out)" in rule
+    assert "four figures side by side are a quarter each" in rule
+    assert "Use Columns only on a module's page, never on a dashboard" in rule
+
+
+def test_the_title_is_never_repeated_and_a_column_of_times_has_a_date_format():
+    assert "Never repeat the dashboard's title as a Heading" in dashboard_guide.TITLE_RULE
+    assert '{"style": "date"} for the day' in dashboard_guide.DATES_RULE
+    assert '{"style": "datetime"} for the day and the time of day' in dashboard_guide.DATES_RULE
+    assert "UTC" not in dashboard_guide.DATES_RULE
 
 
 def test_the_rules_of_choice_are_a_new_list_on_every_call():
