@@ -53,7 +53,7 @@ def _sources_parameters() -> dict:
                                 "\"list orders\" (every word must be in the action's name), or one action's whole "
                                 "name to see its input and output schemas."),
             },
-            "offset": {"type": "integer", "minimum": 0, "description": "Optional, with app: " + OFFSET_WORDS},
+            "offset": {"type": "integer", "minimum": 0, "description": OFFSET_WORDS},
         },
         "required": [],
     }

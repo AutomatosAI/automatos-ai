@@ -3,8 +3,10 @@
 A manager's tool; the dashboards service refuses anyone else (``trial.dashboard_sources``, ``access.check_manager``),
 and the caller is the person the server says the call is made for (``handlers_dashboards.driving_caller``).
 
-* With no ``app``: the service's listing as it is: core's named reads the person may use (with their outlines), the
-  record types of the modules on in the workspace, the connected apps and whether tool feeds can run here.
+* With no ``app``: the service's listing: core's named reads the person may use (with their outlines), the record
+  types of the modules on in the workspace, the connected apps and whether tool feeds can run here, as many whole
+  entries as fit what a chat turn keeps of one answer, with the ``offset`` that reads on
+  (``dashboard_sources_overview``).
 * With ``app``: that app's read actions only, each with its input and output schema from the action cache. An app
   can have hundreds of actions with large schemas, so the answer is kept to a size a model can hold: ``search``
   keeps the actions whose names (after the app's own name) hold every word it gives, or the one action it names
@@ -30,6 +32,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.dashboard_sources_overview import fitted_sources
 from modules.tools.discovery.fitted_answers import BAD_OFFSET, Answer, Window, fitted_page, offset_of
 from modules.tools.discovery.handlers_dashboards import answered_off_loop, driving_caller, refusal, switched_off
 from services.dashboards.access import check_manager
@@ -204,13 +207,13 @@ def _text(params: Mapping[str, Any], name: str) -> Optional[str]:
 def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
     """The listing, synchronously (module docstring). Raises ``PageProblem`` for a refusal."""
     caller = driving_caller(db, workspace_id, params)
-    app = _text(params, "app")
-    if app is None:
-        return {"success": True, **dashboard_sources(db, caller, None)}
     check_manager(caller)
     offset = offset_of(params)
     if offset is None:
         return refusal(BAD_OFFSET)
+    app = _text(params, "app")
+    if app is None:
+        return fitted_sources(dashboard_sources(db, caller, None), offset)
     try:
         listing = app_listing(db, workspace_id, app.upper(), _text(params, "search"), offset)
     except FeedRefused as refused:
