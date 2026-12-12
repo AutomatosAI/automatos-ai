@@ -1,5 +1,5 @@
 {
-  "route_count": 1159,
+  "route_count": 1163,
   "routes": [
     {
       "method": "GET",
@@ -3340,6 +3340,22 @@
     {
       "method": "PUT",
       "path": "/api/themes/settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/themes/studio-look"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/themes/studio-look/mine"
+    },
+    {
+      "method": "GET",
+      "path": "/api/themes/studio-look/resolved"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/themes/studio-look/workspace"
     },
     {
       "method": "GET",

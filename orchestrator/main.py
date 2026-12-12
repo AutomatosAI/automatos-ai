@@ -113,6 +113,8 @@ from api.themes_files import router as themes_files_router
 from api.themes_mobile import router as mobile_theme_router
 from api.themes_looks import router as themes_looks_router
 from api.themes_settings import router as themes_settings_router
+# PRD-301: Studio's own look (not named themes_*: B2-wire pins its five routers).
+from api.themes_studio_look import router as studio_look_router
 from core.auth.step_up import install_step_up_handler  # PRD-261 A-07c: the reverification 403 body
 from core.auth.session_cookie import install_cookie_session_ended_handler  # PRD-277 Wave 3
 from services.themes.package import THEME_IMPORT_ROUTE, cap_bytes as theme_cap_bytes
@@ -1203,6 +1205,7 @@ app.include_router(themes_files_router)  # PRD-261 A-08a: files by digest + boot
 app.include_router(mobile_theme_router)  # PRD-261 M-04: GET /api/themes/mobile/{install_id} (membership, like boot)
 app.include_router(themes_looks_router)  # PRD-261 A-09a: a member's own looks per theme
 app.include_router(themes_settings_router)  # PRD-261 A-07e: workspace theme settings
+app.include_router(studio_look_router)  # PRD-301: Studio's own look, the workspace's and each person's
 app.include_router(marketplace_themes_submit_router)  # PRD-261 C-01a: POST /api/marketplace/themes/submit
 app.include_router(marketplace_themes_publish_router)  # PRD-261: POST /api/marketplace/themes/publish (publish key)
 app.include_router(marketplace_themes_router)  # PRD-261 C-04a: the Themes tab listings + install by reference
