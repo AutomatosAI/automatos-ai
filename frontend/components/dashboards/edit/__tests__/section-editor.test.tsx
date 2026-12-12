@@ -11,6 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 
 const api = vi.hoisted(() => ({
   getDashboard: vi.fn(),
@@ -34,7 +35,15 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('next/navigation', () => ({ notFound: vi.fn(), useRouter: () => ({ push: vi.fn() }), usePathname: () => '/dashboards/one' }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsTabletOrBelow: () => false, useIsMobile: () => false }))
-vi.mock('@/components/shared/page-header', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
+// The title, with what is drawn beside it (Edit and the "⋯" menu).
+vi.mock('@/components/shared/page-header', () => ({
+  PageHeader: ({ title, actions }: { title: string; actions?: ReactNode }) => (
+    <header>
+      <h1>{title}</h1>
+      {actions}
+    </header>
+  ),
+}))
 vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
   const { LiveSurface } = await import('@/components/dashboards/tiles/live-surface')
   return { DashboardSurface: LiveSurface }
@@ -52,7 +61,6 @@ import {
   ADD_TO_DASHBOARD,
   ADD_TO_SECTION,
   CHANGED_NOT_SAVED,
-  CHANGE_THIS_DASHBOARD,
   DRAFT,
   KEEP_SECTION,
   LIST_LIMIT_FIELD,
@@ -70,6 +78,7 @@ import {
   removeSectionTitle,
   sectionGoesWith,
 } from '@/lib/dashboards/labels'
+import { EDIT } from '@/lib/dashboards/labels-at-rest'
 import { partRemove } from '@/lib/dashboards/labels-in-place'
 import type { PageMessage } from '@/lib/dashboards/types'
 
@@ -93,7 +102,7 @@ const GROUPED_MESSAGE: PageMessage = {
 
 async function openEditor(): Promise<void> {
   renderWithQuery(<OpenDashboard id={DASHBOARD_ID} />)
-  fireEvent.click(await screen.findByRole('button', { name: CHANGE_THIS_DASHBOARD }))
+  fireEvent.click(await screen.findByRole('button', { name: EDIT }))
   await screen.findByTestId('frame-tasks_chart')
 }
 

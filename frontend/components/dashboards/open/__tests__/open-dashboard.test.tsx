@@ -1,14 +1,19 @@
 /**
- * PRD-300 US-212 — a dashboard, open. A manager gets the bar with its words and controls: who can see it (saved at
- * once, the cache following, the outcome said), Refresh (asked once, then not pressable for the seconds the server
- * allows, the tiles saying "Refreshing"), and Delete after its confirmation, back to the list with its cache
- * corrected, and the box for changing it by saying. Anyone else gets the words and no control, and no box. A tile's menu holds "How this is made" (and, for a manager,
- * "Change", which opens the panel for changing it by saying: tested beside the draft screens, and "Remove": tested
- * beside the editor), which opens the sheet for that tile. An id the server answers 404 for is the app's not-found. `apiClient` and the workspace are
- * mocked as the neighbouring tests do; Tiles' surface is a stand-in that draws one tile's real menu.
+ * PRD-300 US-212 and the page at rest (owner's decision of 12 Dec 2026) — a dashboard, open. At rest the page is its
+ * title, Edit (a manager's) and the "⋯" menu beside it, and the tiles: no bar above the dashboard, no Tell Auto bar
+ * and no frame. The menu says who made it, who can see it, when it was refreshed and what it was described as; a
+ * manager's also holds Refresh (asked once, then not pressable for the seconds the server allows, the tiles saying
+ * "Refreshing"), History, Who can see it (saved at once, the cache following, the outcome said), the components page
+ * and Delete (after its confirmation, back to the Dashboards page with the list corrected). Edit shows the editor and
+ * the Tell Auto bar; Done hides both. A tile's menu holds "How this is made" (which opens the sheet for that tile),
+ * and for a manager "Ask Auto about this tile", which starts editing with the tile attached, and Remove (tested beside
+ * the editor). Anyone else gets the words and no control. An id the server answers 404 for is the app's not-found.
+ * `apiClient` and the workspace are mocked as the neighbouring tests do; Tiles' surface is a stand-in that draws one
+ * tile's real menu.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 
 const api = vi.hoisted(() => ({
   getDashboard: vi.fn(),
@@ -17,6 +22,7 @@ const api = vi.hoisted(() => ({
   deleteDashboard: vi.fn(),
   refreshDashboard: vi.fn(),
   getDashboardSources: vi.fn(),
+  draftDashboard: vi.fn(),
 }))
 const workspaceState = vi.hoisted(() => ({
   workspace: { id: 'ws-1', name: 'Acme', role: 'owner' as string, dashboards: true },
@@ -31,9 +37,17 @@ vi.mock('@/components/workspace-provider', () => ({
   useWorkspaceOptional: () => workspaceState,
 }))
 vi.mock('sonner', () => ({ toast }))
-vi.mock('next/navigation', () => ({ notFound, useRouter: () => router }))
+vi.mock('next/navigation', () => ({ notFound, useRouter: () => router, usePathname: () => '/dashboards/one' }))
+vi.mock('@/hooks/use-mobile', () => ({ useIsTabletOrBelow: () => false, useIsMobile: () => false }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
-vi.mock('@/components/shared/page-header', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
+vi.mock('@/components/shared/page-header', () => ({
+  PageHeader: ({ title, actions }: { title: string; actions?: ReactNode }) => (
+    <header>
+      <h1>{title}</h1>
+      {actions}
+    </header>
+  ),
+}))
 vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
   const { StandInSurface } = await import('./open-fixtures')
   return { DashboardSurface: StandInSurface }
@@ -50,11 +64,15 @@ vi.mock('@/components/dashboards/tiles/how-made-sheet', () => ({
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
 import { dashboardKeys } from '@/hooks/use-dashboards'
 import { DASHBOARD_ID, RECORD } from '@/lib/dashboards/__tests__/fixtures'
+import { useDraftStore } from '@/lib/dashboards/draft-store'
 import {
+  COMPONENTS_LINK,
   DELETE,
   DELETED_WITH_IT,
   DELETE_THIS_DASHBOARD,
   DESCRIBED_AS,
+  EDITOR_TITLE,
+  HISTORY,
   HOW_THIS_IS_MADE,
   MADE_BY_AUTO,
   MANAGERS_ONLY,
@@ -72,14 +90,14 @@ import {
   refreshAgainIn,
   tileMenu,
 } from '@/lib/dashboards/labels'
-import { ASK_AUTO_ABOUT_TILE, TELL_AUTO } from '@/lib/dashboards/labels-tell-auto'
+import { DONE, EDIT } from '@/lib/dashboards/labels-at-rest'
+import { ASK_AUTO_ABOUT_TILE, TELL_AUTO, TELL_AUTO_REGION } from '@/lib/dashboards/labels-tell-auto'
 import type { DashboardListItem } from '@/lib/dashboards/types'
 
 import { OpenDashboard } from '../open-dashboard'
 import { REFRESH_ANSWER, TILE_LABEL, changeOf, dataOf, readOf } from './open-fixtures'
 
 const OLD_FIGURES = '2026-12-10T21:02:00Z'
-const bar = () => screen.getByTestId('dashboard-bar')
 
 function renderOpen() {
   return renderWithQuery(<OpenDashboard id={DASHBOARD_ID} />)
@@ -92,6 +110,14 @@ async function openMenu(name: string): Promise<HTMLElement> {
 
 function itemNames(menu: HTMLElement): readonly string[] {
   return within(menu).getAllByRole('menuitem').map((item) => item.textContent ?? '')
+}
+
+/** Nothing of editing is on the page: no editor, no Tell Auto bar, no Done. */
+function expectAtRest() {
+  expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull()
+  expect(screen.queryByRole('region', { name: TELL_AUTO_REGION })).toBeNull()
+  expect(screen.queryByLabelText(TELL_AUTO)).toBeNull()
+  expect(screen.queryByRole('button', { name: DONE })).toBeNull()
 }
 
 beforeEach(() => {
@@ -114,23 +140,33 @@ afterEach(() => {
   toast.error.mockReset()
   router.push.mockReset()
   notFound.mockReset()
+  useDraftStore.getState().clear()
   workspaceState.workspace.role = 'owner'
 })
 
-describe('a dashboard, open, for a manager', () => {
-  it('shows the title, the bar with its words and controls, and the tiles', async () => {
+describe('a dashboard at rest, for a manager', () => {
+  it('is the title with Edit and the menu beside it, and the tiles: no bar above them, no Tell Auto bar, no editor', async () => {
     renderOpen()
     expect(await screen.findByTestId('surface')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: RECORD.title })).toBeInTheDocument()
-    expect(within(bar()).getByText(MADE_BY_AUTO)).toBeInTheDocument()
-    expect(within(bar()).getByRole('button', { name: everyoneIn('Acme') })).toHaveAttribute('aria-haspopup', 'dialog')
-    expect(within(bar()).getByTestId('bar-refreshed')).toHaveTextContent(/^Refreshed /)
-    expect(within(bar()).getByRole('button', { name: REFRESH })).toBeEnabled()
-    expect(within(bar()).getByRole('button', { name: MORE_FOR_DASHBOARD })).toBeInTheDocument()
-    expect(within(bar()).getByText(DESCRIBED_AS)).toBeInTheDocument()
-    expect(within(bar()).getByText(RECORD.described_as ?? '')).toBeInTheDocument()
+    const actions = screen.getByTestId('title-actions')
+    expect(within(actions).getByRole('button', { name: EDIT })).toBeInTheDocument()
+    expect(within(actions).getByRole('button', { name: MORE_FOR_DASHBOARD })).toBeInTheDocument()
+    expect(screen.queryByTestId('dashboard-bar')).toBeNull()
+    expect(screen.queryByText(DESCRIBED_AS)).toBeNull()
     expect(screen.getByTestId('surface-refreshing')).toHaveTextContent('at rest')
-    expect(screen.getByLabelText(TELL_AUTO)).toBeInTheDocument()
+    expectAtRest()
+  })
+
+  it('holds in the menu who made it, who can see it, when it was refreshed and its sentence, then the actions', async () => {
+    renderOpen()
+    const menu = await openMenu(MORE_FOR_DASHBOARD)
+    expect(within(menu).getByTestId('fact-made-by')).toHaveTextContent(MADE_BY_AUTO)
+    expect(within(menu).getByTestId('fact-audience')).toHaveTextContent(everyoneIn('Acme'))
+    expect(within(menu).getByTestId('fact-refreshed')).toHaveTextContent(/Refreshed /)
+    expect(within(menu).getByTestId('fact-described-as')).toHaveTextContent(`${DESCRIBED_AS} ${RECORD.described_as ?? ''}`)
+    expect(itemNames(menu)).toEqual([REFRESH, HISTORY, WHO_CAN_SEE, COMPONENTS_LINK, DELETE_THIS_DASHBOARD])
+    expect(within(menu).getByRole('menuitem', { name: COMPONENTS_LINK })).toHaveAttribute('href', '/dashboards/components')
   })
 
   it('gives a tile’s menu How this is made, Ask Auto about this tile and Remove, and How this is made opens the sheet for that tile', async () => {
@@ -140,14 +176,15 @@ describe('a dashboard, open, for a manager', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: HOW_THIS_IS_MADE }))
     const sheet = await screen.findByRole('dialog', { name: 'the sheet' })
     expect(sheet).toHaveTextContent(`${TILE_LABEL} · ok · ${RECORD.title}`)
+    expectAtRest()
   })
 
-  it('saves who can see it at once, says so, and the bar follows the answer in the cache', async () => {
+  it('saves who can see it at once from the menu, says so, and the menu follows the answer in the cache', async () => {
     api.getDashboard.mockReset()
     api.getDashboard.mockResolvedValueOnce(readOf()).mockReturnValue(new Promise(() => undefined))
     api.changeDashboard.mockResolvedValue(changeOf({ audience: 'managers' }))
     renderOpen()
-    fireEvent.click(await screen.findByRole('button', { name: everyoneIn('Acme') }))
+    fireEvent.click(within(await openMenu(MORE_FOR_DASHBOARD)).getByRole('menuitem', { name: WHO_CAN_SEE }))
     const dialog = await screen.findByRole('dialog', { name: WHO_CAN_SEE })
     const save = within(dialog).getByRole('button', { name: SAVE_WHO_CAN_SEE })
     expect(save).toBeDisabled()
@@ -157,26 +194,20 @@ describe('a dashboard, open, for a manager', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(SAVED_MANAGERS_ONLY))
     expect(api.changeDashboard).toHaveBeenCalledWith(DASHBOARD_ID, { audience: 'managers' })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: WHO_CAN_SEE })).toBeNull())
-    expect(await within(bar()).findByRole('button', { name: MANAGERS_ONLY })).toBeInTheDocument()
-  })
-
-  it('opens Who can see it from the More menu too', async () => {
-    renderOpen()
     const menu = await openMenu(MORE_FOR_DASHBOARD)
-    expect(itemNames(menu)).toEqual([WHO_CAN_SEE, DELETE_THIS_DASHBOARD])
-    fireEvent.click(within(menu).getByRole('menuitem', { name: WHO_CAN_SEE }))
-    expect(await screen.findByRole('dialog', { name: WHO_CAN_SEE })).toBeInTheDocument()
+    expect(within(menu).getByTestId('fact-audience')).toHaveTextContent(MANAGERS_ONLY)
   })
 
-  it('asks for a refresh once, then cannot ask again for the minute, and the tiles say Refreshing', async () => {
+  it('asks for a refresh once from the menu, then cannot ask again for the minute, and the tiles say Refreshing', async () => {
     api.refreshDashboard.mockResolvedValue(REFRESH_ANSWER)
     renderOpen()
-    fireEvent.click(await within(await screen.findByTestId('dashboard-bar')).findByRole('button', { name: REFRESH }))
-    const done = await within(bar()).findByRole('button', { name: REFRESHED_JUST_NOW })
-    expect(done).toBeDisabled()
-    expect(screen.getByTestId('refresh-again')).toHaveTextContent(refreshAgainIn(60))
-    expect(done).toHaveAttribute('aria-describedby', screen.getByTestId('refresh-again').id)
-    expect(screen.getByTestId('surface-refreshing')).toHaveTextContent('refreshing')
+    fireEvent.click(within(await openMenu(MORE_FOR_DASHBOARD)).getByRole('menuitem', { name: REFRESH }))
+    await waitFor(() => expect(screen.getByTestId('surface-refreshing')).toHaveTextContent('refreshing'))
+    const menu = await openMenu(MORE_FOR_DASHBOARD)
+    const done = within(menu).getByRole('menuitem', { name: REFRESHED_JUST_NOW })
+    expect(done).toHaveAttribute('aria-disabled', 'true')
+    expect(within(menu).getByTestId('refresh-again')).toHaveTextContent(refreshAgainIn(60))
+    expect(done).toHaveAttribute('aria-describedby', within(menu).getByTestId('refresh-again').id)
     fireEvent.click(done)
     expect(api.refreshDashboard).toHaveBeenCalledTimes(1)
     expect(api.refreshDashboard).toHaveBeenCalledWith(DASHBOARD_ID)
@@ -187,20 +218,21 @@ describe('a dashboard, open, for a manager', () => {
       Object.assign(new Error('Too soon.'), { status: 429, headers: new Headers({ 'Retry-After': '42' }) }),
     )
     renderOpen()
-    fireEvent.click(await within(await screen.findByTestId('dashboard-bar')).findByRole('button', { name: REFRESH }))
-    expect(await screen.findByText(refreshAgainIn(42))).toBeInTheDocument()
-    expect(within(bar()).getByRole('button', { name: REFRESH })).toBeDisabled()
+    fireEvent.click(within(await openMenu(MORE_FOR_DASHBOARD)).getByRole('menuitem', { name: REFRESH }))
+    await waitFor(() => expect(api.refreshDashboard).toHaveBeenCalled())
+    const menu = await openMenu(MORE_FOR_DASHBOARD)
+    expect(await within(menu).findByText(refreshAgainIn(42))).toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: REFRESH })).toHaveAttribute('aria-disabled', 'true')
     expect(toast.error).not.toHaveBeenCalled()
     expect(screen.getByTestId('surface-refreshing')).toHaveTextContent('at rest')
   })
 
-  it('deletes it after the confirmation, says so, corrects the list and goes back to the Dashboards page', async () => {
+  it('deletes it from the menu after the confirmation, says so, corrects the list and goes back to the Dashboards page', async () => {
     api.deleteDashboard.mockResolvedValue({ deleted: DASHBOARD_ID, versions: 2 })
     const listed: DashboardListItem = { ...RECORD, shown: true, waiting: false, can_approve: false }
     const { client } = renderOpen()
     client.setQueryData(dashboardKeys.list('ws-1'), [listed])
-    const menu = await openMenu(MORE_FOR_DASHBOARD)
-    fireEvent.click(within(menu).getByRole('menuitem', { name: DELETE_THIS_DASHBOARD }))
+    fireEvent.click(within(await openMenu(MORE_FOR_DASHBOARD)).getByRole('menuitem', { name: DELETE_THIS_DASHBOARD }))
     const confirm = await screen.findByRole('alertdialog', { name: deleteTitle(RECORD.title) })
     expect(within(confirm).getByText(DELETED_WITH_IT)).toBeInTheDocument()
     expect(api.deleteDashboard).not.toHaveBeenCalled()
@@ -211,7 +243,7 @@ describe('a dashboard, open, for a manager', () => {
     expect(client.getQueryData(dashboardKeys.list('ws-1'))).toEqual([])
   })
 
-  it('says nothing is shown yet for a dashboard whose first version waits, with no Refresh', async () => {
+  it('says nothing is shown yet for a dashboard whose first version waits, with no Refresh and no refresh time', async () => {
     api.getDashboard.mockResolvedValue(
       readOf({
         messages: [],
@@ -223,24 +255,55 @@ describe('a dashboard, open, for a manager', () => {
     renderOpen()
     expect(await screen.findByText(NOTHING_SHOWN_YET)).toBeInTheDocument()
     expect(screen.queryByTestId('surface')).toBeNull()
-    expect(within(bar()).queryByRole('button', { name: REFRESH })).toBeNull()
-    expect(within(bar()).queryByTestId('bar-refreshed')).toBeNull()
-    expect(within(bar()).getByRole('button', { name: MORE_FOR_DASHBOARD })).toBeInTheDocument()
+    const menu = await openMenu(MORE_FOR_DASHBOARD)
+    expect(within(menu).queryByRole('menuitem', { name: REFRESH })).toBeNull()
+    expect(within(menu).queryByTestId('fact-refreshed')).toBeNull()
+    expect(within(menu).getByRole('menuitem', { name: DELETE_THIS_DASHBOARD })).toBeInTheDocument()
+  })
+})
+
+describe('editing, for a manager', () => {
+  it('Edit shows the editor and the Tell Auto bar; Done hides both and the page is at rest again', async () => {
+    renderOpen()
+    fireEvent.click(await screen.findByRole('button', { name: EDIT }))
+    expect(await screen.findByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: TELL_AUTO_REGION })).toBeInTheDocument()
+    expect(screen.getByLabelText(TELL_AUTO)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: EDIT })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: DONE }))
+    await waitFor(() => expectAtRest())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByRole('button', { name: EDIT })).toBeInTheDocument()
+    expect(screen.getByTestId('surface')).toBeInTheDocument()
+  })
+
+  it('Ask Auto about this tile, from the tile’s menu at rest, starts editing with the tile attached', async () => {
+    renderOpen()
+    const menu = await openMenu(tileMenu(TILE_LABEL))
+    fireEvent.click(within(menu).getByRole('menuitem', { name: ASK_AUTO_ABOUT_TILE }))
+    expect(await screen.findByTestId('attached-tiles')).toHaveTextContent(TILE_LABEL)
+    expect(screen.getByRole('region', { name: TELL_AUTO_REGION })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: DONE })).toBeInTheDocument()
   })
 })
 
 describe('a dashboard, open, for anyone else', () => {
-  it('shows the words and no control, and a tile’s menu holds How this is made alone', async () => {
+  it('shows the tiles and the menu with the words and no action; no Edit, no Tell Auto bar, and a tile’s menu holds How this is made alone', async () => {
     workspaceState.workspace.role = 'viewer'
     renderOpen()
     expect(await screen.findByTestId('surface')).toBeInTheDocument()
-    expect(within(bar()).getByTestId('bar-audience')).toHaveTextContent(everyoneIn('Acme'))
-    expect(within(bar()).getByTestId('bar-refreshed')).toHaveTextContent(/^Refreshed /)
-    expect(within(bar()).getByText(RECORD.described_as ?? '')).toBeInTheDocument()
-    expect(within(bar()).queryAllByRole('button')).toHaveLength(0)
-    expect(screen.queryByLabelText(TELL_AUTO)).toBeNull()
-    const menu = await openMenu(tileMenu(TILE_LABEL))
-    expect(itemNames(menu)).toEqual([HOW_THIS_IS_MADE])
+    expect(screen.queryByRole('button', { name: EDIT })).toBeNull()
+    const menu = await openMenu(MORE_FOR_DASHBOARD)
+    expect(within(menu).getByTestId('fact-audience')).toHaveTextContent(everyoneIn('Acme'))
+    expect(within(menu).getByTestId('fact-refreshed')).toHaveTextContent(/Refreshed /)
+    expect(within(menu).getByTestId('fact-described-as')).toHaveTextContent(RECORD.described_as ?? '')
+    expect(within(menu).queryAllByRole('menuitem')).toHaveLength(0)
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    expectAtRest()
+    const tiles = await openMenu(tileMenu(TILE_LABEL))
+    expect(itemNames(tiles)).toEqual([HOW_THIS_IS_MADE])
   })
 })
 
@@ -249,7 +312,7 @@ describe('an id the server does not answer', () => {
     api.getDashboard.mockRejectedValue(Object.assign(new Error('Dashboard not found.'), { status: 404 }))
     renderOpen()
     await waitFor(() => expect(notFound).toHaveBeenCalled())
-    expect(screen.queryByTestId('dashboard-bar')).toBeNull()
+    expect(screen.queryByTestId('title-actions')).toBeNull()
     expect(screen.queryByTestId('surface')).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
   })
