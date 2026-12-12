@@ -45,6 +45,13 @@ SOURCE_KEYS: Mapping[str, frozenset] = {
     KIND_MODULE: frozenset({"kind", "module", "type", "where"}),
     KIND_TOOL: frozenset({"kind", "app", "action", "params"}),
 }
+# How a sentence writes each kind's source, when a source's key stands beside source instead of inside it.
+SOURCE_FORMS: Mapping[str, str] = {
+    KIND_TOOL: '{"kind": "tool", "app", "action", "params"?}',
+    KIND_AUTOMATOS: '{"kind": "automatos", "read", "params"?}',
+    KIND_MODULE: '{"kind": "module", "module", "type", "where"?}',
+}
+SOURCE_ONLY_KEYS = frozenset().union(*SOURCE_KEYS.values()) - DEFINITION_KEYS
 READ_NAME_MAX = 64
 READ_PARAM_MAX = 64
 TYPE_NAME = re.compile(NAME_PATTERN)
@@ -58,6 +65,8 @@ NOT_A_KEY = ("A feed's key {key} is not a key: use a lower-case letter, then up 
 NOT_AN_OBJECT = "The feed '{key}' is not an object: write it as {{\"source\": ..., \"shape\": ...}}."
 FEEDS_NOT_AN_OBJECT = "The feeds are not an object: write them as {\"<key>\": {\"source\": ..., \"shape\": ...}}."
 UNKNOWN_KEY = "The feed '{key}' has the key {name}, which a feed does not have: use source, shape and every."
+MISPLACED_KEY = ("The feed '{key}' has the key {name} beside source, and it belongs inside source: write the feed as "
+                 "{{\"source\": {forms}, \"shape\": ...}}.")
 MISSING_KEY = "The feed '{key}' has no {name}: every feed has a source and a shape."
 SOURCE_NOT_AN_OBJECT = "The source of the feed '{key}' is not an object."
 UNKNOWN_KIND = "The source of the feed '{key}' has the kind {kind}: use automatos, module or tool."
@@ -105,8 +114,25 @@ def _given(source: Mapping[str, Any], name: str) -> Any:
     return {} if value is None else value
 
 
+def _kinds_with(name: str, value: Mapping[str, Any]) -> Tuple[str, ...]:
+    """The kinds of source ``name`` belongs to; only the feed's own kind when it says one (in its source, or as a
+    misplaced kind) and ``name`` belongs to it."""
+    source = value.get("source")
+    said = [kind for kind in (source.get("kind") if isinstance(source, Mapping) else None, value.get("kind"))
+            if isinstance(kind, str) and kind in KINDS and name in SOURCE_KEYS[kind]]
+    return tuple(said[:1]) or tuple(kind for kind in KINDS if name in SOURCE_KEYS[kind])
+
+
+def _misplaced(key: str, name: str, value: Mapping[str, Any]) -> FeedRefused:
+    """The refusal of a source's key written beside source: where it goes, with the form of its kind."""
+    forms = " or ".join(SOURCE_FORMS[kind] for kind in _kinds_with(name, value))
+    return _refused(MISPLACED_KEY, key, name=shown(name), forms=forms)
+
+
 def _check_keys(key: str, value: Mapping[str, Any]) -> None:
     for name in value:
+        if name in SOURCE_ONLY_KEYS:
+            raise _misplaced(key, name, value)
         if name not in DEFINITION_KEYS:
             raise _refused(UNKNOWN_KEY, key, name=shown(name))
     for name in REQUIRED_KEYS:
