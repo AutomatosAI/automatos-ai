@@ -209,7 +209,8 @@ def raw_colour_errors(colours: Mapping[str, Any], path: str) -> List[ThemeError]
             ratio = contrast_ratio(tone_colours[field], tone_colours[ground])
             if ratio < needed:
                 pair = (FIELD_TOKENS[field], FIELD_TOKENS[ground])
-                errors.append(_pair_error(tone, pair, (ratio, needed), path, field))
+                colours_measured = (tone_colours[field], tone_colours[ground])
+                errors.append(_pair_error(tone, pair, colours_measured, (ratio, needed), path, field))
     return errors
 
 

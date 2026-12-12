@@ -165,6 +165,9 @@ def test_a_preset_that_fails_is_refused_naming_the_field():
         **plain["look"]["colours"], "light": {**plain["look"]["colours"]["light"], "text": "#eeeeee"}}}}
     errors = preset_errors(faint, "presets[1]")
     assert ("STUDIO_LOOK_CONTRAST", "presets[1].look.colours.light.text") in {(e["code"], e["path"]) for e in errors}
+    failing = next(e for e in errors if e["path"] == "presets[1].look.colours.light.text")
+    assert failing["pair"]["foreground"] == "#eeeeee"
+    assert failing["pair"]["background"] == plain["look"]["colours"]["light"]["background"].lower()
 
 
 def test_every_answer_is_a_fresh_copy():
