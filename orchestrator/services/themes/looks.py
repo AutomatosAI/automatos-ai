@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from core.models.themes import ThemeInstallation, ThemeLook, ThemePackage
 from services.themes.bounded_cache import BoundedCache
-from services.themes.contract import ThemeError, echo, parse_json, theme_error
+from services.themes.contract import RESERVED_THEME_IDS, ThemeError, echo, parse_json, theme_error
 from services.themes.digest import sha256_hex
 from services.themes.look_schema import (
     PRESET_SUFFIX, PRESETS_DIR, SCHEMA_PATH, LookSchema, preset_paths, validate_look, validate_look_schema,
@@ -155,8 +155,13 @@ def _installed_package(db: Session, workspace_id: UUID, theme_id: str) -> Option
 
 
 def resolve_look_source(db: Session, workspace_id: UUID, theme_id: str) -> LookSource:
-    """The schema ``theme_id``'s looks are held to in this workspace; 404 when it isn't here."""
-    if ID_PATTERN.fullmatch(theme_id or "") is None:
+    """The schema ``theme_id``'s looks are held to in this workspace; 404 when it isn't here.
+
+    A reserved id (``RESERVED_THEME_IDS``: PRD-301's ``automatos/studio``, where each person's Studio look is
+    kept) is 404 too, whatever is installed: only ``/api/themes/studio-look`` reads or writes that row, to
+    its own format, so a theme's schema can never overwrite it.
+    """
+    if ID_PATTERN.fullmatch(theme_id or "") is None or theme_id in RESERVED_THEME_IDS:
         raise LooksError(404, NOT_INSTALLED)
     package = _installed_package(db, workspace_id, theme_id)
     if package is not None:
@@ -258,7 +263,8 @@ def carry_looks(schema: LookSchema, looks: Any, active: Any) -> StoredLooks:
 # ---------------------------------------------------------------------------
 
 
-def _row(db: Session, workspace_id: UUID, user_id: int, theme_id: str) -> Optional[ThemeLook]:
+def looks_row(db: Session, workspace_id: UUID, user_id: int, theme_id: str) -> Optional[ThemeLook]:
+    """This member's ``theme_looks`` row for ``theme_id`` in this workspace, if any."""
     return (
         db.query(ThemeLook)
         .filter(ThemeLook.workspace_id == workspace_id, ThemeLook.user_id == user_id, ThemeLook.theme_id == theme_id)
@@ -279,14 +285,15 @@ def looks_response(source: LookSource, stored: StoredLooks) -> Dict[str, Any]:
 
 def read_looks(db: Session, workspace_id: UUID, user_id: int, source: LookSource) -> Dict[str, Any]:
     """This member's looks for the theme in this workspace (none saved: an empty list)."""
-    row = _row(db, workspace_id, user_id, source.theme_id)
+    row = looks_row(db, workspace_id, user_id, source.theme_id)
     if row is None:
         return looks_response(source, StoredLooks([], None, 0))
     return looks_response(source, carry_looks(source.schema, row.looks, row.active))
 
 
-def _write(db: Session, workspace_id: UUID, user_id: int, theme_id: str, values: Mapping[str, Any]) -> None:
-    row = _row(db, workspace_id, user_id, theme_id)
+def write_looks_row(db: Session, workspace_id: UUID, user_id: int, theme_id: str, values: Mapping[str, Any]) -> None:
+    """Create or replace this member's row for ``theme_id`` with ``values`` (``looks`` and ``active``), and commit."""
+    row = looks_row(db, workspace_id, user_id, theme_id)
     if row is None:
         db.add(ThemeLook(workspace_id=workspace_id, user_id=user_id, theme_id=theme_id, **values))
     else:
@@ -299,9 +306,9 @@ def save_looks(db: Session, workspace_id: UUID, user_id: int, source: LookSource
     looks, active = check_looks_body(source.schema, body)
     values = {"looks": looks, "active": active}
     try:
-        _write(db, workspace_id, user_id, source.theme_id, values)
+        write_looks_row(db, workspace_id, user_id, source.theme_id, values)
     except IntegrityError:
         # Two saves raced to create the row: the other one won, so update it.
         db.rollback()
-        _write(db, workspace_id, user_id, source.theme_id, values)
+        write_looks_row(db, workspace_id, user_id, source.theme_id, values)
     return looks_response(source, StoredLooks(looks, active, 0))
