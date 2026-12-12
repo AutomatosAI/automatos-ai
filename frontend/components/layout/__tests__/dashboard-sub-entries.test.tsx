@@ -91,7 +91,8 @@ describe('Studio’s sidebar', () => {
     const chevron = screen.getByRole('button', { name: SHOW })
     expect(chevron).toHaveAttribute('aria-expanded', 'false')
     expect(hrefs(listOf(chevron))).toEqual(HREFS)
-    expect(within(listOf(chevron)).getByRole('link', { name: NEW_DASHBOARD })).toHaveAttribute('href', '/dashboards/new')
+    // The list is closed (hidden), so its links are found with hidden: true.
+    expect(within(listOf(chevron)).getByRole('link', { name: NEW_DASHBOARD, hidden: true })).toHaveAttribute('href', '/dashboards/new')
   })
 
   it('opens by itself on a dashboard’s page and marks that dashboard', () => {

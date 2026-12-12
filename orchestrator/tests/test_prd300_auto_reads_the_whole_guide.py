@@ -457,9 +457,9 @@ def _definition(name):
 def test_the_read_draft_and_save_descriptions_say_to_read_every_part_first(name):
     said = _definition(name).description
 
-    assert "platform_read_dashboard" in said and all(part in said for part in PARTS)
-    if name != READ:
-        assert actions_dashboards.READ_THE_GUIDE in said
+    assert all(part in said for part in PARTS)
+    if name != READ:   # the read tool's own description names its parts; the others send Auto to it first
+        assert "platform_read_dashboard" in said and actions_dashboards.READ_THE_GUIDE in said
 
 
 def test_the_read_tool_takes_a_part_and_an_offset():
