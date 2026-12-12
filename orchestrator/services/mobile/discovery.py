@@ -135,6 +135,9 @@ def first_clause_enabled() -> bool:
 # rooms: team chat with people and agents (PRD-289 Wave 4, US-401): the person's rooms, a room with its
 # members, its messages, posting, the members, leaving and muting (CAPABILITY_ROUTE_SETS["rooms"]). Listed
 # only while ROOMS_ENABLED is on. The app registers the room_mention push category only when this is listed.
+# studio_look: the Studio look the person sees, workspace's and their own resolved, as data (PRD-301 §4.9:
+# tokens per tone, fonts by id, shape, density and motion); the app paints it over its Studio style under
+# Studio, and keeps plain Studio when this isn't listed. Listed in every edition.
 CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
     "approval_view": ("GET", "/api/v1/approval-grants/{grant_id}/view"),
     "brief": ("POST", "/api/proactive/brief/open"),
@@ -153,6 +156,7 @@ CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
     "rooms": ("GET", "/api/rooms"),
     "spoken_mode": ("POST", "/api/chat"),
     "spoken_unit_ends": ("POST", "/api/chat"),
+    "studio_look": ("GET", "/api/themes/studio-look/resolved"),
     "suggestion_push": ("POST", "/api/v1/mobile/devices"),
     "suggestions": ("GET", "/api/proactive/suggestions"),
     "tts": ("POST", "/api/voice/speech"),
