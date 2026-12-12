@@ -2,8 +2,8 @@
  * PRD-293 §4.5 — the Lucide icon each section's row draws, by the name lib/settings/sections.ts gives it.
  */
 import {
-  Bell, Brain, Cloud, CreditCard, FileText, Gauge, Image, Info, Key, KeySquare, LayoutTemplate, Mic, Package,
-  Palette, Puzzle, Radio, ScrollText, Share2, ShieldBan, Smartphone, Sparkles, TerminalSquare, User, Webhook,
+  ArrowLeftRight, Bell, Brain, Cloud, CreditCard, FileText, Gauge, Image, Info, Key, KeySquare, LayoutTemplate, Mic,
+  Package, Palette, Puzzle, Radio, ScrollText, Share2, ShieldBan, Smartphone, Sparkles, TerminalSquare, User, Webhook,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -19,6 +19,7 @@ export const SETTINGS_ICONS: Readonly<Record<SettingsIconName, LucideIcon>> = {
   package: Package,
   layout: LayoutTemplate,
   'credit-card': CreditCard,
+  'arrow-left-right': ArrowLeftRight,
   radio: Radio,
   key: Key,
   mic: Mic,

@@ -2067,3 +2067,78 @@ this machine".** Set `paired` (this section), or publish on `127.0.0.1` again.
 
 **The console says "This install runs LOCAL_REMOTE_ACCESS=off…"** (exit 2). The
 script mints codes only in paired mode. Its message says how to turn it on.
+
+---
+
+## Move a workspace from Automatos Cloud
+
+You can export a workspace from Automatos Cloud (or another self-hosted install) into a single
+`.automatos-workspace` archive and import it into your self-hosted install. Auto arrives with its
+soul, brand kit, business profile, durable and field memories, documents, agents, skills,
+Playbooks, and chat history.
+
+Credentials, API keys, Composio connections, channel tokens, billing, and telemetry never leave
+the source install — you reconnect apps and channels on the target install after import.
+
+### 1. Export from the source install
+
+1. Open **Settings → Move workspace** as a workspace owner or admin.
+2. Choose which categories to include (**Auto** is always included; **Board** tickets and reports
+   are off by default).
+3. Optionally enter a passphrase (at least 12 characters). When set, every entry except
+   `manifest.json` is sealed with AES-256-GCM under a scrypt-derived key.
+4. Click **Export workspace**. Once ready, download the `.automatos-workspace` file. Download links
+   are single-use and expire automatically (`WORKSPACE_EXPORT_LINK_TTL_HOURS`, default 24 hours).
+
+> Treat the downloaded file as personal data — it contains memories, chats, and documents.
+
+### 2. Import via the browser (up to `WORKSPACE_IMPORT_MAX_UPLOAD_MB`)
+
+1. On your self-hosted install, open **Settings → Move workspace** as an owner or admin.
+2. Select your `.automatos-workspace` file (and enter its passphrase if encrypted) and click
+   **Preview import**.
+3. Review the per-category counts, any **Unresolved** items (models, plugins, global skills, or
+   shared personas that are not installed on this server), and the **Reconnect** list.
+4. Click **Import workspace**. Each category commits in its own transaction — if one category
+   fails, it rolls back cleanly without affecting the others. Re-importing the same file updates
+   previously imported rows rather than duplicating them.
+5. Restored documents are queued for re-indexing on your local vector store; the page shows live
+   `"Re-indexing: N of M documents"` progress.
+
+### 3. Import large files from the server command line
+
+For archives larger than the browser upload limit (`WORKSPACE_IMPORT_MAX_UPLOAD_MB`, default
+512 MB), copy the file onto your server and run the server-side importer inside the backend
+container:
+
+```bash
+# Preview what the archive holds (read-only)
+docker compose exec backend python -m scripts.workspace_move preview \
+  /path/to/my-workspace-2026-12-12.automatos-workspace
+
+# Import into this self-hosted install
+docker compose exec backend python -m scripts.workspace_move import \
+  /path/to/my-workspace-2026-12-12.automatos-workspace
+```
+
+For encrypted files in non-interactive scripts, pipe the passphrase via stdin instead of passing it
+as a command-line argument:
+
+```bash
+printf '%s\n' "$MOVE_PASSPHRASE" | docker compose exec -T backend \
+  python -m scripts.workspace_move import --passphrase-stdin \
+  /path/to/my-workspace-2026-12-12.automatos-workspace
+```
+
+Optional flags: `--workspace-id <uuid>` (required only when the install hosts multiple workspaces),
+`--user-id <id>` (target owner/importer), `--categories auto,agents,knowledge,memory,chats`, and
+`--no-reindex`.
+
+### 4. After import
+
+- **Model & provider:** Auto keeps this install's configured model and provider (never overwritten
+  by the source workspace).
+- **Reconnect apps & channels:** Use the **Reconnect** list shown at the end of the import to
+  reconnect Composio apps and chat channels (Slack, WhatsApp, Telegram) in **Settings → Channels**
+  and **Settings → Credentials**.
+

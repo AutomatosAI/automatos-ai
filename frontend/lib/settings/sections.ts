@@ -32,7 +32,7 @@ export const SETTINGS_GROUP_LABELS: Readonly<Record<SettingsGroupId, string>> = 
 /** Every section's address segment, in the order the list draws them (§4.1). */
 export const SETTINGS_SECTION_IDS = [
   'profile', 'notifications', 'phones-devices', 'theme',
-  'auto', 'models', 'modules', 'themes', 'billing',
+  'auto', 'models', 'modules', 'themes', 'billing', 'move-workspace',
   'channels', 'credentials', 'voice', 'socials',
   'api-keys', 'webhooks', 'widget',
   'prompts', 'limits', 'logging', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
@@ -48,6 +48,7 @@ export type SettingsEditionGate = 'all' | 'billing' | 'developer' | 'session-mod
 /** The icon a section's row draws, by name (components/settings/shell/settings-icons.ts maps it to Lucide). */
 export type SettingsIconName =
   | 'user' | 'bell' | 'smartphone' | 'palette' | 'sparkles' | 'brain' | 'package' | 'layout' | 'credit-card'
+  | 'arrow-left-right'
   | 'radio' | 'key' | 'mic' | 'share' | 'key-square' | 'webhook' | 'puzzle' | 'file-text' | 'gauge'
   | 'scroll-text' | 'shield-ban' | 'image' | 'terminal' | 'cloud' | 'info'
 
@@ -91,6 +92,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     line: 'The themes installed in this workspace, their updates and the default.' },
   { id: 'billing', group: 'workspace', label: 'Billing', icon: 'credit-card', ...MANAGERS_ONLY, edition: 'billing',
     line: 'The plan, the credits, the payment method and the invoices.' },
+  { id: 'move-workspace', group: 'workspace', label: 'Move workspace', icon: 'arrow-left-right', ...MANAGERS_ONLY,
+    edition: 'all', line: 'Export this workspace to one file, or import one into a self-hosted install.' },
   { id: 'channels', group: 'connections', label: 'Channels', icon: 'radio', ...MANAGED, edition: 'all',
     line: 'Where people reach Auto and where Auto reports: chat apps connected to this workspace.' },
   { id: 'credentials', group: 'connections', label: 'Credentials', icon: 'key', ...MANAGERS_ONLY, edition: 'all',
