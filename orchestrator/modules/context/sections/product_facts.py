@@ -59,8 +59,8 @@ ORGANISATION_EDITION = (
 #   hosted edition the operator is Automatos staff, so an owner never has it. Session mode is there
 #   where the install runs agents in the operator's own command-line sessions (``session_mode``),
 #   Cloud sync while the install syncs Marketplace themes from Automatos Cloud.
-YOU_SECTIONS = ("Profile", "Notifications", "Phones & devices", "Theme")
-WORKSPACE_SECTIONS = ("Auto", "Models", "Modules", "Themes")
+YOU_SECTIONS = ("Profile", "Notifications", "Phones & devices", "Theme", "Look")
+WORKSPACE_SECTIONS = ("Auto", "Models", "Modules", "Themes", "Workspace look")
 BILLING_SECTION = "Billing"
 CONNECTIONS_SECTIONS = ("Channels", "Credentials", "Voice", "Socials")
 DEVELOPER_SECTIONS = ("API keys", "Webhooks", "Widget")
