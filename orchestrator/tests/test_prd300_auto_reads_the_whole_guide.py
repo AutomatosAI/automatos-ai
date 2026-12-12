@@ -1,0 +1,367 @@
+"""PRD-300 (12 Dec 2026): Auto reads the whole dashboard guide, and an app's read actions, as the model reads them.
+
+On a real model the owner asked Auto for three dashboards and got no draft: each feed was refused on its form
+(``"app"`` beside ``source``, ``every: "1h"``, a field path without ``/``), and Auto said the rules it could read were
+cut off before the chart section. ``platform_read_dashboard`` answered the list with the whole guide (the A2UI catalog
+document, the catalogue in words, 30 rules and the worked example), about 19,000 tokens, and a chat turn keeps 2,000
+of one tool's answer: the model read the list and the start of the catalog document. An app's listing was cut the
+same way (5,597 tokens to 2,000).
+
+Here, as in F442's test, what the model reads is the real formatter's text cut to the chat's real budget
+(``CHAT_TOOL_TOKENS``, read from ``ToolLoopExecutor``; ``TOOL_RESULT_TOKEN_BUDGET``, the chat service's), through the
+dispatcher ``platform_execute`` and by the tool's own name:
+
+* each part of the real guide (page, rules, components, example) is one answer, and it is whole; together they hold
+  every rule, every word of every component a dashboard can place, and the example, which passes the page check and
+  the feeds check; the list carries the index of the parts and no catalog document;
+* a long list of dashboards, and a dashboard whose document does not fit beside its record, are read whole page by
+  page by following ``next_offset``, and the pieces put together are the document; a piece too long to show alone
+  is named and left out, and the next offset moves on;
+* an app listing shaped like a real one (40 read actions, each with an input and an output schema) is read whole,
+  page by page, without its schemas, and naming one action whole gives its schemas;
+* a source's key written beside ``source`` is refused with a sentence that says it belongs inside ``source`` and
+  shows the form; the trial's ``feed`` description spells the three forms, ``every`` in whole seconds from the
+  setting and the constants, and that a field path starts with ``/``; the read, draft and save descriptions name the
+  parts.
+
+No database, model or network.
+"""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import uuid
+from unittest.mock import MagicMock
+
+import pytest
+
+from config import config
+from consumers.chatbot.tool_cut import TOOL_RESULT_TOKEN_BUDGET
+from core.context_guard import count_tokens, truncate_to_token_budget
+from modules.tools.discovery import actions_dashboards, dashboard_guide, dashboard_reads
+from modules.tools.discovery import handlers_dashboard_sources as sources
+from modules.tools.discovery import handlers_dashboards as handlers
+from modules.tools.discovery.dashboard_guide_parts import GUIDE_INDEX, PARTS, part_lines
+from modules.tools.discovery.fitted_answers import BAD_OFFSET
+from modules.tools.execution.tool_loop import ToolLoopExecutor
+from modules.tools.formatting.board_page import PAGE_TOKENS
+from modules.tools.formatting.result_formatter import ToolResultFormatter
+from services.a2ui_pages.catalogue import (
+    DASHBOARD, FEED_COMPONENTS, LAYOUT_COMPONENTS, RECORD_COMPONENTS, RULES, catalog_document, describe_catalogue,
+)
+from services.a2ui_pages.document import checked_page, dashboard_surface_id
+from services.dashboards.feeds.definition import (
+    EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, MISPLACED_KEY, SOURCE_FORMS,
+    checked_feed, checked_feeds,
+)
+from services.dashboards.feeds.errors import FeedRefused
+
+CHAT_TOOL_TOKENS = inspect.signature(ToolLoopExecutor.__init__).parameters["content_truncate_tokens"].default
+CHAT_KEEPS = min(CHAT_TOOL_TOKENS, TOOL_RESULT_TOKEN_BUDGET)
+DISPATCHER = "platform_execute"
+READ, DRAFT, SAVE, TRY = ("platform_read_dashboard", "platform_draft_dashboard", "platform_save_dashboard",
+                          "platform_try_dashboard_feed")
+WORKSPACE = uuid.UUID(int=12)
+DASHBOARD_ID = "6f1c0d2a-b4e8-4c57-a0d3-9b2f5e7a1c44"
+MOST_CALLS = 12
+LISTED = 40
+EXTRA_TEXTS = 30
+WORDS = "A paragraph of the workspace's own words. "
+APP, LABEL = "MAIL", "Mail"
+ACTIONS = 40
+SHAPE = {"kind": "count", "rows": "/orders"}
+
+
+@pytest.fixture
+def switched_on(monkeypatch):
+    monkeypatch.setattr(config, "DASHBOARDS_ENABLED", True)
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def _read(**params):
+    return _run(handlers.read_dashboard_tool(MagicMock(), WORKSPACE, params))
+
+
+def _formatted(answer, tool=DISPATCHER):
+    return ToolResultFormatter.format_for_llm(answer, tool)
+
+
+def _reaches_whole(answer, tool=DISPATCHER):
+    """Whether the model reads ``answer`` whole: the formatter's text is what the chat's cut keeps."""
+    text = _formatted(answer, tool)
+    return (truncate_to_token_budget(text, CHAT_KEEPS) == text and count_tokens(text) <= PAGE_TOKENS
+            and "(truncated)" not in text)
+
+
+def _follow(call, key):
+    """Every item ``key`` of the answers ``call(offset)`` gives, following next_offset; each answer must be whole."""
+    seen, offset, calls = [], 0, 0
+    while offset is not None and calls < MOST_CALLS:
+        answer = call(offset)
+        assert answer["success"] is True and _reaches_whole(answer), (offset, count_tokens(_formatted(answer)))
+        seen += answer[key] if key != "app" else answer["app"]["actions"]
+        calls += 1
+        offset = answer["page"]["next_offset"] if "page" in answer else None
+    return seen, calls
+
+
+# ── the guide, part by part ───────────────────────────────────────────────────
+
+@pytest.mark.parametrize("tool", [DISPATCHER, READ])
+@pytest.mark.parametrize("part", PARTS)
+def test_each_part_of_the_real_guide_is_one_answer_the_model_reads_whole(switched_on, part, tool):
+    answer = _read(part=part)
+
+    assert answer["success"] is True and answer["part"] == part
+    assert "page" not in answer and "read_on" not in answer          # one answer: nothing left to read
+    assert answer["lines"] == part_lines(part)
+    assert _reaches_whole(answer, tool)
+
+
+def test_the_parts_hold_every_rule_and_the_example():
+    assert part_lines("page") == list(RULES)
+    assert part_lines("rules") == dashboard_guide.feed_rules()
+    said, example = part_lines("example")
+    assert isinstance(said, str) and example == dashboard_guide.worked_example()
+
+
+def test_the_components_part_holds_every_word_of_every_component_a_dashboard_can_place():
+    text = " ".join(part_lines("components"))
+    dashboard = set(LAYOUT_COMPONENTS + FEED_COMPONENTS)
+
+    for entry in describe_catalogue()["components"]:
+        if entry["name"] not in dashboard:
+            assert f"{entry['name']}: " not in text, entry["name"]
+            continue
+        assert f"{entry['name']}: {entry['draws']}" in text
+        for prop in entry["properties"]:
+            assert f"{prop['name']} (" in text and prop["what"] in text, (entry["name"], prop["name"])
+    assert set(RECORD_COMPONENTS).isdisjoint(dashboard)
+
+
+def test_the_example_part_passes_the_page_check_and_the_feeds_check():
+    example = part_lines("example")[1]
+
+    page = checked_page(example, kind=DASHBOARD, surface_id=dashboard_surface_id(DASHBOARD_ID))
+    assert {feed.kind for feed in checked_feeds(page.feeds)} == {KIND_TOOL, KIND_AUTOMATOS}
+
+
+def test_the_list_carries_the_index_of_the_parts_and_no_catalog_document(switched_on, monkeypatch):
+    monkeypatch.setattr(handlers, "list_dashboards", lambda db, caller: {"dashboards": [_listed(0)]})
+
+    answer = _read()
+
+    assert answer["guide"] == list(GUIDE_INDEX) and _reaches_whole(answer)
+    for part in PARTS:
+        assert f"\"{part}\"" in GUIDE_INDEX[0] and any(line.startswith(f"{part}: ") for line in GUIDE_INDEX)
+    assert "catalogue" not in answer and catalog_document()["$schema"] not in _formatted(answer)
+
+
+def test_an_unknown_part_and_a_bad_offset_are_refused_with_a_sentence(switched_on):
+    assert _read(part="chart") == {"success": False, "error": dashboard_reads.UNKNOWN_PART}
+    assert _read(part="rules", offset=-1) == {"success": False, "error": BAD_OFFSET}
+    assert _read(offset="first") == {"success": False, "error": BAD_OFFSET}
+
+
+# ── the list and one dashboard, page by page ──────────────────────────────────
+
+def _listed(number):
+    return {"id": f"6f1c0d2a-b4e8-4c57-a0d3-9b2f5e7a{number:04d}", "title": f"Dashboard {number}",
+            "described_as": "The orders of the week and the board's tasks, for the Monday meeting. " * 2,
+            "audience": "managers", "made_by_auto": True, "created_at": "2026-12-12T10:00:00+00:00",
+            "updated_at": "2026-12-12T10:00:00+00:00", "created_by_name": "Owner", "updated_by_name": "Owner",
+            "shown": True, "waiting": False, "can_approve": False}
+
+
+def test_a_long_list_is_read_whole_page_by_page(switched_on, monkeypatch):
+    listed = [_listed(number) for number in range(LISTED)]
+    monkeypatch.setattr(handlers, "list_dashboards", lambda db, caller: {"dashboards": listed})
+
+    seen, calls = _follow(lambda offset: _read(offset=offset), "dashboards")
+
+    assert seen == listed and calls > 1
+
+
+def _long_document():
+    document = dashboard_guide.worked_example()
+    surface = document["createSurface"]
+    texts = [{"id": f"text_{n}", "component": "Text", "text": WORDS * 20, "width": "half"} for n in range(EXTRA_TEXTS)]
+    surface["components"][0]["children"] += [text["id"] for text in texts]
+    surface["components"] += texts
+    return document
+
+
+def _reading(monkeypatch, document):
+    def read_dashboard(db, caller, dashboard_id):
+        return {"dashboard": _listed(1), "document": document, "can_change": True, "needs_approval": False,
+                "waiting": None}
+
+    monkeypatch.setattr(handlers, "read_dashboard", read_dashboard)
+
+
+def _put_together(pieces):
+    """The document from its pieces, as the sentence beside them says to put it together."""
+    (frame,), components = [p["frame"] for p in pieces if "frame" in p], [p["component"] for p in pieces
+                                                                           if "component" in p]
+    feeds = {p["feed"]: p["definition"] for p in pieces if "feed" in p}
+    document = json.loads(json.dumps(frame))
+    document["createSurface"]["components"] = components
+    document["createSurface"]["metadata"]["extensions"]["app_automatos_feeds"] = feeds
+    return document
+
+
+def test_a_document_that_fits_comes_whole_as_document_data(switched_on, monkeypatch):
+    _reading(monkeypatch, dashboard_guide.worked_example())
+
+    answer = _read(dashboard_id=DASHBOARD_ID)
+
+    assert answer["document_data"] == dashboard_guide.worked_example() and _reaches_whole(answer)
+    assert "document_pieces" not in answer and answer["guide"] == list(GUIDE_INDEX)
+
+
+def test_a_long_document_is_read_whole_in_pieces_that_put_together_are_the_document(switched_on, monkeypatch):
+    document = _long_document()
+    _reading(monkeypatch, document)
+
+    first = _read(dashboard_id=DASHBOARD_ID)
+    pieces, calls = _follow(lambda offset: _read(dashboard_id=DASHBOARD_ID, offset=offset), "document_pieces")
+
+    assert "document_data" not in first and first["about_document_pieces"] == dashboard_reads.IN_PIECES
+    assert calls > 1 and _put_together(pieces) == document
+
+
+def test_a_piece_too_long_to_show_alone_is_named_left_out_and_read_past(switched_on, monkeypatch):
+    document = dashboard_guide.worked_example()
+    document["createSurface"]["components"][1]["text"] = WORDS * 1000
+    _reading(monkeypatch, document)
+
+    pieces, _ = _follow(lambda offset: _read(dashboard_id=DASHBOARD_ID, offset=offset), "document_pieces")
+
+    left_out = [piece for piece in pieces if "too_long" in piece]
+    assert left_out == [{"component": {"id": "intro", "component": "Text"},
+                         "too_long": dashboard_reads.PIECE_TOO_LONG}]
+    assert len(pieces) == len(dashboard_reads.document_pieces(document))
+
+
+# ── an app's read actions ─────────────────────────────────────────────────────
+
+def _schema(fields, about):
+    return {"type": "object", "properties": {f"field_{n}": {"type": "string", "description": about}
+                                             for n in range(fields)}, "required": ["field_0"]}
+
+
+def _action(number):
+    """One read action shaped like a real one: a long description, an input and an output schema."""
+    return {"action": f"{APP}_LIST_THINGS_{number:02d}", "label": f"List things {number}",
+            "what": "Lists the things in the mailbox that match a query, newest first, with paging. " * 2,
+            "input": _schema(8, "A filter on the things to list, as the provider writes it."),
+            "output": _schema(10, "One field of each thing the provider answers.")}
+
+
+@pytest.fixture
+def mail_app(switched_on, monkeypatch):
+    """A connected app of ``ACTIONS`` read actions, the action cache replaced; the caller a workspace owner."""
+    every = {entry["action"]: entry for entry in (_action(number) for number in range(ACTIONS))}
+    monkeypatch.setattr(handlers, "role_of_user", lambda db, ws, user_id, super_admin: "owner")
+    monkeypatch.setattr(sources, "connected_apps", lambda db, ws: (APP,))
+    monkeypatch.setattr(sources, "read_action_names", lambda db, apps: {APP: list(every)})
+    monkeypatch.setattr(sources, "app_labels", lambda db, apps: {APP: LABEL})
+    monkeypatch.setattr(sources, "app_actions", lambda db, app, connected, labels: {
+        "app": app, "label": LABEL, "actions": [dict(every[name]) for name in connected[app]]})
+    return every
+
+
+def _sources(**params):
+    return _run(sources.list_dashboard_sources_tool(MagicMock(), WORKSPACE, {"_driving_user_id": 1, **params}))
+
+
+def test_an_app_listing_shaped_like_a_real_one_is_read_whole_without_its_schemas(mail_app):
+    first = _sources(app=APP)
+    entries, calls = _follow(lambda offset: _sources(app=APP, offset=offset), "app")
+
+    assert [entry["action"] for entry in entries] == list(mail_app) and calls > 1
+    assert all(set(entry) == set(sources.BRIEF_KEYS) for entry in entries)
+    example = first["app"]["actions"][0]["action"]
+    assert first["app"]["cut"] == [sources.SCHEMAS_LEFT_OUT.format(example=example)]
+    assert first["read_on"] == sources.READ_ACTIONS_ON.format(next_offset=first["page"]["next_offset"])
+
+
+def test_naming_one_action_whole_gives_its_schemas(mail_app):
+    name = f"{APP}_LIST_THINGS_07"
+
+    answer = _sources(app=APP, search=name)
+
+    assert answer["app"]["actions"] == [mail_app[name]] and _reaches_whole(answer)
+
+
+# ── the trial's refusal and the tools' words ──────────────────────────────────
+
+@pytest.mark.parametrize("name, value, kind", [
+    ("app", "SHOP", KIND_TOOL), ("action", "SHOP_LIST_ORDERS", KIND_TOOL), ("read", "board.stats", KIND_AUTOMATOS),
+    ("module", "acme.crm", KIND_MODULE), ("type", "deal", KIND_MODULE), ("where", {}, KIND_MODULE),
+    ("kind", "tool", KIND_TOOL)])
+def test_a_source_key_beside_source_is_said_to_belong_inside_source_with_its_form(name, value, kind):
+    feed = {"source": {"kind": KIND_TOOL, "app": "SHOP", "action": "SHOP_LIST_ORDERS"}, "shape": SHAPE, name: value}
+    if kind != KIND_TOOL:
+        feed["source"] = {"action": "SHOP_LIST_ORDERS"}
+
+    with pytest.raises(FeedRefused) as refused:
+        checked_feed("orders", feed)
+
+    assert refused.value.message == MISPLACED_KEY.format(key="orders", name=f"\"{name}\"", forms=SOURCE_FORMS[kind])
+    assert "belongs inside source" in refused.value.message
+
+
+def test_params_beside_source_with_no_kind_shows_both_forms_that_take_params():
+    with pytest.raises(FeedRefused) as refused:
+        checked_feed("orders", {"source": {}, "shape": SHAPE, "params": {}})
+
+    said = refused.value.message
+    assert SOURCE_FORMS[KIND_TOOL] in said and SOURCE_FORMS[KIND_AUTOMATOS] in said
+    assert SOURCE_FORMS[KIND_MODULE] not in said
+
+
+def test_a_key_that_is_no_sources_is_still_refused_as_a_feeds_unknown_key():
+    with pytest.raises(FeedRefused) as refused:
+        checked_feed("orders", {"source": {"kind": KIND_AUTOMATOS, "read": "board.stats"}, "shape": SHAPE,
+                                "title": "Orders"})
+    assert "which a feed does not have: use source, shape and every" in refused.value.message
+
+
+def test_the_trials_feed_description_spells_the_forms_every_and_field_paths(monkeypatch):
+    monkeypatch.setattr(config, "DASHBOARD_FEED_MIN_SECONDS", 900)
+
+    said = actions_dashboards._try_parameters()["properties"]["feed"]["description"]
+
+    for form in SOURCE_FORMS.values():
+        assert form in said
+    assert f"whole number of seconds from 900 to {EVERY_MAX_SECONDS} ({EVERY_DEFAULT_SECONDS} when left out)" in said
+    assert "go inside source, never beside it" in said and "start with /" in said
+    assert "{\"key\", \"field\"}" in said
+
+
+def _definition(name):
+    from modules.tools.discovery import get_action_registry
+
+    return get_action_registry().get(name)
+
+
+@pytest.mark.parametrize("name", [READ, DRAFT, SAVE])
+def test_the_read_draft_and_save_descriptions_say_to_read_every_part_first(name):
+    said = _definition(name).description
+
+    assert "platform_read_dashboard" in said and all(part in said for part in PARTS)
+    if name != READ:
+        assert actions_dashboards.READ_THE_GUIDE in said
+
+
+def test_the_read_tool_takes_a_part_and_an_offset():
+    properties = _definition(READ).parameters["properties"]
+
+    assert properties["part"]["enum"] == list(PARTS)
+    assert properties["offset"]["type"] == "integer" and properties["offset"]["description"]
+    assert "go inside source, never beside it" in _definition(TRY).parameters["properties"]["feed"]["description"]
