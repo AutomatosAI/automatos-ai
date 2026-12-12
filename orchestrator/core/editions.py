@@ -181,6 +181,9 @@ class EditionCapabilities:
     optional_setup_in_attention: whether optional setup findings (unconfigured external web search,
         unanswered Expo push consent) raise red sidebar attention badges in ``GET /api/settings/attention``.
         True on local and SaaS; False on enterprise where those hosted/external features are opt-in.
+    workspace_import: a workspace owner or admin may import a ``.automatos-workspace`` file into this
+        install (PRD-273 §8-Q8: on for self-hosted ``local`` and ``enterprise`` installs; off on hosted
+        ``saas`` in v1).
     """
 
     sign_in: str
@@ -223,6 +226,7 @@ class EditionCapabilities:
     all_workspaces_admin: bool
     page_changes_need_approval: bool
     optional_setup_in_attention: bool
+    workspace_import: bool
 
 
 _LOCAL = EditionCapabilities(
@@ -266,6 +270,7 @@ _LOCAL = EditionCapabilities(
     all_workspaces_admin=False,
     page_changes_need_approval=False,
     optional_setup_in_attention=True,
+    workspace_import=True,
 )
 
 _SAAS = EditionCapabilities(
@@ -309,6 +314,7 @@ _SAAS = EditionCapabilities(
     all_workspaces_admin=True,
     page_changes_need_approval=False,
     optional_setup_in_attention=True,
+    workspace_import=False,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -356,6 +362,7 @@ _ENTERPRISE = EditionCapabilities(
     all_workspaces_admin=False,
     page_changes_need_approval=True,
     optional_setup_in_attention=False,
+    workspace_import=True,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({

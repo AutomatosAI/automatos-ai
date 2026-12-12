@@ -1,5 +1,5 @@
 {
-  "route_count": 1159,
+  "route_count": 1163,
   "routes": [
     {
       "method": "GET",
@@ -4358,6 +4358,10 @@
       "path": "/api/workflows/{workflow_id}/status"
     },
     {
+      "method": "GET",
+      "path": "/api/workspace-move/capabilities"
+    },
+    {
       "method": "POST",
       "path": "/api/workspace-move/export"
     },
@@ -4368,6 +4372,18 @@
     {
       "method": "GET",
       "path": "/api/workspace-move/export/{job_id}/file"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace-move/import"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace-move/import/preview"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-move/import/{job_id}"
     },
     {
       "method": "GET",

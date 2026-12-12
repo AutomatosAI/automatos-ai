@@ -327,7 +327,9 @@ def sweep_exports(*, now: Optional[datetime] = None,
     moment = now or _now()
     db = factory()
     try:
-        stale = _fail_stale(db, moment)
+        from services.workspace_move.import_jobs import fail_stale_imports
+
+        stale = _fail_stale(db, moment) + fail_stale_imports(db, moment)
         expired, leftovers = _due_files(db, moment)
     except Exception:
         logger.exception("[workspace-move] the export sweep could not read its jobs")
