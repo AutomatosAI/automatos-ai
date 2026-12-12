@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { ExternalLink, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { activeMenuIds, type ActiveMenuIds } from '@/lib/menu/active';
 import { menuIcon } from '@/lib/menu/icons';
-import { useMenuState } from '@/lib/menu/store';
+import { useNavMenuState } from './nav-sub-entries/use-nav-menu';
 import type { MenuEntry, MenuSection } from '@/lib/menu/types';
 import { StudioMenuUnavailable } from './menu-unavailable';
 import { NO_ACTIVE_IDS, navEntryViews, type NavEntryView, type OpenChoices } from './nav-sub-entries/model';
@@ -204,7 +204,7 @@ export function StudioSidebar({
   onToggle,
 }: StudioSidebarProps) {
   const pathname = usePathname();
-  const { status, menu } = useMenuState();
+  const { status, menu } = useNavMenuState();
   const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS;
   const [choices, setGroupOpen] = useOpenChoices(ids.entryId);
   const mark = workspaceMark ?? workspaceName.slice(0, 1).toUpperCase();

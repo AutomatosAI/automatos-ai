@@ -7,9 +7,10 @@
  *
  * The bar's state lives here, beside the editor's, because the bar stays on the page while the dashboard is changed
  * by hand: a tile asked about from its frame is attached to it, and a sentence sent leaves the editor first, keeping
- * the change made by hand as the unsaved change. The bar's "Change this dashboard" is there only while there is
- * something to change (the change held for this dashboard, else the shown version) and Auto is not working on a
- * sentence; it keeps a change Auto answered and that was not kept yet, so editing starts from it.
+ * the change made by hand as the unsaved change. The editor can be opened (`startEditing`, by Edit and while editing:
+ * ../open/use-edit-mode.ts) only while there is something to change (the change held for this dashboard, else the
+ * shown version) and Auto is not working on a sentence; it keeps a change Auto answered and that was not kept yet, so
+ * editing starts from it.
  */
 import { useState } from 'react'
 
