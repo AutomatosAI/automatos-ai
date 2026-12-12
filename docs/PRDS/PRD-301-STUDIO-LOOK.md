@@ -175,7 +175,8 @@ The editor runs the check in TypeScript as you pick. The server runs it again on
 For each tone it measures the derived tokens:
 
 - **Text (4.5):** text on background, text on surface, faded text on both, button text on the accent, and every pair in `MOBILE_CONTRAST_PAIRS`.
-- **Seen, not read (3):** the accent on the background (a selected tab, a focus ring) and the border on the background when the border width is above 0.
+- **Seen, not read (3):** the accent on the background (a selected tab, a focus ring) and the ring.
+- **Borders are not measured.** Studio's own hairlines are 1.3:1 (Light) and 1.5:1 (Dark) on their page; a 3:1 rule would refuse Studio itself.
 
 When a pick fails, the editor shows the failing pair with its ratio and offers **Fix**: the nearest colour along the same hue that passes (`readableOn`). The draft can be kept open while it fails, but Save stays off and says why. The server refuses a failing look with 422 naming the field (`light.text`) and the pair. A preset always passes: a test holds every preset to the check.
 
