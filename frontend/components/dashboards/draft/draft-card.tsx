@@ -4,7 +4,7 @@
  * PRD-300 §5.13 (US-213) — a dashboard Auto drafted in an ordinary chat, offered as a card under the reply, in the
  * family of the chat's other cards: "Dashboard draft", its title, that nothing is saved yet, and one action, "Open the
  * draft". The action puts the draft in Data's store with the chat it came from (so the next change continues that chat
- * and a save marks it as made by Auto) and opens it: on the Dashboards page, or on its dashboard when it carries one.
+ * and a save marks it as made by Auto) and opens it: on the new dashboard's page, or on its dashboard when it carries one.
  *
  * Drawn only for a manager of the workspace, only while the install has dashboards on, and only while the current
  * workspace is the one the draft was made in (its stamp); otherwise nothing. A draft with no stamp is never drawn. The

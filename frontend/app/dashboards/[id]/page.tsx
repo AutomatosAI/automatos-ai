@@ -34,7 +34,9 @@ function DashboardGate({ id }: { id: string }) {
     )
   }
   if (workspace.dashboards !== true || id === '') notFound()
-  return <OpenDashboard id={id} />
+  // Keyed by the id: moving to another dashboard from the side menu starts its page afresh, so editing, the held
+  // hand change and the tiles attached for Auto never carry over from the dashboard left.
+  return <OpenDashboard key={id} id={id} />
 }
 
 export default function DashboardPage() {

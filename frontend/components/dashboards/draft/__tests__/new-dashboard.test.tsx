@@ -1,6 +1,7 @@
 /**
- * PRD-300 US-211, US-213 and the "Tell Auto" bar (11 Dec) — describing a dashboard on the Dashboards page. A manager
- * has the box with the connected apps under it; a sentence is one turn with Auto (mocked at `describeDashboard`'s
+ * PRD-300 US-211, US-213, the "Tell Auto" bar (11 Dec) and the page at rest (12 Dec) — describing a new dashboard on
+ * its own page (the side menu's "New dashboard"). A manager has the box with the connected apps under it, and no Tell
+ * Auto bar until a sentence is sent; a sentence is one turn with Auto (mocked at `describeDashboard`'s
  * seam), and the dashboard being described takes the page: "Untitled dashboard", placeholder tiles while Auto drafts,
  * then the draft with the figures the browser read (the draft route, mocked), and the bar pinned to its bottom with
  * Auto's answer. The first draft is open until Keep (the band then docks above the bar) or Undo (back to rest, the
@@ -91,7 +92,7 @@ const DOING = 'Trying Shop · List orders'
 const LEFT_OUT = 'I left out support tickets: the support app is not connected.'
 
 function renderPage() {
-  return renderWithQuery(<NewDashboard rest={<p data-testid="the-list">the list</p>} />)
+  return renderWithQuery(<NewDashboard start="describe" />)
 }
 
 function say(label: string, sentence: string) {
@@ -156,8 +157,9 @@ describe('the description box', () => {
     expect(box).toHaveAttribute('placeholder', DESCRIBE_EXAMPLE)
     expect(screen.getByRole('button', { name: BUILD })).toBeDisabled()
     expect(await screen.findByTestId('connected-line')).toHaveTextContent(connectedLine(['Shop', 'Mail']))
-    expect(screen.getByTestId('the-list')).toBeInTheDocument()
+    expect(screen.getByTestId('new-dashboard')).toBeInTheDocument()
     expect(screen.queryByLabelText(TELL_AUTO)).toBeNull()
+    expect(screen.queryByTestId('starting-point')).toBeNull()
   })
 
   it('says what Auto can build from when nothing is connected', async () => {
@@ -176,7 +178,7 @@ describe('the dashboard being described', () => {
     expect(screen.getByRole('heading', { name: UNTITLED_DASHBOARD })).toBeInTheDocument()
     expect(screen.getByText(NO_TILES_YET)).toBeInTheDocument()
     expect(screen.getByRole('status', { name: BEING_DRAFTED })).toBeInTheDocument()
-    expect(screen.queryByTestId('the-list')).toBeNull()
+    expect(screen.queryByTestId('new-dashboard')).toBeNull()
     expect(screen.queryByLabelText(WHAT_TO_SEE)).toBeNull()
     expect(screen.getByTestId('card-sentence')).toHaveTextContent(SENTENCE)
     expect(screen.getByLabelText(TELL_AUTO)).toHaveValue('')
@@ -241,7 +243,8 @@ describe('the dashboard being described', () => {
     expect(box).toHaveValue(SENTENCE)
     await waitFor(() => expect(box).toHaveFocus())
     expect(useDraftStore.getState().held).toBeNull()
-    expect(screen.getByTestId('the-list')).toBeInTheDocument()
+    expect(screen.getByTestId('new-dashboard')).toBeInTheDocument()
+    expect(screen.queryByLabelText(TELL_AUTO)).toBeNull()
   })
 
   it('Stop applies nothing, not even a draft that had arrived: the card says so and the sentence is back in the field', async () => {

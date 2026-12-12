@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * PRD-300 §5.13 (US-215), D23 and D24 — changing a dashboard by hand, in place: "Change this dashboard" turns the
- * dashboard itself editable, as the Command Center's Customize does its widgets.
+ * PRD-300 §5.13 (US-215), D23 and D24 — changing a dashboard by hand, in place: Edit, beside the dashboard's title,
+ * turns the dashboard itself editable, as the Command Center's Customize does its widgets.
  *
  * The editor starts from the change already held for this dashboard (one Auto drafted, not saved), else from the
  * shown version, laid out by width (`flattenRows`), and changes a copy by Data's pure edits. Nothing is stored until it
@@ -15,29 +15,29 @@
  * this version" with its note and, where the read says so, the sentence that another manager must approve it. A
  * change by hand reads no new source, so the draft route is not asked.
  *
- * Above the dashboard, a strip says it is being changed, with Cancel; under it, "Add to this dashboard". Cancel (and
- * Discard) drop the change after asking, when something was changed. "Ask Auto" on a part calls `onAskAuto` with the
- * part's id: the "Tell Auto" bar, which stays under the editor, attaches it. The editor says its change made by hand to
+ * Above the dashboard, a strip says it is being changed; under it, "Add to this dashboard". The page's Done (beside the
+ * title, ../open/title-actions.tsx) ends editing; the band's Discard drops the change after asking, when anything is
+ * not saved (changed here, or a change held for this dashboard), then calls `onClose`, which ends editing (owner's
+ * decision of 12 Dec 2026). "Ask Auto" on a part calls `onAskAuto` with the part's id: the "Tell Auto" bar, which stays
+ * under the editor, attaches it. The editor says its change made by hand to
  * `onHandChange` (null while nothing was changed, and once it closes): a sentence sent to the bar while editing keeps
  * that change as the unsaved change and starts from it (../edit/managed-dashboard.tsx).
  */
 import { useEffect, useMemo, useState } from 'react'
 
-import { Button } from '@/components/ui/button'
 import { DashboardSurface } from '@/components/dashboards/tiles/dashboard-surface'
 import type { TileContextValue } from '@/components/dashboards/tiles/tile-context'
 import { useUnloadGuard } from '@/components/shared/page/draft/leave-listeners'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useDraftStore, useHeldDraft } from '@/lib/dashboards/draft-store'
 import { removePart } from '@/lib/dashboards/edit'
-import { CANCEL, EDITOR_HINT, EDITOR_TITLE } from '@/lib/dashboards/labels'
+import { EDITOR_HINT, EDITOR_TITLE } from '@/lib/dashboards/labels'
 import { EDITING_HINT } from '@/lib/dashboards/labels-in-place'
 import { dataOfAnswer } from '@/lib/dashboards/requests'
 import type { DashboardAnswer, DashboardData, PageMessage } from '@/lib/dashboards/types'
 import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import { UnsavedChangeView } from '../draft/unsaved-change'
-import { BAR_BUTTON } from '../open/bar-button'
 import { AddPart } from './add-part'
 import { DropChangeDialog } from './drop-change-dialog'
 import { figuresFor, sameDocument } from './editor-model'
@@ -80,19 +80,14 @@ function useSayHand(hand: PageMessage | null, onHandChange: (hand: PageMessage |
   useEffect(() => () => onHandChange(null), [onHandChange])
 }
 
-/** Says the dashboard is being changed, how, and Cancel. */
-function EditingStrip({ kept, onCancel }: { kept: string | null; onCancel: () => void }) {
+/** Says the dashboard is being changed, and how; the page's Done ends it. */
+function EditingStrip({ kept }: { kept: string | null }) {
   return (
     <div role="region" aria-label={EDITOR_TITLE}
-      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-dashed border-primary/40 bg-card px-4 py-2.5">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-[13px]">
-        <p className="text-foreground">{EDITOR_HINT}</p>
-        <p className="text-muted-foreground">{EDITING_HINT}</p>
-        {kept !== null && <p className="text-muted-foreground" data-testid="rows-kept">{kept}</p>}
-      </div>
-      <Button type="button" size="sm" variant="outline" className={BAR_BUTTON} onClick={onCancel}>
-        {CANCEL}
-      </Button>
+      className="flex flex-col gap-0.5 rounded-xl border border-dashed border-primary/40 bg-card px-4 py-2.5 text-[13px]">
+      <p className="text-foreground">{EDITOR_HINT}</p>
+      <p className="text-muted-foreground">{EDITING_HINT}</p>
+      {kept !== null && <p className="text-muted-foreground" data-testid="rows-kept">{kept}</p>}
     </div>
   )
 }
@@ -121,7 +116,8 @@ export function DashboardEditor(props: DashboardEditorProps) {
   const unsaved = held.here !== null || !sameDocument(editor.working, shown)
   const latest = data?.messages[0] ?? dataOfAnswer(answer)?.messages[0] ?? null
   const figures = figuresFor(shown, editor.working, latest)
-  const cancel = () => (editor.changed ? setAsking(true) : onClose())
+  // Discard ends editing and drops whatever is not saved, so it asks first whenever anything is.
+  const discard = () => (editor.changed || unsaved ? setAsking(true) : onClose())
   const saved = (sentence: string) => {
     held.clear()
     onSaved(sentence)
@@ -129,10 +125,10 @@ export function DashboardEditor(props: DashboardEditorProps) {
   return (
     <InPlaceProvider value={inPlace.value}>
       <div className="flex flex-col gap-4" data-testid="dashboard-editor">
-        <EditingStrip kept={editor.kept} onCancel={cancel} />
+        <EditingStrip kept={editor.kept} />
         {unsaved ? (
           <UnsavedChangeView dashboardId={answer.dashboard.id} shown={shown} document={editor.working} needsApproval={answer.needs_approval}
-            tile={editing} figures={figures} onDiscard={cancel} onSaved={saved} />
+            tile={editing} figures={figures} onDiscard={discard} onSaved={saved} />
         ) : (
           <DashboardSurface messages={[editor.working]} data={figures ?? null} tile={editing} />
         )}

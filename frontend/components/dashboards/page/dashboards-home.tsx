@@ -1,26 +1,42 @@
 'use client'
 
 /**
- * PRD-300 (US-211) — the Dashboards page's content, in the page frame: the title and the line under it (a manager's
- * names the workspace's connected apps; anyone else's says the dashboards are those shared with everyone), a quiet
- * link to the components page for a manager, then the list.
+ * PRD-300 (US-211) and the page at rest (owner's decision of 12 Dec 2026) — the Dashboards page's content. The saved
+ * dashboards are the side menu's sub-entries under Dashboards (components/layout/nav-sub-entries/dashboard-entries.ts),
+ * so this page holds no list of its own:
  *
- * The one place the page's parts are mounted. A manager's list is drawn inside what they use to make a dashboard
- * (../draft/new-dashboard.tsx: the description box with the line of connected apps under it, the starting points on a
- * first visit, and a draft in place of the list); anyone else gets the list alone and no way to make or change one.
- * It is keyed by the workspace, so what it keeps (the chat a draft continues, Auto's note) starts afresh when the
- * workspace changes.
+ * - With dashboards this person may open (`GET /api/dashboards`), it opens the first of them, the one the menu's
+ *   Dashboards entry goes to.
+ * - With none, a manager gets the first visit: the title, the line naming the workspace's connected apps, a quiet
+ *   link to the components page, and a starting point drawn full width (../draft/new-dashboard.tsx, keyed by the
+ *   workspace so what it keeps starts afresh when the workspace changes). Anyone else gets the empty state's two lines.
+ *
+ * Loading and a failed read look as on the neighbouring Studio pages (`LoadingState`, `ErrorState` with Retry).
  */
 import Link from 'next/link'
+import { useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { LayoutDashboard } from 'lucide-react'
 
+import { ErrorState, LoadingState } from '@/components/shared'
 import { PageHeader } from '@/components/shared/page-header'
 import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
 import { useWorkspace } from '@/components/workspace-provider'
-import { COMPONENTS_LINK, DASHBOARDS, managerLede, memberLede } from '@/lib/dashboards/labels'
+import { useDashboards } from '@/hooks/use-dashboards'
+import {
+  COMPONENTS_LINK,
+  DASHBOARDS,
+  LIST_FAILED_TITLE,
+  LOADING_DASHBOARDS,
+  NOTHING_SHARED,
+  NOTHING_SHARED_LINE,
+  managerLede,
+  memberLede,
+} from '@/lib/dashboards/labels'
+import { themeErrorMessage } from '@/lib/theme-host/api'
 
 import { NewDashboard } from '../draft/new-dashboard'
-import { DashboardList } from './dashboard-list'
-import { DASHBOARD_COMPONENTS_HREF } from './hrefs'
+import { DASHBOARD_COMPONENTS_HREF, dashboardHref } from './hrefs'
 
 function ComponentsLink() {
   return (
@@ -33,23 +49,47 @@ function ComponentsLink() {
   )
 }
 
-export function DashboardsHome() {
+function NothingShared() {
+  return (
+    <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-border p-7" data-testid="nothing-shared">
+      <LayoutDashboard aria-hidden className="h-4 w-4 text-muted-foreground" />
+      <p className="text-[15px] text-foreground">{NOTHING_SHARED}</p>
+      <p className="text-[13px] text-muted-foreground">{NOTHING_SHARED_LINE}</p>
+    </div>
+  )
+}
+
+/** Opens `id`'s dashboard in place of this address (the back button does not return here). */
+function OpenFirst({ id }: { id: string }) {
+  const router = useRouter()
+  useEffect(() => router.replace(dashboardHref(id)), [router, id])
+  return <LoadingState variant="page" label={LOADING_DASHBOARDS} />
+}
+
+function FirstVisit({ manager }: { manager: boolean }) {
   const current = useWorkspace().workspace
   const workspace = current?.name ?? ''
-  const manager = useIsWorkspaceManager()
   return (
-    <div className="flex w-full max-w-[1240px] flex-col gap-4" data-testid="dashboards-home">
+    <div className="flex w-full flex-col gap-4" data-testid="dashboards-home">
       <PageHeader
         title={DASHBOARDS}
         titleAccent=""
         lede={manager ? managerLede(workspace) : memberLede(workspace)}
         actions={manager ? <ComponentsLink /> : undefined}
       />
-      {manager ? (
-        <NewDashboard key={current?.id ?? ''} rest={<DashboardList manager workspace={workspace} />} />
-      ) : (
-        <DashboardList manager={false} workspace={workspace} />
-      )}
+      {manager ? <NewDashboard key={current?.id ?? ''} start="starting-point" /> : <NothingShared />}
     </div>
   )
+}
+
+export function DashboardsHome() {
+  const manager = useIsWorkspaceManager()
+  const list = useDashboards()
+  if (list.isLoading) return <LoadingState variant="page" label={LOADING_DASHBOARDS} />
+  if (list.isError) {
+    return <ErrorState title={LIST_FAILED_TITLE} description={themeErrorMessage(list.error)} onRetry={() => void list.refetch()} />
+  }
+  const first = list.data?.[0]
+  if (first !== undefined) return <OpenFirst id={first.id} />
+  return <FirstVisit manager={manager} />
 }

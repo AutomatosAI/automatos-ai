@@ -10,6 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 
 const api = vi.hoisted(() => ({
   getDashboard: vi.fn(),
@@ -38,7 +39,15 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('next/navigation', () => ({ notFound: vi.fn(), useRouter: () => ({ push: vi.fn() }), usePathname: () => '/dashboards/one' }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsTabletOrBelow: () => false, useIsMobile: () => false }))
-vi.mock('@/components/shared/page-header', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
+// The title, with what is drawn beside it (Edit and the "⋯" menu).
+vi.mock('@/components/shared/page-header', () => ({
+  PageHeader: ({ title, actions }: { title: string; actions?: ReactNode }) => (
+    <header>
+      <h1>{title}</h1>
+      {actions}
+    </header>
+  ),
+}))
 vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
   const { StandInSurface } = await import('../../edit/__tests__/edit-fixtures')
   return { DashboardSurface: StandInSurface }
@@ -60,6 +69,7 @@ import {
   GROUP_REMOVED,
   GROUP_SOURCES,
   HISTORY,
+  MORE_FOR_DASHBOARD,
   NEW_HEADING_TEXT,
   NOTHING_IN_GROUP,
   NOTHING_SHOWN_YET,
@@ -105,7 +115,9 @@ function renderOpen() {
 
 async function openHistory(): Promise<HTMLElement> {
   renderOpen()
-  fireEvent.click(await screen.findByRole('button', { name: HISTORY }))
+  // History is in the "⋯" menu beside the title.
+  fireEvent.keyDown(await screen.findByRole('button', { name: MORE_FOR_DASHBOARD }), { key: 'Enter' })
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: HISTORY }))
   return screen.findByRole('dialog', { name: HISTORY })
 }
 
