@@ -1,7 +1,7 @@
 /**
  * PRD-300 US-210 — a tile's menu holds "How this is made" for everyone, and "Ask Auto about this tile" and "Remove"
  * for a manager, each only when the page gave its handler; with no handler there is no menu button. "Change" is gone:
- * the frame's controls do its work once "Change this dashboard" is on. Opened as a keyboard user opens it (Enter), and
+ * the frame's controls do its work once Edit is on. Opened as a keyboard user opens it (Enter), and
  * each item tells the page which tile it was chosen on.
  */
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
