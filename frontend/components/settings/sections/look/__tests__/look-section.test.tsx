@@ -187,6 +187,18 @@ describe('the live preview (US-303)', () => {
     fireEvent.click(within(screen.getByTestId('look-preview-tone')).getByRole('radio', { name: 'Dark' }))
     expect(screen.getByTestId('look-preview-region')).toHaveClass('studio', 'dark')
   })
+
+  it('shows the tone being edited: the Colours switch and the preview switch are one', async () => {
+    serveLook(api, lookState({ workspaceLook: PLAIN_LOOK }))
+    renderSection(LookSection)
+    await ready()
+    fireEvent.click(within(screen.getByTestId('look-colours-tone')).getByRole('radio', { name: 'Dark' }))
+    expect(screen.getByTestId('look-preview-region')).toHaveClass('dark')
+    expect(within(screen.getByTestId('look-preview-tone')).getByRole('radio', { name: 'Dark' })).toBeChecked()
+    fireEvent.click(within(screen.getByTestId('look-preview-tone')).getByRole('radio', { name: 'Light' }))
+    expect(screen.getByTestId('look-preview-region')).not.toHaveClass('dark')
+    expect(within(screen.getByTestId('look-colours-tone')).getByRole('radio', { name: 'Light' })).toBeChecked()
+  })
 })
 
 describe('under an installed theme', () => {
