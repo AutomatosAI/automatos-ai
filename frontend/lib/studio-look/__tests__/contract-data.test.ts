@@ -97,7 +97,7 @@ describe('the bundled font files', () => {
 
   it('loads none of them up front', () => {
     const calls = loader.match(/localFont\(/g) ?? []
-    const lazy = loader.match(/preload: false/g) ?? []
+    const lazy = loader.match(/^\s+preload: false,$/gm) ?? []
     expect(calls.length).toBe(bundled.length)
     expect(lazy.length).toBe(calls.length)
   })

@@ -96,6 +96,7 @@ export function LookPreview() {
       />
       <div
         {...attributes}
+        data-look-heading-case={draft.look.fonts.headingCase}
         data-look-preview="" data-testid="look-preview-region" data-tone={tone} aria-hidden="true" style={style}
         className={cn(STUDIO_HTML_CLASS, tone === 'dark' && DARK_CLASS, 'flex flex-col gap-3 rounded-lg bg-background p-3 text-foreground')}
       >

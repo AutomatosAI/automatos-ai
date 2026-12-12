@@ -38,6 +38,9 @@ vi.mock('@/lib/theme-host/boot-server', async () => {
   const { baseThemeBoot } = await import('@/lib/theme-host/boot')
   return { installedThemeBootResolver: async (style: Parameters<typeof baseThemeBoot>[0]) => installedBoot.current ?? baseThemeBoot(style) }
 })
+// PRD-301 US-204: the Studio look's first paint is its own module's (lib/studio-look/__tests__); it paints
+// nothing here, so this file keeps to the installed theme's entry.
+vi.mock('@/lib/studio-look/first-paint-server', () => ({ resolveStudioLookFirstPaint: async () => null }))
 
 import RootLayout from '../layout'
 import { baseThemeBoot } from '@/lib/theme-host/boot'
