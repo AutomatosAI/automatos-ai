@@ -43,7 +43,7 @@ SCRYPT_R = 8
 SCRYPT_P = 1
 MAX_SCRYPT_N = 2 ** 20
 MAX_SCRYPT_R = 16
-MAX_SCRYPT_P = 4
+MAX_SCRYPT_P = 1
 # Cap total scrypt RAM (128 * n * r) at 256 MiB so a forged manifest cannot OOM a worker.
 MAX_SCRYPT_BYTES = 256 * 1024 * 1024
 KEY_CHECK_TEXT = b"automatos.workspace/v1 key check"

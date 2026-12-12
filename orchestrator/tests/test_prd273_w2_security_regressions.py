@@ -259,3 +259,229 @@ def test_one_active_import_per_workspace_is_enforced(db_session):
             db_session, ws, categories=("auto",), encrypted=False,
             file_name="x.automatos-workspace", size_bytes=10, requested_by=u1,
         )
+
+
+def test_brand_kit_server_paths_and_docx_template_paths_are_stripped(db_session, monkeypatch):
+    """PR #1902 Review #1: brand_kit server-managed file paths & document_templates.template_file_path are stripped."""
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+    db_session.execute(
+        text("UPDATE workspaces SET settings = CAST(:s AS jsonb) WHERE id = :ws"),
+        {
+            "ws": str(src_ws),
+            "s": json.dumps({
+                "brand_kit": {
+                    "company": {"name": "Moved Co"},
+                    "logo_path": "workspaces/victim/logo.png",
+                    "logo_dark_path": "workspaces/victim/dark.png",
+                    "font_files": [{"path": "workspaces/victim/font.woff2"}],
+                },
+            }),
+        },
+    )
+    db_session.execute(
+        text(
+            "INSERT INTO document_templates (id, workspace_id, name, format, template_file_path, data_schema, created_at, updated_at) "
+            "VALUES (:id, :ws, 'Brief', 'docx', 'workspaces/victim/secret.docx', '{}'::jsonb, now(), now())"
+        ),
+        {"id": str(uuid.uuid4()), "ws": str(src_ws)},
+    )
+    db_session.flush()
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    monkeypatch.setattr(storage, "configured", lambda: False)
+
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, categories=CATEGORIES, exported_by=f"user:{u1}")
+    outcome = import_workspace_file(
+        db_session, tgt_ws, io.BytesIO(buf.getvalue()),
+        importer_user_id=u2, use_savepoints=True, run_reindex=False,
+    )
+    assert outcome.all_succeeded, outcome.categories
+    tgt_settings = db_session.execute(
+        text("SELECT settings FROM workspaces WHERE id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    bk = tgt_settings.get("brand_kit") or {}
+    assert bk.get("company", {}).get("name") == "Moved Co"
+    assert not bk.get("logo_path") and not bk.get("logo_dark_path") and not bk.get("font_files")
+    tpl_path = db_session.execute(
+        text("SELECT template_file_path FROM document_templates WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    assert tpl_path is None or tpl_path.startswith("import-pending/")
+
+
+def test_board_import_renumbers_tickets_and_never_rewinds_counter(db_session, monkeypatch):
+    """PR #1902 Review #3: board import must not overwrite target ticket #1 or rewind last_seq."""
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+    db_session.execute(
+        text("INSERT INTO board_tasks (workspace_id, workspace_seq, title, created_by_type, created_by_id) "
+             "VALUES (:ws, 1, 'Source Ticket One', 'user', :uid)"),
+        {"ws": str(src_ws), "uid": str(u1)},
+    )
+    db_session.execute(
+        text("INSERT INTO workspace_ticket_counters (workspace_id, last_seq) VALUES (:ws, 1)"),
+        {"ws": str(src_ws)},
+    )
+    db_session.execute(
+        text("INSERT INTO board_tasks (workspace_id, workspace_seq, title) VALUES (:ws, 1, 'Target Own #1'), (:ws, 2, 'Target Own #2')"),
+        {"ws": str(tgt_ws)},
+    )
+    db_session.execute(
+        text("INSERT INTO workspace_ticket_counters (workspace_id, last_seq) VALUES (:ws, 2)"),
+        {"ws": str(tgt_ws)},
+    )
+    db_session.flush()
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    monkeypatch.setattr(storage, "configured", lambda: False)
+
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, categories=CATEGORIES, exported_by=f"user:{u1}")
+    outcome = import_workspace_file(
+        db_session, tgt_ws, io.BytesIO(buf.getvalue()),
+        importer_user_id=u2, use_savepoints=True, run_reindex=False,
+    )
+    assert outcome.all_succeeded, outcome.categories
+    rows = db_session.execute(
+        text("SELECT workspace_seq, title, created_by_id FROM board_tasks WHERE workspace_id = :ws ORDER BY workspace_seq"),
+        {"ws": str(tgt_ws)},
+    ).fetchall()
+    assert [(r[0], r[1]) for r in rows] == [(1, "Target Own #1"), (2, "Target Own #2"), (3, "Source Ticket One")]
+    assert rows[2][2] == f"user:{u2}"
+    last_seq = db_session.execute(
+        text("SELECT last_seq FROM workspace_ticket_counters WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    assert last_seq == 3
+
+
+def test_multiple_deliverables_agent_id_cross_refs_and_workflow_agents_idempotency(db_session, tmp_path, monkeypatch):
+    """PR #1902 Reviews #4, #5, #6, #7: 2+ deliverables, deliverables.agent_id, proactive_calibrations cross-category
+    ref on first pass, and PK-less workflow_agents idempotency."""
+    u1, u2 = seed_user(db_session), seed_user(db_session)
+    src_ws, tgt_ws = _new_ws(db_session, "Src", u1), _new_ws(db_session, "Tgt", u2)
+    writer = Agent(name="Writer", slug="writer", agent_type="custom", workspace_id=src_ws)
+    db_session.add(writer)
+    db_session.flush()
+    wf_id = db_session.execute(
+        text("INSERT INTO workflows (workspace_id, name, status, created_at, updated_at) "
+             "VALUES (:ws, 'Flow', 'active', now(), now()) RETURNING id"),
+        {"ws": str(src_ws)},
+    ).scalar()
+    db_session.execute(
+        text("INSERT INTO workflow_agents (workflow_id, agent_id) VALUES (:wf, :ag)"),
+        {"wf": wf_id, "ag": writer.id},
+    )
+    chat = Chat(user_id=u1, workspace_id=src_ws, title="Check-in")
+    db_session.add(chat)
+    db_session.flush()
+    db_session.execute(
+        text("INSERT INTO proactive_calibrations (id, workspace_id, user_id, status, chat_id, created_at) "
+             "VALUES (:id, :ws, :uid, 'open', :cid, now())"),
+        {"id": str(uuid.uuid4()), "ws": str(src_ws), "uid": u1, "cid": chat.id},
+    )
+    gen_dir = tmp_path / str(src_ws) / "generated"
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    for fname in ("one.pdf", "two.pdf"):
+        (gen_dir / fname).write_bytes(f"pdf:{fname}".encode("utf-8"))
+        db_session.execute(
+            text("INSERT INTO deliverables (workspace_id, agent_id, source_type, artifact_type, title, storage_type, file_path, file_name) "
+                 "VALUES (:ws, :ag, 'tool', 'document', :t, 'generated', :fp, :fn)"),
+            {"ws": str(src_ws), "ag": writer.id, "t": fname, "fp": f"generated/{fname}", "fn": fname},
+        )
+    db_session.flush()
+    monkeypatch.setattr(config, "QDRANT_URL", "")
+    monkeypatch.setattr(storage, "configured", lambda: False)
+    monkeypatch.setattr("modules.documents.thumbnails.store.generated_dir", lambda w: tmp_path / str(w) / "generated")
+
+    buf = io.BytesIO()
+    write_workspace_file(db_session, src_ws, buf, categories=CATEGORIES, exported_by=f"user:{u1}")
+    raw_archive = buf.getvalue()
+
+    # Pass 1: 2 deliverables land with remapped agent_id, proactive_calibrations.chat_id is patched on Pass 1!
+    o1 = import_workspace_file(
+        db_session, tgt_ws, io.BytesIO(raw_archive),
+        importer_user_id=u2, use_savepoints=True, run_reindex=False,
+    )
+    assert o1.all_succeeded, o1.categories
+    tgt_writer = db_session.query(Agent).filter(Agent.workspace_id == tgt_ws, Agent.slug == "writer").one()
+    delivs = db_session.execute(
+        text("SELECT agent_id FROM deliverables WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).fetchall()
+    assert len(delivs) == 2 and all(r[0] == tgt_writer.id for r in delivs)
+    tgt_chat = db_session.query(Chat).filter(Chat.workspace_id == tgt_ws, Chat.title == "Check-in").one()
+    cal_chat_id = db_session.execute(
+        text("SELECT chat_id FROM proactive_calibrations WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    assert cal_chat_id == tgt_chat.id
+
+    # Pass 2: workflow_agents must NOT duplicate!
+    o2 = import_workspace_file(
+        db_session, tgt_ws, io.BytesIO(raw_archive),
+        importer_user_id=u2, use_savepoints=True, run_reindex=False,
+    )
+    assert o2.all_succeeded, o2.categories
+    tgt_wf = db_session.execute(
+        text("SELECT id FROM workflows WHERE workspace_id = :ws"), {"ws": str(tgt_ws)},
+    ).scalar()
+    wa_count = db_session.execute(
+        text("SELECT count(*) FROM workflow_agents WHERE workflow_id = :wf"), {"wf": tgt_wf},
+    ).scalar()
+    assert wa_count == 1
+
+
+def test_memory_namespace_remaps_recipe_and_workflow_and_body_limits_allow_512mb():
+    """PR #1902 Reviews #5 (memory namespaces) and #10 (PATH_BODY_LIMITS)."""
+    from main import _body_limit_for
+    from services.workspace_move.import_memory import rewrite_namespace
+
+    assert rewrite_namespace("mem:src:recipe:12", "src", "tgt", {}, recipe_id_map={"12": "99"}) == "mem:tgt:recipe:99"
+    assert rewrite_namespace("mem:src:recipe:12", "src", "tgt", {}, recipe_id_map={}) == "mem:tgt"
+    assert rewrite_namespace("mem:src:workflow:7", "src", "tgt", {}, workflow_id_map={"7": "42"}) == "mem:tgt:workflow:42"
+    assert _body_limit_for("/api/workspace-move/import") >= int(config.WORKSPACE_IMPORT_MAX_UPLOAD_MB) * 1024 * 1024
+    assert _body_limit_for("/api/workspace-move/import/preview") >= int(config.WORKSPACE_IMPORT_MAX_UPLOAD_MB) * 1024 * 1024
+
+
+def test_duplicate_files_index_and_oversized_workspace_json_are_refused(db_session):
+    """PR #1902 Reviews #8 (16 MiB cap on workspace.json) and #9 (duplicate files/index.jsonl refused)."""
+    import hashlib
+    from services.workspace_move.reader import MAX_JSON_OBJECT_BYTES, open_zip, validate_archive
+
+    dup_lines = (
+        json.dumps({"table": "documents", "id": 1, "sha256": "a" * 64, "name": "a.pdf"}) + "\n"
+        + json.dumps({"table": "documents", "id": 1, "sha256": "a" * 64, "name": "a.pdf"}) + "\n"
+    ).encode("utf-8")
+    manifest = {
+        "format": "automatos.workspace/v1",
+        "source": {"workspace_id": str(uuid.uuid4()), "alembic_head": None},
+        "categories": ["auto"],
+        "tables": {},
+        "parts": {
+            "files/index.jsonl": {"sha256": hashlib.sha256(dup_lines).hexdigest(), "bytes": len(dup_lines), "rows": 2},
+        },
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(manifest))
+        zf.writestr("files/index.jsonl", dup_lines)
+    with open_zip(io.BytesIO(buf.getvalue())) as zf:
+        with pytest.raises(ImportValidationError) as exc:
+            validate_archive(zf, db_session, require_passphrase=False)
+    assert exc.value.code == "duplicate_file_index"
+
+    # Declared workspace.json > 16 MiB refused immediately even when part cap is 2 GiB.
+    big_manifest = {
+        "format": "automatos.workspace/v1",
+        "source": {"workspace_id": str(uuid.uuid4()), "alembic_head": None},
+        "categories": ["auto"],
+        "tables": {},
+        "parts": {
+            "workspace.json": {"sha256": "0" * 64, "bytes": MAX_JSON_OBJECT_BYTES + 1, "rows": 0},
+        },
+    }
+    buf2 = io.BytesIO()
+    with zipfile.ZipFile(buf2, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(big_manifest))
+        zf.writestr("workspace.json", b"{}")
+    with open_zip(io.BytesIO(buf2.getvalue())) as zf:
+        with pytest.raises(ImportValidationError) as exc2:
+            validate_archive(zf, db_session, require_passphrase=False)
+    assert exc2.value.code == "oversize_part"

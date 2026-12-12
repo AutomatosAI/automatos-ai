@@ -39,6 +39,7 @@ REFERENCES: Tuple[Reference, ...] = (
     Reference("agent_assigned_plugins", "plugin_id", "marketplace_plugins", ("slug",)),
     Reference("workspace_enabled_plugins", "plugin_id", "marketplace_plugins", ("slug",)),
     Reference("agents", "persona_id", "personas", ("slug",)),
+    Reference("knowledge_items", "type_id", "kb_types", ("type_name",)),
 )
 
 

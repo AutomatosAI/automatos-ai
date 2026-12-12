@@ -40,10 +40,7 @@ CREATE TABLE IF NOT EXISTS workspace_import_sources (
 """),
 )
 
-_INDEXES = (
-    "CREATE INDEX IF NOT EXISTS ix_workspace_import_sources_lookup ON workspace_import_sources "
-    "(workspace_id, source_workspace_id, table_name);",
-)
+_INDEXES = ()
 
 _DOWNGRADE = (
     "DROP TABLE IF EXISTS workspace_import_sources;",

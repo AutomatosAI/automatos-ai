@@ -65,26 +65,70 @@ def _sanitize_orchestrator(incoming_orch: Mapping[str, Any]) -> Dict[str, Any]:
     return clean
 
 
-def _merge_workspace_settings(workspace: Workspace, incoming: Mapping[str, Any]) -> list[str]:
-    from api.workspaces import _merge_orchestrator
+def _sanitize_brand_kit(existing: Any, incoming: Any) -> Optional[Dict[str, Any]]:
+    """Drop server-managed file paths (logo/font paths) and validate via ``validate_brand_kit``."""
+    if not isinstance(incoming, Mapping):
+        return None
+    from pydantic import ValidationError
+    from modules.documents.brand_kit import SERVER_MANAGED_FIELDS, validate_brand_kit
 
+    stripped = {k: deepcopy(v) for k, v in incoming.items() if k not in SERVER_MANAGED_FIELDS}
+    existing_dict = dict(existing) if isinstance(existing, Mapping) else None
+    try:
+        return validate_brand_kit(stripped, existing_dict)
+    except (ValidationError, ValueError, TypeError):
+        logger.warning("[workspace-move] skipped invalid incoming brand_kit during import")
+        return None
+
+
+def _sanitize_voice_live(incoming: Any) -> Optional[Dict[str, Any]]:
+    """Validate incoming ``voice_live`` settings through the canonical validator."""
+    if not isinstance(incoming, Mapping):
+        return None
+    from modules.voice.live_settings import validate_voice_live_update
+
+    try:
+        return validate_voice_live_update(deepcopy(dict(incoming)))
+    except (ValueError, TypeError):
+        logger.warning("[workspace-move] skipped invalid incoming voice_live during import")
+        return None
+
+
+def _merge_one_setting(current: Dict[str, Any], key: str, value: Any) -> bool:
+    if key == "orchestrator" and isinstance(value, Mapping):
+        from api.workspaces import _merge_orchestrator
+
+        existing_orch = current.get("orchestrator") if isinstance(current.get("orchestrator"), Mapping) else {}
+        merged = _merge_orchestrator(dict(existing_orch), _sanitize_orchestrator(value))
+        for dropped in ORCHESTRATOR_DROPPED_KEYS:
+            if dropped in existing_orch:
+                merged[dropped] = deepcopy(existing_orch[dropped])
+            else:
+                merged.pop(dropped, None)
+        current["orchestrator"] = merged
+        return True
+    if key == "brand_kit":
+        validated = _sanitize_brand_kit(current.get("brand_kit"), value)
+        if validated is None:
+            return False
+        current["brand_kit"] = validated
+        return True
+    if key == "voice_live":
+        validated = _sanitize_voice_live(value)
+        if validated is None:
+            return False
+        current["voice_live"] = validated
+        return True
+    current[key] = deepcopy(value)
+    return True
+
+
+def _merge_workspace_settings(workspace: Workspace, incoming: Mapping[str, Any]) -> list[str]:
     current = dict(workspace.settings or {})
     applied_keys: list[str] = []
     for key in ALLOWED_SETTINGS_KEYS:
-        if key not in incoming:
-            continue
-        if key == "orchestrator" and isinstance(incoming["orchestrator"], Mapping):
-            existing_orch = current.get("orchestrator") if isinstance(current.get("orchestrator"), Mapping) else {}
-            merged = _merge_orchestrator(dict(existing_orch), _sanitize_orchestrator(incoming["orchestrator"]))
-            for dropped in ORCHESTRATOR_DROPPED_KEYS:
-                if dropped in existing_orch:
-                    merged[dropped] = deepcopy(existing_orch[dropped])
-                else:
-                    merged.pop(dropped, None)
-            current["orchestrator"] = merged
-        else:
-            current[key] = deepcopy(incoming[key])
-        applied_keys.append(key)
+        if key in incoming and _merge_one_setting(current, key, incoming[key]):
+            applied_keys.append(key)
     if applied_keys:
         workspace.settings = current
         flag_modified(workspace, "settings")

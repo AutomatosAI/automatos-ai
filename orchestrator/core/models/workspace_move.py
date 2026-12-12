@@ -77,7 +77,6 @@ class WorkspaceImportSource(Base):
 
     __tablename__ = "workspace_import_sources"
     __table_args__ = (
-        Index("ix_workspace_import_sources_lookup", "workspace_id", "source_workspace_id", "table_name"),
         {"extend_existing": True},
     )
 

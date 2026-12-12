@@ -41,6 +41,7 @@ class RestoredDocument:
     file_type: str
     local_path: Optional[Path]
     s3_key: Optional[str]
+    owns_local_path: bool = True
 
 
 def _safe_filename(name: Optional[str], fallback: str) -> str:
@@ -72,33 +73,40 @@ def _spool_archive_file(zf: Any, entry_name: str, key: Optional[FileKey], suffix
 
 
 def cleanup_restored_docs(docs: Iterable[RestoredDocument]) -> None:
-    """Unlink any remaining local temp files for ``docs``."""
+    """Unlink any remaining owned temp files for ``docs``."""
     for doc in docs:
-        if doc.local_path is not None:
+        if doc.owns_local_path and doc.local_path is not None:
             doc.local_path.unlink(missing_ok=True)
 
 
 def _restore_document_file(
     db: Session, workspace_id: UUID, doc_id: int, filename: str, temp_path: Path,
 ) -> RestoredDocument:
-    """Upload a restored document file to target storage (when configured) and update its DB row."""
+    """Upload a restored document file to target storage (when configured) and update its DB row.
+
+    Always unlinks ``temp_path`` immediately so temp disk usage stays O(1) across large archives.
+    """
     safe = _safe_filename(filename, f"document_{doc_id}")
     s3_key: Optional[str] = None
-    if storage.configured():
-        from modules.documents.thumbnails.store import documents_bucket
+    final_local: Optional[Path] = None
+    try:
+        if storage.configured():
+            from modules.documents.thumbnails.store import documents_bucket
 
-        bucket = documents_bucket()
-        s3_key = f"workspaces/{workspace_id}/documents/{doc_id}_{safe}"
-        with open(temp_path, "rb") as fh:
-            storage.upload(fh, s3_key)
-        new_file_path = f"s3://{bucket}/{s3_key}"
-    else:
-        from api import documents as doc_api
+            bucket = documents_bucket()
+            s3_key = f"workspaces/{workspace_id}/documents/{doc_id}_{safe}"
+            with open(temp_path, "rb") as fh:
+                storage.upload(fh, s3_key)
+            new_file_path = f"s3://{bucket}/{s3_key}"
+        else:
+            from api import documents as doc_api
 
-        doc_api.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        dest = doc_api.UPLOAD_DIR / f"import_{workspace_id}_{doc_id}_{safe}"
-        shutil.copyfile(temp_path, dest)
-        new_file_path = str(dest)
+            doc_api.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+            final_local = doc_api.UPLOAD_DIR / f"import_{workspace_id}_{doc_id}_{safe}"
+            shutil.copyfile(temp_path, final_local)
+            new_file_path = str(final_local)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
     row = db.execute(
         text("UPDATE documents SET file_path = :fp, status = 'pending', chunk_count = 0 "
@@ -109,7 +117,7 @@ def _restore_document_file(
     resolved_name = str(row[1] or safe) if row else safe
     return RestoredDocument(
         document_id=doc_id, filename=resolved_name, file_type=file_type,
-        local_path=temp_path, s3_key=s3_key,
+        local_path=final_local, s3_key=s3_key, owns_local_path=False,
     )
 
 
@@ -156,8 +164,8 @@ def _restore_deliverable_file(
 
 def _restore_one_entry(
     db: Session, zf: Any, key: Optional[FileKey], entry: Mapping[str, Any],
-    *, names_in_zip: set[str], target_workspace_id: UUID,
-    id_maps: Mapping[str, Mapping[str, str]],
+    *, names_in_zip: set[str], seen_targets: set[tuple[str, str]],
+    target_workspace_id: UUID, id_maps: Mapping[str, Mapping[str, str]],
 ) -> tuple[Optional[RestoredDocument], str]:
     tbl, old_id, sha, name = entry.get("table"), entry.get("id"), entry.get("sha256"), entry.get("name")
     if not (isinstance(tbl, str) and old_id is not None and isinstance(sha, str)):
@@ -166,6 +174,10 @@ def _restore_one_entry(
     mapped_id = id_maps.get(tbl, {}).get(str(old_id))
     if zip_entry not in names_in_zip or mapped_id is None:
         return None, "skipped"
+    target_key = (tbl, str(mapped_id))
+    if target_key in seen_targets:
+        return None, "skipped"
+    seen_targets.add(target_key)
 
     temp_path = _spool_archive_file(zf, zip_entry, key, suffix=_safe_suffix(name))
     try:
@@ -196,10 +208,11 @@ def restore_files(
     restored_docs: List[RestoredDocument] = []
     counts = {"documents": 0, "deliverables": 0, "skipped": 0}
     names_in_zip = set(zf.namelist())
+    seen_targets: set[tuple[str, str]] = set()
     try:
         for entry in index_rows:
             doc, bucket = _restore_one_entry(
-                db, zf, key, entry, names_in_zip=names_in_zip,
+                db, zf, key, entry, names_in_zip=names_in_zip, seen_targets=seen_targets,
                 target_workspace_id=target_workspace_id, id_maps=id_maps,
             )
             counts[bucket] += 1
@@ -211,28 +224,55 @@ def restore_files(
     return restored_docs, counts
 
 
-def ingest_restored_document(workspace_id: UUID, doc: RestoredDocument) -> bool:
-    """Ingest one restored document into the target's vector store via ``DocumentManager``."""
-    from api import documents as doc_api
+def _spool_s3_object(s3_key: str, suffix: str) -> Path:
+    tmp_dir = config.WORKSPACE_EXPORT_TEMP_DIR or None
+    fd, raw_path = tempfile.mkstemp(suffix=suffix, dir=tmp_dir)
+    path = Path(raw_path)
+    try:
+        body = storage.open_body(s3_key)
+        with open(fd, "wb") as out:
+            for chunk in storage.chunks(body):
+                out.write(chunk)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
 
-    if doc.local_path is None or not doc.local_path.is_file():
-        return False
-    manager = doc_api.get_document_manager(str(workspace_id))
-    doc_type = doc_api.processing_type(doc.file_type)
-    coro = manager._process_document(
-        doc.document_id, str(doc.local_path), doc_type, s3_key=doc.s3_key, filename=doc.filename,
-    )
+
+def _run_async(coro: Any) -> None:
     try:
         asyncio.get_running_loop()
     except RuntimeError:
         asyncio.run(coro)
-        return True
+        return
     loop = asyncio.new_event_loop()
     try:
         loop.run_until_complete(coro)
-        return True
     finally:
         loop.close()
+
+
+def ingest_restored_document(workspace_id: UUID, doc: RestoredDocument) -> bool:
+    """Ingest one restored document into the target's vector store via ``DocumentManager``."""
+    from api import documents as doc_api
+
+    temp_download: Optional[Path] = None
+    ingest_path = doc.local_path
+    if (ingest_path is None or not ingest_path.is_file()) and doc.s3_key:
+        temp_download = _spool_s3_object(doc.s3_key, suffix=_safe_suffix(doc.filename))
+        ingest_path = temp_download
+    if ingest_path is None or not ingest_path.is_file():
+        return False
+    try:
+        manager = doc_api.get_document_manager(str(workspace_id))
+        doc_type = doc_api.processing_type(doc.file_type)
+        _run_async(manager._process_document(
+            doc.document_id, str(ingest_path), doc_type, s3_key=doc.s3_key, filename=doc.filename,
+        ))
+        return True
+    finally:
+        if temp_download is not None:
+            temp_download.unlink(missing_ok=True)
 
 
 def reindex_documents(
@@ -257,7 +297,7 @@ def reindex_documents(
             logger.warning("[workspace-move] re-indexing document %s failed", doc.document_id, exc_info=True)
             progress["failed"] += 1
         finally:
-            if doc.local_path is not None:
+            if doc.owns_local_path and doc.local_path is not None:
                 doc.local_path.unlink(missing_ok=True)
         if on_progress is not None:
             on_progress(dict(progress))

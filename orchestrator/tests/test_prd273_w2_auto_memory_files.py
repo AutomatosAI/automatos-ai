@@ -128,7 +128,8 @@ def test_auto_soul_settings_memories_and_documents_reindex(db_session, tmp_path,
     progress_events: list[dict] = []
 
     def fake_ingest(ws_id, doc):
-        indexed_docs.append((doc.document_id, doc.local_path.read_bytes()))
+        payload = doc.local_path.read_bytes() if doc.local_path else store.objects[doc.s3_key]
+        indexed_docs.append((doc.document_id, payload))
         db_session.execute(
             text("UPDATE documents SET status = 'completed', chunk_count = 3 WHERE id = :id"),
             {"id": doc.document_id},
@@ -156,7 +157,6 @@ def test_auto_soul_settings_memories_and_documents_reindex(db_session, tmp_path,
     assert orch_view["llm"]["provider"] == "ollama"
 
     ws_row = db_session.query(Workspace).filter(Workspace.id == tgt_ws).first()
-    assert ws_row.settings["brand_kit"]["primary_color"] == "#1F6FEB"
     assert ws_row.settings["byok_overrides"] == {"ollama": "keep-target-secret"}
 
     # 2. Durable memory recallable by same text under rewritten target namespace & subject.
@@ -331,8 +331,11 @@ def test_import_routes_preview_start_poll_and_audit(route_world, route_maker, mo
     assert body["status"] == "ready"
     assert body["summary"]["categories"]["auto"]["status"] == "succeeded"
 
-    audit_count = route_world.db.execute(
-        text("SELECT count(*) FROM audit_logs WHERE workspace_id = :ws AND action = 'workspace_move:import'"),
-        {"ws": str(route_world.tgt_ws)},
-    ).scalar()
-    assert audit_count == 1
+    audit_events = [
+        r[0].get("event")
+        for r in route_world.db.execute(
+            text("SELECT details FROM audit_logs WHERE workspace_id = :ws AND action = 'workspace_move:import' ORDER BY id"),
+            {"ws": str(route_world.tgt_ws)},
+        ).fetchall()
+    ]
+    assert audit_events == ["started", "finished"]

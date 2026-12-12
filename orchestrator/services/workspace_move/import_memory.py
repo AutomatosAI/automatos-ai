@@ -27,26 +27,34 @@ def rewrite_namespace(
     source_workspace_id: str,  # noqa: ARG001 — kept for signature clarity; target always wins
     target_workspace_id: str,
     agent_id_map: Mapping[str, str],
+    recipe_id_map: Optional[Mapping[str, str]] = None,
+    workflow_id_map: Optional[Mapping[str, str]] = None,
 ) -> str:
     """Unconditionally bind a durable-memory namespace to ``target_workspace_id`` and remap
-    known agent segments (falling back to workspace scope if an agent did not import)."""
+    known agent/recipe/workflow segments (falling back to workspace scope if unmapped)."""
     base = f"mem:{target_workspace_id}"
     if not namespace or not isinstance(namespace, str):
         return base
     parts = namespace.split(":")
     if len(parts) < 2 or parts[0] != "mem":
         return base
+    segment_maps: Dict[str, Mapping[str, str]] = {
+        "agent": agent_id_map,
+        "recipe": recipe_id_map or {},
+        "workflow": workflow_id_map or {},
+    }
     out = ["mem", str(target_workspace_id)]
     idx = 2
     while idx < len(parts):
-        if parts[idx] == "agent" and idx + 1 < len(parts):
-            mapped = agent_id_map.get(parts[idx + 1])
+        seg = parts[idx]
+        if seg in segment_maps and idx + 1 < len(parts):
+            mapped = segment_maps[seg].get(parts[idx + 1])
             if mapped is None:
                 return base
-            out.extend(["agent", str(mapped)])
+            out.extend([seg, str(mapped)])
             idx += 2
         else:
-            out.append(parts[idx])
+            out.append(seg)
             idx += 1
     return ":".join(out)
 
@@ -92,11 +100,15 @@ def _new_field_store() -> Any:
 async def _add_one_durable(
     store: Any, line: Mapping[str, Any], *, source_workspace_id: str,
     target_workspace_id: str, importer_user_id: Optional[int], agent_id_map: Mapping[str, str],
+    recipe_id_map: Mapping[str, str], workflow_id_map: Mapping[str, str],
 ) -> str:
     text = line.get("text")
     if not isinstance(text, str) or not text.strip():
         return "skipped"
-    ns = rewrite_namespace(line.get("namespace"), source_workspace_id, target_workspace_id, agent_id_map)
+    ns = rewrite_namespace(
+        line.get("namespace"), source_workspace_id, target_workspace_id,
+        agent_id_map, recipe_id_map=recipe_id_map, workflow_id_map=workflow_id_map,
+    )
     subj = rewrite_subject_id(line.get("subject_id"), importer_user_id)
     raw_meta = line.get("metadata") if isinstance(line.get("metadata"), Mapping) else {}
     meta = scrubbed(dict(raw_meta))
@@ -116,6 +128,7 @@ async def _add_one_durable(
 async def _import_durable_async(
     lines: Iterable[Mapping[str, Any]], *, source_workspace_id: str,
     target_workspace_id: str, importer_user_id: Optional[int], agent_id_map: Mapping[str, str],
+    recipe_id_map: Mapping[str, str], workflow_id_map: Mapping[str, str],
 ) -> Dict[str, Any]:
     store = _new_durable_store()
     if not getattr(store, "enabled", True):
@@ -125,7 +138,7 @@ async def _import_durable_async(
         bucket = await _add_one_durable(
             store, line, source_workspace_id=source_workspace_id,
             target_workspace_id=target_workspace_id, importer_user_id=importer_user_id,
-            agent_id_map=agent_id_map,
+            agent_id_map=agent_id_map, recipe_id_map=recipe_id_map, workflow_id_map=workflow_id_map,
         )
         counts[bucket] += 1
     return {"status": "succeeded", **counts}
@@ -229,6 +242,8 @@ def import_memories(
     importer_user_id: Optional[int],
     agent_id_map: Mapping[str, str],
     chat_id_map: Mapping[str, str],
+    recipe_id_map: Optional[Mapping[str, str]] = None,
+    workflow_id_map: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
     """Import durable and field memories from the archive; safe when Qdrant is off."""
     if not memory_available():
@@ -239,7 +254,7 @@ def import_memories(
     durable = _run_coro(_import_durable_async(
         durable_lines, source_workspace_id=str(source_workspace_id),
         target_workspace_id=str(target_workspace_id), importer_user_id=importer_user_id,
-        agent_id_map=agent_id_map,
+        agent_id_map=agent_id_map, recipe_id_map=recipe_id_map or {}, workflow_id_map=workflow_id_map or {},
     ))
     field = _run_coro(_import_field_async(
         field_lines, target_workspace_id=str(target_workspace_id),

@@ -55,12 +55,18 @@ def _open_session() -> Session:
     return SessionLocal()
 
 
-def _audit(db: Session, workspace_id: UUID | str, user_id: Optional[int], **details: Any) -> None:
+def _add_audit(db: Session, workspace_id: UUID | str, user_id: Optional[int], **details: Any) -> None:
+    """Attach an audit entry to ``db``'s active transaction (fail-closed on commit)."""
     from core.workspaces.audit import AuditService
 
-    AuditService(db).log(
-        workspace_id=str(workspace_id), user_id=user_id, action=AUDIT_IMPORT,
-        resource_type="workspace", resource_id=str(workspace_id), details=details,
+    AuditService(db).add(
+        workspace_id=str(workspace_id),
+        user_id=user_id,
+        actor_type="user" if user_id is not None else "system",
+        action=AUDIT_IMPORT,
+        resource_type="workspace",
+        resource_id=str(workspace_id),
+        details=details,
     )
 
 
@@ -109,6 +115,8 @@ def start_import(
         summary={"categories": {}, "reindex": {"total": 0, "completed": 0, "failed": 0, "status": "queued"}},
     )
     db.add(job)
+    _add_audit(db, workspace_id, requested_by, event="started", job_id=str(job.id),
+               categories=list(chosen), encrypted=encrypted)
     try:
         db.commit()
     except IntegrityError as conflict:
@@ -116,7 +124,6 @@ def start_import(
         if getattr(getattr(conflict.orig, "diag", None), "constraint_name", None) != ACTIVE_INDEX:
             raise
         raise ImportBusy("This workspace already has an import in progress.") from conflict
-    _audit(db, workspace_id, requested_by, job_id=str(job.id), categories=list(chosen), encrypted=encrypted)
     return job
 
 
@@ -154,15 +161,33 @@ def _update_summary(job_id: UUID, patch: Dict[str, Any]) -> None:
         db.close()
 
 
-def _finish(db: Session, job_id: UUID, **values: Any) -> bool:
+def _finish(
+    db: Session, job_id: UUID, workspace_id: UUID | str, requested_by: Optional[int], **values: Any,
+) -> bool:
     done = db.execute(
         update(WorkspaceMoveJob)
         .where(WorkspaceMoveJob.id == job_id, WorkspaceMoveJob.status == RUNNING)
         .values(finished_at=_now(), **values),
         execution_options=_NO_SYNC,
     ).rowcount
+    if done:
+        summary = values.get("summary") if isinstance(values.get("summary"), dict) else {}
+        cat_status = {k: v.get("status") for k, v in (summary.get("categories") or {}).items() if isinstance(v, dict)}
+        _add_audit(
+            db, workspace_id, requested_by, event="finished", job_id=str(job_id),
+            status=values.get("status"), categories=cat_status, has_error=bool(values.get("error")),
+        )
     db.commit()
     return bool(done)
+
+
+def _is_job_still_running(job_id: UUID) -> bool:
+    chk = _open_session()
+    try:
+        row = chk.get(WorkspaceMoveJob, job_id, populate_existing=True)
+        return row is not None and row.status == RUNNING
+    finally:
+        chk.close()
 
 
 def _failure_message(exc: BaseException) -> str:
@@ -188,6 +213,10 @@ def run_import(job_id: UUID, staged_path: Path | str, passphrase: Optional[str] 
         def _on_reindex(progress: Dict[str, Any]) -> None:
             _update_summary(job_id, {"reindex": dict(progress)})
 
+        def _before_category(_cat: str) -> None:
+            if not _is_job_still_running(job_id):
+                raise RuntimeError("Import job is no longer running.")
+
         work_db = _open_session()
         try:
             outcome = import_workspace_file(
@@ -199,17 +228,21 @@ def run_import(job_id: UUID, staged_path: Path | str, passphrase: Optional[str] 
                 passphrase=passphrase,
                 on_category=_on_category,
                 on_reindex_progress=_on_reindex,
+                before_category=_before_category,
             )
         finally:
             work_db.close()
 
         summary = outcome.to_summary()
         error = None if outcome.all_succeeded else "One or more categories failed; see summary for details."
-        _finish(db, job_id, status=READY, summary=summary, error=error)
+        _finish(db, job_id, job.workspace_id, job.requested_by, status=READY, summary=summary, error=error)
     except Exception as failure:  # noqa: BLE001 — background task top-level boundary; never raises
         logger.exception("[workspace-move] import %s failed", job_id)
         db.rollback()
-        _finish(db, job_id, status=FAILED, error=_failure_message(failure))
+        failed_job = db.get(WorkspaceMoveJob, job_id)
+        if failed_job is not None:
+            _finish(db, job_id, failed_job.workspace_id, failed_job.requested_by,
+                    status=FAILED, error=_failure_message(failure))
     finally:
         db.close()
         try:

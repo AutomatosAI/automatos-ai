@@ -24,8 +24,8 @@ from services.workspace_move.import_files import (
 )
 from services.workspace_move.import_memory import import_memories
 from services.workspace_move.import_rows import (
-    ImportState, TargetSchema, build_ref_maps, import_table_rows, load_existing_id_maps,
-    read_target_schema, save_id_mapping, topo_sort_tables,
+    ImportState, TargetSchema, apply_deferred_cross_refs, build_ref_maps, import_table_rows,
+    load_existing_id_maps, read_target_schema, save_id_mapping, topo_sort_tables,
 )
 from services.workspace_move.manifest import AUTO_PART, WORKSPACE_PART, sql_part
 from services.workspace_move.memory import DURABLE_PART, FIELD_PART
@@ -209,6 +209,8 @@ def _restore_files_and_memories(
             importer_user_id=state.importer_user_id,
             agent_id_map=state.id_maps.get("agents", {}),
             chat_id_map=state.id_maps.get("chats", {}),
+            recipe_id_map=state.id_maps.get("workflow_recipes", {}),
+            workflow_id_map=state.id_maps.get("workflows", {}),
         )
     return restored_docs
 
@@ -236,6 +238,9 @@ def _execute_categories(
         )
         if on_category is not None:
             on_category(category, dict(outcome.categories[category]))
+    if state.deferred_cross_refs:
+        with _category_transaction(db, use_savepoints=use_savepoints):
+            apply_deferred_cross_refs(db, schema, state)
 
 
 def import_workspace_file(

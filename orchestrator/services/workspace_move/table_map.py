@@ -67,7 +67,6 @@ _MOVED = (
     moved("kb_images", KNOWLEDGE, "Images extracted into knowledge items.", derived_columns=("visual_embedding",)),
     moved("kb_tables", KNOWLEDGE, "Tables extracted into knowledge items."),
     moved("kb_entities", KNOWLEDGE, "Knowledge Graph entities (Automatos Cloud's schema)."),
-    moved("kb_types", KNOWLEDGE, "Knowledge item types (Automatos Cloud's schema)."),
     moved("entity_relationships", KNOWLEDGE, "Knowledge Graph relationships (Automatos Cloud's schema)."),
     moved("workspace_graphs", KNOWLEDGE, "The workspace's Knowledge Graph files."),
     # ── Memory ──────────────────────────────────────────────────────────────
@@ -113,6 +112,7 @@ _REBUILT = "Rebuilt on the target when it re-indexes the documents from their fi
 
 _NOT_MOVED = (
     not_moved("credentials", _CONNECTION, secret_table=True, secret_columns=("encrypted_data",)),
+    not_moved("kb_types", "Seeded install-wide knowledge item types; referenced by type_name in refs/."),
     not_moved("connector_webhook_events", _CONNECTION),
     not_moved("sandbox_git_grants", _CONNECTION, secret_table=True, secret_columns=("token_hash",)),
     not_moved("sandbox_sessions", _TELEMETRY, secret_columns=_CREDENTIAL_LINK),

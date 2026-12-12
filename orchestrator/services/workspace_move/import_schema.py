@@ -12,6 +12,7 @@ partial unique indexes (like ``uq_chats_auto_thread WHERE kind = 'auto'`` or
 from __future__ import annotations
 
 import base64
+import copy
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -240,6 +241,21 @@ def _resolve_persona_refs(db: Session, rows: Sequence[Mapping[str, Any]]) -> Dic
     return out
 
 
+def _resolve_kb_type_refs(db: Session, rows: Sequence[Mapping[str, Any]]) -> Dict[str, str]:
+    names = sorted({r["type_name"] for r in rows if isinstance(r.get("type_name"), str)})
+    if not names:
+        return {}
+    found_rows = db.execute(
+        text("SELECT id, type_name FROM kb_types WHERE type_name = ANY(:names)"),
+        {"names": names},
+    ).fetchall()
+    by_name = {str(tn): str(tid) for tid, tn in found_rows}
+    return {
+        str(r["id"]): by_name[r["type_name"]]
+        for r in rows if r.get("type_name") in by_name and r.get("id") is not None
+    }
+
+
 def build_ref_maps(db: Session, ref_rows_by_table: Mapping[str, Iterable[Mapping[str, Any]]]) -> Dict[str, Dict[str, str]]:
     """Resolve install-level ``refs/<table>.jsonl`` IDs to target DB IDs by natural key."""
     resolved: Dict[str, Dict[str, str]] = {}
@@ -247,6 +263,7 @@ def build_ref_maps(db: Session, ref_rows_by_table: Mapping[str, Iterable[Mapping
         "marketplace_plugins": _resolve_plugin_refs,
         "skills": _resolve_skill_refs,
         "personas": _resolve_persona_refs,
+        "kb_types": _resolve_kb_type_refs,
     }
     for tbl, fn in resolvers.items():
         if tbl in ref_rows_by_table:
@@ -301,7 +318,90 @@ def coerce_value(value: Any, col: ColMeta) -> Any:
     return _coerce_temporal_or_composite(value, dt)
 
 
+def _rewrite_playbook_steps(steps: Any, state: Any) -> Any:
+    if not isinstance(steps, list):
+        return steps
+    out = []
+    for step in steps:
+        if not isinstance(step, Mapping):
+            out.append(step)
+            continue
+        s = copy.deepcopy(dict(step))
+        if s.get("agent_id") is not None:
+            mapped = state.lookup("agents", s["agent_id"])
+            if mapped is not None:
+                s["agent_id"] = int(mapped) if mapped.isdigit() else mapped
+            else:
+                state.drop_ref("workflow_recipes", "steps.agent_id", "agents", s["agent_id"])
+                s["agent_id"] = None
+        out.append(s)
+    return out
+
+
+def _rewrite_recommended_agents(rec: Any, state: Any) -> Any:
+    if not isinstance(rec, list):
+        return rec
+    out = []
+    for item in rec:
+        if isinstance(item, int) or (isinstance(item, str) and item.isdigit()):
+            mapped = state.lookup("agents", item)
+            if mapped is not None:
+                out.append(int(mapped) if mapped.isdigit() else mapped)
+        else:
+            out.append(item)
+    return out
+
+
+def _rewrite_one_mention(entry: Dict[str, Any], state: Any) -> Optional[Dict[str, Any]]:
+    if entry.get("type") == "agent" and entry.get("id") is not None:
+        mapped = state.lookup("agents", entry["id"])
+        if mapped is None or not mapped.isdigit():
+            return None
+        entry["id"] = int(mapped)
+        return entry
+    if entry.get("type") == "user" and entry.get("id") is not None:
+        if state.importer_user_id is None:
+            return None
+        entry["id"] = state.importer_user_id
+        return entry
+    if entry.get("agent_id") is not None:
+        mapped = state.lookup("agents", entry["agent_id"])
+        entry["agent_id"] = int(mapped) if mapped and mapped.isdigit() else None
+    if entry.get("user_id") is not None and state.importer_user_id is not None:
+        entry["user_id"] = state.importer_user_id
+    return entry
+
+
+def _rewrite_message_mentions(mentions: Any, state: Any) -> Any:
+    if not isinstance(mentions, list):
+        return mentions
+    out = []
+    for item in mentions:
+        if not isinstance(item, Mapping):
+            out.append(item)
+            continue
+        rewritten = _rewrite_one_mention(copy.deepcopy(dict(item)), state)
+        if rewritten is not None:
+            out.append(rewritten)
+    return out
+
+
+def rewrite_json_refs(table_name: str, row: Dict[str, Any], state: Any) -> None:
+    """Rewrite embedded agent/user IDs inside JSON columns (§5.4 step 4)."""
+    if table_name == "workflow_recipes":
+        if "steps" in row:
+            row["steps"] = _rewrite_playbook_steps(row["steps"], state)
+        if "recommended_agents" in row:
+            row["recommended_agents"] = _rewrite_recommended_agents(row["recommended_agents"], state)
+        if isinstance(row.get("schedule_config"), Mapping):
+            row["schedule_config"] = {
+                k: v for k, v in row["schedule_config"].items() if k not in ("webhook_id", "webhook_secret")
+            }
+    elif table_name == "messages" and "mentions" in row:
+        row["mentions"] = _rewrite_message_mentions(row["mentions"], state)
+
+
 __all__ = [
     "ColMeta", "TableMeta", "TargetSchema", "build_ref_maps", "coerce_value",
-    "read_target_schema", "topo_sort_tables",
+    "read_target_schema", "rewrite_json_refs", "topo_sort_tables",
 ]

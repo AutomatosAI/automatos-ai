@@ -50,9 +50,12 @@ from services.workspace_move.writer import MANIFEST_NAME
 MEGABYTE = 1024 * 1024
 CHUNK_BYTES = 256 * 1024
 MAX_MANIFEST_BYTES = 16 * MEGABYTE
+MAX_JSON_OBJECT_BYTES = MAX_MANIFEST_BYTES
 MAX_REF_PART_BYTES = 16 * MEGABYTE
 MAX_REF_ROWS = 50_000
 MAX_JSON_LINE_BYTES = 32 * MEGABYTE
+MAX_INFLATE_RATIO = 100
+MIN_RATIO_FLOOR_BYTES = 16 * MEGABYTE
 # Deflate worst-case expansion is ~0.1% + header/trailer; allow generous framing overhead on ciphertext.
 _SEALED_OVERHEAD = NONCE_BYTES + TAG_BYTES + 1024 * 1024
 _IDENT = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
@@ -359,7 +362,8 @@ def _parse_json_object(raw: bytes, name: str) -> Dict[str, Any]:
 
 def read_json_entry(zf: zipfile.ZipFile, name: str, key: Optional[FileKey], *, max_bytes: int) -> Dict[str, Any]:
     """Read and parse a single JSON object entry (``workspace.json``, ``auto.json``)."""
-    raw = b"".join(iter_entry_chunks(zf, name, key, max_bytes=max_bytes))
+    cap = min(max_bytes, MAX_JSON_OBJECT_BYTES) if name in _JSON_OBJECT_PARTS else max_bytes
+    raw = b"".join(iter_entry_chunks(zf, name, key, max_bytes=cap))
     return _parse_json_object(raw, name)
 
 
@@ -434,13 +438,23 @@ def _check_bundle_row(obj: Mapping[str, Any], name: str, expected_type: str) -> 
         raise ImportValidationError("invalid_bundle", f"Bundle type mismatch in {name!r}.")
 
 
-def _check_jsonl_row(raw_line: bytes, name: str, row_num: int, max_rows: int, table_rule: Any) -> None:
+def _check_jsonl_row(
+    raw_line: bytes, name: str, row_num: int, max_rows: int, table_rule: Any,
+    seen_file_keys: Optional[set[Tuple[str, str]]] = None,
+) -> None:
     cap = MAX_REF_ROWS if name.startswith(REFS_PREFIX) else max_rows
-    if (table_rule is not None or name.startswith(REFS_PREFIX)) and row_num > cap:
+    if (table_rule is not None or name.startswith(REFS_PREFIX) or name == FILES_INDEX) and row_num > cap:
         raise ImportValidationError("row_limit", f"Entry {name!r} exceeds the row limit ({cap}).")
     obj = _parse_json_object(raw_line, name)
     if table_rule is not None:
         _check_table_row_columns(obj, name, table_rule)
+    if seen_file_keys is not None:
+        tbl, oid = obj.get("table"), obj.get("id")
+        if isinstance(tbl, str) and oid is not None:
+            key_pair = (tbl, str(oid))
+            if key_pair in seen_file_keys:
+                raise ImportValidationError("duplicate_file_index", f"Duplicate files/index.jsonl entry for {tbl}:{oid}.")
+            seen_file_keys.add(key_pair)
     expected_bundle_type = _BUNDLE_TYPES.get(name)
     if expected_bundle_type is not None:
         _check_bundle_row(obj, name, expected_bundle_type)
@@ -448,6 +462,7 @@ def _check_jsonl_row(raw_line: bytes, name: str, row_num: int, max_rows: int, ta
 
 def _consume_jsonl_chunk(
     buf: bytearray, chunk: bytes, name: str, actual_rows: int, max_rows: int, table_rule: Any,
+    seen_file_keys: Optional[set[Tuple[str, str]]] = None,
 ) -> int:
     buf.extend(chunk)
     while True:
@@ -460,7 +475,7 @@ def _consume_jsonl_chunk(
         del buf[:nl + 1]
         if raw_line:
             actual_rows += 1
-            _check_jsonl_row(raw_line, name, actual_rows, max_rows, table_rule)
+            _check_jsonl_row(raw_line, name, actual_rows, max_rows, table_rule, seen_file_keys)
 
 
 def _verify_part_totals(name: str, digest: str, actual_bytes: int, actual_rows: int,
@@ -473,16 +488,36 @@ def _verify_part_totals(name: str, digest: str, actual_bytes: int, actual_rows: 
         raise ImportValidationError("row_count_mismatch", f"Entry {name!r} row count mismatch.")
 
 
+def _part_byte_limit(name: str, max_part_bytes: int) -> int:
+    if name.startswith(REFS_PREFIX):
+        return min(max_part_bytes, MAX_REF_PART_BYTES)
+    if name in _JSON_OBJECT_PARTS:
+        return min(max_part_bytes, MAX_JSON_OBJECT_BYTES)
+    return max_part_bytes
+
+
 def _parse_part_record(name: str, record: Any, max_part_bytes: int) -> Tuple[str, int, int, int]:
     if not isinstance(record, Mapping):
         raise ImportValidationError("invalid_manifest", f"Invalid manifest record for {name!r}.")
     expected_sha = str(record.get("sha256") or "")
     expected_bytes = _strict_non_neg_int(record.get("bytes"), "bytes", name)
     expected_rows = _strict_non_neg_int(record.get("rows", 0), "rows", name)
-    part_limit = min(max_part_bytes, MAX_REF_PART_BYTES) if name.startswith(REFS_PREFIX) else max_part_bytes
+    part_limit = _part_byte_limit(name, max_part_bytes)
     if expected_bytes > part_limit:
         raise ImportValidationError("oversize_part", f"Entry {name!r} exceeds the per-part size limit.")
     return expected_sha, expected_bytes, expected_rows, part_limit
+
+
+def _finalize_part_buffers(
+    name: str, line_buf: Optional[bytearray], json_buf: Optional[bytearray],
+    actual_rows: int, max_rows: int, table_rule: Any, seen_file_keys: Optional[set[Tuple[str, str]]],
+) -> int:
+    if line_buf:
+        actual_rows += 1
+        _check_jsonl_row(bytes(line_buf), name, actual_rows, max_rows, table_rule, seen_file_keys)
+    if json_buf is not None:
+        _parse_json_object(bytes(json_buf), name)
+    return actual_rows
 
 
 def _verify_one_part(
@@ -491,6 +526,7 @@ def _verify_one_part(
 ) -> int:
     expected_sha, expected_bytes, expected_rows, part_limit = _parse_part_record(name, record, max_part_bytes)
     table_rule = TABLE_RULES.get(name[len(SQL_PREFIX):-len(".jsonl")]) if name.startswith(SQL_PREFIX) else None
+    seen_file_keys: Optional[set[Tuple[str, str]]] = set() if name == FILES_INDEX else None
     sha = hashlib.sha256()
     actual_bytes = 0
     actual_rows = 0
@@ -506,13 +542,9 @@ def _verify_one_part(
         if json_buf is not None:
             json_buf.extend(chunk)
         elif line_buf is not None:
-            actual_rows = _consume_jsonl_chunk(line_buf, chunk, name, actual_rows, max_rows, table_rule)
+            actual_rows = _consume_jsonl_chunk(line_buf, chunk, name, actual_rows, max_rows, table_rule, seen_file_keys)
 
-    if line_buf:
-        actual_rows += 1
-        _check_jsonl_row(bytes(line_buf), name, actual_rows, max_rows, table_rule)
-    if json_buf is not None:
-        _parse_json_object(bytes(json_buf), name)
+    actual_rows = _finalize_part_buffers(name, line_buf, json_buf, actual_rows, max_rows, table_rule, seen_file_keys)
     _verify_part_totals(name, sha.hexdigest(), actual_bytes, actual_rows, expected_sha, expected_bytes, expected_rows)
     return total_so_far
 
@@ -598,7 +630,10 @@ def validate_archive(
         )
 
     part_cap = max_part_bytes if max_part_bytes is not None else int(config.WORKSPACE_IMPORT_MAX_PART_MB) * MEGABYTE
-    total_cap = max_total_bytes if max_total_bytes is not None else int(config.WORKSPACE_IMPORT_MAX_TOTAL_MB) * MEGABYTE
+    abs_total_cap = max_total_bytes if max_total_bytes is not None else int(config.WORKSPACE_IMPORT_MAX_TOTAL_MB) * MEGABYTE
+    compressed_total = sum(max(info.compress_size, 0) for info in zf.infolist())
+    ratio_cap = max(MIN_RATIO_FLOOR_BYTES, compressed_total * MAX_INFLATE_RATIO)
+    total_cap = min(abs_total_cap, ratio_cap)
     row_cap = max_rows if max_rows is not None else int(config.WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE)
     total_so_far = 0
     for name, record in sorted(manifest["parts"].items()):
