@@ -17,7 +17,7 @@ Drive an Automatos workspace via server-key MCP (`AUTOMATOS_URL` + `AUTOMATOS_AP
 - `0` ok | `1` action/scope error | `2` auth/usage
 - `3` waiting on human approval (`approval_id` in stdout -> `automatos approvals wait <id> --json` or `--wait`)
 - `4`/`5`/`6` denied/revoked, expired, wait timeout
-- `7` transient (on `chat` exit `1`/`7`/`8`, reuse printed `--idempotency-key` with identical args)
+- `7` transient (`chat` exit `1`/`7`/`8`: reuse `--idempotency-key` only to replay a finished turn; failed/>15m reruns; wait if still running)
 - `8` output truncated at 40k chars (narrow filters or `--raw`) | `130` interrupted
 """
 

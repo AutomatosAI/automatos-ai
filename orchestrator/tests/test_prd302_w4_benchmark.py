@@ -1,16 +1,17 @@
-"""PRD-302 US-302-14 — verify offline CLI-vs-MCP token benchmark runs cleanly and meets §9 sanity thresholds."""
+"""PRD-302 US-302-14 — verify offline CLI-vs-MCP token benchmark runs cleanly, stays in sync with runbook, and meets §9."""
 from __future__ import annotations
 
 import importlib.util
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
-BENCHMARK_PATH = (
-    Path(__file__).resolve().parents[2] / "clients" / "automatos-cli" / "scripts" / "benchmark_cli_vs_mcp.py"
-)
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BENCHMARK_PATH = REPO_ROOT / "clients" / "automatos-cli" / "scripts" / "benchmark_cli_vs_mcp.py"
+RUNBOOK_PATH = REPO_ROOT / "docs" / "runbooks" / "automatos-cli.md"
 
 
 def _load_benchmark_module() -> Any:
@@ -22,7 +23,7 @@ def _load_benchmark_module() -> Any:
     return mod
 
 
-def test_benchmark_cli_vs_mcp_meets_prd302_static_schema_thresholds(capsys):
+def test_benchmark_cli_vs_mcp_meets_prd302_static_schema_thresholds_and_matches_runbook(capsys):
     from services.key_scope_choices import key_scope_choices
     from services.mcp_server.catalogue import tools_for
 
@@ -44,14 +45,24 @@ def test_benchmark_cli_vs_mcp_meets_prd302_static_schema_thresholds(capsys):
     assert rw.reduction_with_describe_vs_default_pct >= 50.0
     assert rw.reduction_with_describe_vs_all_pct >= 90.0
 
-    # Verify both Markdown and --json CLI modes work cleanly and restore global logging disable level.
+    # Drift gate: the Markdown table published in docs/runbooks/automatos-cli.md §7 must match live output verbatim.
+    expected_table = mod.render_markdown(results)
+    runbook_text = RUNBOOK_PATH.read_text(encoding="utf-8")
+    assert expected_table in runbook_text, (
+        "Runbook §7 benchmark table is out of date. Re-run benchmark_cli_vs_mcp.py and update docs/runbooks/automatos-cli.md."
+    )
+
+    # Verify both Markdown and --json CLI modes work cleanly without leaking global logging or env mutations.
     before_disable = logging.root.manager.disable
+    before_env = (os.environ.get("AUTH_EDITION"), os.environ.get("DATABASE_URL"))
     assert mod.main([]) == 0
     md_out = capsys.readouterr().out
-    assert "| `read_and_write` |" in md_out and "| `read_everything` |" in md_out
+    assert expected_table in md_out
     assert logging.root.manager.disable == before_disable
+    assert (os.environ.get("AUTH_EDITION"), os.environ.get("DATABASE_URL")) == before_env
 
     assert mod.main(["--json"]) == 0
     parsed = json.loads(capsys.readouterr().out)
     assert isinstance(parsed, list) and len(parsed) == len(results)
     assert logging.root.manager.disable == before_disable
+    assert (os.environ.get("AUTH_EDITION"), os.environ.get("DATABASE_URL")) == before_env

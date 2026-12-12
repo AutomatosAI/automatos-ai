@@ -1,7 +1,7 @@
 name: release-cli
 
-# PRD-302 US-302-15 — build, clean-venv smoke-test, and publish `automatos-cli` to PyPI
-# via OIDC Trusted Publishing when a `cli-v*` tag is pushed.
+# PRD-302 US-302-15 — test, build, clean-venv smoke-test, and publish `automatos-cli` to PyPI
+# via OIDC Trusted Publishing when a `cli-v*` tag on `main` is pushed.
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build-and-smoke:
-    name: Build wheel/sdist and smoke-test clean venvs
+    name: Test, build wheel/sdist, and smoke-test clean venvs
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -26,7 +26,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify tagged commit is on main
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+        env:
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git rev-parse --verify origin/main >/dev/null 2>&1 || git fetch --no-tags origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$TARGET_SHA" origin/main; then
+            echo "::error::Refusing to release: tagged commit ${TARGET_SHA} is not on origin/main."
+            exit 1
+          fi
+          echo "Verified ${TARGET_SHA} is an ancestor of origin/main"
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -57,10 +71,17 @@ jobs:
           print(f"Verified automatos-cli version consistency: {pyproject_ver}")
           PY
 
-      - name: Build sdist and wheel
+      - name: Install hash-pinned build, check, and test tools
         run: |
-          python -m pip install --upgrade pip build twine
-          python -m build clients/automatos-cli --outdir dist
+          python -m pip install --require-hashes -r clients/automatos-cli/requirements-release.lock
+          python -m pip install --no-deps --no-build-isolation -e ./clients/automatos-cli
+
+      - name: Run Automatos CLI test suite
+        run: python -m pytest -q clients/automatos-cli/tests
+
+      - name: Build sdist and wheel (no unpinned build isolation)
+        run: |
+          python -m build --no-isolation clients/automatos-cli --outdir dist
           twine check --strict dist/*
 
       - name: Smoke-test wheel and sdist installs in clean venvs

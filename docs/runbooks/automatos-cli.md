@@ -40,7 +40,9 @@ pip install automatos-cli
 ### Sign in (shell-history safe)
 
 Copy the `automatos auth login --url ...` line shown once in Studio when you create the server key. It prompts for the
-key with hidden input (never put a server key in shell arguments) and stores it in a host-bound `0600` profile file:
+key with hidden input (never put a server key in shell arguments) and stores it in a host-bound `0600` profile file.
+Both the base API URL (`https://<your install's API>`) and the full MCP endpoint URL
+(`https://<your install's API>/api/v1/mcp`) are accepted interchangeably for `--url` and `AUTOMATOS_URL`:
 
 ```sh
 automatos auth login --url "https://<your install's API>/api/v1/mcp"
@@ -124,8 +126,10 @@ jobs:
 
       - name: Run approval-gated action and wait for human decision in Studio
         run: |
-          automatos call platform_delete_task \
-            -p task_id="#0042" \
+          automatos call platform_configure_agent_heartbeat \
+            -p agent_name="ops-bot" \
+            -p enabled:=true \
+            -p interval_minutes:=30 \
             --wait \
             --wait-timeout 600 \
             --json
@@ -148,7 +152,7 @@ then wait in a separate command:
 
 ```sh
 rc=0
-APPROVAL_ID=$(automatos call platform_delete_task -p task_id="#0042" -q) || rc=$?
+APPROVAL_ID=$(automatos call platform_configure_agent_heartbeat -p agent_name="ops-bot" -p enabled:=true -p interval_minutes:=30 -q) || rc=$?
 if [ "$rc" -eq 3 ]; then
   automatos approvals wait "$APPROVAL_ID" --wait-timeout 600 --json
 elif [ "$rc" -ne 0 ]; then
@@ -194,10 +198,10 @@ PYTHONPATH=orchestrator:clients/automatos-cli/src \
 
 | Key preset | MCP default (tools / 5-turn est. tokens) | MCP `?tools=all` (tools / 5-turn est. tokens) | CLI + `agent-guide` (5 turns, curated) | CLI + `agent-guide` + on-demand `describe` (5 turns) | Reduction vs MCP default (with describe) | Reduction vs `?tools=all` |
 |---|---|---|---|---|---|---|
-| `read_everything` | 14 / 13,320 (2,664/turn) | 148 / 124,505 (24,901/turn) | 1,145 (229/turn) | 1,689 (+544 describe) | **87.3%** | **98.6%** |
-| `read_and_write` | 17 / 19,285 (3,857/turn) | 271 / 300,055 (60,011/turn) | 1,145 (229/turn) | 2,647 (+1,502 describe) | **86.3%** | **99.1%** |
+| `read_everything` | 14 / 13,320 (2,664/turn) | 148 / 124,505 (24,901/turn) | 1,200 (240/turn) | 1,744 (+544 describe) | **86.9%** | **98.6%** |
+| `read_and_write` | 17 / 19,285 (3,857/turn) | 271 / 300,055 (60,011/turn) | 1,200 (240/turn) | 2,702 (+1,502 describe) | **86.0%** | **99.1%** |
 
-*Note:* `automatos agent-guide` is `917` bytes (`229` estimated tokens, under the `<= 250` token budget). These figures
+*Note:* `automatos agent-guide` is `960` bytes (`240` estimated tokens, under the `<= 250` token budget). These figures
 measure static schema and instruction overhead; full end-to-end coding-agent turn-count comparisons require live agent
 runs against a deployed install (PRD-302 §10).
 
@@ -217,6 +221,19 @@ runs against a deployed install (PRD-302 §10).
   `--wait`.
 - **Exit `8` (truncated output):** the server caps tool output at `40,000` characters. Narrow your query/page filters,
   or re-run with `--raw` if you explicitly want the truncated text.
-- **`automatos chat` exits `1` or `7` while a turn may still be running:** `chat` never auto-polls or silently re-runs.
-  Re-run with the printed `--idempotency-key` and the **exact same arguments** (do not add `--chat-id`) to safely fetch
-  the cached reply without double-running the turn.
+- **`automatos chat` exits `1`, `7`, `8`, or `130` while a turn may still be running:** `chat` never auto-polls or
+  silently re-runs. Re-running with the printed `--idempotency-key` and the **exact same arguments and message source**
+  (do not add `--chat-id`) replays only a turn that **completed** within the last 15 minutes. Repeating after a
+  **failed** turn or after **15 minutes** starts and bills a **new** turn; if the turn is still in flight, the server
+  returns `isError` immediately, so wait before retrying.
+
+---
+
+## 9. Maintainer pre-release checklist (PyPI OIDC)
+
+Before pushing the first `cli-v*` tag (which triggers `.github/workflows/release-cli.yml`, gated on `main` ancestry):
+
+1. Create GitHub environment **`pypi`** with required reviewers and a deployment tag policy matching `cli-v*`.
+2. Add a GitHub tag ruleset restricting creation of `cli-v*` tags to release maintainers.
+3. Register `automatos-cli` on PyPI with a GitHub OIDC Trusted Publisher bound to repository
+   `AutomatosAI/automatos-ai`, workflow `release-cli.yml`, and environment **`pypi`**.

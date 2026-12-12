@@ -173,7 +173,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Offline CLI-vs-MCP 5-turn estimated token benchmark (PRD-302).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
     args = parser.parse_args(list(argv) if argv is not None else None)
-    _ensure_offline_env()
     # Keep stdout clean JSON/Markdown when orchestrator modules log offline DB-fallback warnings on import,
     # restoring the previous global disable level so pytest shards are never affected.
     prev_disable = logging.root.manager.disable
@@ -190,4 +189,5 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    _ensure_offline_env()
     sys.exit(main())
