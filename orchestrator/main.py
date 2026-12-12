@@ -981,6 +981,9 @@ PATH_BODY_LIMITS = {
     "/api/connectors/webhook": 1_000_000,
     # PRD-296 S1.1: Zero-Token Git Branch-Guard Proxy, stream-capped to 50 MiB packfiles.
     "/api/git-proxy/": 50 * 1024 * 1024,
+    # PRD-273 Wave 2: .automatos-workspace browser uploads up to WORKSPACE_IMPORT_MAX_UPLOAD_MB + multipart overhead.
+    "/api/workspace-move/import/preview": int(config.WORKSPACE_IMPORT_MAX_UPLOAD_MB) * 1024 * 1024 + 2 * 1024 * 1024,
+    "/api/workspace-move/import": int(config.WORKSPACE_IMPORT_MAX_UPLOAD_MB) * 1024 * 1024 + 2 * 1024 * 1024,
 }
 
 
