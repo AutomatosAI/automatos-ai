@@ -1,0 +1,222 @@
+# Runbook — Automatos CLI (`automatos`)
+
+**Scope:** driving an Automatos workspace from a developer terminal, shell scripts, CI pipelines, or coding agents
+using the `automatos` CLI. The CLI speaks directly to the existing server-key MCP route (`POST /api/v1/mcp`,
+[PRD-299](../PRDS/PRD-299-AUTOMATOS-OVER-MCP.md)), enforcing the exact same `mcp:connect` scope, area scopes,
+human-in-the-loop approvals, and audit guarantees. Full design and decisions live in
+[PRD-302](../PRDS/PRD-302-AUTOMATOS-CLI.md); for MCP server setup see
+[connect-an-ai-client-over-mcp.md](./connect-an-ai-client-over-mcp.md).
+
+---
+
+## 1. Prerequisites
+
+1. **Enable the MCP route on your Automatos install:** set `MCP_SERVER_ENABLED=true` on the backend.
+2. **Create a server key in Studio:** **Settings → API keys → Create API key → Server**, tick
+   **Connect an AI client or CLI** (`mcp:connect`), and choose the narrowest scopes you need (for example,
+   **Read everything** or **Read and write**).
+
+---
+
+## 2. Install
+
+Requires Python `>= 3.10`.
+
+```sh
+# Ephemeral run with uv (no global install)
+uvx --from automatos-cli automatos --help
+
+# Isolated global CLI install with pipx (recommended)
+pipx install automatos-cli
+
+# Or standard pip
+pip install automatos-cli
+```
+
+---
+
+## 3. Quickstart
+
+### Sign in (shell-history safe)
+
+Copy the `automatos auth login --url ...` line shown once in Studio when you create the server key. It prompts for the
+key with hidden input (never put a server key in shell arguments) and stores it in a host-bound `0600` profile file:
+
+```sh
+automatos auth login --url "https://<your install's API>/api/v1/mcp"
+automatos auth status
+```
+
+For non-interactive scripts or CI, pass credentials via environment variables (or create a profile non-interactively
+with `automatos auth login --url ... --api-key-stdin`):
+
+```sh
+export AUTOMATOS_URL="https://<your install's API>"
+export AUTOMATOS_API_KEY="<from your secret store>"
+automatos auth status --json
+```
+
+### Everyday workspace commands
+
+```sh
+# Board snapshot & tasks
+automatos tasks snapshot
+TASK_ID=$(automatos tasks create --title "Investigate flaky build" --description "See CI logs" --priority high -q)
+automatos tasks move "$TASK_ID" --status blocked --blocked-reason "waiting on review" --json
+automatos tasks list --json
+
+# Agents, playbooks, documents, memory, deliverables
+automatos agents list
+automatos playbooks list
+automatos docs search "onboarding" --json
+automatos memory profiles --json
+automatos deliverables list --json
+
+# Lean agent chat (120s default timeout; auto-generates idempotency_key)
+automatos chat <agent_public_id> "Summarize open blockers on the board"
+
+# Universal discovery & execution (100% of offered actions your key's scopes open)
+automatos find "create a mission" --json
+automatos actions list --json
+automatos actions describe platform_create_task --json
+automatos call platform_board_snapshot --json
+```
+
+### Managing profiles
+
+```sh
+automatos profile list
+automatos profile use prod
+automatos auth logout
+```
+
+---
+
+## 4. Coding agents (`CLAUDE.md` / `AGENTS.md`)
+
+Instead of loading dozens of MCP tool schemas on every turn, drop the compact (`<= 250`-token) guide into your
+`CLAUDE.md`, `AGENTS.md`, or coding-agent skill:
+
+```sh
+automatos agent-guide
+```
+
+Agents can then discover schemas on demand (`automatos find` / `automatos actions describe`) and run curated verbs or
+`automatos call ... --json`.
+
+---
+
+## 5. CI / GitHub Actions approval-gate example
+
+Store `AUTOMATOS_URL` and `AUTOMATOS_API_KEY` (with `mcp:connect`, `tasks:write`, and `approvals:read` plus whichever
+gated action scope you need) in GitHub Actions secrets.
+
+```yaml
+jobs:
+  notify-and-gate:
+    runs-on: ubuntu-latest
+    env:
+      AUTOMATOS_URL: ${{ secrets.AUTOMATOS_URL }}
+      AUTOMATOS_API_KEY: ${{ secrets.AUTOMATOS_API_KEY }}
+    steps:
+      - name: Install Automatos CLI
+        run: pip install automatos-cli
+
+      - name: Run approval-gated action and wait for human decision in Studio
+        run: |
+          automatos call platform_delete_task \
+            -p task_id="#0042" \
+            --wait \
+            --wait-timeout 600 \
+            --json
+
+      - name: File a tracking task if the deploy or gate fails
+        if: failure()
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          automatos tasks create \
+            --title "CI failed on ${COMMIT_SHA}" \
+            --description "Run: ${RUN_URL}" \
+            --priority high \
+            --json
+```
+
+If you prefer a two-step CI workflow, capture exit code `3` explicitly (since `set -e` aborts on non-zero exits),
+then wait in a separate command:
+
+```sh
+rc=0
+APPROVAL_ID=$(automatos call platform_delete_task -p task_id="#0042" -q) || rc=$?
+if [ "$rc" -eq 3 ]; then
+  automatos approvals wait "$APPROVAL_ID" --wait-timeout 600 --json
+elif [ "$rc" -ne 0 ]; then
+  exit "$rc"
+fi
+```
+
+The CLI never approves or denies requests — a person always decides in Studio.
+
+---
+
+## 6. Exit codes
+
+All structured data goes to `stdout`; diagnostics and errors go to `stderr`.
+
+| Code | Name | Meaning |
+|---:|---|---|
+| `0` | `OK` | Action succeeded (or waited approval was granted and its executed `outcome.success` is `true`, or approved for another caller) |
+| `1` | `ACTION_ERROR` | Tool returned `isError: true`, protocol error, or waited approval executed with `outcome.success == false` |
+| `2` | `AUTH_OR_USAGE` | Missing/invalid credentials, HTTP `401`/`403`/`404`/`405`, missing `approvals:read` pre-check on `--wait`, host-bound key mismatch, bad `0600` config permissions, or invalid CLI flags |
+| `3` | `WAITING_APPROVAL` | Action requires human approval in Studio (`waiting_on_a_person: true`) and `--wait` was not set |
+| `4` | `APPROVAL_DENIED` | Waited approval was `denied` or `revoked` |
+| `5` | `APPROVAL_EXPIRED` | Waited approval `expired` |
+| `6` | `TIMEOUT` | `--wait` / `approvals wait` exceeded `--wait-timeout` |
+| `7` | `TRANSIENT_ERROR` | Network failure, request timeout, HTTP `429`, or `5xx` after safe retry budget |
+| `8` | `TRUNCATED_RESPONSE` | Server truncated tool text at `40,000` characters (`\n…(truncated)`); narrow filters or re-run with `--raw` |
+| `130` | `INTERRUPTED` | Interrupted by `SIGINT` / Ctrl-C |
+
+---
+
+## 7. CLI vs MCP estimated token benchmark
+
+Measured offline in-process against the live `ActionRegistry` and `services.mcp_server.catalogue.tools_for()` using
+compact JSON `bytes / 4` (identical methodology to `orchestrator/scripts/mcp_tool_list_size.py`), across the canonical
+5-turn developer workflow (board snapshot → create task → search documents → run playbook → inspect approval).
+
+Reproduce locally:
+
+```sh
+PYTHONPATH=orchestrator:clients/automatos-cli/src \
+  python3 clients/automatos-cli/scripts/benchmark_cli_vs_mcp.py
+```
+
+| Key preset | MCP default (tools / 5-turn est. tokens) | MCP `?tools=all` (tools / 5-turn est. tokens) | CLI + `agent-guide` (5 turns, curated) | CLI + `agent-guide` + on-demand `describe` (5 turns) | Reduction vs MCP default (with describe) | Reduction vs `?tools=all` |
+|---|---|---|---|---|---|---|
+| `read_everything` | 14 / 13,320 (2,664/turn) | 148 / 124,505 (24,901/turn) | 1,145 (229/turn) | 1,689 (+544 describe) | **87.3%** | **98.6%** |
+| `read_and_write` | 17 / 19,285 (3,857/turn) | 271 / 300,055 (60,011/turn) | 1,145 (229/turn) | 2,647 (+1,502 describe) | **86.3%** | **99.1%** |
+
+*Note:* `automatos agent-guide` is `917` bytes (`229` estimated tokens, under the `<= 250` token budget). These figures
+measure static schema and instruction overhead; full end-to-end coding-agent turn-count comparisons require live agent
+runs against a deployed install (PRD-302 §10).
+
+---
+
+## 8. Troubleshooting
+
+- **Exit `2` with `404 Not Found`:** `MCP_SERVER_ENABLED` is off on the server, or `--url` points at the wrong host/path.
+- **Exit `2` with `401` or `403`:** the server key is revoked/expired, is not a server key, or lacks `mcp:connect`.
+- **Exit `2` with host-bound key mismatch:** passing `--url` or `AUTOMATOS_URL` targeting a different origin than the
+  active profile refuses to forward the profile's stored key. Pass `AUTOMATOS_API_KEY` or log into a profile for that
+  origin.
+- **Exit `2` on POSIX config permissions:** run `chmod 600 ~/.config/automatos/config.toml` (and `chmod 700` on its
+  directory).
+- **Exit `2` on `--wait` without `approvals:read`:** `--wait` checks `tools/list` for `get_approval` *before* running
+  the mutation so you never fire a side effect you cannot wait on. Grant `approvals:read` to the server key or omit
+  `--wait`.
+- **Exit `8` (truncated output):** the server caps tool output at `40,000` characters. Narrow your query/page filters,
+  or re-run with `--raw` if you explicitly want the truncated text.
+- **`automatos chat` exits `1` or `7` while a turn may still be running:** `chat` never auto-polls or silently re-runs.
+  Re-run with the printed `--idempotency-key` and the **exact same arguments** (do not add `--chat-id`) to safely fetch
+  the cached reply without double-running the turn.
