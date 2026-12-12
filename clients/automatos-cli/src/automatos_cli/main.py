@@ -1,0 +1,82 @@
+"""Root Click CLI entry point and canonical error/exit-code boundary (PRD-302 §5.2, §5.5)."""
+from __future__ import annotations
+
+import os
+import sys
+from typing import Optional
+
+import click
+
+from automatos_cli import __version__
+from automatos_cli.commands.actions import actions_group, call_cmd, find_cmd
+from automatos_cli.commands.auth import auth_group, profile_group
+from automatos_cli.commands.options import common_options
+from automatos_cli.config import ENV_API_KEY, redact_secret
+from automatos_cli.context import AppContext
+from automatos_cli.errors import CliError
+from automatos_cli.exit_codes import ExitCode
+from automatos_cli.output import emit_error, resolve_output_mode
+
+
+def _active_secret(ctx_obj: AppContext) -> Optional[str]:
+    if ctx_obj.active_secret:
+        return ctx_obj.active_secret
+    environ = ctx_obj.env if ctx_obj.env is not None else os.environ
+    return (environ.get(ENV_API_KEY) or "").strip() or None
+
+
+def _handle_cli_exception(exc: Exception, ctx_obj: AppContext) -> int:
+    secret = _active_secret(ctx_obj)
+    mode = ctx_obj.output_mode
+    if isinstance(exc, click.UsageError):
+        err = CliError(exc.format_message(), exit_code=ExitCode.AUTH_OR_USAGE, code="usage_error")
+    elif isinstance(exc, click.ClickException):
+        err = CliError(exc.format_message(), exit_code=ExitCode.ACTION_ERROR, code="cli_error")
+    elif isinstance(exc, CliError):
+        err = exc
+    else:
+        msg = redact_secret(f"Unexpected error: {exc}", secret)
+        err = CliError(msg, exit_code=ExitCode.ACTION_ERROR, code="internal_error")
+    emit_error(err, mode, secret=secret)
+    return int(err.exit_code)
+
+
+class AutomatosGroup(click.Group):
+    """Click group that maps CLI errors, usage errors, and SIGINT to PRD-302 exit codes."""
+
+    def main(self, *args: object, standalone_mode: bool = True, **kwargs: object) -> object:
+        if not standalone_mode:
+            return super().main(*args, standalone_mode=False, **kwargs)
+        existing = kwargs.get("obj")
+        ctx_obj = existing if isinstance(existing, AppContext) else AppContext(output_mode=resolve_output_mode())
+        kwargs["obj"] = ctx_obj
+        try:
+            return super().main(*args, standalone_mode=False, **kwargs)
+        except SystemExit:
+            raise
+        except (KeyboardInterrupt, click.Abort):
+            sys.stderr.write("Interrupted.\n")
+            sys.exit(int(ExitCode.INTERRUPTED))
+        except Exception as exc:  # noqa: BLE001 — canonical exit code & secret redaction boundary
+            sys.exit(_handle_cli_exception(exc, ctx_obj))
+
+
+@click.group(
+    cls=AutomatosGroup,
+    context_settings={"help_option_names": ["-h", "--help"]},
+    help="Automatos CLI — drive a workspace from the command line alongside MCP.",
+)
+@click.version_option(__version__, "-V", "--version", prog_name="automatos")
+@common_options
+def cli() -> None:
+    pass
+
+
+cli.add_command(auth_group, name="auth")
+cli.add_command(profile_group, name="profile")
+cli.add_command(find_cmd, name="find")
+cli.add_command(actions_group, name="actions")
+cli.add_command(call_cmd, name="call")
+
+
+__all__ = ["cli"]
