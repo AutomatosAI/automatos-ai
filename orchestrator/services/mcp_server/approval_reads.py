@@ -134,13 +134,13 @@ def _approvals(db: Any, caller: Any) -> Any:
 def _listed(db: Any, caller: Any, status: str, limit: int, mine: bool) -> List[Dict[str, Any]]:
     from core.models.approval_grants import ApprovalGrant
     from modules.tools.execution.key_asks import ASKED_BY
-    from services.mcp_server.approval_views import with_status
+    from services.mcp_server.approval_views import fit_list_budget, with_status
 
     query = with_status(_approvals(db, caller), status, datetime.now(timezone.utc))
     if mine:
         query = query.filter(ApprovalGrant.details[ASKED_BY]["key"].astext == caller.principal)
     grants = query.order_by(ApprovalGrant.requested_at.desc(), ApprovalGrant.id.desc()).limit(limit).all()
-    return _as_the_key_reads_them(db, caller, grants)
+    return fit_list_budget(_as_the_key_reads_them(db, caller, grants))
 
 
 def _one(db: Any, caller: Any, approval_id: int) -> Optional[Dict[str, Any]]:
