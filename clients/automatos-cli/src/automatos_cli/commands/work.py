@@ -114,7 +114,7 @@ def playbooks_get(ctx: AppContext, playbook_ref: str) -> None:
 @click.option("--input", "input_spec", default=None, help="JSON object for input_data, @file.json, or '-'.")
 @click.option("--wait", is_flag=True, help="Wait if approval is required.")
 @click.option("--wait-timeout", type=float, default=DEFAULT_WAIT_TIMEOUT, show_default=True)
-@click.option("--wait-interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
+@click.option("--wait-interval", "--interval", "wait_interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
 @click.pass_obj
 def playbooks_run(
     ctx: AppContext,
@@ -166,7 +166,7 @@ def missions_get(ctx: AppContext, mission_id: str, include_cost: bool) -> None:
 @click.option("--tag", "tags", multiple=True, help="Tag to attach (repeatable).")
 @click.option("--wait", is_flag=True, help="Wait if approval is required.")
 @click.option("--wait-timeout", type=float, default=DEFAULT_WAIT_TIMEOUT, show_default=True)
-@click.option("--wait-interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
+@click.option("--wait-interval", "--interval", "wait_interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
 @click.pass_obj
 def missions_create(
     ctx: AppContext,

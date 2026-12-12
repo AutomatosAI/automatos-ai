@@ -202,9 +202,11 @@ class McpClient:
                 if allow_5xx_retry and attempt < MAX_RETRIES:
                     self._sleep(_parse_retry_after(None, attempt))
                     continue
+                raw_detail = "" if isinstance(exc, httpx.LocalProtocolError) else redact_secret(str(exc), self._api_key).strip()
+                detail = raw_detail or type(exc).__name__
+                sep = "" if detail.endswith((".", "!", "?")) else "."
                 note = "" if allow_5xx_retry else " The action may already have run; check before repeating."
-                detail = type(exc).__name__ if isinstance(exc, httpx.LocalProtocolError) else redact_secret(str(exc), self._api_key)
-                raise TransientError(f"Network error contacting {target_url}: {detail}{note}") from exc
+                raise TransientError(f"Network error contacting {target_url}: {detail}{sep}{note}") from exc
             if resp.status_code == 429 and attempt < MAX_RETRIES:
                 self._sleep(_parse_retry_after(resp.headers.get("Retry-After"), attempt))
                 continue

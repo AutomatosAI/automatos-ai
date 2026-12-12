@@ -23,6 +23,15 @@ DEFAULT_WAIT_TIMEOUT = 600.0
 DEFAULT_WAIT_INTERVAL = 3.0
 MAX_POLL_INTERVAL = 10.0
 CHAT_ACTION_TIMEOUT = 120.0
+CHAT_TURN_WAIT_SECONDS = 90.0
+
+
+def warn_if_short_chat_timeout(timeout: Optional[float]) -> None:
+    """Warn when an explicit ``--timeout`` is at or below the server's 90s chat turn wait."""
+    if timeout is not None and timeout <= CHAT_TURN_WAIT_SECONDS:
+        sys.stderr.write(
+            f"Warning: --timeout {timeout:g}s is <= 90s; server chat turns wait up to 90s before returning.\n"
+        )
 
 
 def validate_wait_options(timeout: float, interval: float) -> None:
@@ -119,7 +128,7 @@ def wait_for_approval(
             return view, res.raw_rpc, code, note
         remaining = deadline - clock_fn()
         if remaining <= 0:
-            raise WaitTimeoutError(f"Timed out after {timeout:.0f}s waiting on approval #{approval_id}.")
+            raise WaitTimeoutError(f"Timed out after {timeout:g}s waiting on approval #{approval_id}.")
         sleep_fn(min(delay, remaining))
         delay = min(delay * 1.5, max_delay)
 
@@ -162,6 +171,8 @@ def execute_action_with_wait(
     with ctx.make_client(default_timeout=default_t, min_env_timeout=min_env_t) as client:
         if wait:
             ensure_can_wait(client)
+        if is_chat:
+            warn_if_short_chat_timeout(ctx.timeout)
         res = client.run_action(action, params, allow_truncated=allow_trunc)
         if res.waiting is None:
             return res
@@ -202,6 +213,7 @@ def run_and_emit(
 
 
 __all__ = [
+    "CHAT_ACTION_TIMEOUT",
     "DEFAULT_WAIT_INTERVAL",
     "DEFAULT_WAIT_TIMEOUT",
     "emit_wait_outcome",
@@ -210,4 +222,5 @@ __all__ = [
     "run_and_emit",
     "validate_wait_options",
     "wait_for_approval",
+    "warn_if_short_chat_timeout",
 ]

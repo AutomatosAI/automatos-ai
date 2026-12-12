@@ -118,7 +118,7 @@ def memory_search(ctx: AppContext, query: str, limit: Optional[int]) -> None:
 @click.option("--pinned", is_flag=True, help="Pin the memory.")
 @click.option("--wait", is_flag=True, help="Wait if approval is required.")
 @click.option("--wait-timeout", type=float, default=DEFAULT_WAIT_TIMEOUT, show_default=True)
-@click.option("--wait-interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
+@click.option("--wait-interval", "--interval", "wait_interval", type=float, default=DEFAULT_WAIT_INTERVAL, show_default=True)
 @click.pass_obj
 def memory_store(
     ctx: AppContext,

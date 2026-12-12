@@ -59,6 +59,7 @@ def test_normalize_url_https_and_malformed_url_guards():
         "https://user:pass@api.example.com",
         "https://api.example.com/api/v1/mcp?tools=all",
         "https://api.example.com#frag",
+        "http://[::1",
     ):
         with pytest.raises(ConfigError):
             normalize_mcp_url(bad)
@@ -243,18 +244,140 @@ def test_auth_status_reports_404_and_405_and_real_invocation_without_obj(tmp_pat
 
 
 def test_malformed_api_key_with_control_chars_is_rejected_without_echoing_via_real_transport(tmp_path: Path):
+    from automatos_cli.client import McpClient
+    from automatos_cli.errors import TransientError
+
     runner = CliRunner()
     bad_key = "fakeAAAA\nBBBBtail"
     obj = AppContext(
         output_mode=OutputMode.TABLE,
         config_path=tmp_path / "missing.toml",
         env={ENV_URL: "http://127.0.0.1:9", ENV_API_KEY: bad_key},
-        transport=httpx.HTTPTransport(),  # real h11 header transport, NOT MockTransport!
+        transport=httpx.HTTPTransport(),
     )
     res = runner.invoke(cli, ["auth", "status"], obj=obj)
     assert res.exit_code == int(ExitCode.AUTH_OR_USAGE)
     assert "fakeAAAA" not in res.stdout + res.stderr
     assert "BBBBtail" not in res.stdout + res.stderr
+
+    # Direct McpClient construction also rejects malformed keys; LocalProtocolError is sanitized without raw header bytes.
+    with pytest.raises(ConfigError):
+        McpClient("https://api.example.com", bad_key)
+
+    def raise_local_proto(_req: httpx.Request) -> httpx.Response:
+        raise httpx.LocalProtocolError("Illegal header value b'Bearer fake-secret-aaaaaaaaaa'")
+
+    with McpClient("https://api.example.com", "fake-secret-aaaaaaaaaa", transport=httpx.MockTransport(raise_local_proto)) as c:
+        with pytest.raises(TransientError) as exc_info:
+            c.run_action("platform_create_task", {"title": "x"})
+        msg = str(exc_info.value)
+        assert "LocalProtocolError." in msg
+        assert "may already have run" in msg
+        assert "fake-secret-aaaaaaaaaa" not in msg
+
+
+def test_timeout_rejects_nan_inf_and_unused_corrupt_profile_does_not_break_env_auth(tmp_path: Path):
+    from automatos_cli.config import ENV_TIMEOUT, resolve_timeout
+
+    for bad in ("nan", "inf", "-inf", "0", "-5"):
+        with pytest.raises(ConfigError):
+            resolve_timeout(None, env={ENV_TIMEOUT: bad})
+        with pytest.raises(ConfigError):
+            resolve_timeout(float(bad), env={})
+
+    # Corrupted URL in an unused default profile must not break explicit AUTOMATOS_URL + AUTOMATOS_API_KEY.
+    bad_cfg = tmp_path / "corrupt.toml"
+    save_config(
+        ConfigFile(
+            default_profile="broken",
+            profiles={"broken": Profile("broken", "not a url", "fake-old-aaaaaaaaaaa", True)},
+        ),
+        bad_cfg,
+        env={},
+    )
+    conn = resolve_connection(
+        config_path=bad_cfg,
+        env={ENV_URL: "https://ci.example.com", ENV_API_KEY: "fake-ci-aaaaaaaaaaaa"},
+    )
+    assert conn.url == "https://ci.example.com/api/v1/mcp"
+    assert conn.api_key == "fake-ci-aaaaaaaaaaaa"
+
+
+def test_pure_env_auth_skips_broken_or_0644_config_and_corrupt_unused_ipv6_profile(tmp_path: Path):
+    broken_cfg = tmp_path / "broken.toml"
+    broken_cfg.write_text("not = [valid toml", encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(broken_cfg, 0o644)
+    conn = resolve_connection(
+        config_path=broken_cfg,
+        env={ENV_URL: "https://ci.example.com", ENV_API_KEY: "fake-ci-aaaaaaaaaaaa"},
+    )
+    assert conn.url == "https://ci.example.com/api/v1/mcp"
+    assert conn.api_key == "fake-ci-aaaaaaaaaaaa"
+
+    ipv6_cfg = tmp_path / "ipv6.toml"
+    save_config(
+        ConfigFile(
+            default_profile="bad",
+            profiles={"bad": Profile("bad", "http://[::1", "fake-old-aaaaaaaaaaa")},
+        ),
+        ipv6_cfg,
+        env={},
+    )
+    conn2 = resolve_connection(
+        url_flag="https://ci.example.com",
+        config_path=ipv6_cfg,
+        env={ENV_API_KEY: "fake-ci-aaaaaaaaaaaa"},
+    )
+    assert conn2.url == "https://ci.example.com/api/v1/mcp"
+
+    ctx = AppContext(
+        output_mode=OutputMode.TABLE,
+        config_path=ipv6_cfg,
+        url="http://plain.internal",
+        allow_insecure_http=True,
+        env={ENV_API_KEY: "fake-ci-aaaaaaaaaaaa"},
+    )
+    with ctx.make_client() as client:
+        assert client.url == "http://plain.internal/api/v1/mcp"
+
+
+def test_empty_read_timeout_message_and_recursive_error_extra_redaction(capsys):
+    from automatos_cli.client import McpClient
+    from automatos_cli.errors import ActionError, TransientError
+    from automatos_cli.output import emit_error
+
+    def raise_empty_timeout(_req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("")
+
+    with McpClient("https://api.example.com", "fake-secret-aaaaaaaaaa", transport=httpx.MockTransport(raise_empty_timeout)) as c:
+        with pytest.raises(TransientError) as exc_info:
+            c.run_action("platform_create_task", {"title": "x"})
+        msg = str(exc_info.value)
+        assert "ReadTimeout." in msg
+        assert ": ." not in msg
+
+    class _LeakObj:
+        def __str__(self) -> str:
+            return "obj=fake-secret-aaaaaaaaaa"
+
+    err = ActionError(
+        "failed",
+        extra={
+            "error": "hijack",
+            "code": "hijack",
+            "exit_code": 0,
+            "nested": {"k_fake-secret-aaaaaaaaaa": ["fake-secret-aaaaaaaaaa", _LeakObj()]},
+        },
+    )
+    emit_error(err, OutputMode.JSON, secret="fake-secret-aaaaaaaaaa")
+    captured = capsys.readouterr()
+    assert "fake-secret-aaaaaaaaaa" not in captured.out + captured.err
+    parsed = json.loads(captured.out)
+    assert parsed["error"] == "failed"
+    assert parsed["code"] == "action_error"
+    assert parsed["exit_code"] == int(ExitCode.ACTION_ERROR)
+    assert parsed["nested"] == {"k_[REDACTED]": ["[REDACTED]", "obj=[REDACTED]"]}
 
 
 def test_mask_key_and_redact_secret():
