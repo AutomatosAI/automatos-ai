@@ -144,6 +144,7 @@ class Config:
     POSTGRES_HOST: str = os.getenv("POSTGRES_HOST")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT")
     DATABASE_URL: str = os.getenv("DATABASE_URL")  # If set, overrides individual params
+    ALEMBIC_LOCK_TIMEOUT_MS: str = os.getenv("ALEMBIC_LOCK_TIMEOUT_MS", "10000")
     # PRD-278 W3: TLS on every connection to this database (core/database/tls.py). libpq's
     # sslmode, and the CA file verify-ca or verify-full checks against. Unset: as before.
     DATABASE_SSLMODE: str = os.getenv("DATABASE_SSLMODE")
