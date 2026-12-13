@@ -1,9 +1,9 @@
 # PRD-303: End users in rooms — a product's people and its agents in one chat
 
-**Status:** Draft for review, 13 Dec 2026. Nothing is built. The owner answered D1 to D4 on 13 Dec 2026, each as recommended (§8); D5 to D10 carry recommendations that stand unless changed in review. The build starts only on the owner's word.
+**Status:** Draft for review, 13 Dec 2026. Nothing is built. The owner answered D1 to D4 on 13 Dec 2026, each as recommended (§8); D5 to D10 carry recommendations that stand unless changed in review. Built in pull request #1942 on the owner's word (13 Dec 2026); four points were settled in the build and are marked **[B]** below.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ e143e3b95`, read on 13 Dec 2026. 303 is the next free number: 302 is on `main`, and no open pull request, remote branch or worktree holds 303.
-**Labels:** **[T]** read in code at `e143e3b95`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
+**Labels:** **[T]** read in code at `e143e3b95`; **[I]** intended, to be confirmed during build; **[B]** settled in the build (pull request #1942); **[?]** open for decision.
 **Relates to:** `PRD-274` (Automatos for products: server keys, end users, consent, lean turns, app context), `PRD-289` (rooms), `PRD-299` (the server-key-only gate).
 **Type:** Extension. Rooms, end users, lean turns and the end-user erase all exist. This joins them.
 
@@ -94,6 +94,7 @@ A member becomes one of three: a person, an agent, or an end user.
 
 - It lives on the membership row and nowhere else, and goes when the membership goes.
 - It is at most 40 characters of letters, digits, spaces, `.`, `'` and `-` **[I]**. It is placed in a prompt beside other members' words, so it may not hold a line break or a bracket.
+- **[B]** It holds at least one letter or digit and no invisible character, and two members of one room may not hold the same name (compared without case): a member must not be able to pose as another in front of the agent or the group.
 - It is personal data. The product's consent wording has to cover it.
 
 ### 5.3 The routes
@@ -116,12 +117,15 @@ A new family, for server keys only (`server_key_only`, PRD-299's gate), each wit
 
 The access rule goes in `services/rooms/access.py`, beside the one for people, so that one place still decides who may open a chat.
 
+**[B] The boundary is the workspace**, as it already is for end users under PRD-274: every server key of a workspace that holds the scopes reaches that workspace's product rooms and end users. A product that must be kept apart from another has its own workspace.
+
 ### 5.4 A message and its mentions
 
 - A message gains a third author, the end user (a nullable reference to `end_users.id`, set null when that row goes) **[I]**. `ONE_AUTHOR` becomes one of three.
 - The body is today's: text parts or content, mentions, `replyTo`, with today's limits (20,000 characters, 20 parts, 50 mentions). It adds `endUserId` and, optionally, `appContext` (§5.5).
 - A mention is still data beside the text. Its types become `agent`, `user` and `end_user`. From a key, an agent is named by its public id and an end user by their end-user id. A mention of anyone who is not an active member of the room is refused, as today.
 - What the routes answer names an end-user author or member as `{type: "end_user", id: <end-user id>, name: <display name>}`. An internal number never leaves core for an end user.
+- **[B]** What a product receives is what its end users may see: a message's text parts (and the "removed" line), an agent by its public id, and a `source` cut down to its origin. An agent's reasoning, receipts and tool output do not leave core on these routes, in a page or in the stream.
 
 ### 5.5 A turn an end user starts, and its app context
 
@@ -129,7 +133,7 @@ A message that mentions agents starts one turn for each, in order, one at a time
 
 - **The mark names the asker as a person or as an end user, never both.** `RoomTurn.asker_id` is a `users.id` today. Every reader of the mark is listed and re-read in the build. A reader that assumed a person and finds none refuses: it never falls back to the workspace's default user.
 - **Reads follow the room.** Unchanged. The turn reads no one's private memory: not the asker's memories from their one-to-one turns, not another member's. It reads no other conversation and writes no memory.
-- **Actions follow the asker, and an end user has no authority in the workspace.** The agent is lean, so it has only the actions it was granted. Nothing in the turn waits for a person, because no person of the workspace is there to answer a card: an action that would need approval is refused, as it is for a room's later run today. No admin, owner or super-admin authority applies.
+- **Actions follow the asker, and an end user has no authority in the workspace.** **[B]** The turn runs only actions marked as reads, whatever the lean agent was granted, exactly as an agent's post does (§5.6): no message in a room can change anything in the workspace. Nothing in the turn waits for a person, because no person of the workspace is there to answer a card. No admin, owner or super-admin authority applies. The turn's input names the asker as a member of the app, never as a person of the workspace.
 - **The model** follows the rule for a key's turn: the agent's own, or one on both the key's list and the agent's.
 - **Limits.** The key's requests and tokens a minute apply to the post and to the turns it starts.
 
@@ -158,7 +162,7 @@ One rule is the product's to keep, because core cannot check it: **an agent in a
 5. Delete a room that holds only theirs: no other end user was ever a member and no other end user wrote in it.
 6. Where the install keeps fields, clear the field of each room they wrote in, as `field_erasure.py` does for a person.
 
-The erase's answer adds how many rooms they left and how many messages lost their words. A step that fails keeps the record and its erase mark, so the next call finishes it, as today.
+The erase's answer adds how many rooms they left and how many messages lost their words. A step that fails keeps the record and its erase mark, so the next call finishes it, as today. A post or a reply that is in flight when the erase starts is not saved. **[B]** Once an erase has finished, a second call answers not found, as it does today: the rooms step itself changes nothing when run again.
 
 Two things stay, as they do for a person today. A reply an agent wrote that repeats their words is the agent's message and stays. Another member's message that quotes them stays. The product's consent wording should say that what a person writes in a group is read by the group.
 
@@ -215,7 +219,7 @@ Each story is done when its tests pass in CI. Each is behind `ROOMS_ENABLED` and
 - [ ] A key with `rooms:read` reads a page of messages for a member. For a non-member it is told the room does not exist
 - [ ] A key with `rooms:post` saves a message as an end user's. The message carries its author and its checked mentions
 - [ ] A mention of an agent member starts that agent's turn, streamed as a person's post is. One turn runs at a time
-- [ ] The turn runs with no person's authority: an action that needs approval is refused, and no admin gate passes
+- [ ] The turn runs with no person's authority and reads only: an action that writes is refused in words, whether or not it needs approval, and no admin gate passes
 - [ ] The turn reads no private memory of the asker or of any member, and writes none (a test puts a memory in the asker's one-to-one namespace and shows the room turn does not read it)
 - [ ] Every reader of the room's mark is covered by a test with an end-user asker
 
@@ -235,7 +239,7 @@ Each story is done when its tests pass in CI. Each is behind `ROOMS_ENABLED` and
 - [ ] Erasing an end user removes the words of every message they wrote in a room and leaves the "removed" line
 - [ ] Mentions of them are gone. Their memberships and display name are gone. A room that held only theirs is gone
 - [ ] Where fields are kept, the fields of the rooms they wrote in are cleared
-- [ ] A second erase changes nothing and answers the same
+- [ ] Running the rooms step again changes nothing. A second erase of a person already erased answers not found, as today
 - [ ] An erase that fails part-way is finished by the next call
 
 ## 8. Decisions
