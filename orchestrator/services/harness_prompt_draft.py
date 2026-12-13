@@ -35,10 +35,16 @@ DRAFT_TIMEOUT_SECONDS = 180
 FAILING_CASES_SENT = 10
 NO_PLACEHOLDERS = "none"
 DRAFT_START, DRAFT_END = "<draft>", "</draft>"
+SIM_START, SIM_END = "<sim>", "</sim>"
 # The answer shape the reader needs: code, after the stored text, so an edit of the prompt cannot break it.
 ANSWER_FORMAT = (
     "Answer with the whole new text of the prompt between a line that reads <draft> and a line that reads "
     "</draft>, and nothing else between them."
+)
+SIM_ANSWER_FORMAT = (
+    "When a Self-Improvement Memory (SIM) ledger is provided, include a compact JSON object between <sim> and </sim> "
+    "with keys problem_id (or null), problem_name, what, and predicted (list of failing case names), followed by the "
+    "full prompt between <draft> and </draft>."
 )
 USER_TEMPLATE = (
     "Prompt: {prompt_name}\n"
@@ -50,19 +56,28 @@ USER_TEMPLATE = (
 
 
 def case_values(prompt_name: str, used_by: str, live_text: str, placeholders: Sequence[str],
-                failing: Sequence[FailingCase]) -> Dict[str, str]:
+                failing: Sequence[FailingCase], *, sim_json: Optional[str] = None) -> Dict[str, str]:
     """The five values a draft is written from, as text: the input of a ``harness-prompt-draft`` case."""
     shown = [{"name": case.name, "input": dict(case.input), "why": case.why} for case in failing[:FAILING_CASES_SENT]]
     names = ", ".join("{" + name + "}" for name in sorted(placeholders)) or NO_PLACEHOLDERS
-    return {"prompt_name": prompt_name, "used_by": used_by, "placeholders": names, "live_text": live_text,
-            "failing_cases": json.dumps(shown, ensure_ascii=False)}
+    values = {"prompt_name": prompt_name, "used_by": used_by, "placeholders": names, "live_text": live_text,
+              "failing_cases": json.dumps(shown, ensure_ascii=False)}
+    if sim_json is not None:
+        values["sim_json"] = sim_json
+    return values
 
 
 def draft_messages(text: str, values: Mapping[str, str]) -> Tuple[Mapping[str, str], ...]:
-    """The call: ``text`` (the stored prompt) and the answer shape, then the five values."""
+    """The call: ``text`` (the stored prompt) and the answer shape, then the five values (plus optional SIM)."""
     from core.services.prompt_renderers.call import system_user
 
-    return system_user(f"{text.rstrip()}\n\n{ANSWER_FORMAT}", USER_TEMPLATE.format(**values))
+    system_text = f"{text.rstrip()}\n\n{ANSWER_FORMAT}"
+    user_text = USER_TEMPLATE.format(**values)
+    sim_json = values.get("sim_json")
+    if sim_json:
+        system_text = f"{system_text}\n\n{SIM_ANSWER_FORMAT}"
+        user_text = f"{user_text}\n\nSelf-Improvement Memory (SIM):\n{sim_json}"
+    return system_user(system_text, user_text)
 
 
 def read_draft(answer: str) -> Optional[str]:
@@ -72,6 +87,19 @@ def read_draft(answer: str) -> Optional[str]:
         return None
     draft = answer[start + len(DRAFT_START):end].strip("\n")
     return draft if draft.strip() else None
+
+
+def read_sim_proposal(answer: str) -> Optional[Dict[str, Any]]:
+    """Parse optional ``<sim>{...}</sim>`` JSON proposal block; None when absent or malformed."""
+    start, end = answer.find(SIM_START), answer.find(SIM_END, max(0, answer.find(SIM_START)))
+    if start < 0 or end <= start:
+        return None
+    raw = answer[start + len(SIM_START):end].strip()
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def _manager(service: str, provider: Optional[str], model: Optional[str], workspace_id: str) -> Any:
