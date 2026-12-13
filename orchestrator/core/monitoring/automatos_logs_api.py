@@ -192,7 +192,7 @@ def create_logs_router() -> APIRouter:
             "results": results,
             "stats": {
                 "entries_returned": len(results),
-                "loki_status": loki_response.get("status", "unknown"),
+                "loki_status": loki_response.get("status", "unknown") if isinstance(loki_response, dict) else "unknown",
             },
         }
 

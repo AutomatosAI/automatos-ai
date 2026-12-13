@@ -100,6 +100,40 @@ def test_vector_field_query_applies_workspace_id_filter_and_telemetry():
     qfilter_legacy = captured_filters[1][0]
     assert {cond.key: cond.match.value for cond in qfilter_legacy.must} == {"field_id": "field-123"}
 
+    # get_patterns, measure_stability, and archive_into_workspace respect workspace_id isolation.
+    scroll_filters = []
+    stamped_calls = []
+
+    class _StubQdrantClient:
+        async def scroll(self, collection_name, scroll_filter, limit):
+            scroll_filters.append(scroll_filter)
+            return (
+                [
+                    NS(id="p-own", payload={"workspace_id": "ws-tenant-a", "key": "k1", "value": "v1", "agent_id": 1, "strength": 1.0, "access_count": 0, "created_at": "2026-12-13T00:00:00+00:00", "last_accessed": "2026-12-13T00:00:00+00:00"}),
+                    NS(id="p-null", payload={"workspace_id": None, "key": "k2", "value": "v2", "agent_id": 1, "strength": 1.0, "access_count": 0, "created_at": "2026-12-13T00:00:00+00:00", "last_accessed": "2026-12-13T00:00:00+00:00"}),
+                    NS(id="p-other", payload={"workspace_id": "ws-tenant-b", "key": "k3", "value": "v3", "agent_id": 1, "strength": 1.0, "access_count": 0, "created_at": "2026-12-13T00:00:00+00:00", "last_accessed": "2026-12-13T00:00:00+00:00"}),
+                ],
+                None,
+            )
+
+        async def set_payload(self, collection_name, payload, points):
+            stamped_calls.append((payload, list(points)))
+
+    vf_iso = VectorFieldSharedContext.__new__(VectorFieldSharedContext)
+    vf_iso._client = _StubQdrantClient()
+    vf_iso._archival_threshold = 0.2
+    vf_iso._scoring_params = lambda: NS(half_life_hours=24.0, access_boost=0.1, floor=0.05)  # type: ignore[assignment]
+    vf_iso._compute_decayed_strength = lambda s, *_a: s  # type: ignore[assignment]
+
+    asyncio.run(vf_iso.get_patterns("field-123", workspace_id="ws-tenant-a"))
+    asyncio.run(vf_iso.measure_stability("field-123", workspace_id="ws-tenant-a"))
+    assert {c.key: c.match.value for c in scroll_filters[0].must} == {"field_id": "field-123", "workspace_id": "ws-tenant-a"}
+    assert {c.key: c.match.value for c in scroll_filters[1].must} == {"field_id": "field-123", "workspace_id": "ws-tenant-a"}
+
+    asyncio.run(vf_iso.archive_into_workspace("field-123", "ws-tenant-a"))
+    assert len(stamped_calls) == 1
+    assert stamped_calls[0][1] == ["p-own", "p-null"]  # never overwrites ws-tenant-b!
+
 
 def test_redis_shared_context_query_filters_by_workspace_id(monkeypatch):
     payloads = [
@@ -184,11 +218,19 @@ def test_worker_http_fails_closed_by_default_and_on_hosted_editions(monkeypatch,
         ):
             monkeypatch.delenv("AUTH_EDITION", raising=False)
             monkeypatch.delenv("ENVIRONMENT", raising=False)
+            monkeypatch.delenv("RAILWAY_ENVIRONMENT", raising=False)
             if auth_ed is not None:
                 monkeypatch.setenv("AUTH_EDITION", auth_ed)
             if env_name is not None:
                 monkeypatch.setenv("ENVIRONMENT", env_name)
             assert client.get(f"/workspaces/{ws}/files").status_code == expected_status
+
+        # RAILWAY_ENVIRONMENT always forces fail-closed even with local/development.
+        monkeypatch.setenv("AUTH_EDITION", "local")
+        monkeypatch.setenv("ENVIRONMENT", "development")
+        monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+        assert client.get(f"/workspaces/{ws}/files").status_code == 401
+        monkeypatch.delenv("RAILWAY_ENVIRONMENT", raising=False)
 
     # Rebuild app with whitespace-only token to prove worker_internal_token() strips it and fails closed.
     monkeypatch.setenv("AUTH_EDITION", "saas")
@@ -227,3 +269,11 @@ def test_logs_api_escapes_logql_and_blocks_label_path_traversal():
 
         assert client.get("/api/logs/query", params={"direction": "sideways"}).status_code == 422
         assert client.get("/api/logs/query", params={"start": "1h&query={foo=~'.*'}"}).status_code == 422
+
+    # Non-stream matrix responses return [] cleanly and non-HTTP schemes are rejected.
+    assert automatos_logs_api._parse_loki_streams({"data": {"resultType": "matrix", "result": [{"values": [[1.5, "2"]]}]}}) == []
+    from urllib.request import Request as _Req
+    import pytest as _pytest
+
+    with _pytest.raises(ValueError, match="Unsupported Loki URL scheme"):
+        automatos_logs_api._read_loki_url(_Req("file:///etc/passwd"), timeout=1)
