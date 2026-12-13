@@ -38,6 +38,87 @@ GRANTED = "granted"
 DISABLED = "disabled"
 ALREADY_HELD = "already_held"
 DAILY_CAP_REACHED = "daily_cap_reached"
+DISPOSABLE_DOMAIN = "disposable_domain"
+VELOCITY_LIMITED = "velocity_limited"
+
+# PRD-304 Wave 1: warn ops once today's trial credit pool reaches 75% utilization.
+TRIAL_POOL_WARN_RATIO = 0.75
+DEFAULT_MAX_GRANTS_PER_DOMAIN_PER_DAY = 5
+
+DISPOSABLE_EMAIL_DOMAINS: frozenset[str] = frozenset({
+    "10minutemail.com",
+    "dispostable.com",
+    "getnada.com",
+    "guerrillamail.com",
+    "guerrillamailblock.com",
+    "maildrop.cc",
+    "mailinator.com",
+    "sharklasers.com",
+    "temp-mail.org",
+    "tempmail.com",
+    "throwaway.email",
+    "trashmail.com",
+    "yopmail.com",
+})
+
+# Major consumer webmail domains are excluded from per-domain daily burst caps
+# so organic signups on Gmail/Outlook/iCloud are never throttled by unrelated users.
+PUBLIC_EMAIL_DOMAINS: frozenset[str] = frozenset({
+    "fastmail.com",
+    "gmail.com",
+    "googlemail.com",
+    "hotmail.com",
+    "icloud.com",
+    "live.com",
+    "me.com",
+    "outlook.com",
+    "proton.me",
+    "protonmail.com",
+    "yahoo.com",
+})
+
+
+def email_domain(email: Optional[str]) -> Optional[str]:
+    """Return the lowercased email domain, or None when ``email`` is absent/invalid."""
+    if not isinstance(email, str) or "@" not in email:
+        return None
+    domain = email.rsplit("@", 1)[1].strip().lower()
+    return domain or None
+
+
+def is_disposable_email_domain(email: Optional[str]) -> bool:
+    """True when ``email`` belongs to a known throwaway/disposable email provider."""
+    domain = email_domain(email)
+    return bool(domain and domain in DISPOSABLE_EMAIL_DOMAINS)
+
+
+def _owner_email(db: Any, owner_id: Any) -> Optional[str]:
+    """Best-effort lookup of ``users.email`` for velocity / disposable-domain checks."""
+    if owner_id is None:
+        return None
+    try:
+        row = db.execute(text("SELECT email FROM users WHERE id = :oid LIMIT 1"), {"oid": owner_id}).fetchone()
+        return str(row[0]) if row and row[0] else None
+    except Exception:  # noqa: BLE001 — lightweight test doubles may not back users table
+        return None
+
+
+def domain_trial_grants_today(db: Any, domain: str) -> int:
+    """Count today's UTC trial grants issued to owners sharing ``domain``."""
+    try:
+        row = db.execute(
+            text(
+                "SELECT COUNT(*) FROM credit_ledger cl "
+                "JOIN users u ON cl.source_ref = u.id::text "
+                "WHERE cl.source_type = :src "
+                "  AND cl.created_at >= date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc' "
+                "  AND LOWER(SPLIT_PART(u.email, '@', 2)) = :domain"
+            ),
+            {"src": SOURCE_TRIAL_GRANT, "domain": domain.lower()},
+        ).fetchone()
+        return max(0, int(row[0] or 0)) if row else 0
+    except Exception:  # noqa: BLE001 — never fail-crash trial evaluation on stub DBs
+        return 0
 
 
 def owner_ref(workspace_id: Any, owner_id: Any) -> str:
@@ -55,18 +136,48 @@ def trial_spent_today(db: Any) -> int:
     return max(0, int(row[0] or 0)) if row else 0
 
 
-def decide_trial_grant(*, enabled: bool, already_held: bool, spent_today: int, daily_cap: int) -> str:
-    """Pure: ``granted``, or why not (``disabled`` | ``already_held`` | ``daily_cap_reached``)."""
+def decide_trial_grant(
+    *,
+    enabled: bool,
+    already_held: bool,
+    spent_today: int,
+    daily_cap: int,
+    disposable_domain: bool = False,
+    velocity_limited: bool = False,
+) -> str:
+    """Pure: ``granted``, or why not (``disabled`` | ``already_held`` | ``disposable_domain`` |
+    ``velocity_limited`` | ``daily_cap_reached``)."""
     if not enabled:
         return DISABLED
     if already_held:
         return ALREADY_HELD
+    if disposable_domain:
+        return DISPOSABLE_DOMAIN
+    if velocity_limited:
+        return VELOCITY_LIMITED
     if spent_today >= daily_cap:
         return DAILY_CAP_REACHED
     return GRANTED
 
 
-def grant_trial(db: Any, workspace_id: Any, *, owner_id: Any) -> Optional[int]:
+def _check_domain_velocity(db: Any, domain: Optional[str]) -> bool:
+    """True when a non-public custom domain has reached its daily trial grant burst ceiling."""
+    if not domain or domain in PUBLIC_EMAIL_DOMAINS:
+        return False
+    return domain_trial_grants_today(db, domain) >= DEFAULT_MAX_GRANTS_PER_DOMAIN_PER_DAY
+
+
+def _maybe_warn_pool_utilization(spent_today: int, daily_cap: int) -> None:
+    """Emit an operational warning once daily trial pool utilization crosses 75%."""
+    if daily_cap > 0 and spent_today >= daily_cap * TRIAL_POOL_WARN_RATIO:
+        pct = min(100, int((spent_today / daily_cap) * 100))
+        logger.warning(
+            "Trial daily credit pool utilization high: %d%% (%d/%d credits spent today)",
+            pct, spent_today, daily_cap,
+        )
+
+
+def grant_trial(db: Any, workspace_id: Any, *, owner_id: Any, email: Optional[str] = None) -> Optional[int]:
     """Grant the one-time trial to a freshly provisioned workspace.
 
     Returns the credits granted (the caller commits), or None when skipped,
@@ -80,9 +191,20 @@ def grant_trial(db: Any, workspace_id: Any, *, owner_id: Any) -> Optional[int]:
         return None
     ref = owner_ref(workspace_id, owner_id)
     spent_today = trial_spent_today(db)
+    _maybe_warn_pool_utilization(spent_today, config.TRIAL_GLOBAL_DAILY_CREDITS)
+
+    owner_email = email if email is not None else _owner_email(db, owner_id)
+    domain = email_domain(owner_email)
+    disposable = bool(domain and domain in DISPOSABLE_EMAIL_DOMAINS)
+    velocity_limited = False if disposable else _check_domain_velocity(db, domain)
+
     decision = decide_trial_grant(
-        enabled=config.TRIAL_ENABLED, already_held=is_recorded(db, SOURCE_TRIAL_GRANT, ref),
-        spent_today=spent_today, daily_cap=config.TRIAL_GLOBAL_DAILY_CREDITS,
+        enabled=config.TRIAL_ENABLED,
+        already_held=is_recorded(db, SOURCE_TRIAL_GRANT, ref),
+        spent_today=spent_today,
+        daily_cap=config.TRIAL_GLOBAL_DAILY_CREDITS,
+        disposable_domain=disposable,
+        velocity_limited=velocity_limited,
     )
     if decision == GRANTED:
         entry = Entry(kind=KIND_GRANT, source_type=SOURCE_TRIAL_GRANT, source_ref=ref,

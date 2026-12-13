@@ -45,6 +45,7 @@ import { usePinnedSuggestionIds } from './mission-suggestion-presence'
 import { SuggestionCard } from './suggestion-card'
 import { ThreadConnectApps, type ThreadConnectAppsProps } from './thread-connect-apps'
 import { ThreadModelKeys, type ThreadModelKeysProps } from './thread-model-keys'
+import { ThreadDeliverables, type ThreadDeliverablesProps } from './thread-deliverables'
 import { ThreadCalibration, type ThreadCalibrationProps } from './thread-calibration'
 import { ThreadReplyChips, type ThreadReplyChipsProps } from './thread-reply-chips'
 import { useKeptStarted, withKept } from './use-suggested-list'
@@ -66,6 +67,8 @@ export interface ThreadCardsProps {
   readonly connectApps?: ThreadConnectAppsProps
   /** PRD-287 D12: the providers the reply asked a key for; none when it asked for none. */
   readonly modelKeys?: ThreadModelKeysProps
+  /** PRD-304 Wave 1: persistent Deliverable cards created in the turn (`deliverable_card@1`). */
+  readonly deliverables?: ThreadDeliverablesProps
 }
 
 function Aligned({ className, children }: { readonly className: string; readonly children: ReactNode }) {
@@ -129,10 +132,20 @@ export function BriefAndSuggestionCards({ brief, suggestionIds, className = ALIG
 
 /** A message's cards, its connect cards, its key cards, its calibration, its follow-up lines, then its reply chips
  * while it is the chat's newest; nothing when it carries none. */
-export function ThreadCards({ brief, suggestionIds, replyChips, followUps, calibration, connectApps, modelKeys }: ThreadCardsProps) {
+export function ThreadCards({
+  brief,
+  suggestionIds,
+  replyChips,
+  followUps,
+  calibration,
+  connectApps,
+  modelKeys,
+  deliverables,
+}: ThreadCardsProps) {
   return (
     <>
       <BriefAndSuggestionCards brief={brief} suggestionIds={suggestionIds} />
+      {deliverables ? <ThreadDeliverables {...deliverables} /> : null}
       {connectApps ? <ThreadConnectApps {...connectApps} /> : null}
       {modelKeys ? <ThreadModelKeys {...modelKeys} /> : null}
       {calibration ? <ThreadCalibration {...calibration} /> : null}

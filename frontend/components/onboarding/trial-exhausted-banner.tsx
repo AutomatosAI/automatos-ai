@@ -43,6 +43,7 @@ export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null 
   if (!paused) return null
 
   const ownKeysPlan = summary?.platform_ai === false
+  const billingOpen = Boolean(summary?.billing_open)
 
   return (
     <div
@@ -57,17 +58,28 @@ export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null 
       <p className="text-sm text-foreground/80 leading-snug">
         {ownKeysPlan ? OWN_KEYS_PLAN_BODY : PAUSED_BODY}
       </p>
-      {summary?.billing_open && (
-        <Link
-          href={TOP_UP_HREF}
-          data-testid="trial-exhausted-top-up"
-          className="inline-flex items-center rounded-md border border-warning/40 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-warning/10 transition-colors"
-        >
-          Top up
-        </Link>
+      {billingOpen ? (
+        <>
+          <Link
+            href={TOP_UP_HREF}
+            data-testid="trial-exhausted-top-up"
+            className="inline-flex items-center rounded-md bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+          >
+            Upgrade to Pro
+          </Link>
+          <details data-testid="trial-exhausted-byok-disclosure" className="pt-1">
+            <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+              Or bring your own API key
+            </summary>
+            <div className="pt-2">
+              <PowerUpCard embedded />
+            </div>
+          </details>
+        </>
+      ) : (
+        /* The credentials card is the way out when paid plans are not open; works with no model call. */
+        <PowerUpCard embedded />
       )}
-      {/* The credentials card is the way out; it works with no model call. */}
-      <PowerUpCard embedded />
     </div>
   )
 }

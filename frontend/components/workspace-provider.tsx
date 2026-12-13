@@ -91,6 +91,8 @@ interface WorkspaceContextType {
     isLoading: boolean
     error: Error | null
     refreshWorkspace: () => Promise<void>
+    /** PRD-304 Wave 1: switch active workspace, persist to localStorage, and invalidate caches. */
+    switchWorkspace?: (workspaceId: string) => Promise<void>
     /**
      * PRD-195 (G5): false when the caller's workspace role is 'viewer' —
      * write affordances (create/edit/delete buttons) should render disabled
@@ -290,12 +292,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         await fetchWorkspace()
     }
 
+    const switchWorkspace = async (workspaceId: string) => {
+        if (!workspaceId || workspaceId === workspace?.id) return
+        try {
+            localStorage.setItem('last_active_workspace', workspaceId)
+        } catch {
+            // Ignore blocked storage environments.
+        }
+        await fetchWorkspace()
+        await queryClient.invalidateQueries()
+    }
+
     return (
         <WorkspaceContext.Provider value={{
             workspace,
             isLoading,
             error,
             refreshWorkspace,
+            switchWorkspace,
             // Fail-open while loading (workspace === null) so solo/local users
             // never see a flash of disabled chrome; the backend gates are the
             // enforcement — this flag is UI honesty for real viewers (G5).

@@ -1,0 +1,161 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import { Check, ChevronsUpDown } from 'lucide-react'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
+import { apiClient } from '@/lib/api-client'
+
+export interface ListedWorkspace {
+  readonly id: string
+  readonly name: string
+  readonly role: string
+  readonly is_personal?: boolean
+  readonly current?: boolean
+}
+
+export interface WorkspaceSwitcherProps {
+  readonly workspaceName: string
+  readonly workspaceMark: string
+  readonly collapsed: boolean
+}
+
+/** Static `.sh-ws-card` identity pill (rendered when solo or outside WorkspaceProvider). */
+function StaticWorkspaceCard({ workspaceName, workspaceMark, collapsed }: WorkspaceSwitcherProps) {
+  return (
+    <div className="sh-ws-card" role="group" aria-label="Current workspace">
+      <span className="sh-mk">{workspaceMark}</span>
+      {!collapsed && (
+        <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+          <div className="sh-nm">{workspaceName}</div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function useAvailableWorkspaces(activeId: string | undefined): readonly ListedWorkspace[] {
+  const [items, setItems] = useState<readonly ListedWorkspace[]>([])
+
+  useEffect(() => {
+    if (!activeId) return
+    let cancelled = false
+    apiClient
+      .request<{ workspaces?: ListedWorkspace[] }>('/api/workspaces')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.workspaces)) setItems(res.workspaces)
+      })
+      .catch(() => {
+        // Keep the static workspace card when the list cannot be fetched.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeId])
+
+  return items
+}
+
+interface WorkspaceDropdownListProps {
+  readonly items: readonly ListedWorkspace[]
+  readonly activeId: string
+  readonly onSelect: (ws: ListedWorkspace) => void
+}
+
+function WorkspaceDropdownList({ items, activeId, onSelect }: WorkspaceDropdownListProps) {
+  return (
+    <div
+      role="listbox"
+      aria-label="Available workspaces"
+      data-testid="workspace-switcher-list"
+      className="absolute left-2 right-2 top-full z-50 mt-1 rounded-md border border-border bg-popover p-1 shadow-md"
+    >
+      {items.map((ws) => {
+        const isCurrent = ws.id === activeId
+        return (
+          <button
+            key={ws.id}
+            type="button"
+            role="option"
+            aria-selected={isCurrent}
+            data-testid={`workspace-option-${ws.id}`}
+            onClick={() => onSelect(ws)}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
+          >
+            <span className="min-w-0 flex-1 truncate font-medium text-foreground">{ws.name}</span>
+            <span className="shrink-0 text-[10px] uppercase text-muted-foreground">{ws.role}</span>
+            {isCurrent && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * PRD-304 Wave 1 — compact StudioSidebar workspace switcher.
+ *
+ * Keeps the static `.sh-ws-card` when the user belongs to a single workspace (or
+ * outside WorkspaceProvider). When `GET /api/workspaces` returns 2+ workspaces,
+ * opens an accessible switcher that updates `localStorage.last_active_workspace`,
+ * invalidates React Query caches, and refreshes the active workspace context.
+ */
+export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: WorkspaceSwitcherProps) {
+  const ctx = useWorkspaceOptional()
+  const activeId = ctx?.workspace?.id
+  const items = useAvailableWorkspaces(activeId)
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [open])
+
+  if (!activeId || items.length < 2) {
+    return <StaticWorkspaceCard workspaceName={workspaceName} workspaceMark={workspaceMark} collapsed={collapsed} />
+  }
+
+  const handleSelect = (next: ListedWorkspace) => {
+    setOpen(false)
+    if (next.id === activeId) return
+    if (ctx?.switchWorkspace) {
+      void ctx.switchWorkspace(next.id)
+      return
+    }
+    try {
+      localStorage.setItem('last_active_workspace', next.id)
+    } catch {
+      // Ignore blocked storage environments.
+    }
+    void ctx?.refreshWorkspace()
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        className="sh-ws-card w-full cursor-pointer"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Switch workspace (${workspaceName})`}
+        data-testid="workspace-switcher-trigger"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="sh-mk">{workspaceMark}</span>
+        {!collapsed && (
+          <>
+            <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+              <div className="sh-nm">{workspaceName}</div>
+            </div>
+            <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          </>
+        )}
+      </button>
+      {open && <WorkspaceDropdownList items={items} activeId={activeId} onSelect={handleSelect} />}
+    </div>
+  )
+}

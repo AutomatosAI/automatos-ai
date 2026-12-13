@@ -1,0 +1,49 @@
+'use client'
+
+import Link from 'next/link'
+import { Sparkles } from 'lucide-react'
+import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
+import { isWorkPaused, useBillingSummary } from '@/hooks/use-billing-summary'
+import { CREDITS_EXHAUSTED_CODE } from '@/lib/credits'
+import { TOP_UP_HREF } from './trial-exhausted-banner'
+
+/**
+ * PRD-304 Wave 1 — proactive low-balance nudge banner.
+ *
+ * Kept strictly separate from `TrialExhaustedBanner` so the Theme SDK contract
+ * for `cards.TrialExhaustedBanner` (paused/exhausted only) stays unchanged.
+ * Renders only while credits are low and work is NOT paused.
+ */
+export function LowCreditsBanner({ errorCode }: { readonly errorCode?: string | null }) {
+  const { data: summary } = useBillingSummary()
+  const isManager = useIsWorkspaceManager()
+
+  if (!summary?.low) return null
+  if (isWorkPaused(summary) || errorCode === CREDITS_EXHAUSTED_CODE) return null
+
+  return (
+    <div
+      data-testid="low-credits-banner"
+      role="status"
+      className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-xs"
+    >
+      <div className="flex items-center gap-2 text-foreground/90">
+        <Sparkles className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+        <span>
+          {isManager
+            ? 'Credits are running low — top up or upgrade to keep runs uninterrupted.'
+            : 'Credits are running low — ask your workspace admin to top up or upgrade.'}
+        </span>
+      </div>
+      {isManager && summary.billing_open && (
+        <Link
+          href={TOP_UP_HREF}
+          data-testid="low-credits-billing-link"
+          className="shrink-0 rounded-md border border-warning/40 px-2.5 py-1 font-medium text-foreground hover:bg-warning/10"
+        >
+          Upgrade
+        </Link>
+      )}
+    </div>
+  )
+}

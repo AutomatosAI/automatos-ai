@@ -12,6 +12,7 @@ import { NO_ACTIVE_IDS, navEntryViews, type NavEntryView, type OpenChoices } fro
 import { RailSubMenu } from './nav-sub-entries/rail-sub-menu';
 import { CurrentSectionNote, SubEntryGroup, type SubEntryLook } from './nav-sub-entries/sub-entry-group';
 import { useOpenChoices, type SetGroupOpen } from './nav-sub-entries/use-open-choices';
+import { WorkspaceSwitcher } from './workspace-switcher';
 
 /**
  * StudioSidebar — SIDE-B (labelled rail, 232px) per CD's shell delivery.
@@ -244,15 +245,8 @@ export function StudioSidebar({
         )}
       </div>
 
-      {/* Workspace identity (static — multi-workspace OOS for the rebrand) */}
-      <div className="sh-ws-card" role="group" aria-label="Current workspace">
-        <span className="sh-mk">{mark}</span>
-        {!collapsed && (
-          <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-            <div className="sh-nm">{workspaceName}</div>
-          </div>
-        )}
-      </div>
+      {/* Workspace identity & switcher (PRD-304 Wave 1) */}
+      <WorkspaceSwitcher workspaceName={workspaceName} workspaceMark={mark} collapsed={collapsed} />
 
       {/* Primary menu — the served sections, grouped */}
       <nav style={{ flex: 1, overflow: 'hidden auto' }} aria-label="Main">

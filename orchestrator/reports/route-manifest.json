@@ -1,5 +1,5 @@
 {
-  "route_count": 1167,
+  "route_count": 1168,
   "routes": [
     {
       "method": "GET",
@@ -4400,6 +4400,10 @@
     {
       "method": "GET",
       "path": "/api/workspace-move/import/{job_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces"
     },
     {
       "method": "GET",

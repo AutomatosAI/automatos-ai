@@ -226,6 +226,8 @@ export type ChatMessage = UIMessage<MessageMetadata> & {
   connectApps?: TurnConnectApp[]
   /** PRD-287 D12: the providers Auto asked for a key for, live from the same frame (saved as `model_key@1` parts). */
   modelKeys?: TurnModelKey[]
+  /** PRD-304 Wave 1: Deliverables generated in this turn, live from `turn_parts` or reloaded from `deliverable_card@1`. */
+  deliverableCards?: TurnDeliverableCard[]
   /** PRD-300 US-213: the dashboard Auto drafted in this turn, live from its `tool-data` frame (not saved); the reply
    * offers it as a card that opens it (lib/chat/dashboard-draft.ts). */
   dashboardDraft?: ChatDashboardDraft
@@ -253,6 +255,13 @@ export interface TurnModelKey {
   needsAddress: boolean
   /** Why Auto asks, in one line; null when the part gives none. */
   reason: string | null
+}
+
+/** PRD-304 Wave 1: a Deliverable generated in a chat turn (`deliverable_card@1`), persisted in Message.parts. */
+export interface TurnDeliverableCard {
+  id: string
+  title: string
+  kind: 'document' | 'image' | 'video'
 }
 
 /**

@@ -44,12 +44,19 @@ import { DashboardDraftCard } from '@/components/dashboards/draft/draft-card'
 import { Message, type MessageProps } from './message'
 import { ReceiptsBlock } from './receipts-block'
 import { receiptsOf } from '@/lib/chat/receipts'
-import { connectAppsOfMessage, followUpsOfMessage, modelKeysOfMessage, replyChipsOfMessage } from '@/lib/chat/turn-parts'
+import {
+  connectAppsOfMessage,
+  deliverableCardsOfMessage,
+  followUpsOfMessage,
+  modelKeysOfMessage,
+  replyChipsOfMessage,
+} from '@/lib/chat/turn-parts'
 import type { FollowUpLinesProps } from '@/components/proactive/follow-up-line'
 import { useRenderedMessage } from '@/components/proactive/newest-message'
 import { ThreadCards } from '@/components/proactive/thread-cards'
 import type { ThreadCalibrationProps } from '@/components/proactive/thread-calibration'
 import type { ThreadConnectAppsProps } from '@/components/proactive/thread-connect-apps'
+import type { ThreadDeliverablesProps } from '@/components/proactive/thread-deliverables'
 import type { ThreadModelKeysProps } from '@/components/proactive/thread-model-keys'
 import type { ThreadReplyChipsProps } from '@/components/proactive/thread-reply-chips'
 import { threadPartsOf, type ThreadParts } from '@/lib/proactive/thread-parts'
@@ -93,6 +100,12 @@ function threadModelKeys({ message, isReadonly }: MessageProps): ThreadModelKeys
   return keys.length > 0 ? { keys } : undefined
 }
 
+/** The Deliverables a message's turn produced (live or reloaded from `deliverable_card@1`). */
+function threadDeliverables({ message }: MessageProps): ThreadDeliverablesProps | undefined {
+  const deliverables = deliverableCardsOfMessage(message)
+  return deliverables.length > 0 ? { deliverables } : undefined
+}
+
 /** The calibration a message carries, with its chat; none when it carries none. */
 function threadCalibration({ chatId, isReadonly }: MessageProps, { calibration }: ThreadParts): ThreadCalibrationProps | undefined {
   return calibration ? { chatId, calibration, isReadonly } : undefined
@@ -115,6 +128,7 @@ export function MessageWithReceipts(props: MessageProps) {
         calibration={threadCalibration(props, thread)}
         connectApps={threadConnectApps(props)}
         modelKeys={threadModelKeys(props)}
+        deliverables={threadDeliverables(props)}
       />
       {props.message.dashboardDraft && !props.isReadonly && (
         <DashboardDraftCard draft={props.message.dashboardDraft} chatId={props.chatId} />

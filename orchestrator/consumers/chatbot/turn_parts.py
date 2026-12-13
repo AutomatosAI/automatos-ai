@@ -61,16 +61,21 @@ Part = Dict[str, Any]
 REPLY_CHIPS_PART = "reply_chips@1"
 FOLLOW_UP_PART = "follow_up@1"
 CONNECT_APP_PART = "connect_app@1"
+DELIVERABLE_CARD_PART = "deliverable_card@1"
 LIVE_KEY = "turn_parts"
 # follow_up_context's SCHEDULE_FOLLOW_UP and CANCEL_FOLLOW_UP, written here so the chat's seams stay
 # light to import (the test pins them to the tool's), as reply_chips_turn writes the names it reads.
 SCHEDULE_FOLLOW_UP = "platform_schedule_follow_up"
 CANCEL_FOLLOW_UP = "platform_cancel_follow_up"
+GENERATE_DOCUMENT_ACTIONS: FrozenSet[str] = frozenset({"platform_generate_document", "generate_document"})
+_IMAGE_FORMATS: FrozenSet[str] = frozenset({"png", "jpg", "jpeg", "gif", "webp", "svg"})
+_VIDEO_FORMATS: FrozenSet[str] = frozenset({"mp4", "webm", "mov"})
 # LLMResponse.streamed: the response's text went out live, so the turn sends no tail.
 STREAMED = "streamed"
 
-__all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "FOLLOW_UP_PART", "LIVE_KEY", "MODEL_KEY_PART", "REPLY_CHIPS_PART",
-           "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "connect_app_part",
+__all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "DELIVERABLE_CARD_PART", "FOLLOW_UP_PART",
+           "GENERATE_DOCUMENT_ACTIONS", "LIVE_KEY", "MODEL_KEY_PART", "REPLY_CHIPS_PART",
+           "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "connect_app_part", "deliverable_card_part",
            "follow_up_part", "is_its_round", "model_key_part", "offers_replies", "turn_parts", "turn_parts_frames"]
 
 
@@ -191,6 +196,49 @@ def _key_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
     return tuple(next(part for part in cards if part["provider"] == slug) for slug in providers)
 
 
+def _deliverable_kind(fmt: Any) -> str:
+    """Map a generated document format to its Deliverable shelf kind (image / video / document)."""
+    lower = fmt.strip().lower() if isinstance(fmt, str) else ""
+    if lower in _IMAGE_FORMATS:
+        return "image"
+    if lower in _VIDEO_FORMATS:
+        return "video"
+    return "document"
+
+
+def deliverable_card_part(action: Any, result: Any) -> Optional[Part]:
+    """The ``deliverable_card@1`` part for a generated Deliverable (PRD-304 Wave 1).
+
+    Persists inside ``Message.parts`` so chat Deliverable cards survive page reload.
+    """
+    if str(action).strip() not in GENERATE_DOCUMENT_ACTIONS:
+        return None
+    answer = action_answer(result)
+    if answer is None:
+        return None
+    raw_id = answer.get("deliverable_id")
+    if isinstance(raw_id, int) and not isinstance(raw_id, bool):
+        deliverable_id = str(raw_id)
+    elif isinstance(raw_id, str) and raw_id.strip():
+        deliverable_id = raw_id.strip()
+    else:
+        return None
+    title = _named(answer.get("title")) or _named(answer.get("filename")) or "Your Deliverable"
+    return {
+        "type": DELIVERABLE_CARD_PART,
+        "deliverable_id": deliverable_id,
+        "title": title[:160],
+        "kind": _deliverable_kind(answer.get("format")),
+    }
+
+
+def _deliverable_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
+    """One ``deliverable_card@1`` part per Deliverable created in the turn, in order."""
+    cards = [part for part in (deliverable_card_part(action, result) for action, _params, result in outcomes) if part]
+    ids = dict.fromkeys(part["deliverable_id"] for part in cards)
+    return tuple(next(part for part in cards if part["deliverable_id"] == did) for did in ids)
+
+
 def _cancelled(outcomes: Sequence[Any]) -> FrozenSet[int]:
     """The follow-ups a ``platform_cancel_follow_up`` of the turn cancelled (its answer's ids)."""
     answers = [action_answer(result) for action, _params, result in outcomes if str(action).strip() == CANCEL_FOLLOW_UP]
@@ -210,7 +258,13 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
     lines = [part for part in (follow_up_part(action, result) for action, _params, result in outcomes)
              if part and part["follow_up_id"] not in gone]
     follow_ups = {part["follow_up_id"]: part for part in lines}  # once each, in the order first scheduled
-    return (*((chips,) if chips else ()), *follow_ups.values(), *_connect_cards(outcomes), *_key_cards(outcomes))
+    return (
+        *((chips,) if chips else ()),
+        *follow_ups.values(),
+        *_connect_cards(outcomes),
+        *_key_cards(outcomes),
+        *_deliverable_cards(outcomes),
+    )
 
 
 def turn_parts_frames(handler: Any, parts: Sequence[Part]) -> Tuple[str, ...]:

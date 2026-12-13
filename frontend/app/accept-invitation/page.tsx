@@ -31,7 +31,7 @@ function AcceptInvitationInner() {
     const searchParams = useSearchParams()
     const token = searchParams.get('token')
 
-    const { isLoaded: authLoaded, isSignedIn } = useAuth()
+    const { isLoaded: authLoaded, isSignedIn, signOut } = useAuth()
     const { user } = useUser()
 
     const [info, setInfo] = useState<InvitationInfo | null>(null)
@@ -122,7 +122,7 @@ function AcceptInvitationInner() {
             <Shell>
                 <div className="flex flex-col items-center text-center gap-4">
                     <CheckCircle2 className="w-12 h-12 text-success" />
-                    <h1 className="text-2xl font-semibold">You're in!</h1>
+                    <h1 className="text-2xl font-semibold">You&apos;re in!</h1>
                     <p className="text-muted-foreground">
                         Joined <span className="text-foreground font-medium">{accepted.workspace_name}</span> as{' '}
                         <span className="text-foreground font-medium">{accepted.role}</span>.
@@ -171,28 +171,17 @@ function AcceptInvitationInner() {
 
     // Signed in but accept either still in-flight or has errored.
     if (acceptError) {
-        // Email mismatch is the most common cause; surface a hint.
-        const isMismatch = user?.primaryEmailAddress?.emailAddress?.toLowerCase() !== info.email.toLowerCase()
+        const signedInEmail = user?.primaryEmailAddress?.emailAddress ?? null
+        const isMismatch = signedInEmail?.toLowerCase() !== info.email.toLowerCase()
+        const redirectBack = `/accept-invitation?token=${encodeURIComponent(token)}`
         return (
-            <Shell>
-                <div className="flex flex-col items-center text-center gap-4">
-                    <AlertCircle className="w-12 h-12 text-destructive" />
-                    <h1 className="text-2xl font-semibold">Could not accept invitation</h1>
-                    <p className="text-muted-foreground text-sm">{acceptError}</p>
-                    {isMismatch && user?.primaryEmailAddress?.emailAddress && (
-                        <p className="text-xs text-warning">
-                            You're signed in as <span className="font-medium">{user.primaryEmailAddress.emailAddress}</span>,
-                            but the invite was sent to <span className="font-medium">{info.email}</span>. Sign out and use the invited address.
-                        </p>
-                    )}
-                    <Link
-                        href="/chat"
-                        className="text-sm text-primary hover:text-primary/80"
-                    >
-                        Go to chat
-                    </Link>
-                </div>
-            </Shell>
+            <AcceptErrorState
+                error={acceptError}
+                inviteEmail={info.email}
+                signedInEmail={signedInEmail}
+                isMismatch={isMismatch}
+                onSwitchAccount={() => signOut({ redirectUrl: redirectBack })}
+            />
         )
     }
 
@@ -201,6 +190,61 @@ function AcceptInvitationInner() {
             <div className="flex flex-col items-center text-center gap-4">
                 <Loader2 className="w-8 h-8 animate-spin text-[hsl(var(--info))]" />
                 <p className="text-muted-foreground">Joining {info.workspace_name}…</p>
+            </div>
+        </Shell>
+    )
+}
+
+interface AcceptErrorStateProps {
+    error: string
+    inviteEmail: string
+    signedInEmail: string | null
+    isMismatch: boolean
+    onSwitchAccount: () => Promise<void>
+}
+
+function AcceptErrorState({
+    error,
+    inviteEmail,
+    signedInEmail,
+    isMismatch,
+    onSwitchAccount,
+}: AcceptErrorStateProps) {
+    const [switchingAccount, setSwitchingAccount] = useState(false)
+    const handleSwitch = async () => {
+        setSwitchingAccount(true)
+        try {
+            await onSwitchAccount()
+        } catch {
+            setSwitchingAccount(false)
+        }
+    }
+    return (
+        <Shell>
+            <div className="flex flex-col items-center text-center gap-4">
+                <AlertCircle className="w-12 h-12 text-destructive" />
+                <h1 className="text-2xl font-semibold">Could not accept invitation</h1>
+                <p className="text-muted-foreground text-sm">{error}</p>
+                {isMismatch && signedInEmail && (
+                    <>
+                        <p className="text-xs text-warning">
+                            You&apos;re signed in as <span className="font-medium">{signedInEmail}</span>,
+                            but the invite was sent to <span className="font-medium">{inviteEmail}</span>. Sign out and use the invited address.
+                        </p>
+                        <button
+                            type="button"
+                            data-testid="accept-invite-sign-out"
+                            disabled={switchingAccount}
+                            onClick={handleSwitch}
+                            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                        >
+                            {switchingAccount ? 'Signing out…' : 'Sign out and switch account'}
+                        </button>
+                    </>
+                )}
+                <Link href="/chat" className="text-sm text-primary hover:text-primary/80">
+                    Go to chat
+                </Link>
             </div>
         </Shell>
     )

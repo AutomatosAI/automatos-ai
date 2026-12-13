@@ -30,6 +30,7 @@ import { OnboardingConnectCards } from '@/components/onboarding/onboarding-conne
 import { PowerUpCard } from '@/components/onboarding/power-up-card'
 import { SetupChecklistCard } from '@/components/onboarding/setup-checklist-card'
 import { TrialExhaustedBanner } from '@/components/onboarding/trial-exhausted-banner'
+import { LowCreditsBanner } from '@/components/onboarding/low-credits-banner'
 // PRD-265: the paused code is credits-based. Chat keeps its local name until it is split under the code-shape limit.
 import { CREDITS_EXHAUSTED_CODE as TRIAL_EXHAUSTED_CODE } from '@/lib/credits'
 
@@ -1012,6 +1013,11 @@ export function Chat({
       {trialExhausted && (
         <div className="fixed bottom-28 left-1/2 z-50 -translate-x-1/2 px-4">
           <TrialExhaustedBanner errorCode={errorCode} />
+        </div>
+      )}
+      {!trialExhausted && (
+        <div className="fixed bottom-28 left-1/2 z-40 -translate-x-1/2 px-4">
+          <LowCreditsBanner errorCode={errorCode} />
         </div>
       )}
       {/* PRD-222 US-013: the power-up card appears once the workspace reaches

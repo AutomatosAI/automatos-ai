@@ -109,8 +109,18 @@ def ensure_user_row(
     is read back by Clerk ID; nothing found then (another row holds the username)
     is the same 409.
     """
+    cleaned_name = name.strip() if isinstance(name, str) and name.strip() else None
     existing = user_id_for_clerk_id(db, clerk_user_id)
     if existing is not None:
+        if cleaned_name:
+            # PRD-304 Wave 1: backfill NULL/blank users.name without overwriting a chosen name.
+            db.execute(
+                text(
+                    "UPDATE users SET name = :name "
+                    "WHERE id = :id AND (name IS NULL OR BTRIM(name) = '')"
+                ),
+                {"name": cleaned_name, "id": existing},
+            )
         return existing
     if email:
         holder = _row_with_email(db, email)
@@ -126,7 +136,7 @@ def ensure_user_row(
             "username": email or clerk_user_id,
             "email": email or PENDING_EMAIL_TEMPLATE.format(clerk_user_id=clerk_user_id),
             "cid": clerk_user_id,
-            "name": name,
+            "name": cleaned_name,
         },
     )
     created = user_id_for_clerk_id(db, clerk_user_id)
