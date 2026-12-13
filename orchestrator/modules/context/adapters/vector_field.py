@@ -408,14 +408,20 @@ class VectorFieldSharedContext(SharedContextPort):
         PRD-178 S2 (F062): ``record_access=False`` skips Hebbian reinforcement so
         the retrieval-trace inspector can observe the field WITHOUT mutating the
         access_count/last_accessed/strength it reports on."""
+        ws_str = str(workspace_id) if workspace_id is not None else None
         extra = (
-            [FieldCondition(key="workspace_id", match=MatchValue(value=str(workspace_id)))]
-            if workspace_id is not None
+            [FieldCondition(key="workspace_id", match=MatchValue(value=ws_str))]
+            if ws_str is not None
             else None
         )
+        if ws_str is None:
+            logger.warning(
+                "[VectorField] query(field=%s) called without workspace_id; filtering by field_id only",
+                context_id,
+            )
         return await self._scored_search(
             self._field_filter(context_id, extra=extra), query, top_k, label=f"field={context_id}",
-            record_access=record_access,
+            record_access=record_access, workspace_id=ws_str,
         )
 
     async def query_workspace(

@@ -30,11 +30,11 @@ class _Store:
         self.calls = []
         self._inner = self
 
-    async def query(self, context_id, query, agent_id, top_k):
+    async def query(self, context_id, query, agent_id, top_k, workspace_id=None):
         self.calls.append(("query", context_id))
         return []
 
-    async def inject(self, context_id, key, value, agent_id, strength):
+    async def inject(self, context_id, key, value, agent_id, strength, provenance=None):
         self.calls.append(("inject", context_id))
 
     async def measure_stability(self, field_id):

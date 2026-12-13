@@ -196,9 +196,14 @@ class ClerkAuth:
         if not system_role:
             public_metadata = claims.get("public_metadata", {})
             if isinstance(public_metadata, dict):
-                system_role = public_metadata.get("role") or "user"
+                raw_role = public_metadata.get("role")
+                system_role = raw_role.strip() if isinstance(raw_role, str) and raw_role.strip() else "user"
             else:
                 system_role = "user"
+        elif not isinstance(system_role, str) or not system_role.strip():
+            system_role = "user"
+        else:
+            system_role = system_role.strip()
         
         # Backwards-compatible alias to avoid NameError in older references
         role = system_role
@@ -269,11 +274,13 @@ class ClerkAuth:
         # not a baked-in literal, so a self-hosted/SaaS operator sets their own.
         staff_domain = config.PLATFORM_STAFF_EMAIL_DOMAIN
         is_platform_staff = bool(email) and email.lower().endswith("@" + staff_domain)
-        if system_role == "admin" and not is_platform_staff:
+        if system_role in ("admin", "super_admin") and not is_platform_staff:
             logger.warning(
-                "Refusing platform-admin role for %s — Clerk publicMetadata says "
-                "admin but email domain is not @%s",
+                "Refusing platform-%s role for %s — Clerk publicMetadata says "
+                "%s but email domain is not @%s",
+                system_role,
                 email,
+                system_role,
                 staff_domain,
             )
             system_role = "user"

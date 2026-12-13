@@ -60,6 +60,13 @@ def _keyword_score(query: str, text: str) -> float:
     return hits / len(query_words)
 
 
+def _matches_workspace(pattern: dict[str, Any], workspace_id: Optional[str]) -> bool:
+    if workspace_id is None:
+        return True
+    prov = pattern.get("provenance")
+    return isinstance(prov, dict) and prov.get("workspace_id") == workspace_id
+
+
 class RedisSharedContext(SharedContextPort):
     """PRD-107: message-passing baseline. No embeddings, no decay,
     no resonance. Control group for A/B against PRD-108 vector field."""
@@ -137,9 +144,8 @@ class RedisSharedContext(SharedContextPort):
         record_access: bool = True,
         workspace_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
-        # PRD-178 S2: ``record_access`` is part of the port contract. ``workspace_id``
-        # is accepted for interface parity with VectorFieldSharedContext.
-        _ = workspace_id
+        # PRD-178 S2: ``record_access`` is part of the port contract.
+        ws_str = str(workspace_id) if workspace_id is not None else None
         r = await _get_async_redis()
         try:
             raw_patterns = await r.lrange(_patterns_key(context_id), 0, -1)
@@ -152,6 +158,8 @@ class RedisSharedContext(SharedContextPort):
             scored: list[dict[str, Any]] = []
             for raw in raw_patterns:
                 p = json.loads(raw)
+                if not _matches_workspace(p, ws_str):
+                    continue
                 searchable = f"{p['key']} {p['value']}"
                 score = _keyword_score(query, searchable)
                 scored.append(

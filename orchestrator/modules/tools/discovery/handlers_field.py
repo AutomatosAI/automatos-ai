@@ -100,7 +100,11 @@ async def field_query(
         scope = "mission"
         if field_id:
             results = await field.query(
-                context_id=field_id, query=query_text, agent_id=agent_id, top_k=top_k,
+                context_id=field_id,
+                query=query_text,
+                agent_id=agent_id,
+                top_k=top_k,
+                workspace_id=str(workspace_id),
             )
         elif hasattr(inner, "query_workspace"):
             # Q20: no active mission field → workspace-persistent recall (if any).
@@ -183,6 +187,7 @@ async def field_inject(
             value=value[:4000],  # Cap to prevent embedding blow-up
             agent_id=agent_id,
             strength=min(max(strength, 0.0), 1.0),
+            provenance={"workspace_id": str(workspace_id)},
         )
 
         return {

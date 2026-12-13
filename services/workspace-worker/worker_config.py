@@ -127,20 +127,32 @@ AUTH_EDITION_ENV = "AUTH_EDITION"
 ENVIRONMENT_ENV = "ENVIRONMENT"
 BIND_HOST_ENV = "WORKER_BIND_HOST"
 DEFAULT_BIND_HOST = "0.0.0.0"
-_FAIL_CLOSED_EDITIONS = frozenset({"saas", "enterprise"})
 _FAIL_CLOSED_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
+_LOCAL_DEV_ENVIRONMENTS = frozenset({"development", "dev", "local", "test"})
 
 
 def worker_internal_token() -> str:
-    """``WORKER_INTERNAL_TOKEN``; empty when unset."""
-    return os.environ.get(INTERNAL_TOKEN_ENV, "")
+    """``WORKER_INTERNAL_TOKEN`` stripped of whitespace; empty when unset."""
+    return os.environ.get(INTERNAL_TOKEN_ENV, "").strip()
 
 
 def worker_require_internal_token() -> bool:
-    """True when missing ``WORKER_INTERNAL_TOKEN`` must fail closed (401)."""
+    """True when missing ``WORKER_INTERNAL_TOKEN`` must fail closed (401).
+
+    Fails closed by default (including Enterprise Helm charts where neither
+    ``AUTH_EDITION`` nor ``ENVIRONMENT`` is injected). Only explicitly local/dev
+    postures (``AUTH_EDITION=local`` outside prod/staging, or unset edition with
+    ``ENVIRONMENT`` in dev/local/test) may run without a shared token.
+    """
     edition = os.environ.get(AUTH_EDITION_ENV, "").strip().lower()
     env = os.environ.get(ENVIRONMENT_ENV, "").strip().lower()
-    return edition in _FAIL_CLOSED_EDITIONS or env in _FAIL_CLOSED_ENVIRONMENTS
+    if env in _FAIL_CLOSED_ENVIRONMENTS:
+        return True
+    if edition == "local":
+        return False
+    if edition == "" and env in _LOCAL_DEV_ENVIRONMENTS:
+        return False
+    return True
 
 
 def worker_bind_host() -> str:

@@ -115,14 +115,16 @@ def _parse_loki_streams(loki_response: dict) -> list:
     return results
 
 
+def _read_loki_url(req: Request, timeout: int) -> str:
+    with urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8")
+
+
 async def _fetch_loki_json(url: str, *, timeout: int, error_label: str) -> dict:
     try:
         req = Request(url, method="GET")
         loop = asyncio.get_running_loop()
-        resp_body = await loop.run_in_executor(
-            None,
-            lambda: urlopen(req, timeout=timeout).read().decode("utf-8"),
-        )
+        resp_body = await loop.run_in_executor(None, _read_loki_url, req, timeout)
         return json.loads(resp_body)
     except URLError as exc:
         logger.error("%s failed: %s", error_label, exc)

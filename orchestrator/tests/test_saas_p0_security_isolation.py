@@ -1,32 +1,37 @@
-"""Regression tests for Track 1 SaaS P0 security & multi-tenant isolation fixes:
+"""Regression tests for SaaS P0 security & multi-tenant isolation fixes:
 
 1. Clerk ``org_role="admin"`` / ``"org:admin"`` MUST NOT escalate a tenant admin
-   to platform-wide ``system_role="admin"`` (``core/auth/clerk.py``).
-2. ``VectorFieldSharedContext.query()`` and ``InstrumentedSharedContext.query()``
-   enforce Qdrant ``workspace_id`` tenant filtering whenever ``workspace_id`` is supplied.
-3. ``workspace-worker`` ``InternalAuthMiddleware`` fails CLOSED (401) when
-   ``WORKER_INTERNAL_TOKEN`` is empty under hosted/multi-tenant editions
-   (``saas``, ``enterprise``) or ``production``/``staging`` environments, while
-   preserving local dev behavior.
+   to platform-wide ``system_role="admin"``, and non-staff ``super_admin`` metadata
+   is demoted to ``"user"`` (``core/auth/clerk.py``).
+2. ``VectorFieldSharedContext.query()``, ``InstrumentedSharedContext.query()``,
+   and ``handlers_field.field_query``/``field_inject`` enforce Qdrant
+   ``workspace_id`` tenant filtering and provenance stamping.
+3. ``workspace-worker`` ``InternalAuthMiddleware`` fails CLOSED (401) by default
+   when ``WORKER_INTERNAL_TOKEN`` is unset (including Enterprise Helm charts with
+   neither ``AUTH_EDITION`` nor ``ENVIRONMENT`` set), while preserving explicit
+   local dev posture.
 4. ``automatos_logs_api`` escapes LogQL convenience parameters, blocks Loki label
    path traversal (``../``), and validates ``direction`` and relative durations.
 """
 from __future__ import annotations
 
 import asyncio
+import importlib
+from pathlib import Path
 from types import SimpleNamespace as NS
 
-import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from config import config
 from core.auth.clerk import ClerkAuth
 from core.monitoring import automatos_logs_api
 from modules.context.adapters.vector_field import VectorFieldSharedContext
 from modules.context.instrumentation import InstrumentedSharedContext
 
 
-def test_clerk_org_role_admin_does_not_escalate_to_platform_system_admin():
+def test_clerk_org_role_admin_and_non_staff_super_admin_cannot_escalate(monkeypatch):
+    monkeypatch.setattr(config, "PLATFORM_STAFF_EMAIL_DOMAIN", "automatos.app")
     auth = ClerkAuth.__new__(ClerkAuth)
     for org_role in ("admin", "org:admin", "super_admin"):
         info = auth.extract_user_info({
@@ -39,7 +44,15 @@ def test_clerk_org_role_admin_does_not_escalate_to_platform_system_admin():
         assert info["role"] == "user"
         assert info["org_role"] == org_role
 
-    # Explicit platform metadata.role still works for genuine platform admins.
+    # Non-staff user with super_admin metadata must also be demoted to "user".
+    demoted_super = auth.extract_user_info({
+        "sub": "user_fake_super",
+        "email": "attacker@customer.example",
+        "metadata": {"role": "super_admin"},
+    })
+    assert demoted_super["system_role"] == "user"
+
+    # Explicit platform metadata.role still works for genuine platform staff.
     platform_admin = auth.extract_user_info({
         "sub": "user_platform_1",
         "email": "ops@automatos.app",
@@ -48,25 +61,25 @@ def test_clerk_org_role_admin_does_not_escalate_to_platform_system_admin():
     })
     assert platform_admin["system_role"] == "admin"
 
-    # Non-dict public_metadata safely defaults to "user".
-    malformed = auth.extract_user_info({
-        "sub": "user_bad_meta",
-        "email": "u@example.com",
-        "public_metadata": "not-a-dict",
-        "org_role": "admin",
-    })
-    assert malformed["system_role"] == "user"
+    # Non-dict public_metadata / non-string role safely default to "user".
+    for bad_claims in (
+        {"sub": "u1", "email": "u@example.com", "public_metadata": "not-a-dict", "org_role": "admin"},
+        {"sub": "u2", "email": "ops@automatos.app", "metadata": {"role": ["admin"]}},
+    ):
+        assert auth.extract_user_info(bad_claims)["system_role"] == "user"
 
 
-def test_vector_field_query_applies_workspace_id_filter_when_provided():
+def test_vector_field_query_applies_workspace_id_filter_and_telemetry():
     captured_filters = []
 
     class _StubField(VectorFieldSharedContext):
         def __init__(self):
             pass
 
-        async def _scored_search(self, qfilter, query, top_k, *, label, query_vector=None, record_access=True):
-            captured_filters.append((qfilter, label, record_access))
+        async def _scored_search(
+            self, qfilter, query, top_k, *, label, query_vector=None, record_access=True, workspace_id=None,
+        ):
+            captured_filters.append((qfilter, label, record_access, workspace_id))
             return []
 
     field = _StubField()
@@ -74,9 +87,10 @@ def test_vector_field_query_applies_workspace_id_filter_when_provided():
 
     asyncio.run(instrumented.query("field-123", "find secrets", agent_id=7, top_k=5, workspace_id="ws-tenant-a"))
     assert len(captured_filters) == 1
-    qfilter, _label, _rec = captured_filters[0]
+    qfilter, _label, _rec, ws_telemetry = captured_filters[0]
     conditions = {cond.key: cond.match.value for cond in qfilter.must}
     assert conditions == {"field_id": "field-123", "workspace_id": "ws-tenant-a"}
+    assert ws_telemetry == "ws-tenant-a"
 
     # Backward-compatible omit still filters on field_id.
     asyncio.run(field.query("field-123", "legacy call", agent_id=7, top_k=5))
@@ -84,16 +98,20 @@ def test_vector_field_query_applies_workspace_id_filter_when_provided():
     assert {cond.key: cond.match.value for cond in qfilter_legacy.must} == {"field_id": "field-123"}
 
 
-def test_worker_http_fails_closed_without_token_on_saas_enterprise_and_production(monkeypatch, tmp_path):
-    import importlib
-    import sys
-    from pathlib import Path
-
+def test_worker_http_fails_closed_by_default_and_on_hosted_editions(monkeypatch, tmp_path):
     worker_dir = str(Path(__file__).resolve().parents[2] / "services" / "workspace-worker")
-    if worker_dir not in sys.path:
-        sys.path.insert(0, worker_dir)
+    monkeypatch.syspath_prepend(worker_dir)
     monkeypatch.delenv("WORKER_INTERNAL_TOKEN", raising=False)
-    monkeypatch.setenv("WORKSPACE_BASE_PATH", str(tmp_path))
+    monkeypatch.setenv("WORKSPACE_VOLUME_PATH", str(tmp_path))
+
+    # Avoid colliding with the global Prometheus REGISTRY across worker tests.
+    stub_metrics = NS(
+        add_starlette_metrics=lambda app, **kw: None,
+        record_http_request=lambda *a, **kw: None,
+        record_http_error=lambda *a, **kw: None,
+        metrics_response=lambda: (b"", "text/plain"),
+    )
+    monkeypatch.setitem(__import__("sys").modules, "automatos_metrics", stub_metrics)
 
     worker_config = importlib.import_module("worker_config")
     worker_http = importlib.import_module("worker_http")
@@ -105,6 +123,12 @@ def test_worker_http_fails_closed_without_token_on_saas_enterprise_and_productio
     ws = "11111111-1111-4111-8111-111111111111"
 
     with TestClient(app) as client:
+        # Unset AUTH_EDITION + unset ENVIRONMENT (Helm chart default) MUST fail closed.
+        monkeypatch.delenv("AUTH_EDITION", raising=False)
+        monkeypatch.delenv("ENVIRONMENT", raising=False)
+        assert client.get("/health").status_code == 200
+        assert client.get(f"/workspaces/{ws}/files").status_code == 401
+
         for env_key, env_val in (
             ("AUTH_EDITION", "saas"),
             ("AUTH_EDITION", "enterprise"),
@@ -119,7 +143,7 @@ def test_worker_http_fails_closed_without_token_on_saas_enterprise_and_productio
             assert refused.status_code == 401
             assert refused.json() == {"error": "Unauthorized"}
 
-        # Local dev with no token still works as before.
+        # Explicit local dev with no token still works as before.
         monkeypatch.setenv("AUTH_EDITION", "local")
         monkeypatch.setenv("ENVIRONMENT", "development")
         assert client.get(f"/workspaces/{ws}/files").status_code == 200
@@ -149,13 +173,5 @@ def test_logs_api_escapes_logql_and_blocks_label_path_traversal():
             resp = client.get(f"/api/logs/label/{bad_label}/values")
             assert resp.status_code in (404, 422)
 
-        assert automatos_logs_api._validate_label_name("service_name_1") == "service_name_1"
-        with pytest.raises(HTTPException) as exc_info:
-            automatos_logs_api._validate_label_name("../series")
-        assert exc_info.value.status_code == 422
-
-        bad_dir = client.get("/api/logs/query", params={"direction": "sideways"})
-        assert bad_dir.status_code == 422
-
-        bad_start = client.get("/api/logs/query", params={"start": "1h&extra=1"})
-        assert bad_start.status_code == 422
+        assert client.get("/api/logs/query", params={"direction": "sideways"}).status_code == 422
+        assert client.get("/api/logs/query", params={"start": "1h&query={foo=~'.*'}"}).status_code == 422
