@@ -350,6 +350,12 @@ The starting point drawn on a first visit is the first one offered (`GET /api/da
 
 A dashboard Auto drafts in an ordinary chat comes as a card under the reply, "Dashboard draft", with "Open the draft". It is drawn for a manager only, and only while the workspace is the one the chat made it in; it holds no figure.
 
+**A tile in the chat (owner's decision, 13 Dec 2026).** A tile Auto shows in an ordinary chat (`platform_show_dashboard_tile`) is drawn under the reply by the dashboards' own renderer, with its figures, in the web chat and in a theme's chat (the reply's cards). It is read from the reply's saved part (`dashboard_card@1`), so it is there again after a reload; the browser keeps a part only when it is one tile with one feed, within the part's limits, and drops any other.
+
+- **When it reads its figures** (`card-reads.ts`, one rule): a card whose feed is a core or module read reads when it comes into view. A card that reads a connected app reads on view for 24 hours after the reply; after that it shows "Show the figures", and one press is one read. Figures are kept for 5 minutes; nothing reads on a timer or when the window gets focus, and a failed read is tried again only on "Try again".
+- **Who sees it.** A workspace owner or admin while dashboards are on. Anyone else, or a workspace with dashboards off, gets one line saying so, and no route is called. A read-only chat draws none.
+- **"Add to a dashboard".** The menu lists the dashboards that show a version, then "New dashboard". For a dashboard, the tile is added at the end of the change held for it, else of its shown version: its feed is reused when the dashboard already has the same one, else the tile and the feed take free names; a `Stat` or `Progress` is a third wide, a `Chart`, `Table` or `List` a half. The result is held as that dashboard's unsaved change and the dashboard opens in editing, where the person saves it: nothing is saved by the card. When a draft is already held for another dashboard or a new one, it asks before replacing it. "New dashboard" holds the tile as a new draft, as "Open the draft" does.
+
 `/dashboards/components` shows every component a dashboard may hold, the three of Wave 2b among them, with sample content and each state a tile can be in (on a `Stat` and a `Chart`, then on a `List` and a `Progress`), for a person who makes themes. Like `/dashboards`, it is the app's normal not-found while the workspace has dashboards off.
 
 ### The draft
