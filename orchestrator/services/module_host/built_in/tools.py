@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from config import config
-from core.security.room_turn import current_room_turn, in_a_later_room_run
+from core.security.room_turn import current_room_turn, nobodys_authority
 from modules.tools.discovery.action_registry import (
     ActionDefinition, VALID_PERMISSION_LEVELS, get_action_registry,
 )
@@ -517,7 +517,8 @@ def _resolve_caller(
         user_id = None
     super_admin = params.get("_driving_super_admin") is True
     if user_id is None and not super_admin:
-        if not (in_a_later_room_run() and tool.permission == READ_PERMISSION):
+        # A room's later run, or a turn a product's end user asked for (PRD-303), reads as no one; nothing else.
+        if not (nobodys_authority() and tool.permission == READ_PERMISSION):
             return None, False, None, NO_ASKER
         return None, False, None, None
     return user_id, super_admin, role_of_user(db, workspace_id, user_id, super_admin), None

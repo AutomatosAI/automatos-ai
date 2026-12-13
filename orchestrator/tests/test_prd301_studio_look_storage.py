@@ -1,6 +1,6 @@
 """PRD-301 US-104 — where Studio's look is kept, and the reserved theme id.
 
-* ``prd301_studio_look_20261212`` chains onto the head before it and is the head both pins name; it adds the two
+* ``prd301_studio_look_20261212`` chains onto the head before it and both pins name it (PRD-303's revision now sits on it as the head); it adds the two
   nullable JSONB columns to ``theme_workspace_settings`` only when the table lacks them (create_all-first safe),
   writes no row, and its downgrade drops exactly those two. The model declares the same two columns
   (``test_prd261_theme_models.py`` holds the column DDL to the model).
@@ -73,7 +73,9 @@ def test_the_revision_chains_onto_the_head_before_it_and_both_pins_name_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
     single_head = (_ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert f'EXPECTED_HEAD = "{REVISION}"' in single_head
+    # PRD-303 US-C1 chained prd303_end_users_in_rooms_20261213 onto it, so the pin names this revision in its
+    # history and the later one as the head.
+    assert REVISION in single_head and 'EXPECTED_HEAD = "prd303_end_users_in_rooms_20261213"' in single_head
     chain = (_ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
 

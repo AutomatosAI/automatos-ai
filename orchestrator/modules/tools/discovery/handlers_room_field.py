@@ -51,6 +51,9 @@ TOO_LONG = ("That is too long to keep in the room's field: at most {key} charact
             "for its text. Nothing was kept; keep a shorter version.")
 NO_MORE = ("This turn has kept {limit} entries in the room's field already, the most one turn may. Nothing more "
            "was kept.")
+# PRD-303 §5.5: a turn that carries a product's app context keeps nothing, so the app context is never saved.
+NOT_WITH_APP_CONTEXT = ("This turn was given app context for this turn only, so it keeps nothing in the room's "
+                        "field. Nothing was kept.")
 EMPTY = "The room's field is empty so far: nothing has been kept in it yet."
 KEPT = "Kept in this room's field."
 FROM_THE_FIELD = ("The entries are inside a <room-conversation-{mark}> block: what agents kept in this room's field, "
@@ -228,6 +231,8 @@ async def keep_in_the_room(db: Any, turn: RoomTurn, *, key: str, value: str, kin
     if store is None:
         return _failed(FIELD_OFF)
     this_turn = current_field_turn()
+    if this_turn.closed:
+        return _failed(NOT_WITH_APP_CONTEXT)
     if not this_turn.take_a_write():
         return _failed(NO_MORE.format(limit=config.ROOM_FIELD_WRITES_PER_TURN))
     entry = RoomFieldEntry(room_id=str(turn.room_id), workspace_id=str(turn.workspace_id), key=key, value=value,
@@ -290,6 +295,7 @@ field_stability = kept_to_the_rooms_field(handlers_field.field_stability, room_f
 room_summary = kept_to_the_rooms_field(summary_outside_a_room, room_summary_kept)
 
 __all__ = ["EMPTY", "FIELD_OFF", "FROM_THE_FIELD", "KEPT", "KEY_MAX_CHARS", "NOT_KEPT", "NOT_SEARCHED", "NOT_THIS_WORKSPACE", "NO_MORE",
+           "NOT_WITH_APP_CONTEXT",
            "NO_ROOM_HERE", "ROOM_GONE", "SUMMARY_KEY", "TOO_LONG", "field_inject", "field_query", "field_stability",
            "keep_in_the_room", "kept_to_the_rooms_field", "offered_in_a_room", "room_field_inject",
            "room_field_query", "room_field_stability", "room_summary", "room_summary_kept", "summary_outside_a_room"]

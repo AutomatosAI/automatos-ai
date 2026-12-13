@@ -8,6 +8,9 @@ room's conversation. The room's turn producer opens it for one
 agent's turn (``services.rooms.turns._answer``), beside the mark; the turn's tool calls, and the tasks they
 start, see the same one.
 
+A turn that carries a product's app context (PRD-303 §5.5) keeps nothing in the field (``closed``): the app context
+is never saved, and an entry the agent wrote from it would save it.
+
 A call that runs under a room's mark with no turn opened here (the resume of a card answered later, which runs
 one call alone: ``services.rooms.approvals``) writes at most one entry, from no known message.
 """
@@ -26,10 +29,12 @@ class FieldTurn:
     """One turn's writes: the message it answers, a count the turn's calls share (under a lock: the turn's tool
     calls may run at once), and the turn's block mark (a fresh one when none is given)."""
 
-    def __init__(self, message_id: Optional[str], allowed: int, mark: Optional[str] = None) -> None:
+    def __init__(self, message_id: Optional[str], allowed: int, mark: Optional[str] = None,
+                 closed: bool = False) -> None:
         self.message_id = message_id
         self.mark = mark or new_mark()
-        self._allowed = max(int(allowed), 0)
+        self.closed = bool(closed)  # PRD-303: the turn carries app context, so it keeps nothing
+        self._allowed = 0 if self.closed else max(int(allowed), 0)
         self._written = 0
         self._lock = threading.Lock()
 
@@ -53,10 +58,12 @@ def current_field_turn() -> FieldTurn:
 
 
 @contextmanager
-def field_turn(message_id: Optional[str], mark: Optional[str] = None) -> Iterator[FieldTurn]:
+def field_turn(message_id: Optional[str], mark: Optional[str] = None, *,
+               closed: bool = False) -> Iterator[FieldTurn]:
     """Open one agent's turn in a room, answering ``message_id``, with ``config.ROOM_FIELD_WRITES_PER_TURN``
-    writes; ``mark``: the block mark its input was built with."""
-    turn = FieldTurn(message_id, config.ROOM_FIELD_WRITES_PER_TURN, mark)
+    writes; ``mark``: the block mark its input was built with; ``closed``: none at all (PRD-303: the turn carries
+    a product's app context)."""
+    turn = FieldTurn(message_id, config.ROOM_FIELD_WRITES_PER_TURN, mark, closed=closed)
     token = _field_turn.set(turn)
     try:
         yield turn

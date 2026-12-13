@@ -33,7 +33,7 @@ from core.models.rooms import (
 from services.board_events import notify_room_event
 from services.rooms.audit import (
     ROOM_CREATED, ROOM_DELETED, ROOM_MEMBER_ADDED, ROOM_MEMBER_LEFT, ROOM_MEMBER_REMOVED, ROOM_RENAMED,
-    commit_audited, member_detail,
+    commit_audited, commit_key_audited, member_detail,
 )
 from services.rooms.eligibility import JoinRefused, check_limits, check_member
 from services.rooms.field import delete_with_the_room
@@ -189,11 +189,12 @@ def rename_room(db: Any, room: Any, *, actor_id: Optional[int], title: str) -> C
     return room
 
 
-def delete_room(db: Any, room: Any, *, actor_id: Optional[int]) -> None:
+def delete_room(db: Any, room: Any, *, actor_id: Optional[int], api_key_id: Any = None) -> None:
     """``room`` deleted, with its messages and memberships (the foreign keys cascade) and its shared field
     (``services.rooms.field``, first: when the field's store does not take its delete the room is kept,
     ``RoomFieldNotDeleted``), and the work set from it that would run later cancelled
-    (``services.rooms.schedules``, ``services.rooms.watches``); committed together."""
+    (``services.rooms.schedules``, ``services.rooms.watches``); committed together. ``api_key_id``: a
+    product's server key deleted its room (PRD-303), and the audit row names the key."""
     from services.board_events import notify_board_event
     from services.rooms.ticket_rooms import clear_task_link_on_room_delete
 
@@ -205,6 +206,9 @@ def delete_room(db: Any, room: Any, *, actor_id: Optional[int]) -> None:
     if cleared_task_id is not None:
         notify_board_event(db, workspace_id=room.workspace_id, task_id=cleared_task_id, status="updated", event="task_updated")
     db.query(Chat).filter(Chat.id == room.id, Chat.kind == CHAT_KIND_ROOM).delete(synchronize_session=False)
+    if api_key_id is not None:
+        commit_key_audited(db, room, api_key_id=api_key_id, action=ROOM_DELETED, details={"roomKind": room.room_kind})
+        return
     commit_audited(db, room, actor_user_id=actor_id, action=ROOM_DELETED, details={"roomKind": room.room_kind})
 
 

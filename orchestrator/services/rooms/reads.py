@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, exists, func, select, text, true, tuple_
 from sqlalchemy.orm import aliased, load_only
@@ -38,7 +38,7 @@ SEARCH_DAYS_MAX = 365
 
 _MESSAGE_COLUMNS = (Message.id, Message.chat_id, Message.role, Message.parts, Message.attachments, Message.source,
                     Message.created_at, Message.author_user_id, Message.author_agent_id, Message.mentions,
-                    Message.reply_to_message_id)
+                    Message.reply_to_message_id, Message.author_end_user_record_id)
 
 # Messages since :since in this workspace's rooms that the person is an active member of, whose text holds
 # :pattern. The CASE keeps a ``parts`` that is no array from ever reaching ``jsonb_array_elements``.
@@ -164,19 +164,25 @@ def _anchor(db: Any, room: Any, before: Any) -> Any:
     return anchor
 
 
-def messages_page(db: Any, room: Any, *, before: Any = None, limit: int) -> Dict[str, Any]:
-    """Up to ``limit`` of ``room``'s messages older than the message ``before`` names (the latest ones
-    without it), oldest first; ``hasMore`` says whether older ones remain and ``nextBefore`` is the cursor
-    for them. ``CursorRefused`` for a cursor that is no message of this room."""
+def page_rows(db: Any, room: Any, *, before: Any = None, limit: int) -> Tuple[List[Any], bool]:
+    """Up to ``limit`` of ``room``'s messages older than the message ``before`` names (the latest ones without
+    it), oldest first, and whether older ones remain. ``CursorRefused`` for a cursor that is no message of this
+    room. ``messages_page`` and a product's page (``services.rooms.product_views``, PRD-303) both read it."""
     query = db.query(Message).options(load_only(*_MESSAGE_COLUMNS)).filter(Message.chat_id == room.id)
     if before is not None:
         anchor = _anchor(db, room, before)
         query = query.filter(tuple_(Message.created_at, Message.id) < tuple_(anchor.created_at, anchor.id))
     rows = query.order_by(Message.created_at.desc(), Message.id.desc()).limit(limit + 1).all()
-    page = list(reversed(rows[:limit]))
+    return list(reversed(rows[:limit])), len(rows) > limit
+
+
+def messages_page(db: Any, room: Any, *, before: Any = None, limit: int) -> Dict[str, Any]:
+    """Up to ``limit`` of ``room``'s messages older than the message ``before`` names (the latest ones
+    without it), oldest first; ``hasMore`` says whether older ones remain and ``nextBefore`` is the cursor
+    for them. ``CursorRefused`` for a cursor that is no message of this room."""
+    page, has_more = page_rows(db, room, before=before, limit=limit)
     user_names, agent_names = names_of(db, *author_ids(page))
     asks = asks_of(db, room.id, [row.id for row in page])
-    has_more = len(rows) > limit
     return {
         "messages": [message_view(row, user_names, agent_names, asks.get(str(row.id))) for row in page],
         "hasMore": has_more,
@@ -220,6 +226,7 @@ __all__ = [
     "SEARCH_DAYS_MAX",
     "messages_page",
     "one_message",
+    "page_rows",
     "room_detail",
     "rooms_of",
     "search_messages",

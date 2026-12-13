@@ -20,6 +20,11 @@ one ``chat_turn_keys`` row for ``KEY_WINDOW_HOURS``:
   its hash (``request_hash``); the row holds no words of the turn.
 * **Past the window** the key runs as new: each keyed claim first deletes the key's rows older than it.
 
+A product's agent post in one of its rooms (PRD-303 §5.6, ``api.product_rooms_posts``) keeps its key in the same
+rows: claimed by ``claim`` with the hash of its room and body (``fields_hash``), marked done with the agent's
+saved message (``record_answer``), and answered again from that message (``done_answer_id``). The unique index is
+per server key, so a key used for a chat turn and then for an agent post is "used for a different request".
+
 Every step commits on a session of its own; the callers run them off the event loop.
 """
 from __future__ import annotations
@@ -66,7 +71,11 @@ def request_hash(request: Any) -> str:
     """A sha256 of what defines the turn: the request's body without ``NOT_THE_TURN``. Its message, agent,
     model, app context, end user, chat id and locale are all in it, so a change to any one of them is a
     different request."""
-    fields = request.model_dump(mode="json", exclude=set(NOT_THE_TURN))
+    return fields_hash(request.model_dump(mode="json", exclude=set(NOT_THE_TURN)))
+
+
+def fields_hash(fields: Mapping[str, Any]) -> str:
+    """A sha256 of a request's defining fields, as canonical JSON: the one hash every keyed request is kept as."""
     canonical = json.dumps(fields, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -202,6 +211,26 @@ def record_end(db: Session, row_id: Any, chat_id: str, message_id: Any, complete
     db.commit()
     logger.info("[chat_turn_keys] keyed turn %s ended %s", row_id, state)
     return state
+
+
+def record_answer(db: Session, row_id: Any, chat_id: Any, answer_message_id: Any) -> str:
+    """Marks a keyed request whose one answer is already known (PRD-303: a product's agent post) done with it,
+    or failed when there is none. Commits; the state written."""
+    state = DONE if answer_message_id is not None else FAILED
+    (db.query(ChatTurnKey)
+     .filter(ChatTurnKey.id == row_id, ChatTurnKey.state == RUNNING)
+     .update({"state": state, "chat_id": _as_uuid(chat_id),
+              "answer_message_id": _as_uuid(answer_message_id) if answer_message_id is not None else None},
+             synchronize_session=False))
+    db.commit()
+    logger.info("[chat_turn_keys] keyed request %s ended %s", row_id, state)
+    return state
+
+
+def done_answer_id(db: Session, ctx: Any, key: str) -> Optional[uuid.UUID]:
+    """The answer's message id of the done request ``key`` names for the server key ``ctx`` carries, or None."""
+    row = _row(db, ctx.workspace_id, _as_uuid(ctx.api_key_id), key)
+    return row.answer_message_id if row is not None and row.state == DONE else None
 
 
 def answer_after(db: Session, chat_id: str, message_id: Any) -> Optional[Any]:

@@ -16,7 +16,9 @@ one seam (``reads_only_in_a_later_run``) refuses a tool by its name, before anyt
   it: its ``past_work`` scope reads the board's done cards, which no room rule narrows.
 
 Any tool added later is refused in a later run until it is listed here. The refusal is
-``room_reads.LATER_READS_ONLY``. A room's live turn and every turn outside a room run as before.
+``room_reads.LATER_READS_ONLY``. A turn a product's end user asked for (PRD-303 D4) is held the same way, with
+``room_reads.READS_ONLY_FOR_AN_END_USER``. A person's live turn in a room and every turn outside a room run as
+before.
 
 The memory tool never reaches this seam (the agent factory runs it itself); it refuses every command in any
 room's turn (``modules.memory.memory_tool``).
@@ -28,7 +30,7 @@ import inspect
 import logging
 from typing import Any, Awaitable, Callable, Dict
 
-from core.security.room_turn import in_a_later_room_run
+from core.security.room_turn import nobodys_authority
 
 logger = logging.getLogger(__name__)
 
@@ -66,19 +68,20 @@ def known_to_only_read(tool_name: Any) -> bool:
 
 
 def reads_only_in_a_later_run(execute_tool: ExecuteTool) -> ExecuteTool:
-    """Wrap ``UnifiedToolExecutor.execute_tool``: in a room's later run a tool not ``known_to_only_read`` is
-    refused before anything routes it; anywhere else the call runs as before."""
+    """Wrap ``UnifiedToolExecutor.execute_tool``: in a room's later run, and in a turn an end user asked for, a tool
+    not ``known_to_only_read`` is refused before anything routes it; anywhere else the call runs as before."""
     signature = inspect.signature(execute_tool)
 
     @functools.wraps(execute_tool)
     async def wrapped(self: Any, *args: Any, **kwargs: Any) -> Dict[str, Any]:
-        if in_a_later_room_run():
+        if nobodys_authority():  # a later run, or a turn an end user asked for (PRD-303 D4)
             tool_name = signature.bind(self, *args, **kwargs).arguments.get("tool_name")
             if not known_to_only_read(tool_name):
-                from modules.tools.discovery.room_reads import LATER_READS_ONLY
+                from modules.tools.discovery.room_reads import reads_only_said
 
-                logger.info("[rooms] tool %s refused in a room's later run: not known to only read", tool_name)
-                return {"success": False, "error": LATER_READS_ONLY, "tool": tool_name}
+                logger.info("[rooms] tool %s refused on a room turn that reads only: not known to only read",
+                            tool_name)
+                return {"success": False, "error": reads_only_said(), "tool": tool_name}
         return await execute_tool(self, *args, **kwargs)
     return wrapped
 

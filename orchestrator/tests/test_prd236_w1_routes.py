@@ -592,7 +592,10 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-12 (PRD-301 US-104): prd301_studio_look_20261212 chains onto prd273_w2_workspace_import_sources — theme_workspace_settings.studio_look and studio_look_locks, a workspace's Studio look and its locks; the guard follows it.
     prd301_studio_look = (versions / "prd301_studio_look_20261212.py").read_text()
     assert 'down_revision = "prd273_w2_workspace_import_sources"' in prd301_studio_look
-    assert 'EXPECTED_HEAD = "prd301_studio_look_20261212"' in guard
+    # 2026-12-13 (PRD-303 US-C1): prd303_end_users_in_rooms_20261213 chains onto prd301_studio_look_20261212 — a product's end user as a room member (chat_members.end_user_record_id, display_name) and as a message's author (messages.author_end_user_record_id), ck_chat_members_one_member widened to one of three; the guard follows it.
+    prd303_end_users_in_rooms = (versions / "prd303_end_users_in_rooms_20261213.py").read_text()
+    assert 'down_revision = "prd301_studio_look_20261212"' in prd303_end_users_in_rooms
+    assert 'EXPECTED_HEAD = "prd303_end_users_in_rooms_20261213"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

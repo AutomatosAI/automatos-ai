@@ -52,3 +52,14 @@ def consent_record_id(db: Any, workspace_id: Any, end_user_id: str) -> Optional[
 def consented(db: Any, workspace_id: Any, end_user_id: str) -> bool:
     """The end user's consent is on record in the workspace, and no erase of them has started."""
     return consent_record_id(db, workspace_id, end_user_id) is not None
+
+
+def record_held(db: Any, record_id: Any) -> bool:
+    """Whether the consent record ``record_id`` is still there with no erase begun, read ``FOR SHARE``
+    (PRD-303 §5.7). The erase marks its start by updating this row (``services.end_user_memory.mark_erasing``),
+    so it waits until the caller's transaction ends, and a mark made first is seen once it commits. Call it
+    in the transaction that writes for them, before the write, so nothing of theirs lands once their erase
+    has begun (as ``services.content_reports.reporter.consent_held`` does for a report)."""
+    held = (db.query(EndUser.id).filter(EndUser.id == record_id, EndUser.erasing_at.is_(None))
+            .with_for_update(read=True).first())
+    return held is not None
