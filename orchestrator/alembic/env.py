@@ -85,7 +85,12 @@ def _lock_timeout_ms() -> int:
 
 
 def _apply_postgres_lock_timeout(connection) -> None:
-    """Bound DDL lock waits on PostgreSQL so rolling deploys fail fast instead of queueing traffic."""
+    """Bound DDL lock waits on PostgreSQL so rolling deploys fail fast instead of queueing traffic.
+
+    Note: session-level ``lock_timeout`` applies to every lock wait on this connection, including
+    ``CREATE INDEX CONCURRENTLY`` inside ``autocommit_block()``. Set ``ALEMBIC_LOCK_TIMEOUT_MS=0``
+    as the escape hatch when an operator deliberately wants a migration to wait indefinitely.
+    """
     if connection.dialect.name != "postgresql":
         return
     timeout_ms = _lock_timeout_ms()
