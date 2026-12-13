@@ -57,10 +57,9 @@ def _a_mission_field_here(db: Session, workspace_id: Any, field_id: Any) -> bool
     return run is not None
 
 
-def _named_field_not_here(db: Session, workspace_id: Any, params: Dict[str, Any]) -> bool:
+def _named_field_not_here(db: Session, workspace_id: Any, field_id: Any) -> bool:
     """True when the call names a field_id that is not a Mission's field in this workspace."""
-    named = params.get("field_id")
-    return bool(named) and not _a_mission_field_here(db, workspace_id, named)
+    return bool(field_id) and not _a_mission_field_here(db, workspace_id, field_id)
 
 
 async def field_query(
@@ -84,7 +83,7 @@ async def field_query(
 
     if not query_text:
         return {"success": False, "error": "query is required"}
-    if _named_field_not_here(db, workspace_id, params):
+    if _named_field_not_here(db, workspace_id, field_id):
         return {"success": True, "results": [], "scope": "mission", "truncated": False, "message": FIELD_NOT_HERE}
 
     try:
@@ -100,7 +99,11 @@ async def field_query(
         scope = "mission"
         if field_id:
             results = await field.query(
-                context_id=field_id, query=query_text, agent_id=agent_id, top_k=top_k,
+                context_id=field_id,
+                query=query_text,
+                agent_id=agent_id,
+                top_k=top_k,
+                workspace_id=str(workspace_id),
             )
         elif hasattr(inner, "query_workspace"):
             # Q20: no active mission field → workspace-persistent recall (if any).
@@ -168,7 +171,7 @@ async def field_inject(
             "success": False,
             "error": "No shared field available — this tool only works during missions.",
         }
-    if _named_field_not_here(db, workspace_id, params):
+    if _named_field_not_here(db, workspace_id, field_id):
         return {"success": False, "error": FIELD_NOT_HERE}
 
     try:
@@ -183,6 +186,7 @@ async def field_inject(
             value=value[:4000],  # Cap to prevent embedding blow-up
             agent_id=agent_id,
             strength=min(max(strength, 0.0), 1.0),
+            provenance={"workspace_id": str(workspace_id)},
         )
 
         return {
@@ -209,7 +213,7 @@ async def field_stability(
             "success": False,
             "error": "No shared field available — this tool only works during missions.",
         }
-    if _named_field_not_here(db, workspace_id, params):
+    if _named_field_not_here(db, workspace_id, field_id):
         return {"success": False, "error": FIELD_NOT_HERE}
 
     try:
@@ -218,7 +222,11 @@ async def field_stability(
         field = get_shared_context()
         if not field:
             return {"success": False, "error": "Shared context backend unavailable"}
-        stats = await field._inner.measure_stability(field_id) if hasattr(field._inner, "measure_stability") else {}
+        stats = (
+            await field._inner.measure_stability(field_id, workspace_id=str(workspace_id))
+            if hasattr(field._inner, "measure_stability")
+            else {}
+        )
 
         return {
             "success": True,

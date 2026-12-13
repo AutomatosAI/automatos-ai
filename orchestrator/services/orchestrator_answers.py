@@ -381,11 +381,14 @@ async def _field_blocks(subject: ClarificationSubject, question: str) -> List[Di
         field = get_shared_context()
         if not field:
             return []
+        ws_id = getattr(subject, "workspace_id", None)
+        query_kwargs = {"workspace_id": str(ws_id)} if ws_id is not None else {}
         results = await field.query(
             context_id=subject.field_id,
             query=question,
             agent_id=subject.agent_id,
             top_k=Config.FIELD_QUERY_TOP_K,
+            **query_kwargs,
         )
         return [
             {"text": str(r.get("value", "")), "source": {"type": "mission_field", "key": r.get("key")}}

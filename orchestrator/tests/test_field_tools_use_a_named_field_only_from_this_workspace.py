@@ -30,15 +30,15 @@ class _Store:
         self.calls = []
         self._inner = self
 
-    async def query(self, context_id, query, agent_id, top_k):
-        self.calls.append(("query", context_id))
+    async def query(self, context_id, query, agent_id, top_k, workspace_id=None):
+        self.calls.append(("query", context_id, workspace_id))
         return []
 
-    async def inject(self, context_id, key, value, agent_id, strength):
-        self.calls.append(("inject", context_id))
+    async def inject(self, context_id, key, value, agent_id, strength, provenance=None):
+        self.calls.append(("inject", context_id, provenance))
 
-    async def measure_stability(self, field_id):
-        self.calls.append(("stability", field_id))
+    async def measure_stability(self, field_id, workspace_id=None):
+        self.calls.append(("stability", field_id, workspace_id))
         return {"pattern_count": 0}
 
 
@@ -79,6 +79,11 @@ def test_an_inject_into_another_workspaces_field_writes_nothing(mission):
 
 def test_stability_of_another_workspaces_field_reads_nothing(mission):
     assert _run(field_stability, mission, mission.other) == {"success": False, "error": FIELD_NOT_HERE}
+    # Passing another workspace's field_id via kwargs must also be rejected.
+    assert asyncio.run(field_stability(mission.db, mission.other, {}, field_id=MISSION_FIELD)) == {
+        "success": False,
+        "error": FIELD_NOT_HERE,
+    }
     assert mission.store.calls == []
 
 
@@ -87,8 +92,11 @@ def test_a_missions_field_in_its_own_workspace_is_used_as_before(mission):
     _run(field_inject, mission, mission.own, key="supplier", value="Order on Tuesdays.")
     _run(field_stability, mission, mission.own)
 
-    assert mission.store.calls == [("query", MISSION_FIELD), ("inject", MISSION_FIELD),
-                                   ("stability", MISSION_FIELD)]
+    assert mission.store.calls == [
+        ("query", MISSION_FIELD, str(mission.own)),
+        ("inject", MISSION_FIELD, {"workspace_id": str(mission.own)}),
+        ("stability", MISSION_FIELD, str(mission.own)),
+    ]
 
 
 def test_an_id_that_is_no_missions_field_reads_nothing(mission):
@@ -113,5 +121,8 @@ def test_the_field_the_server_binds_from_the_calling_tasks_run_is_used(mission):
         asyncio.run(executor._handlers[action](mission.db, mission.own, given))
 
     assert bound == MISSION_FIELD
-    assert mission.store.calls == [("query", MISSION_FIELD), ("inject", MISSION_FIELD),
-                                   ("stability", MISSION_FIELD)]
+    assert mission.store.calls == [
+        ("query", MISSION_FIELD, str(mission.own)),
+        ("inject", MISSION_FIELD, {"workspace_id": str(mission.own)}),
+        ("stability", MISSION_FIELD, str(mission.own)),
+    ]
