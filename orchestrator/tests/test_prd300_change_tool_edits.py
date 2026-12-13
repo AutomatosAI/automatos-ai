@@ -182,12 +182,13 @@ def test_the_parameters_read_as_a_change():
     assert change == Change(kind="line", width="full", label="Per agent", colour_each_bar=True, move_to=2)
     assert change_of({"remove": True}) == Change(remove=True)
     assert change_of({"colour_each_bar": False}).colour_each_bar is False
+    assert change_of({"move_to": 2.0}).move_to == 2      # JSON's 2.0, as a small model may send it
 
 
 @pytest.mark.parametrize("params, sentence", [
     ({}, NO_CHANGE), ({"remove": False}, NO_CHANGE), ({"remove": True, "kind": "line"}, REMOVE_ALONE),
     ({"kind": "pie"}, NOT_A_KIND), ({"move_to": 0}, NOT_A_PLACE_NUMBER), ({"move_to": True}, NOT_A_PLACE_NUMBER),
-    ({"move_to": "first"}, NOT_A_PLACE_NUMBER), ({"colour_each_bar": "maybe"}, "colour_each_bar is true or false."),
+    ({"move_to": "first"}, NOT_A_PLACE_NUMBER), ({"move_to": 1.5}, NOT_A_PLACE_NUMBER), ({"colour_each_bar": "maybe"}, "colour_each_bar is true or false."),
     ({"label": 5}, "label is text.")])
 def test_parameters_of_the_wrong_form_are_refused_with_a_sentence(params, sentence):
     with pytest.raises(PageProblem) as refused:

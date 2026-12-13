@@ -107,6 +107,8 @@ def _place(params: Mapping[str, Any]) -> Optional[int]:
         return None
     if isinstance(value, str) and value.strip().isdigit():
         value = int(value.strip())
+    if isinstance(value, float) and value.is_integer():   # JSON's 2.0, as a small model may send it
+        value = int(value)
     if isinstance(value, bool) or not isinstance(value, int) or value < FIRST_PLACE:
         raise _refused(NOT_A_PLACE_NUMBER)
     return value
