@@ -30,7 +30,7 @@ from sqlalchemy import text
 from config import config
 from core.cache.service import CacheService
 from core.workspaces.audit import AuditLog
-from services import audit_retention, gdpr_service, workspace_purge
+from services import audit_retention, gdpr_service, workspace_purge, workspace_purge_stores
 
 
 class _FakePaginator:
@@ -246,7 +246,7 @@ def test_audit_retention_handles_null_workspace_id_rows(monkeypatch):
 
 
 def test_multi_bucket_s3_purge_covers_all_tenant_prefixes(monkeypatch):
-    """S3 purge wipes docs, images, social media, recipe logs, manifests, public media, and themes."""
+    """S3 purge wipes docs, images, social media, explicit recipe logs/manifests, public media, and themes."""
     ws = uuid4()
     store = {
         ("docs-bkt", f"workspaces/{ws}/"): [f"workspaces/{ws}/doc1.pdf"],
@@ -259,6 +259,8 @@ def test_multi_bucket_s3_purge_covers_all_tenant_prefixes(monkeypatch):
         ("mkt-bkt", f"themes/_workspace/{ws}/"): [f"themes/_workspace/{ws}/pkg.tgz"],
     }
     fake_s3 = _FakeS3(store)
+    monkeypatch.setenv("RECIPE_LOG_S3_BUCKET", "logs-bkt")
+    monkeypatch.setenv("MARKETPLACE_S3_BUCKET", "mkt-bkt")
     monkeypatch.setattr(config, "S3_DOCUMENTS_BUCKET", "docs-bkt")
     monkeypatch.setattr(config, "RECIPE_LOG_S3_BUCKET", "logs-bkt")
     monkeypatch.setattr(config, "SOCIALS_PUBLIC_MEDIA_BUCKET", "pub-bkt")
@@ -281,6 +283,13 @@ def test_multi_bucket_s3_purge_covers_all_tenant_prefixes(monkeypatch):
         f"social-media/{ws}/post.png",
         f"themes/_workspace/{ws}/pkg.tgz",
     }
+
+    # Unowned fallback secondary buckets are skipped when S3_DOCUMENTS_BUCKET is custom.
+    monkeypatch.setattr(config, "RECIPE_LOG_S3_BUCKET", "automatos-ai")
+    monkeypatch.setattr(config, "MARKETPLACE_S3_BUCKET", "automatos-marketplace")
+    monkeypatch.setattr(config, "SOCIALS_PUBLIC_MEDIA_BUCKET", "")
+    targets = workspace_purge_stores.s3_purge_targets(ws)
+    assert all(bucket == "docs-bkt" for bucket, _prefix, _opt in targets)
 
 
 def test_optional_missing_secondary_buckets_do_not_fail_purge(monkeypatch):
@@ -412,8 +421,8 @@ def test_public_erasure_exposes_new_hold_reasons_and_counts():
 
     for reason in (
         workspace_purge.SQL_DELETE_FAILED,
-        workspace_purge.S3_VECTORS_DELETE_FAILED,
-        workspace_purge.LOCAL_DELETE_FAILED,
+        workspace_purge_stores.S3_VECTORS_DELETE_FAILED,
+        workspace_purge_stores.LOCAL_DELETE_FAILED,
     ):
         out = public_erasure(
             {
@@ -434,3 +443,64 @@ def test_public_erasure_exposes_new_hold_reasons_and_counts():
         assert out["sql"]["s3_vectors_deleted"] == 3
         assert out["sql"]["local_files_deleted"] == 2
         assert out["complete"] is False
+
+
+def test_real_postgres_failing_table_trigger_holds_rolls_back_and_retries(monkeypatch):
+    """End-to-end real-Postgres proof: a failing DELETE holds + rolls back; retry completes."""
+    from core.database.database import SessionLocal
+
+    ws_id = uuid4()
+    trg_fn = f"gdpr_block_del_{ws_id.hex[:8]}"
+    trg_name = f"trg_{trg_fn}"
+    s = SessionLocal()
+    try:
+        s.execute(
+            text("INSERT INTO workspaces (id, name, deleted_at) VALUES (CAST(:id AS uuid), 'gdpr-trg', NOW())"),
+            {"id": str(ws_id)},
+        )
+        s.execute(
+            text(
+                "INSERT INTO teams (workspace_id, name, normalized_name) "
+                "VALUES (CAST(:id AS uuid), 'Blocked Team', 'blocked team')"
+            ),
+            {"id": str(ws_id)},
+        )
+        s.execute(
+            text(
+                f"CREATE OR REPLACE FUNCTION {trg_fn}() RETURNS trigger AS $$ "
+                f"BEGIN IF OLD.workspace_id = CAST('{ws_id}' AS uuid) THEN "
+                "RAISE EXCEPTION 'simulated delete blocker'; END IF; RETURN OLD; END; $$ LANGUAGE plpgsql"
+            )
+        )
+        s.execute(text(f"CREATE TRIGGER {trg_name} BEFORE DELETE ON teams FOR EACH ROW EXECUTE FUNCTION {trg_fn}()"))
+        s.commit()
+
+        monkeypatch.setattr(config, "AUTH_EDITION", "local")
+        monkeypatch.setattr(config, "QDRANT_URL", "")
+        monkeypatch.setattr(config, "S3_VECTORS_ENABLED", False)
+        monkeypatch.setattr(workspace_purge, "_build_s3_client", lambda: None)
+
+        held = workspace_purge.purge_workspace_sync(ws_id)
+        assert held.skipped_reason == workspace_purge.SQL_DELETE_FAILED
+        assert held.workspace_row_deleted is False
+        assert "teams" in held.failed_tables
+        assert s.execute(text("SELECT count(*) FROM teams WHERE workspace_id = CAST(:id AS uuid)"), {"id": str(ws_id)}).scalar() == 1
+
+        # Drop the blocker and confirm retry completes cleanly.
+        s.execute(text(f"DROP TRIGGER IF EXISTS {trg_name} ON teams"))
+        s.execute(text(f"DROP FUNCTION IF EXISTS {trg_fn}()"))
+        s.commit()
+
+        done = workspace_purge.purge_workspace_sync(ws_id)
+        assert done.skipped_reason is None
+        assert done.workspace_row_deleted is True
+        assert done.failed_tables == []
+        assert s.execute(text("SELECT 1 FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(ws_id)}).first() is None
+    finally:
+        s.rollback()
+        s.execute(text(f"DROP TRIGGER IF EXISTS {trg_name} ON teams"))
+        s.execute(text(f"DROP FUNCTION IF EXISTS {trg_fn}()"))
+        s.execute(text("DELETE FROM teams WHERE workspace_id = CAST(:id AS uuid)"), {"id": str(ws_id)})
+        s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(ws_id)})
+        s.commit()
+        s.close()

@@ -61,8 +61,18 @@ def purge_s3_prefix(
     return deleted, errors
 
 
+_DEFAULT_RECIPE_LOG_BUCKET = "automatos-ai"
+_DEFAULT_MARKETPLACE_BUCKET = "automatos-marketplace"
+
+
 def s3_purge_targets(workspace_id: UUID) -> list[tuple[str, str, bool]]:
-    """Deduplicated ``(bucket, prefix, allow_missing_bucket)`` S3 targets for a workspace."""
+    """Deduplicated ``(bucket, prefix, allow_missing_bucket)`` S3 targets for a workspace.
+
+    Optional secondary buckets (``RECIPE_LOG_S3_BUCKET`` and ``MARKETPLACE_S3_BUCKET``)
+    are skipped when they still carry their unowned fallback defaults on an install
+    whose ``S3_DOCUMENTS_BUCKET`` is a custom bucket, avoiding AWS ``AccessDenied``
+    loops while still purging custom-configured or shared-docs buckets.
+    """
     docs_bucket = (getattr(config, "S3_DOCUMENTS_BUCKET", None) or "automatos-ai").strip()
     recipe_bucket = (getattr(config, "RECIPE_LOG_S3_BUCKET", None) or "").strip()
     public_media_bucket = (getattr(config, "SOCIALS_PUBLIC_MEDIA_BUCKET", None) or "").strip()
@@ -73,14 +83,14 @@ def s3_purge_targets(workspace_id: UUID) -> list[tuple[str, str, bool]]:
         raw.append((docs_bucket, f"workspaces/{workspace_id}/", False))
         raw.append((docs_bucket, f"generated-images/{workspace_id}/", False))
         raw.append((docs_bucket, f"social-media/{workspace_id}/", False))
-    if recipe_bucket:
+    if recipe_bucket and (recipe_bucket == docs_bucket or recipe_bucket != _DEFAULT_RECIPE_LOG_BUCKET):
         allow_missing = recipe_bucket != docs_bucket
         raw.append((recipe_bucket, f"workspaces/{workspace_id}/", allow_missing))
         raw.append((recipe_bucket, f"manifests/{workspace_id}/", allow_missing))
     if public_media_bucket:
         raw.append((public_media_bucket, f"brand-references/{workspace_id}/", True))
         raw.append((public_media_bucket, f"social-media/{workspace_id}/", True))
-    if marketplace_bucket:
+    if marketplace_bucket and (marketplace_bucket == docs_bucket or marketplace_bucket != _DEFAULT_MARKETPLACE_BUCKET):
         raw.append((marketplace_bucket, f"themes/_workspace/{workspace_id}/", True))
 
     seen: set[tuple[str, str]] = set()
@@ -132,30 +142,22 @@ def _existing_public_tables(db: Session, names: tuple[str, ...]) -> set[str]:
 
 
 def workspace_vector_file_ids(db: Session, workspace_id: UUID) -> list[str]:
-    """Collect document and cloud-document IDs whose chunks live in S3 Vectors.
+    """Collect ``documents.id`` values whose chunks live in S3 Vectors.
 
-    Checks ``information_schema.tables`` first so missing optional tables in
-    minimal schemas are skipped cleanly, while genuine DB errors propagate and
-    hold the purge rather than silently stranding vectors.
+    ``modules/rag/ingestion/manager.py`` keys every S3 Vectors chunk by
+    ``documents.id``; querying ``documents`` alone avoids any risk of matching
+    provider-scoped ``cloud_documents.external_file_id`` values against another
+    tenant's numeric ``documents.id`` on a shared vector bucket.
     """
     ws = str(workspace_id)
-    present = _existing_public_tables(db, ("documents", "cloud_documents"))
-    ids: set[str] = set()
-    table_queries = (
-        ("documents", "SELECT id::text FROM documents WHERE workspace_id::text = :wid"),
-        (
-            "cloud_documents",
-            "SELECT external_file_id FROM cloud_documents "
-            "WHERE workspace_id::text = :wid AND external_file_id IS NOT NULL",
-        ),
-    )
-    for tbl, sql in table_queries:
-        if tbl not in present:
-            continue
-        for row in db.execute(text(sql), {"wid": ws}).fetchall():
-            if row[0]:
-                ids.add(str(row[0]))
-    return sorted(ids)
+    present = _existing_public_tables(db, ("documents",))
+    if "documents" not in present:
+        return []
+    rows = db.execute(
+        text("SELECT id::text FROM documents WHERE workspace_id::text = :wid"),
+        {"wid": ws},
+    ).fetchall()
+    return sorted({str(row[0]) for row in rows if row[0]})
 
 
 def erase_workspace_s3_vectors(db: Session, workspace_id: UUID, result: Any) -> bool:

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Index
+from sqlalchemy import CheckConstraint, Column, Integer, String, DateTime, ForeignKey, Index
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.sql import func
 from core.database.base import Base
@@ -55,6 +55,12 @@ class AuditLog(Base):
         # columns. Migration prd196_audit_logs_ws_created_idx creates the same
         # index in prod; declared here so create_all-based test DBs match.
         Index("ix_audit_logs_workspace_created", "workspace_id", "created_at"),
+        # Only post-erasure governance receipts and NULL-workspace retention sweep
+        # summaries may omit workspace_id; all other audit writers stay fail-closed.
+        CheckConstraint(
+            "workspace_id IS NOT NULL OR action IN ('gdpr:erasure', 'audit:retention_sweep')",
+            name="ck_audit_logs_workspace_or_governance",
+        ),
     )
 
 class AuditService:

@@ -39,8 +39,6 @@ from core.storage import get_s3_client, is_storage_configured
 from core.jobs.erasure import jobs_stop_first
 from services.products import refused_while_it_owns_a_product
 from services.workspace_purge_stores import (
-    LOCAL_DELETE_FAILED,
-    S3_VECTORS_DELETE_FAILED,
     erase_workspace_s3_vectors as _erase_workspace_s3_vectors,
     invalidate_workspace_caches as _invalidate_workspace_caches,
     purge_s3_prefix as _purge_s3_prefix,

@@ -98,13 +98,15 @@ def public_erasure(result: Dict[str, Any]) -> Dict[str, Any]:
     # the detail being in the server log (workspace_purge logs it).
     from services.products import OWNS_A_PRODUCT
     from services.workspace_purge import (
-        LOCAL_DELETE_FAILED,
         MEMORY_ERASE_FAILED,
         NOT_SOFT_DELETED,
         S3_DELETE_FAILED,
-        S3_VECTORS_DELETE_FAILED,
         SQL_DELETE_FAILED,
         WORKSPACE_NOT_FOUND,
+    )
+    from services.workspace_purge_stores import (
+        LOCAL_DELETE_FAILED,
+        S3_VECTORS_DELETE_FAILED,
     )
 
     sql = result.get("sql") or {}

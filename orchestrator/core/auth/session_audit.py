@@ -14,8 +14,9 @@ phone's ``auth:sign_in`` when its person presses Continue (``record_phone_sign_i
 refusals once the person is known (``PHONE_REFUSAL_REASONS``), and a phone's sign-in refused for its
 sign-in time before then (``PHONE_SIGN_IN_TIME_REASONS``).
 
-Which workspace a row goes in: ``audit_logs.workspace_id`` is required, and signing in or out
-belongs to no workspace. Such a row goes in the workspace the caller names, else the install's
+Which workspace a row goes in: non-governance ``audit_logs`` rows require a ``workspace_id``
+(enforced by ``ck_audit_logs_workspace_or_governance``), and signing in or out belongs to no
+workspace. Such a row goes in the workspace the caller names, else the install's
 default workspace (``DEFAULT_WORKSPACE_ID``, ``audit_workspace``). An admin's action goes in the
 workspace the admin acted from.
 

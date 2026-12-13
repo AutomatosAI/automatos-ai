@@ -13,6 +13,10 @@ cascade — it reaches every store, primary and derived:
   - **RAG document vectors** — S3 Vectors chunks are deleted via
     ``S3VectorsBackend.delete_workspace_files`` during workspace purge;
     pgvector rows carry ``workspace_id`` and are caught by the SQL purge.
+  - **Known remaining gap:** files stored on the separate ``workspace-worker``
+    volume (``/workspaces/<id>/``) are not yet deleted by this backend-only purge
+    because the backend mounts that volume read-only and the worker does not yet
+    expose a workspace-delete endpoint.
 
 Every export and every erasure is audited (governance action).
 

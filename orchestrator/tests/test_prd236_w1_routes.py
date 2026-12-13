@@ -592,7 +592,10 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-12 (PRD-301 US-104): prd301_studio_look_20261212 chains onto prd273_w2_workspace_import_sources — theme_workspace_settings.studio_look and studio_look_locks, a workspace's Studio look and its locks; the guard follows it.
     prd301_studio_look = (versions / "prd301_studio_look_20261212.py").read_text()
     assert 'down_revision = "prd273_w2_workspace_import_sources"' in prd301_studio_look
-    assert 'EXPECTED_HEAD = "prd301_studio_look_20261212"' in guard
+    # 2026-12-13 (GDPR erasure audit persistence): gdpr_audit_logs_ws_nullable_20261213 chains onto prd301_studio_look_20261212 — audit_logs.workspace_id nullable with ON DELETE SET NULL and governance CHECK; the guard follows it.
+    gdpr_audit_ws = (versions / "gdpr_audit_logs_ws_nullable_20261213.py").read_text()
+    assert 'down_revision = "prd301_studio_look_20261212"' in gdpr_audit_ws
+    assert 'EXPECTED_HEAD = "gdpr_audit_logs_ws_nullable_20261213"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
