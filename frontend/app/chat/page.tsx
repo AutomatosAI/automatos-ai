@@ -22,6 +22,7 @@ import { usePageAPI } from '@/hooks/use-page-api'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useIsStudio } from '@/hooks/use-studio-theme'
 import { useChatSessionHydration } from '@/hooks/use-chat-session'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { useMissionStore } from '@/stores/mission-store'
 import { useChatSessionStore } from '@/stores/chat-session-store'
 import { getChat, getChatHistory, getChatMessages } from '@/lib/chat/api'
@@ -104,18 +105,19 @@ export default function ChatPage() {
   const loadSeqRef = useRef(0)
   const coldStartRef = useRef(false)
   const deepLinkRef = useRef<string | null>(null)
-  const prevWorkspaceIdRef = useRef<string | undefined>(workspace?.id)
+  const workspaceId = useWorkspaceOptional()?.workspace?.id
+  const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId)
 
   // Clear active conversation view and cold-start flag immediately on workspace switch
   // so Workspace A's mounted <Chat> cannot send requests against Workspace B.
   useEffect(() => {
-    if (prevWorkspaceIdRef.current && workspace?.id && prevWorkspaceIdRef.current !== workspace.id) {
+    if (prevWorkspaceIdRef.current && workspaceId && prevWorkspaceIdRef.current !== workspaceId) {
       loadSeqRef.current += 1
       coldStartRef.current = false
       setView(null)
     }
-    prevWorkspaceIdRef.current = workspace?.id
-  }, [workspace?.id])
+    prevWorkspaceIdRef.current = workspaceId
+  }, [workspaceId])
 
   // A deep link wins over the stored pointer, once per value. The param is then
   // dropped from the URL so New Chat + reload does not re-open it.
