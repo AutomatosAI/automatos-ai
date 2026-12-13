@@ -10,8 +10,8 @@ ranges (private, loopback, link-local, metadata) and the operator's denylist do.
   environment's proxy settings are not read: a proxy would undo the pin.
 * **No redirects.** A 3xx is refused and its ``Location`` is never fetched: a redirect would
   carry the key to an address nobody checked.
-* **Bytes capped as sent.** Only an unencoded body is read, and reading stops at
-  ``MAX_RESPONSE_BYTES``.
+* **Bytes capped as decoded.** Unencoded, ``gzip``, and ``deflate`` bodies are read incrementally
+  and stopped at ``MAX_RESPONSE_BYTES`` on both wire and decompressed bytes (blocking gzip bombs).
 * **One deadline for the whole call** (``TOTAL_SECONDS``), so a partner that answers a byte
   at a time cannot hold a call open.
 
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import zlib
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -39,6 +40,9 @@ MAX_RESPONSE_BYTES = 1_000_000
 USER_AGENT = "AutomatosPartnerTools/1.0"
 FIRST_REDIRECT, AFTER_REDIRECTS = 300, 400
 _IDENTITY_ENCODINGS = ("", "identity")
+_GZIP_ENCODINGS = ("gzip", "x-gzip")
+_DEFLATE_ENCODING = "deflate"
+_SUPPORTED_ENCODINGS = frozenset((*_IDENTITY_ENCODINGS, *_GZIP_ENCODINGS, _DEFLATE_ENCODING))
 
 HOST_REFUSED = "partner_host_refused"
 REDIRECT_REFUSED = "partner_redirect_refused"
@@ -73,14 +77,106 @@ async def _read_capped(response: httpx.Response, max_bytes: int) -> Tuple[bytes,
     return b"".join(chunks), False
 
 
+def _make_decompressor(encoding: str, *, raw_deflate: bool = False) -> Any:
+    """Bounded streaming zlib decompressor for gzip or deflate (zlib-wrapped or raw)."""
+    if encoding in _GZIP_ENCODINGS:
+        return zlib.decompressobj(16 + zlib.MAX_WBITS)
+    return zlib.decompressobj(-zlib.MAX_WBITS if raw_deflate else zlib.MAX_WBITS)
+
+
+def _decompress_chunk(
+    decompressor: Any, data: bytes, remaining: int,
+) -> Tuple[List[bytes], int, bool]:
+    """Decompress one wire chunk without ever expanding beyond ``remaining`` bytes."""
+    parts: List[bytes] = []
+    produced = 0
+    pending = data
+    while pending:
+        budget = remaining - produced + 1
+        out = decompressor.decompress(pending, budget)
+        produced += len(out)
+        if produced > remaining:
+            return parts, produced, True
+        if out:
+            parts.append(out)
+        pending = decompressor.unconsumed_tail
+    return parts, produced, False
+
+
+def _decode_wire_chunk(
+    decompressor: Any, encoding: str, raw: bytes, remaining: int, *, allow_raw_fallback: bool,
+) -> Tuple[Any, List[bytes], int, bool]:
+    """Decompress one wire chunk, falling back to raw deflate on the first chunk if needed."""
+    try:
+        parts, delta, overflow = _decompress_chunk(decompressor, raw, remaining)
+        return decompressor, parts, delta, overflow
+    except zlib.error:
+        if encoding != _DEFLATE_ENCODING or not allow_raw_fallback:
+            raise
+        raw_decomp = _make_decompressor(encoding, raw_deflate=True)
+        parts, delta, overflow = _decompress_chunk(raw_decomp, raw, remaining)
+        return raw_decomp, parts, delta, overflow
+
+
+def _finalize_decompression(
+    decompressor: Any, encoding: str, chunks: List[bytes], produced: int, max_bytes: int, status: int,
+) -> Tuple[bytes, bool]:
+    """Flush remaining decompressed bytes and verify gzip EOF."""
+    tail = decompressor.flush(max_bytes - produced + 1)
+    if produced + len(tail) > max_bytes:
+        return b"", True
+    if tail:
+        chunks.append(tail)
+    if encoding in _GZIP_ENCODINGS and not decompressor.eof:
+        raise PartnerRefusal(UNREADABLE, "The partner sent a truncated gzip answer.", status)
+    return b"".join(chunks), False
+
+
+async def _read_compressed_capped(
+    response: httpx.Response, encoding: str, max_bytes: int, status: int,
+) -> Tuple[bytes, bool]:
+    """Stream-decompress ``gzip`` or ``deflate`` from raw wire bytes under a strict byte ceiling."""
+    decompressor = _make_decompressor(encoding)
+    chunks: List[bytes] = []
+    wire_received = 0
+    produced = 0
+    first_chunk = True
+    try:
+        async for raw in response.aiter_raw():
+            if not raw:
+                continue
+            wire_received += len(raw)
+            if wire_received > max_bytes:
+                return b"", True
+            decompressor, parts, delta, overflow = _decode_wire_chunk(
+                decompressor, encoding, raw, max_bytes - produced, allow_raw_fallback=first_chunk,
+            )
+            first_chunk = False
+            if overflow:
+                return b"", True
+            produced += delta
+            chunks.extend(parts)
+        if wire_received == 0:
+            return b"", False
+        return _finalize_decompression(decompressor, encoding, chunks, produced, max_bytes, status)
+    except zlib.error:
+        raise PartnerRefusal(
+            UNREADABLE, "The partner sent a compressed answer that could not be decoded.", status,
+        ) from None
+
+
 async def _answer(response: httpx.Response) -> Answer:
     status = response.status_code
     if FIRST_REDIRECT <= status < AFTER_REDIRECTS:
         raise PartnerRefusal(REDIRECT_REFUSED, "The partner answered with a redirect, which partner tools "
                                                "never follow.", status)
-    if (response.headers.get("content-encoding") or "").strip().lower() not in _IDENTITY_ENCODINGS:
-        raise PartnerRefusal(UNREADABLE, "The partner sent a compressed answer after being asked for none.", status)
-    body, more = await _read_capped(response, MAX_RESPONSE_BYTES)
+    encoding = (response.headers.get("content-encoding") or "").strip().lower()
+    if encoding not in _SUPPORTED_ENCODINGS:
+        raise PartnerRefusal(UNREADABLE, "The partner sent an unsupported compressed answer.", status)
+    if encoding in _IDENTITY_ENCODINGS or response.is_stream_consumed:
+        body, more = await _read_capped(response, MAX_RESPONSE_BYTES)
+    else:
+        body, more = await _read_compressed_capped(response, encoding, MAX_RESPONSE_BYTES, status)
     if more:
         raise PartnerRefusal(RESPONSE_TOO_LARGE, f"The partner's answer is larger than {MAX_RESPONSE_BYTES} bytes, "
                                                  "so it was not read.", status)
@@ -90,7 +186,7 @@ async def _answer(response: httpx.Response) -> Answer:
 def _sent_headers(target: OutboundTarget, headers: Mapping[str, str]) -> Dict[str, str]:
     """What the request carries: the client's own headers, then the key's. On a port other than
     443 the ``Host`` names the port too (the outbound seam's own ``Host`` is the name alone)."""
-    own = {"User-Agent": USER_AGENT, "Accept": "application/json", "Accept-Encoding": "identity"}
+    own = {"User-Agent": USER_AGENT, "Accept": "application/json", "Accept-Encoding": "gzip, deflate, identity"}
     host = {} if target.port == HTTPS_PORT else {"Host": f"{target.host}:{target.port}"}
     return {**own, **host, **headers}
 
@@ -132,6 +228,8 @@ async def request(
             return await _send(method, url, target, _sent_headers(target, headers), json_body=json_body)
     except (TimeoutError, httpx.TimeoutException):
         raise PartnerRefusal(TIMED_OUT, "The partner did not answer in time.") from None
+    except httpx.DecodingError:
+        raise PartnerRefusal(UNREADABLE, "The partner sent a compressed answer that could not be decoded.") from None
     except httpx.HTTPError as failed:
         logger.warning("[partner-tools] request to %s failed: %s", target.host, type(failed).__name__)
         raise PartnerRefusal(UNREACHABLE, "The partner could not be reached.") from None

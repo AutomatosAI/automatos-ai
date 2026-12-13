@@ -81,7 +81,7 @@ _AGENT_REPORTS_EXAMPLE = {"reports": [{"agent_id": 0, "agent_name": "", "agent_i
 _COST_TRACKER_EXAMPLE = {"total_cost": 0.0, "change_pct": 0.0, "daily_trend": [{"date": "", "cost": 0.0}],
                          "top_agents": [{"name": "", "cost": 0.0}], "period": KPI_DEFAULT_PERIOD}
 _AGENT_PERFORMANCE_EXAMPLE = {"agents": [{"agent_id": 0, "name": "", "success_rate": 0.0, "tasks_completed": 0,
-                                          "avg_completion_seconds": 0.0}],
+                                          "tasks_total": 0, "avg_completion_seconds": 0.0}],
                               "total_agents": 0, "period": KPI_DEFAULT_PERIOD}
 _DELIVERABLES_RECENT_EXAMPLE = {
     "total": 0, "previous_total": 0, "change": 0, "period": DELIVERABLES_DEFAULT_PERIOD,

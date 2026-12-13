@@ -1,8 +1,6 @@
-import os
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
+from sqlalchemy import engine_from_config, pool, text
 
 from alembic import context
 
@@ -10,6 +8,8 @@ from dotenv import load_dotenv
 
 # Load environment variables from .env file
 load_dotenv()
+
+from config import config as app_config  # noqa: E402
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -31,7 +31,7 @@ target_metadata = Base.metadata
 # Get database URL from environment variable (preferred) or config file
 def get_url():
     """Get database URL from environment or alembic.ini"""
-    url = os.getenv("DATABASE_URL")
+    url = app_config.DATABASE_URL
     if url:
         return url
     return config.get_main_option("sqlalchemy.url")
@@ -66,6 +66,34 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+DEFAULT_LOCK_TIMEOUT_MS = 10_000
+
+
+def _lock_timeout_ms() -> int:
+    """PostgreSQL ``lock_timeout`` in ms from ``config.ALEMBIC_LOCK_TIMEOUT_MS`` (0 disables)."""
+    raw = str(app_config.ALEMBIC_LOCK_TIMEOUT_MS or DEFAULT_LOCK_TIMEOUT_MS).strip()
+    try:
+        value = int(raw)
+    except ValueError as err:
+        raise ValueError(f"ALEMBIC_LOCK_TIMEOUT_MS must be a non-negative integer, got {raw!r}") from err
+    if value < 0:
+        raise ValueError(f"ALEMBIC_LOCK_TIMEOUT_MS must be non-negative, got {value}")
+    return value
+
+
+def _apply_postgres_lock_timeout(connection) -> None:
+    """Bound DDL lock waits on PostgreSQL so rolling deploys fail fast instead of queueing traffic."""
+    if connection.dialect.name != "postgresql":
+        return
+    timeout_ms = _lock_timeout_ms()
+    if timeout_ms <= 0:
+        return
+    connection.execute(text(f"SET lock_timeout = '{timeout_ms}ms'"))
+    # Commit the session-level SET before Alembic starts per-migration transactions so the
+    # connection is not left in an outer transaction block.
+    connection.commit()
+
+
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode.
 
@@ -88,8 +116,11 @@ def run_migrations_online() -> None:
         )
 
     with connectable.connect() as connection:
+        _apply_postgres_lock_timeout(connection)
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection,
+            target_metadata=target_metadata,
+            transaction_per_migration=True,
         )
 
         with context.begin_transaction():
