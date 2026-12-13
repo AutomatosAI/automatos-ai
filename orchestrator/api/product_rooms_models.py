@@ -27,8 +27,8 @@ from api.rooms_models import (
     MEMBERS_IN_ONE_REQUEST_MAX, MENTIONS_IN_ONE_MESSAGE_MAX, MESSAGE_TEXT_MAX, TITLE_MAX, PostMessageRequest, _title,
 )
 from core.models.end_users import END_USER_ID_MAX, END_USER_ID_PATTERN
-from core.models.rooms import DISPLAY_NAME_MAX, MENTION_AGENT, MENTION_END_USER
-from services.rooms.product_rooms import checked_display_name
+from core.models.rooms import MENTION_AGENT, MENTION_END_USER
+from services.rooms.product_rooms import DISPLAY_NAME_SENT_MAX, checked_display_name
 
 NAME_FOR_AN_END_USER = "An end user joins with a display name: send name."
 NO_NAME_FOR_AN_AGENT = "An agent joins with its own name: send no name."
@@ -67,7 +67,7 @@ class ProductMemberRef(BaseModel):
 class ProductMember(ProductMemberRef):
     """A member to add: an end user with their display name, or an agent."""
 
-    name: Optional[str] = Field(None, max_length=DISPLAY_NAME_MAX)
+    name: Optional[str] = Field(None, max_length=DISPLAY_NAME_SENT_MAX)  # DISPLAY_NAME_MAX is counted after NFC
 
     @model_validator(mode="after")
     def _named_when_an_end_user(self) -> "ProductMember":
@@ -100,7 +100,7 @@ class RenameMemberRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     endUserId: EndUserId
-    name: str = Field(..., max_length=DISPLAY_NAME_MAX)
+    name: str = Field(..., max_length=DISPLAY_NAME_SENT_MAX)  # DISPLAY_NAME_MAX is counted after NFC
 
     @field_validator("name")
     @classmethod

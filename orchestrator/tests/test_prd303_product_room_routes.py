@@ -125,6 +125,22 @@ def test_a_display_name_of_any_alphabet_is_taken(product, name):
     assert room["members"][0]["name"] == name
 
 
+def test_a_names_length_is_counted_after_nfc(world, product):
+    """Forty letters typed decomposed (each "e" and its combining accent: 80 code points) are forty once composed:
+    taken on a create, an add and a rename. Forty-one composed are refused."""
+    forty = "e\u0301" * 40
+    room = make_product_room(product, end_user("player-7", forty))
+    path = f"{ROUTE}/{room['id']}/members"
+    added = product.client.post(path, json=end_user("player-8", "a\u0301" * 40))
+    renamed = product.client.patch(path, json={"endUserId": "player-7", "name": "o\u0301" * 40})
+    too_long = product.client.patch(path, json={"endUserId": "player-7", "name": "o\u0301" * 41})
+
+    assert room["members"][0]["name"] == "\u00e9" * 40
+    assert added.status_code == 201 and added.json()["name"] == "\u00e1" * 40
+    assert renamed.status_code == 200 and renamed.json()["name"] == "\u00f3" * 40
+    assert too_long.status_code == 422
+
+
 @pytest.mark.parametrize("name", BAD_NAMES, ids=range(len(BAD_NAMES)))
 def test_a_bad_display_name_is_refused_and_nothing_is_written(world, product, name):
     made = product.client.post(ROUTE, json={"title": "x", "members": [end_user("player-7", name)]})
@@ -142,6 +158,43 @@ def test_an_end_user_with_no_consent_or_whose_erase_started_is_409(world, produc
     assert (unknown.status_code, erasing.status_code) == (409, 409)
     assert "consent" in unknown.json()["detail"]
     assert _product_rooms(world) == 0
+
+
+def _erase_begins_after_the_check(monkeypatch) -> None:
+    """``end_user_join`` finds the consent record, then the end user's erase marks its start before the membership
+    is written: the join must read the record again in its own transaction."""
+    import api.product_rooms as routes
+
+    checked = routes.end_user_join
+
+    def _then_erase(db, workspace_id, end_user_id, display_name):
+        join = checked(db, workspace_id, end_user_id, display_name)
+        db.execute(text("UPDATE end_users SET erasing_at = now() WHERE id = CAST(:r AS uuid)"),
+                   {"r": str(join.record_id)})
+        return join
+
+    monkeypatch.setattr(routes, "end_user_join", _then_erase)
+
+
+def test_a_room_made_while_an_end_users_erase_begins_is_409_and_left_behind_nowhere(world, product, monkeypatch):
+    _erase_begins_after_the_check(monkeypatch)
+    made = product.client.post(ROUTE, json={"title": "x", "members": [end_user("player-7", "Ana"),
+                                                                      an_agent(product.coach.public_id)]})
+
+    assert made.status_code == 409 and "consent" in made.json()["detail"]
+    assert _product_rooms(world) == 0
+    assert count(world.db, "SELECT count(*) FROM chat_members WHERE end_user_record_id = CAST(:r AS uuid)",
+                 r=product.records["player-7"]) == 0
+
+
+def test_a_member_added_while_their_erase_begins_is_409_and_not_added(world, product, monkeypatch):
+    room = make_product_room(product)
+    _erase_begins_after_the_check(monkeypatch)
+    added = product.client.post(f"{ROUTE}/{room['id']}/members", json=end_user("player-8", "Bo"))
+
+    assert added.status_code == 409 and "consent" in added.json()["detail"]
+    assert count(world.db, "SELECT count(*) FROM chat_members WHERE chat_id = CAST(:c AS uuid) AND "
+                           "end_user_record_id = CAST(:r AS uuid)", c=room["id"], r=product.records["player-8"]) == 0
 
 
 def test_an_agent_that_is_not_a_lean_agent_of_the_workspace_is_refused(world, product):

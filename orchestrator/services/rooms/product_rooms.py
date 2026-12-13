@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import Any, List, Optional, Sequence, Union
 
 from core.models.core import Agent, Chat
-from core.models.end_users import consent_record_id
+from core.models.end_users import consent_record_id, record_held
 from core.models.rooms import (
     CHAT_KIND_ROOM, DISPLAY_NAME_MAX, MEMBER_ROLE_MEMBER, MENTION_AGENT, MENTION_END_USER, ROOM_KIND_PRODUCT, ChatMember,
 )
@@ -56,6 +56,9 @@ DISPLAY_NAME_PATTERN = (r"^(?!.*\p{Default_Ignorable_Code_Point})(?=.*[\p{L}\p{N
 DISPLAY_NAME_RULE = (f"A display name is 1 to {DISPLAY_NAME_MAX} characters of letters, digits, spaces, '.', \"'\" "
                      "and '-', with at least one letter or digit, no space first or last, and no character that "
                      "shows as nothing.")
+# The longest name a request may send, before NFC: a name typed decomposed (a letter and its combining marks as
+# separate code points) is longer than the DISPLAY_NAME_MAX it counts once composed; this cap only keeps a body small.
+DISPLAY_NAME_SENT_MAX = 4 * DISPLAY_NAME_MAX
 NAME_CATEGORIES = ("L", "M", "N")  # letters, marks, numbers: the first letter of a Unicode general category
 SEEN_CATEGORIES = ("L", "N")  # a name holds at least one of these: marks and punctuation alone are no name
 NAME_PUNCTUATION = frozenset(".'-")
@@ -206,6 +209,12 @@ def _detail(join: Join) -> dict:
 
 
 def _added(db: Any, room: Any, join: Join) -> ChatMember:
+    """``join``'s membership, in the caller's transaction. An end user's consent record is read again first,
+    ``FOR SHARE`` (``record_held``), so an erase that began since ``end_user_join`` refuses the whole change (the
+    transaction rolled back, a room being made included: ``CONFLICT``), and one that begins now waits for it."""
+    if isinstance(join, EndUserJoin) and not record_held(db, join.record_id):
+        db.rollback()
+        raise ProductRoomRefused(CONFLICT, NO_CONSENT)
     try:
         return add_member(db, room, role=MEMBER_ROLE_MEMBER, **_member_fields(join))
     except MemberRefused as refused:
@@ -306,7 +315,8 @@ def delete_product_room(db: Any, room: Any, *, api_key_id: Any) -> None:
     delete_room(db, room, actor_id=None, api_key_id=api_key_id)
 
 
-__all__ = ["AgentJoin", "CONFLICT", "DEFAULT_IGNORABLE", "DISPLAY_NAME_PATTERN", "DISPLAY_NAME_RULE", "EndUserJoin",
+__all__ = ["AgentJoin", "CONFLICT", "DEFAULT_IGNORABLE", "DISPLAY_NAME_PATTERN", "DISPLAY_NAME_RULE",
+           "DISPLAY_NAME_SENT_MAX", "EndUserJoin",
            "INVALID", "LISTED_TWICE", "NAME_A_LEAN_AGENT", "NAME_LISTED_TWICE", "NAME_TAKEN", "NO_CONSENT",
            "ProductRoomRefused", "add_product_member", "agent_join", "checked_display_name", "create_product_room",
            "delete_product_room", "end_user_join", "name_key", "remove_product_member", "rename_end_user"]

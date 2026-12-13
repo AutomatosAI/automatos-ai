@@ -14,7 +14,7 @@ the erase mark is set and before the consent record goes. Proven here:
   and the next erase finishes it; the erase's answer says how many rooms they left and how many messages lost
   their words;
 * retention (D8): the daily sweep removes the words of their room messages older than their ``retention_days``,
-  and leaves newer ones.
+  and leaves newer ones; a sweep whose room step fails still counts what its earlier steps deleted.
 
 Real Postgres (the savepoint session of ``tests/helpers_prd289_rooms.py``); the memory store is a stand-in.
 Not run locally: CI is the first run.
@@ -274,3 +274,25 @@ def test_the_daily_sweep_removes_old_room_words_for_an_end_user_with_a_retention
     assert totals["room_messages"] >= 1
     assert _message(rooms.db, rooms.hers).parts == REMOVED
     assert _message(rooms.db, rooms.in_solo).parts == _say("just me")
+
+
+def test_a_sweep_whose_room_step_fails_still_counts_what_its_earlier_steps_deleted(monkeypatch):
+    """Each step commits on its own: when the room step raises, the memories, messages and chats already deleted
+    are counted, and the end user is counted as failed."""
+    from services import end_user_retention
+
+    async def prune_older_than(namespace, cutoff):
+        return 2
+
+    def _rooms_down(workspace_id, end_user_id, cutoff):
+        raise RuntimeError("the rooms' store is down")
+
+    service = NS(_durable=NS(prune_older_than=prune_older_than))
+    monkeypatch.setattr("modules.memory.unified_memory_service.get_unified_memory_service", lambda: service)
+    monkeypatch.setattr(end_user_retention, "_with_retention", lambda: [(str(uuid.uuid4()), "player-7", 30)])
+    monkeypatch.setattr(end_user_retention, "_prune_their_conversations", lambda *args: (3, 1))
+    monkeypatch.setattr(end_user_retention, "_prune_their_room_words", _rooms_down)
+
+    totals = asyncio.run(end_user_retention.sweep_end_user_retention(now=datetime.now(timezone.utc)))
+
+    assert totals == {"end_users": 1, "memories": 2, "messages": 3, "chats": 1, "room_messages": 0, "failed": 1}

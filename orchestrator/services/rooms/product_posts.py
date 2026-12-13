@@ -130,11 +130,13 @@ def end_user_turn_plan(db: Any, seat: EndUserSeat, saved: Any, agent_ids: Sequen
 
 
 def agent_post_plan(db: Any, room: Any, agent_id: int, *, api_key_id: Any, runs_as_user_id: int, instruction: str,
-                    app_context: Optional[str]) -> RoomTurnPlan:
-    """One agent's post the key asks for: no asker, no message answered, the instruction its request."""
+                    app_context: Optional[str], post_marker: Optional[str] = None) -> RoomTurnPlan:
+    """One agent's post the key asks for: no asker, no message answered, the instruction its request;
+    ``post_marker`` marks the reply it saves (``turns.product_post_source``)."""
     return RoomTurnPlan(workspace_id=str(room.workspace_id), room_id=str(room.id), message_id=None, asker_id=None,
                         asker_is_super_admin=False, agents=_calls(db, [agent_id]), runs_as_user_id=runs_as_user_id,
-                        app_context=app_context, product_post=str(api_key_id), instruction=instruction)
+                        app_context=app_context, product_post=str(api_key_id), instruction=instruction,
+                        post_marker=post_marker)
 
 
 __all__ = ["AppContextRefused", "NOT_LEAN", "SeatGone", "agent_member", "agent_post_plan", "answering_agents", "end_user_turn_plan",

@@ -3,15 +3,15 @@
 <details>
 <summary>Relevant source files</summary>
 
-- [orchestrator/api/product_rooms.py](orchestrator/api/product_rooms.py)
-- [orchestrator/api/product_rooms_posts.py](orchestrator/api/product_rooms_posts.py)
-- [orchestrator/api/product_rooms_models.py](orchestrator/api/product_rooms_models.py)
-- [orchestrator/services/rooms/access.py](orchestrator/services/rooms/access.py)
-- [orchestrator/services/rooms/product_rooms.py](orchestrator/services/rooms/product_rooms.py)
-- [orchestrator/services/rooms/product_posts.py](orchestrator/services/rooms/product_posts.py)
-- [orchestrator/services/rooms/product_views.py](orchestrator/services/rooms/product_views.py)
-- [orchestrator/services/rooms/product_stream.py](orchestrator/services/rooms/product_stream.py)
-- [orchestrator/services/rooms/product_erasure.py](orchestrator/services/rooms/product_erasure.py)
+- [orchestrator/api/product_rooms.py](../../orchestrator/api/product_rooms.py)
+- [orchestrator/api/product_rooms_posts.py](../../orchestrator/api/product_rooms_posts.py)
+- [orchestrator/api/product_rooms_models.py](../../orchestrator/api/product_rooms_models.py)
+- [orchestrator/services/rooms/access.py](../../orchestrator/services/rooms/access.py)
+- [orchestrator/services/rooms/product_rooms.py](../../orchestrator/services/rooms/product_rooms.py)
+- [orchestrator/services/rooms/product_posts.py](../../orchestrator/services/rooms/product_posts.py)
+- [orchestrator/services/rooms/product_views.py](../../orchestrator/services/rooms/product_views.py)
+- [orchestrator/services/rooms/product_stream.py](../../orchestrator/services/rooms/product_stream.py)
+- [orchestrator/services/rooms/product_erasure.py](../../orchestrator/services/rooms/product_erasure.py)
 
 </details>
 
@@ -128,14 +128,22 @@ written, one line each in the data-stream format `POST /api/chat` uses:
 d:{"type": "room-turn", "data": {"agentId": "<public id>", "agentName": "Coach", "replyTo": "<message id>"}}
 0:"Today is intervals: "
 0:"six by 400 metres."
-e:{"message": "<a refusal or a failure, in words>", "code": "<code>"}
+d:{"type": "room-turn-withdraw", "data": {"agentId": "<public id>", "text": "<the exact text to take off the screen>"}}
+e:{"message": "The agent could not reply this time.", "code": "<code>"}
 d:{"type": "room-turn-end", "data": {"agentId": "<public id>", "messageId": "<the reply's id, or null>"}}
 ```
 
 Each agent's turn opens with `room-turn` and closes with `room-turn-end`, whose `messageId` names the reply it saved,
-or its failure's note, or is null when it saved neither. An `e:` line comes only for a refusal or a failure; when the
-room is busy past the wait it comes between turns. Nothing else of the turn (its reasoning, tool calls, usage, or any
-internal id) is sent.
+or its failure's note, or is null when it saved neither.
+
+- `room-turn-withdraw` says that text the agent's turn already sent is not its reply: words it wrote before it called a
+  tool, or a draft a retry replaced. Remove the last exact occurrence of `text` from that agent's reply as you show
+  it. It can come after the reply's own text has started.
+- An `e:` line comes only for a refusal or a failure, and always says the one sentence above. `code` is sent only when
+  it is one of `rate_limited`, `model_unavailable`, `provider_failed`, `turn_failed`, `turn_stopped`, `room_busy`,
+  `room_agent_unavailable` or `room_asker_left`; what went wrong stays in core's log. When the room is busy past the
+  wait it comes between turns.
+- Nothing else of the turn (its reasoning, tool calls, usage, or any internal id) is sent.
 
 A message, on a page or alone:
 
@@ -171,6 +179,10 @@ The answer is the posted message (201).
   with the same key. A second agent post for a room that already has one waiting or running is 503 at once, in the
   same way. A turn that posted nothing (it failed) is 503 too, and the same key runs it again.
 - An agent that is not a member of the room is 404.
+- The posted reply carries a marker made from the key and the `Idempotency-Key`, never shown to you. If core stopped
+  after the reply was saved and before it was recorded against the key, a retry with the same key (once the first
+  request counts as dead, after core's in-flight bound) finds that reply and answers it as a replay, so it is posted
+  once. Past the key's 24-hour window the same key runs as new.
 
 ## Acting for an end user
 
@@ -186,7 +198,9 @@ sending a notification, an app action) is refused in words before anything runs.
 them, as the key's service user, with no person's authority: nothing waits for approval, and no admin, owner or
 super-admin authority applies. It reads no private memory and writes none. The agent is told the asker is a member
 of the app, not a person of the workspace. The key's requests and tokens a minute apply to the post and to the
-turns it starts.
+turns it starts. A room turn's token usage is recorded against the room, and a key's tokens a minute count the
+usage of the rooms its own service user made, so a second server key posting in a room the first key made spends the
+first key's allowance, not its own.
 
 ## Erase and retention
 

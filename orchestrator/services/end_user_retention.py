@@ -99,17 +99,15 @@ async def sweep_end_user_retention(now: Optional[datetime] = None) -> Dict[str, 
     totals = {"end_users": len(kept), "memories": 0, "messages": 0, "chats": 0, "room_messages": 0, "failed": 0}
     for workspace_id, end_user_id, days in kept:
         cutoff = now - timedelta(days=days)
-        try:
+        try:  # each step commits on its own, so each count is added as soon as its step is done
             totals["memories"] += await durable.prune_older_than(MemoryNamespace(workspace_id).end_user(end_user_id), cutoff)
             messages, chats = await asyncio.to_thread(_prune_their_conversations, workspace_id, end_user_id, cutoff)
-            room_messages = await asyncio.to_thread(_prune_their_room_words, workspace_id, end_user_id, cutoff)
+            totals["messages"] += messages
+            totals["chats"] += chats
+            totals["room_messages"] += await asyncio.to_thread(_prune_their_room_words, workspace_id, end_user_id, cutoff)
         except Exception:
             logger.exception("[end_user_retention] end user %s of workspace %s not swept", end_user_id, workspace_id)
             totals["failed"] += 1
-            continue
-        totals["messages"] += messages
-        totals["chats"] += chats
-        totals["room_messages"] += room_messages
     logger.info("[end_user_retention] swept %s", totals)
     return totals
 

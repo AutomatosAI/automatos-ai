@@ -54,7 +54,7 @@ from consumers.chatbot.streaming import get_streaming_handler
 from consumers.chatbot.turn_errors import STOPPED, UNFINISHED, TurnError
 from consumers.chatbot.turn_notes import save_turn_note
 from core.database.database import SessionLocal
-from core.models.core import Chat, Message
+from core.models.core import Agent, Chat, Message
 from core.models.end_users import consent_record_id, record_held
 from core.models.rooms import MENTION_AGENT
 from core.security.room_turn import RoomTurn, room_turn
@@ -80,6 +80,7 @@ CODE_ROOM_BUSY = "room_busy"
 ROOM_BUSY = "The room is busy. Try again in a moment."
 BUSY_NOTE = "{agent} did not reply: the room was busy. Try again in a moment."
 PRODUCT_POST_ORIGIN = "product_post"  # PRD-303 §5.6: a reply a product's key asked an agent to post
+POST_MARKER_KEY = "post_key"  # in that reply's ``source``: its request's marker (``api.product_rooms_posts``)
 
 
 @dataclass(frozen=True)
@@ -111,12 +112,14 @@ class RoomTurnPlan:
     # PRD-303: a product's room. ``end_user_record_id``: the end user who asked (``asker_id`` None);
     # ``runs_as_user_id``: the key's service user the turn runs as; ``app_context``: for each turn's prompt only;
     # ``product_post``: the key's id, for an agent post no one asked in the room (no asker, no message answered),
-    # and ``instruction`` the product's words for it (held here only, never saved).
+    # and ``instruction`` the product's words for it (held here only, never saved); ``post_marker``: what marks its
+    # reply's ``source`` as that key's and Idempotency-Key's (``api.product_rooms_posts``), never shown to a product.
     end_user_record_id: Optional[str] = None
     runs_as_user_id: Optional[int] = None
     app_context: Optional[str] = field(default=None, repr=False)  # never in a log line either
     product_post: Optional[str] = None
     instruction: Optional[str] = field(default=None, repr=False)
+    post_marker: Optional[str] = None
 
 
 class Progress:
@@ -167,7 +170,8 @@ class RoomReplies:
             if is_failed_turn_note(kwargs.get("source")):  # §5.6: a product post that failed posts nothing
                 self._progress.answered(self._call.agent_id)
                 return None
-            kwargs = {**kwargs, "source": product_post_source(kwargs.get("source"), self._plan.product_post)}
+            kwargs = {**kwargs, "source": product_post_source(kwargs.get("source"), self._plan.product_post,
+                                                              self._plan.post_marker)}
         if self._askers_erase_began():
             return None
         if self._held is not None:
@@ -227,11 +231,13 @@ class RoomReplies:
             raise
 
 
-def product_post_source(given: Any, api_key_id: str) -> dict:
-    """A product post's ``source``: that a product's key asked for it and which (PRD-303 §5.6). A failed turn's note
-    keeps its own origin, so it still reads as one."""
+def product_post_source(given: Any, api_key_id: str, marker: Optional[str] = None) -> dict:
+    """A product post's ``source``: that a product's key asked for it and which (PRD-303 §5.6), and the request's
+    ``marker`` (``POST_MARKER_KEY``) when it has one. A failed turn's note keeps its own origin, so it still reads
+    as one."""
     kept = dict(given) if isinstance(given, dict) else {}
-    return {**kept, "origin": kept.get("origin") or PRODUCT_POST_ORIGIN, "api_key_id": str(api_key_id)}
+    marked = {POST_MARKER_KEY: marker} if marker else {}
+    return {**kept, "origin": kept.get("origin") or PRODUCT_POST_ORIGIN, "api_key_id": str(api_key_id), **marked}
 
 
 def _settle_the_ask(db: Any, ask_id: str, saved: Any) -> None:
@@ -269,16 +275,28 @@ def why_not(db: Any, room: Any, plan: RoomTurnPlan, call: AgentCall, roster: Ros
     """Why the agent does not answer now, read when its turn comes (``roster`` is the room's now); None
     when it does. The asker must still be a member who may post (a shown member: active in the workspace
     too; an end user, with their consent still on record); the agent a shown member, and able to answer
-    (``services.rooms.eligibility.check_agent``). A product's agent post has no asker to check."""
+    (``services.rooms.eligibility.check_agent``); for a turn a product asked for, still a lean agent (PRD-303:
+    checked when the post was made, and the agent may have been changed since). A product's agent post has no
+    asker to check."""
     if not _asker_still_posts(db, room, plan, roster):
         return TurnError(CODE_ASKER_NOT_IN_ROOM, ASKER_GONE.format(agent=call.name))
-    if not roster.holds(MENTION_AGENT, call.agent_id):
+    if not roster.holds(MENTION_AGENT, call.agent_id) or not _still_lean_for(db, room, plan, call):
         return TurnError(CODE_AGENT_NOT_IN_ROOM, AGENT_GONE.format(agent=call.name))
     try:
         check_agent(db, room.workspace_id, call.agent_id)
     except JoinRefused:
         return TurnError(CODE_AGENT_NOT_IN_ROOM, AGENT_GONE.format(agent=call.name))
     return None
+
+
+def _still_lean_for(db: Any, room: Any, plan: RoomTurnPlan, call: AgentCall) -> bool:
+    """True for a person's turn; for a product's, whether the agent is a lean agent now (read again here)."""
+    if plan.end_user_record_id is None and plan.product_post is None:
+        return True
+    from consumers.chatbot.lean_turn import is_lean
+
+    agent = db.query(Agent).filter(Agent.id == call.agent_id, Agent.workspace_id == room.workspace_id).first()
+    return agent is not None and is_lean(agent)
 
 
 def _asker_still_posts(db: Any, room: Any, plan: RoomTurnPlan, roster: Roster) -> bool:
@@ -498,6 +516,6 @@ def after_the_turns(plan: RoomTurnPlan, progress: Progress) -> Callable[..., Any
     return _on_complete
 
 
-__all__ = ["AgentCall", "BUSY_NOTE", "CODE_ROOM_BUSY", "PRODUCT_POST_ORIGIN", "Progress", "ROOM_BUSY", "ROOM_TURN_FRAME",
+__all__ = ["AgentCall", "BUSY_NOTE", "CODE_ROOM_BUSY", "POST_MARKER_KEY", "PRODUCT_POST_ORIGIN", "Progress", "ROOM_BUSY", "ROOM_TURN_FRAME",
            "RoomBusy", "RoomReplies", "RoomTurnPlan", "Shown", "after_the_turns", "asker_is_super_admin_now", "holding_the_room",
            "one_agent", "post_once", "produce", "product_post_source", "save_note", "streaming_service", "turn_mark_of", "why_not"]

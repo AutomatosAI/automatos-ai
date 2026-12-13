@@ -16,11 +16,12 @@
   same key with another body is 409; an agent that is not a member is 404 and frees the key; a busy room is 503
   and frees the key; a turn that posted nothing is 503 and the same key runs it again; a second post for a room
   with one waiting is 503 at once; any other failure frees the key and is raised; a replay whose message is gone is
-  404.
+  404; a reply saved by a request that died before recording it is answered as a replay, not posted again.
 * **An erase that begins meanwhile**: a post checked before it saves nothing (404); a turn running when it begins
   saves no reply.
 * **What leaves core is text**: a page shows text parts, the "removed" line and ``{origin}`` only; the stream a post
-  answers carries the turn's start (the agent's public id), its text, errors in words and its end with the saved id.
+  answers carries the turn's start (the agent's public id), its text, errors in fixed words and its end with the
+  saved id (``tests/test_prd303_product_stream.py``: withdrawn text, error words, lean read again).
 
 Real Postgres and the real routers; the agent is the PRD-289 stand-in (``tests/helpers_prd289_turns.py``), which
 also records what each turn was given. Not run locally: CI is the first run.
@@ -389,6 +390,34 @@ def test_a_replay_whose_message_is_gone_is_not_found(world, product, product_tur
 
     assert again.status_code == 404 and again.json()["detail"] == MESSAGE_GONE
     assert len(product_turns.calls) == 1
+
+
+def test_a_reply_saved_by_a_request_that_died_before_recording_it_is_answered_not_posted_again(world, product,
+                                                                                            product_turns):
+    """The process died after the agent's reply was saved and before its key was marked done: the key's row still
+    reads as running, and past ``INFLIGHT_TTL_S`` it is presumed dead. A retry finds the reply by its marker (made
+    from the key and the Idempotency-Key, never shown to a product) and answers it as a replay; nothing runs."""
+    from services.chat_turns import INFLIGHT_TTL_S
+
+    room = make_product_room(product)
+    first = _agent_post(product, room, key="crash-1")
+    world.db.execute(text(
+        "UPDATE chat_turn_keys SET state = 'running', answer_message_id = NULL, "
+        "created_at = now() - make_interval(secs => :s) WHERE idempotency_key = 'crash-1'"), {"s": INFLIGHT_TTL_S + 60})
+    settle(world.db)
+
+    again = _agent_post(product, room, key="crash-1")
+    other_key = _agent_post(product, room, key="crash-2")
+
+    assert first.status_code == 201 and again.status_code == 201
+    assert again.headers.get(REPLAYED_HEADER) == "true" and again.json()["id"] == first.json()["id"]
+    assert other_key.status_code == 201 and REPLAYED_HEADER not in other_key.headers
+    assert len(product_turns.calls) == 2 and len(_rows(world.db, room)) == 2
+    (marked,) = [r for r in _rows(world.db, room) if str(r.id) == first.json()["id"]]
+    assert marked.source.get("post_key") and "post_key" not in json.dumps(again.json())
+    state = world.db.execute(text("SELECT state, answer_message_id FROM chat_turn_keys "
+                                  "WHERE idempotency_key = 'crash-1'")).one()
+    assert (state.state, str(state.answer_message_id)) == ("done", first.json()["id"])
 
 
 # --------------------------------------------------------------------------- an erase that begins meanwhile

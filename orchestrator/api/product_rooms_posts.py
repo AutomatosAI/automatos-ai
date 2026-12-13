@@ -21,7 +21,8 @@ erase that began since the check refuses it (the same 404) and one that begins m
 no agent mentioned the answer is the saved message; with agents, their turns, one at a time, as a stream
 (``api/rooms_turns.turns_stream``), ``X-Room-Message-Id`` naming the saved message. It carries only what shows a
 reply being written (``services.rooms.product_stream``): each turn starting (the agent by its public id), its text,
-a refusal or failure in words, and its end with the id of what it saved. The turns run for the end user, as the
+text to take off the screen (narration, a replaced draft), a refusal or failure in one fixed sentence, and its end
+with the id of what it saved. The turns run for the end user, as the
 key's service user, with no person's authority, and run reads only (``core.security.room_turn``, PRD-303 D4).
 
 **App context.** A post may carry ``appContext`` (a string or a JSON value, up to ``APP_CONTEXT_MAX_CHARS`` once
@@ -38,21 +39,28 @@ Replayed: true``) and starts nothing (404 when that message is gone); with a dif
 turn at a time: when it cannot be had in time the answer is 503 "busy", nothing is posted and the key is free to
 retry. The turn runs on the route's worker thread, so a room has one agent post waiting or running in a process at
 most: another for it is "busy" at once (``in_flight.take_agent_post``). A turn that posted nothing (it failed) is
-503 too, and the same key runs it again; any other failure frees the key and is raised.
+503 too, and the same key runs it again; any other failure frees the key and is raised. The reply's ``source``
+carries a marker made from the key and the ``Idempotency-Key`` (``_post_marker``, never shown to a product): a
+request that holds the key and finds a reply so marked in the room, within the key's window, answers it as a replay
+and runs nothing, so a process that died after the reply was saved and before it was recorded posts it once.
 """
 from __future__ import annotations
 
 import logging
 import uuid
+from datetime import timedelta
 from typing import Annotated, Any, Dict, Optional
 
 import anyio
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from api.agent_execute import IDEMPOTENCY_HEADER, IDEMPOTENCY_KEY, IDEMPOTENCY_KEY_MAX, REPLAYED_HEADER
 from api.chat_server_key import service_user_for
-from api.chat_turn_keys import Replay, claim, done_answer_id, fields_hash, posted_once, record_answer, release
+from api.chat_turn_keys import (
+    KEY_WINDOW_HOURS, Replay, claim, done_answer_id, fields_hash, posted_once, record_answer, release,
+)
 from api.product_rooms import POST_KEY, READ_KEY
 from api.product_rooms_models import AgentPostRequest, ProductPostRequest
 from api.rooms import MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX
@@ -72,9 +80,9 @@ from services.rooms.product_posts import (
     AppContextRefused, SeatGone, agent_member, agent_post_plan, answering_agents, end_user_turn_plan,
     internal_mentions, rendered_app_context, save_end_user_post,
 )
-from services.rooms.product_stream import for_a_product
+from services.rooms.product_stream import for_a_product, kept_from_a_product
 from services.rooms.product_views import agent_public_ids, messages_page, one_message
-from services.rooms.turns import RoomBusy, post_once
+from services.rooms.turns import POST_MARKER_KEY, RoomBusy, post_once
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +143,7 @@ def post_message(
     plan = end_user_turn_plan(db, seat, saved, agents, runs_as_user_id=runs_as, app_context=app_context)
     shown = for_a_product(agent_public_ids(db, agents))
     db.rollback()  # the turns open their own session; this one's transaction ends here (api/rooms.py)
-    return turns_stream(plan, shown)
+    return turns_stream(plan, shown, whole=kept_from_a_product)
 
 
 def _checked_key(raw: Optional[str]) -> str:
@@ -151,6 +159,21 @@ def _request_hash(room_id: Any, body: AgentPostRequest) -> str:
     return fields_hash({"kind": AGENT_POST, "roomId": str(room_id), **body.model_dump(mode="json")})
 
 
+def _post_marker(ctx: RequestContext, key: str) -> str:
+    """What marks the reply an agent post saves: a hash of the server key and its Idempotency-Key."""
+    return fields_hash({"kind": AGENT_POST, "apiKeyId": str(ctx.api_key_id), "idempotencyKey": key})
+
+
+def _marked_reply(db: Session, room: Any, marker: str) -> Optional[Any]:
+    """The reply a request under this key saved in the room within the key's window, or None: found when its
+    process ended after the reply was saved and before it was recorded (its key's row then reads as dead)."""
+    return (db.query(Message.id)
+            .filter(Message.chat_id == room.id, Message.source[POST_MARKER_KEY].astext == marker,
+                    Message.created_at > func.now() - timedelta(hours=KEY_WINDOW_HOURS))
+            .order_by(Message.created_at, Message.id)
+            .first())
+
+
 def _the_message(db: Session, message_id: Any) -> Dict[str, Any]:
     """The posted message; 404 when it is gone (its room was deleted since, or no answer is on record)."""
     db.expire_all()  # the turn saved it on a session of its own
@@ -160,7 +183,7 @@ def _the_message(db: Session, message_id: Any) -> Dict[str, Any]:
     return one_message(db, row)
 
 
-def _plan(db: Session, ctx: RequestContext, room: Any, body: AgentPostRequest) -> Any:
+def _plan(db: Session, ctx: RequestContext, room: Any, body: AgentPostRequest, marker: str) -> Any:
     """The post's turn, once the agent is a member that can answer now; 404 or 422 otherwise."""
     try:
         agent_id = agent_member(db, room, body.agentId)
@@ -171,7 +194,7 @@ def _plan(db: Session, ctx: RequestContext, room: Any, body: AgentPostRequest) -
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=AGENT_NOT_A_MEMBER)
     return agent_post_plan(db, room, agent_id, api_key_id=ctx.api_key_id,
                            runs_as_user_id=service_user_for(db, ctx.api_key_id), instruction=body.instruction,
-                           app_context=app_context)
+                           app_context=app_context, post_marker=marker)
 
 
 def _busy(db: Session, row_id: Any) -> HTTPException:
@@ -179,7 +202,8 @@ def _busy(db: Session, row_id: Any) -> HTTPException:
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=ROOM_BUSY)
 
 
-def _posted(db: Session, ctx: RequestContext, room: Any, body: AgentPostRequest, row_id: Any) -> Optional[str]:
+def _posted(db: Session, ctx: RequestContext, room: Any, body: AgentPostRequest, row_id: Any,
+            marker: str) -> Optional[str]:
     """The agent's turn run once under the held key; the id of the reply it posted, or None. A request refused
     before its turn ran, or that failed, frees the key again (``chat_turn_keys.release``). The turn runs on this
     worker thread, so a room has one agent post waiting or running in this process at most
@@ -187,7 +211,7 @@ def _posted(db: Session, ctx: RequestContext, room: Any, body: AgentPostRequest,
     if not take_agent_post(room.id):
         raise _busy(db, row_id)
     try:
-        plan = _plan(db, ctx, room, body)
+        plan = _plan(db, ctx, room, body, marker)
         db.rollback()  # the turn opens its own session
         return anyio.from_thread.run(post_once, plan)
     except RoomBusy:
@@ -221,7 +245,13 @@ def post_as_agent(
     if isinstance(held, Replay):
         response.headers[REPLAYED_HEADER] = "true"
         return _the_message(db, done_answer_id(db, ctx, key))
-    saved_id = _posted(db, ctx, room, body, held)
+    marker = _post_marker(ctx, key)
+    earlier = _marked_reply(db, room, marker)
+    if earlier is not None:  # posted by a request that died before it recorded the reply: answered, not run again
+        record_answer(db, held, room.id, earlier.id)
+        response.headers[REPLAYED_HEADER] = "true"
+        return _the_message(db, earlier.id)
+    saved_id = _posted(db, ctx, room, body, held, marker)
     record_answer(db, held, room.id, saved_id)
     if saved_id is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=NOT_POSTED)

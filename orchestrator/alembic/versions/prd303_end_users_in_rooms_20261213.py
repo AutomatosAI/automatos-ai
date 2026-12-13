@@ -9,7 +9,8 @@ What it adds, all nullable, and no row rewritten:
   agent and an end user". It is swapped only while the rule in the database does not name the new
   column, added unvalidated, then validated outside the transaction.
 * ``uq_chat_members_active_end_user`` (one active membership per end user in a room) and
-  ``ix_chat_members_end_user`` (their every row, which their erase reads).
+  ``ix_chat_members_end_user`` (their every row, which their erase reads), built concurrently outside the
+  transaction, an invalid leftover of a failed build dropped first.
 * ``messages.author_end_user_record_id``: the end user who wrote a room message; set to null when their
   record goes. Its foreign key is added unvalidated (every row is null), its index built concurrently,
   an invalid leftover of a failed build dropped first.
@@ -44,6 +45,14 @@ _WIDER_MEMBER = "CHECK (num_nonnulls(user_id, agent_id, end_user_record_id) = 1)
 _NARROWER_MEMBER = "CHECK ((user_id IS NULL) <> (agent_id IS NULL))"
 _ACTIVE_END_USER = "left_at IS NULL AND end_user_record_id IS NOT NULL"
 
+# chat_members' two indexes, built CONCURRENTLY outside the transaction (the upgrade's transaction holds
+# ACCESS EXCLUSIVE on chat_members from its ADD COLUMN; a build there would read the whole table under it):
+# (name, unique, definition).
+MEMBER_INDEXES = (
+    ("uq_chat_members_active_end_user", True,
+     f"ON chat_members (chat_id, end_user_record_id) WHERE {_ACTIVE_END_USER}"),
+    ("ix_chat_members_end_user", False, "ON chat_members (end_user_record_id) WHERE end_user_record_id IS NOT NULL"),
+)
 # messages' index, built CONCURRENTLY outside the transaction: (name, definition).
 MESSAGE_INDEXES = (
     ("ix_messages_author_end_user",
@@ -97,10 +106,6 @@ _UPGRADE = (
     "ALTER TABLE chat_members ADD COLUMN IF NOT EXISTS display_name VARCHAR(40);",
     _foreign_key_when_missing("chat_members", "fk_chat_members_end_user", "end_user_record_id", "CASCADE"),
     _WIDEN_ONE_MEMBER,
-    "CREATE UNIQUE INDEX IF NOT EXISTS uq_chat_members_active_end_user ON chat_members "
-    f"(chat_id, end_user_record_id) WHERE {_ACTIVE_END_USER};",
-    "CREATE INDEX IF NOT EXISTS ix_chat_members_end_user ON chat_members (end_user_record_id) "
-    "WHERE end_user_record_id IS NOT NULL;",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS author_end_user_record_id UUID;",
     _foreign_key_when_missing("messages", "fk_messages_author_end_user", "author_end_user_record_id", "SET NULL"),
     _DEFAULT_LOCK_TIMEOUT,
@@ -110,15 +115,17 @@ _UPGRADE = (
 _VALIDATE = ("ALTER TABLE chat_members VALIDATE CONSTRAINT ck_chat_members_one_member;",)
 
 
-def _concurrent_index(name: str, definition: str) -> None:
-    """Build ``name`` CONCURRENTLY; an INVALID leftover of a failed build is dropped first, because
-    IF NOT EXISTS would keep it for good (as ``prd289_w1_rooms_20261202`` does)."""
+def _concurrent_index(name: str, definition: str, unique: bool = False) -> None:
+    """Build ``name`` CONCURRENTLY (``unique``: a unique index); an INVALID leftover of a failed build is dropped
+    first, because IF NOT EXISTS would keep it for good (as ``prd289_w1_rooms_20261202`` does). An index a database
+    ``create_all`` built is valid and kept (IF NOT EXISTS)."""
     invalid = op.get_bind().execute(sa.text(
         "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
         "WHERE c.relname = :name AND NOT i.indisvalid"), {"name": name}).first()
     if invalid:
         op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name};")
-    op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} {definition};")
+    kind = "UNIQUE INDEX" if unique else "INDEX"
+    op.execute(f"CREATE {kind} CONCURRENTLY IF NOT EXISTS {name} {definition};")
 
 
 def upgrade() -> None:
@@ -127,6 +134,8 @@ def upgrade() -> None:
     with op.get_context().autocommit_block():
         for statement in _VALIDATE:
             op.execute(statement)
+        for name, unique, definition in MEMBER_INDEXES:
+            _concurrent_index(name, definition, unique)
         for name, definition in MESSAGE_INDEXES:
             _concurrent_index(name, definition)
 
