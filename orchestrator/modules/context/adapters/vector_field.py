@@ -169,10 +169,17 @@ class VectorFieldSharedContext(SharedContextPort):
     # ── Filter helpers ──────────────────────────────────────────
 
     @staticmethod
-    def _field_filter(field_id: str, extra: Optional[list[FieldCondition]] = None) -> Filter:
+    def _field_filter(
+        field_id: str,
+        extra: Optional[list[FieldCondition]] = None,
+        *,
+        workspace_id: Optional[str] = None,
+    ) -> Filter:
         must: list[FieldCondition] = [
             FieldCondition(key="field_id", match=MatchValue(value=field_id)),
         ]
+        if workspace_id is not None:
+            must.append(FieldCondition(key="workspace_id", match=MatchValue(value=str(workspace_id))))
         if extra:
             must.extend(extra)
         return Filter(must=must)
@@ -397,15 +404,21 @@ class VectorFieldSharedContext(SharedContextPort):
         agent_id: int,
         top_k: int = 0,
         record_access: bool = True,
+        workspace_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         """Mission-scoped query: rank this field's patterns by three-factor
         resonance (similarity × stability × recency).
 
         PRD-178 S2 (F062): ``record_access=False`` skips Hebbian reinforcement so
         the retrieval-trace inspector can observe the field WITHOUT mutating the
-        access_count/last_accessed/strength it reports on."""
+        access_count/last_accessed/strength it reports on.
+        EXP-009 / IDEA-037: passing ``workspace_id`` adds a mandatory tenant
+        conjunct so a leaked ``field_id`` can never return cross-workspace hits."""
         return await self._scored_search(
-            self._field_filter(context_id), query, top_k, label=f"field={context_id}",
+            self._field_filter(context_id, workspace_id=workspace_id),
+            query,
+            top_k,
+            label=f"field={context_id}",
             record_access=record_access,
         )
 

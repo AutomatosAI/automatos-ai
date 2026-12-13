@@ -46,6 +46,7 @@ _BLOCKED_HOSTNAMES: FrozenSet[str] = frozenset({
     "metadata.azure.internal",
 })
 _HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
+_WORKSPACE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _MAX_PORT = 65535
 
 
@@ -54,6 +55,7 @@ class AllowedPrivateEndpoint:
     purpose: str
     host: str
     port: int
+    workspace_id: Optional[str] = None
 
 
 def is_private_ip_allowable(ip_str: str) -> bool:
@@ -124,8 +126,17 @@ def _parse_single_entry(raw_entry: str) -> AllowedPrivateEndpoint:
         raise ValueError(f"OUTBOUND_PRIVATE_ALLOW entry {entry!r} must not contain a CIDR range or path")
     if "=" not in entry:
         raise ValueError(f"OUTBOUND_PRIVATE_ALLOW entry {entry!r} must use purpose=host:port format")
-    purpose, host_port = entry.split("=", 1)
-    purpose = purpose.strip().lower()
+    lhs, host_port = entry.split("=", 1)
+    workspace_id: Optional[str] = None
+    if "@" in lhs:
+        raw_ws, raw_purpose = lhs.split("@", 1)
+        ws = raw_ws.strip().lower()
+        if not _WORKSPACE_ID_RE.match(ws):
+            raise ValueError(f"OUTBOUND_PRIVATE_ALLOW entry {entry!r} has invalid workspace_id {raw_ws!r}")
+        workspace_id = ws
+        purpose = raw_purpose.strip().lower()
+    else:
+        purpose = lhs.strip().lower()
     if purpose not in ALLOWABLE_PRIVATE_PURPOSES:
         allowed = ", ".join(sorted(ALLOWABLE_PRIVATE_PURPOSES))
         raise ValueError(
@@ -134,7 +145,7 @@ def _parse_single_entry(raw_entry: str) -> AllowedPrivateEndpoint:
         )
     host, port = _split_host_port(host_port.strip(), entry)
     canonical_host = _validate_host_literal(host, entry)
-    return AllowedPrivateEndpoint(purpose=purpose, host=canonical_host, port=port)
+    return AllowedPrivateEndpoint(purpose=purpose, host=canonical_host, port=port, workspace_id=workspace_id)
 
 
 @functools.lru_cache(maxsize=32)
@@ -172,9 +183,19 @@ def validate_outbound_private_allow(
 
 
 def is_allowed_private_target(
-    purpose: str, host: str, port: int, raw: Optional[str], *, allow_private: bool = True,
+    purpose: str,
+    host: str,
+    port: int,
+    raw: Optional[str],
+    *,
+    allow_private: bool = True,
+    workspace_id: Optional[str] = None,
 ) -> bool:
-    """True iff ``(purpose, host, port)`` matches an exact validated entry in ``OUTBOUND_PRIVATE_ALLOW``."""
+    """True iff ``(purpose, host, port)`` matches an exact validated entry in ``OUTBOUND_PRIVATE_ALLOW``.
+
+    Workspace-scoped entries (``<workspace_id>@purpose=host:port``) match ONLY calls from that exact
+    workspace (fail-closed when ``workspace_id`` is omitted or belongs to another workspace).
+    """
     if purpose not in ALLOWABLE_PRIVATE_PURPOSES:
         return False
     if not (raw or "").strip():
@@ -184,7 +205,13 @@ def is_allowed_private_target(
     except ValueError:
         return False
     norm_host = _canonical_host(host)
-    return any(e.purpose == purpose and e.host == norm_host and e.port == port for e in entries)
+    norm_ws = (workspace_id or "").strip().lower() or None
+    for entry in entries:
+        if entry.purpose != purpose or entry.host != norm_host or entry.port != port:
+            continue
+        if entry.workspace_id is None or (norm_ws is not None and entry.workspace_id == norm_ws):
+            return True
+    return False
 
 
 __all__ = [

@@ -8,7 +8,7 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 from urllib.parse import quote, urlparse
 from uuid import UUID, uuid4
 
@@ -106,6 +106,24 @@ def build_proxy_remote_url(proxy_base_url: str, grant_id: str, repo: str, raw_to
     return f"{parsed.scheme}://x-access-token:{encoded_tok}@{netloc}{path_prefix}/api/git-proxy/{grant_id}/{repo}.git"
 
 
+def is_repo_allowed_for_workspace(repo: str, allowed_repos: Sequence[str]) -> bool:
+    """True iff ``repo`` matches an exact ``owner/name`` or trailing-prefix ``owner/prefix*`` entry."""
+    clean_repo = validate_repo_slug(repo).lower()
+    for raw_pattern in allowed_repos:
+        pattern = (raw_pattern or "").strip().lower()
+        if not pattern or "/" not in pattern:
+            continue
+        if pattern.endswith("*"):
+            prefix = pattern[:-1]
+            if "*" in prefix or not prefix or prefix.endswith("/"):
+                continue
+            if clean_repo.startswith(prefix) and clean_repo.split("/", 1)[0] == prefix.split("/", 1)[0]:
+                return True
+        elif clean_repo == pattern:
+            return True
+    return False
+
+
 def issue_git_grant(
     db: Session,
     *,
@@ -116,6 +134,7 @@ def issue_git_grant(
     proxy_base_url: str,
     session_id: Optional[str] = None,
     allowed_branch_prefix: Optional[str] = None,
+    allowed_repos: Optional[Sequence[str]] = None,
     allow_write: bool = True,
     allow_delete: bool = False,
     bound_source_ip: Optional[str] = None,
@@ -124,6 +143,8 @@ def issue_git_grant(
     """Persist a new hashed ``gtok_*`` grant and return the one-time raw token."""
     base = validate_proxy_base_url(proxy_base_url)
     clean_repo, clean_task = validate_repo_slug(repo), validate_task_id(task_id)
+    if allowed_repos is not None and not is_repo_allowed_for_workspace(clean_repo, allowed_repos):
+        raise GitGrantAuthError(f"Repository '{clean_repo}' is outside this workspace's allowed repository scope.")
     prefix = validate_branch_prefix(clean_task, allowed_branch_prefix)
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=max(60, min(int(ttl_seconds), MAX_GRANT_TTL_SECONDS)))
     raw_token, grant_uuid = f"{GRANT_TOKEN_PREFIX}{secrets.token_urlsafe(32)}", uuid4()
