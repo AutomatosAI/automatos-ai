@@ -90,12 +90,12 @@ async def list_members(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
 
 async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Invite a new member — delegates to the canonical router-extracted flow."""
+    from core.workspaces.invitations import DEFAULT_INVITE_ROLE, INVITATIONS_OFF, invitations_available
+
     email = (params.get("email") or "").strip()
-    role = params.get("role") or "viewer"
+    role = params.get("role") or DEFAULT_INVITE_ROLE
     if not email:
         return {"success": False, "error": "email is required"}
-
-    from core.workspaces.invitations import INVITATIONS_OFF, invitations_available
 
     if not invitations_available():  # PRD-277 §4: nothing is stored, nothing is sent to Clerk
         return {"success": False, "error": INVITATIONS_OFF}

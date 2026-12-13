@@ -14,14 +14,18 @@ import { render, screen } from '@testing-library/react'
 
 import type { BillingSummary } from '@/hooks/use-billing-summary'
 
-const { summaryState, edition } = vi.hoisted(() => ({
+const { summaryState, edition, managerState } = vi.hoisted(() => ({
   summaryState: { data: undefined as BillingSummary | undefined },
   edition: { saas: true },
+  managerState: { isManager: true },
 }))
 
 vi.mock('@/hooks/use-billing-summary', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/use-billing-summary')>()),
   useBillingSummary: () => summaryState,
+}))
+vi.mock('@/components/shared/page/use-workspace-manager', () => ({
+  useIsWorkspaceManager: () => managerState.isManager,
 }))
 vi.mock('@/lib/auth-edition', () => ({
   get isSaaS() {
@@ -76,6 +80,7 @@ const pill = () => screen.getByTestId('credit-balance-pill')
 describe('CreditBalancePill (PRD-265 US-005 / US-008)', () => {
   beforeEach(() => {
     edition.saas = true
+    managerState.isManager = true
     withSummary(undefined)
   })
 
@@ -163,5 +168,25 @@ describe('CreditBalancePill (PRD-265 US-005 / US-008)', () => {
     render(<CreditBalancePill className="ml-2" />)
 
     expect(pill().className).toContain('ml-2')
+  })
+
+  it('links directly to /settings/billing for workspace managers (owner/admin)', () => {
+    managerState.isManager = true
+    withSummary(PRO)
+    render(<CreditBalancePill />)
+
+    expect(pill().tagName).toBe('A')
+    expect(pill()).toHaveAttribute('href', '/settings/billing')
+    expect(pill().className).toContain('cursor-pointer')
+  })
+
+  it('renders a non-interactive span (no dead billing link) for non-managers (editor/viewer)', () => {
+    managerState.isManager = false
+    withSummary(PRO)
+    render(<CreditBalancePill />)
+
+    expect(pill().tagName).toBe('SPAN')
+    expect(pill()).not.toHaveAttribute('href')
+    expect(pill().className).not.toContain('cursor-pointer')
   })
 })

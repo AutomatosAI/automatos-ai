@@ -15,7 +15,7 @@ from core.auth.step_up import require_step_up
 from config import config
 from modules.policy.roles import WorkspaceRole
 from core.workspaces.invitations import (
-    INVITATIONS_OFF, WorkspaceInvitation, invitations_available, invite_member_to_workspace,
+    DEFAULT_INVITE_ROLE, INVITATIONS_OFF, WorkspaceInvitation, invitations_available, invite_member_to_workspace,
 )
 from core.workspaces.audit import AuditService
 from core.workspaces.models import WorkspaceMember
@@ -57,7 +57,7 @@ _resolve_internal_user_id = resolve_internal_user_id
 
 class InviteMemberRequest(BaseModel):
     email: EmailStr
-    role: str = "member"
+    role: str = DEFAULT_INVITE_ROLE
 
 class UpdateMemberRoleRequest(BaseModel):
     role: str

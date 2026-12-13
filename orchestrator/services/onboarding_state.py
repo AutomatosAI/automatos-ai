@@ -656,11 +656,13 @@ def build_checklist(
             # F188: with none connected, the first one is what is left to do.
             "label": "Connect an app" if connections_count == 0 else "Connect a second app",
             "done": connections_count >= 2,
+            "href": "/tools",
         },
         {
             "id": "run_first_mission",
             "label": "Run your first mission",
             "done": missions_count >= 1,
+            "href": "/missions",
         },
     ]
     if plan_seats and plan_seats > 1:
@@ -669,6 +671,7 @@ def build_checklist(
                 "id": "invite_teammate",
                 "label": "Invite a teammate",
                 "done": members_count >= 2,
+                "href": "/team",
             }
         )
     items.append(

@@ -512,9 +512,9 @@ async def update_task(
     board_task_patch.refuse_the_patch(db, task, body, new_status, agent, ctx=ctx)
 
     if "assigned_agent_id" in body:
-        board_task_patch.note_the_assign(db, task, agent)  # F294: the card says who it went to
+        board_task_patch.note_the_assign(db, task, agent, ctx=ctx)  # F294: the card says who it went to
         task.assigned_agent_id = agent
-    board_task_patch.patch_fields(task, body)
+    board_task_patch.patch_fields(task, body, ctx=ctx)
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason")) if new_status else None
     board_task_patch.patch_after_the_move(task, body, was, new_status)
     if new_status == "done":  # PRD-128: dispatch task_complete on terminal transition

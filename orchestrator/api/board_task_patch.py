@@ -112,7 +112,35 @@ def check_fields(body: Dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail=f"Invalid review_mode: {body['review_mode']}")
 
 
-def patch_fields(task: BoardTask, body: Dict[str, Any]) -> None:
+def _operator_note_by(ctx: Any) -> str:
+    """Attribute a human operator note to ``user:<id>`` on multi-person human sessions, else ``'you'``.
+
+    Supports Clerk (``clerk``) and Enterprise OIDC browser sessions (``session``). Uses
+    ``claimed_user_pk`` on the session lane (where ``ctx.user.id`` holds email) and refuses any
+    identifier containing ``'@'`` so raw email PII is never stored in
+    ``runtime_ref.session_notes[].by``.
+    """
+    from core import editions
+    from core.auth.principal import CLERK_AUTH_TYPE, claimed_user_pk
+    from core.auth.session_lane import SESSION_AUTH_TYPE
+    from services.board_consent import actor_from_user_id
+
+    if ctx is None or not editions.current().multi_person:
+        return "you"
+    auth_type = getattr(ctx, "auth_type", None)
+    if auth_type not in (CLERK_AUTH_TYPE, SESSION_AUTH_TYPE):
+        return "you"
+    uid: Any = claimed_user_pk(ctx) if auth_type == SESSION_AUTH_TYPE else None
+    if uid is None:
+        uid = getattr(ctx, "user_id", None) or getattr(ctx, "internal_user_id", None)
+    if uid is None and auth_type == CLERK_AUTH_TYPE:
+        uid = getattr(getattr(ctx, "user", None), "id", None)
+    if not uid or "@" in str(uid):
+        return "you"
+    return actor_from_user_id(uid)
+
+
+def patch_fields(task: BoardTask, body: Dict[str, Any], *, ctx: Any = None) -> None:
     """Write the fields the PATCH sets, all but its agent and its status. A tag only the module host
     gives (``module:<id>``, ``module-install``) that the body sent is dropped."""
     from api import board_tasks as bt
@@ -140,7 +168,7 @@ def patch_fields(task: BoardTask, body: Dict[str, Any]) -> None:
                     value = {**value, ROOM_HANDOFF_KEY: existing_handoff}
             setattr(task, field, value)
     if body.get("note"):
-        add_operator_note(task, body["note"])
+        add_operator_note(task, body["note"], by=_operator_note_by(ctx))
 
 
 def note_a_close_by_hand(db: Session, ctx: Any, task: BoardTask, new_status: Optional[str]) -> None:
@@ -156,7 +184,7 @@ def note_a_close_by_hand(db: Session, ctx: Any, task: BoardTask, new_status: Opt
     add_operator_note(task, closed_without(db, task) or "")
 
 
-def note_the_assign(db: Session, task: BoardTask, agent: Optional[int]) -> None:
+def note_the_assign(db: Session, task: BoardTask, agent: Optional[int], *, ctx: Any = None) -> None:
     """F294 (#0313, #0332): the board's Assign says on the card who it went to, as
     Auto's does ("Auto · Gave this to Analyst, in chat."). Nothing when the agent is
     the same."""
@@ -164,10 +192,10 @@ def note_the_assign(db: Session, task: BoardTask, agent: Optional[int]) -> None:
 
     said = assign_note(db, task.workspace_id, task.assigned_agent_id, agent)
     if said:
-        add_operator_note(task, said)
+        add_operator_note(task, said, by=_operator_note_by(ctx))
 
 
-def add_operator_note(task: BoardTask, note: Any) -> None:
+def add_operator_note(task: BoardTask, note: Any, *, by: str = "you") -> None:
     """An operator note — a remark on the ticket that is NOT a rejection.
 
     Night 1 (2026-09-18): the only way to say anything to a ticket was to
@@ -180,11 +208,12 @@ def add_operator_note(task: BoardTask, note: Any) -> None:
     note_text = str(note).strip()[:bt.MAX_TASK_NOTE_CHARS]
     if not note_text:
         return
+    author = (by or "").strip() or "you"
     ref = dict(task.runtime_ref or {})
     ref["session_notes"] = (ref.get("session_notes") or []) + [{
         "note": note_text,
         "at": datetime.now(timezone.utc).isoformat(),
-        "by": "you",
+        "by": author,
     }]
     task.runtime_ref = ref   # rebuilt, never mutated in place (JSONB)
 
