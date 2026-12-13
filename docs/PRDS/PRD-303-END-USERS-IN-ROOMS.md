@@ -1,6 +1,6 @@
 # PRD-303: End users in rooms — a product's people and its agents in one chat
 
-**Status:** Draft for review, 13 Dec 2026. Nothing is built. Decisions D1 to D10 (§8) carry recommendations. Because this changes who may reach a room, none of it is built until the owner has answered D1 to D4.
+**Status:** Draft for review, 13 Dec 2026. Nothing is built. The owner answered D1 to D4 on 13 Dec 2026, each as recommended (§8); D5 to D10 carry recommendations that stand unless changed in review. The build starts only on the owner's word.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ e143e3b95`, read on 13 Dec 2026. 303 is the next free number: 302 is on `main`, and no open pull request, remote branch or worktree holds 303.
 **Labels:** **[T]** read in code at `e143e3b95`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
@@ -242,10 +242,10 @@ Each story is done when its tests pass in CI. Each is behind `ROOMS_ENABLED` and
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | **A new route family, or keys on `/api/rooms`?** | A new family (`/api/product-rooms`). Every people route assumes its caller is a person with a role in the workspace. Adding a second kind of caller to each would spread the rule that `access.py` keeps in one place |
-| D2 | **May a product room hold workspace people as well?** | No, in this PRD. Two kinds of person in one room means two sets of authority and two erasure paths in one conversation. An owner who needs to watch a product's rooms is a later question |
-| D3 | **Does core hold a display name for an end user?** | Yes, on the membership only. An agent cannot write for a group without knowing who said what. The alternative, numbering the members ("member 3"), keeps the name out of core and makes every reply worse |
-| D4 | **With whose authority does a turn run when an end user asked?** | No one's. The lean agent's granted actions only, and nothing that waits for approval |
+| D1 | **A new route family, or keys on `/api/rooms`?** | **Decided, 13 Dec 2026: as recommended.** A new family (`/api/product-rooms`). Every people route assumes its caller is a person with a role in the workspace. Adding a second kind of caller to each would spread the rule that `access.py` keeps in one place |
+| D2 | **May a product room hold workspace people as well?** | **Decided, 13 Dec 2026: as recommended.** No, in this PRD. Two kinds of person in one room means two sets of authority and two erasure paths in one conversation. An owner who needs to watch a product's rooms is a later question |
+| D3 | **Does core hold a display name for an end user?** | **Decided, 13 Dec 2026: as recommended.** Yes, on the membership only. An agent cannot write for a group without knowing who said what. The alternative, numbering the members ("member 3"), keeps the name out of core and makes every reply worse |
+| D4 | **With whose authority does a turn run when an end user asked?** | **Decided, 13 Dec 2026: as recommended.** No one's. The lean agent's granted actions only, and nothing that waits for approval |
 | D5 | **The key scopes** | `rooms:read`, `rooms:post`, `rooms:manage`, as new key scopes |
 | D6 | **The agent post** | One reply, reads only, an `Idempotency-Key` required |
 | D7 | **What erase leaves** | The agent's replies and other members' quotes stay, as for a person today |
