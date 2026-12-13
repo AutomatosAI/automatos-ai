@@ -373,9 +373,9 @@ def test_local_workspace_and_upload_staging_purged_without_affecting_siblings(mo
             text_sql = str(sql)
             if "information_schema.tables" in text_sql:
                 return NS(fetchall=lambda: [("documents",)])
-            if "workspace_id::text <> :wid" in text_sql:
-                shared = (params or {}).get("p") == str(sibling_upload)
-                return NS(fetchone=lambda: (1,) if shared else None)
+            if "unnest(" in text_sql:
+                names = (params or {}).get("names") or []
+                return NS(fetchall=lambda: [(n,) for n in names if n == sibling_upload.name])
             return NS(
                 fetchall=lambda: [
                     (
@@ -385,7 +385,8 @@ def test_local_workspace_and_upload_staging_purged_without_affecting_siblings(mo
                                 {"file_path": str(uploaded_v1)},
                                 {"file_path": str(outside_file)},
                                 {"file_path": str(dir_b / "b1.pdf")},
-                                {"file_path": str(sibling_upload)},
+                                # Non-canonical ./ path to sibling upload must still be caught as shared.
+                                {"file_path": f"{upload_root}/./{sibling_upload.name}"},
                             ]
                         },
                     ),
@@ -709,9 +710,19 @@ def test_real_postgres_failing_table_trigger_holds_rolls_back_and_retries(monkey
 
 
 def test_real_postgres_audit_logs_governance_check_and_cascade():
-    """Real-Postgres proof: governance NULL rows persist, non-governance NULL fails CHECK, CASCADE works."""
+    """Real-Postgres proof: migration uses NOT VALID + VALIDATE, governance NULL persists, non-governance fails."""
     from sqlalchemy.exc import IntegrityError
     from core.database.database import SessionLocal
+
+    mig_src = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "gdpr_audit_logs_ws_nullable_20261213.py"
+    ).read_text()
+    assert "NOT VALID" in mig_src
+    assert "VALIDATE CONSTRAINT" in mig_src
+    assert "autocommit_block" in mig_src
 
     ws_id = uuid4()
     marker = f"gdpr-ck-{ws_id.hex[:8]}"

@@ -568,7 +568,6 @@ def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
     result = PurgeResult(workspace_id=str(workspace_id))
     db: Session = SessionLocal()
     clerk_uid: Optional[str] = None
-    committed = False
     try:
         ws = db.execute(
             text("SELECT id, owner_id, deleted_at FROM workspaces WHERE id = CAST(:id AS uuid)"),

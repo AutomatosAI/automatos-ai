@@ -442,6 +442,19 @@ class S3VectorsBackend:
                 errors += 1
         return deleted, errors
 
+    def _matching_workspace_keys(self, vectors: List[Dict[str, Any]], prefixes: tuple[str, ...]) -> List[str]:
+        matched: List[str] = []
+        for vec in vectors:
+            key = vec.get("key")
+            if not (isinstance(key, str) and key.startswith(prefixes)):
+                continue
+            meta = vec.get("metadata")
+            meta_ws = meta.get("workspace_id") if isinstance(meta, dict) else None
+            if meta_ws and self.workspace_id and str(meta_ws) != str(self.workspace_id):
+                continue
+            matched.append(key)
+        return matched
+
     def delete_workspace_files(self, external_file_ids: List[str]) -> tuple[int, int]:
         """Paginated, error-reporting vector deletion for workspace purge fallback.
 
@@ -462,15 +475,12 @@ class S3VectorsBackend:
                 params: Dict[str, Any] = {
                     "vectorBucketName": self.bucket_name,
                     "indexName": self.index_name,
+                    "returnMetadata": True,
                 }
                 if next_token:
                     params["nextToken"] = next_token
                 response = self.client.list_vectors(**params)
-                matched = [
-                    v["key"]
-                    for v in response.get("vectors", [])
-                    if isinstance(v.get("key"), str) and v["key"].startswith(prefixes)
-                ]
+                matched = self._matching_workspace_keys(response.get("vectors", []), prefixes)
                 if matched:
                     batch_del, batch_err = self.delete_keys(matched)
                     deleted += batch_del

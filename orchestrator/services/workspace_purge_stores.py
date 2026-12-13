@@ -223,6 +223,8 @@ def erase_workspace_s3_vectors(db: Session, workspace_id: UUID, result: Any) -> 
     try:
         chunk_keys, covered_docs = workspace_vector_chunk_keys(db, workspace_id)
         file_ids = workspace_vector_file_ids(db, workspace_id)
+        if hasattr(db, "rollback"):
+            db.rollback()  # release read transaction before slow AWS S3 Vectors calls
         uncovered_ids = [fid for fid in file_ids if fid not in covered_docs]
         if not chunk_keys and not uncovered_ids:
             return True
@@ -300,57 +302,84 @@ def _workspace_document_file_paths(db: Session | None, workspace_id: UUID) -> li
     return list(dict.fromkeys(paths))
 
 
-def _referenced_by_other_workspace(db: Session | None, workspace_id: UUID, raw_path: str) -> bool:
-    """True when any other workspace's ``documents`` row references ``raw_path``."""
-    if db is None:
-        return False
-    row = db.execute(
+def _shared_upload_filenames(db: Session | None, workspace_id: UUID, filenames: list[str]) -> set[str]:
+    """Return any canonical upload filenames also referenced by another workspace's ``documents`` row."""
+    if db is None or not filenames:
+        return set()
+    rows = db.execute(
         text(
-            "SELECT 1 FROM documents "
-            "WHERE workspace_id::text <> :wid "
-            "  AND (file_path = :p OR CAST(doc_metadata AS TEXT) LIKE :pat) "
-            "LIMIT 1"
+            "SELECT n FROM unnest(CAST(:names AS text[])) AS n "
+            "WHERE EXISTS ("
+            "  SELECT 1 FROM documents d "
+            "  WHERE d.workspace_id IS DISTINCT FROM CAST(:wid AS uuid) "
+            "    AND ("
+            "      strpos(COALESCE(d.file_path, ''), n) > 0 "
+            "      OR strpos(COALESCE(CAST(d.doc_metadata AS TEXT), ''), n) > 0"
+            "    )"
+            ")"
         ),
-        {"wid": str(workspace_id), "p": raw_path, "pat": f"%{raw_path}%"},
-    ).fetchone()
-    return row is not None
+        {"wid": str(workspace_id), "names": filenames},
+    ).fetchall()
+    return {str(r[0]) for r in rows if r and r[0]}
+
+
+def _collect_confined_upload_targets(
+    raw_paths: list[str], upload_root: Path, own_import_prefix: str,
+) -> list[tuple[Path, str]]:
+    """Filter raw document paths to existing files/symlinks directly inside ``upload_root``."""
+    targets: list[tuple[Path, str]] = []
+    seen: set[Path] = set()
+    for raw_path in raw_paths:
+        candidate = Path(raw_path)
+        if candidate.is_symlink():
+            if candidate.parent.resolve() != upload_root:
+                continue
+            target_path = candidate
+        else:
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            if resolved.parent != upload_root or not resolved.is_file():
+                continue
+            target_path = resolved
+        name = target_path.name
+        if name.startswith("import_") and not name.startswith(own_import_prefix):
+            continue
+        if target_path not in seen:
+            seen.add(target_path)
+            targets.append((target_path, name))
+    return targets
 
 
 def _purge_document_uploaded_files(db: Session | None, workspace_id: UUID) -> tuple[int, int]:
-    """Delete ``documents.file_path`` and versioned uploads strictly inside ``DOCUMENT_UPLOAD_DIR``.
-
-    Refuses paths outside ``DOCUMENT_UPLOAD_DIR``, refuses ``import_<other_ws>_*``
-    files, and skips any path still referenced by another workspace's ``documents`` row.
-    """
+    """Delete ``documents.file_path`` and versioned uploads strictly inside ``DOCUMENT_UPLOAD_DIR``."""
     raw_upload_dir = getattr(config, "DOCUMENT_UPLOAD_DIR", None)
     if not (raw_upload_dir and str(raw_upload_dir).strip()):
         return 0, 0
     upload_root = Path(str(raw_upload_dir)).resolve()
-    own_import_prefix = f"import_{workspace_id}_"
+    raw_paths = _workspace_document_file_paths(db, workspace_id)
+    targets = _collect_confined_upload_targets(raw_paths, upload_root, f"import_{workspace_id}_")
+    if not targets:
+        if db is not None and hasattr(db, "rollback"):
+            db.rollback()
+        return 0, 0
+    shared = _shared_upload_filenames(db, workspace_id, sorted({name for _, name in targets}))
+    if db is not None and hasattr(db, "rollback"):
+        db.rollback()  # release read transaction before filesystem I/O
     deleted = 0
     errors = 0
-    for raw_path in _workspace_document_file_paths(db, workspace_id):
-        candidate = Path(raw_path)
-        name = candidate.name
-        if name.startswith("import_") and not name.startswith(own_import_prefix):
-            continue
-        if _referenced_by_other_workspace(db, workspace_id, raw_path):
-            logger.warning("Skipping upload purge for shared path %s on ws=%s", raw_path, workspace_id)
+    for target_path, name in targets:
+        if name in shared:
+            logger.warning("Skipping upload purge for shared filename %s on ws=%s", name, workspace_id)
             continue
         try:
-            if candidate.is_symlink():
-                if candidate.parent.resolve() == upload_root:
-                    candidate.unlink(missing_ok=True)
-                    deleted += 1
-                continue
-            resolved = candidate.resolve()
-            if resolved.parent == upload_root and resolved.is_file():
-                resolved.unlink(missing_ok=True)
-                deleted += 1
+            target_path.unlink(missing_ok=True)
+            deleted += 1
         except FileNotFoundError:
             continue
         except OSError:
-            logger.exception("Failed to remove uploaded document %s for ws=%s", raw_path, workspace_id)
+            logger.exception("Failed to remove uploaded document %s for ws=%s", target_path, workspace_id)
             errors += 1
     return deleted, errors
 
