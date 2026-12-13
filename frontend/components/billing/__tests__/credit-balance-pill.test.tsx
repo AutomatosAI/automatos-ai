@@ -164,4 +164,12 @@ describe('CreditBalancePill (PRD-265 US-005 / US-008)', () => {
 
     expect(pill().className).toContain('ml-2')
   })
+
+  it('links directly to /settings/billing so users can top up or upgrade', () => {
+    withSummary(PRO)
+    render(<CreditBalancePill />)
+
+    expect(pill().tagName).toBe('A')
+    expect(pill()).toHaveAttribute('href', '/settings/billing')
+  })
 })

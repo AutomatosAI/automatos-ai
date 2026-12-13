@@ -57,7 +57,7 @@ _resolve_internal_user_id = resolve_internal_user_id
 
 class InviteMemberRequest(BaseModel):
     email: EmailStr
-    role: str = "member"
+    role: str = "editor"
 
 class UpdateMemberRoleRequest(BaseModel):
     role: str

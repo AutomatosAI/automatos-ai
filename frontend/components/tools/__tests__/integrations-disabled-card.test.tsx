@@ -2,9 +2,19 @@
 // exists: without a Composio key it says integrations are disabled, why, and
 // how to fix it. Pure component test — no hooks, no network.
 
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import React from 'react'
+
+const { edition } = vi.hoisted(() => ({ edition: { local: true } }))
+vi.mock('@/lib/auth-edition', () => ({
+  get isLocal() {
+    return edition.local
+  },
+  get isSaaS() {
+    return !edition.local
+  },
+}))
 
 import {
   IntegrationsDisabledCard,
@@ -15,6 +25,9 @@ import {
 } from '../integrations-disabled-card'
 import type { IntegrationsStatus } from '@/hooks/use-tools-api'
 
+beforeEach(() => {
+  edition.local = true
+})
 afterEach(() => cleanup())
 
 const noKey: IntegrationsStatus = {
@@ -120,5 +133,14 @@ describe('PRD-233 S2 — IntegrationsDisabledCard', () => {
     const text = screen.getByTestId('integrations-disabled').textContent || ''
     expect(text).toContain('Remote MCP servers and Coding Sandboxes below')
     expect(text).not.toContain('Custom Connectors')
+  })
+
+  it('hides .env and docker compose instructions in SaaS edition', () => {
+    edition.local = false
+    render(<IntegrationsDisabledCard status={noKey} />)
+    const text = screen.getByTestId('integrations-disabled').textContent || ''
+    expect(text).not.toContain('docker compose')
+    expect(text).not.toContain('.env')
+    expect(text).toContain('Managed app integrations are currently unavailable')
   })
 })

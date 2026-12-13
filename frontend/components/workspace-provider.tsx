@@ -173,6 +173,13 @@ function rememberWorkspace(id: string, queryClient: QueryClient): void {
     if (before && before !== id) void queryClient.invalidateQueries()
 }
 
+/** Read the browser's stored workspace header (set by workspace switch or accept-invitation). */
+function storedWorkspaceHeader(): Record<string, string> {
+    if (typeof window === 'undefined') return {}
+    const id = localStorage.getItem('last_active_workspace')
+    return id ? { 'X-Workspace-ID': id } : {}
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const { isSignedIn, getToken } = useAuth()
     const { organization } = useOrganization()
@@ -194,19 +201,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         try {
             setIsLoading(true)
             const token = await getToken()
-
-            // PRD-277 US-501: enterprise names the workspace its session provider stored and
-            // sends the session cookie (withSession); every other edition sends what it sent before.
-            const response = await fetch(
-                `${process.env.NEXT_PUBLIC_API_URL}/api/workspaces/current`,
+            const wsHeader = storedWorkspaceHeader()
+            const endpoint = `${process.env.NEXT_PUBLIC_API_URL}/api/workspaces/current`
+            const requestInit = (extraHeaders: Record<string, string>) =>
                 withSession({
                     headers: {
                         ...(token ? { Authorization: `Bearer ${token}` } : {}),
                         ...enterpriseWorkspaceHeaders(),
+                        ...extraHeaders,
                         'Content-Type': 'application/json',
                     },
                 })
-            )
+
+            // Forward the selected workspace (e.g. just accepted an invitation or switched
+            // workspace) so `/api/workspaces/current` honours it instead of snapping back
+            // to the user's personal workspace. If that stored ID is stale/revoked (403/404),
+            // clear it and retry once to land cleanly on the user's default workspace.
+            let response = await fetch(endpoint, requestInit(wsHeader))
+            if (wsHeader['X-Workspace-ID'] && (response.status === 403 || response.status === 404)) {
+                localStorage.removeItem('last_active_workspace')
+                response = await fetch(endpoint, requestInit({}))
+            }
 
             if (await followPendingInvitation(response)) return
 

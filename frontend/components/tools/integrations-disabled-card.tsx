@@ -17,6 +17,7 @@ import React from 'react'
 import { PlugZap, RefreshCw } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import type { IntegrationsStatus } from '@/hooks/use-tools-api'
+import { isLocal } from '@/lib/auth-edition'
 
 export const INTEGRATIONS_DISABLED_NO_KEY_TITLE =
   'Integrations are disabled — no Composio API key is configured.'
@@ -44,11 +45,18 @@ export function IntegrationsDisabledCard({ status }: IntegrationsDisabledCardPro
         <PlugZap className="h-4 w-4" />
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription className="space-y-1">
-          <p>
-            Add <code>COMPOSIO_KEY</code> to <code>.env</code>, then{' '}
-            <code>docker compose up -d backend</code>; the catalogue syncs automatically on boot,
-            or press <strong>Sync</strong> on this page.
-          </p>
+          {isLocal ? (
+            <p>
+              Add <code>COMPOSIO_KEY</code> to <code>.env</code>, then{' '}
+              <code>docker compose up -d backend</code>; the catalogue syncs automatically on boot,
+              or press <strong>Sync</strong> on this page.
+            </p>
+          ) : (
+            <p>
+              Managed app integrations are currently unavailable for this workspace. Retry shortly
+              or contact support if this persists.
+            </p>
+          )}
           {status.reason ? <p className="text-muted-foreground">Reason: {status.reason}</p> : null}
           <p className="text-muted-foreground">
             Native platform tools keep working — along with {inBoundaryList} below. Only the managed Composio catalogue is off.

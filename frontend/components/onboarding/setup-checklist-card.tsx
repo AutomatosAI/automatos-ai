@@ -1,6 +1,7 @@
 'use client'
 
-import { CheckCircle2, Circle, ExternalLink, X, ListChecks } from 'lucide-react'
+import Link from 'next/link'
+import { CheckCircle2, ChevronRight, Circle, ExternalLink, X, ListChecks } from 'lucide-react'
 import { useWorkspace } from '@/components/workspace-provider'
 import {
   useOnboardingChecklist,
@@ -99,17 +100,28 @@ export function SetupChecklistCard({ className = '' }: { className?: string }) {
               data-done={item.done ? 'true' : 'false'}
             >
               {item.href ? (
-                <a
-                  href={item.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => openCourse(item)}
-                  data-testid={`setup-checklist-link-${item.id}`}
-                  className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
-                >
-                  {content}
-                  <ExternalLink className="w-3 h-3 text-muted-foreground shrink-0" />
-                </a>
+                item.href.startsWith('/') ? (
+                  <Link
+                    href={item.href as any}
+                    data-testid={`setup-checklist-link-${item.id}`}
+                    className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
+                  >
+                    {content}
+                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                  </Link>
+                ) : (
+                  <a
+                    href={item.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={item.manual ? () => openCourse(item) : undefined}
+                    data-testid={`setup-checklist-link-${item.id}`}
+                    className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
+                  >
+                    {content}
+                    <ExternalLink className="w-3 h-3 text-muted-foreground shrink-0" />
+                  </a>
+                )
               ) : (
                 <div className="px-1 py-0.5">{content}</div>
               )}

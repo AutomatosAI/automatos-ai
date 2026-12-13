@@ -22,8 +22,9 @@ vi.mock('@/hooks/use-onboarding-checklist', () => ({
 }))
 
 import { SetupChecklistCard } from '../setup-checklist-card'
+import type { OnboardingChecklist } from '@/hooks/use-onboarding-checklist'
 
-const CHECKLIST = {
+const CHECKLIST: OnboardingChecklist = {
   items: [
     { id: 'connect_second_app', label: 'Connect a second app', done: true },
     { id: 'run_first_mission', label: 'Run your first mission', done: false },
@@ -41,7 +42,7 @@ const CHECKLIST = {
   total_count: 4,
 }
 
-function setup(stage: string, checklist: typeof CHECKLIST | null = CHECKLIST) {
+function setup(stage: string, checklist: OnboardingChecklist | null = CHECKLIST) {
   useWorkspaceMock.mockReturnValue({ workspace: { onboarding: { stage } } })
   useChecklistMock.mockReturnValue({ data: checklist })
 }
@@ -97,6 +98,23 @@ describe('SetupChecklistCard (US-020)', () => {
     expect(link).toHaveAttribute('target', '_blank')
     fireEvent.click(link)
     expect(mutateMock).toHaveBeenCalledWith({ academy_done: true })
+  })
+
+  it('internal checklist deep links navigate in-tab without marking academy_done', () => {
+    setup('completed', {
+      ...CHECKLIST,
+      items: [
+        { id: 'connect_second_app', label: 'Connect a second app', done: false, href: '/tools' },
+        { id: 'run_first_mission', label: 'Run your first mission', done: false, href: '/missions' },
+        { id: 'invite_teammate', label: 'Invite a teammate', done: false, href: '/team' },
+      ],
+    })
+    render(<SetupChecklistCard />)
+    const toolsLink = screen.getByTestId('setup-checklist-link-connect_second_app')
+    expect(toolsLink).toHaveAttribute('href', '/tools')
+    expect(toolsLink).not.toHaveAttribute('target', '_blank')
+    fireEvent.click(toolsLink)
+    expect(mutateMock).not.toHaveBeenCalled()
   })
 
   it('renders the dual-surface positioning className', () => {

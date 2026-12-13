@@ -40,7 +40,7 @@ class WorkspaceInvitation(Base):
     
     # Invitation details
     email = Column(String(255), nullable=False)
-    role = Column(String(50), default="member", nullable=False)
+    role = Column(String(50), default="editor", nullable=False)
     token = Column(String(255), unique=True, nullable=False)
     
     # Status tracking

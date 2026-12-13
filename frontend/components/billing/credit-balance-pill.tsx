@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { isWorkPaused, useBillingSummary, type BillingSummary } from '@/hooks/use-billing-summary'
 import { isSaaS } from '@/lib/auth-edition'
 
@@ -23,7 +24,7 @@ import { isSaaS } from '@/lib/auth-edition'
 type PillState = 'ok' | 'low' | 'paused'
 
 const BASE_CLASSES =
-  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap'
+  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors hover:border-primary/40 cursor-pointer'
 const STATE_CLASSES: Readonly<Record<PillState, string>> = {
   ok: 'border-border bg-muted/40 text-muted-foreground',
   low: 'border-warning/40 bg-warning/10 text-warning',
@@ -84,7 +85,8 @@ export function CreditBalancePill({ className = '' }: { className?: string }) {
 
   const state = pillStateOf(summary)
   return (
-    <span
+    <Link
+      href="/settings/billing"
       data-testid="credit-balance-pill"
       data-state={state}
       title={tooltipOf(summary)}
@@ -95,6 +97,6 @@ export function CreditBalancePill({ className = '' }: { className?: string }) {
       <span aria-hidden="true" className="sm:hidden">
         {shortLabelOf(summary, state)}
       </span>
-    </span>
+    </Link>
   )
 }
