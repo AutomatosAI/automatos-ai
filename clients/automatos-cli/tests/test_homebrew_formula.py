@@ -19,7 +19,8 @@ sys.modules["render_homebrew_formula"] = _MOD
 _SPEC.loader.exec_module(_MOD)
 
 
-def test_render_formula_sorts_resources_and_passes_shape() -> None:
+def test_render_formula_sorts_resources_and_normalizes_whitespace() -> None:
+    """Formula renderer sorts resources alphabetically and trims padded resource values."""
     sha_a = "a" * 64
     sha_b = "b" * 64
     sha_pkg = "c" * 64
@@ -28,7 +29,7 @@ def test_render_formula_sorts_resources_and_passes_shape() -> None:
         url="https://files.pythonhosted.org/packages/automatos_cli-0.1.0.tar.gz",
         sha256=sha_pkg,
         resources=[
-            _MOD.ResourceSpec("httpx", "https://files.pythonhosted.org/packages/httpx-0.29.0.tar.gz", sha_b),
+            _MOD.ResourceSpec("httpx", " https://files.pythonhosted.org/packages/httpx-0.29.0.tar.gz ", f" {sha_b.upper()} "),
             _MOD.ResourceSpec("click", "https://files.pythonhosted.org/packages/click-8.5.1.tar.gz", sha_a),
         ],
     )
@@ -36,12 +37,15 @@ def test_render_formula_sorts_resources_and_passes_shape() -> None:
     assert "include Language::Python::Virtualenv" in rendered
     assert 'license "Apache-2.0"' in rendered
     assert 'depends_on "python@3.15"' in rendered
+    assert f'sha256 "{sha_b}"' in rendered
+    assert 'url "https://files.pythonhosted.org/packages/httpx-0.29.0.tar.gz"' in rendered
     assert rendered.index('resource "click"') < rendered.index('resource "httpx"')
     assert 'assert_match "0.1.0", shell_output("#{bin}/automatos --version")' in rendered
     assert 'shell_output("#{bin}/automatos agent-guide")' in rendered
 
 
 def test_render_formula_rejects_bad_sha_and_file_url_by_default() -> None:
+    """Formula renderer rejects invalid SHA-256 digests and disallows file:// URLs by default."""
     with pytest.raises(ValueError, match="SHA-256"):
         _MOD.render_formula(
             version="0.1.0",
@@ -60,6 +64,7 @@ def test_render_formula_rejects_bad_sha_and_file_url_by_default() -> None:
 
 
 def test_parse_compiled_pins_handles_comments_and_markers() -> None:
+    """Pin parser extracts package versions while ignoring comments and environment markers."""
     sample = """
     # comment
     anyio==4.16.0
@@ -69,20 +74,25 @@ def test_parse_compiled_pins_handles_comments_and_markers() -> None:
     assert _MOD.parse_compiled_pins(sample) == [("anyio", "4.16.0"), ("click", "8.5.1")]
 
 
-def test_inspect_venv_pins_excludes_packaging_tools() -> None:
+def test_inspect_venv_pins_handles_tomli_by_target_python() -> None:
+    """Venv inspection excludes packaging tools and keeps tomli only for Python < 3.11."""
     fake_out = json.dumps([
         ["automatos-cli", "0.1.0"],
         ["pip", "25.0"],
         ["setuptools", "80.0"],
+        ["tomli", "2.2.1"],
         ["httpx", "0.29.0"],
         ["Click", "8.5.1"],
     ])
     with mock.patch.object(_MOD.subprocess, "check_output", return_value=fake_out):
-        pins = _MOD.inspect_venv_pins(Path("/tmp/fake/bin/python"))
-    assert pins == [("Click", "8.5.1"), ("httpx", "0.29.0")]
+        pins_315 = _MOD.inspect_venv_pins(Path("/tmp/fake/bin/python"), python_formula="python@3.15")
+        pins_310 = _MOD.inspect_venv_pins(Path("/tmp/fake/bin/python"), python_formula="python@3.10")
+    assert pins_315 == [("Click", "8.5.1"), ("httpx", "0.29.0")]
+    assert pins_310 == [("Click", "8.5.1"), ("httpx", "0.29.0"), ("tomli", "2.2.1")]
 
 
 def test_fetch_pypi_sdist_retries_until_cdn_publishes() -> None:
+    """PyPI sdist fetcher retries transient 404s until CDN propagation finishes."""
     sha = "d" * 64
     payload = json.dumps({
         "urls": [

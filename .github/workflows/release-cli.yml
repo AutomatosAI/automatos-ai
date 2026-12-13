@@ -161,6 +161,9 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: homebrew-tap-publish
+      cancel-in-progress: false
     permissions: {}
     steps:
       - name: Verify HOMEBREW_TAP_TOKEN secret is configured
@@ -189,13 +192,39 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Guard against older release overwriting newer Homebrew formula
+        id: version-guard
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          python - <<'PY'
+          import os, re
+          from pathlib import Path
+          try:
+              from pip._vendor.packaging.version import Version
+          except ImportError:
+              Version = lambda s: tuple(int(x) for x in re.findall(r"\d+", s))
+
+          formula = Path("homebrew-tap/Formula/automatos.rb")
+          should_publish = True
+          if formula.exists():
+              match = re.search(r'automatos_cli-([^/\s"]+?)\.tar\.gz', formula.read_text(encoding="utf-8"))
+              if match and Version(os.environ["VERSION"]) < Version(match.group(1)):
+                  print(f"Skipping tap update: {os.environ['VERSION']} < current formula {match.group(1)}")
+                  should_publish = False
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"should_publish={'true' if should_publish else 'false'}\n")
+          PY
+
       - name: Download distribution artifacts
+        if: steps.version-guard.outputs.should_publish == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: automatos-cli-dist
           path: dist/
 
       - name: Render Formula/automatos.rb from PyPI sdist and installed runtime deps
+        if: steps.version-guard.outputs.should_publish == 'true'
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
@@ -211,6 +240,7 @@ jobs:
             --output homebrew-tap/Formula/automatos.rb
 
       - name: Commit and push updated Formula/automatos.rb
+        if: steps.version-guard.outputs.should_publish == 'true'
         working-directory: homebrew-tap
         env:
           VERSION: ${{ needs.build.outputs.version }}

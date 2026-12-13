@@ -2,17 +2,6 @@
 
 Stdlib-only script invoked by `.github/workflows/release-cli.yml` after
 `publish-pypi` on a `cli-v*` tag, or locally during tap verification.
-
-Dependency resolution modes (pick one):
-  - `--from-venv <python>`  Inspect installed runtime packages in a clean venv
-                            containing only `automatos-cli` (no external tools).
-  - `--pyproject <path>`    Resolve transitive pins via `uv pip compile`.
-  - `--resources-json <p>`  Load pre-resolved `[{name, url, sha256}]` offline.
-
-Package tarball source (pick one):
-  - `--from-pypi`           Poll PyPI JSON API for `automatos-cli==<version>`
-                            sdist URL + SHA-256 (with CDN propagation retries).
-  - `--url` + `--sha256`    Explicit sdist URL and SHA-256 digest.
 """
 from __future__ import annotations
 
@@ -34,7 +23,7 @@ DEFAULT_PYTHON_FORMULA = "python@3.15"
 DEFAULT_DESC = "Command-line client for driving an Automatos workspace alongside MCP"
 DEFAULT_HOMEPAGE = "https://github.com/AutomatosAI/automatos-ai"
 DEFAULT_LICENSE = "Apache-2.0"
-VENV_SKIP = frozenset({"automatos-cli", "pip", "setuptools", "wheel", "tomli"})
+VENV_SKIP_BASE = frozenset({"automatos-cli", "pip", "setuptools", "wheel"})
 
 
 @dataclass(frozen=True)
@@ -47,10 +36,19 @@ class ResourceSpec:
 
 
 def canonical_name(name: str) -> str:
+    """Normalize a Python package name per PEP 503."""
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def parse_python_minor(python_formula: str) -> Tuple[int, int]:
+    """Parse `(major, minor)` from a Homebrew formula name like `python@3.15`."""
+    raw = python_formula.split("@", 1)[1] if "@" in python_formula else "3.15"
+    parts = raw.split(".")
+    return int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
+
+
 def validate_sha256(value: str, label: str) -> str:
+    """Return a validated, trimmed lowercase 64-character hex SHA-256 string."""
     cleaned = value.strip().lower()
     if not SHA256_RE.match(cleaned):
         raise ValueError(f"{label} must be a 64-character lowercase hex SHA-256, got {value!r}")
@@ -58,6 +56,7 @@ def validate_sha256(value: str, label: str) -> str:
 
 
 def validate_url(value: str, label: str, *, allow_file: bool = False) -> str:
+    """Return a validated, trimmed HTTPS URL (or `file://` when `allow_file=True`)."""
     cleaned = value.strip()
     allowed = ("https://", "file://") if allow_file else ("https://",)
     if not cleaned.startswith(allowed):
@@ -111,9 +110,16 @@ def fetch_pypi_sdist(
         time.sleep(retry_interval)
 
 
-def inspect_venv_pins(venv_python: Path, *, exclude: Iterable[str] = VENV_SKIP) -> List[Tuple[str, str]]:
+def inspect_venv_pins(
+    venv_python: Path,
+    *,
+    python_formula: str = DEFAULT_PYTHON_FORMULA,
+    exclude: Iterable[str] | None = None,
+) -> List[Tuple[str, str]]:
     """Return sorted `(name, version)` pairs for runtime distributions installed in `venv_python`."""
-    excluded = {canonical_name(n) for n in exclude}
+    base_skip = set(VENV_SKIP_BASE) if exclude is None else {canonical_name(n) for n in exclude}
+    if exclude is None and parse_python_minor(python_formula) >= (3, 11):
+        base_skip.add("tomli")
     code = (
         "import importlib.metadata as m, json; "
         "print(json.dumps([(d.metadata['Name'], d.version) for d in m.distributions() if d.metadata.get('Name')]))"
@@ -122,13 +128,14 @@ def inspect_venv_pins(venv_python: Path, *, exclude: Iterable[str] = VENV_SKIP) 
     seen: dict[str, Tuple[str, str]] = {}
     for name, ver in json.loads(raw):
         key = canonical_name(name)
-        if key in excluded or key in seen:
+        if key in base_skip or key in seen:
             continue
         seen[key] = (name, ver)
     return [seen[k] for k in sorted(seen)]
 
 
 def resolve_resources_from_pins(pins: Sequence[Tuple[str, str]]) -> List[ResourceSpec]:
+    """Query PyPI for sdist specs for each `(package, version)` pair."""
     return sorted((fetch_pypi_sdist(pkg, ver) for pkg, ver in pins), key=lambda r: r.name.lower())
 
 
@@ -138,6 +145,7 @@ def resolve_resources_from_pyproject(
     python_version: str,
     exclude: Iterable[str] = (),
 ) -> List[ResourceSpec]:
+    """Resolve runtime dependencies with `uv pip compile` and query PyPI for sdist digests."""
     excluded = {canonical_name(name) for name in exclude}
     compiled = subprocess.check_output(
         ["uv", "pip", "compile", str(pyproject), "--python-version", python_version, "--quiet"],
@@ -145,6 +153,27 @@ def resolve_resources_from_pyproject(
     )
     pins = [(pkg, ver) for pkg, ver in parse_compiled_pins(compiled) if canonical_name(pkg) not in excluded]
     return resolve_resources_from_pins(pins)
+
+
+def _normalize_resources(resources: Sequence[ResourceSpec]) -> List[ResourceSpec]:
+    """Validate, trim, and alphabetically sort Homebrew resource specs."""
+    normalized = [
+        ResourceSpec(
+            name=res.name.strip(),
+            url=validate_url(res.url, f"resource {res.name} url"),
+            sha256=validate_sha256(res.sha256, f"resource {res.name} sha256"),
+        )
+        for res in resources
+    ]
+    return sorted(normalized, key=lambda r: r.name.lower())
+
+
+def _render_resource_blocks(resources: Sequence[ResourceSpec]) -> List[str]:
+    """Render Ruby `resource` blocks for normalized dependency specs."""
+    lines: List[str] = []
+    for res in resources:
+        lines.extend([f'  resource "{res.name}" do', f'    url "{res.url}"', f'    sha256 "{res.sha256}"', "  end", ""])
+    return lines
 
 
 def render_formula(
@@ -162,11 +191,7 @@ def render_formula(
     """Render a `brew style` + `brew audit --strict`-clean Ruby formula for `automatos`."""
     clean_url = validate_url(url, "formula url", allow_file=allow_file_url)
     clean_sha = validate_sha256(sha256, "formula sha256")
-    ordered_resources = sorted(resources, key=lambda r: r.name.lower())
-    for res in ordered_resources:
-        validate_url(res.url, f"resource {res.name} url")
-        validate_sha256(res.sha256, f"resource {res.name} sha256")
-
+    ordered_resources = _normalize_resources(resources)
     lines: List[str] = [
         "class Automatos < Formula",
         "  include Language::Python::Virtualenv",
@@ -179,34 +204,19 @@ def render_formula(
         "",
         f'  depends_on "{python_formula}"',
         "",
+        *_render_resource_blocks(ordered_resources),
+        "  def install",
+        "    virtualenv_install_with_resources",
+        "  end",
+        "",
+        "  test do",
+        f'    assert_match "{version}", shell_output("#{{bin}}/automatos --version")',
+        '    assert_match "Usage:", shell_output("#{bin}/automatos --help")',
+        '    assert_match "automatos", shell_output("#{bin}/automatos agent-guide")',
+        "  end",
+        "end",
+        "",
     ]
-
-    for res in ordered_resources:
-        lines.extend(
-            [
-                f'  resource "{res.name}" do',
-                f'    url "{res.url}"',
-                f'    sha256 "{res.sha256}"',
-                "  end",
-                "",
-            ]
-        )
-
-    lines.extend(
-        [
-            "  def install",
-            "    virtualenv_install_with_resources",
-            "  end",
-            "",
-            "  test do",
-            f'    assert_match "{version}", shell_output("#{{bin}}/automatos --version")',
-            '    assert_match "Usage:", shell_output("#{bin}/automatos --help")',
-            '    assert_match "automatos", shell_output("#{bin}/automatos agent-guide")',
-            "  end",
-            "end",
-            "",
-        ]
-    )
     return "\n".join(lines)
 
 
@@ -214,7 +224,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Render Formula/automatos.rb for Homebrew")
     parser.add_argument("--version", required=True, help="Package version (e.g. 0.1.0)")
     parser.add_argument("--from-pypi", action="store_true", help="Fetch automatos-cli sdist URL + SHA-256 from PyPI")
-    parser.add_argument("--pypi-wait-seconds", type=int, default=90, help="Seconds to poll PyPI when --from-pypi is set")
+    parser.add_argument("--pypi-wait-seconds", type=int, default=90, help="Seconds to poll PyPI with --from-pypi")
     parser.add_argument("--url", help="Explicit sdist tarball URL")
     parser.add_argument("--sha256", help="Explicit sdist tarball SHA-256")
     parser.add_argument("--python-formula", default=DEFAULT_PYTHON_FORMULA)
@@ -245,12 +255,13 @@ def _resolve_dependencies(args: argparse.Namespace, parser: argparse.ArgumentPar
         raw = json.loads(args.resources_json.read_text(encoding="utf-8"))
         return [ResourceSpec(name=r["name"], url=r["url"], sha256=r["sha256"]) for r in raw]
     if args.from_venv:
-        return resolve_resources_from_pins(inspect_venv_pins(args.from_venv))
+        return resolve_resources_from_pins(inspect_venv_pins(args.from_venv, python_formula=args.python_formula))
     py_ver = args.python_formula.split("@", 1)[1] if "@" in args.python_formula else "3.15"
     return resolve_resources_from_pyproject(args.pyproject, python_version=py_ver)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint that resolves package metadata and writes `Formula/automatos.rb`."""
     parser = _build_parser()
     args = parser.parse_args(argv)
     url, sha256 = _resolve_package_tarball(args, parser)
