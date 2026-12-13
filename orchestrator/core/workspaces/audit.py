@@ -22,10 +22,10 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id = Column(Integer, primary_key=True)
-    # Nullable + SET NULL so post-erasure governance receipts (e.g. ``gdpr:erasure``)
-    # persist after the workspace row itself has been hard-deleted; ``resource_id``
-    # and ``details["erased_workspace_id"]`` retain the erased workspace UUID.
-    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True)
+    # Nullable so post-erasure governance receipts (e.g. ``gdpr:erasure``) and
+    # retention sweeps persist with workspace_id=NULL after hard delete while
+    # ON DELETE CASCADE still cascades workspace-scoped rows cleanly.
+    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
     # Nullable (PRD-181 S1): a non-human actor (agent / system / scheduled) has
     # no user row. SET NULL on user deletion so a GDPR user-erasure never
     # orphans an audit row via a dangling FK (the row survives with actor

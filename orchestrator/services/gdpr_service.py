@@ -397,7 +397,11 @@ def _failed_steps(steps: Mapping[str, Any], sql_result: Mapping[str, Any]) -> Li
         any(isinstance(v, int) and v < 0 for v in rows_deleted.values())
         or bool(sql_result.get("failed_tables"))
     )
-    if not sql_result.get("workspace_row_deleted") or has_sql_table_errors:
+    if (
+        not sql_result.get("workspace_row_deleted")
+        or has_sql_table_errors
+        or bool(sql_result.get("skipped_reason"))
+    ):
         failed.append("sql")
     if sql_result.get("s3_errors"):
         failed.append("s3")

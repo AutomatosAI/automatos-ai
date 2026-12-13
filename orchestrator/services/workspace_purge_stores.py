@@ -65,15 +65,21 @@ _DEFAULT_RECIPE_LOG_BUCKET = "automatos-ai"
 _DEFAULT_MARKETPLACE_BUCKET = "automatos-marketplace"
 
 
-def s3_purge_targets(workspace_id: UUID) -> list[tuple[str, str, bool]]:
-    """Deduplicated ``(bucket, prefix, allow_missing_bucket)`` S3 targets for a workspace.
+def _include_secondary_bucket(bucket: str, default_bucket: str, env_name: str, docs_bucket: str) -> bool:
+    """Include optional secondary buckets on default SaaS/local installs, shared buckets, or explicit overrides."""
+    if not bucket:
+        return False
+    return (
+        bucket == docs_bucket
+        or docs_bucket == _DEFAULT_RECIPE_LOG_BUCKET
+        or bucket != default_bucket
+        or config.env_is_set(env_name)
+    )
 
-    Optional secondary buckets (``RECIPE_LOG_S3_BUCKET`` and ``MARKETPLACE_S3_BUCKET``)
-    are skipped when they still carry their unowned fallback defaults on an install
-    whose ``S3_DOCUMENTS_BUCKET`` is a custom bucket, avoiding AWS ``AccessDenied``
-    loops while still purging custom-configured or shared-docs buckets.
-    """
-    docs_bucket = (getattr(config, "S3_DOCUMENTS_BUCKET", None) or "automatos-ai").strip()
+
+def s3_purge_targets(workspace_id: UUID) -> list[tuple[str, str, bool]]:
+    """Deduplicated ``(bucket, prefix, allow_missing_bucket)`` S3 targets for a workspace."""
+    docs_bucket = (getattr(config, "S3_DOCUMENTS_BUCKET", None) or _DEFAULT_RECIPE_LOG_BUCKET).strip()
     recipe_bucket = (getattr(config, "RECIPE_LOG_S3_BUCKET", None) or "").strip()
     public_media_bucket = (getattr(config, "SOCIALS_PUBLIC_MEDIA_BUCKET", None) or "").strip()
     marketplace_bucket = (getattr(config, "MARKETPLACE_S3_BUCKET", None) or "").strip()
@@ -83,14 +89,14 @@ def s3_purge_targets(workspace_id: UUID) -> list[tuple[str, str, bool]]:
         raw.append((docs_bucket, f"workspaces/{workspace_id}/", False))
         raw.append((docs_bucket, f"generated-images/{workspace_id}/", False))
         raw.append((docs_bucket, f"social-media/{workspace_id}/", False))
-    if recipe_bucket and (recipe_bucket == docs_bucket or recipe_bucket != _DEFAULT_RECIPE_LOG_BUCKET):
+    if _include_secondary_bucket(recipe_bucket, _DEFAULT_RECIPE_LOG_BUCKET, "RECIPE_LOG_S3_BUCKET", docs_bucket):
         allow_missing = recipe_bucket != docs_bucket
         raw.append((recipe_bucket, f"workspaces/{workspace_id}/", allow_missing))
         raw.append((recipe_bucket, f"manifests/{workspace_id}/", allow_missing))
     if public_media_bucket:
         raw.append((public_media_bucket, f"brand-references/{workspace_id}/", True))
         raw.append((public_media_bucket, f"social-media/{workspace_id}/", True))
-    if marketplace_bucket and (marketplace_bucket == docs_bucket or marketplace_bucket != _DEFAULT_MARKETPLACE_BUCKET):
+    if _include_secondary_bucket(marketplace_bucket, _DEFAULT_MARKETPLACE_BUCKET, "MARKETPLACE_S3_BUCKET", docs_bucket):
         raw.append((marketplace_bucket, f"themes/_workspace/{workspace_id}/", True))
 
     seen: set[tuple[str, str]] = set()
@@ -160,6 +166,28 @@ def workspace_vector_file_ids(db: Session, workspace_id: UUID) -> list[str]:
     return sorted({str(row[0]) for row in rows if row[0]})
 
 
+def workspace_vector_chunk_keys(db: Session, workspace_id: UUID) -> tuple[list[str], set[str]]:
+    """Collect exact S3 Vectors chunk keys from ``document_chunks`` plus their covered document IDs."""
+    ws = str(workspace_id)
+    present = _existing_public_tables(db, ("document_chunks",))
+    if "document_chunks" not in present:
+        return [], set()
+    rows = db.execute(
+        text(
+            "SELECT document_id::text, chunk_index FROM document_chunks "
+            "WHERE workspace_id::text = :wid AND document_id IS NOT NULL"
+        ),
+        {"wid": ws},
+    ).fetchall()
+    keys: list[str] = []
+    covered_docs: set[str] = set()
+    for doc_id, chunk_idx in rows:
+        doc_str = str(doc_id)
+        covered_docs.add(doc_str)
+        keys.append(f"doc_{doc_str}_chunk_{chunk_idx}")
+    return sorted(set(keys)), covered_docs
+
+
 def erase_workspace_s3_vectors(db: Session, workspace_id: UUID, result: Any) -> bool:
     """Erase S3 Vectors chunks for all workspace documents when S3 Vectors is enabled."""
     s3v_enabled = bool(getattr(config, "S3_VECTORS_ENABLED", False))
@@ -167,13 +195,24 @@ def erase_workspace_s3_vectors(db: Session, workspace_id: UUID, result: Any) -> 
     if not (s3v_enabled and s3v_bucket):
         return True
     try:
+        chunk_keys, covered_docs = workspace_vector_chunk_keys(db, workspace_id)
         file_ids = workspace_vector_file_ids(db, workspace_id)
-        if not file_ids:
+        uncovered_ids = [fid for fid in file_ids if fid not in covered_docs]
+        if not chunk_keys and not uncovered_ids:
             return True
         from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
 
         backend = S3VectorsBackend(workspace_id=str(workspace_id))
-        deleted, errors = backend.delete_workspace_files(file_ids)
+        deleted = 0
+        errors = 0
+        if chunk_keys:
+            d1, e1 = backend.delete_keys(chunk_keys)
+            deleted += d1
+            errors += e1
+        if uncovered_ids:
+            d2, e2 = backend.delete_workspace_files(uncovered_ids)
+            deleted += d2
+            errors += e2
         result.s3_vectors_deleted = deleted
         result.s3_vectors_errors = errors
     except Exception:  # noqa: BLE001 — hold purge on vector erase or DB lookup failure
@@ -187,8 +226,8 @@ def erase_workspace_s3_vectors(db: Session, workspace_id: UUID, result: Any) -> 
 
 
 def _purge_upload_staging(workspace_id: UUID) -> tuple[int, int]:
-    """Delete staged workspace-import files matching ``import_<ws>_*`` in UPLOAD_DIR."""
-    upload_dir = getattr(config, "UPLOAD_DIR", None)
+    """Delete staged workspace-import files matching ``import_<ws>_*`` in ``DOCUMENT_UPLOAD_DIR``."""
+    upload_dir = getattr(config, "DOCUMENT_UPLOAD_DIR", None)
     if not upload_dir:
         return 0, 0
     base = Path(str(upload_dir)).resolve()
@@ -199,10 +238,13 @@ def _purge_upload_staging(workspace_id: UUID) -> tuple[int, int]:
     prefix = f"import_{workspace_id}_"
     for candidate in base.glob(f"{prefix}*"):
         try:
-            resolved = candidate.resolve()
-            if resolved.parent != base:
+            if candidate.is_symlink():
+                if candidate.parent == base:
+                    candidate.unlink()
+                    deleted += 1
                 continue
-            if resolved.is_file() or resolved.is_symlink():
+            resolved = candidate.resolve()
+            if resolved.parent == base and resolved.is_file():
                 resolved.unlink()
                 deleted += 1
         except OSError:

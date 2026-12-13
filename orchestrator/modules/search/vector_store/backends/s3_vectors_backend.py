@@ -438,40 +438,26 @@ class S3VectorsBackend:
 
         return deleted
 
-    def delete_workspace_files(self, external_file_ids: List[str]) -> tuple[int, int]:
-        """Paginated, error-reporting vector deletion for workspace purge.
+    def delete_keys(self, keys: List[str]) -> tuple[int, int]:
+        """Delete exact S3 Vectors keys in 500-key batches without calling ``list_vectors``.
 
         Never calls ``_ensure_setup()`` (so purging a workspace whose index was
         never created neither creates an orphaned AWS index nor fails permanently).
-        Returns ``(deleted_count, error_count)`` without silently dropping errors.
+        Returns ``(deleted_count, error_count)``.
         """
         deleted = 0
         errors = 0
         missing_codes = frozenset({"NotFoundException", "ResourceNotFoundException", "NoSuchBucket", "404"})
-        for external_file_id in external_file_ids:
-            next_token: Optional[str] = None
+        unique_keys = [k for k in dict.fromkeys(keys) if k]
+        for i in range(0, len(unique_keys), 500):
+            batch = unique_keys[i : i + 500]
             try:
-                while True:
-                    params: Dict[str, Any] = {
-                        "vectorBucketName": self.bucket_name,
-                        "indexName": self.index_name,
-                        "keyPrefix": f"doc_{external_file_id}_chunk_",
-                    }
-                    if next_token:
-                        params["nextToken"] = next_token
-                    response = self.client.list_vectors(**params)
-                    keys_to_delete = [v["key"] for v in response.get("vectors", []) if v.get("key")]
-                    for i in range(0, len(keys_to_delete), 500):
-                        batch = keys_to_delete[i : i + 500]
-                        self.client.delete_vectors(
-                            vectorBucketName=self.bucket_name,
-                            indexName=self.index_name,
-                            keys=batch,
-                        )
-                        deleted += len(batch)
-                    next_token = response.get("nextToken")
-                    if not next_token:
-                        break
+                self.client.delete_vectors(
+                    vectorBucketName=self.bucket_name,
+                    indexName=self.index_name,
+                    keys=batch,
+                )
+                deleted += len(batch)
             except ClientError as exc:
                 code = str((exc.response or {}).get("Error", {}).get("Code", ""))
                 if code in missing_codes:
@@ -480,11 +466,62 @@ class S3VectorsBackend:
                         self.bucket_name, self.index_name,
                     )
                     return deleted, errors
-                logger.error("S3 Vectors purge failed for file %s: %s", external_file_id, exc)
+                logger.error("S3 Vectors batch delete failed: %s", exc)
                 errors += 1
             except Exception as exc:  # noqa: BLE001 — count any S3 Vectors failure without swallowing
-                logger.error("S3 Vectors purge failed for file %s: %s", external_file_id, exc)
+                logger.error("S3 Vectors batch delete failed: %s", exc)
                 errors += 1
+        return deleted, errors
+
+    def delete_workspace_files(self, external_file_ids: List[str]) -> tuple[int, int]:
+        """Paginated, error-reporting vector deletion for workspace purge fallback.
+
+        AWS S3 Vectors ``ListVectors`` does not accept ``keyPrefix``, so when
+        exact chunk keys are unavailable we paginate the index once without
+        ``keyPrefix`` and filter keys client-side by ``doc_{id}_chunk_``.
+        Never calls ``_ensure_setup()``; returns ``(deleted_count, error_count)``.
+        """
+        prefixes = tuple(f"doc_{fid}_chunk_" for fid in external_file_ids if fid)
+        if not prefixes:
+            return 0, 0
+        deleted = 0
+        errors = 0
+        missing_codes = frozenset({"NotFoundException", "ResourceNotFoundException", "NoSuchBucket", "404"})
+        next_token: Optional[str] = None
+        try:
+            while True:
+                params: Dict[str, Any] = {
+                    "vectorBucketName": self.bucket_name,
+                    "indexName": self.index_name,
+                }
+                if next_token:
+                    params["nextToken"] = next_token
+                response = self.client.list_vectors(**params)
+                matched = [
+                    v["key"]
+                    for v in response.get("vectors", [])
+                    if isinstance(v.get("key"), str) and v["key"].startswith(prefixes)
+                ]
+                if matched:
+                    batch_del, batch_err = self.delete_keys(matched)
+                    deleted += batch_del
+                    errors += batch_err
+                next_token = response.get("nextToken")
+                if not next_token:
+                    break
+        except ClientError as exc:
+            code = str((exc.response or {}).get("Error", {}).get("Code", ""))
+            if code in missing_codes:
+                logger.info(
+                    "S3 Vectors index %s/%s not found during purge; nothing to delete",
+                    self.bucket_name, self.index_name,
+                )
+                return deleted, errors
+            logger.error("S3 Vectors purge listing failed: %s", exc)
+            errors += 1
+        except Exception as exc:  # noqa: BLE001 — count any S3 Vectors failure without swallowing
+            logger.error("S3 Vectors purge listing failed: %s", exc)
+            errors += 1
         return deleted, errors
 
     def delete_for_files(self, external_file_ids: List[str]) -> int:

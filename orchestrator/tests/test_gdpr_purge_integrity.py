@@ -21,10 +21,12 @@ Covers:
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace as NS
 from typing import Any, Dict, List
 from uuid import UUID, uuid4
 
 from botocore.exceptions import ClientError
+import pytest
 from sqlalchemy import text
 
 from config import config
@@ -192,7 +194,7 @@ def test_audit_log_nullable_workspace_id_on_gdpr_erasure(monkeypatch):
     col = AuditLog.__table__.c.workspace_id
     assert col.nullable is True
     fk = next(iter(col.foreign_keys))
-    assert fk.ondelete == "SET NULL"
+    assert fk.ondelete == "CASCADE"
 
     captured: List[Dict[str, Any]] = []
 
@@ -259,8 +261,6 @@ def test_multi_bucket_s3_purge_covers_all_tenant_prefixes(monkeypatch):
         ("mkt-bkt", f"themes/_workspace/{ws}/"): [f"themes/_workspace/{ws}/pkg.tgz"],
     }
     fake_s3 = _FakeS3(store)
-    monkeypatch.setenv("RECIPE_LOG_S3_BUCKET", "logs-bkt")
-    monkeypatch.setenv("MARKETPLACE_S3_BUCKET", "mkt-bkt")
     monkeypatch.setattr(config, "S3_DOCUMENTS_BUCKET", "docs-bkt")
     monkeypatch.setattr(config, "RECIPE_LOG_S3_BUCKET", "logs-bkt")
     monkeypatch.setattr(config, "SOCIALS_PUBLIC_MEDIA_BUCKET", "pub-bkt")
@@ -284,12 +284,25 @@ def test_multi_bucket_s3_purge_covers_all_tenant_prefixes(monkeypatch):
         f"themes/_workspace/{ws}/pkg.tgz",
     }
 
-    # Unowned fallback secondary buckets are skipped when S3_DOCUMENTS_BUCKET is custom.
+    # Unowned fallback secondary buckets are skipped when S3_DOCUMENTS_BUCKET is custom and env vars are unset.
+    monkeypatch.delenv("RECIPE_LOG_S3_BUCKET", raising=False)
+    monkeypatch.delenv("MARKETPLACE_S3_BUCKET", raising=False)
     monkeypatch.setattr(config, "RECIPE_LOG_S3_BUCKET", "automatos-ai")
     monkeypatch.setattr(config, "MARKETPLACE_S3_BUCKET", "automatos-marketplace")
     monkeypatch.setattr(config, "SOCIALS_PUBLIC_MEDIA_BUCKET", "")
     targets = workspace_purge_stores.s3_purge_targets(ws)
     assert all(bucket == "docs-bkt" for bucket, _prefix, _opt in targets)
+
+    # Default SaaS/local installs (S3_DOCUMENTS_BUCKET=automatos-ai) DO purge automatos-marketplace themes.
+    monkeypatch.setattr(config, "S3_DOCUMENTS_BUCKET", "automatos-ai")
+    default_targets = workspace_purge_stores.s3_purge_targets(ws)
+    assert ("automatos-marketplace", f"themes/_workspace/{ws}/", True) in default_targets
+
+    # Explicit MARKETPLACE_S3_BUCKET env var on a custom-docs install is also honoured.
+    monkeypatch.setattr(config, "S3_DOCUMENTS_BUCKET", "docs-bkt")
+    monkeypatch.setenv("MARKETPLACE_S3_BUCKET", "automatos-marketplace")
+    explicit_targets = workspace_purge_stores.s3_purge_targets(ws)
+    assert ("automatos-marketplace", f"themes/_workspace/{ws}/", True) in explicit_targets
 
 
 def test_optional_missing_secondary_buckets_do_not_fail_purge(monkeypatch):
@@ -329,15 +342,17 @@ def test_local_workspace_and_upload_staging_purged_without_affecting_siblings(mo
     (upload_root / f"import_{ws_b}_1_keep.pdf").write_bytes(b"keep-staged")
 
     monkeypatch.setattr(config, "DOCUMENT_STORAGE_DIR", str(docs_root))
-    monkeypatch.setattr(config, "UPLOAD_DIR", str(upload_root), raising=False)
+    monkeypatch.setattr(config, "DOCUMENT_UPLOAD_DIR", str(upload_root))
+    (upload_root / f"import_{ws_a}_2_dangling.pdf").symlink_to(tmp_path / "nonexistent_target")
     result = workspace_purge.PurgeResult(workspace_id=str(ws_a))
     ok = workspace_purge._purge_workspace_local_files(ws_a, result)
 
     assert ok is True
-    assert result.local_files_deleted == 2
+    assert result.local_files_deleted == 3
     assert result.local_file_errors == 0
     assert not (docs_root / str(ws_a)).exists()
     assert not (upload_root / f"import_{ws_a}_1_report.pdf").exists()
+    assert not (upload_root / f"import_{ws_a}_2_dangling.pdf").is_symlink()
     assert (dir_b / "b1.pdf").exists()
     assert (upload_root / f"import_{ws_b}_1_keep.pdf").exists()
 
@@ -375,18 +390,25 @@ def test_cache_service_clear_workspace_and_graph_invalidation(monkeypatch):
 
 
 def test_s3_vectors_paginated_purge_skips_setup_and_handles_missing_index():
-    """S3 Vectors purge paginates ``nextToken``, never runs setup, and treats missing index as 0."""
+    """S3 Vectors purge deletes exact keys directly and never passes unsupported ``keyPrefix`` to ``list_vectors``."""
     from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
 
     deleted_batches: List[List[str]] = []
+    list_calls = 0
 
     class _FakeS3VectorsClient:
         def list_vectors(self, **kwargs):
-            prefix = kwargs["keyPrefix"]
+            nonlocal list_calls
+            list_calls += 1
+            if "keyPrefix" in kwargs:
+                raise ValueError("AWS S3 Vectors ListVectors does not support keyPrefix")
             token = kwargs.get("nextToken")
-            if prefix == "doc_101_chunk_" and token is None:
-                return {"vectors": [{"key": "doc_101_chunk_0"}], "nextToken": "page2"}
-            if prefix == "doc_101_chunk_" and token == "page2":
+            if token is None:
+                return {
+                    "vectors": [{"key": "doc_101_chunk_0"}, {"key": "doc_999_chunk_0"}],
+                    "nextToken": "page2",
+                }
+            if token == "page2":
                 return {"vectors": [{"key": "doc_101_chunk_1"}]}
             return {"vectors": []}
 
@@ -402,17 +424,72 @@ def test_s3_vectors_paginated_purge_skips_setup_and_handles_missing_index():
     # Prove _ensure_setup is never called during delete.
     backend._ensure_setup = lambda: (_ for _ in ()).throw(AssertionError("setup must not run on delete"))  # type: ignore[method-assign]
 
+    # Direct exact-key deletion never calls list_vectors.
+    assert backend.delete_keys(["doc_101_chunk_0", "doc_101_chunk_1", "doc_101_chunk_0"]) == (2, 0)
+    assert list_calls == 0
+    assert deleted_batches == [["doc_101_chunk_0", "doc_101_chunk_1"]]
+
+    # Fallback listing paginates without keyPrefix and filters client-side (leaving doc_999 untouched).
+    deleted_batches.clear()
     deleted, errors = backend.delete_workspace_files(["101", "202"])
     assert deleted == 2
     assert errors == 0
+    assert list_calls == 2
     assert deleted_batches == [["doc_101_chunk_0"], ["doc_101_chunk_1"]]
 
     class _MissingIndexClient:
         def list_vectors(self, **kwargs):
             raise ClientError({"Error": {"Code": "NotFoundException", "Message": "no index"}}, "ListVectors")
 
+        def delete_vectors(self, **kwargs):
+            raise ClientError({"Error": {"Code": "NotFoundException", "Message": "no index"}}, "DeleteVectors")
+
     backend.client = _MissingIndexClient()
+    assert backend.delete_keys(["doc_101_chunk_0"]) == (0, 0)
     assert backend.delete_workspace_files(["101"]) == (0, 0)
+
+
+def test_purge_rollback_after_workspace_delete_marks_sql_failed(monkeypatch):
+    """If ``_delete_person`` or ``commit`` raises after DELETE workspaces, ``workspace_row_deleted`` stays False."""
+    ws_id = uuid4()
+
+    class _FakeExecResult:
+        rowcount = 1
+
+    class _FakeSession:
+        def __init__(self):
+            self.rolled_back = False
+            self.commit_attempted = False
+
+        def execute(self, sql, params=None):
+            text_sql = str(sql)
+            if "SELECT id, owner_id, deleted_at FROM workspaces" in text_sql:
+                return NS(fetchone=lambda: NS(id=ws_id, owner_id=42, deleted_at="2026-12-13"))
+            return _FakeExecResult()
+
+        def commit(self):
+            self.commit_attempted = True
+            raise RuntimeError("simulated commit failure")
+
+        def rollback(self):
+            self.rolled_back = True
+
+        def close(self):
+            return None
+
+    fake_db = _FakeSession()
+    monkeypatch.setattr(workspace_purge, "SessionLocal", lambda: fake_db)
+    monkeypatch.setattr(workspace_purge, "_owner_has_nothing_left", lambda *_a: False)
+    monkeypatch.setattr(workspace_purge, "_purge_external_stores", lambda *_a: True)
+    monkeypatch.setattr(workspace_purge, "_key_service_users", lambda *_a: [])
+    monkeypatch.setattr(workspace_purge, "_delete_rows", lambda *_a: {"agents": 1})
+
+    res = workspace_purge.purge_workspace_sync(ws_id)
+    assert fake_db.commit_attempted is True
+    assert fake_db.rolled_back is True
+    assert res.workspace_row_deleted is False
+    assert res.skipped_reason == workspace_purge.PURGE_RAISED
+    assert "sql" in gdpr_service._failed_steps({"field_memory": 0, "durable_memory": 0}, res.to_dict())
 
 
 def test_public_erasure_exposes_new_hold_reasons_and_counts():
@@ -467,6 +544,13 @@ def test_real_postgres_failing_table_trigger_holds_rolls_back_and_retries(monkey
         )
         s.execute(
             text(
+                "INSERT INTO agents (workspace_id, name, agent_type) "
+                "VALUES (CAST(:id AS uuid), 'Rollback Witness Agent', 'worker')"
+            ),
+            {"id": str(ws_id)},
+        )
+        s.execute(
+            text(
                 f"CREATE OR REPLACE FUNCTION {trg_fn}() RETURNS trigger AS $$ "
                 f"BEGIN IF OLD.workspace_id = CAST('{ws_id}' AS uuid) THEN "
                 "RAISE EXCEPTION 'simulated delete blocker'; END IF; RETURN OLD; END; $$ LANGUAGE plpgsql"
@@ -484,7 +568,10 @@ def test_real_postgres_failing_table_trigger_holds_rolls_back_and_retries(monkey
         assert held.skipped_reason == workspace_purge.SQL_DELETE_FAILED
         assert held.workspace_row_deleted is False
         assert "teams" in held.failed_tables
+        assert held.rows_deleted.get("agents") == 1
         assert s.execute(text("SELECT count(*) FROM teams WHERE workspace_id = CAST(:id AS uuid)"), {"id": str(ws_id)}).scalar() == 1
+        # Cross-table rollback proof: earlier succeeded DELETE on agents must also be rolled back.
+        assert s.execute(text("SELECT count(*) FROM agents WHERE workspace_id = CAST(:id AS uuid)"), {"id": str(ws_id)}).scalar() == 1
 
         # Drop the blocker and confirm retry completes cleanly.
         s.execute(text(f"DROP TRIGGER IF EXISTS {trg_name} ON teams"))
@@ -496,11 +583,79 @@ def test_real_postgres_failing_table_trigger_holds_rolls_back_and_retries(monkey
         assert done.workspace_row_deleted is True
         assert done.failed_tables == []
         assert s.execute(text("SELECT 1 FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(ws_id)}).first() is None
+        assert s.execute(text("SELECT count(*) FROM agents WHERE workspace_id = CAST(:id AS uuid)"), {"id": str(ws_id)}).scalar() == 0
     finally:
         s.rollback()
         s.execute(text(f"DROP TRIGGER IF EXISTS {trg_name} ON teams"))
         s.execute(text(f"DROP FUNCTION IF EXISTS {trg_fn}()"))
+        s.execute(text("DELETE FROM agents WHERE workspace_id = CAST(:id AS uuid)"), {"id": str(ws_id)})
         s.execute(text("DELETE FROM teams WHERE workspace_id = CAST(:id AS uuid)"), {"id": str(ws_id)})
+        s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(ws_id)})
+        s.commit()
+        s.close()
+
+
+def test_real_postgres_audit_logs_governance_check_and_cascade():
+    """Real-Postgres proof: governance NULL rows persist, non-governance NULL fails CHECK, CASCADE works."""
+    from sqlalchemy.exc import IntegrityError
+    from core.database.database import SessionLocal
+
+    ws_id = uuid4()
+    marker = f"gdpr-ck-{ws_id.hex[:8]}"
+    s = SessionLocal()
+    try:
+        # Ensure the migration DDL is applied on the dev DB before asserting.
+        s.execute(text("ALTER TABLE audit_logs ALTER COLUMN workspace_id DROP NOT NULL"))
+        s.execute(text("ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS ck_audit_logs_workspace_or_governance"))
+        s.execute(
+            text(
+                "ALTER TABLE audit_logs ADD CONSTRAINT ck_audit_logs_workspace_or_governance "
+                "CHECK (workspace_id IS NOT NULL OR action IN ('gdpr:erasure', 'audit:retention_sweep'))"
+            )
+        )
+        s.execute(
+            text("INSERT INTO workspaces (id, name) VALUES (CAST(:id AS uuid), :name)"),
+            {"id": str(ws_id), "name": marker},
+        )
+        s.execute(
+            text(
+                "INSERT INTO audit_logs (workspace_id, actor_type, action, resource_id) "
+                "VALUES (CAST(:id AS uuid), 'user', 'agent:created', :m)"
+            ),
+            {"id": str(ws_id), "m": marker},
+        )
+        s.commit()
+
+        # Direct DELETE FROM workspaces cascades workspace-scoped audit_logs cleanly (no CheckViolation).
+        s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(ws_id)})
+        s.commit()
+
+        # Post-erasure governance receipt and retention sweep with workspace_id=NULL insert cleanly.
+        for action in ("gdpr:erasure", "audit:retention_sweep"):
+            s.execute(
+                text(
+                    "INSERT INTO audit_logs (workspace_id, actor_type, action, resource_id) "
+                    "VALUES (NULL, 'system', :action, :m)"
+                ),
+                {"action": action, "m": marker},
+            )
+        s.commit()
+        assert s.execute(text("SELECT count(*) FROM audit_logs WHERE resource_id = :m"), {"m": marker}).scalar() == 2
+
+        # Non-governance NULL-workspace insert MUST be rejected by ck_audit_logs_workspace_or_governance.
+        with pytest.raises(IntegrityError):
+            s.execute(
+                text(
+                    "INSERT INTO audit_logs (workspace_id, actor_type, action, resource_id) "
+                    "VALUES (NULL, 'user', 'agent:created', :m)"
+                ),
+                {"m": marker},
+            )
+            s.commit()
+        s.rollback()
+    finally:
+        s.rollback()
+        s.execute(text("DELETE FROM audit_logs WHERE resource_id = :m"), {"m": marker})
         s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(ws_id)})
         s.commit()
         s.close()

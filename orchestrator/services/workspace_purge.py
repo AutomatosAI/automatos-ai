@@ -6,13 +6,13 @@ Triggered from the admin "Delete" action on /admin/workspaces.
 
 Sequence:
 1. Validate the workspace row is soft-deleted (`deleted_at IS NOT NULL`).
-2. Wipe all S3 objects under `s3://{S3_DOCUMENTS_BUCKET}/workspaces/{id}/`.
-3. Delete the owning Clerk user (workspaces are per-user; Automatos is the only
-   Clerk org and is never touched here).
-4. DELETE every row referencing `workspace_id` (explicit list — covers both
-   CASCADE and non-CASCADE foreign keys + orphan tables that store workspace_id
-   without a FK constraint).
-5. DELETE the workspace row itself.
+2. Wipe workspace objects across configured S3 buckets, S3 Vectors, and local
+   document/staging storage; hold purge on any error so retries are safe.
+3. DELETE every row referencing `workspace_id` inside one transaction (hold and
+   roll back if any table fails), DELETE the workspace row, key-service users,
+   and leaving owner person record, then commit.
+4. Post-commit best-effort cleanups: delete the owning Clerk user (if leaving)
+   and evict Redis/graph workspace caches.
 
 Designed to run from FastAPI `BackgroundTasks` for admin-triggered, low-volume
 deletion. Safe to retry: idempotent at every step (404/empty results = ok).
@@ -502,11 +502,11 @@ def _purge_sql_and_commit(
         return False
 
     wd = db.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": str(workspace_id)})
-    result.workspace_row_deleted = bool(wd.rowcount)
     _delete_key_service_users(db, service_users, result)
     if owner_leaves and owner_id is not None:
         _delete_person(db, owner_id, result)
     db.commit()
+    result.workspace_row_deleted = bool(wd.rowcount)
     return True
 
 
@@ -551,6 +551,7 @@ def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
         return result
     except Exception as exc:  # noqa: BLE001
         db.rollback()
+        result.workspace_row_deleted = False
         logger.exception("Workspace purge failed for %s: %s", workspace_id, exc)
         result.skipped_reason = PURGE_RAISED
         return result
