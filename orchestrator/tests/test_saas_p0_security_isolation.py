@@ -46,13 +46,14 @@ def test_clerk_org_role_admin_and_non_staff_super_admin_cannot_escalate(monkeypa
         assert info["role"] == "user"
         assert info["org_role"] == org_role
 
-    # Non-staff user with super_admin metadata must also be demoted to "user".
-    demoted_super = auth.extract_user_info({
-        "sub": "user_fake_super",
-        "email": "attacker@customer.example",
-        "metadata": {"role": "super_admin"},
-    })
-    assert demoted_super["system_role"] == "user"
+    # Non-staff user with super_admin / mixed-case Admin metadata must also be demoted to "user".
+    for bad_role in ("super_admin", "Admin", "SUPER_ADMIN"):
+        demoted_super = auth.extract_user_info({
+            "sub": "user_fake_super",
+            "email": "attacker@customer.example",
+            "metadata": {"role": bad_role},
+        })
+        assert demoted_super["system_role"] == "user"
 
     # Explicit platform metadata.role still works for genuine platform staff.
     platform_admin = auth.extract_user_info({
@@ -176,6 +177,7 @@ def test_worker_http_fails_closed_by_default_and_on_hosted_editions(monkeypatch,
         # while unset AUTH_EDITION + ENVIRONMENT=development (docker-compose posture) stays open.
         for auth_ed, env_name, expected_status in (
             ("local", "production", 401),
+            ("local", "preprod", 401),
             ("saas", "development", 401),
             (None, "development", 200),
             ("local", "development", 200),

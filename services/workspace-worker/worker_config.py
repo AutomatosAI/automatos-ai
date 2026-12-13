@@ -139,16 +139,20 @@ def worker_internal_token() -> str:
 def worker_require_internal_token() -> bool:
     """True when missing ``WORKER_INTERNAL_TOKEN`` must fail closed (401).
 
-    Fails closed by default (including Enterprise Helm charts where neither
-    ``AUTH_EDITION`` nor ``ENVIRONMENT`` is injected). Only explicitly local/dev
-    postures (``AUTH_EDITION=local`` outside prod/staging, or unset edition with
-    ``ENVIRONMENT`` in dev/local/test) may run without a shared token.
+    Allowlist-only fail-open: fails closed by default (including Enterprise Helm
+    charts where neither ``AUTH_EDITION`` nor ``ENVIRONMENT`` is injected, Railway
+    deploys, and any unrecognized ``ENVIRONMENT`` such as ``preprod``/``uat``).
+    Only explicitly local/dev postures (``AUTH_EDITION=local`` with unset or
+    dev/local/test ``ENVIRONMENT``, or unset edition with dev/local/test
+    ``ENVIRONMENT``) may run without a shared token.
     """
     edition = os.environ.get(AUTH_EDITION_ENV, "").strip().lower()
     env = os.environ.get(ENVIRONMENT_ENV, "").strip().lower()
+    if os.environ.get("RAILWAY_ENVIRONMENT", "").strip():
+        return True
     if env in _FAIL_CLOSED_ENVIRONMENTS:
         return True
-    if edition == "local":
+    if edition == "local" and (env == "" or env in _LOCAL_DEV_ENVIRONMENTS):
         return False
     if edition == "" and env in _LOCAL_DEV_ENVIRONMENTS:
         return False

@@ -990,9 +990,9 @@ async def get_mission_field(
         if scope == "workspace" and hasattr(inner, "get_workspace_patterns"):
             patterns = await inner.get_workspace_patterns(str(run.workspace_id))
         elif hasattr(inner, "get_patterns"):
-            patterns = await inner.get_patterns(field_id)
+            patterns = await inner.get_patterns(field_id, workspace_id=str(run.workspace_id))
         if hasattr(inner, "measure_stability"):
-            stability = await inner.measure_stability(field_id)
+            stability = await inner.measure_stability(field_id, workspace_id=str(run.workspace_id))
 
         # measure_stability marks {"missing": True} on collection 404.
         if stability.get("missing"):

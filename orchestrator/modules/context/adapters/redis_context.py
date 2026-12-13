@@ -64,7 +64,9 @@ def _matches_workspace(pattern: dict[str, Any], workspace_id: Optional[str]) -> 
     if workspace_id is None:
         return True
     prov = pattern.get("provenance")
-    return isinstance(prov, dict) and prov.get("workspace_id") == workspace_id
+    if not isinstance(prov, dict) or prov.get("workspace_id") is None:
+        return False
+    return str(prov.get("workspace_id")) == workspace_id
 
 
 class RedisSharedContext(SharedContextPort):
@@ -87,9 +89,9 @@ class RedisSharedContext(SharedContextPort):
                 "backend": "redis_baseline",
             }
             if initial_data:
-                meta["initial_data"] = json.dumps(initial_data)
+                meta["initial_data"] = json.dumps(initial_data, default=str)
             if provenance:
-                meta["provenance"] = json.dumps(provenance)
+                meta["provenance"] = json.dumps(provenance, default=str)
 
             await r.hset(_meta_key(context_id), mapping=meta)
             logger.info(
@@ -123,7 +125,8 @@ class RedisSharedContext(SharedContextPort):
                     "created_at": datetime.now(timezone.utc).isoformat(),
                     "injected_order": current_len,
                     "provenance": provenance or {},
-                }
+                },
+                default=str,
             )
             await r.rpush(_patterns_key(context_id), pattern)
             logger.info(

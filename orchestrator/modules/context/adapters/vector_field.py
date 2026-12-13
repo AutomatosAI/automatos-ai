@@ -344,10 +344,11 @@ class VectorFieldSharedContext(SharedContextPort):
         content_hash = hashlib.sha256(content.encode()).hexdigest()
 
         prov = provenance or {}
-        ws_id = prov.get("workspace_id")
+        ws_raw = prov.get("workspace_id")
+        ws_str = str(ws_raw) if ws_raw is not None else None
 
         # Dedup within this field (and workspace when provenance carries workspace_id)
-        existing = await self._find_by_hash(context_id, content_hash, workspace_id=ws_id)
+        existing = await self._find_by_hash(context_id, content_hash, workspace_id=ws_str)
         if existing:
             await self._reinforce_single(existing.id)
             logger.debug("[Field] Deduplicated inject — reinforced existing pattern")
@@ -369,7 +370,7 @@ class VectorFieldSharedContext(SharedContextPort):
                     "field_id": context_id,
                     # PRD-166 S1: provenance — survives the mission so the
                     # workspace field keeps cross-mission lineage.
-                    "workspace_id": prov.get("workspace_id"),
+                    "workspace_id": ws_str,
                     # PRD-196 S6 (GDPR): the data-subject tag (from provenance),
                     # so a single human's patterns can be filter-deleted. Null
                     # when the writer has no human principal (agent-internal).
@@ -573,16 +574,30 @@ class VectorFieldSharedContext(SharedContextPort):
     async def archive_into_workspace(self, field_id: str, workspace_id: str) -> None:
         """Merge a terminal mission's field into the workspace-persistent field:
         stamp ``workspace_id`` (so the patterns join cross-mission recall) and
-        ``expired_at`` (so mission-scoped views can soft-archive) on every point.
-        Cheap and in-place — the compaction job consolidates over time."""
+        ``expired_at`` (so mission-scoped views can soft-archive) on points owned
+        by ``workspace_id`` (or legacy untagged points), never overwriting another
+        tenant's ``workspace_id``."""
         now = datetime.now(timezone.utc).isoformat()
+        ws_str = str(workspace_id)
         try:
+            points, _ = await self._client.scroll(
+                collection_name=SHARED_COLLECTION,
+                scroll_filter=self._field_filter(field_id),
+                limit=config.FIELD_COMPACTION_MAX_SCAN,
+            )
+            eligible_ids = [
+                p.id
+                for p in points
+                if (p.payload or {}).get("workspace_id") in (None, ws_str)
+            ]
+            if not eligible_ids:
+                return
             await self._client.set_payload(
                 collection_name=SHARED_COLLECTION,
-                payload={"workspace_id": str(workspace_id), "expired_at": now},
-                points=self._field_filter(field_id),
+                payload={"workspace_id": ws_str, "expired_at": now},
+                points=eligible_ids,
             )
-            logger.info("[Field] Archived field %s into workspace %s", field_id, workspace_id)
+            logger.info("[Field] Archived %d point(s) of field %s into workspace %s", len(eligible_ids), field_id, ws_str)
         except Exception:
             logger.warning(
                 "[Field] Failed to archive field %s into workspace %s",
@@ -682,16 +697,19 @@ class VectorFieldSharedContext(SharedContextPort):
 
     # ── Stability measurement ───────────────────────────────────
 
-    async def measure_stability(self, context_id: str) -> dict[str, Any]:
+    async def measure_stability(
+        self, context_id: str, *, workspace_id: Optional[str] = None,
+    ) -> dict[str, Any]:
         """How converged is the field? Used for telemetry and experiment analysis.
 
         stability = (avg_strength × 0.6) + (organization × 0.4)
         organization = 1 - (stddev / mean) if mean > 0
         """
+        extra = [FieldCondition(key="workspace_id", match=MatchValue(value=str(workspace_id)))] if workspace_id is not None else None
         try:
             points, _ = await self._client.scroll(
                 collection_name=SHARED_COLLECTION,
-                scroll_filter=self._field_filter(context_id),
+                scroll_filter=self._field_filter(context_id, extra=extra),
                 limit=10000,
             )
         except Exception:
@@ -730,13 +748,16 @@ class VectorFieldSharedContext(SharedContextPort):
 
     # ── Pattern listing (for field visualizer) ─────────────────
 
-    async def get_patterns(self, context_id: str) -> list[dict[str, Any]]:
+    async def get_patterns(
+        self, context_id: str, *, workspace_id: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
         """Return all patterns in ONE mission field with decayed strength.
 
         Used by the field visualizer API to show the live state of the field.
         Does NOT trigger Hebbian reinforcement (read-only).
         """
-        return await self._list_patterns(self._field_filter(context_id), f"field={context_id}")
+        extra = [FieldCondition(key="workspace_id", match=MatchValue(value=str(workspace_id)))] if workspace_id is not None else None
+        return await self._list_patterns(self._field_filter(context_id, extra=extra), f"field={context_id}")
 
     async def get_workspace_patterns(self, workspace_id: str) -> list[dict[str, Any]]:
         """PRD-166 S1/S4: every pattern accumulated across a workspace's missions,

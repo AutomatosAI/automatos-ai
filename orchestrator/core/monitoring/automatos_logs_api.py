@@ -17,7 +17,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.error import URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -33,6 +33,7 @@ LOKI_URL = (config.LOKI_QUERY_URL or "").rstrip("/")
 _LOKI_LABEL_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 _RELATIVE_DURATION_RE = re.compile(r"^[0-9]{1,6}[smhdw]$")
 _VALID_DIRECTIONS = frozenset({"backward", "forward"})
+_MAX_LOKI_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MiB safety cap
 
 
 def _escape_logql_value(value: str) -> str:
@@ -82,6 +83,8 @@ def _parse_iso_or_relative(value: Optional[str], default_delta: timedelta) -> st
         return str(int(dt.timestamp() * 1e9))
     try:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
         return str(int(dt.timestamp() * 1e9))
     except (ValueError, AttributeError):
         if _RELATIVE_DURATION_RE.fullmatch(value):
@@ -98,15 +101,24 @@ def _validate_label_name(label_name: str) -> str:
 
 def _parse_loki_streams(loki_response: dict) -> list:
     results = []
-    data = loki_response.get("data", {})
+    if not isinstance(loki_response, dict):
+        return results
+    data = loki_response.get("data")
+    if not isinstance(data, dict) or data.get("resultType", "streams") != "streams":
+        return results
     for stream in data.get("result", []):
+        if not isinstance(stream, dict):
+            continue
         labels = stream.get("stream", {})
-        for ts_ns, line in stream.get("values", []):
-            entry = {
-                "timestamp": datetime.fromtimestamp(int(ts_ns) / 1e9, tz=timezone.utc).isoformat(),
-                "labels": labels,
-                "line": line,
-            }
+        for pair in stream.get("values", []):
+            if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+                continue
+            ts_ns, line = pair[0], pair[1]
+            try:
+                ts_iso = datetime.fromtimestamp(int(ts_ns) / 1e9, tz=timezone.utc).isoformat()
+            except (ValueError, TypeError, OverflowError):
+                continue
+            entry = {"timestamp": ts_iso, "labels": labels, "line": line}
             try:
                 entry["parsed"] = json.loads(line)
             except (json.JSONDecodeError, TypeError):
@@ -116,8 +128,14 @@ def _parse_loki_streams(loki_response: dict) -> list:
 
 
 def _read_loki_url(req: Request, timeout: int) -> str:
+    parsed = urlparse(req.full_url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported Loki URL scheme: {parsed.scheme!r}")
     with urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8")
+        raw = resp.read(_MAX_LOKI_RESPONSE_BYTES + 1)
+        if len(raw) > _MAX_LOKI_RESPONSE_BYTES:
+            raise ValueError("Loki response exceeded size cap")
+        return raw.decode("utf-8")
 
 
 async def _fetch_loki_json(url: str, *, timeout: int, error_label: str) -> dict:

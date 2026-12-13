@@ -587,6 +587,7 @@ services:
       # Shared secret for X-Internal-Token (empty allowed only in local dev; hosted/prod fail closed).
       WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-}
       # Environment
+      AUTH_EDITION: ${AUTH_EDITION:-}
       ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # The worker's log relay targets Railway's internal Loki push endpoint by
