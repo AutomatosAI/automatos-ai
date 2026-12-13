@@ -32,6 +32,7 @@ import { CardActions, CARD_ACTION_BUTTON, CARD_ACTION_ICON } from './card-action
 import { boardStatusWord } from '@/components/activity/board-status-word'
 import { grantSubject } from './governance/grant-words'
 import { useCanAnswer } from './use-can-act'
+import { DecisionInterviewCard, extractDecisionInterview } from './decision-interview-card'
 
 const DISMISS_HINT = 'Answer "use your judgment" to unblock instead.'
 
@@ -128,6 +129,7 @@ export function QuestionCard({ q, inTicket = false }: { q: ApprovalGrant; inTick
 
   const options = Array.isArray(q.options) ? q.options : []
   const hasOptions = options.length > 0
+  const interview = extractDecisionInterview((q as { details?: unknown }).details, q.answered_by_approvers)
 
   return (
     <div className="flex flex-col gap-2 rounded border border-border bg-background/50 p-3">
@@ -149,6 +151,12 @@ export function QuestionCard({ q, inTicket = false }: { q: ApprovalGrant; inTick
         >
           Dismissed — the subject stays blocked and the asker may re-ask. {DISMISS_HINT}
         </p>
+      ) : canAct && interview ? (
+        <DecisionInterviewCard
+          spec={interview}
+          busy={busy}
+          onSubmit={(formatted) => submit({ answer_text: formatted })}
+        />
       ) : canAct && (
         <div className="flex flex-col gap-2">
           {/* When the ask carries options — an allow/deny hold — the chips ARE
