@@ -425,11 +425,12 @@ _last_seen_touched: dict = {}
 _LAST_SEEN_SQL = (
     "UPDATE users "
     "SET last_sign_in = now(), "
-    "    name = CASE WHEN (name IS NULL OR BTRIM(name) = '') AND :name IS NOT NULL THEN :name ELSE name END "
+    "    name = CASE WHEN (name IS NULL OR BTRIM(name) = '') AND CAST(:name AS TEXT) IS NOT NULL "
+    "                THEN CAST(:name AS TEXT) ELSE name END "
     "WHERE id = {person} "
     "  AND (last_sign_in IS NULL "
     "       OR last_sign_in < now() - make_interval(secs => :age) "
-    "       OR ((name IS NULL OR BTRIM(name) = '') AND :name IS NOT NULL))"
+    "       OR ((name IS NULL OR BTRIM(name) = '') AND CAST(:name AS TEXT) IS NOT NULL))"
 )
 
 

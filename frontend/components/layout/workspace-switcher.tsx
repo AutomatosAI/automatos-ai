@@ -33,7 +33,7 @@ function StaticWorkspaceCard({ workspaceName, workspaceMark, collapsed }: Worksp
   )
 }
 
-function useAvailableWorkspaces(activeId: string | undefined): readonly ListedWorkspace[] {
+function useAvailableWorkspaces(activeId: string | undefined, reloadTick: number): readonly ListedWorkspace[] {
   const [items, setItems] = useState<readonly ListedWorkspace[]>([])
 
   useEffect(() => {
@@ -57,7 +57,7 @@ function useAvailableWorkspaces(activeId: string | undefined): readonly ListedWo
     return () => {
       cancelled = true
     }
-  }, [activeId])
+  }, [activeId, reloadTick])
 
   return items
 }
@@ -140,8 +140,10 @@ function WorkspaceDropdownList({ items, activeId, collapsed, onSelect, onClose }
 export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: WorkspaceSwitcherProps) {
   const ctx = useWorkspaceOptional()
   const activeId = ctx?.workspace?.id
-  const items = useAvailableWorkspaces(activeId)
+  const [reloadTick, setReloadTick] = useState(0)
+  const items = useAvailableWorkspaces(activeId, reloadTick)
   const [open, setOpen] = useState(false)
+  const [switchError, setSwitchError] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
 
@@ -168,12 +170,17 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
     return <StaticWorkspaceCard workspaceName={workspaceName} workspaceMark={workspaceMark} collapsed={collapsed} />
   }
 
-  const handleSelect = (next: ListedWorkspace) => {
+  const handleSelect = async (next: ListedWorkspace) => {
     setOpen(false)
+    setSwitchError(null)
     triggerRef.current?.focus()
     if (next.id === activeId) return
     if (ctx?.switchWorkspace) {
-      void ctx.switchWorkspace(next.id)
+      const ok = await ctx.switchWorkspace(next.id)
+      if (ok === false) {
+        setSwitchError('Could not switch workspace.')
+        setReloadTick((n) => n + 1)
+      }
       return
     }
     try {
@@ -194,7 +201,10 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
         aria-expanded={open}
         aria-label={`Switch workspace (${workspaceName})`}
         data-testid="workspace-switcher-trigger"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          setSwitchError(null)
+          setOpen((prev) => !prev)
+        }}
       >
         <span className="sh-mk">{workspaceMark}</span>
         {!collapsed && (
@@ -206,12 +216,17 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
           </>
         )}
       </button>
+      {switchError && !collapsed && (
+        <p role="alert" data-testid="workspace-switch-error" className="px-2 pt-1 text-[11px] text-destructive">
+          {switchError}
+        </p>
+      )}
       {open && (
         <WorkspaceDropdownList
           items={items}
           activeId={activeId}
           collapsed={collapsed}
-          onSelect={handleSelect}
+          onSelect={(ws) => void handleSelect(ws)}
           onClose={() => setOpen(false)}
         />
       )}

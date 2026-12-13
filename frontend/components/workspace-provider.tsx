@@ -91,8 +91,8 @@ interface WorkspaceContextType {
     isLoading: boolean
     error: Error | null
     refreshWorkspace: () => Promise<void>
-    /** PRD-304 Wave 1: switch active workspace, persist to localStorage, and invalidate caches. */
-    switchWorkspace?: (workspaceId: string) => Promise<void>
+    /** PRD-304 Wave 1: switch active workspace, persist to localStorage, and reset stale caches. */
+    switchWorkspace?: (workspaceId: string) => Promise<boolean>
     /**
      * PRD-195 (G5): false when the caller's workspace role is 'viewer' —
      * write affordances (create/edit/delete buttons) should render disabled
@@ -250,6 +250,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<Error | null>(null)
     const fetchSeqRef = useRef(0)
+    const pendingSwitchResetRef = useRef<string | null>(null)
 
     const isAcceptInvitationRoute = ACCEPT_INVITATION_ROUTE.test(pathname || '')
 
@@ -266,7 +267,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         }
 
         try {
-            setIsLoading(true)
+            // Keep mounted pages and Theme/Look scopes intact during an explicit switch.
+            if (!explicitSwitch || workspace === null) {
+                setIsLoading(true)
+            }
             const token = await getToken()
             const previousId = readStoredWorkspaceId()
             const targetId = overrideWorkspaceId ?? previousId
@@ -286,12 +290,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
                 return false
             }
             const workspaceChanged = data.id !== workspace?.id
-            // Update localStorage BEFORE resetting queries so every refetched query
-            // sends the new X-Workspace-ID header (F226 isolation).
+            // Persist localStorage and commit setWorkspace FIRST so React moves workspace-keyed
+            // query observers from oldId to newId BEFORE resetting non-workspace-keyed queries.
             rememberWorkspace(data.id, queryClient, previousId, { skipInvalidate: explicitSwitch })
             if (explicitSwitch && workspaceChanged) {
-                queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 })
-                void queryClient.resetQueries()
+                pendingSwitchResetRef.current = data.id
             }
             setWorkspace(workspaceFrom(data))
             setError(null)
@@ -304,9 +307,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             }
             return false
         } finally {
-            if (seq === fetchSeqRef.current) setIsLoading(false)
+            if (seq === fetchSeqRef.current && (!explicitSwitch || workspace === null)) {
+                setIsLoading(false)
+            }
         }
     }
+
+    useEffect(() => {
+        const nextId = workspace?.id
+        if (!nextId || pendingSwitchResetRef.current !== nextId) return
+        pendingSwitchResetRef.current = null
+        // React has committed workspace.id = nextId, so oldId-keyed observers are detached:
+        // drop all unobserved old-workspace entries and reset only active queries not keyed on nextId.
+        void queryClient.cancelQueries({ predicate: (q) => !q.queryKey.includes(nextId) })
+        queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 })
+        void queryClient.resetQueries({
+            predicate: (q) => q.getObserversCount() > 0 && !q.queryKey.includes(nextId),
+        })
+    }, [workspace?.id, queryClient])
 
     useEffect(() => {
         // Skip workspace fetch on the invitation acceptance route — that flow
@@ -324,9 +342,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         await fetchWorkspace()
     }
 
-    const switchWorkspace = async (workspaceId: string) => {
-        if (!workspaceId || workspaceId === workspace?.id) return
-        await fetchWorkspace(workspaceId, { explicitSwitch: true })
+    const switchWorkspace = async (workspaceId: string): Promise<boolean> => {
+        if (!workspaceId) return false
+        if (workspaceId === workspace?.id) {
+            // Cancel any in-flight switch to another workspace if the user switches back.
+            fetchSeqRef.current += 1
+            return true
+        }
+        return fetchWorkspace(workspaceId, { explicitSwitch: true })
     }
 
     return (

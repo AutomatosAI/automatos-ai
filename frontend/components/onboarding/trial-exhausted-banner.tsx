@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { AlertTriangle } from 'lucide-react'
-import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { isWorkPaused, useBillingSummary } from '@/hooks/use-billing-summary'
 import { CREDITS_EXHAUSTED_CODE } from '@/lib/credits'
 import { settingsSectionHref } from '@/lib/settings/sections'
@@ -14,6 +14,9 @@ export const TOP_UP_HREF = settingsSectionHref('billing')
 const PAUSED_TITLE = 'Your credits are used up'
 const PAUSED_BODY =
   "Work on Automatos's AI keys is paused. Add your own AI key to keep going — everything you built stays where it is."
+const PAUSED_UPGRADE_BODY =
+  "Work on Automatos's AI keys is paused. Upgrade or add your own AI key to keep going — everything you built stays where it is."
+const PAUSED_NON_MANAGER_BODY = "Work on Automatos's AI keys is paused for this workspace."
 const OWN_KEYS_PLAN_BODY =
   'On the Own keys plan the AI runs on your own keys. Add your Anthropic, OpenAI or OpenRouter key to keep going.'
 
@@ -40,7 +43,11 @@ const OWN_KEYS_PLAN_BODY =
  */
 export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null }) {
   const { data: summary } = useBillingSummary()
-  const isManager = useIsWorkspaceManager()
+  const workspaceCtx = useWorkspaceOptional()
+  const role = workspaceCtx?.workspace?.role
+  // Fail-open when rendered outside WorkspaceProvider (e.g. standalone Theme SDK) or before
+  // workspace.role resolves, matching WorkspaceProvider.canEdit; backend gates enforce role.
+  const isManager = !role || role === 'owner' || role === 'admin'
 
   const paused = isWorkPaused(summary) || errorCode === CREDITS_EXHAUSTED_CODE
   if (!paused) return null
@@ -48,6 +55,13 @@ export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null 
   const ownKeysPlan = summary?.platform_ai === false
   const billingOpen = Boolean(summary?.billing_open)
   const hasActivePaidPlan = Boolean(summary?.renewal_date)
+  const bodyCopy = !isManager
+    ? PAUSED_NON_MANAGER_BODY
+    : ownKeysPlan
+      ? OWN_KEYS_PLAN_BODY
+      : billingOpen
+        ? PAUSED_UPGRADE_BODY
+        : PAUSED_BODY
 
   return (
     <div
@@ -59,9 +73,7 @@ export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null 
         <AlertTriangle className="w-4 h-4 text-warning shrink-0" />
         <span className="text-sm font-medium text-foreground">{PAUSED_TITLE}</span>
       </div>
-      <p className="text-sm text-foreground/80 leading-snug">
-        {ownKeysPlan ? OWN_KEYS_PLAN_BODY : PAUSED_BODY}
-      </p>
+      <p className="text-sm text-foreground/80 leading-snug">{bodyCopy}</p>
       {!isManager ? (
         <p data-testid="trial-exhausted-admin-note" className="text-xs text-muted-foreground">
           {billingOpen

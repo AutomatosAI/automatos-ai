@@ -1,7 +1,8 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
-import { Sparkles } from 'lucide-react'
+import { Sparkles, X } from 'lucide-react'
 import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
 import { isWorkPaused, useBillingSummary } from '@/hooks/use-billing-summary'
 import { CREDITS_EXHAUSTED_CODE } from '@/lib/credits'
@@ -12,7 +13,8 @@ import { TOP_UP_HREF } from './trial-exhausted-banner'
  *
  * Kept strictly separate from `TrialExhaustedBanner` so the Theme SDK contract
  * for `cards.TrialExhaustedBanner` (paused/exhausted only) stays unchanged.
- * Renders only while credits are low and work is NOT paused.
+ * Renders only while metered platform credits are low, the workspace is NOT
+ * running on its own keys, and work is NOT paused.
  */
 export function LowCreditsBanner({
   errorCode,
@@ -23,8 +25,10 @@ export function LowCreditsBanner({
 }) {
   const { data: summary } = useBillingSummary()
   const isManager = useIsWorkspaceManager()
+  const [dismissed, setDismissed] = useState(false)
 
-  if (!summary?.low) return null
+  if (dismissed) return null
+  if (!summary?.low || summary.own_keys || !summary.metered) return null
   if (isWorkPaused(summary) || errorCode === CREDITS_EXHAUSTED_CODE) return null
 
   return (
@@ -45,15 +49,26 @@ export function LowCreditsBanner({
               : 'Credits are running low — ask your workspace admin to add an API key.'}
         </span>
       </div>
-      {isManager && summary.billing_open && (
-        <Link
-          href={TOP_UP_HREF}
-          data-testid="low-credits-billing-link"
-          className="shrink-0 rounded-md border border-warning/40 px-2.5 py-1 font-medium text-foreground hover:bg-warning/10"
+      <div className="flex items-center gap-1.5 shrink-0">
+        {isManager && summary.billing_open && (
+          <Link
+            href={TOP_UP_HREF}
+            data-testid="low-credits-billing-link"
+            className="rounded-md border border-warning/40 px-2.5 py-1 font-medium text-foreground hover:bg-warning/10"
+          >
+            Upgrade
+          </Link>
+        )}
+        <button
+          type="button"
+          aria-label="Dismiss low credits notice"
+          data-testid="low-credits-dismiss"
+          onClick={() => setDismissed(true)}
+          className="rounded p-0.5 text-muted-foreground hover:text-foreground"
         >
-          Upgrade
-        </Link>
-      )}
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </div>
     </div>
   )
 }

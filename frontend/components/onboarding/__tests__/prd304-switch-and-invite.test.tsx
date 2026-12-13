@@ -45,21 +45,28 @@ vi.mock('@/lib/api-client', () => ({
 import { WorkspaceProvider, useWorkspace } from '@/components/workspace-provider'
 import AcceptInvitationPage from '@/app/accept-invitation/page'
 
-function SwitchHarness() {
-  const { workspace, switchWorkspace, error } = useWorkspace()
+function SwitchHarness({ onLoadingObserved }: { readonly onLoadingObserved: (loading: boolean, wsId: string | undefined) => void }) {
+  const { workspace, isLoading, switchWorkspace, error } = useWorkspace()
+  onLoadingObserved(isLoading, workspace?.id)
   const { data } = useQuery({
     queryKey: ['billing', 'summary'],
     queryFn: async () => `summary:${localStorage.getItem('last_active_workspace')}`,
+  })
+  const { data: menuData } = useQuery({
+    queryKey: ['menu', workspace?.id ?? 'none'],
+    enabled: Boolean(workspace?.id),
+    queryFn: async () => `menu:${workspace?.id}:${localStorage.getItem('last_active_workspace')}`,
   })
   return (
     <div>
       <span data-testid="active-ws">{workspace?.id ?? 'none'}</span>
       <span data-testid="ws-error">{error ? error.message : 'ok'}</span>
       <span data-testid="mounted-query">{data ?? 'loading'}</span>
-      <button type="button" onClick={() => void switchWorkspace('ws-2')}>
+      <span data-testid="ws-keyed-query">{menuData ?? 'loading'}</span>
+      <button type="button" onClick={() => void switchWorkspace?.('ws-2')}>
         switch-2
       </button>
-      <button type="button" onClick={() => void switchWorkspace('ws-revoked')}>
+      <button type="button" onClick={() => void switchWorkspace?.('ws-revoked')}>
         switch-revoked
       </button>
     </div>
@@ -95,10 +102,15 @@ describe('PRD-304 Wave 1 — WorkspaceProvider.switchWorkspace & AcceptInvitatio
 
     localStorage.setItem('last_active_workspace', 'ws-1')
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    let sawLoadingWhilePopulated = false
     render(
       <QueryClientProvider client={client}>
         <WorkspaceProvider>
-          <SwitchHarness />
+          <SwitchHarness
+            onLoadingObserved={(loading, wsId) => {
+              if (loading && wsId) sawLoadingWhilePopulated = true
+            }}
+          />
         </WorkspaceProvider>
       </QueryClientProvider>,
     )
@@ -106,13 +118,18 @@ describe('PRD-304 Wave 1 — WorkspaceProvider.switchWorkspace & AcceptInvitatio
     await waitFor(() => {
       expect(screen.getByTestId('active-ws')).toHaveTextContent('ws-1')
       expect(screen.getByTestId('mounted-query')).toHaveTextContent('summary:ws-1')
+      expect(screen.getByTestId('ws-keyed-query')).toHaveTextContent('menu:ws-1:ws-1')
     })
 
     fireEvent.click(screen.getByText('switch-2'))
     await waitFor(() => {
       expect(screen.getByTestId('active-ws')).toHaveTextContent('ws-2')
       expect(screen.getByTestId('mounted-query')).toHaveTextContent('summary:ws-2')
+      expect(screen.getByTestId('ws-keyed-query')).toHaveTextContent('menu:ws-2:ws-2')
     })
+    // Workspace-keyed oldId cache must be removed (not poisoned with ws-2 data) and isLoading must stay false.
+    expect(client.getQueryData(['menu', 'ws-1'])).toBeUndefined()
+    expect(sawLoadingWhilePopulated).toBe(false)
 
     // Revoked workspace where backend silently returns ws-1 MUST NOT overwrite ws-2 or set global error.
     fireEvent.click(screen.getByText('switch-revoked'))
@@ -152,22 +169,26 @@ describe('PRD-304 Wave 1 — WorkspaceProvider.switchWorkspace & AcceptInvitatio
       .mockRejectedValueOnce(new Error('Invitation email mismatch'))
       .mockResolvedValueOnce({ workspace_id: 'ws-acme', workspace_name: 'Acme', role: 'editor', already_member: false })
 
-    const { rerender } = render(<AcceptInvitationPage />)
+    localStorage.setItem('last_active_workspace', 'ws-account-a')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrap = (ui: React.ReactElement) => <QueryClientProvider client={client}>{ui}</QueryClientProvider>
+    const { rerender } = render(wrap(<AcceptInvitationPage />))
     const signOutBtn = await screen.findByTestId('accept-invite-sign-out')
     fireEvent.click(signOutBtn)
     await waitFor(() => {
       expect(signOutMock).toHaveBeenCalledWith({ redirectUrl: '/accept-invitation?token=tok_123' })
+      expect(localStorage.getItem('last_active_workspace')).toBeNull()
     })
 
     // Clerk SPA signOut transitions isSignedIn -> false, clearing acceptError.
     authState = { isLoaded: true, isSignedIn: false, signOut: signOutMock }
-    rerender(<AcceptInvitationPage />)
+    rerender(wrap(<AcceptInvitationPage />))
     expect(await screen.findByTestId('clerk-sign-up')).toBeInTheDocument()
 
     // Signing back in with the invited address must immediately re-run POST /api/team/accept-invitation.
     userEmail = 'invited@example.com'
     authState = { isLoaded: true, isSignedIn: true, signOut: signOutMock }
-    rerender(<AcceptInvitationPage />)
+    rerender(wrap(<AcceptInvitationPage />))
     expect(await screen.findByText("You're in!")).toBeInTheDocument()
     expect(apiRequestMock).toHaveBeenCalledTimes(2)
   })

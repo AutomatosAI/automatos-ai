@@ -121,6 +121,11 @@ def test_ensure_user_row_and_touch_last_seen_backfill_null_name():
         db.commit()
         assert db.execute(text("SELECT name FROM users WHERE id = :id"), {"id": uid}).scalar() is None
 
+        # NULL name touch keeps NULL cleanly (proves CAST(:name AS TEXT) with None)
+        hybrid._last_seen_touched.pop(cid, None)
+        hybrid._touch_last_seen(db, cid, name=None)
+        assert db.execute(text("SELECT name FROM users WHERE id = :id"), {"id": uid}).scalar() is None
+
         # Backfill NULL name via repeat Clerk sign-in (_touch_last_seen)
         hybrid._last_seen_touched.pop(cid, None)
         hybrid._touch_last_seen(db, cid, name="  Grace Hopper ")

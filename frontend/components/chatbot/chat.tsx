@@ -1016,10 +1016,9 @@ export function Chat({
         </div>
       )}
       {!trialExhausted && workspace?.onboarding?.stage !== 'powerup' && (
-        <LowCreditsBanner
-          errorCode={errorCode}
-          className="fixed bottom-20 left-1/2 z-40 -translate-x-1/2 shadow-sm"
-        />
+        <div className="fixed bottom-20 left-1/2 z-40 w-full max-w-lg -translate-x-1/2 px-4">
+          <LowCreditsBanner errorCode={errorCode} className="shadow-sm" />
+        </div>
       )}
       {/* PRD-222 US-013: the power-up card appears once the workspace reaches
           the powerup stage (post-BOOM) — a floating chat callout above the

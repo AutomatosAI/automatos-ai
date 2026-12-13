@@ -3,7 +3,9 @@
 import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth, useUser, SignIn, SignUp } from '@clerk/nextjs'
+import { useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
+import { forgetMenus } from '@/lib/menu/forget'
 import { CheckCircle2, AlertCircle, Loader2, Mail } from 'lucide-react'
 import Link from 'next/link'
 import { SaasOnlyNotice } from '@/components/local/saas-only-notice'
@@ -26,6 +28,17 @@ interface AcceptResponse {
     already_member: boolean
 }
 
+function clearAccountSessionBeforeSignOut(queryClient: ReturnType<typeof useQueryClient>) {
+    try {
+        localStorage.removeItem('last_active_workspace')
+        localStorage.removeItem('last_active_org')
+    } catch {
+        // Ignore blocked storage environments.
+    }
+    forgetMenus(queryClient)
+    queryClient.clear()
+}
+
 function AcceptInvitationInner() {
     const router = useRouter()
     const searchParams = useSearchParams()
@@ -33,6 +46,7 @@ function AcceptInvitationInner() {
 
     const { isLoaded: authLoaded, isSignedIn, signOut } = useAuth()
     const { user } = useUser()
+    const queryClient = useQueryClient()
 
     const [info, setInfo] = useState<InvitationInfo | null>(null)
     const [infoError, setInfoError] = useState<string | null>(null)
@@ -156,7 +170,10 @@ function AcceptInvitationInner() {
                 inviteEmail={info.email}
                 signedInEmail={signedInEmail}
                 isMismatch={isMismatch}
-                onSwitchAccount={() => signOut({ redirectUrl: redirectBack })}
+                onSwitchAccount={async () => {
+                    clearAccountSessionBeforeSignOut(queryClient)
+                    await signOut({ redirectUrl: redirectBack })
+                }}
             />
         )
     }

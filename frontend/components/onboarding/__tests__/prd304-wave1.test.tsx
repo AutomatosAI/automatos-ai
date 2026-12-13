@@ -92,10 +92,12 @@ describe('PRD-304 Wave 1 — WorkspaceSwitcher, Upgrade-first banner, LowCredits
     })
   })
 
-  it('TrialExhaustedBanner leads with Upgrade to Pro for managers and prompts non-managers to contact admin', async () => {
-    useWorkspaceMock.mockReturnValue({ workspace: { onboarding: { stage: 'completed' } }, refreshWorkspace: vi.fn() })
+  it('TrialExhaustedBanner leads with Upgrade to Pro for managers and prompts explicit non-managers to contact admin', async () => {
+    useWorkspaceMock.mockReturnValue({
+      workspace: { role: 'owner', onboarding: { stage: 'completed' } },
+      refreshWorkspace: vi.fn(),
+    })
     requestMock.mockResolvedValue({ ...LOW_SUMMARY, paused: true, status: 'paused' })
-    isManagerMock.mockReturnValue(true)
 
     const mgr = withQuery(<TrialExhaustedBanner />)
     const cta = await screen.findByTestId('trial-exhausted-top-up')
@@ -104,27 +106,47 @@ describe('PRD-304 Wave 1 — WorkspaceSwitcher, Upgrade-first banner, LowCredits
     expect(screen.getByTestId('trial-exhausted-byok-disclosure')).toHaveTextContent('Or bring your own API key')
     mgr.unmount()
 
-    isManagerMock.mockReturnValue(false)
-    withQuery(<TrialExhaustedBanner />)
+    useWorkspaceMock.mockReturnValue({
+      workspace: { role: 'viewer', onboarding: { stage: 'completed' } },
+      refreshWorkspace: vi.fn(),
+    })
+    const viewer = withQuery(<TrialExhaustedBanner />)
     expect(await screen.findByTestId('trial-exhausted-admin-note')).toHaveTextContent('Ask your workspace admin')
     expect(screen.queryByTestId('trial-exhausted-top-up')).toBeNull()
     expect(screen.queryByTestId('trial-exhausted-byok-disclosure')).toBeNull()
+    viewer.unmount()
+
+    // Fail-open while workspace role has not resolved yet (matching WorkspaceProvider.canEdit).
+    useWorkspaceMock.mockReturnValue({ workspace: null, refreshWorkspace: vi.fn() })
+    withQuery(<TrialExhaustedBanner />)
+    expect(await screen.findByTestId('trial-exhausted-top-up')).toHaveTextContent('Upgrade to Pro')
   })
 
-  it('LowCreditsBanner links managers to billing and prompts non-managers to contact admin', async () => {
+  it('LowCreditsBanner links managers, prompts non-managers, hides for own_keys, and can be dismissed', async () => {
     requestMock.mockResolvedValue(LOW_SUMMARY)
     isManagerMock.mockReturnValue(true)
 
     const mgr = withQuery(<LowCreditsBanner />)
     expect(await screen.findByTestId('low-credits-banner')).toBeInTheDocument()
     expect(screen.getByTestId('low-credits-billing-link')).toHaveAttribute('href', '/settings/billing')
+    fireEvent.click(screen.getByTestId('low-credits-dismiss'))
+    expect(screen.queryByTestId('low-credits-banner')).toBeNull()
     mgr.unmount()
 
     isManagerMock.mockReturnValue(false)
-    withQuery(<LowCreditsBanner />)
+    const viewer = withQuery(<LowCreditsBanner />)
     const viewerBanner = await screen.findByTestId('low-credits-banner')
     expect(viewerBanner).toHaveTextContent('ask your workspace admin')
     expect(screen.queryByTestId('low-credits-billing-link')).toBeNull()
+    viewer.unmount()
+
+    // BYOK workspaces (own_keys: true) must never see the low-credits warning.
+    requestMock.mockResolvedValue({ ...LOW_SUMMARY, own_keys: true })
+    isManagerMock.mockReturnValue(true)
+    const byok = withQuery(<LowCreditsBanner />)
+    await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(3))
+    expect(screen.queryByTestId('low-credits-banner')).toBeNull()
+    byok.unmount()
   })
 
   it('deliverable_card@1 parses from saved Message.parts and live turn_parts tool-data', () => {

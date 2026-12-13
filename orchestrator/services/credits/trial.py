@@ -133,7 +133,7 @@ def domain_trial_grants_today(db: Any, domain: str) -> int:
                     "JOIN users u ON cl.source_ref = u.id::text "
                     "WHERE cl.source_type = :src "
                     "  AND cl.created_at >= date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc' "
-                    "  AND LOWER(SPLIT_PART(u.email, '@', 2)) = :domain"
+                    "  AND BTRIM(LOWER(SPLIT_PART(u.email, '@', 2))) = :domain"
                 ),
                 {"src": SOURCE_TRIAL_GRANT, "domain": domain.lower()},
             ).fetchone()
