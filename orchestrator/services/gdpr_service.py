@@ -343,7 +343,11 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
         db, workspace_id, "gdpr:erasure",
         requested_by=requested_by,
         scope="workspace",
-        workspace_row_deleted=bool(sql_result.get("workspace_row_deleted")),
+        workspace_row_deleted=bool(
+            sql_result.get("workspace_row_deleted")
+            or sql_result.get("skipped_reason") == "workspace_not_found"
+            or closed is False
+        ),
         field_memory_deleted=field_deleted or 0,
         durable_memory_deleted=durable_deleted or 0,
         sql_rows=sql_result.get("rows_deleted"),
@@ -378,7 +382,11 @@ def _purge_unless_memories_remain(workspace_id: UUID | str, field_deleted: Any, 
 def _failed_steps(steps: Mapping[str, Any], sql_result: Mapping[str, Any]) -> List[str]:
     """The erasure steps that did not do their job (#1442): a step ``_safe`` caught raising
     (None), an SQL purge that left the workspace row or errored on any table (``-1`` sentinel
-    or ``failed_tables``), and S3 / S3 Vectors / local-file / cache errors."""
+    or ``failed_tables``), and S3 / S3 Vectors / local-file errors.
+
+    Post-commit ``cache_errors`` are logged best-effort and intentionally do NOT flip
+    ``complete=False`` once the workspace row has already been committed as deleted.
+    """
     failed = [name for name, outcome in steps.items() if outcome is None]
     rows_deleted = sql_result.get("rows_deleted") or {}
     has_sql_table_errors = (
@@ -393,8 +401,6 @@ def _failed_steps(steps: Mapping[str, Any], sql_result: Mapping[str, Any]) -> Li
         failed.append("s3_vectors")
     if sql_result.get("local_file_errors"):
         failed.append("local_files")
-    if sql_result.get("cache_errors"):
-        failed.append("cache")
     return failed
 
 

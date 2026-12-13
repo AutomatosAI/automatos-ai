@@ -80,7 +80,15 @@ def erase_my_workspace(
     return erasure_answer([result])  # #1442: an incomplete erasure is a 503 the caller retries
 
 
-_PUBLIC_SQL_COUNTS = ("workspace_row_deleted", "s3_objects_deleted", "s3_errors")
+_PUBLIC_SQL_COUNTS = (
+    "workspace_row_deleted",
+    "s3_objects_deleted",
+    "s3_errors",
+    "s3_vectors_deleted",
+    "s3_vectors_errors",
+    "local_files_deleted",
+    "local_file_errors",
+)
 
 
 def public_erasure(result: Dict[str, Any]) -> Dict[str, Any]:

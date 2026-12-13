@@ -441,11 +441,13 @@ class S3VectorsBackend:
     def delete_workspace_files(self, external_file_ids: List[str]) -> tuple[int, int]:
         """Paginated, error-reporting vector deletion for workspace purge.
 
+        Never calls ``_ensure_setup()`` (so purging a workspace whose index was
+        never created neither creates an orphaned AWS index nor fails permanently).
         Returns ``(deleted_count, error_count)`` without silently dropping errors.
         """
-        self._ensure_setup()
         deleted = 0
         errors = 0
+        missing_codes = frozenset({"NotFoundException", "ResourceNotFoundException", "NoSuchBucket", "404"})
         for external_file_id in external_file_ids:
             next_token: Optional[str] = None
             try:
@@ -470,6 +472,16 @@ class S3VectorsBackend:
                     next_token = response.get("nextToken")
                     if not next_token:
                         break
+            except ClientError as exc:
+                code = str((exc.response or {}).get("Error", {}).get("Code", ""))
+                if code in missing_codes:
+                    logger.info(
+                        "S3 Vectors index %s/%s not found during purge; nothing to delete",
+                        self.bucket_name, self.index_name,
+                    )
+                    return deleted, errors
+                logger.error("S3 Vectors purge failed for file %s: %s", external_file_id, exc)
+                errors += 1
             except Exception as exc:  # noqa: BLE001 — count any S3 Vectors failure without swallowing
                 logger.error("S3 Vectors purge failed for file %s: %s", external_file_id, exc)
                 errors += 1

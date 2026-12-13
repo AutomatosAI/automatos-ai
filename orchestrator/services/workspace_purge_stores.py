@@ -1,0 +1,279 @@
+"""Non-SQL store cleanup helpers for ``services.workspace_purge``.
+
+Kept in a sibling module so ``workspace_purge.py`` stays focused on SQL row
+erasure and lifecycle orchestration while every external store (multi-bucket S3,
+S3 Vectors, local workspace/staging files, and Redis/Graph caches) has small,
+independently testable cleanup helpers.
+"""
+from __future__ import annotations
+
+import logging
+import shutil
+from pathlib import Path
+from typing import Any, Callable, List
+from uuid import UUID
+
+from botocore.exceptions import BotoCoreError, ClientError
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from config import config
+
+logger = logging.getLogger(__name__)
+
+S3_VECTORS_DELETE_FAILED = "s3_vectors_delete_failed"
+LOCAL_DELETE_FAILED = "local_delete_failed"
+
+_MISSING_BUCKET_CODES = frozenset({"NoSuchBucket", "404", "NotFound"})
+
+
+def purge_s3_prefix(
+    client, bucket: str, prefix: str, *, allow_missing_bucket: bool = False,
+) -> tuple[int, int]:
+    """Delete all objects under ``s3://bucket/prefix``. Returns ``(deleted, errors)``."""
+    deleted = 0
+    errors = 0
+    paginator = client.get_paginator("list_objects_v2")
+    try:
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+            keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+            if not keys:
+                continue
+            resp = client.delete_objects(Bucket=bucket, Delete={"Objects": keys, "Quiet": True})
+            page_errors = resp.get("Errors", [])
+            deleted += len(keys) - len(page_errors)
+            errors += len(page_errors)
+            for err in page_errors:
+                logger.error(
+                    "S3 delete error for %s: code=%s message=%s",
+                    err.get("Key"), err.get("Code"), err.get("Message"),
+                )
+    except ClientError as exc:
+        code = (exc.response or {}).get("Error", {}).get("Code", "")
+        if allow_missing_bucket and code in _MISSING_BUCKET_CODES:
+            logger.info("Optional S3 bucket %s missing; skipping prefix=%s", bucket, prefix)
+            return deleted, errors
+        logger.exception("S3 purge failed for bucket=%s prefix=%s: %s", bucket, prefix, exc)
+        errors += 1
+    except BotoCoreError as exc:
+        logger.exception("S3 purge failed for bucket=%s prefix=%s: %s", bucket, prefix, exc)
+        errors += 1
+    return deleted, errors
+
+
+def s3_purge_targets(workspace_id: UUID) -> list[tuple[str, str, bool]]:
+    """Deduplicated ``(bucket, prefix, allow_missing_bucket)`` S3 targets for a workspace."""
+    docs_bucket = (getattr(config, "S3_DOCUMENTS_BUCKET", None) or "automatos-ai").strip()
+    recipe_bucket = (getattr(config, "RECIPE_LOG_S3_BUCKET", None) or "").strip()
+    public_media_bucket = (getattr(config, "SOCIALS_PUBLIC_MEDIA_BUCKET", None) or "").strip()
+    marketplace_bucket = (getattr(config, "MARKETPLACE_S3_BUCKET", None) or "").strip()
+
+    raw: list[tuple[str, str, bool]] = []
+    if docs_bucket:
+        raw.append((docs_bucket, f"workspaces/{workspace_id}/", False))
+        raw.append((docs_bucket, f"generated-images/{workspace_id}/", False))
+        raw.append((docs_bucket, f"social-media/{workspace_id}/", False))
+    if recipe_bucket:
+        allow_missing = recipe_bucket != docs_bucket
+        raw.append((recipe_bucket, f"workspaces/{workspace_id}/", allow_missing))
+        raw.append((recipe_bucket, f"manifests/{workspace_id}/", allow_missing))
+    if public_media_bucket:
+        raw.append((public_media_bucket, f"brand-references/{workspace_id}/", True))
+        raw.append((public_media_bucket, f"social-media/{workspace_id}/", True))
+    if marketplace_bucket:
+        raw.append((marketplace_bucket, f"themes/_workspace/{workspace_id}/", True))
+
+    seen: set[tuple[str, str]] = set()
+    targets: list[tuple[str, str, bool]] = []
+    for bucket, prefix, allow_missing in raw:
+        key = (bucket, prefix)
+        if key not in seen:
+            seen.add(key)
+            targets.append((bucket, prefix, allow_missing))
+    return targets
+
+
+def purge_workspace_s3(
+    workspace_id: UUID,
+    result: Any,
+    *,
+    client_factory: Callable[[], Any],
+) -> None:
+    """Delete all workspace S3 prefixes across configured buckets, counting into ``result``."""
+    s3 = client_factory()
+    targets = s3_purge_targets(workspace_id)
+    if not (s3 and targets):
+        logger.info("S3 purge skipped — no AWS creds or bucket configured")
+        return
+    total_deleted = 0
+    total_errors = 0
+    for bucket, prefix, allow_missing in targets:
+        deleted, errors = purge_s3_prefix(s3, bucket, prefix, allow_missing_bucket=allow_missing)
+        total_deleted += deleted
+        total_errors += errors
+        logger.info(
+            "S3 purge for ws=%s: deleted=%d errors=%d (s3://%s/%s)",
+            workspace_id, deleted, errors, bucket, prefix,
+        )
+    result.s3_objects_deleted = total_deleted
+    result.s3_errors = total_errors
+
+
+def _existing_public_tables(db: Session, names: tuple[str, ...]) -> set[str]:
+    rows = db.execute(
+        text(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = 'public' AND table_type = 'BASE TABLE' "
+            "AND table_name = ANY(:names)"
+        ),
+        {"names": list(names)},
+    ).fetchall()
+    return {str(r[0]) for r in rows}
+
+
+def workspace_vector_file_ids(db: Session, workspace_id: UUID) -> list[str]:
+    """Collect document and cloud-document IDs whose chunks live in S3 Vectors.
+
+    Checks ``information_schema.tables`` first so missing optional tables in
+    minimal schemas are skipped cleanly, while genuine DB errors propagate and
+    hold the purge rather than silently stranding vectors.
+    """
+    ws = str(workspace_id)
+    present = _existing_public_tables(db, ("documents", "cloud_documents"))
+    ids: set[str] = set()
+    table_queries = (
+        ("documents", "SELECT id::text FROM documents WHERE workspace_id::text = :wid"),
+        (
+            "cloud_documents",
+            "SELECT external_file_id FROM cloud_documents "
+            "WHERE workspace_id::text = :wid AND external_file_id IS NOT NULL",
+        ),
+    )
+    for tbl, sql in table_queries:
+        if tbl not in present:
+            continue
+        for row in db.execute(text(sql), {"wid": ws}).fetchall():
+            if row[0]:
+                ids.add(str(row[0]))
+    return sorted(ids)
+
+
+def erase_workspace_s3_vectors(db: Session, workspace_id: UUID, result: Any) -> bool:
+    """Erase S3 Vectors chunks for all workspace documents when S3 Vectors is enabled."""
+    s3v_enabled = bool(getattr(config, "S3_VECTORS_ENABLED", False))
+    s3v_bucket = (getattr(config, "S3_VECTORS_BUCKET", None) or "").strip()
+    if not (s3v_enabled and s3v_bucket):
+        return True
+    try:
+        file_ids = workspace_vector_file_ids(db, workspace_id)
+        if not file_ids:
+            return True
+        from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
+
+        backend = S3VectorsBackend(workspace_id=str(workspace_id))
+        deleted, errors = backend.delete_workspace_files(file_ids)
+        result.s3_vectors_deleted = deleted
+        result.s3_vectors_errors = errors
+    except Exception:  # noqa: BLE001 — hold purge on vector erase or DB lookup failure
+        logger.exception("S3 Vectors purge raised for workspace %s", workspace_id)
+        result.s3_vectors_errors += 1
+    if result.s3_vectors_errors:
+        result.skipped_reason = S3_VECTORS_DELETE_FAILED
+        logger.error("Purge of %s held: %d S3 Vectors delete error(s)", workspace_id, result.s3_vectors_errors)
+        return False
+    return True
+
+
+def _purge_upload_staging(workspace_id: UUID) -> tuple[int, int]:
+    """Delete staged workspace-import files matching ``import_<ws>_*`` in UPLOAD_DIR."""
+    upload_dir = getattr(config, "UPLOAD_DIR", None)
+    if not upload_dir:
+        return 0, 0
+    base = Path(str(upload_dir)).resolve()
+    if not base.is_dir():
+        return 0, 0
+    deleted = 0
+    errors = 0
+    prefix = f"import_{workspace_id}_"
+    for candidate in base.glob(f"{prefix}*"):
+        try:
+            resolved = candidate.resolve()
+            if resolved.parent != base:
+                continue
+            if resolved.is_file() or resolved.is_symlink():
+                resolved.unlink()
+                deleted += 1
+        except OSError:
+            logger.exception("Failed to remove staged upload %s for ws=%s", candidate, workspace_id)
+            errors += 1
+    return deleted, errors
+
+
+def purge_workspace_local_files(workspace_id: UUID, result: Any) -> bool:
+    """Delete local workspace files under ``DOCUMENT_STORAGE_DIR/<workspace_id>`` and upload staging."""
+    raw_root = getattr(config, "DOCUMENT_STORAGE_DIR", None) or ""
+    if str(raw_root).strip():
+        root = Path(str(raw_root)).resolve()
+        target = (root / str(workspace_id)).resolve()
+        if target.parent != root:
+            logger.error("Refusing to purge local path outside storage root for ws=%s", workspace_id)
+            result.local_file_errors += 1
+            result.skipped_reason = LOCAL_DELETE_FAILED
+            return False
+        if target.exists():
+            try:
+                file_count = sum(1 for p in target.rglob("*") if p.is_file() or p.is_symlink())
+                shutil.rmtree(target)
+                result.local_files_deleted += file_count
+                logger.info("Local storage purge for ws=%s: deleted %d file(s)", workspace_id, file_count)
+            except OSError:
+                logger.exception("Local storage purge failed for ws=%s", workspace_id)
+                result.local_file_errors += 1
+                result.skipped_reason = LOCAL_DELETE_FAILED
+                return False
+
+    staged_deleted, staged_errors = _purge_upload_staging(workspace_id)
+    result.local_files_deleted += staged_deleted
+    result.local_file_errors += staged_errors
+    if result.local_file_errors:
+        result.skipped_reason = LOCAL_DELETE_FAILED
+        return False
+    return True
+
+
+def invalidate_workspace_caches(workspace_id: UUID, result: Any) -> None:
+    """Best-effort post-commit eviction of Redis workspace caches and in-memory graph cache.
+
+    Logged and counted on ``result.cache_errors``, never failing an already-committed
+    workspace erasure (which would otherwise trap callers in an unrecoverable 503 loop).
+    """
+    ws = str(workspace_id)
+    try:
+        from core.cache.service import get_cache_service
+
+        result.cache_keys_deleted = get_cache_service().clear_workspace(ws, raise_on_error=True)
+    except Exception:  # noqa: BLE001 — post-commit best-effort cache cleanup
+        logger.warning("Redis cache invalidation failed for workspace %s", ws, exc_info=True)
+        result.cache_errors += 1
+    try:
+        from modules.knowledge.graph_service import get_graph_service
+
+        get_graph_service().invalidate_cache(ws)
+    except ImportError:
+        logger.debug("Knowledge graph module unavailable during cache eviction for ws=%s", ws)
+    except Exception:  # noqa: BLE001 — post-commit best-effort cache cleanup
+        logger.warning("Knowledge graph cache invalidation failed for workspace %s", ws, exc_info=True)
+        result.cache_errors += 1
+
+
+__all__: List[str] = [
+    "LOCAL_DELETE_FAILED",
+    "S3_VECTORS_DELETE_FAILED",
+    "erase_workspace_s3_vectors",
+    "invalidate_workspace_caches",
+    "purge_s3_prefix",
+    "purge_workspace_local_files",
+    "purge_workspace_s3",
+    "s3_purge_targets",
+    "workspace_vector_file_ids",
+]

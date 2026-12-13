@@ -65,9 +65,8 @@ def sweep_expired_audit_logs(
     batches over the ``ix_audit_logs_workspace_created`` index.
 
     Writes ONE ``audit:retention_sweep`` summary row per affected workspace
-    (system actor) — ``audit_logs.workspace_id`` is NOT NULL, so the honest,
-    per-tenant-traceable record is one row per workspace whose rows were swept
-    (rather than a single unattributable global row). Returns counts.
+    (system actor; rows with ``workspace_id IS NULL`` such as post-erasure
+    governance receipts record a NULL-workspace summary row). Returns counts.
     """
     from sqlalchemy import func
 
@@ -112,7 +111,7 @@ def sweep_expired_audit_logs(
             continue
         try:
             audit.log(
-                workspace_id=str(workspace_id),
+                workspace_id=str(workspace_id) if workspace_id is not None else None,
                 user_id=None,
                 actor_type="system",
                 action="audit:retention_sweep",

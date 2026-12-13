@@ -30,13 +30,15 @@ def upgrade() -> None:
     op.execute(f"ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS {_FK_NAME};")
     op.execute(
         f"ALTER TABLE audit_logs ADD CONSTRAINT {_FK_NAME} "
-        "FOREIGN KEY (workspace_id) REFERENCES workspaces (id) ON DELETE SET NULL;"
+        "FOREIGN KEY (workspace_id) REFERENCES workspaces (id) ON DELETE SET NULL NOT VALID;"
     )
+    op.execute(f"ALTER TABLE audit_logs VALIDATE CONSTRAINT {_FK_NAME};")
 
 
 def downgrade() -> None:
     op.execute(f"ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS {_FK_NAME};")
     op.execute(
         f"ALTER TABLE audit_logs ADD CONSTRAINT {_FK_NAME} "
-        "FOREIGN KEY (workspace_id) REFERENCES workspaces (id) ON DELETE CASCADE;"
+        "FOREIGN KEY (workspace_id) REFERENCES workspaces (id) ON DELETE CASCADE NOT VALID;"
     )
+    op.execute(f"ALTER TABLE audit_logs VALIDATE CONSTRAINT {_FK_NAME};")
