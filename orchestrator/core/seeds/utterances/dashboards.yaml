@@ -182,3 +182,38 @@ actions:
     source: authored
   - text: give me a first cut of a team dashboard
     source: authored
+  platform_change_dashboard:
+  - text: make the tasks chart a line chart
+    source: example
+  - text: make the orders figure half width
+    source: example
+  - text: remove the refunds tile from the dashboard
+    source: example
+  - text: change the chart to a line chart
+    source: authored
+  - text: turn that bar chart into a pie
+    source: authored
+  - text: make the chart full width
+    source: authored
+  - text: rename the revenue tile to sales this week
+    source: authored
+  - text: give each bar its own colour
+    source: authored
+  - text: put all the bars back to one colour
+    source: authored
+  - text: move the signups figure to the top
+    source: authored
+  - text: put the table second on the dashboard
+    source: authored
+  - text: drop the open tickets tile
+    source: authored
+  - text: make the latest deliverables table a third wide
+    source: authored
+  - text: switch the agents chart to an area chart
+    source: authored
+  - text: shrink the four figures to a quarter each
+    source: authored
+  - text: call that chart tasks per agent instead
+    source: authored
+  - text: tweak the dashboard so the chart is two-thirds wide
+    source: authored

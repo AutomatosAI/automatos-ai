@@ -1,10 +1,10 @@
-"""Dashboard handlers for PlatformActionExecutor (PRD-300 §5.9, US-113; the draft, §5.13, US-206).
+"""Dashboard handlers for PlatformActionExecutor (PRD-300 §5.9, US-113; the draft, §5.13, US-206; the change tool).
 
-All five call the dashboards service (``services.dashboards``), which runs the same checks as the dashboard routes:
+All six call the dashboards service (``services.dashboards``), which runs the same checks as the dashboard routes:
 who may open, make and change a dashboard, the page check, the feeds' checks, the workspace's limits and approval.
 The handlers add none of those rules and remove none. Who the call is made for comes from ``_driving_user_id`` (and
 ``_driving_super_admin``), which the executor sets from the server's context and never from anything the model
-wrote (``role_of_user``, as the module-page tools); all five are driver-aware. A read made for nobody reads as a
+wrote (``role_of_user``, as the module-page tools); all six are driver-aware. A read made for nobody reads as a
 viewer with no person; the others are a manager's, so a call made for nobody is refused by the service.
 
 While ``DASHBOARDS_ENABLED`` is off, every call is refused with a sentence before anything is read. A refusal is
@@ -33,6 +33,11 @@ stores nothing and runs no feed. It answers ``frontend_data: {"dashboard_draft":
 dashboard_id}}``, which the chat turn's ``tool-data`` frame carries (``modules/tools/formatting/dashboard_draft.py``)
 and the model never reads back: the screen asks ``POST /api/dashboards/draft`` for the figures and draws it, and the
 person saves it or asks for a change. The model reads one sentence that says so.
+
+**The change tool** (``platform_change_dashboard`` ``{dashboard_id, tile, kind?, width?, label?, colour_each_bar?,
+remove?, move_to?}``, 13 Dec 2026) makes a small change to a tile on the server, on the draft handed over earlier in
+the turn, the change waiting on the screen or the saved version, and hands the result over as the draft is handed
+over (``dashboard_change``): a small model never writes the whole document to change one word.
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.actions_dashboards import dashboards_on
+from modules.tools.discovery.dashboard_change import changed_draft
 from modules.tools.discovery.dashboard_held_read import held_of, held_or_saved
 from modules.tools.discovery.dashboard_reads import (
     DOCUMENT_IS_DATA, UNKNOWN_PART, dashboard_answer, list_answer, part_answer,
@@ -87,6 +93,7 @@ DRAFT_KEY = "dashboard_draft"
 HANDED_OVER = ("The draft is on the person's screen now, drawn with its feeds' figures. Nothing is saved: the person "
                "saves it there, or tells you what to change and you hand over a new draft.")
 NOT_DRAFTED = "The draft could not be checked just now, so nothing was handed over. Try again in a moment."
+NOT_CHANGED = "The change could not be made just now, so nothing was handed over. Try again in a moment."
 
 
 def refusal(sentence: str) -> Dict[str, Any]:
@@ -264,8 +271,19 @@ async def draft_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str
     return switched_off() or await answered_off_loop(_drafted, NOT_DRAFTED, db, workspace_id, params)
 
 
+def _changed(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
+    """The change, synchronously, for the person the call is made for, writing nothing (as the draft)."""
+    return changed_draft(db, driving_caller(db, workspace_id, params), params)
+
+
+async def change_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """platform_change_dashboard: make a small change to a dashboard's tile and hand the result to the person's
+    screen as a draft."""
+    return switched_off() or await answered_off_loop(_changed, NOT_CHANGED, db, workspace_id, params)
+
+
 __all__ = [
-    "DOCUMENT_IS_DATA", "HANDED_OVER", "KEYS_HIDDEN", "NOT_DRAFTED", "NOT_RUN_HERE", "OUTLINES_ONLY", "SWITCHED_OFF",
-    "answered_off_loop", "draft_dashboard_tool", "driving_caller", "outlined", "read_dashboard_tool",
+    "DOCUMENT_IS_DATA", "HANDED_OVER", "KEYS_HIDDEN", "NOT_CHANGED", "NOT_DRAFTED", "NOT_RUN_HERE", "OUTLINES_ONLY",
+    "SWITCHED_OFF", "answered_off_loop", "change_dashboard_tool", "draft_dashboard_tool", "driving_caller", "outlined", "read_dashboard_tool",
     "reading_caller", "refusal", "save_dashboard_tool", "switched_off", "try_dashboard_feed_tool",
 ]

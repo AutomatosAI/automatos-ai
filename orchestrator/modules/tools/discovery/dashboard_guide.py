@@ -23,6 +23,10 @@ the dashboard's title as a ``Heading``; a ``date`` or ``datetime`` format on a c
 or a ``Table``, a ``Progress`` only with a target the person or a feed gives, a ``Section`` in place of a ``Heading``
 above a group; and which of a ``List``'s status words to give a tone (D22, the owner's decision of 11 Dec 2026). What
 each component takes is the catalogue's own words, from its table.
+
+The rules also say when no document is written (13 Dec 2026, ``CHANGE_RULE``): a change to tiles already on a
+dashboard goes through ``platform_change_dashboard``; a whole document is written only to add a tile or make a new
+dashboard.
 """
 from __future__ import annotations
 
@@ -41,6 +45,10 @@ from services.dashboards.shapes.check_parts import AGGREGATES, LIMIT_MAX, LIMIT_
 from services.dashboards.shapes.check_where import WHERE_MAX
 from services.dashboards.shapes.times import TIME_FORMATS, TIME_WORDS
 
+# When no document is written (13 Dec 2026): the change tool makes a change to tiles already there.
+CHANGE_RULE = ("To change tiles already on a dashboard (a chart's kind, a width, a label, colours, a place, a removal), "
+               "call platform_change_dashboard with the tile and the change, never a document. Write a whole document "
+               "only to add a tile or make a new dashboard.")
 EXAMPLE_APP = "SHOP"
 EXAMPLE_ACTION = "SHOP_LIST_ORDERS"
 TIME_WORDS_RULE = ("It is worked out at each run, in UTC, and a week starts on Monday at 00:00 UTC, so a label says "
@@ -179,6 +187,7 @@ def _shape_rules() -> List[str]:
         "draws it with the feeds' real figures and nothing is saved, so they can look before they keep it. Save "
         "with platform_save_dashboard only when the person says to save it, or where their screen cannot show a "
         "draft (a call or a channel).",
+        CHANGE_RULE,
         "An outline shows only the keys core knows from outside the answer: for a tool feed, the fields the action's "
         "output schema names (as the sources list gives it); for a module, the type's fields. Other keys are only "
         "counted. When an action's output schema names no field, no key is shown: do not guess a field's name, "
@@ -204,7 +213,7 @@ def feed_rules() -> List[str]:
 
 
 __all__ = [
-    "DATES_RULE", "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
+    "CHANGE_RULE", "DATES_RULE", "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
     "TIME_WORDS_RULE", "TITLE_RULE", "TONES_RULE", "WIDTH_RULE", "choice_rules", "feed_rules", "layout_rules",
     "managers_only_rule", "worked_example",
 ]
