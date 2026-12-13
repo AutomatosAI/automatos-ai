@@ -45,9 +45,10 @@ _PROFILE_REGION_PREFIXES: Mapping[str, Optional[Tuple[str, ...]]] = MappingProxy
 
 BEDROCK = "bedrock"
 OWN_SERVER = "own_server"
-# Providers an enterprise install may be locked to: Bedrock on the pod's workload identity (PRD-284),
-# and the install's own model server (PRD-285 §5.9). One provider for one lock.
-LOCKED_PROVIDERS: FrozenSet[str] = frozenset({BEDROCK, OWN_SERVER})
+AI_GATEWAY = "ai_gateway"
+# Providers an enterprise install may be locked to: Bedrock (PRD-284), own_server (PRD-285),
+# or a customer-owned External AI Gateway (EXP-010 / IDEA-033).
+LOCKED_PROVIDERS: FrozenSet[str] = frozenset({BEDROCK, OWN_SERVER, AI_GATEWAY})
 
 # Canonical provider aliases (lightweight copy of core.llm.providers._ALIAS_INDEX
 # so this module never pulls core.llm.clients.base at import time).
@@ -678,6 +679,11 @@ def validate_install_model_settings(capabilities: Any, env: Mapping[str, Any]) -
 
         validate_own_server_lock(env)
         return
+    if provider == AI_GATEWAY:
+        from core.llm.ai_gateway_lock import validate_ai_gateway_lock
+
+        validate_ai_gateway_lock(env)
+        return
     _validate_bedrock_lock(env)
 
 
@@ -689,6 +695,7 @@ def _validate_bedrock_lock(env: Mapping[str, Any]) -> None:
 
 
 __all__ = [
+    "AI_GATEWAY",
     "BEDROCK",
     "BEDROCK_EMBEDDING_MODEL_DIMENSIONS",
     "BEDROCK_PROFILE_PREFIXES",
