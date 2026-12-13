@@ -18,7 +18,7 @@ suite: With no new value set, the chart renders what chart 0.9.0 rendered, but f
 #    (your own model server's keys: a pod starts without them).
 # 5. ENT-016: the API and the migration Job read AZURE_OPENAI_API_KEY from the Secret as an
 #    optional key, after OWN_MODEL_EMBEDDING_API_KEY (keyless AKS Workload Identity pods start without it).
-# Nothing else differs: WORKER_INTERNAL_TOKEN stays optional with the one Secret, and US-203's
+# Nothing else differs: WORKER_INTERNAL_TOKEN is required whenever the worker is enabled, and US-203's
 # placement values render nothing while empty.
 # The memory store (US-601) is off by default: its template renders nothing, and the API's
 # QDRANT_URL is config's empty value, with no QDRANT_API_KEY, as before.
@@ -314,7 +314,7 @@ tests:
                       - {name: REDIS_URL, valueFrom: {secretKeyRef: {name: automatos-secrets, key: REDIS_URL}}}
                       - {name: API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: API_KEY}}}
                       - {name: CREDENTIAL_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: CREDENTIAL_ENCRYPTION_KEY}}}
-                      - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN, optional: true}}}
+                      - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN}}}
                       - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_ACCESS_KEY_ID, optional: true}}}
                       - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_SECRET_ACCESS_KEY, optional: true}}}
                       - {name: OWN_MODEL_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_API_KEY, optional: true}}}
@@ -410,7 +410,7 @@ tests:
                       - {name: REDIS_URL, valueFrom: {secretKeyRef: {name: automatos-secrets, key: REDIS_URL}}}
                       - {name: API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: API_KEY}}}
                       - {name: CREDENTIAL_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: CREDENTIAL_ENCRYPTION_KEY}}}
-                      - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN, optional: true}}}
+                      - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN}}}
                       - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_ACCESS_KEY_ID, optional: true}}}
                       - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_SECRET_ACCESS_KEY, optional: true}}}
                       - {name: OWN_MODEL_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_API_KEY, optional: true}}}
@@ -537,7 +537,7 @@ tests:
                       - {name: LOG_RELAY_ENABLED, value: "false"}
                       - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: automatos-secrets, key: DATABASE_URL}}}
                       - {name: REDIS_URL, valueFrom: {secretKeyRef: {name: automatos-secrets, key: REDIS_URL}}}
-                      - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN, optional: true}}}
+                      - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN}}}
                       - {name: ANTHROPIC_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: ANTHROPIC_API_KEY, optional: true}}}
                       - {name: CLAUDE_CODE_OAUTH_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: CLAUDE_CODE_OAUTH_TOKEN, optional: true}}}
                     ports:

@@ -81,8 +81,9 @@ def _get_client() -> httpx.AsyncClient:
     global _client
     if _client is None or _client.is_closed:
         headers = {}
-        if config.WORKER_INTERNAL_TOKEN:
-            headers["X-Internal-Token"] = config.WORKER_INTERNAL_TOKEN
+        token = (config.WORKER_INTERNAL_TOKEN or "").strip()
+        if token:
+            headers["X-Internal-Token"] = token
         _client = httpx.AsyncClient(
             timeout=httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0),
             headers=headers,
@@ -228,7 +229,8 @@ class WorkspaceClient:
         if in_a_room_turn():  # PRD-289 §5.6, as ``kept_from_a_room``
             logger.info("WorkspaceClient download_file_sync %s refused in a room's turn", path)
             return None
-        headers = {"X-Internal-Token": config.WORKER_INTERNAL_TOKEN} if config.WORKER_INTERNAL_TOKEN else {}
+        token = (config.WORKER_INTERNAL_TOKEN or "").strip()
+        headers = {"X-Internal-Token": token} if token else {}
         url = self._read_url(path, "/files/download")
         try:
             with httpx.Client(timeout=timeout_s, headers=headers) as client:

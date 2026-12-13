@@ -1,7 +1,7 @@
 // Type definitions for PRD-27 AI Chatbot Upgrade
 
 import type { UIMessage } from '@ai-sdk/react'
-import type { DashboardDraft } from '@/lib/dashboards/types'
+import type { DashboardDraft, PageMessage } from '@/lib/dashboards/types'
 
 /**
  * Artifact types supported by the system
@@ -231,6 +231,23 @@ export type ChatMessage = UIMessage<MessageMetadata> & {
   /** PRD-300 US-213: the dashboard Auto drafted in this turn, live from its `tool-data` frame (not saved); the reply
    * offers it as a card that opens it (lib/chat/dashboard-draft.ts). */
   dashboardDraft?: ChatDashboardDraft
+  /** PRD-300 (owner's decision of 13 Dec 2026): the one dashboard tile Auto drew under this reply, live from its
+   * `turn_parts` frame (saved as a `dashboard_card@1` part); drawn with its figures read when it is shown
+   * (lib/chat/dashboard-card-part.ts). */
+  dashboardCard?: TurnDashboardCard
+}
+
+/**
+ * PRD-300: a dashboard tile Auto drew in a reply (`platform_show_dashboard_tile`), as its `dashboard_card@1` part holds
+ * it: layout and feed definitions only, never figures. The card reads the figures through the draft route.
+ */
+export interface TurnDashboardCard {
+  /** The tile's label, which also titles a new dashboard made from the card: 1 to 120 characters. */
+  readonly title: string
+  /** The person's own sentence, or null. */
+  readonly describedAs: string | null
+  /** One root Stack holding one tile, and the tile's one feed. */
+  readonly document: PageMessage
 }
 
 /**

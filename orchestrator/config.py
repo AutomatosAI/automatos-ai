@@ -163,6 +163,11 @@ class Config:
     REDIS_TLS: bool = os.getenv("REDIS_TLS", "false").lower() == "true"
 
     @staticmethod
+    def env_is_set(name: str) -> bool:
+        """Return True when the named environment variable is explicitly set and non-empty."""
+        return bool((os.getenv(name) or "").strip())
+
+    @staticmethod
     def redis_url_as_set():
         """REDIS_URL exactly as set, or None: tells an address someone gave from one
         REDIS_URL below builds from the parts (the task queue needs the difference)."""
@@ -2182,6 +2187,8 @@ class Config:
     AUTOMATOS_WORKSPACE: str = os.getenv("AUTOMATOS_WORKSPACE", "/tmp/automatos_workspace")
     AUTOMATOS_DOCUMENTS_DIRS: str = os.getenv("AUTOMATOS_DOCUMENTS_DIRS") or os.getenv("AUTOMATOS_DOCUMENTS_DIR") or os.getenv("DOCUMENTS_DIR")
     DOCUMENT_STORAGE_DIR: str = os.getenv("DOCUMENT_STORAGE_DIR", "documents")
+    # Shared by POST /upload, platform_upload_document, and workspace import staging / purge.
+    DOCUMENT_UPLOAD_DIR: str = os.getenv("DOCUMENT_UPLOAD_DIR", "/tmp/automotas_uploads")
     # F353: draw a document Deliverable's first page for its card, after it is made.
     DOCUMENT_THUMBNAILS_ENABLED: bool = os.getenv("DOCUMENT_THUMBNAILS_ENABLED", "true").lower() == "true"
 

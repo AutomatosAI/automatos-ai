@@ -43,13 +43,15 @@ class _Embedder:
 
 def _field(monkeypatch, *outcomes):
     from modules.context import factory
+    from modules.tools.discovery import handlers_field
 
     monkeypatch.setattr(vf.config, "MEMORY_WRITE_RETRY_PAUSE_S", 0, raising=False)
+    monkeypatch.setattr(handlers_field, "_a_mission_field_here", lambda _db, _ws, _fid: True)
     field = vf.VectorFieldSharedContext.__new__(vf.VectorFieldSharedContext)
     field._client, field._embedder = _Client(*outcomes), _Embedder()
     field._bootstrap_done, field._boundary_permeability = True, 1.0
 
-    async def no_duplicate(context_id, content_hash):
+    async def no_duplicate(context_id, content_hash, *, workspace_id=None):
         return None
 
     field._find_by_hash = no_duplicate

@@ -23,10 +23,23 @@
  * digits, `_` and `-`) is read, since it goes back in the key save's body; a part without one is not drawn. The label
  * is cut to 80 characters (the provider's slug when there is none), `needs_address` is true only when it says true,
  * and a reason that is not some text is none. Unknown fields are ignored; each provider counts once.
+ *
+ * PRD-300 (owner's decision of 13 Dec 2026): `{type: 'dashboard_card@1', title, described_as, document}`, the one
+ * dashboard tile Auto drew under the reply, comes the same way and goes on the reply as `dashboardCard`: the last good
+ * one, read with its checks by ./dashboard-card-part.ts.
  */
 import { recordOf } from '@/lib/proactive/wire'
 import { isDeliverableId, UNTITLED, type DeliverableKind } from '@/lib/chat/deliverables'
-import type { ChatMessage, TurnConnectApp, TurnDeliverableCard, TurnFollowUp, TurnModelKey } from '@/types'
+import type {
+  ChatMessage,
+  TurnConnectApp,
+  TurnDashboardCard,
+  TurnDeliverableCard,
+  TurnFollowUp,
+  TurnModelKey,
+} from '@/types'
+
+import { dashboardCardOfParts } from './dashboard-card-part'
 
 export const REPLY_CHIPS_PART = 'reply_chips@1'
 export const FOLLOW_UP_PART = 'follow_up@1'
@@ -48,7 +61,7 @@ const SLASH_COMMAND = '/'
 
 export type LiveTurnParts = Pick<
   ChatMessage,
-  'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards'
+  'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards' | 'dashboardCard'
 >
 
 /** The replies a `reply_chips@1` part offers, trimmed, as text; undefined for any other value. */
@@ -124,7 +137,7 @@ function onceEach<T>(values: readonly T[], keyOf: (value: T) => unknown): T[] {
 }
 
 /** The turn's parts in a list of parts, live or saved: the first chips part with a reply left, each follow-up once,
- * each app to connect once, and each provider to add a key for once. */
+ * each app to connect once, each provider to add a key for once, and the last dashboard card. */
 export function turnPartsOf(parts: unknown): LiveTurnParts {
   const list: readonly unknown[] = Array.isArray(parts) ? parts : []
   const replyChips = list.map(chipsOfPart).find((chips) => chips !== undefined && chips.length > 0)
@@ -138,12 +151,14 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
     .map(deliverableCardOfPart)
     .filter((card): card is TurnDeliverableCard => card !== undefined)
   const deliverableCards = onceEach(made, (card) => card.id)
+  const dashboardCard = dashboardCardOfParts(list)
   return {
     ...(replyChips && replyChips.length > 0 ? { replyChips } : {}),
     ...(followUps.length > 0 ? { followUps } : {}),
     ...(connectApps.length > 0 ? { connectApps } : {}),
     ...(modelKeys.length > 0 ? { modelKeys } : {}),
     ...(deliverableCards.length > 0 ? { deliverableCards } : {}),
+    ...(dashboardCard ? { dashboardCard } : {}),
   }
 }
 
@@ -153,9 +168,7 @@ export function liveTurnPartsFromToolData(part: unknown): LiveTurnParts | undefi
   const forwarded = recordOf(part)
   if (forwarded?.type !== 'tool-data') return undefined
   const live = turnPartsOf(recordOf(forwarded.data)?.[LIVE_KEY])
-  return live.replyChips || live.followUps || live.connectApps || live.modelKeys || live.deliverableCards
-    ? live
-    : undefined
+  return Object.keys(live).length > 0 ? live : undefined
 }
 
 /** `messages` with the turn's live parts on the reply being streamed (the last assistant message). Never mutates. */
@@ -166,7 +179,7 @@ export function withTurnPartsOnTheReply(messages: ChatMessage[], live: LiveTurnP
 
 type WithTurnParts = Pick<
   ChatMessage,
-  'role' | 'parts' | 'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards'
+  'role' | 'parts' | 'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards' | 'dashboardCard'
 >
 
 /** The replies an assistant message offers: live from the frame, else from its saved part; undefined when none. */
@@ -197,4 +210,10 @@ export function modelKeysOfMessage(message: WithTurnParts): TurnModelKey[] {
 export function deliverableCardsOfMessage(message: WithTurnParts): TurnDeliverableCard[] {
   if (message.role !== 'assistant') return []
   return message.deliverableCards ?? turnPartsOf(message.parts).deliverableCards ?? []
+}
+
+/** The dashboard tile an assistant message drew: live from the frame, else from its saved parts; undefined when none. */
+export function dashboardCardOfMessage(message: WithTurnParts): TurnDashboardCard | undefined {
+  if (message.role !== 'assistant') return undefined
+  return message.dashboardCard ?? turnPartsOf(message.parts).dashboardCard
 }

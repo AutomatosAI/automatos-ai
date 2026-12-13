@@ -150,7 +150,7 @@ ALLOWED_MIME_TYPES = {
 # Shared by POST /upload and the platform_upload_document tool (PRD-143 S10).
 # Overridable so a compose volume can outlive the container: night 1 lost every
 # uploaded source file on restart, which is what broke /reprocess.
-UPLOAD_DIR = Path(os.getenv("DOCUMENT_UPLOAD_DIR", "/tmp/automotas_uploads"))
+UPLOAD_DIR = Path(config.DOCUMENT_UPLOAD_DIR)
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50MB
 
 @router.post("/upload", response_model=DocumentUploadResponse)

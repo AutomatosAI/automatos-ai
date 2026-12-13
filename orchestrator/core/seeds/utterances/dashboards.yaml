@@ -58,6 +58,12 @@ actions:
     source: authored
   - text: what is there to show on a dashboard for the sales team
     source: authored
+  - text: can you chart something from our inbox for me
+    source: authored
+  - text: what could you graph from the shop app
+    source: authored
+  - text: which of our apps could give me a chart of emails
+    source: authored
   platform_read_dashboard:
   - text: show me our dashboards
     source: example
@@ -216,4 +222,45 @@ actions:
   - text: call that chart tasks per agent instead
     source: authored
   - text: tweak the dashboard so the chart is two-thirds wide
+    source: authored
+  platform_show_dashboard_tile:
+  - text: show me a chart of how many orders we got this week
+    source: example
+  - text: graph our tasks by status
+    source: example
+  - text: how many orders since Monday, as a figure
+    source: example
+  - text: show me a chart of how many emails we got this week
+    source: authored
+  - text: chart the emails we received each day this week
+    source: authored
+  - text: how many emails came in today, just the number
+    source: authored
+  - text: give me a bar chart of new tickets per day
+    source: authored
+  - text: plot signups over the last month as a line
+    source: authored
+  - text: what are our top five customers by spend, in a table
+    source: authored
+  - text: show the latest orders in a table here
+    source: authored
+  - text: a quick figure of open tasks please
+    source: authored
+  - text: how close are we to 100 orders this week, show it against the target
+    source: authored
+  - text: total revenue since the start of the month in euros
+    source: authored
+  - text: draw me a pie of tasks by status
+    source: authored
+  - text: visualise orders per day
+    source: authored
+  - text: show me the numbers for emails this week in the chat
+    source: authored
+  - text: put a chart of deliverables by agent in your answer
+    source: authored
+  - text: list the overdue tasks with their status
+    source: authored
+  - text: can i see a graph of how busy the inbox was this week
+    source: authored
+  - text: show me a tile of orders today that i can add to a dashboard
     source: authored

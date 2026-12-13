@@ -190,10 +190,20 @@ class ClerkAuth:
         else:
             system_role = None
         
-        # Fall back to legacy public_metadata or org_role
+        # Fall back to legacy public_metadata only — never org_role!
+        # Clerk org_role ("admin"/"org:admin") is tenant-scoped membership metadata,
+        # not a platform-wide super-admin role.
         if not system_role:
             public_metadata = claims.get("public_metadata", {})
-            system_role = public_metadata.get("role") or claims.get("org_role") or "user"
+            if isinstance(public_metadata, dict):
+                raw_role = public_metadata.get("role")
+                system_role = raw_role.strip().lower() if isinstance(raw_role, str) and raw_role.strip() else "user"
+            else:
+                system_role = "user"
+        elif not isinstance(system_role, str) or not system_role.strip():
+            system_role = "user"
+        else:
+            system_role = system_role.strip().lower()
         
         # Backwards-compatible alias to avoid NameError in older references
         role = system_role
@@ -262,13 +272,20 @@ class ClerkAuth:
         # platform admin. Require the configured platform-staff email domain on
         # top. PRD-175 (F075): the domain is configuration (PLATFORM_STAFF_EMAIL_DOMAIN),
         # not a baked-in literal, so a self-hosted/SaaS operator sets their own.
-        staff_domain = config.PLATFORM_STAFF_EMAIL_DOMAIN
-        is_platform_staff = bool(email) and email.lower().endswith("@" + staff_domain)
-        if system_role == "admin" and not is_platform_staff:
+        staff_domain = (config.PLATFORM_STAFF_EMAIL_DOMAIN or "").strip().lstrip("@").lower()
+        email_domain = (
+            email.strip().lower().rsplit("@", 1)[1]
+            if isinstance(email, str) and "@" in email
+            else ""
+        )
+        is_platform_staff = bool(staff_domain) and email_domain == staff_domain
+        if system_role in ("admin", "super_admin") and not is_platform_staff:
             logger.warning(
-                "Refusing platform-admin role for %s — Clerk publicMetadata says "
-                "admin but email domain is not @%s",
+                "Refusing platform-%s role for %s — Clerk publicMetadata says "
+                "%s but email domain is not @%s",
+                system_role,
                 email,
+                system_role,
                 staff_domain,
             )
             system_role = "user"

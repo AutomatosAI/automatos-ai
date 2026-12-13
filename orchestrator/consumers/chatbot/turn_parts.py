@@ -21,7 +21,12 @@ parts are built once the tool loop has ended:
   form's own route, and the part is checked again where it is built (``key_card.key_card_part``);
 * ``{type: 'deliverable_card@1', deliverable_id, title, kind}``: one for each Deliverable produced by
   ``platform_generate_document`` or ``generate_document`` during the turn (PRD-304 Wave 1), once per
-  deliverable id, carrying only the id, bounded title, and shelf kind (never a presigned or share URL).
+  deliverable id, carrying only the id, bounded title, and shelf kind (never a presigned or share URL);
+* ``{type: 'dashboard_card@1', title, described_as, document}``: at most one, the last
+  ``platform_show_dashboard_tile`` of the turn that succeeded (PRD-300, 13 Dec 2026), after the key
+  cards. The document is one dashboard tile's layout and feed definition, never a figure: the web
+  chat reads the figures when it draws the card. It is checked again where it is built
+  (``dashboard_card.card_part``: one tile, no data model, at most 16 KiB).
 
 They are message parts, never ``Message.source``, which is NULL for every in-turn message (K12).
 The receipts decorators carry them (``consumers/chatbot/receipts.py``):
@@ -52,6 +57,7 @@ from typing import Any, Dict, FrozenSet, Optional, Sequence, Tuple
 from modules.tools.execution.call_effects import (  # stdlib only: the seam stays light
     APP_CONNECTED, ASSIGN_APP, CONNECT_APP, SIGN_IN_NEEDED,
 )
+from modules.tools.execution.dashboard_card import CARD_KEY, DASHBOARD_CARD_PART, SHOW_TILE, card_part
 from modules.tools.execution.key_card import MODEL_KEY_PART, SHOW_KEY_CARD, key_card_part
 from modules.tools.execution.params_text import json_container
 from modules.tools.execution.reply_chips_turn import (
@@ -77,10 +83,11 @@ _VIDEO_FORMATS: FrozenSet[str] = frozenset({"mp4", "webm", "mov"})
 # LLMResponse.streamed: the response's text went out live, so the turn sends no tail.
 STREAMED = "streamed"
 
-__all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "DELIVERABLE_CARD_PART", "FOLLOW_UP_PART",
-           "GENERATE_DOCUMENT_ACTIONS", "LIVE_KEY", "MODEL_KEY_PART", "REPLY_CHIPS_PART",
-           "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "connect_app_part", "deliverable_card_part",
-           "follow_up_part", "is_its_round", "model_key_part", "offers_replies", "turn_parts", "turn_parts_frames"]
+__all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "DASHBOARD_CARD_PART", "DELIVERABLE_CARD_PART",
+           "FOLLOW_UP_PART", "GENERATE_DOCUMENT_ACTIONS", "LIVE_KEY", "MODEL_KEY_PART", "REPLY_CHIPS_PART",
+           "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "connect_app_part", "dashboard_card_part",
+           "deliverable_card_part", "follow_up_part", "is_its_round", "model_key_part", "offers_replies",
+           "turn_parts", "turn_parts_frames"]
 
 
 def chips_part(final: Any, outcomes: Sequence[Any]) -> Optional[Part]:
@@ -267,6 +274,28 @@ def _deliverable_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
     return tuple(next(part for part in cards if part["deliverable_id"] == did) for did in ids)
 
 
+def dashboard_card_part(action: Any, result: Any) -> Optional[Part]:
+    """The ``dashboard_card@1`` part of one call the tracker recorded: a ``platform_show_dashboard_tile``
+    that succeeded, from the card its answer hands over, checked again (``card_part``). None for any
+    other call, a refused one, and an answer whose card is not one (logged)."""
+    if str(action).strip() != SHOW_TILE:
+        return None
+    answer = action_answer(result)
+    if answer is None:
+        return None
+    frontend = answer.get("frontend_data")
+    part = card_part(frontend.get(CARD_KEY) if isinstance(frontend, dict) else None)
+    if part is None:
+        logger.warning("[turn-parts] a dashboard tile's answer holds no card that fits: the reply is saved without it")
+    return part
+
+
+def _dashboard_card(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
+    """The one ``dashboard_card@1`` part of the turn: the last tile it showed, or none."""
+    cards = [part for part in (dashboard_card_part(action, result) for action, _params, result in outcomes) if part]
+    return (cards[-1],) if cards else ()
+
+
 def _cancelled(outcomes: Sequence[Any]) -> FrozenSet[int]:
     """The follow-ups a ``platform_cancel_follow_up`` of the turn cancelled (its answer's ids)."""
     answers = [action_answer(result) for action, _params, result in outcomes if str(action).strip() == CANCEL_FOLLOW_UP]
@@ -278,7 +307,8 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
     """The parts the turn's saved reply carries after its text: its reply chips, then one for each
     follow-up it scheduled and did not cancel, once each, in order, then one connect card for each app
     it asked a sign-in for (PRD-286 Wave 4), once each, then one key card for each provider it showed one
-    for (PRD-287 US-502), once each. ``final`` is the loop's answer
+    for (PRD-287 US-502), once each, then the last dashboard tile it showed (PRD-300), if any. ``final`` is
+    the loop's answer
     and ``tracker`` its ToolExecutionTracker (None when no loop ran). A turn with neither gets
     ``()``, so its parts are exactly as before."""
     outcomes = list(getattr(tracker, "outcomes", None) or ())
@@ -292,6 +322,7 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
         *_connect_cards(outcomes),
         *_key_cards(outcomes),
         *_deliverable_cards(outcomes),
+        *_dashboard_card(outcomes),
     )
 
 

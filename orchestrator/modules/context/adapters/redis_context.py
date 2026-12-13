@@ -60,6 +60,15 @@ def _keyword_score(query: str, text: str) -> float:
     return hits / len(query_words)
 
 
+def _matches_workspace(pattern: dict[str, Any], workspace_id: Optional[str]) -> bool:
+    if workspace_id is None:
+        return True
+    prov = pattern.get("provenance")
+    if not isinstance(prov, dict) or prov.get("workspace_id") is None:
+        return False
+    return str(prov.get("workspace_id")) == workspace_id
+
+
 class RedisSharedContext(SharedContextPort):
     """PRD-107: message-passing baseline. No embeddings, no decay,
     no resonance. Control group for A/B against PRD-108 vector field."""
@@ -80,9 +89,9 @@ class RedisSharedContext(SharedContextPort):
                 "backend": "redis_baseline",
             }
             if initial_data:
-                meta["initial_data"] = json.dumps(initial_data)
+                meta["initial_data"] = json.dumps(initial_data, default=str)
             if provenance:
-                meta["provenance"] = json.dumps(provenance)
+                meta["provenance"] = json.dumps(provenance, default=str)
 
             await r.hset(_meta_key(context_id), mapping=meta)
             logger.info(
@@ -116,7 +125,8 @@ class RedisSharedContext(SharedContextPort):
                     "created_at": datetime.now(timezone.utc).isoformat(),
                     "injected_order": current_len,
                     "provenance": provenance or {},
-                }
+                },
+                default=str,
             )
             await r.rpush(_patterns_key(context_id), pattern)
             logger.info(
@@ -135,10 +145,10 @@ class RedisSharedContext(SharedContextPort):
         agent_id: int,
         top_k: int = 10,
         record_access: bool = True,
+        workspace_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
-        # PRD-178 S2: ``record_access`` is part of the port contract. The Redis
-        # baseline reads via lrange and never reinforces, so it is already
-        # read-only — the flag is accepted for interface parity, no-op here.
+        # PRD-178 S2: ``record_access`` is part of the port contract.
+        ws_str = str(workspace_id) if workspace_id is not None else None
         r = await _get_async_redis()
         try:
             raw_patterns = await r.lrange(_patterns_key(context_id), 0, -1)
@@ -151,6 +161,8 @@ class RedisSharedContext(SharedContextPort):
             scored: list[dict[str, Any]] = []
             for raw in raw_patterns:
                 p = json.loads(raw)
+                if not _matches_workspace(p, ws_str):
+                    continue
                 searchable = f"{p['key']} {p['value']}"
                 score = _keyword_score(query, searchable)
                 scored.append(
