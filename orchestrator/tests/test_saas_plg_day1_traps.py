@@ -3,10 +3,11 @@
 1. ``InviteMemberRequest``, ``WorkspaceInvitation``, and ``handlers_members.invite_member``
    share the least-privilege default role ``DEFAULT_INVITE_ROLE = "viewer"`` (never invalid
    ``"member"``).
-2. ``add_operator_note`` / ``patch_fields`` / ``note_a_close_by_hand`` / ``note_the_assign``
-   stamp ``user:<id>`` (never raw email PII) on ``session_notes[].by`` for multi-person
-   human session lanes (``clerk``, ``oidc``), while preserving ``"you"`` for non-human lanes
-   (``anonymous``, ``api_key``, ``sdk_key``, ``device``) and single-person editions.
+2. ``add_operator_note`` / ``patch_fields`` / ``note_the_assign`` stamp ``user:<id>`` (never
+   raw email PII) on ``session_notes[].by`` for multi-person human session lanes (``clerk``
+   and Enterprise OIDC ``session`` via ``claimed_user_pk``), while preserving ``"you"`` for
+   non-human lanes (``anonymous``, ``api_key``, ``sdk_key``, ``device``), single-person
+   editions, and ``note_a_close_by_hand`` (matching ``record_approval``).
 3. ``PATCH /api/board-tasks/{id}`` (``api.board_tasks.update_task``) threads ``ctx`` through
    and persists ``user:<id>`` on the board task row.
 4. ``build_checklist`` provides internal deep links (``/tools``, ``/missions``, ``/team``) on
@@ -35,6 +36,7 @@ def test_invite_defaults_to_least_privilege_viewer_role():
 
 def test_operator_note_attributes_user_id_on_human_lanes_only(monkeypatch):
     from config import config
+    from core.auth.principal import AUTH_SESSION_CLAIM_SOURCE
 
     monkeypatch.setattr(config, "AUTH_EDITION", "saas")
     task = NS(runtime_ref=None, title="Ship release", review_feedback=None, planning_data=None,
@@ -42,10 +44,27 @@ def test_operator_note_attributes_user_id_on_human_lanes_only(monkeypatch):
     clerk_ctx = NS(auth_type="clerk", user=NS(id="user_1", email="priya@acme.example"))
     board_task_patch.patch_fields(task, {"note": "Looks ready for prod"}, ctx=clerk_ctx)
 
-    oidc_ctx = NS(auth_type="oidc", user_id="oidc_42", user=NS(id="oidc_42", email="sam@corp.example"))
+    # Enterprise OIDC session lane: ctx.user.id is email, while claimed_user_pk holds integer PK.
+    monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
+    session_ctx = NS(
+        auth_type="session",
+        user=NS(
+            id="sam@corp.example",
+            email="sam@corp.example",
+            raw_claims={"source": AUTH_SESSION_CLAIM_SOURCE, "user_id": 42},
+        ),
+    )
     monkeypatch.setattr("api.board_card_moves.assign_note", lambda *_a: "Assigned to Builder")
-    board_task_patch.note_the_assign(db=None, task=task, agent=2, ctx=oidc_ctx)
+    board_task_patch.note_the_assign(db=None, task=task, agent=2, ctx=session_ctx)
 
+    # Email-shaped user.id without claimed_user_pk must NEVER leak raw email PII.
+    session_no_pk = NS(auth_type="session", user=NS(id="leak@corp.example", email="leak@corp.example", raw_claims={}))
+    board_task_patch.patch_fields(task, {"note": "Session without PK"}, ctx=session_no_pk)
+
+    clerk_email_id = NS(auth_type="clerk", user=NS(id="email-as-id@acme.example", email="email-as-id@acme.example"))
+    board_task_patch.patch_fields(task, {"note": "Clerk email id"}, ctx=clerk_email_id)
+
+    monkeypatch.setattr(config, "AUTH_EDITION", "saas")
     monkeypatch.setattr("services.done_needs_an_artifact.a_persons_request", lambda _c: True)
     monkeypatch.setattr("services.done_needs_an_artifact.closed_without", lambda _d, _t: "Closed without deliverable")
     board_task_patch.note_a_close_by_hand(db=None, ctx=clerk_ctx, task=task, new_status="done")
@@ -65,8 +84,10 @@ def test_operator_note_attributes_user_id_on_human_lanes_only(monkeypatch):
     notes = task.runtime_ref["session_notes"]
     assert [(n["by"], n["note"]) for n in notes] == [
         ("user:user_1", "Looks ready for prod"),
-        ("user:oidc_42", "Assigned to Builder"),
-        ("user:user_1", "Closed without deliverable"),
+        ("user:42", "Assigned to Builder"),
+        ("you", "Session without PK"),
+        ("you", "Clerk email id"),
+        ("you", "Closed without deliverable"),
         ("you", "Lane anonymous"),
         ("you", "Lane api_key"),
         ("you", "Lane sdk_key"),

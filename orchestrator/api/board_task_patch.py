@@ -112,27 +112,30 @@ def check_fields(body: Dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail=f"Invalid review_mode: {body['review_mode']}")
 
 
-_HUMAN_SESSION_LANES = frozenset({"clerk", "oidc"})
-
-
 def _operator_note_by(ctx: Any) -> str:
     """Attribute a human operator note to ``user:<id>`` on multi-person human sessions, else ``'you'``.
 
-    Never writes raw email addresses into ``runtime_ref.session_notes[].by``. Non-human lanes
-    (``anonymous``, ``api_key``, ``sdk_key``, ``device``) and single-person editions keep ``'you'``.
+    Supports Clerk (``clerk``) and Enterprise OIDC browser sessions (``session``). Uses
+    ``claimed_user_pk`` on the session lane (where ``ctx.user.id`` holds email) and refuses any
+    identifier containing ``'@'`` so raw email PII is never stored in
+    ``runtime_ref.session_notes[].by``.
     """
     from core import editions
+    from core.auth.principal import CLERK_AUTH_TYPE, claimed_user_pk
+    from core.auth.session_lane import SESSION_AUTH_TYPE
     from services.board_consent import actor_from_user_id
 
     if ctx is None or not editions.current().multi_person:
         return "you"
-    if getattr(ctx, "auth_type", None) not in _HUMAN_SESSION_LANES:
+    auth_type = getattr(ctx, "auth_type", None)
+    if auth_type not in (CLERK_AUTH_TYPE, SESSION_AUTH_TYPE):
         return "you"
-    uid = getattr(ctx, "user_id", None) or getattr(ctx, "internal_user_id", None)
+    uid: Any = claimed_user_pk(ctx) if auth_type == SESSION_AUTH_TYPE else None
     if uid is None:
-        user = getattr(ctx, "user", None)
-        uid = getattr(user, "id", None)
-    if not uid:
+        uid = getattr(ctx, "user_id", None) or getattr(ctx, "internal_user_id", None)
+    if uid is None and auth_type == CLERK_AUTH_TYPE:
+        uid = getattr(getattr(ctx, "user", None), "id", None)
+    if not uid or "@" in str(uid):
         return "you"
     return actor_from_user_id(uid)
 
@@ -178,7 +181,7 @@ def note_a_close_by_hand(db: Session, ctx: Any, task: BoardTask, new_status: Opt
 
     if new_status != DONE or task.status == DONE or not a_persons_request(ctx):
         return
-    add_operator_note(task, closed_without(db, task) or "", by=_operator_note_by(ctx))
+    add_operator_note(task, closed_without(db, task) or "")
 
 
 def note_the_assign(db: Session, task: BoardTask, agent: Optional[int], *, ctx: Any = None) -> None:
