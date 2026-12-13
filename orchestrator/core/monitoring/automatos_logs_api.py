@@ -10,11 +10,15 @@ Usage:
     app.include_router(create_logs_router(), prefix="/api")
 """
 
+import asyncio
 import json
 import logging
-from datetime import datetime, timezone, timedelta
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Optional
+from urllib.error import URLError
 from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -25,6 +29,16 @@ logger = logging.getLogger(__name__)
 
 # PRD-142 W3-S5 / G7 — env reads routed through config.
 LOKI_URL = config.LOKI_QUERY_URL
+
+_LOKI_LABEL_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
+_RELATIVE_DURATION_RE = re.compile(r"^\d{1,6}[smhdw]$")
+_VALID_DIRECTIONS = frozenset({"backward", "forward"})
+
+
+def _escape_logql_value(value: str) -> str:
+    """Escape a string value for safe interpolation inside a double-quoted LogQL literal."""
+    cleaned = str(value).replace("\r", "").replace("\n", "").replace("\x00", "")
+    return cleaned.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def _build_logql(
@@ -40,37 +54,29 @@ def _build_logql(
     if query:
         return query
 
-    # Build label matchers
     labels = []
     if service:
-        labels.append(f'service="{service}"')
+        labels.append(f'service="{_escape_logql_value(service)}"')
     if level:
-        labels.append(f'level="{level}"')
+        labels.append(f'level="{_escape_logql_value(level)}"')
     if module:
-        labels.append(f'module="{module}"')
+        labels.append(f'module="{_escape_logql_value(module)}"')
 
     label_selector = "{" + ", ".join(labels) + "}" if labels else '{service=~".+"}'
 
-    # Build pipeline stages
-    pipeline = []
-
-    # Parse as JSON for structured log lines
-    pipeline.append("json")
-
+    pipeline = ["json"]
     if workspace_id:
-        pipeline.append(f'ctx_ws="{workspace_id}"')
+        pipeline.append(f'ctx_ws="{_escape_logql_value(workspace_id)}"')
     if error_fingerprint:
-        pipeline.append(f'err_fp="{error_fingerprint}"')
+        pipeline.append(f'err_fp="{_escape_logql_value(error_fingerprint)}"')
     if request_id:
-        pipeline.append(f'ctx_rid="{request_id}"')
+        pipeline.append(f'ctx_rid="{_escape_logql_value(request_id)}"')
 
-    if pipeline:
-        return f"{label_selector} | " + " | ".join(pipeline)
-    return label_selector
+    return f"{label_selector} | " + " | ".join(pipeline)
 
 
 def _parse_iso_or_relative(value: Optional[str], default_delta: timedelta) -> str:
-    """Parse ISO8601 timestamp or return default (now - delta) as nanoseconds."""
+    """Parse ISO8601 timestamp or validated relative duration as Loki query param."""
     if not value:
         dt = datetime.now(timezone.utc) - default_delta
         return str(int(dt.timestamp() * 1e9))
@@ -78,20 +84,56 @@ def _parse_iso_or_relative(value: Optional[str], default_delta: timedelta) -> st
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return str(int(dt.timestamp() * 1e9))
     except (ValueError, AttributeError):
-        # Try as relative duration like "1h", "30m"
-        return value
+        if _RELATIVE_DURATION_RE.fullmatch(value):
+            return value
+        raise HTTPException(status_code=422, detail="Invalid timestamp or duration format") from None
+
+
+def _validate_label_name(label_name: str) -> str:
+    """Validate a Loki/Prometheus label name to prevent path traversal."""
+    if not _LOKI_LABEL_RE.fullmatch(label_name or ""):
+        raise HTTPException(status_code=422, detail="Invalid label name")
+    return label_name
+
+
+def _parse_loki_streams(loki_response: dict) -> list:
+    results = []
+    data = loki_response.get("data", {})
+    for stream in data.get("result", []):
+        labels = stream.get("stream", {})
+        for ts_ns, line in stream.get("values", []):
+            entry = {
+                "timestamp": datetime.fromtimestamp(int(ts_ns) / 1e9, tz=timezone.utc).isoformat(),
+                "labels": labels,
+                "line": line,
+            }
+            try:
+                entry["parsed"] = json.loads(line)
+            except (json.JSONDecodeError, TypeError):
+                pass
+            results.append(entry)
+    return results
+
+
+async def _fetch_loki_json(url: str, *, timeout: int, error_label: str) -> dict:
+    try:
+        req = Request(url, method="GET")
+        loop = asyncio.get_running_loop()
+        resp_body = await loop.run_in_executor(
+            None,
+            lambda: urlopen(req, timeout=timeout).read().decode("utf-8"),
+        )
+        return json.loads(resp_body)
+    except URLError as exc:
+        logger.error("%s failed: %s", error_label, exc)
+        raise HTTPException(status_code=502, detail=f"{error_label} failed") from None
+    except Exception as exc:  # noqa: BLE001
+        logger.error("%s error: %s", error_label, exc)
+        raise HTTPException(status_code=502, detail=f"{error_label} failed") from None
 
 
 def create_logs_router() -> APIRouter:
-    """Create the logs query router.
-
-    PRD-172 F007: the Loki log-query surface is the obs tier (PRD-143) — every
-    route is super-admin only. A caller-supplied ``workspace_id`` filter made
-    this a cross-workspace log-read oracle; ``require_super_admin`` at the router
-    level closes it. The old per-route ALERT_INGEST_TOKEN checks (a
-    machine-to-machine control misapplied to a human read surface) are removed
-    in favour of the canonical role gate.
-    """
+    """Create the logs query router (super-admin only — PRD-172 F007)."""
     router = APIRouter(tags=["logs"], dependencies=[Depends(require_super_admin)])
 
     @router.get("/logs/query")
@@ -108,20 +150,12 @@ def create_logs_router() -> APIRouter:
         limit: int = Query(100, ge=1, le=1000, description="Max entries to return"),
         direction: str = Query("backward", description="Sort direction: backward or forward"),
     ):
-        """Query logs from Loki (super-admin only — see router dependency).
+        if direction not in _VALID_DIRECTIONS:
+            raise HTTPException(status_code=422, detail="direction must be 'backward' or 'forward'")
 
-        Supports raw LogQL or convenience parameters that auto-build the query.
-        """
-        # Build LogQL
         logql = _build_logql(query, service, level, workspace_id, error_fingerprint, request_id, module)
-
-        # Time range
         start_ns = _parse_iso_or_relative(start, timedelta(hours=1))
         end_ns = _parse_iso_or_relative(end, timedelta(seconds=0))
-        if not end:
-            end_ns = str(int(datetime.now(timezone.utc).timestamp() * 1e9))
-
-        # Query Loki
         params = {
             "query": logql,
             "start": start_ns,
@@ -129,49 +163,9 @@ def create_logs_router() -> APIRouter:
             "limit": str(limit),
             "direction": direction,
         }
-
-        import asyncio
-        from urllib.request import Request, urlopen
-        from urllib.error import URLError
-
         loki_url = f"{LOKI_URL}/loki/api/v1/query_range?{urlencode(params)}"
-
-        try:
-            req = Request(loki_url, method="GET")
-            loop = asyncio.get_event_loop()
-            resp_body = await loop.run_in_executor(
-                None,
-                lambda: urlopen(req, timeout=10).read().decode("utf-8"),
-            )
-            loki_response = json.loads(resp_body)
-        except URLError as e:
-            logger.error(f"Loki query failed: {e}")
-            raise HTTPException(status_code=502, detail=f"Loki query failed: {e}")
-        except Exception as e:
-            logger.error(f"Loki query error: {e}")
-            raise HTTPException(status_code=500, detail=f"Loki query error: {e}")
-
-        # Parse Loki response into friendlier format
-        results = []
-        data = loki_response.get("data", {})
-        for stream in data.get("result", []):
-            labels = stream.get("stream", {})
-            for ts_ns, line in stream.get("values", []):
-                entry = {
-                    "timestamp": datetime.fromtimestamp(
-                        int(ts_ns) / 1e9, tz=timezone.utc
-                    ).isoformat(),
-                    "labels": labels,
-                    "line": line,
-                }
-                # Try to parse structured JSON log line
-                try:
-                    parsed = json.loads(line)
-                    entry["parsed"] = parsed
-                except (json.JSONDecodeError, TypeError):
-                    pass
-                results.append(entry)
-
+        loki_response = await _fetch_loki_json(loki_url, timeout=10, error_label="Loki query")
+        results = _parse_loki_streams(loki_response)
         return {
             "status": "ok",
             "query": logql,
@@ -185,35 +179,16 @@ def create_logs_router() -> APIRouter:
     @router.get("/logs/labels")
     async def list_labels():
         """List available Loki label names (super-admin only)."""
-        import asyncio
-        from urllib.request import Request, urlopen
-
-        try:
-            req = Request(f"{LOKI_URL}/loki/api/v1/labels", method="GET")
-            loop = asyncio.get_event_loop()
-            resp_body = await loop.run_in_executor(
-                None,
-                lambda: urlopen(req, timeout=5).read().decode("utf-8"),
-            )
-            return json.loads(resp_body)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"Loki labels query failed: {e}")
+        return await _fetch_loki_json(f"{LOKI_URL}/loki/api/v1/labels", timeout=5, error_label="Loki labels query")
 
     @router.get("/logs/label/{label_name}/values")
     async def label_values(label_name: str):
         """List values for a specific Loki label (super-admin only)."""
-        import asyncio
-        from urllib.request import Request, urlopen
-
-        try:
-            req = Request(f"{LOKI_URL}/loki/api/v1/label/{label_name}/values", method="GET")
-            loop = asyncio.get_event_loop()
-            resp_body = await loop.run_in_executor(
-                None,
-                lambda: urlopen(req, timeout=5).read().decode("utf-8"),
-            )
-            return json.loads(resp_body)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"Loki label values query failed: {e}")
+        safe_label = _validate_label_name(label_name)
+        return await _fetch_loki_json(
+            f"{LOKI_URL}/loki/api/v1/label/{safe_label}/values",
+            timeout=5,
+            error_label="Loki label values query",
+        )
 
     return router

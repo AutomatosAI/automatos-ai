@@ -190,10 +190,15 @@ class ClerkAuth:
         else:
             system_role = None
         
-        # Fall back to legacy public_metadata or org_role
+        # Fall back to legacy public_metadata only — never org_role!
+        # Clerk org_role ("admin"/"org:admin") is tenant-scoped membership metadata,
+        # not a platform-wide super-admin role.
         if not system_role:
             public_metadata = claims.get("public_metadata", {})
-            system_role = public_metadata.get("role") or claims.get("org_role") or "user"
+            if isinstance(public_metadata, dict):
+                system_role = public_metadata.get("role") or "user"
+            else:
+                system_role = "user"
         
         # Backwards-compatible alias to avoid NameError in older references
         role = system_role

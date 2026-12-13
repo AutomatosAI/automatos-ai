@@ -119,15 +119,28 @@ def max_binary_write_bytes() -> int:
 
 
 # The internal HTTP server (worker_http.py): the shared secret the platform sends in
-# ``X-Internal-Token`` (empty = not enforced), and the address it binds.
+# ``X-Internal-Token``. Empty is permitted only on local development installs; on
+# multi-tenant/hosted editions (saas, enterprise) or production/staging environments,
+# an empty token fails closed (401).
 INTERNAL_TOKEN_ENV = "WORKER_INTERNAL_TOKEN"
+AUTH_EDITION_ENV = "AUTH_EDITION"
+ENVIRONMENT_ENV = "ENVIRONMENT"
 BIND_HOST_ENV = "WORKER_BIND_HOST"
 DEFAULT_BIND_HOST = "0.0.0.0"
+_FAIL_CLOSED_EDITIONS = frozenset({"saas", "enterprise"})
+_FAIL_CLOSED_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
 
 
 def worker_internal_token() -> str:
     """``WORKER_INTERNAL_TOKEN``; empty when unset."""
     return os.environ.get(INTERNAL_TOKEN_ENV, "")
+
+
+def worker_require_internal_token() -> bool:
+    """True when missing ``WORKER_INTERNAL_TOKEN`` must fail closed (401)."""
+    edition = os.environ.get(AUTH_EDITION_ENV, "").strip().lower()
+    env = os.environ.get(ENVIRONMENT_ENV, "").strip().lower()
+    return edition in _FAIL_CLOSED_EDITIONS or env in _FAIL_CLOSED_ENVIRONMENTS
 
 
 def worker_bind_host() -> str:

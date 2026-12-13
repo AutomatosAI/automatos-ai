@@ -397,15 +397,24 @@ class VectorFieldSharedContext(SharedContextPort):
         agent_id: int,
         top_k: int = 0,
         record_access: bool = True,
+        workspace_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         """Mission-scoped query: rank this field's patterns by three-factor
         resonance (similarity × stability × recency).
 
+        When ``workspace_id`` is provided, Qdrant enforces tenant isolation by
+        requiring both ``field_id == context_id`` AND ``workspace_id == str(workspace_id)``.
+
         PRD-178 S2 (F062): ``record_access=False`` skips Hebbian reinforcement so
         the retrieval-trace inspector can observe the field WITHOUT mutating the
         access_count/last_accessed/strength it reports on."""
+        extra = (
+            [FieldCondition(key="workspace_id", match=MatchValue(value=str(workspace_id)))]
+            if workspace_id is not None
+            else None
+        )
         return await self._scored_search(
-            self._field_filter(context_id), query, top_k, label=f"field={context_id}",
+            self._field_filter(context_id, extra=extra), query, top_k, label=f"field={context_id}",
             record_access=record_access,
         )
 

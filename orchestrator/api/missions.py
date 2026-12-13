@@ -899,7 +899,7 @@ async def query_mission_field(
         # field without reinforcing (mutating) the patterns it reports on.
         hits = await field.query(
             context_id=field_id, query=body.query, agent_id=0, top_k=body.top_k,
-            record_access=False,
+            record_access=False, workspace_id=str(ctx.workspace_id),
         )
     except Exception as exc:
         logger.error("Field trace query failed for %s: %s", mission_id, exc, exc_info=True)

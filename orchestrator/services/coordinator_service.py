@@ -1085,11 +1085,14 @@ class CoordinatorService:
         if field and field_id:
             try:
                 query = f"{task.title or ''}\n{task.description or ''}".strip() or (run.goal or "")
+                ws_id = getattr(run, "workspace_id", None) or getattr(task, "workspace_id", None)
+                query_kwargs = {"workspace_id": str(ws_id)} if ws_id is not None else {}
                 results = await field.query(
                     context_id=field_id,
                     query=query,
                     agent_id=agent_id,
                     top_k=Config.FIELD_QUERY_TOP_K,
+                    **query_kwargs,
                 )
                 field_rows = [{"key": r["key"], "value": r["value"]} for r in (results or [])]
             except Exception:
