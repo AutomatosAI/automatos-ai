@@ -1,0 +1,98 @@
+"""PRD-300 (the owner's decision of 13 Dec 2026): ``platform_show_dashboard_tile``, one dashboard tile in the chat.
+
+Auto answers a question such as "show me a chart of how many emails we got this week" with ONE dashboard tile drawn
+under its reply with real figures; the person can add it to a dashboard (as an unsaved change they then save). Auto
+writes only the feed, the one object it already writes for a trial, and flat values; the server lays the tile out
+(``services.dashboards.one_tile``), so a small model never writes a document.
+
+``built_tile`` (synchronous, run off the event loop by the handler) for a call made for a person:
+
+1. a workspace owner or admin only (``check_manager``: the draft's own rule), before anything else is read;
+2. the label, the feed and the flat values read and checked (``tile_of``), the one-tile document laid out
+   (``one_tile_document``);
+3. the draft's checks (``check_draft``, the draft's surface): the catalogue, the feed, and whether the workspace may
+   have it now; then the title and the sentence, checked as a new dashboard's are.
+
+The handler then tries the feed once (``trial.try_feed``, one trial counted against the workspace's hour, as a trial
+before a draft is), and ``handed_over`` answers: a feed that failed, is not connected or is unavailable is refused
+with core's sentence and nothing is handed over; one that worked (or came back cut off, ``partial``) hands the card
+over on ``frontend_data.dashboard_card`` ``{title, described_as, document}``, which becomes the reply's
+``dashboard_card@1`` part (``consumers/chatbot/turn_parts.py``). Auto reads what the tile is, the outline of its
+shaped data and a sentence; never the document and never a figure (``formatting/dashboard_draft.py`` takes the
+frontend data off what the model reads). Nothing is stored but the trial's audit row.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, Mapping, Optional
+
+from sqlalchemy.orm import Session
+
+from modules.tools.execution.dashboard_card import CARD_KEY
+from services.dashboards.access import check_manager
+from services.dashboards.draft import check_draft
+from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL
+from services.dashboards.one_tile import feed_definition, one_tile_document, tile_of
+from services.dashboards.records import checked_described_as, checked_title
+from services.dashboards.shapes.apply import shaped_keys
+from services.dashboards.shapes.outline import outline_of
+from services.module_host.module_pages import PageCaller
+
+SHOWN_STATUSES = (STATUS_OK, STATUS_PARTIAL)
+FEED_DID_NOT_READ = ("The tile was not shown: {said} Try the feed with platform_try_dashboard_feed to see the outline "
+                     "of what came back, correct it, and call platform_show_dashboard_tile again.")
+NO_SENTENCE = "the feed did not read."
+DRAWN = ("The tile is drawn under your reply with its real figures, which you do not see: do not state a figure. Say "
+         "in a sentence what it shows; the person can add it to a dashboard from the card.")
+CUT_OFF = (" The app's answer looked cut off, so the figure may be short of the whole: say so in your reply.")
+
+
+@dataclass(frozen=True)
+class BuiltTile:
+    """The tile laid out and checked: its label, the person's sentence, the checked one-tile document, the feed's
+    definition to try, the component it is drawn as, and its shape."""
+
+    label: str
+    described_as: Optional[str]
+    document: Mapping[str, Any] = field(repr=False)
+    feed: Mapping[str, Any] = field(repr=False)
+    shown_as: str = ""
+    shape: Mapping[str, Any] = field(default_factory=dict, repr=False)
+
+
+def _drawn_as(document: Mapping[str, Any], key: str) -> str:
+    """The component the tile ``key`` of ``document`` is drawn as."""
+    components = document.get("createSurface", {}).get("components", [])
+    return next((part.get("component", "") for part in components if part.get("id") == key), "")
+
+
+def built_tile(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> BuiltTile:
+    """Steps 1 to 3 of the module docstring. 403 or 422 as ``PageProblem``; writes nothing."""
+    check_manager(caller)
+    asked = tile_of(params)
+    checked = check_draft(db, caller, one_tile_document(asked), None)
+    return BuiltTile(label=checked_title(asked.label), described_as=checked_described_as(asked.described_as),
+                     document=checked.document, feed=feed_definition(asked.feed),
+                     shown_as=_drawn_as(checked.document, asked.key), shape=dict(asked.feed.shape))
+
+
+def _refused(trial: Mapping[str, Any]) -> Dict[str, Any]:
+    said = trial.get("error") if isinstance(trial.get("error"), str) and trial.get("error") else NO_SENTENCE
+    return {"success": False, "error": FEED_DID_NOT_READ.format(said=said)}
+
+
+def handed_over(built: BuiltTile, trial: Mapping[str, Any]) -> Dict[str, Any]:
+    """The tool's answer after the trial (module docstring): refused when the feed did not read; else the card on
+    the frontend data, with what the model may read beside it (the outline of the shaped data, never a value)."""
+    status = trial.get("status")
+    if status not in SHOWN_STATUSES:
+        return _refused(trial)
+    data = trial.get("data")
+    outline = outline_of(data, shaped_keys(built.shape)) if data is not None else None
+    message = DRAWN + (CUT_OFF if status == STATUS_PARTIAL else "")
+    card = {"title": built.label, "described_as": built.described_as, "document": built.document}
+    return {"success": True, "status": status, "shown_as": built.shown_as, "label": built.label,
+            "data_outline": outline, "message": message, "frontend_data": {CARD_KEY: card}}
+
+
+__all__ = ["BuiltTile", "CUT_OFF", "DRAWN", "FEED_DID_NOT_READ", "built_tile", "handed_over"]

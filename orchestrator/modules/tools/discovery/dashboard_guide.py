@@ -26,7 +26,8 @@ each component takes is the catalogue's own words, from its table.
 
 The rules also say when no document is written (13 Dec 2026, ``CHANGE_RULE``): a change to tiles already on a
 dashboard goes through ``platform_change_dashboard``; a whole document is written only to add a tile or make a new
-dashboard.
+dashboard. One figure, chart or table asked for in the chat is one tile under the reply (``TILE_RULE``, the owner's
+decision of 13 Dec 2026): ``platform_show_dashboard_tile`` with the feed, and no document.
 """
 from __future__ import annotations
 
@@ -49,6 +50,9 @@ from services.dashboards.shapes.times import TIME_FORMATS, TIME_WORDS
 CHANGE_RULE = ("To change tiles already on a dashboard (a chart's kind, a width, a label, colours, a place, a removal), "
                "call platform_change_dashboard with the tile and the change, never a document. Write a whole document "
                "only to add a tile or make a new dashboard.")
+# One tile in the chat (13 Dec 2026): the server lays it out from the feed; kept short, as the rules part must fit.
+TILE_RULE = ("To answer in the chat with one figure, chart or table, call platform_show_dashboard_tile with a label and "
+             "the feed, never a document: it tries the feed itself and draws a series as a chart.")
 EXAMPLE_APP = "SHOP"
 EXAMPLE_ACTION = "SHOP_LIST_ORDERS"
 TIME_WORDS_RULE = ("It is worked out at each run, in UTC, and a week starts on Monday at 00:00 UTC, so a label says "
@@ -188,6 +192,7 @@ def _shape_rules() -> List[str]:
         "with platform_save_dashboard only when the person says to save it, or where their screen cannot show a "
         "draft (a call or a channel).",
         CHANGE_RULE,
+        TILE_RULE,
         "An outline shows only the keys core knows from outside the answer: for a tool feed, the fields the action's "
         "output schema names (as the sources list gives it); for a module, the type's fields. Other keys are only "
         "counted. When an action's output schema names no field, no key is shown: do not guess a field's name, "
@@ -213,7 +218,7 @@ def feed_rules() -> List[str]:
 
 
 __all__ = [
-    "CHANGE_RULE", "DATES_RULE", "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
+    "CHANGE_RULE", "DATES_RULE", "TILE_RULE", "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
     "TIME_WORDS_RULE", "TITLE_RULE", "TONES_RULE", "WIDTH_RULE", "choice_rules", "feed_rules", "layout_rules",
     "managers_only_rule", "worked_example",
 ]
