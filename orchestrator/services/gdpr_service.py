@@ -365,10 +365,13 @@ def _purge_unless_memories_remain(workspace_id: UUID | str, field_deleted: Any, 
 
 def _failed_steps(steps: Mapping[str, Any], sql_result: Mapping[str, Any]) -> List[str]:
     """The erasure steps that did not do their job (#1442): a step ``_safe`` caught raising
-    (None), an SQL purge that left the workspace row, and S3 objects left behind."""
+    (None), an SQL purge that left the workspace row or recorded ``-1`` table failures, and S3 objects left behind."""
     failed = [name for name, outcome in steps.items() if outcome is None]
     if not sql_result.get("workspace_row_deleted"):
         failed.append("sql")
+    rows = sql_result.get("rows_deleted")
+    if isinstance(rows, Mapping) and any(count == -1 for count in rows.values()):
+        failed.append("sql_tables")
     if sql_result.get("s3_errors"):
         failed.append("s3")
     return failed
