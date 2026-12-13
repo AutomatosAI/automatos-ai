@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { AlertTriangle } from 'lucide-react'
+import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
 import { isWorkPaused, useBillingSummary } from '@/hooks/use-billing-summary'
 import { CREDITS_EXHAUSTED_CODE } from '@/lib/credits'
 import { settingsSectionHref } from '@/lib/settings/sections'
@@ -30,14 +31,16 @@ const OWN_KEYS_PLAN_BODY =
  *   2. `errorCode === 'credits_exhausted'`, the typed code a refused request
  *      returns the instant it is blocked, before the summary catches up.
  *
- * The way out is the embedded power-up card (add a key), which needs no model
- * call. "Top up" shows only while paid plans are open (`billing_open`): before
- * then there is nothing to buy. The banner itself makes no model call; the only
- * requests reachable from it are the summary GET and the power-up card's
- * credentials POST.
+ * PRD-304 Wave 1: when paid plans are open (`billing_open`), workspace managers
+ * see an Upgrade to Pro primary CTA linking to `/settings/billing` with BYOK
+ * under a secondary disclosure (expanded automatically on the Own keys plan);
+ * non-managers see an admin prompt instead of a billing link they cannot open.
+ * The banner itself makes no model call; the only requests reachable from it
+ * are the summary GET and the power-up card's credentials POST.
  */
 export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null }) {
   const { data: summary } = useBillingSummary()
+  const isManager = useIsWorkspaceManager()
 
   const paused = isWorkPaused(summary) || errorCode === CREDITS_EXHAUSTED_CODE
   if (!paused) return null
@@ -60,13 +63,19 @@ export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null 
       </p>
       {billingOpen ? (
         <>
-          <Link
-            href={TOP_UP_HREF}
-            data-testid="trial-exhausted-top-up"
-            className="inline-flex items-center rounded-md bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
-          >
-            Upgrade to Pro
-          </Link>
+          {isManager ? (
+            <Link
+              href={TOP_UP_HREF}
+              data-testid="trial-exhausted-top-up"
+              className="inline-flex items-center rounded-md bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+            >
+              Upgrade to Pro
+            </Link>
+          ) : (
+            <p data-testid="trial-exhausted-admin-note" className="text-xs text-muted-foreground">
+              Ask your workspace admin to upgrade or top up credits.
+            </p>
+          )}
           <details open={ownKeysPlan} data-testid="trial-exhausted-byok-disclosure" className="pt-1">
             <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
               Or bring your own API key

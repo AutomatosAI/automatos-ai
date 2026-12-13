@@ -141,9 +141,13 @@ def test_ensure_user_row_and_touch_last_seen_backfill_null_name():
 
 
 def test_trial_disposable_domain_velocity_and_pool_warning(monkeypatch, caplog):
-    """Disposable domains are blocked, custom-domain bursts are throttled, and 75% logs a warning."""
+    """Disposable domains (incl. subdomains) are blocked, placeholders ignored, and 75% logs once/day."""
     assert trial.is_disposable_email_domain("attacker@mailinator.com") is True
+    assert trial.is_disposable_email_domain("attacker@x.mailinator.com") is True
     assert trial.is_disposable_email_domain("founder@acme.io") is False
+    # Placeholder email domains minted when Clerk omits an email claim are never treated as custom domains.
+    assert trial.email_domain("user_123@pending") is None
+    assert trial.email_domain("user_123@clerk.placeholder") is None
     assert trial.decide_trial_grant(
         enabled=True, already_held=False, spent_today=0, daily_cap=2500, disposable_domain=True
     ) == trial.DISPOSABLE_DOMAIN
@@ -158,10 +162,27 @@ def test_trial_disposable_domain_velocity_and_pool_warning(monkeypatch, caplog):
     monkeypatch.setattr(trial, "domain_trial_grants_today", lambda db, d: trial.DEFAULT_MAX_GRANTS_PER_DOMAIN_PER_DAY)
     assert trial._check_domain_velocity(None, "spam-farm.example") is True
 
-    # 75% daily pool utilization emits warning
+    # 75% daily pool utilization emits warning once per UTC day per process
+    monkeypatch.setattr(trial, "_pool_warned_utc_date", None)
     with caplog.at_level(logging.WARNING, logger=trial.logger.name):
         trial._maybe_warn_pool_utilization(1900, 2500)
-    assert any("utilization high" in rec.message for rec in caplog.records)
+        trial._maybe_warn_pool_utilization(2000, 2500)
+    warnings = [rec for rec in caplog.records if "utilization high" in rec.message]
+    assert len(warnings) == 1
+
+
+def test_clerk_extract_user_info_combines_first_and_last_name_when_name_missing():
+    """Fallback combines ``first_name`` + ``last_name`` when default Clerk JWT omits ``name``."""
+    from core.auth.clerk import ClerkAuth
+
+    auth = ClerkAuth.__new__(ClerkAuth)
+    info = auth.extract_user_info({
+        "sub": "user_parts_1",
+        "email": "ada@example.com",
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+    })
+    assert info["name"] == "Ada Lovelace"
 
 
 def test_turn_parts_emits_deduplicated_deliverable_cards():

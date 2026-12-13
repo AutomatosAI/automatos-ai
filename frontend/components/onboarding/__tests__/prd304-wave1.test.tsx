@@ -68,10 +68,11 @@ describe('PRD-304 Wave 1 — WorkspaceSwitcher, Upgrade-first banner, LowCredits
   })
 
   it('WorkspaceSwitcher opens dropdown for 2+ workspaces and switches active workspace', async () => {
-    const refreshWorkspace = vi.fn().mockResolvedValue(undefined)
+    const switchWorkspace = vi.fn().mockResolvedValue(undefined)
     useWorkspaceMock.mockReturnValue({
       workspace: { id: 'ws-1', name: 'Personal', role: 'owner' },
-      refreshWorkspace,
+      refreshWorkspace: vi.fn(),
+      switchWorkspace,
     })
     requestMock.mockResolvedValue({
       workspaces: [
@@ -87,20 +88,26 @@ describe('PRD-304 Wave 1 — WorkspaceSwitcher, Upgrade-first banner, LowCredits
     fireEvent.click(option)
 
     await waitFor(() => {
-      expect(localStorage.getItem('last_active_workspace')).toBe('ws-2')
-      expect(refreshWorkspace).toHaveBeenCalledTimes(1)
+      expect(switchWorkspace).toHaveBeenCalledWith('ws-2')
     })
   })
 
-  it('TrialExhaustedBanner leads with Upgrade to Pro and puts BYOK in secondary disclosure when billing is open', async () => {
+  it('TrialExhaustedBanner leads with Upgrade to Pro for managers and prompts non-managers to contact admin', async () => {
     useWorkspaceMock.mockReturnValue({ workspace: { onboarding: { stage: 'completed' } }, refreshWorkspace: vi.fn() })
     requestMock.mockResolvedValue({ ...LOW_SUMMARY, paused: true, status: 'paused' })
+    isManagerMock.mockReturnValue(true)
 
-    withQuery(<TrialExhaustedBanner />)
+    const mgr = withQuery(<TrialExhaustedBanner />)
     const cta = await screen.findByTestId('trial-exhausted-top-up')
     expect(cta).toHaveTextContent('Upgrade to Pro')
     expect(cta).toHaveAttribute('href', '/settings/billing')
     expect(screen.getByTestId('trial-exhausted-byok-disclosure')).toHaveTextContent('Or bring your own API key')
+    mgr.unmount()
+
+    isManagerMock.mockReturnValue(false)
+    withQuery(<TrialExhaustedBanner />)
+    expect(await screen.findByTestId('trial-exhausted-admin-note')).toHaveTextContent('Ask your workspace admin')
+    expect(screen.queryByTestId('trial-exhausted-top-up')).toBeNull()
   })
 
   it('LowCreditsBanner links managers to billing and prompts non-managers to contact admin', async () => {

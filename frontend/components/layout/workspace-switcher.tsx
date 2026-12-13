@@ -41,15 +41,19 @@ function useAvailableWorkspaces(activeId: string | undefined): readonly ListedWo
       setItems([])
       return
     }
+    if (typeof apiClient?.request !== 'function') return
     let cancelled = false
-    apiClient
-      .request<{ workspaces?: ListedWorkspace[] }>('/api/workspaces')
-      .then((res) => {
-        if (!cancelled && Array.isArray(res?.workspaces)) setItems(res.workspaces)
-      })
-      .catch(() => {
-        // Keep the static workspace card when the list cannot be fetched.
-      })
+    try {
+      Promise.resolve(apiClient.request<{ workspaces?: ListedWorkspace[] }>('/api/workspaces'))
+        .then((res) => {
+          if (!cancelled && Array.isArray(res?.workspaces)) setItems(res.workspaces)
+        })
+        .catch(() => {
+          // Keep the static workspace card when the list cannot be fetched.
+        })
+    } catch {
+      // Keep the static workspace card when the client is unavailable in tests.
+    }
     return () => {
       cancelled = true
     }
@@ -66,14 +70,37 @@ interface WorkspaceDropdownListProps {
 }
 
 function WorkspaceDropdownList({ items, activeId, collapsed, onSelect }: WorkspaceDropdownListProps) {
+  const listRef = useRef<HTMLDivElement>(null)
   const positionClass = collapsed
     ? 'left-full top-0 ml-2 w-56'
     : 'left-2 right-2 top-full mt-1'
+
+  useEffect(() => {
+    const first = listRef.current?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')
+      ?? listRef.current?.querySelector<HTMLButtonElement>('[role="option"]')
+    first?.focus()
+  }, [])
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const buttons = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])
+    if (buttons.length === 0) return
+    const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      buttons[(idx + 1) % buttons.length]?.focus()
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      buttons[(idx - 1 + buttons.length) % buttons.length]?.focus()
+    }
+  }
+
   return (
     <div
+      ref={listRef}
       role="listbox"
       aria-label="Available workspaces"
       data-testid="workspace-switcher-list"
+      onKeyDown={handleKeyDown}
       className={`absolute ${positionClass} z-50 rounded-md border border-border bg-popover p-1 shadow-md`}
     >
       {items.map((ws) => {
@@ -112,6 +139,7 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
   const items = useAvailableWorkspaces(activeId)
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) return
@@ -119,7 +147,10 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false)
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
     }
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -151,6 +182,7 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         className="sh-ws-card w-full cursor-pointer"
         aria-haspopup="listbox"

@@ -186,7 +186,12 @@ function clearStoredWorkspaceId(): void {
 /** F226: every request names the stored workspace. Reads sent before /current
  * answered used the old one, so when it changes they all refetch: a board and a
  * count from two workspaces never share a page. */
-function rememberWorkspace(id: string, queryClient: QueryClient, previousId?: string | null): void {
+function rememberWorkspace(
+    id: string,
+    queryClient: QueryClient,
+    previousId?: string | null,
+    options?: { skipInvalidate?: boolean },
+): void {
     if (typeof window === 'undefined') return
     const before = previousId !== undefined ? previousId : readStoredWorkspaceId()
     try {
@@ -194,7 +199,7 @@ function rememberWorkspace(id: string, queryClient: QueryClient, previousId?: st
     } catch {
         // Ignore blocked storage environments.
     }
-    if (before && before !== id) void queryClient.invalidateQueries()
+    if (!options?.skipInvalidate && before && before !== id) void queryClient.invalidateQueries()
 }
 
 async function isWorkspaceDisabledResponse(response: Response): Promise<boolean> {
@@ -209,6 +214,7 @@ async function isWorkspaceDisabledResponse(response: Response): Promise<boolean>
 async function fetchCurrentWorkspaceResponse(
     token: string | null,
     previousId: string | null,
+    allowFallback = true,
 ): Promise<Response> {
     const endpoint = `${process.env.NEXT_PUBLIC_API_URL}/api/workspaces/current`
     const requestInit = (workspaceId: string | null) =>
@@ -221,10 +227,11 @@ async function fetchCurrentWorkspaceResponse(
         })
 
     // Forward stored workspace ID so `/current` honours switched/invited workspaces.
-    // On stale/deleted/revoked 400/403/404, clear it and retry once — except when 403
-    // reports an admin-disabled workspace, which we preserve without falling back.
+    // On stale/deleted/revoked 400/403/404 during initial load, clear it and retry once —
+    // except when 403 reports an admin-disabled workspace or during an explicit user switch.
     const response = await fetch(endpoint, requestInit(previousId))
     const shouldFallback =
+        allowFallback &&
         Boolean(previousId) &&
         (response.status === 400 || response.status === 403 || response.status === 404) &&
         !(await isWorkspaceDisabledResponse(response))
@@ -246,8 +253,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
     const isAcceptInvitationRoute = ACCEPT_INVITATION_ROUTE.test(pathname || '')
 
-    const fetchWorkspace = async (overrideWorkspaceId?: string): Promise<boolean> => {
+    const fetchWorkspace = async (
+        overrideWorkspaceId?: string,
+        options?: { explicitSwitch?: boolean },
+    ): Promise<boolean> => {
         const seq = ++fetchSeqRef.current
+        const explicitSwitch = Boolean(options?.explicitSwitch)
         if (!isSignedIn) {
             setWorkspace(null)
             setIsLoading(false)
@@ -259,7 +270,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             const token = await getToken()
             const previousId = readStoredWorkspaceId()
             const targetId = overrideWorkspaceId ?? previousId
-            const response = await fetchCurrentWorkspaceResponse(token, targetId)
+            const response = await fetchCurrentWorkspaceResponse(token, targetId, !explicitSwitch)
             if (seq !== fetchSeqRef.current) return false
 
             if (await followPendingInvitation(response)) return false
@@ -270,8 +281,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
             const data = await response.json()
             if (seq !== fetchSeqRef.current) return false
+            if (explicitSwitch && data.id !== workspace?.id) {
+                // Drop cached queries from the previous workspace BEFORE rendering the new name.
+                queryClient.removeQueries()
+            }
+            rememberWorkspace(data.id, queryClient, previousId, { skipInvalidate: explicitSwitch })
             setWorkspace(workspaceFrom(data))
-            rememberWorkspace(data.id, queryClient, previousId)
             setError(null)
             return true
         } catch (err) {
@@ -302,8 +317,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
     const switchWorkspace = async (workspaceId: string) => {
         if (!workspaceId || workspaceId === workspace?.id) return
-        const switched = await fetchWorkspace(workspaceId)
-        if (switched) await queryClient.invalidateQueries()
+        await fetchWorkspace(workspaceId, { explicitSwitch: true })
     }
 
     return (

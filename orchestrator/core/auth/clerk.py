@@ -274,12 +274,17 @@ class ClerkAuth:
             system_role = "user"
             role = system_role
 
+        first_name = claims.get("first_name")
+        last_name = claims.get("last_name")
+        combined_name = " ".join(
+            part.strip() for part in (first_name, last_name) if isinstance(part, str) and part.strip()
+        ) or None
         return {
             "clerk_user_id": claims.get("sub"),
             "email": email,
-            "name": claims.get("name") or claims.get("full_name"),
-            "first_name": claims.get("first_name"),
-            "last_name": claims.get("last_name"),
+            "name": claims.get("name") or claims.get("full_name") or combined_name,
+            "first_name": first_name,
+            "last_name": last_name,
             "image_url": claims.get("image_url") or claims.get("profile_image_url"),
             # System role (from session token metadata or legacy public_metadata)
             "role": role,

@@ -134,39 +134,7 @@ function AcceptInvitationInner() {
     }
 
     if (!isSignedIn) {
-        // Pre-fill email and offer sign-up; Clerk will route the user back here.
-        const redirectBack = `/accept-invitation?token=${encodeURIComponent(token)}`
-        return (
-            <Shell wide>
-                <div className="space-y-6">
-                    <div className="text-center space-y-2">
-                        <Mail className="w-8 h-8 text-primary mx-auto" />
-                        <h1 className="text-2xl font-semibold">
-                            Join {info.workspace_name}
-                        </h1>
-                        <p className="text-muted-foreground text-sm">
-                            {info.inviter_name ? `${info.inviter_name} invited you` : "You've been invited"} to collaborate as{' '}
-                            <span className="text-foreground font-medium">{info.role}</span>.
-                        </p>
-                        <p className="text-xs text-muted-foreground/70">
-                            Sign up with <span className="text-foreground">{info.email}</span> to accept.
-                        </p>
-                    </div>
-
-                    <SignUp
-                        appearance={{
-                            elements: {
-                                rootBox: 'mx-auto',
-                                card: 'bg-card border border-border',
-                            },
-                        }}
-                        initialValues={{ emailAddress: info.email }}
-                        redirectUrl={redirectBack}
-                        signInUrl={`/sign-in?redirect_url=${encodeURIComponent(redirectBack)}`}
-                    />
-                </div>
-            </Shell>
-        )
+        return <SignUpInvitationState info={info} token={token} />
     }
 
     // Signed in but accept either still in-flight or has errored.
@@ -190,6 +158,42 @@ function AcceptInvitationInner() {
             <div className="flex flex-col items-center text-center gap-4">
                 <Loader2 className="w-8 h-8 animate-spin text-[hsl(var(--info))]" />
                 <p className="text-muted-foreground">Joining {info.workspace_name}…</p>
+            </div>
+        </Shell>
+    )
+}
+
+function SignUpInvitationState({ info, token }: { info: InvitationInfo; token: string }) {
+    // Pre-fill email and offer sign-up; Clerk will route the user back here.
+    const redirectBack = `/accept-invitation?token=${encodeURIComponent(token)}`
+    return (
+        <Shell wide>
+            <div className="space-y-6">
+                <div className="text-center space-y-2">
+                    <Mail className="w-8 h-8 text-primary mx-auto" />
+                    <h1 className="text-2xl font-semibold">
+                        Join {info.workspace_name}
+                    </h1>
+                    <p className="text-muted-foreground text-sm">
+                        {info.inviter_name ? `${info.inviter_name} invited you` : "You've been invited"} to collaborate as{' '}
+                        <span className="text-foreground font-medium">{info.role}</span>.
+                    </p>
+                    <p className="text-xs text-muted-foreground/70">
+                        Sign up with <span className="text-foreground">{info.email}</span> to accept.
+                    </p>
+                </div>
+
+                <SignUp
+                    appearance={{
+                        elements: {
+                            rootBox: 'mx-auto',
+                            card: 'bg-card border border-border',
+                        },
+                    }}
+                    initialValues={{ emailAddress: info.email }}
+                    redirectUrl={redirectBack}
+                    signInUrl={`/sign-in?redirect_url=${encodeURIComponent(redirectBack)}`}
+                />
             </div>
         </Shell>
     )

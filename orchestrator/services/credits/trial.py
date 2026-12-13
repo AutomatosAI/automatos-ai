@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import uuid
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from sqlalchemy import text
@@ -42,9 +43,17 @@ DAILY_CAP_REACHED = "daily_cap_reached"
 DISPOSABLE_DOMAIN = "disposable_domain"
 VELOCITY_LIMITED = "velocity_limited"
 
-# PRD-304 Wave 1: warn ops once today's trial credit pool reaches 75% utilization.
+# PRD-304 Wave 1: warn ops once per UTC day per process when daily trial pool >= 75%.
 TRIAL_POOL_WARN_RATIO = 0.75
 DEFAULT_MAX_GRANTS_PER_DOMAIN_PER_DAY = 5
+_pool_warned_utc_date: Optional[str] = None
+
+# Internal placeholder email domains minted when Clerk omits an email claim; never
+# treated as a real customer domain for velocity throttling.
+_PLACEHOLDER_EMAIL_DOMAINS: frozenset[str] = frozenset({
+    "pending",
+    "clerk.placeholder",
+})
 
 DISPOSABLE_EMAIL_DOMAINS: frozenset[str] = frozenset({
     "10minutemail.com",
@@ -80,17 +89,21 @@ PUBLIC_EMAIL_DOMAINS: frozenset[str] = frozenset({
 
 
 def email_domain(email: Optional[str]) -> Optional[str]:
-    """Return the lowercased email domain, or None when ``email`` is absent/invalid."""
+    """Return the lowercased email domain, or None for absent, invalid, or placeholder emails."""
     if not isinstance(email, str) or "@" not in email:
         return None
     domain = email.rsplit("@", 1)[1].strip().lower()
-    return domain or None
+    if not domain or domain in _PLACEHOLDER_EMAIL_DOMAINS:
+        return None
+    return domain
 
 
 def is_disposable_email_domain(email: Optional[str]) -> bool:
-    """True when ``email`` belongs to a known throwaway/disposable email provider."""
+    """True when ``email`` matches a known throwaway/disposable provider or its subdomain."""
     domain = email_domain(email)
-    return bool(domain and domain in DISPOSABLE_EMAIL_DOMAINS)
+    if not domain:
+        return False
+    return any(domain == d or domain.endswith("." + d) for d in DISPOSABLE_EMAIL_DOMAINS)
 
 
 def _savepoint(db: Any):
@@ -168,16 +181,30 @@ def decide_trial_grant(
     return GRANTED
 
 
-def _check_domain_velocity(db: Any, domain: Optional[str]) -> bool:
-    """True when a non-public custom domain has reached its daily trial grant burst ceiling."""
-    if not domain or domain in PUBLIC_EMAIL_DOMAINS:
+def _check_domain_velocity(db: Any, domain: Optional[str], *, limit: int = DEFAULT_MAX_GRANTS_PER_DOMAIN_PER_DAY) -> bool:
+    """True when a non-public custom domain has reached its daily trial grant burst ceiling.
+
+    Takes a transaction-scoped PostgreSQL advisory lock keyed on ``domain`` when
+    backed by Postgres so concurrent signups from the same domain are serialized.
+    """
+    if not domain or domain in PUBLIC_EMAIL_DOMAINS or limit <= 0:
         return False
-    return domain_trial_grants_today(db, domain) >= DEFAULT_MAX_GRANTS_PER_DOMAIN_PER_DAY
+    try:
+        with _savepoint(db):
+            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:domain))"), {"domain": domain})
+    except Exception:  # noqa: BLE001 — lightweight test doubles may not support advisory locks
+        pass
+    return domain_trial_grants_today(db, domain) >= limit
 
 
 def _maybe_warn_pool_utilization(spent_today: int, daily_cap: int) -> None:
-    """Emit an operational warning once daily trial pool utilization crosses 75%."""
+    """Emit an operational warning once per UTC day (per process) once utilization crosses 75%."""
+    global _pool_warned_utc_date
     if daily_cap > 0 and spent_today >= daily_cap * TRIAL_POOL_WARN_RATIO:
+        today = datetime.now(timezone.utc).date().isoformat()
+        if _pool_warned_utc_date == today:
+            return
+        _pool_warned_utc_date = today
         pct = min(100, int((spent_today / daily_cap) * 100))
         logger.warning(
             "Trial daily credit pool utilization high: %d%% (%d/%d credits spent today)",
@@ -205,10 +232,12 @@ def grant_trial(db: Any, workspace_id: Any, *, owner_id: Any, email: Optional[st
     velocity_limited = False
     if enabled and not already_held:
         _maybe_warn_pool_utilization(spent_today, config.TRIAL_GLOBAL_DAILY_CREDITS)
-        owner_email = email if email is not None else _owner_email(db, owner_id)
-        domain = email_domain(owner_email)
-        disposable = bool(domain and domain in DISPOSABLE_EMAIL_DOMAINS)
-        velocity_limited = False if disposable else _check_domain_velocity(db, domain)
+        if getattr(config, "TRIAL_ABUSE_CONTROLS_ENABLED", False):
+            owner_email = email if email is not None else _owner_email(db, owner_id)
+            domain = email_domain(owner_email)
+            disposable = is_disposable_email_domain(owner_email)
+            domain_cap = int(getattr(config, "TRIAL_MAX_GRANTS_PER_DOMAIN_PER_DAY", DEFAULT_MAX_GRANTS_PER_DOMAIN_PER_DAY))
+            velocity_limited = False if disposable else _check_domain_velocity(db, domain, limit=domain_cap)
 
     decision = decide_trial_grant(
         enabled=enabled,

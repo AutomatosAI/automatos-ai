@@ -18,7 +18,10 @@ parts are built once the tool loop has ended:
 * ``{type: 'model_key@1', provider, label, needs_address, reason}``: one for each provider a
   ``platform_show_key_card`` of the turn succeeded for (PRD-287 US-502), once per provider, after the
   connect cards. Never a key, nor any of a key: the card saves through ``POST /api/keys``, the Settings
-  form's own route, and the part is checked again where it is built (``key_card.key_card_part``).
+  form's own route, and the part is checked again where it is built (``key_card.key_card_part``);
+* ``{type: 'deliverable_card@1', deliverable_id, title, kind}``: one for each Deliverable produced by
+  ``platform_generate_document`` or ``generate_document`` during the turn (PRD-304 Wave 1), once per
+  deliverable id, carrying only the id, bounded title, and shelf kind (never a presigned or share URL).
 
 They are message parts, never ``Message.source``, which is NULL for every in-turn message (K12).
 The receipts decorators carry them (``consumers/chatbot/receipts.py``):
