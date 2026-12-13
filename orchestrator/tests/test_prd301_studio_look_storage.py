@@ -73,7 +73,9 @@ def test_the_revision_chains_onto_the_head_before_it_and_both_pins_name_it():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
     single_head = (_ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert f'EXPECTED_HEAD = "{REVISION}"' in single_head
+    assert 'EXPECTED_HEAD = "gdpr_audit_logs_ws_nullable_20261213"' in single_head
+    child = (VERSIONS / "gdpr_audit_logs_ws_nullable_20261213.py").read_text(encoding="utf-8")
+    assert f'down_revision = "{REVISION}"' in child
     chain = (_ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
 
