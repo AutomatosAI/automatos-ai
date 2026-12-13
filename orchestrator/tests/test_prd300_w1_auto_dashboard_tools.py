@@ -383,8 +383,9 @@ def test_a_refusal_of_the_save_is_the_services_sentence_and_nothing_is_committed
 def _manager_call(name):
     params = {"feed": {"source": {"kind": "automatos", "read": "board.stats"},
                        "shape": {"kind": "value", "field": "/total_tasks"}},
-              "document": DOCUMENT, "title": "Orders", "app": "SHOP",
-              "dashboard_id": DASHBOARD_ID, "tile": "Orders by day", "kind": "line"}
+              "document": DOCUMENT, "title": "Orders", "app": "SHOP"}
+    if name == CHANGE:   # its own, so the others' calls stay as they were
+        params = {"dashboard_id": DASHBOARD_ID, "tile": "Orders by day", "kind": "line"}
     handler = {SOURCES: sources.list_dashboard_sources_tool, TRY: handlers.try_dashboard_feed_tool,
                SAVE: handlers.save_dashboard_tool, DRAFT: handlers.draft_dashboard_tool,
                CHANGE: handlers.change_dashboard_tool}[name]
