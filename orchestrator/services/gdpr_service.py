@@ -11,8 +11,9 @@ cascade — it reaches every store, primary and derived:
   - **durable memories** — ``UnifiedMemoryService.erase_workspace_memories``
     (one workspace-filter delete on the in-process Qdrant store, PRD-187 S1).
   - **RAG document vectors** — S3 Vectors chunks are deleted via
-    ``S3VectorsBackend.delete_workspace_files`` during workspace purge;
-    pgvector rows carry ``workspace_id`` and are caught by the SQL purge.
+    ``S3VectorsBackend.delete_keys`` (with ``delete_workspace_files`` fallback)
+    during workspace purge; pgvector rows carry ``workspace_id`` and are caught
+    by the SQL purge.
   - **Known remaining gap:** files stored on the separate ``workspace-worker``
     volume (``/workspaces/<id>/``) are not yet deleted by this backend-only purge
     because the backend mounts that volume read-only and the worker does not yet
@@ -223,22 +224,29 @@ def _erase_durable_memory(workspace_id: UUID | str, subject_id: Optional[str] = 
     return _run_async(svc.erase_workspace_memories(str(workspace_id)))
 
 
-def _audit_gdpr(db: Any, workspace_id: UUID | str, action: str, **details: Any) -> None:
+def _audit_gdpr(
+    db: Any,
+    workspace_id: UUID | str,
+    action: str,
+    *,
+    workspace_absent: bool = False,
+    **details: Any,
+) -> None:
     """Write a GDPR governance AuditLog row (S1 nullable-user path).
 
-    When ``workspace_row_deleted`` is truthy in ``details`` (post-erasure receipt),
-    ``audit_logs.workspace_id`` is stored as ``NULL`` so the FK to the now-deleted
-    ``workspaces`` row does not reject the receipt; ``resource_id`` and
-    ``details["erased_workspace_id"]`` retain the erased workspace UUID.
+    When ``workspace_absent`` (or ``details["workspace_row_deleted"]``) is truthy,
+    ``audit_logs.workspace_id`` is stored as ``NULL`` so the FK to the absent or
+    deleted ``workspaces`` row does not reject the receipt; ``resource_id`` retains
+    the workspace UUID and ``details["workspace_row_deleted"]`` stays factual.
     """
     try:
         from core.workspaces.audit import AuditService
 
         actor = details.get("requested_by")
-        ws_gone = bool(details.get("workspace_row_deleted"))
+        ws_gone = bool(workspace_absent or details.get("workspace_row_deleted"))
         ws_col = None if ws_gone else (str(workspace_id) if workspace_id is not None else None)
         payload = {**details, "actor": actor}
-        if ws_gone and workspace_id is not None:
+        if details.get("workspace_row_deleted") and workspace_id is not None:
             payload.setdefault("erased_workspace_id", str(workspace_id))
         AuditService(db).log(
             workspace_id=ws_col,
@@ -345,13 +353,14 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
     }
     _audit_gdpr(
         db, workspace_id, "gdpr:erasure",
-        requested_by=requested_by,
-        scope="workspace",
-        workspace_row_deleted=bool(
+        workspace_absent=bool(
             sql_result.get("workspace_row_deleted")
             or sql_result.get("skipped_reason") == "workspace_not_found"
             or closed is False
         ),
+        requested_by=requested_by,
+        scope="workspace",
+        workspace_row_deleted=bool(sql_result.get("workspace_row_deleted")),
         field_memory_deleted=field_deleted or 0,
         durable_memory_deleted=durable_deleted or 0,
         sql_rows=sql_result.get("rows_deleted"),

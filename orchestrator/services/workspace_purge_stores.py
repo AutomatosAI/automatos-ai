@@ -166,19 +166,45 @@ def workspace_vector_file_ids(db: Session, workspace_id: UUID) -> list[str]:
     return sorted({str(row[0]) for row in rows if row[0]})
 
 
+def _table_has_column(db: Session, table: str, column: str) -> bool:
+    row = db.execute(
+        text(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = :tbl AND column_name = :col LIMIT 1"
+        ),
+        {"tbl": table, "col": column},
+    ).fetchone()
+    return row is not None
+
+
 def workspace_vector_chunk_keys(db: Session, workspace_id: UUID) -> tuple[list[str], set[str]]:
-    """Collect exact S3 Vectors chunk keys from ``document_chunks`` plus their covered document IDs."""
+    """Collect exact S3 Vectors chunk keys from ``document_chunks`` (incl. legacy NULL-workspace rows)."""
     ws = str(workspace_id)
-    present = _existing_public_tables(db, ("document_chunks",))
+    present = _existing_public_tables(db, ("document_chunks", "documents"))
     if "document_chunks" not in present:
         return [], set()
-    rows = db.execute(
-        text(
+    has_dc_ws = _table_has_column(db, "document_chunks", "workspace_id")
+    if "documents" in present and has_dc_ws:
+        sql = (
+            "SELECT dc.document_id::text, dc.chunk_index FROM document_chunks dc "
+            "LEFT JOIN documents d ON d.id = dc.document_id "
+            "WHERE (dc.workspace_id::text = :wid OR d.workspace_id::text = :wid) "
+            "AND dc.document_id IS NOT NULL AND dc.chunk_index IS NOT NULL"
+        )
+    elif "documents" in present:
+        sql = (
+            "SELECT dc.document_id::text, dc.chunk_index FROM document_chunks dc "
+            "INNER JOIN documents d ON d.id = dc.document_id "
+            "WHERE d.workspace_id::text = :wid AND dc.chunk_index IS NOT NULL"
+        )
+    elif has_dc_ws:
+        sql = (
             "SELECT document_id::text, chunk_index FROM document_chunks "
-            "WHERE workspace_id::text = :wid AND document_id IS NOT NULL"
-        ),
-        {"wid": ws},
-    ).fetchall()
+            "WHERE workspace_id::text = :wid AND document_id IS NOT NULL AND chunk_index IS NOT NULL"
+        )
+    else:
+        return [], set()
+    rows = db.execute(text(sql), {"wid": ws}).fetchall()
     keys: list[str] = []
     covered_docs: set[str] = set()
     for doc_id, chunk_idx in rows:
@@ -253,8 +279,66 @@ def _purge_upload_staging(workspace_id: UUID) -> tuple[int, int]:
     return deleted, errors
 
 
-def purge_workspace_local_files(workspace_id: UUID, result: Any) -> bool:
-    """Delete local workspace files under ``DOCUMENT_STORAGE_DIR/<workspace_id>`` and upload staging."""
+def _workspace_document_file_paths(db: Session | None, workspace_id: UUID) -> list[str]:
+    """Collect uploaded/versioned local file paths recorded on ``documents`` for ``workspace_id``."""
+    if db is None or "documents" not in _existing_public_tables(db, ("documents",)):
+        return []
+    rows = db.execute(
+        text("SELECT file_path, doc_metadata FROM documents WHERE workspace_id::text = :wid"),
+        {"wid": str(workspace_id)},
+    ).fetchall()
+    paths: list[str] = []
+    for file_path, meta in rows:
+        if isinstance(file_path, str) and file_path.strip():
+            paths.append(file_path.strip())
+        if isinstance(meta, dict):
+            for ver in meta.get("versions") or []:
+                if isinstance(ver, dict) and isinstance(ver.get("file_path"), str) and ver["file_path"].strip():
+                    paths.append(ver["file_path"].strip())
+    return list(dict.fromkeys(paths))
+
+
+def _is_under_root(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _purge_document_uploaded_files(db: Session | None, workspace_id: UUID) -> tuple[int, int]:
+    """Delete ``documents.file_path`` and versioned uploads confined under upload/storage roots."""
+    allowed_roots = [
+        Path(str(raw)).resolve()
+        for raw in (getattr(config, "DOCUMENT_UPLOAD_DIR", None), getattr(config, "DOCUMENT_STORAGE_DIR", None))
+        if raw and str(raw).strip()
+    ]
+    if not allowed_roots:
+        return 0, 0
+    deleted = 0
+    errors = 0
+    for raw_path in _workspace_document_file_paths(db, workspace_id):
+        candidate = Path(raw_path)
+        try:
+            if candidate.is_symlink():
+                if any(_is_under_root(candidate.parent.resolve(), root) for root in allowed_roots):
+                    candidate.unlink()
+                    deleted += 1
+                continue
+            resolved = candidate.resolve()
+            if not any(_is_under_root(resolved, root) for root in allowed_roots):
+                continue
+            if resolved.is_file():
+                resolved.unlink()
+                deleted += 1
+        except OSError:
+            logger.exception("Failed to remove uploaded document %s for ws=%s", raw_path, workspace_id)
+            errors += 1
+    return deleted, errors
+
+
+def purge_workspace_local_files(workspace_id: UUID, result: Any, *, db: Session | None = None) -> bool:
+    """Delete local workspace files under ``DOCUMENT_STORAGE_DIR/<workspace_id>``, uploads, and staging."""
     raw_root = getattr(config, "DOCUMENT_STORAGE_DIR", None) or ""
     if str(raw_root).strip():
         root = Path(str(raw_root)).resolve()
@@ -276,9 +360,10 @@ def purge_workspace_local_files(workspace_id: UUID, result: Any) -> bool:
                 result.skipped_reason = LOCAL_DELETE_FAILED
                 return False
 
+    doc_deleted, doc_errors = _purge_document_uploaded_files(db, workspace_id)
     staged_deleted, staged_errors = _purge_upload_staging(workspace_id)
-    result.local_files_deleted += staged_deleted
-    result.local_file_errors += staged_errors
+    result.local_files_deleted += doc_deleted + staged_deleted
+    result.local_file_errors += doc_errors + staged_errors
     if result.local_file_errors:
         result.skipped_reason = LOCAL_DELETE_FAILED
         return False

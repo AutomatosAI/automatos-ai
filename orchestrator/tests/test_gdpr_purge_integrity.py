@@ -6,8 +6,8 @@ Covers:
    ``gdpr_service._failed_steps``), AND verifying Clerk sign-in is NOT deleted
    when SQL purge holds so the owner can retry.
 2. Post-erasure ``gdpr:erasure`` audit receipt persistence with nullable
-   ``audit_logs.workspace_id`` (``ON DELETE SET NULL``) and ``audit_retention``
-   handling ``workspace_id IS NULL`` safely.
+   ``audit_logs.workspace_id`` (FK ``ON DELETE CASCADE`` + governance ``CHECK``)
+   and ``audit_retention`` handling ``workspace_id IS NULL`` safely.
 3. Multi-bucket / multi-prefix S3 erasure across documents, generated images,
    social media, recipe logs, manifests, public brand/social media, and private
    workspace themes.
@@ -224,6 +224,21 @@ def test_audit_log_nullable_workspace_id_on_gdpr_erasure(monkeypatch):
     assert captured[-1]["workspace_id"] is None
     assert captured[-1]["resource_id"] == str(ws)
     assert captured[-1]["details"]["erased_workspace_id"] == str(ws)
+    assert captured[-1]["details"]["workspace_row_deleted"] is True
+
+    # workspace_not_found writes workspace_id=None (no FK violation) while keeping factual workspace_row_deleted=False.
+    captured.clear()
+    gdpr_service._audit_gdpr(
+        object(),
+        ws,
+        "gdpr:erasure",
+        workspace_absent=True,
+        workspace_row_deleted=False,
+        requested_by="user:42",
+    )
+    assert captured[-1]["workspace_id"] is None
+    assert captured[-1]["details"]["workspace_row_deleted"] is False
+    assert "erased_workspace_id" not in captured[-1]["details"]
 
 
 def test_audit_retention_handles_null_workspace_id_rows(monkeypatch):
@@ -343,16 +358,43 @@ def test_local_workspace_and_upload_staging_purged_without_affecting_siblings(mo
 
     monkeypatch.setattr(config, "DOCUMENT_STORAGE_DIR", str(docs_root))
     monkeypatch.setattr(config, "DOCUMENT_UPLOAD_DIR", str(upload_root))
+    uploaded_main = upload_root / "a1b2c3d4e5f6.pdf"
+    uploaded_v1 = upload_root / "f6e5d4c3b2a1.pdf"
+    sibling_upload = upload_root / "999999999999.pdf"
+    outside_file = tmp_path / "outside_secret.txt"
+    uploaded_main.write_bytes(b"v2")
+    uploaded_v1.write_bytes(b"v1")
+    sibling_upload.write_bytes(b"other-ws")
+    outside_file.write_bytes(b"do-not-delete")
     (upload_root / f"import_{ws_a}_2_dangling.pdf").symlink_to(tmp_path / "nonexistent_target")
+
+    class _FakeDocsDb:
+        def execute(self, sql, params=None):
+            text_sql = str(sql)
+            if "information_schema.tables" in text_sql:
+                return NS(fetchall=lambda: [("documents",)])
+            return NS(
+                fetchall=lambda: [
+                    (
+                        str(uploaded_main),
+                        {"versions": [{"file_path": str(uploaded_v1)}, {"file_path": str(outside_file)}]},
+                    ),
+                ]
+            )
+
     result = workspace_purge.PurgeResult(workspace_id=str(ws_a))
-    ok = workspace_purge._purge_workspace_local_files(ws_a, result)
+    ok = workspace_purge._purge_workspace_local_files(ws_a, result, db=_FakeDocsDb())
 
     assert ok is True
-    assert result.local_files_deleted == 3
+    assert result.local_files_deleted == 5
     assert result.local_file_errors == 0
     assert not (docs_root / str(ws_a)).exists()
     assert not (upload_root / f"import_{ws_a}_1_report.pdf").exists()
     assert not (upload_root / f"import_{ws_a}_2_dangling.pdf").is_symlink()
+    assert not uploaded_main.exists()
+    assert not uploaded_v1.exists()
+    assert sibling_upload.exists()
+    assert outside_file.exists()
     assert (dir_b / "b1.pdf").exists()
     assert (upload_root / f"import_{ws_b}_1_keep.pdf").exists()
 
@@ -490,6 +532,50 @@ def test_purge_rollback_after_workspace_delete_marks_sql_failed(monkeypatch):
     assert res.workspace_row_deleted is False
     assert res.skipped_reason == workspace_purge.PURGE_RAISED
     assert "sql" in gdpr_service._failed_steps({"field_memory": 0, "durable_memory": 0}, res.to_dict())
+
+
+def test_post_commit_clerk_failure_or_running_loop_never_flips_committed_purge(monkeypatch):
+    """Post-commit Clerk delete error (even inside a running event loop) preserves ``workspace_row_deleted=True``."""
+    import asyncio
+
+    ws_id = uuid4()
+
+    class _CommitOkSession:
+        def execute(self, sql, params=None):
+            if "SELECT id, owner_id, deleted_at FROM workspaces" in str(sql):
+                return NS(fetchone=lambda: NS(id=ws_id, owner_id=42, deleted_at="2026-12-13"))
+            return NS(rowcount=1)
+
+        def commit(self):
+            return None
+
+        def rollback(self):
+            raise AssertionError("rollback must not run after commit")
+
+        def close(self):
+            return None
+
+    async def _boom(_uid: str) -> bool:
+        raise RuntimeError("clerk outage")
+
+    monkeypatch.setattr(workspace_purge, "SessionLocal", lambda: _CommitOkSession())
+    monkeypatch.setattr(workspace_purge, "_owner_has_nothing_left", lambda *_a: True)
+    monkeypatch.setattr(workspace_purge, "_resolve_owner_clerk_id", lambda *_a: "user_abc")
+    monkeypatch.setattr(workspace_purge, "_purge_external_stores", lambda *_a: True)
+    monkeypatch.setattr(workspace_purge, "_key_service_users", lambda *_a: [])
+    monkeypatch.setattr(workspace_purge, "_delete_rows", lambda *_a: {"agents": 1})
+    monkeypatch.setattr(workspace_purge, "_delete_person", lambda *_a: None)
+    monkeypatch.setattr(workspace_purge, "_delete_clerk_user", _boom)
+    monkeypatch.setattr(workspace_purge, "_invalidate_workspace_caches", lambda *_a: None)
+
+    async def _invoke_from_running_loop():
+        return workspace_purge.purge_workspace_sync(ws_id)
+
+    res = asyncio.run(_invoke_from_running_loop())
+    assert res.workspace_row_deleted is True
+    assert res.skipped_reason is None
+    assert res.clerk_user_deleted is False
+    assert gdpr_service._failed_steps({"field_memory": 0, "durable_memory": 0}, res.to_dict()) == []
 
 
 def test_public_erasure_exposes_new_hold_reasons_and_counts():

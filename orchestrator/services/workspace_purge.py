@@ -21,6 +21,7 @@ deletion. Safe to retry: idempotent at every step (404/empty results = ok).
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -467,13 +468,23 @@ def _delete_person(db: Session, user_id: int, result: "PurgeResult") -> None:
         result.rows_deleted["chat_members (theirs)"] = erased.memberships_deleted
 
 
+def _run_async(coro: Any) -> Any:
+    """Run ``coro`` safely whether or not the current thread already runs an event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
 def _purge_external_stores(db: Session, workspace_id: UUID, result: "PurgeResult") -> bool:
     """Erase S3, S3 Vectors, Qdrant memories, and local files before touching SQL."""
     return (
         _s3_purged(workspace_id, result)
         and _erase_workspace_s3_vectors(db, workspace_id, result)
         and _erase_workspace_memories(workspace_id, result)
-        and _purge_workspace_local_files(workspace_id, result)
+        and _purge_workspace_local_files(workspace_id, result, db=db)
     )
 
 
@@ -518,6 +529,8 @@ def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
     """
     result = PurgeResult(workspace_id=str(workspace_id))
     db: Session = SessionLocal()
+    clerk_uid: Optional[str] = None
+    committed = False
     try:
         ws = db.execute(
             text("SELECT id, owner_id, deleted_at FROM workspaces WHERE id = :id"),
@@ -536,19 +549,9 @@ def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
         clerk_uid = _resolve_owner_clerk_id(db, ws.owner_id) if owner_leaves else None
         if not _purge_external_stores(db, workspace_id, result):
             return result
-        if not _purge_sql_and_commit(db, workspace_id, ws.owner_id, owner_leaves, result):
+        committed = _purge_sql_and_commit(db, workspace_id, ws.owner_id, owner_leaves, result)
+        if not committed:
             return result
-
-        # Post-commit best-effort cleanups: Clerk sign-in deletion and cache eviction.
-        if clerk_uid:
-            result.clerk_user_id = clerk_uid
-            result.clerk_user_deleted = asyncio.run(_delete_clerk_user(clerk_uid))
-        _invalidate_workspace_caches(workspace_id, result)
-        logger.warning(
-            "Workspace purged: id=%s clerk_user=%s s3_deleted=%d local_deleted=%d rows=%s",
-            workspace_id, clerk_uid, result.s3_objects_deleted, result.local_files_deleted, result.rows_deleted,
-        )
-        return result
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         result.workspace_row_deleted = False
@@ -557,6 +560,21 @@ def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
         return result
     finally:
         db.close()
+
+    # Post-commit best-effort cleanups: NEVER roll back or mark an already-committed deletion failed.
+    if clerk_uid:
+        result.clerk_user_id = clerk_uid
+        try:
+            result.clerk_user_deleted = bool(_run_async(_delete_clerk_user(clerk_uid)))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Post-commit Clerk delete raised for %s: %s", workspace_id, exc)
+            result.clerk_user_deleted = False
+    _invalidate_workspace_caches(workspace_id, result)
+    logger.warning(
+        "Workspace purged: id=%s clerk_user=%s s3_deleted=%d local_deleted=%d rows=%s",
+        workspace_id, clerk_uid, result.s3_objects_deleted, result.local_files_deleted, result.rows_deleted,
+    )
+    return result
 
 
 # =========================================================================== #

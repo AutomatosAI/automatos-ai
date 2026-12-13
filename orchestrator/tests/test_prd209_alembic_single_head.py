@@ -284,7 +284,7 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-12 (PRD-301 US-104): prd301_studio_look_20261212 chains onto
 # prd273_w2_workspace_import_sources — theme_workspace_settings.studio_look and studio_look_locks, a workspace's Studio look and its locks
 # 2026-12-13 (GDPR erasure audit persistence): gdpr_audit_logs_ws_nullable_20261213 chains onto
-# prd301_studio_look_20261212 — audit_logs.workspace_id nullable with ON DELETE SET NULL so post-erasure receipts persist
+# prd301_studio_look_20261212 — audit_logs.workspace_id nullable with governance CHECK so post-erasure receipts persist
 EXPECTED_HEAD = "gdpr_audit_logs_ws_nullable_20261213"
 
 
