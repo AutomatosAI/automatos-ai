@@ -1,6 +1,6 @@
 # PRD-303: End users in rooms — a product's people and its agents in one chat
 
-**Status:** Draft for review, 13 Dec 2026. Nothing is built. The owner answered D1 to D4 on 13 Dec 2026, each as recommended (§8); D5 to D10 carry recommendations that stand unless changed in review. Built in pull request #1942 on the owner's word (13 Dec 2026); four points were settled in the build and are marked **[B]** below.
+**Status:** Draft for review, 13 Dec 2026. Nothing is built. The owner answered D1 to D4 on 13 Dec 2026, each as recommended (§8); D5 to D10 carry recommendations that stand unless changed in review. Built in pull request #1942 on the owner's word (13 Dec 2026); the points settled in the build are marked **[B]** below.
 **Owner:** Gerard · **Reviewer:** Dave
 **Grounded on:** `automatos-ai` `main @ e143e3b95`, read on 13 Dec 2026. 303 is the next free number: 302 is on `main`, and no open pull request, remote branch or worktree holds 303.
 **Labels:** **[T]** read in code at `e143e3b95`; **[I]** intended, to be confirmed during build; **[B]** settled in the build (pull request #1942); **[?]** open for decision.
@@ -126,6 +126,8 @@ The access rule goes in `services/rooms/access.py`, beside the one for people, s
 - A mention is still data beside the text. Its types become `agent`, `user` and `end_user`. From a key, an agent is named by its public id and an end user by their end-user id. A mention of anyone who is not an active member of the room is refused, as today.
 - What the routes answer names an end-user author or member as `{type: "end_user", id: <end-user id>, name: <display name>}`. An internal number never leaves core for an end user.
 - **[B]** What a product receives is what its end users may see: a message's text parts (and the "removed" line), an agent by its public id, and a `source` cut down to its origin. An agent's reasoning, receipts and tool output do not leave core on these routes, in a page or in the stream.
+- **[B]** A turn that fails reaches a product as one fixed sentence, with a code only from a short fixed list. What went wrong goes to the log: an error's own words can name a provider, a model or an internal id.
+- **[B]** Text an agent showed that turned out not to be its reply (what it said before using a tool, or a draft a retry replaced) is withdrawn on the stream by a frame that carries the exact text, `room-turn-withdraw`. The product takes that text off the screen. The saved message never holds it.
 
 ### 5.5 A turn an end user starts, and its app context
 
@@ -149,6 +151,8 @@ One rule is the product's to keep, because core cannot check it: **an agent in a
 - **The instruction is the product's words, not a person's.** It is the request of that one turn, marked in the input as coming from the product, as outside input is everywhere else. It is not saved as a message and nobody in the room sees it.
 - The reply is saved through the one write path for a room message, with the agent as its author and a `source` that says a product asked for it and which key **[I]**.
 - **The same `Idempotency-Key` again answers with the message already posted**, and starts nothing. Without this, a product that retries after a timeout posts twice in front of the group.
+- **[B]** This holds when the process dies between saving the reply and recording it: the reply carries a mark made from the server key and the `Idempotency-Key`, never shown to a product, and a retry that finds a reply so marked answers it and runs nothing. One case remains: a turn that is still running after the time core takes a request for dead can be run a second time by a retry.
+- **[B]** The agent must still be a lean agent when its turn starts, not only when the call was checked. If it was changed while the turn waited for the room, the turn is refused as for an agent that cannot answer.
 - The room runs one turn at a time. When the room cannot be had in time, the call answers "busy" and nothing is posted. The product tries again with the same key.
 
 ### 5.7 Erase
