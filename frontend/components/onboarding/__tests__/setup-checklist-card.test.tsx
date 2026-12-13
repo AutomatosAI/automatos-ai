@@ -117,6 +117,21 @@ describe('SetupChecklistCard (US-020)', () => {
     expect(mutateMock).not.toHaveBeenCalled()
   })
 
+  it('non-manual external checklist links open in a new tab without marking academy_done', () => {
+    setup('completed', {
+      ...CHECKLIST,
+      items: [
+        { id: 'read_docs', label: 'Read the quickstart', done: false, href: 'https://docs.automatos.app/quickstart', manual: false },
+      ],
+    })
+    render(<SetupChecklistCard />)
+    const docsLink = screen.getByTestId('setup-checklist-link-read_docs')
+    expect(docsLink).toHaveAttribute('href', 'https://docs.automatos.app/quickstart')
+    expect(docsLink).toHaveAttribute('target', '_blank')
+    fireEvent.click(docsLink)
+    expect(mutateMock).not.toHaveBeenCalled()
+  })
+
   it('refuses unsafe protocol-relative or javascript: hrefs', () => {
     setup('completed', {
       ...CHECKLIST,

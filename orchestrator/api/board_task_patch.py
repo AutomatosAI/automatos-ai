@@ -112,20 +112,29 @@ def check_fields(body: Dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail=f"Invalid review_mode: {body['review_mode']}")
 
 
-def _operator_note_by(ctx: Any) -> str:
-    """Attribute a human operator note to the authenticated teammate when known, else ``'you'``."""
-    from config import config
-    from core import editions
+_HUMAN_SESSION_LANES = frozenset({"clerk", "oidc"})
 
-    if ctx is None or getattr(ctx, "auth_type", "anonymous") == "anonymous":
+
+def _operator_note_by(ctx: Any) -> str:
+    """Attribute a human operator note to ``user:<id>`` on multi-person human sessions, else ``'you'``.
+
+    Never writes raw email addresses into ``runtime_ref.session_notes[].by``. Non-human lanes
+    (``anonymous``, ``api_key``, ``sdk_key``, ``device``) and single-person editions keep ``'you'``.
+    """
+    from core import editions
+    from services.board_consent import actor_from_user_id
+
+    if ctx is None or not editions.current().multi_person:
         return "you"
-    if not editions.current().multi_person:
+    if getattr(ctx, "auth_type", None) not in _HUMAN_SESSION_LANES:
         return "you"
-    user = getattr(ctx, "user", None)
-    email = (getattr(user, "email", None) or "").strip() if user is not None else ""
-    if not email or email.lower() == (config.LOCAL_OPERATOR_EMAIL or "").strip().lower():
+    uid = getattr(ctx, "user_id", None) or getattr(ctx, "internal_user_id", None)
+    if uid is None:
+        user = getattr(ctx, "user", None)
+        uid = getattr(user, "id", None)
+    if not uid:
         return "you"
-    return email
+    return actor_from_user_id(uid)
 
 
 def patch_fields(task: BoardTask, body: Dict[str, Any], *, ctx: Any = None) -> None:

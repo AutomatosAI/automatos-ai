@@ -6,13 +6,13 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import React from 'react'
 
-const { edition } = vi.hoisted(() => ({ edition: { local: true } }))
+const { edition } = vi.hoisted(() => ({ edition: { local: true, saas: false } }))
 vi.mock('@/lib/auth-edition', () => ({
   get isLocal() {
     return edition.local
   },
   get isSaaS() {
-    return !edition.local
+    return edition.saas
   },
 }))
 
@@ -27,6 +27,7 @@ import type { IntegrationsStatus } from '@/hooks/use-tools-api'
 
 beforeEach(() => {
   edition.local = true
+  edition.saas = false
 })
 afterEach(() => cleanup())
 
@@ -137,6 +138,7 @@ describe('PRD-233 S2 — IntegrationsDisabledCard', () => {
 
   it('hides .env, docker compose, and Composio vendor details in SaaS edition across all states', () => {
     edition.local = false
+    edition.saas = true
     render(<IntegrationsDisabledCard status={noKey} />)
     const disabledText = screen.getByTestId('integrations-disabled').textContent || ''
     expect(disabledText).not.toContain('docker compose')
@@ -159,5 +161,13 @@ describe('PRD-233 S2 — IntegrationsDisabledCard', () => {
     render(<IntegrationsDisabledCard status={{ ...keyed, apps_cached: 0, last_sync: null, sync_status: 'running' }} />)
     const syncingText = screen.getByTestId('integrations-syncing').textContent || ''
     expect(syncingText).not.toContain('Composio')
+  })
+
+  it('keeps self-hosted operator instructions on non-SaaS self-hosted installs (e.g. enterprise with Composio enabled)', () => {
+    edition.local = false
+    edition.saas = false
+    render(<IntegrationsDisabledCard status={noKey} />)
+    const text = screen.getByTestId('integrations-disabled').textContent || ''
+    expect(text).toContain('COMPOSIO_KEY')
   })
 })

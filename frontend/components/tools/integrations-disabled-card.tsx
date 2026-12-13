@@ -17,7 +17,7 @@ import React from 'react'
 import { PlugZap, RefreshCw } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import type { IntegrationsStatus } from '@/hooks/use-tools-api'
-import { isLocal } from '@/lib/auth-edition'
+import { isSaaS } from '@/lib/auth-edition'
 
 export const INTEGRATIONS_DISABLED_NO_KEY_TITLE =
   'Integrations are disabled — no Composio API key is configured.'
@@ -34,8 +34,10 @@ export function IntegrationsDisabledCard({ status }: IntegrationsDisabledCardPro
   if (!status) return null
   if (status.edition_disabled) return null
 
+  const selfHosted = !isSaaS
+
   if (!status.available) {
-    const title = isLocal
+    const title = selfHosted
       ? status.key_configured
         ? INTEGRATIONS_DISABLED_TITLE
         : INTEGRATIONS_DISABLED_NO_KEY_TITLE
@@ -49,7 +51,7 @@ export function IntegrationsDisabledCard({ status }: IntegrationsDisabledCardPro
         <PlugZap className="h-4 w-4" />
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription className="space-y-1">
-          {isLocal ? (
+          {selfHosted ? (
             <>
               <p>
                 Add <code>COMPOSIO_KEY</code> to <code>.env</code>, then{' '}
@@ -86,7 +88,7 @@ export function IntegrationsDisabledCard({ status }: IntegrationsDisabledCardPro
       <AlertTitle>{failed ? CATALOGUE_SYNC_FAILED_TITLE : CATALOGUE_SYNCING_TITLE}</AlertTitle>
       <AlertDescription className="space-y-1">
         {failed ? (
-          isLocal ? (
+          selfHosted ? (
             <>
               <p>
                 The last catalogue sync did not complete — check that <code>COMPOSIO_KEY</code> is valid
@@ -100,7 +102,7 @@ export function IntegrationsDisabledCard({ status }: IntegrationsDisabledCardPro
               support if this persists.
             </p>
           )
-        ) : isLocal ? (
+        ) : selfHosted ? (
           <p>
             A Composio key is configured and the catalogue is being fetched in the background (first
             keyed boot). Refresh this page in a minute.

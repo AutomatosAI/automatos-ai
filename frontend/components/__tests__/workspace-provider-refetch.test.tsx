@@ -80,4 +80,22 @@ describe('WorkspaceProvider', () => {
       expect(invalidate).toHaveBeenCalledTimes(1)
     },
   )
+
+  it('keeps stored workspace and does not retry when 403 means the workspace is disabled', async () => {
+    localStorage.setItem('last_active_workspace', 'ws-paused')
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      json: async () => ({ detail: 'Workspace is disabled. Contact an administrator.' }),
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const client = new QueryClient()
+    render(<QueryClientProvider client={client}><WorkspaceProvider><div /></WorkspaceProvider></QueryClientProvider>)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('last_active_workspace')).toBe('ws-paused')
+  })
 })

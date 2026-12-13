@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
 import { isWorkPaused, useBillingSummary, type BillingSummary } from '@/hooks/use-billing-summary'
 import { isSaaS } from '@/lib/auth-edition'
 
@@ -24,7 +25,9 @@ import { isSaaS } from '@/lib/auth-edition'
 type PillState = 'ok' | 'low' | 'paused'
 
 const BASE_CLASSES =
-  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors hover:border-primary/40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap'
+const LINK_CLASSES =
+  'transition-colors hover:border-primary/40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const STATE_CLASSES: Readonly<Record<PillState, string>> = {
   ok: 'border-border bg-muted/40 text-muted-foreground',
   low: 'border-warning/40 bg-warning/10 text-warning',
@@ -80,23 +83,41 @@ function tooltipOf(summary: BillingSummary): string {
 
 export function CreditBalancePill({ className = '' }: { className?: string }) {
   const { data: summary } = useBillingSummary()
+  const canManageBilling = useIsWorkspaceManager()
 
   if (!isSaaS || !summary || !summary.metered) return null
 
   const state = pillStateOf(summary)
-  return (
-    <Link
-      href="/settings/billing"
-      data-testid="credit-balance-pill"
-      data-state={state}
-      title={tooltipOf(summary)}
-      className={[BASE_CLASSES, STATE_CLASSES[state], className].join(' ')}
-    >
+  const content = (
+    <>
       <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASSES[state]}`} />
       <span className="sr-only sm:not-sr-only">{labelOf(summary, state)}</span>
       <span aria-hidden="true" className="sm:hidden">
         {shortLabelOf(summary, state)}
       </span>
-    </Link>
+    </>
+  )
+  const sharedProps = {
+    'data-testid': 'credit-balance-pill',
+    'data-state': state,
+    title: tooltipOf(summary),
+  }
+
+  if (canManageBilling) {
+    return (
+      <Link
+        href="/settings/billing"
+        {...sharedProps}
+        className={[BASE_CLASSES, LINK_CLASSES, STATE_CLASSES[state], className].join(' ')}
+      >
+        {content}
+      </Link>
+    )
+  }
+
+  return (
+    <span {...sharedProps} className={[BASE_CLASSES, STATE_CLASSES[state], className].join(' ')}>
+      {content}
+    </span>
   )
 }

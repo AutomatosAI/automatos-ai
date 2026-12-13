@@ -230,11 +230,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             // Forward the selected workspace (e.g. just accepted an invitation or switched
             // workspace) so `/api/workspaces/current` honours it instead of snapping back
             // to the user's personal workspace. If that stored ID is stale/deleted/revoked
-            // (400/403/404), clear it and retry once to land cleanly on the default workspace.
+            // (400/403/404), clear it and retry once to land cleanly on the default workspace —
+            // except when 403 means the workspace itself is paused/disabled by an admin, in
+            // which case we preserve the error rather than silently falling back.
             let response = await fetch(endpoint, requestInit(previousId))
             if (previousId && (response.status === 400 || response.status === 403 || response.status === 404)) {
-                clearStoredWorkspaceId()
-                response = await fetch(endpoint, requestInit(null))
+                let workspaceDisabled = false
+                if (response.status === 403) {
+                    const errBody = await (typeof response.clone === 'function' ? response.clone() : response)
+                        .json()
+                        .catch(() => null)
+                    const detail = typeof errBody?.detail === 'string' ? errBody.detail.toLowerCase() : ''
+                    workspaceDisabled = detail.includes('workspace is disabled')
+                }
+                if (!workspaceDisabled) {
+                    clearStoredWorkspaceId()
+                    response = await fetch(endpoint, requestInit(null))
+                }
             }
 
             if (await followPendingInvitation(response)) return
