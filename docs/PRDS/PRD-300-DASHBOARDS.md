@@ -514,6 +514,10 @@ On a real model the owner said "change to pie chart" in the Tell Auto bar, then 
 - **A `Chart` takes `colourEachBar`,** off by default: on, each bar of a `bar` chart with one series takes the next of the theme's chart colours, as the parts of a whole do; ignored on other kinds, so switching the kind away and back keeps it. Auto can set it, and the owner can in Edit.
 - **An object parameter sent as JSON text is read as the object** for every platform action, not only the promoted ones: `platform_try_dashboard_feed` was refused for a `feed` sent as text.
 
+### A change tool (13 Dec 2026)
+
+On the VPS, on a small model, the owner said "change the chart to a line chart". Auto had to write the whole document again (about 1,850 output tokens) into `platform_draft_dashboard`; the text was not valid JSON, the draft was refused, the same retry was skipped as a repeat, and nothing reached the page. The owner decided (multiple choice, 13 Dec 2026): a change tool. `platform_change_dashboard` takes the dashboard, the tile (its id or its label) and the change in flat parameters (`kind`, `width`, `label`, `colour_each_bar`, `remove`, `move_to`), mirroring the Edit controls. The server makes it with the page's own edits, on the latest draft handed over earlier in the turn, else the change waiting on the screen, else the saved version; runs the draft's checks; and hands the result to the page as a draft, exactly as a draft arrives. Several changes in one reply stack. Only adding a new tile, or a new dashboard, still needs a written document. The model stays.
+
 ---
 
 ### Wave 3 — The phone
