@@ -173,25 +173,28 @@ def test_worker_http_fails_closed_by_default_and_on_hosted_editions(monkeypatch,
             assert refused.json() == {"error": "Unauthorized"}
 
         # Precedence & boundary checks: production or hosted edition always fails closed,
-        # whitespace-only tokens fail closed, while unset AUTH_EDITION + ENVIRONMENT=development
-        # (docker-compose posture) stays open for local dev.
-        for auth_ed, env_name, token_val, expected_status in (
-            ("local", "production", None, 401),
-            ("saas", "development", None, 401),
-            ("saas", "development", "   ", 401),
-            (None, "development", None, 200),
-            ("local", "development", None, 200),
+        # while unset AUTH_EDITION + ENVIRONMENT=development (docker-compose posture) stays open.
+        for auth_ed, env_name, expected_status in (
+            ("local", "production", 401),
+            ("saas", "development", 401),
+            (None, "development", 200),
+            ("local", "development", 200),
         ):
             monkeypatch.delenv("AUTH_EDITION", raising=False)
             monkeypatch.delenv("ENVIRONMENT", raising=False)
-            monkeypatch.delenv("WORKER_INTERNAL_TOKEN", raising=False)
             if auth_ed is not None:
                 monkeypatch.setenv("AUTH_EDITION", auth_ed)
             if env_name is not None:
                 monkeypatch.setenv("ENVIRONMENT", env_name)
-            if token_val is not None:
-                monkeypatch.setenv("WORKER_INTERNAL_TOKEN", token_val)
             assert client.get(f"/workspaces/{ws}/files").status_code == expected_status
+
+    # Rebuild app with whitespace-only token to prove worker_internal_token() strips it and fails closed.
+    monkeypatch.setenv("AUTH_EDITION", "saas")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("WORKER_INTERNAL_TOKEN", "   ")
+    ws_app = worker_http.build_app(dummy_worker)
+    with TestClient(ws_app) as ws_client:
+        assert ws_client.get(f"/workspaces/{ws}/files", headers={"X-Internal-Token": "   "}).status_code == 401
 
 
 def test_logs_api_escapes_logql_and_blocks_label_path_traversal():

@@ -343,8 +343,11 @@ class VectorFieldSharedContext(SharedContextPort):
         content = f"{key}: {value}"
         content_hash = hashlib.sha256(content.encode()).hexdigest()
 
-        # Dedup within this field only
-        existing = await self._find_by_hash(context_id, content_hash)
+        prov = provenance or {}
+        ws_id = prov.get("workspace_id")
+
+        # Dedup within this field (and workspace when provenance carries workspace_id)
+        existing = await self._find_by_hash(context_id, content_hash, workspace_id=ws_id)
         if existing:
             await self._reinforce_single(existing.id)
             logger.debug("[Field] Deduplicated inject — reinforced existing pattern")
@@ -354,7 +357,6 @@ class VectorFieldSharedContext(SharedContextPort):
         effective_strength = strength * self._boundary_permeability
         now = datetime.now(timezone.utc).isoformat()
         point_id = str(uuid.uuid4())
-        prov = provenance or {}
 
         # F103: a write that times out is tried once more; a second timeout is raised.
         await upsert_retrying_a_timeout_once(
@@ -794,17 +796,20 @@ class VectorFieldSharedContext(SharedContextPort):
             initial_strength, age_hours, access_count, self._scoring_params(),
         )
 
-    async def _find_by_hash(self, context_id: str, content_hash: str):
+    async def _find_by_hash(
+        self, context_id: str, content_hash: str, *, workspace_id: Optional[str] = None,
+    ):
         """Lookup an existing point in this field with the same content hash.
 
-        Filter is ``field_id AND content_hash``; both are payload-indexed.
+        Filter is ``field_id AND content_hash`` (plus ``workspace_id`` when provided);
+        all three are payload-indexed.
         """
+        extra = [FieldCondition(key="content_hash", match=MatchValue(value=content_hash))]
+        if workspace_id is not None:
+            extra.append(FieldCondition(key="workspace_id", match=MatchValue(value=str(workspace_id))))
         results, _ = await self._client.scroll(
             collection_name=SHARED_COLLECTION,
-            scroll_filter=self._field_filter(
-                context_id,
-                extra=[FieldCondition(key="content_hash", match=MatchValue(value=content_hash))],
-            ),
+            scroll_filter=self._field_filter(context_id, extra=extra),
             limit=1,
         )
         return results[0] if results else None

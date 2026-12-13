@@ -28,10 +28,10 @@ from core.auth.super_admin import require_super_admin
 logger = logging.getLogger(__name__)
 
 # PRD-142 W3-S5 / G7 — env reads routed through config.
-LOKI_URL = config.LOKI_QUERY_URL
+LOKI_URL = (config.LOKI_QUERY_URL or "").rstrip("/")
 
 _LOKI_LABEL_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
-_RELATIVE_DURATION_RE = re.compile(r"^\d{1,6}[smhdw]$")
+_RELATIVE_DURATION_RE = re.compile(r"^[0-9]{1,6}[smhdw]$")
 _VALID_DIRECTIONS = frozenset({"backward", "forward"})
 
 
