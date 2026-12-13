@@ -40,6 +40,8 @@ _BEFORE_SCHEDULED_TASKS: Tuple[_Service, ...] = (
     (None, "PromptRouteScheduler", "services.prompt_route_jobs", "get_prompt_route_scheduler"),  # PRD-294 US-301
     ("DASHBOARDS_ENABLED", "DashboardFeedsScheduler", "services.dashboards.feed_scheduler",
      "get_dashboard_feeds_scheduler"),  # PRD-300 US-111
+    (None, "SandboxReaperScheduler", "services.sandbox.reaper",
+     "get_sandbox_reaper_scheduler"),  # PRD-296 S2.1
 )
 _AFTER_SCHEDULED_TASKS: Tuple[_Service, ...] = (
     ("COORDINATOR_ENABLED", "CoordinatorService", "services.coordinator_service", "get_coordinator_service"),  # PRD-82A

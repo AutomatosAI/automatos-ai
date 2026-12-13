@@ -247,7 +247,8 @@ def get_agent_performance(
                 "agent_id": r.assigned_agent_id,
                 "name": r.name,
                 "success_rate": success_rate,
-                "tasks_completed": total,
+                "tasks_completed": done,
+                "tasks_total": total,
                 "avg_completion_seconds": round(float(r.avg_sec or 0), 1),
             })
 

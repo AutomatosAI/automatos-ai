@@ -47,7 +47,7 @@ from starlette.responses import Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from worker_config import worker_bind_host, worker_internal_token, workspace_root
+from worker_config import worker_bind_host, worker_internal_token, worker_require_internal_token, workspace_root
 from workspace_manager import WorkspaceManager, is_workspace_id
 
 logger = logging.getLogger("workspace-worker")
@@ -117,16 +117,20 @@ def open_workspace(request: Request):
 
 
 def _token_accepted(scope: Scope) -> bool:
-    """True when no token is configured, or the request carries it (constant time, #1043)."""
+    """True when the request carries the configured internal token (constant time, #1043).
+
+    When ``WORKER_INTERNAL_TOKEN`` is unset, fails closed by default unless
+    ``worker_require_internal_token()`` confirms an explicit local/dev posture.
+    """
     internal_token = scope["app"].state.worker_http.internal_token
     if not internal_token:
-        return True
+        return not worker_require_internal_token()
     sent = Headers(scope=scope).get(TOKEN_HEADER, "")
     return hmac.compare_digest(sent.encode(), internal_token.encode())
 
 
 class InternalAuthMiddleware:
-    """Every route but /health needs X-Internal-Token when one is configured."""
+    """Every route but /health requires X-Internal-Token (failing closed by default when unset)."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app

@@ -25,14 +25,14 @@ holding only agents included: older code knows no product kind), or an end user 
 author in any room.
 
 Revision ID: prd303_end_users_in_rooms_20261213
-Revises: prd301_studio_look_20261212
+Revises: gdpr_audit_logs_ws_nullable_20261213
 Create Date: 2026-12-13
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "prd303_end_users_in_rooms_20261213"
-down_revision = "prd301_studio_look_20261212"
+down_revision = "gdpr_audit_logs_ws_nullable_20261213"
 branch_labels = None
 depends_on = None
 

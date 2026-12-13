@@ -119,16 +119,29 @@ def test_add_documents_stamps_workspace_id(backend):
 def test_disconnect_delete_is_file_scoped(backend):
     b, client = backend
     client.list_vectors.side_effect = [
-        {"vectors": [{"key": "doc_f1_chunk_0"}]},
-        {"vectors": [{"key": "doc_f2_chunk_0"}, {"key": "doc_f2_chunk_1"}]},
+        {
+            "vectors": [
+                {"key": "doc_f1_chunk_0", "metadata": {"workspace_id": "ws-a"}},
+                {"key": "doc_other_chunk_0", "metadata": {"workspace_id": "ws-b"}},
+            ]
+        },
+        {
+            "vectors": [
+                {"key": "doc_f2_chunk_0", "metadata": {"workspace_id": "ws-a"}},
+                {"key": "doc_f2_chunk_1", "metadata": {"workspace_id": "ws-a"}},
+                {"key": "doc_f2_chunk_9", "metadata": {"workspace_id": "ws-b"}},
+            ]
+        },
     ]
     deleted = b.delete_for_files(["f1", "f2"])
 
     assert deleted == 3
-    # Every listing was key-prefix scoped to one of the caller's files —
-    # never an index-wide sweep (the shared bucket holds other tenants).
+    # AWS S3 Vectors ListVectors does not accept keyPrefix; deletion filters by
+    # file prefix and workspace_id metadata so foreign tenants are never deleted.
     for call in client.list_vectors.call_args_list:
-        assert call.kwargs["keyPrefix"].startswith("doc_f")
+        assert "keyPrefix" not in call.kwargs
+    deleted_keys = [k for call in client.delete_vectors.call_args_list for k in call.kwargs["keys"]]
+    assert deleted_keys == ["doc_f1_chunk_0", "doc_f2_chunk_0", "doc_f2_chunk_1"]
     assert not hasattr(b, "delete_all_for_connection")
     assert not hasattr(MockS3VectorsBackend, "delete_all_for_connection")
 

@@ -487,6 +487,13 @@ def _strip_untrusted_storage(meta: TableMeta, prepared: Dict[str, Any]) -> None:
             prepared["status"] = "pending"
         if "chunk_count" in meta.columns:
             prepared["chunk_count"] = 0
+        doc_meta = prepared.get("doc_metadata")
+        if isinstance(doc_meta, dict) and isinstance(doc_meta.get("versions"), list):
+            sanitized_versions = [
+                {k: v for k, v in entry.items() if k != "file_path"} if isinstance(entry, dict) else entry
+                for entry in doc_meta["versions"]
+            ]
+            prepared["doc_metadata"] = {**doc_meta, "versions": sanitized_versions}
 
 
 def _dynamic_ref_table(meta: TableMeta, col_name: str, raw_row: Mapping[str, Any]) -> Optional[str]:

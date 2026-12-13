@@ -144,6 +144,7 @@ class Config:
     POSTGRES_HOST: str = os.getenv("POSTGRES_HOST")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT")
     DATABASE_URL: str = os.getenv("DATABASE_URL")  # If set, overrides individual params
+    ALEMBIC_LOCK_TIMEOUT_MS: str = os.getenv("ALEMBIC_LOCK_TIMEOUT_MS", "10000")
     # PRD-278 W3: TLS on every connection to this database (core/database/tls.py). libpq's
     # sslmode, and the CA file verify-ca or verify-full checks against. Unset: as before.
     DATABASE_SSLMODE: str = os.getenv("DATABASE_SSLMODE")
@@ -160,6 +161,11 @@ class Config:
     # PRD-278: TLS (rediss://, certificate checked) for an address built from the parts
     # above. A REDIS_URL that is set says it itself. See core/redis/connection.py.
     REDIS_TLS: bool = os.getenv("REDIS_TLS", "false").lower() == "true"
+
+    @staticmethod
+    def env_is_set(name: str) -> bool:
+        """Return True when the named environment variable is explicitly set and non-empty."""
+        return bool((os.getenv(name) or "").strip())
 
     @staticmethod
     def redis_url_as_set():
@@ -2181,6 +2187,8 @@ class Config:
     AUTOMATOS_WORKSPACE: str = os.getenv("AUTOMATOS_WORKSPACE", "/tmp/automatos_workspace")
     AUTOMATOS_DOCUMENTS_DIRS: str = os.getenv("AUTOMATOS_DOCUMENTS_DIRS") or os.getenv("AUTOMATOS_DOCUMENTS_DIR") or os.getenv("DOCUMENTS_DIR")
     DOCUMENT_STORAGE_DIR: str = os.getenv("DOCUMENT_STORAGE_DIR", "documents")
+    # Shared by POST /upload, platform_upload_document, and workspace import staging / purge.
+    DOCUMENT_UPLOAD_DIR: str = os.getenv("DOCUMENT_UPLOAD_DIR", "/tmp/automotas_uploads")
     # F353: draw a document Deliverable's first page for its card, after it is made.
     DOCUMENT_THUMBNAILS_ENABLED: bool = os.getenv("DOCUMENT_THUMBNAILS_ENABLED", "true").lower() == "true"
 

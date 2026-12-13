@@ -60,6 +60,7 @@ class SharedContextPort(ABC):
         agent_id: int,
         top_k: int = 10,
         record_access: bool = True,
+        workspace_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         """Query for relevant patterns. Returns ranked results.
 

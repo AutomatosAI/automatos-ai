@@ -18,9 +18,9 @@ fullnameOverride: ""
 #   API_KEY                    the platform API key
 #   CREDENTIAL_ENCRYPTION_KEY  a Fernet key; every pod must share it, or credentials
 #                              saved by one pod can't be read by another
-#   WORKER_INTERNAL_TOKEN      optional; shared secret between the API and the worker.
-#                              Required when the worker has a Secret of its own
-#                              (worker.existingSecret), which holds the same token
+#   WORKER_INTERNAL_TOKEN      required whenever worker.enabled is true; shared secret
+#                              between the API and the worker (must match in
+#                              worker.existingSecret when using a separate worker Secret)
 #   AWS_ACCESS_KEY_ID          optional; object storage credentials (S3, or MinIO
 #   AWS_SECRET_ACCESS_KEY      with S3_ENDPOINT_URL in config)
 #   OTEL_EXPORTER_OTLP_HEADERS optional; headers for the OTLP endpoint (otel below),
@@ -413,9 +413,9 @@ worker:
   #   - with serviceAccount.create=false, the account serviceAccount.worker.name names.
   namespace: ""
   # The worker's own Secret, in the worker's namespace; empty: the chart's existingSecret. It
-  # reads only this one: DATABASE_URL, REDIS_URL and WORKER_INTERNAL_TOKEN, required (the same
-  # token as in existingSecret, which then must hold it too), and optionally
-  # ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN and OTEL_EXPORTER_OTLP_HEADERS.
+  # reads only this one: DATABASE_URL, REDIS_URL and WORKER_INTERNAL_TOKEN, required (matching
+  # existingSecret), and optionally ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN and
+  # OTEL_EXPORTER_OTLP_HEADERS.
   existingSecret: ""
   resources:
     requests:

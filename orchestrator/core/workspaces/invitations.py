@@ -23,6 +23,9 @@ from datetime import datetime, timedelta
 # token, so an install that does not use Clerk (the enterprise edition) has no invitations.
 INVITATIONS_OFF = "Invitations are not available on this install."
 
+# Least-privilege default role shared across REST invites, the DB model, and agent tools.
+DEFAULT_INVITE_ROLE = "viewer"
+
 
 def invitations_available() -> bool:
     """True where invitations can be sent and accepted: the install uses Clerk."""
@@ -40,7 +43,7 @@ class WorkspaceInvitation(Base):
     
     # Invitation details
     email = Column(String(255), nullable=False)
-    role = Column(String(50), default="member", nullable=False)
+    role = Column(String(50), default=DEFAULT_INVITE_ROLE, nullable=False)
     token = Column(String(255), unique=True, nullable=False)
     
     # Status tracking
