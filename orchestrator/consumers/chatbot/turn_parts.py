@@ -45,6 +45,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, FrozenSet, Optional, Sequence, Tuple
 
@@ -220,6 +221,9 @@ def _deliverable_payload(answer: Dict[str, Any]) -> Dict[str, Any]:
     return answer
 
 
+_DELIVERABLE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
 def deliverable_card_part(
     action: Any, result: Any, params: Any = None,
 ) -> Optional[Part]:
@@ -239,6 +243,8 @@ def deliverable_card_part(
     elif isinstance(raw_id, str) and raw_id.strip():
         deliverable_id = raw_id.strip()
     else:
+        return None
+    if not _DELIVERABLE_ID_RE.fullmatch(deliverable_id):
         return None
     param_title = _named(params.get("title")) if isinstance(params, dict) else None
     title = _named(payload.get("title")) or param_title or _named(payload.get("filename")) or "Your Deliverable"

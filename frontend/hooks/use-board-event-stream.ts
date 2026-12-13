@@ -20,6 +20,7 @@
 
 import { useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { apiClient } from '@/lib/api-client'
 import { boardQueryKeys } from '@/hooks/use-board-tasks'
 import { routeFrame, type FrameSinks, type StreamFrame } from '@/lib/live/route-frame'
@@ -116,6 +117,7 @@ function backoffMs(attempt: number): number {
  */
 export function useBoardEventStream(enabled: boolean = true): void {
   const queryClient = useQueryClient()
+  const workspaceId = useWorkspaceOptional()?.workspace?.id
   // Keep a stable ref so the effect doesn't re-subscribe when the client ref
   // identity changes across renders.
   const queryClientRef = useRef(queryClient)
@@ -164,5 +166,5 @@ export function useBoardEventStream(enabled: boolean = true): void {
       if (controller) controller.abort()
       if (reconnectTimer) clearTimeout(reconnectTimer)
     }
-  }, [enabled])
+  }, [enabled, workspaceId])
 }

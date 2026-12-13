@@ -6,8 +6,38 @@ import { useAuth, useOrganization } from '@/lib/auth-hooks'
 import { usePathname } from 'next/navigation'
 import type { WorkspaceSocialsState, WorkspaceVoiceLiveState } from '@/lib/api-client'
 import { withSession } from '@/lib/enterprise/session-transport'
+import { cancelPendingChatSessionSave } from '@/stores/chat-session-store'
+import { useDiscussionStore } from '@/stores/discussion-store'
+import { useMissionStore } from '@/stores/mission-store'
+import { useWorkspaceStore } from '@/stores/workspace-store'
 
 const ACCEPT_INVITATION_ROUTE = /^\/accept-invitation(\/|$|\?)/
+
+function queryKeyMentionsWorkspace(key: readonly unknown[], wsId: string): boolean {
+    for (const part of key) {
+        if (part === wsId) return true
+        if (typeof part === 'string' && part.includes(wsId)) return true
+        if (Array.isArray(part) && queryKeyMentionsWorkspace(part, wsId)) return true
+        if (part && typeof part === 'object') {
+            if (Object.values(part as Record<string, unknown>).some((v) => v === wsId || (typeof v === 'string' && v.includes(wsId)))) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+export function resetNonQueryWorkspaceStores(): void {
+    cancelPendingChatSessionSave()
+    useDiscussionStore.getState().end()
+    const wsStore = useWorkspaceStore.getState()
+    wsStore.clearWidgets()
+    wsStore.clearContext()
+    const missionStore = useMissionStore.getState()
+    missionStore.setActivePlanningMissionId(null)
+    missionStore.setSelectedTaskId(null)
+    missionStore.clearTaskFeedback()
+}
 
 /**
  * PRD-37: Workspace Context
@@ -289,11 +319,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
                 console.warn('Workspace switch refused: backend returned a different workspace')
                 return false
             }
-            const workspaceChanged = data.id !== workspace?.id
+            const workspaceChanged = workspace !== null && data.id !== workspace.id
             // Persist localStorage and commit setWorkspace FIRST so React moves workspace-keyed
             // query observers from oldId to newId BEFORE resetting non-workspace-keyed queries.
-            rememberWorkspace(data.id, queryClient, previousId, { skipInvalidate: explicitSwitch })
-            if (explicitSwitch && workspaceChanged) {
+            rememberWorkspace(data.id, queryClient, previousId, { skipInvalidate: explicitSwitch || workspaceChanged })
+            if (workspaceChanged) {
+                resetNonQueryWorkspaceStores()
                 pendingSwitchResetRef.current = data.id
             }
             setWorkspace(workspaceFrom(data))
@@ -307,7 +338,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             }
             return false
         } finally {
-            if (seq === fetchSeqRef.current && (!explicitSwitch || workspace === null)) {
+            if (seq === fetchSeqRef.current) {
                 setIsLoading(false)
             }
         }
@@ -319,12 +350,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         pendingSwitchResetRef.current = null
         // React has committed workspace.id = nextId, so oldId-keyed observers are detached:
         // drop all unobserved old-workspace entries and reset only active queries not keyed on nextId.
-        void queryClient.cancelQueries({ predicate: (q) => !q.queryKey.includes(nextId) })
+        void queryClient.cancelQueries({ predicate: (q) => !queryKeyMentionsWorkspace(q.queryKey, nextId) })
         queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 })
         void queryClient.resetQueries({
-            predicate: (q) => q.getObserversCount() > 0 && !q.queryKey.includes(nextId),
+            predicate: (q) => q.getObserversCount() > 0 && !queryKeyMentionsWorkspace(q.queryKey, nextId),
         })
     }, [workspace?.id, queryClient])
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || isAcceptInvitationRoute) return
+        const onStorage = (e: StorageEvent) => {
+            if (e.key !== 'last_active_workspace' || !e.newValue || e.newValue === workspace?.id) return
+            void fetchWorkspace(e.newValue, { explicitSwitch: true })
+        }
+        window.addEventListener('storage', onStorage)
+        return () => window.removeEventListener('storage', onStorage)
+    }, [workspace?.id, isAcceptInvitationRoute])
 
     useEffect(() => {
         // Skip workspace fetch on the invitation acceptance route — that flow

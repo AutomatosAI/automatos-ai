@@ -176,8 +176,13 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
     triggerRef.current?.focus()
     if (next.id === activeId) return
     if (ctx?.switchWorkspace) {
-      const ok = await ctx.switchWorkspace(next.id)
-      if (ok === false) {
+      let ok = false
+      try {
+        ok = (await ctx.switchWorkspace(next.id)) !== false
+      } catch {
+        ok = false
+      }
+      if (!ok) {
         setSwitchError('Could not switch workspace.')
         setReloadTick((n) => n + 1)
       }
@@ -200,6 +205,7 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Switch workspace (${workspaceName})`}
+        title={switchError ?? workspaceName}
         data-testid="workspace-switcher-trigger"
         onClick={() => {
           setSwitchError(null)

@@ -104,6 +104,18 @@ export default function ChatPage() {
   const loadSeqRef = useRef(0)
   const coldStartRef = useRef(false)
   const deepLinkRef = useRef<string | null>(null)
+  const prevWorkspaceIdRef = useRef<string | undefined>(workspace?.id)
+
+  // Clear active conversation view and cold-start flag immediately on workspace switch
+  // so Workspace A's mounted <Chat> cannot send requests against Workspace B.
+  useEffect(() => {
+    if (prevWorkspaceIdRef.current && workspace?.id && prevWorkspaceIdRef.current !== workspace.id) {
+      loadSeqRef.current += 1
+      coldStartRef.current = false
+      setView(null)
+    }
+    prevWorkspaceIdRef.current = workspace?.id
+  }, [workspace?.id])
 
   // A deep link wins over the stored pointer, once per value. The param is then
   // dropped from the URL so New Chat + reload does not re-open it.

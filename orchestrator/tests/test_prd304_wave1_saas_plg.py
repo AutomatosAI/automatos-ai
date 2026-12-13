@@ -96,6 +96,13 @@ def test_list_my_workspaces_returns_only_callers_active_workspaces():
         assert by_id[str(ws_member)]["current"] is False
         assert str(ws_other) not in by_id
         assert str(ws_deleted) not in by_id
+        # Paired device tokens are bound to a single workspace and must NOT enumerate other workspaces.
+        from api import workspaces as workspaces_api
+        from core.auth.device import DEVICE_AUTH_TYPE
+
+        dev_ctx = RequestContext(workspace_id=ws_own, user=user, auth_type=DEVICE_AUTH_TYPE)
+        dev_res = workspaces_api.list_my_workspaces(ctx=dev_ctx, db=db)
+        assert [row["id"] for row in dev_res["workspaces"]] == [str(ws_own)]
     finally:
         db.rollback()
         for ws in (ws_own, ws_member, ws_deleted, ws_other):
@@ -148,6 +155,7 @@ def test_ensure_user_row_and_touch_last_seen_backfill_null_name():
 def test_trial_disposable_domain_velocity_and_pool_warning(monkeypatch, caplog):
     """Disposable domains (incl. subdomains) are blocked, placeholders ignored, and 75% logs once/day."""
     assert trial.is_disposable_email_domain("attacker@mailinator.com") is True
+    assert trial.is_disposable_email_domain("attacker@mailinator.com.") is True
     assert trial.is_disposable_email_domain("attacker@x.mailinator.com") is True
     assert trial.is_disposable_email_domain("founder@acme.io") is False
     # Placeholder email domains minted when Clerk omits an email claim are never treated as custom domains.
@@ -286,6 +294,10 @@ def test_turn_parts_emits_deduplicated_deliverable_cards():
         "kind": "image",
     }
     assert deliverable_card_part("platform_generate_document", bad_result) is None
+    assert deliverable_card_part(
+        "platform_generate_document",
+        {"success": True, "deliverable_id": "../escape", "title": "Bad"},
+    ) is None
 
     tracker = SimpleNamespace(
         outcomes=[

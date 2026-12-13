@@ -79,15 +79,18 @@ _TRIGGER_MODE_INTEGRATION_KEYS = {"telegram_trigger_mode", "slack_trigger_mode"}
 
 
 def _workspace_list_person(db: Session, ctx: RequestContext):
-    """Resolve the signed-in caller across Clerk, OIDC session, and paired-device lanes."""
+    """Resolve the signed-in caller across Clerk and OIDC session lanes.
+
+    Paired device tokens (``DEVICE_AUTH_TYPE``) are strictly bound to a single
+    workspace (``core/auth/device.py``) and must NOT enumerate other workspaces.
+    """
     from core.auth.device import DEVICE_AUTH_TYPE
     from core.auth.person import by_clerk_id, by_user_pk
-    from core.auth.principal import claimed_user_pk, resolve_user_pk
+    from core.auth.principal import claimed_user_pk
     from core.auth.session_lane import SESSION_AUTH_TYPE
 
     if ctx.auth_type == DEVICE_AUTH_TYPE:
-        user_pk = resolve_user_pk(db, ctx)
-        return by_user_pk(user_pk) if user_pk is not None else None
+        return None
     if ctx.auth_type == SESSION_AUTH_TYPE:
         user_pk = claimed_user_pk(ctx)
         return by_user_pk(user_pk) if user_pk is not None else None
@@ -122,16 +125,19 @@ def list_my_workspaces(
             ]
         }
 
-    # Anonymous / local single-user mode with no person row: return the active workspace only.
+    # Single-workspace lane (paired device token, API key, or anonymous/local mode): return active workspace only.
+    from core.auth.workspace_permission import resolve_workspace_role
+
     workspace = db.query(Workspace).get(ctx.workspace_id)
     if not workspace or workspace.deleted_at is not None or workspace.is_active is False:
         return {"workspaces": []}
+    role = "owner" if ctx.auth_type == "anonymous" else (resolve_workspace_role(db, ctx) or "viewer")
     return {
         "workspaces": [
             {
                 "id": str(workspace.id),
                 "name": workspace.name or "",
-                "role": "owner" if ctx.auth_type == "anonymous" else "viewer",
+                "role": role,
                 "is_personal": bool(getattr(workspace, "is_personal", False)),
                 "current": True,
             }

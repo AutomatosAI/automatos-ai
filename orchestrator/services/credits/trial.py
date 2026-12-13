@@ -89,10 +89,10 @@ PUBLIC_EMAIL_DOMAINS: frozenset[str] = frozenset({
 
 
 def email_domain(email: Optional[str]) -> Optional[str]:
-    """Return the lowercased email domain, or None for absent, invalid, or placeholder emails."""
+    """Return the lowercased email domain (stripped of trailing FQDN dots), or None."""
     if not isinstance(email, str) or "@" not in email:
         return None
-    domain = email.rsplit("@", 1)[1].strip().lower()
+    domain = email.rsplit("@", 1)[1].strip().rstrip(".").lower()
     if not domain or domain in _PLACEHOLDER_EMAIL_DOMAINS:
         return None
     return domain
@@ -133,7 +133,7 @@ def domain_trial_grants_today(db: Any, domain: str) -> int:
                     "JOIN users u ON cl.source_ref = u.id::text "
                     "WHERE cl.source_type = :src "
                     "  AND cl.created_at >= date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc' "
-                    "  AND BTRIM(LOWER(SPLIT_PART(u.email, '@', 2))) = :domain"
+                    "  AND BTRIM(LOWER(SPLIT_PART(u.email, '@', -1)), E' \\t\\r\\n.') = :domain"
                 ),
                 {"src": SOURCE_TRIAL_GRANT, "domain": domain.lower()},
             ).fetchone()
