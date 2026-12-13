@@ -5,9 +5,13 @@
  * - a card that reads a connected app, a day after the reply, waits for "Show the figures": one press, one read;
  * - a refusal is the server's sentence with no "Add to a dashboard"; a failed read offers to try again;
  * - someone who is not an owner or admin, or a workspace with dashboards off, reads the one-line notice, and nothing is
- *   asked of the server.
+ *   asked of the server;
+ * - a card that mounts again (another chat and back, the streamed reply swapped for the saved one) never repeats a
+ *   failed read without a press, nor reads fresh figures again; stale figures are read once in view, as the rule says,
+ *   except for a connected app's card past a day, which waits for a press.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { QueryClient } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ draftDashboard: vi.fn(), listDashboards: vi.fn(), getDashboard: vi.fn() }))
@@ -38,6 +42,9 @@ import {
   SHOW_THE_FIGURES,
   TRY_AGAIN,
 } from '@/lib/dashboards/labels-chat-card'
+import { dashboardKeys } from '@/hooks/use-dashboards'
+import { cardKeyOf } from '@/hooks/use-dashboard-card-figures'
+import { CARD_FIGURES_STALE_MS } from '@/lib/dashboards/card-reads'
 import type { TurnDashboardCard } from '@/types'
 
 import { DashboardTileCard } from '../dashboard-tile-card'
@@ -51,6 +58,16 @@ function renderCard(card: TurnDashboardCard = BOARD_CARD, repliedAt?: string) {
   const client = newClient()
   const view = render(<DashboardTileCard card={card} chatId="chat-1" repliedAt={repliedAt} />, { wrapper: wrapperOf(client) })
   return { ...view, client }
+}
+
+/** The card mounted on `client`: a card that mounts again (another chat and back) keeps the same query client. */
+function mountOn(client: QueryClient, card: TurnDashboardCard = BOARD_CARD, repliedAt?: string) {
+  return render(<DashboardTileCard card={card} chatId="chat-1" repliedAt={repliedAt} />, { wrapper: wrapperOf(client) })
+}
+
+/** The card's figures already cached on `client`, read `age` ago. */
+function cached(client: QueryClient, card: TurnDashboardCard, age: number) {
+  client.setQueryData(dashboardKeys.card('ws-1', cardKeyOf(card.document)), cardAnswer(card), { updatedAt: Date.now() - age })
 }
 
 beforeEach(() => {
@@ -154,6 +171,77 @@ describe('a read that does not draw', () => {
     fireEvent.click(await screen.findByRole('button', { name: TRY_AGAIN }))
     expect(await screen.findByTestId('card-figure')).toBeInTheDocument()
     expect(api.draftDashboard).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('a card that mounts again', () => {
+  it('never reads again after a failed read, in view or not, until Try again is pressed', async () => {
+    api.draftDashboard.mockRejectedValueOnce(refusal(503, 'The figures could not be read.'))
+    const client = newClient()
+    const first = mountOn(client)
+    scrollIntoView()
+    await screen.findByRole('button', { name: TRY_AGAIN })
+    expect(api.draftDashboard).toHaveBeenCalledTimes(1)
+
+    first.unmount()
+    forgetObservers()
+    mountOn(client)
+    scrollIntoView()
+    const tryAgain = await screen.findByRole('button', { name: TRY_AGAIN })
+    expect(api.draftDashboard).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(tryAgain)
+    expect(await screen.findByTestId('card-figure')).toHaveTextContent(String(CARD_FIGURE))
+    expect(api.draftDashboard).toHaveBeenCalledTimes(2)
+  })
+
+  it('a card that never read still reads on its first view after a remount', async () => {
+    const client = newClient()
+    mountOn(client).unmount()
+    forgetObservers()
+    mountOn(client)
+    expect(api.draftDashboard).not.toHaveBeenCalled()
+    scrollIntoView()
+    expect(await screen.findByTestId('card-figure')).toBeInTheDocument()
+    expect(api.draftDashboard).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not read again with fresh figures cached', async () => {
+    const client = newClient()
+    const first = mountOn(client)
+    scrollIntoView()
+    await screen.findByTestId('card-figure')
+    first.unmount()
+    forgetObservers()
+
+    mountOn(client)
+    expect(screen.getByTestId('card-figure')).toHaveTextContent(String(CARD_FIGURE))
+    scrollIntoView()
+    await waitFor(() => expect(screen.getByTestId('card-figure')).toBeInTheDocument())
+    expect(api.draftDashboard).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads stale figures once in view: a card of core reads, and a connected app’s within a day', async () => {
+    for (const [card, repliedAt] of [[BOARD_CARD, ago(30 * DAY)], [APP_CARD, ago(DAY - MINUTE)]] as const) {
+      api.draftDashboard.mockClear()
+      const client = newClient()
+      cached(client, card, CARD_FIGURES_STALE_MS + MINUTE)
+      const view = mountOn(client, card, repliedAt)
+      expect(api.draftDashboard).not.toHaveBeenCalled()
+      scrollIntoView()
+      await waitFor(() => expect(api.draftDashboard).toHaveBeenCalledTimes(1))
+      view.unmount()
+      forgetObservers()
+    }
+  })
+
+  it('a connected app’s card past a day waits for a press even with stale figures cached', () => {
+    const client = newClient()
+    cached(client, APP_CARD, CARD_FIGURES_STALE_MS + MINUTE)
+    mountOn(client, APP_CARD, ago(DAY + MINUTE))
+    scrollIntoView()
+    expect(screen.getByTestId('dashboard-tile-card')).toHaveAttribute('data-reads', 'on_press')
+    expect(api.draftDashboard).not.toHaveBeenCalled()
   })
 })
 

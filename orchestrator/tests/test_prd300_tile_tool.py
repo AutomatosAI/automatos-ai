@@ -12,7 +12,9 @@ draft's checks, tries the feed once and hands the card over. Pinned here:
   card ``{title, described_as, document}`` on ``frontend_data.dashboard_card`` after one trial of the feed; a partial
   trial is handed over with its sentence; a failed, not connected or unavailable one hands nothing over; a viewer,
   an editor and a call made for nobody are refused before anything is checked or tried; a failure is logged and a
-  plain sentence; switched off, it is refused;
+  plain sentence; switched off, it is refused; a card the reply's part would drop (too large for the chat) is
+  refused before the trial with a sentence the model can act on, and a card that fits is handed over exactly as the
+  part will save it;
 * the model reads what the tile is and the outline of its data, never the document, the card or a figure; the
   ``tool-data`` frame does not carry the card (it is a part of the reply);
 * the tool is registered with flat parameters but the feed, and wired into the lists the other dashboard tools are
@@ -290,6 +292,29 @@ def test_a_refused_trial_is_its_sentence(switched_on, owner, checks, monkeypatch
 def test_a_refused_value_is_its_sentence_and_nothing_is_checked_or_tried(switched_on, owner, checks, trial):
     assert _show(kind="pie") == {"success": False, "error": one_tile.BAD_KIND}
     assert checks == [] and trial.tried == []
+
+
+def test_a_card_too_large_for_the_chat_is_refused_before_the_trial(switched_on, owner, checks, trial):
+    params = _params()
+    params["feed"]["source"]["params"] = {"query": "x" * (17 * 1024)}   # a long parameter: the card passes 16 KiB
+
+    answer = _run(handlers.show_dashboard_tile_tool(MagicMock(), WORKSPACE, params))
+
+    assert answer == {"success": False, "error": dashboard_tile.TOO_LARGE_FOR_THE_CHAT}
+    assert len(checks) == 1 and trial.tried == []                       # checked as a draft, never tried
+    assert "platform_draft_dashboard" in dashboard_tile.TOO_LARGE_FOR_THE_CHAT
+
+
+def test_a_card_that_fits_is_handed_over_exactly_as_the_part_saves_it(switched_on, owner, checks, trial):
+    from consumers.chatbot.turn_parts import dashboard_card_part
+    from modules.tools.execution.dashboard_card import card_part
+
+    answer = _show()
+    card = answer["frontend_data"]["dashboard_card"]
+
+    assert card_part(card) == {"type": "dashboard_card@1", **card}
+    assert dashboard_card_part(TOOL, answer) == {"type": "dashboard_card@1", **card}
+    assert len(trial.tried) == 1
 
 
 @pytest.mark.parametrize("role", ["viewer", "editor", None])
