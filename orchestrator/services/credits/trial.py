@@ -125,6 +125,9 @@ def _owner_email(db: Any, owner_id: Any) -> Optional[str]:
 
 def domain_trial_grants_today(db: Any, domain: str) -> int:
     """Count today's UTC trial grants issued to owners sharing ``domain``."""
+    normalized = domain.strip().rstrip(".").lower()
+    if not normalized:
+        return 0
     try:
         with _savepoint(db):
             row = db.execute(
@@ -133,9 +136,10 @@ def domain_trial_grants_today(db: Any, domain: str) -> int:
                     "JOIN users u ON cl.source_ref = u.id::text "
                     "WHERE cl.source_type = :src "
                     "  AND cl.created_at >= date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc' "
+                    "  AND u.email LIKE '%@%' "
                     "  AND BTRIM(LOWER(SPLIT_PART(u.email, '@', -1)), E' \\t\\r\\n.') = :domain"
                 ),
-                {"src": SOURCE_TRIAL_GRANT, "domain": domain.lower()},
+                {"src": SOURCE_TRIAL_GRANT, "domain": normalized},
             ).fetchone()
         return max(0, int(row[0] or 0)) if row else 0
     except Exception:  # noqa: BLE001 — never fail-crash trial evaluation on stub DBs

@@ -365,7 +365,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         }
         window.addEventListener('storage', onStorage)
         return () => window.removeEventListener('storage', onStorage)
-    }, [workspace?.id, isAcceptInvitationRoute])
+    }, [workspace?.id, isAcceptInvitationRoute, isSignedIn])
 
     useEffect(() => {
         // Skip workspace fetch on the invitation acceptance route — that flow
@@ -386,8 +386,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const switchWorkspace = async (workspaceId: string): Promise<boolean> => {
         if (!workspaceId) return false
         if (workspaceId === workspace?.id) {
-            // Cancel any in-flight switch to another workspace if the user switches back.
+            // Cancel any in-flight switch/refresh to another workspace if the user switches back.
             fetchSeqRef.current += 1
+            setIsLoading(false)
             return true
         }
         return fetchWorkspace(workspaceId, { explicitSwitch: true })

@@ -11,6 +11,7 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, waitFor, act } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 
 // Each case dynamically imports a page (and its tree) after stubbing the
@@ -51,6 +52,7 @@ vi.mock('@/lib/api-client', () => ({
 }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => ({ workspace: null, refreshWorkspace: vi.fn(), isLoading: false }),
+  resetNonQueryWorkspaceStores: vi.fn(),
 }))
 vi.mock('@clerk/nextjs', () => ({
   useAuth: () => ({ isLoaded: true, isSignedIn: false }),
@@ -155,7 +157,12 @@ describe('/accept-invitation', () => {
 
   it('saas: renders the invitation flow exactly as today', async () => {
     const AcceptInvitationPage = await load('saas', 'invitation')
-    render(<AcceptInvitationPage />)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <AcceptInvitationPage />
+      </QueryClientProvider>,
+    )
 
     expect(screen.queryByTestId('saas-only-notice')).toBeNull()
     // No token in the URL ⇒ the flow's own error state.
