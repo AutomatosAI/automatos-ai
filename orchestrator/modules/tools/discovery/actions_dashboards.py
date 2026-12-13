@@ -351,7 +351,7 @@ def _register_change(registry: ActionRegistry) -> None:
     """The tool that makes a small change to a dashboard's tile on the server and hands the result over as a
     draft."""
     registry.register(ActionDefinition(
-        name=CHANGE_TOOL,
+        name="platform_change_dashboard",
         description=(
             "Make a small change to a dashboard that exists, for a workspace owner or admin: one tile's chart kind, "
             "width, label or colour for each bar, its place, or remove it. Name the dashboard and the tile (its id "
