@@ -288,6 +288,36 @@ class CacheService:
             logger.error(f"Failed to get cache stats: {e}")
             return {}
 
+    def clear_workspace(self, workspace_id: str, *, raise_on_error: bool = False) -> int:
+        """Delete all workspace-scoped cache keys (`cache:*:{workspace_id}:*`)."""
+        pattern = f"cache:*:{workspace_id}:*"
+        deleted = 0
+        try:
+            if hasattr(self.redis, "scan_iter"):
+                batch: List[Any] = []
+                for key in self.redis.scan_iter(match=pattern, count=500):
+                    batch.append(key)
+                    if len(batch) >= 500:
+                        self.redis.delete(*batch)
+                        deleted += len(batch)
+                        batch.clear()
+                if batch:
+                    self.redis.delete(*batch)
+                    deleted += len(batch)
+            else:
+                keys = self.redis.keys(pattern)
+                if keys:
+                    self.redis.delete(*keys)
+                    deleted = len(keys)
+            if deleted:
+                logger.info("Cleared %d cache key(s) for workspace %s", deleted, workspace_id)
+            return deleted
+        except Exception as e:  # noqa: BLE001 — Redis client errors logged or re-raised on request
+            logger.error("Failed to clear workspace cache for %s: %s", workspace_id, e)
+            if raise_on_error:
+                raise
+            return deleted
+
     def clear_namespace(self, namespace: str, workspace_id: Optional[str] = None) -> int:
         """Clear all keys in a namespace"""
         try:
@@ -332,6 +362,7 @@ class _NoOpRedis:
     def setex(self, *a, **kw): pass
     def mget(self, *a, **kw): return [None] * len(a[0]) if a else []
     def keys(self, *a, **kw): return []
+    def scan_iter(self, *a, **kw): return iter(())
     def delete(self, *a, **kw): pass
     def dbsize(self, *a, **kw): return 0
     def info(self, *a, **kw): return {}

@@ -22,7 +22,10 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id = Column(Integer, primary_key=True)
-    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    # Nullable + SET NULL so post-erasure governance receipts (e.g. ``gdpr:erasure``)
+    # persist after the workspace row itself has been hard-deleted; ``resource_id``
+    # and ``details["erased_workspace_id"]`` retain the erased workspace UUID.
+    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True)
     # Nullable (PRD-181 S1): a non-human actor (agent / system / scheduled) has
     # no user row. SET NULL on user deletion so a GDPR user-erasure never
     # orphans an audit row via a dangling FK (the row survives with actor
@@ -62,7 +65,7 @@ class AuditService:
 
     @staticmethod
     def _entry(
-        workspace_id: str,
+        workspace_id: Optional[str],
         user_id: Optional[int],
         action: str,
         *,
@@ -88,7 +91,7 @@ class AuditService:
             user_agent=user_agent,
         )
 
-    def add(self, workspace_id: str, user_id: Optional[int], action: str, **fields: Any) -> AuditLog:
+    def add(self, workspace_id: Optional[str], user_id: Optional[int], action: str, **fields: Any) -> AuditLog:
         """Add an audit row to the caller's transaction, without committing: the caller's commit writes
         it together with the change it records, and a failure to write it is the caller's to handle.
         ``fields`` are ``log``'s keyword arguments."""
@@ -98,7 +101,7 @@ class AuditService:
 
     def log(
         self,
-        workspace_id: str,
+        workspace_id: Optional[str],
         user_id: Optional[int],
         action: str,
         resource_type: Optional[str] = None,

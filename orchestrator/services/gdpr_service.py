@@ -10,8 +10,8 @@ cascade — it reaches every store, primary and derived:
     ``export_workspace`` (workspace_id payload filter, PRD-166 S1).
   - **durable memories** — ``UnifiedMemoryService.erase_workspace_memories``
     (one workspace-filter delete on the in-process Qdrant store, PRD-187 S1).
-  - **RAG document vectors** — S3-Vectors objects live under the
-    ``workspaces/{id}/`` prefix and are already wiped by the SQL purge's S3 step;
+  - **RAG document vectors** — S3 Vectors chunks are deleted via
+    ``S3VectorsBackend.delete_workspace_files`` during workspace purge;
     pgvector rows carry ``workspace_id`` and are caught by the SQL purge.
 
 Every export and every erasure is audited (governance action).
@@ -220,20 +220,31 @@ def _erase_durable_memory(workspace_id: UUID | str, subject_id: Optional[str] = 
 
 
 def _audit_gdpr(db: Any, workspace_id: UUID | str, action: str, **details: Any) -> None:
-    """Write a GDPR governance AuditLog row (S1 nullable-user path)."""
+    """Write a GDPR governance AuditLog row (S1 nullable-user path).
+
+    When ``workspace_row_deleted`` is truthy in ``details`` (post-erasure receipt),
+    ``audit_logs.workspace_id`` is stored as ``NULL`` so the FK to the now-deleted
+    ``workspaces`` row does not reject the receipt; ``resource_id`` and
+    ``details["erased_workspace_id"]`` retain the erased workspace UUID.
+    """
     try:
         from core.workspaces.audit import AuditService
 
         actor = details.get("requested_by")
+        ws_gone = bool(details.get("workspace_row_deleted"))
+        ws_col = None if ws_gone else (str(workspace_id) if workspace_id is not None else None)
+        payload = {**details, "actor": actor}
+        if ws_gone and workspace_id is not None:
+            payload.setdefault("erased_workspace_id", str(workspace_id))
         AuditService(db).log(
-            workspace_id=str(workspace_id) if workspace_id is not None else None,
+            workspace_id=ws_col,
             user_id=None,
             actor_type="system",
             action=action,
             resource_type="workspace",
             resource_id=str(workspace_id),
             resource_name=details.get("subject_id"),
-            details={**details, "actor": actor},
+            details=payload,
         )
     except Exception:
         logger.warning("[gdpr] audit failed for %s", action, exc_info=True)
@@ -332,6 +343,7 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
         db, workspace_id, "gdpr:erasure",
         requested_by=requested_by,
         scope="workspace",
+        workspace_row_deleted=bool(sql_result.get("workspace_row_deleted")),
         field_memory_deleted=field_deleted or 0,
         durable_memory_deleted=durable_deleted or 0,
         sql_rows=sql_result.get("rows_deleted"),
@@ -365,12 +377,24 @@ def _purge_unless_memories_remain(workspace_id: UUID | str, field_deleted: Any, 
 
 def _failed_steps(steps: Mapping[str, Any], sql_result: Mapping[str, Any]) -> List[str]:
     """The erasure steps that did not do their job (#1442): a step ``_safe`` caught raising
-    (None), an SQL purge that left the workspace row, and S3 objects left behind."""
+    (None), an SQL purge that left the workspace row or errored on any table (``-1`` sentinel
+    or ``failed_tables``), and S3 / S3 Vectors / local-file / cache errors."""
     failed = [name for name, outcome in steps.items() if outcome is None]
-    if not sql_result.get("workspace_row_deleted"):
+    rows_deleted = sql_result.get("rows_deleted") or {}
+    has_sql_table_errors = (
+        any(isinstance(v, int) and v < 0 for v in rows_deleted.values())
+        or bool(sql_result.get("failed_tables"))
+    )
+    if not sql_result.get("workspace_row_deleted") or has_sql_table_errors:
         failed.append("sql")
     if sql_result.get("s3_errors"):
         failed.append("s3")
+    if sql_result.get("s3_vectors_errors"):
+        failed.append("s3_vectors")
+    if sql_result.get("local_file_errors"):
+        failed.append("local_files")
+    if sql_result.get("cache_errors"):
+        failed.append("cache")
     return failed
 
 

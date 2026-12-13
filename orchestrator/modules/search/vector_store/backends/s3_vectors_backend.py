@@ -438,6 +438,43 @@ class S3VectorsBackend:
 
         return deleted
 
+    def delete_workspace_files(self, external_file_ids: List[str]) -> tuple[int, int]:
+        """Paginated, error-reporting vector deletion for workspace purge.
+
+        Returns ``(deleted_count, error_count)`` without silently dropping errors.
+        """
+        self._ensure_setup()
+        deleted = 0
+        errors = 0
+        for external_file_id in external_file_ids:
+            next_token: Optional[str] = None
+            try:
+                while True:
+                    params: Dict[str, Any] = {
+                        "vectorBucketName": self.bucket_name,
+                        "indexName": self.index_name,
+                        "keyPrefix": f"doc_{external_file_id}_chunk_",
+                    }
+                    if next_token:
+                        params["nextToken"] = next_token
+                    response = self.client.list_vectors(**params)
+                    keys_to_delete = [v["key"] for v in response.get("vectors", []) if v.get("key")]
+                    for i in range(0, len(keys_to_delete), 500):
+                        batch = keys_to_delete[i : i + 500]
+                        self.client.delete_vectors(
+                            vectorBucketName=self.bucket_name,
+                            indexName=self.index_name,
+                            keys=batch,
+                        )
+                        deleted += len(batch)
+                    next_token = response.get("nextToken")
+                    if not next_token:
+                        break
+            except Exception as exc:  # noqa: BLE001 — count any S3 Vectors failure without swallowing
+                logger.error("S3 Vectors purge failed for file %s: %s", external_file_id, exc)
+                errors += 1
+        return deleted, errors
+
     def delete_for_files(self, external_file_ids: List[str]) -> int:
         """
         Delete vectors for the given cloud documents, file by file.
