@@ -33,7 +33,9 @@ from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.key_resolver import ResolvedKey
 from core.llm.manager import LLMManager
 from modules.agents.factory.agent_factory import AgentFactory, AgentLifecycle, AgentMetadata, AgentRuntime
+from services.module_host.visible import SERVER_KEY_LANE
 from services.page_context import sanitize_page_context
+from tests.test_p2w2_workspace_permission_gate import _ctx as gate_ctx
 
 WS = uuid.uuid4()
 AUTO = 337
@@ -54,11 +56,16 @@ LOGGER = "consumers.chatbot.spoken_model"
 
 
 class _DB:
+    """Answers ``db.query(Workspace).get(id)``; a membership read (``execute``) fails the test."""
+
     def __init__(self, settings):
         self.workspace = NS(id=WS, settings=settings)
 
     def query(self, _model):
         return NS(get=lambda ident: self.workspace if ident == WS else None)
+
+    def execute(self, *args, **kwargs):
+        raise AssertionError("this lane must not read a membership")
 
 
 def _ctx():
@@ -111,6 +118,40 @@ def test_with_dashboards_switched_off_there_is_no_dashboards_page_to_send_from(r
     monkeypatch.setattr(config, "DASHBOARDS_ENABLED", False)
 
     assert _named(ON_DASHBOARDS) is None
+
+
+# Who may move a turn, by the real gate (``workspace_permission_granted``), with the contexts its own tests build
+# (tests/test_p2w2_workspace_permission_gate.py): a key is never a person who may change dashboards.
+_SERVICE = NS(id="sdk:1", email=None, role="service", system_role="service", clerk_user_id=None)
+_NOBODY = NS(id=None, email=None, role="user", system_role="user", clerk_user_id=None)
+KEYS = {
+    "server key (sdk_key)": gate_ctx(auth_type=SERVER_KEY_LANE, user=_SERVICE, workspace_id=WS),
+    "api_key": gate_ctx(auth_type="api_key", clerk_user_id=None, workspace_id=WS),
+    "api_key, admin system role": gate_ctx(auth_type="api_key", system_role="admin", clerk_user_id=None, workspace_id=WS),
+}
+MAY_CHANGE = {
+    "super admin": gate_ctx(system_role="super_admin", clerk_user_id="clerk_su", workspace_id=WS),
+    "local edition's anonymous owner": gate_ctx(auth_type="anonymous", user=_NOBODY, workspace_id=WS),
+}
+
+
+@pytest.fixture
+def switched_on(monkeypatch):
+    monkeypatch.setattr(config, "DASHBOARDS_ENABLED", True)
+
+
+def _named_for(ctx):
+    return turn_model.dashboards_turn_model(_DB(STORED), ctx, NS(agentId=None), ON_DASHBOARDS)
+
+
+@pytest.mark.parametrize("ctx", list(KEYS.values()), ids=list(KEYS))
+def test_a_key_stays_on_autos_model(switched_on, ctx):
+    assert _named_for(ctx) is None
+
+
+@pytest.mark.parametrize("ctx", list(MAY_CHANGE.values()), ids=list(MAY_CHANGE))
+def test_a_super_admin_and_the_local_editions_anonymous_owner_get_the_model(switched_on, ctx):
+    assert _named_for(ctx) == DASHBOARDS
 
 
 def test_the_page_key_is_the_manifests():

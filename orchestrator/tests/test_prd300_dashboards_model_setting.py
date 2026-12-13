@@ -114,6 +114,16 @@ def test_the_read_gives_a_stored_model_and_marks_its_pair_stored(api):
     assert PATHS <= set(body["stored"]) and body["defaults"]["dashboards_model"] is None
 
 
+@pytest.mark.parametrize("hand_edited", ["claude-opus-5-5", {"provider": "anthropic"}, {**STRONGER, "extra": 1}])
+def test_a_stored_value_that_is_not_a_pair_reads_as_same_as_auto(api, hand_edited):
+    db = _FakeDB({"orchestrator": {setting.DASHBOARDS_MODEL: hand_edited}})
+
+    body = api.client(db).get(ROUTE).json()
+
+    assert body["dashboards_model"] is None and not PATHS & set(body["stored"])
+    assert setting.turn_model_of(db.workspace.settings) is None             # the turn agrees
+
+
 # ── the save ─────────────────────────────────────────────────────────────────
 
 def test_an_owner_saves_a_model_held_to_autos_seat(api):
