@@ -488,14 +488,44 @@ def _purge_external_stores(db: Session, workspace_id: UUID, result: "PurgeResult
     )
 
 
+_PURGE_LOCK_NS = 0x50555247  # "PURG" — 2-arg advisory lock namespace
+
+
+def _lock_workspace_for_purge(db: Session, workspace_id: UUID) -> Any:
+    """Serialize concurrent purges and re-lock the workspace row ``FOR UPDATE``."""
+    try:
+        with db.begin_nested():
+            db.execute(
+                text("SELECT pg_advisory_xact_lock(:ns, hashtext(:wid))"),
+                {"ns": _PURGE_LOCK_NS, "wid": str(workspace_id)},
+            )
+    except Exception:  # noqa: BLE001 — lightweight test sessions may not support advisory locks
+        pass
+    return db.execute(
+        text("SELECT id, owner_id, deleted_at FROM workspaces WHERE id = CAST(:id AS uuid) FOR UPDATE"),
+        {"id": str(workspace_id)},
+    ).fetchone()
+
+
 def _purge_sql_and_commit(
     db: Session,
     workspace_id: UUID,
-    owner_id: Optional[int],
-    owner_leaves: bool,
     result: "PurgeResult",
-) -> bool:
-    """Delete scoped rows, workspace row, service users, and leaving owner; hold on ``-1``."""
+) -> tuple[bool, Optional[str]]:
+    """Lock workspace, re-verify soft-delete, delete scoped rows + workspace + leaving owner, commit."""
+    ws = _lock_workspace_for_purge(db, workspace_id)
+    if not ws:
+        db.rollback()
+        result.skipped_reason = WORKSPACE_NOT_FOUND
+        return False, None
+    if ws.deleted_at is None:
+        db.rollback()
+        result.skipped_reason = NOT_SOFT_DELETED
+        logger.error("Purge aborted — workspace %s was restored before SQL commit", workspace_id)
+        return False, None
+
+    owner_leaves = _owner_has_nothing_left(db, ws.owner_id, workspace_id)
+    clerk_uid = _resolve_owner_clerk_id(db, ws.owner_id) if owner_leaves else None
     service_users = _key_service_users(db, workspace_id)
     result.rows_deleted = _delete_rows(db, workspace_id)
     failed_tables = sorted(
@@ -510,15 +540,22 @@ def _purge_sql_and_commit(
             "Purge of %s held: %d SQL table(s) failed (%s); rerun it to finish",
             workspace_id, len(failed_tables), ", ".join(failed_tables),
         )
-        return False
+        return False, None
 
-    wd = db.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": str(workspace_id)})
+    wd = db.execute(
+        text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid) AND deleted_at IS NOT NULL"),
+        {"id": str(workspace_id)},
+    )
+    if not wd.rowcount:
+        db.rollback()
+        result.skipped_reason = WORKSPACE_NOT_FOUND
+        return False, None
     _delete_key_service_users(db, service_users, result)
-    if owner_leaves and owner_id is not None:
-        _delete_person(db, owner_id, result)
+    if owner_leaves and ws.owner_id is not None:
+        _delete_person(db, ws.owner_id, result)
     db.commit()
-    result.workspace_row_deleted = bool(wd.rowcount)
-    return True
+    result.workspace_row_deleted = True
+    return True, clerk_uid
 
 
 def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
@@ -527,13 +564,14 @@ def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
     Runs irreversible Clerk sign-in deletion only AFTER ``db.commit()`` so a held
     SQL failure leaves the owner able to authenticate and retry erasure.
     """
+    workspace_id = UUID(str(workspace_id))
     result = PurgeResult(workspace_id=str(workspace_id))
     db: Session = SessionLocal()
     clerk_uid: Optional[str] = None
     committed = False
     try:
         ws = db.execute(
-            text("SELECT id, owner_id, deleted_at FROM workspaces WHERE id = :id"),
+            text("SELECT id, owner_id, deleted_at FROM workspaces WHERE id = CAST(:id AS uuid)"),
             {"id": str(workspace_id)},
         ).fetchone()
         if not ws:
@@ -544,12 +582,12 @@ def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
             result.skipped_reason = NOT_SOFT_DELETED
             logger.error("Purge refused — workspace %s is not soft-deleted", workspace_id)
             return result
-
-        owner_leaves = _owner_has_nothing_left(db, ws.owner_id, workspace_id)
-        clerk_uid = _resolve_owner_clerk_id(db, ws.owner_id) if owner_leaves else None
+        # Release the read transaction before slow external I/O (S3/Qdrant/disk).
+        db.rollback()
         if not _purge_external_stores(db, workspace_id, result):
             return result
-        committed = _purge_sql_and_commit(db, workspace_id, ws.owner_id, owner_leaves, result)
+        db.rollback()
+        committed, clerk_uid = _purge_sql_and_commit(db, workspace_id, result)
         if not committed:
             return result
     except Exception as exc:  # noqa: BLE001
@@ -571,8 +609,9 @@ def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
             result.clerk_user_deleted = False
     _invalidate_workspace_caches(workspace_id, result)
     logger.warning(
-        "Workspace purged: id=%s clerk_user=%s s3_deleted=%d local_deleted=%d rows=%s",
-        workspace_id, clerk_uid, result.s3_objects_deleted, result.local_files_deleted, result.rows_deleted,
+        "Workspace purged: id=%s clerk_user=%s clerk_deleted=%s s3_deleted=%d local_deleted=%d rows=%s",
+        workspace_id, clerk_uid, result.clerk_user_deleted, result.s3_objects_deleted,
+        result.local_files_deleted, result.rows_deleted,
     )
     return result
 

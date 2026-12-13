@@ -361,6 +361,8 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
         requested_by=requested_by,
         scope="workspace",
         workspace_row_deleted=bool(sql_result.get("workspace_row_deleted")),
+        clerk_user_delete_attempted=bool(sql_result.get("clerk_user_id")),
+        clerk_user_deleted=bool(sql_result.get("clerk_user_deleted")),
         field_memory_deleted=field_deleted or 0,
         durable_memory_deleted=durable_deleted or 0,
         sql_rows=sql_result.get("rows_deleted"),

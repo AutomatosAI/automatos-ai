@@ -402,40 +402,9 @@ class S3VectorsBackend:
             raise  # Re-raise to propagate error to caller
 
     def delete_documents(self, external_file_id: str) -> int:
-        """
-        Delete all vectors for a given cloud document.
-
-        Uses the key prefix pattern: doc_{external_file_id}_chunk_*
-
-        Returns number of vectors deleted.
-        """
+        """Delete all vectors for a given document without unsupported ``keyPrefix``."""
         self._ensure_setup()
-
-        deleted = 0
-        try:
-            # List vectors with prefix to find all chunks
-            response = self.client.list_vectors(
-                vectorBucketName=self.bucket_name,
-                indexName=self.index_name,
-                keyPrefix=f"doc_{external_file_id}_chunk_",
-            )
-
-            keys_to_delete = [v["key"] for v in response.get("vectors", [])]
-
-            if keys_to_delete:
-                self.client.delete_vectors(
-                    vectorBucketName=self.bucket_name,
-                    indexName=self.index_name,
-                    keys=keys_to_delete,
-                )
-                deleted = len(keys_to_delete)
-                logger.info(
-                    f"Deleted {deleted} vectors for file {external_file_id}"
-                )
-
-        except ClientError as e:
-            logger.error(f"S3 Vectors delete failed for {external_file_id}: {e}")
-
+        deleted, _errors = self.delete_workspace_files([str(external_file_id)])
         return deleted
 
     def delete_keys(self, keys: List[str]) -> tuple[int, int]:

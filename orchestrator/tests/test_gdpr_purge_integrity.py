@@ -373,11 +373,21 @@ def test_local_workspace_and_upload_staging_purged_without_affecting_siblings(mo
             text_sql = str(sql)
             if "information_schema.tables" in text_sql:
                 return NS(fetchall=lambda: [("documents",)])
+            if "workspace_id::text <> :wid" in text_sql:
+                shared = (params or {}).get("p") == str(sibling_upload)
+                return NS(fetchone=lambda: (1,) if shared else None)
             return NS(
                 fetchall=lambda: [
                     (
                         str(uploaded_main),
-                        {"versions": [{"file_path": str(uploaded_v1)}, {"file_path": str(outside_file)}]},
+                        {
+                            "versions": [
+                                {"file_path": str(uploaded_v1)},
+                                {"file_path": str(outside_file)},
+                                {"file_path": str(dir_b / "b1.pdf")},
+                                {"file_path": str(sibling_upload)},
+                            ]
+                        },
                     ),
                 ]
             )
@@ -397,6 +407,15 @@ def test_local_workspace_and_upload_staging_purged_without_affecting_siblings(mo
     assert outside_file.exists()
     assert (dir_b / "b1.pdf").exists()
     assert (upload_root / f"import_{ws_b}_1_keep.pdf").exists()
+
+    # Symlink escape proof: a workspace dir symlinked to a sibling workspace unlinks only the symlink.
+    ws_sym = uuid4()
+    sym_dir = docs_root / str(ws_sym)
+    sym_dir.symlink_to(docs_root / str(ws_b))
+    sym_res = workspace_purge.PurgeResult(workspace_id=str(ws_sym))
+    assert workspace_purge._purge_workspace_local_files(ws_sym, sym_res) is True
+    assert not sym_dir.is_symlink()
+    assert (dir_b / "b1.pdf").exists()
 
 
 def test_cache_service_clear_workspace_and_graph_invalidation(monkeypatch):
@@ -429,6 +448,9 @@ def test_cache_service_clear_workspace_and_graph_invalidation(monkeypatch):
     assert result.cache_errors == 0
     assert fake_redis.keys_set == {f"cache:search:{ws_b}:k1", "cache:embedding:default:abc"}
     assert invalidated_graphs == [str(ws_a)]
+    # Glob metacharacters must be refused and leave all remaining keys untouched.
+    assert cache_svc.clear_workspace("*") == 0
+    assert fake_redis.keys_set == {f"cache:search:{ws_b}:k1", "cache:embedding:default:abc"}
 
 
 def test_s3_vectors_paginated_purge_skips_setup_and_handles_missing_index():
@@ -541,16 +563,21 @@ def test_post_commit_clerk_failure_or_running_loop_never_flips_committed_purge(m
     ws_id = uuid4()
 
     class _CommitOkSession:
+        def __init__(self):
+            self.committed = False
+
         def execute(self, sql, params=None):
             if "SELECT id, owner_id, deleted_at FROM workspaces" in str(sql):
                 return NS(fetchone=lambda: NS(id=ws_id, owner_id=42, deleted_at="2026-12-13"))
             return NS(rowcount=1)
 
         def commit(self):
+            self.committed = True
             return None
 
         def rollback(self):
-            raise AssertionError("rollback must not run after commit")
+            if self.committed:
+                raise AssertionError("rollback must not run after commit")
 
         def close(self):
             return None

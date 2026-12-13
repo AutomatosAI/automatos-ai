@@ -266,13 +266,15 @@ def _purge_upload_staging(workspace_id: UUID) -> tuple[int, int]:
         try:
             if candidate.is_symlink():
                 if candidate.parent == base:
-                    candidate.unlink()
+                    candidate.unlink(missing_ok=True)
                     deleted += 1
                 continue
             resolved = candidate.resolve()
             if resolved.parent == base and resolved.is_file():
-                resolved.unlink()
+                resolved.unlink(missing_ok=True)
                 deleted += 1
+        except FileNotFoundError:
+            continue
         except OSError:
             logger.exception("Failed to remove staged upload %s for ws=%s", candidate, workspace_id)
             errors += 1
@@ -298,39 +300,55 @@ def _workspace_document_file_paths(db: Session | None, workspace_id: UUID) -> li
     return list(dict.fromkeys(paths))
 
 
-def _is_under_root(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-        return True
-    except ValueError:
+def _referenced_by_other_workspace(db: Session | None, workspace_id: UUID, raw_path: str) -> bool:
+    """True when any other workspace's ``documents`` row references ``raw_path``."""
+    if db is None:
         return False
+    row = db.execute(
+        text(
+            "SELECT 1 FROM documents "
+            "WHERE workspace_id::text <> :wid "
+            "  AND (file_path = :p OR CAST(doc_metadata AS TEXT) LIKE :pat) "
+            "LIMIT 1"
+        ),
+        {"wid": str(workspace_id), "p": raw_path, "pat": f"%{raw_path}%"},
+    ).fetchone()
+    return row is not None
 
 
 def _purge_document_uploaded_files(db: Session | None, workspace_id: UUID) -> tuple[int, int]:
-    """Delete ``documents.file_path`` and versioned uploads confined under upload/storage roots."""
-    allowed_roots = [
-        Path(str(raw)).resolve()
-        for raw in (getattr(config, "DOCUMENT_UPLOAD_DIR", None), getattr(config, "DOCUMENT_STORAGE_DIR", None))
-        if raw and str(raw).strip()
-    ]
-    if not allowed_roots:
+    """Delete ``documents.file_path`` and versioned uploads strictly inside ``DOCUMENT_UPLOAD_DIR``.
+
+    Refuses paths outside ``DOCUMENT_UPLOAD_DIR``, refuses ``import_<other_ws>_*``
+    files, and skips any path still referenced by another workspace's ``documents`` row.
+    """
+    raw_upload_dir = getattr(config, "DOCUMENT_UPLOAD_DIR", None)
+    if not (raw_upload_dir and str(raw_upload_dir).strip()):
         return 0, 0
+    upload_root = Path(str(raw_upload_dir)).resolve()
+    own_import_prefix = f"import_{workspace_id}_"
     deleted = 0
     errors = 0
     for raw_path in _workspace_document_file_paths(db, workspace_id):
         candidate = Path(raw_path)
+        name = candidate.name
+        if name.startswith("import_") and not name.startswith(own_import_prefix):
+            continue
+        if _referenced_by_other_workspace(db, workspace_id, raw_path):
+            logger.warning("Skipping upload purge for shared path %s on ws=%s", raw_path, workspace_id)
+            continue
         try:
             if candidate.is_symlink():
-                if any(_is_under_root(candidate.parent.resolve(), root) for root in allowed_roots):
-                    candidate.unlink()
+                if candidate.parent.resolve() == upload_root:
+                    candidate.unlink(missing_ok=True)
                     deleted += 1
                 continue
             resolved = candidate.resolve()
-            if not any(_is_under_root(resolved, root) for root in allowed_roots):
-                continue
-            if resolved.is_file():
-                resolved.unlink()
+            if resolved.parent == upload_root and resolved.is_file():
+                resolved.unlink(missing_ok=True)
                 deleted += 1
+        except FileNotFoundError:
+            continue
         except OSError:
             logger.exception("Failed to remove uploaded document %s for ws=%s", raw_path, workspace_id)
             errors += 1
@@ -339,21 +357,34 @@ def _purge_document_uploaded_files(db: Session | None, workspace_id: UUID) -> tu
 
 def purge_workspace_local_files(workspace_id: UUID, result: Any, *, db: Session | None = None) -> bool:
     """Delete local workspace files under ``DOCUMENT_STORAGE_DIR/<workspace_id>``, uploads, and staging."""
+    workspace_id = UUID(str(workspace_id))
     raw_root = getattr(config, "DOCUMENT_STORAGE_DIR", None) or ""
     if str(raw_root).strip():
         root = Path(str(raw_root)).resolve()
-        target = (root / str(workspace_id)).resolve()
-        if target.parent != root:
-            logger.error("Refusing to purge local path outside storage root for ws=%s", workspace_id)
-            result.local_file_errors += 1
-            result.skipped_reason = LOCAL_DELETE_FAILED
-            return False
-        if target.exists():
+        raw_target = root / str(workspace_id)
+        if raw_target.is_symlink():
             try:
-                file_count = sum(1 for p in target.rglob("*") if p.is_file() or p.is_symlink())
-                shutil.rmtree(target)
+                raw_target.unlink(missing_ok=True)
+                result.local_files_deleted += 1
+            except OSError:
+                logger.exception("Local storage symlink purge failed for ws=%s", workspace_id)
+                result.local_file_errors += 1
+                result.skipped_reason = LOCAL_DELETE_FAILED
+                return False
+        elif raw_target.exists():
+            resolved = raw_target.resolve()
+            if resolved != raw_target or resolved.parent != root:
+                logger.error("Refusing to purge local path outside storage root for ws=%s", workspace_id)
+                result.local_file_errors += 1
+                result.skipped_reason = LOCAL_DELETE_FAILED
+                return False
+            try:
+                file_count = sum(1 for p in raw_target.rglob("*") if p.is_file() or p.is_symlink())
+                shutil.rmtree(raw_target)
                 result.local_files_deleted += file_count
                 logger.info("Local storage purge for ws=%s: deleted %d file(s)", workspace_id, file_count)
+            except FileNotFoundError:
+                pass
             except OSError:
                 logger.exception("Local storage purge failed for ws=%s", workspace_id)
                 result.local_file_errors += 1

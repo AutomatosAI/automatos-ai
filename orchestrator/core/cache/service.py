@@ -288,35 +288,45 @@ class CacheService:
             logger.error(f"Failed to get cache stats: {e}")
             return {}
 
+    @staticmethod
+    def _workspace_key_owned(raw_key: Any, ws: str) -> bool:
+        key_str = raw_key.decode("utf-8", errors="ignore") if isinstance(raw_key, bytes) else str(raw_key)
+        parts = key_str.split(":", 3)
+        return len(parts) >= 4 and parts[0] == "cache" and parts[2] == ws
+
+    def _delete_matching_workspace_keys(self, pattern: str, ws: str) -> int:
+        deleted = 0
+        if not hasattr(self.redis, "scan_iter"):
+            keys = [k for k in self.redis.keys(pattern) if self._workspace_key_owned(k, ws)]
+            return int(self.redis.delete(*keys) or 0) if keys else 0
+        batch: List[Any] = []
+        for key in self.redis.scan_iter(match=pattern, count=500):
+            if not self._workspace_key_owned(key, ws):
+                continue
+            batch.append(key)
+            if len(batch) >= 500:
+                deleted += int(self.redis.delete(*batch) or 0)
+                batch.clear()
+        if batch:
+            deleted += int(self.redis.delete(*batch) or 0)
+        return deleted
+
     def clear_workspace(self, workspace_id: str, *, raise_on_error: bool = False) -> int:
         """Delete all workspace-scoped cache keys (`cache:*:{workspace_id}:*`)."""
-        pattern = f"cache:*:{workspace_id}:*"
-        deleted = 0
+        ws = str(workspace_id or "").strip()
+        if not ws or any(ch in ws for ch in "*?[]\\:"):
+            logger.warning("Refusing clear_workspace for invalid workspace_id=%r", workspace_id)
+            return 0
         try:
-            if hasattr(self.redis, "scan_iter"):
-                batch: List[Any] = []
-                for key in self.redis.scan_iter(match=pattern, count=500):
-                    batch.append(key)
-                    if len(batch) >= 500:
-                        self.redis.delete(*batch)
-                        deleted += len(batch)
-                        batch.clear()
-                if batch:
-                    self.redis.delete(*batch)
-                    deleted += len(batch)
-            else:
-                keys = self.redis.keys(pattern)
-                if keys:
-                    self.redis.delete(*keys)
-                    deleted = len(keys)
+            deleted = self._delete_matching_workspace_keys(f"cache:*:{ws}:*", ws)
             if deleted:
-                logger.info("Cleared %d cache key(s) for workspace %s", deleted, workspace_id)
+                logger.info("Cleared %d cache key(s) for workspace %s", deleted, ws)
             return deleted
         except Exception as e:  # noqa: BLE001 — Redis client errors logged or re-raised on request
-            logger.error("Failed to clear workspace cache for %s: %s", workspace_id, e)
+            logger.error("Failed to clear workspace cache for %s: %s", ws, e)
             if raise_on_error:
                 raise
-            return deleted
+            return 0
 
     def clear_namespace(self, namespace: str, workspace_id: Optional[str] = None) -> int:
         """Clear all keys in a namespace"""
