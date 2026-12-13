@@ -1,0 +1,46 @@
+# =============================================================================
+# EXP-013 (IDEA-024) spike: Lightweight 3-container Personal local profile
+# =============================================================================
+#   docker compose -f docker-compose.yml -f docker-compose.lite.yml up -d
+#
+# Runs only 3 containers (postgres + backend + frontend) by placing redis,
+# minio, minio-volume-owner, qdrant, and workspace-worker behind optional
+# profiles, running backend with 1 worker (WEB_CONCURRENCY=1), and enabling
+# MCP-In (MCP_SERVER_ENABLED=true) out of the box for Claude Code / CLI use.
+#
+# Measured on blank Postgres + 1-worker API (Dec 2026): ~603 MiB combined RAM
+# (postgres ~152 MiB + API ~451 MiB; + frontend ~150 MiB ≈ 750 MiB total).
+# =============================================================================
+services:
+  redis:
+    profiles: ["full"]
+
+  minio-volume-owner:
+    profiles: ["full"]
+
+  minio:
+    profiles: ["full"]
+
+  qdrant:
+    profiles: ["full"]
+
+  workspace-worker:
+    profiles: ["workspace"]
+
+  backend:
+    depends_on: !reset
+      postgres:
+        condition: service_healthy
+    environment:
+      WEB_CONCURRENCY: "1"
+      REDIS_URL: ""
+      REDIS_HOST: ""
+      QDRANT_URL: ""
+      MINIO_ENDPOINT: ""
+      S3_ENDPOINT_URL: ""
+      MCP_SERVER_ENABLED: "true"
+    volumes:
+      - type: volume
+        source: workspaces_data
+        target: /workspaces
+        read_only: false
