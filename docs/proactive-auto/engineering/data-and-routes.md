@@ -157,6 +157,7 @@ client that doesn't know a part type drops it and shows the text.
 | `calibration@1` | A calibration (origin `calibration`) | The `Calibration@1` |
 | `reply_chips@1` | A chat turn that offered chips (`consumers/chatbot/turn_parts.py`) | `{replies}` |
 | `follow_up@1` | A chat turn that scheduled a follow-up | `{follow_up_id, at}` |
+| `dashboard_card@1` | A chat turn whose `platform_show_dashboard_tile` succeeded (PRD-300, 13 Dec 2026); at most one, the last, after the turn's other parts | `{title, described_as, document}`: a one-tile dashboard document, layout and feed definition only, never a figure; at most 16 KiB. The web chat reads its figures through `POST /api/dashboards/draft`; Automatos Go draws no dashboard yet, so it drops the part and shows the text |
 
 `services/chat_parts.py` `STRUCTURED_PART_TYPES` is the list a background post may carry: `brief@1`, `suggestion@1`,
 `calibration@1`.
