@@ -24,7 +24,7 @@ from services.harness_mode import harness_settings_view, merge_harness_update, v
 from services.auto_settings_values import (
     NO_RESET, ROUTE_PATHS, ResetRequest, install_default_llm, read_facts, reset_auto_row, reset_paths, reset_settings,
 )
-from services.dashboards_model_setting import DASHBOARDS_MODEL, with_dashboards_model
+from services.dashboards_model_setting import DASHBOARDS_MODEL, stored_pair, with_dashboards_model
 from services.harness_last_review import WEEKLY_REVIEW, weekly_review_or_none
 from services.memory_stats_view import memory_stats_breakdown, recent_memories
 from services.heartbeats.orchestrator_schedule import apply_saved_heartbeat
@@ -616,7 +616,8 @@ _ORCHESTRATOR_DEFAULTS = {
         "timezone": "UTC",
         "checklist": "- Check agent health status\n- Review pending webhook failures\n- Summarize today's activity",
     },
-    "harness": harness_settings_view(None),  # PRD-263 US-016: the one schedule and mode with nothing stored
+    # PRD-263 US-016: the one schedule and the mode a workspace with nothing stored reads.
+    "harness": harness_settings_view(None),
 }
 
 # Each top-level orchestrator field a save validates, and its vocabulary.
@@ -810,6 +811,7 @@ def save_orchestrator_settings(
         raise HTTPException(status_code=404, detail="Workspace not found")
     _validate_orchestrator_payload(payload)
     validate_saved_models(db, ctx.workspace_id, payload)  # Auto's model, and the model for dashboards (PRD-300)
+
     # Merge into workspace settings
     settings = dict(workspace.settings or {})
     settings["orchestrator"] = _merge_orchestrator(settings.get("orchestrator", {}), payload)
@@ -852,13 +854,16 @@ def save_orchestrator_settings(
 
 def _orchestrator_view(settings: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The orchestrator block GET and PUT return: the stored fields over the defaults,
-    heartbeat merged key by key, and HARNESS as services.harness_mode returns it (PRD-263 US-016)."""
+    heartbeat merged key by key, and HARNESS as services.harness_mode returns it (PRD-263 US-016).
+    The model for dashboards is the stored pair, or null when none is stored or what is stored is not
+    one, as ``stored`` and the turn read it (PRD-300)."""
     orchestrator = (settings or {}).get("orchestrator", {})
     return {
         **_ORCHESTRATOR_DEFAULTS,
         **orchestrator,
         "heartbeat": {**_ORCHESTRATOR_DEFAULTS["heartbeat"], **orchestrator.get("heartbeat", {})},
         "harness": harness_settings_view(settings),
+        DASHBOARDS_MODEL: stored_pair(orchestrator),
     }
 
 
@@ -915,7 +920,8 @@ def _validate_heartbeat(hb: Dict[str, Any]) -> None:
 def _merge_orchestrator(existing: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
     """The stored orchestrator block with the payload's fields over it. Heartbeat and HARNESS
     merge key by key rather than replace (HARNESS through services.harness_mode, PRD-263 US-016)."""
-    merged = with_dashboards_model({**existing, **{key: payload[key] for key in _ORCHESTRATOR_FIELDS if key in payload}}, payload)
+    merged = {**existing, **{key: payload[key] for key in _ORCHESTRATOR_FIELDS if key in payload}}
+    merged = with_dashboards_model(merged, payload)  # PRD-300: stored, or removed when sent as null
     hb = payload.get("heartbeat")
     if hb and isinstance(hb, dict):
         merged["heartbeat"] = {**existing.get("heartbeat", {}), **hb}
