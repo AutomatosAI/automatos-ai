@@ -40,6 +40,7 @@ export function cardWords(id: AutoCardId): AutoCardWords {
 /** Each row's label, by its path in the read; the confirm of "Reset this section" lists them. */
 const ROW_LABELS: Readonly<Record<string, string>> = {
   'llm.model_id': 'Model',
+  'dashboards_model.model_id': 'Model for dashboards',
   'llm.temperature': 'Temperature',
   'llm.max_tokens': 'Max output tokens',
   thinking_level: 'Effort',
@@ -64,6 +65,7 @@ export function rowLabel(path: string): string {
 /** The rows' help lines. */
 export const HELP = {
   model: "This workspace's Auto. While it follows the install's default, the field says so.",
+  dashboardsModel: 'Used for what you ask on the Dashboards page. Each call is charged on the model that answers.',
   temperature: 'How varied Auto’s answers are. 0 gives the same answer each time; 2 the most varied.',
   maxTokens: 'The longest answer Auto may write.',
   personality: 'The voice Auto writes in.',
@@ -78,6 +80,10 @@ export const HELP = {
   timezone: 'An IANA time zone, such as Europe/Lisbon.',
   checklist: 'What Auto checks each time. One item per line.',
 } as const
+
+/** PRD-300: the model for dashboards. With none chosen, what is asked on the Dashboards page runs on Auto's model. */
+export const DASHBOARDS_MODEL_LABEL = 'Model for dashboards'
+export const SAME_AS_AUTO = 'Same as Auto'
 
 const TOKENS = 'tokens'
 export const TO = 'to'

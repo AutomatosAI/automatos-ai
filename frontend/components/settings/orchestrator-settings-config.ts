@@ -17,6 +17,15 @@ export interface LLMConfig {
   follows_install_default?: boolean
 }
 
+/**
+ * PRD-300: the model for dashboards: what is asked on the Dashboards page runs on it. Null (and absent, from a server
+ * that predates it) is "Same as Auto".
+ */
+export interface DashboardsModel {
+  provider: string
+  model_id: string
+}
+
 interface HeartbeatConfig {
   enabled: boolean
   interval_minutes: number
@@ -40,6 +49,7 @@ export interface OrchestratorConfig {
   thinking_level: string
   preferred_channel: string
   llm?: LLMConfig
+  dashboards_model?: DashboardsModel | null
   heartbeat: HeartbeatConfig
   harness: HarnessConfig
 }

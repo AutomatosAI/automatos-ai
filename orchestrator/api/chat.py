@@ -24,7 +24,7 @@ from consumers.chatbot import ChatService, StreamingChatService
 from consumers.chatbot.chat_history import ChatCursorNotFound, history_row, search_messages, title_taken
 from consumers.chatbot.turn_errors import CODE_SESSION_AGENT_TERMINAL, TurnError
 from consumers.chatbot.turn_notes import note_an_unanswered_turn, save_turn_note
-from api.chat_dispatch import TurnLane, apps_skipped, auto_lane, chosen_agent_lane, response_headers, said_before
+from api.chat_dispatch import TurnLane, apps_skipped, auto_lane, chosen_agent_lane, on_the_dashboards_model, response_headers, said_before
 from api.chat_models import ChatMessageRequest, ChatRequest, MessagePart
 from api.chat_turn_history import spoken_window, turn_history
 from core.auth.hybrid import get_request_context_hybrid
@@ -352,7 +352,7 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
         # PRD-221 S3/S4: the sanitized reference set rides into the turn's context_trace and the page-prior action exposure.
         page_context=turn.page_context,
         # PRD-266 US-007a (D32): the reply is heard (the app's quick-ask voice); Auto is told so.
-        spoken_mode=turn.spoken_mode, lean_request=turn.lean_request, held_dashboard=turn.held_dashboard,
+        spoken_mode=turn.spoken_mode, lean_request=turn.lean_request, held_dashboard=turn.held_dashboard, dashboards_model=getattr(lane, "dashboards_model", None),  # PRD-300
     )
     if turn.spoken_mode:
         # The prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too.
@@ -439,7 +439,7 @@ async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, ide
                else turn_history(chat_service, chat_id, current_msg, page_ctx, recent=window))  # the turn reads again
     turn_clock.mark(turn_clock.MARK_HISTORY)
     message_text = _message_text(parts)
-    lane = await _turn_lane(db, ctx, request, message_text, len(history), said_before(history))
+    lane = on_the_dashboards_model(db, ctx, request, page_ctx, await _turn_lane(db, ctx, request, message_text, len(history), said_before(history)))  # PRD-300
     turn_clock.mark(turn_clock.MARK_ROUTED)
     turn_clock.note(ref=request.turnRef)
     logger.info("[chat] agent_id=%s answers the turn", lane.agent_id)
