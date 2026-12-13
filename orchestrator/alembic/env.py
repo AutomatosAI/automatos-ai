@@ -71,7 +71,10 @@ DEFAULT_LOCK_TIMEOUT_MS = 10_000
 
 def _lock_timeout_ms() -> int:
     """PostgreSQL ``lock_timeout`` in ms from ``config.ALEMBIC_LOCK_TIMEOUT_MS`` (0 disables)."""
-    raw = str(app_config.ALEMBIC_LOCK_TIMEOUT_MS or DEFAULT_LOCK_TIMEOUT_MS).strip()
+    configured = app_config.ALEMBIC_LOCK_TIMEOUT_MS
+    raw = "" if configured is None else str(configured).strip()
+    if not raw:
+        return DEFAULT_LOCK_TIMEOUT_MS
     try:
         value = int(raw)
     except ValueError as err:

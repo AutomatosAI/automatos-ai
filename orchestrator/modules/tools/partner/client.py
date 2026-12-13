@@ -85,50 +85,57 @@ def _make_decompressor(encoding: str, *, raw_deflate: bool = False) -> Any:
 
 
 def _decompress_chunk(
-    decompressor: Any, data: bytes, remaining: int,
-) -> Tuple[List[bytes], int, bool]:
-    """Decompress one wire chunk without ever expanding beyond ``remaining`` bytes."""
+    decompressor: Any, encoding: str, data: bytes, remaining: int,
+) -> Tuple[Any, List[bytes], int, bool]:
+    """Decompress one wire chunk (including multi-member gzip) under ``remaining`` bytes."""
     parts: List[bytes] = []
     produced = 0
     pending = data
     while pending:
+        if decompressor.eof:
+            if encoding not in _GZIP_ENCODINGS:
+                raise zlib.error("trailing data after deflate stream")
+            decompressor = _make_decompressor(encoding)
         budget = remaining - produced + 1
         out = decompressor.decompress(pending, budget)
         produced += len(out)
         if produced > remaining:
-            return parts, produced, True
+            return decompressor, parts, produced, True
         if out:
             parts.append(out)
-        pending = decompressor.unconsumed_tail
-    return parts, produced, False
+        if decompressor.eof:
+            pending = decompressor.unused_data
+            if pending and encoding not in _GZIP_ENCODINGS:
+                raise zlib.error("trailing data after deflate stream")
+        else:
+            pending = decompressor.unconsumed_tail
+    return decompressor, parts, produced, False
 
 
 def _decode_wire_chunk(
-    decompressor: Any, encoding: str, raw: bytes, remaining: int, *, allow_raw_fallback: bool,
+    decompressor: Any, encoding: str, raw: bytes, remaining: int, raw_probe: Optional[bytearray],
 ) -> Tuple[Any, List[bytes], int, bool]:
-    """Decompress one wire chunk, falling back to raw deflate on the first chunk if needed."""
+    """Decompress one wire chunk, falling back to raw deflate before output is emitted."""
     try:
-        parts, delta, overflow = _decompress_chunk(decompressor, raw, remaining)
-        return decompressor, parts, delta, overflow
+        return _decompress_chunk(decompressor, encoding, raw, remaining)
     except zlib.error:
-        if encoding != _DEFLATE_ENCODING or not allow_raw_fallback:
+        if encoding != _DEFLATE_ENCODING or raw_probe is None:
             raise
         raw_decomp = _make_decompressor(encoding, raw_deflate=True)
-        parts, delta, overflow = _decompress_chunk(raw_decomp, raw, remaining)
-        return raw_decomp, parts, delta, overflow
+        return _decompress_chunk(raw_decomp, encoding, bytes(raw_probe), remaining)
 
 
 def _finalize_decompression(
-    decompressor: Any, encoding: str, chunks: List[bytes], produced: int, max_bytes: int, status: int,
+    decompressor: Any, chunks: List[bytes], produced: int, max_bytes: int, status: int,
 ) -> Tuple[bytes, bool]:
-    """Flush remaining decompressed bytes and verify gzip EOF."""
-    tail = decompressor.flush(max_bytes - produced + 1)
+    """Flush remaining decompressed bytes and verify stream EOF."""
+    tail = decompressor.flush()
     if produced + len(tail) > max_bytes:
         return b"", True
     if tail:
         chunks.append(tail)
-    if encoding in _GZIP_ENCODINGS and not decompressor.eof:
-        raise PartnerRefusal(UNREADABLE, "The partner sent a truncated gzip answer.", status)
+    if not decompressor.eof:
+        raise PartnerRefusal(UNREADABLE, "The partner sent a truncated compressed answer.", status)
     return b"".join(chunks), False
 
 
@@ -140,7 +147,7 @@ async def _read_compressed_capped(
     chunks: List[bytes] = []
     wire_received = 0
     produced = 0
-    first_chunk = True
+    raw_probe: Optional[bytearray] = bytearray() if encoding == _DEFLATE_ENCODING else None
     try:
         async for raw in response.aiter_raw():
             if not raw:
@@ -148,17 +155,20 @@ async def _read_compressed_capped(
             wire_received += len(raw)
             if wire_received > max_bytes:
                 return b"", True
+            if raw_probe is not None:
+                raw_probe.extend(raw)
             decompressor, parts, delta, overflow = _decode_wire_chunk(
-                decompressor, encoding, raw, max_bytes - produced, allow_raw_fallback=first_chunk,
+                decompressor, encoding, raw, max_bytes - produced, raw_probe,
             )
-            first_chunk = False
             if overflow:
                 return b"", True
+            if delta > 0 or (raw_probe is not None and len(raw_probe) >= 2):
+                raw_probe = None
             produced += delta
             chunks.extend(parts)
         if wire_received == 0:
             return b"", False
-        return _finalize_decompression(decompressor, encoding, chunks, produced, max_bytes, status)
+        return _finalize_decompression(decompressor, chunks, produced, max_bytes, status)
     except zlib.error:
         raise PartnerRefusal(
             UNREADABLE, "The partner sent a compressed answer that could not be decoded.", status,
