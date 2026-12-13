@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -26,6 +27,7 @@ from fastapi.testclient import TestClient
 from config import config
 from core.auth.clerk import ClerkAuth
 from core.monitoring import automatos_logs_api
+from modules.context.adapters import redis_context
 from modules.context.adapters.vector_field import VectorFieldSharedContext
 from modules.context.instrumentation import InstrumentedSharedContext
 
@@ -98,6 +100,33 @@ def test_vector_field_query_applies_workspace_id_filter_and_telemetry():
     assert {cond.key: cond.match.value for cond in qfilter_legacy.must} == {"field_id": "field-123"}
 
 
+def test_redis_shared_context_query_filters_by_workspace_id(monkeypatch):
+    payloads = [
+        json.dumps({"id": "p1", "key": "k1", "value": "workspace-a secret", "agent_id": 1, "strength": 1.0, "provenance": {"workspace_id": "ws-a"}}),
+        json.dumps({"id": "p2", "key": "k2", "value": "workspace-b secret", "agent_id": 1, "strength": 1.0, "provenance": {"workspace_id": "ws-b"}}),
+        json.dumps({"id": "p3", "key": "k3", "value": "untagged secret", "agent_id": 1, "strength": 1.0, "provenance": {}}),
+    ]
+
+    class _FakeAsyncRedis:
+        async def lrange(self, _key, _start, _end):
+            return payloads
+
+        async def aclose(self):
+            return None
+
+    async def _fake_get_redis():
+        return _FakeAsyncRedis()
+
+    monkeypatch.setattr(redis_context, "_get_async_redis", _fake_get_redis)
+    ctx = redis_context.RedisSharedContext()
+
+    scoped = asyncio.run(ctx.query("field-1", "secret", agent_id=1, top_k=10, workspace_id="ws-a"))
+    assert [p["key"] for p in scoped] == ["k1"]
+
+    unscoped = asyncio.run(ctx.query("field-1", "secret", agent_id=1, top_k=10))
+    assert sorted(p["key"] for p in unscoped) == ["k1", "k2", "k3"]
+
+
 def test_worker_http_fails_closed_by_default_and_on_hosted_editions(monkeypatch, tmp_path):
     worker_dir = str(Path(__file__).resolve().parents[2] / "services" / "workspace-worker")
     monkeypatch.syspath_prepend(worker_dir)
@@ -143,10 +172,26 @@ def test_worker_http_fails_closed_by_default_and_on_hosted_editions(monkeypatch,
             assert refused.status_code == 401
             assert refused.json() == {"error": "Unauthorized"}
 
-        # Explicit local dev with no token still works as before.
-        monkeypatch.setenv("AUTH_EDITION", "local")
-        monkeypatch.setenv("ENVIRONMENT", "development")
-        assert client.get(f"/workspaces/{ws}/files").status_code == 200
+        # Precedence & boundary checks: production or hosted edition always fails closed,
+        # whitespace-only tokens fail closed, while unset AUTH_EDITION + ENVIRONMENT=development
+        # (docker-compose posture) stays open for local dev.
+        for auth_ed, env_name, token_val, expected_status in (
+            ("local", "production", None, 401),
+            ("saas", "development", None, 401),
+            ("saas", "development", "   ", 401),
+            (None, "development", None, 200),
+            ("local", "development", None, 200),
+        ):
+            monkeypatch.delenv("AUTH_EDITION", raising=False)
+            monkeypatch.delenv("ENVIRONMENT", raising=False)
+            monkeypatch.delenv("WORKER_INTERNAL_TOKEN", raising=False)
+            if auth_ed is not None:
+                monkeypatch.setenv("AUTH_EDITION", auth_ed)
+            if env_name is not None:
+                monkeypatch.setenv("ENVIRONMENT", env_name)
+            if token_val is not None:
+                monkeypatch.setenv("WORKER_INTERNAL_TOKEN", token_val)
+            assert client.get(f"/workspaces/{ws}/files").status_code == expected_status
 
 
 def test_logs_api_escapes_logql_and_blocks_label_path_traversal():
@@ -165,13 +210,15 @@ def test_logs_api_escapes_logql_and_blocks_label_path_traversal():
     assert 'ctx_ws="ws-1\\" | json | ctx_ws=\\"ws-2"' in logql
 
     app = FastAPI()
-    app.dependency_overrides[automatos_logs_api.require_super_admin] = lambda: NS(user=NS(system_role="admin"))
+    app.dependency_overrides[automatos_logs_api.require_super_admin] = lambda: NS(user=NS(system_role="super_admin"))
     app.include_router(automatos_logs_api.create_logs_router(), prefix="/api")
 
     with TestClient(app) as client:
-        for bad_label in ("../rules", "service/../../etc", "bad-label!", "1starts_with_digit"):
-            resp = client.get(f"/api/logs/label/{bad_label}/values")
-            assert resp.status_code in (404, 422)
+        for bad_label in ("%2e%2e", "bad-label!", "1starts_with_digit"):
+            assert client.get(f"/api/logs/label/{bad_label}/values").status_code == 422
+
+        for path_traversal in ("../rules", "service/../../etc"):
+            assert client.get(f"/api/logs/label/{path_traversal}/values").status_code in (404, 422)
 
         assert client.get("/api/logs/query", params={"direction": "sideways"}).status_code == 422
         assert client.get("/api/logs/query", params={"start": "1h&query={foo=~'.*'}"}).status_code == 422

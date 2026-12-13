@@ -31,11 +31,11 @@ class _Store:
         self._inner = self
 
     async def query(self, context_id, query, agent_id, top_k, workspace_id=None):
-        self.calls.append(("query", context_id))
+        self.calls.append(("query", context_id, workspace_id))
         return []
 
     async def inject(self, context_id, key, value, agent_id, strength, provenance=None):
-        self.calls.append(("inject", context_id))
+        self.calls.append(("inject", context_id, provenance))
 
     async def measure_stability(self, field_id):
         self.calls.append(("stability", field_id))
@@ -87,8 +87,11 @@ def test_a_missions_field_in_its_own_workspace_is_used_as_before(mission):
     _run(field_inject, mission, mission.own, key="supplier", value="Order on Tuesdays.")
     _run(field_stability, mission, mission.own)
 
-    assert mission.store.calls == [("query", MISSION_FIELD), ("inject", MISSION_FIELD),
-                                   ("stability", MISSION_FIELD)]
+    assert mission.store.calls == [
+        ("query", MISSION_FIELD, str(mission.own)),
+        ("inject", MISSION_FIELD, {"workspace_id": str(mission.own)}),
+        ("stability", MISSION_FIELD),
+    ]
 
 
 def test_an_id_that_is_no_missions_field_reads_nothing(mission):
@@ -113,5 +116,8 @@ def test_the_field_the_server_binds_from_the_calling_tasks_run_is_used(mission):
         asyncio.run(executor._handlers[action](mission.db, mission.own, given))
 
     assert bound == MISSION_FIELD
-    assert mission.store.calls == [("query", MISSION_FIELD), ("inject", MISSION_FIELD),
-                                   ("stability", MISSION_FIELD)]
+    assert mission.store.calls == [
+        ("query", MISSION_FIELD, str(mission.own)),
+        ("inject", MISSION_FIELD, {"workspace_id": str(mission.own)}),
+        ("stability", MISSION_FIELD),
+    ]

@@ -396,9 +396,7 @@ services:
       
       # Security
       API_KEY: ${API_KEY:?API_KEY is required - set in .env file}
-      # Optional shared secret for the workspace-worker's internal HTTP API —
-      # sent as X-Internal-Token; must match the worker's value (empty = none,
-      # the worker port is never published outside the compose network).
+      # Shared secret for workspace-worker X-Internal-Token (empty allowed only in local dev).
       WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-}
       # The same, for media-render (the media profile). SOCIALS_RENDER_URL is in
       # envs/api.defaults.
@@ -586,9 +584,7 @@ services:
       # Set the same value on the Railway workspace-worker service.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      # Shared secret for this service's internal HTTP API (the backend sends
-      # the same value as X-Internal-Token). Empty is permitted only in local
-      # development (ENVIRONMENT=development); hosted/prod deployments fail closed.
+      # Shared secret for X-Internal-Token (empty allowed only in local dev; hosted/prod fail closed).
       WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-}
       # Environment
       ENVIRONMENT: ${ENVIRONMENT:-development}

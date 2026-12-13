@@ -413,9 +413,9 @@ worker:
   #   - with serviceAccount.create=false, the account serviceAccount.worker.name names.
   namespace: ""
   # The worker's own Secret, in the worker's namespace; empty: the chart's existingSecret. It
-  # reads only this one: DATABASE_URL, REDIS_URL and WORKER_INTERNAL_TOKEN, required (the same
-  # token as in existingSecret, which then must hold it too), and optionally
-  # ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN and OTEL_EXPORTER_OTLP_HEADERS.
+  # reads only this one: DATABASE_URL, REDIS_URL and WORKER_INTERNAL_TOKEN, required (matching
+  # existingSecret), and optionally ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN and
+  # OTEL_EXPORTER_OTLP_HEADERS.
   existingSecret: ""
   resources:
     requests:
