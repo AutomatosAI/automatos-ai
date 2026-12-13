@@ -1,7 +1,8 @@
 """The checks PUT /api/workspaces/current/orchestrator runs on Auto's model before it is stored.
 
 Moved out of api/workspaces.py (over the 800-line file limit) when the save began refusing a change to
-a model the workspace cannot call (PRD-287 US-301). ``validate_orchestrator_model`` is the one entry point.
+a model the workspace cannot call (PRD-287 US-301). ``validate_orchestrator_model`` is the one check;
+``validate_saved_models`` runs it on each model a save names: Auto's, and the model for dashboards (PRD-300).
 """
 from __future__ import annotations
 
@@ -10,7 +11,26 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+BAD_REQUEST = 400
 UNPROCESSABLE = 422
+
+
+def validate_saved_models(db: Session, workspace_id: Any, payload: Any) -> None:
+    """The checks on each model a save of Auto's settings names. Auto's model (``llm``), then the model for
+    dashboards (PRD-300, ``services.dashboards_model_setting``), which is held to the same checks as Auto's: it
+    answers in Auto's seat, so the same refusals with the same sentences. A model for dashboards that is not a
+    provider and a model is a 400; null ("Same as Auto") is never refused."""
+    from services.dashboards_model_setting import DASHBOARDS_MODEL, DashboardsModelInvalid, checked_dashboards_model
+
+    payload = payload if isinstance(payload, dict) else {}
+    validate_orchestrator_model(db, workspace_id, payload.get("llm"))
+    if DASHBOARDS_MODEL not in payload:
+        return
+    try:
+        pair = checked_dashboards_model(payload[DASHBOARDS_MODEL])
+    except DashboardsModelInvalid as exc:
+        raise HTTPException(BAD_REQUEST, str(exc)) from None
+    validate_orchestrator_model(db, workspace_id, pair)
 
 
 def validate_orchestrator_model(db: Session, workspace_id: Any, llm_payload: Any) -> None:

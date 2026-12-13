@@ -280,6 +280,14 @@ All under `/api/dashboards`. All answer 404 while `DASHBOARDS_ENABLED` is off.
 
 `GET /api/workspaces/current` gains `dashboards` (true when the switch is on), as it has `rooms`.
 
+#### A model for dashboards (13 Dec 2026)
+
+Building a dashboard is the hardest thing Auto is asked to write, and on a small model those turns fail often. The owner decided (multiple choice, 13 Dec 2026):
+
+- **A setting in Settings > Auto: "Model for dashboards",** default "Same as Auto". Stored in the workspace's settings beside Auto's other settings (`settings.orchestrator.dashboards_model = {provider, model_id}`), no migration; on `GET`/`PUT /api/workspaces/current/orchestrator` it is `dashboards_model`, the pair or null, with its default, whether it is stored and its reset (`services/dashboards_model_setting.py`). Saved by owners and admins, held to the checks a save of Auto's model runs.
+- **Sentences sent from the Dashboards page run on it:** a turn to Auto whose page context says the Dashboards page, driven by an owner or admin (the page key comes from the client, so it alone never moves a turn), moves onto it through the spoken model's mechanism (`runtime_on`), in Auto's seat, keeping Auto's thinking level; a model that cannot be used leaves the turn on Auto's, said once at info (`api/chat_dashboards_model.py`). A spoken turn and a lean request's model keep their precedence.
+- **The same approval rules as Auto's model. No picker in the chat box:** a dashboard asked for in ordinary chat stays on Auto's model.
+
 ### 5.12 Module pages move to A2UI (Wave 2)
 
 - Wave 1 builds the converter from `automatos-page/v1` to §5.1's form, and proves it on a page of every component. Ids swap hyphens for underscores, and a `Button`'s `action` or `open` becomes an A2UI `Action`. Everything else keeps its name.

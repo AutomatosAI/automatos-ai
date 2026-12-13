@@ -4,6 +4,7 @@
  * PRD-293 US-404 (PRD-287 US-303) — Auto's model, temperature and output limit. The model is the closed model
  * field; while Auto follows the install's default the field says so, and Reset on a chosen model returns Auto to
  * it. The install's model policy, when it locks models, says so above the rows. Every edit waits for Save.
+ * Under Auto's model, the model for dashboards (PRD-300, ./dashboards-model-row.tsx).
  */
 import { ModelField } from '@/components/models/model-field'
 import type { CardOpening } from '@/components/settings/parts/use-card-state'
@@ -13,6 +14,7 @@ import { AutoCard } from './auto-card'
 import { AutoRow, useAutoForm, useShown } from './auto-form-context'
 import { MODEL_PATH } from './auto-values'
 import { NumberControl } from './controls'
+import { DashboardsModelRow } from './dashboards-model-row'
 import { HELP, tokensLine } from './copy'
 
 const AUTO_MODEL_LABEL = "Auto's model"
@@ -48,6 +50,7 @@ export function ModelCard({ opening }: { readonly opening: CardOpening }) {
             onChange={(pickedId, servedBy) => form.pickModel(servedBy, pickedId)} followsInstallDefault={follows} />
         )}
       />
+      <DashboardsModelRow />
       <AutoRow
         path={TEMPERATURE_PATH} help={HELP.temperature} value={temperature === undefined ? null : String(temperature)}
         control={(ids) => (

@@ -28,6 +28,12 @@ A lean turn's request may name its model instead, from the agent's allow-list
 (``consumers.chatbot.lean_request``). It moves the same way, held to the agent's policy (not
 Auto's seat), and stays on the agent's own model for the same reasons, said once at info.
 
+PRD-300: a turn sent from the Dashboards page to Auto by an owner or admin answers on the workspace's model for
+dashboards, when one is stored (``api.chat_dashboards_model``). It moves the same way, held to Auto's seat
+(the same approval rules as Auto's model), keeping Auto's thinking level as a requested model does, and stays
+on Auto's model for the same reasons, said once at info. A lean request's model, then the spoken model on a
+spoken turn, come first.
+
 PRD-293 US-204: the spoken model's thinking level is Off, always, and its output budget is the
 agent's own, never the one Auto's level enlarged. A requested model keeps the agent's level, its
 budget derived for that model.
@@ -53,6 +59,8 @@ STAYS_LOG = "[%s] %s not used (%s): the turn answers on the agent's model %s"
 ORCHESTRATOR_SEAT = True
 # The label a spoken turn's move is logged under; a spoken turn never waits on thinking.
 SPOKEN_LABEL = "spoken"
+# PRD-300: the label a turn's move onto the model for dashboards is logged under; it answers in Auto's seat.
+DASHBOARDS_LABEL = "dashboards"
 
 Stream = Callable[..., AsyncGenerator[Any, None]]
 
@@ -196,12 +204,13 @@ async def _turn_manager(factory: Any, runtime: Any, provider: str, model: str, r
 class TurnAgents:
     """The turn's agent factory: everything is the service's own factory's, except that the agent
     it activates answers on the turn's model (a lean request's model, else the spoken model on a
-    spoken turn), and says which."""
+    spoken turn, else the model for dashboards on a turn that names one), and says which."""
 
-    def __init__(self, factory: Any, *, spoken: bool, requested: Any = None) -> None:
+    def __init__(self, factory: Any, *, spoken: bool, requested: Any = None, dashboards: Any = None) -> None:
         self._factory = factory
         self._spoken = spoken
         self._requested = requested
+        self._dashboards = dashboards
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._factory, name)
@@ -215,6 +224,8 @@ class TurnAgents:
             runtime = await self._on_the_requested_model(runtime, kwargs.get("workspace_id"))
         elif self._spoken:
             runtime = await self._on_the_spoken_model(runtime, kwargs.get("workspace_id"))
+        elif self._dashboards is not None:
+            runtime = await self._on_the_dashboards_model(runtime, kwargs.get("workspace_id"))
         turn_clock.mark(turn_clock.MARK_TURN_MODEL)
         logger.info(TURN_MODEL_LOG, model_of(runtime), str(self._spoken).lower())
         return runtime
@@ -225,6 +236,15 @@ class TurnAgents:
                                     orchestrator_seat=False, label="requested")
         except Exception:  # a lookup that failed keeps the turn on the agent's own model
             logger.exception("[requested] the requested model could not be set up; the turn answers on %s",
+                             model_of(runtime))
+            return runtime
+
+    async def _on_the_dashboards_model(self, runtime: Any, workspace_id: Any) -> Any:
+        try:
+            return await runtime_on(self._factory, runtime, workspace_id, self._dashboards,
+                                    orchestrator_seat=ORCHESTRATOR_SEAT, label=DASHBOARDS_LABEL)
+        except Exception:  # a lookup that failed keeps the turn on the agent's own model
+            logger.exception("[dashboards] the model for dashboards could not be set up; the turn answers on %s",
                              model_of(runtime))
             return runtime
 
@@ -250,7 +270,8 @@ def answers_on_the_turns_model(turn: Stream) -> Stream:
         before = set_spoken_turn((spoken_turn() or QUICK_ASK) if kwargs.get("spoken_mode") else "")
         if factory is not None:
             chat.agent_factory = TurnAgents(factory, spoken=bool(kwargs.get("spoken_mode")),
-                                            requested=_requested_model(chat))
+                                            requested=_requested_model(chat),
+                                            dashboards=getattr(chat, "_dashboards_model", None))
         try:
             async for chunk in turn(chat, *args, **kwargs):
                 yield chunk
@@ -269,6 +290,6 @@ def _requested_model(chat: Any) -> Any:
 
 
 __all__ = [
-    "SpokenModel", "TurnAgents", "answers_on_the_turns_model", "model_of", "runtime_on", "spoken_model",
+    "DASHBOARDS_LABEL", "SpokenModel", "TurnAgents", "answers_on_the_turns_model", "model_of", "runtime_on", "spoken_model",
     "spoken_turn_runtime",
 ]

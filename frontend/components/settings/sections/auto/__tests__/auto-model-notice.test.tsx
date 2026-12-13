@@ -46,6 +46,11 @@ const OWN_SERVER_POLICY: ModelPolicy = {
 }
 const OWN_SERVER_LLM = { provider: 'own_server', model_id: 'llama-3.3-70b-instruct', temperature: 0.7, max_tokens: 4000 }
 
+/** Auto's own model row: the Model card also holds the model for dashboards (PRD-300), drawn with the same field. */
+function autoModelRow(card: ReturnType<typeof within>) {
+  return within(card.getByTestId('auto-row-llm.model_id'))
+}
+
 beforeEach(() => {
   policy.current = OWN_SERVER_POLICY
   Object.values(api).forEach((mock) => mock.mockReset())
@@ -65,8 +70,8 @@ describe("Auto's model under the install's lock", () => {
     expect(card.getByTestId('model-policy-locked-notice').textContent).toBe(
       `${MODEL_POLICY_LOCKED_NOTICE}: Your own model server at ${HOST}`,
     )
-    expect(card.getByTestId('model-field')).toHaveAttribute('data-purpose', 'auto')
-    expect(card.getByTestId('model-field-value')).toHaveTextContent('llama-3.3-70b-instruct|own_server')
+    expect(autoModelRow(card).getByTestId('model-field')).toHaveAttribute('data-purpose', 'auto')
+    expect(autoModelRow(card).getByTestId('model-field-value')).toHaveTextContent('llama-3.3-70b-instruct|own_server')
     for (const gone of [/free tier/i, /Local Model/, /LLM Provider/, /LLM Model/]) {
       expect(screen.queryAllByText(gone)).toHaveLength(0)
     }

@@ -2325,6 +2325,7 @@ class StreamingChatService:
         locale: Optional[str] = None,  # the person's checked BCP 47 tag (api.chat_models), pt-BR
         lean_request: Any = None,  # a lean turn's model and app context (consumers.chatbot.lean_request)
         held_dashboard: Any = None,  # PRD-300: the change waiting unsaved on the open dashboard (services.dashboards.held)
+        dashboards_model: Any = None,  # PRD-300: the model for dashboards the turn answers on (api.chat_dashboards_model)
     ) -> AsyncGenerator[str, None]:
         """Stream a chat response produced by the specified agent.
 
@@ -2344,6 +2345,7 @@ class StreamingChatService:
         self._document_turn = not self.widget_mode and about_a_document(messages)
         self._reply_locale = locale  # read by reply_locale.replies_in_the_persons_locale; None: none named
         self._held_dashboard = held_dashboard  # the turn's tool calls carry it (build_tool_caller_context); never stored
+        self._dashboards_model = dashboards_model  # read by spoken_model.TurnAgents; None: the agent's own model
         complexity_assessment = full_path_for_documents(complexity_assessment, self._document_turn, force_text_only)
         self._lean_actions = lean_grant_for(getattr(self, "db", None), agent_id)  # None unless a lean agent's
         self._lean_request = lean_request or NOTHING_ASKED

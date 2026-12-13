@@ -298,6 +298,8 @@ A dashboard's versions are rows of `page_documents` with `owner_kind` `dashboard
 | `DASHBOARD_TOOL_FEEDS_PER_WORKSPACE` | 50 | The most tool feeds a workspace's shown dashboards may hold |
 | `DASHBOARD_FEED_TRIES_PER_HOUR` | 60 | The most trial runs a workspace may make in an hour, from the API and Auto together |
 
+**The model for dashboards** (PRD-300, 13 Dec 2026) is one of Auto's settings, not an install setting: Settings > Auto, "Model for dashboards", default "Same as Auto". With dashboards switched on, a turn to Auto sent from the Dashboards page (its page context says so) by an owner or admin answers on it when one is stored; ordinary chat, a member, a spoken turn and a lean request's model do not. It is held to Auto's seat and keeps Auto's thinking level; a model that cannot be used leaves the turn on Auto's model and the log says why. Each call is charged on the model that answers (`services/dashboards_model_setting.py`, `api/chat_dashboards_model.py`, `consumers/chatbot/spoken_model.py`).
+
 ## What Auto can do
 
 Seven platform tools (`actions_dashboards.py`). To make a dashboard, the first five in this order; to change the tiles of one that exists, the sixth; to answer in the chat with one tile, the seventh:

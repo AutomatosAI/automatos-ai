@@ -41,11 +41,27 @@ class TurnLane:
     assessment: Optional[ComplexityAssessment] = None
     suggest_mission: bool = False
     session_agent: bool = False
+    # PRD-300: the model for dashboards this turn answers on (api.chat_dashboards_model); None: the agent's own.
+    dashboards_model: Optional[Any] = None
 
     @property
     def skip_composio(self) -> bool:
         """Whether the turn may skip the workspace's connected apps (Composio)."""
         return needs_no_apps(self.assessment)
+
+
+def on_the_dashboards_model(db: Session, ctx: Any, request: Any, page_context: Any, lane: TurnLane) -> TurnLane:
+    """PRD-300: ``lane`` naming the model for dashboards when this turn answers on it (``api.chat_dashboards_model``:
+    sent from the Dashboards page to Auto by an owner or admin, with one stored); ``lane`` itself otherwise. A setting
+    that cannot be read is logged and leaves the turn on the agent's model."""
+    from api.chat_dashboards_model import dashboards_turn_model
+
+    try:
+        model = dashboards_turn_model(db, ctx, request, page_context)
+    except Exception:  # logged; the turn keeps the agent's model
+        logger.exception("[dashboards] the model for dashboards could not be read; the turn answers on the agent's")
+        return lane
+    return lane if model is None else dataclasses.replace(lane, dashboards_model=model)
 
 
 def chosen_agent_lane(db: Session, agent_id: int) -> TurnLane:
