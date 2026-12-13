@@ -5,10 +5,17 @@ Command-line client for driving an Automatos workspace over `POST /api/v1/mcp` u
 ## Install
 
 ```sh
+# macOS / Linux (Homebrew — recommended)
+brew install automatosai/tap/automatos
+
+# Isolated Python CLI install (macOS / Linux / Windows)
+pipx install automatos-cli
+
+# Ephemeral run with uv (no global install)
+uvx --from automatos-cli automatos --help
+
+# Local editable checkout
 pip install -e ./clients/automatos-cli
-# Once published to PyPI:
-# uvx --from automatos-cli automatos --help
-# pipx install automatos-cli
 ```
 
 ## Quickstart
