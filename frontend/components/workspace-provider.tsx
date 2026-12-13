@@ -271,6 +271,23 @@ async function fetchCurrentWorkspaceResponse(
     return fetch(endpoint, requestInit(null))
 }
 
+async function resolveWorkspacePayload(
+    response: Response,
+    overrideWorkspaceId: string | undefined,
+    explicitSwitch: boolean,
+): Promise<any | null> {
+    if (await followPendingInvitation(response)) return null
+    if (!response.ok) {
+        throw new Error('Failed to fetch workspace')
+    }
+    const data = await response.json()
+    if (explicitSwitch && overrideWorkspaceId && data.id !== overrideWorkspaceId) {
+        console.warn('Workspace switch refused: backend returned a different workspace')
+        return null
+    }
+    return data
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const { isSignedIn, getToken } = useAuth()
     const { organization } = useOrganization()
@@ -307,18 +324,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             const response = await fetchCurrentWorkspaceResponse(token, targetId, !explicitSwitch)
             if (seq !== fetchSeqRef.current) return false
 
-            if (await followPendingInvitation(response)) return false
+            const data = await resolveWorkspacePayload(response, overrideWorkspaceId, explicitSwitch)
+            if (!data || seq !== fetchSeqRef.current) return false
 
-            if (!response.ok) {
-                throw new Error('Failed to fetch workspace')
-            }
-
-            const data = await response.json()
-            if (seq !== fetchSeqRef.current) return false
-            if (explicitSwitch && overrideWorkspaceId && data.id !== overrideWorkspaceId) {
-                console.warn('Workspace switch refused: backend returned a different workspace')
-                return false
-            }
             const workspaceChanged = workspace !== null && data.id !== workspace.id
             // Persist localStorage and commit setWorkspace FIRST so React moves workspace-keyed
             // query observers from oldId to newId BEFORE resetting non-workspace-keyed queries.
