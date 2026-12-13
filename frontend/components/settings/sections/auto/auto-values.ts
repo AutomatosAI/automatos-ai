@@ -10,6 +10,9 @@
  * fields (`payloadOf`): a heartbeat or a model field inside its block (the route merges each block key by key),
  * Auto's model as its provider and model together, a new soul with the personality it belongs to, and the
  * thinking level by the dial's own rule (`savedThinkingLevel`): never while the dial's answer is unknown.
+ *
+ * PRD-300: the model for dashboards (`dashboards_model`) is a pair like Auto's model: picked, saved and reset
+ * together. The read says null for "Same as Auto", its default; Reset takes a chosen one back to it.
  */
 import { canonicalProvider } from '@/lib/api/model-policy'
 import { isStored } from '@/lib/settings/auto-settings'
@@ -32,16 +35,21 @@ const SEPARATOR = '.'
 const LLM = 'llm'
 const PROVIDER_PATH = 'llm.provider'
 export const MODEL_PATH = 'llm.model_id'
+const DASHBOARDS_MODEL = 'dashboards_model'
+export const DASHBOARDS_PROVIDER_PATH = 'dashboards_model.provider'
+export const DASHBOARDS_MODEL_PATH = 'dashboards_model.model_id'
 const THINKING_PATH = 'thinking_level'
 const SOUL_PATH = 'custom_soul'
 const PERSONALITY_PATH = 'personality_mode'
 
-/** The model is one choice: its provider and model are edited, saved and reset together. */
+/** A model is one choice: its provider and model are edited, saved and reset together. */
 const PAIR: readonly AutoSettingPath[] = [PROVIDER_PATH, MODEL_PATH]
+const DASHBOARDS_PAIR: readonly AutoSettingPath[] = [DASHBOARDS_PROVIDER_PATH, DASHBOARDS_MODEL_PATH]
+const PAIRS: readonly (readonly AutoSettingPath[])[] = [PAIR, DASHBOARDS_PAIR]
 
 /** Every row of the form, in the order the cards draw them. */
 const ROW_PATHS: readonly AutoSettingPath[] = [
-  MODEL_PATH, 'llm.temperature', 'llm.max_tokens', THINKING_PATH,
+  MODEL_PATH, DASHBOARDS_MODEL_PATH, 'llm.temperature', 'llm.max_tokens', THINKING_PATH,
   PERSONALITY_PATH, SOUL_PATH, 'communication_style', 'proactive_level', 'preferred_channel',
   'heartbeat.enabled', 'heartbeat.interval_minutes', 'heartbeat.active_hours_start', 'heartbeat.active_hours_end',
   'heartbeat.timezone', 'heartbeat.checklist', 'harness.mode',
@@ -49,6 +57,7 @@ const ROW_PATHS: readonly AutoSettingPath[] = [
 
 const CARD_OF_HEAD: Readonly<Record<string, AutoCardId>> = {
   llm: 'model',
+  dashboards_model: 'model',
   thinking_level: 'thinking',
   personality_mode: 'personality',
   custom_soul: 'personality',
@@ -87,9 +96,14 @@ export function withModel(read: AutoRead, edits: AutoEdits, provider: string, mo
   return withEdit(read, withEdit(read, edits, PROVIDER_PATH, provider), MODEL_PATH, modelId)
 }
 
-/** The paths a reset of `path` takes back: the model's pair together, any other path alone. */
+/** The edits with the model for dashboards picked: the provider and the model together. */
+export function withDashboardsModel(read: AutoRead, edits: AutoEdits, provider: string, modelId: string): AutoEdits {
+  return withEdit(read, withEdit(read, edits, DASHBOARDS_PROVIDER_PATH, provider), DASHBOARDS_MODEL_PATH, modelId)
+}
+
+/** The paths a reset of `path` takes back: a model's pair together, any other path alone. */
 export function resetGroup(path: AutoSettingPath): readonly AutoSettingPath[] {
-  return PAIR.includes(path) ? PAIR : [path]
+  return PAIRS.find((pair) => pair.includes(path)) ?? [path]
 }
 
 /** The edits without these paths. A new object. */
@@ -138,10 +152,16 @@ function nested(edits: AutoEdits): Body {
   }, {})
 }
 
-/** Auto's model as the save sends it: the pair as shown, its provider in the catalogue's spelling. */
-function modelPair(read: AutoRead, edits: AutoEdits): Body {
-  const provider = String(shownValue(read, edits, PROVIDER_PATH) ?? '')
-  return { provider: canonicalProvider(provider) || provider, model_id: shownValue(read, edits, MODEL_PATH) }
+/** A model as the save sends it: the pair as shown, its provider in the catalogue's spelling. */
+function modelPair(read: AutoRead, edits: AutoEdits, [providerPath, modelPath]: readonly AutoSettingPath[]): Body {
+  const provider = String(shownValue(read, edits, providerPath) ?? '')
+  return { provider: canonicalProvider(provider) || provider, model_id: shownValue(read, edits, modelPath) }
+}
+
+/** The body with the model for dashboards as one pair, when either half is edited. */
+function withDashboardsPair(read: AutoRead, edits: AutoEdits, body: Body): Body {
+  const edited = DASHBOARDS_PAIR.some((path) => path in edits)
+  return edited ? { ...body, [DASHBOARDS_MODEL]: modelPair(read, edits, DASHBOARDS_PAIR) } : body
 }
 
 /**
@@ -152,7 +172,7 @@ export function payloadOf(read: AutoRead, edits: AutoEdits, support: ThinkingSup
   const body = nested(withoutPaths(edits, [THINKING_PATH]))
   const llm = recordOf(body[LLM])
   const pairEdited = PAIR.some((path) => path in edits)
-  const withLLM = llm && pairEdited ? { ...body, [LLM]: { ...llm, ...modelPair(read, edits) } } : body
+  const withLLM = withDashboardsPair(read, edits, llm && pairEdited ? { ...body, [LLM]: { ...llm, ...modelPair(read, edits, PAIR) } } : body)
   const withSoul = SOUL_PATH in edits ? { ...withLLM, [PERSONALITY_PATH]: shownValue(read, edits, PERSONALITY_PATH) } : withLLM
   const level = savedThinkingLevel(String(shownValue(read, edits, THINKING_PATH) ?? ''), support)
   return level === undefined || level === read.thinking_level ? withSoul : { ...withSoul, [THINKING_PATH]: level }

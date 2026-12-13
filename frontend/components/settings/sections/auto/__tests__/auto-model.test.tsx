@@ -62,6 +62,11 @@ async function pressSave() {
   await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Save' })) })
 }
 
+/** Auto's own model row: the Model card also holds the model for dashboards (PRD-300), drawn with the same field. */
+function autoModelRow(card: ReturnType<typeof within>) {
+  return within(card.getByTestId('auto-row-llm.model_id'))
+}
+
 beforeEach(() => {
   Object.values(api).forEach((mock) => mock.mockReset())
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -77,9 +82,9 @@ describe("Auto's model", () => {
     renderAuto(false)
     const card = within(await screen.findByTestId('auto-card-model'))
     expect(card.getByTestId('policy-notice')).toBeInTheDocument()
-    expect(card.getByTestId('model-field')).toHaveAttribute('data-purpose', 'auto')
-    expect(card.getByTestId('model-field')).toHaveAttribute('data-follows', 'true')
-    expect(card.getByTestId('model-field-value')).toHaveTextContent(`${MODEL}|${PROVIDER}`)
+    expect(autoModelRow(card).getByTestId('model-field')).toHaveAttribute('data-purpose', 'auto')
+    expect(autoModelRow(card).getByTestId('model-field')).toHaveAttribute('data-follows', 'true')
+    expect(autoModelRow(card).getByTestId('model-field-value')).toHaveTextContent(`${MODEL}|${PROVIDER}`)
     for (const label of GONE) expect(screen.queryAllByText(label)).toHaveLength(0)
     expect(screen.queryByRole('button', { name: /Advanced Performance Settings/ })).toBeNull()
   })
@@ -88,10 +93,10 @@ describe("Auto's model", () => {
     serve(api, { read: autoRead({ llm: FOLLOWING }) })
     renderAuto(false)
     const card = await modelCard()
-    expect(card.getByTestId('model-field')).toHaveAttribute('data-follows', 'true')
-    fireEvent.click(card.getByRole('button', { name: 'Pick a model' }))
-    expect(card.getByTestId('model-field')).toHaveAttribute('data-follows', 'false')
-    expect(card.getByTestId('model-field-value')).toHaveTextContent('amazon.nova-lite-v1:0|Bedrock')
+    expect(autoModelRow(card).getByTestId('model-field')).toHaveAttribute('data-follows', 'true')
+    fireEvent.click(autoModelRow(card).getByRole('button', { name: 'Pick a model' }))
+    expect(autoModelRow(card).getByTestId('model-field')).toHaveAttribute('data-follows', 'false')
+    expect(autoModelRow(card).getByTestId('model-field-value')).toHaveTextContent('amazon.nova-lite-v1:0|Bedrock')
     await pressSave()
     expect(api.put).toHaveBeenCalledWith(ROUTE, expect.objectContaining({
       llm: { provider: 'bedrock', model_id: 'amazon.nova-lite-v1:0' },
@@ -102,13 +107,13 @@ describe("Auto's model", () => {
     serve(api)
     renderAuto(false)
     const card = await modelCard()
-    fireEvent.click(card.getByRole('button', { name: 'Pick a model' }))
+    fireEvent.click(autoModelRow(card).getByRole('button', { name: 'Pick a model' }))
     const served = api.get.getMockImplementation() as (path: string) => Promise<unknown>
     api.get.mockImplementation((path: string) => (path === ROUTE ? new Promise(() => undefined) : served(path)))
     api.put.mockImplementationOnce(() => Promise.resolve({ status: 'saved', orchestrator: { llm: INSTALL_DEFAULT } }))
     await pressSave()
-    await waitFor(() => expect(card.getByTestId('model-field')).toHaveAttribute('data-follows', 'true'))
-    expect(card.getByTestId('model-field-value')).toHaveTextContent('claude-sonnet-5-5|anthropic')
+    await waitFor(() => expect(autoModelRow(card).getByTestId('model-field')).toHaveAttribute('data-follows', 'true'))
+    expect(autoModelRow(card).getByTestId('model-field-value')).toHaveTextContent('claude-sonnet-5-5|anthropic')
   })
 
   it("offers Reset on a chosen model, which returns Auto to the install's default through the reset route", async () => {
@@ -116,12 +121,12 @@ describe("Auto's model", () => {
     api.post.mockResolvedValue(autoRead({ llm: INSTALL_DEFAULT, stored: [] }))
     renderAuto(false)
     const card = await modelCard()
-    expect(card.getByTestId('model-field')).toHaveAttribute('data-follows', 'false')
+    expect(autoModelRow(card).getByTestId('model-field')).toHaveAttribute('data-follows', 'false')
     const row = within(card.getByTestId('auto-row-llm.model_id'))
     await act(async () => { fireEvent.click(row.getByRole('button', { name: 'Reset Model' })) })
     expect(api.post).toHaveBeenCalledWith(RESET_ROUTE, { path: 'llm.model_id' })
-    await waitFor(() => expect(card.getByTestId('model-field')).toHaveAttribute('data-follows', 'true'))
-    expect(card.getByTestId('model-field-value')).toHaveTextContent('claude-sonnet-5-5|anthropic')
+    await waitFor(() => expect(autoModelRow(card).getByTestId('model-field')).toHaveAttribute('data-follows', 'true'))
+    expect(autoModelRow(card).getByTestId('model-field-value')).toHaveTextContent('claude-sonnet-5-5|anthropic')
     expect(api.put).not.toHaveBeenCalled()
   })
 })

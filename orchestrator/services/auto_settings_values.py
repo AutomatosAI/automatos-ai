@@ -16,6 +16,10 @@ value alone cannot say whether one is stored. Beside the values the read carries
   Auto's row, so the default applies again. Personality and soul are not among them: the chat speaks with
   the soul on Auto's row, which has no empty state; choosing a personality is how it changes. Nor is the
   output limit: with none stored, an Auto turn takes the agent-run budget, not the figure the read shows.
+
+PRD-300: the model for dashboards (``services.dashboards_model_setting``) is held in the workspace's settings. Its
+default is null ("Same as Auto"); ``stored`` names both paths of its pair once one is saved, and a reset of either
+path removes it.
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from services.dashboards_model_setting import DASHBOARDS_MODEL_PATHS, stored_paths, without_dashboards_model
 from services.harness_mode import RETIRED_HARNESS_KEYS
 from services.orchestrator_auto_agent import (
     AUTO_CONFIG_FIELDS,
@@ -87,7 +92,8 @@ def reset_paths(defaults: Mapping[str, Any]) -> Tuple[str, ...]:
     """Every setting a reset can take back to its default."""
     heartbeat = tuple(_path(HEARTBEAT, key) for key in _mapping(defaults.get(HEARTBEAT)))
     llm = tuple(_path(LLM, key) for key in LLM_RESETTABLE)
-    return (*AUTO_CONFIG_FIELDS, *WORKSPACE_FIELDS, *heartbeat, HARNESS_MODE_PATH, *ROUTE_PATHS, *llm)
+    return (*AUTO_CONFIG_FIELDS, *WORKSPACE_FIELDS, *heartbeat, HARNESS_MODE_PATH, *ROUTE_PATHS, *llm,
+            *DASHBOARDS_MODEL_PATHS)
 
 
 def install_default_llm() -> Dict[str, str]:
@@ -116,7 +122,7 @@ def _stored_in_settings(block: Mapping[str, Any], defaults: Mapping[str, Any]) -
     beats = [_path(HEARTBEAT, key) for key in _mapping(defaults.get(HEARTBEAT)) if key in heartbeat]
     harness = _mapping(block.get(HARNESS))
     mode = [HARNESS_MODE_PATH] if any(key in harness for key in (HARNESS_MODE, *RETIRED_HARNESS_KEYS)) else []
-    return [*top, *beats, *mode]
+    return [*top, *beats, *mode, *stored_paths(block)]
 
 
 def _stored_model(model_config: Mapping[str, Any]) -> List[str]:
@@ -159,6 +165,8 @@ def reset_settings(settings: Optional[Mapping[str, Any]], path: str) -> Dict[str
         block = {**block, HEARTBEAT: _without(_mapping(block[HEARTBEAT]), (key,))}
     elif path == HARNESS_MODE_PATH and HARNESS in block:
         block = {**block, HARNESS: _without(_mapping(block[HARNESS]), (HARNESS_MODE, *RETIRED_HARNESS_KEYS))}
+    elif path in DASHBOARDS_MODEL_PATHS:
+        block = without_dashboards_model(block)
     else:
         block = _without(block, (path,))
     return {**_mapping(settings), ORCHESTRATOR: block}

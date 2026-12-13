@@ -63,7 +63,7 @@ def _patch_the_route(monkeypatch, events):
             yield
 
     async def _auto_answers(*args, **kwargs):
-        return NS(agent_id=11, assessment=None, session_agent=False, suggest_mission=False, skip_composio=False)
+        return NS(agent_id=11, assessment=None, dashboards_model=None, session_agent=False, suggest_mission=False, skip_composio=False)
 
     async def _inline(*, chat_id, produce, on_complete=None):
         async for chunk in produce():

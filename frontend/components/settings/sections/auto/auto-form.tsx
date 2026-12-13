@@ -19,7 +19,9 @@ import type { AutoSettingPath } from '@/lib/settings/auto-settings'
 import { ActingCard } from './acting-card'
 import { AutoFormProvider } from './auto-form-context'
 import type { AutoForm } from './auto-form-context'
-import { NO_EDITS, editedCards, payloadOf, resetGroup, shownValue, withEdit, withModel, withoutPaths } from './auto-values'
+import {
+  NO_EDITS, editedCards, payloadOf, resetGroup, shownValue, withDashboardsModel, withEdit, withModel, withoutPaths,
+} from './auto-values'
 import type { AutoEdits, AutoRead } from './auto-values'
 import { AUTO_CARDS, AUTO_PART_LABEL } from './copy'
 import { HeartbeatCard } from './heartbeat-card'
@@ -65,6 +67,7 @@ function useAutoDraft({ read, readOnly, onSave, onReset }: AutoMainProps) {
     read, edits, readOnly,
     edit: (path, value) => setEdits((previous) => withEdit(read, previous, path, value)),
     pickModel: (provider, modelId) => setEdits((previous) => withModel(read, previous, provider, modelId)),
+    pickDashboardsModel: (provider, modelId) => setEdits((previous) => withDashboardsModel(read, previous, provider, modelId)),
     reset: async (path) => {
       await onReset(path)
       setEdits((previous) => withoutPaths(previous, resetGroup(path)))
