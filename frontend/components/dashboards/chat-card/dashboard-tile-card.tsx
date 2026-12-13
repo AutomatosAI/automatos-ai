@@ -77,7 +77,8 @@ function FailedRead({ figures }: { figures: Figures }) {
     <div className="flex flex-col items-start gap-2">
       <Said alert>{themeErrorMessage(figures.error)}</Said>
       {!isLastingRefusal(figures.error) && (
-        <Button type="button" size="sm" variant="outline" className={BAR_BUTTON} onClick={() => void figures.refetch()}>
+        <Button type="button" size="sm" variant="outline" className={BAR_BUTTON} disabled={figures.isFetching}
+          onClick={() => void figures.refetch()}>
           {TRY_AGAIN}
         </Button>
       )}

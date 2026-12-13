@@ -11,7 +11,11 @@ writes only the feed, the one object it already writes for a trial, and flat val
 2. the label, the feed and the flat values read and checked (``tile_of``), the one-tile document laid out
    (``one_tile_document``);
 3. the draft's checks (``check_draft``, the draft's surface): the catalogue, the feed, and whether the workspace may
-   have it now; then the title and the sentence, checked as a new dashboard's are.
+   have it now; then the title and the sentence, checked as a new dashboard's are;
+4. the card checked as the reply's part will be (``dashboard_card.card_part``, the one check, at most 16 KiB among
+   its rules): a card the part would drop is refused here, before the trial is spent and before the model is told a
+   tile is drawn (a feed whose parameters or ``where`` are long can make it too large). What is handed over is the
+   part's own copy, so the saved card is the card the model was told about.
 
 The handler then tries the feed once (``trial.try_feed``, one trial counted against the workspace's hour, as a trial
 before a draft is), and ``handed_over`` answers: a feed that failed, is not connected or is unavailable is refused
@@ -28,7 +32,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
-from modules.tools.execution.dashboard_card import CARD_KEY
+from modules.tools.execution.dashboard_card import CARD_KEY, card_part
 from services.dashboards.access import check_manager
 from services.dashboards.draft import check_draft
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL
@@ -36,7 +40,7 @@ from services.dashboards.one_tile import feed_definition, one_tile_document, til
 from services.dashboards.records import checked_described_as, checked_title
 from services.dashboards.shapes.apply import shaped_keys
 from services.dashboards.shapes.outline import outline_of
-from services.module_host.module_pages import PageCaller
+from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
 SHOWN_STATUSES = (STATUS_OK, STATUS_PARTIAL)
 FEED_DID_NOT_READ = ("The tile was not shown: {said} Try the feed with platform_try_dashboard_feed to see the outline "
@@ -44,6 +48,9 @@ FEED_DID_NOT_READ = ("The tile was not shown: {said} Try the feed with platform_
 NO_SENTENCE = "the feed did not read."
 DRAWN = ("The tile is drawn under your reply with its real figures, which you do not see: do not state a figure. Say "
          "in a sentence what it shows; the person can add it to a dashboard from the card.")
+TOO_LARGE_FOR_THE_CHAT = ("The tile is too large to show in the chat, so nothing was tried or shown: narrow the feed "
+                          "(fewer parameters, where tests or columns) and call platform_show_dashboard_tile again, or "
+                          "draft a dashboard with platform_draft_dashboard instead.")
 CUT_OFF = (" The app's answer looked cut off, so the figure may be short of the whole: say so in your reply.")
 
 
@@ -66,14 +73,24 @@ def _drawn_as(document: Mapping[str, Any], key: str) -> str:
     return next((part.get("component", "") for part in components if part.get("id") == key), "")
 
 
+def _fitting_card(title: str, described_as: Optional[str], document: Mapping[str, Any]) -> Dict[str, Any]:
+    """Step 4 of the module docstring: the card as the reply's part will hold it, or ``PageProblem`` (422) with
+    ``TOO_LARGE_FOR_THE_CHAT`` when the part's check would drop it."""
+    part = card_part({"title": title, "described_as": described_as, "document": document})
+    if part is None:
+        raise PageProblem(UNFIT, TOO_LARGE_FOR_THE_CHAT)
+    return part
+
+
 def built_tile(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> BuiltTile:
-    """Steps 1 to 3 of the module docstring. 403 or 422 as ``PageProblem``; writes nothing."""
+    """Steps 1 to 4 of the module docstring. 403 or 422 as ``PageProblem``; writes nothing."""
     check_manager(caller)
     asked = tile_of(params)
     checked = check_draft(db, caller, one_tile_document(asked), None)
-    return BuiltTile(label=checked_title(asked.label), described_as=checked_described_as(asked.described_as),
-                     document=checked.document, feed=feed_definition(asked.feed),
-                     shown_as=_drawn_as(checked.document, asked.key), shape=dict(asked.feed.shape))
+    card = _fitting_card(checked_title(asked.label), checked_described_as(asked.described_as), checked.document)
+    return BuiltTile(label=card["title"], described_as=card["described_as"], document=card["document"],
+                     feed=feed_definition(asked.feed), shown_as=_drawn_as(card["document"], asked.key),
+                     shape=dict(asked.feed.shape))
 
 
 def _refused(trial: Mapping[str, Any]) -> Dict[str, Any]:
@@ -95,4 +112,4 @@ def handed_over(built: BuiltTile, trial: Mapping[str, Any]) -> Dict[str, Any]:
             "data_outline": outline, "message": message, "frontend_data": {CARD_KEY: card}}
 
 
-__all__ = ["BuiltTile", "CUT_OFF", "DRAWN", "FEED_DID_NOT_READ", "built_tile", "handed_over"]
+__all__ = ["BuiltTile", "CUT_OFF", "DRAWN", "FEED_DID_NOT_READ", "TOO_LARGE_FOR_THE_CHAT", "built_tile", "handed_over"]
