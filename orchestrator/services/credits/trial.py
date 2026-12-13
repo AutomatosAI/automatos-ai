@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from contextlib import nullcontext
 from typing import Any, Optional
 
 from sqlalchemy import text
@@ -92,12 +93,18 @@ def is_disposable_email_domain(email: Optional[str]) -> bool:
     return bool(domain and domain in DISPOSABLE_EMAIL_DOMAINS)
 
 
+def _savepoint(db: Any):
+    """Use a SAVEPOINT when backed by SQLAlchemy so a best-effort query error never aborts Postgres."""
+    return db.begin_nested() if hasattr(db, "begin_nested") else nullcontext()
+
+
 def _owner_email(db: Any, owner_id: Any) -> Optional[str]:
     """Best-effort lookup of ``users.email`` for velocity / disposable-domain checks."""
     if owner_id is None:
         return None
     try:
-        row = db.execute(text("SELECT email FROM users WHERE id = :oid LIMIT 1"), {"oid": owner_id}).fetchone()
+        with _savepoint(db):
+            row = db.execute(text("SELECT email FROM users WHERE id = :oid LIMIT 1"), {"oid": owner_id}).fetchone()
         return str(row[0]) if row and row[0] else None
     except Exception:  # noqa: BLE001 — lightweight test doubles may not back users table
         return None
@@ -106,16 +113,17 @@ def _owner_email(db: Any, owner_id: Any) -> Optional[str]:
 def domain_trial_grants_today(db: Any, domain: str) -> int:
     """Count today's UTC trial grants issued to owners sharing ``domain``."""
     try:
-        row = db.execute(
-            text(
-                "SELECT COUNT(*) FROM credit_ledger cl "
-                "JOIN users u ON cl.source_ref = u.id::text "
-                "WHERE cl.source_type = :src "
-                "  AND cl.created_at >= date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc' "
-                "  AND LOWER(SPLIT_PART(u.email, '@', 2)) = :domain"
-            ),
-            {"src": SOURCE_TRIAL_GRANT, "domain": domain.lower()},
-        ).fetchone()
+        with _savepoint(db):
+            row = db.execute(
+                text(
+                    "SELECT COUNT(*) FROM credit_ledger cl "
+                    "JOIN users u ON cl.source_ref = u.id::text "
+                    "WHERE cl.source_type = :src "
+                    "  AND cl.created_at >= date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc' "
+                    "  AND LOWER(SPLIT_PART(u.email, '@', 2)) = :domain"
+                ),
+                {"src": SOURCE_TRIAL_GRANT, "domain": domain.lower()},
+            ).fetchone()
         return max(0, int(row[0] or 0)) if row else 0
     except Exception:  # noqa: BLE001 — never fail-crash trial evaluation on stub DBs
         return 0
@@ -190,17 +198,21 @@ def grant_trial(db: Any, workspace_id: Any, *, owner_id: Any, email: Optional[st
         logger.info("Trial grant skipped for workspace %s: its product's owner pays for it", workspace_id)
         return None
     ref = owner_ref(workspace_id, owner_id)
-    spent_today = trial_spent_today(db)
-    _maybe_warn_pool_utilization(spent_today, config.TRIAL_GLOBAL_DAILY_CREDITS)
-
-    owner_email = email if email is not None else _owner_email(db, owner_id)
-    domain = email_domain(owner_email)
-    disposable = bool(domain and domain in DISPOSABLE_EMAIL_DOMAINS)
-    velocity_limited = False if disposable else _check_domain_velocity(db, domain)
+    enabled = bool(config.TRIAL_ENABLED)
+    already_held = is_recorded(db, SOURCE_TRIAL_GRANT, ref) if enabled else False
+    spent_today = trial_spent_today(db) if (enabled and not already_held) else 0
+    disposable = False
+    velocity_limited = False
+    if enabled and not already_held:
+        _maybe_warn_pool_utilization(spent_today, config.TRIAL_GLOBAL_DAILY_CREDITS)
+        owner_email = email if email is not None else _owner_email(db, owner_id)
+        domain = email_domain(owner_email)
+        disposable = bool(domain and domain in DISPOSABLE_EMAIL_DOMAINS)
+        velocity_limited = False if disposable else _check_domain_velocity(db, domain)
 
     decision = decide_trial_grant(
-        enabled=config.TRIAL_ENABLED,
-        already_held=is_recorded(db, SOURCE_TRIAL_GRANT, ref),
+        enabled=enabled,
+        already_held=already_held,
         spent_today=spent_today,
         daily_cap=config.TRIAL_GLOBAL_DAILY_CREDITS,
         disposable_domain=disposable,

@@ -37,7 +37,10 @@ function useAvailableWorkspaces(activeId: string | undefined): readonly ListedWo
   const [items, setItems] = useState<readonly ListedWorkspace[]>([])
 
   useEffect(() => {
-    if (!activeId) return
+    if (!activeId) {
+      setItems([])
+      return
+    }
     let cancelled = false
     apiClient
       .request<{ workspaces?: ListedWorkspace[] }>('/api/workspaces')
@@ -58,16 +61,20 @@ function useAvailableWorkspaces(activeId: string | undefined): readonly ListedWo
 interface WorkspaceDropdownListProps {
   readonly items: readonly ListedWorkspace[]
   readonly activeId: string
+  readonly collapsed: boolean
   readonly onSelect: (ws: ListedWorkspace) => void
 }
 
-function WorkspaceDropdownList({ items, activeId, onSelect }: WorkspaceDropdownListProps) {
+function WorkspaceDropdownList({ items, activeId, collapsed, onSelect }: WorkspaceDropdownListProps) {
+  const positionClass = collapsed
+    ? 'left-full top-0 ml-2 w-56'
+    : 'left-2 right-2 top-full mt-1'
   return (
     <div
       role="listbox"
       aria-label="Available workspaces"
       data-testid="workspace-switcher-list"
-      className="absolute left-2 right-2 top-full z-50 mt-1 rounded-md border border-border bg-popover p-1 shadow-md"
+      className={`absolute ${positionClass} z-50 rounded-md border border-border bg-popover p-1 shadow-md`}
     >
       {items.map((ws) => {
         const isCurrent = ws.id === activeId
@@ -111,8 +118,15 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
     const onPointerDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false)
     }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
     document.addEventListener('mousedown', onPointerDown)
-    return () => document.removeEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
   }, [open])
 
   if (!activeId || items.length < 2) {
@@ -155,7 +169,9 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
           </>
         )}
       </button>
-      {open && <WorkspaceDropdownList items={items} activeId={activeId} onSelect={handleSelect} />}
+      {open && (
+        <WorkspaceDropdownList items={items} activeId={activeId} collapsed={collapsed} onSelect={handleSelect} />
+      )}
     </div>
   )
 }

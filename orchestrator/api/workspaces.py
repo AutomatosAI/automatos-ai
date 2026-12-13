@@ -124,7 +124,7 @@ def list_my_workspaces(
 
     # Anonymous / local single-user mode with no person row: return the active workspace only.
     workspace = db.query(Workspace).get(ctx.workspace_id)
-    if not workspace:
+    if not workspace or workspace.deleted_at is not None or workspace.is_active is False:
         return {"workspaces": []}
     return {
         "workspaces": [

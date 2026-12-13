@@ -14,7 +14,13 @@ import { TOP_UP_HREF } from './trial-exhausted-banner'
  * for `cards.TrialExhaustedBanner` (paused/exhausted only) stays unchanged.
  * Renders only while credits are low and work is NOT paused.
  */
-export function LowCreditsBanner({ errorCode }: { readonly errorCode?: string | null }) {
+export function LowCreditsBanner({
+  errorCode,
+  className = '',
+}: {
+  readonly errorCode?: string | null
+  readonly className?: string
+}) {
   const { data: summary } = useBillingSummary()
   const isManager = useIsWorkspaceManager()
 
@@ -25,7 +31,7 @@ export function LowCreditsBanner({ errorCode }: { readonly errorCode?: string | 
     <div
       data-testid="low-credits-banner"
       role="status"
-      className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-xs"
+      className={`flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-xs ${className}`.trim()}
     >
       <div className="flex items-center gap-2 text-foreground/90">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />

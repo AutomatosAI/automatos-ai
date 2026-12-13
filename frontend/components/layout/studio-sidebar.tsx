@@ -194,9 +194,8 @@ function StudioFooterItem({ m, collapsed, isActive }: { m: MenuEntry; collapsed:
   );
 }
 
-// NOTE: Multi-workspace switching is OOS for the Studio rebrand (one
-// workspace per user). The workspace pill is intentionally non-interactive
-// — kept as a static identity card showing the current workspace.
+// PRD-304 Wave 1: renders the static workspace card when solo and opens
+// WorkspaceSwitcher when GET /api/workspaces returns 2+ active workspaces.
 export function StudioSidebar({
   workspaceName = 'Automatos AI',
   workspaceMark,

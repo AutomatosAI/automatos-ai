@@ -97,6 +97,7 @@ def test_list_my_workspaces_returns_only_callers_active_workspaces():
         assert str(ws_other) not in by_id
         assert str(ws_deleted) not in by_id
     finally:
+        db.rollback()
         for ws in (ws_own, ws_member, ws_deleted, ws_other):
             db.execute(text("DELETE FROM workspace_members WHERE workspace_id = CAST(:w AS uuid)"), {"w": str(ws)})
             db.execute(text("DELETE FROM workspaces WHERE id = CAST(:w AS uuid)"), {"w": str(ws)})
@@ -107,8 +108,10 @@ def test_list_my_workspaces_returns_only_callers_active_workspaces():
         db.close()
 
 
-def test_ensure_user_row_backfills_null_name_without_overwriting_existing():
-    """Repeat Clerk sign-in fills NULL/blank ``users.name`` and preserves an existing name."""
+def test_ensure_user_row_and_touch_last_seen_backfill_null_name():
+    """``ensure_user_row`` and repeat-sign-in ``_touch_last_seen`` fill NULL ``users.name`` safely."""
+    from core.auth import hybrid
+
     db = SessionLocal()
     cid = f"clerk_name_{uuid4().hex[:10]}"
     email = f"name_{uuid4().hex[:8]}@example.com"
@@ -118,16 +121,19 @@ def test_ensure_user_row_backfills_null_name_without_overwriting_existing():
         db.commit()
         assert db.execute(text("SELECT name FROM users WHERE id = :id"), {"id": uid}).scalar() is None
 
-        # Backfill NULL name
-        assert ensure_user_row(db, cid, email=email, name="  Grace Hopper ") == uid
-        db.commit()
+        # Backfill NULL name via repeat Clerk sign-in (_touch_last_seen)
+        hybrid._last_seen_touched.pop(cid, None)
+        hybrid._touch_last_seen(db, cid, name="  Grace Hopper ")
         assert db.execute(text("SELECT name FROM users WHERE id = :id"), {"id": uid}).scalar() == "Grace Hopper"
 
-        # Never overwrite an already-populated name
+        # Never overwrite an already-populated name via ensure_user_row or _touch_last_seen
         assert ensure_user_row(db, cid, email=email, name="Different Name") == uid
         db.commit()
+        hybrid._last_seen_touched.pop(cid, None)
+        hybrid._touch_last_seen(db, cid, name="Other Name")
         assert db.execute(text("SELECT name FROM users WHERE id = :id"), {"id": uid}).scalar() == "Grace Hopper"
     finally:
+        db.rollback()
         if uid is not None:
             db.execute(text("DELETE FROM users WHERE id = :id"), {"id": uid})
             db.commit()
@@ -159,18 +165,17 @@ def test_trial_disposable_domain_velocity_and_pool_warning(monkeypatch, caplog):
 
 
 def test_turn_parts_emits_deduplicated_deliverable_cards():
-    """``platform_generate_document`` outcomes produce persistent ``deliverable_card@1`` parts."""
+    """Both flat ``platform_generate_document`` and wrapped ``generate_document`` envelopes persist."""
     doc_result = {
         "success": True,
         "deliverable_id": "deliv_123",
         "title": "Q4 Launch Plan",
         "format": "pdf",
     }
-    img_result = {
+    # Real generate_document_tool.make_document envelope: {"success": True, "results": [{...}]}
+    wrapped_img_result = {
         "success": True,
-        "deliverable_id": "deliv_img_9",
-        "filename": "hero.png",
-        "format": "png",
+        "results": [{"deliverable_id": "deliv_img_9", "filename": "hero.png", "format": "png"}],
     }
     bad_result = {"success": False, "error": "failed"}
 
@@ -180,10 +185,10 @@ def test_turn_parts_emits_deduplicated_deliverable_cards():
         "title": "Q4 Launch Plan",
         "kind": "document",
     }
-    assert deliverable_card_part("generate_document", img_result) == {
+    assert deliverable_card_part("generate_document", wrapped_img_result, {"title": "Hero Banner"}) == {
         "type": DELIVERABLE_CARD_PART,
         "deliverable_id": "deliv_img_9",
-        "title": "hero.png",
+        "title": "Hero Banner",
         "kind": "image",
     }
     assert deliverable_card_part("platform_generate_document", bad_result) is None
@@ -192,11 +197,11 @@ def test_turn_parts_emits_deduplicated_deliverable_cards():
         outcomes=[
             ("platform_generate_document", {}, doc_result),
             ("platform_generate_document", {}, doc_result),  # duplicate id deduplicated
-            ("generate_document", {}, img_result),
+            ("generate_document", {"title": "Hero Banner"}, wrapped_img_result),
         ]
     )
     parts = turn_parts(SimpleNamespace(), tracker)
     assert parts == (
         {"type": DELIVERABLE_CARD_PART, "deliverable_id": "deliv_123", "title": "Q4 Launch Plan", "kind": "document"},
-        {"type": DELIVERABLE_CARD_PART, "deliverable_id": "deliv_img_9", "title": "hero.png", "kind": "image"},
+        {"type": DELIVERABLE_CARD_PART, "deliverable_id": "deliv_img_9", "title": "Hero Banner", "kind": "image"},
     )

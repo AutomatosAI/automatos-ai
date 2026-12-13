@@ -67,7 +67,7 @@ export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null 
           >
             Upgrade to Pro
           </Link>
-          <details data-testid="trial-exhausted-byok-disclosure" className="pt-1">
+          <details open={ownKeysPlan} data-testid="trial-exhausted-byok-disclosure" className="pt-1">
             <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
               Or bring your own API key
             </summary>

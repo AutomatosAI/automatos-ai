@@ -211,11 +211,14 @@ function AcceptErrorState({
     onSwitchAccount,
 }: AcceptErrorStateProps) {
     const [switchingAccount, setSwitchingAccount] = useState(false)
+    const [switchError, setSwitchError] = useState<string | null>(null)
     const handleSwitch = async () => {
         setSwitchingAccount(true)
+        setSwitchError(null)
         try {
             await onSwitchAccount()
         } catch {
+            setSwitchError('Could not sign out. Please try again.')
             setSwitchingAccount(false)
         }
     }
@@ -240,6 +243,7 @@ function AcceptErrorState({
                         >
                             {switchingAccount ? 'Signing out…' : 'Sign out and switch account'}
                         </button>
+                        {switchError && <p className="text-xs text-destructive">{switchError}</p>}
                     </>
                 )}
                 <Link href="/chat" className="text-sm text-primary hover:text-primary/80">

@@ -109,7 +109,7 @@ def ensure_user_row(
     is read back by Clerk ID; nothing found then (another row holds the username)
     is the same 409.
     """
-    cleaned_name = name.strip() if isinstance(name, str) and name.strip() else None
+    cleaned_name = name.strip()[:PROFILE_VALUE_MAX] if isinstance(name, str) and name.strip() else None
     existing = user_id_for_clerk_id(db, clerk_user_id)
     if existing is not None:
         if cleaned_name:

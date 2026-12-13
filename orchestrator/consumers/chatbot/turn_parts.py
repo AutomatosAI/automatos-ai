@@ -206,7 +206,20 @@ def _deliverable_kind(fmt: Any) -> str:
     return "document"
 
 
-def deliverable_card_part(action: Any, result: Any) -> Optional[Part]:
+def _deliverable_payload(answer: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract the Deliverable dict from flat (``platform_generate_document``) or wrapped
+    (``generate_document`` → ``{"success": True, "results": [{...}]}``) tool answers."""
+    if answer.get("deliverable_id") is not None:
+        return answer
+    results = answer.get("results")
+    if isinstance(results, list) and results and isinstance(results[0], dict):
+        return results[0]
+    return answer
+
+
+def deliverable_card_part(
+    action: Any, result: Any, params: Any = None,
+) -> Optional[Part]:
     """The ``deliverable_card@1`` part for a generated Deliverable (PRD-304 Wave 1).
 
     Persists inside ``Message.parts`` so chat Deliverable cards survive page reload.
@@ -216,25 +229,31 @@ def deliverable_card_part(action: Any, result: Any) -> Optional[Part]:
     answer = action_answer(result)
     if answer is None:
         return None
-    raw_id = answer.get("deliverable_id")
+    payload = _deliverable_payload(answer)
+    raw_id = payload.get("deliverable_id")
     if isinstance(raw_id, int) and not isinstance(raw_id, bool):
         deliverable_id = str(raw_id)
     elif isinstance(raw_id, str) and raw_id.strip():
         deliverable_id = raw_id.strip()
     else:
         return None
-    title = _named(answer.get("title")) or _named(answer.get("filename")) or "Your Deliverable"
+    param_title = _named(params.get("title")) if isinstance(params, dict) else None
+    title = _named(payload.get("title")) or param_title or _named(payload.get("filename")) or "Your Deliverable"
     return {
         "type": DELIVERABLE_CARD_PART,
         "deliverable_id": deliverable_id,
         "title": title[:160],
-        "kind": _deliverable_kind(answer.get("format")),
+        "kind": _deliverable_kind(payload.get("format")),
     }
 
 
 def _deliverable_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
     """One ``deliverable_card@1`` part per Deliverable created in the turn, in order."""
-    cards = [part for part in (deliverable_card_part(action, result) for action, _params, result in outcomes) if part]
+    cards = [
+        part
+        for part in (deliverable_card_part(action, result, params) for action, params, result in outcomes)
+        if part
+    ]
     ids = dict.fromkeys(part["deliverable_id"] for part in cards)
     return tuple(next(part for part in cards if part["deliverable_id"] == did) for did in ids)
 

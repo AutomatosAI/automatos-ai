@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAuth, useOrganization } from '@/lib/auth-hooks'
 import { usePathname } from 'next/navigation'
@@ -242,37 +242,45 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const [workspace, setWorkspace] = useState<Workspace | null>(null)
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<Error | null>(null)
+    const fetchSeqRef = useRef(0)
 
     const isAcceptInvitationRoute = ACCEPT_INVITATION_ROUTE.test(pathname || '')
 
-    const fetchWorkspace = async () => {
+    const fetchWorkspace = async (overrideWorkspaceId?: string): Promise<boolean> => {
+        const seq = ++fetchSeqRef.current
         if (!isSignedIn) {
             setWorkspace(null)
             setIsLoading(false)
-            return
+            return false
         }
 
         try {
             setIsLoading(true)
             const token = await getToken()
             const previousId = readStoredWorkspaceId()
-            const response = await fetchCurrentWorkspaceResponse(token, previousId)
+            const targetId = overrideWorkspaceId ?? previousId
+            const response = await fetchCurrentWorkspaceResponse(token, targetId)
+            if (seq !== fetchSeqRef.current) return false
 
-            if (await followPendingInvitation(response)) return
+            if (await followPendingInvitation(response)) return false
 
             if (!response.ok) {
                 throw new Error('Failed to fetch workspace')
             }
 
             const data = await response.json()
+            if (seq !== fetchSeqRef.current) return false
             setWorkspace(workspaceFrom(data))
             rememberWorkspace(data.id, queryClient, previousId)
             setError(null)
+            return true
         } catch (err) {
+            if (seq !== fetchSeqRef.current) return false
             console.error('Error fetching workspace:', err)
             setError(err instanceof Error ? err : new Error('Unknown error'))
+            return false
         } finally {
-            setIsLoading(false)
+            if (seq === fetchSeqRef.current) setIsLoading(false)
         }
     }
 
@@ -285,7 +293,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             setIsLoading(false)
             return
         }
-        fetchWorkspace()
+        void fetchWorkspace()
     }, [isSignedIn, organization?.id, isAcceptInvitationRoute])
 
     const refreshWorkspace = async () => {
@@ -294,13 +302,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
     const switchWorkspace = async (workspaceId: string) => {
         if (!workspaceId || workspaceId === workspace?.id) return
-        try {
-            localStorage.setItem('last_active_workspace', workspaceId)
-        } catch {
-            // Ignore blocked storage environments.
-        }
-        await fetchWorkspace()
-        await queryClient.invalidateQueries()
+        const switched = await fetchWorkspace(workspaceId)
+        if (switched) await queryClient.invalidateQueries()
     }
 
     return (
