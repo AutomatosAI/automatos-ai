@@ -195,6 +195,43 @@ function rememberWorkspace(id: string, queryClient: QueryClient, previousId?: st
     if (before && before !== id) void queryClient.invalidateQueries()
 }
 
+async function isWorkspaceDisabledResponse(response: Response): Promise<boolean> {
+    if (response.status !== 403) return false
+    const errBody = await (typeof response.clone === 'function' ? response.clone() : response)
+        .json()
+        .catch(() => null)
+    const detail = typeof errBody?.detail === 'string' ? errBody.detail.toLowerCase() : ''
+    return detail.includes('workspace is disabled')
+}
+
+async function fetchCurrentWorkspaceResponse(
+    token: string | null,
+    previousId: string | null,
+): Promise<Response> {
+    const endpoint = `${process.env.NEXT_PUBLIC_API_URL}/api/workspaces/current`
+    const requestInit = (workspaceId: string | null) =>
+        withSession({
+            headers: {
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                ...(workspaceId ? { 'X-Workspace-ID': workspaceId } : {}),
+                'Content-Type': 'application/json',
+            },
+        })
+
+    // Forward stored workspace ID so `/current` honours switched/invited workspaces.
+    // On stale/deleted/revoked 400/403/404, clear it and retry once — except when 403
+    // reports an admin-disabled workspace, which we preserve without falling back.
+    const response = await fetch(endpoint, requestInit(previousId))
+    const shouldFallback =
+        Boolean(previousId) &&
+        (response.status === 400 || response.status === 403 || response.status === 404) &&
+        !(await isWorkspaceDisabledResponse(response))
+    if (!shouldFallback) return response
+
+    clearStoredWorkspaceId()
+    return fetch(endpoint, requestInit(null))
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const { isSignedIn, getToken } = useAuth()
     const { organization } = useOrganization()
@@ -217,37 +254,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             setIsLoading(true)
             const token = await getToken()
             const previousId = readStoredWorkspaceId()
-            const endpoint = `${process.env.NEXT_PUBLIC_API_URL}/api/workspaces/current`
-            const requestInit = (workspaceId: string | null) => {
-                const headers: Record<string, string> = {
-                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                    ...(workspaceId ? { 'X-Workspace-ID': workspaceId } : {}),
-                    'Content-Type': 'application/json',
-                }
-                return withSession({ headers })
-            }
-
-            // Forward the selected workspace (e.g. just accepted an invitation or switched
-            // workspace) so `/api/workspaces/current` honours it instead of snapping back
-            // to the user's personal workspace. If that stored ID is stale/deleted/revoked
-            // (400/403/404), clear it and retry once to land cleanly on the default workspace —
-            // except when 403 means the workspace itself is paused/disabled by an admin, in
-            // which case we preserve the error rather than silently falling back.
-            let response = await fetch(endpoint, requestInit(previousId))
-            if (previousId && (response.status === 400 || response.status === 403 || response.status === 404)) {
-                let workspaceDisabled = false
-                if (response.status === 403) {
-                    const errBody = await (typeof response.clone === 'function' ? response.clone() : response)
-                        .json()
-                        .catch(() => null)
-                    const detail = typeof errBody?.detail === 'string' ? errBody.detail.toLowerCase() : ''
-                    workspaceDisabled = detail.includes('workspace is disabled')
-                }
-                if (!workspaceDisabled) {
-                    clearStoredWorkspaceId()
-                    response = await fetch(endpoint, requestInit(null))
-                }
-            }
+            const response = await fetchCurrentWorkspaceResponse(token, previousId)
 
             if (await followPendingInvitation(response)) return
 
