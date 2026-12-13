@@ -95,6 +95,7 @@ KEY_MALFORMED = f"{IDEMPOTENCY_HEADER} must be 1 to {IDEMPOTENCY_KEY_MAX} visibl
 ROOM_BUSY = "The room is busy: nothing was posted. Try again in a moment with the same Idempotency-Key."
 NOT_POSTED = "The agent could not post now: nothing was posted. Try again with the same Idempotency-Key."
 MESSAGE_GONE = "That message is no longer in the room."
+POST_MARKER_SPACE = uuid.uuid5(uuid.NAMESPACE_URL, "automatos:product-rooms:agent-post")
 
 
 @router.get("/{room_id}/messages")
@@ -160,8 +161,10 @@ def _request_hash(room_id: Any, body: AgentPostRequest) -> str:
 
 
 def _post_marker(ctx: RequestContext, key: str) -> str:
-    """What marks the reply an agent post saves: a hash of the server key and its Idempotency-Key."""
-    return fields_hash({"kind": AGENT_POST, "apiKeyId": str(ctx.api_key_id), "idempotencyKey": key})
+    """What marks the reply an agent post saves: a name-based UUID of the server key's id and its
+    Idempotency-Key. An identifier, not a secret: it says which request a reply answers, and is never shown to a
+    product."""
+    return str(uuid.uuid5(POST_MARKER_SPACE, f"{ctx.api_key_id}:{key}"))
 
 
 def _marked_reply(db: Session, room: Any, marker: str) -> Optional[Any]:
