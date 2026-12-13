@@ -47,7 +47,7 @@ services, or anything you run yourself.
    | `REDIS_URL` | `redis://` is a plain connection. A Redis that requires TLS takes `rediss://`, and the server's certificate and host name are then checked against the image's trust store; nothing in the address can switch that check off. A user name (a Redis ACL user) goes before the password: `rediss://USER:PASSWORD@HOST:6379/0`. |
    | `API_KEY` | The platform API key. |
    | `CREDENTIAL_ENCRYPTION_KEY` | A Fernet key. **Keep it and back it up**: credentials saved in the app are encrypted with it, and every pod must share it. |
-   | `WORKER_INTERNAL_TOKEN` | Optional. Shared secret between the API and the worker. Required, in this Secret and the worker's, when the worker has a Secret of its own (`worker.existingSecret`). |
+   | `WORKER_INTERNAL_TOKEN` | Required while `worker.enabled` is true. Shared secret between the API and the worker (must hold the same value in `worker.existingSecret` when the worker uses its own Secret). |
    | `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` | Optional. For the worker's Code Canvas agent. |
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Optional. Object storage credentials, for S3 or for MinIO with `S3_ENDPOINT_URL` in `config`. |
    | `OIDC_CLIENT_SECRET` | The enterprise edition only, and required there: the application's client secret at your identity provider. |

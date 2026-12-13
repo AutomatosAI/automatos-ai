@@ -18,9 +18,9 @@ fullnameOverride: ""
 #   API_KEY                    the platform API key
 #   CREDENTIAL_ENCRYPTION_KEY  a Fernet key; every pod must share it, or credentials
 #                              saved by one pod can't be read by another
-#   WORKER_INTERNAL_TOKEN      optional; shared secret between the API and the worker.
-#                              Required when the worker has a Secret of its own
-#                              (worker.existingSecret), which holds the same token
+#   WORKER_INTERNAL_TOKEN      required whenever worker.enabled is true; shared secret
+#                              between the API and the worker (must match in
+#                              worker.existingSecret when using a separate worker Secret)
 #   AWS_ACCESS_KEY_ID          optional; object storage credentials (S3, or MinIO
 #   AWS_SECRET_ACCESS_KEY      with S3_ENDPOINT_URL in config)
 #   OTEL_EXPORTER_OTLP_HEADERS optional; headers for the OTLP endpoint (otel below),

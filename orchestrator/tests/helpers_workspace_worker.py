@@ -32,6 +32,8 @@ def load_worker_main(monkeypatch, volume):
     monkeypatch.setitem(sys.modules, "automatos_metrics",
                         types.SimpleNamespace(add_starlette_metrics=lambda app, **_: None))
     monkeypatch.setenv("WORKSPACE_VOLUME_PATH", str(volume))
+    monkeypatch.setenv("AUTH_EDITION", "local")
+    monkeypatch.setenv("ENVIRONMENT", "development")
     spec = importlib.util.spec_from_file_location("workspace_worker_main_under_test", WORKER_DIR / "main.py")
     worker_main = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(worker_main)
@@ -49,7 +51,8 @@ async def worker_server(monkeypatch, volume):
     """The worker's HTTP server, listening, over ``volume``: (base URL, client)."""
     port = _free_port()
     for name, value in {"WORKER_INTERNAL_TOKEN": "", "WORKER_BIND_HOST": "127.0.0.1",
-                        "WORKER_HEALTH_PORT": str(port)}.items():
+                        "WORKER_HEALTH_PORT": str(port), "AUTH_EDITION": "local",
+                        "ENVIRONMENT": "development"}.items():
         monkeypatch.setenv(name, value)
     worker = load_worker_main(monkeypatch, volume).WorkspaceWorker()
     server = asyncio.create_task(worker._health_server())

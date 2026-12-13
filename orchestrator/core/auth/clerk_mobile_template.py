@@ -85,8 +85,8 @@ CLAIMS_NOT_IN_TEMPLATE: Mapping[str, str] = MappingProxyType({
     "full_name": "a fallback for name, which the template sets",
     "profile_image_url": "a fallback for image_url, which the template sets",
     "org_role": (
-        "extract_user_info falls back to it for the system role when metadata has no role; "
-        "left out so a phone's system role comes from metadata alone, never from an org role"
+        "echoed by extract_user_info for diagnostics only (never mapped to system_role); "
+        "left out of the mobile token template"
     ),
     "org_permissions": "Clerk documents no template shortcode for it, and nothing reads it after extract_user_info",
 })

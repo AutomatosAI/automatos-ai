@@ -586,8 +586,9 @@ services:
       # Set the same value on the Railway workspace-worker service.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      # Optional shared secret for this service's internal HTTP API (the
-      # backend sends the same value as X-Internal-Token; empty = no token).
+      # Shared secret for this service's internal HTTP API (the backend sends
+      # the same value as X-Internal-Token). Empty is permitted only in local
+      # development (ENVIRONMENT=development); hosted/prod deployments fail closed.
       WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-}
       # Environment
       ENVIRONMENT: ${ENVIRONMENT:-development}

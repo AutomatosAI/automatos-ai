@@ -119,9 +119,8 @@ def open_workspace(request: Request):
 def _token_accepted(scope: Scope) -> bool:
     """True when the request carries the configured internal token (constant time, #1043).
 
-    When ``WORKER_INTERNAL_TOKEN`` is unset, fails closed on hosted/multi-tenant editions
-    (``saas``, ``enterprise``) or ``production``/``staging`` environments so a misconfigured
-    worker never exposes unauthenticated command execution.
+    When ``WORKER_INTERNAL_TOKEN`` is unset, fails closed by default unless
+    ``worker_require_internal_token()`` confirms an explicit local/dev posture.
     """
     internal_token = scope["app"].state.worker_http.internal_token
     if not internal_token:
@@ -131,7 +130,7 @@ def _token_accepted(scope: Scope) -> bool:
 
 
 class InternalAuthMiddleware:
-    """Every route but /health needs X-Internal-Token when one is configured."""
+    """Every route but /health requires X-Internal-Token (failing closed by default when unset)."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
