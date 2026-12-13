@@ -1,0 +1,40 @@
+# =============================================================================
+# Automatos Personal :lite Compose Override (EXP-019 / IDEA-024 Spike)
+# =============================================================================
+# Cuts the default 7-container local stack to 3 containers:
+#   postgres (pgvector/pgvector:pg16) + backend (Dockerfile.lite) + frontend
+# Drops Redis, MinIO, standalone Qdrant, and workspace-worker while turning on
+# MCP-In by default for local Claude Code / Cursor / Codex clients.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.lite.yml up -d
+# =============================================================================
+services:
+  redis:
+    profiles: ["full"]
+  minio:
+    profiles: ["full"]
+  qdrant:
+    profiles: ["full"]
+  workspace-worker:
+    profiles: ["full"]
+
+  backend:
+    build:
+      context: ./orchestrator
+      dockerfile: Dockerfile.lite
+      target: production
+    depends_on: !reset
+      postgres:
+        condition: service_healthy
+    environment:
+      AUTOMATOS_PROFILE: lite
+      WEB_CONCURRENCY: "1"
+      MCP_SERVER_ENABLED: "true"
+      REDIS_URL: ""
+      QDRANT_URL: ""
+      S3_ENDPOINT_URL: ""
+    deploy:
+      resources:
+        limits:
+          memory: 1536M

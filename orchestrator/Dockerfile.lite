@@ -1,0 +1,120 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Automatos AI - Backend :lite Dockerfile (EXP-019 / IDEA-024 Spike)
+# =============================================================================
+# Disposability-first spike proving a slim Personal :lite API image built from
+# the exact same hash-pinned requirements.lock (zero dependency drift):
+#   - Drops WeasyPrint/Pango/Cairo/Tesseract/URW-fonts system packages (~130 MB)
+#   - Drops non-boot optional Python packages via scripts/split_lock_lite.py
+#     (scipy, WeasyPrint/PDF/OCR stack, 13 tree-sitter grammars, Composio,
+#     Telegram, Paramiko, OTel exporters)
+#   - Strips pip/setuptools/wheel from the final runtime image (~12 MB)
+#   - Boots Core API, Playbooks, Memory (pgvector), A2UI, and MCP-In cleanly
+# =============================================================================
+
+FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
+
+FROM python:3.11-slim@sha256:673719e071ecf27434fd2635bbd8d00f49f4fdd81f243143438a42ced8bedf60 AS pybuild
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    binutils \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=uv /uv /usr/local/bin/uv
+COPY requirements.lock scripts/split_lock.py scripts/split_lock_lite.py ./
+
+RUN python split_lock_lite.py requirements.lock stable.txt rest.txt && \
+    for part in stable rest; do \
+        uv pip install --python /usr/local/bin/python --prefix "/install/$part" --no-deps --require-hashes \
+            --no-compile-bytecode --no-cache --only-binary :all: \
+            -r "$part.txt" || exit 1; \
+    done
+
+RUN find /install -type f -name '*.so*' -not -path '*.libs/*' -exec strip --strip-unneeded {} + && \
+    find /install -type d -name tests -path '*/site-packages/*' -prune -exec rm -rf {} + && \
+    find /install -type f -path '*/site-packages/*' \( -name '*.c' -o -name '*.cpp' -o -name '*.h' \
+        -o -name '*.hpp' -o -name '*.pyx' -o -name '*.pxd' -o -name '*.pxi' \) -delete
+
+RUN keep="s3 s3vectors bedrock-runtime bedrock sts sso sso-oidc" && \
+    data=/install/rest/lib/python3.11/site-packages/botocore/data && \
+    for service in $keep; do \
+        test -d "$data/$service" || { echo "botocore/data has no $service" >&2; exit 1; }; \
+    done && \
+    for dir in "$data"/*/; do \
+        name=$(basename "$dir"); \
+        case " $keep " in *" $name "*) ;; *) rm -rf "$dir" || exit 1 ;; esac; \
+    done
+
+RUN for prefix in /install/stable /install/rest; do \
+        PYTHONHASHSEED=0 python -m compileall -q -s "$prefix" -p /usr/local --invalidation-mode unchecked-hash \
+            "$prefix/lib/python3.11/site-packages" || exit 1; \
+    done
+
+# -----------------------------------------------------------------------------
+# Base :lite — minimal runtime system deps (no OCR/WeasyPrint/Pango/Cairo/fonts)
+# -----------------------------------------------------------------------------
+FROM python:3.11-slim@sha256:673719e071ecf27434fd2635bbd8d00f49f4fdd81f243143438a42ced8bedf60 AS base
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    git \
+    postgresql-client \
+    libmagic1 \
+    && rm -f /usr/bin/git-shell /usr/bin/scalar \
+        /usr/lib/git-core/git-daemon /usr/lib/git-core/git-http-backend \
+        /usr/lib/git-core/git-http-push /usr/lib/git-core/git-imap-send \
+        /usr/lib/git-core/git-shell /usr/lib/git-core/scalar \
+    && ln -sf /usr/bin/git /usr/lib/git-core/git \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
+
+# Remove pip/wheel/setuptools from runtime base (~12 MB uncompressed)
+RUN rm -rf /usr/local/lib/python3.11/site-packages/pip* \
+           /usr/local/lib/python3.11/site-packages/setuptools* \
+           /usr/local/lib/python3.11/site-packages/wheel* \
+           /usr/local/bin/pip*
+
+COPY --from=pybuild /install/stable /usr/local
+COPY --from=pybuild /install/rest /usr/local
+
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
+RUN encodings="cl100k_base" && \
+    load='import sys, tiktoken; [tiktoken.get_encoding(name) for name in sys.argv[1:]]' && \
+    python -B -c "$load" $encodings && \
+    HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 python -B -c "$load" $encodings
+
+FROM base AS compile
+
+COPY . .
+RUN python scripts/boot_modules.py > /tmp/boot-modules.txt && \
+    PYTHONHASHSEED=0 python -m compileall -q --invalidation-mode unchecked-hash -i /tmp/boot-modules.txt
+
+FROM base AS production
+
+RUN useradd -m -u 1000 automatos && \
+    mkdir -p /app/logs /app/vector_stores /app/projects /app/exports /app/data /workspaces && \
+    chown automatos:automatos /app /app/logs /app/vector_stores /app/projects /app/exports /app/data /workspaces
+
+RUN python -S -m compileall -q -x '/site-packages/|/(idlelib|tkinter|turtledemo|lib2to3|pydoc_data)/' --invalidation-mode unchecked-hash /usr/local/lib/python3.11
+
+COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 docker-healthcheck.sh /usr/local/bin/docker-healthcheck.sh
+COPY --chmod=0755 docker-secrets-guard.sh /usr/local/bin/docker-secrets-guard.sh
+
+COPY --from=compile --chown=1000:1000 /app /app
+USER automatos
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --start-interval=1s --retries=3 \
+    CMD docker-healthcheck.sh
+
+ENTRYPOINT ["docker-entrypoint.sh"]
+ENV WEB_CONCURRENCY=1
+ENV AUTOMATOS_PROFILE=lite
+
+CMD exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}
