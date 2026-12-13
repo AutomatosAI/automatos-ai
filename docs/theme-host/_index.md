@@ -382,7 +382,8 @@ controller's `agentId`, `chooseAgent`, `planMode` and `setPlanMode` (who answers
 own chat page places it once under each reply, and the host draws the cards that reply carries, as Studio does (the
 brief and suggestions, the inline connect cards, the calibration card, the follow-up lines and, with the theme's
 `onReply`, the chips). `skip` leaves out the kinds the theme draws itself, so a card core adds later appears without a
-new release of the theme. The brief and calibration cards hold the reply's own words, so a theme asks
+new release of the theme: the key cards came that way, and then the dashboard tile Auto draws in a reply (PRD-300),
+after the key cards, with its figures and "Add to a dashboard". The brief and calibration cards hold the reply's own words, so a theme asks
 `cards.replyWordsAreInExtras(message, skip)` before drawing the message's text under ReplyExtras, and draws the words
 once. SDK 1.7.0 adds no name, only optional chat fields for a conversation of several people and agents: a
 message's `author`, and a conversation's `kind` and `members`. The chat area reads the person's own chats and never a

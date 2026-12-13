@@ -1,6 +1,6 @@
 """Dashboard ActionDefinitions: Auto composes a dashboard for a workspace manager (PRD-300 §5.9, US-113, US-206).
 
-Six tools. To make one, in this order: ``platform_list_dashboard_sources`` (what a feed can read),
+Seven tools. To make one, in this order: ``platform_list_dashboard_sources`` (what a feed can read),
 ``platform_try_dashboard_feed`` (one feed run once, answered as outlines only), ``platform_read_dashboard`` (the
 dashboards the person may open, or one with its document; and, a part a call, the guide: what a page is, the rules,
 the components and a worked example, each part fitting what a chat keeps of one answer),
@@ -9,7 +9,10 @@ person sees its figures and saves it) and ``platform_save_dashboard`` (make one 
 confirmation: when the person says to save it, or on a surface that cannot show a draft). To change the tiles of
 one that exists, ``platform_change_dashboard`` (13 Dec 2026): the dashboard, the tile and the change in flat
 parameters, made on the server and handed to the screen as a draft, so a small model never writes the whole
-document to change one word; only adding a tile or a new dashboard needs a written document. The dashboards service
+document to change one word; only adding a tile or a new dashboard needs a written document. To answer with one tile
+in the chat, ``platform_show_dashboard_tile`` (the owner's decision of 13 Dec 2026): one feed and flat values, the
+tile laid out, checked and its feed tried on the server, and drawn under the reply with its real figures as a card the
+person can add to a dashboard. The dashboards service
 runs every check the routes run, so a document holds only what the catalogue lists and a feed only what the
 workspace may read.
 
@@ -41,6 +44,9 @@ CHANGE_TOOL = "platform_change_dashboard"
 USE_THE_CHANGE_TOOL = ("For a change to tiles already on a dashboard (a chart's kind, a width, a label, a colour for "
                        "each bar, a place, a removal), use " + CHANGE_TOOL + " instead: write a whole document only "
                        "to add a tile or make a new dashboard.")
+# One tile in the chat (13 Dec 2026): named where Auto is told what can read and try a feed.
+TILE_TOOL = "platform_show_dashboard_tile"
+OR_ONE_TILE = "For one figure, chart or table in the chat instead of a dashboard, call " + TILE_TOOL + " with the feed."
 OFFSET_WORDS = ("Optional: where to start, as the answer's page.next_offset gives it, when an answer says there is "
                 "more to read. Leave it out to start at the beginning.")
 
@@ -229,6 +235,30 @@ def _change_parameters() -> dict:
     }
 
 
+def _tile_parameters() -> dict:
+    """platform_show_dashboard_tile: one feed object and flat values (fresh per call; the catalogue's kinds and the
+    label's length imported here, when the tools are registered, so the registry's import stays light)."""
+    from services.a2ui_pages.catalogue import CHART_KINDS, LABEL_MAX
+
+    return {
+        "type": "object",
+        "properties": {
+            "label": {"type": "string", "description": (f"The tile's label as the person reads it, 1 to {LABEL_MAX} "
+                                                        "characters, such as \"Orders since Monday\". It also titles "
+                                                        "a new dashboard made from the card.")},
+            "feed": {"type": "object", "description": _feed_words() + " Leave every out."},
+            "kind": {"type": "string", "enum": list(CHART_KINDS),
+                     "description": "Optional, a series shape only: the chart's kind; bar when left out."},
+            "target": {"type": "number", "description": ("Optional, only when the person named a target for one "
+                                                         "figure (a value, count, sum, avg, min or max shape).")},
+            "currency": {"type": "string", "description": ("Optional: three upper-case letters when the figure is "
+                                                           "money, such as EUR.")},
+            "described_as": {"type": "string", "description": "Optional: the person's own sentence."},
+        },
+        "required": ["label", "feed"],
+    }
+
+
 def _register_reads(registry: ActionRegistry) -> None:
     """The two tools that read: the sources, and the dashboards with the catalogue."""
     registry.register(ActionDefinition(
@@ -239,7 +269,8 @@ def _register_reads(registry: ActionRegistry) -> None:
             "workspace's modules, and the connected apps. Call it first. Then call it again with app to get that "
             "app's read actions, each with its input schema and output schema; give search to narrow a long list, "
             "or one action's whole name to see its schemas when a long list leaves them out. "
-            "Next, try each feed with platform_try_dashboard_feed. A refusal comes back as a sentence."
+            "Next, try each feed with platform_try_dashboard_feed. " + OR_ONE_TILE + " A refusal comes back as a "
+            "sentence."
         ),
         category=DASHBOARDS_CATEGORY,
         parameters=_sources_parameters(),
@@ -286,7 +317,8 @@ def _register_changes(registry: ActionRegistry) -> None:
             "keys, types and lengths, never a value. Use it after platform_list_dashboard_sources, for each feed, "
             "and change the shape until the shaped data's outline has what its tile binds to (/feeds/<key>/data/"
             "value, points or rows). Then hand the document over with platform_draft_dashboard; save with "
-            "platform_save_dashboard only when the person says to save, or where no draft can be shown. A refusal "
+            "platform_save_dashboard only when the person says to save, or where no draft can be shown. "
+            + OR_ONE_TILE + " A refusal "
             "comes back as a sentence: correct the feed and try again. A workspace has a limited number of tries "
             "an hour."
         ),
@@ -375,9 +407,37 @@ def _register_change(registry: ActionRegistry) -> None:
     ))
 
 
+def _register_tile(registry: ActionRegistry) -> None:
+    """The tool that answers with one dashboard tile drawn in the chat, laid out and tried on the server."""
+    registry.register(ActionDefinition(
+        name="platform_show_dashboard_tile",
+        description=(
+            "Answer with ONE dashboard tile drawn under your reply with its real figures, for a workspace owner or "
+            "admin in their own chat who asks to see a figure, a chart or a table of their data: one tile per reply. "
+            "Give the label and the one feed (as platform_try_dashboard_feed takes it, after "
+            "platform_list_dashboard_sources); the server lays the tile out, checks it and tries the feed itself, so "
+            "never write a document. A series shape is drawn as a chart (kind), a value, count, sum, avg, min or max "
+            "shape as one figure (or against a target the person named), a top shape as a table, a table shape as a "
+            "table or a list. You never see the figures: never state one. The person can add the tile to a dashboard "
+            "from the card. Not on a call, in a channel or on the Dashboards page: there, use "
+            "platform_draft_dashboard or " + CHANGE_TOOL + ". A feed that does not read is refused with a sentence: "
+            "try it with platform_try_dashboard_feed, correct it and call again."
+        ),
+        category=DASHBOARDS_CATEGORY,
+        parameters=_tile_parameters(),
+        permission_level="write",
+        requires_confirmation=False,
+        available=dashboards_on,
+        tags=DASHBOARD_TAGS,
+        examples=["show me a chart of how many orders we got this week", "graph our tasks by status",
+                  "how many orders since Monday, as a figure"],
+    ))
+
+
 def register_dashboard_actions(registry: ActionRegistry) -> None:
-    """Register the six dashboard tools (module docstring)."""
+    """Register the seven dashboard tools (module docstring)."""
     _register_reads(registry)
     _register_changes(registry)
     _register_draft(registry)
     _register_change(registry)
+    _register_tile(registry)

@@ -1,10 +1,11 @@
-"""Dashboard handlers for PlatformActionExecutor (PRD-300 §5.9, US-113; the draft, §5.13, US-206; the change tool).
+"""Dashboard handlers for PlatformActionExecutor (PRD-300 §5.9, US-113; the draft, §5.13, US-206; the change tool;
+the tile in the chat).
 
-All six call the dashboards service (``services.dashboards``), which runs the same checks as the dashboard routes:
+All seven call the dashboards service (``services.dashboards``), which runs the same checks as the dashboard routes:
 who may open, make and change a dashboard, the page check, the feeds' checks, the workspace's limits and approval.
 The handlers add none of those rules and remove none. Who the call is made for comes from ``_driving_user_id`` (and
 ``_driving_super_admin``), which the executor sets from the server's context and never from anything the model
-wrote (``role_of_user``, as the module-page tools); all six are driver-aware. A read made for nobody reads as a
+wrote (``role_of_user``, as the module-page tools); all seven are driver-aware. A read made for nobody reads as a
 viewer with no person; the others are a manager's, so a call made for nobody is refused by the service.
 
 While ``DASHBOARDS_ENABLED`` is off, every call is refused with a sentence before anything is read. A refusal is
@@ -38,6 +39,12 @@ person saves it or asks for a change. The model reads one sentence that says so.
 remove?, move_to?}``, 13 Dec 2026) makes a small change to a tile on the server, on the draft handed over earlier in
 the turn, the change waiting on the screen or the saved version, and hands the result over as the draft is handed
 over (``dashboard_change``): a small model never writes the whole document to change one word.
+
+**The tile in the chat** (``platform_show_dashboard_tile`` ``{label, feed, kind?, target?, currency?, described_as?}``,
+the owner's decision of 13 Dec 2026) lays one tile out on the server from the feed and the flat values, runs the
+draft's checks, tries the feed once as the trial tool does, and hands the one-tile document over as the reply's card
+(``dashboard_tile``); a feed that did not read is refused with core's sentence. The model reads what the tile is and
+the outline of its shaped data, never the document or a figure.
 """
 
 from __future__ import annotations
@@ -51,6 +58,7 @@ from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.actions_dashboards import dashboards_on
 from modules.tools.discovery.dashboard_change import changed_draft
+from modules.tools.discovery.dashboard_tile import built_tile, handed_over
 from modules.tools.discovery.dashboard_held_read import held_of, held_or_saved
 from modules.tools.discovery.dashboard_reads import (
     DOCUMENT_IS_DATA, UNKNOWN_PART, dashboard_answer, list_answer, part_answer,
@@ -94,6 +102,7 @@ HANDED_OVER = ("The draft is on the person's screen now, drawn with its feeds' f
                "saves it there, or tells you what to change and you hand over a new draft.")
 NOT_DRAFTED = "The draft could not be checked just now, so nothing was handed over. Try again in a moment."
 NOT_CHANGED = "The change could not be made just now, so nothing was handed over. Try again in a moment."
+NOT_SHOWN = "The tile could not be shown just now. Try again in a moment."
 
 
 def refusal(sentence: str) -> Dict[str, Any]:
@@ -282,8 +291,31 @@ async def change_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[st
     return switched_off() or await answered_off_loop(_changed, NOT_CHANGED, db, workspace_id, params)
 
 
+async def show_dashboard_tile_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """platform_show_dashboard_tile: one tile laid out, checked and its feed tried once for a manager, then handed
+    over as the reply's card (``dashboard_tile``). Each piece of database work runs off the event loop and is
+    committed, so the trial's audit row is kept before the app is called, as the trial tool does."""
+    off = switched_off()
+    if off is not None:
+        return off
+    from api.dashboards_common import committing_work
+
+    work = committing_work(db)
+    try:
+        caller = await work(driving_caller, workspace_id, params)
+        built = await work(built_tile, caller, params)
+        trial = await try_feed(caller, dict(built.feed), db_work=work, ctx=None)
+    except PageProblem as problem:
+        return refusal(problem.message)
+    except Exception:
+        logger.exception("[dashboards] Auto's dashboard tile failed")
+        return refusal(NOT_SHOWN)
+    return handed_over(built, trial)
+
+
 __all__ = [
-    "DOCUMENT_IS_DATA", "HANDED_OVER", "KEYS_HIDDEN", "NOT_CHANGED", "NOT_DRAFTED", "NOT_RUN_HERE", "OUTLINES_ONLY",
-    "SWITCHED_OFF", "answered_off_loop", "change_dashboard_tool", "draft_dashboard_tool", "driving_caller", "outlined", "read_dashboard_tool",
-    "reading_caller", "refusal", "save_dashboard_tool", "switched_off", "try_dashboard_feed_tool",
+    "DOCUMENT_IS_DATA", "HANDED_OVER", "KEYS_HIDDEN", "NOT_CHANGED", "NOT_DRAFTED", "NOT_RUN_HERE", "NOT_SHOWN",
+    "OUTLINES_ONLY", "SWITCHED_OFF", "answered_off_loop", "change_dashboard_tool", "draft_dashboard_tool",
+    "driving_caller", "outlined", "read_dashboard_tool", "reading_caller", "refusal", "save_dashboard_tool",
+    "show_dashboard_tile_tool", "switched_off", "try_dashboard_feed_tool",
 ]

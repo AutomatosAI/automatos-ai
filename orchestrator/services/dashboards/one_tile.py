@@ -1,0 +1,262 @@
+"""PRD-300 (13 Dec 2026): one dashboard tile, laid out by the server from one feed and a few flat values. Pure.
+
+The owner's decision: Auto answers with ONE dashboard tile drawn in the chat with real figures, which the person can
+add to a dashboard. A small model must not write the whole document (the 13 Dec failure: a whole document to change
+one word was not valid JSON), so Auto's ``platform_show_dashboard_tile`` takes the one object it already writes for a
+trial, the feed, and flat values (a label, a chart's kind, a target, a currency, the person's sentence), and this
+module lays the tile out.
+
+``tile_of(params)`` reads and checks what was asked (``TileAsked``): the label (1 to ``LABEL_MAX`` characters, its
+spacing collapsed), the feed (``feeds.definition.checked_feed`` under the label's key), and the flat values against
+the feed's shape. Anything else is a ``PageProblem`` (422) with one sentence.
+
+``one_tile_document(asked)`` is the dashboard document: the root ``Stack`` with that one tile, and the one feed in
+``metadata.extensions.app_automatos_feeds``. No ``width`` (a dashboard the card joins gives it one), no data model,
+core's catalogue. The tile's id and the feed's key are both the label as a key (``tile_key``). By the shape's kind:
+
+==========================================  ==================================================================
+shape                                       tile
+==========================================  ==================================================================
+value, count, sum, avg, min, max            ``Stat`` on ``.../data/value`` (``change`` too, with ``compare``)
+the same, with a target                     ``Progress`` on ``.../data/value``, ``of`` the target
+series                                      ``Chart`` of ``kind`` (bar when left out) on ``.../data/points``
+top                                         ``Table`` of two columns, the ``by`` and the agg, on ``.../data/rows``
+table keyed only title, second, status,     ``List`` on ``.../data/rows``
+time (and title among them)
+any other table                             ``Table`` of the shape's columns, a time column as a datetime
+==========================================  ==================================================================
+
+The draft's checks (``draft.check_draft``) run on the result before anything is handed over.
+"""
+from __future__ import annotations
+
+import copy
+import math
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+from services.a2ui_pages.catalogue import (
+    A2UI_VERSION, BAR_KIND, CATALOG_ID, CHART_KINDS, COMPONENT_ID_MAX, FEEDS_EXTENSION, FEEDS_ROOT, LABEL_MAX, ROOT_ID,
+)
+from services.a2ui_pages.formats import CURRENCY_PATTERN, CURRENCY_STYLE
+from services.dashboards.feeds.definition import Feed, checked_feed
+from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.shapes.check import AVG, COMPARE, COUNT, MAX, MIN, SERIES, SUM, TABLE, TOP, VALUE
+from services.module_host.module_pages import UNFIT, PageProblem
+
+FIGURE_KINDS = (VALUE, COUNT, SUM, AVG, MIN, MAX)
+STAT, PROGRESS, CHART, TABLE_COMPONENT, LIST_COMPONENT = "Stat", "Progress", "Chart", "Table", "List"
+FALLBACK_KEY = "tile"
+DIGIT_PREFIX = "t_"
+NOT_KEY_CHARACTERS = re.compile(r"[^a-z0-9]+")
+CURRENCY = re.compile(CURRENCY_PATTERN)
+CURRENCY_DIGITS = 2
+NUMBER_FORMAT: Mapping[str, Any] = {"style": "number", "digits": 0}
+TIME_FORMAT: Mapping[str, Any] = {"style": "datetime"}
+# A table whose columns are keyed only with a List's item fields (and title among them) is drawn as a List.
+LIST_KEYS = frozenset({"title", "second", "status", "time"})
+LIST_TITLE = "title"
+TIME_KEYS = frozenset({"time", "date"})
+TIME_SUFFIX = "_at"
+# A top shape's rows are {key, value}: the key column is named from the last part of ``by``, the value by its agg.
+TOP_KEY, TOP_VALUE = "key", "value"
+AGG_WORDS: Mapping[str, str] = {COUNT: "Count", SUM: "Total", AVG: "Average", MIN: "Lowest", MAX: "Highest"}
+UNNAMED = "Item"
+LABEL_KEY, FEED_KEY, KIND_KEY, TARGET_KEY, CURRENCY_KEY, SAID_KEY = (
+    "label", "feed", "kind", "target", "currency", "described_as")
+
+BAD_LABEL = f"Give the tile a label: text of 1 to {LABEL_MAX} characters, as the person would read it."
+BAD_KIND = "kind is a chart's kind: one of " + ", ".join(CHART_KINDS) + "."
+KIND_NOT_A_SERIES = ("kind is a chart's, and only a series shape is drawn as a chart: leave kind out, or give the "
+                     "feed a series shape.")
+TARGET_NOT_A_FIGURE = ("target is for one figure (a value, count, sum, avg, min or max shape): leave it out for this "
+                       "shape.")
+BAD_TARGET = "target is a number above 0: the target the person named."
+BAD_CURRENCY = "currency is three upper-case letters, such as EUR."
+CURRENCY_NOT_TAKEN = ("currency is for a figure, a chart or a top list: a table's columns take none, so leave it "
+                      "out.")
+
+
+@dataclass(frozen=True)
+class TileAsked:
+    """What the tool was asked for, checked: the label, its key, the checked feed and the flat values."""
+
+    label: str
+    key: str
+    feed: Feed = field(repr=False)
+    kind: Optional[str] = None
+    target: Optional[float] = None
+    currency: Optional[str] = None
+    described_as: Any = None
+
+
+def _refused(sentence: str) -> PageProblem:
+    return PageProblem(UNFIT, sentence)
+
+
+def tile_key(label: str) -> str:
+    """The label as a component id and a feed key: lower-case letters, digits and underscores, at most
+    ``COMPONENT_ID_MAX``, starting with a letter (``t_`` before a digit); ``tile`` when nothing is left or it
+    would be the root's id."""
+    plain = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode("ascii").lower()
+    key = NOT_KEY_CHARACTERS.sub("_", plain).strip("_")
+    if key[:1].isdigit():
+        key = DIGIT_PREFIX + key
+    key = key[:COMPONENT_ID_MAX].rstrip("_")
+    return FALLBACK_KEY if not key or key == ROOT_ID else key
+
+
+def _label_of(value: Any) -> str:
+    label = " ".join(value.split()) if isinstance(value, str) else ""
+    if not label or len(label) > LABEL_MAX:
+        raise _refused(BAD_LABEL)
+    return label
+
+
+def _feed_of(key: str, value: Any) -> Feed:
+    try:
+        return checked_feed(key, value)
+    except FeedRefused as refused:
+        raise _refused(refused.message) from None
+
+
+def _kind_of(value: Any, shape_kind: str) -> Optional[str]:
+    if value is None:
+        return None
+    if value not in CHART_KINDS:
+        raise _refused(BAD_KIND)
+    if shape_kind != SERIES:
+        raise _refused(KIND_NOT_A_SERIES)
+    return value
+
+
+def _target_of(value: Any, shape_kind: str) -> Optional[float]:
+    if value is None:
+        return None
+    if shape_kind not in FIGURE_KINDS:
+        raise _refused(TARGET_NOT_A_FIGURE)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise _refused(BAD_TARGET)
+    return value
+
+
+def _currency_of(value: Any, shape_kind: str) -> Optional[str]:
+    if value is None:
+        return None
+    if not isinstance(value, str) or CURRENCY.fullmatch(value) is None:
+        raise _refused(BAD_CURRENCY)
+    if shape_kind == TABLE:
+        raise _refused(CURRENCY_NOT_TAKEN)
+    return value
+
+
+def tile_of(params: Mapping[str, Any]) -> TileAsked:
+    """What ``params`` ask for, checked (module docstring); ``PageProblem`` (422) with one sentence otherwise. The
+    sentence the person said is passed on as given: the caller checks it as a dashboard's."""
+    label = _label_of(params.get(LABEL_KEY))
+    key = tile_key(label)
+    feed = _feed_of(key, params.get(FEED_KEY))
+    shape_kind = feed.shape["kind"]
+    return TileAsked(label=label, key=key, feed=feed, kind=_kind_of(params.get(KIND_KEY), shape_kind),
+                     target=_target_of(params.get(TARGET_KEY), shape_kind),
+                     currency=_currency_of(params.get(CURRENCY_KEY), shape_kind),
+                     described_as=params.get(SAID_KEY))
+
+
+# ── laying the tile out ──────────────────────────────────────────────────────
+
+def _bound(asked: TileAsked, name: str) -> Dict[str, str]:
+    """A binding to ``name`` of the tile's feed's shaped data."""
+    return {"@path": f"/{FEEDS_ROOT}/{asked.key}/data/{name}"}
+
+
+def _money_or_number(asked: TileAsked) -> Dict[str, Any]:
+    if asked.currency is not None:
+        return {"style": CURRENCY_STYLE, "currency": asked.currency, "digits": CURRENCY_DIGITS}
+    return dict(NUMBER_FORMAT)
+
+
+def _money(asked: TileAsked) -> Dict[str, Any]:
+    """A format for money when a currency was given, else nothing."""
+    return {"format": _money_or_number(asked)} if asked.currency is not None else {}
+
+
+def _words(name: str) -> str:
+    """A key or a field's name in words: ``created_at`` is ``Created at``; ``Item`` when it holds no word."""
+    words = " ".join(name.replace("_", " ").split())[:LABEL_MAX]
+    return words[:1].upper() + words[1:] if words else UNNAMED
+
+
+def _last_part(pointer: str) -> str:
+    """The last part of a JSON Pointer, unescaped (``~1`` is ``/``, ``~0`` is ``~``)."""
+    return pointer.rsplit("/", 1)[-1].replace("~1", "/").replace("~0", "~")
+
+
+def _figure(asked: TileAsked) -> Dict[str, Any]:
+    if asked.target is not None:
+        return {"component": PROGRESS, "label": asked.label, "value": _bound(asked, "value"), "of": asked.target,
+                "format": _money_or_number(asked)}
+    change = {"change": _bound(asked, "change")} if COMPARE in asked.feed.shape else {}
+    return {"component": STAT, "label": asked.label, "value": _bound(asked, "value"), **change,
+            "format": _money_or_number(asked)}
+
+
+def _chart(asked: TileAsked) -> Dict[str, Any]:
+    return {"component": CHART, "label": asked.label, "kind": asked.kind or BAR_KIND,
+            "series": [{"label": asked.label, "points": _bound(asked, "points")}], **_money(asked)}
+
+
+def _top(asked: TileAsked) -> Dict[str, Any]:
+    shape = asked.feed.shape
+    columns = [{"key": TOP_KEY, "label": _words(_last_part(shape["by"]))},
+               {"key": TOP_VALUE, "label": AGG_WORDS[shape["y"]["agg"]], **_money(asked)}]
+    return {"component": TABLE_COMPONENT, "label": asked.label, "columns": columns, "rows": _bound(asked, "rows"),
+            "limit": shape["limit"]}
+
+
+def _column(key: str) -> Dict[str, Any]:
+    timed = key in TIME_KEYS or key.endswith(TIME_SUFFIX)
+    return {"key": key, "label": _words(key), **({"format": dict(TIME_FORMAT)} if timed else {})}
+
+
+def _table(asked: TileAsked) -> Dict[str, Any]:
+    shape = asked.feed.shape
+    keys: List[str] = [column["key"] for column in shape["columns"]]
+    if set(keys) <= LIST_KEYS and LIST_TITLE in keys:
+        return {"component": LIST_COMPONENT, "label": asked.label, "items": _bound(asked, "rows"),
+                "limit": shape["limit"]}
+    return {"component": TABLE_COMPONENT, "label": asked.label, "columns": [_column(key) for key in keys],
+            "rows": _bound(asked, "rows"), "limit": shape["limit"]}
+
+
+_LAID_OUT: Mapping[str, Callable[[TileAsked], Dict[str, Any]]] = {
+    **{kind: _figure for kind in FIGURE_KINDS}, SERIES: _chart, TOP: _top, TABLE: _table,
+}
+
+
+def one_tile(asked: TileAsked) -> Dict[str, Any]:
+    """The tile alone: its id, its component and properties by the shape's kind (module docstring), its feed."""
+    return {"id": asked.key, **_LAID_OUT[asked.feed.shape["kind"]](asked), "feed": asked.key}
+
+
+def feed_definition(feed: Feed) -> Dict[str, Any]:
+    """The checked feed as it stands in a document: ``{source, shape, every?}``, a new dict."""
+    every = {"every": feed.every} if feed.every is not None else {}
+    return {"source": copy.deepcopy(dict(feed.source)), "shape": copy.deepcopy(dict(feed.shape)), **every}
+
+
+def one_tile_document(asked: TileAsked) -> Dict[str, Any]:
+    """The dashboard document of the one tile (module docstring): a new dict on every call."""
+    return {"version": A2UI_VERSION, "createSurface": {
+        "catalogId": CATALOG_ID,
+        "components": [{"id": ROOT_ID, "component": "Stack", "children": [asked.key]}, one_tile(asked)],
+        "metadata": {"extensions": {FEEDS_EXTENSION: {asked.key: feed_definition(asked.feed)}}},
+    }}
+
+
+__all__ = [
+    "BAD_CURRENCY", "BAD_KIND", "BAD_LABEL", "BAD_TARGET", "CURRENCY_NOT_TAKEN", "FIGURE_KINDS", "KIND_NOT_A_SERIES",
+    "TARGET_NOT_A_FIGURE", "TileAsked", "feed_definition", "one_tile", "one_tile_document", "tile_key", "tile_of",
+]

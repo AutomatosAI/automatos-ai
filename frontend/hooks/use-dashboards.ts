@@ -27,6 +27,8 @@ export const dashboardKeys = {
   version: (ws: string | undefined, id: string, versionId: string) => [ROOT, ws, 'one', id, 'versions', versionId] as const,
   compare: (ws: string | undefined, id: string, against: string) => [ROOT, ws, 'one', id, 'compare', against] as const,
   draft: (ws: string | undefined) => [ROOT, ws, 'draft'] as const,
+  /** A dashboard tile in the chat: its figures, by its document (`cardKeyOf`). Never the draft screens' key. */
+  card: (ws: string | undefined, key: string) => [ROOT, ws, 'card', key] as const,
 }
 
 /** The workspace's id, and whether the install has dashboards on: a dashboard query runs only then. */

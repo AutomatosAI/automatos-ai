@@ -526,6 +526,12 @@ On a real model the owner said "change to pie chart" in the Tell Auto bar, then 
 
 On the VPS, on a small model, the owner said "change the chart to a line chart". Auto had to write the whole document again (about 1,850 output tokens) into `platform_draft_dashboard`; the text was not valid JSON, the draft was refused, the same retry was skipped as a repeat, and nothing reached the page. The owner decided (multiple choice, 13 Dec 2026): a change tool. `platform_change_dashboard` takes the dashboard, the tile (its id or its label) and the change in flat parameters (`kind`, `width`, `label`, `colour_each_bar`, `remove`, `move_to`), mirroring the Edit controls. The server makes it with the page's own edits, on the latest draft handed over earlier in the turn, else the change waiting on the screen, else the saved version; runs the draft's checks; and hands the result to the page as a draft, exactly as a draft arrives. Several changes in one reply stack. Only adding a new tile, or a new dashboard, still needs a written document. The model stays.
 
+### Chart cards in Auto's chat (13 Dec 2026)
+
+The owner decided: Auto answers with ONE dashboard tile drawn in the chat with real figures, by the dashboards' own renderer. The card offers "Add to a dashboard" (an existing one, or a new one); the tile joins as an unsaved change the person then saves, never a silent save. The card is saved with the message, layout and feed definition only, never figures. Workspace owners and admins only, as dashboards are.
+
+As built (backend): a new tool, `platform_show_dashboard_tile`, takes the label, the one feed and flat values (`kind`, `target`, `currency`, `described_as`); the server lays the tile out from the feed's shape (`services/dashboards/one_tile.py`), runs the draft's checks, tries the feed once (a trial of the hour, under the existing `DASHBOARD_FEED_TRIES_PER_HOUR`), and hands the one-tile document over as the reply's part `dashboard_card@1` `{title, described_as, document}`: one per reply, at most 16 KiB, checked again where the part is built. The draft tool was not reused: a one-tile document is still a whole document for a small model to write, and its frame means "open on the Dashboards page". The tool is refused in a room and never offered to a server key; it is not refused on a question (it answers one) and is not on the Dashboards page's manifest (that page drafts). See [Dashboards: A tile in the chat](../dashboards/_index.md#a-tile-in-the-chat).
+
 ---
 
 ### Wave 3 — The phone

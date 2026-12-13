@@ -94,6 +94,7 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_save_approved_brand_kit": A_PERSON_ONLY,  # saves only what the owner's Approve click on that card approved
     "platform_schedule_follow_up": A_PERSON_ONLY,  # Auto's check-back in the person's own chat; refused for no person or not Auto
     "platform_search_chat_history": A_PERSON_ONLY,  # the asking person's own chats, or the room of the turn; with no person it reads nothing
+    "platform_show_dashboard_tile": A_PERSON_ONLY,  # a tile drawn in the asking person's own reply (PRD-300): its service judges that person, and a key has none
     "platform_suggest_next_step": A_PERSON_ONLY,  # a check-in's suggestion card for a person; refused without a check-in's server-set run
     "platform_try_dashboard_feed": A_PERSON_ONLY,  # a dashboard is a person's (PRD-300), as above
     # plumbing: the platform's own jobs, telemetry and Auto's own catalogue search, and what only a run's own

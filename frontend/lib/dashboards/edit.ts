@@ -178,7 +178,8 @@ export function moveDown(message: PageMessage, id: string, words: PartWords = DA
   return moveBy(message, id, 1, words)
 }
 
-function withFeeds(message: PageMessage, feeds: Readonly<Record<string, FeedDefinition>>): PageMessage {
+/** `message` with `feeds` in place of its feeds' definitions. */
+export function withFeeds(message: PageMessage, feeds: Readonly<Record<string, FeedDefinition>>): PageMessage {
   const metadata: Readonly<Record<string, unknown>> = message.createSurface.metadata ?? {}
   const extensions = isRecord(metadata.extensions) ? metadata.extensions : {}
   return {

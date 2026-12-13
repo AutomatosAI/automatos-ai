@@ -38,18 +38,30 @@
  * PRD-300 US-213: a dashboard Auto drafted in the turn (its live `dashboardDraft`) is offered under the reply as a card
  * that opens it (components/dashboards/draft/draft-card.tsx: a manager's, while dashboards are on); none on a
  * read-only chat.
+ *
+ * PRD-300 (owner's decision of 13 Dec 2026): the dashboard tile an assistant message drew (its live `dashboardCard`,
+ * else its `dashboard_card@1` part) goes to ThreadCards with its chat and the reply's time, which says when its figures
+ * are read; none on a read-only chat, whose viewer is not the one Auto answered.
  */
 import { useMemo } from 'react'
 import { DashboardDraftCard } from '@/components/dashboards/draft/draft-card'
 import { Message, type MessageProps } from './message'
 import { ReceiptsBlock } from './receipts-block'
 import { receiptsOf } from '@/lib/chat/receipts'
-import { connectAppsOfMessage, followUpsOfMessage, modelKeysOfMessage, replyChipsOfMessage } from '@/lib/chat/turn-parts'
+import {
+  connectAppsOfMessage,
+  dashboardCardOfMessage,
+  followUpsOfMessage,
+  modelKeysOfMessage,
+  replyChipsOfMessage,
+} from '@/lib/chat/turn-parts'
+import { repliedAtOf } from '@/lib/dashboards/card-reads'
 import type { FollowUpLinesProps } from '@/components/proactive/follow-up-line'
 import { useRenderedMessage } from '@/components/proactive/newest-message'
 import { ThreadCards } from '@/components/proactive/thread-cards'
 import type { ThreadCalibrationProps } from '@/components/proactive/thread-calibration'
 import type { ThreadConnectAppsProps } from '@/components/proactive/thread-connect-apps'
+import type { ThreadDashboardCardProps } from '@/components/proactive/thread-dashboard-card'
 import type { ThreadModelKeysProps } from '@/components/proactive/thread-model-keys'
 import type { ThreadReplyChipsProps } from '@/components/proactive/thread-reply-chips'
 import { threadPartsOf, type ThreadParts } from '@/lib/proactive/thread-parts'
@@ -93,6 +105,12 @@ function threadModelKeys({ message, isReadonly }: MessageProps): ThreadModelKeys
   return keys.length > 0 ? { keys } : undefined
 }
 
+/** The dashboard tile a message drew, with its chat and when it was made; none on a read-only chat. */
+function threadDashboardCard({ chatId, message, isReadonly }: MessageProps): ThreadDashboardCardProps | undefined {
+  const card = isReadonly ? undefined : dashboardCardOfMessage(message)
+  return card ? { card, chatId, repliedAt: repliedAtOf(message) } : undefined
+}
+
 /** The calibration a message carries, with its chat; none when it carries none. */
 function threadCalibration({ chatId, isReadonly }: MessageProps, { calibration }: ThreadParts): ThreadCalibrationProps | undefined {
   return calibration ? { chatId, calibration, isReadonly } : undefined
@@ -115,6 +133,7 @@ export function MessageWithReceipts(props: MessageProps) {
         calibration={threadCalibration(props, thread)}
         connectApps={threadConnectApps(props)}
         modelKeys={threadModelKeys(props)}
+        dashboardCard={threadDashboardCard(props)}
       />
       {props.message.dashboardDraft && !props.isReadonly && (
         <DashboardDraftCard draft={props.message.dashboardDraft} chatId={props.chatId} />

@@ -148,6 +148,11 @@ ALLOW_LIST: Set[str] = {
     # and running no feed; the dashboards service refuses anyone but a workspace owner or admin
     # (access.check_manager) and a dashboard not of the caller's workspace; no agent, ticket or member to scope.
     "platform_change_dashboard",
+    # PRD-300 (13 Dec 2026): lays one tile out and hands it to the reply as a card, storing nothing but the one
+    # trial's audit row (capped an hour, as the trial tool's); the dashboards service refuses anyone but a workspace
+    # owner or admin (access.check_manager), and the read rule and the deny list hold; no agent, ticket or member to
+    # scope.
+    "platform_show_dashboard_tile",
     # F151: the workspace's own watches.
     "platform_create_watch",
     "platform_cancel_watch",
