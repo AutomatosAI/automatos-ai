@@ -23,7 +23,6 @@ import { addCardTo, cardAsNewDraft } from '@/lib/dashboards/card-merge'
 import { useDraftStore, useHeldDraft, type HeldDraft } from '@/lib/dashboards/draft-store'
 import { DASHBOARD_NOT_READ, NO_VERSION_SHOWN } from '@/lib/dashboards/labels-chat-card'
 import type { DashboardAnswer, DashboardDraft, DashboardListItem, PageMessage } from '@/lib/dashboards/types'
-import { logger } from '@/lib/logger'
 import type { TurnDashboardCard } from '@/types'
 
 import { draftHref } from '../draft/held-elsewhere'
@@ -90,7 +89,7 @@ export function useAddCard(card: TurnDashboardCard, chatId: string): AddCard {
       if (typeof change === 'string') setRefused(change)
       else put(change)
     } catch (error) {
-      logger.error('The dashboard a chat tile was added to could not be read', error)
+      console.error('[dashboard card] the dashboard a chat tile was added to could not be read', error)
       setRefused(DASHBOARD_NOT_READ)
     } finally {
       setBusy(false)
