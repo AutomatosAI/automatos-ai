@@ -281,18 +281,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
             const data = await response.json()
             if (seq !== fetchSeqRef.current) return false
-            if (explicitSwitch && data.id !== workspace?.id) {
-                // Drop cached queries from the previous workspace BEFORE rendering the new name.
-                queryClient.removeQueries()
+            if (explicitSwitch && overrideWorkspaceId && data.id !== overrideWorkspaceId) {
+                console.warn('Workspace switch refused: backend returned a different workspace')
+                return false
             }
+            const workspaceChanged = data.id !== workspace?.id
+            // Update localStorage BEFORE resetting queries so every refetched query
+            // sends the new X-Workspace-ID header (F226 isolation).
             rememberWorkspace(data.id, queryClient, previousId, { skipInvalidate: explicitSwitch })
+            if (explicitSwitch && workspaceChanged) {
+                queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 })
+                void queryClient.resetQueries()
+            }
             setWorkspace(workspaceFrom(data))
             setError(null)
             return true
         } catch (err) {
             if (seq !== fetchSeqRef.current) return false
             console.error('Error fetching workspace:', err)
-            setError(err instanceof Error ? err : new Error('Unknown error'))
+            if (!explicitSwitch) {
+                setError(err instanceof Error ? err : new Error('Unknown error'))
+            }
             return false
         } finally {
             if (seq === fetchSeqRef.current) setIsLoading(false)

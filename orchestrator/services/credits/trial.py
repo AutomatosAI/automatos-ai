@@ -181,17 +181,23 @@ def decide_trial_grant(
     return GRANTED
 
 
+_DOMAIN_VELOCITY_LOCK_NS = 0x54524941  # "TRIA" — 2-arg advisory lock namespace
+
+
 def _check_domain_velocity(db: Any, domain: Optional[str], *, limit: int = DEFAULT_MAX_GRANTS_PER_DOMAIN_PER_DAY) -> bool:
     """True when a non-public custom domain has reached its daily trial grant burst ceiling.
 
-    Takes a transaction-scoped PostgreSQL advisory lock keyed on ``domain`` when
-    backed by Postgres so concurrent signups from the same domain are serialized.
+    Takes a transaction-scoped PostgreSQL advisory lock keyed on ``(ns, domain)``
+    when backed by Postgres so concurrent signups from the same domain are serialized.
     """
     if not domain or domain in PUBLIC_EMAIL_DOMAINS or limit <= 0:
         return False
     try:
         with _savepoint(db):
-            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:domain))"), {"domain": domain})
+            db.execute(
+                text("SELECT pg_advisory_xact_lock(:ns, hashtext(:domain))"),
+                {"ns": _DOMAIN_VELOCITY_LOCK_NS, "domain": domain},
+            )
     except Exception:  # noqa: BLE001 — lightweight test doubles may not support advisory locks
         pass
     return domain_trial_grants_today(db, domain) >= limit

@@ -47,6 +47,7 @@ export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null 
 
   const ownKeysPlan = summary?.platform_ai === false
   const billingOpen = Boolean(summary?.billing_open)
+  const hasActivePaidPlan = Boolean(summary?.renewal_date)
 
   return (
     <div
@@ -61,21 +62,21 @@ export function TrialExhaustedBanner({ errorCode }: { errorCode?: string | null 
       <p className="text-sm text-foreground/80 leading-snug">
         {ownKeysPlan ? OWN_KEYS_PLAN_BODY : PAUSED_BODY}
       </p>
-      {billingOpen ? (
+      {!isManager ? (
+        <p data-testid="trial-exhausted-admin-note" className="text-xs text-muted-foreground">
+          {billingOpen
+            ? 'Ask your workspace admin to upgrade, top up credits, or add an API key.'
+            : 'Ask your workspace admin to add an API key to keep going.'}
+        </p>
+      ) : billingOpen ? (
         <>
-          {isManager ? (
-            <Link
-              href={TOP_UP_HREF}
-              data-testid="trial-exhausted-top-up"
-              className="inline-flex items-center rounded-md bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
-            >
-              Upgrade to Pro
-            </Link>
-          ) : (
-            <p data-testid="trial-exhausted-admin-note" className="text-xs text-muted-foreground">
-              Ask your workspace admin to upgrade or top up credits.
-            </p>
-          )}
+          <Link
+            href={TOP_UP_HREF}
+            data-testid="trial-exhausted-top-up"
+            className="inline-flex items-center rounded-md bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+          >
+            {hasActivePaidPlan ? 'Top up credits' : 'Upgrade to Pro'}
+          </Link>
           <details open={ownKeysPlan} data-testid="trial-exhausted-byok-disclosure" className="pt-1">
             <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
               Or bring your own API key

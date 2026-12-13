@@ -108,6 +108,7 @@ describe('PRD-304 Wave 1 — WorkspaceSwitcher, Upgrade-first banner, LowCredits
     withQuery(<TrialExhaustedBanner />)
     expect(await screen.findByTestId('trial-exhausted-admin-note')).toHaveTextContent('Ask your workspace admin')
     expect(screen.queryByTestId('trial-exhausted-top-up')).toBeNull()
+    expect(screen.queryByTestId('trial-exhausted-byok-disclosure')).toBeNull()
   })
 
   it('LowCreditsBanner links managers to billing and prompts non-managers to contact admin', async () => {

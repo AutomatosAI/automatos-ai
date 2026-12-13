@@ -60,6 +60,14 @@ function AcceptInvitationInner() {
             .catch((e: Error) => setInfoError(e.message || 'Could not load invitation'))
     }, [token])
 
+    // Clear any prior account's accept error when signing out (Clerk SPA
+    // signOut keeps AcceptInvitationInner mounted on the same route).
+    useEffect(() => {
+        if (!isSignedIn) {
+            setAcceptError(null)
+        }
+    }, [isSignedIn])
+
     // Once Clerk is loaded and the user is signed in, exchange the token.
     // CRITICAL: acceptError MUST gate this effect — without it, a server
     // failure causes an infinite POST loop (setAccepting(false) re-fires

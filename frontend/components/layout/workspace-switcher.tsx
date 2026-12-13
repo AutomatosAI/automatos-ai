@@ -67,9 +67,10 @@ interface WorkspaceDropdownListProps {
   readonly activeId: string
   readonly collapsed: boolean
   readonly onSelect: (ws: ListedWorkspace) => void
+  readonly onClose: () => void
 }
 
-function WorkspaceDropdownList({ items, activeId, collapsed, onSelect }: WorkspaceDropdownListProps) {
+function WorkspaceDropdownList({ items, activeId, collapsed, onSelect, onClose }: WorkspaceDropdownListProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const positionClass = collapsed
     ? 'left-full top-0 ml-2 w-56'
@@ -90,7 +91,10 @@ function WorkspaceDropdownList({ items, activeId, collapsed, onSelect }: Workspa
       buttons[(idx + 1) % buttons.length]?.focus()
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      buttons[(idx - 1 + buttons.length) % buttons.length]?.focus()
+      const prevIdx = idx <= 0 ? buttons.length - 1 : idx - 1
+      buttons[prevIdx]?.focus()
+    } else if (e.key === 'Tab') {
+      onClose()
     }
   }
 
@@ -166,6 +170,7 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
 
   const handleSelect = (next: ListedWorkspace) => {
     setOpen(false)
+    triggerRef.current?.focus()
     if (next.id === activeId) return
     if (ctx?.switchWorkspace) {
       void ctx.switchWorkspace(next.id)
@@ -202,7 +207,13 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
         )}
       </button>
       {open && (
-        <WorkspaceDropdownList items={items} activeId={activeId} collapsed={collapsed} onSelect={handleSelect} />
+        <WorkspaceDropdownList
+          items={items}
+          activeId={activeId}
+          collapsed={collapsed}
+          onSelect={handleSelect}
+          onClose={() => setOpen(false)}
+        />
       )}
     </div>
   )

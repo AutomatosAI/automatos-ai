@@ -172,17 +172,85 @@ def test_trial_disposable_domain_velocity_and_pool_warning(monkeypatch, caplog):
 
 
 def test_clerk_extract_user_info_combines_first_and_last_name_when_name_missing():
-    """Fallback combines ``first_name`` + ``last_name`` when default Clerk JWT omits ``name``."""
+    """Fallback combines ``first_name`` + ``last_name`` when ``name`` is absent or whitespace-only."""
     from core.auth.clerk import ClerkAuth
 
     auth = ClerkAuth.__new__(ClerkAuth)
-    info = auth.extract_user_info({
-        "sub": "user_parts_1",
-        "email": "ada@example.com",
-        "first_name": "Ada",
-        "last_name": "Lovelace",
-    })
-    assert info["name"] == "Ada Lovelace"
+    for raw_name in (None, "   "):
+        claims = {
+            "sub": "user_parts_1",
+            "email": "ada@example.com",
+            "first_name": "Ada",
+            "last_name": "Lovelace",
+        }
+        if raw_name is not None:
+            claims["name"] = raw_name
+        assert auth.extract_user_info(claims)["name"] == "Ada Lovelace"
+
+
+def test_grant_trial_abuse_controls_opt_in_and_real_postgres_domain_velocity(monkeypatch):
+    """Real-Postgres test: ``grant_trial`` respects opt-in flag, blocks disposable domains, and runs real velocity SQL."""
+    from config import config
+    from core.database.database import SessionLocal
+
+    tag = uuid4().hex[:10]
+    domain = f"burst-{tag}.example"
+    ws_disp_off, ws_disp_on, ws_dom_1, ws_dom_2 = uuid4(), uuid4(), uuid4(), uuid4()
+    created_users: list[int] = []
+    created_ws = [ws_disp_off, ws_disp_on, ws_dom_1, ws_dom_2]
+    db = SessionLocal()
+    try:
+        for wid in created_ws:
+            db.execute(
+                text("INSERT INTO workspaces (id, name) VALUES (CAST(:id AS uuid), :n)"),
+                {"id": str(wid), "n": f"trial-ws-{tag}"},
+            )
+        for suffix, email in (
+            ("disp-off", f"off-{tag}@x.mailinator.com"),
+            ("disp-on", f"on-{tag}@x.mailinator.com"),
+            ("dom-1", f"u1-{tag}@{domain}"),
+            ("dom-2", f"u2-{tag}@{domain}"),
+        ):
+            uid = db.execute(
+                text(
+                    "INSERT INTO users (clerk_user_id, email, username) "
+                    "VALUES (:cid, :email, :uname) RETURNING id"
+                ),
+                {
+                    "cid": f"user_trial_{suffix}_{tag}",
+                    "email": email,
+                    "uname": f"trial_{suffix}_{tag}",
+                },
+            ).scalar()
+            created_users.append(int(uid))
+        db.commit()
+
+        monkeypatch.setattr(config, "TRIAL_ENABLED", True)
+        monkeypatch.setattr(config, "TRIAL_CREDITS", 100)
+        monkeypatch.setattr(config, "TRIAL_GLOBAL_DAILY_CREDITS", 1_000_000)
+        monkeypatch.setattr(config, "TRIAL_MAX_GRANTS_PER_DOMAIN_PER_DAY", 1)
+
+        # Opt-in flag OFF (default): disposable domain still receives a trial grant.
+        monkeypatch.setattr(config, "TRIAL_ABUSE_CONTROLS_ENABLED", False)
+        assert trial.grant_trial(db, ws_disp_off, owner_id=created_users[0]) == 100
+        db.commit()
+
+        # Opt-in flag ON: disposable subdomain blocked; first custom-domain signup granted; second velocity-limited.
+        monkeypatch.setattr(config, "TRIAL_ABUSE_CONTROLS_ENABLED", True)
+        assert trial.grant_trial(db, ws_disp_on, owner_id=created_users[1]) is None
+        assert trial.grant_trial(db, ws_dom_1, owner_id=created_users[2]) == 100
+        db.commit()
+        assert trial.domain_trial_grants_today(db, domain) == 1
+        assert trial.grant_trial(db, ws_dom_2, owner_id=created_users[3]) is None
+    finally:
+        db.rollback()
+        for wid in created_ws:
+            db.execute(text("DELETE FROM credit_ledger WHERE workspace_id = CAST(:id AS uuid)"), {"id": str(wid)})
+            db.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(wid)})
+        for uid in created_users:
+            db.execute(text("DELETE FROM users WHERE id = :id"), {"id": uid})
+        db.commit()
+        db.close()
 
 
 def test_turn_parts_emits_deduplicated_deliverable_cards():

@@ -37,8 +37,12 @@ export function LowCreditsBanner({
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
         <span>
           {isManager
-            ? 'Credits are running low — top up or upgrade to keep runs uninterrupted.'
-            : 'Credits are running low — ask your workspace admin to top up or upgrade.'}
+            ? summary.billing_open
+              ? 'Credits are running low — top up or upgrade to keep runs uninterrupted.'
+              : 'Credits are running low — add your own API key in Settings to keep runs uninterrupted.'
+            : summary.billing_open
+              ? 'Credits are running low — ask your workspace admin to top up or upgrade.'
+              : 'Credits are running low — ask your workspace admin to add an API key.'}
         </span>
       </div>
       {isManager && summary.billing_open && (
