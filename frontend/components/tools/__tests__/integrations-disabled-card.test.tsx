@@ -135,12 +135,29 @@ describe('PRD-233 S2 — IntegrationsDisabledCard', () => {
     expect(text).not.toContain('Custom Connectors')
   })
 
-  it('hides .env and docker compose instructions in SaaS edition', () => {
+  it('hides .env, docker compose, and Composio vendor details in SaaS edition across all states', () => {
     edition.local = false
     render(<IntegrationsDisabledCard status={noKey} />)
-    const text = screen.getByTestId('integrations-disabled').textContent || ''
-    expect(text).not.toContain('docker compose')
-    expect(text).not.toContain('.env')
-    expect(text).toContain('Managed app integrations are currently unavailable')
+    const disabledText = screen.getByTestId('integrations-disabled').textContent || ''
+    expect(disabledText).not.toContain('docker compose')
+    expect(disabledText).not.toContain('.env')
+    expect(disabledText).not.toContain('COMPOSIO')
+    expect(disabledText).not.toContain('Composio')
+    expect(disabledText).toContain('Managed app integrations are currently unavailable')
+    cleanup()
+
+    render(
+      <IntegrationsDisabledCard
+        status={{ ...keyed, apps_cached: 0, last_sync: null, sync_status: 'failed', sync_error: 'Check COMPOSIO_KEY' }}
+      />,
+    )
+    const failedText = screen.getByTestId('integrations-sync-failed').textContent || ''
+    expect(failedText).not.toContain('COMPOSIO')
+    expect(failedText).not.toContain('restart the backend')
+    cleanup()
+
+    render(<IntegrationsDisabledCard status={{ ...keyed, apps_cached: 0, last_sync: null, sync_status: 'running' }} />)
+    const syncingText = screen.getByTestId('integrations-syncing').textContent || ''
+    expect(syncingText).not.toContain('Composio')
   })
 })

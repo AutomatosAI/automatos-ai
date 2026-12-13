@@ -114,11 +114,18 @@ def check_fields(body: Dict[str, Any]) -> None:
 
 def _operator_note_by(ctx: Any) -> str:
     """Attribute a human operator note to the authenticated teammate when known, else ``'you'``."""
+    from config import config
+    from core import editions
+
     if ctx is None or getattr(ctx, "auth_type", "anonymous") == "anonymous":
+        return "you"
+    if not editions.current().multi_person:
         return "you"
     user = getattr(ctx, "user", None)
     email = (getattr(user, "email", None) or "").strip() if user is not None else ""
-    return email or "you"
+    if not email or email.lower() == (config.LOCAL_OPERATOR_EMAIL or "").strip().lower():
+        return "you"
+    return email
 
 
 def patch_fields(task: BoardTask, body: Dict[str, Any], *, ctx: Any = None) -> None:

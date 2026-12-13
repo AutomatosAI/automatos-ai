@@ -268,6 +268,7 @@ def get_current_onboarding_checklist(
     stored tick); only the dismissal flags live in ``onboarding.checklist``. The
     invite item is omitted on single-seat plans.
     """
+    from core import editions
     from services.onboarding_state import build_checklist, get_onboarding
 
     workspace = db.query(Workspace).get(ctx.workspace_id)
@@ -277,7 +278,7 @@ def get_current_onboarding_checklist(
     counts = _workspace_checklist_counts(db, workspace)
     onboarding = get_onboarding(workspace)
     plan_limits = workspace.plan_limits or {}
-    plan_seats = int(plan_limits.get("max_members") or 1)
+    plan_seats = int(plan_limits.get("max_members") or 1) if editions.current().multi_person else 1
     return build_checklist(
         connections_count=counts["connections_count"],
         missions_count=counts["missions_count"],

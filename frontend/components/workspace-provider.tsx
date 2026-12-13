@@ -5,7 +5,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAuth, useOrganization } from '@/lib/auth-hooks'
 import { usePathname } from 'next/navigation'
 import type { WorkspaceSocialsState, WorkspaceVoiceLiveState } from '@/lib/api-client'
-import { enterpriseWorkspaceHeaders, withSession } from '@/lib/enterprise/session-transport'
+import { withSession } from '@/lib/enterprise/session-transport'
 
 const ACCEPT_INVITATION_ROUTE = /^\/accept-invitation(\/|$|\?)/
 
@@ -163,21 +163,36 @@ function workspaceFrom(data: any): Workspace {
     }
 }
 
+function readStoredWorkspaceId(): string | null {
+    if (typeof window === 'undefined') return null
+    try {
+        return localStorage.getItem('last_active_workspace')
+    } catch {
+        return null
+    }
+}
+
+function clearStoredWorkspaceId(): void {
+    if (typeof window === 'undefined') return
+    try {
+        localStorage.removeItem('last_active_workspace')
+    } catch {
+        // Ignore blocked storage environments.
+    }
+}
+
 /** F226: every request names the stored workspace. Reads sent before /current
  * answered used the old one, so when it changes they all refetch: a board and a
  * count from two workspaces never share a page. */
-function rememberWorkspace(id: string, queryClient: QueryClient): void {
+function rememberWorkspace(id: string, queryClient: QueryClient, previousId?: string | null): void {
     if (typeof window === 'undefined') return
-    const before = localStorage.getItem('last_active_workspace')
-    localStorage.setItem('last_active_workspace', id)
+    const before = previousId !== undefined ? previousId : readStoredWorkspaceId()
+    try {
+        localStorage.setItem('last_active_workspace', id)
+    } catch {
+        // Ignore blocked storage environments.
+    }
     if (before && before !== id) void queryClient.invalidateQueries()
-}
-
-/** Read the browser's stored workspace header (set by workspace switch or accept-invitation). */
-function storedWorkspaceHeader(): Record<string, string> {
-    if (typeof window === 'undefined') return {}
-    const id = localStorage.getItem('last_active_workspace')
-    return id ? { 'X-Workspace-ID': id } : {}
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
@@ -201,26 +216,25 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         try {
             setIsLoading(true)
             const token = await getToken()
-            const wsHeader = storedWorkspaceHeader()
+            const previousId = readStoredWorkspaceId()
             const endpoint = `${process.env.NEXT_PUBLIC_API_URL}/api/workspaces/current`
-            const requestInit = (extraHeaders: Record<string, string>) =>
-                withSession({
-                    headers: {
-                        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                        ...enterpriseWorkspaceHeaders(),
-                        ...extraHeaders,
-                        'Content-Type': 'application/json',
-                    },
-                })
+            const requestInit = (workspaceId: string | null) => {
+                const headers: Record<string, string> = {
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    ...(workspaceId ? { 'X-Workspace-ID': workspaceId } : {}),
+                    'Content-Type': 'application/json',
+                }
+                return withSession({ headers })
+            }
 
             // Forward the selected workspace (e.g. just accepted an invitation or switched
             // workspace) so `/api/workspaces/current` honours it instead of snapping back
-            // to the user's personal workspace. If that stored ID is stale/revoked (403/404),
-            // clear it and retry once to land cleanly on the user's default workspace.
-            let response = await fetch(endpoint, requestInit(wsHeader))
-            if (wsHeader['X-Workspace-ID'] && (response.status === 403 || response.status === 404)) {
-                localStorage.removeItem('last_active_workspace')
-                response = await fetch(endpoint, requestInit({}))
+            // to the user's personal workspace. If that stored ID is stale/deleted/revoked
+            // (400/403/404), clear it and retry once to land cleanly on the default workspace.
+            let response = await fetch(endpoint, requestInit(previousId))
+            if (previousId && (response.status === 400 || response.status === 403 || response.status === 404)) {
+                clearStoredWorkspaceId()
+                response = await fetch(endpoint, requestInit(null))
             }
 
             if (await followPendingInvitation(response)) return
@@ -231,7 +245,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
             const data = await response.json()
             setWorkspace(workspaceFrom(data))
-            rememberWorkspace(data.id, queryClient)
+            rememberWorkspace(data.id, queryClient, previousId)
             setError(null)
         } catch (err) {
             console.error('Error fetching workspace:', err)

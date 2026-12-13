@@ -117,6 +117,19 @@ describe('SetupChecklistCard (US-020)', () => {
     expect(mutateMock).not.toHaveBeenCalled()
   })
 
+  it('refuses unsafe protocol-relative or javascript: hrefs', () => {
+    setup('completed', {
+      ...CHECKLIST,
+      items: [
+        { id: 'proto_rel', label: 'Bad redirect', done: false, href: '//evil.example/phish' },
+        { id: 'js_uri', label: 'Bad script', done: false, href: 'javascript:alert(1)' },
+      ],
+    })
+    render(<SetupChecklistCard />)
+    expect(screen.queryByTestId('setup-checklist-link-proto_rel')).toBeNull()
+    expect(screen.queryByTestId('setup-checklist-link-js_uri')).toBeNull()
+  })
+
   it('renders the dual-surface positioning className', () => {
     setup('completed')
     render(<SetupChecklistCard className="my-3" />)

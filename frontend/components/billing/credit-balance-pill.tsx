@@ -24,7 +24,7 @@ import { isSaaS } from '@/lib/auth-edition'
 type PillState = 'ok' | 'low' | 'paused'
 
 const BASE_CLASSES =
-  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors hover:border-primary/40 cursor-pointer'
+  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors hover:border-primary/40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const STATE_CLASSES: Readonly<Record<PillState, string>> = {
   ok: 'border-border bg-muted/40 text-muted-foreground',
   low: 'border-warning/40 bg-warning/10 text-warning',

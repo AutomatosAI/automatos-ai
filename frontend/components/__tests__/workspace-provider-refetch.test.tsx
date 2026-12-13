@@ -57,22 +57,27 @@ describe('WorkspaceProvider', () => {
     expect(first.refetch).not.toHaveBeenCalled()
   })
 
-  it('forwards stored X-Workspace-ID on /current and falls back once if stale (403/404)', async () => {
-    localStorage.setItem('last_active_workspace', 'ws-revoked')
-    const answered = vi.fn(async () => ({ id: 'ws-personal', name: 'Personal', settings: {} }))
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ detail: 'Forbidden' }) })
-      .mockResolvedValueOnce({ ok: true, status: 200, json: answered })
-    globalThis.fetch = fetchMock as unknown as typeof fetch
+  it.each([400, 403, 404])(
+    'forwards stored X-Workspace-ID on /current, falls back once on %s, and invalidates queries (F226)',
+    async (status) => {
+      localStorage.setItem('last_active_workspace', 'ws-stale')
+      const answered = vi.fn(async () => ({ id: 'ws-personal', name: 'Personal', settings: {} }))
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false, status, json: async () => ({ detail: 'Invalid workspace' }) })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: answered })
+      globalThis.fetch = fetchMock as unknown as typeof fetch
 
-    const client = new QueryClient()
-    render(<QueryClientProvider client={client}><WorkspaceProvider><div /></WorkspaceProvider></QueryClientProvider>)
-    await settled(answered)
+      const client = new QueryClient()
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
+      render(<QueryClientProvider client={client}><WorkspaceProvider><div /></WorkspaceProvider></QueryClientProvider>)
+      await settled(answered)
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({ 'X-Workspace-ID': 'ws-revoked' })
-    expect(((fetchMock.mock.calls[1][1] as RequestInit).headers as Record<string, string>)['X-Workspace-ID']).toBeUndefined()
-    expect(localStorage.getItem('last_active_workspace')).toBe('ws-personal')
-  })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({ 'X-Workspace-ID': 'ws-stale' })
+      expect(((fetchMock.mock.calls[1][1] as RequestInit).headers as Record<string, string>)['X-Workspace-ID']).toBeUndefined()
+      expect(localStorage.getItem('last_active_workspace')).toBe('ws-personal')
+      expect(invalidate).toHaveBeenCalledTimes(1)
+    },
+  )
 })

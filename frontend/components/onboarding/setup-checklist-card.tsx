@@ -1,8 +1,10 @@
 'use client'
 
+import type { ComponentProps } from 'react'
 import Link from 'next/link'
 import { CheckCircle2, ChevronRight, Circle, ExternalLink, X, ListChecks } from 'lucide-react'
 import { useWorkspace } from '@/components/workspace-provider'
+import { isRouteAvailableInEdition } from '@/lib/auth-edition'
 import {
   useOnboardingChecklist,
   useUpdateChecklist,
@@ -93,35 +95,40 @@ export function SetupChecklistCard({ className = '' }: { className?: string }) {
               </span>
             </span>
           )
+          const href = item.href
+          const isSafeInternal =
+            typeof href === 'string' &&
+            href.startsWith('/') &&
+            !href.startsWith('//') &&
+            isRouteAvailableInEdition(href)
+          const isSafeExternal = typeof href === 'string' && /^https?:\/\//i.test(href)
           return (
             <li
               key={item.id}
               data-testid={`setup-checklist-item-${item.id}`}
               data-done={item.done ? 'true' : 'false'}
             >
-              {item.href ? (
-                item.href.startsWith('/') ? (
-                  <Link
-                    href={item.href as any}
-                    data-testid={`setup-checklist-link-${item.id}`}
-                    className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
-                  >
-                    {content}
-                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                  </Link>
-                ) : (
-                  <a
-                    href={item.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={item.manual ? () => openCourse(item) : undefined}
-                    data-testid={`setup-checklist-link-${item.id}`}
-                    className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
-                  >
-                    {content}
-                    <ExternalLink className="w-3 h-3 text-muted-foreground shrink-0" />
-                  </a>
-                )
+              {isSafeInternal && href ? (
+                <Link
+                  href={href as ComponentProps<typeof Link>['href']}
+                  data-testid={`setup-checklist-link-${item.id}`}
+                  className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
+                >
+                  {content}
+                  <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                </Link>
+              ) : isSafeExternal && href ? (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={item.manual ? () => openCourse(item) : undefined}
+                  data-testid={`setup-checklist-link-${item.id}`}
+                  className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
+                >
+                  {content}
+                  <ExternalLink className="w-3 h-3 text-muted-foreground shrink-0" />
+                </a>
               ) : (
                 <div className="px-1 py-0.5">{content}</div>
               )}
