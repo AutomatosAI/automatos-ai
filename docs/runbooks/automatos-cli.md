@@ -20,16 +20,17 @@ human-in-the-loop approvals, and audit guarantees. Full design and decisions liv
 
 ## 2. Install
 
-Requires Python `>= 3.10`.
-
 ```sh
-# Ephemeral run with uv (no global install)
+# macOS / Linux (Homebrew — recommended, manages its own Python)
+brew install automatosai/tap/automatos
+
+# Ephemeral run with uv (Python >= 3.10, no global install)
 uvx --from automatos-cli automatos --help
 
-# Isolated global CLI install with pipx (recommended)
+# Isolated global CLI install with pipx (Python >= 3.10)
 pipx install automatos-cli
 
-# Or standard pip
+# Or standard pip (Python >= 3.10)
 pip install automatos-cli
 ```
 

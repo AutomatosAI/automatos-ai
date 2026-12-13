@@ -130,7 +130,7 @@ export const CLIENT_COMMAND_LABEL = "For Claude Code";
 export const CLIENT_LINES_NOTE = "The JSON and Claude Code blocks above hold this key: keep them where only you can read them.";
 export const CLIENT_CLI_LABEL = "For Automatos CLI";
 export const CLIENT_CLI_NOTE =
-  "Paste the key above at the hidden prompt. For CI pipelines, set AUTOMATOS_URL and AUTOMATOS_API_KEY from your CI secret store.";
+  "Install with brew install automatosai/tap/automatos (or pipx install automatos-cli). Paste the key above at the hidden prompt. For CI pipelines, set AUTOMATOS_URL and AUTOMATOS_API_KEY from your CI secret store.";
 export const COPY = "Copy";
 
 export function copyLabel(what: string): string {

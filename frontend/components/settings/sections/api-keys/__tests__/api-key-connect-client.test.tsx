@@ -228,6 +228,7 @@ describe('once a key with mcp:connect is made', () => {
     expect(cliCommand).toBe(`automatos auth login --url "${ADDRESS}"`)
     expect(cliCommand).not.toContain(SECRET)
     expect(within(lines).getByTestId('cli-command-note')).toHaveTextContent(CLIENT_CLI_NOTE)
+    expect(within(lines).getByTestId('cli-command-note')).toHaveTextContent('brew install automatosai/tap/automatos')
     expect(within(lines).getByTestId('cli-command-note')).toHaveTextContent('AUTOMATOS_URL')
     expect(within(lines).getByTestId('cli-command-note')).toHaveTextContent('AUTOMATOS_API_KEY')
     expect(within(lines).getAllByRole('button', { name: /^Copy: / })).toHaveLength(4)
