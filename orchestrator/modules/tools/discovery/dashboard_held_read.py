@@ -8,9 +8,10 @@ draft it made from there started from the saved version and dropped what was wai
 The page now sends the waiting document with the sentence; it rides the turn's tool caller context
 (``services.dashboards.held``). For that turn:
 
-* **The executor carries it to the read only.** ``held_for_the_call`` strips ``HELD_PARAM`` from every call's
-  params (a model never sets it) and puts the turn's ``HeldDashboard`` back for ``platform_read_dashboard`` alone
-  (``PlatformActionExecutor._server_params``).
+* **The executor carries it to the read and the change tool only.** ``held_for_the_call`` strips ``HELD_PARAM``
+  from every call's params (a model never sets it) and puts the turn's ``HeldDashboard`` back for
+  ``platform_read_dashboard`` and ``platform_change_dashboard`` alone (``PlatformActionExecutor._server_params``);
+  the change tool starts from it (``dashboard_change``).
 * **The read of THAT dashboard answers it** (``held_or_saved``). The saved read runs first, as it always does, so
   the dashboard must be one of the caller's workspace that they may open. The waiting document then goes through
   the draft's own checks (``check_draft``: a manager, a dashboard of their workspace they may change, the page and
@@ -20,6 +21,11 @@ The page now sends the waiting document with the sentence; it rides the turn's t
   parts are as before.
 
 Nothing is stored: the document lives in the turn's memory only.
+
+**A draft handed over earlier in the same turn** (13 Dec 2026, ``services.dashboards.turn_drafts``): the executor also
+carries the turn's drafts (``TURN_DRAFTS_PARAM``), to the read and to ``platform_change_dashboard`` alone, stripping
+any copy a call sent. For a dashboard that has one, it comes before the change the page sent (``held_of``): it was
+made on top of it, later. So read, change, read in one turn agree, and two changes in one turn stack.
 """
 from __future__ import annotations
 
@@ -32,13 +38,19 @@ from modules.tools.discovery.dashboard_reads import dashboard_answer
 from modules.tools.discovery.fitted_answers import Answer
 from services.dashboards.draft import check_draft
 from services.dashboards.held import HeldDashboard, held_in
+from services.dashboards.turn_drafts import drafted_for, turn_drafts_in
 from services.module_host.module_pages import PageCaller, PageProblem
 
 logger = logging.getLogger(__name__)
 
 # The server's param that hands the read the turn's waiting change: never the model's.
 HELD_PARAM = "_held_dashboard"
+# The server's param that hands the turn's earlier drafts over: never the model's either.
+TURN_DRAFTS_PARAM = "_turn_drafts"
+SERVER_KEYS = (HELD_PARAM, TURN_DRAFTS_PARAM)
 READ_ACTION = "platform_read_dashboard"
+CHANGE_ACTION = "platform_change_dashboard"
+TAKES_THE_WAITING = frozenset({READ_ACTION, CHANGE_ACTION})
 UNSAVED_KEY, ABOUT_UNSAVED_KEY = "unsaved", "about_unsaved"
 DOCUMENT_KEY = "document"
 UNSAVED_SAYS = ("This is the change waiting unsaved on the person's screen, not the saved version: build on it, and "
@@ -50,17 +62,25 @@ NOT_CHECKED = "[dashboards] the change waiting on dashboard %s could not be read
 
 
 def held_for_the_call(action_name: str, params: Any, caller_context: Any) -> Any:
-    """``params`` without any ``HELD_PARAM`` a caller sent, and with the turn's waiting change for the read alone.
-    A new dict; params that are not a dict as they came."""
+    """``params`` without any ``HELD_PARAM`` or ``TURN_DRAFTS_PARAM`` a caller sent, and with the turn's waiting
+    change and its earlier drafts for the read and the change tool alone. A new dict; params that are not a dict as
+    they came."""
     if not isinstance(params, Mapping):
         return params
-    kept = {key: value for key, value in params.items() if key != HELD_PARAM}
-    held = held_in(caller_context) if action_name == READ_ACTION else None
-    return kept if held is None else {**kept, HELD_PARAM: held}
+    kept = {key: value for key, value in params.items() if key not in SERVER_KEYS}
+    if action_name not in TAKES_THE_WAITING:
+        return kept
+    held, drafts = held_in(caller_context), turn_drafts_in(caller_context)
+    return {**kept, **({HELD_PARAM: held} if held is not None else {}),
+            **({TURN_DRAFTS_PARAM: drafts} if drafts else {})}
 
 
 def held_of(params: Mapping[str, Any], dashboard_id: Any) -> Optional[HeldDashboard]:
-    """The waiting change the read was handed, when it is for ``dashboard_id``; else None."""
+    """What waits unsaved on the screen for ``dashboard_id``: the latest draft handed over this turn, else the change
+    the page sent when it is for that dashboard; else None."""
+    drafted = drafted_for(params.get(TURN_DRAFTS_PARAM), dashboard_id)
+    if drafted is not None:
+        return drafted.held()
     held = params.get(HELD_PARAM)
     return held if isinstance(held, HeldDashboard) and held.holds(dashboard_id) else None
 
@@ -79,6 +99,6 @@ def held_or_saved(db: Session, caller: PageCaller, read: Mapping[str, Any], held
 
 
 __all__ = [
-    "ABOUT_UNSAVED_KEY", "HELD_NOT_READ", "HELD_PARAM", "READ_ACTION", "UNSAVED_KEY", "UNSAVED_SAYS",
-    "held_for_the_call", "held_of", "held_or_saved",
+    "ABOUT_UNSAVED_KEY", "CHANGE_ACTION", "HELD_NOT_READ", "HELD_PARAM", "READ_ACTION", "TURN_DRAFTS_PARAM",
+    "UNSAVED_KEY", "UNSAVED_SAYS", "held_for_the_call", "held_of", "held_or_saved",
 ]

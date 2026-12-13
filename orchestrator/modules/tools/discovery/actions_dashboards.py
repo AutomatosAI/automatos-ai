@@ -1,12 +1,15 @@
 """Dashboard ActionDefinitions: Auto composes a dashboard for a workspace manager (PRD-300 §5.9, US-113, US-206).
 
-Five tools, used in this order: ``platform_list_dashboard_sources`` (what a feed can read),
+Six tools. To make one, in this order: ``platform_list_dashboard_sources`` (what a feed can read),
 ``platform_try_dashboard_feed`` (one feed run once, answered as outlines only), ``platform_read_dashboard`` (the
 dashboards the person may open, or one with its document; and, a part a call, the guide: what a page is, the rules,
 the components and a worked example, each part fitting what a chat keeps of one answer),
 ``platform_draft_dashboard`` (the composed document handed to the person's screen as a draft, stored nowhere: the
 person sees its figures and saves it) and ``platform_save_dashboard`` (make one or save a version, after a
-confirmation: when the person says to save it, or on a surface that cannot show a draft). The dashboards service
+confirmation: when the person says to save it, or on a surface that cannot show a draft). To change the tiles of
+one that exists, ``platform_change_dashboard`` (13 Dec 2026): the dashboard, the tile and the change in flat
+parameters, made on the server and handed to the screen as a draft, so a small model never writes the whole
+document to change one word; only adding a tile or a new dashboard needs a written document. The dashboards service
 runs every check the routes run, so a document holds only what the catalogue lists and a feed only what the
 workspace may read.
 
@@ -33,6 +36,11 @@ READ_THE_GUIDE = ("Before it, read the guide with platform_read_dashboard, one p
 FROM_THE_READ = ("To change a dashboard, start from the document platform_read_dashboard returned: when that read says "
                  "unsaved, it is the change waiting on the person's screen, so build on it, never on the saved "
                  "version.")
+# When a change needs no document (13 Dec 2026): a change to tiles already there goes through the change tool.
+CHANGE_TOOL = "platform_change_dashboard"
+USE_THE_CHANGE_TOOL = ("For a change to tiles already on a dashboard (a chart's kind, a width, a label, a colour for "
+                       "each bar, a place, a removal), use " + CHANGE_TOOL + " instead: write a whole document only "
+                       "to add a tile or make a new dashboard.")
 OFFSET_WORDS = ("Optional: where to start, as the answer's page.next_offset gives it, when an answer says there is "
                 "more to read. Leave it out to start at the beginning.")
 
@@ -191,6 +199,36 @@ def _draft_parameters() -> dict:
     }
 
 
+def _change_parameters() -> dict:
+    """platform_change_dashboard: the dashboard, the tile and the changes, every one flat (fresh per call; the
+    catalogue's kinds and widths imported here, when the tools are registered, so the registry's import stays
+    light)."""
+    from services.a2ui_pages.catalogue import CHART_KINDS, PART_WIDTHS
+
+    return {
+        "type": "object",
+        "properties": {
+            "dashboard_id": {"type": "string", "description": "The id of the dashboard, as platform_read_dashboard "
+                             "lists it."},
+            "tile": {"type": "string", "description": ("The tile to change: its id as the dashboard's document "
+                                                       "gives it, or its label as the person sees it.")},
+            "kind": {"type": "string", "enum": list(CHART_KINDS),
+                     "description": "Optional, a chart only: its new kind (parts is a pie of the parts of a whole)."},
+            "width": {"type": "string", "enum": list(PART_WIDTHS),
+                      "description": "Optional: the tile's new width on the dashboard."},
+            "label": {"type": "string", "description": "Optional, a figure, chart, table, list or progress only: its "
+                      "new label."},
+            "colour_each_bar": {"type": "boolean", "description": ("Optional, a chart only: true gives each bar its "
+                                                                   "own colour, false one colour for all.")},
+            "remove": {"type": "boolean", "description": ("Optional: true removes the tile (and a feed only it "
+                                                          "reads). Send nothing else with it.")},
+            "move_to": {"type": "integer", "minimum": 1, "description": ("Optional: the tile's new place among the "
+                        "parts it sits with on the dashboard (or in its section), counted from 1.")},
+        },
+        "required": ["dashboard_id", "tile"],
+    }
+
+
 def _register_reads(registry: ActionRegistry) -> None:
     """The two tools that read: the sources, and the dashboards with the catalogue."""
     registry.register(ActionDefinition(
@@ -222,7 +260,8 @@ def _register_reads(registry: ActionRegistry) -> None:
             "made by hand): build on it. With part, one part of the guide: page "
             "(what a dashboard document is), rules (feeds, the three forms of a source, every in seconds, shapes, "
             "binding, layout and choice), components (each component and its properties) and example (one whole "
-            "dashboard). Read all four parts, one a call, before making or changing a dashboard. A dashboard "
+            "dashboard). Read all four parts, one a call, before making a dashboard or adding a tile; a change to "
+            "tiles already there needs only platform_change_dashboard. A dashboard "
             "document is ONE A2UI 1.0 createSurface message on core's catalogue and nothing else; only the "
             "catalogue's layout and feed components can be placed, and a tile binds to /feeds/<key>/data/... When "
             "an answer says there is more, call again with the offset it gives."
@@ -296,7 +335,7 @@ def _register_draft(registry: ActionRegistry) -> None:
             "createSurface message on core's catalogue, checked as a save checks it: anything else is refused with "
             "a sentence that says what broke; correct it and "
             "hand it over again. The answer only says the draft is on the person's screen: you do not see its "
-            "figures, so do not describe them."
+            "figures, so do not describe them. " + USE_THE_CHANGE_TOOL
         ),
         category=DASHBOARDS_CATEGORY,
         parameters=_draft_parameters(),
@@ -308,8 +347,37 @@ def _register_draft(registry: ActionRegistry) -> None:
     ))
 
 
+def _register_change(registry: ActionRegistry) -> None:
+    """The tool that makes a small change to a dashboard's tile on the server and hands the result over as a
+    draft."""
+    registry.register(ActionDefinition(
+        name="platform_change_dashboard",
+        description=(
+            "Make a small change to a dashboard that exists, for a workspace owner or admin: one tile's chart kind, "
+            "width, label or colour for each bar, its place, or remove it. Name the dashboard and the tile (its id "
+            "from platform_read_dashboard's document, or its label) and give only what changes; never a document. "
+            "The change is made on what the person's screen shows (a draft from earlier in this reply, the change "
+            "waiting unsaved, or the saved version) and handed to their screen as a draft, as "
+            "platform_draft_dashboard hands one; nothing is saved. Use it for every change to tiles already there: "
+            "one call per tile, and several calls in one reply stack (\"a line chart, full width\" is one call with "
+            "kind and width). Only adding a tile or making a new dashboard needs platform_draft_dashboard and a "
+            "whole document. A change that does not fit the tile, or a tile not found, is refused with a sentence "
+            "naming the tiles there are: correct the call and send it again."
+        ),
+        category=DASHBOARDS_CATEGORY,
+        parameters=_change_parameters(),
+        permission_level="write",
+        requires_confirmation=False,
+        available=dashboards_on,
+        tags=DASHBOARD_TAGS,
+        examples=["make the tasks chart a line chart", "make the orders figure half width",
+                  "remove the refunds tile from the dashboard"],
+    ))
+
+
 def register_dashboard_actions(registry: ActionRegistry) -> None:
-    """Register the five dashboard tools (module docstring)."""
+    """Register the six dashboard tools (module docstring)."""
     _register_reads(registry)
     _register_changes(registry)
     _register_draft(registry)
+    _register_change(registry)

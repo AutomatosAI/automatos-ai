@@ -8,7 +8,8 @@ from __future__ import annotations
 
 SERVER_PARAMS = frozenset({
     "_agent_id", "_assign_lane", "_caller_is_admin", "_caller_is_super_admin", "_created_by",
-    "_driving_super_admin", "_driving_user_id", "_held_dashboard", "_origin_chat_id", "_turn_id", "_user_id",
+    "_driving_super_admin", "_driving_user_id", "_held_dashboard", "_origin_chat_id", "_turn_drafts", "_turn_id",
+    "_user_id",
 })
 
 __all__ = ["SERVER_PARAMS"]

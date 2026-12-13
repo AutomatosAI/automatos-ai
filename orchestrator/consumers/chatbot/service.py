@@ -18,7 +18,7 @@ import uuid
 import re
 import time
 from types import SimpleNamespace
-from typing import List, Optional, Dict, Any, AsyncGenerator, Set, Tuple
+from typing import List, Mapping, Optional, Dict, Any, AsyncGenerator, Set, Tuple
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
@@ -71,6 +71,7 @@ from core.security.memory_audience import memory_reader, reader_for_agent_id
 # embed through a helper thread (freezes the event loop for its duration).
 from modules.tools.tool_router import get_tools_for_agent_async
 from services.dashboards.held import HELD_DASHBOARD_KEY  # PRD-300: the change waiting on the open dashboard
+from services.dashboards.turn_drafts import NO_DRAFTS, TURN_DRAFTS_KEY, drafts_after  # PRD-300: drafts this turn
 from services.page_context import (
     merge_into_trace,
     page_actions_from_context as _page_actions_from_context,
@@ -152,6 +153,7 @@ def build_tool_caller_context(
     driving_user_id: Optional[Any] = None,
     system_role: Optional[str] = None,
     held_dashboard: Optional[Any] = None,
+    turn_drafts: Optional[Mapping[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Build the caller_context threaded into every chat tool execution (PRD-177 S2 / F017).
 
@@ -212,6 +214,8 @@ def build_tool_caller_context(
         ctx["system_role"] = "super_admin"
     if held_dashboard is not None:  # PRD-300: the change waiting on the open dashboard, for Auto's read of it only
         ctx[HELD_DASHBOARD_KEY] = held_dashboard
+    if turn_drafts:  # PRD-300 (13 Dec): the dashboard drafts handed over earlier in this turn, so changes stack
+        ctx[TURN_DRAFTS_KEY] = turn_drafts
     return ctx or None
 
 
@@ -1486,6 +1490,9 @@ class StreamingChatService:
         # conversation grouping). conversation_id groups the whole conversation.
         _turn_id: str = uuid.uuid4().hex
         _prior_action: Optional[str] = None
+        # PRD-300 (13 Dec): the latest dashboard draft handed over in THIS turn, by dashboard (services.dashboards.
+        # turn_drafts): a read-only mapping replaced after each call, local to this turn, never stored or shared.
+        _turn_drafts = NO_DRAFTS
         cumulative_attempts: Dict[str, int] = {}
         # F120: the model responses (rounds) each tool was called in — eight
         # searches in ONE response are a batch, not eight retries.
@@ -1537,7 +1544,7 @@ class StreamingChatService:
             )
 
         async def _tool_callback(name: str, args: Dict[str, Any], call_id: str, ws_id) -> Dict[str, Any]:
-            nonlocal last_tool_name, empty_streak, _prior_action
+            nonlocal last_tool_name, empty_streak, _prior_action, _turn_drafts
 
             # PRD-192 S4: per-action Composio calls ride the SPINE. The legacy
             # shortcut here called ComposioToolService.execute_action raw and
@@ -1586,8 +1593,10 @@ class StreamingChatService:
                     assign_lane=assign_lane,
                     system_role="super_admin" if is_super_admin else None,
                     held_dashboard=getattr(self, "_held_dashboard", None),
+                    turn_drafts=_turn_drafts,
                 ),
             )
+            _turn_drafts = drafts_after(_turn_drafts, result.get("frontend_data"), bool(result.get("success")))
             # PRD-185 S7: capture retrieved doc ids (retrieval tools only).
             self._collect_tool_retrieval(name, result)
             # Record this call as the prior_action for the NEXT tool in the turn

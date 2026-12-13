@@ -216,8 +216,8 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_configure_channel", "platform_update_widget_config",
     "platform_change_module_page",
     # a dashboard made or changed: its tool feeds run on a timer later (PRD-300 US-113); its draft, refused as
-    # the save is (US-206)
-    "platform_save_dashboard", "platform_draft_dashboard",
+    # the save is (US-206), and a change handed over as a draft, refused as the draft is (13 Dec)
+    "platform_save_dashboard", "platform_draft_dashboard", "platform_change_dashboard",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
     # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",

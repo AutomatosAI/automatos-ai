@@ -8,7 +8,8 @@ sentence Auto's ``platform_read_dashboard`` answered the SAVED version (a bar ch
   at most ``HELD_DOCUMENT_MAX_BYTES`` of compact JSON); anything else is dropped with a logged warning and the turn
   goes on; the route hands it to the streaming service, never in the page context or the saved message;
 * ``build_tool_caller_context`` carries it under ``held_dashboard``; its ``repr`` never shows the document;
-* the executor gives it to ``platform_read_dashboard`` alone and strips a copy any call sent (``SERVER_PARAMS``);
+* the executor gives it to ``platform_read_dashboard`` (and, since 13 Dec, ``platform_change_dashboard``:
+  ``test_prd300_change_tool.py``) and to no other tool, and strips a copy any call sent (``SERVER_PARAMS``);
 * the read of THAT dashboard answers the waiting document as the draft's checks give it, in the saved read's form
   and paging, with ``unsaved: true`` and the sentence; a refused one answers the saved version with
   ``unsaved: false`` and the sentence that it could not be read; the saved read's own refusal (a dashboard the

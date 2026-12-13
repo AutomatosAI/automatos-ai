@@ -193,7 +193,7 @@ from modules.tools.discovery.handlers_connections import connect_app, disconnect
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
 from modules.tools.discovery.handlers_module_pages import change_module_page, read_module_page  # PRD-288 Wave 3
 from modules.tools.discovery.handlers_dashboards import (  # PRD-300 US-113
-    draft_dashboard_tool, read_dashboard_tool, save_dashboard_tool, try_dashboard_feed_tool,
+    change_dashboard_tool, draft_dashboard_tool, read_dashboard_tool, save_dashboard_tool, try_dashboard_feed_tool,
 )
 from modules.tools.discovery.handlers_dashboard_sources import list_dashboard_sources_tool  # PRD-300 US-113
 from modules.tools.discovery.dashboard_held_read import held_for_the_call  # PRD-300: the change waiting on screen
@@ -1492,7 +1492,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     # PRD-300 US-113: Auto composes a dashboard (offered only while DASHBOARDS_ENABLED is on)
     "platform_list_dashboard_sources": list_dashboard_sources_tool,
     "platform_try_dashboard_feed": try_dashboard_feed_tool,
-    "platform_read_dashboard": read_dashboard_tool,
+    "platform_read_dashboard": read_dashboard_tool, "platform_change_dashboard": change_dashboard_tool,  # 13 Dec
     "platform_save_dashboard": save_dashboard_tool, "platform_draft_dashboard": draft_dashboard_tool,  # W2 US-206
     # PRD-290 US-104: an agent's record tools, as the person who asked
     "platform_list_module_records": list_module_records,

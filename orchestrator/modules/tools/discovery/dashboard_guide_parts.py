@@ -32,8 +32,9 @@ PARTS: Tuple[str, ...] = tuple(GUIDE_PARTS)
 PAGE_PART, RULES_PART, COMPONENTS_PART, EXAMPLE_PART = PARTS
 
 GUIDE_INDEX: Tuple[str, ...] = (
-    "Before you compose or change a dashboard, read every part of the guide: call platform_read_dashboard with "
-    "part \"page\", then \"rules\", \"components\" and \"example\", one part a call. Each part fits in one answer.",
+    "Before you compose a dashboard or add a tile, read every part of the guide: call platform_read_dashboard with "
+    "part \"page\", then \"rules\", \"components\" and \"example\", one part a call. Each part fits in one answer. "
+    "A change to tiles already there needs no guide: use platform_change_dashboard.",
     "page: what a dashboard document is (one A2UI createSurface message), its ids, its tree and its bindings.",
     "rules: feeds and the three forms of a source, every in whole seconds, shapes and their field paths (each "
     "starts with /), binding a tile to a feed's data, time words, the reads only managers see, layout and choice.",

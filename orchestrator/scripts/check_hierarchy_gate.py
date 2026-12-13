@@ -144,6 +144,10 @@ ALLOW_LIST: Set[str] = {
     # anyone but a workspace owner or admin (access.check_manager), and a dashboard named is one of the caller's
     # workspace; no agent, ticket or member to scope.
     "platform_draft_dashboard",
+    # PRD-300 (13 Dec 2026): makes a small change to a dashboard's tile and hands it over as a draft, storing nothing
+    # and running no feed; the dashboards service refuses anyone but a workspace owner or admin
+    # (access.check_manager) and a dashboard not of the caller's workspace; no agent, ticket or member to scope.
+    "platform_change_dashboard",
     # F151: the workspace's own watches.
     "platform_create_watch",
     "platform_cancel_watch",
