@@ -4,7 +4,8 @@
   ``frontend_data: {"dashboard_draft": {title, described_as, document, dashboard_id}}``; a refused title or a refusal
   of the service comes back as its sentence, with nothing handed over.
 * The formatter puts the draft on the chat's ``tool-data`` frame (``format_for_frontend``) and keeps it from the
-  model (``format_for_llm``); a failed answer, or one of a tool that is not a platform tool, carries no draft.
+  model (``format_for_llm``); a failed answer, or one of a tool that is not a platform tool, carries no draft. The
+  tile tool's card (13 Dec 2026) is kept from the model too, and never rides the frame.
 * With Postgres: a draft stores nothing (no dashboard, version, feed row or audit row); a viewer is refused, and
   another workspace's dashboard is not found.
 
@@ -153,6 +154,18 @@ def test_a_foreign_answer_reaches_the_model_as_it_was():
     text = ToolResultFormatter.format_for_llm(answer, "platform_list_agents")
 
     assert '"frontend_data"' in text and '"chart": 1' in text
+
+
+def test_a_card_for_the_reply_is_kept_from_the_model_and_off_the_frame():
+    """13 Dec 2026: the tile tool's card is the reply's part, not the frame's, and the model never reads it."""
+    card = {"title": "Orders", "described_as": None, "document": CHECKED}
+    answer = {"success": True, "message": "The tile is drawn.", "frontend_data": {"dashboard_card": card}}
+
+    text = ToolResultFormatter.format_for_llm(answer, "platform_show_dashboard_tile")
+    data = ToolResultFormatter.format_for_frontend(answer, "platform_show_dashboard_tile")
+
+    assert "The tile is drawn." in text and "dashboard_card" not in text and "createSurface" not in text
+    assert not (isinstance(data, dict) and {"dashboard_card", "dashboard_draft"} & set(data))
 
 
 # ── with Postgres: nothing stored, a viewer refused, another workspace not found ──

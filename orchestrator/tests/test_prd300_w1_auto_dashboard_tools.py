@@ -6,7 +6,7 @@ lists; its own tests are in test_prd300_w2_draft_tool.py).
   is in exactly one room class; so is the draft, a manager's tool that does not ask. Every parameter has a description, and the descriptions say the order of the
   calls and what a document is.
 * While ``DASHBOARDS_ENABLED`` is off no tool is offered and a call of any is refused with a sentence before the
-  service is called; on, all six are offered (13 Dec 2026: the change tool joins).
+  service is called; on, all seven are offered (13 Dec 2026: the change tool joins, then the tile in the chat).
 * The worked example passes ``checked_page(kind=DASHBOARD)`` and ``checked_feeds``, with a Stat, a Chart and a
   Table fed by one tool feed and one automatos feed; the guide's parts carry the page's rules, the rules of feeds,
   layout and choice, the components in words and the example, and no answer carries the A2UI catalog document
@@ -49,8 +49,9 @@ READ = "platform_read_dashboard"
 SAVE = "platform_save_dashboard"
 DRAFT = "platform_draft_dashboard"
 CHANGE = "platform_change_dashboard"
-TOOLS = (SOURCES, TRY, READ, SAVE, DRAFT, CHANGE)
-MANAGER_TOOLS = (SOURCES, TRY, SAVE, DRAFT, CHANGE)
+TILE = "platform_show_dashboard_tile"
+TOOLS = (SOURCES, TRY, READ, SAVE, DRAFT, CHANGE, TILE)
+MANAGER_TOOLS = (SOURCES, TRY, SAVE, DRAFT, CHANGE, TILE)
 WORKSPACE = uuid.UUID(int=11)
 DASHBOARD_ID = "6f1c0d2a-b4e8-4c57-a0d3-9b2f5e7a1c44"
 DOCUMENT = dashboard_guide.worked_example()
@@ -85,7 +86,8 @@ def _member(monkeypatch, role):
 
 @pytest.mark.parametrize("name, level, admin_only, asks", [
     (SOURCES, "read", False, False), (READ, "read", False, False),
-    (TRY, "write", False, False), (SAVE, "write", True, True), (DRAFT, "write", False, False)])
+    (TRY, "write", False, False), (SAVE, "write", True, True), (DRAFT, "write", False, False),
+    (TILE, "write", False, False)])
 def test_each_tool_is_registered_with_its_level_and_flags(name, level, admin_only, asks):
     action = _definition(name)
     assert (action.permission_level, action.admin_only, action.requires_confirmation) == (level, admin_only, asks)
@@ -146,6 +148,7 @@ def test_every_tool_has_its_handler_and_is_driver_aware():
     assert PLATFORM_HANDLERS[SAVE] is handlers.save_dashboard_tool
     assert PLATFORM_HANDLERS[DRAFT] is handlers.draft_dashboard_tool
     assert PLATFORM_HANDLERS[CHANGE] is handlers.change_dashboard_tool
+    assert PLATFORM_HANDLERS[TILE] is handlers.show_dashboard_tile_tool
     assert set(TOOLS) <= set(_DRIVER_AWARE_ACTIONS)
 
 
@@ -184,14 +187,15 @@ def test_while_the_switch_is_off_no_tool_is_offered(monkeypatch):
     assert not set(TOOLS) & set(_enum())
 
 
-def test_while_the_switch_is_on_all_six_are_offered(switched_on):
+def test_while_the_switch_is_on_all_seven_are_offered(switched_on):
     assert all(_definition(name).is_available() for name in TOOLS)
     assert set(TOOLS) <= set(_enum())
 
 
 @pytest.mark.parametrize("handler", [sources.list_dashboard_sources_tool, handlers.try_dashboard_feed_tool,
                                      handlers.read_dashboard_tool, handlers.save_dashboard_tool,
-                                     handlers.draft_dashboard_tool, handlers.change_dashboard_tool])
+                                     handlers.draft_dashboard_tool, handlers.change_dashboard_tool,
+                                     handlers.show_dashboard_tile_tool])
 def test_while_the_switch_is_off_a_call_is_refused_with_a_sentence(monkeypatch, handler):
     monkeypatch.setattr(config, "DASHBOARDS_ENABLED", False)
     monkeypatch.setattr(handlers, "role_of_user", lambda *a: pytest.fail("nothing may be read"))
@@ -386,9 +390,11 @@ def _manager_call(name):
               "document": DOCUMENT, "title": "Orders", "app": "SHOP"}
     if name == CHANGE:   # its own, so the others' calls stay as they were
         params = {"dashboard_id": DASHBOARD_ID, "tile": "Orders by day", "kind": "line"}
+    if name == TILE:
+        params = {"label": "Tasks", "feed": params["feed"]}
     handler = {SOURCES: sources.list_dashboard_sources_tool, TRY: handlers.try_dashboard_feed_tool,
                SAVE: handlers.save_dashboard_tool, DRAFT: handlers.draft_dashboard_tool,
-               CHANGE: handlers.change_dashboard_tool}[name]
+               CHANGE: handlers.change_dashboard_tool, TILE: handlers.show_dashboard_tile_tool}[name]
     return handler, params
 
 
