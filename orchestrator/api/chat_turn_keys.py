@@ -35,7 +35,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncIterator, Iterable, Mapping, Optional, Tuple, Union
+from typing import Any, AsyncIterator, Callable, Iterable, Mapping, Optional, Tuple, Union
 
 from fastapi import HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -80,15 +80,17 @@ def fields_hash(fields: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def claim(db: Session, ctx: Any, key: str, wanted: str) -> Union[Replay, uuid.UUID]:
+def claim(db: Session, ctx: Any, key: str, wanted: str, *,
+          done: Optional[Callable[[Session, Any], Optional[Replay]]] = None) -> Union[Replay, uuid.UUID]:
     """The turn ``key`` names for the server key ``ctx`` carries: a ``Replay`` of its saved answer, or the
     id of the row this request now holds, when it is to run the turn. 409 while another request runs it,
-    or when ``key`` was used for a request whose hash is not ``wanted``. Commits."""
+    or when ``key`` was used for a request whose hash is not ``wanted``. ``done`` says what a done row
+    answers: ``saved_answer`` unless the caller gives its own (``posted_once``). Commits."""
     workspace_id, key_id = ctx.workspace_id, _as_uuid(ctx.api_key_id)
     forget_expired(db, workspace_id, key_id)
     for _ in range(CLAIM_ATTEMPTS):
         earlier = _row(db, workspace_id, key_id, key)
-        replay = _decided(db, earlier, wanted) if earlier is not None else None
+        replay = _decided(db, earlier, wanted, done or saved_answer) if earlier is not None else None
         if replay is not None:
             return replay
         mine = ChatTurnKey(id=uuid.uuid4(), workspace_id=workspace_id, api_key_id=key_id, idempotency_key=key,
@@ -118,14 +120,15 @@ def _row(db: Session, workspace_id: Any, key_id: uuid.UUID, key: str) -> Optiona
             .first())
 
 
-def _decided(db: Session, earlier: ChatTurnKey, wanted: str) -> Optional[Replay]:
+def _decided(db: Session, earlier: ChatTurnKey, wanted: str,
+             done: Callable[[Session, Any], Optional[Replay]]) -> Optional[Replay]:
     """What an earlier request's row answers this one: its saved answer, a 409, or None when this request
     runs the turn again (the earlier one failed or died, or its answer is no longer kept)."""
     if earlier.request_hash != wanted:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=USED_FOR_ANOTHER)
     if earlier.state == RUNNING and not _presumed_dead(earlier):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=STILL_RUNNING)
-    return saved_answer(db, earlier) if earlier.state == DONE else None
+    return done(db, earlier) if earlier.state == DONE else None
 
 
 def _presumed_dead(row: ChatTurnKey) -> bool:
@@ -179,6 +182,13 @@ def saved_answer(db: Session, row: Any) -> Optional[Replay]:
     if end_user_id and not consented(db, row.workspace_id, end_user_id):
         return None
     return Replay(chat_id=str(row.chat_id), texts=answer_texts(parts))
+
+
+def posted_once(db: Session, row: Any) -> Replay:
+    """What a done agent post answers (PRD-303 §5.6): always a replay, whether or not its message is still
+    kept, so a post is never made a second time under one key. The route answers 404 for a message that is gone.
+    ``db`` is unused: this is the shape ``claim`` calls ``done`` with."""
+    return Replay(chat_id=str(row.chat_id), texts=())
 
 
 def answer_texts(parts: Any) -> Tuple[str, ...]:

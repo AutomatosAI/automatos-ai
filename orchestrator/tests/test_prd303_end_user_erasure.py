@@ -249,8 +249,8 @@ def test_retention_removes_the_words_of_her_room_messages_older_than_it(rooms):
 
     assert removed == 1
     assert _message(rooms.db, rooms.hers).parts == REMOVED
-    assert (_message(rooms.db, rooms.reply).context_trace, _message(rooms.db, rooms.reply).parts) == (None,
-                                                                                                    _say("noted"))
+    reply = _message(rooms.db, rooms.reply)
+    assert (reply.context_trace, reply.parts) == (None, _say("noted"))
     assert _message(rooms.db, rooms.in_solo).parts == _say("just me")  # newer: kept
     assert count(rooms.db, "SELECT count(*) FROM chat_members WHERE end_user_record_id = :r", r=rooms.ana) == 3
     assert product_erasure.remove_words_older_than(rooms.db, None, cutoff) == 0

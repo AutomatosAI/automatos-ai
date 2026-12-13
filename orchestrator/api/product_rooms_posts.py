@@ -52,7 +52,7 @@ from sqlalchemy.orm import Session
 
 from api.agent_execute import IDEMPOTENCY_HEADER, IDEMPOTENCY_KEY, IDEMPOTENCY_KEY_MAX, REPLAYED_HEADER
 from api.chat_server_key import service_user_for
-from api.chat_turn_keys import Replay, claim, done_answer_id, fields_hash, record_answer, release
+from api.chat_turn_keys import Replay, claim, done_answer_id, fields_hash, posted_once, record_answer, release
 from api.product_rooms import POST_KEY, READ_KEY
 from api.product_rooms_models import AgentPostRequest, ProductPostRequest
 from api.rooms import MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX
@@ -217,7 +217,7 @@ def post_as_agent(
     again and starts nothing."""
     key = _checked_key(idempotency_key)
     room = product_room_for_key(db, ctx, room_id)
-    held = claim(db, ctx, key, _request_hash(room.id, body))
+    held = claim(db, ctx, key, _request_hash(room.id, body), done=posted_once)
     if isinstance(held, Replay):
         response.headers[REPLAYED_HEADER] = "true"
         return _the_message(db, done_answer_id(db, ctx, key))
