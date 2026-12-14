@@ -95,11 +95,11 @@ SELECT workspace_id, MIN(name) AS name, normalized_name
 FROM (
     SELECT workspace_id, TRIM(team) AS name, LOWER(TRIM(team)) AS normalized_name
     FROM agents
-    WHERE team IS NOT NULL AND TRIM(team) <> ''
+    WHERE team IS NOT NULL AND TRIM(team) <> '' AND workspace_id IS NOT NULL
     UNION ALL
     SELECT workspace_id, TRIM(t) AS name, LOWER(TRIM(t)) AS normalized_name
     FROM documents, unnest(team_access) AS t
-    WHERE team_access IS NOT NULL AND TRIM(t) <> ''
+    WHERE team_access IS NOT NULL AND TRIM(t) <> '' AND workspace_id IS NOT NULL
 ) src
 WHERE normalized_name <> ''
 GROUP BY workspace_id, normalized_name
