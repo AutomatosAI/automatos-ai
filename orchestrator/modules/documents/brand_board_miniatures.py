@@ -77,11 +77,16 @@ def page_png_uri(page: str) -> str:
 
 def starter_miniatures(kit: Mapping[str, Any]) -> Dict[str, str]:
     """``{application: PNG data URI}`` for the invoice and the letter; one that cannot be drawn is left out."""
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+
     now = datetime.utcnow()
     drawn: Dict[str, str] = {}
     for key, preset in MINIATURE_STARTERS:
         try:
             drawn[key] = page_png_uri(starter_page(preset, kit, now))
+        except OptionalCapabilityUnavailable as exc:
+            logger.info("[BrandBoard] skipping starter miniatures: %s", exc)
+            break
         except Exception:
             logger.exception("[BrandBoard] the %s miniature could not be drawn; the board shows its frame", key)
     return drawn

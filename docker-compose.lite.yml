@@ -1,5 +1,5 @@
 # =============================================================================
-# Automatos Personal :lite Stack (PRD-305) — 3 Containers, <500 MB Pull, <30 s Boot
+# Automatos Personal :lite Stack (PRD-305) — 3 Containers, <500 MB Footprint, <30 s Cold Boot Once Built
 # =============================================================================
 # Standalone 3-container local profile:
 #   - postgres (pgvector/pgvector:pg16) — core data + pgvector document RAG
@@ -86,7 +86,7 @@ services:
       DOCUMENT_STORAGE_DIR: /app/data/documents
     volumes:
       - backend_data:/app/data
-      - workspaces_data:/workspaces:ro
+      - workspaces_data:/workspaces
       - ${AUTOMATOS_WORKSPACE_DIR:-./workspaces}:/workspaces/${DEFAULT_WORKSPACE_ID:-00000000-0000-0000-0000-0000000000c1}:ro
     ports:
       - "${API_PUBLISH_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${API_PORT:-8000}:8000"

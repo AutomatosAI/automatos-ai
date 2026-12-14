@@ -368,6 +368,8 @@ async def preview_template(
         raise _social_render_error(e)
     except UnsupportedTemplateFormat as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except OptionalCapabilityUnavailable:
+        raise
     except Exception as e:
         logger.error(f"Document preview failed: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail="Document preview failed")

@@ -26,6 +26,7 @@ import threading
 from pathlib import Path
 from typing import Optional, Sequence
 
+from core.utils.optional_deps import OptionalCapabilityUnavailable
 from modules.documents.thumbnails.html_sources import BODY_BUILDERS, document_html
 
 THUMBNAIL_WIDTH_PX = 480
@@ -130,16 +131,21 @@ OPTIONAL_CAPABILITY_EXIT_CODE = 51
 def _optional_unavailable_from_stderr(stderr: bytes) -> OptionalCapabilityUnavailable:
     import json
 
-    from core.utils.optional_deps import OptionalCapabilityUnavailable
-
-    raw = stderr.decode("utf-8", errors="replace").strip()
-    try:
-        payload = json.loads(raw) if raw else {}
-    except ValueError:
-        payload = {}
+    payload: dict = {}
+    for line in reversed(stderr.decode("utf-8", errors="replace").splitlines()):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            payload = parsed
+            break
     capability = str(payload.get("capability") or "Document preview rendering")
     package = payload.get("package")
-    return OptionalCapabilityUnavailable(capability, package=str(package) if package else None)
+    return OptionalCapabilityUnavailable(capability, package=str(package) if package else "")
 
 
 def write_optional_unavailable_stderr(err: Exception) -> int:

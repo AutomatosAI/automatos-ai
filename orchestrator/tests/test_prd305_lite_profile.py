@@ -124,6 +124,13 @@ def test_compose_lite_is_three_containers_with_safe_defaults():
     assert "POSTGRES_PASSWORD:?" in str(env["POSTGRES_PASSWORD"])
     assert "API_KEY:?" in str(env["API_KEY"])
 
+    # Workerless :lite must keep workspaces_data writable so Docker can create the nested
+    # host bind mountpoint on a fresh volume (matching docker-compose.core.yml).
+    backend_vols = [str(v) for v in services["backend"].get("volumes", [])]
+    assert "workspaces_data:/workspaces" in backend_vols
+    assert "workspaces_data:/workspaces:ro" not in backend_vols
+    assert any(":/workspaces/" in v and v.endswith(":ro") for v in backend_vols)
+
     # Loopback-only binding by default for every published port.
     for svc in ("postgres", "backend", "frontend"):
         for mapping in services[svc].get("ports", []):
@@ -224,16 +231,21 @@ def test_optional_capability_unavailable_returns_501_payload(monkeypatch):
     assert response.status_code == 501
     assert b'"capability":"PDF export"' in response.body or b'"capability": "PDF export"' in response.body
 
-    # Subprocess render exit code 51 must propagate as OptionalCapabilityUnavailable (not ThumbnailError).
+    # Subprocess render exit code 51 with multiline stderr must still parse the JSON payload.
     fake_done = SimpleNamespace(
         returncode=OPTIONAL_CAPABILITY_EXIT_CODE,
         stdout=b"",
-        stderr=b'{"capability": "Brand board rendering", "package": "weasyprint"}\n',
+        stderr=(
+            b"WARNING: fontconfig cache unavailable\n"
+            b"Traceback (most recent call last):\n"
+            b'{"capability": "Brand board rendering", "package": "weasyprint"}\n'
+        ),
     )
     monkeypatch.setattr("modules.documents.thumbnails.render.subprocess.run", lambda *a, **kw: fake_done)
     with pytest.raises(OptionalCapabilityUnavailable) as sub_exc:
         run_isolated("modules.documents.brand_board_render", ["pdf"], b"{}")
     assert sub_exc.value.capability == "Brand board rendering"
+    assert sub_exc.value.package == "weasyprint"
 
     # Real API route handlers must propagate OptionalCapabilityUnavailable instead of converting to HTTP 500.
     from api import knowledge_graph
@@ -257,6 +269,36 @@ def test_optional_capability_unavailable_returns_501_payload(monkeypatch):
         asyncio.run(
             document_generation.generate_document(
                 body=req_body,
+                ctx=SimpleNamespace(workspace_id=uuid4(), user=None, auth_type="anonymous"),
+                db=SimpleNamespace(),
+            )
+        )
+
+    # preview_template must also propagate OptionalCapabilityUnavailable (not convert to HTTP 400).
+    class _FakeTemplateService:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def get_template(self, *_a, **_kw):
+            return fake_tmpl
+
+    class _FailGenService:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        async def generate(self, *_a, **_kw):
+            raise OptionalCapabilityUnavailable("PDF generation", package="weasyprint")
+
+    tmpl_id = uuid4()
+    fake_tmpl = SimpleNamespace(id=tmpl_id, name="Invoice", format="pdf", sample_data={"x": 1})
+    monkeypatch.setattr("modules.documents.template_service.DocumentTemplateService", _FakeTemplateService)
+    monkeypatch.setattr("modules.documents.generation_service.DocumentGenerationService", _FailGenService)
+    monkeypatch.setattr(document_generation, "resolve_user_pk", lambda *_a, **_kw: None)
+    with pytest.raises(OptionalCapabilityUnavailable):
+        asyncio.run(
+            document_generation.preview_template(
+                template_id=tmpl_id,
+                data={"x": 1},
                 ctx=SimpleNamespace(workspace_id=uuid4(), user=None, auth_type="anonymous"),
                 db=SimpleNamespace(),
             )
