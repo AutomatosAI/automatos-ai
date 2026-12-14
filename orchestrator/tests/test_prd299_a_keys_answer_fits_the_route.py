@@ -7,6 +7,8 @@ success: a board with more open tickets than one reply holds answered ``platform
 - an answer that fits, and a failure, are returned as they are;
 - a long list ends early, as late as fits, and ``shortened`` says how many rows are listed and of how
   many; the longest list is the one shortened, and a second one only when the first is not enough;
+- a page that ends early says where the next one starts after the rows it lists, never after rows it
+  left out; a count that is not a page's is left as the action gave it;
 - an answer with no list to shorten, and a bare list (which can hold no note), are answered as a
   failure that says the call ran and how long its answer was;
 - ``runner.run_tool`` answers every call of a key's so.
@@ -92,6 +94,41 @@ def test_a_second_list_is_shortened_when_the_first_is_not_enough():
     assert len(text) <= MAX_TOOL_RESULT_CHARS
     assert answer["shortened"]["lists"] == {"rows": {"listed": 1, "of": MANY}, "wide": {"listed": 2, "of": 3}}
     assert answer["wide"] == wide[:2] and len(answer["rows"]) == 1
+
+
+def _page(offset: int, total: int, rows):
+    """A page as ``board_task_list._envelope`` answers it: ``rows`` from ``offset`` of ``total``."""
+    after = offset + len(rows)
+    return {"success": True, "tool": TOOL, "total": total, "offset": offset, "limit": len(rows),
+            "returned": len(rows), "next_offset": after if after < total else None, "tasks": rows}
+
+
+@pytest.mark.parametrize("offset, total", [(0, 3 * MANY), (MANY, 2 * MANY)])  # a first page, and a last one
+def test_a_page_that_ends_early_says_where_the_next_one_starts(offset, total):
+    """Its own ``next_offset`` is after the rows left out (null on the last page): a reader paging on by
+    it skipped them. The page reads as the one a smaller limit answers."""
+    rows = _rows(MANY)
+    answer = json.loads(_text(answer_fit.fitted(_page(offset, total, rows))))
+    listed = answer["shortened"]["lists"]["tasks"]["listed"]
+    assert 1 <= listed < MANY and answer["tasks"] == rows[:listed]
+    assert answer["returned"] == listed and answer["next_offset"] == offset + listed
+    assert (answer["total"], answer["offset"], answer["limit"]) == (total, offset, MANY)
+
+
+def test_a_count_that_is_not_a_pages_is_left_as_the_action_gave_it():
+    """What a count beside a list counts is the action's to say (a Mission's tasks, every row there is):
+    the note says it may be of the whole list, and no ``next_offset`` is made up for it."""
+    answer = json.loads(_text(answer_fit.fitted(_flat({"rows": _rows(MANY), "count": MANY, "returned": 7}))))
+    assert answer["shortened"]["lists"]["rows"]["of"] == MANY and len(answer["rows"]) < MANY
+    assert answer["count"] == MANY and answer["returned"] == 7 and "next_offset" not in answer
+    assert "may be of the whole list" in answer["shortened"]["note"]
+
+
+def test_a_page_that_would_need_a_second_list_shortened_is_a_failure():
+    """One list's rows say where a page sits; with two cut, nothing says which."""
+    wide = _rows(3, width=WIDE_TEXT)
+    reply = _reply(answer_fit.fitted({**_page(0, MANY, _rows(MANY)), "wide": wide}))
+    assert reply["isError"] is True and "The call ran" in reply["content"][0]["text"]
 
 
 @pytest.mark.parametrize("body", [

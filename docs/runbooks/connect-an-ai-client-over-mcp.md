@@ -125,7 +125,9 @@ The route answers at most 40,000 characters. When the matches do not fit, `find_
 lowest-ranked ones and its note says how many: narrow the query, or ask for fewer with `limit`.
 Any other answer that is too long is still answered whole: its longest list ends early, and `shortened` in the
 answer says, list by list, how many rows are listed and of how many. To read the rest, ask again with a narrower
-filter or for the next page, where the action takes an `offset`. An answer with no list to shorten (one long
+filter or for the next page, where the action takes an `offset`. A page of tickets that ends early gives
+`returned` and `next_offset` for the rows it lists, so reading on from `next_offset` misses none. Any other count
+beside a shortened list may be of the whole list. An answer with no list to shorten (one long
 text) is answered as an error that says how long it was; the call itself ran. `platform_board_snapshot` lists a
 key its 50 most recently updated open tickets unless `limit` asks for more (at most 200), and `open_task_total`
 counts every open one. The snapshot takes no filter or offset: read the other open tickets with

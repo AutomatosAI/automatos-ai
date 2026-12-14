@@ -171,6 +171,26 @@ def test_a_snapshot_longer_than_one_reply_is_answered_whole_with_its_list_ending
     assert snapshot["open_task_total"] == MOST + 1 and snapshot["counts"]["by_status"]["inbox"] == MOST
 
 
+def test_a_page_longer_than_one_reply_reads_on_after_the_rows_it_lists(new_session, board):
+    """A page of tickets that ends early says where the next one starts: after the rows it lists. It
+    kept the uncut page's ``next_offset``, so a reader paging on by it never saw the rows left out."""
+    from modules.tools.discovery.board_task_list import MAX_LIST_TASKS_LIMIT as MOST
+
+    _open_tickets(new_session, board["ws"], MOST)
+    first = _call(board, "run_action", {"action": "platform_list_tasks", "params": {"limit": MOST}})
+    listed = first["shortened"]["lists"]["tasks"]
+    assert listed["of"] == MOST and len(first["tasks"]) == listed["listed"] < MOST
+    assert first["returned"] == first["next_offset"] == listed["listed"] and first["total"] == MOST + 2
+    read, page = [], first
+    for _ in range(MOST):  # paging on by next_offset reads every ticket, each once
+        read += [row["number"] for row in page["tasks"]]
+        if page["next_offset"] is None:
+            break
+        page = _call(board, "run_action", {"action": "platform_list_tasks",
+                                           "params": {"limit": MOST, "offset": page["next_offset"]}})
+    assert len(read) == len(set(read)) == MOST + 2
+
+
 def test_waiting_on_a_ticket_is_not_offered(board):
     by_name = call_tool(board["client"], board["key"], "platform_wait_for_task", {"task_id": "#0007"})
     assert (by_name["isError"], tool_text(by_name)) == (True, UNKNOWN_TOOL)
