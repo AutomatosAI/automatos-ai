@@ -524,8 +524,18 @@ def _lock_task_for_patch(
     return task
 
 
-def _notify_patch_mentions(db: Session, ctx: RequestContext, task: BoardTask, body: Dict[str, Any]) -> None:
-    mention_texts = [body.get(k) for k in ("note", "review_feedback", "description") if isinstance(body.get(k), str)]
+def _notify_patch_mentions(
+    db: Session,
+    ctx: RequestContext,
+    task: BoardTask,
+    body: Dict[str, Any],
+    *,
+    prev_description: Optional[str] = None,
+) -> None:
+    fields = ("note", "review_feedback")
+    mention_texts = [body.get(k) for k in fields if isinstance(body.get(k), str)]
+    if isinstance(body.get("description"), str) and body.get("description") != prev_description:
+        mention_texts.append(body["description"])
     if not mention_texts:
         return
     from core.auth.principal import resolve_user_pk
@@ -568,11 +578,12 @@ async def update_task(
         task.assigned_agent_id = agent
         if agent is not None:
             board_task_patch.mark_left_inbox(task)
+    prev_description = task.description
     board_task_patch.patch_fields(task, body, ctx=ctx)
     task.lock_version = int(task.lock_version or 1) + 1
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason")) if new_status else None
     board_task_patch.patch_after_the_move(task, body, was, new_status)
-    _notify_patch_mentions(db, ctx, task, body)
+    _notify_patch_mentions(db, ctx, task, body, prev_description=prev_description)
     if new_status == "done":  # PRD-128: dispatch task_complete on terminal transition
         await _dispatch_task_complete(db, ctx.workspace_id, task)
 
@@ -649,10 +660,12 @@ def _is_editor_own_unstarted_inbox_draft(db: Session, ctx: RequestContext, task:
         and task.assigned_agent_id is None
         and task.started_at is None
         and task.completed_at is None
+        and task.blocked_at is None
         and (task.attempts or 0) == 0
         and not (task.result or "").strip()
         and not (task.error_message or "").strip()
         and not (task.review_feedback or "").strip()
+        and not (task.blocked_reason or "").strip()
         and not planning.get("previous_runs")
         and not planning.get(board_task_patch.EVER_LEFT_INBOX_KEY)
         and not has_runtime_history
@@ -1372,7 +1385,7 @@ def _set_status_by_hand(task: BoardTask, new_status: str, blocked_reason: Any, *
         task.error_message = None
         task.result = None
     task.status = new_status
-    if new_status != "inbox":
+    if old_status != "inbox" or new_status != "inbox":
         board_task_patch.mark_left_inbox(task)
     end_session_claim(task, old_status, new_status)
     if new_status in ("done", "review") and not task.completed_at:

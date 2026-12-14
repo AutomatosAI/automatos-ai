@@ -470,6 +470,9 @@ async def assign_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     task.assigned_agent_id = agent.id
     if task.status == "inbox":
         task.status = "assigned"
+    from api.board_task_patch import mark_left_inbox
+
+    mark_left_inbox(task)
 
     # PRD-227 US-001: push the assignment to Command Centres, mirroring the human
     # assign path (api/board_tasks.py update_task notify_board_event, event="task_updated").
@@ -761,6 +764,10 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
     # Every other transition is a plain ORM write with no launch and no dispatcher
     # race (in_progress without an agent was refused above).
     task.status = new_status
+    if old_status != "inbox" or new_status != "inbox":
+        from api.board_task_patch import mark_left_inbox
+
+        mark_left_inbox(task)
     if new_status in ("done", "review") and not task.completed_at:
         task.completed_at = datetime.now(timezone.utc)
     # Mirror the HTTP path's blocked transitions (api/board_tasks.py:548-553, 898-902).

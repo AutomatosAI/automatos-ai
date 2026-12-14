@@ -492,3 +492,82 @@ def test_editor_cannot_launder_left_inbox_task_via_planning_data_reset(db_sessio
     with pytest.raises(HTTPException) as exc:
         delete_task(task.id, ctx=ctx, db=db)
     assert exc.value.status_code == 403
+
+
+def test_premigration_and_tool_moved_tasks_cannot_be_laundered_for_editor_delete(db_session, seed_workspace):
+    import asyncio
+    from uuid import UUID
+
+    from api.board_task_patch import EVER_LEFT_INBOX_KEY
+    from api.board_tasks import _notify_patch_mentions, _set_status_by_hand, delete_task
+    from core.models.core import BoardTask
+    from modules.tools.discovery.handlers_board_tasks import update_board_task_status as tool_update_status
+
+    db = db_session
+    ws = seed_workspace()
+    suffix = uuid4().hex[:8]
+    ed = int(
+        db.execute(
+            text("INSERT INTO users (email, username, is_active) VALUES (:e, :u, TRUE) RETURNING id"),
+            {"e": f"premig_{suffix}@example.test", "u": f"premig_{suffix}"},
+        ).scalar()
+    )
+    db.execute(
+        text(
+            "INSERT INTO workspace_members (workspace_id, user_id, role, is_active) "
+            "VALUES (CAST(:ws AS uuid), :uid, 'editor', TRUE)"
+        ),
+        {"ws": ws, "uid": ed},
+    )
+    # Pre-migration done task with no _ever_left_inbox marker yet.
+    t_premig = BoardTask(
+        workspace_id=ws, title="Pre-migration done", status="done",
+        created_by_type="user", created_by_id=str(ed), planning_data={},
+    )
+    # Fresh inbox task moved to blocked via Auto chat tool then returned to inbox.
+    t_tool = BoardTask(
+        workspace_id=ws, title="Tool moved", status="inbox",
+        created_by_type="user", created_by_id=str(ed), planning_data={},
+    )
+    db.add_all([t_premig, t_tool])
+    db.flush()
+
+    _set_status_by_hand(t_premig, "inbox", None, by="operator")
+    assert (t_premig.planning_data or {}).get(EVER_LEFT_INBOX_KEY) is True
+
+    res = asyncio.run(tool_update_status(db, UUID(str(ws)), {"task_id": t_tool.id, "status": "blocked", "blocked_reason": "waiting"}))
+    assert res["success"] is True
+    db.refresh(t_tool)
+    assert (t_tool.planning_data or {}).get(EVER_LEFT_INBOX_KEY) is True
+    t_tool.status = "inbox"
+    t_tool.blocked_at = None
+    t_tool.blocked_reason = None
+    db.flush()
+
+    ctx = SimpleNamespace(
+        user=SimpleNamespace(id=ed, email=None, role="user", system_role="user", clerk_user_id=None),
+        workspace_id=ws,
+        auth_type="clerk",
+    )
+    for t in (t_premig, t_tool):
+        with pytest.raises(HTTPException) as exc:
+            delete_task(t.id, ctx=ctx, db=db)
+        assert exc.value.status_code == 403
+
+    # Unchanged description resent on PATCH must not re-trigger @mention notifications.
+    sent = []
+    import services.board_mentions as bm
+
+    orig = bm.notify_board_mentions
+    bm.notify_board_mentions = lambda *a, **kw: sent.append(a) or []
+    try:
+        _notify_patch_mentions(
+            db, ctx, t_premig, {"description": "ping @teammate"}, prev_description="ping @teammate",
+        )
+        assert sent == []
+        _notify_patch_mentions(
+            db, ctx, t_premig, {"description": "ping @teammate updated"}, prev_description="ping @teammate",
+        )
+        assert len(sent) == 1
+    finally:
+        bm.notify_board_mentions = orig
