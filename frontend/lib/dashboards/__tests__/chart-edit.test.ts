@@ -138,6 +138,19 @@ describe("a figure's trend line", () => {
     expect(setStatTrend(on.message, 'joined', false).message).toEqual(CHART_DOCUMENT)
   })
 
+  it('takes the trend from the feed its value reads when it names no feed, as the server does', () => {
+    const on = setStatTrend(CHART_DOCUMENT, 'bound_only', true)
+    expect(on.refused).toBeNull()
+    expect(componentOf(on.message, 'bound_only')?.trend).toEqual({ '@path': '/feeds/signups/data/trend' })
+    expect(setStatTrend(on.message, 'bound_only', false).message).toEqual(CHART_DOCUMENT)
+  })
+
+  it('refuses a trend for a figure written as a number with no feed', () => {
+    const refused = setStatTrend(CHART_DOCUMENT, 'written', true)
+    expect(refused.refused).toBe(TREND_NEEDS_DATES)
+    expect(refused.message).toBe(CHART_DOCUMENT)
+  })
+
   it('refuses a trend where the feed gives none, and any part but a figure', () => {
     expect(setStatTrend(CHART_DOCUMENT, 'flat', true).refused).toBe(TREND_NEEDS_DATES)
     expect(setStatTrend(CHART_DOCUMENT, 'flat', false).refused).toBeNull()

@@ -12,7 +12,9 @@ Every expected value is worked out by hand from the rows below. The clock is Thu
   the day in order, the last 31 keyed columns; the 12 largest groups; ``total`` is how many groups there are.
 * trend: 12 buckets ending with the one that holds now, 0 for a count of none, nothing for an avg of none; beside
   ``compare`` too.
-* The outline of the shaped data shows the new keys, and 500 named points stay under the 64 KiB cap.
+* The outline of the shaped data shows the new keys, and 500 named points stay under the 64 KiB cap: where long
+  multibyte labels would not, pairs keeps the points that fit (``total`` unchanged), and a grid's keys are cut to
+  64 characters.
 """
 from __future__ import annotations
 
@@ -27,12 +29,13 @@ from services.dashboards.shapes.check import checked_shape
 from services.dashboards.shapes.check_parts import GROUP_BY_HOUR
 from services.dashboards.shapes.errors import ShapeRefused
 from services.dashboards.shapes.outline import outline_of
+from services.dashboards.shapes.size import SHAPED_MAX_BYTES, shaped_size
 
 NOW = datetime(2026, 12, 10, 15, 30, tzinfo=timezone.utc)
 WHERE = "the feed 'tickets'"
 
 CUSTOMERS: List[Dict[str, Any]] = [
-    {"orders": 12, "spent": "340.5", "name": "Northwind"},
+    {"orders": 12, "spent": "340.5", "name": "Corner shop"},
     {"orders": "3", "spent": 20},                       # no name: no label
     {"orders": "n/a", "spent": 5, "name": "Skipped"},   # x is not a number
     {"orders": 4, "name": "Skipped too"},               # no y
@@ -122,7 +125,7 @@ def test_pairs_keeps_each_row_of_two_numbers_and_counts_them():
 
     data = _apply(PAIRS, {"customers": CUSTOMERS})
 
-    assert data == {"points": [{"x": 12, "y": 340.5, "label": "Northwind"}, {"x": 3, "y": 20}], "total": 2}
+    assert data == {"points": [{"x": 12, "y": 340.5, "label": "Corner shop"}, {"x": 3, "y": 20}], "total": 2}
     assert CUSTOMERS == given
 
 
@@ -141,7 +144,31 @@ def test_500_named_points_stay_under_the_size_cap():
     assert len(_apply(PAIRS, {"customers": rows})["points"]) == 500
 
 
+def test_500_points_with_long_multibyte_labels_are_cut_to_fit_the_cap_not_refused():
+    rows = [{"orders": n, "spent": n + 0.5, "name": "\u65e5" * 80} for n in range(600)]   # 3 bytes a character
+
+    data = _apply(PAIRS, {"customers": rows})
+
+    kept = len(data["points"])
+    assert 0 < kept < 500 and data["total"] == 600                     # "Showing N of 600" stays true
+    assert data["points"] == [{"x": n, "y": n + 0.5, "label": "\u65e5" * 64} for n in range(kept)]
+    assert shaped_size(data) <= SHAPED_MAX_BYTES
+    one_more = {"points": [*data["points"], {"x": kept, "y": kept + 0.5, "label": "\u65e5" * 64}], "total": 600}
+    assert shaped_size(one_more) > SHAPED_MAX_BYTES                    # as many as fit, no fewer
+
+
 # ── grid ──────────────────────────────────────────────────────────────────────
+
+def test_a_grids_keys_are_cut_to_64_characters():
+    rows = [{"page": "p" * 200 + str(n), "team": "t" * 300, "views": n} for n in range(3)]
+    shape = {"kind": "grid", "rows": "/visits", "x": {"field": "/page"}, "group": {"field": "/team"},
+             "y": {"agg": "sum", "field": "/views"}}
+
+    data = _apply(shape, {"visits": rows})
+
+    # The three pages agree in their first 64 characters, so cut they are one column: 0 + 1 + 2 views.
+    assert data == {"points": [{"x": "p" * 64, "group": "t" * 64, "y": 3}], "total": 1}
+
 
 def test_a_grid_counts_each_column_and_row_and_fills_an_empty_cell_with_0():
     data = _apply(BY_DAY_AND_STATUS, {"tickets": TICKETS})

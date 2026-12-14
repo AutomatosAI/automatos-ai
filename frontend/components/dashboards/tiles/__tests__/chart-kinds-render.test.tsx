@@ -12,6 +12,7 @@ import { CHART_KINDS, type ChartKind } from '@/lib/a2ui/limits'
 import { CHART_KIND_ALT, showing } from '@/lib/dashboards/labels'
 import {
   HEATMAP_NEEDS_CELLS,
+  HEATMAP_SCROLLS,
   NEEDS_TWO_SERIES,
   NO_WHOLE,
   RADAR_NEEDS_THREE,
@@ -193,12 +194,19 @@ describe('the heatmap', () => {
     expect(altOf()).toBe(`${LABEL}: ${ofCells(CHART_KIND_ALT.heatmap, 2, 3, '0', '10')}`)
   })
 
-  it('keeps the newest columns on a narrow tile, and says how many', () => {
+  it('keeps the newest date columns on a narrow tile, and says how many', () => {
     size.width = 120
-    const days = [{ label: 'Orders', points: Array.from({ length: 31 }, (_unused, at) => ({ x: `D${at + 1}`, group: 'All', y: at })) }]
-    drawn('heatmap', days)
-    expect(screen.getByText(/^Showing \d+ of 31 columns$/)).toBeInTheDocument()
+    const october = Array.from({ length: 31 }, (_unused, at) => ({ x: `2026-10-${String(at + 1).padStart(2, '0')}`, group: 'All', y: at }))
+    drawn('heatmap', [{ label: 'Orders', points: october }])
     expect(screen.getByText(showingColumns(5, 31))).toBeInTheDocument()
+  })
+
+  it('keeps every hour on a narrow tile, scrolling sideways, and never says it shows fewer', () => {
+    size.width = 120
+    const hours = Array.from({ length: 24 }, (_unused, at) => ({ x: `${String(at).padStart(2, '0')}:00`, group: 'All', y: at }))
+    drawn('heatmap', [{ label: 'Orders', points: hours }])
+    expect(screen.getByRole('group', { name: HEATMAP_SCROLLS })).toBeInTheDocument()
+    expect(screen.queryByText(/^Showing /)).toBeNull()
   })
 })
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.a2ui_pages.chart_kinds import FIRST_KINDS, rule_of
+from services.a2ui_pages.chart_kinds import FIRST_KINDS, agreeing, rule_of
 from services.dashboards.chart_fit import (
     NOT_ONE_SCALE, NOT_POINTS, TREND_NO_FEED, TREND_NO_TREND, TREND_NOT_OWN, TREND_NOT_TREND, WRONG_SHAPE,
     check_chart_fits,
@@ -75,10 +75,15 @@ def test_a_chart_of_each_kind_that_fits_its_feeds_passes(kind, keys):
     ("pie", "customers", "pairs", "a series shape"),
     ("funnel", "tickets", "grid", "a series shape")])
 def test_a_chart_that_reads_the_wrong_shape_is_refused_naming_what_it_reads(kind, key, shape, needs):
-    said = rule_of(kind).said
+    rule = rule_of(kind)
 
-    assert _refusal(_chart(kind, key)) == WRONG_SHAPE.format(tile=TILE, said=said, n=1, key=key, shape=shape,
-                                                             needs=needs)
+    assert _refusal(_chart(kind, key)) == WRONG_SHAPE.format(tile=TILE, said=rule.said, verb=agreeing(rule, "reads"),
+                                                             n=1, key=key, shape=shape, needs=needs)
+
+
+def test_a_kind_named_as_many_things_reads_with_a_verb_that_agrees():
+    assert _refusal(_chart("bar-stacked", "by_product")).endswith(": stacked bars read a grid shape.")
+    assert _refusal(_chart("pie", "customers")).endswith(": a pie reads a series shape.")
 
 
 def test_a_new_kinds_points_bind_to_data_points():

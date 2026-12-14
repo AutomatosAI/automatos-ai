@@ -32,11 +32,12 @@ describe('a figure’s trend line', () => {
     expect(dot.getAttribute('data-stroke')).toBe('hsl(var(--card))')
   })
 
-  it('draws nothing with fewer than two points, or with points that are not points', () => {
+  it('draws no line with fewer than two points, or with points that are not points, its box kept hidden', () => {
     const { container } = render(<StatSparkline trend={TREND.slice(0, 1)} />)
     render(<StatSparkline trend={{ '@path': '/feeds/visits/data/trend' }} />)
-    expect(container.innerHTML).toBe('')
     expect(screen.queryByRole('img')).toBeNull()
+    expect(screen.queryByTestId('LineChart')).toBeNull()
+    expect((container.querySelector('[data-stat-trend]') as HTMLElement).hidden).toBe(true)
   })
 
   it('keeps the newest 31 points', () => {

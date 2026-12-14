@@ -5,8 +5,8 @@ shows a figure's trend line, by the page's rules (``services/dashboards/chart_ed
   pairs stay a scatter; a grid is a heatmap or a one-series stacked chart. The family comes from the feed each
   series binds to, else from the chart's own kind.
 * ``ring`` is a Progress's alone: on writes ``ring: true``, off leaves it out.
-* ``trend`` is a Stat's alone: on binds to its own feed's trend, which that feed's shape must have; off is always
-  allowed and leaves it out.
+* ``trend`` is a Stat's alone: on binds to its own feed's trend (its ``feed``, else the feed its ``value`` reads),
+  which that feed's shape must have, as the save's check reads it; off is always allowed and leaves it out.
 * Each refusal names the tile and says the server's sentence; the document given never changes.
 """
 from __future__ import annotations
@@ -17,13 +17,15 @@ import pytest
 
 from services.a2ui_pages.catalogue import CATALOG_ID
 from services.a2ui_pages.chart_kinds import rule_of
+from services.dashboards.change import (
+    BAR_SAID, NOT_FOR_THIS_TILE, RING_SAID, TREND_HIDDEN, TREND_SHOWN, Change, apply_change, change_of, tile_words,
+)
 from services.dashboards.chart_edits import (
     KIND_KEEPS_GRID, KIND_KEEPS_PAIRS, KIND_NEEDS_GRID, KIND_NEEDS_PAIRS, NOT_A_FIGURE_TREND, NOT_A_PROGRESS_RING,
     TREND_NEEDS_DATES, chart_data_of, kind_series, set_chart_kind, set_progress_ring, set_stat_trend,
 )
-from services.dashboards.change import (
-    BAR_SAID, NOT_FOR_THIS_TILE, RING_SAID, TREND_HIDDEN, TREND_SHOWN, Change, apply_change, change_of, tile_words,
-)
+from services.dashboards.chart_fit import check_chart_fits
+from services.dashboards.feeds.definition import checked_feeds
 from services.module_host.module_pages import PageProblem
 
 SOURCE = {"kind": "automatos", "read": "board.stats"}
@@ -60,6 +62,7 @@ PARTS = [
     {"id": "flat", "component": "Stat", "label": "Flat", "feed": "orders_flat",
      "value": {"@path": "/feeds/orders_flat/data/value"}},
     {"id": "goal", "component": "Progress", "label": "Goal", "value": 3, "of": 10},
+    {"id": "unnamed", "component": "Stat", "label": "Unnamed", "value": {"@path": "/feeds/orders/data/value"}},
 ]
 
 
@@ -119,6 +122,8 @@ def test_the_series_sentence_says_the_kinds_range():
     assert kind_series(rule_of("pie"), 2) == ("A pie takes one series, and this chart has 2: keep one series, or "
                                               "choose bars, lines or an area.")
     assert kind_series(rule_of("radar"), 4).startswith("A radar takes 1 to 3 series, and this chart has 4")
+    assert kind_series(rule_of("bar"), 6).startswith("Bars take 1 to 5 series, and this chart has 6")
+    assert kind_series(rule_of("bar-stacked"), 6).startswith("Stacked bars take 2 to 5 series")
 
 
 def test_the_change_tool_refuses_a_switch_naming_the_tile(page):
@@ -156,6 +161,14 @@ def test_trend_on_binds_to_the_figures_own_feed_and_off_leaves_it_out(page):
     assert _part(on.document, "count")["trend"] == {"@path": "/feeds/orders/data/trend"}
     assert on.said == (TREND_SHOWN,) and off.said == (TREND_HIDDEN,)
     assert "trend" not in _part(off.document, "count") and "trend" not in _part(page, "count")
+
+
+def test_a_figure_with_no_feed_property_takes_the_trend_of_the_feed_its_value_reads(page):
+    applied = apply_change(page, "unnamed", change_of({"trend": True}))
+
+    stat = _part(applied.document, "unnamed")
+    assert stat["trend"] == {"@path": "/feeds/orders/data/trend"} and "feed" not in stat
+    check_chart_fits([stat], checked_feeds(FEEDS))          # the save's check takes the same own feed
 
 
 def test_trend_needs_its_own_feed_to_have_one_and_is_a_stats_alone(page):

@@ -1,7 +1,8 @@
 /**
  * PRD-300, more chart kinds — a made-up dashboard for the edits of a chart's kind, a target's ring and a figure's
  * trend: a chart of each data family (points from one or two series feeds, pairs, a grid), a literal chart of each,
- * a figure whose feed has a trend and one whose feed has none, and a figure against its target.
+ * a figure whose feed has a trend and one whose feed has none, a figure with no `feed` whose value is bound to the
+ * trend feed, a figure written as a number, and a figure against its target.
  */
 import type { PageComponent, PageMessage } from '../types'
 import { CATALOG_ID, SURFACE_ID } from './fixtures'
@@ -25,7 +26,21 @@ export const CHART_PARTS: readonly PageComponent[] = [
   {
     id: 'root',
     component: 'Stack',
-    children: ['one', 'two', 'pairs', 'grid', 'literal', 'literal_grid', 'literal_scatter', 'joined', 'flat', 'goal', 'note'],
+    children: [
+      'one',
+      'two',
+      'pairs',
+      'grid',
+      'literal',
+      'literal_grid',
+      'literal_scatter',
+      'joined',
+      'flat',
+      'bound_only',
+      'written',
+      'goal',
+      'note',
+    ],
   },
   { id: 'one', component: 'Chart', label: 'Orders', kind: 'bar', series: [{ label: 'Orders', points: at('orders') }], feed: 'orders' },
   {
@@ -49,6 +64,8 @@ export const CHART_PARTS: readonly PageComponent[] = [
   { id: 'literal_scatter', component: 'Chart', label: 'Sizes', kind: 'scatter', series: [{ label: 'Sizes', points: [{ x: 1, y: 2 }] }] },
   { id: 'joined', component: 'Stat', label: 'Sign-ups', value: at('signups', 'value'), feed: 'signups' },
   { id: 'flat', component: 'Stat', label: 'Plain', value: at('plain', 'value'), feed: 'plain' },
+  { id: 'bound_only', component: 'Stat', label: 'New sign-ups', value: at('signups', 'value') },
+  { id: 'written', component: 'Stat', label: 'Seats', value: 42 },
   { id: 'goal', component: 'Progress', label: 'Sign-ups goal', value: at('signups', 'value'), of: 500, feed: 'signups' },
   { id: 'note', component: 'Text', text: 'Made-up figures.' },
 ]

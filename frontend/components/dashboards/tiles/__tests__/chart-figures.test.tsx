@@ -14,6 +14,7 @@ vi.mock('recharts', async () => (await import('./recharts-stub')).RECHARTS_STUB)
 vi.mock('../use-element-width', () => ({ useElementWidth: () => 600 }))
 
 import { figuresOf } from '../chart-figures'
+import { stackedSeries } from '../chart-folds'
 import { chartSample, statSample } from '../components-page/sample-components'
 import { MEMBER, NOW, drawn, fixClock } from './tile-fixtures'
 
@@ -91,5 +92,21 @@ describe('the figures, by kind', () => {
     const figures = figuresOf('bar-stacked', grouped)
     expect(figures.columns.map((column) => column.label)).toEqual([FIGURE_HEADS.point, 'open', 'closed'])
     expect(figures.rows).toEqual([{ x: 'Mon', s0: 2, s1: 5 }])
+  })
+
+  it('give a stack of eight groups eight columns, unfolded, though the picture folds them', () => {
+    const groups = Array.from({ length: 8 }, (_unused, at) => `Team ${at + 1}`)
+    const grouped = [{ label: 'Tickets', points: groups.map((group, at) => ({ x: 'Mon', group, y: at + 1 })) }]
+    expect(stackedSeries(grouped).length).toBeLessThan(groups.length)
+    const figures = figuresOf('bar-stacked', grouped)
+    expect(figures.columns.map((column) => column.label)).toEqual([FIGURE_HEADS.point, ...groups])
+    expect(figures.rows).toEqual([Object.fromEntries([['x', 'Mon'], ...groups.map((_group, at) => [`s${at}`, at + 1])])])
+  })
+
+  it('give a pie, parts, donut or treemap every part with its true share, though the picture folds them', () => {
+    const values = [40, 20, 12, 10, 8, 6, 4]
+    const seven = [{ label: 'Sales', points: values.map((y, at) => ({ x: `Line ${at + 1}`, y })) }]
+    const rows = values.map((y, at) => ({ x: `Line ${at + 1}`, y, share: y / 100 }))
+    for (const kind of ['pie', 'parts', 'donut', 'treemap'] as const) expect(figuresOf(kind, seven).rows).toEqual(rows)
   })
 })

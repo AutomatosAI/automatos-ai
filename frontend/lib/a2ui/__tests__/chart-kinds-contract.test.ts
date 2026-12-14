@@ -5,9 +5,10 @@
  * keys and the limits. Then the schemas: every kind, a point's `group` and `label`, a Stat's `trend` and a Progress's
  * `ring`, and a page saved before any of them.
  *
- * The file's `sentences` are not compared: they are the server's refusals, written for Auto, who changes where a tile
- * reads from. The page refuses the same switches in a person's own words (lib/dashboards/labels-charts.ts), which by
- * design are not the same text; lib/dashboards/__tests__/chart-edit.test.ts holds the page's.
+ * The file holds exactly kinds, shapes, point_keys and limits, and the test reads only those. Refusal sentences are
+ * not in it: the server's are written for Auto, who changes where a tile reads from, and the page refuses the same
+ * switches in a person's own words (lib/dashboards/labels-charts.ts); lib/dashboards/__tests__/chart-edit.test.ts
+ * holds the page's.
  */
 import { readFileSync } from 'fs'
 import path from 'path'
