@@ -121,3 +121,78 @@ def test_fetch_pypi_sdist_retries_until_cdn_publishes() -> None:
 
     assert calls["n"] == 2
     assert spec == _MOD.ResourceSpec("automatos-cli", "https://files.pythonhosted.org/a.tar.gz", sha)
+
+
+@pytest.mark.parametrize(
+    ("requested", "info_name", "expected"),
+    [
+        ("typing_extensions", "typing_extensions", "typing-extensions"),
+        ("typing_extensions", "typing-extensions", "typing-extensions"),
+        ("backports.tarfile", "backports.tarfile", "backports-tarfile"),
+        ("PyYAML", "PyYAML", "pyyaml"),
+        ("typing_extensions", None, "typing-extensions"),
+        ("backports.tarfile", "   ", "backports-tarfile"),
+    ],
+)
+def test_fetch_pypi_sdist_normalizes_to_canonical_pep503_name(
+    requested: str,
+    info_name: str | None,
+    expected: str,
+) -> None:
+    """Resource names normalize PyPI `info.name` (and fallback) per PEP 503 for `brew audit --strict`."""
+    sha = "e" * 64
+    info = {"name": info_name} if info_name is not None else {}
+    payload = json.dumps({
+        "info": info,
+        "urls": [
+            {"packagetype": "sdist", "url": f"https://files.pythonhosted.org/{requested}-1.0.0.tar.gz", "digests": {"sha256": sha}},
+        ],
+    }).encode("utf-8")
+
+    class _Resp(io.BytesIO):
+        def __enter__(self) -> "_Resp":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self.close()
+
+    with mock.patch.object(_MOD.urllib.request, "urlopen", return_value=_Resp(payload)):
+        spec = _MOD.fetch_pypi_sdist(requested, "1.0.0")
+
+    assert spec == _MOD.ResourceSpec(expected, f"https://files.pythonhosted.org/{requested}-1.0.0.tar.gz", sha)
+
+
+def test_render_formula_normalizes_validates_and_rejects_duplicate_resources() -> None:
+    """`render_formula` normalizes resource names, rejects unsafe characters, and rejects duplicates."""
+    sha = "a" * 64
+    rendered = _MOD.render_formula(
+        version="0.1.0",
+        url="https://files.pythonhosted.org/packages/automatos_cli-0.1.0.tar.gz",
+        sha256=sha,
+        resources=[
+            _MOD.ResourceSpec("typing_extensions", "https://files.pythonhosted.org/packages/typing_extensions-4.16.0.tar.gz", sha),
+            _MOD.ResourceSpec("backports.tarfile", "https://files.pythonhosted.org/packages/backports_tarfile-1.2.0.tar.gz", sha),
+        ],
+    )
+    assert 'resource "backports-tarfile" do' in rendered
+    assert 'resource "typing-extensions" do' in rendered
+    assert rendered.index('resource "backports-tarfile"') < rendered.index('resource "typing-extensions"')
+
+    with pytest.raises(ValueError, match="PEP 503"):
+        _MOD.render_formula(
+            version="0.1.0",
+            url="https://files.pythonhosted.org/packages/automatos_cli-0.1.0.tar.gz",
+            sha256=sha,
+            resources=[_MOD.ResourceSpec('bad"name', "https://files.pythonhosted.org/packages/bad-1.0.0.tar.gz", sha)],
+        )
+
+    with pytest.raises(ValueError, match="Duplicate"):
+        _MOD.render_formula(
+            version="0.1.0",
+            url="https://files.pythonhosted.org/packages/automatos_cli-0.1.0.tar.gz",
+            sha256=sha,
+            resources=[
+                _MOD.ResourceSpec("typing_extensions", "https://files.pythonhosted.org/packages/typing_extensions-4.16.0.tar.gz", sha),
+                _MOD.ResourceSpec("typing-extensions", "https://files.pythonhosted.org/packages/typing_extensions-4.16.0.tar.gz", sha),
+            ],
+        )

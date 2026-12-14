@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Iterable, List, Sequence, Tuple
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+PACKAGE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
 PIN_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;]+)")
 DEFAULT_PYTHON_FORMULA = "python@3.15"
 DEFAULT_DESC = "Command-line client for driving an Automatos workspace alongside MCP"
@@ -38,6 +39,21 @@ class ResourceSpec:
 def canonical_name(name: str) -> str:
     """Normalize a Python package name per PEP 503."""
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def validate_package_name(value: str, label: str = "package name") -> str:
+    """Return a PEP 503 normalized package name validated for safe Ruby interpolation."""
+    normalized = canonical_name(value.strip())
+    if not PACKAGE_NAME_RE.match(normalized):
+        raise ValueError(f"{label} must be a valid PEP 503 package name, got {value!r}")
+    return normalized
+
+
+def _pypi_resource_name(payload: object, fallback_package: str) -> str:
+    """Extract and validate a Homebrew-compatible PEP 503 resource name from PyPI JSON."""
+    info = payload.get("info") if isinstance(payload, dict) else None
+    raw_name = str(info.get("name") or "").strip() if isinstance(info, dict) else ""
+    return validate_package_name(raw_name or fallback_package, label=f"PyPI package name for {fallback_package!r}")
 
 
 def parse_python_minor(python_formula: str) -> Tuple[int, int]:
@@ -97,11 +113,12 @@ def fetch_pypi_sdist(
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
+            pypi_name = _pypi_resource_name(payload, package)
             for entry in payload.get("urls", []):
                 if entry.get("packagetype") == "sdist":
                     sha256 = validate_sha256(entry["digests"]["sha256"], f"{package}=={version}")
                     url = validate_url(entry["url"], f"{package}=={version}")
-                    return ResourceSpec(name=package, url=url, sha256=sha256)
+                    return ResourceSpec(name=pypi_name, url=url, sha256=sha256)
             last_error = RuntimeError(f"PyPI has no sdist for {package}=={version}")
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             last_error = exc
@@ -156,16 +173,22 @@ def resolve_resources_from_pyproject(
 
 
 def _normalize_resources(resources: Sequence[ResourceSpec]) -> List[ResourceSpec]:
-    """Validate, trim, and alphabetically sort Homebrew resource specs."""
-    normalized = [
-        ResourceSpec(
-            name=res.name.strip(),
-            url=validate_url(res.url, f"resource {res.name} url"),
-            sha256=validate_sha256(res.sha256, f"resource {res.name} sha256"),
+    """Validate, canonicalize, deduplicate-check, and alphabetically sort Homebrew resource specs."""
+    normalized: List[ResourceSpec] = []
+    seen: set[str] = set()
+    for res in resources:
+        name = validate_package_name(res.name, label="resource name")
+        if name in seen:
+            raise ValueError(f"Duplicate Homebrew resource after PEP 503 normalization: {name!r}")
+        seen.add(name)
+        normalized.append(
+            ResourceSpec(
+                name=name,
+                url=validate_url(res.url, f"resource {name} url"),
+                sha256=validate_sha256(res.sha256, f"resource {name} sha256"),
+            )
         )
-        for res in resources
-    ]
-    return sorted(normalized, key=lambda r: r.name.lower())
+    return sorted(normalized, key=lambda r: r.name)
 
 
 def _render_resource_blocks(resources: Sequence[ResourceSpec]) -> List[str]:
