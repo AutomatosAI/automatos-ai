@@ -145,12 +145,13 @@ def _draw_board(kit: Dict[str, Any]) -> bytes:
 async def _board_path(workspace_id: UUID, ticket: int, proposal: Dict[str, Any],
                       kit: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
     """The board drawn from the proposed kit, written into the ticket's folder: its path, or why not."""
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
     from modules.documents.thumbnails.render import ThumbnailError
     from modules.tools.execution.session_document_folder import write_to_session
 
     try:
         data = await asyncio.to_thread(_draw_board, kit)
-    except ThumbnailError as exc:
+    except (ThumbnailError, OptionalCapabilityUnavailable) as exc:
         logger.warning("[brand-proposal] ticket %s: the board was not drawn: %s", ticket, exc)
         return None, DRAW_FAILED.format(reason=exc)
     path = await write_to_session(workspace_id, ticket, card.board_name(proposal), data)

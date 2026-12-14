@@ -165,11 +165,12 @@ def test_a_server_key_is_refused(findings, url):
 
 EXPECTED_EDITIONS = {
     "local": {"edition": "local", "sign_in": "none", "billing": False, "session_mode": True, "cloud_sync": True,
-              "profile_editable": True, "multi_person": False, "developer": False},
+              "profile_editable": True, "multi_person": False, "developer": False, "image_profile": "full"},
     "saas": {"edition": "saas", "sign_in": "clerk", "billing": True, "session_mode": False, "cloud_sync": False,
-             "profile_editable": False, "multi_person": True, "developer": True},
+             "profile_editable": False, "multi_person": True, "developer": True, "image_profile": "full"},
     "enterprise": {"edition": "enterprise", "sign_in": "oidc", "billing": False, "session_mode": False,
-                   "cloud_sync": False, "profile_editable": False, "multi_person": True, "developer": True},
+                   "cloud_sync": False, "profile_editable": False, "multi_person": True, "developer": True,
+                   "image_profile": "full"},
 }
 
 

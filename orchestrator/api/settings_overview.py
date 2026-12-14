@@ -53,6 +53,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core import editions
+from config import config as app_config
 from core.auth.dependencies import RequestContext
 from core.auth.roles import caller_is_admin
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
@@ -93,6 +94,7 @@ def edition_facts() -> Dict[str, Any]:
         "profile_editable": capabilities.profile_editable,
         "multi_person": capabilities.multi_person,
         "developer": capabilities.multi_person,
+        "image_profile": app_config.AUTOMATOS_IMAGE_PROFILE,
     }
 
 

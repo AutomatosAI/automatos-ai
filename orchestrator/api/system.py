@@ -394,6 +394,7 @@ def get_system_health(ctx: RequestContext = Depends(get_request_context_hybrid),
             version=app_config.AUTOMATOS_VERSION,  # PRD-279 US-303: the web app shows it beside the edition
             timestamp=datetime.now(),
             capabilities=capabilities,
+            image_profile=app_config.AUTOMATOS_IMAGE_PROFILE,
         )
     except Exception as e:
         logger.exception("Error getting system health")

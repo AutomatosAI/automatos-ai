@@ -101,7 +101,9 @@ def _text(data: bytes) -> str:
 
 def xlsx_rows(data: bytes) -> Rows:
     """The active sheet's opening rows (values, not formulas)."""
-    import openpyxl
+    from core.utils.optional_deps import require_optional_module
+
+    openpyxl = require_optional_module("openpyxl", capability="Excel preview rendering", package="openpyxl")
 
     book = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     try:
