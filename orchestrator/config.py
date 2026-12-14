@@ -2374,6 +2374,9 @@ class Config:
     # Platform-wide daily ceiling on trial credits spent; new grants PAUSE once
     # today's trial spend reaches it. Grants already made keep working.
     TRIAL_GLOBAL_DAILY_CREDITS: int = int(os.getenv("TRIAL_GLOBAL_DAILY_CREDITS", "2500"))
+    # PRD-304 D2: opt-in trial abuse controls (disposable-domain block + custom-domain daily cap).
+    TRIAL_ABUSE_CONTROLS_ENABLED: bool = os.getenv("TRIAL_ABUSE_CONTROLS_ENABLED", "false").lower() == "true"
+    TRIAL_MAX_GRANTS_PER_DOMAIN_PER_DAY: int = int(os.getenv("TRIAL_MAX_GRANTS_PER_DOMAIN_PER_DAY", "5"))
     # Paid plans are on sale. False (the beta): checkout is open to platform admins
     # only (test mode, live card tests), and plan prices carry the "beta" label
     # (facts sheet §4). Credits are granted only by a verified Stripe payment,

@@ -51,6 +51,7 @@ import { receiptsOf } from '@/lib/chat/receipts'
 import {
   connectAppsOfMessage,
   dashboardCardOfMessage,
+  deliverableCardsOfMessage,
   followUpsOfMessage,
   modelKeysOfMessage,
   replyChipsOfMessage,
@@ -62,6 +63,7 @@ import { ThreadCards } from '@/components/proactive/thread-cards'
 import type { ThreadCalibrationProps } from '@/components/proactive/thread-calibration'
 import type { ThreadConnectAppsProps } from '@/components/proactive/thread-connect-apps'
 import type { ThreadDashboardCardProps } from '@/components/proactive/thread-dashboard-card'
+import type { ThreadDeliverablesProps } from '@/components/proactive/thread-deliverables'
 import type { ThreadModelKeysProps } from '@/components/proactive/thread-model-keys'
 import type { ThreadReplyChipsProps } from '@/components/proactive/thread-reply-chips'
 import { threadPartsOf, type ThreadParts } from '@/lib/proactive/thread-parts'
@@ -105,6 +107,12 @@ function threadModelKeys({ message, isReadonly }: MessageProps): ThreadModelKeys
   return keys.length > 0 ? { keys } : undefined
 }
 
+/** The Deliverables a message's turn produced (live or reloaded from `deliverable_card@1`). */
+function threadDeliverables({ message }: MessageProps): ThreadDeliverablesProps | undefined {
+  const deliverables = deliverableCardsOfMessage(message)
+  return deliverables.length > 0 ? { deliverables } : undefined
+}
+
 /** The dashboard tile a message drew, with its chat and when it was made; none on a read-only chat. */
 function threadDashboardCard({ chatId, message, isReadonly }: MessageProps): ThreadDashboardCardProps | undefined {
   const card = isReadonly ? undefined : dashboardCardOfMessage(message)
@@ -133,6 +141,7 @@ export function MessageWithReceipts(props: MessageProps) {
         calibration={threadCalibration(props, thread)}
         connectApps={threadConnectApps(props)}
         modelKeys={threadModelKeys(props)}
+        deliverables={threadDeliverables(props)}
         dashboardCard={threadDashboardCard(props)}
       />
       {props.message.dashboardDraft && !props.isReadonly && (

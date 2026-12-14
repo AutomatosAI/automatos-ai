@@ -1,13 +1,43 @@
 'use client'
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAuth, useOrganization } from '@/lib/auth-hooks'
 import { usePathname } from 'next/navigation'
 import type { WorkspaceSocialsState, WorkspaceVoiceLiveState } from '@/lib/api-client'
 import { withSession } from '@/lib/enterprise/session-transport'
+import { cancelPendingChatSessionSave } from '@/stores/chat-session-store'
+import { useDiscussionStore } from '@/stores/discussion-store'
+import { useMissionStore } from '@/stores/mission-store'
+import { useWorkspaceStore } from '@/stores/workspace-store'
 
 const ACCEPT_INVITATION_ROUTE = /^\/accept-invitation(\/|$|\?)/
+
+function queryKeyMentionsWorkspace(key: readonly unknown[], wsId: string): boolean {
+    for (const part of key) {
+        if (part === wsId) return true
+        if (typeof part === 'string' && part.includes(wsId)) return true
+        if (Array.isArray(part) && queryKeyMentionsWorkspace(part, wsId)) return true
+        if (part && typeof part === 'object') {
+            if (Object.values(part as Record<string, unknown>).some((v) => v === wsId || (typeof v === 'string' && v.includes(wsId)))) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+export function resetNonQueryWorkspaceStores(): void {
+    cancelPendingChatSessionSave()
+    useDiscussionStore.getState().end()
+    const wsStore = useWorkspaceStore.getState()
+    wsStore.clearWidgets()
+    wsStore.clearContext()
+    const missionStore = useMissionStore.getState()
+    missionStore.setActivePlanningMissionId(null)
+    missionStore.setSelectedTaskId(null)
+    missionStore.clearTaskFeedback()
+}
 
 /**
  * PRD-37: Workspace Context
@@ -91,6 +121,8 @@ interface WorkspaceContextType {
     isLoading: boolean
     error: Error | null
     refreshWorkspace: () => Promise<void>
+    /** PRD-304 Wave 1: switch active workspace, persist to localStorage, and reset stale caches. */
+    switchWorkspace?: (workspaceId: string) => Promise<boolean>
     /**
      * PRD-195 (G5): false when the caller's workspace role is 'viewer' —
      * write affordances (create/edit/delete buttons) should render disabled
@@ -184,7 +216,12 @@ function clearStoredWorkspaceId(): void {
 /** F226: every request names the stored workspace. Reads sent before /current
  * answered used the old one, so when it changes they all refetch: a board and a
  * count from two workspaces never share a page. */
-function rememberWorkspace(id: string, queryClient: QueryClient, previousId?: string | null): void {
+function rememberWorkspace(
+    id: string,
+    queryClient: QueryClient,
+    previousId?: string | null,
+    options?: { skipInvalidate?: boolean },
+): void {
     if (typeof window === 'undefined') return
     const before = previousId !== undefined ? previousId : readStoredWorkspaceId()
     try {
@@ -192,7 +229,7 @@ function rememberWorkspace(id: string, queryClient: QueryClient, previousId?: st
     } catch {
         // Ignore blocked storage environments.
     }
-    if (before && before !== id) void queryClient.invalidateQueries()
+    if (!options?.skipInvalidate && before && before !== id) void queryClient.invalidateQueries()
 }
 
 async function isWorkspaceDisabledResponse(response: Response): Promise<boolean> {
@@ -207,6 +244,7 @@ async function isWorkspaceDisabledResponse(response: Response): Promise<boolean>
 async function fetchCurrentWorkspaceResponse(
     token: string | null,
     previousId: string | null,
+    allowFallback = true,
 ): Promise<Response> {
     const endpoint = `${process.env.NEXT_PUBLIC_API_URL}/api/workspaces/current`
     const requestInit = (workspaceId: string | null) =>
@@ -219,10 +257,11 @@ async function fetchCurrentWorkspaceResponse(
         })
 
     // Forward stored workspace ID so `/current` honours switched/invited workspaces.
-    // On stale/deleted/revoked 400/403/404, clear it and retry once — except when 403
-    // reports an admin-disabled workspace, which we preserve without falling back.
+    // On stale/deleted/revoked 400/403/404 during initial load, clear it and retry once —
+    // except when 403 reports an admin-disabled workspace or during an explicit user switch.
     const response = await fetch(endpoint, requestInit(previousId))
     const shouldFallback =
+        allowFallback &&
         Boolean(previousId) &&
         (response.status === 400 || response.status === 403 || response.status === 404) &&
         !(await isWorkspaceDisabledResponse(response))
@@ -230,6 +269,23 @@ async function fetchCurrentWorkspaceResponse(
 
     clearStoredWorkspaceId()
     return fetch(endpoint, requestInit(null))
+}
+
+async function resolveWorkspacePayload(
+    response: Response,
+    overrideWorkspaceId: string | undefined,
+    explicitSwitch: boolean,
+): Promise<any | null> {
+    if (await followPendingInvitation(response)) return null
+    if (!response.ok) {
+        throw new Error('Failed to fetch workspace')
+    }
+    const data = await response.json()
+    if (explicitSwitch && overrideWorkspaceId && data.id !== overrideWorkspaceId) {
+        console.warn('Workspace switch refused: backend returned a different workspace')
+        return null
+    }
+    return data
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
@@ -240,39 +296,84 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const [workspace, setWorkspace] = useState<Workspace | null>(null)
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<Error | null>(null)
+    const fetchSeqRef = useRef(0)
+    const pendingSwitchResetRef = useRef<string | null>(null)
 
     const isAcceptInvitationRoute = ACCEPT_INVITATION_ROUTE.test(pathname || '')
 
-    const fetchWorkspace = async () => {
+    const fetchWorkspace = async (
+        overrideWorkspaceId?: string,
+        options?: { explicitSwitch?: boolean },
+    ): Promise<boolean> => {
+        const seq = ++fetchSeqRef.current
+        const explicitSwitch = Boolean(options?.explicitSwitch)
         if (!isSignedIn) {
             setWorkspace(null)
             setIsLoading(false)
-            return
+            return false
         }
 
         try {
-            setIsLoading(true)
+            // Keep mounted pages and Theme/Look scopes intact during an explicit switch.
+            if (!explicitSwitch || workspace === null) {
+                setIsLoading(true)
+            }
             const token = await getToken()
             const previousId = readStoredWorkspaceId()
-            const response = await fetchCurrentWorkspaceResponse(token, previousId)
+            const targetId = overrideWorkspaceId ?? previousId
+            const response = await fetchCurrentWorkspaceResponse(token, targetId, !explicitSwitch)
+            if (seq !== fetchSeqRef.current) return false
 
-            if (await followPendingInvitation(response)) return
+            const data = await resolveWorkspacePayload(response, overrideWorkspaceId, explicitSwitch)
+            if (!data || seq !== fetchSeqRef.current) return false
 
-            if (!response.ok) {
-                throw new Error('Failed to fetch workspace')
+            const workspaceChanged = workspace !== null && data.id !== workspace.id
+            // Persist localStorage and commit setWorkspace FIRST so React moves workspace-keyed
+            // query observers from oldId to newId BEFORE resetting non-workspace-keyed queries.
+            rememberWorkspace(data.id, queryClient, previousId, { skipInvalidate: explicitSwitch || workspaceChanged })
+            if (workspaceChanged) {
+                resetNonQueryWorkspaceStores()
+                pendingSwitchResetRef.current = data.id
             }
-
-            const data = await response.json()
             setWorkspace(workspaceFrom(data))
-            rememberWorkspace(data.id, queryClient, previousId)
             setError(null)
+            return true
         } catch (err) {
+            if (seq !== fetchSeqRef.current) return false
             console.error('Error fetching workspace:', err)
-            setError(err instanceof Error ? err : new Error('Unknown error'))
+            if (!explicitSwitch) {
+                setError(err instanceof Error ? err : new Error('Unknown error'))
+            }
+            return false
         } finally {
-            setIsLoading(false)
+            if (seq === fetchSeqRef.current) {
+                setIsLoading(false)
+            }
         }
     }
+
+    useEffect(() => {
+        const nextId = workspace?.id
+        if (!nextId || pendingSwitchResetRef.current !== nextId) return
+        pendingSwitchResetRef.current = null
+        // React has committed workspace.id = nextId, so oldId-keyed observers are detached:
+        // drop all unobserved old-workspace entries and reset only active queries not keyed on nextId.
+        void queryClient.cancelQueries({ predicate: (q) => !queryKeyMentionsWorkspace(q.queryKey, nextId) })
+        queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 })
+        void queryClient.resetQueries({
+            predicate: (q) => q.getObserversCount() > 0 && !queryKeyMentionsWorkspace(q.queryKey, nextId),
+        })
+    }, [workspace?.id, queryClient])
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || isAcceptInvitationRoute) return
+        const onStorage = (e: StorageEvent) => {
+            if (e.key !== 'last_active_workspace' || !e.newValue || e.newValue === workspace?.id) return
+            void fetchWorkspace(e.newValue, { explicitSwitch: true })
+        }
+        window.addEventListener('storage', onStorage)
+        return () => window.removeEventListener('storage', onStorage)
+    }, [workspace?.id, isAcceptInvitationRoute, isSignedIn])
 
     useEffect(() => {
         // Skip workspace fetch on the invitation acceptance route — that flow
@@ -283,11 +384,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             setIsLoading(false)
             return
         }
-        fetchWorkspace()
+        void fetchWorkspace()
     }, [isSignedIn, organization?.id, isAcceptInvitationRoute])
 
     const refreshWorkspace = async () => {
         await fetchWorkspace()
+    }
+
+    const switchWorkspace = async (workspaceId: string): Promise<boolean> => {
+        if (!workspaceId) return false
+        if (workspaceId === workspace?.id) {
+            // Cancel any in-flight switch/refresh to another workspace if the user switches back.
+            fetchSeqRef.current += 1
+            setIsLoading(false)
+            return true
+        }
+        return fetchWorkspace(workspaceId, { explicitSwitch: true })
     }
 
     return (
@@ -296,6 +408,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             isLoading,
             error,
             refreshWorkspace,
+            switchWorkspace,
             // Fail-open while loading (workspace === null) so solo/local users
             // never see a flash of disabled chrome; the backend gates are the
             // enforcement — this flag is UI honesty for real viewers (G5).

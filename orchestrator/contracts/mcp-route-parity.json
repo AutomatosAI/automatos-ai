@@ -767,6 +767,7 @@
     {"match": "POST /api/workspace-move/import/preview", "reason": "platform-admin"},
     {"match": "POST /api/workspace-move/import", "reason": "platform-admin"},
     {"match": "GET /api/workspace-move/import/{job_id}", "reason": "platform-admin"},
+    {"match": "GET /api/workspaces", "reason": "a-person-only"},
     {"match": "GET /api/workspaces/current", "reason": "another-action"},
     {"match": "GET /api/workspaces/current/byok-preferences", "reason": "keys-and-secrets"},
     {"match": "PUT /api/workspaces/current/byok-preferences", "reason": "keys-and-secrets"},

@@ -49,6 +49,7 @@ import { SuggestionCard } from './suggestion-card'
 import { ThreadConnectApps, type ThreadConnectAppsProps } from './thread-connect-apps'
 import { ThreadModelKeys, type ThreadModelKeysProps } from './thread-model-keys'
 import { ThreadDashboardCard, type ThreadDashboardCardProps } from './thread-dashboard-card'
+import { ThreadDeliverables, type ThreadDeliverablesProps } from './thread-deliverables'
 import { ThreadCalibration, type ThreadCalibrationProps } from './thread-calibration'
 import { ThreadReplyChips, type ThreadReplyChipsProps } from './thread-reply-chips'
 import { useKeptStarted, withKept } from './use-suggested-list'
@@ -70,6 +71,8 @@ export interface ThreadCardsProps {
   readonly connectApps?: ThreadConnectAppsProps
   /** PRD-287 D12: the providers the reply asked a key for; none when it asked for none. */
   readonly modelKeys?: ThreadModelKeysProps
+  /** PRD-304 Wave 1: persistent Deliverable cards created in the turn (`deliverable_card@1`). */
+  readonly deliverables?: ThreadDeliverablesProps
   /** PRD-300: the dashboard tile the reply drew, with its chat; none when it drew none. */
   readonly dashboardCard?: ThreadDashboardCardProps
 }
@@ -133,13 +136,24 @@ export function BriefAndSuggestionCards({ brief, suggestionIds, className = ALIG
   )
 }
 
-/** A message's cards, its connect cards, its key cards, its dashboard tile, its calibration, its follow-up lines, then
- * its reply chips while it is the chat's newest; nothing when it carries none. */
+/** A message's cards, its deliverable cards, its connect cards, its key cards, its dashboard tile, its calibration,
+ * its follow-up lines, then its reply chips while it is the chat's newest; nothing when it carries none. */
 export function ThreadCards(props: ThreadCardsProps) {
-  const { brief, suggestionIds, replyChips, followUps, calibration, connectApps, modelKeys, dashboardCard } = props
+  const {
+    brief,
+    suggestionIds,
+    replyChips,
+    followUps,
+    calibration,
+    connectApps,
+    modelKeys,
+    deliverables,
+    dashboardCard,
+  } = props
   return (
     <>
       <BriefAndSuggestionCards brief={brief} suggestionIds={suggestionIds} />
+      {deliverables ? <ThreadDeliverables {...deliverables} /> : null}
       {connectApps ? <ThreadConnectApps {...connectApps} /> : null}
       {modelKeys ? <ThreadModelKeys {...modelKeys} /> : null}
       {dashboardCard ? <ThreadDashboardCard {...dashboardCard} /> : null}

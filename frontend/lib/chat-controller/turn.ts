@@ -3,6 +3,7 @@
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { type DeliverableRef, deliverablesInPart, mergeDeliverables } from '@/lib/chat/deliverables'
+import { deliverableCardsOfMessage } from '@/lib/chat/turn-parts'
 import { latestReply } from '@/lib/chat/message-text'
 import { type MissionSuggestion, suggestionFromData } from '@/lib/chat/suggestion'
 import type { ChatMessage } from '@/types'
@@ -97,7 +98,25 @@ export function useChatTurn({ chatId, messages, streaming, onEvent }: ChatTurnOp
   const emit = useEmitter(onEvent)
   const [suggestion, setSuggestion] = useState<MissionSuggestion | null>(null)
   const replyId = useReplyBeingWritten(messages)
-  const { onPart, deliverablesOf } = useLiveDeliverables(replyId, emit)
+  const { onPart, deliverablesOf: liveDeliverablesOf } = useLiveDeliverables(replyId, emit)
+  const savedByMessage = useMemo(() => {
+    const map = new Map<string, readonly DeliverableRef[]>()
+    for (const msg of messages) {
+      const saved = deliverableCardsOfMessage(msg)
+      if (saved.length > 0) map.set(msg.id, saved)
+    }
+    return map
+  }, [messages])
+  const deliverablesOf = useCallback(
+    (id: string) => {
+      const live = liveDeliverablesOf(id)
+      const saved = savedByMessage.get(id) ?? NONE
+      if (live.length === 0) return saved
+      if (saved.length === 0) return live
+      return mergeDeliverables(live, saved)
+    },
+    [liveDeliverablesOf, savedByMessage],
+  )
   const { onPart: onApprovalPart, approvals, named } = useLiveApprovals(chatId, messages, replyId, emit)
   useFailureEvents(messages, streaming, emit)
 

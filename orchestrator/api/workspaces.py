@@ -78,6 +78,73 @@ _ALLOWED_INTEGRATION_KEYS = {
 _TRIGGER_MODE_INTEGRATION_KEYS = {"telegram_trigger_mode", "slack_trigger_mode"}
 
 
+def _workspace_list_person(db: Session, ctx: RequestContext):
+    """Resolve the signed-in caller across Clerk and OIDC session lanes.
+
+    Paired device tokens (``DEVICE_AUTH_TYPE``) are strictly bound to a single
+    workspace (``core/auth/device.py``) and must NOT enumerate other workspaces.
+    """
+    from core.auth.device import DEVICE_AUTH_TYPE
+    from core.auth.person import by_clerk_id, by_user_pk
+    from core.auth.principal import claimed_user_pk
+    from core.auth.session_lane import SESSION_AUTH_TYPE
+
+    if ctx.auth_type == DEVICE_AUTH_TYPE:
+        return None
+    if ctx.auth_type == SESSION_AUTH_TYPE:
+        user_pk = claimed_user_pk(ctx)
+        return by_user_pk(user_pk) if user_pk is not None else None
+    clerk_uid = getattr(ctx.user, "clerk_user_id", None) if ctx.user else None
+    if clerk_uid:
+        return by_clerk_id(str(clerk_uid))
+    return None
+
+
+@router.get("")
+def list_my_workspaces(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """Return every active workspace the signed-in caller may open (PRD-304 Wave 1)."""
+    from core.auth.person import workspaces_of
+
+    current_id = str(ctx.workspace_id)
+    person = _workspace_list_person(db, ctx)
+    if person is not None:
+        held = workspaces_of(db, person)
+        return {
+            "workspaces": [
+                {
+                    "id": ws.id,
+                    "name": ws.name,
+                    "role": ws.role or "viewer",
+                    "is_personal": ws.is_personal,
+                    "current": ws.id == current_id,
+                }
+                for ws in held
+            ]
+        }
+
+    # Single-workspace lane (paired device token, API key, or anonymous/local mode): return active workspace only.
+    from core.auth.workspace_permission import resolve_workspace_role
+
+    workspace = db.query(Workspace).get(ctx.workspace_id)
+    if not workspace or workspace.deleted_at is not None or workspace.is_active is False:
+        return {"workspaces": []}
+    role = "owner" if ctx.auth_type == "anonymous" else (resolve_workspace_role(db, ctx) or "viewer")
+    return {
+        "workspaces": [
+            {
+                "id": str(workspace.id),
+                "name": workspace.name or "",
+                "role": role,
+                "is_personal": bool(getattr(workspace, "is_personal", False)),
+                "current": True,
+            }
+        ]
+    }
+
+
 @router.get("/current")
 def get_current_workspace(
     ctx: RequestContext = Depends(get_request_context_hybrid),

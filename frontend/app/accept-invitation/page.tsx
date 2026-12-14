@@ -3,7 +3,10 @@
 import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth, useUser, SignIn, SignUp } from '@clerk/nextjs'
+import { useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
+import { forgetMenus } from '@/lib/menu/forget'
+import { resetNonQueryWorkspaceStores } from '@/components/workspace-provider'
 import { CheckCircle2, AlertCircle, Loader2, Mail } from 'lucide-react'
 import Link from 'next/link'
 import { SaasOnlyNotice } from '@/components/local/saas-only-notice'
@@ -26,13 +29,49 @@ interface AcceptResponse {
     already_member: boolean
 }
 
+function clearAccountSessionBeforeSignOut(queryClient: ReturnType<typeof useQueryClient>): string | null {
+    let previousWorkspace: string | null = null
+    try {
+        previousWorkspace = localStorage.getItem('last_active_workspace')
+        localStorage.removeItem('last_active_workspace')
+        localStorage.removeItem('last_active_org')
+    } catch {
+        // Ignore blocked storage environments.
+    }
+    resetNonQueryWorkspaceStores()
+    forgetMenus(queryClient)
+    queryClient.clear()
+    return previousWorkspace
+}
+
+async function switchAccountOnInvite(
+    queryClient: ReturnType<typeof useQueryClient>,
+    signOut: (opts: { redirectUrl: string }) => Promise<void>,
+    redirectBack: string,
+): Promise<void> {
+    const prevWs = clearAccountSessionBeforeSignOut(queryClient)
+    try {
+        await signOut({ redirectUrl: redirectBack })
+    } catch (err) {
+        if (prevWs) {
+            try {
+                localStorage.setItem('last_active_workspace', prevWs)
+            } catch {
+                // Ignore blocked storage environments.
+            }
+        }
+        throw err
+    }
+}
+
 function AcceptInvitationInner() {
     const router = useRouter()
     const searchParams = useSearchParams()
     const token = searchParams.get('token')
 
-    const { isLoaded: authLoaded, isSignedIn } = useAuth()
+    const { isLoaded: authLoaded, isSignedIn, signOut } = useAuth()
     const { user } = useUser()
+    const queryClient = useQueryClient()
 
     const [info, setInfo] = useState<InvitationInfo | null>(null)
     const [infoError, setInfoError] = useState<string | null>(null)
@@ -59,6 +98,14 @@ function AcceptInvitationInner() {
             .then(setInfo)
             .catch((e: Error) => setInfoError(e.message || 'Could not load invitation'))
     }, [token])
+
+    // Clear any prior account's accept error when signing out (Clerk SPA
+    // signOut keeps AcceptInvitationInner mounted on the same route).
+    useEffect(() => {
+        if (!isSignedIn) {
+            setAcceptError(null)
+        }
+    }, [isSignedIn])
 
     // Once Clerk is loaded and the user is signed in, exchange the token.
     // CRITICAL: acceptError MUST gate this effect — without it, a server
@@ -122,7 +169,7 @@ function AcceptInvitationInner() {
             <Shell>
                 <div className="flex flex-col items-center text-center gap-4">
                     <CheckCircle2 className="w-12 h-12 text-success" />
-                    <h1 className="text-2xl font-semibold">You're in!</h1>
+                    <h1 className="text-2xl font-semibold">You&apos;re in!</h1>
                     <p className="text-muted-foreground">
                         Joined <span className="text-foreground font-medium">{accepted.workspace_name}</span> as{' '}
                         <span className="text-foreground font-medium">{accepted.role}</span>.
@@ -134,65 +181,22 @@ function AcceptInvitationInner() {
     }
 
     if (!isSignedIn) {
-        // Pre-fill email and offer sign-up; Clerk will route the user back here.
-        const redirectBack = `/accept-invitation?token=${encodeURIComponent(token)}`
-        return (
-            <Shell wide>
-                <div className="space-y-6">
-                    <div className="text-center space-y-2">
-                        <Mail className="w-8 h-8 text-primary mx-auto" />
-                        <h1 className="text-2xl font-semibold">
-                            Join {info.workspace_name}
-                        </h1>
-                        <p className="text-muted-foreground text-sm">
-                            {info.inviter_name ? `${info.inviter_name} invited you` : "You've been invited"} to collaborate as{' '}
-                            <span className="text-foreground font-medium">{info.role}</span>.
-                        </p>
-                        <p className="text-xs text-muted-foreground/70">
-                            Sign up with <span className="text-foreground">{info.email}</span> to accept.
-                        </p>
-                    </div>
-
-                    <SignUp
-                        appearance={{
-                            elements: {
-                                rootBox: 'mx-auto',
-                                card: 'bg-card border border-border',
-                            },
-                        }}
-                        initialValues={{ emailAddress: info.email }}
-                        redirectUrl={redirectBack}
-                        signInUrl={`/sign-in?redirect_url=${encodeURIComponent(redirectBack)}`}
-                    />
-                </div>
-            </Shell>
-        )
+        return <SignUpInvitationState info={info} token={token} />
     }
 
     // Signed in but accept either still in-flight or has errored.
     if (acceptError) {
-        // Email mismatch is the most common cause; surface a hint.
-        const isMismatch = user?.primaryEmailAddress?.emailAddress?.toLowerCase() !== info.email.toLowerCase()
+        const signedInEmail = user?.primaryEmailAddress?.emailAddress ?? null
+        const isMismatch = signedInEmail?.toLowerCase() !== info.email.toLowerCase()
+        const redirectBack = `/accept-invitation?token=${encodeURIComponent(token)}`
         return (
-            <Shell>
-                <div className="flex flex-col items-center text-center gap-4">
-                    <AlertCircle className="w-12 h-12 text-destructive" />
-                    <h1 className="text-2xl font-semibold">Could not accept invitation</h1>
-                    <p className="text-muted-foreground text-sm">{acceptError}</p>
-                    {isMismatch && user?.primaryEmailAddress?.emailAddress && (
-                        <p className="text-xs text-warning">
-                            You're signed in as <span className="font-medium">{user.primaryEmailAddress.emailAddress}</span>,
-                            but the invite was sent to <span className="font-medium">{info.email}</span>. Sign out and use the invited address.
-                        </p>
-                    )}
-                    <Link
-                        href="/chat"
-                        className="text-sm text-primary hover:text-primary/80"
-                    >
-                        Go to chat
-                    </Link>
-                </div>
-            </Shell>
+            <AcceptErrorState
+                error={acceptError}
+                inviteEmail={info.email}
+                signedInEmail={signedInEmail}
+                isMismatch={isMismatch}
+                onSwitchAccount={() => switchAccountOnInvite(queryClient, signOut, redirectBack)}
+            />
         )
     }
 
@@ -201,6 +205,101 @@ function AcceptInvitationInner() {
             <div className="flex flex-col items-center text-center gap-4">
                 <Loader2 className="w-8 h-8 animate-spin text-[hsl(var(--info))]" />
                 <p className="text-muted-foreground">Joining {info.workspace_name}…</p>
+            </div>
+        </Shell>
+    )
+}
+
+function SignUpInvitationState({ info, token }: { info: InvitationInfo; token: string }) {
+    // Pre-fill email and offer sign-up; Clerk will route the user back here.
+    const redirectBack = `/accept-invitation?token=${encodeURIComponent(token)}`
+    return (
+        <Shell wide>
+            <div className="space-y-6">
+                <div className="text-center space-y-2">
+                    <Mail className="w-8 h-8 text-primary mx-auto" />
+                    <h1 className="text-2xl font-semibold">
+                        Join {info.workspace_name}
+                    </h1>
+                    <p className="text-muted-foreground text-sm">
+                        {info.inviter_name ? `${info.inviter_name} invited you` : "You've been invited"} to collaborate as{' '}
+                        <span className="text-foreground font-medium">{info.role}</span>.
+                    </p>
+                    <p className="text-xs text-muted-foreground/70">
+                        Sign up with <span className="text-foreground">{info.email}</span> to accept.
+                    </p>
+                </div>
+
+                <SignUp
+                    appearance={{
+                        elements: {
+                            rootBox: 'mx-auto',
+                            card: 'bg-card border border-border',
+                        },
+                    }}
+                    initialValues={{ emailAddress: info.email }}
+                    redirectUrl={redirectBack}
+                    signInUrl={`/sign-in?redirect_url=${encodeURIComponent(redirectBack)}`}
+                />
+            </div>
+        </Shell>
+    )
+}
+
+interface AcceptErrorStateProps {
+    error: string
+    inviteEmail: string
+    signedInEmail: string | null
+    isMismatch: boolean
+    onSwitchAccount: () => Promise<void>
+}
+
+function AcceptErrorState({
+    error,
+    inviteEmail,
+    signedInEmail,
+    isMismatch,
+    onSwitchAccount,
+}: AcceptErrorStateProps) {
+    const [switchingAccount, setSwitchingAccount] = useState(false)
+    const [switchError, setSwitchError] = useState<string | null>(null)
+    const handleSwitch = async () => {
+        setSwitchingAccount(true)
+        setSwitchError(null)
+        try {
+            await onSwitchAccount()
+        } catch {
+            setSwitchError('Could not sign out. Please try again.')
+            setSwitchingAccount(false)
+        }
+    }
+    return (
+        <Shell>
+            <div className="flex flex-col items-center text-center gap-4">
+                <AlertCircle className="w-12 h-12 text-destructive" />
+                <h1 className="text-2xl font-semibold">Could not accept invitation</h1>
+                <p className="text-muted-foreground text-sm">{error}</p>
+                {isMismatch && signedInEmail && (
+                    <>
+                        <p className="text-xs text-warning">
+                            You&apos;re signed in as <span className="font-medium">{signedInEmail}</span>,
+                            but the invite was sent to <span className="font-medium">{inviteEmail}</span>. Sign out and use the invited address.
+                        </p>
+                        <button
+                            type="button"
+                            data-testid="accept-invite-sign-out"
+                            disabled={switchingAccount}
+                            onClick={handleSwitch}
+                            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                        >
+                            {switchingAccount ? 'Signing out…' : 'Sign out and switch account'}
+                        </button>
+                        {switchError && <p className="text-xs text-destructive">{switchError}</p>}
+                    </>
+                )}
+                <Link href="/chat" className="text-sm text-primary hover:text-primary/80">
+                    Go to chat
+                </Link>
             </div>
         </Shell>
     )
