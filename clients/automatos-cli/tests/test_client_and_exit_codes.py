@@ -15,6 +15,7 @@ from automatos_cli.client import (
     TRUNCATION_SUFFIX,
     McpClient,
 )
+from automatos_cli.commands.tasks import SNAPSHOT_DEFAULT_LIMIT
 from automatos_cli.config import ENV_API_KEY, ENV_URL
 from automatos_cli.context import AppContext
 from automatos_cli.errors import PayloadTooLargeError, TransientError
@@ -30,6 +31,28 @@ def _rpc_tool_text(rpc_id: int, text: str, *, is_error: bool = False) -> Dict[st
         "id": rpc_id,
         "result": {"content": [{"type": "text", "text": text}], "isError": is_error},
     }
+
+
+def test_tasks_snapshot_asks_for_a_number_of_tickets_one_reply_holds(tmp_path: Path):
+    """With no --limit the snapshot asks for SNAPSHOT_DEFAULT_LIMIT open tickets, never for the server's
+    own default: an older server's default lists more than one reply holds, and exits 8."""
+    asked: List[Any] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body["method"] != "tools/call":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"tools": []}})
+        asked.append(body["params"])
+        return httpx.Response(200, json=_rpc_tool_text(body["id"], '{"open_tasks": []}'))
+
+    env = {ENV_URL: "https://api.example.com", ENV_API_KEY: "fake-test-aaaaaaaaaa"}
+    for argv in (["tasks", "snapshot", "--json"], ["tasks", "snapshot", "--limit", "5", "--json"]):
+        obj = AppContext(output_mode=OutputMode.TABLE, config_path=tmp_path / "none.toml", env=env,
+                         transport=httpx.MockTransport(handler))
+        assert CliRunner().invoke(cli, argv, obj=obj).exit_code == int(ExitCode.OK)
+
+    sent = [json.dumps(params) for params in asked]
+    assert f'"limit": {SNAPSHOT_DEFAULT_LIMIT}' in sent[0] and '"limit": 5}' in sent[-1]
 
 
 def test_parse_call_params_types_and_file(tmp_path: Path):

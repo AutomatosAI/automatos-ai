@@ -308,7 +308,12 @@ async def workspace_stats(db: Session, workspace_id: UUID, params: Dict[str, Any
 # plus a summary, an activity read and a schedule read — seven round trips and
 # seven tool results in the prompt for one status line.
 BOARD_SNAPSHOT_TASK_LIMIT = 200
+# A server key's client reads the snapshot as one reply of a bounded length, and pays for every row of
+# it (services/mcp_server/answer_fit.py): a key's call that asks for no limit lists this many.
+BOARD_SNAPSHOT_KEY_TASK_LIMIT = 50
 BOARD_SNAPSHOT_RECENT = 10
+# A ticket in one of these is no longer open: the snapshot lists and counts every other one as open.
+BOARD_CLOSED_STATUSES = ("done", "cancelled", "closed")
 
 
 @with_whats_waiting  # F263: what waits for the owner, as the board's Needs you lists it
@@ -340,7 +345,8 @@ async def board_snapshot(db: Session, workspace_id: UUID, params: Dict[str, Any]
     }
     open_tasks = _snapshot_part(db, "open tasks", _open_tasks, workspace_id, _snapshot_limit(params), visitor)
     snapshot["open_tasks"] = open_tasks
-    snapshot["open_task_count"] = len(open_tasks)
+    snapshot["open_task_count"] = len(open_tasks)  # how many are listed here
+    snapshot["open_task_total"] = _open_total(summary.get("by_status"))  # how many are open in all
     snapshot["recently_finished"] = _snapshot_part(db, "recent activity", _recently_finished, workspace_id)
     if not keyed_turn():
         snapshot["scheduled"] = _snapshot_part(db, "schedule", _scheduled, workspace_id)
@@ -348,10 +354,21 @@ async def board_snapshot(db: Session, workspace_id: UUID, params: Dict[str, Any]
 
 
 def _snapshot_limit(params: Dict[str, Any]) -> int:
+    """How many open tickets to list: the number asked for, at most ``BOARD_SNAPSHOT_TASK_LIMIT``. With
+    none asked for, that many, or ``BOARD_SNAPSHOT_KEY_TASK_LIMIT`` on a server key's turn."""
+    from core.security.surface import server_key_turn
+
     try:
         return max(1, min(int(params.get("limit")), BOARD_SNAPSHOT_TASK_LIMIT))
     except (TypeError, ValueError):
-        return BOARD_SNAPSHOT_TASK_LIMIT
+        return BOARD_SNAPSHOT_KEY_TASK_LIMIT if server_key_turn() else BOARD_SNAPSHOT_TASK_LIMIT
+
+
+def _open_total(by_status: Any) -> int:
+    """Every open ticket on the board, from its counts by status: ``open_tasks`` lists the most recently
+    updated of them only, so a reader of the list alone could not tell how many there are."""
+    counts = by_status if isinstance(by_status, dict) else {}
+    return sum(count for status, count in counts.items() if status not in BOARD_CLOSED_STATUSES)
 
 
 def _snapshot_part(db: Session, label: str, read: Any, *args: Any) -> List[Dict[str, Any]]:
@@ -366,6 +383,7 @@ def _snapshot_part(db: Session, label: str, read: Any, *args: Any) -> List[Dict[
 
 
 def _open_tasks(db: Session, workspace_id: UUID, limit: int, visitor: bool) -> List[Dict[str, Any]]:
+    from sqlalchemy import bindparam
     from sqlalchemy import text as sa_text
 
     rows = db.execute(sa_text("""
@@ -373,10 +391,11 @@ def _open_tasks(db: Session, workspace_id: UUID, limit: int, visitor: bool) -> L
         FROM board_tasks bt
         LEFT JOIN agents a ON a.id = bt.assigned_agent_id
         WHERE bt.workspace_id = :ws
-          AND bt.status NOT IN ('done', 'cancelled', 'closed')
+          AND bt.status NOT IN :closed
         ORDER BY bt.updated_at DESC
         LIMIT :limit
-    """), {"ws": str(workspace_id), "limit": limit}).fetchall()
+    """).bindparams(bindparam("closed", expanding=True)),
+        {"ws": str(workspace_id), "limit": limit, "closed": list(BOARD_CLOSED_STATUSES)}).fetchall()
     return [{
         "id": r.id, "title": (r.title or "")[:120], "status": r.status,
         **({} if visitor else {"priority": r.priority, "agent": r.agent_name}),

@@ -11,6 +11,8 @@ holds a share at most (``services/session_tool_slots.py``), then, on the key's t
 - ``find_action`` runs ``platform_find_tools``' own search over what the key's scopes open
   (``handlers_capabilities.find_among``), never ``platform_find_tools`` itself, and answers each match's
   parameters whole (``_for_the_key``), in an answer the route can write whole (``_fitted``);
+- every answer is one the route can write whole: one that is too long has its lists shortened, and says
+  so (``answer_fit``), where the route's own bound would cut its JSON part-way;
 - one of the route's scoped tools (``route_tools``, PRD-299 Wave 2) runs its own function, and only for
   a key whose scopes hold the tool's scope: any other key is refused in the executor's words.
 
@@ -56,8 +58,9 @@ KEY_CALL_SOURCE = "server_key"  # tool_execution_logs.telemetry_source of a key'
 WAITING_ON_A_PERSON = "waiting_on_a_person"  # the answer of a call whose approval was raised (approvals.py)
 FIND_NOTE = "Run a match with run_action and its name. Nothing relevant? Rephrase the query."
 FIND_LEFT_OUT = "{left} more matched and did not fit this answer: narrow the query, or ask for fewer."
-# The route cuts a text past services/session_tools.MAX_TOOL_RESULT_CHARS wherever that falls. find_action's
-# answer keeps this many characters under it, for what the route's own rendering may add.
+# The route writes at most services/session_tools.MAX_TOOL_RESULT_CHARS of a text. find_action's answer keeps
+# this many characters under that, for what the route's own rendering may add; any other answer of a key's
+# that is too long is fitted by answer_fit.
 FIND_ANSWER_ROOM = 2_000
 
 
@@ -72,7 +75,16 @@ def on_the_keys_turn(caller: KeyCaller) -> Iterator[None]:
 
 
 async def run_tool(tool: KeyTool, arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
-    """One tools/call (``services/session_tools_rpc.py``'s ``call``), in a slot, on the key's turn."""
+    """One tools/call (``services/session_tools_rpc.py``'s ``call``), answered as the route can write it
+    whole (``answer_fit``). The fit writes the answer out to measure it, so it runs off the event loop:
+    the loop renders an answer once, as it did."""
+    from services.mcp_server.answer_fit import fitted
+
+    return await asyncio.to_thread(fitted, await _run_on_the_keys_turn(tool, arguments, caller))
+
+
+async def _run_on_the_keys_turn(tool: KeyTool, arguments: Dict[str, Any], caller: KeyCaller) -> Dict[str, Any]:
+    """The call itself, in a slot, on the key's turn."""
     from services.mcp_server.route_tools import route_tool
     from services.session_tool_slots import mcp_server_slot
 

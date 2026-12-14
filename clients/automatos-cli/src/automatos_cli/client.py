@@ -116,7 +116,8 @@ def _parse_tool_result(rpc: Dict[str, Any], tool_name: str, *, allow_truncated: 
         if allow_truncated:
             return ToolResult(data=raw_text, raw_text=raw_text, raw_rpc=rpc)
         raise TruncatedResponseError(
-            "Server truncated response at 40,000 characters. Narrow your filters or re-run with --raw."
+            "Server truncated response at 40,000 characters. Ask for less (a smaller --limit or a "
+            "narrower filter), or re-run with --raw."
         )
     try:
         data: Any = json.loads(raw_text)

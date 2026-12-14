@@ -11,6 +11,11 @@ from automatos_cli.errors import ConfigError
 from automatos_cli.waiting import DEFAULT_WAIT_INTERVAL, DEFAULT_WAIT_TIMEOUT, run_and_emit
 
 
+# The server's own default for a key's snapshot. It is sent on every call, so an older server, whose
+# default lists more open tickets than one reply holds, answers a snapshot that fits as well.
+SNAPSHOT_DEFAULT_LIMIT = 50
+
+
 def _drop_none(raw: Mapping[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in raw.items() if v is not None}
 
@@ -37,10 +42,11 @@ def tasks_group() -> None:
 
 @tasks_group.command("snapshot", help="Show a summary snapshot of the board.")
 @common_options
-@click.option("--limit", type=int, default=None, help="Maximum tasks per bucket.")
+@click.option("--limit", type=int, default=SNAPSHOT_DEFAULT_LIMIT, show_default=True,
+              help="Open tickets to list, most recently updated first (at most 200).")
 @click.pass_obj
-def tasks_snapshot(ctx: AppContext, limit: Optional[int]) -> None:
-    run_and_emit(ctx, "platform_board_snapshot", _drop_none({"limit": limit}))
+def tasks_snapshot(ctx: AppContext, limit: int) -> None:
+    run_and_emit(ctx, "platform_board_snapshot", {"limit": limit})
 
 
 @tasks_group.command("list", help="List board tasks with optional filters.")

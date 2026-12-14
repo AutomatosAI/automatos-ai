@@ -253,7 +253,10 @@ def _register_board_snapshot(registry: ActionRegistry) -> None:
             "properties": {
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum open tickets to list. Defaults to 200.",
+                    "description": (
+                        "Maximum open tickets to list, most recently updated first. Defaults to 200 "
+                        "(50 for a server key's call); at most 200."
+                    ),
                 },
             },
             "required": [],
