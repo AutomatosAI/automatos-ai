@@ -495,6 +495,46 @@ def ticket_cost(db: Session, task_id: int) -> Dict[str, Any]:
     }
 
 
+def _lock_task_for_patch(
+    db: Session,
+    ctx: RequestContext,
+    task_id: int,
+    body: Dict[str, Any],
+    if_match: Optional[str],
+) -> BoardTask:
+    """Lock ``task_id`` FOR UPDATE inside ``ctx.workspace_id`` and enforce optimistic version."""
+    from services.optimistic_lock import assert_lock_version, parse_expected_version
+
+    task = db.query(BoardTask).filter(
+        BoardTask.id == task_id,
+        BoardTask.workspace_id == ctx.workspace_id,
+    ).with_for_update().first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    expected_version = parse_expected_version(body.get("expected_version"), if_match)
+    assert_lock_version(
+        task.lock_version,
+        expected_version,
+        resource=f"Board task #{task.id}",
+        updated_by=None,
+        updated_at=task.updated_at,
+    )
+    return task
+
+
+def _notify_patch_mentions(db: Session, ctx: RequestContext, task: BoardTask, body: Dict[str, Any]) -> None:
+    mention_texts = [body.get(k) for k in ("note", "review_feedback", "description") if isinstance(body.get(k), str)]
+    if not mention_texts:
+        return
+    from core.auth.principal import resolve_user_pk
+    from services.board_mentions import notify_board_mentions
+
+    notify_board_mentions(
+        db, ctx.workspace_id, task.id, task.title or f"Task #{task.id}",
+        mention_texts, author_user_id=resolve_user_pk(db, ctx),
+    )
+
+
 @router.patch("/{task_id}", dependencies=[Depends(require_workspace_permission("missions:update"))])
 async def update_task(
     task_id: int,
@@ -513,23 +553,7 @@ async def update_task(
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="Request body must be a JSON object")
 
-    task = db.query(BoardTask).filter(
-        BoardTask.id == task_id,
-        BoardTask.workspace_id == ctx.workspace_id,
-    ).with_for_update().first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
-    from services.optimistic_lock import assert_lock_version, parse_expected_version
-
-    expected_version = parse_expected_version(body.get("expected_version"), request.headers.get("if-match"))
-    assert_lock_version(
-        task.lock_version,
-        expected_version,
-        resource=f"Board task #{task.id}",
-        updated_by=None,
-        updated_at=task.updated_at,
-    )
+    task = _lock_task_for_patch(db, ctx, task_id, body, request.headers.get("if-match"))
     was = task.status
     new_status = board_task_patch.patch_status(db, task, body)
     agent = board_task_patch.patch_agent(db, ctx.workspace_id, task, body)
@@ -543,15 +567,7 @@ async def update_task(
     task.lock_version = int(task.lock_version or 1) + 1
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason")) if new_status else None
     board_task_patch.patch_after_the_move(task, body, was, new_status)
-    mention_texts = [body.get(k) for k in ("note", "review_feedback", "description") if isinstance(body.get(k), str)]
-    if mention_texts:
-        from core.auth.principal import resolve_user_pk
-        from services.board_mentions import notify_board_mentions
-
-        notify_board_mentions(
-            db, ctx.workspace_id, task.id, task.title or f"Task #{task.id}",
-            mention_texts, author_user_id=resolve_user_pk(db, ctx),
-        )
+    _notify_patch_mentions(db, ctx, task, body)
     if new_status == "done":  # PRD-128: dispatch task_complete on terminal transition
         await _dispatch_task_complete(db, ctx.workspace_id, task)
 
@@ -1261,23 +1277,7 @@ async def update_task_status(
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="Request body must be a JSON object")
 
-    task = db.query(BoardTask).filter(
-        BoardTask.id == task_id,
-        BoardTask.workspace_id == ctx.workspace_id,
-    ).with_for_update().first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
-    from services.optimistic_lock import assert_lock_version, parse_expected_version
-
-    expected_version = parse_expected_version(body.get("expected_version"), request.headers.get("if-match"))
-    assert_lock_version(
-        task.lock_version,
-        expected_version,
-        resource=f"Board task #{task.id}",
-        updated_by=None,
-        updated_at=task.updated_at,
-    )
+    task = _lock_task_for_patch(db, ctx, task_id, body, request.headers.get("if-match"))
     new_status = _text_of(body.get("status"), "status")
     if new_status == "in_progress" and task.status != "in_progress":
         _hold_before_starting(db, task)  # F209: a claim that landed while the body arrived wins

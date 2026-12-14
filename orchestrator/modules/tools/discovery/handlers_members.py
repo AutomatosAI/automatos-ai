@@ -88,6 +88,30 @@ async def list_members(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         return {"success": False, "error": str(exc)}
 
 
+def _driving_actor_role(
+    db: Session,
+    workspace_id: UUID,
+    params: Dict[str, Any],
+    inviter_internal_id: int,
+) -> Optional[str]:
+    if params.get("_driving_super_admin") is True:
+        return "super_admin"
+    if params.get("_driving_user_id") is None:
+        return None
+    from core.workspaces.models import WorkspaceMember
+
+    row = (
+        db.query(WorkspaceMember.role)
+        .filter(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == inviter_internal_id,
+            WorkspaceMember.is_active == True,  # noqa: E712
+        )
+        .first()
+    )
+    return row[0] if row else None
+
+
 async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Invite a new member — delegates to the canonical router-extracted flow."""
     from core.workspaces.invitations import DEFAULT_INVITE_ROLE, INVITATIONS_OFF, invitations_available
@@ -111,22 +135,6 @@ async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
             }
 
         from core.workspaces.invitations import invite_member_to_workspace
-        from core.workspaces.models import WorkspaceMember
-
-        actor_role: Optional[str] = None
-        if params.get("_driving_super_admin") is True:
-            actor_role = "super_admin"
-        elif params.get("_driving_user_id") is not None:
-            row = (
-                db.query(WorkspaceMember.role)
-                .filter(
-                    WorkspaceMember.workspace_id == workspace_id,
-                    WorkspaceMember.user_id == inviter_internal_id,
-                    WorkspaceMember.is_active == True,  # noqa: E712
-                )
-                .first()
-            )
-            actor_role = row[0] if row else None
 
         invitation = await invite_member_to_workspace(
             db=db,
@@ -134,7 +142,7 @@ async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
             email=email,
             role=role,
             inviter_internal_id=inviter_internal_id,
-            actor_role=actor_role,
+            actor_role=_driving_actor_role(db, workspace_id, params, inviter_internal_id),
         )
 
         # The token is the invite secret (embedded in the Clerk email link) —
