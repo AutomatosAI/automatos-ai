@@ -354,51 +354,90 @@ class DeliverableService:
             "preview_type": preview_type,
         }
 
+    _UPSERT_SQL_NO_CREATOR = text("""
+        INSERT INTO deliverables (
+            workspace_id, source_type, source_id,
+            agent_id, agent_name,
+            artifact_type, title, summary,
+            storage_type, file_path, file_name, file_type, file_size_bytes,
+            preview_url, preview_type,
+            extra, status, created_at, updated_at
+        ) VALUES (
+            :workspace_id, :source_type, :source_id,
+            :agent_id, :agent_name,
+            :artifact_type, :title, :summary,
+            :storage_type, :file_path, :file_name, :file_type, :file_size_bytes,
+            :preview_url, :preview_type,
+            CAST(:extra AS JSONB), :status, NOW(), NOW()
+        )
+        ON CONFLICT (workspace_id, file_path)
+            WHERE deleted_at IS NULL
+        DO UPDATE SET
+            source_type     = EXCLUDED.source_type,
+            source_id       = EXCLUDED.source_id,
+            agent_id        = COALESCE(EXCLUDED.agent_id, deliverables.agent_id),
+            agent_name      = COALESCE(EXCLUDED.agent_name, deliverables.agent_name),
+            artifact_type   = EXCLUDED.artifact_type,
+            title           = EXCLUDED.title,
+            summary         = COALESCE(EXCLUDED.summary, deliverables.summary),
+            storage_type    = EXCLUDED.storage_type,
+            file_name       = EXCLUDED.file_name,
+            file_type       = EXCLUDED.file_type,
+            file_size_bytes = COALESCE(EXCLUDED.file_size_bytes, deliverables.file_size_bytes),
+            preview_url     = COALESCE(EXCLUDED.preview_url, deliverables.preview_url),
+            preview_type    = COALESCE(EXCLUDED.preview_type, deliverables.preview_type),
+            extra           = deliverables.extra || EXCLUDED.extra,
+            status          = EXCLUDED.status,
+            updated_at      = NOW()
+        RETURNING id, (xmax = 0) AS inserted
+    """)
+
+    _UPSERT_SQL_WITH_CREATOR = text("""
+        INSERT INTO deliverables (
+            workspace_id, source_type, source_id,
+            agent_id, agent_name,
+            artifact_type, title, summary,
+            storage_type, file_path, file_name, file_type, file_size_bytes,
+            preview_url, preview_type,
+            extra, status, created_by_user_id, created_at, updated_at
+        ) VALUES (
+            :workspace_id, :source_type, :source_id,
+            :agent_id, :agent_name,
+            :artifact_type, :title, :summary,
+            :storage_type, :file_path, :file_name, :file_type, :file_size_bytes,
+            :preview_url, :preview_type,
+            CAST(:extra AS JSONB), :status, :created_by_user_id, NOW(), NOW()
+        )
+        ON CONFLICT (workspace_id, file_path)
+            WHERE deleted_at IS NULL
+        DO UPDATE SET
+            source_type     = EXCLUDED.source_type,
+            source_id       = EXCLUDED.source_id,
+            agent_id        = COALESCE(EXCLUDED.agent_id, deliverables.agent_id),
+            agent_name      = COALESCE(EXCLUDED.agent_name, deliverables.agent_name),
+            artifact_type   = EXCLUDED.artifact_type,
+            title           = EXCLUDED.title,
+            summary         = COALESCE(EXCLUDED.summary, deliverables.summary),
+            storage_type    = EXCLUDED.storage_type,
+            file_name       = EXCLUDED.file_name,
+            file_type       = EXCLUDED.file_type,
+            file_size_bytes = COALESCE(EXCLUDED.file_size_bytes, deliverables.file_size_bytes),
+            preview_url     = COALESCE(EXCLUDED.preview_url, deliverables.preview_url),
+            preview_type    = COALESCE(EXCLUDED.preview_type, deliverables.preview_type),
+            extra           = deliverables.extra || EXCLUDED.extra,
+            status          = EXCLUDED.status,
+            updated_at      = NOW()
+        RETURNING id, (xmax = 0) AS inserted
+    """)
+
     def _upsert_deliverable_row(self, params: Dict[str, Any]) -> Tuple[Optional[str], bool]:
         """Run the idempotent INSERT ... ON CONFLICT upsert; return (id, was_insert)."""
-        with_creator = params.get("created_by_user_id") is not None
-        creator_col = ", created_by_user_id" if with_creator else ""
-        creator_val = ", :created_by_user_id" if with_creator else ""
-        result = self.db.execute(
-            text(f"""
-                INSERT INTO deliverables (
-                    workspace_id, source_type, source_id,
-                    agent_id, agent_name,
-                    artifact_type, title, summary,
-                    storage_type, file_path, file_name, file_type, file_size_bytes,
-                    preview_url, preview_type,
-                    extra, status{creator_col}, created_at, updated_at
-                ) VALUES (
-                    :workspace_id, :source_type, :source_id,
-                    :agent_id, :agent_name,
-                    :artifact_type, :title, :summary,
-                    :storage_type, :file_path, :file_name, :file_type, :file_size_bytes,
-                    :preview_url, :preview_type,
-                    CAST(:extra AS JSONB), :status{creator_val}, NOW(), NOW()
-                )
-                ON CONFLICT (workspace_id, file_path)
-                    WHERE deleted_at IS NULL
-                DO UPDATE SET
-                    source_type     = EXCLUDED.source_type,
-                    source_id       = EXCLUDED.source_id,
-                    agent_id        = COALESCE(EXCLUDED.agent_id, deliverables.agent_id),
-                    agent_name      = COALESCE(EXCLUDED.agent_name, deliverables.agent_name),
-                    artifact_type   = EXCLUDED.artifact_type,
-                    title           = EXCLUDED.title,
-                    summary         = COALESCE(EXCLUDED.summary, deliverables.summary),
-                    storage_type    = EXCLUDED.storage_type,
-                    file_name       = EXCLUDED.file_name,
-                    file_type       = EXCLUDED.file_type,
-                    file_size_bytes = COALESCE(EXCLUDED.file_size_bytes, deliverables.file_size_bytes),
-                    preview_url     = COALESCE(EXCLUDED.preview_url, deliverables.preview_url),
-                    preview_type    = COALESCE(EXCLUDED.preview_type, deliverables.preview_type),
-                    extra           = deliverables.extra || EXCLUDED.extra,
-                    status          = EXCLUDED.status,
-                    updated_at      = NOW()
-                RETURNING id, (xmax = 0) AS inserted
-            """),
-            params,
+        stmt = (
+            self._UPSERT_SQL_WITH_CREATOR
+            if params.get("created_by_user_id") is not None
+            else self._UPSERT_SQL_NO_CREATOR
         )
+        result = self.db.execute(stmt, params)
         row = result.fetchone()
         self.db.commit()
         deliverable_id = str(row[0]) if row else None
