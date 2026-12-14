@@ -268,7 +268,9 @@ def test_search_narrows_the_actions_and_a_large_schema_is_its_outline(db, ws, ow
     items = _call(sources.list_dashboard_sources_tool, db, ws, owner[1], app=app, search="items 07")["app"]
     big = _call(sources.list_dashboard_sources_tool, db, ws, owner[1], app=app, search="big report")["app"]
 
-    assert [action["action"] for action in items["actions"]] == [f"{app}_LIST_ITEMS_07"] and items["cut"] == []
+    # 14 Dec 2026: the action that matches every word comes first; those that match some ("items") follow.
+    assert [action["action"] for action in items["actions"]][0] == f"{app}_LIST_ITEMS_07"
+    assert items["matching"] == EXTRA_ACTIONS and items["about_search"] == sources.SOME_MATCH.format(every=1)
     assert [action["action"] for action in big["actions"]] == [f"{app}_GET_BIG_REPORT"]
     assert set(big["actions"][0]["input"]) == {"outline"} and "y" * 80 not in json.dumps(big)
     assert sources.SCHEMAS_CUT.format(count=1, most=sources.SCHEMA_MAX_CHARS) in big["cut"]

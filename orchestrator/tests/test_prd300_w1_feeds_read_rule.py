@@ -1,7 +1,11 @@
-"""PRD-300 §5.5 (D6, US-109): an action a feed runs must only read, by its name and the provider's mark. Pure.
+"""PRD-300 §5.5 (D6, US-109): an action a feed runs must only read, by its name and the provider's marks. Pure.
 
-* The lead's table: each name with no change mark (tags None, [], ["readOnlyHint"] or ["important"]: all four give
-  the same answer, so no tag lets anything through), and each with each of the three change marks.
+* The lead's table: each name with no change mark (tags None, [], ["readOnlyHint"] or ["important"]: a name that
+  begins with a read word or holds a change verb gets the same answer with each), and each with each of the three
+  change marks. A name that does not begin with a read word is refused with no read mark.
+* The read mark (14 Dec 2026, the maintainer's decision): a name whose read word is not first is let through with
+  the provider's read mark, read without regard to case or spaces, and refused without it; a read mark never
+  outweighs a change mark or a change verb in the name; tags that are not a list or tuple of texts hold no mark.
 * The marks on their own: only a list or tuple of texts is read, without regard to case and surrounding spaces.
 * The version rule: a change verb with ``v`` and digits written onto it counts as that verb.
 * The app's own words are taken off the front once, and only when the name starts with all of them.
@@ -15,15 +19,24 @@ from __future__ import annotations
 import pytest
 
 from services.dashboards.feeds.read_rule import (
-    CHANGE_VERBS, READ_FORMS, READ_WORDS, change_mark, change_verb, own_words, read_only_problem,
+    CHANGE_VERBS, READ_FORMS, READ_MARK, READ_WORDS, change_mark, change_verb, own_words, read_mark,
+    read_only_problem,
 )
 
 MARKED = "{action} is marked as an action that {does} something: a feed runs only an action that reads."
 CHANGES = "{action} holds the word {word}, so it may change or send something: a feed runs only an action that reads."
-NO_READ_WORD = ("{action} does not begin with a word that says it reads: a feed runs only an action whose name, after "
+NO_READ_WORD = ("{action} does not begin with a word that says it reads, and the provider does not mark it as "
+                "read-only either: a feed runs only an action the provider marks as read-only or whose name, after "
                 "its app's name, begins with one of get, list, fetch, search, find, retrieve, read, lookup or count.")
 
 NO_CHANGE_MARK = [None, [], ["readOnlyHint"], ["important"]]
+NO_READ_MARK = [None, [], ["important"], ["idempotentHint"]]
+READ_MARKS = [["readOnlyHint"], ["READONLYHINT"], [" readOnlyHint "], ("readOnlyHint",), ["important", "readonlyhint"],
+              [7, "readOnlyHint"]]
+NOT_TAGS = ["readOnlyHint", {"readOnlyHint": True}, 7, [1, None, {"readOnlyHint": True}]]
+# Made up: reads whose read word is not first, of the shapes a calendar app's catalogue holds.
+READ_WORD_LATER = [("ACME_EVENTS_LIST", "ACME"), ("ACME_EVENTS_GET", "ACME"), ("ACME_FREE_BUSY_QUERY", "ACME"),
+                   ("ACME_CALENDAR_LIST_LIST", "ACME")]
 CHANGE_MARK = [(["createHint"], "creates"), (["updateHint"], "changes"), (["destructiveHint"], "deletes")]
 
 READS = [
@@ -63,9 +76,9 @@ def test_a_name_that_begins_with_a_read_word_reads_whatever_tag_that_is_not_a_ch
     assert read_only_problem(action, app, tags) is None
 
 
-@pytest.mark.parametrize("tags", NO_CHANGE_MARK)
-@pytest.mark.parametrize("action, app", DOES_NOT_BEGIN)
-def test_a_name_that_does_not_begin_with_a_read_word_is_refused(action, app, tags):
+@pytest.mark.parametrize("tags", NO_READ_MARK)
+@pytest.mark.parametrize("action, app", DOES_NOT_BEGIN + READ_WORD_LATER)
+def test_a_name_that_does_not_begin_with_a_read_word_is_refused_without_the_read_mark(action, app, tags):
     assert read_only_problem(action, app, tags) == NO_READ_WORD.format(action=action)
 
 
@@ -82,6 +95,43 @@ def test_a_name_with_a_change_verb_is_refused_naming_it(action, app, word, tags)
 @pytest.mark.parametrize("action, app", EVERY_ROW)
 def test_every_row_with_a_change_mark_is_refused_by_the_mark(action, app, tags, does):
     assert read_only_problem(action, app, tags) == MARKED.format(action=action, does=does)
+
+
+# --------------------------------------------------------------------------- the read mark (14 Dec 2026)
+
+
+@pytest.mark.parametrize("tags", READ_MARKS)
+@pytest.mark.parametrize("action, app", READ_WORD_LATER)
+def test_a_name_whose_read_word_is_not_first_reads_with_the_providers_read_mark(action, app, tags):
+    assert read_mark(tags) is True
+    assert read_only_problem(action, app, tags) is None
+
+
+@pytest.mark.parametrize("tags", NOT_TAGS)
+@pytest.mark.parametrize("action, app", READ_WORD_LATER)
+def test_tags_that_are_not_a_list_of_texts_hold_no_read_mark(action, app, tags):
+    assert read_mark(tags) is False
+    assert read_only_problem(action, app, tags) == NO_READ_WORD.format(action=action)
+
+
+@pytest.mark.parametrize("tags, does", CHANGE_MARK)
+@pytest.mark.parametrize("action, app", READ_WORD_LATER)
+def test_a_read_mark_beside_a_change_mark_is_refused_by_the_change_mark(action, app, tags, does):
+    assert read_only_problem(action, app, ["readOnlyHint", *tags]) == MARKED.format(action=action, does=does)
+
+
+@pytest.mark.parametrize("action, word", [
+    ("ACME_EVENTS_UPDATE", "update"), ("ACME_EVENTS_LIST_AND_DELETE", "delete"), ("ACME_CALENDAR_SENDV2", "send"),
+    ("ACME_EVENTS_MARK_SEEN", "mark"),
+])
+def test_a_read_mark_never_lets_through_a_name_with_a_change_verb(action, word):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == CHANGES.format(action=action, word=word)
+
+
+@pytest.mark.parametrize("tags", NO_READ_MARK + READ_MARKS)
+def test_a_name_that_begins_with_a_read_word_reads_as_before_with_or_without_the_read_mark(tags):
+    assert read_only_problem("ACME_LIST_EVENTS", "ACME", tags) is None
+    assert read_only_problem("ACME_FIND_EVENT", "ACME", tags) is None
 
 
 def test_a_change_mark_beside_a_read_mark_still_refuses():
@@ -172,3 +222,4 @@ def test_the_lists_are_pinned():
                             "modify", "edit", "patch", "cancel", "archive", "merge", "upload", "invite", "approve",
                             "publish", "purchase", "buy", "pay", "add", "set", "mark", "move", "rename"}
     assert "download" not in READ_WORDS | READ_FORMS
+    assert READ_MARK == "readonlyhint"

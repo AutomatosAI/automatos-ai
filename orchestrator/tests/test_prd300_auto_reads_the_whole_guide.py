@@ -287,7 +287,8 @@ def mail_app(switched_on, monkeypatch):
     every = {entry["action"]: entry for entry in (_action(number) for number in range(ACTIONS))}
     monkeypatch.setattr(handlers, "role_of_user", lambda db, ws, user_id, super_admin: "owner")
     monkeypatch.setattr(sources, "connected_apps", lambda db, ws: (APP,))
-    monkeypatch.setattr(sources, "read_action_names", lambda db, apps: {APP: list(every)})
+    monkeypatch.setattr(sources, "described_read_actions", lambda db, app: [
+        (name, entry["label"], entry["what"]) for name, entry in every.items()])
     monkeypatch.setattr(sources, "app_labels", lambda db, apps: {APP: LABEL})
     monkeypatch.setattr(sources, "app_actions", lambda db, app, connected, labels: {
         "app": app, "label": LABEL, "actions": [dict(every[name]) for name in connected[app]]})
