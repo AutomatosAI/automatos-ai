@@ -22,6 +22,7 @@ import {
   askToConnect,
   lastRefreshed,
   partialLine,
+  tileMenu,
 } from '@/lib/dashboards/labels'
 import {
   ADDED_NOT_SAVED,
@@ -66,6 +67,14 @@ async function drawStates(tile: TileContextValue) {
 
 function lineOf(tile: HTMLElement): HTMLElement {
   return within(tile).getByRole('status')
+}
+
+/**
+ * The buttons a tile offers beyond its menu. A chart that keeps its figures has a menu for anyone from 14 Dec 2026
+ * ("Show the figures"); the state itself offers no action.
+ */
+function actionsIn(tile: HTMLElement): readonly HTMLElement[] {
+  return within(tile).queryAllByRole('button').filter((button) => button.getAttribute('aria-label') !== tileMenu(CHART))
 }
 
 function expectIcon(tile: HTMLElement): void {
@@ -131,7 +140,7 @@ describe('states 1 to 9, for a manager', () => {
     expect(lineOf(stat('hidden'))).toHaveTextContent(NOT_YOURS)
     for (const tile of [stat('paused'), chart('paused'), stat('hidden'), chart('hidden')]) {
       expectIcon(tile)
-      expect(within(tile).queryByRole('button')).toBeNull()
+      expect(actionsIn(tile)).toEqual([])
       expect(within(tile).queryByRole('link')).toBeNull()
     }
   })

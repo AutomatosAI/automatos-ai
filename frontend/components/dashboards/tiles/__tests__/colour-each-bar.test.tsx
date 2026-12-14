@@ -2,7 +2,8 @@
  * PRD-300 (12 Dec) — a bar chart's "colour each bar": the catalogue's `Chart` takes an optional boolean
  * `colourEachBar`, and the chart draws each bar of a bar chart of one series in the next of the theme's chart
  * colours (the colours the parts of a whole take). Off, on another kind, or with two series, every bar of a series
- * keeps the series' colour. The chart library is stood in for, so each bar's fill is read as the chart hands it over.
+ * keeps the series' colour. Past five bars it draws one colour, never a cycled one (14 Dec 2026, ruling 6). The chart
+ * library is stood in for, so each bar's fill is read as the chart hands it over.
  */
 import { cleanup, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
@@ -17,6 +18,7 @@ vi.mock('recharts', () => {
     XAxis: Nothing,
     YAxis: Nothing,
     LabelList: Nothing,
+    Tooltip: Nothing,
     Line: Pass,
     Area: Pass,
     Bar: ({ children, fill }: { children?: ReactNode; fill?: string }) => <div data-testid="bar" data-fill={fill}>{children}</div>,
@@ -27,7 +29,8 @@ vi.mock('recharts', () => {
 import { ChartApi } from '@/lib/a2ui/apis'
 
 import { CartesianChart } from '../chart-cartesian'
-import { SERIES_COLOURS, type ChartSeries } from '../chart-data'
+import { SERIES_COLOURS } from '../chart-colours'
+import type { ChartSeries } from '../chart-data'
 
 const WIDTH = 600
 const ONE: readonly ChartSeries[] = [{ label: 'Tasks', points: [{ x: 'Open', y: 4 }, { x: 'Doing', y: 2 }, { x: 'Done', y: 9 }] }]
@@ -61,6 +64,13 @@ describe('the bars', () => {
     render(<CartesianChart kind="bar" series={ONE} width={WIDTH} colourEachBar={false} />)
     expect(cellFills()).toEqual([])
     expect(screen.getAllByTestId('bar').map((bar) => bar.getAttribute('data-fill'))).toEqual([SERIES_COLOURS[0], SERIES_COLOURS[0]])
+  })
+
+  it('draw one colour past five bars, never starting the colours again', () => {
+    const six: readonly ChartSeries[] = [{ label: 'Tasks', points: ['a', 'b', 'c', 'd', 'e', 'f'].map((x, y) => ({ x, y })) }]
+    render(<CartesianChart kind="bar" series={six} width={WIDTH} colourEachBar />)
+    expect(cellFills()).toEqual([])
+    expect(screen.getByTestId('bar').getAttribute('data-fill')).toBe(SERIES_COLOURS[0])
   })
 
   it('ignore it with two series, and on a line', () => {

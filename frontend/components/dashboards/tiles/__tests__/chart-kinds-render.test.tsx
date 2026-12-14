@@ -1,0 +1,243 @@
+/**
+ * PRD-300, more chart kinds (14 Dec 2026) — every kind draws its marks; bars with a line keep ONE y axis; a legend for
+ * two or more series and none for one; a text alternative for every kind; the screen reader's table of every value,
+ * cut at a hundred rows; the sentence a chart says when its figures cannot be drawn as its kind; and the height rule,
+ * every kind's box at least the chart height. The chart library is stood in for (./recharts-stub.tsx) and the tile
+ * is measured at a fixed width, as ./colour-each-bar.test.tsx does.
+ */
+import { cleanup, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { CHART_KINDS, type ChartKind } from '@/lib/a2ui/limits'
+import { CHART_KIND_ALT, showing } from '@/lib/dashboards/labels'
+import {
+  HEATMAP_NEEDS_CELLS,
+  NEEDS_TWO_SERIES,
+  NO_WHOLE,
+  RADAR_NEEDS_THREE,
+  SCATTER_NEEDS_PAIRS,
+  andMore,
+  ofCategories,
+  ofCells,
+  ofPoints,
+  ofSeries,
+  otherParts,
+  showingColumns,
+} from '@/lib/dashboards/labels-chart-view'
+
+const size = vi.hoisted(() => ({ width: 600 as number | null }))
+
+vi.mock('recharts', async () => (await import('./recharts-stub')).RECHARTS_STUB)
+vi.mock('../use-element-width', () => ({ useElementWidth: () => size.width }))
+
+import { CHART_HEIGHT } from '../chart-marks'
+import { ChartView } from '../chart-view'
+
+const LABEL = 'Orders'
+const week = (label: string, from = 1) => ({ label, points: ['Mon', 'Tue', 'Wed', 'Thu'].map((x, at) => ({ x, y: from + at })) })
+const SEVEN = [{ label: 'Sales', points: ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((x, at) => ({ x, y: [10, 50, 5, 20, 15, 1, 30][at] })) }]
+const GROUPED = [{ label: 'Tickets', points: ['Mon', 'Tue'].flatMap((x) => ['open', 'closed'].map((group, at) => ({ x, group, y: at + 2 }))) }]
+const PAIRS = [{ label: 'Shops', points: [{ x: 12, y: 340, label: 'North' }, { x: 3, y: 90, label: 'South' }, { x: 'n/a', y: 1 }] }]
+const CELLS = [{ label: 'Orders', points: ['Mon', 'Tue', 'Wed'].flatMap((x) => ['09:00', '10:00'].map((group, at) => ({ x, group, y: at * 10 }))) }]
+
+/** A series each kind can draw. */
+const DRAWABLE: Readonly<Record<ChartKind, unknown>> = {
+  bar: [week('This week')],
+  line: [week('This week')],
+  area: [week('This week')],
+  parts: SEVEN,
+  'bar-horizontal': [week('This week')],
+  'bar-stacked': [week('Open'), week('Closed')],
+  'bar-line': [week('Orders'), week('Target', 3)],
+  'area-stacked': GROUPED,
+  pie: SEVEN,
+  donut: SEVEN,
+  treemap: SEVEN,
+  funnel: SEVEN,
+  radar: [week('This week')],
+  scatter: PAIRS,
+  heatmap: CELLS,
+}
+
+function drawn(kind: ChartKind, series: unknown = DRAWABLE[kind]) {
+  return render(<ChartView label={LABEL} kind={kind} series={series} showsFigures />)
+}
+
+function altOf(): string {
+  return screen.getByRole('img').getAttribute('aria-label') ?? ''
+}
+
+beforeEach(() => {
+  size.width = 600
+})
+
+afterEach(cleanup)
+
+describe('every kind', () => {
+  it.each(CHART_KINDS)('%s keeps a box at least the chart height, and names the tile in its text alternative', (kind) => {
+    const { container } = drawn(kind)
+    const box = container.querySelector(`[data-chart-box="${kind}"]`) as HTMLElement
+    expect(box.style.minHeight).toBe(`${CHART_HEIGHT}px`)
+    expect(altOf().startsWith(LABEL)).toBe(true)
+    expect(altOf()).toContain(CHART_KIND_ALT[kind])
+  })
+
+  it.each(CHART_KINDS)('%s draws an empty box of the chart height with the same alternative when it has no figures', (kind) => {
+    const { container } = render(<ChartView label={LABEL} kind={kind} series={DRAWABLE[kind]} showsFigures={false} />)
+    const box = container.querySelector(`[data-chart-box="${kind}"]`) as HTMLElement
+    expect(box.style.minHeight).toBe(`${CHART_HEIGHT}px`)
+    expect(altOf()).toBe(`${LABEL}: ${CHART_KIND_ALT[kind]}`)
+    expect(screen.queryByRole('table', { hidden: true })).toBeNull()
+  })
+})
+
+describe('the kinds on two axes', () => {
+  it('stack bars in the card-coloured gap, rounding only the top segment', () => {
+    drawn('bar-stacked')
+    const bars = screen.getAllByTestId('Bar')
+    expect(bars.map((bar) => bar.getAttribute('data-stackid'))).toEqual(['stack', 'stack'])
+    expect(bars.map((bar) => bar.getAttribute('data-radius'))).toEqual(['0,0,0,0', '2,2,0,0'])
+    expect(bars.map((bar) => bar.getAttribute('data-stroke'))).toEqual(['hsl(var(--card))', 'hsl(var(--card))'])
+    expect(altOf()).toBe(`${LABEL}, Mon to Thu: ${ofSeries(CHART_KIND_ALT['bar-stacked'], 2)}`)
+  })
+
+  it('stack areas from one grouped series, one area per group, each named in the legend', () => {
+    drawn('area-stacked')
+    expect(screen.getAllByTestId('Area').map((area) => area.getAttribute('data-name'))).toEqual(['open', 'closed'])
+    const legend = screen.getByRole('list')
+    expect(within(legend).getByText('open')).toBeInTheDocument()
+    expect(within(legend).getByText('closed')).toBeInTheDocument()
+  })
+
+  it('draw bars with a line on ONE y axis, the last series the line', () => {
+    drawn('bar-line', [week('Orders'), week('Last week', 2), week('Target', 3)])
+    expect(screen.getAllByTestId('YAxis')).toHaveLength(1)
+    expect(screen.getAllByTestId('Bar').map((bar) => bar.getAttribute('data-name'))).toEqual(['Orders', 'Last week'])
+    expect(screen.getAllByTestId('Line').map((line) => line.getAttribute('data-name'))).toEqual(['Target'])
+  })
+
+  it('turn bars across, at most twelve categories, and say how many there were', () => {
+    const fifteen = [{ label: 'Sold', points: Array.from({ length: 15 }, (_unused, at) => ({ x: `Item ${at}`, y: at })) }]
+    drawn('bar-horizontal', fifteen)
+    const chart = screen.getByTestId('ComposedChart')
+    expect(chart.getAttribute('data-layout')).toBe('vertical')
+    expect(chart.getAttribute('data-count')).toBe('12')
+    expect(Number(chart.getAttribute('data-height'))).toBeGreaterThan(CHART_HEIGHT)
+    expect(screen.getByText(showing(12, 15))).toBeInTheDocument()
+  })
+
+  it('keep the existing bar, line and area marks: 46 px bars, 2 px ends, a 16 % wash', () => {
+    drawn('bar')
+    expect(screen.getByTestId('Bar').getAttribute('data-maxbarsize')).toBe('46')
+    expect(screen.getByTestId('Bar').getAttribute('data-radius')).toBe('2,2,0,0')
+    cleanup()
+    drawn('area')
+    expect(screen.getByTestId('Area').getAttribute('data-fillopacity')).toBe('0.16')
+  })
+})
+
+describe('legends', () => {
+  it('name two or more series, and none for one series or for a whole', () => {
+    drawn('bar-stacked')
+    expect(screen.getByRole('list')).toBeInTheDocument()
+    cleanup()
+    drawn('bar')
+    expect(screen.queryByRole('list')).toBeNull()
+    cleanup()
+    drawn('radar', [week('This week'), week('Last week', 2)])
+    expect(within(screen.getByRole('list')).getByText('Last week')).toBeInTheDocument()
+  })
+})
+
+describe('the wholes', () => {
+  it('draw a pie and a donut of four parts and Other, with their list', () => {
+    const { container } = drawn('pie')
+    expect(screen.getByTestId('Pie').getAttribute('data-innerradius')).toBe('0')
+    expect(screen.getAllByTestId('Cell')).toHaveLength(5)
+    expect(container.textContent).toContain(otherParts(3))
+    cleanup()
+    drawn('donut')
+    expect(Number(screen.getByTestId('Pie').getAttribute('data-innerradius'))).toBeGreaterThan(0)
+  })
+
+  it('draw a treemap of every part when there are twelve or fewer', () => {
+    drawn('treemap')
+    expect(screen.getByTestId('Treemap').getAttribute('data-count')).toBe('7')
+  })
+
+  it('draw the list beside a pie before the tile is measured', () => {
+    size.width = null
+    drawn('pie')
+    expect(screen.queryByTestId('PieChart')).toBeNull()
+    expect(screen.getByText(otherParts(3))).toBeInTheDocument()
+  })
+})
+
+describe('radar and scatter', () => {
+  it('draw a radar of each series over its categories', () => {
+    drawn('radar', [week('This week'), week('Last week', 2)])
+    expect(screen.getAllByTestId('Radar')).toHaveLength(2)
+    expect(altOf()).toBe(`${LABEL}: ${ofCategories(CHART_KIND_ALT.radar, 4)}`)
+  })
+
+  it('plot only the pairs of numbers, and say when the feed held more points than it gave', () => {
+    drawn('scatter')
+    expect(screen.getByTestId('Scatter').getAttribute('data-count')).toBe('2')
+    expect(altOf()).toBe(`${LABEL}: ${ofPoints(CHART_KIND_ALT.scatter, 2)}`)
+  })
+})
+
+describe('the heatmap', () => {
+  it('says its rows, columns, least and most', () => {
+    drawn('heatmap')
+    expect(altOf()).toBe(`${LABEL}: ${ofCells(CHART_KIND_ALT.heatmap, 2, 3, '0', '10')}`)
+  })
+
+  it('keeps the newest columns on a narrow tile, and says how many', () => {
+    size.width = 120
+    const days = [{ label: 'Orders', points: Array.from({ length: 31 }, (_unused, at) => ({ x: `D${at + 1}`, group: 'All', y: at })) }]
+    drawn('heatmap', days)
+    expect(screen.getByText(/^Showing \d+ of 31 columns$/)).toBeInTheDocument()
+    expect(screen.getByText(showingColumns(5, 31))).toBeInTheDocument()
+  })
+})
+
+describe('figures that cannot be drawn as the kind', () => {
+  it.each([
+    ['bar-line', [week('Orders')], NEEDS_TWO_SERIES],
+    ['bar-stacked', [week('Orders')], NEEDS_TWO_SERIES],
+    ['radar', [{ label: 'Score', points: [{ x: 'Speed', y: 3 }, { x: 'Care', y: 4 }] }], RADAR_NEEDS_THREE],
+    ['scatter', [{ label: 'Shops', points: [{ x: 'North', y: 3 }] }], SCATTER_NEEDS_PAIRS],
+    ['heatmap', [week('Orders')], HEATMAP_NEEDS_CELLS],
+    ['pie', [{ label: 'Sales', points: [{ x: 'A', y: 0 }] }], NO_WHOLE],
+  ] as const)('%s says why in its box, at the chart height', (kind, series, sentence) => {
+    const { container } = drawn(kind, series)
+    expect(screen.getByText(sentence)).toBeInTheDocument()
+    expect((container.querySelector(`[data-chart-box="${kind}"]`) as HTMLElement).style.minHeight).toBe(`${CHART_HEIGHT}px`)
+    expect(screen.queryByRole('img')).toBeNull()
+  })
+})
+
+describe('the screen reader’s table', () => {
+  it('holds every value of the chart, a column per series', () => {
+    drawn('bar-line')
+    const table = screen.getByRole('table', { name: LABEL })
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Point', 'Orders', 'Target'])
+    expect(within(table).getAllByRole('row')).toHaveLength(1 + 4)
+  })
+
+  it('holds every part of a whole, never folded, each with its share of the whole', () => {
+    drawn('pie')
+    const table = screen.getByRole('table', { name: LABEL })
+    expect(within(table).getAllByRole('row')).toHaveLength(1 + 7)
+    expect(within(table).getByText('38%')).toBeInTheDocument()
+  })
+
+  it('stops at a hundred rows and says how many more', () => {
+    const many = [{ label: 'Sold', points: Array.from({ length: 130 }, (_unused, at) => ({ x: at, y: at })) }]
+    drawn('line', many)
+    const table = screen.getByRole('table', { name: LABEL })
+    expect(within(table).getAllByRole('row')).toHaveLength(1 + 100 + 1)
+    expect(within(table).getByText(andMore(30))).toBeInTheDocument()
+  })
+})

@@ -15,7 +15,7 @@ import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import {
   BAR_COLOUR_CHIPS_PX,
-  KIND_CHIPS_PX,
+  KIND_SELECT_PX,
   WIDTH_CHIPS_PX,
   bandLines,
   barColouringOf,
@@ -116,17 +116,21 @@ describe('titleEditOf', () => {
 describe('bandLines', () => {
   const flat = flattenRows(WORKED_DOCUMENT).message
 
-  it('gives a chart its width and kind chips, a bar chart of one series its colour chips, a part of a row none of its widths', () => {
-    expect(chipGroups(part(flat, 'tasks_chart'), false)).toEqual([WIDTH_CHIPS_PX, KIND_CHIPS_PX, BAR_COLOUR_CHIPS_PX])
-    expect(chipGroups({ ...part(flat, 'tasks_chart'), kind: 'line' }, false)).toEqual([WIDTH_CHIPS_PX, KIND_CHIPS_PX])
+  it('gives a chart its width chips and kind chooser, a bar chart of one series its colour chips, a part of a row none of its widths', () => {
+    expect(chipGroups(part(flat, 'tasks_chart'), false)).toEqual([WIDTH_CHIPS_PX, KIND_SELECT_PX, BAR_COLOUR_CHIPS_PX])
+    expect(chipGroups({ ...part(flat, 'tasks_chart'), kind: 'line' }, false)).toEqual([WIDTH_CHIPS_PX, KIND_SELECT_PX])
+    expect(chipGroups({ ...part(flat, 'tasks_chart'), kind: 'heatmap' }, false)).toEqual([WIDTH_CHIPS_PX, KIND_SELECT_PX])
     expect(chipGroups(part(flat, 'latest'), false)).toEqual([WIDTH_CHIPS_PX])
     expect(chipGroups(part(WORKED_DOCUMENT, 'orders_count'), true)).toEqual([])
   })
 
   it('takes one line until measured or where the chips fit, and more where the part is narrow', () => {
-    const chart = [WIDTH_CHIPS_PX, KIND_CHIPS_PX]
+    const chart = [WIDTH_CHIPS_PX, KIND_SELECT_PX]
     expect(bandLines(chart, null)).toBe(1)
     expect(bandLines(chart, 1200)).toBe(1)
+    // The kind chooser is one select of fixed width, so a chart's controls fit one line where the old chips took two.
+    expect(KIND_SELECT_PX).toBe(132)
+    expect(bandLines(chart, 450)).toBe(1)
     expect(bandLines(chart, 400)).toBe(2)
     expect(bandLines(chart, 200)).toBe(3)
     expect(bandLines([], 200)).toBe(1)
