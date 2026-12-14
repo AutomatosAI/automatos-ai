@@ -9,10 +9,12 @@ is written (``runner.run_tool``):
 - its lists are shortened from the end, the longest first, until the text fits. A list is answered
   newest or best first, so the rows left out are the oldest or the weakest. ``shortened`` in the
   answer says, list by list, how many rows are listed and of how many, and how to read the rest (a
-  smaller limit would only answer fewer of the same rows);
-- an answer no shortening fits (one long text, a bare list, or one that already holds a ``shortened``
-  of its own) is not shown. The call is answered as a failure that says how long its answer was, and
-  that the call itself ran.
+  smaller limit would only answer fewer of the same rows). A page (``board_task_list._envelope``:
+  ``offset``, ``returned``, ``next_offset``) says where it sits as the rows listed leave it: its own
+  figures are of rows the answer no longer holds, and a reader paging on by them would skip those;
+- an answer no shortening fits (one long text, a bare list, one that already holds a ``shortened``
+  of its own, or a page that would need a second list shortened) is not shown. The call is answered
+  as a failure that says how long its answer was, and that the call itself ran.
 
 The length measured is the text the route writes (``session_tools_rpc.written_text``), so nothing
 here guesses at its rendering. ``find_action`` fits its own answer, with a note about its matches
@@ -33,8 +35,12 @@ logger = logging.getLogger(__name__)
 BODY = "result"  # where the route finds the body of an answer that carries one (``written_text``)
 SHORTENED = "shortened"
 SHORTENED_NOTE = ("This answer was too long for one reply, so each list named here ends early. To read the "
-                  "rest, ask again with a narrower filter or for the next page (an offset), or call an action "
-                  "that lists those records a page at a time.")
+                  "rest, ask again from next_offset where the answer gives one, or with a narrower filter or "
+                  "an offset, or call an action that lists those records a page at a time. A count beside a "
+                  "shortened list may be of the whole list.")
+# Where a page sits (``board_task_list._envelope``): the row it starts at, how many rows it holds, and
+# the row the next page starts at (null on the last page).
+OFFSET, RETURNED, NEXT_OFFSET = "offset", "returned", "next_offset"
 TOO_LONG = ("The call ran, and its answer is too long for one reply: {chars:,} characters, "
             "and a reply holds {bound:,}.")
 TOO_LONG_HINT = ("Ask a read again for less: a smaller limit, a narrower filter, or one record at a time. "
@@ -74,7 +80,8 @@ def _shortened(result: Dict[str, Any], body: Dict[str, Any]) -> Optional[Dict[st
     """``result`` with ``body``'s lists ending early enough for the text to fit, or None when none does.
     The longest list is shortened first; one that cannot be made short enough keeps its first row, and
     the next longest is shortened as well. A body that holds a ``shortened`` of its own is left alone:
-    the note would replace it, or be replaced by it."""
+    the note would replace it, or be replaced by it. So is a page that would need a second list
+    shortened: one list's rows say where a page sits, and with two cut nothing says which."""
     if SHORTENED in body:
         return None
     by_length = sorted((key for key, value in body.items() if isinstance(value, list) and len(value) > 1),
@@ -85,6 +92,8 @@ def _shortened(result: Dict[str, Any], body: Dict[str, Any]) -> Optional[Dict[st
         kept = {**kept, key: max(most, 1)}
         if most:
             return _with(result, _ending_early(body, kept))
+        if _is_a_page(body):
+            return None
     return None
 
 
@@ -105,7 +114,23 @@ def _ending_early(body: Dict[str, Any], kept: Mapping[str, int]) -> Dict[str, An
     """``body`` with each list in ``kept`` holding its first rows only, and ``shortened`` saying so first."""
     lists = {key: {"listed": rows, "of": len(body[key])} for key, rows in kept.items()}
     return {SHORTENED: {"note": SHORTENED_NOTE, "lists": lists}, **body,
-            **{key: body[key][:rows] for key, rows in kept.items()}}
+            **{key: body[key][:rows] for key, rows in kept.items()}, **_where_the_page_sits(body, kept)}
+
+
+def _is_a_page(body: Mapping[str, Any]) -> bool:
+    """Whether ``body`` is one page of a longer list: it says where it starts and where the next one does."""
+    return NEXT_OFFSET in body and type(body.get(OFFSET)) is int
+
+
+def _where_the_page_sits(body: Mapping[str, Any], kept: Mapping[str, int]) -> Dict[str, Any]:
+    """A page's figures once its list ends early: it returned the rows listed, and the next page starts
+    after them. Its own are of rows this answer leaves out (``next_offset`` is null on a last page), so
+    a reader paging on by them would skip those rows. Nothing for a body that is not a page."""
+    if not _is_a_page(body) or len(kept) != 1:
+        return {}
+    ((key, rows),) = kept.items()
+    returned = {RETURNED: rows} if body.get(RETURNED) == len(body[key]) else {}
+    return {**returned, NEXT_OFFSET: body[OFFSET] + rows}
 
 
 def _with(result: Dict[str, Any], body: Dict[str, Any]) -> Dict[str, Any]:
