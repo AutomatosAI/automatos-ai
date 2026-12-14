@@ -92,7 +92,8 @@ MAX_REVIEW_FEEDBACK_CHARS = 4000
 # than a silent 200 (F060).
 PATCHABLE_TASK_FIELDS = frozenset({
     "title", "description", "status", "blocked_reason", "priority", "review_mode",
-    "assigned_agent_id", "result", "error_message", "tags", "planning_data",
+    "assigned_agent_id", "owner_user_id", "reviewer_user_id", "expected_version",
+    "result", "error_message", "tags", "planning_data",
     "note", "review_feedback",
 })
 VALID_PRIORITIES = {"urgent", "high", "medium", "low"}
@@ -290,6 +291,16 @@ async def create_task(
     from api.board_task_create import created_ticket_answer, file_ticket, new_ticket_columns
 
     task = file_ticket(db, ctx, new_ticket_columns(db, ctx.workspace_id, await request.json()))
+    if isinstance(task.description, str) and "@" in task.description:
+        from core.auth.principal import resolve_user_pk
+        from services.board_mentions import notify_board_mentions
+
+        notified = notify_board_mentions(
+            db, ctx.workspace_id, task.id, task.title or f"Task #{task.id}",
+            (task.description,), author_user_id=resolve_user_pk(db, ctx),
+        )
+        if notified:
+            db.commit()
     return {**created_ticket_answer(db, task), **card_assignment_warning(db, task)}
 
 
@@ -484,6 +495,58 @@ def ticket_cost(db: Session, task_id: int) -> Dict[str, Any]:
     }
 
 
+def _lock_task_for_patch(
+    db: Session,
+    ctx: RequestContext,
+    task_id: int,
+    body: Dict[str, Any],
+    if_match: Optional[str],
+) -> BoardTask:
+    """Lock ``task_id`` non-blockingly (F209) inside ``ctx.workspace_id`` and enforce optimistic version."""
+    from services.optimistic_lock import assert_lock_version, parse_expected_version
+
+    task = db.query(BoardTask).filter(
+        BoardTask.id == task_id,
+        BoardTask.workspace_id == ctx.workspace_id,
+    ).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if isinstance(db, Session):
+        _hold_before_starting(db, task)
+    expected_version = parse_expected_version(body.get("expected_version"), if_match)
+    assert_lock_version(
+        task.lock_version,
+        expected_version,
+        resource=f"Board task #{task.id}",
+        updated_by=None,
+        updated_at=task.updated_at,
+    )
+    return task
+
+
+def _notify_patch_mentions(
+    db: Session,
+    ctx: RequestContext,
+    task: BoardTask,
+    body: Dict[str, Any],
+    *,
+    prev_description: Optional[str] = None,
+) -> None:
+    fields = ("note", "review_feedback")
+    mention_texts = [body.get(k) for k in fields if isinstance(body.get(k), str)]
+    if isinstance(body.get("description"), str) and body.get("description") != prev_description:
+        mention_texts.append(body["description"])
+    if not mention_texts:
+        return
+    from core.auth.principal import resolve_user_pk
+    from services.board_mentions import notify_board_mentions
+
+    notify_board_mentions(
+        db, ctx.workspace_id, task.id, task.title or f"Task #{task.id}",
+        mention_texts, author_user_id=resolve_user_pk(db, ctx),
+    )
+
+
 @router.patch("/{task_id}", dependencies=[Depends(require_workspace_permission("missions:update"))])
 async def update_task(
     task_id: int,
@@ -498,25 +561,29 @@ async def update_task(
     it, Run now's start and Cancel's stop. A refusal comes before anything is
     committed, and the fields it carried are not stored either.
     """
-    task = db.query(BoardTask).filter(
-        BoardTask.id == task_id,
-        BoardTask.workspace_id == ctx.workspace_id,
-    ).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
     body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Request body must be a JSON object")
+
+    if_match = (getattr(request, "headers", None) or {}).get("if-match")
+    task = _lock_task_for_patch(db, ctx, task_id, body, if_match)
     was = task.status
     new_status = board_task_patch.patch_status(db, task, body)
     agent = board_task_patch.patch_agent(db, ctx.workspace_id, task, body)
     board_task_patch.refuse_the_patch(db, task, body, new_status, agent, ctx=ctx)
+    board_task_patch.patch_human_assignees(db, ctx.workspace_id, task, body)
 
     if "assigned_agent_id" in body:
         board_task_patch.note_the_assign(db, task, agent, ctx=ctx)  # F294: the card says who it went to
         task.assigned_agent_id = agent
+        if agent is not None:
+            board_task_patch.mark_left_inbox(task)
+    prev_description = task.description
     board_task_patch.patch_fields(task, body, ctx=ctx)
+    task.lock_version = int(task.lock_version or 1) + 1
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason")) if new_status else None
     board_task_patch.patch_after_the_move(task, body, was, new_status)
+    _notify_patch_mentions(db, ctx, task, body, prev_description=prev_description)
     if new_status == "done":  # PRD-128: dispatch task_complete on terminal transition
         await _dispatch_task_complete(db, ctx.workspace_id, task)
 
@@ -546,20 +613,82 @@ async def update_task(
     return {**board_dict(task, ticket_number(db, task)), **({"message": said} if said else {}), **warned}
 
 
-@router.delete("/{task_id}", dependencies=[Depends(require_workspace_permission("missions:delete"))])
+@router.delete("/{task_id}", dependencies=[Depends(require_workspace_permission("missions:update"))])
 def delete_task(
     task_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Delete a board task (services.board_task_delete)."""
+    """Delete a board task.
+
+    Callers with ``missions:delete`` (owner/admin) may delete any task in the workspace.
+    An ``editor`` (PRD-304 Wave 2) may delete only an ``inbox`` draft task they created
+    (route-level ownership check — never widens global ``missions:delete``).
+    """
+    from core.auth.workspace_permission import workspace_permission_granted
     from services.board_task_delete import delete_board_task
+
+    if getattr(ctx, "auth_type", None) is not None and not workspace_permission_granted(db, ctx, "missions:delete"):
+        from services.optimistic_lock import first_for_update
+
+        task = first_for_update(
+            db.query(BoardTask).filter(
+                BoardTask.id == task_id,
+                BoardTask.workspace_id == ctx.workspace_id,
+            )
+        )
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if not _is_editor_own_unstarted_inbox_draft(db, ctx, task):
+            raise HTTPException(status_code=403, detail="Permission denied: missions:delete")
 
     deleted = delete_board_task(db, ctx.workspace_id, task_id)
     if not deleted["success"]:
         raise HTTPException(status_code=404, detail=deleted["error"])
     db.commit()
     return deleted
+
+
+def _is_editor_own_unstarted_inbox_draft(db: Session, ctx: RequestContext, task: BoardTask) -> bool:
+    """True only when ``task`` is an unexecuted ``inbox`` draft created by the authenticated caller."""
+    planning = task.planning_data if isinstance(task.planning_data, dict) else {}
+    runtime = task.runtime_ref if isinstance(task.runtime_ref, dict) else {}
+    has_runtime_history = any(runtime.get(k) for k in ("run_id", "cancelled", "session_notes", "host_id"))
+    return (
+        task.status == "inbox"
+        and task.created_by_type == "user"
+        and task.assigned_agent_id is None
+        and task.started_at is None
+        and task.completed_at is None
+        and task.blocked_at is None
+        and (task.attempts or 0) == 0
+        and not (task.result or "").strip()
+        and not (task.error_message or "").strip()
+        and not (task.review_feedback or "").strip()
+        and not (task.blocked_reason or "").strip()
+        and not planning.get("previous_runs")
+        and not planning.get(board_task_patch.EVER_LEFT_INBOX_KEY)
+        and not has_runtime_history
+        and _caller_owns_board_task(db, ctx, task)
+    )
+
+
+def _caller_owns_board_task(db: Session, ctx: RequestContext, task: BoardTask) -> bool:
+    """True when ``task.created_by_id`` names the authenticated person (by PK, Clerk ID, or email)."""
+    from core.auth.actor import resolve_recorded_person
+    from core.auth.principal import resolve_user_pk
+
+    recorded = str(task.created_by_id or "").strip()
+    if not recorded:
+        return False
+    caller_uid = resolve_user_pk(db, ctx)
+    if caller_uid is not None:
+        if recorded in {str(caller_uid), f"user:{caller_uid}"}:
+            return True
+        if resolve_recorded_person(db, recorded) == caller_uid:
+            return True
+    clerk_uid = getattr(getattr(ctx, "user", None), "clerk_user_id", None)
+    return bool(clerk_uid and recorded == clerk_uid)
 
 
 # ── Status shortcut (drag-and-drop) ─────────────────────────────────
@@ -1024,6 +1153,7 @@ def _redispatch_task(db: Session, task: BoardTask) -> bool:
         return False
     task.runtime_ref = {**(task.runtime_ref or {}), RUN_ID_KEY: None}
     task.planning_data = with_link(getattr(task, "planning_data", None))  # PRD-256 O4: linked to this request too
+    board_task_patch.mark_left_inbox(task)
     task.status = "assigned"
     task.lease_until = None
     task.attempts = 0
@@ -1183,17 +1313,13 @@ async def update_task_status(
     progress is Run Now; a move into Cancelled is Cancel (F245); a move that
     needs a verdict is refused, naming the button that gives it.
     """
-    task = db.query(BoardTask).filter(
-        BoardTask.id == task_id,
-        BoardTask.workspace_id == ctx.workspace_id,
-    ).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
     body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Request body must be a JSON object")
+
+    if_match = (getattr(request, "headers", None) or {}).get("if-match")
+    task = _lock_task_for_patch(db, ctx, task_id, body, if_match)
     new_status = _text_of(body.get("status"), "status")
-    if new_status == "in_progress" and task.status != "in_progress":
-        _hold_before_starting(db, task)  # F209: a claim that landed while the body arrived wins
     if new_status not in VALID_STATUSES:
         raise HTTPException(status_code=422, detail=f"Invalid status: {new_status}")
     refusal = drag_refusal(task, new_status, running=_running_now(db, task),
@@ -1201,9 +1327,10 @@ async def update_task_status(
         or done_refusal(db, task, new_status, ctx=ctx)  # PRD-256 US-005: only a person's skips the artifact
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
+    task.lock_version = int(task.lock_version or 1) + 1
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason"))
     if moved is not None:
-        return moved
+        return {**moved, "lock_version": int(task.lock_version or 1)}
 
     # PRD-128: dispatch task_complete on drag-to-done transitions
     if new_status == "done":
@@ -1217,7 +1344,7 @@ async def update_task_status(
     )
     db.commit()
     db.refresh(task)
-    return {"id": task.id, "status": task.status}
+    return {"id": task.id, "status": task.status, "lock_version": task.lock_version}
 
 
 def _move_by_hand(db: Session, ctx: RequestContext, task: BoardTask, new_status: str,
@@ -1258,6 +1385,8 @@ def _set_status_by_hand(task: BoardTask, new_status: str, blocked_reason: Any, *
         task.error_message = None
         task.result = None
     task.status = new_status
+    if old_status != "inbox" or new_status != "inbox":
+        board_task_patch.mark_left_inbox(task)
     end_session_claim(task, old_status, new_status)
     if new_status in ("done", "review") and not task.completed_at:
         task.completed_at = datetime.now(timezone.utc)

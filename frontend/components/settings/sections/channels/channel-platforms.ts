@@ -20,6 +20,13 @@ const HELP_LINKS: Readonly<Record<string, string>> = {
   discord: 'https://discord.com/developers/applications',
 }
 
+const OUTBOUND_ONLY_PLATFORMS: ReadonlySet<string> = new Set(['discord'])
+
+/** True when a channel platform currently supports outbound notifications only (PRD-304 Wave 2). */
+export function isOutboundOnlyPlatform(platformId: string): boolean {
+  return OUTBOUND_ONLY_PLATFORMS.has(platformId.trim().toLowerCase())
+}
+
 /** The initial drawn beside a platform's name. */
 export function markOf(name: string): string {
   return name.charAt(0).toUpperCase()

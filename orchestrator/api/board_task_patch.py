@@ -23,14 +23,36 @@ from services.module_host.module_paused import agent_pause_refusal
 
 # The fields a PATCH writes as they were sent (checked by check_fields first).
 FIELDS_AS_SENT = ("description", "priority", "review_mode", "result", "error_message", "tags", "planning_data")
+EVER_LEFT_INBOX_KEY = "_ever_left_inbox"
+_SERVER_PLANNING_KEYS = ("previous_runs", EVER_LEFT_INBOX_KEY)
+
+
+def mark_left_inbox(task: BoardTask) -> None:
+    """Stamp an immutable server marker once ``task`` has left ``inbox`` or been dispatched."""
+    current = task.planning_data if isinstance(task.planning_data, dict) else {}
+    if not current.get(EVER_LEFT_INBOX_KEY):
+        task.planning_data = {**current, EVER_LEFT_INBOX_KEY: True}
+
+
+def _merge_preserved_planning_data(existing: Any, incoming: Any) -> Any:
+    """Preserve server-managed ``planning_data`` markers across user PATCHes (even ``{}`` or ``None``)."""
+    from services.rooms.ticket_handoff import ROOM_HANDOFF_KEY, strip_room_handoff
+
+    cleaned = strip_room_handoff(incoming)
+    if isinstance(cleaned, dict):
+        cleaned = {k: v for k, v in cleaned.items() if k != EVER_LEFT_INBOX_KEY}
+    prev = existing if isinstance(existing, dict) else {}
+    preserved = {k: prev[k] for k in (ROOM_HANDOFF_KEY, *_SERVER_PLANNING_KEYS) if prev.get(k) is not None}
+    if not preserved:
+        return cleaned
+    if isinstance(cleaned, dict):
+        return {**cleaned, **preserved}
+    return dict(preserved)
 
 
 def patch_status(db: Session, task: BoardTask, body: Dict[str, Any]) -> Optional[str]:
     """The status this PATCH sets, checked, or None when it sets none."""
     from api import board_tasks as bt
-
-    if body.get("status") == "in_progress" and task.status != "in_progress":
-        bt._hold_before_starting(db, task)  # F209: a claim that landed while the body arrived wins
 
     # F060: this route accepted any key, returned 200 and echoed the task back,
     # while storing only the eleven fields below. `review_feedback` — the field
@@ -100,6 +122,52 @@ def refuse_the_patch(db: Session, task: BoardTask, body: Dict[str, Any], new_sta
         raise HTTPException(status_code=409, detail=refusal)
 
 
+_MAX_INT4 = 2_147_483_647
+
+
+def _parse_optional_user_id(raw: Any, field_name: str) -> Optional[int]:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (bool, float)):
+        raise HTTPException(status_code=422, detail=f"{field_name} must be an integer user id or null")
+    try:
+        uid = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"{field_name} must be an integer user id or null") from exc
+    if uid < 1 or uid > _MAX_INT4:
+        raise HTTPException(status_code=422, detail=f"{field_name} must be a positive integer")
+    return uid
+
+
+def patch_human_assignees(db: Session, workspace_id: Any, task: BoardTask, body: Dict[str, Any]) -> None:
+    """Validate and store ``owner_user_id`` / ``reviewer_user_id`` strictly for active workspace members."""
+    from sqlalchemy import text
+
+    validated: Dict[str, Optional[int]] = {}
+    for field in ("owner_user_id", "reviewer_user_id"):
+        if field not in body:
+            continue
+        uid = _parse_optional_user_id(body[field], field)
+        if uid is not None:
+            member = db.execute(
+                text(
+                    "SELECT 1 FROM workspace_members wm "
+                    "JOIN users u ON u.id = wm.user_id "
+                    "WHERE wm.workspace_id = CAST(:ws AS uuid) "
+                    "  AND wm.user_id = :uid "
+                    "  AND wm.is_active = TRUE "
+                    "  AND u.is_active IS NOT FALSE "
+                    "LIMIT 1"
+                ),
+                {"ws": str(workspace_id), "uid": uid},
+            ).fetchone()
+            if not member:
+                raise HTTPException(status_code=404, detail=f"{field} is not an active member of this workspace")
+        validated[field] = uid
+    for field, uid in validated.items():
+        setattr(task, field, uid)
+
+
 def check_fields(body: Dict[str, Any]) -> None:
     """A field the PATCH can't store as sent is a 422."""
     from api import board_tasks as bt
@@ -152,20 +220,11 @@ def patch_fields(task: BoardTask, body: Dict[str, Any], *, ctx: Any = None) -> N
         task.review_feedback = str(feedback)[:bt.MAX_REVIEW_FEEDBACK_CHARS] if feedback else None
     if "title" in body:
         task.title = bt._text_of(body["title"], "title")
-    from services.rooms.ticket_handoff import ROOM_HANDOFF_KEY, strip_room_handoff
-
     for field in FIELDS_AS_SENT:
         if field in body:
             value = body[field] if field != "tags" else without_host_tags(body[field])   # never a host's tag
             if field == "planning_data":
-                value = strip_room_handoff(value)
-                existing_handoff = (
-                    (task.planning_data or {}).get(ROOM_HANDOFF_KEY)
-                    if isinstance(task.planning_data, dict)
-                    else None
-                )
-                if existing_handoff is not None and isinstance(value, dict):
-                    value = {**value, ROOM_HANDOFF_KEY: existing_handoff}
+                value = _merge_preserved_planning_data(task.planning_data, value)
             setattr(task, field, value)
     if body.get("note"):
         add_operator_note(task, body["note"], by=_operator_note_by(ctx))

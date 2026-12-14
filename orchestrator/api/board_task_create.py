@@ -75,9 +75,14 @@ def new_ticket_columns(db: Session, workspace_id: Any, body: Dict[str, Any]) -> 
     planning_data = _planning_data(body)
     _no_finished_start(body.get("status"), planning_data)
     attachment_ids = _attachments(body)
+    first_status = _first_status(planning_data, agent_id)
+    if first_status != "inbox" or agent_id is not None:
+        from api.board_task_patch import EVER_LEFT_INBOX_KEY
+
+        planning_data = {**(planning_data or {}), EVER_LEFT_INBOX_KEY: True}
     return {
         "title": title, "description": body.get("description"), "raw_prompt": body.get("raw_prompt"),
-        "status": _first_status(planning_data, agent_id), "priority": priority, "review_mode": review_mode,
+        "status": first_status, "priority": priority, "review_mode": review_mode,
         "assigned_agent_id": agent_id, "parent_task_id": parent_id,
         "source_type": _source_type(body), "source_id": body.get("source_id"), "tags": body.get("tags", []),
         "planning_data": planning_data, "attachment_ids": attachment_ids,
@@ -124,6 +129,10 @@ def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
         sla_deadline=datetime.now(timezone.utc) + timedelta(hours=PRIORITY_SLA_HOURS.get(columns["priority"], 24)),
         **with_module_tag(ctx, columns),
     )
+    if task.status != "inbox" or task.assigned_agent_id is not None:
+        from api.board_task_patch import mark_left_inbox
+
+        mark_left_inbox(task)
     db.add(task)
     db.flush()  # the id the consent and the notice carry
     if attach is not None:
@@ -220,12 +229,16 @@ def _named(body: Dict[str, Any], field: str, allowed: Any, default: str) -> str:
 
 def _planning_data(body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The ticket's planning data: an object (stripped of server-only keys), or none."""
+    from api.board_task_patch import EVER_LEFT_INBOX_KEY
     from services.rooms.ticket_handoff import strip_room_handoff
 
     planning_data = body.get("planning_data")
     if planning_data is not None and not isinstance(planning_data, dict):
         raise HTTPException(status_code=422, detail="planning_data must be an object, or null")
-    return strip_room_handoff(planning_data)
+    cleaned = strip_room_handoff(planning_data)
+    if isinstance(cleaned, dict) and EVER_LEFT_INBOX_KEY in cleaned:
+        cleaned = {k: v for k, v in cleaned.items() if k != EVER_LEFT_INBOX_KEY}
+    return cleaned
 
 
 def _no_finished_start(requested: Any, planning_data: Optional[Dict[str, Any]]) -> None:

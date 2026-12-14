@@ -450,6 +450,7 @@ class Skill(Base):
     prompt_template = Column(Text, nullable=True)  # Core skill content (Level 2 progressive disclosure)
     tools_schema = Column(JSONB, nullable=True)  # PRD-22: Executable tool definitions for agents
     skill_version = Column(String(20), nullable=True)  # Version string
+    lock_version = Column(Integer, nullable=False, default=1, server_default='1')  # PRD-304 W2 optimistic lock
     skill_source = Column(String(50), nullable=True)  # Source identifier (builtin-seeds, anthropic-official, etc.)
     git_repo_url = Column(Text, nullable=True)  # Git repository URL
     git_commit_sha = Column(String(40), nullable=True)  # Git commit SHA
@@ -1427,6 +1428,7 @@ class WorkflowTemplate(Base):
 
     # Versioning
     version = Column(String(50), default='1.0')
+    lock_version = Column(Integer, nullable=False, default=1, server_default='1')  # PRD-304 W2 optimistic lock
     changelog = Column(JSONB, default=list)  # Version history
 
     # Timestamps and ownership
@@ -1540,6 +1542,7 @@ class WorkflowTemplate(Base):
             'marketplace_category': self.marketplace_category,
             'marketplace_icon': self.marketplace_icon,
             'version': self.version,
+            'lock_version': self.lock_version or 1,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,
             'created_by': self.created_by,
@@ -1683,6 +1686,10 @@ class BoardTask(Base):
     priority = Column(String(10), nullable=False, default='medium', server_default='medium')
     review_mode = Column(String(10), nullable=False, default='auto', server_default='auto')
     assigned_agent_id = Column(Integer, ForeignKey('agents.id', ondelete='SET NULL'), nullable=True)
+    # PRD-304 Wave 2: human owner, human reviewer, and optimistic concurrency version.
+    owner_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    reviewer_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    lock_version = Column(Integer, nullable=False, default=1, server_default='1')
     created_by_type = Column(String(20), nullable=False, default='user', server_default='user')
     created_by_id = Column(String(255), nullable=True)
     parent_task_id = Column(Integer, ForeignKey('board_tasks.id', ondelete='SET NULL'), nullable=True)
@@ -1745,6 +1752,9 @@ class BoardTask(Base):
             "priority": self.priority,
             "review_mode": self.review_mode,
             "assigned_agent_id": self.assigned_agent_id,
+            "owner_user_id": self.owner_user_id,
+            "reviewer_user_id": self.reviewer_user_id,
+            "lock_version": self.lock_version or 1,
             "created_by_type": self.created_by_type,
             "created_by_id": self.created_by_id,
             "parent_task_id": self.parent_task_id,

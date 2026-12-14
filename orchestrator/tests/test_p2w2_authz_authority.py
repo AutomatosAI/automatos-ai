@@ -69,8 +69,9 @@ def test_workspace_hierarchy_and_wildcards():
     # S6 spec: settings/integrations/BYOK are workspace:manage — owner AND admin.
     assert workspace_has_permission("owner", "workspace:manage") is True
     assert workspace_has_permission("admin", "workspace:manage") is True
-    # …but only the owner changes roles / deletes / bills the workspace.
-    assert workspace_has_permission("admin", "members:change_role") is False
+    # PRD-304 Wave 2: admin may change editor <-> viewer roles (owner-only admin/owner
+    # transitions enforced in core.auth.people.change_member_role, preserving F152).
+    assert workspace_has_permission("admin", "members:change_role") is True
     assert workspace_has_permission("admin", "workspace:delete") is False
 
     # Viewer is a viewer: reads only.
