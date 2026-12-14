@@ -144,6 +144,13 @@ def _short(action: Mapping[str, Any]) -> Dict[str, Any]:
     return {**action, WHAT_KEY: short_what(action[WHAT_KEY])} if WHAT_KEY in action else dict(action)
 
 
+def in_window_order(actions: Sequence[Mapping[str, Any]], window: Sequence[str]) -> List[Mapping[str, Any]]:
+    """``actions`` (as the action cache gives them, in name order) put back in the ``window``'s order, the search's
+    rank, so what is shown and paged is in the order the page counts. A name with no row is left out."""
+    by_name = {action.get("action"): action for action in actions}
+    return [by_name[name] for name in window if name in by_name]
+
+
 def app_listing(db: Session, workspace_id: UUID, app: str, search: Optional[str], offset: int = 0) -> Dict[str, Any]:
     """One connected app's read actions that ``search`` finds, at most ``ACTIONS_PER_CALL`` from ``offset``, each
     schema fitted and, unless the search names it whole, its description one short line. ``FeedRefused`` for an app
@@ -153,7 +160,7 @@ def app_listing(db: Session, workspace_id: UUID, app: str, search: Optional[str]
     hits = searched(texts, search, app)
     window = list(hits.names[offset:offset + ACTIONS_PER_CALL])
     listing = app_actions(db, app, {app: window} if is_connected else {}, app_labels(db, (app,)))
-    actions, schemas_cut = fitted(listing["actions"])
+    actions, schemas_cut = fitted(in_window_order(listing["actions"], window))
     if named_whole(texts, search) is None:
         actions = [_short(action) for action in actions]
     return {"app": listing["app"], "label": listing["label"], "actions": actions, "matching": len(hits.names),
@@ -242,5 +249,5 @@ async def list_dashboard_sources_tool(db: Session, workspace_id: UUID, params: D
 
 __all__ = [
     "ACTIONS_PER_CALL", "SCHEMA_MAX_CHARS", "app_listing", "fitted", "fitted_listing", "list_dashboard_sources_tool",
-    "about_search", "named_whole", "searched",
+    "about_search", "in_window_order", "named_whole", "searched",
 ]

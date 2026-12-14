@@ -44,7 +44,7 @@ from modules.tools.discovery.actions_dashboards import ACTIONS_FROM_THE_LIST, DR
 from services.a2ui_pages.catalogue import A2UI_VERSION, CATALOG_ID, FEEDS_EXTENSION, FEEDS_MAX, FEEDS_ROOT
 from services.dashboards.feeds import reads
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS
-from services.dashboards.feeds.read_rule import CHANGE_VERBS, READ_FORMS, READ_WORDS
+from services.dashboards.feeds.read_rule import CHANGE_VERBS, MARK_READ_WORDS, READ_FORMS, READ_WORDS
 from services.dashboards.shapes.buckets import BUCKETS
 from services.dashboards.shapes.check import SHAPE_KINDS
 from services.dashboards.shapes.check_parts import AGGREGATES, LIMIT_MAX, LIMIT_MIN
@@ -159,9 +159,11 @@ def _source_rules() -> List[str]:
         "Core's reads and a module's records are read when the page is opened, as the person who opens it. A tool "
         f"feed runs on a timer: every is its interval in seconds, {int(config.DASHBOARD_FEED_MIN_SECONDS)} to "
         f"{EVERY_MAX_SECONDS}, {EVERY_DEFAULT_SECONDS} when left out. Only a tool feed has every.",
-        "A tool feed's action only reads: the app marks it read-only or, after its app's name, its name begins with "
-        f"a read word ({_words(READ_WORDS | READ_FORMS)}); it holds none of these: {_words(CHANGE_VERBS)}; and the "
-        "app does not mark it as one that creates, changes or deletes. Its params fit the action's input schema.",
+        "A tool feed's action only reads: after its app's name, its name begins with a read word "
+        f"({_words(READ_WORDS | READ_FORMS)}), or the app marks it read-only and its name ends with one or "
+        f"{_words(MARK_READ_WORDS)}; it never holds a word that changes, sends or does something "
+        f"({_words(CHANGE_VERBS)} and more), and the app never marks it as one that creates, changes or deletes. Its "
+        "params fit the action's input schema.",
         f"A parameter may be a time word: {{\"time\": one of {_words(TIME_WORDS)}, \"offset_days\"?: a whole "
         f"number, \"as\"?: one of {_words(TIME_FORMATS)}}}. {TIME_WORDS_RULE}",
         managers_only_rule(),

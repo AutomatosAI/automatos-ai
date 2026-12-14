@@ -5,7 +5,8 @@ the action's NAME, so ``…_FIND_EVENT`` did not match; the answer said no read 
 owner the app had no action that lists events. Now a search finds what a person would mean:
 
 * **A word matches** an action when it is in the action's own name (after the app's name, ``own_part``; as part of
-  it, as before), or is one of the words of its display name or of its description (the action cache's
+  it, as before, or as a whole word when it is shorter than ``MIN_PART_CHARS``, so ``as`` never matches every name
+  holding an A), or is one of the words of its display name or of its description (the action cache's
   ``display_name`` and ``description``); without regard to case. A plural matches its singular and the reverse
   (``events`` ~ ``event``, ``categories`` ~ ``category``, ``boxes`` ~ ``box``: ``word_forms``).
 * **Rank**: the actions that match every word first, then those that match some, by how many; each group in the
@@ -30,6 +31,7 @@ WHAT_SHORT_CHARS = 120                  # an action's description in a list: its
 ELLIPSIS = "…"
 PLURAL_S, PLURAL_ES, PLURAL_IES, SINGULAR_Y = "S", "ES", "IES", "Y"
 ES_ENDINGS = ("SS", "SH", "CH", "X", "Z")   # a singular ending that takes -es (box, boxes)
+MIN_PART_CHARS = 3      # a form shorter than this matches a name only as a whole word, and is never made a singular
 
 
 @dataclass(frozen=True)
@@ -86,10 +88,12 @@ def _plurals(word: str) -> Tuple[str, ...]:
 
 def word_forms(word: str) -> FrozenSet[str]:
     """``word`` upper-cased with its singular, or its plural when it is no plural itself: ``EVENTS`` gives EVENTS
-    and EVENT; ``EVENT`` gives EVENT and EVENTS."""
+    and EVENT; ``EVENT`` gives EVENT and EVENTS. A singular shorter than ``MIN_PART_CHARS`` is not made (``IS``
+    gives IS alone, never I)."""
     upper = word.upper()
     singulars = _singulars(upper)
-    return frozenset({upper, *singulars, *(() if singulars else _plurals(upper))})
+    made = (*singulars, *(() if singulars else _plurals(upper)))
+    return frozenset({upper, *(form for form in made if len(form) >= MIN_PART_CHARS)})
 
 
 def _text_words(text: str) -> FrozenSet[str]:
@@ -97,12 +101,19 @@ def _text_words(text: str) -> FrozenSet[str]:
     return frozenset(TEXT_WORD.findall((text or "").upper()))
 
 
+def _in_name(form: str, name: str, name_parts: FrozenSet[str]) -> bool:
+    """Whether ``form`` is in an action's own name ``name``: as part of it, or, when it is shorter than
+    ``MIN_PART_CHARS``, only as one of its whole words ``name_parts`` (``07`` of ``LIST_ITEMS_07``)."""
+    return form in name if len(form) >= MIN_PART_CHARS else form in name_parts
+
+
 def _matched(action: ActionText, words: Sequence[str], app: str) -> int:
     """How many of ``words`` the action matches (module docstring)."""
     name = own_part(action.name, app)
+    name_parts = frozenset(name.split("_"))
     said = _text_words(action.label) | _text_words(action.what)
     return sum(1 for word in words
-               if any(form in name for form in word_forms(word)) or word_forms(word) & said)
+               if any(_in_name(form, name, name_parts) for form in word_forms(word)) or word_forms(word) & said)
 
 
 def found(actions: Sequence[ActionText], words: Sequence[str], app: str) -> Found:
