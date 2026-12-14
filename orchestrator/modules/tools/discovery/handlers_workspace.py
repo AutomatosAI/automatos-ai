@@ -123,6 +123,23 @@ async def _agent_stats(service: Any, ws_id: str, scanned_agents: List[Tuple[Any,
     return agent_stats
 
 
+def _stats_text(ws_id: str, global_memories: List[Dict[str, Any]], agent_stats: List[Dict[str, Any]]) -> str:
+    """The stats as the model reads them: the counts, with the first samples of each."""
+    lines = [f"Memory Stats for workspace {ws_id}:\n", f"Global memories: {len(global_memories)}"]
+    if global_memories:
+        lines.append("Sample global memories:")
+        for m in global_memories[:5]:
+            content = m.get("memory") or m.get("content", "")
+            lines.append(f"  - {content[:100]}")
+    total_agent = sum(a["memory_count"] for a in agent_stats)
+    lines.append(f"\nAgent-specific memories: {total_agent} across {len(agent_stats)} agent(s)")
+    for a in agent_stats:
+        lines.append(f"  {a['agent_name']}: {a['memory_count']} memories")
+        for s in a["sample"]:
+            lines.append(f"    - {s[:80]}")
+    return "\n".join(lines)
+
+
 @off_when_nothing_is_found("total_memories")  # no embedding provider: memory is off, not empty
 async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Get memory stats from Mem0 -- global + per-agent memories. PRD-206 Q7: the counts and the
@@ -161,21 +178,6 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
         global_count = len(global_memories) if global_memories else 0
         total_agent = sum(a["memory_count"] for a in agent_stats)
 
-        # Format for LLM
-        lines = [f"Memory Stats for workspace {ws_id}:\n"]
-        lines.append(f"Global memories: {global_count}")
-        if global_memories:
-            lines.append("Sample global memories:")
-            for m in (global_memories or [])[:5]:
-                content = m.get("memory") or m.get("content", "")
-                lines.append(f"  - {content[:100]}")
-
-        lines.append(f"\nAgent-specific memories: {total_agent} across {len(agent_stats)} agent(s)")
-        for a in agent_stats:
-            lines.append(f"  {a['agent_name']}: {a['memory_count']} memories")
-            for s in a["sample"]:
-                lines.append(f"    - {s[:80]}")
-
         return {
             "success": True,
             "global_memories": global_count,
@@ -185,7 +187,7 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
             "partial": partial,
             "scanned_agents": len(scanned_agents),
             "total_agents": len(agents),
-            "formatted": "\n".join(lines),
+            "formatted": _stats_text(ws_id, global_memories, agent_stats),
         }
     except MemoryReadFailed as failed:  # the service logged the store's error; this names the read
         logger.warning("[PlatformExecutor] Memory stats: the store failed the read of %s", failed)
