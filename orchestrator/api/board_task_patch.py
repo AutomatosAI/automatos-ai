@@ -100,6 +100,49 @@ def refuse_the_patch(db: Session, task: BoardTask, body: Dict[str, Any], new_sta
         raise HTTPException(status_code=409, detail=refusal)
 
 
+_MAX_INT4 = 2_147_483_647
+
+
+def _parse_optional_user_id(raw: Any, field_name: str) -> Optional[int]:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (bool, float)):
+        raise HTTPException(status_code=422, detail=f"{field_name} must be an integer user id or null")
+    try:
+        uid = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"{field_name} must be an integer user id or null") from exc
+    if uid < 1 or uid > _MAX_INT4:
+        raise HTTPException(status_code=422, detail=f"{field_name} must be a positive integer")
+    return uid
+
+
+def patch_human_assignees(db: Session, workspace_id: Any, task: BoardTask, body: Dict[str, Any]) -> None:
+    """Validate and store ``owner_user_id`` / ``reviewer_user_id`` strictly for active workspace members."""
+    from sqlalchemy import text
+
+    for field in ("owner_user_id", "reviewer_user_id"):
+        if field not in body:
+            continue
+        uid = _parse_optional_user_id(body[field], field)
+        if uid is not None:
+            member = db.execute(
+                text(
+                    "SELECT 1 FROM workspace_members wm "
+                    "JOIN users u ON u.id = wm.user_id "
+                    "WHERE wm.workspace_id = CAST(:ws AS uuid) "
+                    "  AND wm.user_id = :uid "
+                    "  AND wm.is_active = TRUE "
+                    "  AND u.is_active IS NOT FALSE "
+                    "LIMIT 1"
+                ),
+                {"ws": str(workspace_id), "uid": uid},
+            ).fetchone()
+            if not member:
+                raise HTTPException(status_code=404, detail=f"{field} is not an active member of this workspace")
+        setattr(task, field, uid)
+
+
 def check_fields(body: Dict[str, Any]) -> None:
     """A field the PATCH can't store as sent is a 422."""
     from api import board_tasks as bt

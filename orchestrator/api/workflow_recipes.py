@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Body, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from core.database.database import get_db
@@ -546,6 +546,7 @@ def update_workflow_recipe(
     recipe_id: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     recipe_data: Dict[str, Any] = Body(...),
+    if_match: Optional[str] = Header(None, alias="If-Match"),
     db: Session = Depends(get_db)
 ):
     """
@@ -559,7 +560,7 @@ def update_workflow_recipe(
             WorkflowRecipe.owner_type == 'workspace',
             WorkflowRecipe.workspace_id == ctx.workspace_id,
             WorkflowRecipe.template_id == recipe_id
-        ).first()
+        ).with_for_update().first()
 
         if not recipe:
             raise HTTPException(status_code=404, detail=f"Recipe '{recipe_id}' not found")
@@ -570,8 +571,20 @@ def update_workflow_recipe(
                 detail="System recipes cannot be modified"
             )
 
+        from services.optimistic_lock import assert_lock_version, parse_expected_version
+
+        expected_version = parse_expected_version(recipe_data.get("expected_version"), if_match)
+        assert_lock_version(
+            recipe.lock_version,
+            expected_version,
+            resource=f"Playbook '{recipe_id}'",
+            updated_by=None,
+            updated_at=recipe.updated_at,
+        )
+
         _update_workflow_recipe_fields(recipe, recipe_id, recipe_data, db, ctx)
 
+        recipe.lock_version = int(recipe.lock_version or 1) + 1
         recipe.updated_at = datetime.now()
         db.commit()
         db.refresh(recipe)

@@ -384,12 +384,24 @@ def _member_in(db: Session, workspace_id: Union[UUID, str], member_id: int) -> W
     return member
 
 
-def change_member_role(db: Session, workspace_id: Union[UUID, str], member_id: int, role: str) -> str:
+ADMIN_SETTABLE_MEMBER_ROLES = (WorkspaceRole.EDITOR.value, WorkspaceRole.VIEWER.value)
+ADMIN_ROLE_BOUNDARY_MESSAGE = "Only the workspace owner can promote or demote admins."
+
+
+def change_member_role(
+    db: Session,
+    workspace_id: Union[UUID, str],
+    member_id: int,
+    role: str,
+    *,
+    actor_role: Optional[str] = None,
+) -> str:
     """Give the membership ``member_id`` of ``workspace_id`` the role ``role`` and commit; the role it had.
 
     A workspace has one owner: the owner's role is never changed (``MembershipRefused``), nobody is
-    made owner, and ``role`` must be one of ``SETTABLE_MEMBER_ROLES``. ``MemberNotFound`` when the
-    membership is not in that workspace. Its active flag is untouched.
+    made owner, and ``role`` must be one of ``SETTABLE_MEMBER_ROLES``. When ``actor_role == 'admin'``
+    (PRD-304 Wave 2), only ``editor`` <-> ``viewer`` transitions are permitted; only the workspace
+    owner or a platform super_admin may promote to or demote from ``admin``.
     """
     member = _member_in(db, workspace_id, member_id)
     if member.role == OWNER_ROLE:
@@ -398,6 +410,9 @@ def change_member_role(db: Session, workspace_id: Union[UUID, str], member_id: i
         raise MembershipRefused(ONE_OWNER_MESSAGE)
     if role not in SETTABLE_MEMBER_ROLES:
         raise MembershipRefused(f"Invalid role: {role}")
+    if actor_role is not None and actor_role not in (OWNER_ROLE, "super_admin"):
+        if member.role not in ADMIN_SETTABLE_MEMBER_ROLES or role not in ADMIN_SETTABLE_MEMBER_ROLES:
+            raise MembershipRefused(ADMIN_ROLE_BOUNDARY_MESSAGE)
     old_role = member.role
     member.role = role
     db.commit()

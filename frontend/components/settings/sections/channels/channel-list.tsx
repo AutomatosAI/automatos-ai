@@ -53,7 +53,7 @@ function ConnectedCard({ groups, readOnly }: Pick<ChannelListProps, 'groups' | '
             const name = platform?.display_name ?? channel.platform
             return (
               <ChannelListRow
-                key={channel.id} openId={channel.id} name={name} line={lineOf(channel)}
+                key={channel.id} openId={channel.id} platformId={channel.platform} name={name} line={lineOf(channel)}
                 testId={`channel-${channel.id}`} state={<ChannelStateWord state={channel.state} />}
                 actions={readOnly ? undefined : <ChannelActionButtons channelId={channel.id} name={name} served />}
               />
@@ -103,7 +103,7 @@ function UnavailableCard({ channels, readOnly }: { readonly channels: readonly C
           const name = storedPlatformName(channel.platform)
           return (
             <ChannelListRow
-              key={channel.id} openId={channel.id} name={name} line={NO_LONGER_AVAILABLE_TEXT}
+              key={channel.id} openId={channel.id} platformId={channel.platform} name={name} line={NO_LONGER_AVAILABLE_TEXT}
               testId={`unavailable-channel-${channel.id}`} state={<ChannelStateWord state={channel.state} />}
               actions={readOnly ? undefined : <ChannelActionButtons channelId={channel.id} name={name} served={false} />}
             />

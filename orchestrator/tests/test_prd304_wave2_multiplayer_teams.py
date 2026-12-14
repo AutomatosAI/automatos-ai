@@ -1,0 +1,332 @@
+"""PRD-304 Wave 2 verification suite: multi-player Kanban, optimistic locking, mentions & Team RBAC."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from core.auth import people
+from services.board_mentions import extract_mention_handles, notify_board_mentions, resolve_mentioned_user_ids
+from services.optimistic_lock import assert_lock_version, parse_expected_version
+
+
+# ── Optimistic concurrency helpers ──────────────────────────────────────────
+
+
+def test_parse_expected_version_accepts_body_and_if_match_and_rejects_malformed():
+    assert parse_expected_version(None, None) is None
+    assert parse_expected_version(3, None) == 3
+    assert parse_expected_version("4", None) == 4
+    assert parse_expected_version(None, '"5"') == 5
+    assert parse_expected_version(None, 'W/"7"') == 7
+    assert parse_expected_version(None, "*") is None
+
+    for bad in (0, -2, True, "abc"):
+        with pytest.raises(HTTPException) as exc_info:
+            parse_expected_version(bad, None)
+        assert exc_info.value.status_code == 422
+
+
+def test_assert_lock_version_returns_409_payload_on_mismatch():
+    assert_lock_version(2, None, resource="Task #1")
+    assert_lock_version(2, 2, resource="Task #1")
+
+    ts = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+    with pytest.raises(HTTPException) as exc_info:
+        assert_lock_version(3, 2, resource="Task #1", updated_by="user:42", updated_at=ts)
+    assert exc_info.value.status_code == 409
+    detail = exc_info.value.detail
+    assert detail["current_version"] == 3
+    assert detail["updated_by"] == "user:42"
+    assert detail["updated_at"] == ts.isoformat()
+
+
+# ── Board @mentions ─────────────────────────────────────────────────────────
+
+
+def test_extract_mention_handles_deduplicates_and_ignores_emails():
+    handles = extract_mention_handles([
+        "Hey @Alice and @bob_dev, check alice@example.com and @alice again!",
+        "Also ping @carol-qa.",
+    ])
+    assert handles == ("alice", "bob_dev", "carol-qa")
+
+
+def test_board_mentions_resolve_strictly_within_workspace_and_write_notifications(db_session, seed_workspace):
+    db = db_session
+    ws_a = seed_workspace()
+    ws_b = seed_workspace()
+    suffix = uuid4().hex[:8]
+
+    def _mk_user(handle: str) -> int:
+        return int(
+            db.execute(
+                text("INSERT INTO users (email, username, is_active) VALUES (:e, :u, TRUE) RETURNING id"),
+                {"e": f"{handle}_{suffix}@example.test", "u": f"{handle}_{suffix}"},
+            ).scalar()
+        )
+
+    author = _mk_user("author")
+    teammate = _mk_user("teammate")
+    outsider = _mk_user("outsider")
+    db.execute(
+        text(
+            "INSERT INTO workspace_members (workspace_id, user_id, role, is_active) VALUES "
+            "(CAST(:wa AS uuid), :a, 'editor', TRUE), "
+            "(CAST(:wa AS uuid), :t, 'editor', TRUE), "
+            "(CAST(:wb AS uuid), :o, 'editor', TRUE)"
+        ),
+        {"wa": ws_a, "wb": ws_b, "a": author, "t": teammate, "o": outsider},
+    )
+    db.flush()
+
+    resolved = resolve_mentioned_user_ids(
+        db, ws_a, (f"author_{suffix}", f"teammate_{suffix}", f"outsider_{suffix}"), exclude_user_id=author,
+    )
+    assert resolved == [teammate]
+
+    notified = notify_board_mentions(
+        db,
+        ws_a,
+        task_id=999,
+        task_title="Ship launch checklist",
+        texts=[f"Looping in @teammate_{suffix} and @outsider_{suffix} and @author_{suffix}"],
+        author_user_id=author,
+    )
+    assert notified == [teammate]
+    count = db.execute(
+        text(
+            "SELECT COUNT(*) FROM notifications "
+            "WHERE workspace_id = CAST(:ws AS uuid) AND user_id = :uid "
+            "AND event_type = 'board_mention' AND link_id = '999'"
+        ),
+        {"ws": ws_a, "uid": teammate},
+    ).scalar()
+    assert count == 1
+
+
+# ── Human assignees validation ──────────────────────────────────────────────
+
+
+def test_patch_human_assignees_rejects_cross_workspace_users(db_session, seed_workspace):
+    from api.board_task_patch import patch_human_assignees
+    from core.models.core import BoardTask
+
+    db = db_session
+    ws_a = seed_workspace()
+    ws_b = seed_workspace()
+    suffix = uuid4().hex[:8]
+    uid_a = int(
+        db.execute(
+            text("INSERT INTO users (email, username, is_active) VALUES (:e, :u, TRUE) RETURNING id"),
+            {"e": f"mem_a_{suffix}@example.test", "u": f"mem_a_{suffix}"},
+        ).scalar()
+    )
+    uid_b = int(
+        db.execute(
+            text("INSERT INTO users (email, username, is_active) VALUES (:e, :u, TRUE) RETURNING id"),
+            {"e": f"mem_b_{suffix}@example.test", "u": f"mem_b_{suffix}"},
+        ).scalar()
+    )
+    db.execute(
+        text(
+            "INSERT INTO workspace_members (workspace_id, user_id, role, is_active) VALUES "
+            "(CAST(:wa AS uuid), :ua, 'editor', TRUE), "
+            "(CAST(:wb AS uuid), :ub, 'editor', TRUE)"
+        ),
+        {"wa": ws_a, "wb": ws_b, "ua": uid_a, "ub": uid_b},
+    )
+    db.flush()
+
+    task = BoardTask(workspace_id=ws_a, title="Assign test", status="inbox")
+    patch_human_assignees(db, ws_a, task, {"owner_user_id": uid_a, "reviewer_user_id": uid_a})
+    assert task.owner_user_id == uid_a
+    assert task.reviewer_user_id == uid_a
+
+    with pytest.raises(HTTPException) as exc_info:
+        patch_human_assignees(db, ws_a, task, {"owner_user_id": uid_b})
+    assert exc_info.value.status_code == 404
+
+    patch_human_assignees(db, ws_a, task, {"owner_user_id": None})
+    assert task.owner_user_id is None
+
+
+# ── Team RBAC: admin scoped role changes (editor <-> viewer only, F152 preserved) ─
+
+
+def test_admin_can_toggle_editor_viewer_but_cannot_promote_or_demote_admin(db_session, seed_workspace):
+    db = db_session
+    ws = seed_workspace()
+    suffix = uuid4().hex[:8]
+
+    def _add(role: str) -> int:
+        uid = int(
+            db.execute(
+                text("INSERT INTO users (email, username, is_active) VALUES (:e, :u, TRUE) RETURNING id"),
+                {"e": f"{role}_{suffix}_{uuid4().hex[:4]}@example.test", "u": f"{role}_{suffix}_{uuid4().hex[:4]}"},
+            ).scalar()
+        )
+        return int(
+            db.execute(
+                text(
+                    "INSERT INTO workspace_members (workspace_id, user_id, role, is_active) "
+                    "VALUES (CAST(:ws AS uuid), :uid, :role, TRUE) RETURNING id"
+                ),
+                {"ws": ws, "uid": uid, "role": role},
+            ).scalar()
+        )
+
+    owner_row = _add("owner")
+    admin_row = _add("admin")
+    editor_row = _add("editor")
+    db.flush()
+
+    # Admin can demote editor -> viewer and promote viewer -> editor.
+    assert people.change_member_role(db, ws, editor_row, "viewer", actor_role="admin") == "editor"
+    assert people.change_member_role(db, ws, editor_row, "editor", actor_role="admin") == "viewer"
+
+    # Admin cannot promote editor -> admin, demote admin -> editor, or touch owner.
+    with pytest.raises(people.MembershipRefused):
+        people.change_member_role(db, ws, editor_row, "admin", actor_role="admin")
+    with pytest.raises(people.MembershipRefused):
+        people.change_member_role(db, ws, admin_row, "editor", actor_role="admin")
+    with pytest.raises(people.MembershipRefused):
+        people.change_member_role(db, ws, owner_row, "editor", actor_role="admin")
+
+    # Owner can still promote editor -> admin and demote admin -> editor (never owner).
+    assert people.change_member_role(db, ws, editor_row, "admin", actor_role="owner") == "editor"
+    assert people.change_member_role(db, ws, editor_row, "editor", actor_role="owner") == "admin"
+
+
+# ── Route-level own-draft deletion for editor ───────────────────────────────
+
+
+def test_editor_can_delete_only_own_inbox_board_task_and_own_unshared_draft_deliverable(db_session, seed_workspace):
+    from api.board_tasks import delete_task
+    from api.deliverables import delete_deliverable
+    from core.models.core import BoardTask
+    from services.deliverable_service import DeliverableService
+
+    db = db_session
+    ws = seed_workspace()
+    suffix = uuid4().hex[:8]
+
+    def _mk_editor(name: str) -> int:
+        uid = int(
+            db.execute(
+                text("INSERT INTO users (email, username, is_active) VALUES (:e, :u, TRUE) RETURNING id"),
+                {"e": f"{name}_{suffix}@example.test", "u": f"{name}_{suffix}"},
+            ).scalar()
+        )
+        db.execute(
+            text(
+                "INSERT INTO workspace_members (workspace_id, user_id, role, is_active) "
+                "VALUES (CAST(:ws AS uuid), :uid, 'editor', TRUE)"
+            ),
+            {"ws": ws, "uid": uid},
+        )
+        return uid
+
+    ed1 = _mk_editor("ed1")
+    ed2 = _mk_editor("ed2")
+    db.flush()
+
+    def _ctx(uid: int, *, clerk_id: str | None = None):
+        return SimpleNamespace(
+            user=SimpleNamespace(
+                id=clerk_id or uid,
+                email=None,
+                role="user",
+                system_role="user",
+                clerk_user_id=clerk_id,
+            ),
+            workspace_id=ws,
+            auth_type="clerk",
+        )
+
+    # Own inbox draft task (both numeric id and SaaS clerk_user_id): allowed
+    t_own = BoardTask(workspace_id=ws, title="Own draft", status="inbox", created_by_type="user", created_by_id=str(ed1))
+    clerk_ed1 = f"user_clerk_{suffix}"
+    db.execute(text("UPDATE users SET clerk_user_id = :cid WHERE id = :uid"), {"cid": clerk_ed1, "uid": ed1})
+    t_own_clerk = BoardTask(
+        workspace_id=ws, title="Own clerk draft", status="inbox", created_by_type="user", created_by_id=clerk_ed1,
+    )
+    # Someone else's inbox draft task: forbidden
+    t_other = BoardTask(workspace_id=ws, title="Other draft", status="inbox", created_by_type="user", created_by_id=str(ed2))
+    # Own non-inbox task: forbidden
+    t_active = BoardTask(workspace_id=ws, title="Own active", status="in_progress", created_by_type="user", created_by_id=str(ed1))
+    db.add_all([t_own, t_own_clerk, t_other, t_active])
+    db.flush()
+
+    with pytest.raises(HTTPException) as exc1:
+        delete_task(t_other.id, ctx=_ctx(ed1), db=db)
+    assert exc1.value.status_code == 403
+
+    with pytest.raises(HTTPException) as exc2:
+        delete_task(t_active.id, ctx=_ctx(ed1), db=db)
+    assert exc2.value.status_code == 403
+
+    res = delete_task(t_own.id, ctx=_ctx(ed1), db=db)
+    assert res["success"] is True
+
+    res_clerk = delete_task(t_own_clerk.id, ctx=_ctx(ed1, clerk_id=clerk_ed1), db=db)
+    assert res_clerk["success"] is True
+
+    # Malformed deliverable UUID must return 403, never 500.
+    with pytest.raises(HTTPException) as exc_bad_uuid:
+        delete_deliverable("not-a-uuid", ctx=_ctx(ed1), db=db)
+    assert exc_bad_uuid.value.status_code == 403
+
+    # Deliverable: own unshared draft vs other user's vs ready/shared
+    svc = DeliverableService(db, ws)
+    d_own = svc.register(
+        file_path=f"drafts/own_{suffix}.txt", title="Own draft", status="draft", created_by_user_id=ed1,
+    )
+    d_other = svc.register(
+        file_path=f"drafts/other_{suffix}.txt", title="Other draft", status="draft", created_by_user_id=ed2,
+    )
+    d_shared = svc.register(
+        file_path=f"drafts/shared_{suffix}.txt", title="Shared draft", status="draft",
+        extra={"shared": True}, created_by_user_id=ed1,
+    )
+
+    with pytest.raises(HTTPException) as de1:
+        delete_deliverable(d_other["deliverable_id"], ctx=_ctx(ed1), db=db)
+    assert de1.value.status_code == 403
+
+    with pytest.raises(HTTPException) as de2:
+        delete_deliverable(d_shared["deliverable_id"], ctx=_ctx(ed1), db=db)
+    assert de2.value.status_code == 403
+
+    dres = delete_deliverable(d_own["deliverable_id"], ctx=_ctx(ed1), db=db)
+    assert dres["success"] is True
+
+
+def test_parse_expected_version_rejects_floats_empty_if_match_and_conflicts():
+    for bad_body, bad_header in ((1.9, None), (None, ""), (None, '""'), (2, '"3"'), (2**31, None)):
+        with pytest.raises(HTTPException) as exc:
+            parse_expected_version(bad_body, bad_header)
+        assert exc.value.status_code == 422
+
+
+def test_admin_cannot_invite_admin_role(db_session, seed_workspace):
+    import asyncio
+    from core.workspaces.invitations import invite_member_to_workspace
+
+    ws = seed_workspace()
+    with pytest.raises(ValueError, match="Only the workspace owner can invite an admin"):
+        asyncio.run(
+            invite_member_to_workspace(
+                db=db_session,
+                workspace_id=str(ws),
+                email=f"escalate_{uuid4().hex[:8]}@example.test",
+                role="admin",
+                inviter_internal_id=1,
+                actor_role="admin",
+            )
+        )
