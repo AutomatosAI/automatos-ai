@@ -38,10 +38,17 @@ PAUSED_AT_BUDGET = "The Mission paused at its budget."
 PAUSED = "The Mission is paused."
 FAILED = "The Mission failed."
 STOPPED = "The Mission stopped."
+# A card can carry a text while its Mission goes on: a step waits for a host, or failed and is being replanned.
+WAITING_FOR_A_PERSON = "The Mission is waiting for a person."
+NOT_STOPPED = "The Mission has not stopped; this card is waiting."
+_WAITS_FOR_A_PERSON = frozenset({RunState.AWAITING_APPROVAL.value, RunState.AWAITING_HUMAN.value})
+_GOES_ON = frozenset({RunState.PENDING.value, RunState.PLANNING.value, RunState.RUNNING.value,
+                      RunState.REPLANNING.value, RunState.VERIFYING.value})
 
 
 def stop_sentence(run: Optional[OrchestrationRun]) -> str:
-    """The fixed sentence for why a Mission's run stopped or waits, from its state alone."""
+    """The fixed sentence for why a Mission's run stopped or waits, from its state alone. A run that
+    goes on is never said to have stopped: its card's text is why the card waits."""
     state = getattr(run, "state", None)
     if state == RunState.FAILED.value:
         return FAILED
@@ -51,7 +58,9 @@ def stop_sentence(run: Optional[OrchestrationRun]) -> str:
     if state == RunState.PAUSED.value:
         at_budget = getattr(run, "stop_reason", None) == StopReason.BUDGET_EXHAUSTED.value
         return PAUSED_AT_BUDGET if at_budget else PAUSED
-    return STOPPED
+    if state in _WAITS_FOR_A_PERSON:
+        return WAITING_FOR_A_PERSON
+    return NOT_STOPPED if state in _GOES_ON else STOPPED
 
 
 def as_the_caller_reads(db: Session, ctx: Any, served: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
