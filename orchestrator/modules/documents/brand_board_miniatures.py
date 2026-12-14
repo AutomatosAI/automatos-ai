@@ -40,7 +40,11 @@ MINIATURE_STARTERS = ((APPLICATION_INVOICE, INVOICE), (APPLICATION_LETTER, LETTE
 
 def only_data_uris(url: str, *args: Any, **kwargs: Any) -> Dict[str, Any]:
     """WeasyPrint's fetcher for the board and its miniatures: a ``data:`` URI (the inlined logo and fonts), nothing else."""
-    from weasyprint import default_url_fetcher
+    from core.utils.optional_deps import require_optional_module
+
+    default_url_fetcher = require_optional_module(
+        "weasyprint", capability="Brand board rendering", package="weasyprint"
+    ).default_url_fetcher
 
     if (urlparse(url).scheme or "").lower() != "data":
         raise ValueError(f"a brand board fetches nothing ({url[:80]})")
@@ -58,7 +62,9 @@ def starter_page(preset: Mapping[str, Any], kit: Mapping[str, Any], now: datetim
 
 def print_page(page: str) -> bytes:
     """``page`` printed to PDF by WeasyPrint, fetching only ``data:`` URIs."""
-    from weasyprint import HTML
+    from core.utils.optional_deps import require_optional_module
+
+    HTML = require_optional_module("weasyprint", capability="Brand board rendering", package="weasyprint").HTML
 
     return HTML(string=page, url_fetcher=only_data_uris).write_pdf()
 

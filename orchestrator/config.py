@@ -71,6 +71,17 @@ def _build_version(raw):
     return (raw or "").strip() or UNVERSIONED_BUILD
 
 
+def _image_profile(raw):
+    """Normalized image build profile ('full' default, 'lite' for Dockerfile.lite)."""
+    value = (raw or "full").strip().lower()
+    if value in ("full", "lite"):
+        return value
+    logging.getLogger(__name__).warning(
+        "Unrecognized AUTOMATOS_IMAGE_PROFILE=%r; falling back to 'full'", raw,
+    )
+    return "full"
+
+
 def _whole_number_setting(name: str, default: int):
     """``name`` as an int; ``default`` when unset; the text as it was when it is not a number.
 
@@ -314,8 +325,7 @@ class Config:
     # the tag's version on a release, the commit id on any other images.yml build.
     AUTOMATOS_VERSION: str = _build_version(os.getenv("AUTOMATOS_VERSION"))
     # PRD-305: image build profile ("full" default, "lite" for Dockerfile.lite).
-    _IMAGE_PROFILE_RAW = (os.getenv("AUTOMATOS_IMAGE_PROFILE", "full") or "full").strip().lower()
-    AUTOMATOS_IMAGE_PROFILE: str = _IMAGE_PROFILE_RAW if _IMAGE_PROFILE_RAW in ("full", "lite") else "full"
+    AUTOMATOS_IMAGE_PROFILE: str = _image_profile(os.getenv("AUTOMATOS_IMAGE_PROFILE"))
 
     # The `local` edition *implies* the no-login posture: REQUIRE_AUTH is forced
     # false so operators set ONE flag, not three that can silently contradict

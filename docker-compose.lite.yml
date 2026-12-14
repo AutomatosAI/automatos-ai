@@ -69,17 +69,25 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator_db}
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - set in .env file}@postgres:5432/${POSTGRES_DB:-orchestrator_db}
       API_KEY: ${API_KEY:?API_KEY is required - set in .env file}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      # Optional .env LLM provider keys (matching docker-compose.yml).
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       # Explicitly clear optional sidecar defaults from envs/api.defaults.
       REDIS_URL: ""
       REDIS_HOST: ""
       REDIS_PORT: ""
       QDRANT_URL: ""
       S3_ENDPOINT_URL: ""
+      S3_PUBLIC_ENDPOINT_URL: ""
+      S3_USE_PATH_STYLE: "false"
       DOCUMENT_UPLOAD_DIR: /app/data/uploads
       DOCUMENT_STORAGE_DIR: /app/data/documents
     volumes:
       - backend_data:/app/data
-      - workspaces_data:/workspaces
+      - workspaces_data:/workspaces:ro
+      - ${AUTOMATOS_WORKSPACE_DIR:-./workspaces}:/workspaces/${DEFAULT_WORKSPACE_ID:-00000000-0000-0000-0000-0000000000c1}:ro
     ports:
       - "${API_PUBLISH_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${API_PORT:-8000}:8000"
     healthcheck:
@@ -87,7 +95,7 @@ services:
       interval: 10s
       timeout: 10s
       retries: 10
-      start_period: 60s
+      start_period: 300s
       start_interval: 1s
     deploy:
       resources:

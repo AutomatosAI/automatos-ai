@@ -66,11 +66,16 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         sys.stderr.write(f"usage: python -m {BOARD_RENDER_MODULE} <{'|'.join(BOARD_MEDIA_TYPES)}>\n")
         return 2
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+    from modules.documents.thumbnails.render import write_optional_unavailable_stderr
+
     try:
         kit = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         if not isinstance(kit, dict):
             raise ThumbnailError("the kit on stdin is not a JSON object")
         out = render_board(kit, argv[0])
+    except OptionalCapabilityUnavailable as e:
+        return write_optional_unavailable_stderr(e)
     except (ThumbnailError, ValueError) as e:
         sys.stderr.write(f"{e}\n")
         return 1

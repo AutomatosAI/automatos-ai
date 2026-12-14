@@ -23,7 +23,6 @@ from types import SimpleNamespace
 import networkx as nx
 import pytest
 import yaml
-from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
 ORCH = ROOT / "orchestrator"
@@ -108,8 +107,14 @@ def test_compose_lite_is_three_containers_with_safe_defaults():
     assert "API_PUBLISH_ADDRESS" in env and "WEB_PUBLISH_ADDRESS" in env
     assert str(env["MCP_SERVER_ENABLED"]).lower() == "true"
     assert env["TASK_RUNNER_BACKEND"] == "local"
-    for cleared in ("REDIS_URL", "REDIS_HOST", "REDIS_PORT", "QDRANT_URL", "S3_ENDPOINT_URL"):
+    for cleared in (
+        "REDIS_URL", "REDIS_HOST", "REDIS_PORT", "QDRANT_URL",
+        "S3_ENDPOINT_URL", "S3_PUBLIC_ENDPOINT_URL",
+    ):
         assert env[cleared] == "", f"{cleared} must be explicitly cleared on :lite"
+    assert str(env["S3_USE_PATH_STYLE"]).lower() == "false"
+    for forwarded in ("CREDENTIAL_ENCRYPTION_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"):
+        assert forwarded in env, f"{forwarded} must be forwarded from .env on :lite"
     assert env["DOCUMENT_UPLOAD_DIR"] == "/app/data/uploads"
     assert env["DOCUMENT_STORAGE_DIR"] == "/app/data/documents"
     assert "DATABASE_URL" in env
@@ -196,10 +201,13 @@ def test_boot_and_worker_handler_modules_do_not_import_lite_excluded():
 # ── Wave 3: honest degradation & image_profile surfacing ────────────────────
 
 
-def test_optional_capability_unavailable_returns_501_payload():
+def test_optional_capability_unavailable_returns_501_payload(monkeypatch):
+    import asyncio
+    from uuid import uuid4
+
     from core.utils.optional_deps import OptionalCapabilityUnavailable, require_optional_module
-    from fastapi import FastAPI
-    from fastapi.responses import JSONResponse
+    from main import app as main_app
+    from modules.documents.thumbnails.render import OPTIONAL_CAPABILITY_EXIT_CODE, run_isolated
 
     with pytest.raises(OptionalCapabilityUnavailable) as exc_info:
         require_optional_module("nonexistent_lite_only_pkg_xyz", capability="PDF export")
@@ -209,19 +217,50 @@ def test_optional_capability_unavailable_returns_501_payload():
     assert payload["capability"] == "PDF export"
     assert "docker-compose.yml" in payload["upgrade_hint"]
 
-    app = FastAPI()
+    # Real main.app exception handler must be registered and return HTTP 501 JSON.
+    handler = main_app.exception_handlers.get(OptionalCapabilityUnavailable)
+    assert handler is not None, "main.app must register an OptionalCapabilityUnavailable handler"
+    response = asyncio.run(handler(SimpleNamespace(), exc))
+    assert response.status_code == 501
+    assert b'"capability":"PDF export"' in response.body or b'"capability": "PDF export"' in response.body
 
-    @app.exception_handler(OptionalCapabilityUnavailable)
-    async def _handler(_req, err: OptionalCapabilityUnavailable):
-        return JSONResponse(status_code=err.status_code, content=err.to_payload())
+    # Subprocess render exit code 51 must propagate as OptionalCapabilityUnavailable (not ThumbnailError).
+    fake_done = SimpleNamespace(
+        returncode=OPTIONAL_CAPABILITY_EXIT_CODE,
+        stdout=b"",
+        stderr=b'{"capability": "Brand board rendering", "package": "weasyprint"}\n',
+    )
+    monkeypatch.setattr("modules.documents.thumbnails.render.subprocess.run", lambda *a, **kw: fake_done)
+    with pytest.raises(OptionalCapabilityUnavailable) as sub_exc:
+        run_isolated("modules.documents.brand_board_render", ["pdf"], b"{}")
+    assert sub_exc.value.capability == "Brand board rendering"
 
-    @app.get("/probe")
-    def _probe():
-        require_optional_module("nonexistent_lite_only_pkg_xyz", capability="OCR")
+    # Real API route handlers must propagate OptionalCapabilityUnavailable instead of converting to HTTP 500.
+    from api import knowledge_graph
 
-    resp = TestClient(app).get("/probe")
-    assert resp.status_code == 501
-    assert resp.json()["capability"] == "OCR"
+    class _FailGraph:
+        async def build_graph(self, _ws):
+            raise OptionalCapabilityUnavailable("Knowledge Graph Leiden clustering", package="graspologic-native")
+
+    monkeypatch.setattr("modules.knowledge.graph_service.get_graph_service", lambda: _FailGraph())
+    with pytest.raises(OptionalCapabilityUnavailable):
+        asyncio.run(knowledge_graph.trigger_graph_build(ctx=SimpleNamespace(workspace_id=uuid4())))
+
+    from api import document_generation
+
+    async def _fail_generate(*_a, **_kw):
+        raise OptionalCapabilityUnavailable("PDF generation", package="weasyprint")
+
+    monkeypatch.setattr("modules.documents.generate_registered.generate_and_register", _fail_generate)
+    req_body = document_generation.GenerateDocumentRequest(title="Test", format="pdf", data={"k": "v"})
+    with pytest.raises(OptionalCapabilityUnavailable):
+        asyncio.run(
+            document_generation.generate_document(
+                body=req_body,
+                ctx=SimpleNamespace(workspace_id=uuid4(), user=None, auth_type="anonymous"),
+                db=SimpleNamespace(),
+            )
+        )
 
 
 def test_leiden_partition_raises_optional_capability_when_native_missing(monkeypatch):

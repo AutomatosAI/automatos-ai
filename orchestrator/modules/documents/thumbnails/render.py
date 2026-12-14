@@ -124,11 +124,38 @@ def _reason(stderr: bytes) -> str:
     return (lines[-1] if lines else "no error output")[:MAX_REASON_CHARS]
 
 
+OPTIONAL_CAPABILITY_EXIT_CODE = 51
+
+
+def _optional_unavailable_from_stderr(stderr: bytes) -> OptionalCapabilityUnavailable:
+    import json
+
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+
+    raw = stderr.decode("utf-8", errors="replace").strip()
+    try:
+        payload = json.loads(raw) if raw else {}
+    except ValueError:
+        payload = {}
+    capability = str(payload.get("capability") or "Document preview rendering")
+    package = payload.get("package")
+    return OptionalCapabilityUnavailable(capability, package=str(package) if package else None)
+
+
+def write_optional_unavailable_stderr(err: Exception) -> int:
+    """Emit structured JSON to stderr and return ``OPTIONAL_CAPABILITY_EXIT_CODE`` for child renderers."""
+    import json
+
+    payload = {"capability": getattr(err, "capability", str(err)), "package": getattr(err, "package", None)}
+    sys.stderr.write(json.dumps(payload) + "\n")
+    return OPTIONAL_CAPABILITY_EXIT_CODE
+
+
 def run_isolated(module: str, args: Sequence[str], data: bytes, timeout_s: float = RENDER_TIMEOUT_S) -> bytes:
     """``python -m <module> <args>`` in a child process, ``data`` on its stdin; its stdout.
 
-    ThumbnailError (with the child's reason) when it fails, exits non-zero, writes
-    nothing or runs past ``timeout_s``.
+    Raises ``OptionalCapabilityUnavailable`` when the child exits with
+    ``OPTIONAL_CAPABILITY_EXIT_CODE`` (51), and ``ThumbnailError`` on other failures.
     """
     command = [sys.executable, "-m", module, *args]
     try:
@@ -137,6 +164,8 @@ def run_isolated(module: str, args: Sequence[str], data: bytes, timeout_s: float
         )
     except subprocess.TimeoutExpired as e:
         raise ThumbnailError(f"the render took longer than {timeout_s:g}s") from e
+    if done.returncode == OPTIONAL_CAPABILITY_EXIT_CODE:
+        raise _optional_unavailable_from_stderr(done.stderr)
     if done.returncode != 0 or not done.stdout:
         raise ThumbnailError(f"the render failed (exit {done.returncode}): {_reason(done.stderr)}")
     return done.stdout
@@ -160,9 +189,13 @@ def main(argv: list[str]) -> int:
     if not 1 <= len(argv) <= 3 or not all(arg.isdigit() for arg in argv[1:]):
         sys.stderr.write("usage: python -m modules.documents.thumbnails.render <ext> [page [width]]\n")
         return 2
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+
     numbers = [int(arg) for arg in argv[1:]]
     try:
         png = render_png(sys.stdin.buffer.read(), argv[0], *numbers)
+    except OptionalCapabilityUnavailable as e:
+        return write_optional_unavailable_stderr(e)
     except ThumbnailError as e:
         sys.stderr.write(f"{e}\n")
         return 1

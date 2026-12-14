@@ -146,7 +146,9 @@ def write_xlsx(path: str, title: str, data: Mapping[str, Any], brand: Optional[M
                workspace_id: Optional[Any] = None) -> None:
     """Write ``data``'s ``columns`` and ``rows`` to ``path`` as one sheet, titled ``data.title`` (else ``title``);
     a local logo is read only from ``workspace_id``'s own folder of the document store."""
-    import xlsxwriter
+    from core.utils.optional_deps import require_optional_module
+
+    xlsxwriter = require_optional_module("xlsxwriter", capability="XLSX document generation", package="xlsxwriter")
 
     columns, rows = data.get("columns") or [], data.get("rows") or []
     if not columns:

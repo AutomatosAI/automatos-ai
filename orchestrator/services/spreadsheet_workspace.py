@@ -113,8 +113,13 @@ async def copy_to_workspace(workspace_id: Any, filename: str, content: bytes,
     """Write the file's tables into the workspace; ``[{workspace_path, row_count}]``
     for each one there. ``only_missing`` writes just the tables not there yet.
     Never raises: a table that cannot be written is left out."""
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+
     try:
         tables = await asyncio.to_thread(_counted_tables, filename, content)
+    except OptionalCapabilityUnavailable as exc:
+        logger.info("[F181] skipping spreadsheet workspace copy for %s: %s", filename, exc)
+        return []
     except Exception:  # noqa: BLE001 -- an unreadable workbook: nothing to copy
         logger.warning("[F181] could not read %s as a spreadsheet", filename, exc_info=True)
         return []

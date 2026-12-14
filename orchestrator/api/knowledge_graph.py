@@ -16,6 +16,7 @@ import logging
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.utils.optional_deps import OptionalCapabilityUnavailable
 from modules.tools.discovery.graph_key_writes import label_text_refusal
 from modules.tools.discovery.handlers_graph_writes import DELETE_INCOMPLETE, IMPORT_FAILED
 
@@ -75,6 +76,8 @@ async def import_graph(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OptionalCapabilityUnavailable:
+        raise
     except Exception as exc:
         logger.exception("Graph import failed for workspace %s", ctx.workspace_id)
         raise HTTPException(status_code=500, detail=IMPORT_FAILED) from exc
@@ -108,6 +111,8 @@ async def trigger_graph_build(
         from modules.knowledge.graph_service import get_graph_service
         service = get_graph_service()
         meta = await service.build_graph(str(ctx.workspace_id))
+    except OptionalCapabilityUnavailable:
+        raise
     except Exception as exc:
         logger.exception("Graph build failed for workspace %s", ctx.workspace_id)
         raise HTTPException(status_code=500, detail=BUILD_FAILED) from exc

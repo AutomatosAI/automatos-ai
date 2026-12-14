@@ -551,10 +551,7 @@ containers; `make reset` removes it with the rest.
 
 ### Personal `:lite` profile (3 containers)
 
-For a lightweight local tryout on a laptop (`<500 MB` combined pull, `<30 s` cold
-boot, single uvicorn worker `WEB_CONCURRENCY=1`, MCP-In enabled by default), run the
-standalone 3-container compose file (`postgres`, slim `backend` built from
-`orchestrator/Dockerfile.lite`, and `frontend`):
+For a lightweight local tryout on a laptop (`<500 MB` combined compressed image footprint and `<30 s` cold container boot once built, single uvicorn worker `WEB_CONCURRENCY=1`, MCP-In enabled by default), run the standalone 3-container compose file (`postgres`, slim `backend` built locally from `orchestrator/Dockerfile.lite` on first run, and `frontend`):
 
 ```bash
 make env   # generates .env with fresh POSTGRES_PASSWORD and API_KEY
@@ -565,9 +562,11 @@ What `:lite` intentionally omits compared to `docker-compose.yml` (and `docker-c
 - **Qdrant (`QDRANT_URL=""`):** L3 / field memory is off (`pgvector` in PostgreSQL still serves document RAG).
 - **Redis & `workspace-worker` (`REDIS_URL=""`, `TASK_RUNNER_BACKEND=local`):** isolated Code Canvas sandboxes are off; lightweight jobs run in-process.
 - **MinIO / S3 (`S3_ENDPOINT_URL=""`):** uploaded documents store under `/app/data/uploads` (`DOCUMENT_UPLOAD_DIR`) and generated documents under `/app/data/documents` (`DOCUMENT_STORAGE_DIR`), both on the shared `backend_data` volume.
-- **Optional heavy Python packages:** `graspologic-native`, `weasyprint`, `pytesseract`, `pillow`, `pypdfium2`, `openpyxl`, `docxtpl`, `scipy`, `tree-sitter*`, `composio*`, `python-telegram-bot`, `pysher`, and OTel exporters are omitted. Code-graph PageRank falls back to degree ranking when `scipy` is absent; guarded optional capabilities (Leiden clustering, PDF/DOCX/XLSX generation and previews, PDF image extraction/OCR, and Excel parsing) return structured HTTP `501` refusals when invoked.
+- **Optional heavy Python packages:** `graspologic-native`, `weasyprint`, `pytesseract`, `pillow`, `pypdfium2`, `openpyxl`, `xlsxwriter`, `docxtpl`, `scipy`, `tree-sitter*`, `composio*`, `python-telegram-bot`, `pysher`, and OTel exporters are omitted:
+  - Direct API endpoints for PDF/DOCX/XLSX generation (`/api/document-generation/generate`), brand-board rendering (`/api/documents/brand-kit/board`), and Leiden knowledge-graph clustering (`/api/knowledge/graph/import`, `/api/knowledge/graph/build`) return structured HTTP `501` refusals (`{detail, capability, upgrade_hint}`).
+  - Background/best-effort paths degrade gracefully without crashing: code-graph PageRank falls back to degree ranking without `scipy`, and background thumbnail rendering, multimodal PDF image/OCR extraction, and spreadsheet workspace mirroring skip cleanly.
 
-To upgrade from `:lite` to the full stack later, stop `docker-compose.lite.yml` and start `docker-compose.yml` — both compose files share the `automatos_postgres_data`, `backend_data`, and `automatos_workspaces_data` volumes and PostgreSQL defaults (`POSTGRES_USER=postgres`, `POSTGRES_DB=orchestrator_db`), so your database and encryption key carry over unchanged.
+To upgrade from `:lite` to the full stack later, stop `docker-compose.lite.yml` and start `docker-compose.yml` — both compose files share the `automatos_postgres_data`, `backend_data`, and `automatos_workspaces_data` volumes, `.env` `CREDENTIAL_ENCRYPTION_KEY`, and PostgreSQL defaults (`POSTGRES_USER=postgres`, `POSTGRES_DB=orchestrator_db`), so your database and encryption key carry over unchanged.
 
 ### Where configuration lives
 
