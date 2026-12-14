@@ -7,7 +7,8 @@
   the provider's read mark, read without regard to case or spaces, and refused without it; a read mark never
   outweighs a change mark or a change verb in the name; tags that are not a list or tuple of texts hold no mark.
 * On the mark's path only, an act word among the action's own words (``ACT_WORDS``, a versioned form included)
-  refuses it with its own sentence; a name that begins with a read word is judged as before, act word or not.
+  refuses it with its own sentence, and so does a name whose last own word is no read word (``query`` counts):
+  the mark alone is never enough. A name that begins with a read word is judged as before.
 * The marks on their own: only a list or tuple of texts is read, without regard to case and surrounding spaces.
 * The version rule: a change verb with ``v`` and digits written onto it counts as that verb.
 * The app's own words are taken off the front once, and only when the name starts with all of them.
@@ -21,17 +22,21 @@ from __future__ import annotations
 import pytest
 
 from services.dashboards.feeds.read_rule import (
-    ACT_WORDS, CHANGE_VERBS, READ_FORMS, READ_MARK, READ_WORDS, act_word, change_mark, change_verb, own_words,
-    read_mark, read_only_problem,
+    ACT_WORDS, CHANGE_VERBS, MARK_READ_WORDS, READ_FORMS, READ_MARK, READ_WORDS, act_word, change_mark, change_verb,
+    own_words, read_mark, read_only_problem,
 )
 
 MARKED = "{action} is marked as an action that {does} something: a feed runs only an action that reads."
 CHANGES = "{action} holds the word {word}, so it may change or send something: a feed runs only an action that reads."
+MARK_NOT_ENOUGH = ("{action} is marked read-only by the provider, but the mark alone is not enough: a feed runs a marked "
+                   "action only when its name, after its app's name, begins with one of get, list, fetch, search, "
+                   "find, retrieve, read, lookup or count, or ends with one of them or query.")
 ACTS = ("{action} holds the word {word}, so it may do something: the provider's read-only mark alone lets through only "
         "a name with no such word.")
 NO_READ_WORD = ("{action} does not begin with a word that says it reads, and the provider does not mark it as "
-                "read-only either: a feed runs only an action the provider marks as read-only or whose name, after "
-                "its app's name, begins with one of get, list, fetch, search, find, retrieve, read, lookup or count.")
+                "read-only either: a feed runs only an action whose name, after its app's name, begins with one of "
+                "get, list, fetch, search, find, retrieve, read, lookup or count, or one the provider marks as "
+                "read-only whose name ends with one of them or query.")
 
 NO_CHANGE_MARK = [None, [], ["readOnlyHint"], ["important"]]
 NO_READ_MARK = [None, [], ["important"], ["idempotentHint"]]
@@ -166,6 +171,31 @@ def test_without_the_read_mark_an_act_word_name_keeps_the_old_sentence():
     assert read_only_problem("ACME_REPORT_EXPORT", "ACME", None) == NO_READ_WORD.format(action="ACME_REPORT_EXPORT")
 
 
+@pytest.mark.parametrize("action", ["ACME_ORDERS_LIST", "ACME_ORDER_GET", "ACME_FREE_BUSY_QUERY", "ACME_ORDER_LIST_GET"])
+def test_a_marked_name_that_ends_with_a_read_word_is_let_through(action):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) is None
+
+
+@pytest.mark.parametrize("action", [
+    "ACME_DELETEUSER",            # a change verb glued to a thing: on no list
+    "ACME_USER_DELETE1",          # a digit, not a version: on no list
+    "ACME_ORDER_FULFILL",         # a verb on neither list
+    "ACME_ORDERS_LIST_ALL",       # a read word, but not last
+    "ACME_USERS_LIST_DELETEALL",
+])
+def test_a_marked_name_that_does_not_end_with_a_read_word_is_refused(action):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == MARK_NOT_ENOUGH.format(action=action)
+
+
+def test_an_act_word_refuses_a_marked_name_that_ends_with_a_read_word():
+    assert read_only_problem("ACME_EXPORT_LIST", "ACME", ["readOnlyHint"]) == ACTS.format(action="ACME_EXPORT_LIST",
+                                                                                          word="export")
+
+
+def test_without_the_mark_a_name_that_ends_with_a_read_word_keeps_the_old_sentence():
+    assert read_only_problem("ACME_ORDERS_LIST", "ACME", None) == NO_READ_WORD.format(action="ACME_ORDERS_LIST")
+
+
 def test_a_change_mark_beside_a_read_mark_still_refuses():
     assert read_only_problem("SHOPIFY_LIST_ORDERS", "SHOPIFY", ["readOnlyHint", "destructiveHint"]) == (
         MARKED.format(action="SHOPIFY_LIST_ORDERS", does="deletes"))
@@ -257,3 +287,4 @@ def test_the_lists_are_pinned():
     assert READ_MARK == "readonlyhint"
     assert {"execute", "run", "export", "sync", "test", "download", "generate", "process"} <= ACT_WORDS
     assert ACT_WORDS.isdisjoint(CHANGE_VERBS) and ACT_WORDS.isdisjoint(READ_WORDS | READ_FORMS)
+    assert MARK_READ_WORDS == {"query"}

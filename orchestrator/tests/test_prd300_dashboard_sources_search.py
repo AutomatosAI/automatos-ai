@@ -62,19 +62,37 @@ def _calendar():
     return {entry["action"]: entry for entry in sorted(named + fillers, key=lambda entry: entry["action"])}
 
 
-@pytest.fixture
-def planner(monkeypatch):
-    """A connected app whose read actions are ``_calendar()``, the action cache replaced; the caller an owner."""
-    every = _calendar()
+def _connected(monkeypatch, every):
+    """A connected app whose read actions are ``every``, the action cache replaced; the caller an owner. The rows
+    come back in NAME order, whatever order they are asked for in, as ``connected.cached_actions`` gives them."""
     monkeypatch.setattr(config, "DASHBOARDS_ENABLED", True)
     monkeypatch.setattr(handlers, "role_of_user", lambda db, ws, user_id, super_admin: "owner")
     monkeypatch.setattr(sources, "connected_apps", lambda db, ws: (APP,))
     monkeypatch.setattr(sources, "described_read_actions", lambda db, app: [
-        (name, entry["label"], entry["what"]) for name, entry in every.items()])
+        (name, entry["label"], entry["what"]) for name, entry in sorted(every.items())])
     monkeypatch.setattr(sources, "app_labels", lambda db, apps: {APP: LABEL})
     monkeypatch.setattr(sources, "app_actions", lambda db, app, connected, labels: {
-        "app": app, "label": LABEL, "actions": [dict(every[name]) for name in connected[app]]})
+        "app": app, "label": LABEL, "actions": [dict(every[name]) for name in sorted(connected[app])]})
     return every
+
+
+@pytest.fixture
+def planner(monkeypatch):
+    """The app of ``_calendar()``."""
+    return _connected(monkeypatch, _calendar())
+
+
+REPORTS, SALES_REPORTS = 30, 10
+
+
+@pytest.fixture
+def reports(monkeypatch):
+    """An app whose early names match one word of "sales report" and whose late names match both, so the rank
+    order and the name order differ."""
+    early = [_entry(f"{APP}_AAA_REPORT_{n:02d}", f"Report {n}", "A report.") for n in range(REPORTS)]
+    late = [_entry(f"{APP}_ZZZ_SALES_REPORT_{n:02d}", f"Sales report {n}", "A sales report.")
+            for n in range(SALES_REPORTS)]
+    return _connected(monkeypatch, {entry["action"]: entry for entry in early + late})
 
 
 def _sources(**params):
@@ -224,3 +242,49 @@ def test_a_long_list_of_partial_matches_pages_whole_every_word_matched_first(pla
     assert names[:FILLERS] == [name for name in planner if name.startswith(f"{APP}_LIST_THINGS_")]
     assert names[FILLERS:] == [LIST_CALENDARS, LIST_REMINDERS]
     assert first["app"]["about_search"] == sources.SOME_MATCH.format(every=FILLERS)
+
+
+def test_the_rank_order_survives_the_caches_name_order_across_pages(reports):
+    first = _sources(search="sales report")
+    entries, calls = _follow(lambda offset: _sources(search="sales report", offset=offset), "app")
+
+    names = [entry["action"] for entry in entries]
+    late = sorted(name for name in reports if "_ZZZ_" in name)
+    early = sorted(name for name in reports if "_AAA_" in name)
+    assert calls > 1 and names == late + early                       # each read once, in rank order
+    assert first["app"]["about_search"] == sources.SOME_MATCH.format(every=SALES_REPORTS)
+    assert _names(first)[:SALES_REPORTS] == late                     # the sentence is true of the page
+
+
+def test_in_window_order_puts_the_rows_back_in_the_windows_order():
+    rows = [{"action": "B"}, {"action": "A"}, {"action": "C"}]
+
+    assert sources.in_window_order(rows, ["C", "A", "B"]) == [{"action": "C"}, {"action": "A"}, {"action": "B"}]
+    assert rows == [{"action": "B"}, {"action": "A"}, {"action": "C"}]
+
+
+# ── short words ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("word, forms", [("is", {"IS"}), ("as", {"AS"}), ("us", {"US"}), ("bus", {"BUS"})])
+def test_a_short_word_makes_no_singular_shorter_than_three_letters(word, forms):
+    assert search.word_forms(word) == forms
+
+
+@pytest.mark.parametrize("word", ["is", "as", "us"])
+def test_a_short_word_never_matches_inside_a_name(word):
+    hits = search.found(_texts(), search.search_words(word), APP)
+
+    assert hits.everything is True and hits.every == 0              # nothing matched it
+
+
+def test_a_short_word_still_matches_a_whole_word_of_a_name():
+    texts = [search.ActionText(f"{APP}_LIST_ITEMS_07"), search.ActionText(f"{APP}_LIST_ITEMS_70")]
+
+    assert search.found(texts, ("07",), APP).names == (f"{APP}_LIST_ITEMS_07",)
+
+
+def test_events_as_list_matches_by_its_long_words_only(planner):
+    hits = search.found(_texts(), search.search_words("events as list"), APP)
+
+    assert hits.every == 0 and FREE_BUSY not in hits.names and hits.everything is False
+    assert _names(_sources(search="events"))[0] == FIND_EVENT
