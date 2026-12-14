@@ -355,9 +355,12 @@ class ImageProcessor:
         index: int
     ) -> ImageExtraction:
         """Process a single PDF image"""
-        from core.utils.optional_deps import require_optional_module
+        from core.utils.optional_deps import OptionalCapabilityUnavailable
 
-        Image = require_optional_module("PIL.Image", capability="PDF image extraction", package="pillow")
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise OptionalCapabilityUnavailable("PDF image extraction", package="pillow") from exc
 
         # Get image object from page
         # Note: This is simplified - actual implementation depends on PDF structure
@@ -414,9 +417,12 @@ class ImageProcessor:
     
     def _extract_text_with_ocr(self, image: Image.Image) -> Optional[str]:
         """Extract text from image using OCR"""
-        from core.utils.optional_deps import require_optional_module
+        from core.utils.optional_deps import OptionalCapabilityUnavailable
 
-        pytesseract = require_optional_module("pytesseract", capability="Image OCR", package="pytesseract")
+        try:
+            import pytesseract
+        except ImportError as exc:
+            raise OptionalCapabilityUnavailable("Image OCR", package="pytesseract") from exc
 
         try:
             text = pytesseract.image_to_string(image)
