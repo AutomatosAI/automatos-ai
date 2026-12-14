@@ -139,12 +139,14 @@ A page is stored as one `createSurface` message that carries its components:
 | `Columns` | `children` (2 to 4) | Its children side by side, equal widths; one under another on a narrow screen |
 | `Heading` | `text` (1 to 120) | A heading |
 | `Text` | `text` (1 to 2,000) | A paragraph |
-| `Stat` | `label`, `value`; optional `change`, `changeLabel`, `good` (`up`, `down` or `none`), `format`, `feed` | One figure and its label, and the change against the period before |
-| `Chart` | `label`, `kind` (`bar`, `line`, `area` or `parts`), `series` (1 to 5 of `{label, points}`); optional `format`, `feed` | A chart. `points` is a list of `{x, y}` |
+| `Stat` | `label`, `value`; optional `change`, `changeLabel`, `good` (`up`, `down` or `none`), `trend` (up to 31 points), `format`, `feed` | One figure and its label, the change against the period before, and its recent course as a small line under it (`trend`, 14 Dec 2026) |
+| `Chart` | `label`, `kind` (one of fifteen: `bar`, `line`, `area`, `parts`, `bar-horizontal`, `bar-stacked`, `bar-line`, `area-stacked`, `pie`, `donut`, `treemap`, `funnel`, `radar`, `scatter`, `heatmap`), `series` (1 to 5 of `{label, points}`; each kind takes its own number, below); optional `format`, `feed`, `colourEachBar` | A chart. `points` is a list of `{x, y}`, each point with an optional `group` (a heatmap's row, a stack's segment) and `label` (a scatter point's name) |
 | `Table` | `label`, `columns` (1 to 8 of `{key, label, format?}`), `rows`; optional `limit` (1 to 50), `feed` | Rows and columns, with how many rows there are in all |
 | `Tiles`, `RecordList`, `Record`, `RecordForm`, `Timeline`, `Button` | As `automatos-catalogue/v1` has them | A module's records. Only on a module's page |
 
-- **`text`, `value`, `change`, `points` and `rows` take a literal or a binding** (`{"@path": …}`). Nothing else binds.
+- **`text`, `value`, `change`, `trend`, `points` and `rows` take a literal or a binding** (`{"@path": …}`), and so do a `List`'s `items` and a `Progress`'s `value` and `of` (Wave 2b). Nothing else binds.
+- **A chart's kind says how many series it takes and which data it draws** (14 Dec 2026; one table in code, `chart_kinds.py`, held to the browser's `chart-kinds.ts` by the contract file `orchestrator/contracts/a2ui-chart-kinds.json`). `bar`, `line`, `area`, `parts` and `bar-horizontal` take 1 to 5 series of points; `bar-stacked` and `area-stacked` take 2 to 5, or one series bound to a `grid` shape whose points carry their `group`; `bar-line` takes 2 to 5, the last drawn as the line, on one axis; `pie`, `donut`, `treemap` and `funnel` take one; `radar` takes 1 to 3; `scatter` takes 1 to 3 series of pairs of numbers (a `pairs` shape); `heatmap` takes one series of a `grid` shape. `radar`, `bar-line` and the stacked kinds measure one thing: a chart has one scale and never a second axis. The four kinds a page could hold before keep their rules exactly, so every saved page stays valid.
+- **A `Progress` takes an optional `ring`** (14 Dec 2026), true or false and never a binding: true draws the share of the target as a ring, false or left out as the bar. It is chosen per tile.
 - **`format`** is `{style, currency?, digits?, compact?}`, where `style` is `number`, `currency`, `percent` or `duration`. Formatting is the component's own work.
 - **`feed`** names the feed whose state the tile's frame shows: its source, when it was refreshed, and a failure in words.
 - **The catalogue has no functions.** A2UI lets a catalogue list functions a document may call. Core's lists none, so a document that calls one is refused, and the rule that nothing is run in a page still holds.
@@ -197,14 +199,18 @@ A shape turns an answer into the small data a tile binds to. It is a closed list
 | Shape | Gives |
 |---|---|
 | `value` `{field}` | `{value}`: one value of the answer |
-| `count` `{rows, where?, compare?}` | `{value}`: how many rows |
-| `sum`, `avg`, `min`, `max` `{rows, field, where?, compare?}` | `{value}` |
+| `count` `{rows, where?, compare?, trend?}` | `{value}`: how many rows |
+| `sum`, `avg`, `min`, `max` `{rows, field, where?, compare?, trend?}` | `{value}` |
 | `series` `{rows, x: {field, bucket?}, y: {agg, field?}, where?}` | `{points: [{x, y}]}`, in order of `x`. `bucket` is `hour`, `day`, `week` or `month` |
 | `top` `{rows, by, y: {agg, field?}, limit, where?}` | `{rows: [{key, value}]}`, largest first |
 | `table` `{rows, columns: [{key, field}], sort?, limit, where?}` | `{rows: [...], total}` |
+| `pairs` `{rows, x: {field}, y: {field}, label?, where?}` (14 Dec 2026) | `{points: [{x, y, label?}], total}`: each row whose `x` and `y` are both numbers is one point, in the answer's order, the first 500 kept; `total` is how many rows had two numbers. A scatter reads it |
+| `grid` `{rows, x: {field, bucket?}, group: {field, bucket?}, y: {agg, field?}, where?}` (14 Dec 2026) | `{points: [{x, group, y}], total}`: `y` aggregated for each column `x` and row `group`, the newest 31 columns and the 12 largest rows kept; `total` is how many rows there are in all. A heatmap reads it, and stacked bars or areas from one feed. Beside the four dated buckets, a grid takes two cyclic ones, `weekday` (`Mon` to `Sun`) and `hour_of_day` (`00:00` to `23:00`), in UTC, so a heatmap shows when things happen; a `series` and a `compare` take only the dated four |
 
 - **`where`** is up to five tests of a field: `is` a value, or `after` or `before` a time word.
 - **`compare`** `{field, bucket}` splits the rows into the current bucket and the one before, and gives `{value, previous, change}`.
+- **`trend`** `{field, bucket}` (14 Dec 2026) gives the figure's course beside it, `{value, trend: [{x, y}]}`: 12 buckets ending with the one that holds now, each aggregated as the figure is. A `Stat` binds its `trend` to `/feeds/<its own feed>/data/trend`; a trend bound to another feed, or to a shape with no `trend`, is refused.
+- **A chart's kind is checked against the shape its series bind to** (14 Dec 2026): a scatter reads a `pairs` shape, a heatmap a `grid` shape, the other kinds a `series` shape (stacked bars or areas also one `grid`), and the series of a kind that measures one thing must count the same thing or aggregate the same field. A `top` shape is still drawn as a `Table`. Only the new kinds and properties are checked, so a saved page is never refused for them.
 - A number written as text (`"12.50"`) counts as a number. A date is ISO 8601 text or seconds since 1970.
 - **Only the shaped data is stored,** at most 64 KiB. The answer itself is never stored.
 - **One call for each run, and no paging** (D10). When an answer looks cut off (its row count equals a limit parameter, or it carries a next-page marker), the feed's state is `partial` and the tile says so.
@@ -532,6 +538,18 @@ On a real model the owner said "change to pie chart" in the Tell Auto bar, then 
 
 On the VPS, on a small model, the owner said "change the chart to a line chart". Auto had to write the whole document again (about 1,850 output tokens) into `platform_draft_dashboard`; the text was not valid JSON, the draft was refused, the same retry was skipped as a repeat, and nothing reached the page. The owner decided (multiple choice, 13 Dec 2026): a change tool. `platform_change_dashboard` takes the dashboard, the tile (its id or its label) and the change in flat parameters (`kind`, `width`, `label`, `colour_each_bar`, `remove`, `move_to`), mirroring the Edit controls. The server makes it with the page's own edits, on the latest draft handed over earlier in the turn, else the change waiting on the screen, else the saved version; runs the draft's checks; and hands the result to the page as a draft, exactly as a draft arrives. Several changes in one reply stack. Only adding a new tile, or a new dashboard, still needs a written document. The model stays.
 
+### More chart kinds (14 Dec 2026)
+
+The owner decided (G16) that a chart may be any of eleven more kinds, in one pull request: a pie and a donut, each with the list of its parts' labels, values and shares beside it so it reads without colour; bars across; stacked bars; stacked areas; bars with a line; a radar; a funnel; a scatter; a heatmap; and a treemap. A `Stat` may show its trend as a small line under its figure, and a `Progress` may draw its share as a ring, chosen per tile. This supersedes the earlier rule "never a pie".
+
+- **The catalogue (§5.2).** `kind` is one of fifteen; the four a saved page holds stay first and unchanged. A point may carry `group` and `label`. A `Stat` takes `trend`, a `Progress` takes `ring`. All are optional, so every saved page reads and draws as before.
+- **The data (§5.6).** Two shapes, `pairs` for a scatter and `grid` for a heatmap (and stacked bars or areas from one feed), and a `trend` key on the number shapes. The grid takes the day of the week and the hour of the day (D27).
+- **The checks.** Each kind's number of series is checked where its points are written in the page; a chart's series are checked against the shapes they bind to, and the series of a kind that measures one thing must measure the same thing, because a chart has one scale and never a second axis. A figure's trend comes from its own feed. No new rule touches `bar`, `line`, `area` or `parts`.
+- **Auto.** The guide gains a part of its own, `charts`: when each kind fits, how many series it takes, which shape feeds it, the one scale, and the colours in order. The change tool switches a chart's kind where its data fits, and turns a ring and a trend line on or off (`ring`, `trend`); the tile tool lays out a `pairs` shape as a scatter and a `grid` shape as a heatmap (or stacked bars or areas).
+- **Drawing.** One renderer per kind, sharing the mark constants of the bars, lines and areas, which keep their look exactly (D28). Colours are the theme's chart tokens in order, never repeated: past five parts the smallest fold into "Other", and every share is of the true whole (D29). Each chart has hover on every mark, a text alternative, a legend for two or more series, a small gap of the card's colour between stacked segments and between slices, and "Show the figures" in the tile's menu, which swaps the chart for a table of its points in place (D30). A heatmap is one chart token at five strengths over the card. The theme's chart tokens are not changed (D31).
+- **Changing by hand.** The frame's kind chips are a select of the fifteen kinds in four groups (Bars; Lines and areas; Parts of a whole; Spread and pattern). Every kind is offered: one the chart's data does not fit is refused with a sentence on the part, in a person's words (what the chart needs, and to ask Auto to change where the tile reads from). The change tool refuses the same switches, by the same rules, with sentences written for Auto, which name its feeds and shapes. A switch keeps the chart's data, and is allowed, only where the data is of the new kind's family (points; pairs, a scatter only; a grid, a heatmap or one-series stacked bars or areas) and the number of series is in the new kind's range. More has "How the share is drawn: Bar / Ring" on a `Progress`, and "Trend line: Shown / Hidden" on a `Stat` whose source gives a trend; where it gives none, More says Auto adds one, as a tile's source is not changed by hand.
+- **The components page** shows a sample of every new kind laid out by width, a figure with its trend line, a target drawn as a ring, a pie and a heatmap in states 1 to 6, and the figures a chart cannot draw, each saying why. The samples are made-up shops, products and figures.
+
 ### Chart cards in Auto's chat (13 Dec 2026)
 
 The owner decided: Auto answers with ONE dashboard tile drawn in the chat with real figures, by the dashboards' own renderer. The card offers "Add to a dashboard" (an existing one, or a new one); the tile joins as an unsaved change the person then saves, never a silent save. The card is saved with the message, layout and feed definition only, never figures. Workspace owners and admins only, as dashboards are.
@@ -595,6 +613,12 @@ The design round ended with questions. These are the owner's answers.
 | G14 | `List`, `Progress` and `Section` are all added to the catalogue, in the next wave (Wave 2b) |
 | G15 | The warning colour for words and icons is a token a theme sets. Studio already has it (`--warn-ink`, one of the status tokens a theme may paint). A change of its own gives it a Tailwind class and values under Classic. The dashboard screens use it |
 
+### Given by the owner, 14 Dec 2026
+
+| # | Decision |
+|---|---|
+| G16 | A chart may be any of these kinds, built in one pull request: a pie and a donut (each with the list of label, value and share beside it, so it reads without colour), bars across, stacked bars, stacked areas, bars with a line, a radar, a funnel, a scatter, a heatmap and a treemap. A `Stat` may show a trend line; a `Progress` may be drawn as a ring, chosen per tile. This supersedes the earlier rule "never a pie" |
+
 ### Recommendations
 
 | # | Decision | Recommendation |
@@ -625,6 +649,11 @@ The design round ended with questions. These are the owner's answers.
 | D24 | Where a dashboard is changed | Decided by the owner, 11 Dec 2026: in place, as the Command Center's Customize: drag a tile to move it, its width and a chart's kind picked on the tile. The second part of "Editing in place" (§6) |
 | D25 | Telling Auto to change a dashboard | Decided by the owner, 11 Dec 2026: a composer bar at the bottom of the dashboard, designed on its own |
 | D26 | The title drawn twice and the raw "Made" dates | Decided by the owner, 11 Dec 2026: fixed with the rest. The starting point repeats no title as a `Heading`, Auto is told never to, and a column of times takes the `date` or `datetime` style |
+| D27 | A heatmap across the week | The lead's ruling on the plan's open question, 14 Dec 2026, made on the owner's standing rule that a recommendation stands unless the owner questions it; open for the owner to change: the `grid` shape takes the two cyclic buckets, the day of the week and the hour of the day. A `series` does not |
+| D28 | The look of the charts a page already has | The lead's ruling on the plan's open question, 14 Dec 2026, made on the owner's standing rule that a recommendation stands unless the owner questions it; open for the owner to change: unchanged. Bars, lines and areas keep their marks exactly (bar thickness, grid, area wash, ends), from the owner's own design; the new kinds use the same mark constants, shared, so every chart reads as one family |
+| D29 | The parts of a whole past five | The lead's ruling on the plan's open question, 14 Dec 2026, made on the owner's standing rule that a recommendation stands unless the owner questions it; open for the owner to change: the smallest fold into "Other" and every share is of the true whole, for parts, pie and donut alike. The parts chart used to share out only the five it drew, a wrong figure |
+| D30 | A table of a chart's figures anyone can open | The lead's ruling on the plan's open question, 14 Dec 2026, made on the owner's standing rule that a recommendation stands unless the owner questions it; open for the owner to change: "Show the figures" in the tile's menu swaps the chart for a table of its points, in place, reusing the table view |
+| D31 | The theme's chart tokens | The lead's ruling on the plan's open question, 14 Dec 2026, made on the owner's standing rule that a recommendation stands unless the owner questions it; open for the owner to change: not changed here. Under Classic, `--chart-3` equals the success colour and `--chart-5` the warning colour; that is the theme owner's to decide |
 
 ---
 
@@ -685,7 +714,7 @@ Where Wave 2's screens were built otherwise than the design above or the design 
 
 - **While Auto works on a draft, the page shows one status line and placeholder tiles,** not tiles filling one at a time: a draft arrives whole, in one answer, so there is nothing to draw a tile at a time.
 - **The note of what Auto left out carries one fixed action, Open Tools,** not "Connect" with an app's name: the draft does not name the app it could not use.
-- **A `Chart` of parts of a whole with more than five parts draws the five largest,** and says how many it shows of how many.
+- **A `Chart` of parts of a whole with more than five parts draws the five largest,** and says how many it shows of how many. Replaced on 14 Dec 2026 (D29): the smallest fold into "Other", and every share is of the true whole.
 - **No token was added for the warning colour of words and icons.** The tiles use the existing variable a theme may paint (`--warn-ink`), and the text colour where a theme sets none (G15 gives it a Tailwind class in a change of its own).
 - **There is no way to withdraw a change that waits for approval.** Its author can save another version, which replaces it, or a manager can refuse it.
 - **The agents' starting point says "Your agents, the last 7 days"** and its Deliverables figure "on the 7 days before". Its figures read the last seven days up to now (`period: "7d"`), and "this week" means from Monday 00:00 UTC (G12), so the page does not call them "this week".
@@ -745,6 +774,19 @@ Where Wave 2b was built otherwise than the stories above or the design round's f
 - **A new `Section` holds one paragraph,** because it needs at least one part; "Add to this section" adds a heading, a paragraph or a row, because only Auto gives a tile a source.
 - **A `List` and a `Progress` are not added by hand, and a `Progress` has no field for its unit or its format,** as a `Table` and a `Stat` have none: the editor gives each what its sibling has, and a `Progress` the field for its target (D21).
 - **A part moves into or out of a `Section` only from a `Stack`,** with Move up and Move down, or by dragging it (D24). Move up and Move down keep a row's tile in its row; dragged, a tile may leave a row that had to stay (`flattenRows`), as `moveTo` allows while the row keeps two parts.
+
+### More chart kinds
+
+Where the chart kinds of 14 Dec 2026 were built otherwise than the plan, and the build stands.
+
+- **The bars, lines and areas keep their look** (D28). The plan proposed thinner bars, a solid grid and a lighter area wash; that is not built. The one behaviour of an existing chart that changes is `colourEachBar` past five bars, which now draws one colour rather than starting the colours again, because a colour used twice says two bars are the same thing.
+- **The parts chart is named "Divided bar" in the kind chooser,** since "Parts of a whole" now names the group that holds it, the pie, the donut, the treemap and the funnel. Its text alternative still says "parts of a whole".
+- **The kind chooser is the app's select** (`components/ui/select.tsx`), with its kinds in four labelled groups, at the frame's chip height and a fixed 132 px, the room the frame counts for it; the fifteen chips it replaces did not fit a frame. It offers every kind and lets Data's edit refuse one that does not fit, because an option that cannot be chosen cannot say why.
+- **Edit and Auto refuse a switch with different sentences.** Both come from one table and the same rules, but a person in Edit never reads "feed", "shape" or a key's name (`labels.ts`' own rule) and cannot change where a tile reads from, so the page says what the chart needs and to ask Auto; the server's sentences, which the change tool gives Auto, name the feed and the shape it needs. The contract file holds the two to each other on everything but these sentences.
+- **A chart's data family is read from the feed each series binds to;** a series written into the page, or one whose feed the page does not declare, is of its own kind's family (a scatter's pairs, a one-series stacked chart's grid). A chart of points with one series is refused stacked bars or areas, which need two series or a grid.
+- **The trend line is offered in More only where the figure's own source has a trend;** turning it on binds `trend` to that source's `/data/trend`, and off leaves `trend` out, so off again is the page as it was. A ring on is `ring: true`; off leaves it out.
+- **A comparison names the new settings** in the browser's table of words: `ring` as "ring or bar", `trend` as "trend line", and `colourEachBar` as "colours of its bars", which it named "how it shows its figures" before.
+- **The components page names each chart state by a line of text over its pie and heatmap,** not a heading, so the twelve states keep one heading each per sample of a `Stat` and a `Chart`, and of a `List` and a `Progress`.
 
 ### Editing in place
 
