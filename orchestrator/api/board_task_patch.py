@@ -29,9 +29,6 @@ def patch_status(db: Session, task: BoardTask, body: Dict[str, Any]) -> Optional
     """The status this PATCH sets, checked, or None when it sets none."""
     from api import board_tasks as bt
 
-    if body.get("status") == "in_progress" and task.status != "in_progress":
-        bt._hold_before_starting(db, task)  # F209: a claim that landed while the body arrived wins
-
     # F060: this route accepted any key, returned 200 and echoed the task back,
     # while storing only the eleven fields below. `review_feedback` — the field
     # a reviewer's verdict travels in — went in and vanished, so a rejection
@@ -121,6 +118,7 @@ def patch_human_assignees(db: Session, workspace_id: Any, task: BoardTask, body:
     """Validate and store ``owner_user_id`` / ``reviewer_user_id`` strictly for active workspace members."""
     from sqlalchemy import text
 
+    validated: Dict[str, Optional[int]] = {}
     for field in ("owner_user_id", "reviewer_user_id"):
         if field not in body:
             continue
@@ -140,6 +138,8 @@ def patch_human_assignees(db: Session, workspace_id: Any, task: BoardTask, body:
             ).fetchone()
             if not member:
                 raise HTTPException(status_code=404, detail=f"{field} is not an active member of this workspace")
+        validated[field] = uid
+    for field, uid in validated.items():
         setattr(task, field, uid)
 
 

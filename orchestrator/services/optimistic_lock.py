@@ -66,7 +66,10 @@ def _iso(value: Any) -> Optional[str]:
 
 
 def first_for_update(query: Any) -> Any:
-    """Lock the first matching row with ``FOR UPDATE`` when the query supports it."""
+    """Lock the first matching row with ``FOR UPDATE`` and refresh any cached identity-map state."""
+    populate = getattr(query, "populate_existing", None)
+    if callable(populate):
+        query = populate()
     lock = getattr(query, "with_for_update", None)
     return (lock() if callable(lock) else query).first()
 

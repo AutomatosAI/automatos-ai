@@ -781,6 +781,7 @@ class DeliverableService:
                    AND COALESCE(status, 'draft') = 'draft'
                    AND LOWER(COALESCE(extra->>'shared', 'false')) NOT IN ('true', 't', '1', 'yes')
                  LIMIT 1
+                 FOR UPDATE
             """),
             {"id": normalized_id, "workspace_id": str(self.workspace_id), "uid": int(caller_user_id)},
         ).fetchone()

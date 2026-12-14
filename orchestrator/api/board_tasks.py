@@ -616,18 +616,17 @@ def delete_task(
     from services.board_task_delete import delete_board_task
 
     if getattr(ctx, "auth_type", None) is not None and not workspace_permission_granted(db, ctx, "missions:delete"):
-        task = db.query(BoardTask).filter(
-            BoardTask.id == task_id,
-            BoardTask.workspace_id == ctx.workspace_id,
-        ).first()
+        from services.optimistic_lock import first_for_update
+
+        task = first_for_update(
+            db.query(BoardTask).filter(
+                BoardTask.id == task_id,
+                BoardTask.workspace_id == ctx.workspace_id,
+            )
+        )
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
-        owns_inbox_draft = (
-            task.status == "inbox"
-            and task.created_by_type == "user"
-            and _caller_owns_board_task(db, ctx, task)
-        )
-        if not owns_inbox_draft:
+        if not _is_editor_own_unstarted_inbox_draft(db, ctx, task):
             raise HTTPException(status_code=403, detail="Permission denied: missions:delete")
 
     deleted = delete_board_task(db, ctx.workspace_id, task_id)
@@ -635,6 +634,22 @@ def delete_task(
         raise HTTPException(status_code=404, detail=deleted["error"])
     db.commit()
     return deleted
+
+
+def _is_editor_own_unstarted_inbox_draft(db: Session, ctx: RequestContext, task: BoardTask) -> bool:
+    """True only when ``task`` is an unexecuted ``inbox`` draft created by the authenticated caller."""
+    planning = task.planning_data if isinstance(task.planning_data, dict) else {}
+    return (
+        task.status == "inbox"
+        and task.created_by_type == "user"
+        and task.assigned_agent_id is None
+        and task.started_at is None
+        and task.completed_at is None
+        and (task.attempts or 0) == 0
+        and not (task.result or "").strip()
+        and not planning.get("previous_runs")
+        and _caller_owns_board_task(db, ctx, task)
+    )
 
 
 def _caller_owns_board_task(db: Session, ctx: RequestContext, task: BoardTask) -> bool:
@@ -1283,8 +1298,6 @@ async def update_task_status(
     if_match = (getattr(request, "headers", None) or {}).get("if-match")
     task = _lock_task_for_patch(db, ctx, task_id, body, if_match)
     new_status = _text_of(body.get("status"), "status")
-    if new_status == "in_progress" and task.status != "in_progress":
-        _hold_before_starting(db, task)  # F209: a claim that landed while the body arrived wins
     if new_status not in VALID_STATUSES:
         raise HTTPException(status_code=422, detail=f"Invalid status: {new_status}")
     refusal = drag_refusal(task, new_status, running=_running_now(db, task),
@@ -1295,7 +1308,7 @@ async def update_task_status(
     task.lock_version = int(task.lock_version or 1) + 1
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason"))
     if moved is not None:
-        return moved
+        return {**moved, "lock_version": int(task.lock_version or 1)}
 
     # PRD-128: dispatch task_complete on drag-to-done transitions
     if new_status == "done":

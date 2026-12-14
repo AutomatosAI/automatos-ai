@@ -266,7 +266,11 @@ async def invite_member(
 
 def _actor_workspace_role(db: Session, ctx: RequestContext) -> Optional[str]:
     """Return 'super_admin' for platform super-admins, 'owner' for local anonymous,
-    else the actor's resolved workspace role (active member row or legacy owner)."""
+    else the actor's resolved workspace role (active member row or legacy owner).
+
+    Fails closed (returns empty string, never None) on any authenticated request whose
+    workspace role cannot be resolved so admin-only boundaries are never bypassed.
+    """
     from core.auth.super_admin import SUPER_ADMIN_ROLE
     from core.auth.workspace_permission import resolve_workspace_role
     from modules.policy.roles import WorkspaceRole
@@ -274,12 +278,16 @@ def _actor_workspace_role(db: Session, ctx: RequestContext) -> Optional[str]:
     user = getattr(ctx, "user", None)
     if getattr(user, "system_role", None) == SUPER_ADMIN_ROLE:
         return SUPER_ADMIN_ROLE
-    if getattr(ctx, "auth_type", None) == "anonymous":
+    auth_type = getattr(ctx, "auth_type", None)
+    if auth_type == "anonymous":
         return WorkspaceRole.OWNER.value
-    try:
-        return resolve_workspace_role(db, ctx)
-    except AttributeError:
+    if auth_type is None:
         return None
+    try:
+        resolved = resolve_workspace_role(db, ctx)
+    except AttributeError:
+        resolved = None
+    return resolved or ""
 
 
 def _membership_refusal(refused: Exception) -> HTTPException:

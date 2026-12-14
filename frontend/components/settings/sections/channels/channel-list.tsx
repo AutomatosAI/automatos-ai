@@ -73,7 +73,8 @@ function AvailableRow({ platform, readOnly }: { readonly platform: ChannelPlatfo
   )
   return (
     <ChannelListRow
-      openId={platform.platform} name={platform.display_name} testId={`platform-${platform.platform}`}
+      openId={platform.platform} platformId={platform.platform} name={platform.display_name}
+      testId={`platform-${platform.platform}`}
       state={<ChannelStateWord state="not_connected" />} actions={readOnly ? undefined : connect}
     />
   )

@@ -93,11 +93,15 @@ def _driving_actor_role(
     workspace_id: UUID,
     params: Dict[str, Any],
     inviter_internal_id: int,
-) -> Optional[str]:
+) -> str:
+    """Resolve the role driving an invitation; fails closed (never returns None)."""
+    from modules.policy.roles import WorkspaceRole
+
     if params.get("_driving_super_admin") is True:
         return "super_admin"
     if params.get("_driving_user_id") is None:
-        return None
+        # Autonomous / non-human runs may invite editors/viewers, never escalate to admin.
+        return WorkspaceRole.ADMIN.value
     from core.workspaces.models import WorkspaceMember
 
     row = (
@@ -109,7 +113,11 @@ def _driving_actor_role(
         )
         .first()
     )
-    return row[0] if row else None
+    if row and row[0]:
+        return str(row[0])
+    if owner_member_user_id(db, workspace_id) == inviter_internal_id:
+        return WorkspaceRole.OWNER.value
+    return ""
 
 
 async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:

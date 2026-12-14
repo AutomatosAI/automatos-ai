@@ -286,7 +286,12 @@ def test_editor_can_delete_only_own_inbox_board_task_and_own_unshared_draft_deli
     t_other = BoardTask(workspace_id=ws, title="Other draft", status="inbox", created_by_type="user", created_by_id=str(ed2))
     # Own non-inbox task: forbidden
     t_active = BoardTask(workspace_id=ws, title="Own active", status="in_progress", created_by_type="user", created_by_id=str(ed1))
-    db.add_all([t_own, t_own_clerk, t_other, t_active])
+    # Own task moved back to inbox after execution: forbidden (must stay unexecuted draft)
+    t_moved_back = BoardTask(
+        workspace_id=ws, title="Previously run", status="inbox", created_by_type="user",
+        created_by_id=str(ed1), attempts=1, result="Completed output",
+    )
+    db.add_all([t_own, t_own_clerk, t_other, t_active, t_moved_back])
     db.flush()
 
     with pytest.raises(HTTPException) as exc1:
@@ -296,6 +301,10 @@ def test_editor_can_delete_only_own_inbox_board_task_and_own_unshared_draft_deli
     with pytest.raises(HTTPException) as exc2:
         delete_task(t_active.id, ctx=_ctx(ed1), db=db)
     assert exc2.value.status_code == 403
+
+    with pytest.raises(HTTPException) as exc3:
+        delete_task(t_moved_back.id, ctx=_ctx(ed1), db=db)
+    assert exc3.value.status_code == 403
 
     res = delete_task(t_own.id, ctx=_ctx(ed1), db=db)
     assert res["success"] is True
@@ -356,3 +365,43 @@ def test_admin_cannot_invite_admin_role(db_session, seed_workspace):
                 actor_role="admin",
             )
         )
+
+
+def test_first_for_update_calls_populate_existing_before_lock():
+    from services.optimistic_lock import first_for_update
+
+    calls = []
+
+    class _FakeQuery:
+        def populate_existing(self):
+            calls.append("populate_existing")
+            return self
+
+        def with_for_update(self):
+            calls.append("with_for_update")
+            return self
+
+        def first(self):
+            calls.append("first")
+            return "row"
+
+    assert first_for_update(_FakeQuery()) == "row"
+    assert calls == ["populate_existing", "with_for_update", "first"]
+
+
+def test_actor_role_helpers_fail_closed(db_session, seed_workspace):
+    from api.team import _actor_workspace_role
+    from modules.tools.discovery.handlers_members import _driving_actor_role
+
+    ws = seed_workspace()
+    # Authenticated caller whose membership is missing must fail closed ("" not None).
+    unmapped_ctx = SimpleNamespace(
+        auth_type="clerk",
+        workspace_id=ws,
+        user=SimpleNamespace(id="user_missing", clerk_user_id="user_missing", system_role="user"),
+    )
+    assert _actor_workspace_role(db_session, unmapped_ctx) == ""
+    # Autonomous chat invite without human driver cannot escalate to admin.
+    assert _driving_actor_role(db_session, ws, {}, 1) == "admin"
+    # Unmapped human driver fails closed ("" not None).
+    assert _driving_actor_role(db_session, ws, {"_driving_user_id": 999999}, 999999) == ""
